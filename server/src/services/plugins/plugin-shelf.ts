@@ -129,7 +129,7 @@ export function createPluginShelf(source: PluginShelfSource, options: { monotoni
       const next: ShelfPackage[] = []
       const refused = [...scan.problems]
       for (const files of scan.packages) {
-        const checked = validatePluginPackage({ manifest: files.manifest, types: files.types, mapping: files.mapping, steps: files.steps, ui: files.ui, functions: files.functions, typeRules: true })
+        const checked = validatePluginPackage({ manifest: files.manifest, types: files.types, mapping: files.mapping, steps: files.steps, ui: files.ui, functions: files.functions, pages: files.pages, typeRules: true })
         if (!checked.ok) { refused.push({ dir: files.dir, reason: checked.errors.slice(0, 3).join(' / ') }); continue }
         const m = checked.value.manifest
         // A browser connector is a contract only so far (plugins.md "Browser connectors"): never on the

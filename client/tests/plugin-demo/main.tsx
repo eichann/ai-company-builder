@@ -377,6 +377,8 @@ const api: Partial<ElectronAPI> = {
   callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown, pressed?: true) => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>, pressed === true)),
   // A screen's ［外で開く］: the demo has no outside service to open, so the app's fixed refusal (nothing opens, no error).
   openPluginOutside: async () => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: OUTSIDE_NOT_HERE_TEXT } }),
+  // A screen's documents.make: the demo has no folder to keep it in (the kit's preview shows the page).
+  makePluginDocument: async () => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: 'デモでは資料を作れません。' } }),
   getRecordCard: async (_c: string, recordId: string) => { const c = recordCard(recordId); return (c ? { success: true, card: c } : { success: false, error: '（デモ）見本にない記録です' }) as never },
   getTaskCard: async (_c, recordId) => {
     const base = recordCard(recordId)

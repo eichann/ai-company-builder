@@ -38,7 +38,7 @@ export const isRunOp = (op: unknown): boolean => typeof op === 'string' && (op.s
  * other than `ui.open` only when the hello lists it (an older app does not list it, and would send it on to the server,
  * which does not know it, and show 「使えません」).
  */
-export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm', 'ui.open_mail'] as const
+export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm', 'ui.open_mail', 'documents.make'] as const
 export type BridgeLocalOp = typeof BRIDGE_LOCAL_OPS[number]
 /** The app's own ops, known or not: a later app's `ui.`, `documents.` or `consult.` op is not the server's to answer. */
 export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op.startsWith('documents.') || op.startsWith('consult.') || op === 'screen.context')
@@ -50,6 +50,15 @@ export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.s
 export interface BridgeDocumentsReadArgs {
   recordId: string
   path: string
+}
+
+/**
+ * `documents.make`: one of the plugin's `documents` (見積書…) made from the record, kept in the person's own 今日のフォルダ
+ * and opened, on their press. The record and the document's name only: what it holds is the record's and the server's.
+ */
+export interface BridgeDocumentsMakeArgs {
+  recordId: string
+  document: string
 }
 
 /**
@@ -82,8 +91,9 @@ export const SCREEN_CONTEXT_MAX_SELECTED = 50
 /**
  * Server ops only the app itself asks, never relayed from a screen: `outside.page`'s answer holds the outside id and
  * account (the page's URL), which no screen is handed. A screen asks `ui.open { target: 'outside' }` and main opens it.
+ * `compute.document` is what main asks for a screen's `documents.make`: one way to a document, on a person's press.
  */
-export const BRIDGE_APP_ONLY_SERVER_OPS = ['outside.page'] as const
+export const BRIDGE_APP_ONLY_SERVER_OPS = ['outside.page', 'compute.document'] as const
 
 /** `ui.open`: open something in the core app (only what the person may open there); `outside`: the record's page on its outside service, in the browser. */
 export type BridgeUiOpenArgs =
@@ -95,6 +105,8 @@ export type BridgeUiOpenArgs =
   | { target: 'outside'; recordId: string }
 /** What the core app's screen opens itself (`outside` is main's: plugins:openOutside). */
 export type BridgeUiOpenInApp = Exclude<BridgeUiOpenArgs, { target: 'outside' }>
+/** What a frame asks the core's screen for: `new_document` is `documents.make`'s (never a screen's `ui.open`), made and then opened. */
+export type BridgeFrameOpen = BridgeUiOpenInApp | ({ target: 'new_document'; plugin: { id: string; version: string } } & BridgeDocumentsMakeArgs)
 
 /**
  * `ui.open_mail` (v3 段15): open one of the member's mails (`records.mails`' id) in ACB's own window — the inbox's card,
@@ -114,11 +126,15 @@ export type BridgeCall =
   | { to: 'app'; op: 'ui.open_mail'; args: BridgeOpenMailArgs }
   | { to: 'documents'; op: 'documents.read'; args: BridgeDocumentsReadArgs }
   | { to: 'app'; op: 'consult.open'; args: BridgeConsultOpenArgs }
+  | { to: 'app'; op: 'documents.make'; args: BridgeDocumentsMakeArgs }
 
 /** What a call answers (main → renderer → frame, with the frame's `id` added). */
 export type PluginBridgeAnswer =
   | { ok: true; data: unknown }
   | { ok: false; error: { code: string; message: string } }
+
+/** A document made for a screen (`plugins:makeDocument`): where it is on this PC, for the app to open it. */
+export type PluginDocumentMade = { ok: true; data: { path: string; name: string } } | Extract<PluginBridgeAnswer, { ok: false }>
 
 /** Codes the app itself answers with (the server's own codes, `PLUGIN_BRIDGE_REFUSED` first, pass through). */
 export const BRIDGE_ERROR = {
@@ -151,6 +167,7 @@ export const APP_OP_NEEDS_PRESS: Readonly<Record<BridgeLocalOp | Exclude<keyof t
   'ui.open': true,
   'ui.open_mail': true,
   'consult.open': true,
+  'documents.make': true,
   'ui.confirm': true,
   'runs.answer': true,
   'runs.open': true,
@@ -278,6 +295,13 @@ export function parseBridgeCall(op: unknown, args: unknown): Parsed<BridgeCall> 
     if (!isRecordId(a.recordId)) return { ok: false, error: 'recordId' }
     if (!isCompanyPath(a.path)) return { ok: false, error: 'path' }
     return { ok: true, value: { to: 'documents', op, args: { recordId: a.recordId, path: a.path } } }
+  }
+  if (op === 'documents.make') {
+    const extra = extraKeys(a, ['recordId', 'document'])
+    if (extra) return { ok: false, error: extra }
+    if (!isRecordId(a.recordId)) return { ok: false, error: 'recordId' }
+    if (typeof a.document !== 'string' || !ONTOLOGY_NAME_RE.test(a.document)) return { ok: false, error: 'document' }
+    return { ok: true, value: { to: 'app', op, args: { recordId: a.recordId, document: a.document } } }
   }
   if (op === 'screen.context') {
     const sc = parseScreenContext(a)

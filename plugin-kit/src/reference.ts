@@ -52,6 +52,7 @@ export const EXAMPLE_PLUGIN: Doc = {
   },
   upgrade: { from: '0.1.0', at: [{ type: 'order', state: 'drafting' }] },
   sheets: { ledger: { label: '台帳', type: 'order', fields: ['amount', 'domain'] } },
+  documents: { quote: { label: '見積書', type: 'order', template: 'ui/quote.html', compute: 'by_table', input: { rate: 'amount' } } },
 }
 
 /** A type file's frontmatter that uses every key once. */
@@ -136,6 +137,7 @@ export const PLACES: readonly Place[] = [
   { id: 'compute_row', file: 'plugin', title: 'compute.<関数>.table.rows[]', at: [['compute', 'by_table', 'table', 'rows', 0]] },
   { id: 'compute_when', file: 'plugin', title: 'compute.<関数>.table.rows[].when.<名前>', at: [['compute', 'by_table', 'table', 'rows', 0, 'when', 'rate']] },
   { id: 'sheet', file: 'plugin', title: 'sheets.<表>', at: [['sheets', 'ledger']] },
+  { id: 'document', file: 'plugin', title: 'documents.<資料>', at: [['documents', 'quote']] },
   { id: 'object', file: 'plugin', title: 'objects.<つなぎ先の対象>（つなぎ先があるとき）', at: [['objects', 'deal']] },
   { id: 'operation', file: 'plugin', title: 'operations.<つなぎ先の操作>（つなぎ先があるとき）', at: [['operations', 'create_deal']] },
   { id: 'operation_similar', file: 'plugin', title: 'operations.<つなぎ先の操作>.similar', at: [['operations', 'create_deal', 'similar']] },
@@ -275,7 +277,7 @@ export function renderReference(part: Part): string {
     case 'screen': return [
       head, '使い方と答えの形は plugin-kit/README.md。ここに無い操作は、check でも、下見とデモでも断られます（無い操作が要る時は、本体への提案を書きます）',
       ['■ サーバーの操作（口の約束で、画面から呼べる物）', ...PLUGIN_BRIDGE_OPS.map(op => { const { keys, required } = bridgeArgKeys(op); return row(`${op}（ui.bridge: ${bridgeVersionOf(op)} から）`, `${keys.map(k => (required.includes(k) ? k : `${k}?`)).join('、') || 'なし'}`) })].join('\n'),
-      ['■ アプリの操作（サーバーには行かない）', ...BRIDGE_LOCAL_OPS.map(op => row(op, op === 'ui.open' ? 'アプリの画面で開く' : RUN_OPS_ABOUT(op)))].join('\n'),
+      ['■ アプリの操作（サーバーには行かない）', ...BRIDGE_LOCAL_OPS.map(op => row(op, op === 'ui.open' ? 'アプリの画面で開く' : op === 'documents.make' ? '資料（documents）を記録から作り、本人の今日のフォルダに置いて開く。押した時だけ' : RUN_OPS_ABOUT(op)))].join('\n'),
       ['■ 回の操作（AI の実行と横の相談。アプリ・サーバーにまだ無い物は、下見とデモでだけ動きます）', ...Object.keys(RUN_OPS).filter(op => !(BRIDGE_LOCAL_OPS as readonly string[]).includes(op)).map(op => row(op, RUN_OPS_ABOUT(op)))].join('\n'),
     ].join('\n\n')
     case 'step': return [

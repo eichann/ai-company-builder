@@ -106,7 +106,7 @@ function leftOutFindings(dir: string, now: CheckResult): Finding[] {
   let earlier: PackageFiles | null = null
   try { earlier = readPackageFolder(earlierDir) } catch { /* said below, like a package that does not parse */ }
   const parsed = !earlier || earlier.manifest === null ? null
-    : validatePluginPackage({ manifest: earlier.manifest, types: earlier.types, mapping: earlier.mapping, steps: earlier.steps, ui: earlier.ui, functions: earlier.functions, typeRules: true })
+    : validatePluginPackage({ manifest: earlier.manifest, types: earlier.types, mapping: earlier.mapping, steps: earlier.steps, ui: earlier.ui, functions: earlier.functions, pages: earlier.pages, typeRules: true })
   if (!parsed?.ok) {
     return [{ rule: 'left-out-choice', severity: 'info', where: name, message: '前の版を読めないので、新しく足した選択肢や状態が計算から抜けていないかは確かめていません' }]
   }
@@ -119,7 +119,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   const add = (rule: RuleId, severity: Severity, where: string, message: string) => findings.push({ rule, severity, where, message })
   for (const p of pkg.layoutProblems) add('package', 'error', pkg.folderName, p)
   if (pkg.manifest === null) return { findings, manifest: null, types: {}, fingerprint: null, pkg }
-  const parsed = validatePluginPackage({ manifest: pkg.manifest, types: pkg.types, mapping: pkg.mapping, steps: pkg.steps, ui: pkg.ui, functions: pkg.functions, typeRules: true })
+  const parsed = validatePluginPackage({ manifest: pkg.manifest, types: pkg.types, mapping: pkg.mapping, steps: pkg.steps, ui: pkg.ui, functions: pkg.functions, pages: pkg.pages, typeRules: true })
   if (!parsed.ok) {
     for (const e of parsed.errors) add('package', 'error', 'plugin.yaml', e + typeNameMatch(e, pkg.manifest))
     return { findings, manifest: null, types: {}, fingerprint: fingerprintOf(pkg), pkg }

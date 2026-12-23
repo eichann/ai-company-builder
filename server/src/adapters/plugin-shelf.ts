@@ -79,6 +79,7 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
   const steps: Record<string, string> = {}
   const functions: Record<string, string> = {}
   const ui: string[] = []
+  const pages: Record<string, string> = {}
   let uiBytes = 0
   const text = async (rel: string, inV1: boolean): Promise<string> => {
     const bytes = await readSmallBytes(join(base, rel))
@@ -103,6 +104,7 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
       if (uiBytes > MAX_UI_BYTES) throw new ShelfProblem('ui/ is over 10 MB')
       all.push({ path, bytes })
       ui.push(path)
+      if (name.endsWith('.html')) pages[path] = bytes.toString('utf8')
     }
   }
   for (const name of (await readdir(base)).sort()) {
@@ -146,7 +148,7 @@ async function readPackage(root: string, dir: string): Promise<{ package: Plugin
   for (const [path, t] of v1) hash.update(path).update('\0').update(t).update('\0')
   return {
     package: {
-      dir, manifest, types, mapping, steps, functions, ui, signature,
+      dir, manifest, types, mapping, steps, functions, ui, pages, signature,
       fingerprint: hash.digest('hex'), fingerprintV2: pluginFingerprintV2(all, sha256Hex),
     },
     bytes: all,

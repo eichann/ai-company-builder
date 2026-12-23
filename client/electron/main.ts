@@ -61,7 +61,7 @@ import { APP_LINK_SCHEME, appLinkInArgs } from './features/app-link/link'
 import { registerEnvIpc } from './features/env/ipc'
 import { registerBackupsIpc } from './features/backups/ipc'
 import { registerFsIpc } from './features/fs/ipc'
-import { registerReplyPagesIpc } from './features/reply-pages/ipc'
+import { createPageSaver, registerReplyPagesIpc } from './features/reply-pages/ipc'
 import { wireSync, PRIVATE_HELD_DIR } from './features/sync/wire'
 import { isolateCheckoutFor } from './sync/private-sync'
 import { createAccountFolders } from './services/account-folders'
@@ -1187,16 +1187,6 @@ const paragraphRewrites = createParagraphRewrites({
   memberId: () => session.userId(),
 })
 registerParagraphRewritesIpc(ipc, paragraphRewrites)
-registerPluginBridgeIpc(ipc, {
-  ...pluginBridgeDeps,
-  runs: (companyId, plugin, op, args, pressed) => pluginRuns.handle(companyId, plugin, op, args, pressed),
-  documents: (companyId, plugin, args) => pluginDocuments.read(companyId, plugin, args),
-  // A record's outside page, in the member's browser, through the guard shell:openExternal uses (bridge-ipc.ts: https only).
-  openExternal: async url => {
-    const opened = await openAllowedLink(u => desktopShell.openExternal(u), url)
-    if (!opened.success) throw new Error('refused')
-  },
-})
 // The same bridge, for main's own question about a plugin screen's reads (the chat server's screen marks).
 const screenPluginBridge = createPluginBridgeApi({ ...pluginBridgeDeps, timeoutMs: 5_000 })
 // 「ブラウザ操作」 (agent-browser.md "The app's window"): the member opens a site the company allowed in a
@@ -1633,6 +1623,19 @@ registerReplyPagesIpc(ipc, {
   paths: allowedRoots,
   writeRefusal: absPath => privateFolderGuards.writeRefusal(absPath),
   consultationTitle: (companyId, sessionId) => chatHistory.history.titleOf(companyId, sessionId),
+})
+const savePage = createPageSaver({ paths: allowedRoots, writeRefusal: absPath => privateFolderGuards.writeRefusal(absPath) })
+registerPluginBridgeIpc(ipc, {
+  ...pluginBridgeDeps,
+  runs: (companyId, plugin, op, args, pressed) => pluginRuns.handle(companyId, plugin, op, args, pressed),
+  documents: (companyId, plugin, args) => pluginDocuments.read(companyId, plugin, args),
+  // A screen's documents.make: kept where a kept reply goes, by the same rules.
+  savePage: (rootPath, todayFolder, title, html) => savePage(rootPath, todayFolder, () => title, html),
+  // A record's outside page, in the member's browser, through the guard shell:openExternal uses (bridge-ipc.ts: https only).
+  openExternal: async url => {
+    const opened = await openAllowedLink(u => desktopShell.openExternal(u), url)
+    if (!opened.success) throw new Error('refused')
+  },
 })
 
 // Setting a company folder up, and what this computer downloads

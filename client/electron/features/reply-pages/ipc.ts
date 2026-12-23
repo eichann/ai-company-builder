@@ -37,11 +37,13 @@ const consultationOf = (value: unknown): ReplyPageConsultation | null => {
     ? { companyId, sessionId } : null
 }
 
-export function registerReplyPagesIpc(ipc: IpcRegistrar, deps: ReplyPagesDeps): void {
+/** Keeps a page in the member's 今日のフォルダ under a title of the app's (a consultation's, a plugin's document's). */
+export function createPageSaver(deps: Pick<ReplyPagesDeps, 'paths' | 'writeRefusal'>) {
   const { paths } = deps
-  ipc.handle('replyPage:save', async (_, rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string): Promise<ReplyPageSaveResult> => {
+  return async (rootPath: unknown, todayFolder: unknown, title: () => string | null, html: unknown): Promise<ReplyPageSaveResult> => {
     try {
       if (typeof html !== 'string' || !html.trim() || html.length > REPLY_PAGE_MAX_CHARS) return { success: false, error: NOT_SAVED }
+      if (typeof rootPath !== 'string' || typeof todayFolder !== 'string') return { success: false, error: NO_PLACE }
       const root = paths.validate(rootPath)
       const folder = replyPageFolderOf(root, todayFolder)
       if (!folder) return { success: false, error: NO_PLACE }
@@ -60,8 +62,7 @@ export function registerReplyPagesIpc(ipc: IpcRegistrar, deps: ReplyPagesDeps): 
       await fs.promises.mkdir(folder, { recursive: true })
       const madeFolder = paths.validate(folder)
       if (await linkOnTheWay(root, below)) return { success: false, error: NO_PLACE }
-      const who = consultationOf(consultation)
-      const base = replyPageBaseName(who ? deps.consultationTitle(who.companyId, who.sessionId) : null)
+      const base = replyPageBaseName(title())
       for (let n = 1; n <= REPLY_PAGE_MAX_TRIES; n++) {
         const name = replyPageFileName(base, n)
         const file = paths.validate(path.join(madeFolder, name))
@@ -79,5 +80,13 @@ export function registerReplyPagesIpc(ipc: IpcRegistrar, deps: ReplyPagesDeps): 
       logError('reply-pages', 'a reply page was not saved', error)
       return { success: false, error: NOT_SAVED }
     }
+  }
+}
+
+export function registerReplyPagesIpc(ipc: IpcRegistrar, deps: ReplyPagesDeps): void {
+  const save = createPageSaver(deps)
+  ipc.handle('replyPage:save', async (_, rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string): Promise<ReplyPageSaveResult> => {
+    const who = consultationOf(consultation)
+    return save(rootPath, todayFolder, () => (who ? deps.consultationTitle(who.companyId, who.sessionId) : null), html)
   })
 }

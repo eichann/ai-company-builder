@@ -315,6 +315,7 @@ contract.invoke pluginSteps:deliverables
 contract.invoke pluginSteps:onRecord
 contract.invoke pluginSteps:start
 contract.invoke plugins:bridge
+contract.invoke plugins:makeDocument
 contract.invoke plugins:openOutside
 contract.invoke plugins:screens
 contract.invoke privateFolders:create
@@ -760,6 +761,7 @@ contract.type ElectronAPI.listWaitingBrowserCards = listWaitingBrowserCards: Inv
 contract.type ElectronAPI.makeBundlePrivate = makeBundlePrivate: Invoke<'tasks:makeBundlePrivate'>
 contract.type ElectronAPI.makeBundlePrivatePlan = makeBundlePrivatePlan: Invoke<'tasks:makeBundlePrivatePlan'>
 contract.type ElectronAPI.makeCompanySkill = makeCompanySkill: Invoke<'browserShow:makeCompanySkill'>
+contract.type ElectronAPI.makePluginDocument = makePluginDocument: Invoke<'plugins:makeDocument'>
 contract.type ElectronAPI.makeSkillPrivate = makeSkillPrivate: Invoke<'skills:makePrivate'>
 contract.type ElectronAPI.markGoogleSeen = markGoogleSeen: Invoke<'google:markSeen'>
 contract.type ElectronAPI.markInsight = markInsight: Invoke<'insights:mark'>
@@ -1388,6 +1390,7 @@ contract.type IpcInvokeChannels.'pluginSteps:deliverables' = 'pluginSteps:delive
 contract.type IpcInvokeChannels.'pluginSteps:onRecord' = 'pluginSteps:onRecord': { args: [companyId: string, recordId: string]; result: PluginStepButton[] }
 contract.type IpcInvokeChannels.'pluginSteps:start' = 'pluginSteps:start': { args: [companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string]; result: PluginStepStartResult }
 contract.type IpcInvokeChannels.'plugins:bridge' = 'plugins:bridge': { args: [companyId: string, plugin: PluginPackageRef, op: string, args: unknown, pressed?: true]; result: PluginBridgeAnswer }
+contract.type IpcInvokeChannels.'plugins:makeDocument' = 'plugins:makeDocument': { args: [companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsMakeArgs, rootPath: string, todayFolder: string]; result: PluginDocumentMade }
 contract.type IpcInvokeChannels.'plugins:openOutside' = 'plugins:openOutside': { args: [companyId: string, plugin: PluginPackageRef, recordId: string]; result: PluginBridgeAnswer }
 contract.type IpcInvokeChannels.'plugins:screens' = 'plugins:screens': { args: [companyId: string]; result: PluginScreensResult }
 contract.type IpcInvokeChannels.'privateFolders:create' = 'privateFolders:create': { args: [companyId: string, input: CreatePrivateFolderRequest]; result: CreatePrivateFolderResult }
@@ -1862,6 +1865,7 @@ main.handle pluginSteps:deliverables @ features/plugin-steps/ipc.ts (companyId, 
 main.handle pluginSteps:onRecord @ features/plugin-steps/ipc.ts (companyId, recordId)
 main.handle pluginSteps:start @ features/plugin-steps/ipc.ts (companyId, recordId, pluginId, step, companyRoot)
 main.handle plugins:bridge @ features/plugins/bridge-ipc.ts (companyId, plugin, op, args, pressed)
+main.handle plugins:makeDocument @ features/plugins/bridge-ipc.ts (companyId, plugin, args, rootPath, todayFolder)
 main.handle plugins:openOutside @ features/plugins/bridge-ipc.ts (companyId, plugin, recordId)
 main.handle plugins:screens @ features/plugins/screens.ts (companyId)
 main.handle privateFolders:create @ features/private-folders/ipc.ts (companyId: string, input: CreatePrivateFolderRequest)
@@ -2470,6 +2474,8 @@ preload makeBundlePrivatePlan -> invoke tasks:makeBundlePrivatePlan($0, $1)
 preload makeBundlePrivatePlan : (companyId: string, recordId: string) => Promise<MakePrivatePlanResult>
 preload makeCompanySkill -> invoke browserShow:makeCompanySkill($0, $1, $2, $3)
 preload makeCompanySkill : (companyId: string, draftId: string, version: string, conversationId?: string | null | undefined) => Promise<CompanySkillPressResult>
+preload makePluginDocument -> invoke plugins:makeDocument($0, $1, $2, $3, $4)
+preload makePluginDocument : (companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsMakeArgs, rootPath: string, todayFolder: string) => Promise<PluginDocumentMade>
 preload makeSkillPrivate -> invoke skills:makePrivate($0, $1)
 preload makeSkillPrivate : (rootPath: string, skillRelativePath: string) => Promise<SimpleResult & { code?: "already_shared" | undefined; }>
 preload markGoogleSeen -> invoke google:markSeen($0)

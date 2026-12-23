@@ -140,6 +140,10 @@ const EXEMPT: Record<string, Record<string, string>> = {
   'skills:list': { departmentFolder: 'relative to the checked root: absolute / .. refused, the joined path validated and kept under that root (ipc-app.test.ts)' },
   'skills:publish': { skillRelativePath: 'a .gitignore line (one line, checked), not a file access' },
   'skills:makePrivate': { skillRelativePath: 'a .gitignore line (one line, checked), not a file access' },
+  'plugins:makeDocument': {
+    rootPath: 'handed only to the page saver replyPage:save uses, which validates it before anything is made (createPageSaver; asked after the server answered, so not probed here)',
+    todayFolder: 'as replyPage:save\'s',
+  },
   'replyPage:save': { todayFolder: 'a company-relative today folder, only of the app\'s exact shape (isTodayFolderPath), joined to the checked root by main and the result validated again (ipc-reply-pages.test.ts)' },
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼

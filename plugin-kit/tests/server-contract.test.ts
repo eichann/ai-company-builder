@@ -16,7 +16,9 @@ import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
 import { createTextSealer } from '../../server/src/adapters/sealed-text'
 import { createFakeBridge } from '../src/fake-bridge'
 import { packageFunctions, quickJsEngine } from '../src/compute-engine'
+import { inspectCompany } from '../src/inspect'
 import { loadPlugin } from '../src/load'
+import { readPackageFolder } from '../src/package-files'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_VERSION, type PluginBridgeOp, type PluginCompute, type PluginHands } from '../src/contract'
 
@@ -26,20 +28,28 @@ const FUNCTIONS: Record<string, string> = {
   'functions/broken.js': 'function compute() { return { order: [{ deal: "deal-999999" }] } }\n',
 }
 
+/** Two documents of a deal: every place filled, and one with a field the sample's deal has not filled in. */
+const PAGES: Record<string, string> = {
+  'ui/memo.html': '<!doctype html><html><head></head><body><p data-acb-value="field.next_step"></p><p data-acb-value="field.amount"></p><b data-acb-value="answer.approver"></b></body></html>',
+  'ui/gap.html': '<!doctype html><html><head></head><body><p data-acb-value="field.close_date"></p></body></html>',
+}
+const DOCUMENTS = Object.fromEntries(['memo', 'gap'].map(n => [n, { label: '確認書', type: 'deal', template: `ui/${n}.html`, compute: 'discount_approval', input: { discount_rate: 'amount', amount: 'amount' } }]))
+
 /** One clock for both sides: the two worlds are made a moment apart. */
 const NOW = () => '2026-12-21T00:00:00.000Z'
 
-function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string, PluginCompute>) {
+function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string, PluginCompute>, documents?: typeof DOCUMENTS) {
   const { world, check } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA, NOW)
   if (hands) world.manifest.hands = hands
   if (compute) world.manifest.compute = compute
+  if (documents) world.manifest.documents = documents
   if (bridge !== undefined && world.manifest.ui) world.manifest.ui.bridge = bridge
   const m = world.manifest
   const fingerprint = check.fingerprint ?? ''
   const gate = createOperationsDoor({
     listed: async () => [{ id: m.id, version: m.version, fingerprint, use: 'current' }],
     listedNow: () => true,
-    shelf: { find: (_c: string, id: string, v: string) => (id === m.id && v === m.version ? { pkg: { manifest: m, types: check.types, functions: FUNCTIONS } } : null) } as never,
+    shelf: { find: (_c: string, id: string, v: string) => (id === m.id && v === m.version ? { pkg: { manifest: m, types: check.types, functions: FUNCTIONS, templates: PAGES } } : null) } as never,
     records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never, all: (mem, body) => world.all(mem, body), changesAfter: (mem, t, after, want) => world.changesAfter(mem, t, after, want), typeOf: (mem, t) => world.typeOf(mem, t) },
     cursors: createTextSealer('the-contract-test-secret-0123456789', 'changes.since cursor'),
     names: (mem, ids) => world.names(mem, ids),
@@ -64,12 +74,13 @@ function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string,
   return (op: PluginBridgeOp, args: Record<string, unknown>) => gate.bridge(asked as never, { pluginId: m.id, version: m.version, op, args })
 }
 
-function kitGate(hands?: PluginHands, bridgeVersion?: number, compute?: Record<string, PluginCompute>) {
+function kitGate(hands?: PluginHands, bridgeVersion?: number, compute?: Record<string, PluginCompute>, documents?: typeof DOCUMENTS) {
   const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA, NOW)
   if (hands) world.manifest.hands = hands
   if (compute) world.manifest.compute = compute
+  if (documents) world.manifest.documents = documents
   if (bridgeVersion !== undefined && world.manifest.ui) world.manifest.ui.bridge = bridgeVersion
-  const bridge = createFakeBridge(world, { runFunction: packageFunctions(FUNCTIONS) })
+  const bridge = createFakeBridge(world, { runFunction: packageFunctions(FUNCTIONS), pages: PAGES })
   return (op: PluginBridgeOp, args: Record<string, unknown>) => bridge.call(op, args)
 }
 
@@ -372,6 +383,45 @@ test('bridge 3: a 業務の関数 answers as the server gate does, and not to a 
     const two = await make(undefined, 2, COMPUTE)('compute.run', COMPUTE_CALLS[0])
     assert.equal(two.ok ? null : two.body.code, 'PLUGIN_BRIDGE_REFUSED', make.name)
   }
+})
+
+test('bridge 4: a document of a record is the same page, and the same refusals, as the server gate gives', async () => {
+  const gates = [realGate, kitGate].map(make => make(undefined, 4, COMPUTE, DOCUMENTS))
+  for (const args of [
+    { recordId: 'deal-000001', document: 'memo' }, { recordId: 'deal-000001', document: 'other' }, { recordId: 'customer-000001', document: 'memo' },
+    { recordId: 'deal-999999', document: 'memo' }, { recordId: 'deal-000001', document: 'memo', total: 1 }, { recordId: 'deal-000001', document: 'gap' },
+  ]) {
+    const [real, kit] = await Promise.all(gates.map(g => g('compute.document', args)))
+    assert.deepEqual(shape(kit), shape(real), JSON.stringify(args))
+  }
+  const [made, gap] = await Promise.all(['memo', 'gap'].map(document => gates[0]('compute.document', { recordId: 'deal-000001', document })))
+  assert.match(made.ok ? (made.value.value as { html: string }).html : '', /<b>部長<\/b>/)
+  assert.equal(gap.ok ? null : gap.body.code, 'DOCUMENT_EMPTY')
+})
+
+test('inspect reads a package with documents as the shelf does: its template is found', async () => {
+  const yaml = '\ndocuments:\n  memo: { label: 確認書, type: deal, template: ui/memo.html, compute: discount_approval, input: { discount_rate: amount, amount: amount } }\n'
+  const files = [...readPackageFolder(SAMPLE_DIR).files, { path: 'ui/memo.html', bytes: Buffer.from(PAGES['ui/memo.html']) }].map(f => ({
+    path: f.path, base64: Buffer.from(f.path === 'plugin.yaml' ? Buffer.from(f.bytes).toString('utf8').replace('  bridge: 3\n', '  bridge: 4\n') + yaml : f.bytes).toString('base64'),
+  }))
+  const report = await inspectCompany((async (_method: string, path: string) => {
+    if (path.endsWith('/agent-policy')) return { status: 200, data: { plugins: [{ id: 'sample-corporate-sales', version: '0.1.0', fingerprint: 'x', use: 'current' }] } }
+    if (path.includes('/package/')) return { status: 200, data: { files } }
+    return { status: path === '/api/companies/c1' ? 200 : 403, data: {} }
+  }) as never, 'c1')
+  assert.deepEqual(report.plugins.map(p => [p.id, p.problems]), [['sample-corporate-sales', undefined]])
+})
+
+test('documents.make in the preview: on a press, the screen is told the file\'s name and the page is kept to look at', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA, NOW)
+  Object.assign(world.manifest, { compute: COMPUTE, documents: DOCUMENTS })
+  world.manifest.ui!.bridge = 4
+  const bridge = createFakeBridge(world, { runFunction: packageFunctions(FUNCTIONS), pages: PAGES })
+  const message = { id: 1, op: 'documents.make', args: { recordId: 'deal-000001', document: 'memo' } }
+  const unpressed = await bridge.onFrameMessage(message)
+  assert.deepEqual([unpressed!.ok ? null : unpressed!.error.code, bridge.madePage], ['NOT_PRESSED', null])
+  assert.deepEqual(await bridge.onFrameMessage(message, true), { id: 1, ok: true, data: { name: '確認書_みほん商事 新規導入.html' } })
+  assert.match(bridge.madePage ?? '', /1,200,000/)
 })
 
 test('bridge 4: outside.page is refused for the sample\'s records, as the server gate refuses a record with no page', async () => {
