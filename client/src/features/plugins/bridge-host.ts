@@ -25,6 +25,7 @@ import { appOpNeedsPress, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, NOT_PRESSED_T
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 import { consultOpenWith } from '../../../shared/document-paragraphs'
 import { BRIDGE_BUSY, createBridgeTurns } from '../../../shared/bridge-turns'
+import { BRIDGE_OPS_NEEDING_PRESS } from '../../../../shared/types/plugin-bridge'
 
 /** What the host needs of the frame's window: only `postMessage`. */
 export interface FrameTarget {
@@ -166,7 +167,8 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
     if (needsPress && !pressed) return refuseUnpressed(id)
     inTurn(id, call.op, async () => {
       // A server op and a run (`runs.*`, held by main) go to main; the app's own ops are answered here.
-      const answer = call.to !== 'app' ? await deps.call(call.op, call.args, marked)
+      // The mark rides only on what changes something: a server from before it refuses the field (400), so a read never carries it.
+      const answer = call.to !== 'app' ? await deps.call(call.op, call.args, marked && (BRIDGE_OPS_NEEDING_PRESS as readonly string[]).includes(call.op))
         : call.op === 'ui.open' ? await openOn(call.args)
           : call.op === 'ui.open_mail' ? openMail(call.args)
             : call.op === 'screen.context' ? screenContext(call.args)

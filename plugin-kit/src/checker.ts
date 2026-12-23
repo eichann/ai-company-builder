@@ -506,7 +506,7 @@ export function withoutComments(text: string): string {
 }
 
 /** What a screen of `PRESS_NEEDS_UI_APP` on must do, told with its ui-app note (README 「変える操作は、人が押したときだけ」). */
-const PRESS_NOTE = '。また、この画面では、記録を変える操作と開く操作は、人が画面のボタンを押したその場で呼んだ時だけ通ります。開いた時・タイマー・入力欄を離れた時に保存する書き方は断られます（NOT_PRESSED）'
+const PRESS_NOTE = '。また、この画面では、記録を変える操作と開く操作は、人が画面のボタンを押したその場で呼んだ時だけ通ります。開いた時・タイマーで保存する書き方は断られます（NOT_PRESSED）。入力欄を離れた時・ドラッグや選択を変えた時の保存は、通る時と断られる時があるので頼らないでください'
 
 export function uiFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>, pkg: PackageFiles): Finding[] {
   const out: Finding[] = []

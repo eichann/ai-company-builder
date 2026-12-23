@@ -94,8 +94,8 @@ export const RUNS_NEED_UI_APP = 2
  */
 export const OUTSIDE_PAGE_NEEDS_UI_APP = 3
 /**
- * The bridge ops that change something, so need the person's press from `PRESS_NEEDS_UI_APP` on: a copy for the plugin
- * kit's practice company, which answers as the door does. The server's kinds decide (operation.ts `needsPress`), and
+ * The bridge ops that change something, so need the person's press from `PRESS_NEEDS_UI_APP` on: a copy for the app
+ * (it sends the mark only with these) and the plugin kit's practice company (it answers as the door does). The server's kinds decide (operation.ts `needsPress`), and
  * operations-contract.test.ts holds this list equal to them.
  */
 export const BRIDGE_OPS_NEEDING_PRESS = ['records.act', 'records.create', 'approvals.request', 'records.correct', 'records.undo', 'runs.start', 'records.request_ok'] as const

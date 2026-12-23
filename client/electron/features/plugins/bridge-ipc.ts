@@ -36,8 +36,10 @@ export interface PluginBridgeDeps {
   openExternal?: (url: string) => Promise<void>
   /** Milliseconds since some start (Date.now): one page a screen's plugin opens per `OUTSIDE_OPEN_GAP_MS`. */
   now?: () => number
-  /** A screen's run call (`runs.*`, features/plugin-steps/runs.ts): main answers it, asking the server's door itself. */
-  /** A run's op (`pressed`: the call arrived with the person's press, as the renderer's host judged it). */
+  /**
+   * A screen's run call (`runs.*`, features/plugin-steps/runs.ts): main answers it, asking the server's door itself.
+   * `pressed`: the call arrived with the person's press, as the renderer's host judged it.
+   */
   runs?: (companyId: string, plugin: PluginPackageRef, op: string, args: Record<string, unknown>, pressed: boolean) => Promise<PluginBridgeAnswer> | null
   /** A screen's `documents.read` (documents.ts): main reads the file on this PC, only one the server lists. */
   documents?: (companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsReadArgs) => Promise<PluginBridgeAnswer>

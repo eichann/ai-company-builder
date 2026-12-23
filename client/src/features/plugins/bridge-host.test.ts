@@ -297,10 +297,12 @@ test('ui.app 3 on: a call that arrives with the person\'s press is marked for ma
     pressed = true
     await ask(h.port, { id: 2, op: 'records.act', args: {} })
     await ask(h.port, { id: 3, op: 'runs.start', args: { recordId: REC, step: 'draft', requestId: 'req-00000001' } })
+    // A read right after the press carries no mark: a server from before the mark would refuse the field.
+    await ask(h.port, { id: 5, op: 'records.query', args: { type: 'deal' } })
     // The screen cannot say it was pressed: such a message is refused and goes nowhere.
     pressed = false
     assert.equal((await ask(h.port, { id: 4, op: 'records.act', args: {}, pressed: true }) as { error: { code: string } }).error.code, 'BAD_REQUEST')
-    assert.deepEqual(h.sent, [['records.act', false], ['records.act', true], ['runs.start', true]])
+    assert.deepEqual(h.sent, [['records.act', false], ['records.act', true], ['runs.start', true], ['records.query', false]])
   } finally {
     h.port.close()
     h.host.close()
@@ -344,7 +346,8 @@ test('ui.app 3 on: the app\'s ops that change something or take the person somew
     pressed = true
     assert.equal(await code(8, 'ui.open', { target: 'record', recordId: REC }), 'ok')
     assert.equal(await code(9, 'runs.answer', { runId: RUN, waitId: 'w1', choice: 'a' }), 'ok')
-    assert.deepEqual(h.sent.at(-1), ['runs.answer', true])
+    // Answered by the app itself (held back above without a press): no mark goes on.
+    assert.deepEqual(h.sent.at(-1), ['runs.answer', false])
     const refused = await ask(h.port, { id: 10, op: 'ui.open_mail', args: { recordId: MAIL } })
     assert.equal((refused as { ok: boolean }).ok, true)
   } finally {
