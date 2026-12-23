@@ -788,6 +788,9 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toEqual({ taskId, files: [{ path: '営業部/.personal/提案書/B社/提案書.md' }] })
     expect(services.pluginSteps.madeFiles(owner, deal, 'sample-sales')).toBeNull()
     expect(services.pluginSteps.madeFiles(member, deal, 'sample-flow')).toBeNull()
+    // The member's own consultation asks for any plugin's (段10: the AI proposes a paragraph of what the step made).
+    expect(services.pluginSteps.madeFiles(member, deal, null)).toEqual({ taskId, files: [{ path: '営業部/.personal/提案書/B社/提案書.md' }] })
+    expect(services.pluginSteps.madeFiles(owner, deal, null)).toBeNull()
     // A folder the member cannot read now: its path is left out, though the member made the link (Codex review).
     const at = new Date().toISOString()
     db.prepare("INSERT INTO scopes (id, company_id, path, kind, department_id, repo_id, created_at) VALUES ('ps-made', ?, '営業部/.personal/提案書', 'folder', NULL, 'ps-made-repo', ?)").run(CO, at)

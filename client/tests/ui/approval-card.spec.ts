@@ -36,7 +36,7 @@ test.describe('a press whose answer never came', () => {
   })
 
   for (const which of ['approval', 'job'] as const) {
-    const cardName = which === 'job' ? '定期の仕事の案' : '承認のお願い'
+    const cardName = which === 'job' ? '自動の仕事の案' : '承認のお願い'
     const pressName = which === 'job' ? 'これで管理者に出す' : '承認する'
     const query: Record<string, string> = which === 'job' ? { card: 'job' } : {}
 
@@ -103,6 +103,46 @@ test('the approver sees the change, basis, precedents and materials; 「承認�
   await expect(card).toContainText('承認されました。HubSpot の金額も 1,500,000 になりました')
   await expect(card.getByRole('button', { name: '承認する', exact: true })).toHaveCount(0)
   for (const word of ['ハッシュ', 'プラグイン', '型', 'オントロジー', 'sha256']) await expect(card).not.toContainText(word)
+  expectNoPageErrors(state)
+})
+
+// 承認疲れを減らす (owner 2026-12-23): what the approver must look at is on top — what the rule asking the OK speaks of,
+// money with its difference, the state in words — with the rule's own words; a field the rule speaks of that does not
+// change shows its value; the other changes fold under one line and open to all of them. Approving sends the same hash.
+test('an OK for an action: the rule\'s field, money and the state on top with the rule\'s words; the rest folded, all there', async ({ page }) => {
+  const state = await openPreview(page, 'approval-card', { kind: 'ok' })
+  const card = page.getByRole('group', { name: '承認のお願い' })
+  const top = card.getByRole('list', { name: '変える項目' }).getByRole('listitem')
+  await expect(top).toHaveCount(3)
+  await expect(top.nth(0)).toContainText('割引')
+  await expect(top.nth(0)).toContainText('18')
+  await expect(top.nth(1)).toContainText('金額')
+  await expect(top.nth(1)).toContainText('−150,000円')
+  await expect(top.nth(2)).toContainText('状態')
+  await expect(top.nth(2)).toContainText('進めている')
+  await expect(top.nth(2)).toContainText('受注')
+  await expect(card).not.toContainText('open')
+  await expect(card.getByRole('list', { name: 'OK が要る理由' })).toHaveText('割引が 15% を超えるので、営業の責任者の OK が要ります')
+  await expect(card.getByRole('list', { name: '変わらない項目' })).toHaveText('区分：大企業（変わりません）')
+  const rest = card.getByRole('list', { name: 'ほかに変わる項目' })
+  await expect(rest).toBeHidden()
+  await card.getByText('ほかに変わる項目（2 件）').click()
+  await expect(rest.getByRole('listitem')).toHaveCount(2)
+  await expect(rest).toContainText('契約書を送る')
+  await expect(rest).toContainText('先方の稟議は来週')
+  await card.getByRole('button', { name: '承認する', exact: true }).click()
+  await expect(page.locator('#sent')).toHaveText(JSON.stringify({ hash: `sha256:${'9c1e'.repeat(16)}`, reason: '先方が対象を広げたいと言ったため' }))
+  expectNoPageErrors(state)
+})
+
+test('an OK whose rule was written otherwise since: no reason is told, it cannot be approved, and the card says so', async ({ page }) => {
+  const state = await openPreview(page, 'approval-card', { kind: 'ok', ruleChanged: '1' })
+  const card = page.getByRole('group', { name: '承認のお願い' })
+  await expect(card.getByRole('list', { name: 'OK が要る理由' })).toHaveCount(0)
+  await expect(card.getByRole('note')).toContainText('お願いの後で決まりが書き換わりました')
+  // The server would refuse it: the button cannot be pressed, and sending back stays.
+  await expect(card.getByRole('button', { name: '承認する', exact: true })).toBeDisabled()
+  await expect(card.getByRole('button', { name: '差し戻す', exact: true })).toBeEnabled()
   expectNoPageErrors(state)
 })
 

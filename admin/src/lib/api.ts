@@ -28,6 +28,7 @@ import {
   browserSkillRevokedSchema,
   browserSkillSchema,
   browserSkillsSchema,
+  browserBlockedHostsSchema,
   browserRecordingSchema,
   browserRecordingsSchema,
   agentStopSchema,
@@ -1027,6 +1028,21 @@ export const browserSkillsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals/revoke`, browserSkillRevokedSchema, { method: 'POST', body: { skill } }),
 }
 
+export type { BrowserBlockedHostItem, BrowserBlockedHostsView } from '../../../shared/types/browser-blocked-hosts'
+
+/**
+ * 「外部の読み込み先」 the members' windows refused, waiting for an owner / admin: ［追加する］ puts the host into that
+ * site's 「詳しい設定」 (a program's host also as 「プログラムも読み込む」), ［追加しない］ keeps it out for good.
+ */
+export const browserBlockedHostsApi = {
+  list: (companyId: string) => getData(`/api/companies/${enc(companyId)}/agent-browser/blocked-hosts`, browserBlockedHostsSchema),
+  /** `kind` as the row showed it: a host that became a program meanwhile is refused (its warning was not seen). */
+  decide: (companyId: string, body: { site: string; host: string; kind: 'script' | 'part'; add: boolean }) =>
+    getData(`/api/companies/${enc(companyId)}/agent-browser/blocked-hosts/decide`, browserBlockedHostsSchema, {
+      method: 'POST', body: { site: body.site, host: body.host, kind: body.kind, add: body.add },
+    }),
+}
+
 export const browserPeopleApi = {
   get: (companyId: string) => getData(`/api/companies/${enc(companyId)}/browser-site-grants`, browserSiteGrantsSchema),
   /** One person × one registered site: 使わない / 見るだけ / 変えてよい (the site's level caps it). */
@@ -1675,10 +1691,10 @@ export const pluginsApi = {
     getData(`${pluginPath(companyId, pluginId)}/step-settings/${enc(step)}`, pluginStepSkillsSchema, { method: 'PUT', body }),
   /** A business's steps started by a time (`when:`) and who runs each (null = nobody: it never runs). */
   stepJobs: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/step-jobs`, pluginStepJobsSchema),
-  /** Who runs a timed step (they accept it on 「定期の仕事」); the server refuses one who cannot see the business's records. */
+  /** Who runs a timed step (they accept it on 「自動の仕事」); the server refuses one who cannot see the business's records. */
   chooseStepJob: (companyId: string, pluginId: string, step: string, userId: string) =>
     getData(`${pluginPath(companyId, pluginId)}/step-jobs/${enc(step)}`, stepJobSchema, { method: 'PUT', body: { userId } }),
-  /** Nobody runs it any more (its 定期の仕事 is retired). */
+  /** Nobody runs it any more (its 自動の仕事 is retired). */
   clearStepJob: (companyId: string, pluginId: string, step: string) =>
     getData(`${pluginPath(companyId, pluginId)}/step-jobs/${enc(step)}`, stepJobClearedSchema, { method: 'DELETE' }),
 }
@@ -1802,7 +1818,7 @@ export const minutesApi = {
 }
 
 // ---------------------------------------------------------------------------
-// 「定期の仕事」 (jobs.md "The screens", PR 4): owners/admins create, edit, approve, pause and stop the
+// 「自動の仕事」 (jobs.md "The screens", PR 4): owners/admins create, edit, approve, pause and stop the
 // company's scheduled jobs; each job's occurrences. Shapes from shared/types/jobs.ts; the definition
 // is shared/core/jobs.ts's (the server parses it again, strictly).
 // ---------------------------------------------------------------------------

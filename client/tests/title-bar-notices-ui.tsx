@@ -83,7 +83,7 @@ if (new URLSearchParams(location.search).get('undo') === 'turn') {
 }
 if (new URLSearchParams(location.search).get('stop') === '1') {
   state = { ...state, notices: { ...state.notices, unread: state.notices.unread + 1, items: [
-    { id: 'n-stop', kind: 'job_failed', recordId: '', recordType: '', recordTitle: '', version: 0, text: '定期の仕事「朝の問い合わせまとめ」の今日の回が、うまくできませんでした', createdAt: recent(15), read: false },
+    { id: 'n-stop', kind: 'job_failed', recordId: '', recordType: '', recordTitle: '', version: 0, text: '自動の仕事「朝の問い合わせまとめ」の今日の回が、うまくできませんでした', createdAt: recent(15), read: false },
     ...state.notices.items,
   ] } }
 }
@@ -124,7 +124,7 @@ function Preview() {
   const inbox = useInboxSlot({
     companyId: 'co-preview', notices, meetings, features, newsSince: '2026-01-01T00:00:00.000Z',
     onOpenRecord: id => setOpened(`record ${id}`), onOpenTasks: () => setOpened('task list'), onOpenJobs: () => setOpened('jobs'),
-    renderApprovalCard: id => <p>承認のカード {id}</p>, renderMailDraft: id => <p>メールのカード {id}</p>,
+    renderApprovalCard: id => <p>承認のカード {id}</p>, renderJobAccept: () => <p>自動の仕事の引き受け</p>, renderMailDraft: id => <p>メールのカード {id}</p>,
     destinations: { chosen: () => place, listShown: true, select: setPlace,
       cardTab: { open: cardOpen, shown: cardOpen, show: () => setCardOpen(true), close: () => setCardOpen(false) } },
   })

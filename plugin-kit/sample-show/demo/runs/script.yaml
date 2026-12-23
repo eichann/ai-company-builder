@@ -1,0 +1,23 @@
+# ④ 台本: AI が質問の流れと想定台本を作る。出演者に送るのは本体の確かめの窓で担当が押す（タップ3）。
+label: 台本を書く
+events:
+  - activity: 企画メモと出演者の情報を読み直しています
+    icon: read
+    pause: 600
+  - activity: 質問の流れを組み立てています
+    icon: think
+  - show: { shape: script_outline, title: 質問の流れ, data: script-outline.json }
+  - deliverable: { form: document, title: 想定台本（第12回）, lines: [オープニング（3分）：今週のニュースを一言で, 第1部（10分）：何が始まったのか, 第2部（10分）：うまくいく人・いかない人, 第3部（5分）：これからどうなるか, エンディング（2分）：視聴者への問いかけ] }
+  - confirm: { action: send, title: この台本で出演者に送る }
+    sheet:
+      to: "{{guest_email}}"                      # {{欄}} は、その記録の欄の今の値（本体は自分の下書きを読み直して出す）
+      subject: 収録の台本をお送りします（第12回）
+      body: "{{guest}} 様　いつもお世話になっております。番組づくり（見本）の星野です。収録で使う想定台本をお送りします。質問の順番は当日変わることがあります。気になるところがあれば、収録の前日までにお知らせください。"
+      attachments: [想定台本（第12回）.pdf]
+    then:
+      sent:
+        - act: { action: send_script }
+        - run_done: 台本を送りました。あとは収録の日を待つだけです
+      discarded:
+        - said_ai: 送らずに止めました。台本を直してから、もう一度始めてください。
+        - run_done

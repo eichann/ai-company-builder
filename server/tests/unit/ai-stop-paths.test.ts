@@ -107,9 +107,9 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
   const FILE_WRITES: Record<string, { path: AiStopPath; writes: number; askedIn?: string }> = {
     'services/google-drive.ts': { path: 'drive-put', writes: 3 },          // keep the replaced revision, a new revision, a new file (all behind the put's fence)
     'services/google-relay.ts': { path: 'google-relay-write', writes: 1 }, // the relayed call (its method is the script's)
-    // A sheet copy's write (and the tab's read, a POST) only builds the call: it leaves through the relay's `coreCall`,
-    // which asks (composition wires `call` to it; a person's copy is not stopped, an AI's is).
-    'adapters/google-sheet-cells.ts': { path: 'google-relay-write', writes: 2, askedIn: 'services/google-relay.ts' },
+    // A sheet copy's write, adding ACB's tab (and the tab's read, a POST) only build the call: it leaves through the
+    // relay's `coreCall`, which asks (composition wires `call` to it; a person's copy is not stopped, an AI's is).
+    'adapters/google-sheet-cells.ts': { path: 'google-relay-write', writes: 3, askedIn: 'services/google-relay.ts' },
   }
   const FILE_API = /\bapi\s*:\s*(?:['"`](?:drive|docs|sheets|slides)['"`]|w\.api\b)|\/upload\/drive\/|\/drive\/v\d\/|\/v\d\/spreadsheets|\/v\d\/documents|\/v\d\/presentations/
   const WRITE_METHOD = /\bmethod\s*:\s*(?:['"`](?:POST|PUT|PATCH|DELETE)['"`]|(?!['"`])[\w.$]+)|[{,]\s*method\s*(?=[,}])/g
@@ -166,6 +166,7 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
     'services/plugins/plugin-operation-approvals.ts': 10, // plugin-operation: the wrapper, at the start, after the account and the read, after each send (create of a record, attached create, update)
     'services/plugin-operation-checks.ts': 3,    // plugin-operation: precheck before every send, both entrances
     'services/record-ai-tokens.ts': 1,     // consultation-token
+    'services/jobs.ts': 1,                 // unattended-run: 「自動の仕事」's 準備の答え says 'ai-stopped' exactly when the claim refuses (a read, not a gate)
     'services/jobs/cloud-dispatch.ts': 2,  // cloud-run: an occurrence (`mayGo`) and a 任せた仕事 (`workRefusal`) are never handed to a stopped member's runner
     'services/jobs/cloud-handover.ts': 2,
     'services/jobs/cloud-runner-connection.ts': 1, // cloud-run: a stopped member gets no page to connect their runner  // cloud-handover (the PC's ［クラウドで続ける］), job-step (the PC's run confirms a step)

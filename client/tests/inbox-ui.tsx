@@ -97,7 +97,7 @@ let state: NoticesState = MANUAL ? manualState : {
   notices: {
     available: true, unread: 5,
     items: [
-      note('n-stop', 'job_failed', '', '', '', '定期の仕事「朝の問い合わせまとめ」の 11/22 の回が、うまくできませんでした', at(0, 8)),
+      note('n-stop', 'job_failed', '', '', '', '自動の仕事「朝の問い合わせまとめ」の 11/22 の回が、うまくできませんでした', at(0, 8)),
       note('n-asked', 'asked', 'task-asked0001', 'task', '見積書を作る', '佐藤さんから「見積書を作る」を頼まれました', at(0, 9)),
       note('n-done', 'request_done', 'task-done0001', 'task', '見積書の確認', '佐藤さんが「見積書の確認」を完了にしました', at(1, 10)),
       note('n-due', 'due_changed', 'task-due00001', 'task', '請求書', '佐藤さんが「請求書」の期限を11月28日に変えました', at(2, 11)),
@@ -389,6 +389,7 @@ function Preview() {
     // The manual's fixed clock (2026-11-20) is before the inbox's first day: its notices count as 新着 here.
     newsSince: '2026-01-01T00:00:00.000Z',
     onOpenRecord: id => setOpened(`record ${id}`), onOpenTasks: () => setOpened('task list'), onOpenJobs: () => setOpened('jobs'),
+    renderJobAccept: () => <p>自動の仕事の引き受け</p>,
     renderApprovalCard: (id, onDone) => <ApprovalCard key={id} card={{ id: `card-${id}`, companyId: 'co-preview', conversationId: null, approvalId: id, origin: 'shown', at: '' }} onDone={onDone} />,
     // `?contact=draft`: the draft opened from the contact's card is a stand-in whose ［（見本）送った］ is the real card's sent
     // `onDone` (this page reads no draft): what the inbox does after it is the real slot's.

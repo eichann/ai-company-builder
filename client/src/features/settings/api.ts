@@ -299,7 +299,7 @@ export function setMeetingAutoReadSetting(companyId: string, mode: MeetingAutoRe
   return port.setMeetingAutoRead(companyId, mode)
 }
 
-/** 「AI から定期の仕事を提案してもらう」: this PC's own setting for the member in this company. */
+/** 「AI から自動の仕事を提案してもらう」: this PC's own setting for the member in this company. */
 export type JobRepeatAskPort = ElectronPort<'getJobRepeatAsk' | 'setJobRepeatAsk'>
 
 export function getJobRepeatAsk(companyId: string, port: JobRepeatAskPort = window.electronAPI) {
@@ -312,7 +312,7 @@ export function setJobRepeatAsk(companyId: string, on: boolean, port: JobRepeatA
 
 /** 「ブラウザ操作」: the sites the member may open now, and hearing that they changed. */
 export type BrowserSiteReads = ElectronPort<'getBrowserSites' | 'onBrowserChanged'>
-/** 「開いてログイン」 and 「ログインを消す」: a window on this computer and the site's login kept there. */
+/** 「開いてログインする」 and 「ログインを消す」: a window on this computer and the site's login kept there. */
 export type BrowserSiteActions = ElectronPort<'openBrowserSite' | 'clearBrowserLogin'>
 
 export function getBrowserSites(companyId: string, reads: BrowserSiteReads = window.electronAPI) {

@@ -18,6 +18,7 @@
  * - **The AI's words** (`BROWSER_WRITE_WORDS`): fixed sentences; never a site's value, a plan's value or a result's detail.
  */
 import type { BrowserCard } from '../../shared/core/browser-card'
+import { BROWSER_PROMISE_LIMITS } from '../../shared/core/browser-run-promise'
 import type { BrowserMap } from '../../shared/core/browser-map'
 import type { BrowserOpenedLine } from '../../shared/core/browser-opened'
 import type { BrowserLineWrite } from '../../shared/core/browser-write-line'
@@ -379,10 +380,30 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   // A question about the promise only in its exact shape (else left off: the write then waits until the card's time).
   const a = x.ask as Record<string, unknown> | undefined
   const ask = a && typeof a === 'object' && Object.keys(a).length === 2 && isStrMax(a.line, 300) && strList(a.items, 50) ? { line: a.line, items: [...a.items] } : null
+  // The person's press (a write sent from ACB) only in its exact shape (else left off: nothing can be pressed, the write
+  // waits until the card's time and is not sent). Without this the card never shows its ［申請する］.
+  const press = readPress(x.press)
   return {
     title: x.title, siteLabel: x.siteLabel, phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
-    ...(ask ? { ask } : {}),
+    ...(ask ? { ask } : {}), ...(press ? { press } : {}),
   }
+}
+
+/** A write card's press as main sends it: its registration's number, the write's line, the verb and the rows as sent. */
+function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {
+  if (!v || typeof v !== 'object') return null
+  const p = v as Record<string, unknown>
+  if (!Number.isSafeInteger(p.seq) || (p.seq as number) < 1 || !isStrMax(p.line, 400) || !isStrMax(p.verb, 40) || p.verb === '') return null
+  // As many rows as main can make (the target's open address parts plus the checked fields; none for a write whose every
+  // part is fixed), each value as long as the held body allows: the card shows the write whole, never cut.
+  if (!Array.isArray(p.items) || p.items.length > BROWSER_PROMISE_LIMITS.checkFields + 16) return null
+  const items: Array<{ label: string; value: string; byAi: boolean }> = []
+  for (const raw of p.items) {
+    const i = raw as Record<string, unknown>
+    if (!i || typeof i !== 'object' || !isStrMax(i.label, 200) || !isStrMax(i.value, 1024 * 1024) || typeof i.byAi !== 'boolean') return null
+    items.push({ label: i.label, value: i.value, byAi: i.byAi })
+  }
+  return { seq: p.seq as number, line: p.line, verb: p.verb, items }
 }

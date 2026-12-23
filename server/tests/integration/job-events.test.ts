@@ -1,6 +1,6 @@
 /**
- * Integration Test: event-triggered jobs (出来事で動く定期の仕事, stage 4a, jobs.md "Event-triggered jobs"; owner memo
- * 「出来事で動く定期の仕事」 §4 「4a の試験」 and §12; the watched-record narrowing of 2026-11-18). No AI runs anywhere here.
+ * Integration Test: event-triggered jobs (出来事で動く自動の仕事, stage 4a, jobs.md "Event-triggered jobs"; owner memo
+ * 「出来事で動く自動の仕事」 §4 「4a の試験」 and §12; the watched-record narrowing of 2026-11-18). No AI runs anywhere here.
  *
  * Guards (each mutation-checked, listed in jobs.md):
  * - the one watched record only (its start record, then — `followMadeTask` — the やること an occurrence made), never
@@ -1588,7 +1588,7 @@ describe('a chain that stays stopped: one reminder to the responsible person', (
     tick()
     reminded('u-alice', job)
     expect(pushed).toEqual([['u-alice']])
-    expect(bell(alice())).toEqual([{ read: false, text: '定期の仕事「次のやること」は11月18日から止まったままです（一時停止している間に完了したため、止まりました）。次に見張るやることを選び直してください' }])
+    expect(bell(alice())).toEqual([{ read: false, text: '自動の仕事「次のやること」は11月18日から止まったままです（一時停止している間に完了したため、止まりました）。次に見張るやることを選び直してください' }])
     // The creator (told as creator) and anyone else: untouched.
     unreminded('u-owner', job)
     expect(bell(owner())).toEqual([{ read: true, text: expect.stringContaining('が止まっています') }])
@@ -1647,7 +1647,7 @@ describe('a chain that stays stopped: one reminder to the responsible person', (
     expect(pushed).toEqual([])
   })
 
-  it('nothing under the company\'s 「定期の仕事をすべて止める」', async () => {
+  it('nothing under the company\'s 「自動の仕事をすべて止める」', async () => {
     const { job } = await stoppedJob('会社ごと止めた')
     ok(jobs.setStopped(owner(), { stopped: true }))
     nowMs += CHAIN_STOP_REMIND_AFTER_MS

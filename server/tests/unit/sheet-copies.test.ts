@@ -44,7 +44,11 @@ let record: { type: string; title: string; version: number; fields: Record<strin
 let everyone: boolean
 let actorReads: boolean
 let callers: Array<{ userId: string; ai: boolean }>
+/** Who each read and write of the tab was made as. */
+let io: Array<{ userId: string; ai: boolean }>
 let runHolds: boolean
+let keeper: boolean
+let clockMs: number
 let runState: { generation: number; state: string }
 let depsNow: SheetCopyDeps
 let pluginOn: boolean
@@ -61,9 +65,10 @@ function fakeCells(): SheetCells {
       duringAudience?.()
       return audienceAnswer ?? { ok: true, verdict, groups: [] }
     },
-    async readCells() { calls.read++; return readAnswer ?? { ok: true, rows: tab ? tab.rows.map(r => [...r]) : null } },
-    async writeCells(_c, _id, tabId, rows, beforeSend) {
+    async readCells(c) { calls.read++; io.push({ userId: c.userId, ai: c.ai }); return readAnswer ?? { ok: true, rows: tab ? tab.rows.map(r => [...r]) : null } },
+    async writeCells(c, _id, tabId, rows, beforeSend) {
       expect(tabId).toBe(TAB)
+      io.push({ userId: c.userId, ai: c.ai })
       duringWrite?.()
       if (!beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
       calls.write++
@@ -106,6 +111,8 @@ beforeEach(() => {
   duringWrite = null
   duringAudience = null
   runHolds = true
+  keeper = true
+  clockMs = Date.parse(TS)
   runState = { generation: 2, state: 'running' }
   pluginOn = true
   audienceAnswer = null
@@ -114,16 +121,18 @@ beforeEach(() => {
   actorReads = true
   readAnswer = null
   callers = []
+  io = []
   seenGroups = []
   const deps: SheetCopyDeps = {
     companyData: source,
     cells: fakeCells(),
-    clock: { now: () => TS, nowMs: () => Date.parse(TS) },
+    clock: { now: () => new Date(clockMs).toISOString(), nowMs: () => clockMs },
     ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID() },
     sheetsFor: (_co, type) => (type === 'deal' && pluginOn ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF }] : []),
     recordNow: () => (record ? { ...record, fields: { ...record.fields } } : null),
     everyoneReads: () => everyone,
     actorReads: () => actorReads,
+    keepsSheets: (_co, userId) => keeper && userId === 'u-admin',
     runNow: (_co, id) => (id === 'run-1' ? { userId: 'u-sato', generation: runState.generation, state: runHolds ? runState.state : 'waiting_person', claimExpiresAt: '2099-01-01T00:00:00.000Z' } : null),
   }
   depsNow = deps
@@ -496,6 +505,307 @@ describe('copying a record into ACB\'s own tab', () => {
   })
 })
 
+describe('a copy cut off by a stop is made by the next sweep', () => {
+  const wanted = (over: Partial<{ actorKind: 'human' | 'ai'; actorId: string; runId: string | null; recordId: string; cause: string; version: number }> = {}) => {
+    const d = source.forCompany(CO).sheetCopies.liveDestination('sales', 'forecast')!
+    expect(source.forCompany(CO).sheetCopies.insertCopy({
+      id: `want-${Math.random().toString(36).slice(2)}`, destinationId: d.id, recordId: over.recordId ?? 'rec-1', recordVersion: over.version ?? 3, state: 'pending', reason: null,
+      cause: over.cause ?? 'correct', actorKind: over.actorKind ?? 'human', actorId: over.actorId ?? 'u-sato', runId: over.runId ?? null,
+      rowNumber: null, written: null, createdAt: new Date(clockMs).toISOString(), settledAt: null,
+    })).toBe(true)
+  }
+
+  it('the wanted copy is written down before anything is awaited', () => {
+    approve()
+    service.follow(CO, { recordId: 'rec-1', version: 3, action: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, via: null } as never)
+    // Synchronously, before the copy itself runs: what a restart now would leave behind.
+    expect(copies()).toMatchObject([{ state: 'pending', actorId: 'u-sato', cause: 'correct', recordVersion: 3 }])
+  })
+
+  it('a later change\'s wanted copy settles an earlier one not sent yet: a stop never sends the later values as the earlier person', async () => {
+    approve()
+    wanted({ actorId: 'u-sato', version: 3 })
+    record = { ...record!, version: 4 }
+    service.follow(CO, { recordId: 'rec-1', version: 4, action: 'correct', actorKind: 'human', actorId: 'u-suzuki', runId: null, via: null } as never)
+    expect(copies().find(c => c.actorId === 'u-sato')).toMatchObject({ state: 'refused', reason: 'superseded' })
+    expect(copies().find(c => c.state === 'pending')).toMatchObject({ actorId: 'u-suzuki', recordVersion: 4 })
+  })
+
+  it('one whose record changed since is not made (as that person, with values they did not write)', async () => {
+    approve()
+    wanted({ version: 3 })
+    record = { ...record!, version: 4 }
+    clockMs += 3 * 60_000
+    await service.sweep(CO)
+    expect(calls.write).toBe(0)
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'superseded' })
+  })
+
+  it('an emptying a stop cut off is never made into a copy of the values', async () => {
+    approve()
+    wanted({ actorId: 'u-admin', cause: 'sweep' })
+    clockMs += 3 * 60_000
+    await service.sweep(CO)
+    expect(calls.write).toBe(0)
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'superseded', cause: 'sweep' })
+  })
+
+  it('one is made into its own place only: not into a place approved after it ended', async () => {
+    const d = approve()
+    wanted()
+    source.forCompany(CO).sheetCopies.endDestination(d.id, 'u-admin', 'admin', TS)
+    approve()
+    clockMs += 3 * 60_000
+    await service.sweep(CO)
+    expect(calls.write).toBe(0)
+    expect(copies().find(c => c.destinationId === d.id)).toMatchObject({ state: 'refused', reason: 'approval-ended' })
+  })
+
+  it('one left by a stop (a pending control record no process works on) is made as its actor, a few minutes later', async () => {
+    approve()
+    wanted()
+    // Too fresh: it may still be on its way in this process.
+    expect(await service.sweep(CO)).toBe(0)
+    expect(calls.write).toBe(0)
+    clockMs += 3 * 60_000
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ state: 'applied', actorId: 'u-sato' })
+    expect(tab!.rows[1]).toEqual(['rec-1', '架空商事の研修', 'B', 1200000])
+  })
+
+  it('an AI run\'s is not made (its turn at that time is not known); one whose record went away is settled, not tried every run', async () => {
+    approve()
+    wanted({ actorKind: 'ai', runId: 'run-1' })
+    clockMs += 3 * 60_000
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'run-ended' })
+    expect(calls.write).toBe(0)
+    record = null
+    wanted({ recordId: 'rec-1' })
+    clockMs += 3 * 60_000
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'superseded' })
+  })
+})
+
+describe('emptying the rows of records that no longer go to everyone (sweep)', () => {
+  it('a place whose approval ended is still emptied, as its approver (its rows stay in the file)', async () => {
+    const d = approve()
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    source.forCompany(CO).sheetCopies.endDestination(d.id, 'u-admin', 'audience-outside', TS)
+    everyone = false
+    io = []
+    expect(await service.sweep(CO)).toBe(1)
+    expect(tab!.rows[1]).toEqual(['rec-1', '', '', ''])
+    expect(io.every(c => c.userId === 'u-admin' && !c.ai)).toBe(true)
+  })
+
+  it('the wait between tries holds however many copies the record has elsewhere', async () => {
+    const d = approve()
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    source.forCompany(CO).sheetCopies.endDestination(d.id, 'u-admin', 'admin', TS)
+    const other = approve()
+    const r = source.forCompany(CO).sheetCopies
+    for (let i = 0; i < 30; i++) {
+      r.insertCopy({ id: `else-${i}`, destinationId: other.id, recordId: 'rec-1', recordVersion: 3, state: 'refused', reason: 'superseded', cause: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, rowNumber: null, written: null, createdAt: new Date(clockMs + 1000 + i).toISOString(), settledAt: TS })
+    }
+    everyone = false
+    writeAnswer = { ok: false, kind: 'refused', reason: 'http-403' }
+    await service.sweep(CO)
+    const n = r.copiesOf('rec-1', 500).length
+    clockMs += 5 * 60_000
+    await service.sweep(CO)
+    expect(r.copiesOf('rec-1', 500)).toHaveLength(n)
+  })
+
+  it('an approver who is no longer an admin: nothing is sent and the control records do not grow every run', async () => {
+    approve()
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    everyone = false; keeper = false
+    expect(await service.sweep(CO)).toBe(0)
+    const n = copies().length
+    for (let i = 0; i < 3; i++) { clockMs += 2 * 60 * 60_000; expect(await service.sweep(CO)).toBe(0) }
+    expect(copies()).toHaveLength(n)
+    expect(calls.write).toBe(1)
+  })
+
+  // A record copied while everyone read it, then narrowed by something that writes no change of its own.
+  async function copiedThenNarrowed() {
+    approve()
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    calls = { audience: 0, read: 0, write: 0 }; callers = []; io = []; written = []
+  }
+  const row1 = () => tab!.rows.find(r => r[0] === 'rec-1')
+
+  it('a record whose readers narrowed is emptied (its id kept), as the approving admin, nothing of it sent and no audience asked', async () => {
+    await copiedThenNarrowed()
+    everyone = false
+    expect(await service.sweep(CO)).toBe(1)
+    expect(row1()).toEqual(['rec-1', '', '', ''])
+    expect(calls).toMatchObject({ audience: 0, read: 1, write: 1 })
+    expect(io).toEqual([{ userId: 'u-admin', ai: false }, { userId: 'u-admin', ai: false }])
+    expect(copies()[0]).toMatchObject({ state: 'applied', reason: 'cleared', cause: 'sweep', actorKind: 'human', actorId: 'u-admin' })
+  })
+
+  it('a removed record is emptied too; one already emptied is not looked for again', async () => {
+    await copiedThenNarrowed()
+    record = null
+    expect(await service.sweep(CO)).toBe(1)
+    expect(row1()).toEqual(['rec-1', '', '', ''])
+    calls = { audience: 0, read: 0, write: 0 }
+    expect(await service.sweep(CO)).toBe(0)
+    expect(calls).toEqual({ audience: 0, read: 0, write: 0 })
+  })
+
+  it('records everyone still reads are not touched: no call leaves', async () => {
+    await copiedThenNarrowed()
+    expect(await service.sweep(CO)).toBe(0)
+    expect(calls).toEqual({ audience: 0, read: 0, write: 0 })
+  })
+
+  it('an admin who no longer keeps it: nothing sent, the reason kept, and the next sweep tries again', async () => {
+    await copiedThenNarrowed()
+    everyone = false; keeper = false
+    expect(await service.sweep(CO)).toBe(0)
+    expect(calls).toEqual({ audience: 0, read: 0, write: 0 })
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'keeper-gone' })
+    keeper = true
+    expect(await service.sweep(CO)).toBe(1)
+    expect(row1()).toEqual(['rec-1', '', '', ''])
+  })
+
+  it('the sweep\'s own emptying whose answer was lost is sent again (a blank row is safe twice) and holds up nothing', async () => {
+    await copiedThenNarrowed()
+    everyone = false
+    writeAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    expect(await service.sweep(CO)).toBe(0)
+    expect(copies()[0]).toMatchObject({ state: 'unknown', cause: 'sweep' })
+    writeAnswer = { ok: true }
+    expect(await service.sweep(CO)).toBe(1)
+    expect(copies()[0]).toMatchObject({ state: 'applied', reason: 'cleared' })
+    expect(copies()[1]).toMatchObject({ state: 'refused', reason: 'superseded' })
+    everyone = true
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+  })
+
+  it('a copy a stop left mid-send is brought to a person while its row is emptied; the row is not tried again within the hour', async () => {
+    const d = approve()
+    source.forCompany(CO).sheetCopies.insertCopy({ id: 'mid', destinationId: d.id, recordId: 'rec-1', recordVersion: 3, state: 'sending', reason: null, cause: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, rowNumber: 1, written: '[]', createdAt: TS, settledAt: null })
+    tab!.rows = [[...HEADER], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    everyone = false
+    readAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    expect(await service.sweep(CO)).toBe(0)
+    expect(copies()[0]).toMatchObject({ id: 'mid', state: 'unknown', reason: 'interrupted' })
+    readAnswer = null
+    calls = { audience: 0, read: 0, write: 0 }
+    expect(await service.sweep(CO)).toBe(0)
+    expect(calls.read).toBe(0)
+    clockMs += 60 * 60_000
+    expect(await service.sweep(CO)).toBe(1)
+    expect(row1()).toEqual(['rec-1', '', '', ''])
+  })
+
+  it('a copy waiting for a person is not settled by emptying: the row is emptied around it', async () => {
+    approve()
+    writeAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    expect((await copy())[0]).toMatchObject({ state: 'unknown' })
+    // The lost write had landed.
+    tab!.rows = [[...HEADER], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    writeAnswer = { ok: true }
+    everyone = false
+    expect(await service.sweep(CO)).toBe(1)
+    expect(row1()).toEqual(['rec-1', '', '', ''])
+    expect(copies()).toHaveLength(1)
+    expect(copies()[0]).toMatchObject({ state: 'unknown', cause: 'correct' })
+  })
+
+  it('a copy whose answer was lost keeps the record looked at, even after a sweep that could not empty it', async () => {
+    approve()
+    writeAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    expect((await copy())[0]).toMatchObject({ state: 'unknown' })
+    // The lost answer had in fact landed.
+    tab!.rows = [[...HEADER], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    writeAnswer = { ok: true }
+    everyone = false; keeper = false
+    expect(await service.sweep(CO)).toBe(0)
+    readAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    keeper = true
+    clockMs += 60 * 60_000
+    expect(await service.sweep(CO)).toBe(0)
+    readAnswer = null
+    clockMs += 60 * 60_000
+    expect(await service.sweep(CO)).toBe(1)
+    expect(row1()).toEqual(['rec-1', '', '', ''])
+  })
+
+  it('a value write whose answer was lost and that lands after its row was emptied is emptied again', async () => {
+    approve()
+    writeAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    expect((await copy())[0]).toMatchObject({ state: 'unknown' })
+    writeAnswer = { ok: true }
+    everyone = false
+    // The row is not there yet: nothing to write, and the lost copy still waits for a person.
+    expect(await service.sweep(CO)).toBe(0)
+    expect(calls.write).toBe(1)
+    expect(copies()[0]).toMatchObject({ state: 'unknown' })
+    // Then the lost write lands; it is looked at again within the hour's wait.
+    tab!.rows = [[...HEADER], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    clockMs += 60 * 60_000
+    expect(await service.sweep(CO)).toBe(1)
+    expect(row1()).toEqual(['rec-1', '', '', ''])
+  })
+
+  it('every row is reached however many there are: a sweep goes on from where the last one stopped', async () => {
+    const d = approve()
+    const repo = source.forCompany(CO).sheetCopies
+    // 2500 records copied before (more than one sweep looks at); the narrowed one sorts last.
+    for (let i = 0; i < 2500; i++) {
+      const recordId = i === 2499 ? 'rec-1' : `rec-0${String(i).padStart(5, '0')}`
+      repo.insertCopy({ id: `c-${i}`, destinationId: d.id, recordId, recordVersion: 3, state: 'applied', reason: null, cause: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, rowNumber: i + 1, written: '[]', createdAt: TS, settledAt: TS })
+    }
+    tab!.rows = [[...HEADER], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    const reads = depsNow.everyoneReads
+    depsNow.everyoneReads = (co, id) => (id === 'rec-1' ? false : reads(co, id))
+    expect(await service.sweep(CO)).toBe(0)
+    expect(await service.sweep(CO)).toBe(1)
+    expect(row1()).toEqual(['rec-1', '', '', ''])
+  })
+
+  it('a record read by everyone again before the send is not emptied', async () => {
+    await copiedThenNarrowed()
+    everyone = false
+    duringWrite = () => { everyone = true }
+    expect(await service.sweep(CO)).toBe(0)
+    expect(row1()).toEqual(['rec-1', '架空商事の研修', 'B', 1200000])
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'reads-again' })
+  })
+
+  it('a tab someone changed is not written; a narrowed record whose row is already blank is settled without a write', async () => {
+    await copiedThenNarrowed()
+    everyone = false
+    tab!.rows[0] = ['x']
+    expect(await service.sweep(CO)).toBe(0)
+    expect(calls.write).toBe(0)
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'tab-changed' })
+    tab!.rows[0] = [...HEADER]
+    tab!.rows = tab!.rows.filter(r => r[0] !== 'rec-1')
+    // A failed try waits an hour before the sweep tries it again (the records do not grow every run).
+    expect(await service.sweep(CO)).toBe(0)
+    expect(copies()).toHaveLength(2)
+    clockMs += 60 * 60_000
+    expect(await service.sweep(CO)).toBe(0)
+    expect(calls.write).toBe(0)
+    expect(copies()[0]).toMatchObject({ state: 'unchanged', reason: 'cleared' })
+  })
+
+  it('composition sweeps after every change of who reads what and on the server clock', () => {
+    const src = readFileSync(resolve(__dirname, '../../src/composition.ts'), 'utf8')
+    expect(src).toMatch(/const trackReaderChange[^=]*= \(companyId, cause, write\) => \{\s*const r = holdingTickets\.track\(companyId, cause, write\)\s*sweepSheetsSoon\(companyId\)/)
+    expect(src).toMatch(/sheetSweep: companyId => sweepSheetsSoon\(companyId\)/)
+    expect(src).toMatch(/sweepSheets = companyId => sheetCopies\.sweep\(companyId\)/)
+  })
+})
+
 describe('the stored approvals and copies', () => {
   it('one live destination per tab of a file, whichever sheet', () => {
     approve()
@@ -534,8 +844,23 @@ describe('who reads the record (createSheetCopyReach)', () => {
       memberOf: (companyId, userId) => (members.some(m => m.user_id === userId) ? { companyId, userId, role: 'owner' } : null),
     })
   }
+  const ROOT = { id: 'root', path: '', kind: 'company', departmentId: null, repoId: null, rules: [{ subjectType: 'everyone', subjectId: null, canRead: true, canWrite: true }] }
   it('a plain record everyone reads', () => {
-    expect(reach(ROW).everyoneReads(CO, 'rec-1')).toBe(true)
+    expect(reach(ROW, undefined, [ROOT]).everyoneReads(CO, 'rec-1')).toBe(true)
+  })
+
+  it('a record whose folder lets in only today\'s people is not read by everyone, even when they are everyone today', () => {
+    // 営業 is read by u-owner by name (and owners read all): everyone today, nobody who joins tomorrow.
+    const sales = { id: 'sales', path: '営業', kind: 'folder', departmentId: null, repoId: null, rules: [{ subjectType: 'user', subjectId: 'u-owner', canRead: true, canWrite: true }] }
+    const root = { ...ROOT, rules: [] }
+    expect(reach({ ...ROW, folder: '営業' }, undefined, [root, sales]).everyoneReads(CO, 'rec-1')).toBe(false)
+    // A folder whose rule is everyone's is.
+    expect(reach({ ...ROW, folder: '営業' }, undefined, [ROOT]).everyoneReads(CO, 'rec-1')).toBe(true)
+  })
+
+  it('a record placed in a private folder by its folder is never read by everyone', () => {
+    const priv = { id: 'scope-1', path: '経営', kind: 'folder', departmentId: null, repoId: 'repo-1', rules: [] }
+    expect(reach({ ...ROW, folder: '経営/案件' }, undefined, [ROOT, priv]).everyoneReads(CO, 'rec-1')).toBe(false)
   })
 
   it('someone no longer in the company does not read it (the member is read from access, not put together)', () => {

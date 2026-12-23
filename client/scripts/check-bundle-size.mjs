@@ -49,6 +49,9 @@
 // Within the same 3.53 MiB: the consultation's marks on a plugin screen (係 C2, +2.1 KB at start: the chat's reading of a
 // mark and the per-frame store; asked in PR #1473). Loading the reading lazily did not help: the same module is already
 // at start through the bridge's argument check (shared/plugin-bridge-ops.ts). The 50 KB growth guard stays.
+// 2026-12-23: main stood at 3,717,750 bytes (~16 KB over) after the 12-22/23 merges (approval cards, browser waiting
+// strip, job acceptance). Settings and the two Skill dialogs (new, copy) now load when opened (src/app/AppDialogs.tsx):
+// 3,537,717 bytes at start (settings is a ~157 KB lazy chunk). Budget unchanged.
 //
 // Usage: node scripts/check-bundle-size.mjs [distDir] [--budget-mib N] [--base baseDistDir] [--max-growth-kb N]
 import fs from 'node:fs'

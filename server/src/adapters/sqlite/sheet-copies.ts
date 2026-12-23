@@ -39,6 +39,34 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
     anyLive() {
       return conn.prepare('SELECT 1 FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL LIMIT 1').get(companyId) !== undefined
     },
+    allDestinations() {
+      return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
+    },
+    anyDestination() {
+      return conn.prepare('SELECT 1 FROM sheet_destinations WHERE company_id = ? LIMIT 1').get(companyId) !== undefined
+    },
+    stalePending(before, limit) {
+      return (conn.prepare(`SELECT ${C_COLUMNS} FROM sheet_copies WHERE company_id = ? AND state = 'pending' AND created_at < ? ORDER BY created_at, rowid LIMIT ?`)
+        .all(companyId, before, limit) as CRow[]).map(toCopy)
+    },
+    liveDestinations() {
+      return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
+    },
+    recordsInTab(destinationId, after, limit, uncertainSince) {
+      // "May have written": settled as written, or its cells were set to leave (whatever it ended as: a lost answer, a
+      // copy settled later by someone, a refusal after sending started). A copy that never got that far changes nothing.
+      return (conn.prepare(`
+        SELECT record_id FROM (
+          SELECT record_id, reason, ROW_NUMBER() OVER (PARTITION BY record_id ORDER BY created_at DESC, rowid DESC) AS n
+          FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND record_id > ?
+            AND (state IN ('applied', 'unchanged', 'checked') OR written IS NOT NULL)
+        ) WHERE n = 1 AND (reason IS NULL OR reason <> 'cleared')
+        UNION
+        SELECT DISTINCT record_id FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND record_id > ?
+          AND written IS NOT NULL AND state NOT IN ('applied', 'unchanged', 'checked') AND created_at >= ?
+        ORDER BY record_id LIMIT ?`)
+        .all(companyId, destinationId, after, companyId, destinationId, after, uncertainSince, limit) as Array<{ record_id: string }>).map(r => r.record_id)
+    },
     liveDestination(pluginId, sheet) {
       const r = conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND plugin_id = ? AND sheet = ? AND ended_at IS NULL`).get(companyId, pluginId, sheet) as DRow | undefined
       return r ? toDestination(r) : null
@@ -62,6 +90,11 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
         `INSERT INTO sheet_copies (${C_COLUMNS}, company_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(row.id, row.destinationId, row.recordId, row.recordVersion, row.state, row.reason, row.cause, row.actorKind, row.actorId, row.runId,
         row.rowNumber, row.written, row.createdAt, row.settledAt, companyId))
+    },
+    lastCopy(destinationId, recordId) {
+      const row = conn.prepare(`SELECT ${C_COLUMNS} FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND record_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+        .get(companyId, destinationId, recordId) as CRow | undefined
+      return row ? toCopy(row) : null
     },
     openCopy(destinationId, recordId) {
       const r = conn.prepare(

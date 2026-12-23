@@ -139,8 +139,10 @@ test('an operator that put its question in its stop reason (as every one did bef
 test('need-login asks for the window; any other stop asks nothing, its question dropped', async () => {
   const login = workWorld([step({ do: 'stop', why: 'need-login', unread: [], question: QUESTION })], null)
   const loginSaid = await login.work()
-  assert.deepEqual(login.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login' })
+  // A preview wrote nothing: the card goes on after the login (design memo 「ログインで止まったら続きから」 12-23).
+  assert.deepEqual(login.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login', resume: true })
   assert.equal(loginSaid.words.includes(WW.askedFooter), false)
+  assert.equal(loginSaid.words.includes(WW.loginFooter), true)
   for (const why of ['blocked', 'not-found']) {
     const w = workWorld([step({ do: 'stop', why, unread: [], question: QUESTION, reason: REASON })], null)
     const said = await w.work()

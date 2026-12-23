@@ -108,11 +108,11 @@ export interface BrowserOperatorImage {
 
 /** The page as the operator sees it: its address, title, visible text (bounded) and usable elements. */
 /**
- * Does the page ask for a sign-in? True when it has a password field: among its elements, or anywhere the page script found
- * one (`signIn`: beyond the elements' cap, hidden, in an open shadow root or a same-origin frame). The app then stops the
- * operator **before** the page's screen is taken (`need-login`), and the person signs in themselves in the window. A
- * machine check for pages with a password field only: a one-time-code or e-mail-first step without one still relies on
- * the operator's own `need-login`.
+ * Does the page ask for a sign-in? True when it has a password field among its elements, or the page script found a
+ * password or one-time-code field anywhere (`signIn`: beyond the elements' cap, hidden, in an open shadow root or a
+ * same-origin frame; a code field marked `one-time-code`, or a numeric or short field named or labelled as a code). The
+ * app then stops the operator **before** the page's screen is taken (`need-login`), and the person signs in themselves in
+ * the window. An e-mail-first step with neither still relies on the operator's own `need-login`.
  */
 export const browserPageAsksSignIn = (page: Pick<BrowserPageSnapshot, 'elements' | 'signIn'>): boolean =>
   page.signIn === true || page.elements.some(e => e.role === 'password')
@@ -131,8 +131,8 @@ export interface BrowserPageSnapshot {
   /** How many usable elements the page had beyond `elements` (the cap, after the priority order); absent when none. */
   omitted?: number
   /**
-   * The page has a password field somewhere, beyond the elements' cap too (hidden, in an open shadow root or a same-origin
-   * frame): a sign-in page (`browserPageAsksSignIn`). Absent: none found.
+   * The page has a password or one-time-code field somewhere, beyond the elements' cap too (hidden, in an open shadow root
+   * or a same-origin frame): a sign-in page (`browserPageAsksSignIn`). Absent: none found.
    */
   signIn?: true
   /**
@@ -323,6 +323,12 @@ export interface BrowserBrowseSurface {
   act(action: BrowserBrowseAction, signal: AbortSignal): Promise<BrowserActResult>
   /** The page settles again (the same rule as after an action: a moment, then until it stops loading, ≤ `settleMs`). */
   settled?(signal: AbortSignal): Promise<void>
+  /**
+   * Which account the site has signed in, as the content of the page's `<meta name="<meta>">` (a Skill's `account_marker`):
+   * a digest of it, never the value itself; null when the page has none or cannot be read. Optional: a surface without it
+   * cannot tell, and a run whose Skill declares a marker then sends nothing.
+   */
+  accountMarker?(meta: string): Promise<string | null>
   /** No frame the write gate does not see (as a run's `pageClean`). */
   pageClean(): boolean
   /** On a company account screen or moving there (as a run's `signingIn`): `enter` then refuses. */
@@ -778,3 +784,10 @@ export function browseCard(input: {
     notes: [C.note],
   }
 }
+
+/**
+ * The isolated-world script that reads a Skill's account marker: the content of the first `<meta name="<meta>">` in the
+ * page (the name is the approved declaration's, already a plain name), as a string; null when none, empty or too long.
+ */
+export const browserAccountMarkerScript = (meta: string): string =>
+  `(() => { for (const e of document.querySelectorAll('meta[name]')) { if (e.getAttribute('name') !== ${JSON.stringify(meta)}) continue; const c = e.getAttribute('content'); return typeof c === 'string' && c !== '' && c.length <= 512 ? c : null } return null })()`

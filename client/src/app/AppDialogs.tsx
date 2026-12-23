@@ -1,6 +1,4 @@
-import type { Dispatch, ReactNode, SetStateAction } from 'react'
-import { NewSkillWizard } from '../features/skills/components/NewSkillWizard'
-import { CopySkillModal } from '../features/skills/components/CopySkillModal'
+import { lazy, Suspense, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { FindPalette } from '../features/search/components/FindPalette'
 import { RECORDS_TABLE_PALETTE_ACTION } from '../features/records-table/entry'
 import { MANUAL_PALETTE_ACTION } from '../features/editor/manual'
@@ -11,7 +9,6 @@ import type { useTabTidying } from '../features/editor/hooks/useTabTidying'
 import { TabTidyingList } from '../features/editor/components/TabTidyingControls'
 import { TidyTabsSetting } from '../features/settings/components/TidyTabsSetting'
 import { BackupHistorySlideOver } from '../features/sync/components/BackupHistorySlideOver'
-import { SettingsPanel } from '../features/settings/components/SettingsPanel'
 import { ConnectToolsScreen } from '../features/settings/components/ConnectToolsScreen'
 import { SyncPreviewDialog } from '../features/sync/components/SyncPreviewDialog'
 import { SyncNotification } from '../features/sync/components/SyncNotification'
@@ -19,6 +16,11 @@ import type { useSkillsTab } from '../features/skills/hooks/useSkillsTab'
 import type { useSync } from '../features/sync/hooks/useSync'
 import type { DepartmentConfig } from '../types'
 import type { CompanyFeatures } from '../../../shared/core/features'
+
+// Opened on a press, so loaded then rather than at start (the startup JS has a budget: scripts/check-bundle-size.mjs).
+const NewSkillWizard = lazy(() => import('../features/skills/components/NewSkillWizard').then(m => ({ default: m.NewSkillWizard })))
+const CopySkillModal = lazy(() => import('../features/skills/components/CopySkillModal').then(m => ({ default: m.CopySkillModal })))
+const SettingsPanel = lazy(() => import('../features/settings/components/SettingsPanel').then(m => ({ default: m.SettingsPanel })))
 
 // 探す ⌘K finds 「片づけたタブ」 by these words too.
 const PALETTE_ACTIONS: PaletteAction[] = [{ id: 'tidiedTabs', title: '片づけたタブ', words: ['タブ', '片づけ', '片付け', 'かたづけ', 'tab'] }, RECORDS_TABLE_PALETTE_ACTION, MANUAL_PALETTE_ACTION]
@@ -76,6 +78,7 @@ export function AppDialogs(props: Props) {
   return (
     <>
         <TabTidyingList tidying={props.tidying} />
+        <Suspense fallback={null}>
         {/* New Skill Wizard Modal */}
         {skillsTab.wizardOpen && (
           <NewSkillWizard
@@ -96,6 +99,7 @@ export function AppDialogs(props: Props) {
             unsyncedFolders={unsyncedFolders}
           />
         )}
+        </Suspense>
 
         {/* 探す ⌘K / ⌘P: open anything by its name (mounted only while open, so it starts empty) */}
         {showFileSearch && (
@@ -128,6 +132,7 @@ export function AppDialogs(props: Props) {
 
         {/* Settings Panel Modal */}
         {showSettings && (
+          <Suspense fallback={null}>
           <SettingsPanel
             key={settingsFocus?.at ?? 'settings'}
             onClose={onCloseSettings}
@@ -135,6 +140,7 @@ export function AppDialogs(props: Props) {
             features={props.features}
             mineRows={<>{props.todayFolderSetting}<TidyTabsSetting on={props.tidying.dailyOn} onChange={props.tidying.setDailyTidy} /></>}
           />
+          </Suspense>
         )}
 
         {/* Backup History Slide Over */}
