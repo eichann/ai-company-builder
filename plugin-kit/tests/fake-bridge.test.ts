@@ -236,3 +236,18 @@ test('documents.read refuses, in the app\'s one answer, a path not listed for th
   assert.throws(() => b.madeFile('deal-000001', '営業部/提案書.md', 'x'), /\.personal/)
   assert.throws(() => b.madeFile('deal-000001', '.personal/提案書.pdf', 'x'), /\.personal/)
 })
+
+test('consult.open quotes the paragraph as it is now, only for the version the screen read; a rewritten file is DOCUMENT_CHANGED', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world, { sha256 })
+  b.madeFile('deal-000001', MADE, DOC)
+  const read = await b.onFrameMessage({ id: 1, op: 'documents.read', args: { recordId: 'deal-000001', path: MADE } }) as { data: { version: string; paragraphs: Array<{ id: string; text: string }> } }
+  const p = read.data.paragraphs[1]
+  const open = (id: number) => b.onFrameMessage({ id, op: 'consult.open', args: { recordId: 'deal-000001', path: MADE, version: read.data.version, paragraphId: p.id } })
+  assert.deepEqual(await open(2), { id: 2, ok: true, data: null })
+  assert.deepEqual(b.log.at(-1)?.opened, { target: 'consultation', recordId: 'deal-000001', quote: { source: '2027-01-12_たたき台.md', text: '先方の状況と課題' } })
+  // The consultation rewrote the file: the screen's version is not the file's any more.
+  b.madeFile('deal-000001', MADE, DOC.replace('進め方の日程', '進め方の日程（2月から）'))
+  assert.equal((await open(3) as { error?: { code: string } }).error?.code, 'DOCUMENT_CHANGED')
+})

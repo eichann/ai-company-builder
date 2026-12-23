@@ -41,7 +41,7 @@ export { validateTypeDefinition, FIELD_KINDS, ACTION_ACTORS, ACTION_VIA, interfa
 export { coreTypeDefinitions } from '../../shared/core/core-types'
 export { RECORD_ID_RE, isPersonalPath } from '../../shared/core/records'
 // A made document's paragraphs and version as the app's `documents.read` answers them (one rule; the hash handed in).
-export { DOCUMENT_MAX_BYTES, DOCUMENT_NOT_READ_TEXT, DOCUMENT_TEXT_KINDS, documentVersionWith, paragraphsWith, type DocumentAnswer, type Sha256Hex } from '../../client/shared/document-paragraphs'
+export { DOCUMENT_MAX_BYTES, DOCUMENT_NOT_READ_TEXT, DOCUMENT_TEXT_KINDS, consultOpenWith, documentVersionWith, paragraphsWith, type DocumentAnswer, type Sha256Hex } from '../../client/shared/document-paragraphs'
 export { parseYamlLite } from '../../shared/core/yaml-lite'
 export { TYPE_LAYER_WORDS, carriesPluginId } from '../../shared/core/plugin-declaration-rules'
 export { canonicalJson } from '../../shared/core/fixed-content'

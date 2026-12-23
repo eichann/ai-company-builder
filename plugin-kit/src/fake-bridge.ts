@@ -33,7 +33,7 @@ import {
 } from './contract'
 import type { Actor, ActPlan, Member, Outcome, Refusal, World } from './world'
 import { RUN_OPS, ledgerCause, parseRunOpArgs, type RunEvent, type RunOp } from './contract'
-import { DOCUMENT_MAX_BYTES, DOCUMENT_NOT_READ_TEXT, DOCUMENT_TEXT_KINDS, documentVersionWith, isPersonalPath, paragraphsWith, type DocumentAnswer, type Sha256Hex } from './contract'
+import { DOCUMENT_MAX_BYTES, DOCUMENT_NOT_READ_TEXT, DOCUMENT_TEXT_KINDS, consultOpenWith, documentVersionWith, isPersonalPath, paragraphsWith, type DocumentAnswer, type Sha256Hex } from './contract'
 import { FULL_ACCESS_ROLES, OUTSIDE_FALLBACK, type ApprovalStatusLine, type ChangesAnswer, type LinkedHeading, type OutsideWriteAnswer, type RecordHistoryAnswer, type RecordHistoryEntry, type RecordTrailEntry } from './contract'
 import type { RunPlayer } from './run-player'
 import type { ConsultChannel } from './demo-consult'
@@ -720,6 +720,15 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
       // (with a channel); with no one to keep them, unknown — as the app's host says it.
       if (c.op === 'consult.events') return { id: envelope.id, ...said(opts.consult ? consultCall(opts.consult, 'consult.events', { after: c.args.after, version: c.args.version }) : unknown(), c.op) }
       if (c.op === 'screen.context') return { id: envelope.id, ...said(opts.consult ? consultCall(opts.consult, 'screen.context', { ...(c.args.recordId !== null ? { recordId: c.args.recordId } : {}), ...(c.args.fields.length ? { fields: c.args.fields } : {}), ...(c.args.selected.length ? { selected: c.args.selected } : {}) }) : unknown(), c.op) }
+      // consult.open: the paragraph of the document as it is now, only for the version the screen showed (the app's rule).
+      if (c.op === 'consult.open') {
+        const answer = await consultOpenWith(c.args, {
+          call: async (_op, a) => readDocument(a as { recordId: string; path: string }),
+          open: target => { log.push({ at, op: c.op, ok: true, opened: target }); return { ok: true, data: null } },
+        })
+        if (!answer.ok) log.push({ at, op: c.op, ok: false, code: answer.error.code })
+        return { id: envelope.id, ...answer }
+      }
       log.push({ at, op: c.op, ok: true, opened: c.args })
       return { id: envelope.id, ok: true, data: null }
     }
