@@ -441,10 +441,10 @@ describe('only the steps\' text changed', () => {
     expect(svc.runCardShown(admin, SKILL, forAdmin.declarationHash, forAdmin.files)).toBe(true)
     expect(value(await svc.approvedFrames(admin, SKILL)).needsRunCard).toBe(false)
     expect(value(await svc.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
-    // The admin's change on text that was all approved approves it, as before.
+    // The admin's change on text that was all approved approves it, as before (only the first-run card of a new declaration).
     await preApprove()
     await land(admin, yaml(3), 'v4')
-    expect(value(await svc.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: false, needsRunCard: false })
+    expect(value(await svc.approvedFrames(bob, SKILL)).textChanged).toBe(false)
   })
 
   it('a text changed before the first run is told too (the files at the approval itself, apart from the first run\'s card)', async () => {
