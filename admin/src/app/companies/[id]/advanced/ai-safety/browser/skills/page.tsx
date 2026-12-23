@@ -131,7 +131,7 @@ export default function BrowserSkillsPage() {
                           </div>
                         )}
                         <DeclarationReads neverRead={s.neverRead} afterRead={s.afterRead} accountMarker={s.accountMarker} />
-                        {s.status !== 'invalid' && <SkillSteps companyId={companyId} skill={s.path} />}
+                        {s.status !== 'invalid' && <SkillSteps companyId={companyId} skill={s.path} version={`${s.files}:${s.status}:${s.approval?.approvedAt ?? ''}:${s.approval?.mode ?? ''}`} />}
                         {s.approval && (
                           <p className="text-small text-muted-foreground">
                             {`${howWords(s.approval.how)}：${s.approval.approvedByName ?? '（いまはメンバーでない人）'}・${formatDateTime(s.approval.approvedAt)}`}

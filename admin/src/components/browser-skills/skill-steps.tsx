@@ -30,8 +30,9 @@ function Files({ files, label }: { files: StepFiles; label: string }) {
 }
 
 /** Read only once opened: the steps now, who changed them when, and (beside them) the steps the approval saw. */
-function StepsBody({ companyId, skill }: { companyId: string; skill: string }) {
-  const steps = useQuery(`browser-skill-steps:${companyId}:${skill}`, () => browserSkillsApi.steps(companyId, skill))
+function StepsBody({ companyId, skill, version }: { companyId: string; skill: string; version: string }) {
+  // Read again whenever the row's version moves (an approval, a revoke, new files found by the list's reload).
+  const steps = useQuery(`browser-skill-steps:${companyId}:${skill}:${version}`, () => browserSkillsApi.steps(companyId, skill))
   if (steps.loading) return <p className="mt-2 text-small text-muted-foreground">読み込んでいます…</p>
   if (!steps.data) {
     return (
@@ -63,12 +64,13 @@ function StepsBody({ companyId, skill }: { companyId: string; skill: string }) {
 }
 
 /** 「Skill の承認」's steps of one Skill (owner / admin): folded, read from the server when opened. */
-export function SkillSteps({ companyId, skill }: { companyId: string; skill: string }) {
+/** `version`: what the row shows of the folder and its approval; the panel reads again when it moves (Codex review). */
+export function SkillSteps({ companyId, skill, version }: { companyId: string; skill: string; version: string }) {
   const [open, setOpen] = useState(false)
   return (
     <details className="rounded-control border px-4 py-3 text-body" onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
       <summary className="cursor-pointer">{SKILL_STEPS_SUMMARY}</summary>
-      {open && <StepsBody companyId={companyId} skill={skill} />}
+      {open && <StepsBody companyId={companyId} skill={skill} version={version} />}
     </details>
   )
 }
