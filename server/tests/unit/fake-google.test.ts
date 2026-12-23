@@ -11,7 +11,7 @@ import {
   createFakeGoogle, FAKE_ACCESS_TOKEN_PREFIX, FAKE_REFRESH_TOKEN_PREFIX, GOOGLE_SCOPES, MILESTONE4_SCOPES,
   type FakeClient, type FakeGoogle, type FakeGoogleOptions,
 } from '../fakes/google/fake-google'
-import { GOOGLE_SEED as S } from '../fakes/google/seed'
+import { defaultGoogleSeed, GOOGLE_SEED as S } from '../fakes/google/seed'
 
 const REDIRECT = 'http://localhost:3001/api/oauth/google/callback'
 const VERIFIER = 'v'.repeat(20) + '-verifier-0123456789abcdefghij'
@@ -187,6 +187,29 @@ describe('fake Google: APIs', () => {
     // Deletions work in the fake, so a relay that let one through would be caught by its tests.
     expect((await api(`/v4/spreadsheets/${S.practiceSheet}:batchUpdate`, sheetsToken, { method: 'POST', body: { requests: [{ deleteSheet: { sheetId: 1 } }] } })).status).toBe(200)
     expect(fake.spreadsheet(S.practiceSheet)!.sheets.map(sh => sh.title)).toEqual(['案件'])
+  })
+
+  it('a spreadsheet\'s sharing is listed with the sheets feature\'s metadata scope, as Drive lists it (the sheet choice reads who opens it)', async () => {
+    const seed = defaultGoogleSeed()
+    const domainShared = 'fakesheet-domain-shared-00000000000000000009'
+    seed.spreadsheets = [...(seed.spreadsheets ?? []), {
+      id: domainShared, title: '会社の係数表', owner: S.member, editors: [S.member], readers: [], sheets: [{ sheetId: 0, title: '係数表', rows: [] }],
+      permissions: [{ type: 'user', role: 'owner', emailAddress: S.member }, { type: 'domain', role: 'writer', domain: S.internalDomain }],
+    }]
+    make({ seed })
+    const metadata = (await grant({ scope: `openid email ${GOOGLE_SCOPES.spreadsheets} ${GOOGLE_SCOPES.driveMetadataReadonly}` })).access_token
+    const sheetsOnly = (await grant({ scope: `openid email ${GOOGLE_SCOPES.spreadsheets}` })).access_token
+    const list = async (id: string, token: string) => api(`/drive/v3/files/${id}/permissions?supportsAllDrives=true`, token)
+    // Seeded sharing is answered as it is (a domain); without it, one user per named person.
+    expect((await (await list(domainShared, metadata)).json()).permissions).toMatchObject([
+      { type: 'user', role: 'owner', emailAddress: S.member }, { type: 'domain', role: 'writer', domain: S.internalDomain },
+    ])
+    expect((await (await list(S.practiceSheet, metadata)).json()).permissions).toEqual([{ kind: 'drive#permission', id: 'perm-0', type: 'user', role: 'owner', emailAddress: S.member }])
+    // Without a Drive scope: 403; a sheet the account cannot open: 404.
+    expect((await list(domainShared, sheetsOnly)).status).toBe(403)
+    fake.signIn({ email: S.colleague })
+    const stranger = (await grant({ scope: `openid email ${GOOGLE_SCOPES.driveMetadataReadonly}` })).access_token
+    expect((await list(domainShared, stranger)).status).toBe(404)
   })
 
   it('a call needing a scope that was not granted is 403 PERMISSION_DENIED; a non-fake bearer is 401', async () => {

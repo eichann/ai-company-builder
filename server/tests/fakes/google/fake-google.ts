@@ -1217,6 +1217,15 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
   }
 
   app.get('/drive/v3/files/:fileId/permissions', c => {
+    const sheet = spreadsheets.get(c.req.param('fileId') ?? '')
+    if (sheet) {
+      // A spreadsheet's sharing (the sheet choice reads who opens it, google-sheet-cells.ts): any Drive metadata scope,
+      // for an account that can open it, as for its metadata (files.get below).
+      const a = bearer(c, [GOOGLE_SCOPES.driveMetadataReadonly, `${AUTH}drive.readonly`, `${AUTH}drive`], 'drive.googleapis.com')
+      if (!opensSheet(sheet, a.email)) throw fileNotFound(sheet.id)
+      if (c.req.query('supportsAllDrives') !== 'true' && sheet.driveId) throw fileNotFound(sheet.id)
+      return c.json({ kind: 'drive#permissionList', permissions: sheetPermissions(sheet).map((p, i) => ({ kind: 'drive#permission', id: `perm-${i}`, ...p })) })
+    }
     const a = bearer(c, NEEDS.drive, 'drive.googleapis.com')
     const f = visibleDriveFile(a, c.req.param('fileId') ?? '')
     return c.json({ kind: 'drive#permissionList', permissions: f.permissions.map((p, i) => ({ kind: 'drive#permission', id: `perm-${i}`, ...p })) })
@@ -1475,7 +1484,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
       // account must be able to open it. In a shared drive Drive names no owner, only `driveId`.
       const a = bearer(c, [GOOGLE_SCOPES.driveMetadataReadonly, `${AUTH}drive.readonly`, `${AUTH}drive`], 'drive.googleapis.com')
       const email = a.email.toLowerCase()
-      if (![sheet.owner, ...sheet.editors, ...sheet.readers].some(e => e.toLowerCase() === email)) throw fileNotFound(sheet.id)
+      if (!opensSheet(sheet, email)) throw fileNotFound(sheet.id)
       if (c.req.query('supportsAllDrives') !== 'true' && sheet.driveId) throw fileNotFound(sheet.id)
       return c.json(selectFields({
         kind: 'drive#file', id: sheet.id, name: sheet.title, mimeType: 'application/vnd.google-apps.spreadsheet',
@@ -1834,8 +1843,16 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
   type LiveSheet = { sheetId: number; title: string; rows: unknown[][] }
   type LiveSpreadsheet = Omit<SeedSpreadsheet, 'sheets'> & { sheets: LiveSheet[] }
   const spreadsheets = new Map<string, LiveSpreadsheet>((seed.spreadsheets ?? []).map(sp => [sp.id, {
-    ...sp, editors: [...sp.editors], readers: [...sp.readers], sheets: sp.sheets.map(sh => ({ ...sh, rows: sh.rows.map(r => [...r]) })),
+    ...sp, editors: [...sp.editors], readers: [...sp.readers], ...(sp.permissions ? { permissions: sp.permissions.map(p => ({ ...p })) } : {}), sheets: sp.sheets.map(sh => ({ ...sh, rows: sh.rows.map(r => [...r]) })),
   }]))
+  /** Whoever the spreadsheet is shared with by name (its owner, editors and readers) opens it. */
+  const opensSheet = (sp: LiveSpreadsheet, email: string) => [sp.owner, ...sp.editors, ...sp.readers].some(e => e.toLowerCase() === email.toLowerCase())
+  /** Its sharing as Drive lists it: the seeded one, else one user permission per named person. */
+  const sheetPermissions = (sp: LiveSpreadsheet) => sp.permissions ?? [
+    ...(sp.driveId ? [] : [{ type: 'user' as const, role: 'owner', emailAddress: sp.owner }]),
+    ...sp.editors.filter(e => e.toLowerCase() !== sp.owner.toLowerCase()).map(e => ({ type: 'user' as const, role: 'writer', emailAddress: e })),
+    ...sp.readers.map(e => ({ type: 'user' as const, role: 'reader', emailAddress: e })),
+  ]
   const colIndex = (letters: string) => [...letters].reduce((n, ch) => n * 26 + (ch.charCodeAt(0) - 64), 0) - 1
   const colName = (i: number): string => { let n = i + 1, out = ''; while (n > 0) { const m = (n - 1) % 26; out = String.fromCharCode(65 + m) + out; n = Math.floor((n - 1) / 26) } return out }
 
