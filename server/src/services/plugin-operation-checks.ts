@@ -9,7 +9,7 @@ import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import {
   PLUGIN_ID_RE, asksFirst, effectiveOperationPolicy, externalToAcb, notAuto,
-  type AcbValue, type FieldPolicy, type WriteValues, type PluginManifest, type PluginOperation, type PluginStep,
+  type AcbValue, type FieldPolicy, type WriteValues, type WriteWhen, type PluginManifest, type PluginOperation, type PluginStep,
 } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { ONTOLOGY_NAME_RE, callOf, reaches } from '../../shared/core/record-types'
@@ -55,14 +55,20 @@ export interface OperationWrite {
  * A create's policy now. A create of a record is never `auto` whatever the
  * declaration or mapping say (checked here too, not only by the parser).
  */
-export function createPolicy(plugin: ActivePlugin, operation: string, op: PluginOperation): FieldPolicy {
-  const p = effectiveOperationPolicy(plugin.manifest, operation, plugin.mapping)
+export function createPolicy(plugin: ActivePlugin, operation: string, op: PluginOperation, when: WriteWhen = {}): FieldPolicy {
+  const p = effectiveOperationPolicy(plugin.manifest, operation, plugin.mapping, when)
   return op.createsRecord && p === 'auto' ? 'prior' : p
 }
 
+/**
+ * Who writes, for the field policies (design 「確かめて1回押す」 §6): an AI run with nobody there is one with a `runId`
+ * (from its run's claim, record-ai-auth.ts). A person's turn, and a person's step from a plugin screen, carry none.
+ */
+export const writeWhen = (actor: Pick<OperationActor, 'kind' | 'runId'>): WriteWhen => ({ unattended: actor.kind === 'ai' && !!actor.runId })
+
 /** Every field still `auto` under the plugin's mapping now (the precheck before a send); `values()` read at that moment. */
-export const fieldsAuto = (operation: string, fields: string[], values?: () => WriteValues) => (p: ActivePlugin) => {
-  const n = notAuto(p, operation, fields, values?.())
+export const fieldsAuto = (operation: string, fields: string[], values?: () => WriteValues, when: WriteWhen = {}) => (p: ActivePlugin) => {
+  const n = notAuto(p, operation, fields, values?.(), when)
   return n.prior.length + n.off.length === 0
 }
 

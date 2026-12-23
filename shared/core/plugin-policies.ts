@@ -49,9 +49,12 @@ export function effectiveFieldPolicy(
   pkg: { manifest: PluginManifest; types: Record<string, Pick<TypeDefinition, 'fields'>> }, mapping: PluginMapping, operationName: string, field: string,
   when: WriteWhen = {},
 ): FieldPolicy {
-  const p = fieldPolicyNow(pkg, mapping, operationName, field)
-  // An unattended run only prepares unless the company chose otherwise (`unattended: auto_fields`): never wider.
-  return when.unattended && p === 'auto' && mapping.unattended !== 'auto-fields' ? 'prior' : p
+  return asUnattended(fieldPolicyNow(pkg, mapping, operationName, field), mapping, when)
+}
+
+/** An unattended run only prepares unless the company chose otherwise (`unattended: auto_fields`): never wider. */
+function asUnattended(p: FieldPolicy, mapping: Pick<PluginMapping, 'unattended'> | null | undefined, when: WriteWhen): FieldPolicy {
+  return when.unattended && p === 'auto' && mapping?.unattended !== 'auto-fields' ? 'prior' : p
 }
 
 /**
@@ -174,9 +177,11 @@ const POLICY_STRICTNESS: Record<FieldPolicy, number> = { auto: 0, prior: 1, off:
  * else the declaration's; never `auto` when it reaches outside people, moves money or
  * creates a record (create_deal), whatever is stored.
  */
-export function effectiveOperationPolicy(manifest: PluginManifest, operationName: string, mapping?: Pick<PluginMapping, 'policy'> | null): FieldPolicy {
+export function effectiveOperationPolicy(
+  manifest: PluginManifest, operationName: string, mapping?: Pick<PluginMapping, 'policy' | 'unattended'> | null, when: WriteWhen = {},
+): FieldPolicy {
   const op = manifest.operations[operationName]
   if (!op) return 'off'
   const chosen = (op.kind === 'create' ? mapping?.policy[operationName] : undefined) ?? op.policy
-  return asksFirst(op) && chosen === 'auto' ? 'prior' : chosen
+  return asUnattended(asksFirst(op) && chosen === 'auto' ? 'prior' : chosen, mapping, when)
 }

@@ -194,6 +194,10 @@ describe('operations that reach people outside the company are never automatic',
     if (!chose.ok) throw new Error(chose.errors.join('\n'))
     expect(effectiveFieldPolicy(p, chose.value, 'update_deal', 'next_step', { unattended: true })).toBe('auto')
     expect(effectiveFieldPolicy(p, chose.value, 'update_deal', 'amount', { unattended: true })).toBe('prior')
+    // An automatic attached create (a meeting log) is the same: prepared by a run, unless the company chose otherwise.
+    expect(effectiveOperationPolicy(p.manifest, 'log_meeting', p.mapping)).toBe('auto')
+    expect(effectiveOperationPolicy(p.manifest, 'log_meeting', p.mapping, { unattended: true })).toBe('prior')
+    expect(effectiveOperationPolicy(p.manifest, 'log_meeting', chose.value, { unattended: true })).toBe('auto')
     const said = parsePluginMapping(`${CRM_SALES.mapping}\nunattended: prepare\n`, p)
     expect(said.ok && said.value.unattended).toBe(undefined)
     const bad = parsePluginMapping(`${CRM_SALES.mapping}\nunattended: always\n`, p)

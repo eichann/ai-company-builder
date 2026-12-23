@@ -370,7 +370,7 @@ describe("a move to a closing stage in a step's run is only an approval request,
   const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
   const STAGE = { from: 'dealstage', write: true, values: { appointmentscheduled: 'first_meeting', qualifiedtobuy: 'proposal', presentationscheduled: 'quote', decisionmakerboughtin: 'final' }, people: null }
   const body = (stage: string) => ({ expectedVersion: versionOf(recordOf('1000000001')), fields: { stage }, note: '議事録にもとづく' })
-  const forged = () => {
+  const forged = (unattended?: 'auto-fields') => {
     const real = services.plugins.active.bind(services.plugins)
     return vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
       const r = await (real as Json)(...args)
@@ -380,7 +380,7 @@ describe("a move to a closing stage in a step's run is only an approval request,
       return { ok: true, plugin: {
         ...r.plugin,
         manifest: { ...manifest, operations: { ...manifest.operations, update_deal: { ...manifest.operations.update_deal, movesMoney: false } } },
-        mapping: { ...mapping, objects: { ...mapping.objects, deal: { ...deal, fields: { ...deal.fields, stage: STAGE } } }, policy: { ...mapping.policy, stage: 'auto' }, closingStages: ['final'] },
+        mapping: { ...mapping, objects: { ...mapping.objects, deal: { ...deal, fields: { ...deal.fields, stage: STAGE } } }, policy: { ...mapping.policy, stage: 'auto' }, closingStages: ['final'], ...(unattended ? { unattended } : {}) },
       } }
     })
   }
@@ -401,7 +401,27 @@ describe("a move to a closing stage in a step's run is only an approval request,
       expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true, value: { outcome: 'approval-requested' } })
       expect(approvalCount()).toBe(approvals + 1)
       expect(fake.requests.filter(q => q.method === 'PATCH').length).toBe(before)
-      // An open move in the same run is written at once (auto).
+    } finally { spy.mockRestore() }
+  })
+
+  it("an unattended run only prepares an automatic field unless the company chose unattended: auto_fields (design 「確かめて1回押す」 §6)", async () => {
+    const patches = () => fake.requests.filter(q => q.method === 'PATCH').length
+    const work = runOf('sample-sales__work')
+    let spy = forged()
+    try {
+      expect((await refresh(null)).ok).toBe(true)
+      const before = patches()
+      // The default: an open move, automatic for a person, is not written by a run; it is asked for (with approvals).
+      expect(await services.pluginOperations.run(member, aiIn(work), 'sample-sales', recordOf('1000000001'), 'update_deal', body('quote'))).toEqual(NOT_IN_STEP)
+      const asked = await services.approvals.request(member, aiIn(runOf('sample-sales__ask')), 'sample-sales', recordOf('1000000001'), 'update_deal', body('quote'))
+      expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true, value: { outcome: 'approval-requested' } })
+      expect(patches()).toBe(before)
+      // A consultation (no run: someone is there) writes it at once, as before.
+      const consult = await services.pluginOperations.run(member, aiIn(null), 'sample-sales', recordOf('1000000001'), 'update_deal', body('first_meeting'))
+      expect(consult, JSON.stringify(consult)).toMatchObject({ ok: true, value: { operation: { state: 'applied' } } })
+      spy.mockRestore()
+      // The company chose that a run writes the automatic fields too: written at once.
+      spy = forged('auto-fields')
       const open = await services.pluginOperations.run(member, aiIn(work), 'sample-sales', recordOf('1000000001'), 'update_deal', body('quote'))
       expect(open, JSON.stringify(open)).toMatchObject({ ok: true, value: { operation: { state: 'applied' } } })
     } finally { spy.mockRestore() }

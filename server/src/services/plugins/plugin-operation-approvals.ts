@@ -12,7 +12,7 @@ import { AI_STOPPED_WORDS, aiStopCovers } from '../../../shared/core/agent-stop'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { withNow, type Precheck } from './plugin-connector'
-import { createPolicy, placeOf, type OperationChecks } from '../plugin-operation-checks'
+import { createPolicy, placeOf, writeWhen, type OperationChecks } from '../plugin-operation-checks'
 import {
   conflict, isObj, isoOf, notActive, notFound, operationOff, rawOf, stripTitle,
   type OperationActor, type OperationView, type PluginOperationDeps, type Serialised,
@@ -69,7 +69,7 @@ export function createOperationApprovals(
         if (!given.ok) return refuse('bad-request', given.error, { code: given.code ?? 'BAD_VALUE', ...(given.errors ? { errors: given.errors } : {}) })
         const noted = noteOf(b, op, actor)
         if (!noted.ok) return noted.refusal
-        const policy = createPolicy(plugin, operation, op)
+        const policy = createPolicy(plugin, operation, op, writeWhen(actor))
         if (policy === 'off') return operationOff()
         if (policy !== 'prior') return conflict('この操作は承認なしで動きます', 'APPROVAL_NOT_NEEDED')
         const unmet = checks.unmetRules(member.companyId, plugin, newRecordWrite(plugin, op, given, actor, true))
@@ -94,7 +94,7 @@ export function createOperationApprovals(
       if (op.kind === 'create') {
         const given = attachedInput(op, b)
         if (!given.ok) return refuse('bad-request', given.error, { code: 'BAD_INPUT' })
-        const policy = createPolicy(plugin, operation, op)
+        const policy = createPolicy(plugin, operation, op, writeWhen(actor))
         if (policy === 'off') return operationOff()
         if (policy !== 'prior') return conflict('この操作は承認なしで動きます', 'APPROVAL_NOT_NEEDED')
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
@@ -115,7 +115,7 @@ export function createOperationApprovals(
       const names = Object.keys(asked)
       // A move to or from a closing stage (won / lost) is an approval request even where the field is automatic.
       const writeValues = { asked, current: valuesOf(member.companyId, recordId).fields }
-      const policy = notAuto(plugin, operation, names, writeValues)
+      const policy = notAuto(plugin, operation, names, writeValues, writeWhen(actor))
       if (policy.off.length > 0) return refuse('bad-request', `書き戻さない欄です：${policy.off.join('、')}（何も変えていません）`, { code: 'FIELD_NOT_WRITABLE', fields: policy.off })
       if (policy.prior.length === 0) return conflict('この変更は承認なしで書けます', 'APPROVAL_NOT_NEEDED')
       const closing = closingFieldsOf(plugin, operation, names, writeValues)
