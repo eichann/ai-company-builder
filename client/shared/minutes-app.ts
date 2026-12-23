@@ -41,7 +41,7 @@ export type MinutesActionResult =
 
 /** A meeting's 「どのまとまりの会議ですか？」 for its card (the server decides; see minutes.md). */
 export type MeetingBundleQuestionResult =
-  | { success: true; title: string; canChoose: boolean; noBundle: boolean; suggested: { id: string; title: string } | null }
+  | { success: true; title: string; canChoose: boolean; noBundle: boolean; suggested: { id: string; title: string } | null; likely?: Array<{ id: string; title: string; typeLabel: string }> }
   | { success: false; error: string }
 
 /**

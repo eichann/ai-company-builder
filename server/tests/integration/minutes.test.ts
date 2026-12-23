@@ -872,6 +872,33 @@ describe('「どのまとまりの会議ですか？」 (the server decides what
     expect(hidden.text).not.toContain('研修導入（株式会社サンプル）')
     expect((await questions('mn-sato')).questions.find(q => q.recordId === salesId)?.suggested).toBeNull()
     db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id = ?').run(CO, deal)
+    db.prepare("UPDATE record_state SET state = 'open' WHERE company_id = ? AND record_id = ?").run(CO, other)
+    // Two as likely: both are offered first in the chooser; the member's own one is the guess.
+    const asked = async () => (await call('mn-sato', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)).body.data as Json
+    const ids = (q: Json) => q.likely.map((x: Json) => x.id).sort()
+    const setOwner = (id: string, owner: string | null) => db.prepare("UPDATE record_state SET fields = json_set(fields, '$.owner', ?) WHERE company_id = ? AND record_id = ?").run(owner, CO, id)
+    const both = await asked()
+    expect([both.suggested, ids(both)]).toEqual([null, [deal, other].sort()])
+    setOwner(other, 'mn-sato')
+    expect((await asked()).suggested.id).toBe(other)
+    setOwner(other, null)
+    // The participants' company was not found by address: the meeting's title says the 相手's name.
+    const customer = linkOf(salesId, 'counterpart') as string
+    db.prepare("DELETE FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'counterpart'").run(CO, salesId)
+    try {
+      expect(ids(await asked())).toEqual([deal, other].sort())
+      // A まとまり, then the 相手 itself, the member does not read: neither is offered nor lends its name.
+      db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('mn-tanaka', CO, other)
+      const one = await call('mn-sato', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)
+      expect([one.body.data.suggested.id, ids(one.body.data)]).toEqual([deal, [deal]])
+      expect(one.text).not.toContain(other)
+      db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('mn-tanaka', CO, customer)
+      expect(await asked()).toMatchObject({ suggested: null, likely: [] })
+    } finally {
+      db.prepare('UPDATE records SET personal_owner = NULL WHERE company_id = ? AND id IN (?, ?)').run(CO, other, customer)
+      db.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, 'counterpart', 0, ?)").run(CO, salesId, customer)
+    }
+    expect(linkOf(salesId, 'bundle')).toBeNull()
     // はい: the same link as choosing by hand; the meeting stays read (no AI run of its own).
     expect((await call('mn-sato', 'POST', `${C()}/me/minutes/item/${salesId}/bundle`, { bundleId: deal })).status).toBe(200)
     expect(linkOf(salesId, 'bundle')).toBe(deal)

@@ -69,6 +69,7 @@ export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChang
     return {
       text: s ? meetingSuggestedBundleText(s.title) : words.question,
       none: { label: words.noneLong, press: decline },
+      ...(asked.likely ? { likely: asked.likely } : {}),
       ...(s ? { yes: () => set(s), pick: 'ちがう／選ぶ' } : {}),
     }
   }
