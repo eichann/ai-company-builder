@@ -1168,7 +1168,7 @@ export interface IpcInvokeChannels {
   /** The member's 「ブラウザ操作」 cards that wait for them now (受け箱, a business plugin's screen); the main window only. */
   'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
   /** ［そのまま進める］／［やめる］ on a stopped card that asks to decide: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
-  'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned']; result: { ok: true } | { ok: false; message: string; waiting?: true } }
+  'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn']; result: { ok: true } | { ok: false; message: string; waiting?: true } }
   /** Settings › 「この PC」: this PC's registration state and the member's usable combinations — never the PC's key (main window only; agent-browser.md "This PC's registration"). */
   'browserDevice:get': { args: [companyId: string]; result: BrowserPcResult }
   /** 「この PC を登録する」: main makes the key (OS keychain) and registers it; answers the new state only. */

@@ -322,6 +322,8 @@ export const BROWSER_STOP_WORDS = {
    * waiting; said as what the app saw, never "ログインできていません" (it sees only the address).
    */
   loginNotYet: 'サイトの窓は、まだログインの画面のままです。ログインを済ませてから、ACB の画面に戻ってください。',
+  /** The button under that line: goes on whatever the window's address says (a site that keeps its address after sign-in). */
+  loginDoneGoOn: 'ログインが済んだので続ける',
   /** The wait ended (time, the card gone, already sent once): the member asks again. */
   loginGone: 'ログインの待ちが終わりました。ログインしてから、相談でもう一度頼んでください。',
   /** Under the two buttons: what they do (fixed words; the question itself is above). */

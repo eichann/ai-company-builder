@@ -75,7 +75,7 @@ export function pressBrowserWrite(companyId: string, cardId: string, seq: number
   return answers.pressBrowserWrite(companyId, cardId, seq, pressed)
 }
 
-export function decideBrowserStop(companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned', decisions: BrowserStopDecisions = window.electronAPI) {
+export function decideBrowserStop(companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn', decisions: BrowserStopDecisions = window.electronAPI) {
   return decisions.decideBrowserStop(companyId, cardId, choice)
 }
 

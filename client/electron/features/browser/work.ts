@@ -1602,10 +1602,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           d.at = now()
           return { ok: true }
         }
-        if (choice === 'returned' && d.login === 'waiting' && now() - d.at <= LOGIN_WAIT_MS) {
+        if ((choice === 'returned' || choice === 'signedIn') && d.login === 'waiting' && now() - d.at <= LOGIN_WAIT_MS) {
           // Still on the sign-in page it stopped on (the window's address only: origin and path): not done yet — the card
           // keeps waiting, the next return is asked again. A window that is gone or cannot tell: the person's return counts.
-          const at = d.signInAt ? signInPlace(deps.window(companyId, d.host)?.address?.() ?? null, d.host) : null
+          // ［ログインが済んだので続ける］ (`signedIn`, the person's own press on the card) goes on whatever the address says
+          // (a site may keep its address after sign-in): not signed in after all, the operator meets the sign-in page and
+          // stops again before anything (owner 12-23).
+          const at = choice === 'returned' && d.signInAt ? signInPlace(deps.window(companyId, d.host)?.address?.() ?? null, d.host) : null
           if (at !== null && at === d.signInAt) return { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet }
           d.login = 'returned'
           d.at = now()

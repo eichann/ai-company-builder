@@ -2022,6 +2022,25 @@ test('coming back while the site\'s window still shows the sign-in page it stopp
   assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned'), { ok: true })
 })
 
+test('［ログインが済んだので続ける］ goes on whatever the window\'s address says, only while the card waits; not signed in after all, the next run meets the sign-in page and stops again before anything (owner 12-23)', async () => {
+  // The window stays on the sign-in page whatever happens (a site that keeps its address, or the person did not sign in).
+  const world = workWorld({ now: () => 1_000_000, promise: true, answers: [PLAN, CLICK_SAVE, DONE], signInFrom: 1 })
+  world.w.address = `https://${HOST}/coupons/new`
+  const first = await world.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+  assert.ok(first.includes(W.loginFooter), first)
+  // Not before the card waits (its ［開いてログインする］ was not pressed).
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'signedIn')?.ok, false)
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'login'), { ok: true })
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'returned'), { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet })
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'signedIn'), { ok: true })
+  // Once only.
+  assert.equal(world.wiring.decide(COMPANY, PREVIEW_CARD, 'signedIn')?.ok, false)
+  const again = await world.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'タグを作って', skill: 'coupons', items: [], decision: PREVIEW_CARD, signal: new AbortController().signal, onCard: () => {} })
+  assert.ok(again.words.includes(W.loginFooter), again.words)
+  assert.deepEqual(world.w.site.requests, [], 'nothing reached the site')
+  assert.equal(world.w.calls.some(c => c.startsWith('framePermit') || c.startsWith('step')), false, world.w.calls.join('\n'))
+})
+
 test('a login card waits for the member ten minutes after the press; past that, coming back sends nothing', async () => {
   let t = 1_000_000
   const world = workWorld({ now: () => t, promise: true, answers: [STOP_LOGIN] })
