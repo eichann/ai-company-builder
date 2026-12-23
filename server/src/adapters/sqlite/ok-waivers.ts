@@ -86,7 +86,7 @@ export function sqliteOkWaiverRepository(conn: Database.Database, companyId: str
         .all(companyId, recordId, version) as URow[]).map(toUse)
     },
     usesOfWaiver(waiverId, since, limit) {
-      return (conn.prepare(`SELECT ${U_COLUMNS} FROM ok_waiver_uses WHERE company_id = ? AND waiver_id = ? AND at >= ? ORDER BY at, record_id LIMIT ?`)
+      return (conn.prepare(`SELECT ${U_COLUMNS} FROM ok_waiver_uses WHERE company_id = ? AND waiver_id = ? AND at >= ? ORDER BY at DESC, record_id DESC LIMIT ?`)
         .all(companyId, waiverId, since, limit) as URow[]).map(toUse)
     },
     usesOnDay(day, limit) {

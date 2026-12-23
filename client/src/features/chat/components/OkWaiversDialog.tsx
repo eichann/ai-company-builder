@@ -56,6 +56,23 @@ export function OkWaiversDialog({ companyId, outbound, onClose }: Props) {
     }
   }
 
+  // The writes of the last days that skipped the OK, each with ［元に戻す］: also once the waiver ended (to clean up after it).
+  const usesOf = (w: OkWaiverView) => (
+    w.uses.length > 0 && <ul className="mt-2 divide-y divide-[color:var(--color-border)]">
+      {w.uses.map(u => (
+        <li key={`${u.recordId}:${u.version}`} className="flex items-center gap-2 py-1 text-small">
+          <span className="min-w-0 flex-1 truncate text-text">{u.title}<span className="ml-1 text-text-muted">{valuesText(w, u)}</span></span>
+          <span className="text-caption text-text-subtle">{dayText(u.at)}</span>
+          {u.undone
+            ? <span className="text-caption text-text-muted">元に戻しました</span>
+            : <Button size="sm" disabled={busy} onClick={() => void run(async () => {
+              const r = await undoWaivedWrite(companyId, u.recordId, u.version, u.versionNow, outbound)
+              return r.success ? { success: true } : { success: false, error: r.code === 'VERSION_CONFLICT' ? 'このあとに変わったため、元に戻せません。記録を開いて確かめてください。' : r.error }
+            })}>元に戻す</Button>}
+        </li>
+      ))}
+    </ul>
+  )
   const live = list?.waivers.filter(w => w.endedAt === null) ?? []
   const ended = list?.waivers.filter(w => w.endedAt !== null) ?? []
   return (
@@ -88,20 +105,7 @@ export function OkWaiversDialog({ companyId, outbound, onClose }: Props) {
                   onClick={() => void run(() => grantOkWaiver(companyId, { type: w.type, rule: w.rule, range, perDay: w.perDay, how: 'list' }, outbound))}>この範囲にする</Button>}
                 {w.mine && changed && !rangeFits(range, w.range, w.perDay, w.perDay) && <span className="ml-1 text-caption text-text-subtle">ここでは狭めるだけできます</span>}
               </div>
-              {w.uses.length > 0 && <ul className="mt-2 divide-y divide-[color:var(--color-border)]">
-                {w.uses.map(u => (
-                  <li key={`${u.recordId}:${u.version}`} className="flex items-center gap-2 py-1 text-small">
-                    <span className="min-w-0 flex-1 truncate text-text">{u.title}<span className="ml-1 text-text-muted">{valuesText(w, u)}</span></span>
-                    <span className="text-caption text-text-subtle">{dayText(u.at)}</span>
-                    {u.undone
-                      ? <span className="text-caption text-text-muted">元に戻しました</span>
-                      : <Button size="sm" disabled={busy} onClick={() => void run(async () => {
-                        const r = await undoWaivedWrite(companyId, u.recordId, u.version, u.versionNow, outbound)
-                        return r.success ? { success: true } : { success: false, error: r.code === 'VERSION_CONFLICT' ? 'このあとに変わったため、元に戻せません。記録を開いて確かめてください。' : r.error }
-                      })}>元に戻す</Button>}
-                  </li>
-                ))}
-              </ul>}
+              {usesOf(w)}
               <div className="mt-2">
                 <Button size="sm" disabled={busy} onClick={() => void run(() => endOkWaiver(companyId, w.id, outbound))}>毎回 OK に戻す</Button>
               </div>
@@ -110,7 +114,7 @@ export function OkWaiversDialog({ companyId, outbound, onClose }: Props) {
         })}
         {ended.length > 0 && <div className="mt-2">
           <p className="text-small text-text-muted">最近やめたもの</p>
-          {ended.map(w => <p key={w.id} className="mt-1 text-small text-text">{w.typeLabel}：{w.say}<span className="ml-1 text-text-muted">{w.endedText}</span></p>)}
+          {ended.map(w => <div key={w.id} className="mt-1 text-small text-text">{w.typeLabel}：{w.say}<span className="ml-1 text-text-muted">{w.endedText}</span>{usesOf(w)}</div>)}
         </div>}
         {list?.mayStopAll && live.length > 0 && <div className="mt-3 border-t border-[color:var(--color-border)] pt-2">
           <Button size="sm" variant="danger" disabled={busy} onClick={() => setStopAsk(true)}>OK を省くのを全部やめる</Button>

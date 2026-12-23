@@ -237,7 +237,7 @@ export function createOkWaiverService(deps: OkWaiverDeps) {
         const upTo = r?.skippable?.upTo ?? range
         const fields = def ? rangeFields(def, upTo) : range.map(b => ({ field: b.field, label: b.field, kind: 'number' as const, money: false }))
         const uses: OkWaiverUseView[] = []
-        for (const u of handle.okWaivers.usesOfWaiver(w.id, since, 200).reverse()) {
+        for (const u of handle.okWaivers.usesOfWaiver(w.id, since, 200)) {
           const seen = deps.okRowOf(member, u.recordId, range.map(b => b.field))
           if (!seen) continue
           uses.push({ recordId: u.recordId, version: u.recordVersion, versionNow: seen.version, title: seen.title, at: u.at, values: seen.values, undone: u.undoneAt !== null })

@@ -62,7 +62,7 @@ export interface OkWaiverRepository {
   givenBy(userId: string, since: string): OkWaiverRow[]
   /** The writes that went through a waiver at this record version (one per rule), undone or not. */
   usesOf(recordId: string, version: number): OkWaiverUseRow[]
-  /** The writes that went through a waiver since `since` (oldest first), at most `limit`. */
+  /** The writes that went through a waiver since `since`, newest first, at most `limit` (the newest kept). */
   usesOfWaiver(waiverId: string, since: string, limit: number): OkWaiverUseRow[]
   /** The writes of a company day (the digest), at most `limit`. */
   usesOnDay(day: string, limit: number): OkWaiverUseRow[]
