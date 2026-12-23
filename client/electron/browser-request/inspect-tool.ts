@@ -26,7 +26,8 @@ import { BROWSER_CATALOG_NONE } from '../../shared/browser-tool-catalog'
 import { BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_TOOL, BROWSER_BROWSE_WORDS as BW, browseHeading } from '../../shared/browser-browse'
 import { normalizeBrowserHost } from '../../../shared/core/browser-operation'
 import type { BrowserBrowseOutcome } from '../features/browser/browse'
-import { BROWSER_WORK_LIMITS, BROWSER_WORK_TOOL, BROWSER_WORK_WORDS as KW, workHeading } from '../../shared/browser-frame-writes'
+import { BROWSER_WORK_LIMITS, BROWSER_WORK_TOOL, BROWSER_WORK_WORDS as KW, pressValueShowable, workHeading } from '../../shared/browser-frame-writes'
+import { browserValueText } from '../../../shared/core/browser-run-promise'
 import { browserSkillRef } from '../../../shared/core/browser-skill'
 import { BROWSER_ATTACH_LIMITS } from '../../shared/browser-attach'
 import { createBrowserSkillDraftTool, type BrowserSkillDraftPlans } from './skill-draft-tool'
@@ -149,6 +150,7 @@ export function createBrowserWorkTool(
       }
       const person = workPersonOf(a.said, a.values)
       if (!person) return KW.badInput
+      if (person === 'hidden') return KW.valueHidden
       // Company paths only by their shape here (main reads each from the company folder and refuses what cannot go).
       const files = a.files === undefined ? [] : a.files
       if (!Array.isArray(files) || files.length > BROWSER_ATTACH_LIMITS.perRun || !files.every(f => personText(f, BROWSER_ATTACH_PATH_MAX))) return KW.badInput
@@ -170,7 +172,7 @@ export function createBrowserWorkTool(
 
 
 /** The person's words as the tool takes them (`said`, `values`), each as given, or null when off their shape. */
-export function workPersonOf(said: unknown, values: unknown): { said: string[]; values: Array<{ label: string; value: string }> } | null {
+export function workPersonOf(said: unknown, values: unknown): { said: string[]; values: Array<{ label: string; value: string }> } | 'hidden' | null {
   const s = said === undefined ? [] : said
   const v = values === undefined ? [] : values
   if (!Array.isArray(s) || s.length > BROWSER_WORK_LIMITS.said || !s.every(x => personText(x, BROWSER_WORK_LIMITS.saidChars))) return null
@@ -179,8 +181,14 @@ export function workPersonOf(said: unknown, values: unknown): { said: string[]; 
   let chars = 0
   for (const x of v) {
     if (!x || typeof x !== 'object' || Array.isArray(x) || Object.keys(x).some(k => k !== 'label' && k !== 'value')) return null
-    const { label, value } = x as Record<string, unknown>
-    if (!personText(label, BROWSER_WORK_LIMITS.personLabel) || typeof value !== 'string' || value.length > BROWSER_WORK_LIMITS.personValue || PERSON_TEXT_BAD_RE.test(value)) return null
+    const { label, value: given } = x as Record<string, unknown>
+    if (typeof given !== 'string') return null
+    // A text area's line breaks as a form or a paste gives them (`\r\n`): one spelling (`\n`) from here on, once.
+    const value = browserValueText(given)
+    if (!personText(label, BROWSER_WORK_LIMITS.personLabel) || value.length > BROWSER_WORK_LIMITS.personValue || PERSON_TEXT_BAD_RE.test(value)) return null
+    // A value the cards could not show as it is (a character that hides or turns text around) is refused here, said in
+    // words, rather than after the work at the card (review of #1651).
+    if (!pressValueShowable(value)) return 'hidden'
     chars += value.length
     if (chars > BROWSER_WORK_LIMITS.personValuesChars) return null
     out.push({ label, value })

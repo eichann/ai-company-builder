@@ -307,7 +307,7 @@ test('the tool takes the person\'s words only in their shape', async () => {
   assert.deepEqual(workPersonOf(['既存は変えない\n登録の前で止めて\t（タブも）'], [{ label: '回', value: '' }]), { said: ['既存は変えない\n登録の前で止めて\t（タブも）'], values: [{ label: '回', value: '' }] })
   // A long value with line breaks (a form's text area) is taken exactly as given.
   const body = `お世話になっております。\n${'見積りの件です。'.repeat(400)}\nよろしくお願いいたします。`
-  assert.deepEqual(workPersonOf([], [{ label: 'ご相談の内容', value: body }])?.values, [{ label: 'ご相談の内容', value: body }])
+  assert.deepEqual(workPersonOf([], [{ label: 'ご相談の内容', value: body }]), { said: [], values: [{ label: 'ご相談の内容', value: body }] })
   for (const [said, values] of [
     ['x', undefined], [[''], undefined], [['a'.repeat(301)], undefined], [Array(11).fill('a'), undefined], [['a\u0000'], undefined],
     [undefined, [{ label: '', value: 'v' }]], [undefined, [{ label: 'l', value: 'v', extra: 1 }]], [undefined, [{ label: 'l', value: 1 }]],

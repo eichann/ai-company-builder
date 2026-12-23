@@ -724,8 +724,8 @@ export interface BrowserBrowseHistoryEntry {
    */
   outcome: 'ok' | 'failed' | 'refused'
   /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
-  /** `no-value`: a write run's `<<値N>>` named no value of the person's (nothing typed). */
-  why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value'
+  /** `no-value` / `value-mixed`: a write run's `<<値N>>` named no value of the person's, or stood among other text (nothing typed). */
+  why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value' | 'value-mixed'
   /**
    * What the action did ("What a press did"), in fixed words that explain themselves (no prompt line for them): the
    * element the click reached and whether its row is still the one shown (`click-unknown` when no click was told — with
