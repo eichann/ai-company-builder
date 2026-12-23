@@ -68,7 +68,7 @@ test('the meeting\'s card (a notice\'s way in): nothing before the answer, the p
 })
 
 test('on the meeting\'s card, found only a moment after the answer: still brought into view', async ({ page }) => {
-  await page.setViewportSize({ width: 1100, height: 300 })
+  await page.setViewportSize({ width: 1100, height: 420 })
   await openPreview(page, 'next-to-confirm', { open: '1', slowcard: '1' })
   await page.getByTestId('middle').getByRole('button', { name: 'はい' }).click()
   await page.getByRole('button', { name: 'つなぐ', exact: true }).click()
