@@ -1461,6 +1461,18 @@ describe('the write ledger across requests (agent-browser.md "The write ledger a
     expect(code(await frames.start(bob, { plan: adhoc }, PC))).toBe('ok')
   })
 
+  it('in the other order too: the unknown write answered first, a refusal nobody read again still keeps the run locked', async () => {
+    const run = await openAdhoc()
+    value(await permit(run.runId, 1))
+    value(report(run.runId, 1, 'refused'))
+    value(await permit(run.runId, 2))
+    value(report(run.runId, 2, 'unknown'))
+    now += 36_000
+    value(confirm(run.runId, 2, 'done'))
+    expect(value(frames.get(alice, run.runId))).toMatchObject({ state: 'locked', endReason: null })
+    expect(value(confirm(run.runId, 1, 'not_done'))).toMatchObject({ state: 'ended', endReason: 'answered' })
+  })
+
   it('the person\'s answer ends the doubt — 済んでいた or されていなかった — and nothing of the earlier run moves', async () => {
     const first = await lostAnswer()
     now += DAY
