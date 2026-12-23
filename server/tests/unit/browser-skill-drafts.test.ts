@@ -501,7 +501,7 @@ describe('read for a run of a draft (forRun, owner decision 2026-12-23): the aut
     expect(requests.approve('r2', iso(now + 2000), admin.userId, iso(now + 2000), 'per_run')).toBe(true)
     expect(runs(again)).toBe('ok')
     // The company Skill made from it taken back by an admin: the draft stops too, until it is approved again.
-    const approval = data.browserSkills.insert({ skillPath: '.claude/skills/order-note', declarationHash: `sha256:${'1'.repeat(64)}`, mode: 'per_run', how: 'approved', approvedBy: admin.userId, approvedAt: iso(now + 2000), filesSeen: null })
+    const approval = data.browserSkills.insert({ skillPath: '.claude/skills/order-note', declarationHash: `sha256:${'1'.repeat(64)}`, mode: 'per_run', how: 'approved', approvedBy: admin.userId, approvedAt: iso(now + 2000), filesSeen: null, approvedFiles: null, steps: null })
     expect(runs(again)).toBe('ok')
     expect(data.browserSkills.revoke(approval.seq, iso(now + 3000), admin.userId)).toBe(true)
     expect(runs(again)).toBe('BROWSER_SKILL_DRAFT_REVOKED')
@@ -556,7 +556,7 @@ describe('read for a run of a draft (forRun, owner decision 2026-12-23): the aut
     expect(runs(fresh)).toBe('ok')
     // A take-back of the Skill an approval of a draft holding r1 made stops the drafts holding r1.
     decide('rf', fresh, now + 4000, 'approve')
-    const approval = data.browserSkills.insert({ skillPath: '.claude/skills/note-rf', declarationHash: `sha256:${'1'.repeat(64)}`, mode: 'per_run', how: 'approved', approvedBy: admin.userId, approvedAt: iso(now + 4000), filesSeen: null })
+    const approval = data.browserSkills.insert({ skillPath: '.claude/skills/note-rf', declarationHash: `sha256:${'1'.repeat(64)}`, mode: 'per_run', how: 'approved', approvedBy: admin.userId, approvedAt: iso(now + 4000), filesSeen: null, approvedFiles: null, steps: null })
     expect(runs(fresh)).toBe('ok')
     expect(data.browserSkills.revoke(approval.seq, iso(now + 5000), admin.userId)).toBe(true)
     expect(runs(fresh)).toBe('BROWSER_SKILL_DRAFT_REVOKED')

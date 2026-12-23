@@ -10,9 +10,10 @@
  *
  * - **Where the frames come from** (`start`): a company Skill's **approved** declaration, read by the server itself
  *   (`approvedFrames`: never content an app sent), or an **ad-hoc plan** the person approves on the card — checked with
- *   the declaration's own rules, never pre-approvable. A `pre_approved` Skill version needs no card, unless its text
- *   changed since (`needsRunCard`): then the card once, and `runCardShown` with the `files` of this service's own
- *   `approvedFrames` call at approval (never from the request). A `per_run` Skill or an ad-hoc plan: the card before any
+ *   the declaration's own rules, never pre-approvable. A `pre_approved` Skill version needs no card unless
+ *   `needsRunCard` says so (an approval no run has shown yet, or a text somebody else changed on a Skill that leaves
+ *   values open, once per member: services/browser-skills.ts); then the card, and `runCardShown` with the `files` of this
+ *   service's own `approvedFrames` call at approval (never from the request). A `per_run` Skill or an ad-hoc plan: the card before any
  *   permit (owner decision D1).
  * - **A permit** (one transaction): the run `open` (`waiting` → not approved; `locked` → a write was unknown, nothing more
  *   is sent in this run; `ended` → its frames are gone), **nothing in flight** (the second page write waits until the

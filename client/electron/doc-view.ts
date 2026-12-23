@@ -29,12 +29,17 @@
 // in the page's isolated world `REVIEW_WORLD` (it brings its marks' colours itself); after the member's real mouse or Shift-key release in the shown view it is told
 // (`onReviewInput`) and pulls the selection. The page gets no channel to the app: nothing it does
 // sends anything, and its synthetic events never reach `input-event`.
+//
+// As a PDF (`print`, asked by features/doc-frames/pdf.ts): the same session, guards and page rules in a
+// window that is never shown, gone when the PDF is made. It goes nowhere at all, not even to another
+// page of its folder (the PDF would be of something else), and what it wanted and did not get is told.
 import { BrowserWindow, session, WebContentsView, webContents as allWebContents, type Session, type WebContents } from 'electron'
-import { DOC_SCHEME, docSessionRequestAllowed, docViewNavigationAllowed, docViewOnScreen, docViewShortcutOf, parseDocFrameUrl } from '../shared/doc-frame'
+import { DOC_BLOCKED_PARTS_MAX, DOC_SCHEME, docSessionRequestAllowed, docViewNavigationAllowed, docViewOnScreen, docViewShortcutOf, parseDocFrameUrl } from '../shared/doc-frame'
 import { startRefusingProxy } from './browser-window'
 import type { DocViewBounds } from '../shared/doc-frame'
 import type { DocViewHandle, DocViewHooks, DocViewPort } from './features/doc-frames/views'
 import { REVIEW_WORLD } from './features/doc-frames/review-world'
+import { printAtRest, SETTLE_CODE, type DocPrintOutcome, type DocPrintPort } from './features/doc-frames/pdf'
 import { DRIVE_PLAYER_SCHEME, parseDrivePlayerUrl } from '../shared/doc-drive-player'
 import type { DrivePlayerHandle, DrivePlayerHooks, DrivePlayerPort } from './features/doc-frames/players'
 import { stageCode, SUSPEND_CODE } from './features/doc-frames/player-page'
@@ -48,6 +53,10 @@ const FOCUS_CHECK_DELAY_MS = 150
 const LINK_INPUT_WINDOW_MS = 1000
 /** The isolated world the app reads and restores a document's scroll position in (the page's own scripts cannot see or replace it). */
 const SCROLL_WORLD = 1001
+/** The isolated world a page to be printed is waited for in (its scripts cannot say it is ready). */
+const PRINT_WORLD = 1003
+/** The hidden window a document is printed from (CSS px): a slide's own 16:9, for pages that measure the screen. */
+const PRINT_WINDOW = { width: 1280, height: 720 } as const
 /**
  * A shown view's reload waits at most this long for the scroll position (a page spinning its CPU
  * never answers). A hidden view waits until it answers or is shown: a hidden (background-throttled)
@@ -166,7 +175,20 @@ export function docProxyScript(refusePort: number): string {
   return `function FindProxyForURL(url, host) { return 'PROXY 127.0.0.1:${refusePort}'; }`
 }
 
-export function createDocViewShell(options: DocViewShellOptions): DocViewPort {
+/** What a document's page may be, on screen and printed: no preload, sandboxed, no Node, the document session. */
+const DOC_WEB_PREFERENCES = {
+  partition: DOC_PARTITION,
+  sandbox: true,
+  contextIsolation: true,
+  nodeIntegration: false,
+  nodeIntegrationInSubFrames: false,
+  webviewTag: false,
+  spellcheck: false,
+  navigateOnDragDrop: false,
+  backgroundThrottling: true,
+} as const
+
+export function createDocViewShell(options: DocViewShellOptions): DocViewPort & DocPrintPort {
   const log = options.log ?? appLog
   const mac = options.mac ?? process.platform === 'darwin'
   let prepared: Promise<Session> | null = null
@@ -177,6 +199,8 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort {
   const resetListeners: Array<(windowId: number) => void> = []
   /** View page id → where a request the session's hook cancelled for it is reported. */
   const blockedReporters = new Map<number, (url: string) => void>()
+  /** Token of a document being printed → told each of its files that was not served. */
+  const missedReporters = new Map<string, () => void>()
   const windowReset = (windowId: number) => { for (const listener of resetListeners) listener(windowId) }
 
   /**
@@ -206,7 +230,12 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort {
     // A file of this computer is never a document's: no file:// on this session.
     if (!schemesServed) {
       ses.protocol.handle('file', NOT_FOUND)
-      ses.protocol.handle(DOC_SCHEME, request => options.serve({ url: request.url, method: request.method }))
+      ses.protocol.handle(DOC_SCHEME, async request => {
+        const answer = await options.serve({ url: request.url, method: request.method })
+        // The address's host is the token (a standard scheme), whatever the rest of a refused address says.
+        if (!answer.ok) missedReporters.get(new URL(request.url).hostname)?.()
+        return answer
+      })
       schemesServed = true
     }
     return ses
@@ -257,6 +286,59 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort {
       resetListeners.push(listener)
     },
     watch: watchWindow,
+    async print(grantFor, limitMs): Promise<DocPrintOutcome> {
+      prepared ??= prepare()
+      try {
+        await prepared
+      } catch {
+        prepared = null
+        return { ok: false, why: 'unavailable' }
+      }
+      const win = new BrowserWindow({
+        ...PRINT_WINDOW, useContentSize: true, show: false, focusable: false, skipTaskbar: true,
+        // Never shown, so never "in front": its scripts and timers must not be slowed down as a background page's.
+        webPreferences: { ...DOC_WEB_PREFERENCES, backgroundThrottling: false },
+      })
+      const contents = win.webContents
+      const id = contents.id
+      let token: string | null = null
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        guard(contents, () => null)
+        contents.setAudioMuted(true)
+        const blocked = new Set<string>()
+        const onBlocked = (url: string) => { if (blocked.size < DOC_BLOCKED_PARTS_MAX) blocked.add(url) }
+        blockedReporters.set(id, onBlocked)
+        // Without Chromium's report a missing part could not be told: no PDF rather than one that may lack something.
+        if (!watchCspRefusals(contents, onBlocked, log)) return { ok: false, why: 'unavailable' }
+        const url = grantFor(id)
+        token = parseDocFrameUrl(url)?.token ?? null
+        if (!token) return { ok: false, why: 'unavailable' }
+        let missed = 0
+        missedReporters.set(token, () => { missed++ })
+        const work = (async (): Promise<DocPrintOutcome> => {
+          // As printed from the start: what only the print shows (its pictures, its layout) loads and settles too.
+          // Not awaited: it is answered only once a page is there.
+          contents.debugger.sendCommand('Emulation.setEmulatedMedia', { media: 'print' }).catch(() => {})
+          await contents.loadURL(url)
+          const settled = await contents.executeJavaScriptInIsolatedWorld(PRINT_WORLD, [{ code: SETTLE_CODE }]) as { broken: number }
+          // A4 with the default margins unless the page's own @page says otherwise.
+          const bytes = await printAtRest(async () => new Uint8Array(await contents.printToPDF({ printBackground: true, preferCSSPageSize: true, pageSize: 'A4' })))
+          return bytes ? { ok: true, bytes, blocked: [...blocked], missed, broken: settled.broken } : { ok: false, why: 'unsettled' }
+        })().catch((): DocPrintOutcome => ({ ok: false, why: 'failed' }))
+        // A page spinning its CPU never answers, and a crashed one may not reject: both end here.
+        const ended = new Promise<DocPrintOutcome>(resolve => {
+          timer = setTimeout(() => resolve({ ok: false, why: 'timeout' }), limitMs)
+          contents.once('render-process-gone', () => resolve({ ok: false, why: 'failed' }))
+        })
+        return await Promise.race([work, ended])
+      } finally {
+        clearTimeout(timer)
+        blockedReporters.delete(id)
+        if (token) missedReporters.delete(token)
+        if (!win.isDestroyed()) win.destroy()
+      }
+    },
     async create(windowId, hooks: DocViewHooks): Promise<DocViewHandle | null> {
       const owner = allWebContents.fromId(windowId)
       const win = owner ? BrowserWindow.fromWebContents(owner) : null
@@ -269,19 +351,7 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort {
         return null
       }
       if (win.isDestroyed()) return null
-      const view = new WebContentsView({
-        webPreferences: {
-          partition: DOC_PARTITION,
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false,
-          nodeIntegrationInSubFrames: false,
-          webviewTag: false,
-          spellcheck: false,
-          navigateOnDragDrop: false,
-          backgroundThrottling: true,
-        },
-      })
+      const view = new WebContentsView({ webPreferences: DOC_WEB_PREFERENCES })
       const contents = view.webContents
       const id = contents.id
       let token: string | null = null

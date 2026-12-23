@@ -55,7 +55,7 @@ import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
 import { browserRecordingSchema } from './schema/browser-recordings'
 import { browserSkillDraftRecordingsSchema, browserSkillDraftSchema, migrateBrowserSkillDraftRecordings } from './schema/browser-skill-drafts'
 import { browserSkillRequestSchema } from './schema/browser-skill-requests'
-import { browserSkillSchema } from './schema/browser-skills'
+import { browserSkillSchema, migrateBrowserSkillTextVersions } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserFrameDraftRuns, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
@@ -293,8 +293,10 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateBrowserFrameTrials(conn)
   // A real run of the member's own draft (after the trial's tables: its triggers name them).
   migrateBrowserFrameDraftRuns(conn)
-  // Drafts made before the lineage table: each its own line (after SCHEMA made the table).
+  // Drafts made before the recordings table: their recordings (after SCHEMA made the table).
   migrateBrowserSkillDraftRecordings(conn)
+  // Who changed a Skill's steps and what each member saw (services/browser-skills.ts): additive columns and tables.
+  migrateBrowserSkillTextVersions(conn)
   migrateBrowserRunWriteSiteRefused(conn)
   // Before the seeding below: it deletes stale manager rows per company.
   migrateRuleAndManagerCompanies(conn)

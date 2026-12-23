@@ -1315,6 +1315,7 @@ describe('one send per source: what was already sent is shown, a reason lets it 
 
   describe('a mail made before its meeting belonged to a まとまり, asked for again after', () => {
     const mailRow = (id: string) => db.prepare('SELECT folder, personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, id) as Json
+    const tiedTo = (id: string) => (db.prepare('SELECT deal_id FROM outbound_mails WHERE company_id = ? AND message_id = ?').get(CO, id) as Json).deal_id
     const listed = (userId: string) => services.outboundMail.ownMailsAbout({ companyId: CO, userId, role: 'member' }, bundleId).map((m: Json) => m.id) as string[]
     /** What the person's choice of the まとまり leaves on the meeting. */
     const belongs = (m: string) => {
@@ -1329,18 +1330,39 @@ describe('one send per source: what was already sent is shown, a reason lets it 
       return r.body.data.draft as Json
     }
 
+    it('the author\'s draft is on the まとまり\'s screen from the moment the meeting belongs to it, with nothing written; it leaves with the meeting', async () => {
+      const m = meeting('議事録を読んだ時にお礼を書いた商談')
+      const { draft } = await drafted(satoToken, { meetingId: m })
+      const before = [stateOf(draft.id).version, stateOf(bundleId).version, mailRow(draft.id)]
+      expect(listed('m-sato')).not.toContain(draft.id)
+      belongs(m)
+      expect(listed('m-sato')).toContain(draft.id)
+      // 田中 reads the まとまり and the meeting, and still sees no draft of 佐藤's.
+      expect(listed('m-tanaka')).not.toContain(draft.id)
+      expect((await person('m-tanaka', 'GET', `/outbound/${draft.id}`)).status).toBe(404)
+      expect([stateOf(draft.id).version, stateOf(bundleId).version, mailRow(draft.id)]).toEqual(before)
+      // A meeting its author no longer reads says nothing of where it belongs.
+      db.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE company_id = ? AND id = ?').run('m-tanaka', CO, m)
+      expect(listed('m-sato')).not.toContain(draft.id)
+      db.prepare('UPDATE records SET folder = ?, personal_owner = NULL WHERE company_id = ? AND id = ?').run('営業部', CO, m)
+      expect(listed('m-sato')).toContain(draft.id)
+      const moved = writer.transition(CO, { recordId: m, action: 'link_bundle', expectedVersion: stateOf(m).version, to: null, links: { bundle: [] }, actor: { id: 'm-sato', kind: 'human', source: null } })
+      expect(moved.ok, JSON.stringify(moved)).toBe(true)
+      expect(listed('m-sato')).not.toContain(draft.id)
+    })
+
     it('the author\'s draft is tied to the まとまり, so its screen lists it — same place, same words, nobody else sees it', async () => {
       const m = meeting('先にお礼を書いた商談')
       const { draft } = await drafted(satoToken, { meetingId: m })
       const place = mailRow(draft.id)
       expect(draft.bundleId).toBeNull()
       belongs(m)
-      expect(listed('m-sato')).not.toContain(draft.id)
+      expect(tiedTo(draft.id)).toBeNull()
 
       // 田中's AI asks about the same meeting first: 佐藤's draft is not theirs, so it is neither returned nor tied.
       const own = await drafted(tanakaToken, { meetingId: m })
       expect(own.draft.id).not.toBe(draft.id)
-      expect(listed('m-sato')).not.toContain(draft.id)
+      expect(tiedTo(draft.id)).toBeNull()
 
       const got = await again(satoToken, m, draft)
       expect(got).toMatchObject({ id: draft.id, bundleId, state: 'draft', version: draft.version, hash: draft.hash })
@@ -1388,7 +1410,7 @@ describe('one send per source: what was already sent is shown, a reason lets it 
       db.prepare("UPDATE record_state SET state = 'draft' WHERE company_id = ? AND record_id = ?").run(CO, draft.id)
       const { version } = stateOf(draft.id)
       await again(satoToken, m, draft)
-      expect([stateOf(draft.id).version, listed('m-sato').includes(draft.id)]).toEqual([version, false])
+      expect([stateOf(draft.id).version, tiedTo(draft.id)]).toEqual([version, null])
       db.prepare("UPDATE outbound_sends SET outcome = 'sent' WHERE company_id = ? AND message_id = ?").run(CO, draft.id)
       db.prepare("UPDATE record_state SET state = 'sent' WHERE company_id = ? AND record_id = ?").run(CO, draft.id)
       expect((await again(satoToken, m, draft)).state).toBe('sent')
@@ -1408,7 +1430,7 @@ describe('one send per source: what was already sent is shown, a reason lets it 
       } finally {
         db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(folder, CO, bundleId)
       }
-      expect(listed('m-sato')).not.toContain(draft.id)
+      expect(tiedTo(draft.id)).toBeNull()
     })
   })
 
