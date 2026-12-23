@@ -450,6 +450,16 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     operatorRunOn: (companyId, host) => browserRuns.runningOn(companyId, host),
     // A Skill run whose one work run is over lets the domain go at once (agent-browser.md "Letting a domain go").
     workRunOver: (companyId, frameRunId) => browserRuns.workRunOver(companyId, frameRunId),
+    // 「管理者に頼む」 from the 準備の1枚 (UX check 12-23): an inbox notice to owners and admins.
+    asks: {
+      memberships: repos.memberships,
+      nameOf: (companyId, userId) => {
+        if (!access.memberOf(companyId, userId)) return null
+        const a = shared.accounts.byIds([userId]).get(userId)
+        return a ? (a.name ?? a.email) : null
+      },
+      noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+    },
   })
   const browserPlans = createBrowserPlanService({
     ...shared, memberships: repos.memberships, tokenDigest: sha256TokenDigest, monotonic: systemMonotonicClock,
@@ -665,7 +675,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // site's shape.
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
       // Each answers only its own key's shape (null otherwise), so the next one is asked.
-      : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
+      : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserFrames.askNoticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),

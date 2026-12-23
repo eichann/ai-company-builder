@@ -926,6 +926,7 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/browser-devices-me', w => ({ path: `${C(w)}/browser-devices-me` }), [400, 400, 400, 400, 404, 401]),
   r('DELETE /api/companies/:companyId/browser-devices-me', w => ({ path: `${C(w)}/browser-devices-me` }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/browser-readiness', w => ({ path: `${C(w)}/browser-readiness` }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/browser-readiness/ask', w => ({ path: `${C(w)}/browser-readiness/ask`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/browser-devices', w => ({ path: `${C(w)}/browser-devices` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-devices/:deviceId/enable', w => ({ path: `${C(w)}/browser-devices/${NO_SUCH_DEVICE}/enable` }), [404, 404, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-devices/:deviceId/revoke', w => ({ path: `${C(w)}/browser-devices/${NO_SUCH_DEVICE}/revoke` }), [404, 404, 403, 403, 404, 401]),
