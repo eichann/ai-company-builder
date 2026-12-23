@@ -963,6 +963,24 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     expect(v3.body.data.draft.attachments.map((a: Json) => a.sha256)).toEqual([sha(file)])
   })
 
+  it('a file from a folder only some members read keeps that mark in its version and through edits; the content\'s hash does not carry it', async () => {
+    const d = await draft()
+    const file = pdf(1000, 'origin')
+    const send = (expectedVersion: number, bytes: Buffer, origin?: unknown) => ai(token, 'POST', `/outbound/${d.id}/attachments`, { expectedVersion, name: NAME, contentBase64: bytes.toString('base64'), ...(origin === undefined ? {} : { origin }) })
+    // Only the two marks: anything else (a folder's name) is refused, not kept.
+    expect((await send(1, file, '人事部/評価')).body.code).toBe('ATTACHMENT_INVALID')
+    const plain = (await send(1, file)).body.data.draft
+    expect(plain.attachments[0].origin).toBeUndefined()
+    const marked = (await send(2, file, 'private')).body.data.draft
+    expect(marked).toMatchObject({ version: 3, hash: plain.hash, attachments: [{ sha256: sha(file), origin: 'private' }] })
+    // Said less carefully later (or by an older app): the mark stays, and nothing new is written.
+    expect((await send(3, file, 'unknown')).body.data.draft).toMatchObject({ version: 3, attachments: [{ origin: 'private' }] })
+    expect((await send(3, file)).body.data.draft).toMatchObject({ version: 3, attachments: [{ origin: 'private' }] })
+    const edited = await ai(token, 'PUT', `/outbound/${d.id}`, { expectedVersion: 3, body: '本文を直しました。' })
+    expect(edited.body.data.draft.attachments[0].origin).toBe('private')
+    expect((await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.attachments[0].origin).toBe('private')
+  })
+
   it('only PDFs, 3 at most, 10 MB together, a name ending in .pdf; a stale version refused — nothing written', async () => {
     const d = await draft()
     const notPdf = await attach({ token }, d.id, 1, Buffer.concat([Buffer.from('MZ'), randomBytes(100)]))

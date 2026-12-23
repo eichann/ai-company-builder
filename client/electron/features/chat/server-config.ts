@@ -16,6 +16,7 @@ import type { CompanyFilesApi } from '../../company-files/api'
 import { missingReasonOf, type RecordsApi } from '../../records/api'
 import { createRecordTools, type ExtraRecordTools } from '../../records/tools'
 import { readMailAttachment } from '../../records/mail-attachments'
+import { originOfFile } from '../../private-origin'
 import { recordToolProviders, type RecordToolProviderDeps } from '../../records/tool-providers'
 import type { JobWriteArea } from '../../../shared/ai-turn-steps/job'
 import type { DrivePicking } from '../google/drive'
@@ -322,7 +323,14 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         if (topic && deps.history.patch(companyId, conversationId, { topicRecordId: topic })) deps.chatHistory.changed({ companyId, sessionId: conversationId, kind: 'patch' })
       }
       // A mail draft's PDFs are read here, in main, inside this consultation's company folder only.
-      const readAttachment = companyRoot ? (file: string) => readMailAttachment(file, companyRoot) : undefined
+      const readAttachment = companyRoot ? async (file: string) => {
+        const read = readMailAttachment(file, companyRoot)
+        if ('error' in read) return read
+        // Asked now, not from the turn's start: a folder made private meanwhile counts. A working folder has none.
+        const privates = workingFolder ? [] : await deps.privateFolders.readableFresh(companyId, 3000) ?? null
+        const origin = originOfFile(companyRoot, file.trim(), privates)
+        return { ...read, ...(origin ? { origin } : {}) }
+      } : undefined
       return createRecordTools(access, signal, { tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment,
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })
         .catch(error => ({ unavailable: missingReasonOf(error) }))
