@@ -50,6 +50,8 @@ export interface QueuedPluginStep {
   auto: boolean
   /** Where the run may write: `<department>/.personal/<this>/` (the server's, else from the label). */
   deliverableFolder: string
+  /** The member's own press put it there (the server's `PluginStepTurn.pressed`, read from the record's ledger). */
+  pressed?: true
 }
 
 /** The step's deliverable folder from the server's answer, else the core's default from its label. */
@@ -77,6 +79,7 @@ export function parsePluginStepTurns(data: unknown): QueuedPluginStep[] | null {
     out.push({
       recordId: v.recordId, version: v.version, pluginId: v.pluginId, step: v.step, runStep, label: v.label, auto,
       deliverableFolder: stepDeliverableFolder({ step: v.step, label: v.label, deliverableFolder: v.deliverableFolder }),
+      ...(v.pressed === true ? { pressed: true as const } : {}),
     })
   }
   return out
@@ -155,7 +158,7 @@ export function pluginStepToolAccess(declared: { pluginId: string; tools: string
 
 /** The queue's entry for a turn. */
 export function pluginTurnCandidate(turn: QueuedPluginStep): AiTurnCandidate {
-  return { id: turn.recordId, title: turn.label, version: turn.version, pluginStep: turn.runStep }
+  return { id: turn.recordId, title: turn.label, version: turn.version, pluginStep: turn.runStep, ...(turn.pressed ? { pressed: true as const } : {}) }
 }
 
 /** The hidden consultation's title: 「<手順の名前>（M/D）」. */
