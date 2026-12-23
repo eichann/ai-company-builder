@@ -24,7 +24,7 @@ export interface BrowserSkillRequestRow {
 export interface BrowserSkillRequestRepository {
   insert(row: BrowserSkillRequestRow): void
   byId(id: string): BrowserSkillRequestRow | null
-  /** Newest first, at most `limit`; only `userId`'s when given. */
+  /** The open ones (pending, writing) first, then the rest; newest first within each; at most `limit`; only `userId`'s when given. */
   list(limit: number, userId?: string): BrowserSkillRequestRow[]
   /** The sender's open request (pending or writing) of this name. */
   openOf(userId: string, name: string): BrowserSkillRequestRow | null

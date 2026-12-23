@@ -151,7 +151,7 @@ describe('Skill の承認', () => {
 describe('会社で使えるようにしてほしい手順', () => {
   const RID = `bq_${'1'.repeat(32)}`
   const request = {
-    id: RID, name: 'order-entry', domain: 'shop.example.test', skillPath: '.claude/skills/order-entry', state: 'pending',
+    id: RID, draftId: `bd_${'3'.repeat(32)}`, name: 'order-entry', domain: 'shop.example.test', skillPath: '.claude/skills/order-entry', state: 'pending',
     requestedBy: { userId: 'u_sakura', name: '佐倉 みどり' }, requestedAt: '2026-12-23T01:00:00.000Z',
     writes: ['/api/orders に送る（作る・保存する）：1回まで'], declaration: 'domain: shop.example.test\n', steps: '# 注文の登録\n1. 注文の画面を開く\n',
     domainRegistered: true, decidedBy: null, decidedAt: null, mode: null, mine: false,

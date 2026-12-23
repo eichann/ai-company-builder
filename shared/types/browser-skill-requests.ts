@@ -30,6 +30,8 @@ export interface BrowserSkillRequestPerson {
 
 export interface BrowserSkillRequestView {
   id: string
+  /** The sender's draft it was made from (the sender's app finds its card's request by it). */
+  draftId: string
   /** The Skill's name: it becomes `.claude/skills/<name>`. */
   name: string
   /** The site it writes to. */

@@ -88,7 +88,7 @@ export function SkillRequests({ companyId, onDecided }: { companyId: string; onD
               <p className="text-small text-muted-foreground">{REQUEST_FIRST_RUN_NOTE}</p>
               <div className="flex flex-wrap justify-end gap-2">
                 <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void decide(r, 'decline')}>見送る</Button>
-                <Button size="sm" disabled={busy !== null || !r.domainRegistered || r.state === 'writing'} onClick={() => void decide(r, 'approve')}>
+                <Button size="sm" disabled={busy !== null || !r.domainRegistered} onClick={() => void decide(r, 'approve')}>
                   会社で使えるようにする
                 </Button>
               </div>

@@ -31,8 +31,8 @@ export function sqliteBrowserSkillRequestRepository(conn: Database.Database, com
     },
     list(limit, userId) {
       const rows = userId === undefined
-        ? conn.prepare(`SELECT ${COLUMNS} FROM browser_skill_requests WHERE company_id = ? ORDER BY requested_at DESC, rowid DESC LIMIT ?`).all(companyId, limit)
-        : conn.prepare(`SELECT ${COLUMNS} FROM browser_skill_requests WHERE company_id = ? AND user_id = ? ORDER BY requested_at DESC, rowid DESC LIMIT ?`).all(companyId, userId, limit)
+        ? conn.prepare(`SELECT ${COLUMNS} FROM browser_skill_requests WHERE company_id = ? ORDER BY state IN ('pending', 'writing') DESC, requested_at DESC, rowid DESC LIMIT ?`).all(companyId, limit)
+        : conn.prepare(`SELECT ${COLUMNS} FROM browser_skill_requests WHERE company_id = ? AND user_id = ? ORDER BY state IN ('pending', 'writing') DESC, requested_at DESC, rowid DESC LIMIT ?`).all(companyId, userId, limit)
       return (rows as DbRow[]).map(toRow)
     },
     openOf(userId, name) {

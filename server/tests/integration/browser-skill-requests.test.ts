@@ -266,6 +266,20 @@ describe('what is written is what was pressed for', () => {
   })
 })
 
+describe('the list', () => {
+  it('an open request is listed before any number of decided ones (never pushed out by history)', async () => {
+    const open = value(await ask(kenta, draft(kenta, 'old-open-entry')))
+    const insert = db.prepare(`INSERT INTO browser_skill_requests (company_id, id, user_id, draft_id, name, domain, declaration, steps, version, state, requested_at, decided_by, decided_at)
+      VALUES (?, ?, 'u-kenta', ?, ?, ?, ?, 's', ?, 'declined', ?, 'u-owner', ?)`)
+    for (let i = 0; i < 600; i++) {
+      const at = new Date(Date.now() + 1000 + i).toISOString()
+      insert.run(CO, `bq_${(0xf0000 + i).toString(16).padStart(32, '0')}`, `bd_${'f'.repeat(32)}`, `many-${i}`, DOMAIN, YAML, `sha256:${'1'.repeat(64)}`, at, at)
+    }
+    expect(value(services.browserSkillRequests.list(owner as never)).requests.map(r => r.id)).toContain(open.id)
+    expect(value(services.browserSkillRequests.list(kenta as never)).requests.map(r => r.id)).toContain(open.id)
+  })
+})
+
 describe('a company without the shared folder: the Skill shelf', () => {
   it('the owner\'s press publishes the two files on the shelf and approves them', async () => {
     const r = value(await ask(shelfSakura, draft(shelfSakura, 'shelf-entry')))

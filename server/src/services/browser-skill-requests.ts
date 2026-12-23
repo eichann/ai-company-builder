@@ -56,8 +56,8 @@ export interface BrowserSkillRequestDeps {
 export const BROWSER_SKILL_REQUEST_LIMITS = Object.freeze({
   /** Open requests one member has at once. */
   openPerMember: 10,
-  /** Requests a list answers. */
-  listed: 100,
+  /** Requests a list answers: every open one first (each member has at most `openPerMember`), then the latest decided. */
+  listed: 500,
   /** A `writing` request older than this was left behind by a press that stopped: another press may take it. */
   staleWritingMs: 5 * 60 * 1000,
 })
@@ -111,7 +111,7 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
   function view(member: Member, r: BrowserSkillRequestRow, person: (id: string) => BrowserSkillRequestPerson): BrowserSkillRequestView {
     const parsed = parseBrowserSkillDeclaration(r.declaration)
     return {
-      id: r.id, name: r.name, domain: r.domain, skillPath: browserSkillPathOf(null, r.name), state: r.state,
+      id: r.id, draftId: r.draftId, name: r.name, domain: r.domain, skillPath: browserSkillPathOf(null, r.name), state: r.state,
       requestedBy: person(r.userId), requestedAt: r.requestedAt,
       writes: parsed.ok ? parsed.declaration.writes.map(browserSkillWriteLine) : [],
       declaration: r.declaration, steps: r.steps,
