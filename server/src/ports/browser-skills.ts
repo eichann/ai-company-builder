@@ -18,11 +18,23 @@ export interface BrowserSkillApprovalRow {
   approvedBy: string
   approvedAt: string
   filesSeen: string | null
+  /** The folder's fingerprint at the approval itself (null: a row made before it was kept; `filesSeen` stands in). */
+  approvedFiles: string | null
   revokedAt: string | null
   revokedBy: string | null
 }
 
-export type BrowserSkillApprovalInsert = Omit<BrowserSkillApprovalRow, 'seq' | 'revokedAt' | 'revokedBy'>
+export type BrowserSkillApprovalInsert = Omit<BrowserSkillApprovalRow, 'seq' | 'revokedAt' | 'revokedBy'> & {
+  /** The step files the approval saw (kept for the admin page), or null when they could not be read. */
+  steps: BrowserSkillStepFile[] | null
+}
+
+/** Who landed one folder version of a Skill, and whether they were an owner / admin at that time. */
+export interface BrowserSkillTextEditor {
+  userId: string
+  byAdmin: boolean
+  at: string
+}
 
 /** A flow's approval (`browser_flow_approvals`): the flow's text as approved and each step's Skill approval it pinned. */
 export interface BrowserFlowApprovalRow {
@@ -61,6 +73,16 @@ export interface BrowserSkillApprovalRepository {
   setFilesSeen(seq: number, files: string): void
   /** Was a declaration of this hash ever approved and taken back, at any path of the company? */
   everRevoked(declarationHash: string): boolean
+  /** The step files approval `seq` saw, or null (not kept: an approval made before they were). */
+  approvedSteps(seq: number): BrowserSkillStepFile[] | null
+  /** Keep who landed this folder version (the first landing of a version is kept). */
+  noteTextEditor(skillPath: string, files: string, editor: BrowserSkillTextEditor): void
+  /** Who landed this folder version, or null (not known: counted as somebody else). */
+  textEditor(skillPath: string, files: string): BrowserSkillTextEditor | null
+  /** The member pressed a run's card for this folder version (once; a second press changes nothing). */
+  markTextSeen(skillPath: string, files: string, userId: string, at: string): void
+  /** Did this member press a run's card for this folder version? */
+  textSeen(skillPath: string, files: string, userId: string): boolean
 }
 
 /** One Skill as the server's own copy holds it. */

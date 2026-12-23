@@ -502,15 +502,29 @@ describe('frames: a run of free operation', () => {
     expect(value(await frames.start(alice, { skill: SKILL }, PC))).toMatchObject({ state: 'open', approval: 'pre_approved', needsApproval: false })
   })
 
-  it('a pre-approved Skill whose text alone changed runs with no card (owner decision 2026-12-23); its steps are the new text', async () => {
+  it('a pre-approved Skill whose text an owner changed runs with no card (owner decision 2026-12-23)', async () => {
     put(yaml)
     await approveSkill('pre_approved')
-    put(yaml, 'v2') // only the steps' text moved
+    put(yaml, 'v2') // only the steps' text moved, landed by an owner
+    sqliteCompanyData(conn).forCompany(CO).browserSkills.noteTextEditor(SKILL_P, store[CO][SKILL_P].files, { userId: owner.userId, byAdmin: true, at: iso(now) })
     const run = value(await frames.start(alice, { skill: SKILL }, PC))
     expect(run).toMatchObject({ state: 'open', needsApproval: false })
-    // Still told to owners / admins, and not marked seen by a run that showed no card.
+    // Still told to owners / admins.
     expect(value(await skills.approvedFrames(alice, SKILL))).toMatchObject({ textChanged: true, needsRunCard: false })
     value(frames.end(alice, run.runId))
+  })
+
+  it('a text somebody else changed on a Skill that leaves values open: each member\'s card once, the press theirs alone', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    put(yaml, 'v2') // nobody known landed it: somebody else
+    const first = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(first).toMatchObject({ state: 'waiting', needsApproval: true })
+    value(await approve(alice, first))
+    value(frames.end(alice, first.runId))
+    // Alice pressed it: her next run opens at once; Bob's press is still his own to make.
+    expect(value(await frames.start(alice, { skill: SKILL }, PC))).toMatchObject({ state: 'open', needsApproval: false })
+    expect(value(await skills.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
   })
 
   it('a per-run Skill\'s card is seen with the server\'s own files', async () => {
@@ -522,7 +536,8 @@ describe('frames: a run of free operation', () => {
     // The approval names nothing but the plan's hash: a `files` from the request is refused.
     expect(code(await frames.approve(alice, first.runId, { planHash: first.planHash, approvalToken: first.approvalToken, files: 'git:0000' }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
     value(await approve(alice, first))
-    expect(value(await skills.approvedFrames(alice, SKILL))).toMatchObject({ textChanged: false, needsRunCard: true })
+    // A run's press never stands for the approval: owners / admins see the text as changed until they approve again.
+    expect(value(await skills.approvedFrames(alice, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
     value(frames.end(alice, first.runId))
   })
 

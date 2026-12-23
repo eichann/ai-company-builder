@@ -6,6 +6,7 @@ import { SealCheck, ShieldSlash } from '@phosphor-icons/react'
 
 import { AdvancedCrumb } from '@/components/advanced/crumb'
 import { SkillRequests } from '@/components/browser-skills/skill-requests'
+import { SkillSteps } from '@/components/browser-skills/skill-steps'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { Badge } from '@/components/ui/badge'
@@ -130,6 +131,7 @@ export default function BrowserSkillsPage() {
                           </div>
                         )}
                         <DeclarationReads neverRead={s.neverRead} afterRead={s.afterRead} accountMarker={s.accountMarker} />
+                        {s.status !== 'invalid' && <SkillSteps companyId={companyId} skill={s.path} />}
                         {s.approval && (
                           <p className="text-small text-muted-foreground">
                             {`${howWords(s.approval.how)}：${s.approval.approvedByName ?? '（いまはメンバーでない人）'}・${formatDateTime(s.approval.approvedAt)}`}

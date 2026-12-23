@@ -774,6 +774,21 @@ function writesMayMeet(a: BrowserSkillWrite, b: BrowserSkillWrite): boolean {
 }
 
 /**
+ * Does the declaration leave a value of what it sends open to the run (owner decision 2026-12-23, review of #1653)? True
+ * when a write the person does not send themselves (no `confirm: person`) takes any value somewhere: its query holds a
+ * value placeholder (`key={n}` / `key={x}`), it declares no `body` (any field may go), or a `body` field is neither bound
+ * to a promised value (`bind`) nor fixed (`fields`). Such a Skill's steps are what decides those values, so a change of
+ * its steps' text by somebody else is shown on the run's card once (services/browser-skills.ts).
+ */
+export function browserSkillLeavesValuesOpen(declaration: Pick<BrowserSkillDeclaration, 'writes'>): boolean {
+  return declaration.writes.some(w => w.confirm !== 'person' && (
+    (w.query !== null && browserSkillQueryHasPlaceholder(w.query))
+    || w.body === undefined
+    || w.body.some(f => w.bind?.[f] === undefined && w.fields[f] === undefined)
+  ))
+}
+
+/**
  * Does `after` stop asking the person for a write `before` asked them for? True when a `confirm: person` target of `before`
  * (its method, `_method`, path and query) is not a `confirm: person` target of `after`. Such a change is never approved by
  * an owner's or admin's own edit: someone approves it in 「Skill の承認」 (owner decision 2026-12-22).

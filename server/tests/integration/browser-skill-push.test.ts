@@ -239,13 +239,16 @@ describe('a company with the shared folder: whose push it was', () => {
     git(['reset', '-q', '--hard', 'HEAD~1'], clone)
   })
 
-  it('a text-only push keeps the frames and adds no card; the owner is told', async () => {
+  it('a text-only push keeps the frames; the pusher is kept with the version: the owner is told and gets the card once, the pusher none', async () => {
     write(`${PATH}/SKILL.md`, '# copy an order (step 3 fixed)\n')
     commit()
     expect((await pushAs('tok-editor')).ok).toBe(true)
     await until(() => noticeKeys(CO, 'u-owner').some(k => k.startsWith('browser_skill:text:')), 'the owner told of the text')
+    // The declaration leaves values open (no body) and a member changed the text: a card for anyone else, never for them.
     const frames = await services.browserSkills.approvedFrames(owner, SKILL)
-    expect(frames.ok && frames.value).toMatchObject({ mode: 'pre_approved', textChanged: true, needsRunCard: false })
+    expect(frames.ok && frames.value).toMatchObject({ mode: 'pre_approved', textChanged: true, needsRunCard: true })
+    const own = await services.browserSkills.approvedFrames(editor, SKILL)
+    expect(own.ok && own.value).toMatchObject({ mode: 'pre_approved', textChanged: true, needsRunCard: false })
     expect(rowCount(CO)).toBe(2)
   })
 })
