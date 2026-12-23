@@ -17,6 +17,27 @@ export interface WorkHit { path: string; name: string; cookie: string; csrf: str
  * script saves through fetch with a CSRF field, a link whose text names a person, and an answer of JSON it reads. The
  * page's own script also calls the recording's binding name and dispatches a synthetic click: neither may count.
  */
+/** A draft's test (送らない試し): the page's own address changes (history, back) the window's list never saw. */
+const TRIAL_MOVE_PAGE = `<!doctype html><meta charset="utf-8"><title>trial</title><p>一覧</p>
+<button id="push" type="button" onclick="history.pushState({}, '', '/trial-elsewhere')">べつの表示</button>
+<button id="hash" type="button" onclick="location.hash = 'more'">下へ</button>
+<button id="back" type="button" onclick="history.back()">もどる</button>`
+
+/**
+ * A page that keeps a write that failed for want of a network and sends it again on its next load (as an offline queue
+ * does: a site's refusal, a 4xx, is not kept).
+ */
+const TRIAL_QUEUE_PAGE = `<!doctype html><meta charset="utf-8"><title>queue</title>
+<script>
+const kept = JSON.parse(localStorage.getItem('q') || '[]'); localStorage.setItem('q', '[]')
+for (const b of kept) fetch('/trial-replayed', { method: 'POST', body: b })
+function save() {
+  fetch('/trial-queued', { method: 'POST', body: 'v' }).catch(() => {
+    const q = JSON.parse(localStorage.getItem('q') || '[]'); q.push('v'); localStorage.setItem('q', JSON.stringify(q))
+  })
+}
+</script><button id="save" type="button" onclick="save()">保存</button>`
+
 /**
  * The operator's window tools (agent-browser.md "The operator's window tools"): a page with a form that saves by POST,
  * a button that writes by fetch, one behind a confirm dialog, a password field, a select, a link to another site and one
@@ -522,6 +543,17 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
       if (host === 'op.test' && (url === '/browse' || url === '/browse-next')) {
         res.setHeader('content-type', 'text/html; charset=utf-8')
         res.end(url === '/browse' ? BROWSE_PAGE : '<!doctype html><meta charset="utf-8"><title>next</title><p>次のページ</p>')
+        return
+      }
+      if (host === 'op.test' && (url === '/trial-move' || url === '/trial-queue')) {
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end(url === '/trial-move' ? TRIAL_MOVE_PAGE : TRIAL_QUEUE_PAGE)
+        return
+      }
+      // A shown page the site now sends elsewhere: to its sign-in page (the login ran out), or to a page not shown.
+      if (host === 'op.test' && (url === '/trial-gone' || url === '/trial-moved')) {
+        res.writeHead(302, { location: url === '/trial-gone' ? '/login?next=%2Ftrial-gone' : '/browse-next' })
+        res.end()
         return
       }
       if (host === 'op.test' && url === '/rec-form') {

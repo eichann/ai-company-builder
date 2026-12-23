@@ -2463,6 +2463,12 @@ describe('送らない試し of a draft (design 12-23 §2): the author tries the
     expect(value(await frames.trialResults(alice, undefined, DRAFT)).results).toMatchObject([{ outcome: 'stopped', code: 'need-login', draftId: DRAFT }])
   })
 
+  it('a test kept off a page its author did not show keeps that as how it stopped (not a fault of the steps)', async () => {
+    const run = value(await startDraft())
+    value(frames.end(alice, run.runId, { stop: 'page-not-shown' }))
+    expect(value(await frames.trialResults(alice, undefined, DRAFT)).results).toMatchObject([{ outcome: 'stopped', code: 'page-not-shown', draftId: DRAFT }])
+  })
+
   it('the draft link goes only on an ad-hoc run at its start, before it is put under test; a Skill run or an ended one takes none', async () => {
     put(yaml)
     await approveSkill('pre_approved')

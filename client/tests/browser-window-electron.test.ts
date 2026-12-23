@@ -181,6 +181,8 @@ test('a draft\'s 送らない試し: the window goes only to the pages its autho
   // The member's page was not shown: the run starts on the listed page.
   assert.equal(r.urlAtStart, 'https://op.test/browse')
   assert.equal(r.urlAfterLink, 'https://op.test/browse')
+  assert.equal(r.offAfterLink, 'not-shown', 'a page kept away is told, so the run stops and says so')
+  assert.equal(r.entered2, true)
   assert.equal(r.go, 'failed')
   assert.equal(r.urlAfterGo, 'https://op.test/browse')
   // Back would be the member's own page from before the run: not shown, so not gone to.
@@ -190,6 +192,52 @@ test('a draft\'s 送らない試し: the window goes only to the pages its autho
   assert.equal(r.enteredPlain, true)
   assert.equal(r.goPlain, 'ok')
   assert.equal(r.urlAfterPlain, 'https://op.test/browse-next')
+})
+
+test('a draft\'s test sent off its pages by the site: a run-out login is told as a login (the window kept), another page as not shown', { skip }, () => {
+  const r = result.draftPages as Record<string, unknown>
+  assert.equal(r.goneEntered, false)
+  assert.equal(r.goneOff, 'login')
+  assert.equal(r.goneWindowKept, true)
+  assert.equal(r.movedEntered, true)
+  assert.equal(r.movedGo, 'failed')
+  assert.equal(r.movedOff, 'not-shown')
+  assert.equal(r.movedUrl, 'https://op.test/browse')
+})
+
+test('a draft\'s test moved by the page\'s own history: stopped before the next look, handed back on the last shown page (never loading the other)', { skip }, () => {
+  const r = result.draftPages as Record<string, unknown>
+  assert.equal(r.pushEntered, true)
+  // A mark on the same page is the same page.
+  assert.equal(r.hash, 'ok')
+  assert.equal(r.hashOff, null)
+  assert.equal(r.pushUrl, 'https://op.test/trial-elsewhere')
+  assert.equal(r.pushOff, 'not-shown')
+  assert.equal(r.pushSnapshot, null, 'nothing is read on a page not shown')
+  assert.match(String(r.pushLeftOn), /^https:\/\/op\.test\/trial-move(#more)?$/)
+  assert.equal(r.elsewhereLoaded, 0)
+  assert.equal(r.backEntered, true)
+  assert.equal(r.pageBackOff, 'not-shown')
+  assert.match(String(r.pageBackLeftOn), /^https:\/\/op\.test\/trial-move(#more)?$/)
+  assert.equal(r.pageBackReloadedOff, 0)
+})
+
+test('a draft\'s held write is answered as a refusal: a page\'s offline queue does not keep it and send it on its next load', { skip }, () => {
+  const r = result.draftPages as Record<string, unknown>
+  assert.equal(r.queueEntered, true)
+  assert.equal(r.queueSave, 'ok')
+  assert.equal(r.queueKept, '[]')
+  assert.equal(r.queuedSent, 0)
+  assert.equal(r.replayed, 0)
+})
+
+test('a draft\'s test never takes the window from a member using it (a form holding what they typed)', { skip }, () => {
+  const r = result.draftPages as Record<string, unknown>
+  assert.equal(r.idleBusy, false)
+  assert.equal(r.choseBusy, true)
+  assert.equal(r.typedBusy, true)
+  assert.equal(r.typedEnter, false)
+  assert.equal(r.typedText, '入力中', 'what they typed is still there')
 })
 
 test('the window itself refuses popups, navigations and frames off the operated host (not only the request hook)', { skip }, () => {

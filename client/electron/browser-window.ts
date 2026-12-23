@@ -34,7 +34,7 @@ import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
   BROWSER_WORDS, blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideAiRead, decideAiWrite, decideWindowRequest,
-  aiPageAllowed, aiStartPage, foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, windowNavigationAllowed,
+  aiPageAllowed, aiStartPage, browserTrialPageOff, navigationAllowed, foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, windowNavigationAllowed,
   type BrowserReadDecider, type BrowserWindowMode, type BrowserWindowState, type BrowserWriteAttempt, type BrowserWriteDecider,
 } from '../shared/browser-operation'
 import type { BrowserGateDecision, BrowserPreviewSurface, BrowserRunSurface, BrowserSessionRequest } from '../shared/browser-runner'
@@ -84,6 +84,18 @@ export interface BrowserAiGate {
   hold?: { hooks: BrowserWorkHooks; send(request: SessionRequest, steps: BrowserWriteSteps): Promise<BrowserWriteOutcome> }
 }
 
+/** How long after the member's last key or click their window counts as in use (a test that starts by itself waits). */
+const MEMBER_IDLE_MS = 15_000
+/** A form field of the page holding what the member typed or chose and has not sent (true), checked in the browse world. */
+const FORM_DIRTY_SCRIPT = `(() => [...document.querySelectorAll('input, textarea, select')].some(e => {
+  if (e.disabled || e.type === 'hidden' || e.type === 'submit' || e.type === 'button') return false
+  if (e.type === 'checkbox' || e.type === 'radio') return e.checked !== e.defaultChecked
+  if (e.tagName === 'SELECT') {
+    if (e.multiple) return [...e.options].some(o => o.selected !== o.defaultSelected)
+    return e.selectedIndex !== Math.max(0, [...e.options].findIndex(o => o.defaultSelected))
+  }
+  return e.value !== e.defaultValue
+}))()`
 /** Request headers a held write's copy never carries (the session sets them, or they belong to the connection). */
 const HELD_DROPPED_HEADERS = new Set(['host', 'content-length', 'content-type', 'cookie', 'cookie2', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'expect', 'accept-encoding'])
 const heldHeaders = (headers: Record<string, string>): Array<[string, string]> =>
@@ -412,6 +424,8 @@ export function createBrowserWindowShell(options: {
     // The mode at the moment of the navigation: a login helper's frame and a sign-in page only in `human` mode.
     const allowed = (url: string, mainFrame: boolean) => {
       const ok = windowNavigationAllowed(state, url, mainFrame)
+      // A draft's test kept from a page of the site: why (a sign-in page, or one not shown), for the run to stop and say so.
+      if (!ok && mainFrame && state.mode === 'ai' && state.aiPages && state.site && navigationAllowed(state.site, url, true)) state.aiPageOff = browserTrialPageOff(url)
       if (ok && mainFrame) signIn.mainTarget = url
       // Before the request leaves: a recording never observes a sign-in page (what is typed there).
       if (ok && onSignInHost(state.signIns, url)) signIn.reached()
@@ -647,7 +661,17 @@ export function createBrowserWindowShell(options: {
       hold: NonNullable<BrowserAiGate['hold']>,
     ) {
       heldIds.add(requestId)
-      const fail = async () => { try { await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) } catch { /* gone */ } }
+      // A run under test answers the page's write with a refusal (400), never a network failure: a page that keeps a failed
+      // write to send again later (an offline queue retries on a network error, not on a site's refusal) drops it.
+      const fail = async () => {
+        try {
+          if (hold.hooks.trial) {
+            await contents.debugger.sendCommand('Fetch.fulfillRequest', {
+              requestId, responseCode: 400, responseHeaders: [{ name: 'Content-Type', value: 'text/plain; charset=utf-8' }, { name: 'Cache-Control', value: 'no-store' }], body: '',
+            })
+          } else await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
+        } catch { /* gone */ }
+      }
       try {
         const headers = request.headers ?? {}
         // The basic rule first: https on the operated host, the AI not stopped, no method-override header.
@@ -1133,6 +1157,32 @@ export function createBrowserWindowShell(options: {
       let pageWrites = 0
       /** Whether the operator did anything in this run (then the page is loaded afresh before the member gets it back). */
       let actedOnPage = false
+      /** A draft's test: the last address of the window that was one of the author's pages (where the window is handed back). */
+      let lastAllowed: string | null = null
+      /** When the member last typed or clicked in this window (their own use, outside a run). */
+      let memberInputAt = 0
+      contents.on('before-input-event', () => { if (state.mode === 'human') memberInputAt = Date.now() })
+      /** The member is using the window: a key or click in the last moments, or a form field holding what they have not sent. */
+      const memberBusy = async (): Promise<boolean> => {
+        if (closed() || contents.isDestroyed() || state.mode !== 'human') return false
+        if (Date.now() - memberInputAt < MEMBER_IDLE_MS) return true
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          const dirty = await Promise.race([
+            contents.executeJavaScriptInIsolatedWorld(BROWSER_BROWSE_WORLD, [{ code: FORM_DIRTY_SCRIPT }]),
+            new Promise(resolve => { timer = setTimeout(() => resolve(false), 2_000) }),
+          ])
+          return dirty === true
+        } catch { return false } finally { clearTimeout(timer) }
+      }
+      /** Under a draft's pages: why the page is away from them now, or null (and the address kept as the last allowed). */
+      const pageOff = (): 'login' | 'not-shown' | null => {
+        if (state.mode !== 'ai' || !state.aiPages || closed() || contents.isDestroyed()) return null
+        if (state.aiPageOff) return state.aiPageOff
+        const now = contents.getURL()
+        if (aiPageAllowed(state, now)) { lastAllowed = now; return null }
+        return (state.aiPageOff = browserTrialPageOff(now))
+      }
       // While the operator has the window (and while it is given back), a page's beforeunload never keeps its document.
       contents.on('will-prevent-unload', event => { if (browsing || actedOnPage) event.preventDefault() })
       /**
@@ -1150,13 +1200,16 @@ export function createBrowserWindowShell(options: {
       const browse: BrowserBrowseSurface = {
         async enter(stopped, work) {
           if (closed() || pageDebugger.record.active()) return false
+          // A test starts by itself: never in a window the member is using right now (their typing would be reloaded away).
+          if (work?.trial && await memberBusy()) return false
           if (!(await offSignIn())) return false
           // The operator works in a window the member may have behind others or minimized: a hidden page takes no
           // presses, so it is kept as a shown one while the operator has it (restored when it is given back).
           contents.setBackgroundThrottling(false)
           if (!win.isDestroyed() && !win.isVisible()) win.showInactive()
           // A draft's 送らない試し: only the pages its author showed (set before the mode, so no navigation slips between).
-          state.aiPages = work?.pages ? [...work.pages] : null
+          state.aiPages = work?.pages ? { listed: [...work.pages.listed], shown: [...work.pages.shown] } : null
+          state.aiPageOff = null
           await setMode('ai', {
             decide: () => false, stopped, dismissDialogs: true,
             onDialog: (kind, message) => { const d = browserDialog(kind, message); if (d && dialogsSeen.length < BROWSER_ACT_LIMITS.dialogs) dialogsSeen.push(d) },
@@ -1179,6 +1232,7 @@ export function createBrowserWindowShell(options: {
           // Under a draft's page list: the page shown if listed, else the first listed plain address, else no start.
           const first = state.aiPages ? aiStartPage(state, shown) : sameDomainPath(shown, host) !== null ? shown : `https://${host}/`
           if (first === null) { browsing = false; return false }
+          if (state.aiPages) lastAllowed = first
           browsing = await navigate(() => contents.loadURL(first), new AbortController().signal)
           browsing &&= browseReady()
           return browsing
@@ -1195,7 +1249,10 @@ export function createBrowserWindowShell(options: {
             let fresh = false
             if (browseReady() && state.site) {
               const host = state.site.host
-              const now = contents.getURL()
+              // A draft's test: never the address it got to off the author's pages (a history or hash move) — the last of
+              // theirs; and the list ends here, so a sign-in redirect on that load is the member's to follow, not a refusal.
+              const now = state.aiPages && !aiPageAllowed(state, contents.getURL()) ? lastAllowed ?? '' : contents.getURL()
+              state.aiPages = null
               const url = sameDomainPath(now, host) !== null ? now : `https://${host}/`
               fresh = await navigate(() => contents.loadURL(url), new AbortController().signal)
             }
@@ -1219,6 +1276,8 @@ export function createBrowserWindowShell(options: {
           return typeof v === 'string' && v !== '' && v.length <= 512 ? createHash('sha256').update(v, 'utf8').digest('hex') : null
         },
         async snapshot() {
+          // Off the author's pages (a draft's test): nothing is read there.
+          if (pageOff()) return null
           const text = await inWorld(BROWSER_SNAPSHOT_SCRIPT)
           return state.site ? readBrowserPageSnapshot(text, state.site.host) : null
         },
@@ -1403,6 +1462,8 @@ export function createBrowserWindowShell(options: {
         },
         pageClean,
         signingIn,
+        pageOff,
+        memberBusy,
         closed,
       }
       const title = `${BROWSER_WORDS.section} — ${spec.site.host}`

@@ -1340,6 +1340,7 @@ const browserWorks = wireBrowserWork({
   skillSteps: (companyRoot, skill) => readBrowserSkillSteps(companyRoot, skill, p => allowedRoots.validate(p)),
   // A draft's 送らない試し reads the member's own draft from the server (its version and SKILL.md), checked against the start's seal.
   draft: (companyId, draftId) => browserSkillDraftsHttp.get(companyId, draftId),
+  shownPages: (companyId, conversationId, host) => showExample.shownPages(companyId, conversationId, host),
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),

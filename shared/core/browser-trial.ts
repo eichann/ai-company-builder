@@ -26,8 +26,9 @@ export const BROWSER_TRIAL_OUTCOMES: readonly BrowserTrialOutcome[] = ['would_pe
  * Why the app ended a run under test before any write fit a frame (the end's body): a login it could not get past, no
  * write at all, the run's time, or the window losing its hold on the page (that one is `unknown`, never `stopped`).
  */
-export type BrowserTrialStop = 'need-login' | 'no-write' | 'time' | 'window-lost'
-export const BROWSER_TRIAL_STOPS: readonly BrowserTrialStop[] = ['need-login', 'no-write', 'time', 'window-lost']
+/** `page-not-shown`: a draft's test was kept from a page its author did not show (the steps go where the example did not). */
+export type BrowserTrialStop = 'need-login' | 'no-write' | 'time' | 'window-lost' | 'page-not-shown'
+export const BROWSER_TRIAL_STOPS: readonly BrowserTrialStop[] = ['need-login', 'no-write', 'time', 'window-lost', 'page-not-shown']
 
 /** A run under test's result (the server's row; the card's headings only, never a value). */
 export interface BrowserTrialResult {

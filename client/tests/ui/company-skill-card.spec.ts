@@ -48,7 +48,7 @@ test('the 送らない試し of exactly the card\'s version: passed, not passed,
   const passed = cardOf(page, 'order-entry').locator('[data-draft-trial]')
   await expect(passed).toHaveAttribute('data-draft-trial', 'note')
   await expect(passed).toContainText('送らない試し')
-  await expect(passed).toContainText('本番なら、ここで送れる状態でした。サイトには何も送っていません。')
+  await expect(passed).toContainText('本番なら、ここで送れる状態でした。サイトへの書き込みは送っていません。')
   await expect(passed).toContainText('本番では、送る前にあなたが中身を確かめます（件名・金額）。')
   await expect(passed).toContainText('まだ確かめていない所：送ったあとの画面と、2つ目からの書き込み。')
   const stopped = cardOf(page, 'stock-entry').locator('[data-draft-trial]')
@@ -60,7 +60,7 @@ test('the 送らない試し of exactly the card\'s version: passed, not passed,
   const said = page.getByRole('list', { name: '相談に送った言葉' }).getByRole('listitem')
   await expect(said).toHaveCount(0)
   await stopped.getByRole('button', { name: 'AI に直してもらう' }).click()
-  await expect(said).toHaveText(['送らない試しが止まりました。本番なら、ここで止まります：サイトに送ろうとした中身か送り先が、手順に書いてある書き込みと違っていました。サイトには何も送っていません。手順の下書きを直して、もう一度送らない試しをしてください。'])
+  await expect(said).toHaveText(['送らない試しが止まりました。本番なら、ここで止まります：サイトに送ろうとした中身か送り先が、手順に書いてある書き込みと違っていました。サイトへの書き込みは送っていません。手順の下書きを直して、もう一度送らない試しをしてください。'])
   await expect(stopped.getByRole('button', { name: 'AI に直してもらう' })).toBeDisabled()
   // A result of an older version says nothing of how it went.
   const changed = cardOf(page, 'invoice-entry').locator('[data-draft-trial]')

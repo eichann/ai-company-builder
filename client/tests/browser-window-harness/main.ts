@@ -216,7 +216,7 @@ async function run() {
   result.runner = await runnerScenarios(win, site, sites, js, partition)
   result.recording = await recordingScenarios(win, shell, site, js)
   result.browse = await browseScenarios(win, sites)
-  result.draftPages = await draftPagesScenario(win)
+  result.draftPages = await draftPagesScenario(win, sites)
   result.work = await workScenarios(win, sites)
   result.workPress = await workPressScenario(win, sites)
   result.attach = await attachScenario(win, sites, dir)
@@ -563,24 +563,39 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
  * page, the operator's ［go］ or ［back］ or the run's first load asks; the run starts on a listed page; without the list
  * (after leaving) the same pages open as before.
  */
-async function draftPagesScenario(win: BrowserShellWindow) {
+async function draftPagesScenario(win: BrowserShellWindow, sites: Sites) {
   const out: Record<string, unknown> = {}
   const page = win.webContents
   const signal = new AbortController().signal
+  const at = (p: string) => `https://op.test${p}`
+  /** A draft's test's pages: the server's list and what the window showed in the example (both exact here). */
+  const trial = (...shown: string[]) => ({
+    holdWrite: async (): Promise<HeldPageWriteAnswer> => ({ kind: 'fail' }), neverRead: () => false, trial: true as const,
+    pages: { listed: shown, shown: shown.map(at) },
+  })
+  const hitsOf = (p: string) => sites.hits.filter(h => h.host === 'op.test' && h.path === p).length
+  const clickNamed = async (name: string) => {
+    const ref = (await win.browse.snapshot())?.elements.find(e => e.name === name)?.ref ?? -1
+    return (await win.browse.act({ do: 'click', ref }, signal)).outcome
+  }
   // The member was on a page the author did not show (it stays in the history behind the run's first page).
-  await page.loadURL('https://op.test/browse-next')
+  await page.loadURL(at('/browse-next'))
   await wait(500)
-  const hooks = { holdWrite: async (): Promise<HeldPageWriteAnswer> => ({ kind: 'fail' }), neverRead: () => false, trial: true as const, pages: ['/browse'] }
-  out.entered = await win.browse.enter(() => false, hooks)
+  out.entered = await win.browse.enter(() => false, trial('/browse'))
   out.urlAtStart = page.getURL()
   // The page's own link to a page not shown: refused by the window, the page stays.
   await page.executeJavaScript(`document.getElementById('next').click()`, true).catch(() => {})
   await wait(800)
   out.urlAfterLink = page.getURL()
+  out.offAfterLink = win.browse.pageOff?.() ?? null
+  await win.browse.leave()
+  out.entered2 = await win.browse.enter(() => false, trial('/browse'))
   out.go = (await win.browse.act({ do: 'go', path: '/browse-next' }, signal)).outcome
   out.urlAfterGo = page.getURL()
   out.back = (await win.browse.act({ do: 'back' }, signal)).outcome
   out.urlAfterBack = page.getURL()
+  await win.browse.leave()
+  out.entered3 = await win.browse.enter(() => false, trial('/browse'))
   out.goListed = (await win.browse.act({ do: 'go', path: '/browse' }, signal)).outcome
   await win.browse.leave()
   // Without a list (a Skill's run, the member's own window): the same page opens as before.
@@ -588,7 +603,74 @@ async function draftPagesScenario(win: BrowserShellWindow) {
   out.goPlain = (await win.browse.act({ do: 'go', path: '/browse-next' }, signal)).outcome
   out.urlAfterPlain = page.getURL()
   await win.browse.leave()
-  await page.loadURL('https://op.test/')
+
+  // The login ran out: the shown first page is sent to the site's sign-in page — kept from it, told as a login, and the
+  // member's window stays (never closed for it).
+  out.goneEntered = await win.browse.enter(() => false, trial('/trial-gone'))
+  out.goneOff = win.browse.pageOff?.() ?? null
+  await win.browse.leave()
+  out.goneWindowKept = !win.webContents.isDestroyed() && !win.browse.closed()
+  // A shown page the site now sends to one not shown (a server redirect mid-run).
+  out.movedEntered = await win.browse.enter(() => false, trial('/browse', '/trial-moved'))
+  out.movedGo = (await win.browse.act({ do: 'go', path: '/trial-moved' }, signal)).outcome
+  out.movedOff = win.browse.pageOff?.() ?? null
+  out.movedUrl = page.getURL()
+  await win.browse.leave()
+
+  // The page's own history moves (no navigation event): seen before the next look, nothing read there, and the window is
+  // handed back on the last shown page — the address it moved to is never loaded.
+  await page.loadURL(at('/trial-move'))
+  await wait(400)
+  out.pushEntered = await win.browse.enter(() => false, trial('/trial-move'))
+  out.hash = await clickNamed('下へ')
+  out.hashOff = win.browse.pageOff?.() ?? null
+  out.push = await clickNamed('べつの表示')
+  out.pushUrl = page.getURL()
+  out.pushOff = win.browse.pageOff?.() ?? null
+  out.pushSnapshot = await win.browse.snapshot()
+  const elsewhereBefore = hitsOf('/trial-elsewhere')
+  await win.browse.leave()
+  out.pushLeftOn = page.getURL()
+  out.elsewhereLoaded = hitsOf('/trial-elsewhere') - elsewhereBefore
+  // history.back() from the page to the member's earlier page (not shown).
+  await page.loadURL(at('/browse-next'))
+  await wait(400)
+  out.backEntered = await win.browse.enter(() => false, trial('/trial-move'))
+  out.pageBack = await clickNamed('もどる')
+  await wait(500)
+  out.pageBackOff = win.browse.pageOff?.() ?? null
+  const nextBefore = hitsOf('/browse-next')
+  await win.browse.leave()
+  out.pageBackLeftOn = page.getURL()
+  out.pageBackReloadedOff = hitsOf('/browse-next') - nextBefore
+
+  // A held write of a test is answered as a refusal: the page's offline queue does not keep it to send on a later load.
+  await page.loadURL(at('/trial-queue'))
+  await wait(400)
+  out.queueEntered = await win.browse.enter(() => false, trial('/trial-queue'))
+  out.queueSave = await clickNamed('保存')
+  await wait(500)
+  await win.browse.leave()
+  await page.loadURL(at('/trial-queue'))
+  await wait(800)
+  out.queueKept = await page.executeJavaScript(`localStorage.getItem('q')`, true)
+  out.queuedSent = hitsOf('/trial-queued')
+  out.replayed = hitsOf('/trial-replayed')
+
+  // The member is using the window: a form holding what they typed, or a key a moment ago — a test does not take it.
+  await page.loadURL(at('/browse'))
+  await wait(400)
+  out.idleBusy = await win.browse.memberBusy?.()
+  // The member chose another order: theirs too.
+  await page.executeJavaScript(`document.getElementById('order').selectedIndex = 1; 1`, true)
+  out.choseBusy = await win.browse.memberBusy?.()
+  await page.executeJavaScript(`document.getElementById('order').selectedIndex = 0; 1`, true)
+  await page.executeJavaScript(`document.getElementById('q').value = '入力中'; 1`, true)
+  out.typedBusy = await win.browse.memberBusy?.()
+  out.typedEnter = await win.browse.enter(() => false, trial('/browse'))
+  out.typedText = await page.executeJavaScript(`document.getElementById('q').value`, true)
+  await win.browse.leave()
+  await page.loadURL(at('/'))
   await wait(500)
   return out
 }

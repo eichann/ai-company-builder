@@ -106,8 +106,22 @@ export interface BrowserWindowState {
    * showing it — the window's page goes to no other (design 「送らない試し」 12-23 §2: the AI's just-written steps never reach a
    * page nobody showed it, such as a delete screen). Null / absent: no such limit.
    */
-  aiPages?: readonly string[] | null
+  aiPages?: BrowserTrialPages | null
+  /**
+   * `ai` mode under `aiPages`: why the window last kept its page from going somewhere (a page navigation, a redirect, or the
+   * page's own address change by history): `login` — a sign-in page of the site, `not-shown` — a page the author did not
+   * show. Null: none. Cleared when the run enters.
+   */
+  aiPageOff?: BrowserTrialPageOff | null
 }
+
+/**
+ * A draft's 送らない試し's pages (design 12-23 §2; independent review of #1634, H1): `listed` — the server's patterns of the
+ * draft's recordings; `shown` — the exact addresses this app's window showed while the member recorded that example (memory
+ * only, never sent). A page is allowed only when it is on both: a masked part of a pattern never authorises by itself.
+ */
+export interface BrowserTrialPages { listed: readonly string[]; shown: readonly string[] }
+export type BrowserTrialPageOff = 'login' | 'not-shown'
 
 export interface BrowserWindowRequest extends BrowserRequest {
   /** The request came from this window's own page (its webContents), not a service worker or another context. */
@@ -277,26 +291,86 @@ export function windowNavigationAllowed(state: BrowserWindowState, url: string, 
 }
 
 /**
- * The window's page may be at `url` now: always, except in `ai` mode under a draft's page list (`aiPages`), where only an
- * address of the site whose pattern is on the list. The window's own loads (the run's first page, the operator's ［go］ and
- * ［back］) ask this too, since a load the window starts itself is not a navigation the page asks for.
+ * The window's page may be at `url` now: always, except in `ai` mode under a draft's pages (`aiPages`), where only a page
+ * `browserTrialPageAllowed` allows. The window's own loads (the run's first page, the operator's ［go］ and ［back］) ask this
+ * too, since a load the window starts itself is not a navigation the page asks for.
  */
 export function aiPageAllowed(state: Pick<BrowserWindowState, 'site' | 'mode' | 'aiPages'>, url: string): boolean {
   if (state.mode !== 'ai' || !state.aiPages) return true
   if (!state.site) return false
-  const pattern = browserAddressPattern(url, state.site.host)
-  return pattern !== null && state.aiPages.includes(pattern)
+  return browserTrialPageAllowed(state.aiPages, url, state.site.host)
+}
+
+/** Query names that only say where a visit came from (dropped before comparing). */
+const TRACKING_KEY_RE = /^(utm_[a-z_]+|gclid|fbclid|msclkid|yclid|dclid|mc_cid|mc_eid|_ga|_gl)$/i
+/** A word that says delete or cancel (any part of an address, by its letters): such a page is never opened by a trial. */
+const ENDING_WORD_RE = /^(delete|remove|destroy|trash|erase|purge|discard|cancel|unsubscribe|withdraw|revoke|logout|signout)$/i
+/** Letters of a part as words: `deleteItem` → delete, item; `edit.php` → edit, php; `bulk-remove` → bulk, remove. */
+const wordsOf = (part: string): string[] => part.replace(/([a-z])([A-Z])/g, '$1 $2').split(/[^A-Za-z]+/).filter(Boolean)
+/**
+ * What may differ between the shown page and the trial's: a run of digits (an order number) or an id-like token (8+
+ * characters of letters, digits, `-` / `_`, with at least one digit — a code, a UUID). A word (`edit`, `Orders`,
+ * `edit.php`) is never one: it is how a site names what a page does, so it must be exactly what was shown.
+ */
+function partShape(part: string): string {
+  if (/^[0-9]+$/.test(part)) return '{n}'
+  if (part.length >= 8 && /^[A-Za-z0-9_-]+$/.test(part) && /[0-9]/.test(part)) return '{t}'
+  return `=${part}`
 }
 
 /**
- * The page a draft's 送らない試し starts on: the page the window shows if it is on the list, else the first listed page that
- * is an address as it stands (no `{n}` / `{x}` / `{mail}` and no query names), else none (the trial does not start).
+ * An address as the trial compares it, or null when it is not one of the site's (another host, scheme, port or user) or
+ * holds a delete / cancel word. Path parts and query values by `partShape`; the trailing slash, tracking names, the query's
+ * order and the fragment do not count.
+ */
+export function browserTrialPageShape(url: string, host: string): string | null {
+  let u: URL
+  try { u = new URL(url) } catch { return null }
+  if (u.protocol !== 'https:' || u.port !== '' || u.username || u.password || normalizeBrowserHost(u.hostname) !== host) return null
+  let path: string[]
+  try { path = u.pathname.split('/').filter(p => p !== '').map(decodeURIComponent) } catch { return null }
+  const query = [...u.searchParams.entries()].filter(([k]) => !TRACKING_KEY_RE.test(k))
+  if ([...path, ...query.flat()].some(p => wordsOf(p).some(w => ENDING_WORD_RE.test(w)))) return null
+  const q = query.map(([k, v]) => `${encodeURIComponent(k)}=${v === '' ? '' : partShape(v)}`).sort()
+  return `/${path.map(partShape).join('/')}${q.length > 0 ? `?${q.join('&')}` : ''}`
+}
+
+/** A pattern (the server's `browserAddressPattern` form) as compared: no trailing slash, no tracking names, names in order. */
+function listedKey(pattern: string): string {
+  const at = pattern.indexOf('?')
+  const path = (at === -1 ? pattern : pattern.slice(0, at)).replace(/\/+$/, '') || '/'
+  const keys = at === -1 ? [] : pattern.slice(at + 1).split('&').filter(k => k !== '' && !TRACKING_KEY_RE.test(k)).sort()
+  return keys.length > 0 ? `${path}?${keys.join('&')}` : path
+}
+
+/**
+ * A draft's 送らない試し may open `url`: its pattern is one the draft's recordings list, and its shape is one of an address
+ * the window showed while the member recorded the example — so only a number or an id-like token can differ from what was
+ * shown, never a word, a masked part or a query value. No delete / cancel word, nothing of another host.
+ */
+export function browserTrialPageAllowed(pages: BrowserTrialPages, url: string, host: string): boolean {
+  const shape = browserTrialPageShape(url, host)
+  if (shape === null) return false
+  const pattern = browserAddressPattern(url, host)
+  if (pattern === null || !pages.listed.some(l => listedKey(l) === listedKey(pattern))) return false
+  return pages.shown.some(s => browserTrialPageShape(s, host) === shape)
+}
+
+/**
+ * The page a draft's 送らない試し starts on: the page the window shows if allowed, else the first address the member showed
+ * that is allowed (an exact address, so one with a number or a query opens as it stands), else none.
  */
 export function aiStartPage(state: Pick<BrowserWindowState, 'site' | 'mode' | 'aiPages'>, shown: string): string | null {
   if (!state.site || !state.aiPages) return null
   if (aiPageAllowed(state, shown)) return shown
-  const plain = state.aiPages.find(p => p.startsWith('/') && !/[{}?]/.test(p))
-  return plain === undefined ? null : `https://${state.site.host}${plain}`
+  return state.aiPages.shown.find(s => aiPageAllowed(state, s)) ?? null
+}
+
+/** Why a page the trial may not open is kept away: a sign-in page of the site, or one the author did not show. */
+export function browserTrialPageOff(url: string): BrowserTrialPageOff {
+  let path = ''
+  try { path = new URL(url).pathname } catch { /* not an address */ }
+  return path.split('/').some(seg => /^(log-?in|sign-?in|sign_in|logon|auth|sso|session|sessions|account-login)(\.[a-z]+)?$/i.test(seg)) ? 'login' : 'not-shown'
 }
 
 /**

@@ -54,6 +54,10 @@ export function createShowExample(deps: ShowExampleDeps) {
   const sentCount = new Map<string, number>()
   /** Which card started the company's recording now under way (a start from Settings: none). Its end answers that card's ask only. */
   const startedBy = new Map<string, string>()
+  /** Each card's consultation and site, and what the windows showed in the examples sent from that consultation's cards. */
+  const cards = new Map<string, { conversationId: string | null; host: string }>()
+  const shown = new Map<string, string[]>()
+  const shownKey = (companyId: string, conversationId: string, host: string) => `${companyId}\0${conversationId}\0${host}`
 
   return {
     /** The AI's `ask_example`: the card, then the wait for the member. */
@@ -90,6 +94,8 @@ export function createShowExample(deps: ShowExampleDeps) {
         id: cardId, companyId: input.companyId, conversationId: input.conversationId, host, test: input.test, lines,
         ...(ask?.ok && ask.message ? { asked: ask.message.slice(0, 300) } : {}), at: deps.now(),
       }
+      cards.set(cardId, { conversationId: input.conversationId, host })
+      if (cards.size > 50) cards.delete(cards.keys().next().value as string)
       input.onAppCard(appCardPart(SHOW_EXAMPLE_CARD, card))
       const o = await settled
       if (!o) return SHOW_EXAMPLE_AI_WORDS.waiting
@@ -97,11 +103,28 @@ export function createShowExample(deps: ShowExampleDeps) {
       return o.draftId ? SHOW_EXAMPLE_AI_WORDS.sent(o.draftId) : SHOW_EXAMPLE_AI_WORDS.sentNoDraft
     },
 
+    /**
+     * The exact addresses the window showed in the examples this consultation's cards recorded on this site (memory only):
+     * none for another consultation, a recording from Settings, or after the app restarted.
+     */
+    shownPages(companyId: string, conversationId: string | null, host: string): readonly string[] {
+      return conversationId === null ? [] : shown.get(shownKey(companyId, conversationId, host.toLowerCase())) ?? []
+    },
+
     /** The recorder's `settled` (features/browser/recording.ts): answers the AI's waiting call, if any. */
     settled(companyId: string, outcome: BrowserRecordingSettled): void {
       if (outcome.kind === 'sent') sentCount.set(companyId, (sentCount.get(companyId) ?? 0) + 1)
       const by = startedBy.get(companyId)
       startedBy.delete(companyId)
+      // Only a recording a consultation's card started: kept for a test of its draft in that consultation (memory only).
+      const c = by ? cards.get(by) : undefined
+      if (outcome.kind === 'sent' && c && c.conversationId !== null && outcome.pages.length > 0) {
+        const k = shownKey(companyId, c.conversationId, c.host)
+        const all = [...new Set([...(shown.get(k) ?? []), ...outcome.pages])].slice(0, 100)
+        shown.delete(k)
+        shown.set(k, all)
+        if (shown.size > 20) shown.delete(shown.keys().next().value as string)
+      }
       // Only the ask whose card started this recording: a left-over card's recording never answers a newer ask.
       const w = waiting.get(companyId)
       if (w && by === w.cardId) w.done(outcome)

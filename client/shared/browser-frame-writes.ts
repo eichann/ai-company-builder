@@ -128,10 +128,11 @@ export interface BrowserWorkHooks {
    */
   trial?: true
   /**
-   * A draft's 送らない試し only: the pages (address patterns) its author opened while showing it — the window's page goes to
-   * no other while the run has it (`aiPageAllowed`). Absent: no such limit.
+   * A draft's 送らない試し only: the server's page patterns of its recordings (`listed`) and the exact addresses this app's
+   * window showed while the member recorded the example (`shown`) — the window's page goes only to a page on both while the
+   * run has it (`browserTrialPageAllowed`). Absent: no such limit.
    */
-  pages?: readonly string[]
+  pages?: { listed: readonly string[]; shown: readonly string[] }
 }
 
 /** Why a held write is refused before any frame is asked (fixed words). */
@@ -939,7 +940,7 @@ export function workWriteLogStep(input: { after: number; frame: number | null; m
 export const WORK_STOP_REASONS = [
   'not-found', 'need-login', 'need-person', 'blocked', 'refused', 'not-approved', 'network', 'stop-button', 'ai-stopped', 'timeout',
   'rounds', 'window-closed', 'context-changed', 'operator', 'server-refused', 'earlier-done', 'earlier-unknown', 'read-back',
-  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed',
+  'steps-unsealed', 'steps-too-large', 'steps-missing', 'steps-changed', 'page-not-shown',
 ] as const
 export type WorkStopReason = typeof WORK_STOP_REASONS[number]
 
@@ -1023,6 +1024,7 @@ export const BROWSER_WORK_WORDS = {
     'steps-too-large': '始めませんでした：Skill の手順（SKILL.md と site-notes.md）が長すぎて、全部を係の AI に渡せません。サイトには何も書いていません。管理者に手順を短くしてもらってください。',
     'steps-missing': '始めませんでした：この PC に Skill の手順（SKILL.md・site-notes.md）がありません（その部署のフォルダをダウンロードしていないなど）。サイトには何も書いていません。',
     'steps-changed': '始めませんでした：この PC の Skill の手順が、会社で承認された版と違います（同期していない、手元で直したなど）。サイトには何も書いていません。同期してから、もう一度頼んでください。',
+    'page-not-shown': '止まりました：手順が、ユーザーが見本で開いていないページへ進もうとしたので、窓がそこへ行かずに止めました。手順は直さず、そのページもふくめて、もう一度やって見せてもらうかをユーザーに聞いてください。',
   } satisfies Record<WorkStopReason, string>,
   stoppedFooter: 'ユーザーにカードを見て、サイトの画面で確かめてもらってください。',
   /**
@@ -1401,6 +1403,7 @@ const TRIAL_STOPPED_WHY: Readonly<Record<string, string>> = {
   expired: '時間内に、送る所まで進めませんでした。',
   'no-answer': '送る直前まで進みましたが、ACB のサーバーから答えが返ってきませんでした。',
   superseded: 'あとから始めた別の作業に、入れ替わりました。',
+  'page-not-shown': '手順が、見本で開いていないページへ進もうとしました（窓はそこへ行っていません）。',
 }
 
 /**
@@ -1408,14 +1411,14 @@ const TRIAL_STOPPED_WHY: Readonly<Record<string, string>> = {
  * — the procedure itself must change (the AI can do it), `retry` — the same procedure again, `admin` — someone else's to
  * change, `answer` — an earlier write's question first, `login` / `account` — the site's sign-in first.
  */
-export type WorkTrialNextKind = 'fix' | 'retry' | 'admin' | 'answer' | 'login' | 'account'
+export type WorkTrialNextKind = 'fix' | 'retry' | 'admin' | 'answer' | 'login' | 'account' | 'show'
 const TRIAL_NEXT_KIND: Readonly<Record<string, WorkTrialNextKind>> = {
   BROWSER_FRAME_MISMATCH: 'fix', BROWSER_FRAME_USED_UP: 'fix', BROWSER_PROMISE_BROKEN: 'fix', BROWSER_PROMISE_CHECK_MISSING: 'fix',
   BROWSER_PROMISE_REQUIRED: 'fix', 'no-write': 'fix',
   BROWSER_WRITE_IN_DOUBT: 'answer',
   BROWSER_TYPE_NOT_GRANTED: 'admin', BROWSER_NOT_ALLOWED: 'admin', BROWSER_AI_STOPPED: 'admin', BROWSER_SKILL_NOT_APPROVED: 'admin',
   BROWSER_DEVICE_NOT_REGISTERED: 'admin',
-  'need-login': 'login', 'other-account': 'account',
+  'need-login': 'login', 'other-account': 'account', 'page-not-shown': 'show',
 }
 export const TRIAL_NEXT_WORDS: Readonly<Record<WorkTrialNextKind, string>> = {
   fix: 'AI に手順を直してもらってから、もう一度試してください。',
@@ -1424,6 +1427,7 @@ export const TRIAL_NEXT_WORDS: Readonly<Record<WorkTrialNextKind, string>> = {
   answer: '前の書き込みのカードで「済んでいた」か「されていなかった」かを答えてから、もう一度試してください。',
   login: '開いた窓でサイトにログインしてから、もう一度試してください。',
   account: 'サイトに、いつもの人で入り直してから、もう一度試してください。',
+  show: 'そのページもふくめて、もう一度やって見せてください。',
 }
 
 /** The next step of a test that did not pass (null: it passed). An unknown reason is retried (never a guess that it must be fixed). */
@@ -1435,7 +1439,7 @@ export function workTrialNext(t: Pick<WorkTrialSeen, 'outcome' | 'code'>): { kin
 
 export const BROWSER_TRIAL_WORDS = {
   /** The plan card's first sentence of a run under test (before anything happens). */
-  planFirst: '事前テストです。送る直前まで通して止め、サイトには何も送りません。',
+  planFirst: '事前テストです。送る直前まで通して止め、サイトへの書き込みは送りません。',
   /** The result card's title. */
   title: '事前テストの結果',
   /** The write row's value: it was never sent. */
@@ -1443,28 +1447,28 @@ export const BROWSER_TRIAL_WORDS = {
   /** The card's headings a `confirm: person` write would show the person (labels only). */
   cardHeadings: 'ACB で押す画面に出る項目',
   headline: {
-    would_permit: '本番なら、ここで送れる状態でした。サイトには何も送っていません。',
-    would_ask: '本番なら、送る前に「書いてよいか」を本人に聞く書き込みでした。サイトには何も送っていません。',
-    refused: (why: string) => `本番なら、ここで止まります：${why}サイトには何も送っていません。`,
-    stopped: (why: string) => `送る直前まで行けませんでした：${why}サイトには何も送っていません。`,
+    would_permit: '本番なら、ここで送れる状態でした。サイトへの書き込みは送っていません。',
+    would_ask: '本番なら、送る前に「書いてよいか」を本人に聞く書き込みでした。サイトへの書き込みは送っていません。',
+    refused: (why: string) => `本番なら、ここで止まります：${why}サイトへの書き込みは送っていません。`,
+    stopped: (why: string) => `送る直前まで行けませんでした：${why}サイトへの書き込みは送っていません。`,
     unknown: 'サイトの窓とのつながりが途中で切れたため、結果は分かりません。サイトの画面で、何も入っていないことを確かめてください。',
   },
   refusedGeneral: 'サーバーが、この書き込みを認めませんでした。',
   stoppedGeneral: '作業が途中で終わりました。',
   /** The consultation AI's fixed words, by outcome (never a value, a code or the page's text). */
   forAi: {
-    would_permit: '事前テストが済みました：本番なら送れる状態でした（サイトには何も送っていません）。結果はカードとして相談に出しました。',
-    would_ask: '事前テストが済みました：本番なら、送る前に本人に「書いてよいか」を聞く書き込みでした（サイトには何も送っていません）。結果はカードとして相談に出しました。',
-    refused: '事前テストが済みました：本番ならサーバーが止める書き込みでした（サイトには何も送っていません）。理由はカードとして相談に出しました。ユーザーにカードを見てもらってください。',
-    stopped: '事前テストは、送る直前まで行けずに終わりました（サイトには何も送っていません）。理由はカードとして相談に出しました。ユーザーにカードを見てもらってください。',
+    would_permit: '事前テストが済みました：本番なら送れる状態でした（サイトへの書き込みは送っていません）。結果はカードとして相談に出しました。',
+    would_ask: '事前テストが済みました：本番なら、送る前に本人に「書いてよいか」を聞く書き込みでした（サイトへの書き込みは送っていません）。結果はカードとして相談に出しました。',
+    refused: '事前テストが済みました：本番ならサーバーが止める書き込みでした（サイトへの書き込みは送っていません）。理由はカードとして相談に出しました。ユーザーにカードを見てもらってください。',
+    stopped: '事前テストは、送る直前まで行けずに終わりました（サイトへの書き込みは送っていません）。理由はカードとして相談に出しました。ユーザーにカードを見てもらってください。',
     unknown: '事前テストの結果は分かりません（サイトの窓とのつながりが途中で切れました）。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
   },
   /** `trial` asked without a Skill (only a company Skill can be tested). */
   needsSkill: '事前テストは、会社や部署の Skill を使う作業でだけできます。skill に Skill の名前かパスを入れて頼み直してください。',
   /** A 事前テスト's card named by a request that is not one: it goes on only as a 事前テスト. */
   /** A real request (no card named) right after the member pressed ［そのまま進める］ on a 事前テスト's card (once). */
-  decisionTrialPressed: 'ユーザーが［そのまま進める］を押したのは、事前テストのカードです。続けるなら、同じ頼みに trial: true を入れてもう一度頼んでください（サイトには何も送りません）。本番で書くなら、ユーザーに確かめてから、もう一度頼んでください。何もしていません。',
-  decisionTrial: 'このカードは事前テストのものです。続けるときも事前テストとしてだけ続けられます（サイトには何も送りません）。同じ頼みに trial: true を入れて、decision にカードの番号を入れて頼み直してください。本番で書くなら、decision を入れずに新しく頼んでください。',
+  decisionTrialPressed: 'ユーザーが［そのまま進める］を押したのは、事前テストのカードです。続けるなら、同じ頼みに trial: true を入れてもう一度頼んでください（サイトへの書き込みは送りません）。本番で書くなら、ユーザーに確かめてから、もう一度頼んでください。何もしていません。',
+  decisionTrial: 'このカードは事前テストのものです。続けるときも事前テストとしてだけ続けられます（サイトへの書き込みは送りません）。同じ頼みに trial: true を入れて、decision にカードの番号を入れて頼み直してください。本番で書くなら、decision を入れずに新しく頼んでください。',
 } as const
 
 /** What one run under test came to, as the card and the AI are told it (the server's result, read with its own shape). */

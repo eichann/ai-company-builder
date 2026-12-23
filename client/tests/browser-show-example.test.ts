@@ -55,7 +55,8 @@ function world(opts: { readiness?: unknown; waitMs?: number; sendAnswer?: Browse
   })
   const ask = (host = HOST, test: 'yes' | 'none' = 'none', signal?: AbortSignal) => show!.offer({ companyId: CO, conversationId: 'conv-1', host, test, onAppCard: p => cards.push(p as never), ...(signal ? { signal } : {}) })
   const typed = () => observer?.observe({ kind: 'action', payload: JSON.stringify({ type: 'change', inputType: 'text', label: '件名', name: 'title', value: '試験' }) })
-  return { show, recordings, ask, cards, seen, asks, typed, close: () => observer?.ended('closed') }
+  const page = (url: string) => observer?.observe({ kind: 'page', url })
+  return { show, recordings, ask, cards, seen, asks, typed, page, close: () => observer?.ended('closed') }
 }
 
 const tick = () => new Promise(res => setTimeout(res, 5))
@@ -280,4 +281,27 @@ test('a stored card is read back only when well-formed', () => {
   assert.equal(readShowExampleCard({ ...good, asked: '管理者にお願いしました。' })?.asked, '管理者にお願いしました。')
   assert.equal(readShowExampleCard({ ...good, asked: 'x'.repeat(301) })?.asked, undefined)
   assert.equal(readShowExampleCard({ ...good, asked: 3 })?.asked, undefined)
+})
+
+test('the exact pages an example showed are kept for a test of its draft in that consultation only (memory; never from Settings)', async () => {
+  const w = world()
+  const answer = w.ask()
+  await tick()
+  assert.equal((await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1' })).ok, true)
+  w.page(`https://${HOST}/orders/88123/edit?tab=main`)
+  w.typed()
+  await w.show.press(CO, { kind: 'stop' })
+  await w.show.press(CO, { kind: 'send' })
+  await answer
+  assert.deepEqual(w.show.shownPages(CO, 'conv-1', HOST), [`https://${HOST}/orders/88123/edit?tab=main`])
+  assert.deepEqual(w.show.shownPages(CO, 'conv-2', HOST), [])
+  assert.deepEqual(w.show.shownPages(CO, null, HOST), [])
+  // A recording started from Settings (no card): nothing kept for any consultation.
+  const s = world()
+  await s.recordings.start(CO, HOST)
+  s.page(`https://${HOST}/orders/1/edit`)
+  s.typed()
+  await s.recordings.stop(CO)
+  await s.recordings.send(CO)
+  assert.deepEqual(s.show.shownPages(CO, 'conv-1', HOST), [])
 })

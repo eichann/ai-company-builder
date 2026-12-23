@@ -62,6 +62,11 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
   const reads = new Map<string, number>()
   /** digest of a value seen in an answer → where (first seen). */
   const answerValues = new Map<string, BrowserRecordedSource>()
+  /**
+   * The exact addresses of the pages shown (memory only: never in the content sent, never logged) — what a draft's test of
+   * this example may open (`browserTrialPageAllowed`). At most 50, each once.
+   */
+  const shownAddresses: string[] = []
   let nextId = 1
   let lastAction: { id: number; at: number } | null = null
   let full = false
@@ -187,6 +192,7 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
         switch (o.kind) {
           case 'page': {
             const address = browserAddressPattern(o.url, domain)
+            if (address !== null && shownAddresses.length < 50 && !shownAddresses.includes(o.url)) shownAddresses.push(o.url)
             const last = steps[steps.length - 1]
             if (address !== null && !(last && last.kind === 'page' && last.address === address)) push({ kind: 'page', address })
             return
@@ -202,6 +208,8 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
       } catch { /* an observation that cannot be read is left out */ }
     },
     /** The recording as kept (a copy). */
+    /** The exact addresses of the pages shown (for this PC's own use only). */
+    shownPages(): string[] { return [...shownAddresses] },
     content(): BrowserRecordingContent {
       return {
         format: BROWSER_RECORDING_FORMAT,

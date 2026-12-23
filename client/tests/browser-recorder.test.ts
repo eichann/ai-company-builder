@@ -259,3 +259,13 @@ test('each send says whether its query was sent exactly as kept — names only, 
   assert.equal(content.format, 2)
   assert.equal(browserRecordingProblem(content, DOMAIN), null)
 })
+
+test('the exact addresses shown are kept beside the recording for this PC only — never in what is sent', () => {
+  const recorder = createBrowserRecorder({ domain: DOMAIN, digest: newRecordingDigest(), now: () => 0 })
+  recorder.observe({ kind: 'page', url: `https://${DOMAIN}/members/48213/edit?name=hanako` })
+  recorder.observe({ kind: 'page', url: `https://${DOMAIN}/members/48213/edit?name=hanako` })
+  recorder.observe({ kind: 'page', url: 'https://evil.example.org/x' })
+  assert.deepEqual(recorder.shownPages(), [`https://${DOMAIN}/members/48213/edit?name=hanako`])
+  const json = JSON.stringify(recorder.content())
+  assert.equal(json.includes('48213') || json.includes('hanako'), false)
+})

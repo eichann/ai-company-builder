@@ -111,12 +111,16 @@ const W = BROWSER_SKILL_DRAFT_AI_WORDS
 export const BROWSER_DRAFT_TRIAL_AI_WORDS = Object.freeze({
   withSkill: 'draft と skill は一緒に入れられません。下書きを試すときは draft だけを入れてください。',
   noSteps: 'まだ SKILL.md がありません。先に手順を書いて save してから、送らない試しをしてください。',
-  /** The same version tried this many times in this app run: the AI fixes the steps (or asks the person) instead of trying again. */
-  tooMany: (n: number) => `同じ版の下書きは、もう${n}回試しました。手順を直して save してから試すか、ユーザーに様子を聞いてください。`,
+  /** The draft's tests ran this many times in this app run: the AI asks the person instead of trying again. */
+  tooMany: (n: number) => `この下書きは、もう${n}回試しました。これ以上は試さず、ユーザーに様子を聞いてください（直したところを説明して、offer するか、もう一度見せてもらうか）。`,
   refused: (text: string) => `下書きを試せませんでした：${text}`,
   unavailable: 'この画面では、下書きの送らない試しができません。',
+  /** No example of this consultation on this PC (shown in another consultation, from Settings, or before the app restarted). */
+  notShownHere: 'この相談で見せてもらった見本が、この PC のアプリに残っていないため、送らない試しはできません（窓が行ってよいページを確かめられません）。試さずに offer して、本番の最初の1回はカードで確かめることをユーザーに伝えてください。',
+  valuesNotInSteps: '送らない試しで入れられる値は、SKILL.md の「試験のときの値」に書いた値だけです。values を空にするか、手順に書いた試験の値だけを入れてください（本当の名前や番号は入れません）。',
+  memberBusy: 'ユーザーがいまサイトの窓を使っています（入力中のものがあります）。使い終わったら試すとユーザーに伝え、次の返事のあとで、もう一度 draft で試してください。',
 })
-/** How often one version of a draft may be tried in one app run: the first and two more (design 12-23 §2, decision 1). */
+/** How often one draft's tests may run (reach the window) in one app run, whatever is saved between: the first and two more. */
 export const DRAFT_TRIAL_STARTS_MAX = 3
 
 /** `list`: the member's drafts and own recordings, ids and dates only. */

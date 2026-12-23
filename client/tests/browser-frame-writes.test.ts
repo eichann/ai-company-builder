@@ -488,6 +488,16 @@ function snapshot(extra = '', signIn = false, file = false): BrowserPageSnapshot
 }
 
 interface WorkWorld {
+  /** Whether the window takes the run (default: yes). */
+  enter?: () => boolean
+  /** The exact addresses this PC showed in the consultation's example (a draft's test); absent: main keeps none. */
+  shownPages?: string[]
+  /** Why the window's page is off the author's pages now (a draft's test), asked before each look. */
+  pageOff?: () => 'login' | 'not-shown' | null
+  /** The member is using the window (asked while a test waits to start). */
+  memberBusy?: () => boolean
+  /** The server's answer to the run's end (default: ok). */
+  endAnswer?: (body: unknown) => BrowserLinesAnswer
   /** The member's own draft as the server has it (its version and SKILL.md); absent: main reads no drafts. */
   draft?: () => { kind: 'ok'; value: { version: string; steps: string } } | { kind: 'refused'; error: string | null } | { kind: 'no-answer' }
   /** Told when a card of the company began or stopped waiting for the person. */
@@ -596,7 +606,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
   let stopAutosave = false
   let hooks: Parameters<BrowserBrowseSurface['enter']>[1]
   const surface: BrowserBrowseSurface = {
-    async enter(_stopped, work) { hooks = work; w.calls.push(work?.trial ? 'enter trial' : 'enter'); return true },
+    async enter(_stopped, work) { hooks = work; w.calls.push(work?.trial ? 'enter trial' : 'enter'); return w.enter?.() ?? true },
     async leave() { w.calls.push('leave') },
     async snapshot() {
       if (++snapshots === w.saveOnSnapshot && hooks) {
@@ -650,6 +660,8 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     pageClean: () => true,
     closed: () => false,
     address: () => w.address ?? null,
+    ...(w.pageOff ? { pageOff: () => w.pageOff!() } : {}),
+    ...(w.memberBusy ? { memberBusy: async () => { w.calls.push('memberBusy'); return w.memberBusy!() } } : {}),
   }
   const api = {
     async runStart(_c: string, body: { host: string; write?: true; frameRunId?: string }) { w.calls.push(`runStart ${body.write ? 'write' : ''} ${body.frameRunId ?? ''}`.trim()); return w.runStart(body) },
@@ -678,7 +690,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       w.calls.push(`frameReport ${body.result}${body.reason === 'read-back' ? ' read-back' : ''}${body.checked ? ` checked=${body.checked}` : ''}`)
       return (body.reason === 'read-back' && w.readBackTaken === false ? { kind: 'refused', code: 'BROWSER_REPORT_CONFLICT' } : { kind: 'ok', value: {} }) as BrowserLinesAnswer
     },
-    async frameEnd(_c: string, _r: string, body?: { stop: string }) { w.calls.push(body ? `frameEnd ${body.stop}` : 'frameEnd'); return { kind: 'ok', value: {} } as BrowserLinesAnswer },
+    async frameEnd(_c: string, _r: string, body?: { stop: string }) { w.calls.push(body ? `frameEnd ${body.stop}` : 'frameEnd'); return w.endAnswer?.(body) ?? { kind: 'ok', value: {} } as BrowserLinesAnswer },
     async frameTrialCheck(_c: string, _r: string, body: { frame: number; request: { path: string }; check?: unknown }) {
       w.calls.push(`frameTrialCheck ${body.frame} ${body.request.path}${body.check ? ' check' : ''}`)
       w.onTrialCheck?.(hooks)
@@ -713,6 +725,8 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
     ...(w.attachments ? { attachments: w.attachments } : {}),
     ...(w.draft ? { draft: async () => w.draft!() } : {}),
+    ...(w.shownPages ? { shownPages: () => w.shownPages! } : {}),
+    memberWaitMs: 1_500,
     ...(w.skillSteps ? { skillSteps: async (_root: string, skill: string) => { const t = w.skillSteps?.(skill) ?? null; return t === null ? { kind: 'none' as const } : { kind: 'text' as const, text: t } } } : {}),
   })
   const cards: string[] = []
@@ -2575,8 +2589,15 @@ const draftStarted = (o: { id?: string; version?: string; pages?: unknown; steps
   kind: 'ok' as const,
   value: { ...started({ needsApproval: false, adhoc: true }), trial: true, draft: { id: o.id ?? DRAFT, version: o.version ?? DRAFT_V }, ...(o.pages === undefined ? { pages: DRAFT_PAGES } : o.pages === null ? {} : { pages: o.pages }), steps: draftSeal(o.steps ?? DRAFT_STEPS) },
 })
+const DRAFT_SHOWN = [`https://${HOST}/coupons/new`, `https://${HOST}/coupons`]
 const draftWorld = (over: Partial<WorkWorld> = {}) => workWorld({
-  answers: [CLICK_SAVE, DONE_PLAIN], draft: () => ({ kind: 'ok', value: { version: DRAFT_V, steps: DRAFT_STEPS } }), frameStart: () => draftStarted(), ...over,
+  answers: [CLICK_SAVE, DONE_PLAIN], draft: () => ({ kind: 'ok', value: { version: DRAFT_V, steps: DRAFT_STEPS } }), frameStart: () => draftStarted(),
+  shownPages: DRAFT_SHOWN, ...over,
+})
+/** One request of a turn of its own (the tool takes one per turn). */
+const draftTurn = (t: ReturnType<typeof workWorld>, more: { values?: Array<{ label: string; value: string }> } = {}) => t.wiring.work({
+  companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '試す', skill: null, said: [], values: more.values ?? [], items: [], draft: DRAFT,
+  signal: new AbortController().signal, onCard: () => {},
 })
 
 test('送らない試し of a draft: the AI starts it with no press — the server\'s draft at its current version, under test, its pages handed to the window; nothing is sent', async () => {
@@ -2585,7 +2606,7 @@ test('送らない試し of a draft: the AI starts it with no press — the serv
   assert.equal(await t.tool.execute({ site: HOST, task: '下書きを試す', draft: DRAFT }), TW.forAi.would_permit)
   assert.ok(t.w.calls.includes(`frameStart ${JSON.stringify({ draft: { id: DRAFT, version: DRAFT_V }, conversationId: 'conv-1', trial: 1 })}`))
   assert.ok(t.w.calls.includes('enter trial'))
-  assert.deepEqual(pages, DRAFT_PAGES)
+  assert.deepEqual(pages, { listed: DRAFT_PAGES, shown: DRAFT_SHOWN })
   assert.deepEqual(t.w.calls.filter(c => c.startsWith('frameTrialCheck')), ['frameTrialCheck 1 /coupons'])
   assert.equal(t.w.calls.some(c => c.startsWith('framePermit') || c.startsWith('frameApprove')), false)
   assert.deepEqual(t.w.site.requests, [])
@@ -2616,11 +2637,63 @@ test('送らない試し of a draft: never with a skill, never without steps, an
   const empty = draftWorld({ draft: () => ({ kind: 'ok', value: { version: DRAFT_V, steps: '  ' } }) })
   assert.equal(await empty.tool.execute({ site: HOST, task: '試す', draft: DRAFT }), DTW.noSteps)
   assert.equal(empty.w.calls.some(c => c.startsWith('frameStart')), false)
-  // One request per turn: each a turn of its own here.
-  const again = draftWorld({ answers: Array(8).fill(DONE_PLAIN) })
-  const turn = () => again.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '試す', skill: null, said: [], values: [], items: [], draft: DRAFT, signal: new AbortController().signal, onCard: () => {} })
-  for (let i = 0; i < DRAFT_TRIAL_STARTS_MAX; i++) await turn()
-  assert.equal(again.w.calls.filter(c => c.startsWith('frameStart')).length, DRAFT_TRIAL_STARTS_MAX)
-  assert.equal((await turn()).words, DTW.tooMany(DRAFT_TRIAL_STARTS_MAX))
-  assert.equal(again.w.calls.filter(c => c.startsWith('frameStart')).length, DRAFT_TRIAL_STARTS_MAX)
+  // Counted per draft whatever is saved between, and only the tests that reached the window: a start the server refused
+  // uses up nothing.
+  let version = 0
+  let refuse = 2
+  let windowBusy = 1
+  const again = draftWorld({
+    answers: Array(8).fill(DONE_PLAIN),
+    enter: () => windowBusy-- <= 0,
+    draft: () => ({ kind: 'ok', value: { version: `sha256:${String(++version % 10).repeat(64)}`, steps: DRAFT_STEPS } }),
+    frameStart: body => (refuse-- > 0 ? { kind: 'refused', code: 'BROWSER_SKILL_DRAFT_CHANGED' } : draftStarted({ version: (body as { draft: { version: string } }).draft.version })),
+  })
+  for (let i = 0; i < 3 + DRAFT_TRIAL_STARTS_MAX; i++) await draftTurn(again)
+  // Two refused starts, one the window did not take and three that ran: all six asked, and the next is not.
+  const starts = again.w.calls.filter(c => c.startsWith('frameStart')).length
+  assert.equal(starts, 3 + DRAFT_TRIAL_STARTS_MAX)
+  assert.equal((await draftTurn(again)).words, DTW.tooMany(DRAFT_TRIAL_STARTS_MAX))
+  assert.equal(again.w.calls.filter(c => c.startsWith('frameStart')).length, starts)
+})
+
+test('送らない試し of a draft: only where the example was shown — none kept for this consultation on this PC starts nothing', async () => {
+  const t = draftWorld({ shownPages: [] })
+  assert.equal(await t.tool.execute({ site: HOST, task: '試す', draft: DRAFT }), DTW.notShownHere)
+  assert.equal(t.w.calls.some(c => c.startsWith('frameStart') || c.startsWith('enter')), false)
+})
+
+test('送らない試し of a draft: a value the AI brings is typed only when the draft\'s steps name it as a test value', async () => {
+  const t = draftWorld()
+  assert.equal((await draftTurn(t, { values: [{ label: '件名', value: '山田商事 様' }] })).words, DTW.valuesNotInSteps)
+  assert.equal(t.w.calls.some(c => c.startsWith('frameStart')), false)
+  const ok = draftWorld({ draft: () => ({ kind: 'ok', value: { version: DRAFT_V, steps: `${DRAFT_STEPS}\n## 試験のときの値\n件名：テスト注文` } }), frameStart: () => draftStarted({ steps: `${DRAFT_STEPS}\n## 試験のときの値\n件名：テスト注文` }) })
+  assert.equal((await draftTurn(ok, { values: [{ label: '件名', value: 'テスト注文' }] })).words, TW.forAi.would_permit)
+})
+
+test('a test that starts by itself waits while the member uses the window, and never takes it from them', async () => {
+  let busy = 2
+  const t = draftWorld({ memberBusy: () => busy-- > 0 })
+  assert.equal(await t.tool.execute({ site: HOST, task: '試す', draft: DRAFT }), TW.forAi.would_permit)
+  const calls = t.w.calls
+  assert.ok(calls.indexOf('memberBusy') < calls.findIndex(c => c.startsWith('frameStart')))
+  assert.equal(calls.filter(c => c === 'memberBusy').length, 3)
+  // Still in use after the wait: nothing started; the AI says it will try once they are done.
+  const still = draftWorld({ memberBusy: () => true })
+  assert.equal(await still.tool.execute({ site: HOST, task: '試す', draft: DRAFT }), DTW.memberBusy)
+  assert.equal(still.w.calls.some(c => c.startsWith('frameStart') || c.startsWith('enter')), false)
+})
+
+test('a draft\'s test kept off a page: a sign-in page is a login to do (never "fix the steps"); another is said as not shown', async () => {
+  const login = draftWorld({ pageOff: () => 'login' })
+  await login.tool.execute({ site: HOST, task: '試す', draft: DRAFT })
+  assert.ok(login.w.calls.includes('frameEnd need-login'), login.w.calls.join('\n'))
+  assert.equal(login.w.calls.some(c => c.startsWith('frameTrialCheck')), false)
+  const off = draftWorld({ pageOff: () => 'not-shown' })
+  await off.tool.execute({ site: HOST, task: '試す', draft: DRAFT })
+  assert.ok(off.w.calls.includes('frameEnd page-not-shown'), off.w.calls.join('\n'))
+  // A server from before that stop refuses it: the run is ended all the same.
+  const old = draftWorld({ pageOff: () => 'not-shown', endAnswer: body => (body ? { kind: 'refused', code: 'BROWSER_FRAME_BAD' } : { kind: 'ok', value: {} }) as BrowserLinesAnswer })
+  await old.tool.execute({ site: HOST, task: '試す', draft: DRAFT })
+  for (let i = 0; i < 20 && !old.w.calls.includes('frameEnd'); i++) await new Promise(r => setTimeout(r, 50))
+  assert.deepEqual(old.w.calls.filter(c => c.startsWith('frameEnd')), ['frameEnd page-not-shown', 'frameEnd'])
 })

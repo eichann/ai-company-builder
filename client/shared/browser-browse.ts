@@ -370,6 +370,13 @@ export interface BrowserBrowseSurface {
   pageClean(): boolean
   /** On a company account screen or moving there (as a run's `signingIn`): `enter` then refuses. */
   signingIn?(): boolean
+  /**
+   * A draft's 送らない試し (`BrowserWorkHooks.pages`): why the window's page is away from the author's pages now — a page it
+   * kept the window from (a navigation or redirect), or the page's own address change (history, hash) — else null.
+   */
+  pageOff?(): 'login' | 'not-shown' | null
+  /** The member is using the window (typed or clicked in the last moments, or a form holds text not sent): not taken now. */
+  memberBusy?(): Promise<boolean>
   closed(): boolean
 }
 

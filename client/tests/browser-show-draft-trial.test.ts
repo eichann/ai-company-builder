@@ -57,6 +57,8 @@ describe('what to do next after a trial that did not pass (workTrialNext: one ru
     for (const c of ['BROWSER_TYPE_NOT_GRANTED', 'BROWSER_NOT_ALLOWED', 'BROWSER_AI_STOPPED', 'BROWSER_SKILL_NOT_APPROVED', 'BROWSER_DEVICE_NOT_REGISTERED']) assert.equal(kind('refused', c), 'admin', c)
     assert.equal(kind('refused', 'BROWSER_WRITE_IN_DOUBT'), 'answer')
     assert.equal(kind('stopped', 'need-login'), 'login')
+    // A page the example did not show: shown again (with that page), never "fix the steps" for a site's own move.
+    assert.equal(kind('stopped', 'page-not-shown'), 'show')
     assert.equal(kind('refused', 'other-account'), 'account')
     for (const [o, c] of [['refused', 'BROWSER_SKILL_DRAFT_CHANGED'], ['refused', 'SOMETHING_NEW'], ['stopped', 'time'], ['stopped', 'ended'], ['unknown', 'window-lost']] as const) assert.equal(kind(o, c), 'retry', c)
     assert.equal(draftTrialSection(result({}), NOW).next, null)
@@ -68,7 +70,7 @@ describe('what to do next after a trial that did not pass (workTrialNext: one ru
       const h = workTrialHeadline({ outcome: 'refused', code: c, card: null })
       assert.ok(!h.includes(TW.refusedGeneral) && !/BROWSER_|[a-z]+-[a-z]+/.test(h), `${c}: ${h}`)
     }
-    for (const c of ['need-login', 'no-write', 'time', 'expired', 'no-answer', 'superseded']) {
+    for (const c of ['need-login', 'no-write', 'time', 'expired', 'no-answer', 'superseded', 'page-not-shown']) {
       const h = workTrialHeadline({ outcome: 'stopped', code: c, card: null })
       assert.ok(!h.includes(TW.stoppedGeneral) && !/[a-z]+-[a-z]+/.test(h), `${c}: ${h}`)
     }

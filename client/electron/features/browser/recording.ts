@@ -134,7 +134,8 @@ export interface BrowserRecordingsDeps {
   settled?: (companyId: string, outcome: BrowserRecordingSettled) => void
 }
 
-export type BrowserRecordingSettled = { kind: 'sent'; draftId: string | null } | { kind: 'dropped' }
+/** `pages`: the exact addresses the window showed while recording (memory only; what a draft's test of it may open). */
+export type BrowserRecordingSettled = { kind: 'sent'; draftId: string | null; pages: string[] } | { kind: 'dropped' }
 
 interface Session {
   userId: string
@@ -285,13 +286,13 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       if (current(companyId) !== s) {
         if (s.settleAfterSend) {
           s.settleAfterSend = false
-          deps.settled?.(s.companyId, result.kind === 'ok' ? { kind: 'sent', draftId: result.draft?.draftId ?? null } : { kind: 'dropped' })
+          deps.settled?.(s.companyId, result.kind === 'ok' ? { kind: 'sent', draftId: result.draft?.draftId ?? null, pages: s.recorder.shownPages() } : { kind: 'dropped' })
         }
         return answer(companyId)
       }
       if (result.kind === 'ok') {
         discard(s, !result.draft ? W.sent : result.draft.made ? W.sentWithDraft : result.draft.note ? W.sentWithoutDraft(result.draft.note) : W.sent,
-          { kind: 'sent', draftId: result.draft?.draftId ?? null })
+          { kind: 'sent', draftId: result.draft?.draftId ?? null, pages: s.recorder.shownPages() })
         return answer(companyId)
       }
       s.message = result.kind === 'refused' && result.message ? W.refused(result.message) : W.sendFailed
