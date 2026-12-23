@@ -51,6 +51,7 @@ import { sqliteBrowserLineRepository } from './browser-lines'
 import { sqliteBrowserDeviceRepository } from './browser-devices'
 import { sqliteBrowserRecordingRepository } from './browser-recordings'
 import { sqliteBrowserSkillDraftRepository } from './browser-skill-drafts'
+import { sqliteBrowserSkillRequestRepository } from './browser-skill-requests'
 import { sqliteBrowserSkillApprovalRepository } from './browser-skills'
 import { sqliteBrowserRunRepository } from './browser-runs'
 import { sqliteBrowserFrameRepository } from './browser-frames'
@@ -133,6 +134,7 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         browserDevices: sqliteBrowserDeviceRepository(conn, companyId),
         browserRecordings: sqliteBrowserRecordingRepository(conn, companyId),
         browserSkillDrafts: sqliteBrowserSkillDraftRepository(conn, companyId),
+        browserSkillRequests: sqliteBrowserSkillRequestRepository(conn, companyId),
         browserSkills: sqliteBrowserSkillApprovalRepository(conn, companyId),
         browserRuns: sqliteBrowserRunRepository(conn, companyId),
         browserFrames: sqliteBrowserFrameRepository(conn, companyId),

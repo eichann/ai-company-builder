@@ -27,6 +27,8 @@ import {
   browserSiteGrantsSchema,
   browserRecordingDeletedSchema,
   browserSkillRevokedSchema,
+  browserSkillRequestSchema,
+  browserSkillRequestsSchema,
   browserSkillSchema,
   browserSkillsSchema,
   browserBlockedHostsSchema,
@@ -1033,6 +1035,20 @@ export const browserSkillsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals`, browserSkillSchema, { method: 'POST', body }),
   revoke: (companyId: string, skill: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals/revoke`, browserSkillRevokedSchema, { method: 'POST', body: { skill } }),
+}
+
+export type { BrowserSkillRequestView } from '../../../shared/types/browser-skill-requests'
+
+/**
+ * 「会社で使えるようにする」: members' Skill drafts asked to become company Skills. Approving writes the Skill and approves it
+ * in one press (the server writes exactly the texts shown); declining writes nothing.
+ */
+export const browserSkillRequestsApi = {
+  list: (companyId: string) => getData(`/api/companies/${enc(companyId)}/browser-skill-requests`, browserSkillRequestsSchema),
+  approve: (companyId: string, requestId: string, mode: 'per_run' | 'pre_approved') =>
+    getData(`/api/companies/${enc(companyId)}/browser-skill-requests/${enc(requestId)}/approve`, browserSkillRequestSchema, { method: 'POST', body: { mode } }),
+  decline: (companyId: string, requestId: string) =>
+    getData(`/api/companies/${enc(companyId)}/browser-skill-requests/${enc(requestId)}/decline`, browserSkillRequestSchema, { method: 'POST', body: {} }),
 }
 
 export type { BrowserBlockedHostItem, BrowserBlockedHostsView } from '../../../shared/types/browser-blocked-hosts'

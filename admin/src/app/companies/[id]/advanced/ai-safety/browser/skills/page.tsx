@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { SealCheck, ShieldSlash } from '@phosphor-icons/react'
 
 import { AdvancedCrumb } from '@/components/advanced/crumb'
+import { SkillRequests } from '@/components/browser-skills/skill-requests'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { Badge } from '@/components/ui/badge'
@@ -29,6 +30,7 @@ import {
 } from '@/lib/agent-browser-skills'
 import { browserSkillsApi, type BrowserSkillApprovalMode, type BrowserSkillView } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
+import { DeclarationReads } from '@/components/browser-skills/declaration-reads'
 import { describeError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/format'
 import { useQuery } from '@/lib/use-query'
@@ -90,6 +92,7 @@ export default function BrowserSkillsPage() {
       ) : list.data ? (
         <div className="space-y-6 pb-4">
           {list.data.complete === false && <Callout variant="warning">{SKILLS_INCOMPLETE}</Callout>}
+          <SkillRequests companyId={companyId} onDecided={list.reload} />
           <Card>
             <CardHeader className="pb-4">
               <CardTitle className="flex items-center gap-2">
@@ -126,13 +129,7 @@ export default function BrowserSkillsPage() {
                             </ul>
                           </div>
                         )}
-                        {s.neverRead.length > 0 && (
-                          <p className="break-all text-small text-muted-foreground">{`読んではいけないアドレス：${s.neverRead.join('、')}`}</p>
-                        )}
-                        {s.afterRead.length > 0 && (
-                          <p className="break-all text-small text-muted-foreground">{`書いたあとに読み直すアドレス：${s.afterRead.join('、')}`}</p>
-                        )}
-                        {s.accountMarker && <p className="text-small text-muted-foreground">{`アカウントの目印：${s.accountMarker}`}</p>}
+                        <DeclarationReads neverRead={s.neverRead} afterRead={s.afterRead} accountMarker={s.accountMarker} />
                         {s.approval && (
                           <p className="text-small text-muted-foreground">
                             {`${howWords(s.approval.how)}：${s.approval.approvedByName ?? '（いまはメンバーでない人）'}・${formatDateTime(s.approval.approvedAt)}`}
