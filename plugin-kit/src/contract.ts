@@ -18,6 +18,7 @@ export type { PluginManifest, PluginPackage, PluginSetting, OperationUse } from 
 export { roleOfWho, PLUGIN_ACTORS, isTriggeredStep } from '../../shared/core/plugin-declaration'
 export { combineUse } from '../../shared/core/plugin-package'
 export { stepRunNameProblems } from '../../shared/core/plugin-run-step-name'
+export { OK_REASONS_APP_VERSION } from '../../shared/core/approvals'
 export { PLUGIN_STEP_TOOLS, PLUGIN_BRIDGE_VERSIONS } from '../../shared/core/plugin-flow-declaration'
 export { handedTypes, HAND_ENTRANCES, CREATE_PLACES } from '../../shared/core/plugin-hands-declaration'
 export type { HandedType, HandedCreate, PluginHands } from '../../shared/core/plugin-hands-declaration'
