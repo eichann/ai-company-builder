@@ -159,7 +159,9 @@ export function recordLinking(ctx: EngineContext) {
       if (expected !== current.version) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: current.version })
       const nextLinks = withLinkTargets(row.id, allLinks, name, l.target, after)
       // …and one linked later to something with an audience it lacks (records.md "Audiences"), likewise.
-      if (op === 'link' && linksNeedAudience(records, def, nextLinks, row)) return bad(DECISION_WIDER_THAN_BUNDLE.error, DECISION_WIDER_THAN_BUNDLE.code)
+      if (op === 'link' && linksNeedAudience(records, def, nextLinks, row)) {
+        return row.type === 'decision' ? bad(DECISION_WIDER_THAN_BUNDLE.error, DECISION_WIDER_THAN_BUNDLE.code) : bad(followWords(row.type, WIDER_THAN_BUNDLE).error, WIDER_THAN_BUNDLE.code)
+      }
       const at = clock.now()
       // Narrowed: `place.*` changes, so the entry is never undone (undoing it would widen the task again).
       const placeChanges: LedgerEntry['changes'] = narrowTo === null ? [] : [

@@ -61,7 +61,7 @@ SYNC=(
   shared/core/connector-roles.ts shared/core/names.ts shared/core/plugin-step-runs.ts
   shared/core/skill-autorun.ts shared/core/skill-shelf.ts shared/core/secret-patterns.ts
   shared/core/client-version.ts shared/core/push-limits.ts shared/core/local-folders.ts
-  shared/core/core-type-extension.ts shared/core/core-types.ts shared/core/approval-machine.ts shared/core/business-days.ts shared/core/type-create.ts
+  shared/core/core-type-extension.ts shared/core/core-types.ts shared/core/approval-machine.ts shared/core/business-days.ts shared/core/type-create.ts shared/core/who-subjects.ts
   shared/types/private-folders.ts shared/package.json shared/tsconfig.json
   shared/testing/
   .github/scripts/sync-shard.mjs
@@ -138,7 +138,7 @@ PERF=(
   client/shared/settle-proposals.ts client/shared/ask-proposals.ts client/shared/nudge-proposals.ts client/shared/nudge-proposal-press.ts client/shared/share-proposals.ts client/shared/ai-asked.ts client/shared/app-card.ts client/shared/acb-tool-displays.ts client/shared/app-instruction.ts
   client/shared/thing-words.ts client/shared/tool-display-text.ts client/shared/reply-answer.ts client/shared/tool-display.ts shared/core/business-days.ts shared/core/core-types.ts
   shared/core/approval-machine.ts
-  shared/core/record-types.ts shared/core/type-rules.ts shared/core/comparisons.ts shared/core/records.ts shared/core/yaml-lite.ts shared/core/type-create.ts
+  shared/core/record-types.ts shared/core/type-rules.ts shared/core/comparisons.ts shared/core/records.ts shared/core/yaml-lite.ts shared/core/type-create.ts shared/core/who-subjects.ts
 )
 UNIVERSAL=(client/scripts/universal-git.mjs client/package.json)
 # shared/design-tokens/ (the design tokens, their Tailwind bridges and the design lint) is under

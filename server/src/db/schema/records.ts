@@ -382,6 +382,21 @@ export function migrateRecordAudiences(conn: Database.Database): void {
 }
 
 /**
+ * A type's own audience (records.md "Audiences", owner decision 2026-12-23 案B): `record_types.audience` is the
+ * definition's `audience` (who-subjects.ts) copied at insert, so the read gate's query reads a few bytes instead of the
+ * whole definition per record; `plugin_id` is the business plugin that stored the version, whose role holders a `role`
+ * subject names (NULL: no plugin, so a role names nobody). Additive and nullable; no stored version has an audience
+ * before this build (the parser refused the key), so nothing is copied. **An older server build ignores the column and reads such records by their other rules (wider)**,
+ * as with audiences: once a plugin declaring one is on, a build from before this migration is not deployed again (an
+ * older build refuses to install such a plugin: its type parser does not know the key). Idempotent.
+ */
+export function migrateRecordTypeAudience(conn: Database.Database): void {
+  const cols = new Set((conn.prepare(`PRAGMA table_info(record_types)`).all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('plugin_id')) conn.exec(`ALTER TABLE record_types ADD COLUMN plugin_id TEXT`)
+  if (!cols.has('audience')) conn.exec(`ALTER TABLE record_types ADD COLUMN audience TEXT`)
+}
+
+/**
  * Who made a file link (records.md "Links into .personal/", owner decision 2026-11-03): a link into
  * a `.personal/` folder is shown to that member alone. Additive and nullable: older rows stay unknown.
  */

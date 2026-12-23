@@ -28,6 +28,8 @@ export interface RecordTypeRow {
   source: 'file' | 'core' | 'plugin'
   commitSha: string | null
   createdAt: string
+  /** The business plugin storing it (its roles are what the type's `audience` role subjects name); absent = none. */
+  pluginId?: string | null
 }
 
 export interface RecordRow {
@@ -66,6 +68,11 @@ export interface RecordRow {
    * one asking for another audience throws).
    */
   audience: RecordAudience | null
+  /**
+   * The type's own audience as read now (`RecordAccessRow.typeAudience`): read with the row, never written (an upsert
+   * ignores it; what decides it is the type and the record's fields).
+   */
+  typeAudience: readonly ResolvedWhoSubject[] | null
   title: string
   summary: string
   createdAt: string
@@ -197,6 +204,12 @@ export interface RecordAccessRow {
    * caller that forgets it does not compile, since a row without it reads wider than it should.
    */
   audience: RecordAudience | null
+  /**
+   * The type's own audience (its definition's `audience`, records.md "Audiences"), resolved now: each `field` subject
+   * with whom the record's field holds, each `role` with its plugin's holders. ANDed onto all of the above like
+   * `audience`; null = the type declares none. **Never optional**, for the same reason.
+   */
+  typeAudience: readonly ResolvedWhoSubject[] | null
 }
 
 /**

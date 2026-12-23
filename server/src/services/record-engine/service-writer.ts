@@ -353,7 +353,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
     const audience = inheritedAudience(records, def, links, { folder, personalOwner, members, memberSets, audience: input.audience ?? null })
     if (audience === 'refused') return fail('bad-place')
     // Owner-only / members-only only when the calling service says whose (the inbox) or a meeting's list is inherited.
-    const place: RecordAccessRow = { id, type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience }
+    const place: RecordAccessRow = { id, type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience, typeAudience: null }
     // A type that follows its parent (`place_follows`, records.md "Following the parent's 見える範囲"): the place a
     // service says is never wider than the parent it links (else `bad-place`, nothing written; never narrowed here).
     if (!withinParents(companyId, records, def, place, links)) return fail('bad-place')
@@ -395,7 +395,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
           if (!SERVICE_RECEIPT_TYPES.includes(def.name) && deps.featureOff?.(companyId, def.name)) return 'feature-off'
           records.upsert({
             id, type: def.name, typeVersion: existing?.typeVersion ?? def.version, scopeId: null, path: null, folder: p.folder, personalOwner: p.personalOwner,
-            members: p.members, audience: p.audience, title: p.title, summary: p.summary, createdAt: existing?.createdAt ?? at, updatedAt: at, removedAt: null,
+            members: p.members, audience: p.audience, typeAudience: null, title: p.title, summary: p.summary, createdAt: existing?.createdAt ?? at, updatedAt: at, removedAt: null,
           })
           if (p.members !== null) records.addMembers(id, p.members, input.actor.id, at)
           if (p.members !== null && p.memberSets.length > 0) records.addMemberSets(id, p.memberSets, input.actor.id, at)

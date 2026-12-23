@@ -230,6 +230,24 @@ describe('a screen asks the OK a type rule needs; approving runs the action once
     expect(db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval' AND title LIKE '%自分だけ%'").get(CO).n).toBe(0)
   })
 
+  it('a deal whose type says who reads it (its 担当): the OK goes to someone who reads the deal; a role holder outside it never sees the request', async () => {
+    const setAudience = (json: string | null) => db.prepare("UPDATE record_types SET audience = ? WHERE company_id = ? AND name = 'deal'").run(json, CO)
+    setAudience('[{"type":"field","id":"assignee"}]')
+    try {
+      const deal = makeDeal('担当だけの案件')
+      const id = asked(await ask(deal, 20))
+      const card = await services.approvals.get(seller, id)
+      expect(card.ok, JSON.stringify(card)).toBe(true)
+      // The 営業の責任者 cannot read the deal: not asked (an owner is), and the request is not theirs to see on any road.
+      expect(card.value.approval.approver).not.toBe(manager.userId)
+      expect((await services.approvals.get(manager, id)).ok).toBe(false)
+      expect((await services.records.get(manager, id)).ok).toBe(false)
+      expect((await services.approvals.get(owner, id)).ok).toBe(true)
+    } finally {
+      setAudience(null)
+    }
+  })
+
   it('two approvals at once write once: one approves, the other is told it is decided, and the record moves one version', async () => {
     const deal = makeDeal('同時に承認する案件')
     const id = asked(await ask(deal, 22))

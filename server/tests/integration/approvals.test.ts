@@ -386,6 +386,28 @@ describe('approving', () => {
     }
   })
 
+  it('a deal whose type says who reads it (its 担当): the request goes to someone who reads the deal; the department manager outside it does not see it on any road', async () => {
+    const deal = recordOf('1000000001')
+    const setAudience = (json: string | null) => db.prepare("UPDATE record_types SET audience = ? WHERE company_id = ? AND name = 'deal'").run(json, CO)
+    setAudience('[{"type":"field","id":"assignee"}]')
+    try {
+      expect(db.prepare('SELECT json_extract(fields, \'$.assignee\') AS a FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, deal)).toEqual({ a: 'ap-member' })
+      const { approval } = await aiAsksAmount('1000000001', 1530000)
+      // ap-boss manages 営業部 (the dept_manager rule) but is not the 担当: not asked, and the request is not theirs to see.
+      expect(approval.approver).not.toBe('ap-boss')
+      const boss = { companyId: CO, userId: 'ap-boss', role: 'member' }
+      expect((await services.records.get(boss, approval.id)).ok).toBe(false)
+      expect((await person('ap-boss', 'GET', `/${approval.id}`)).status).toBe(404)
+      expect((await person('ap-boss', 'GET', '?scope=to-me')).body.data.approvals.map((a: Json) => a.id)).not.toContain(approval.id)
+      // Those inside read it: the requester (the 担当) and the one asked.
+      expect((await person('ap-member', 'GET', `/${approval.id}`)).status).toBe(200)
+      expect((await person(approval.approver, 'GET', `/${approval.id}`)).status).toBe(200)
+      db.prepare("UPDATE record_state SET state = 'withdrawn' WHERE company_id = ? AND record_id = ?").run(CO, approval.id)
+    } finally {
+      setAudience(null)
+    }
+  })
+
   it('used once: two approvals at the same moment make one PATCH; approved, the operation id, and a decision by the approver', async () => {
     const { approval, deal } = await aiAsksAmount('1000000001', 1500000)
     const decided = vi.spyOn(services.decisions, 'record')
