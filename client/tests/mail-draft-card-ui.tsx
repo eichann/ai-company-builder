@@ -142,6 +142,12 @@ const manualMessage: UIMessage = {
 }
 const manualRecipients = [TAMURA, mDraft.cc[0], { ref: r('7'), email: 'suzuki@a-sha.example', name: '鈴木 様', source: 'calendar' as const, firstTime: false }]
 
+// `?changed=1`: the AI rewrote the first draft after the card was drawn — the send of the old text is refused with the new one.
+// `?long=1`: its text is longer than the box.
+const CHANGED = new URLSearchParams(location.search).get('changed') === '1'
+const rewritten: OutboundMailView = { ...draft, version: draft.version + 1, hash: `sha256:${'d9'.repeat(32)}`, body: '鈴木様\n\nAI が書き直した本文です。\n\n阿部\n', linkCount: 0 }
+if (new URLSearchParams(location.search).get('long') === '1') Object.assign(draft, { linkCount: 0, body: `${Array.from({ length: 60 }, (_, i) => `${i + 1}行目です。`).join('\n')}\n最後の行です。` })
+
 let report: (hash: string, awaitReply: string, shown?: string, reason?: string) => void = () => {}
 let opened: (sha256: string) => void = () => {}
 if (MANUAL) installElectronAPI({
@@ -180,6 +186,7 @@ else installElectronAPI({
       : { success: false, offline: false, code: 'VERSION_CONFLICT', error: 'ほかの変更が先にありました。' }),
   sendOutboundMail: async (_companyId, messageId, hash, awaitReply, attachmentsShown, resendReason) => {
     report(hash, JSON.stringify(awaitReply ?? null), JSON.stringify(attachmentsShown ?? null), resendReason ?? undefined)
+    if (CHANGED && messageId === draft.id && hash === draft.hash) return { success: false, offline: false, code: 'CONTENT_CHANGED', error: '内容が変わりました。もう一度確かめてください。', draft: rewritten }
     if (messageId === second.id && !resendReason) {
       return { success: false, offline: false, code: 'ALREADY_SENT_FOR_SOURCE', error: `${EARLIER.message}。それでも送るときは、アプリを新しくしてから…`, alreadySent: EARLIER }
     }

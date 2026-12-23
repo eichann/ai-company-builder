@@ -591,9 +591,13 @@ async function pressSheet(label: string): Promise<boolean> {
   const button = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent?.trim() === text && !b.disabled)
   if (label === 'やめる') { document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="閉じる"]')?.click(); return true }
   if (label === 'この下書きを捨てる') { const b = button('捨てる'); b?.click(); return !!b }
-  const send = button('この内容で送る')
-  send?.click()
-  return !!send
+  // The real button counts a press only once its mail has been on screen a moment (MailSendButton.tsx).
+  for (let i = 0; i < 30; i++) {
+    const send = button('この内容で送る')
+    if (send && send.getAttribute('aria-disabled') !== 'true') { send.click(); return true }
+    await sleep(100)
+  }
+  return false
 }
 
 /** The steps whose recorded AI output was applied (each once), and what went wrong when it could not be. */

@@ -64,6 +64,12 @@ export const MAIL_WORDS = {
   confirmSend: 'この内容で送る',
   firstTime: 'この宛先に送るのは初めてです',
   links: (n: number) => `本文にリンクが ${n} つあります`,
+  bodyMore: '本文にはまだ続きがあります。枠の中を下へ動かすと読めます。',
+  bodyEnd: '本文はここまでです。',
+  /** The draft changed elsewhere since it was drawn: what is shown now has not been sent. */
+  changedShown: '内容が変わったので、新しい内容を出しました。まだ送っていません。確かめてから、もう一度押してください。',
+  /** Pressed as the mail had only just appeared (`MailSendButton`). */
+  pressedEarly: 'いま出たばかりの内容なので、まだ送っていません。確かめてから、もう一度押してください。',
   /** A reply carrying the time its AI chose (inbox.md "A meeting time the AI chose for a reply"). */
   /**
    * `onCalendar`: what the server said sending does (`scheduleOnCalendar`, audit H04). Not said (an older server, a card

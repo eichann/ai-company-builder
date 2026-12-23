@@ -256,9 +256,14 @@ export function chatReplyCanonical(c: ChatReplyContent): string {
   return canonicalJson({ v: 1, kind: 'chat_reply', from: c.from, thread: { channel: c.channelId, ts: c.threadTs }, body: canonicalMailText(c.body), ...scheduleOf(c.schedule) })
 }
 
+/** The links in a body, in its order (named on the card before it is sent). */
+export function linksIn(body: string): string[] {
+  return body.match(/\bhttps?:\/\/[^\s<>"'）)]+/gi) ?? []
+}
+
 /** Links in a body (shown on the card: 「本文にリンクが N つあります」). */
 export function countLinks(body: string): number {
-  return (body.match(/\bhttps?:\/\/[^\s<>"'）)]+/gi) ?? []).length
+  return linksIn(body).length
 }
 
 /**

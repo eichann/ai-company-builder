@@ -5,13 +5,15 @@ import { CheckCircle, EnvelopeSimple, FilePdf, LinkSimple, Robot, Warning } from
 import {
   MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, fileSizeLabel, recipientLine, replyNeedsConfirm, type MailDraftCard as Card, type OutboundMailResult,
 } from '../../../../shared/outbound-mail'
-import { RESEND_REASON_MAX } from '../../../../../shared/core/mail'
+import { linksIn, RESEND_REASON_MAX } from '../../../../../shared/core/mail'
 import { bodyGoneText, OUTBOUND_CHANNEL_WORDS, unknownText } from '../../../../../shared/core/outbound-words'
 import { BASIS_KIND_WORDS, basisLine, basisNeedsCare, type DraftBasisView } from '../../../../../shared/core/reply-context'
 
 import type { MailAlreadySent, MailAttachmentView, MailRecipientView, OutboundMailView } from '../../../../../shared/types/outbound-mail'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
 import { mailOutbound, type MailOutbound } from '../api'
+import { MailBody } from './MailBody'
+import { MailSendButton } from './MailSendButton'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 
@@ -74,7 +76,7 @@ function MailContent({ draft, body }: { draft: OutboundMailView; body?: ReactNod
       <div className="mt-2">
         <p className="text-xs text-gray-500 dark:text-zinc-400">{draft.byMe !== false ? MAIL_WORDS.slackWhere : MAIL_WORDS.slackWhereOthers}</p>
         {body ?? (draft.body !== null
-          ? <pre aria-label="本文" className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-control bg-gray-50 p-2 font-sans text-xs text-gray-800 dark:bg-zinc-900 dark:text-zinc-200">{draft.body}</pre>
+          ? <MailBody text={draft.body} />
           : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{bodyGoneText(draft.channel, draft.state)}</p>)}
         {draft.state === 'draft' && draft.schedule && <p className="mt-1 text-caption text-text-muted">{MAIL_WORDS.schedule(draft.schedule, draft.scheduleOnCalendar)}</p>}
       </div>
@@ -87,9 +89,10 @@ function MailContent({ draft, body }: { draft: OutboundMailView; body?: ReactNod
       <RecipientList label="CC" list={draft.cc} />
       <p className="mt-1 text-xs"><span className="text-gray-500 dark:text-zinc-400">件名：</span><span className="font-medium">{draft.subject}</span></p>
       {body ?? (draft.body !== null
-        ? <pre aria-label="本文" className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-control bg-gray-50 p-2 font-sans text-xs text-gray-800 dark:bg-zinc-900 dark:text-zinc-200">{draft.body}</pre>
+        ? <MailBody text={draft.body} />
         : <p className="mt-1 text-caption font-normal text-gray-500 dark:text-zinc-400">{bodyGoneText(draft.channel, draft.state)}</p>)}
       {draft.linkCount > 0 && <p className="mt-1 flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400"><LinkSimple size={12} aria-hidden />{MAIL_WORDS.links(draft.linkCount)}</p>}
+      {draft.state === 'draft' && draft.linkCount > 0 && <ul aria-label="本文のリンク" className="pl-4 text-small text-warning-text">{linksIn(draft.body ?? '').map((url, i) => <li key={i} className="break-all">{url}</li>)}</ul>}
       {draft.state === 'draft' && draft.schedule && <p className="mt-1 text-caption text-text-muted">{MAIL_WORDS.schedule(draft.schedule, draft.scheduleOnCalendar)}</p>}
     </div>
   )
@@ -152,7 +155,9 @@ export interface ReplyBoxHandle { send(intent: { draftId: string; hash: string; 
  * A mail draft the member's AI made (client/shared/outbound-mail.ts), drawn by the app. Every
  * button is the person's own, sent with their session. The card shows everything that goes out — from, recipients with
  * their source, subject, the whole body, the files, 「返事を待つ」 — so ［この内容で送る］ on it is the one press: it sends the
- * hash of exactly what is shown, and a draft changed meanwhile is refused and shown, never sent unseen. (A second step
+ * hash of exactly what is shown, and a draft changed meanwhile is refused and shown, never sent unseen. A press counts only
+ * for a text that has been on screen a moment (`MailSendButton`); what needs an eye — an address written to for the first
+ * time, links, files, more text below — is marked where it stands. (A second step
  * repeating the same content was dropped 2026-12-23: it added a press, not a check. The reply box, whose text is typed in
  * the card, keeps its confirm step for what it warns of: `replyNeedsConfirm`.)
  */
@@ -209,6 +214,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     // ATTACHMENT_GONE: back to the draft, whose list (read again) says which file to attach again.
     if (r.code === 'CONTENT_CHANGED' || r.code === 'ATTACHMENT_GONE') setStep('view')
     // The reply box has no confirm step of its own: the earlier send and its reason box are shown in that step.
+    // One press sends, so a text that took the shown one's place says so (and `MailSendButton` waits anew).
+    if (r.code === 'CONTENT_CHANGED' && r.draft && r.draft.hash !== draft.hash) { setNotice({ tone: 'warn', text: MAIL_WORDS.changedShown }); return }
     if (r.alreadySent) { setEarlier(r.alreadySent); if (replyBox) setStep('confirm'); return }
     setNotice({ tone: r.offline ? 'info' : 'error', text: r.error })
   }
@@ -360,6 +367,10 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     }
   }
 
+  // Said, unless a line already says why nothing went.
+  const pressedEarly = () => setNotice(n => (n?.tone === 'warn' || n?.tone === 'error' ? n : { tone: 'info', text: MAIL_WORDS.pressedEarly }))
+  const shownKey = `${draft.id}:${draft.hash}`
+
   // Where the send is pressed: the card itself; for the reply box, its confirm step.
   const atSend = draft.state === 'draft' && (step === 'confirm' || (step === 'view' && !replyBox))
 
@@ -429,7 +440,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
         </>}
         {replyBox && draft.state === 'draft' && step === 'view' && <>
           <span className="w-full text-caption text-text-muted">{draft.channel === 'email' ? MAIL_WORDS.replyBoxNoUndoMail : MAIL_WORDS.replyBoxNoUndo}</span>
-          <button type="button" className={PRIMARY} disabled={busy || draft.body === null || body.trim() === ''} onClick={() => void sendBox()}>{busy ? '送っています…' : MAIL_WORDS.sendNow}</button>
+          <MailSendButton key={shownKey} disabled={busy || draft.body === null || body.trim() === ''} onSend={() => void sendBox()} onEarly={pressedEarly}>{busy ? '送っています…' : MAIL_WORDS.sendNow}</MailSendButton>
           {draft.channel === 'email' && <button type="button" className={BUTTON} disabled={busy} onClick={() => void startEdit()}>{MAIL_WORDS.editRecipients}</button>}
           <button type="button" className={BUTTON} disabled={busy} onClick={() => void discard()}>{MAIL_WORDS.discard}</button>
         </>}
@@ -450,9 +461,9 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           {earlier && <EarlierSend earlier={earlier} reason={resendReason} onReason={setResendReason} busy={busy} />}
           <span className="w-full text-caption font-normal text-gray-600 dark:text-zinc-400">{OUTBOUND_CHANNEL_WORDS[draft.channel].confirm}</span>
           {/* A file whose copy was removed cannot be sent: its line says to attach it again (the server refuses too). */}
-          <button type="button" className={PRIMARY} disabled={busy || files.some(f => f.bytesDeleted) || (!!waitChoice && !awaitDay) || (!!earlier && resendReason.trim() === '')} onClick={() => void send()}>
+          <MailSendButton key={shownKey} disabled={busy || files.some(f => f.bytesDeleted) || (!!waitChoice && !awaitDay) || (!!earlier && resendReason.trim() === '')} onSend={() => void send()} onEarly={pressedEarly}>
             {busy ? '送っています…' : earlier ? MAIL_WORDS.resendButton : MAIL_WORDS.confirmSend}
-          </button>
+          </MailSendButton>
           {step === 'confirm' || earlier
             ? <button type="button" className={BUTTON} disabled={busy} onClick={() => { setStep('view'); if (!replyBox) { setEarlier(null); setResendReason('') } }}>{earlier ? MAIL_WORDS.dontSend : 'やめる'}</button>
             : <>

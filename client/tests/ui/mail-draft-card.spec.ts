@@ -17,6 +17,8 @@ test('each recipient shows its source; everything that goes is on the card, and 
   await expect(cc).toContainText('partner@third.example（あなたが入力）')
   await expect(card).toContainText('この宛先に送るのは初めてです')
   await expect(card).toContainText('本文にリンクが 1 つあります')
+  // The link itself is named above the send button, not only counted.
+  await expect(card.getByRole('list', { name: '本文のリンク' })).toHaveText('https://example.com/doc')
   await expect(card.getByLabel('本文')).toContainText('資料: https://example.com/doc')
   // No jargon on the card.
   await expect(card).not.toContainText('ハッシュ')
@@ -189,5 +191,56 @@ test('調べたことはカードに一行で出る（開くと同じ数の一�
   // One press sends it, as for a card without the line.
   await card.getByRole('button', { name: 'この内容で送る' }).click()
   await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+  expectNoPageErrors(state)
+})
+
+test('a double click never sends a text that has just replaced the one read: the change is said, and a fresh press sends the new one', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { changed: '1' })
+  const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  const send = card.getByRole('button', { name: 'この内容で送る' })
+  await send.scrollIntoViewIfNeeded()
+  await expect(send).toBeEnabled()
+  // Slower than the refusal, so the second click finds the new text's button.
+  await send.dblclick({ delay: 60 })
+  await expect(card.getByLabel('本文')).toContainText('AI が書き直した本文です。')
+  await expect(card.getByRole('status')).toContainText('新しい内容を出しました。まだ送っていません。')
+  await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+  // Separate clicks at once are no better, and the line stays.
+  await send.dispatchEvent('click', { detail: 1 })
+  await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+  await expect(card.getByRole('status')).toContainText('まだ送っていません。')
+  await expect(card).toHaveAttribute('data-state', 'draft')
+  await send.click()
+  await expect(page.getByLabel('受け取った印')).toHaveText(`sha256:${'d9'.repeat(32)}`)
+  await expect(card).toHaveAttribute('data-state', 'sent')
+  expectNoPageErrors(state)
+})
+
+test('a held Enter that reaches the send button sends nothing; a fresh Enter does', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card')
+  const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  const send = card.getByRole('button', { name: 'この内容で送る' })
+  await send.scrollIntoViewIfNeeded()
+  await expect(send).toBeEnabled()
+  await page.locator('body').press('Shift')
+  await page.keyboard.down('Enter')
+  await send.focus()
+  await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  await expect(page.getByLabel('受け取った印')).toHaveCount(0)
+  await send.press('Enter')
+  await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+  expectNoPageErrors(state)
+})
+
+test('a text longer than its box says there is more below, and that its end was reached', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { long: '1' })
+  const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  await expect(card).toContainText('本文にはまだ続きがあります。')
+  await card.getByLabel('本文').evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(card).toContainText('本文はここまでです。')
+  await expect(card).not.toContainText('まだ続きがあります')
+  // A short one says neither.
+  await expect(page.getByRole('group', { name: 'メール：お見積りのご送付' })).not.toContainText('本文はここまで')
   expectNoPageErrors(state)
 })
