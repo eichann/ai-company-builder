@@ -47,8 +47,12 @@ export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
 const BRIDGE_4_AROUND = ['records.linked', 'me.person', 'approvals.status'] as const
 /** Bridge 4: 「その場で直す」 and ［元に戻す］ (an update operation's own body; the server checks each field). */
 const BRIDGE_4_CORRECT = ['records.correct', 'records.undo'] as const
-/** Bridge 4: where the plugin's writes on a record went (`records.history`). */
-const BRIDGE_4_HISTORY = ['records.history'] as const
+/**
+ * Bridge 4: where the plugin's writes on a record went (`records.history`), and the record's own 経緯 of its handed
+ * fields (`records.trail`: 「前 → 後」, putting a value back, what the AI did, for a plugin in ACB alone). An app that
+ * does not list `records.trail` answers it UNKNOWN_OP: a screen then shows no 「前 → 後」.
+ */
+const BRIDGE_4_HISTORY = ['records.history', 'records.trail'] as const
 const BRIDGE_4_RUNS = ['runs.start', 'runs.list'] as const
 /** Bridge 4: which records changed since a screen last looked (`changes.since`). */
 const BRIDGE_4_CHANGES = ['changes.since'] as const

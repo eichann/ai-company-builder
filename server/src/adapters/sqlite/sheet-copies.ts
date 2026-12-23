@@ -39,6 +39,16 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
     anyLive() {
       return conn.prepare('SELECT 1 FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL LIMIT 1').get(companyId) !== undefined
     },
+    allDestinations() {
+      return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
+    },
+    anyDestination() {
+      return conn.prepare('SELECT 1 FROM sheet_destinations WHERE company_id = ? LIMIT 1').get(companyId) !== undefined
+    },
+    stalePending(before, limit) {
+      return (conn.prepare(`SELECT ${C_COLUMNS} FROM sheet_copies WHERE company_id = ? AND state = 'pending' AND created_at < ? ORDER BY created_at, rowid LIMIT ?`)
+        .all(companyId, before, limit) as CRow[]).map(toCopy)
+    },
     liveDestinations() {
       return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
     },
@@ -80,6 +90,11 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
         `INSERT INTO sheet_copies (${C_COLUMNS}, company_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(row.id, row.destinationId, row.recordId, row.recordVersion, row.state, row.reason, row.cause, row.actorKind, row.actorId, row.runId,
         row.rowNumber, row.written, row.createdAt, row.settledAt, companyId))
+    },
+    lastCopy(destinationId, recordId) {
+      const row = conn.prepare(`SELECT ${C_COLUMNS} FROM sheet_copies WHERE company_id = ? AND destination_id = ? AND record_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+        .get(companyId, destinationId, recordId) as CRow | undefined
+      return row ? toCopy(row) : null
     },
     openCopy(destinationId, recordId) {
       const r = conn.prepare(

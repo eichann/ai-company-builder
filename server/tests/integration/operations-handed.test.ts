@@ -67,6 +67,8 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
   'runs.list': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   // The plugin's writes on a record (operations-history.test.ts and door-answers have the rest).
   'records.history': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
+  // The record's own 経緯 of the handed fields (operations-trail.test.ts has the rest).
+  'records.trail': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   // Which records changed (door-answers has the paging): ids and versions of readable deals only.
   'changes.since': () => [{ type: 'deal' }, { type: 'deal', cursor: changesStart }, { type: 'customer' }],
   // The member's own mails about a record (outbound-mail.test.ts has the rest): none here, and the same refusal for one they cannot read.

@@ -15,7 +15,7 @@ import { newRecordId } from '../../../shared/core/records'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { storedWriteOutcome, unsettledWrite } from '../../../shared/core/send-outcome'
 import { sha256Hex } from '../../lib/content-hash'
-import type { LedgerChange, LedgerEntry } from '../../../shared/core/record-ledger'
+import type { LedgerCause, LedgerChange, LedgerEntry } from '../../../shared/core/record-ledger'
 import type { ApprovalRequested, ApprovalView } from '../../../shared/types/approvals'
 import type { OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { ScreenMail } from '../../../shared/types/screen-mails'
@@ -26,7 +26,7 @@ import type { ActorInput } from '../record-engine'
 import { createComputeTools, type ComputeDeps } from './compute-tools'
 import { createRunsTools, type RunsDeps } from './runs-tools'
 import { handedLink, handedRecord, isHanded, type HandedFields, type HandedRecord } from './handed'
-import { refused, type ApprovalReadTools, type ApprovalRequestTools, type ApprovalStatusLine, type DeclaredActionTools, type LinkedHeading, type OutsideWriteAnswer, type OutsideWriteTools, type ReadTools, type RecordHistoryEntry, type ToolsOf, type WriteResult } from './operation'
+import { refused, type ApprovalReadTools, type ApprovalRequestTools, type ApprovalStatusLine, type DeclaredActionTools, type LinkedHeading, type OutsideWriteAnswer, type OutsideWriteTools, type ReadTools, type RecordHistoryEntry, type RecordSheetStatus, type RecordTrailEntry, type ToolsOf, type WriteResult } from './operation'
 import type { PluginOperationRow } from '../../ports/plugins'
 
 /** The field names an operation asked for (its stored JSON object); null when it does not read as one. */
@@ -40,10 +40,18 @@ function namesOf(fields: string): string[] | null {
 }
 
 /** One version of a record's 経緯 as a reader is shown it: its reason, its changes, the records it named as its source. */
-export interface ShownEntry { note: string; changes: LedgerChange[]; from: readonly string[] }
+export interface ShownEntry {
+  note: string; changes: LedgerChange[]; from: readonly string[]
+  /** Who made it and when, and with which action (as the 経緯 keeps them): `records.trail` tells of these. */
+  at: string; action: string; actorId: string; cause: LedgerCause
+  /** Nothing of its changes was left out for this reader (a hidden link target, a source value): its reason may be passed on. */
+  whole: boolean
+}
 
 /** How many of a record's writes a screen is told of (the newest it may see). */
 const HISTORY_SHOWN = 50
+/** How many changes of a record's own 経緯 a screen is told of (the newest it may see; `more` says there were others). */
+const TRAIL_SHOWN = 50
 
 /**
  * Where one write stands, at the outside system and in ACB's record (a write goes outside first, then to ACB): the
@@ -111,6 +119,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
    * by their current read rules), by version; null: none.
    */
   shownEntries(member: Member, recordId: string): ReadonlyMap<number, ShownEntry> | null
+  /** The plugin's company spreadsheets the record is copied into, and whether its newest version is there (services/sheet-copies.ts `statusOf`). */
+  sheetStatus(companyId: string, pluginId: string, recordId: string): RecordSheetStatus[]
   /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>>
   /** The core's typed operation, updates only (services/plugins/plugin-operations.ts `run` with `only: 'update'`). */
@@ -374,7 +384,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
             // Of the handed fields only, both values as the 経緯 shows them to this reader.
             changes: entry ? entry.changes.filter(c => valueShown(c.field)).map(c => ({ field: c.field, before: c.before, after: c.after })) : [],
             // Free text may speak of any field it changed: only when every field it changed (or asked) is handed.
-            note: entry && entry.changes.every(c => valueShown(c.field)) && fields.length === namesOf(o.fields)?.length ? entry.note : null,
+            note: entry && entry.whole && entry.changes.every(c => valueShown(c.field)) && fields.length === namesOf(o.fields)?.length ? entry.note : null,
             // A source record only when this screen may open it too (its types, read now).
             from: entry ? entry.from.filter(r => recordOf(r) !== null) : [],
             targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],
@@ -382,6 +392,41 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
             undoable: o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null && (o.actorId === caller.member.userId || FULL_ACCESS_ROLES.has(caller.member.role)),
           }
         }),
+        // A record the caller reads now (checked above): its sheets' labels and where each copy stands, nothing else.
+        sheets: deps.sheetStatus(caller.member.companyId, plugin.id, id),
+      })
+    },
+    // The record's own 経緯 for a plugin in ACB alone: the handed fields' and the state's changes only (never a link, a
+    // place or the title line, which name other records, folders or members), a version the 経緯 hides from this reader
+    // left out, the reason only when all it changed is shown, a name only of someone who reads the record now.
+    trail(recordId) {
+      const detail = recordOf(recordId)
+      if (!detail) return refused()
+      const id = detail.record.id
+      const shown = deps.shownEntries(caller.member, id)
+      if (shown === null) return refused()
+      const handed = fieldsOf(detail.record.type)
+      const valueShown = (field: string) => field === 'state' || (/^[a-z][a-z0-9_]*$/.test(field) && isHanded(handed, field))
+      // Left out first, counted after: what this reader may not see never takes one of the places nor counts as more.
+      const told = [...shown.entries()].sort(([a], [b]) => b - a).flatMap(([version, e]) => {
+        const changes = e.changes.filter(c => valueShown(c.field))
+        return changes.length > 0 ? [{ version, e, changes }] : []
+      })
+      const kept = told.slice(0, TRAIL_SHOWN)
+      const people = [...new Set(kept.flatMap(k => (k.e.cause === 'system' || k.e.cause === 'outside' ? [] : [k.e.actorId])))].filter(userId => {
+        const as = deps.memberNow(caller.member.companyId, userId)
+        return as !== null && recordOf(id, as) !== null
+      })
+      const names = deps.names(caller.member, people)
+      return ok({
+        entries: kept.map(({ version, e, changes }): RecordTrailEntry => ({
+          version, at: e.at, action: e.action, by: e.cause,
+          byName: people.includes(e.actorId) && Object.prototype.hasOwnProperty.call(names, e.actorId) ? names[e.actorId] : null,
+          changes: changes.map(c => ({ field: c.field, before: c.before, after: c.after })),
+          note: e.whole && changes.length === e.changes.length ? e.note : null,
+          from: e.from.filter(r => recordOf(r) !== null),
+        })),
+        more: told.length > kept.length,
       })
     },
     // What changed after the cursor, ids and versions only: the screen reads again what it needs (records.get). The

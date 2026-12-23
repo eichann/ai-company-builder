@@ -58,7 +58,7 @@ export const AREAS = {
   },
   records: {
     label: '記録',
-    files: ['records', 'record-engine', 'record-engine/', 'record-contents', 'record-find', 'record-index',
+    files: ['records', 'record-engine', 'record-engine/', 'record-contents', 'ok-waivers', 'record-find', 'record-index',
       'record-signal', 'record-switch-notices', 'record-switch-work', 'record-switches', 'record-use',
       'record-ai-tokens', 'run-refs', 'run-subjects', 'source-fields', 'source-slot-candidates', 'source-slots',
       'bundle-kinds', 'decide-list', 'decisions', 'own-ai-makes', 'skill-uses', 'closed-type-gate',
@@ -79,7 +79,7 @@ export const AREAS = {
   },
   jobs: {
     label: '自動の仕事とAIの実行',
-    files: ['jobs', 'job-events', 'job-occurrences', 'job-proposals', 'job-retry', 'job-runs', 'job-set-watch',
+    files: ['jobs', 'job-automations', 'job-events', 'job-occurrences', 'job-proposals', 'job-retry', 'job-runs', 'job-set-watch',
       'ai-runs', 'agent-events', 'agent-policy', 'agent-stops', 'agent-sandbox', 'second-opinion-setting'],
   },
   meetings: {
@@ -109,7 +109,7 @@ export const AREAS = {
   },
   browser: {
     label: 'ブラウザ操作',
-    files: ['agent-browser', 'browser-blocked-hosts', 'browser-devices', 'browser-frames', 'browser-line-steps', 'browser-lines',
+    files: ['agent-browser', 'browser-blocked-hosts', 'browser-devices', 'browser-frames', 'browser-requests', 'browser-line-steps', 'browser-lines',
       'browser-plans', 'browser-recordings', 'browser-runs', 'browser-site-grants', 'browser-skill-drafts',
       'browser-skills'],
   },

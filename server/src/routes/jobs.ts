@@ -69,6 +69,14 @@ jobsRoute.get('/jobs', companyMember, async (c) => {
   return c.json({ success: true, data: result.value })
 })
 
+// 「自動の仕事」 with each one's 準備の答え (design memo 12-23 §4): read only, uncached.
+jobsRoute.get('/automations', companyMember, async (c) => {
+  const result = jobs.automations(c.var.member)
+  if (!result.ok) return refusal(c, result)
+  c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: result.value })
+})
+
 jobsRoute.get('/jobs/:jobId', companyMember, async (c) => {
   const result = jobs.get(c.var.member, c.req.param('jobId'), reads(c))
   if (!result.ok) return refusal(c, result)

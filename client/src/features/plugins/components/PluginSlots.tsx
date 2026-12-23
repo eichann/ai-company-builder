@@ -8,6 +8,7 @@ import type { PluginScreens } from '../../../../shared/plugin-screens'
 import { PLUGIN_SCREENS_OFFLINE_TEXT } from '../../../../shared/plugin-screens'
 import type { TaskListItem } from '../../../../shared/tasks'
 import type { PluginBridgePort } from '../api'
+import type { DemoStandIns } from '../bridge-host'
 import { PEEK_GROUP_LABELS, type FileActionSlot, type RecordSectionSlot } from '../model'
 import { PluginCalmMessage, PluginFrame } from './PluginFrame'
 import { Dialog } from '../../../shared/ui/Dialog'
@@ -15,7 +16,7 @@ import { Dialog } from '../../../shared/ui/Dialog'
 type OpenFromPlugin = (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
 
 /** ① A plugin's left tab: its `ui.tab.entry` in the frame, filling the panel. */
-export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, port, at, above }: {
+export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, demoStandIns, port, at, above }: {
   companyId: string
   /** Drawn by the core above the frame (the 「ブラウザ操作」 cards that wait for the member); never inside the plugin's frame. */
   above?: ReactNode
@@ -26,6 +27,7 @@ export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, po
   failed?: boolean
   onOpen: OpenFromPlugin
   frameUrl?: (src: string) => string
+  demoStandIns?: DemoStandIns
   port?: PluginBridgePort
 }) {
   // The record is told to the frame of that opening only: once the app lets go of it (the member left the tab), the
@@ -38,7 +40,7 @@ export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, po
     <PluginFrame
       key={shown?.visit ?? 0}
       companyId={companyId} plugin={screen.plugin} entry={screen.tab.entry} title={screen.tab.label}
-      context={shown ? { slot: 'tab', recordId: shown.recordId } : { slot: 'tab' }} onOpen={onOpen} frameUrl={frameUrl} port={port}
+      context={shown ? { slot: 'tab', recordId: shown.recordId } : { slot: 'tab' }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
       className="block h-full w-full border-0 bg-white dark:bg-zinc-900"
     />
   )
@@ -85,12 +87,13 @@ export function PluginPeek({ screen, items, onOpenRecord }: {
 }
 
 /** ③ A record card's plugin sections: each its own frame, given only the record's id. */
-export function PluginRecordSections({ companyId, recordId, sections, onOpen, frameUrl, port }: {
+export function PluginRecordSections({ companyId, recordId, sections, onOpen, frameUrl, demoStandIns, port }: {
   companyId: string
   recordId: string
   sections: readonly RecordSectionSlot[]
   onOpen: OpenFromPlugin
   frameUrl?: (src: string) => string
+  demoStandIns?: DemoStandIns
   port?: PluginBridgePort
 }) {
   if (sections.length === 0) return null
@@ -102,7 +105,7 @@ export function PluginRecordSections({ companyId, recordId, sections, onOpen, fr
           <h2 className="mb-2 flex items-center gap-1.5 text-small font-semibold"><PuzzlePiece size={13} className="text-primary" />{s.label}</h2>
           <PluginFrame
             companyId={companyId} plugin={s.plugin} entry={s.entry} title={s.label}
-            context={{ slot: 'record_section', recordId }} onOpen={onOpen} frameUrl={frameUrl} port={port}
+            context={{ slot: 'record_section', recordId }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
             className="block h-56 w-full rounded-md border border-gray-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
           />
         </section>
@@ -112,7 +115,7 @@ export function PluginRecordSections({ companyId, recordId, sections, onOpen, fr
 }
 
 /** ④ A file action chosen in the file list: the plugin's frame in a dialog, given only the chosen company path. */
-export function PluginFileActionDialog({ companyId, action, companyPath, isFolder, onOpen, onClose, frameUrl, port }: {
+export function PluginFileActionDialog({ companyId, action, companyPath, isFolder, onOpen, onClose, frameUrl, demoStandIns, port }: {
   companyId: string
   action: FileActionSlot
   companyPath: string
@@ -120,6 +123,7 @@ export function PluginFileActionDialog({ companyId, action, companyPath, isFolde
   onOpen: OpenFromPlugin
   onClose: () => void
   frameUrl?: (src: string) => string
+  demoStandIns?: DemoStandIns
   port?: PluginBridgePort
 }) {
   const name = companyPath.split('/').pop() ?? companyPath
@@ -132,7 +136,7 @@ export function PluginFileActionDialog({ companyId, action, companyPath, isFolde
         </div>
         <PluginFrame
           companyId={companyId} plugin={action.plugin} entry={action.entry} title={action.label}
-          context={{ slot: 'file_action', path: companyPath, isFolder }} onOpen={onOpen} frameUrl={frameUrl} port={port}
+          context={{ slot: 'file_action', path: companyPath, isFolder }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
           className="block min-h-0 w-full flex-1 border-0 bg-white dark:bg-zinc-900"
         />
     </Dialog>
