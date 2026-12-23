@@ -88,6 +88,15 @@ const fromUtf8 = (latin: string): string | null => {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytesOf(latin)) } catch { return null }
 }
 
+/** Whether `needle` occurs anywhere in `hay`. */
+function holds(hay: Uint8Array, needle: Uint8Array): boolean {
+  outer: for (let i = hay.indexOf(needle[0]); i !== -1 && i + needle.length <= hay.length; i = hay.indexOf(needle[0], i + 1)) {
+    for (let j = 1; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer
+    return true
+  }
+  return false
+}
+
 /** The name in a multipart head, escaped as Chromium does (`"` and line breaks percent-encoded). */
 const headName = (name: string) => name.replace(/"/g, '%22').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
 
@@ -169,6 +178,9 @@ export function assembleHeldParts(input: {
     if (!head) return { ok: false, problem: 'unreadable' }
     const file = input.approved.get(head.field)
     if (!own(head.field) || !file || files.some(f => f.field === head.field)) return { ok: false, problem: 'file' }
+    // A file holding the page's delimiter would end its part early: what follows would reach the site as fields the core
+    // never read (Codex review). The page chose the delimiter; such a write is not sent.
+    if (holds(file.bytes, utf8.encode(`--${boundary}`))) return { ok: false, problem: 'unreadable' }
     const delimiter = `--${boundary}\r\n`
     const rebuilt = `${delimiter}Content-Disposition: form-data; name="${head.field}"; filename="${headName(file.name)}"\r\nContent-Type: ${file.type}\r\n\r\n`
     send.push(bytesOf(before.slice(0, head.start)), utf8.encode(rebuilt), file.bytes)

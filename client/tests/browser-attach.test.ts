@@ -85,6 +85,8 @@ test('a file element without the head right before it, or with a head the app do
   assert.deepEqual(assembleHeldParts({ contentType: CT, parts: [text(extraHeader), FILE, text(`\r\n--${B}--\r\n`)], declared, approved }), unreadable)
   assert.deepEqual(assembleHeldParts({ contentType: CT, parts: [text(head('contract', 'a.pdf')), FILE, text('trailing')], declared, approved }), unreadable)
   assert.deepEqual(assembleHeldParts({ contentType: 'application/json', parts: formParts(), declared, approved }), unreadable)
+  const smuggling = { ...approvedFile, bytes: enc(`%PDF\r\n--${B}\r\nContent-Disposition: form-data; name="amount"\r\n\r\n1`) }
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: formParts(), declared, approved: new Map([['contract', smuggling]]) }), unreadable)
 })
 
 test('a file the page read into memory and sent as bytes stays for the core, which refuses it; an empty optional field is left out', () => {
