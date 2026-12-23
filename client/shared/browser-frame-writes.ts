@@ -16,7 +16,7 @@
  */
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
-import { browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteLine, type BrowserSkillWrite } from '../../shared/core/browser-skill'
+import { browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { isSensitiveFieldName } from '../../shared/core/browser-recording'
 import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
@@ -225,7 +225,7 @@ export function readHeldWrite(input: { method: string; url: string; host: string
 }
 
 /** One frame of the run as the app holds it: the server's view (its fixed fields, how many units are left). */
-export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'button' | 'money' | 'files'> & {
+export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'button' | 'money' | 'files' | 'receipt'> & {
   /** The exact query (null: none; the server's view leaves it out then). Required here so no copy of a frame drops it. */
   query: string | null
 }
@@ -244,7 +244,29 @@ export const workFrameOf = (f: BrowserFrameView): WorkFrame => ({
     ...(typeof f.button === 'string' ? { button: f.button } : {}), ...(Array.isArray(f.money) ? { money: [...f.money] } : {}),
     ...(f.files && typeof f.files === 'object' && !Array.isArray(f.files) ? { files: { ...f.files } } : {}),
   } : {}),
+  // The site's receipt the declaration shapes (only a well-formed one is kept: its shape decides what may be handed on).
+  ...(isBrowserSkillReceipt(f.receipt) ? { receipt: { label: f.receipt.label, number: f.receipt.number } } : {}),
 })
+
+/** A number the site answered for what a write made, of its frame's declared shape (`receipt`): the one value handed on. */
+export interface WorkReceipt { label: string; value: string }
+const MAX_RECEIPTS = 4
+
+/**
+ * The receipts of a run's done writes (12/23 run-through, gap 20): for each write the site took whose frame declares a
+ * `receipt`, the first number of that shape in the site's answer (`browserReceiptIn`). Nothing else of the answer is kept.
+ */
+export function workReceipts(records: ReadonlyArray<{ outcome: BrowserRunWriteOutcome; frame: number | null; answerText: string | null }>, frames: readonly Pick<WorkFrame, 'frame' | 'receipt'>[]): WorkReceipt[] {
+  const out: WorkReceipt[] = []
+  for (const r of records) {
+    if (out.length >= MAX_RECEIPTS) break
+    if (r.outcome !== 'done' || r.frame === null || r.answerText === null) continue
+    const receipt = frames.find(f => f.frame === r.frame)?.receipt
+    const value = receipt ? browserReceiptIn(receipt, r.answerText) : null
+    if (receipt && value !== null) out.push({ label: receipt.label, value })
+  }
+  return out
+}
 
 /** One row of the person's card before they send (`confirm: person`): the approver's heading, the value as sent, who chose it. */
 export interface PressCardItem {
@@ -971,6 +993,8 @@ export const BROWSER_WORK_WORDS = {
   /** A `decision` that names no stopped card the member answered here (or one already used, or of another site or Skill). */
   badDecision: 'decision のカードの番号は、ユーザーが［そのまま進める］を押した、または［開いてログインする］から戻ったカードのものではありません（もう使った、別のサイトや Skill のもの、時間が過ぎたなど）。何もしていません。ユーザーにカードで答えてもらうか、新しく頼み直してください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
+  /** A receipt the app read from the site's answer by the approved Skill's shape: the one site value the AI is told. */
+  receipt: (r: WorkReceipt) => `サイトが答えた「${r.label}」：${r.value}（承認された Skill の形に合うものだけを、ACB がサイトの答えから読みました。この値は記録に入れてかまいません。手順で記録に残すことになっていれば、本人に聞かずに入れてください）`,
 } as const
 const WW = BROWSER_WORK_WORDS
 
@@ -979,11 +1003,13 @@ const WW = BROWSER_WORK_WORDS
  * the chat AI's own `items` by number, and the Skill's `after_read` patterns that could not be read (company-reviewed text,
  * shown as written) — never anything of the page, nor the operator's question (`asked` only says the card asks one).
  */
-export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false): string {
+export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = []): string {
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
   const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'nothing-sent' ? WW.doneNothingSent : WW.doneUnconfirmed) : ''
   const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown] : [WW.stoppedBy[end.why], asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
   if (headings.length > 0) lines.push(WW.unread(headings))
+  // Only a run that sent something: a receipt is the site's answer to a write it took.
+  if (end.kind === 'done' && end.business !== 'nothing-sent') for (const r of receipts) lines.push(WW.receipt(r))
   return lines.join('\n')
 }
 
@@ -1029,6 +1055,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   summary: 'ブラウザ操作の係の AI のまとめ（係の AI がページを読んで書いたもので、確かめた事実ではありません。相談の AI には渡していません）',
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。',
   doneUnconfirmed: '送りました（サイトは受け付けました）。済んだかは、読み直して確かめられませんでした。サイトの画面で確かめてください。',
+  /** Sent, and the site answered a receipt of the approved shape (12/23 gap 19: not 「確かめられませんでした」 beside it). */
+  doneReceipt: (receipts: readonly WorkReceipt[]) => `送りました。${receipts.map(r => `${r.label} ${r.value}`).join('、')}`,
   doneNothingSent: 'サイトには何も送っていません。AI は終わったと答えましたが、送るところまで行っていません。サイトの画面で確かめてください。',
   doneDiffers: '送りました（サイトは受け付けました）が、読み直すと違う項目があります。サイトの画面で確かめてください。',
   /** The row of a value the run promised (the person's own, or approved on a card). */
@@ -1192,7 +1220,12 @@ export interface WorkCardInput {
   afterReads: readonly AfterReadResult[]
   checks: readonly WorkCheck[]
   comparedName: string | null
+  /** The receipts read from the site's answers (`workReceipts`). */
+  receipts?: readonly WorkReceipt[]
 }
+
+const receiptsLine = (receipts: readonly WorkReceipt[] | undefined): string =>
+  receipts?.length ? `（${receipts.map(r => `${r.label} ${r.value}`).join('、')}）` : ''
 
 /**
  * The after-read card (design memo §6-1 step 5): the writes and what became of each, each after-read address before → after
@@ -1246,7 +1279,8 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
     title: CW.resultTitle,
     state,
     // A stop: its fixed reason once, then whether anything was sent at all (no write held: nothing reached the site).
-    headline: input.end.kind === 'done' ? (business === 'matched' ? CW.done : business === 'differs' ? CW.doneDiffers : business === 'nothing-sent' ? CW.doneNothingSent : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
+    headline: input.end.kind === 'done' ? (business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? CW.doneNothingSent
+      : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
       : `${WW.stoppedBy[input.end.why]}${input.writes.length === 0 ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
     checks,

@@ -15,12 +15,10 @@
  * - `attachCardItem` — the card's row for one file: its heading, then the name, size, folder and when it last changed.
  */
 
-/** Limits: one file (as read from the company folder), files put into the page in one run, a body that carries files. */
-export const BROWSER_ATTACH_LIMITS = Object.freeze({
-  fileBytes: 10 * 1024 * 1024,
-  perRun: 8,
-  bodyBytes: 25 * 1024 * 1024,
-})
+import { ATTACH_LIMITS } from '../../shared/core/attach-limits'
+
+/** Limits: one file, files put into the page in one run, a body that carries files (the core's: the server refuses the same). */
+export const BROWSER_ATTACH_LIMITS = ATTACH_LIMITS
 
 /** A file from the company folder as main read it once (its copy: never read again for this run). */
 export interface AttachedFile {

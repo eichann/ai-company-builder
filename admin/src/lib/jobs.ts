@@ -9,7 +9,7 @@
  */
 import {
   JOB_CLOUD_SCHEMA, JOB_EVENT_PC_EXPIRES_DEFAULT_MINUTES, JOB_MINUTES_ROUTE, JOB_NAME_MAX, JOB_PROPOSAL_ORIGIN, JOB_PROPOSAL_SCHEMA, JOB_READ_SKILLS_MAX, JOB_SET_CHECK_KIND,
-  JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, isRecordTrigger, jobPinnedDepartmentSkills, jobSetWatchLine, isSetTrigger, knownJobDefinition, JOB_OUTBOUND_ROUTES, JOB_TASK_TITLE_MAX, JOB_TITLE_WORDS_MAX, parseJobDefinition,
+  JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, isRecordTrigger, isStepEventTrigger, jobPinnedDepartmentSkills, jobSetWatchLine, isSetTrigger, knownJobDefinition, JOB_OUTBOUND_ROUTES, JOB_TASK_TITLE_MAX, JOB_TITLE_WORDS_MAX, parseJobDefinition,
   type JobDefinition, type JobDefinitionResult, type JobDoneMark, type JobGrant, type JobSetTrigger, type JobSkillPin, type JobWeekday,
 } from '../../../shared/core/jobs'
 import { BUILTIN_CONNECTORS, type DeliveryPlaceKind } from '../../../shared/core/builtin-connectors'
@@ -316,6 +316,9 @@ export function formFromDefinition(d: JobDefinition): JobForm {
       missedPolicy: d.missed.policy, expiresAfterMinutes: d.missed.expiresAfterMinutes, limits: d.grant.limits,
     }
   }
+  // A business plugin's step started by a meeting's minutes (schema 7): made by the server from the plugin, never this form's —
+  // the form keeps its name and limits only (its when is the plugin's).
+  if (isStepEventTrigger(d.trigger)) return { ...base, name: d.name, missedPolicy: d.missed.policy, expiresAfterMinutes: d.missed.expiresAfterMinutes, limits: d.grant.limits }
   const [hour, minute] = d.trigger.at.split(':')
   const t = d.trigger
   const common: JobForm = {
