@@ -246,6 +246,12 @@ export const CALM = {
 } as const
 
 /**
+ * A linked file of the member's own PC (`.personal/`) that was looked for here and not found: true whether it was made on
+ * another PC, moved or deleted. (A shared file the server says is gone keeps 「つながりが切れています」.)
+ */
+export const NOT_FOUND_ON_THIS_PC = 'この PC には見つかりません（ほかの PC にあるか、移した・消したファイルです）'
+
+/**
  * The watch AI's character, as members read it (owner 2026-11-28: its own name is not decided yet).
  * The one place the name is written: ids, data, files and types say `watch` (`.claude/rules/watch.md`).
  */

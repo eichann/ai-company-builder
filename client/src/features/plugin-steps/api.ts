@@ -1,4 +1,6 @@
 // A business plugin's steps (plan C5, .claude/rules/plugin-steps.md): the data layer.
+import { isPersonalPath } from '../../../../shared/core/records'
+import type { LinkedPath } from '../../../shared/record-views'
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 
 /** The member's records at a plugin's ai_turn step, and the person steps at a record (read with the session in main). */
@@ -9,6 +11,18 @@ export type StepDeliverableReads = ElectronPort<'readStepDeliverables' | 'readSt
 export function readStepDeliverables(companyId: string, recordId: string, reads: StepDeliverableReads = window.electronAPI) {
   // A window without it (a preview page, an older preload) shows nothing.
   return reads.readStepDeliverables?.(companyId, recordId) ?? Promise.resolve(null)
+}
+
+/** Whether a file is on this PC (main looks at the disk). */
+export type MadeFileReads = ElectronPort<'exists'>
+
+/**
+ * A file the step made is in the member's `.personal/`: never synced, so the server calls every one broken. Whether it is
+ * there is the disk's to say; when nobody could look, nothing is said about it. Other files keep the server's answer.
+ */
+export function madeFileAsHere(rootPath: string, file: LinkedPath, reads: MadeFileReads = window.electronAPI): Promise<LinkedPath> {
+  if (!isPersonalPath(file.path)) return Promise.resolve(file)
+  return reads.exists(`${rootPath}/${file.path}`).then(here => ({ ...file, broken: !here }), () => ({ ...file, broken: undefined }))
 }
 
 /** `listener` hears that this company's records may have changed (the member's AI wrote one, or the push channel said so). */

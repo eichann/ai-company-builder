@@ -43,6 +43,8 @@ const params = new URLSearchParams(location.search)
 // `?manual=1`: the user manual's story (client/tests/manual/scenes.ts, chapters 18–24): the same cards seen by 山田さん of
 // 営業部 (the member), asked by 高橋さん, with 佐藤さん; 営業部 makes プロジェクト; the AI's mail draft drawn by the real card.
 // Fictional data only.
+/** The files that are on this PC. */
+const isHere = (path: string) => path.endsWith('打ち合わせメモ.md') || path.endsWith('/営業/メモ.md')
 const MANUAL = params.get('manual') === '1'
 /** A person's name as this page shows it (the manual renames the same people). */
 const nm = (name: string) => (MANUAL ? ({ 佐藤: '山田', 阿部: '高橋', 田中: '佐藤' } as Record<string, string>)[name] ?? name : name)
@@ -270,7 +272,8 @@ installElectronAPI({
   undoTaskAction: async (_c, recordId, version, expected) => { show('acted', `undo ${version}@${expected}`); return { success: true, recordId } },
   linkFileToTask: async (_c, recordId, companyPath, version) => { show('acted', `link ${companyPath}@${version}`); return { success: true, recordId } },
   unlinkFileFromTask: async (_c, recordId, companyPath, version) => { show('acted', `unlink ${companyPath}@${version}`); return { success: true, recordId } },
-  exists: async (path: string) => path.endsWith('打ち合わせメモ.md') || path.endsWith('/営業/メモ.md'),
+  // `&pc=away`: the note is not on this PC; `&pc=looking`: the look has not answered yet.
+  exists: (path: string) => (params.get('pc') === 'looking' ? new Promise<boolean>(() => {}) : Promise.resolve(params.get('pc') !== 'away' && isHere(path))),
   unlinkTargetFromTask: async (_c, recordId, target, version) => {
     show('acted', `unlinkTarget ${target.kind} ${target.kind === 'local' ? target.path : target.fileId}@${version}`)
     return { success: true, recordId, entryVersion: version + 1 }
