@@ -1323,6 +1323,8 @@ export const BROWSER_TRIAL_WORDS = {
   },
   /** `trial` asked without a Skill (only a company Skill can be tested). */
   needsSkill: '事前テストは、会社や部署の Skill を使う作業でだけできます。skill に Skill の名前かパスを入れて頼み直してください。',
+  /** A 事前テスト's card named by a request that is not one: it goes on only as a 事前テスト. */
+  decisionTrial: 'このカードは事前テストのものです。続けるときも事前テストとしてだけ続けられます（サイトには何も送りません）。同じ頼みに trial: true を入れて、decision にカードの番号を入れて頼み直してください。本番で書くなら、decision を入れずに新しく頼んでください。',
 } as const
 
 /** What one run under test came to, as the card and the AI are told it (the server's result, read with its own shape). */

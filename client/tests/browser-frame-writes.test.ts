@@ -2176,7 +2176,7 @@ test('事前テスト: a test that ends before any fitting write tells the serve
   }
 })
 
-test('事前テスト: only on a run the server marked under test, only with a Skill, never continuing a stopped card; a real request on a marked run starts nothing', async () => {
+test('事前テスト: only on a run the server marked under test, only with a Skill; a real request on a marked run starts nothing', async () => {
   const older = workWorld({ answers: [CLICK_SAVE], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
   assert.equal(await older.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), W.failed)
   assert.equal(older.w.calls.some(c => c.startsWith('step') || c.startsWith('enter')), false)
@@ -2184,7 +2184,7 @@ test('事前テスト: only on a run the server marked under test, only with a S
   assert.equal(await mixed.tool.execute({ site: HOST, task: '本番', skill: 'coupons' }), W.failed)
   assert.equal(mixed.w.calls.some(c => c.startsWith('step') || c.startsWith('enter')), false)
   const bad = workWorld()
-  for (const args of [{ trial: true }, { trial: true, skill: 'coupons', decision: `bf_${'c'.repeat(32)}` }, { trial: 'yes', skill: 'coupons' }]) {
+  for (const args of [{ trial: true }, { trial: 'yes', skill: 'coupons' }]) {
     assert.equal(await bad.tool.execute({ site: HOST, task: '試す', ...args }), W.badInput, JSON.stringify(args))
   }
   assert.equal(bad.w.calls.length, 0)
@@ -2264,4 +2264,35 @@ test('事前テスト: how a test that reached no write is told — its own stop
   assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'need-login' } }, false), 'need-login')
   assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'blocked' } }, false), 'no-write')
   assert.ok(workTrialCard({ outcome: 'stopped', code: 'no-answer', card: null }, 'POST /coupons').headline.includes('答えを受け取れませんでした'))
+})
+
+test('事前テスト: a test\'s stopped card goes on only as a test — the AI naming it without trial gets fixed words and nothing starts, so nothing can be written; with trial it goes on as a test', async () => {
+  const ASK = JSON.stringify({ do: 'stop', why: 'need-person', unread: [], question: '既存のクーポンを使ってよいですか？' })
+  const card = `bo_${'a'.repeat(32)}`
+  let tests = 0
+  const t = workWorld({
+    answers: [ASK, SKILL_PLAN, CLICK_SAVE],
+    // The server starts a test only when asked for one (a real request gets a real run).
+    // (The first test is previewed; its continuation is let straight into the work.)
+    frameStart: body => ((body as { trial?: number }).trial === 1 ? trialStarted(++tests === 1) : { kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await t.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true })
+  assert.deepEqual(t.wiring.decide(COMPANY, card, 'proceed'), { ok: true })
+  const starts = () => t.w.calls.filter(c => c.startsWith('frameStart')).length
+  // A later turn's request (the tool takes one per turn): straight to the wiring, as the next turn's tool hands it.
+  const next = (o: { trial?: boolean }) => t.wiring.work({
+    companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '試す', skill: 'coupons', said: [], values: [], items: [],
+    decision: card, ...o, signal: new AbortController().signal, onCard: () => {},
+  }).then(r => r.words)
+  const before = starts()
+  // The same card named by a request that is not a test: refused by the card itself, before any run, window or write.
+  assert.equal(await next({}), TW.decisionTrial)
+  assert.equal(starts(), before)
+  assert.equal(t.w.calls.some(c => c.startsWith('framePermit')), false)
+  assert.deepEqual(t.w.site.requests, [])
+  // Named as a test, it goes on as one (the card's answer still unused).
+  await next({ trial: true })
+  assert.ok(t.w.calls.slice(-40).some(c => c.includes('"trial":1')))
+  assert.equal(t.w.calls.some(c => c.startsWith('framePermit')), false)
+  assert.deepEqual(t.w.site.requests, [])
 })
