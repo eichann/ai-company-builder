@@ -1449,11 +1449,11 @@ describe('the write ledger across requests (agent-browser.md "The write ledger a
     expect(code(await frames.start(bob, { plan: adhoc }, PC))).toBe('BROWSER_RUN_BUSY')
     now += 36_000
     // One answer of two: still locked, the domain still held.
-    value(confirm(run.runId, 2, 'not_done'))
+    value(confirm(run.runId, 1, 'done'))
     expect(value(frames.get(alice, run.runId))).toMatchObject({ state: 'locked', endReason: null })
     expect(code(await frames.start(bob, { plan: adhoc }, PC))).toBe('BROWSER_RUN_BUSY')
     // The last answer: the run ends and the domain is free at once (not at the run's hour); the writes stay as they were.
-    const seen = value(confirm(run.runId, 1, 'done'))
+    const seen = value(confirm(run.runId, 2, 'not_done'))
     expect(seen).toMatchObject({ state: 'ended', endReason: 'answered' })
     expect(seen.writes.map(w => w.state)).toEqual(['refused', 'unknown'])
     expect(frames.holderOn(CO, DOMAIN)).toBeNull()
