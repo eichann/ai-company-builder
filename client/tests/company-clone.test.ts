@@ -1,0 +1,40 @@
+// The company's folder a plugin's screen reads a prepared document in (features/fs/company-roots.ts `companyCloneAmong`).
+// Guards: the clone itself says whose it is, so a member who never pressed 同期 is found too; another company's clone, one
+// of another server, a folder inside the clone and two clones of the company are not taken.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { companyCloneAmong } from '../electron/features/fs/company-roots'
+
+const SERVER = 'https://acb.example'
+
+test('the company\'s own clone is found before its first sync, and nothing else is', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-clone-'))
+  try {
+    const clone = (name: string, companyId: string) => {
+      const dir = path.join(base, name)
+      execFileSync('git', ['init', '-q', dir])
+      execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', `${SERVER}/api/git-http/${companyId}.git`])
+      return dir
+    }
+    const mine = clone('mine', 'c1')
+    const other = clone('other', 'c2')
+    const plain = path.join(base, 'plain')
+    const inside = path.join(mine, '営業部')
+    for (const dir of [plain, inside]) fs.mkdirSync(dir)
+    const deps = {
+      serverUrl: () => SERVER, onOtherServer: () => false,
+      // As git answers: a folder inside a clone tells the clone's origin.
+      originOf: async (dir: string) => { try { return execFileSync('git', ['-C', dir, 'config', '--local', '--get', 'remote.origin.url'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() } catch { return null } },
+    }
+    assert.equal(await companyCloneAmong(deps, 'c1', [other, plain, inside, mine]), mine)
+    assert.equal(await companyCloneAmong(deps, 'c1', [other, plain, inside]), null)
+    assert.equal(await companyCloneAmong({ ...deps, onOtherServer: dir => dir === mine }, 'c1', [mine]), null)
+    assert.equal(await companyCloneAmong(deps, 'c1', [mine, clone('again', 'c1')]), null)
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})

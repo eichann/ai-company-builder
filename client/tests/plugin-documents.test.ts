@@ -26,7 +26,7 @@ function world(listedPaths: string[] = [DOC]) {
       assert.deepEqual(plugin, PLUGIN)
       return { ok: true, data: { files: listed.map(p => ({ path: p })) } }
     },
-    rootOf: companyId => (companyId === 'c1' ? root : null),
+    rootOf: async companyId => (companyId === 'c1' ? root : null),
   })
   const read = (p: string, companyId = 'c1') => docs.read(companyId, PLUGIN, { recordId: REC, path: p })
   return { root, write, read, asked, list: (ps: string[]) => { listed = ps }, done: () => fs.rmSync(root, { recursive: true, force: true }) }
