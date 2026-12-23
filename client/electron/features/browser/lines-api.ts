@@ -75,7 +75,8 @@ export interface BrowserRunsApi {
   /** `POST /browser-runs { host, conversationId?, frameRunId? }` + this PC's key: the server's gate and the company × domain lock. */
   runStart(companyId: string, body: { host: string; conversationId?: string; frameRunId?: string; write?: true }): Promise<BrowserLinesAnswer>
   /** `POST /browser-runs/:runId/continue` + this PC's key: the gate again before a step; the lease renewed. */
-  runContinue(companyId: string, runId: string): Promise<BrowserLinesAnswer>
+  /** Before each step (a step of the budget); `wait`: while the person answers a card (the lease only, no step). */
+  runContinue(companyId: string, runId: string, opts?: { wait: true }): Promise<BrowserLinesAnswer>
   /** `POST /browser-runs/:runId/finish { outcome, reason?, steps }`: the log (no value) and the lock released. */
   runFinish(companyId: string, runId: string, body: BrowserRunFinish): Promise<BrowserLinesAnswer>
 }
@@ -210,8 +211,8 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
     // The operator's runs (agent-browser.md "The operator's window tools"): the start and every continue are gated (this PC's
     // key); the finish is clean-up (the log and the lock), never gated.
     runStart: async (companyId, body) => companyOk(companyId) ? post(`${company(companyId)}/browser-runs`, body, { device: true }) : refusedLocally,
-    runContinue: async (companyId, runId) => companyOk(companyId) && BROWSER_RUN_ID_RE.test(runId)
-      ? post(`${company(companyId)}/browser-runs/${runId}/continue`, {}, { device: true }) : refusedLocally,
+    runContinue: async (companyId, runId, opts) => companyOk(companyId) && BROWSER_RUN_ID_RE.test(runId)
+      ? post(`${company(companyId)}/browser-runs/${runId}/continue`, opts?.wait ? { wait: true } : {}, { device: true }) : refusedLocally,
     runFinish: async (companyId, runId, body) => companyOk(companyId) && BROWSER_RUN_ID_RE.test(runId)
       ? post(`${company(companyId)}/browser-runs/${runId}/finish`, body) : refusedLocally,
     createInspection: async (companyId, body) => companyOk(companyId) ? post(`${company(companyId)}/browser-line-plans`, body, { device: true }) : refusedLocally,

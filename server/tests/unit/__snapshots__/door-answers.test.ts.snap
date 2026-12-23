@@ -1843,6 +1843,85 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
 }
 `;
 
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > trail of a handed record 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "entries": [
+          {
+            "action": "set_secret",
+            "at": "2026-12-20T02:00:00.000Z",
+            "by": "ai",
+            "byName": null,
+            "changes": [
+              {
+                "after": 3,
+                "before": 1,
+                "field": "score",
+              },
+            ],
+            "from": [],
+            "note": null,
+            "version": 2,
+          },
+          {
+            "action": "set_stage",
+            "at": "2026-12-20T01:00:00.000Z",
+            "by": "plugin",
+            "byName": "name of u-me",
+            "changes": [
+              {
+                "after": "a",
+                "before": null,
+                "field": "stage",
+              },
+            ],
+            "from": [
+              "deal-000002",
+            ],
+            "note": "会議で決まったため",
+            "version": 1,
+          },
+        ],
+        "more": false,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > trail of a missing record 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > trail of a record of another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
 exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > undo of a missing record 1`] = `
 {
   "answer": {

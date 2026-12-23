@@ -80,6 +80,8 @@ export interface PluginStepDeps {
   companyData: CompanyDataSource
   /** The jobs' writes of a step started by `when:` (services/jobs.ts): the steps' jobs (`plugin-step-jobs.ts`) are kept here. */
   stepJobWrites: StepJobDeps['jobs']
+  /** The company's members now (plugin-step-jobs.ts: who may be chosen, a step's `runs_as` suggestion). */
+  membersOf?: StepJobDeps['membersOf']
   clock: Clock
   shelf: Pick<PluginShelf, 'find' | 'isStopped' | 'stoppedNow' | 'refreshStops'>
   /** The tree id of the company Skill `name` on the shared branch (lib/skill-trees.ts), or null. */
@@ -138,7 +140,7 @@ const parseFields = (raw: string | undefined): Record<string, unknown> => {
 export function createPluginStepService(deps: PluginStepDeps) {
   const { companyData, clock, shelf } = deps
   /** A step started by `when:` as its one scheduled job: its person, its sync with what is installed (plugin-step-jobs.ts). */
-  const stepJobs = createStepJobs({ companyData, shelf, jobs: deps.stepJobWrites })
+  const stepJobs = createStepJobs({ companyData, shelf, jobs: deps.stepJobWrites, membersOf: deps.membersOf })
   const repo = (companyId: string) => companyData.forCompany(companyId).pluginSteps
 
   /** The installed, switched-on contract-2 business plugin's step, or null. */

@@ -61,12 +61,14 @@ export interface PluginsLaneDeps {
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
   /** The jobs' writes of a plugin step started by `when:` (services/jobs.ts `saveStepJob` / `retireStepJob`). */
   stepJobWrites: { saveStepJob: JobService['saveStepJob']; retireStepJob: JobService['retireStepJob'] }
+  /** The company's members now (whom a timed step may run as: the 動かす人 list, its `runs_as` suggestion). */
+  membersOf: (companyId: string) => Member[]
 }
 
 export function wirePluginsLane(deps: PluginsLaneDeps) {
   // C5 「手順の自動実行」: a step's work is pinned at its first run; runs of `<pluginId>__<step>` are claimed at its state.
   const pluginSteps = createPluginStepService({
-    companyData: deps.companyData, stepJobWrites: deps.stepJobWrites, clock: deps.clock, shelf: deps.pluginShelf, skillTree: (companyId, name) => (deps.hasCompanyFolder(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)), actsFor: deps.actsFor,
+    companyData: deps.companyData, stepJobWrites: deps.stepJobWrites, membersOf: deps.membersOf, clock: deps.clock, shelf: deps.pluginShelf, skillTree: (companyId, name) => (deps.hasCompanyFolder(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)), actsFor: deps.actsFor,
     act: (member, actor, recordId, action, body) => deps.recordEngine.act(member, actor, recordId, action, body),
     // 4b-4 §3 ④: the Skills a set watch takes over (job-set-watch.ts, the one copy of which they are).
     skillsTakenOver: companyId => skillsTakenBySetWatches(deps.companyData.forCompany(companyId)),

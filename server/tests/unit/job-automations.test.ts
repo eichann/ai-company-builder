@@ -8,16 +8,16 @@ import { automationList } from '../../src/services/job-automations'
 import type { JobView } from '../../../shared/types/jobs'
 
 const HIDDEN = '定期の仕事'
-const view = (over: Partial<JobView>): JobView & { mayResume: boolean; pausedBy: string | null } => ({
+const view = (over: Partial<JobView>): JobView & { mayResume: boolean; pausedBy: string | null; aiStopped: boolean } => ({
   id: 'job.1', name: '朝の確かめ', state: 'active', actingUserId: 'u-a', latestVersion: 1, approvedVersion: 1, accepted: true, pausedReason: null,
   waiting: null, createdBy: 'u-o', createdAt: '', updatedAt: '', nextSlot: null, lastOccurrence: null, approved: { responsibleUserId: 'u-a', name: '朝の確かめ' },
-  mayResume: false, pausedBy: null, ...over,
+  mayResume: false, pausedBy: null, aiStopped: false, ...over,
 })
 const steps = [
   { pluginId: 'sales', pluginLabel: '法人営業', step: 'morning', label: '朝の確かめ', jobId: 'job.1', runs: true },
   { pluginId: 'sales', pluginLabel: '法人営業', step: 'evening', label: '夕方の確かめ', jobId: null, runs: true },
 ]
-const list = (isAdmin: boolean, v: JobView & { mayResume: boolean; pausedBy: string | null }) => automationList({
+const list = (isAdmin: boolean, v: JobView & { mayResume: boolean; pausedBy: string | null; aiStopped: boolean }) => automationList({
   viewer: { userId: 'u-a', isAdmin }, views: [v], allJobsStopped: false, steps, nameOf: () => null, hiddenName: HIDDEN, checkedAt: 't',
 }).automations
 

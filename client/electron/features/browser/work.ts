@@ -208,6 +208,13 @@ const PRESS_TRIES = 3
 interface Decidable {
   host: string; skill: string | null; conversationId: string | null; question: string; choice: 'proceed' | 'stop' | null; at: number; used: boolean
   /**
+   * The request the card stopped (its task, spaces folded): a request that names no card takes the member's ［そのまま進める］
+   * only when it is that same request again (Codex review of D-1: never another request in the same consultation).
+   */
+  task: string
+  /** A 事前テスト card pressed, then a real request without its number: refused once with the trial words, then left alone. */
+  warned?: true
+  /**
    * The card came from a 事前テスト (a run that sends nothing): it is continued only as a 事前テスト again, never as a run
    * that writes — whatever the request says (the card, not the AI's words, decides what kind of run continues it).
    */
@@ -221,6 +228,9 @@ interface Decidable {
   /** When the card was kept (a login card's whole life is bounded by it). */
   shownAt: number
 }
+
+/** A request's task as a card keeps it: spaces folded (the same request asked again matches). */
+const sameTask = (task: string) => task.normalize('NFC').replace(/\s+/g, ' ').trim()
 
 /** A server refusal → the consultation AI's fixed words (busy: with roughly when the domain frees up, when the server said). */
 function refusedWords(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>, now: number): string {
@@ -630,6 +640,21 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       decision = d
       // A login carries no decision of the person's (Codex review 1): nothing goes to the operator or into the promise.
       if (d.login === undefined) decided = { question: d.question, answer: 'proceed' }
+    } else if (input.conversationId) {
+      // No card named: the member's ［そのまま進める］ in this very consultation is found here (whole-picture check 4, item 9:
+      // the member's bubble carries no card number and no tool word). Only the one card they pressed in this consultation,
+      // for this site, Skill and kind of run, unused and in time; two such cards: none is taken (the AI goes on without).
+      const mine = `${userId}|${companyId}|`
+      const task = sameTask(input.task)
+      const pressed = [...decidables.entries()].filter(([k, d]) => k.startsWith(mine) && d.login === undefined && !d.used && d.choice === 'proceed'
+        && d.conversationId === input.conversationId && d.host === host && d.skill === input.skill && d.task === task && now() - d.at <= DECISION_MS)
+      const d = pressed.length === 1 ? pressed[0][1] : null
+      // A 事前テスト's card goes on only as a 事前テスト: a real request right after it is stopped once with the trial words.
+      if (d && d.trial && !trial && !d.warned) { d.warned = true; return said(TW.decisionTrialPressed) }
+      if (d && d.trial === trial) {
+        decision = d
+        decided = { question: d.question, answer: 'proceed' }
+      }
     }
     const operator = deps.operator()
     if (!operator) return said(W.noOperator)
@@ -790,8 +815,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (previewEnd && previewRan.runId && deps.userId() === userId) {
           const shot = previewed.kind === 'answer' ? stopScreen(previewed.screen) : null
           keepPreview(userId, companyId, previewRan.runId, previewStoppedView(host, previewEnd, now(), previewTrail.view(), previewNext, shot))
-          if (previewNext?.kind === 'decide') keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: previewNext.question, trial })
-          if (previewNext?.kind === 'login' && previewNext.resume) keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial })
+          if (previewNext?.kind === 'decide') keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: previewNext.question, trial, task: sameTask(input.task) })
+          if (previewNext?.kind === 'login' && previewNext.resume) keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task) })
           input.onCard(previewRan.runId)
           asked = previewNext?.kind === 'decide' || (previewNext?.kind === 'login' && previewNext.resume === true)
         }
@@ -1112,8 +1137,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The operator's question (need-person) or the window (need-login) first on the card; the AI hears only that it asks.
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
       e.next = workStopNext(end, answer?.do === 'stop' ? operatorQuestion(answer, workTrail) : null, records.length)
-      if (e.next?.kind === 'decide') keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: e.next.question, trial })
-      if (e.next?.kind === 'login' && e.next.resume) keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial })
+      if (e.next?.kind === 'decide') keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: e.next.question, trial, task: sameTask(input.task) })
+      if (e.next?.kind === 'login' && e.next.resume) keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task) })
       // The screen it stopped on goes beside what the card asks (memory only, this member's card).
       e.screen = e.next && worked.kind === 'answer' ? stopScreen(worked.screen) : null
       // The write in doubt the server knows (it had a permit): the person may answer about it on the card, past its window —
@@ -1199,6 +1224,17 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     o.onDeadline?.(deadline)
     const log = o.log ?? []
     const writer = o.writer
+    // While the person answers a card (a press, 「書いてよい」) the operator takes no step, so nothing renews the run's lease:
+    // kept here (`{ wait: true }`, no step) so a card shown for its ten minutes is still pressable then (whole-picture check 4,
+    // item 4). An older server takes a step for it; a refusal changes nothing here (the run's next step or permit says so).
+    const leaseMs = typeof (answered as { leaseMs?: unknown } | null)?.leaseMs === 'number' && Number.isFinite((answered as { leaseMs: number }).leaseMs) && (answered as { leaseMs: number }).leaseMs > 0
+      ? (answered as { leaseMs: number }).leaseMs : BROWSER_RUN_LIMITS.leaseMs
+    let keeping = false
+    const keepLease = writer ? setInterval(() => {
+      if (keeping || writer.asking() === 0) return
+      keeping = true
+      void deps.api.runContinue(o.companyId, browseRunId, { wait: true }).catch(() => {}).finally(() => { keeping = false })
+    }, Math.max(1, Math.floor(leaseMs / 3))) : null
     let outcome: BrowserRunOutcome = 'failed'
     let reason: BrowserRunEndReason | undefined
     let entered = false
@@ -1241,6 +1277,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       return got
     } finally {
+      if (keepLease) clearInterval(keepLease)
       // Nothing more is held; a write on its way finishes (its result recorded) before the window is given back — unless
       // the run already gave its writes up (a wait during the work ran out: they are kept unknown, never waited for twice).
       if (writer) {

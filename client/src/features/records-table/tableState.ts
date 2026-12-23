@@ -4,6 +4,7 @@
 // Loads start from the member's presses (open, kind, 済み以外, 読み直す, さらに読む), never from an
 // effect; an answer that arrives after a newer question was asked is dropped (switching kinds fast).
 import { create } from 'zustand'
+import { CALM } from '../../../shared/thing-words'
 import { RECORDS_TABLE_MAX_OFFSET, type RecordsTableColumn, type RecordsTableKind, type RecordsTableRow } from '../../../shared/records-table'
 import { useAuthStore } from '../../stores/authStore'
 import { readRecordsTablePage, type RecordsTableReads } from './api'
@@ -49,7 +50,8 @@ const START: TableState = { scope: null, kind: 'task', openOnly: true, text: '',
 
 export const useRecordsTableState = create<TableState>(() => ({ ...START }))
 
-const DEFAULT_ERROR = '表示できませんでした。'
+/** Not reached: the calm line; the screen puts ［もう一度］ beside it. */
+const DEFAULT_ERROR = CALM.failed
 
 /** Reads page 1 (`replace`) or the next page (`more`) of the question the state holds now. */
 async function load(companyId: string, mode: 'replace' | 'more', reads?: RecordsTableReads): Promise<void> {

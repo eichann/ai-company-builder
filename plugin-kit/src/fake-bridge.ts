@@ -32,7 +32,7 @@ import {
   COMPUTE_TOO_MANY_TEXT, rowsWithinLimits, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
 import type { Actor, ActPlan, Member, Outcome, Refusal, World } from './world'
-import { RUN_OPS, parseRunOpArgs, type RunEvent, type RunOp } from './contract'
+import { RUN_OPS, ledgerCause, parseRunOpArgs, type RunEvent, type RunOp } from './contract'
 import type { RunPlayer } from './run-player'
 import type { ConsultChannel } from './demo-consult'
 
@@ -130,6 +130,9 @@ async function confirmAt(ctx: GateContext, computed: unknown): Promise<Refusal |
     body: { error: `「${now.value.c.label}」の答えが、確かめた時と変わりました。画面でもう一度確かめてから押してください`, code: 'COMPUTE_CHANGED' },
   }
 }
+
+/** How many changes of a record's 経緯 a screen is told of (server: records-tools.ts `TRAIL_SHOWN`). */
+const TRAIL_SHOWN = 50
 
 /** One `changes.since` answer's most (server: records-tools.ts `CHANGES_PAGE`). */
 const CHANGES_PAGE = 200
@@ -330,6 +333,33 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   // start or list, so the fake bridge refuses, as the door does for a step it cannot reach.
   // The practice company has no outside system: nothing was written there (a record the screen may read, else the one refusal).
   'records.history': (ctx, a) => (recordOf(ctx, a.recordId) ? { ok: true, value: { status: 200, value: { entries: [], sheets: [] } } } : refused()),
+  // The record's own 経緯 as records-tools.ts `trail` tells it: the changes written here (the sample's past is not), the
+  // handed fields' and the state's only, newest first; everyone in the sample reads every record, so a person is named.
+  // `from` is always empty here: the practice company keeps no change's sources (the server gives those the screen may open).
+  'records.trail': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const fields = ctx.fieldsOf(detail.record.type)
+    const shown = (field: string) => field === 'state' || (/^[a-z][a-z0-9_]*$/.test(field) && (fields === null || fields.has(field)))
+    const told = [...ctx.world.ledgerOf(detail.record.id)].reverse().flatMap(e => {
+      const changes = e.changes.filter(c => shown(c.field))
+      return changes.length > 0 ? [{ e, changes }] : []
+    })
+    const kept = told.slice(0, TRAIL_SHOWN)
+    const names = ctx.world.names(ctx.member, [...new Set(kept.map(k => k.e.actorId))])
+    const entries = kept.map(({ e, changes }) => {
+      const by = ledgerCause(e)
+      return {
+        version: e.version, at: e.at, action: e.action, by,
+        byName: by === 'system' || by === 'outside' ? null : own(names, e.actorId) ?? null,
+        changes: changes.map(c => ({ field: c.field, before: c.before, after: c.after })),
+        note: changes.length === e.changes.length ? e.note : null,
+        from: [] as string[],
+      }
+    })
+    return { ok: true, value: { status: 200, value: { entries, more: told.length > kept.length } } }
+  },
   // The cursor holds the write's number in the order writes were made (the server's ledger delivery numbers). The
   // server seals it (a screen sees no number and cannot make one up, and one given for another type does not open);
   // the kit marks it with the type only, so a screen that builds or reuses one is refused here too.
