@@ -967,8 +967,8 @@ export const agentSandboxApi = {
 // 「ブラウザ操作」 (agent-browser.md): shapes from shared/types/agent-browser.ts. Owners/admins.
 // ---------------------------------------------------------------------------
 
-export type { AgentBrowserChange, AgentBrowserOverride, AgentBrowserSitePartsInput, AgentBrowserView } from '../../../shared/types/agent-browser'
-import type { AgentBrowserSitePartsInput } from '../../../shared/types/agent-browser'
+export type { AgentBrowserChange, AgentBrowserOverride, AgentBrowserSignInsInput, AgentBrowserSitePartsInput, AgentBrowserView } from '../../../shared/types/agent-browser'
+import type { AgentBrowserSignInsInput, AgentBrowserSitePartsInput } from '../../../shared/types/agent-browser'
 export type { BrowserOperationLevel, BrowserOperationMode, BrowserOperationSettings } from '../../../shared/core/browser-operation'
 
 import type { BrowserOperationMode, BrowserOperationSettings } from '../../../shared/core/browser-operation'
@@ -983,6 +983,9 @@ export const agentBrowserApi = {
   /** A saved site's 「詳しい設定」, whole (both lists empty: back to what the app carries). */
   setSiteParts: (companyId: string, parts: AgentBrowserSitePartsInput) =>
     getData(`/api/companies/${enc(companyId)}/agent-browser/site-parts`, agentBrowserSchema, { method: 'PUT', body: parts }),
+  /** A saved site's 「ログインの時に移る先」, whole (none: removed). */
+  setSignIns: (companyId: string, signIns: AgentBrowserSignInsInput) =>
+    getData(`/api/companies/${enc(companyId)}/agent-browser/sign-ins`, agentBrowserSchema, { method: 'PUT', body: signIns }),
 }
 
 // ---------------------------------------------------------------------------

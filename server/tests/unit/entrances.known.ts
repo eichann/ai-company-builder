@@ -14,7 +14,7 @@ export const KNOWN_ENTRANCES: { readonly [K in EntranceKind]: Readonly<Record<st
   session: {
     'absences.ts absencesRoute': { endpoints: ['DELETE /absences/:absenceId', 'GET /absences', 'POST /absences'] },
     'admin-home.ts adminHomeRoute': { endpoints: ['GET /home', 'PUT /home/holidays-checked', 'PUT /home/without-department'] },
-    'agent-browser.ts agentBrowserRoute': { endpoints: ['GET /agent-browser', 'PUT /agent-browser', 'PUT /agent-browser/overrides/:userId', 'PUT /agent-browser/site-parts'] },
+    'agent-browser.ts agentBrowserRoute': { endpoints: ['GET /agent-browser', 'PUT /agent-browser', 'PUT /agent-browser/overrides/:userId', 'PUT /agent-browser/sign-ins', 'PUT /agent-browser/site-parts'] },
     'agent-events.ts agentEventsRoute': { endpoints: ['GET /agent-events', 'GET /agent-events/sandbox', 'GET /agent-events/settings', 'GET /agent-events/settings/retention-preview', 'GET /agent-events/summary', 'GET /agent-events/viewers', 'POST /agent-events', 'PUT /agent-events/settings'] },
     'agent-sandbox.ts agentSandboxRoute': { endpoints: ['GET /agent-sandbox', 'GET /me/agent-policy', 'PUT /agent-sandbox', 'PUT /agent-sandbox/overrides/:userId'] },
     'agent-stops.ts agentStopsRoute': { endpoints: ['DELETE /agent-stops/:stopId', 'GET /agent-stops', 'GET /me/events', 'POST /agent-stops'] },

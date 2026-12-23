@@ -51,6 +51,12 @@ import {
   SITE_PARTS_INTRO,
   SITE_PARTS_POST_LABEL,
   SITE_PARTS_TITLE,
+  SIGN_INS_APP_NOTE,
+  SIGN_INS_HELP,
+  SIGN_INS_LIMIT,
+  SIGN_INS_PARTS_NOTE,
+  SIGN_INS_PATHS_HELP,
+  SIGN_INS_TITLE,
   browserChangeLines,
   developerAssetHostsShown,
   draftBrowserSettings,
@@ -61,6 +67,11 @@ import {
   sitePartsDraft,
   sitePartsProblems,
   siteProblems,
+  signInsBody,
+  signInsChangeLines,
+  signInsDraft,
+  signInsProblems,
+  type SignInDraft,
   type SiteDraft,
   type SitePartsDraft,
 } from '@/lib/agent-browser'
@@ -278,6 +289,15 @@ function SettingsForm({ saved, onSaved }: { saved: AgentBrowserView; onSaved: (n
                     onSaved={onSaved}
                   />
                 )}
+                {savedHosts.includes(site.host) && (
+                  <SignInsEditor
+                    key={`sign-ins:${site.host}:${JSON.stringify((saved.signIns ?? []).find((s) => s.host === site.host) ?? null)}`}
+                    host={site.host}
+                    savedHosts={savedHosts}
+                    view={saved}
+                    onSaved={onSaved}
+                  />
+                )}
                 <Button variant="outline" size="sm" onClick={() => setSites((all) => all.filter((_, j) => j !== i))}>
                   <Trash size={14} />
                   このサイトを外す
@@ -467,6 +487,77 @@ function SitePartsEditor({ host, savedHosts, view, onSaved }: { host: string; sa
   )
 }
 
+/**
+ * A saved site's 「ログインの時に移る先」 (shared/core/browser-sign-ins.ts): the company account screens its login moves
+ * the window to — only while a person operates the window, never the AI. Saved on its own, in a fold beside 「詳しい設定」.
+ */
+function SignInsEditor({ host, savedHosts, view, onSaved }: { host: string; savedHosts: string[]; view: AgentBrowserView; onSaved: (next: AgentBrowserView) => void }) {
+  const { companyId } = useCompany()
+  const stored = (view.signIns ?? []).find((s) => s.host === host)
+  const parts = (view.siteParts ?? []).find((p) => p.host === host)
+  const [draft, setDraft] = useState<SignInDraft[]>(signInsDraft(stored))
+  const [busy, setBusy] = useState(false)
+  const body = signInsBody(host, draft)
+  const problems = signInsProblems(body, savedHosts, parts)
+  const dirty = JSON.stringify(body) !== JSON.stringify(signInsBody(host, signInsDraft(stored)))
+  const edit = (index: number, change: Partial<SignInDraft>) => setDraft((d) => d.map((p, i) => (i === index ? { ...p, ...change } : p)))
+  const save = async () => {
+    if (problems.length > 0 || !dirty) return
+    setBusy(true)
+    try {
+      const next = await agentBrowserApi.setSignIns(companyId, body)
+      toast.success('ログインの時に移る先を保存しました', { description: SIGN_INS_APP_NOTE })
+      onSaved(next)
+    } catch (err) {
+      toast.error('ログインの時に移る先を保存できませんでした', { description: describeError(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Its own fold beside 「詳しい設定」 (not inside it: saving the parts redraws that fold, which would drop an unsaved draft here).
+  return (
+    <details className="rounded-control border px-4 py-3 text-body">
+      <summary className="cursor-pointer font-medium">{SIGN_INS_TITLE}</summary>
+      <div role="group" aria-label={`${host} の${SIGN_INS_TITLE}`} className="mt-3 space-y-2">
+        <p className="text-small text-muted-foreground">{SIGN_INS_HELP}</p>
+        <p className="text-small text-muted-foreground">{SIGN_INS_APP_NOTE}</p>
+        {draft.map((p, i) => {
+          const n = i + 1
+          return (
+            <div key={i} role="group" aria-label={`移る先 ${n}`} className="space-y-2 rounded-control border p-3">
+              <Input aria-label={`移る先 ${n} のアドレス`} className="font-mono" placeholder="login.idp.example" value={p.host} onChange={(e) => edit(i, { host: e.target.value })} />
+              <label className="block space-y-1">
+                <Textarea aria-label={`移る先 ${n} の道`} className="min-h-16 font-mono" placeholder="/login/" value={p.pathPrefixes} onChange={(e) => edit(i, { pathPrefixes: e.target.value })} />
+                <span className="block text-small text-muted-foreground">{SIGN_INS_PATHS_HELP}</span>
+              </label>
+              <Button variant="outline" size="sm" onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}>
+                <Trash size={14} />
+                この移る先を外す
+              </Button>
+            </div>
+          )
+        })}
+        <Button variant="outline" size="sm" disabled={draft.length >= SIGN_INS_LIMIT} onClick={() => setDraft((d) => [...d, { host: '', pathPrefixes: '/' }])}>
+          <Plus size={14} />
+          移る先を追加
+        </Button>
+        {draft.length > 0 && <p className="text-small text-muted-foreground">{SIGN_INS_PARTS_NOTE}</p>}
+        {problems.length > 0 && (
+          <ul className="text-body text-destructive" role="alert">
+            {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
+        <Button size="sm" onClick={() => void save()} disabled={busy || problems.length > 0 || !dirty}>
+          {busy ? '保存しています…' : 'ログインの時に移る先を保存'}
+        </Button>
+      </div>
+    </details>
+  )
+}
+
 function OverridesCard({ view, onSaved }: { view: AgentBrowserView; onSaved: (next: AgentBrowserView) => void }) {
   const { companyId } = useCompany()
   const members = useQuery(`members:${companyId}`, () => companiesApi.getMembers(companyId))
@@ -541,6 +632,7 @@ function describeChange(c: AgentBrowserChange['change']): string[] {
     return [`${who}の動作: ${label(c.before)} → ${label(c.after)}`]
   }
   if (c.target === 'site-parts') return sitePartsChangeLines(c.host, c.before, c.after)
+  if (c.target === 'sign-ins') return signInsChangeLines(c.host, c.before, c.after)
   return browserChangeLines(c.before, c.after)
 }
 

@@ -9,7 +9,8 @@ import AiSafetyPage from '@/app/companies/[id]/advanced/ai-safety/page'
 import AgentBrowserPage from '@/app/companies/[id]/advanced/ai-safety/browser/page'
 import {
   BROWSER_INTRO, BROWSER_LEVEL_LABELS, BROWSER_LOGIN_NOTE, BROWSER_MODE_LABELS, BROWSER_PARTS_NOTE, BROWSER_WHERE_AI_RUNS_NOTE,
-  SITE_PARTS_APP_DEFAULT_BUTTON, SITE_PARTS_APP_DEFAULT_NOTE, SITE_PARTS_INTRO, SITE_PARTS_POST_WARNING, SITE_PARTS_SCRIPT_WARNING,
+  SIGN_INS_APP_NOTE, SIGN_INS_HELP, SIGN_INS_TITLE, SITE_PARTS_APP_DEFAULT_BUTTON, SITE_PARTS_APP_DEFAULT_NOTE, SITE_PARTS_INTRO,
+  SITE_PARTS_POST_WARNING, SITE_PARTS_SCRIPT_WARNING,
 } from '@/lib/agent-browser'
 import type { AgentBrowserView, Capabilities } from '@/lib/api'
 import { base, companyRoutes, renderInCompany } from './company-harness'
@@ -247,6 +248,51 @@ describe('ブラウザ操作', () => {
       await userEvent.click(await within(after).findByRole('button', { name: SITE_PARTS_APP_DEFAULT_BUTTON }))
       await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2))
       expect(calls.filter((c) => c.method === 'PUT')[1].body).toEqual({ host: 'shop.example.com', useAppDefault: true })
+    })
+
+    it('「ログインの時に移る先」 saves on its own, normalized, one path per line; a registered site or a parts host cannot be one', async () => {
+      const withParts = { ...saved, siteParts: [{ host: 'shop.example.com', assetHosts: ['img.example.net'], scriptHosts: [], loginHelpers: [] }] }
+      const signEcho = (call: Call) => ({ body: ok({ ...withParts, signIns: [call.body] }) })
+      const calls = stubApi(ownerCapabilities, { [`PUT ${base}/agent-browser/sign-ins`]: signEcho }, withParts)
+      renderInCompany(<AgentBrowserPage />)
+      const group = await screen.findByRole('group', { name: `shop.example.com の${SIGN_INS_TITLE}` })
+      expect(within(group).getByText(SIGN_INS_HELP)).toBeInTheDocument()
+      // Released apps ignore it: the console says so rather than promise the move on every app.
+      expect(within(group).getByText(SIGN_INS_APP_NOTE)).toBeInTheDocument()
+      expect(within(group).getByRole('button', { name: 'ログインの時に移る先を保存' })).toBeDisabled()
+      await userEvent.click(within(group).getByRole('button', { name: '移る先を追加' }))
+      const address = within(group).getByRole('textbox', { name: '移る先 1 のアドレス' })
+      await userEvent.type(address, 'desk.example.com')
+      expect(await within(group).findByRole('alert')).toHaveTextContent('操作するサイトとして登録したアドレスは、ここには書けません: desk.example.com')
+      await userEvent.clear(address)
+      await userEvent.type(address, 'img.example.net')
+      expect(await within(group).findByRole('alert')).toHaveTextContent('部品の読み込み先やログインの補助に書いたアドレスも、ここには書けません: img.example.net')
+      await userEvent.clear(address)
+      await userEvent.type(address, 'LOGIN.idp.example')
+      const paths = within(group).getByRole('textbox', { name: '移る先 1 の道' })
+      await userEvent.clear(paths)
+      await userEvent.type(paths, 'login')
+      expect(await within(group).findByRole('alert')).toHaveTextContent('道は / だけか、/ で始まり / で終わる形')
+      await userEvent.clear(paths)
+      await userEvent.type(paths, '/login/\n/mfa/')
+      await userEvent.click(within(group).getByRole('button', { name: 'ログインの時に移る先を保存' }))
+      await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+      expect(calls.filter((c) => c.method === 'PUT').map((c) => [c.url, c.body])).toEqual([[`${base}/agent-browser/sign-ins`, {
+        host: 'shop.example.com', providers: [{ host: 'login.idp.example', pathPrefixes: ['/login/', '/mfa/'] }],
+      }]])
+    })
+
+    it('saving the parts keeps an unsaved 「ログインの時に移る先」 draft (its own fold, not redrawn with the parts)', async () => {
+      stubApi(ownerCapabilities, { [`PUT ${base}/agent-browser/site-parts`]: echo }, saved)
+      renderInCompany(<AgentBrowserPage />)
+      const signIns = await screen.findByRole('group', { name: `shop.example.com の${SIGN_INS_TITLE}` })
+      await userEvent.click(within(signIns).getByRole('button', { name: '移る先を追加' }))
+      await userEvent.type(within(signIns).getByRole('textbox', { name: '移る先 1 のアドレス' }), 'login.idp.example')
+      const parts = screen.getByRole('group', { name: 'shop.example.com の詳しい設定' })
+      await userEvent.click(within(parts).getByRole('button', { name: '詳しい設定を保存' }))
+      await screen.findByRole('button', { name: SITE_PARTS_APP_DEFAULT_BUTTON })
+      const after = screen.getByRole('group', { name: `shop.example.com の${SIGN_INS_TITLE}` })
+      expect(within(after).getByRole('textbox', { name: '移る先 1 のアドレス' })).toHaveValue('login.idp.example')
     })
 
     it('a site not saved yet has none (its setting needs the registered site first)', async () => {
