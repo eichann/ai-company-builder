@@ -42,6 +42,21 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
     liveDestinations() {
       return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
     },
+    sweptDestinations() {
+      return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations d WHERE company_id = ? AND (ended_at IS NULL OR NOT EXISTS (
+        SELECT 1 FROM sheet_destinations l WHERE l.spreadsheet_id = d.spreadsheet_id AND l.tab_id = d.tab_id AND l.ended_at IS NULL)) ORDER BY approved_at`)
+        .all(companyId) as DRow[]).map(toDestination)
+    },
+    anyDestination() {
+      return conn.prepare('SELECT 1 FROM sheet_destinations WHERE company_id = ? LIMIT 1').get(companyId) !== undefined
+    },
+    destinationsOf(pluginId) {
+      return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND plugin_id = ? ORDER BY approved_at DESC, rowid DESC`).all(companyId, pluginId) as DRow[]).map(toDestination)
+    },
+    tabHeld(spreadsheetId, tabId) {
+      // Any company's (the unique index is across companies: a tab is one place in one file); only yes or no leaves here.
+      return conn.prepare('SELECT 1 FROM sheet_destinations WHERE spreadsheet_id = ? AND tab_id = ? AND ended_at IS NULL').get(spreadsheetId, tabId) !== undefined
+    },
     recordsInTab(destinationId, after, limit, uncertainSince) {
       // "May have written": settled as written, or its cells were set to leave (whatever it ended as: a lost answer, a
       // copy settled later by someone, a refusal after sending started). A copy that never got that far changes nothing.

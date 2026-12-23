@@ -48,6 +48,12 @@ let callers: Array<{ userId: string; ai: boolean }>
 let io: Array<{ userId: string; ai: boolean }>
 let runHolds: boolean
 let keeper: boolean
+/** Who keeps the company's spreadsheets now besides u-admin (owners and admins). */
+let otherAdmins: Set<string>
+/** Tabs ACB added (`addTab`), by id: TAB is the approved tab of the earlier tests. */
+let added: Map<number, { title: string; rows: SheetValue[][] }>
+let addAnswer: { ok: true } | SheetCallFailure
+let clockMs: number
 let runState: { generation: number; state: string }
 let depsNow: SheetCopyDeps
 let pluginOn: boolean
@@ -64,19 +70,32 @@ function fakeCells(): SheetCells {
       duringAudience?.()
       return audienceAnswer ?? { ok: true, verdict, groups: [] }
     },
-    async readCells(c) { calls.read++; io.push({ userId: c.userId, ai: c.ai }); return readAnswer ?? { ok: true, rows: tab ? tab.rows.map(r => [...r]) : null } },
+    async readCells(c, _id, tabId) {
+      calls.read++; io.push({ userId: c.userId, ai: c.ai })
+      const at = tabId === TAB ? tab : added.get(tabId) ?? null
+      return readAnswer ?? { ok: true, rows: at ? at.rows.map(r => [...r]) : null }
+    },
+    async addTab(c, _id, tabId, title, beforeSend) {
+      io.push({ userId: c.userId, ai: c.ai })
+      if (!beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
+      // A lost answer may still have added it (server-error): the tab is there either way.
+      if (addAnswer.ok || addAnswer.kind === 'server-error') added.set(tabId, { title, rows: [] })
+      return addAnswer
+    },
+    fileOf: link => (link.includes('docs.google.com/spreadsheets/d/') ? link.split('/d/')[1]!.split('/')[0]! : null),
+    linkOf: (id, tabId) => `https://sheets.example/${id}#${tabId}`,
     async writeCells(c, _id, tabId, rows, beforeSend) {
-      expect(tabId).toBe(TAB)
+      const target = tabId === TAB ? tab : added.get(tabId) ?? null
       io.push({ userId: c.userId, ai: c.ai })
       duringWrite?.()
       if (!beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
       calls.write++
       written.push(rows)
-      if (writeAnswer.ok && tab) {
+      if (writeAnswer.ok && target) {
         for (const r of rows) {
           const cells = r.cells.map(value)
-          if (r.at === 'append') tab.rows.push(cells)
-          else { while (tab.rows.length <= r.at) tab.rows.push([]); tab.rows[r.at] = cells }
+          if (r.at === 'append') target.rows.push(cells)
+          else { while (target.rows.length <= r.at) target.rows.push([]); target.rows[r.at] = cells }
         }
       }
       return writeAnswer
@@ -111,6 +130,10 @@ beforeEach(() => {
   duringAudience = null
   runHolds = true
   keeper = true
+  otherAdmins = new Set()
+  added = new Map()
+  addAnswer = { ok: true }
+  clockMs = Date.parse(TS)
   runState = { generation: 2, state: 'running' }
   pluginOn = true
   audienceAnswer = null
@@ -124,13 +147,14 @@ beforeEach(() => {
   const deps: SheetCopyDeps = {
     companyData: source,
     cells: fakeCells(),
-    clock: { now: () => TS, nowMs: () => Date.parse(TS) },
+    clock: { now: () => new Date(clockMs).toISOString(), nowMs: () => clockMs },
     ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID() },
     sheetsFor: (_co, type) => (type === 'deal' && pluginOn ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF }] : []),
     recordNow: () => (record ? { ...record, fields: { ...record.fields } } : null),
     everyoneReads: () => everyone,
     actorReads: () => actorReads,
-    keepsSheets: (_co, userId) => keeper && userId === 'u-admin',
+    keepsSheets: (_co, userId) => (keeper && userId === 'u-admin') || otherAdmins.has(userId),
+    pluginSheets: (_co, pluginId) => (pluginId === 'sales' ? { enabled: pluginOn, sheets: [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF }] } : null),
     runNow: (_co, id) => (id === 'run-1' ? { userId: 'u-sato', generation: runState.generation, state: runHolds ? runState.state : 'waiting_person', claimExpiresAt: '2099-01-01T00:00:00.000Z' } : null),
   }
   depsNow = deps
@@ -574,6 +598,9 @@ describe('emptying the rows of records that no longer go to everyone (sweep)', (
     keeper = true
     expect(await service.sweep(CO)).toBe(0)
     readAnswer = null
+    // A failed try waits an hour before the sweep tries it again.
+    expect(await service.sweep(CO)).toBe(0)
+    clockMs += 60 * 60_000
     expect(await service.sweep(CO)).toBe(1)
     expect(row1()).toEqual(['rec-1', '', '', ''])
   })
@@ -627,6 +654,7 @@ describe('emptying the rows of records that no longer go to everyone (sweep)', (
     expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'tab-changed' })
     tab!.rows[0] = [...HEADER]
     tab!.rows = tab!.rows.filter(r => r[0] !== 'rec-1')
+    clockMs += 60 * 60_000
     expect(await service.sweep(CO)).toBe(0)
     expect(calls.write).toBe(0)
     expect(copies()[0]).toMatchObject({ state: 'unchanged', reason: 'cleared' })
@@ -637,6 +665,142 @@ describe('emptying the rows of records that no longer go to everyone (sweep)', (
     expect(src).toMatch(/const trackReaderChange[^=]*= \(companyId, cause, write\) => \{\s*const r = holdingTickets\.track\(companyId, cause, write\)\s*sweepSheetsSoon\(companyId\)/)
     expect(src).toMatch(/sheetSweep: companyId => sweepSheetsSoon\(companyId\)/)
     expect(src).toMatch(/sweepSheets = companyId => sheetCopies\.sweep\(companyId\)/)
+  })
+})
+
+describe('the admin chooses where a sheet is copied, and empties what is left', () => {
+  const ADMIN = { userId: 'u-admin', companyId: CO, role: 'admin' } as const
+  const MEMBER = { userId: 'u-sato', companyId: CO, role: 'member' } as const
+  const LINK = `https://docs.google.com/spreadsheets/d/${FILE}/edit`
+  const choose = (groups: string[] = []) => service.approve(ADMIN as never, 'sales', 'forecast', LINK, groups)
+  const repo = () => source.forCompany(CO).sheetCopies
+
+  it('only an owner or an admin, only a declared sheet of an installed plugin, only a spreadsheet\'s link', async () => {
+    expect(await service.sheetsView(MEMBER as never, 'sales')).toMatchObject({ ok: false, kind: 'forbidden' })
+    expect(await service.approve(MEMBER as never, 'sales', 'forecast', LINK, [])).toMatchObject({ ok: false, kind: 'forbidden' })
+    expect(await service.emptyNow(MEMBER as never, 'sales', 'x')).toMatchObject({ ok: false, kind: 'forbidden' })
+    expect(await service.sheetsView(ADMIN as never, 'other')).toMatchObject({ ok: false, kind: 'not-found' })
+    expect(await service.approve(ADMIN as never, 'sales', 'nope', LINK, [])).toMatchObject({ ok: false, kind: 'not-found' })
+    expect(await service.checkFile(ADMIN as never, 'sales', 'forecast', 'https://evil.example/x')).toMatchObject({ ok: false, kind: 'bad-request' })
+    expect(calls).toEqual({ audience: 0, read: 0, write: 0 })
+  })
+
+  it('who can open the file is read with the admin\'s own permission, and nothing is written', async () => {
+    verdict = 'new-group'
+    expect(await service.checkFile(ADMIN as never, 'sales', 'forecast', LINK)).toEqual({ ok: true, value: { verdict: 'new-group', groups: [] } })
+    expect(callers).toEqual([{ userId: 'u-admin', ai: false }])
+    expect(calls.write).toBe(0)
+    expect(added.size).toBe(0)
+  })
+
+  it('choosing it adds ACB\'s tab with its header as the admin, keeps the choice, and copies go there', async () => {
+    const r = await choose(['sales@div.example'])
+    expect(r.ok).toBe(true)
+    const d = repo().liveDestination('sales', 'forecast')!
+    expect(d).toMatchObject({ spreadsheetId: FILE, approvedBy: 'u-admin', shape: sheetShape(SHEET, DEF) })
+    expect(JSON.parse(d.audience)).toEqual({ groups: ['sales@div.example'] })
+    expect(added.get(d.tabId)).toEqual({ title: 'ACB：係数表', rows: [HEADER] })
+    expect(d.tabId).toBeGreaterThan(0)
+    expect(io.every(c => c.userId === 'u-admin' && !c.ai)).toBe(true)
+    expect(seenGroups).toEqual([['sales@div.example']])
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    expect(added.get(d.tabId)!.rows[1]).toEqual(['rec-1', '架空商事の研修', 'B', 1200000])
+    // Already chosen: a second choice is refused.
+    expect(await choose()).toMatchObject({ ok: false, kind: 'conflict' })
+  })
+
+  it('a file whose openers changed since the check, or that is open to anyone with the link, is not chosen: nothing is added', async () => {
+    verdict = 'link'
+    expect(await choose()).toMatchObject({ ok: false, kind: 'conflict', body: { verdict: 'link' } })
+    verdict = 'new-group'
+    expect(await choose()).toMatchObject({ ok: false, kind: 'conflict', body: { verdict: 'new-group' } })
+    expect(added.size).toBe(0)
+    expect(repo().liveDestination('sales', 'forecast')).toBeNull()
+  })
+
+  it('a lost answer when adding the tab: it is read back and the choice goes on; a retry asks for the same tab', async () => {
+    addAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    // The header write fails the first time: nothing is kept, the tab stays.
+    writeAnswer = { ok: false, kind: 'refused', reason: 'http-403' }
+    expect(await choose()).toMatchObject({ ok: false })
+    expect(added.size).toBe(1)
+    expect(repo().liveDestination('sales', 'forecast')).toBeNull()
+    writeAnswer = { ok: true }
+    addAnswer = { ok: true }
+    expect((await choose()).ok).toBe(true)
+    // Still one tab: the retry found it.
+    expect(added.size).toBe(1)
+    expect([...added.keys()]).toEqual([repo().liveDestination('sales', 'forecast')!.tabId])
+  })
+
+  it('a tab already there with something else in it is not taken over; a plugin that is off is not chosen', async () => {
+    pluginOn = false
+    expect(await choose()).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'SHEET_PLUGIN_OFF' } })
+    pluginOn = true
+    addAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    writeAnswer = { ok: false, kind: 'refused', reason: 'http-403' }
+    await choose()
+    const [id] = [...added.keys()]
+    added.get(id!)!.rows = [['売上'], ['x']]
+    writeAnswer = { ok: true }
+    expect(await choose()).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'SHEET_TAB_TAKEN' } })
+  })
+
+  it('stopping keeps the rows; the sweep goes on emptying them as the approver while no approval holds the tab', async () => {
+    const d = approve()
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    expect((await service.end(ADMIN as never, 'sales', 'forecast')).ok).toBe(true)
+    expect(repo().destination(d.id)).toMatchObject({ endReason: 'admin', endedBy: 'u-admin' })
+    expect(tab!.rows[1]).toEqual(['rec-1', '架空商事の研修', 'B', 1200000])
+    everyone = false
+    const view = await service.sheetsView(ADMIN as never, 'sales')
+    expect(view.ok && view.value.sheets[0]).toMatchObject({ current: null, left: [{ id: d.id, toEmpty: 1, notEmptied: 0 }] })
+    expect(await service.sweep(CO)).toBe(1)
+    expect(tab!.rows[1]).toEqual(['rec-1', '', '', ''])
+  })
+
+  it('an ended place whose tab another approval holds now is not swept (that approval speaks for the tab)', async () => {
+    const d = approve()
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    source.forCompany(CO).sheetCopies.endDestination(d.id, 'u-admin', 'admin', TS)
+    approve()
+    everyone = false
+    calls = { audience: 0, read: 0, write: 0 }
+    expect(await service.sweep(CO)).toBe(0)
+    expect(calls.write).toBe(0)
+  })
+
+  it('an approver who is no longer an admin: the sweep stops without growing the records; another admin empties with their own permission', async () => {
+    const d = approve()
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    everyone = false; keeper = false
+    expect(await service.sweep(CO)).toBe(0)
+    const rows = () => (conn.prepare('SELECT COUNT(*) AS n FROM sheet_copies').get() as { n: number }).n
+    const before = rows()
+    expect(await service.sweep(CO)).toBe(0)
+    expect(await service.sweep(CO)).toBe(0)
+    expect(rows()).toBe(before)
+    // Someone whose admin role ended is refused before anything, whatever their session said.
+    expect(await service.emptyNow({ ...ADMIN, userId: 'u-admin2' } as never, 'sales', d.id)).toMatchObject({ ok: false, kind: 'forbidden' })
+    otherAdmins.add('u-admin2')
+    const view = await service.sheetsView({ ...ADMIN, userId: 'u-admin2' } as never, 'sales')
+    expect(view.ok && view.value.sheets[0]!.current).toMatchObject({ toEmpty: 1, notEmptied: 1, notEmptiedReason: 'keeper-gone' })
+    io = []
+    expect(await service.emptyNow({ ...ADMIN, userId: 'u-admin2' } as never, 'sales', d.id)).toEqual({ ok: true, value: { emptied: 1, left: 0, reason: null } })
+    expect(io.every(c => c.userId === 'u-admin2' && !c.ai)).toBe(true)
+    expect(tab!.rows[1]).toEqual(['rec-1', '', '', ''])
+  })
+
+  it('the pressing admin who cannot write the file gets the reason; nothing is written with anyone else\'s permission', async () => {
+    const d = approve()
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    everyone = false
+    otherAdmins.add('u-admin2')
+    writeAnswer = { ok: false, kind: 'refused', reason: 'http-403' }
+    io = []
+    expect(await service.emptyNow({ ...ADMIN, userId: 'u-admin2' } as never, 'sales', d.id)).toEqual({ ok: true, value: { emptied: 0, left: 1, reason: 'failed' } })
+    expect(io.every(c => c.userId === 'u-admin2')).toBe(true)
+    expect(await service.emptyNow(ADMIN as never, 'sales', 'not-a-place')).toMatchObject({ ok: false, kind: 'not-found' })
   })
 })
 

@@ -55,6 +55,17 @@ export interface SheetCopyRepository {
   /** Every destination of the company still approved. */
   liveDestinations(): SheetDestinationRow[]
   /**
+   * The destinations whose tabs the sweep looks after: every one still approved, and every ended one whose tab no
+   * approved destination holds now (its rows stay in the file after the approval ended).
+   */
+  sweptDestinations(): SheetDestinationRow[]
+  /** Any destination at all, approved or ended (a cheap check before a sweep). */
+  anyDestination(): boolean
+  /** Every destination of a plugin, approved or ended, newest first. */
+  destinationsOf(pluginId: string): SheetDestinationRow[]
+  /** An approved destination holds this tab of the file now (any company's: a tab is one place; only yes or no is told). */
+  tabHeld(spreadsheetId: string, tabId: number): boolean
+  /**
    * The records of a destination whose values may be in its tab now: their latest copy that wrote or may have written
    * a row (applied, unchanged, checked, or any copy whose cells were about to leave) did not empty it (reason
    * `cleared`) — or that had a copy since `uncertainSince` whose cells left without a sure answer (it may still land
