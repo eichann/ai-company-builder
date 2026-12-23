@@ -35,7 +35,7 @@ async function ruledTypes(folder: string): Promise<{ pluginId: string; types: Ty
   const scan = await diskPluginShelf(dirname(folder)).scan()
   const files = scan.packages.find(p => p.dir === basename(folder))
   if (!files) return scan.problems.some(p => p.dir === basename(folder)) ? 'the folder is not a readable package' : 'no package in that folder'
-  const checked = validatePluginPackage({ manifest: files.manifest, types: files.types, mapping: files.mapping, steps: files.steps, ui: files.ui, functions: files.functions, typeRules: true })
+  const checked = validatePluginPackage({ manifest: files.manifest, types: files.types, mapping: files.mapping, steps: files.steps, ui: files.ui, functions: files.functions, pages: files.pages, typeRules: true })
   // Counted, not quoted: a problem may quote the package's own words.
   if (!checked.ok) return `${checked.errors.length} problem(s) in the package (check it with the plugin kit)`
   return { pluginId: checked.value.manifest.id, types: Object.values(checked.value.types).filter(t => t.rules || t.unique).sort((a, b) => (a.name < b.name ? -1 : 1)) }

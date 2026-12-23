@@ -37,6 +37,8 @@ export interface PackageFiles {
   functions: Record<string, string>
   /** Paths under `ui/` (`ui/index.html`…). */
   ui: string[]
+  /** The text of the `ui/` pages (`documents` fills the ones it names). */
+  pages: Record<string, string>
   /** Every file with its bytes (fingerprint v2, the screens' server). */
   files: Array<{ path: string; bytes: Uint8Array }>
   /** What the shelf would refuse in the folder's layout (sentences for the FDE). */
@@ -47,7 +49,7 @@ const sha256Hex = (data: Uint8Array | string): string => createHash('sha256').up
 
 export function readPackageFolder(dir: string): PackageFiles {
   const out: PackageFiles = {
-    dir, folderName: basename(dir.replace(/\/+$/, '')), manifest: null, mapping: null, types: {}, steps: {}, functions: {}, ui: [], files: [], layoutProblems: [],
+    dir, folderName: basename(dir.replace(/\/+$/, '')), manifest: null, mapping: null, types: {}, steps: {}, functions: {}, ui: [], pages: {}, files: [], layoutProblems: [],
   }
   const problem = (m: string) => out.layoutProblems.push(m)
   if (!PLUGIN_PACKAGE_DIR_RE.test(out.folderName)) problem(`フォルダ名「${out.folderName}」は <id>@<版>（例: sample-sales@0.1.0）にしてください`)
@@ -84,6 +86,7 @@ export function readPackageFolder(dir: string): PackageFiles {
       if (bytes === null) continue
       uiBytes += bytes.length
       out.ui.push(path)
+      if (name.endsWith('.html')) out.pages[path] = Buffer.from(bytes).toString('utf8')
     }
   }
   for (const name of readdirSync(dir).sort()) {

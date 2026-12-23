@@ -29,6 +29,7 @@ export const REFERENCE_MEANINGS = {
     hands: '画面に渡す型と欄、画面から作れる記録',
     compute: '業務の関数。決まったルールで答えを出す（画面から compute.run で呼ぶ）',
     sheets: '会社の表に写す型と欄。管理者が認めた表の ACB 専用タブに、記録の今の値を写す。kind: choice の欄は画面での言葉（option_labels の「高」など）で写るので、表の式もその言葉で書く',
+    documents: '記録から作る資料（見積書など）。金額は業務の関数が計算する（画面から documents.make で作る）',
   },
   role: { label: '画面に出す役割の名前', description: 'どんな人が持つか' },
   hands: {
@@ -85,6 +86,13 @@ export const REFERENCE_MEANINGS = {
   compute_table: { rows: '上から順に見て、条件が全部当たる最初の行が答え', otherwise: 'どの行にも当たらないときの答え。必ず書く' },
   compute_row: { when: '条件。input の名前: 値、または { gt: 15 } のような比べ方', then: '答え。output を全部書く', note: 'この行の理由（読む人のため）' },
   compute_when: { eq: '同じ', ne: '同じでない', gt: 'より大きい', gte: '以上', lt: 'より小さい', lte: '以下', in: '並びのどれか' },
+  document: {
+    label: '資料の名前（見積書など）。ファイルの名前にもなる',
+    type: '元の記録の型（このプラグインの型）',
+    template: 'ひな形のページ（ui/ の .html）。入れる場所に data-acb-value・data-acb-each の印を書く',
+    compute: '金額を出す業務の関数',
+    input: 'その関数の input の名前: 記録の欄の名前。全部書く',
+  },
   sheet: { label: '管理者の画面に出す表の名前', type: '写す記録の型（このプラグインの型）', fields: '写す欄。文字・数・日付・選択の欄だけ。番号と名前の列は ACB が先頭に足す' },
   object: { record_type: 'この対象から作る記録の型。記録にしないなら {}' },
   operation: {

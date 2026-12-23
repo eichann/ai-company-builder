@@ -27,6 +27,8 @@ export interface PluginPackageFiles {
   ui: string[]
   /** Contract 2: `functions/<file>.js` → its text, the 業務の関数 (absent or empty: none). */
   functions?: Record<string, string>
+  /** Contract 2: the text of the `ui/` pages (what `documents` fills is among them). */
+  pages?: Record<string, string>
   /** The signature slot (`signature.yaml`) as written, or null. Not verified. */
   signature: string | null
   /** v1: sha256 over every file of the package (names and contents), hex — the fingerprint of a contract-1 package. */
