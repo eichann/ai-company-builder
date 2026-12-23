@@ -23,7 +23,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
   BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
-  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi,
+  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, workBusinessOf,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
@@ -1065,6 +1065,20 @@ test('a pre-approved Skill runs without the card or a preview; one whose text ch
   assert.equal((await words).startsWith(W.doneUnconfirmed), true)
 })
 
+test('the operator says done without sending anything (trial 12/23: it stopped before the send a person presses): nobody is told it was sent', async () => {
+  const run = workWorld({ answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  const said = await run.tool.execute({ site: HOST, task: '稟議を申請する', skill: 'coupons' })
+  assert.equal(run.w.site.requests.length, 0)
+  assert.equal(said.startsWith(W.doneNothingSent), true, said)
+  assert.doesNotMatch(said, /受け付けました|送りました/)
+  const card = run.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: { result: { outcome: string; headline: string } } }
+  assert.equal(card.view.result.outcome, 'stopped')
+  assert.equal(card.view.result.headline, CW.doneNothingSent)
+  // A write the site answered (even refusing it) did reach it: that is not "nothing sent".
+  assert.equal(workBusinessOf(0, [], 1), 'unconfirmed')
+  assert.equal(workBusinessOf(0, [], 0), 'nothing-sent')
+})
+
 test('a person at 見るだけ never starts a write task: refused before the operator, the window or the frames', async () => {
   const notGranted: BrowserLinesAnswer = { kind: 'refused', code: 'BROWSER_TYPE_NOT_GRANTED' }
   const adhoc = workWorld({ runStart: () => notGranted })
@@ -1175,7 +1189,7 @@ test('the work goes as far as the server\'s budget: a Skill\'s 60 steps when it 
     answers: [...answers], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
     runStart: () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000, budget: 'skill' } }),
   })
-  assert.equal((await asSkill.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await asSkill.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })).startsWith(W.doneNothingSent), true)
   assert.equal(workSteps(asSkill.w.calls), 31)
   for (const budget of [undefined, 'standard', 'huge']) {
     const plain = workWorld({

@@ -880,8 +880,10 @@ export type WorkStopReason = typeof WORK_STOP_REASONS[number]
  * What reading back says of a finished run (agent-browser.md "Sent is not done"): every write the site took read again and
  * holding what the run promised and sent (`matched`), something read otherwise (`differs`), or not every one could be read
  * and compared (`unconfirmed` — never a stop: the card says so). "The site answered success" alone is `unconfirmed`.
+ * `nothing-sent`: the operator said it was done but no write of the run reached the site (trial 12/23: it stopped before the
+ * send button a person was to press) — said as it is, never as "sent".
  */
-export type WorkBusiness = 'matched' | 'differs' | 'unconfirmed'
+export type WorkBusiness = 'matched' | 'differs' | 'unconfirmed' | 'nothing-sent'
 
 export type WorkEnd =
   | { kind: 'done'; business?: WorkBusiness }
@@ -910,6 +912,7 @@ export const BROWSER_WORK_WORDS = {
   doneUnconfirmed: '書き込みは送り、サイトは受け付けました。ただ、読み直して約束どおりになったかは確かめられませんでした（止まってはいません）。したことはカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   doneDiffers: '書き込みは送り、サイトは受け付けましたが、読み直すと、約束した値や送った値と違う項目がありました。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   unknown: '分からない書き込みがあります（送ったあと、サイトから答えが来ませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
+  doneNothingSent: 'ブラウザ操作の係の AI は終わったと答えましたが、この作業ではサイトに何も送っていません（送った書き込みは0件です）。サイトに入れる・申請するなどの作業なら、まだ済んでいません。済んだ・送ったと伝えず、ユーザーにそのまま伝えて、カードとサイトの画面を見てもらってください。',
   stoppedBy: {
     'not-found': '止まりました：頼まれたものがサイトで見つかりませんでした。',
     'need-login': '止まりました：サイトのログインが切れていました。',
@@ -957,7 +960,7 @@ const WW = BROWSER_WORK_WORDS
  */
 export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false): string {
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
-  const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : WW.doneUnconfirmed) : ''
+  const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'nothing-sent' ? WW.doneNothingSent : WW.doneUnconfirmed) : ''
   const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown] : [WW.stoppedBy[end.why], asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
   if (headings.length > 0) lines.push(WW.unread(headings))
   return lines.join('\n')
@@ -1005,6 +1008,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   summary: 'ブラウザ操作の係の AI のまとめ（係の AI がページを読んで書いたもので、確かめた事実ではありません。相談の AI には渡していません）',
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。',
   doneUnconfirmed: '送りました（サイトは受け付けました）。済んだかは、読み直して確かめられませんでした。サイトの画面で確かめてください。',
+  doneNothingSent: 'サイトには何も送っていません。AI は終わったと答えましたが、送るところまで行っていません。サイトの画面で確かめてください。',
   doneDiffers: '送りました（サイトは受け付けました）が、読み直すと違う項目があります。サイトの画面で確かめてください。',
   /** The row of a value the run promised (the person's own, or approved on a card). */
   promised: '約束した値',
@@ -1110,8 +1114,11 @@ export interface AfterReadResult {
  * how many) was read again at an address that came from it, every value compared there — promised, else sent — reads as
  * it should, and nothing promised was missing; `differs` when anything compared reads otherwise; else `unconfirmed`
  * (nothing written, nothing read, a write no address came from, a promised field not shown, nothing to compare).
+ * `sent`: the run's writes that reached the site whatever its answer (`done`, `unknown`, `site-refused`); none →
+ * `nothing-sent`.
  */
-export function workBusinessOf(done: number, reads: readonly AfterReadResult[]): WorkBusiness {
+export function workBusinessOf(done: number, reads: readonly AfterReadResult[], sent: number = done): WorkBusiness {
+  if (sent === 0) return 'nothing-sent'
   let differs = false
   let short = done === 0
   for (let i = 0; i < done; i++) {
@@ -1218,7 +1225,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
     title: CW.resultTitle,
     state,
     // A stop: its fixed reason once, then whether anything was sent at all (no write held: nothing reached the site).
-    headline: input.end.kind === 'done' ? (business === 'matched' ? CW.done : business === 'differs' ? CW.doneDiffers : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
+    headline: input.end.kind === 'done' ? (business === 'matched' ? CW.done : business === 'differs' ? CW.doneDiffers : business === 'nothing-sent' ? CW.doneNothingSent : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
       : `${WW.stoppedBy[input.end.why]}${input.writes.length === 0 ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
     checks,
