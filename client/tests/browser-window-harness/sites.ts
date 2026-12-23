@@ -49,6 +49,7 @@ const DATE_PAGE = `<!doctype html><meta charset="utf-8"><title>dates</title>
 <input id="day" type="date" aria-label="希望日">
 <input id="y" type="text" aria-label="年" maxlength="4"><input id="m" type="text" aria-label="月" maxlength="2"><input id="d" type="text" aria-label="日" maxlength="2">
 <textarea id="body" aria-label="本文"></textarea><input id="subject" type="text" aria-label="件名">
+<div id="memo" contenteditable="true" role="textbox" aria-multiline="true" aria-label="メモ"></div>
 <script>document.getElementById('day').addEventListener('change', e => { window.__heard = e.target.value })</script>`
 
 const TREE_PAGE = `<!doctype html><meta charset="utf-8"><title>folders</title>

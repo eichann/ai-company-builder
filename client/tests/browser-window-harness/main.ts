@@ -498,6 +498,9 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
     out.longArea = { typed: last?.typed?.result, same: await page.executeJavaScript(`document.getElementById('body').value`, true) === long }
     await act({ do: 'type', ref: dates('件名'), text: '一行目\n二行目' }, signal)
     out.longLine = last?.typed?.result
+    // An editor made of a contenteditable box (many sites' text areas): its line breaks kept too.
+    await act({ do: 'type', ref: dates('メモ'), text: '一行目\n二行目\n三行目' }, signal)
+    out.longEditable = { typed: last?.typed?.result, text: await page.executeJavaScript(`document.getElementById('memo').innerText`, true) }
     await win.browse.leave()
   } catch (error) { out.dateError = String(error) }
   // A long list whose row menu is appended last (production 2026-11-27): the elements are ordered before the cap — the
