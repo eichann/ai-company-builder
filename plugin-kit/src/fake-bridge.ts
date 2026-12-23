@@ -329,7 +329,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   // A run of a person's step is the person's consultation in the app (the door only lets it start); the kit has none to
   // start or list, so the fake bridge refuses, as the door does for a step it cannot reach.
   // The practice company has no outside system: nothing was written there (a record the screen may read, else the one refusal).
-  'records.history': (ctx, a) => (recordOf(ctx, a.recordId) ? { ok: true, value: { status: 200, value: { entries: [] } } } : refused()),
+  'records.history': (ctx, a) => (recordOf(ctx, a.recordId) ? { ok: true, value: { status: 200, value: { entries: [], sheets: [] } } } : refused()),
   // The cursor holds the write's number in the order writes were made (the server's ledger delivery numbers). The
   // server seals it (a screen sees no number and cannot make one up, and one given for another type does not open);
   // the kit marks it with the type only, so a screen that builds or reuses one is refused here too.

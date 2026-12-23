@@ -394,6 +394,31 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     }
   }
 
+  /**
+   * Where the record's newest version stands in each of the plugin's approved spreadsheets, read from the control records
+   * alone (no call leaves): for the screen's 「係数表に未反映」 (owner decision 12/23 ①: an import's change is not copied;
+   * the next change a person or their AI makes copies it). Nothing is said of a record not every member reads (never
+   * copied, by design), and no value, row or copier is told.
+   */
+  function statusOf(companyId: string, pluginId: string, recordId: string): Array<{ label: string; status: SheetCopyStatus }> {
+    const record = deps.recordNow(companyId, recordId)
+    if (!record) return []
+    const repo = companyData.forCompany(companyId).sheetCopies
+    const sheets = deps.sheetsFor(companyId, record.type).filter(d => d.pluginId === pluginId)
+    if (sheets.length === 0 || !deps.everyoneReads(companyId, recordId)) return []
+    const copies = repo.copiesOf(recordId, STATUS_COPIES_READ)
+    return sheets.flatMap(d => {
+      const destination = repo.liveDestination(d.pluginId, d.name)
+      if (!destination) return []
+      // The open copy is read for this sheet itself (at most one per record): never lost among other sheets' copies.
+      const open = repo.openCopy(destination.id, recordId)
+      const mine = copies.filter(c => c.destinationId === destination.id)
+      const status: SheetCopyStatus = (open && STILL_OPEN[open.state]) ?? (mine.some(c => (c.state === 'applied' || c.state === 'unchanged' || c.state === 'checked')
+        && c.reason !== 'cleared' && (c.recordVersion ?? -1) >= record.version) ? 'copied' : 'behind')
+      return [{ label: d.sheet.label, status }]
+    })
+  }
+
   /** A record that must not be in the tab: gone, or not read by every member now. */
   const mustLeave = (companyId: string, recordId: string) => !deps.recordNow(companyId, recordId) || !deps.everyoneReads(companyId, recordId)
 
@@ -488,8 +513,15 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     return emptied
   }
 
-  return { copyRecord, follow, sweep }
+  return { copyRecord, follow, sweep, statusOf }
 }
+
+/** copied: the newest version is there; behind: an older one or none; on-its-way: a copy is being made; unsure: a copy's answer was lost and waits for a person. */
+export type SheetCopyStatus = 'copied' | 'behind' | 'on-its-way' | 'unsure'
+/** The newest copy still open says where it stands. */
+const STILL_OPEN: Partial<Record<SheetCopyState, SheetCopyStatus>> = { pending: 'on-its-way', sending: 'on-its-way', unknown: 'unsure' }
+/** Copies of a record read back for its status (newest first). */
+const STATUS_COPIES_READ = 50
 
 export type SheetCopyService = ReturnType<typeof createSheetCopyService>
 

@@ -1884,6 +1884,17 @@
               },
               "required": ["at", "by", "byName", "changes", "fields", "from", "id", "note", "operation", "targets", "undoable"]
             }
+          },
+          "sheets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": { "type": "string" },
+                "status": { "type": "string" }
+              },
+              "required": ["label", "status"]
+            }
           }
         },
         "required": ["entries"]
