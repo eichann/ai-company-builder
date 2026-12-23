@@ -251,11 +251,13 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     return outsideWriteAnswer(ctx, await ctx.world.runUpdate(ctx.member, ctx.actor, ctx.pluginId, detail.record.id, operation, { expectedVersion, fields }))
   },
   'records.undo': async (ctx, a) => {
-    if (typeof a.operationId !== 'string' || Object.keys(a).some(k => !['recordId', 'operationId'].includes(k))) return refused()
+    if (typeof a.operationId !== 'string' || Object.keys(a).some(k => !['recordId', 'operationId', 'fields'].includes(k))) return refused()
+    const fields = a.fields
+    if (fields !== undefined && (!Array.isArray(fields) || fields.length === 0 || fields.length > 50 || fields.some(f => typeof f !== 'string') || new Set(fields).size !== fields.length)) return refused()
     const detail = recordOf(ctx, a.recordId)
     if (!detail) return refused()
     const handed = ctx.fieldsOf(detail.record.type)
-    return outsideWriteAnswer(ctx, await ctx.world.undoLast(ctx.member, ctx.pluginId, a.operationId, { recordId: detail.record.id, call: { from: 'plugin', by: 'person' }, handed: f => handed === null || handed.has(f) }))
+    return outsideWriteAnswer(ctx, await ctx.world.undoLast(ctx.member, ctx.pluginId, a.operationId, { recordId: detail.record.id, call: { from: 'plugin', by: 'person' }, handed: f => handed === null || handed.has(f), ...(fields ? { fields: fields as string[] } : {}) }))
   },
   // Bridge 2's ops: as door.ts answers them, over the sample.
   'records.count': (ctx, a) => {

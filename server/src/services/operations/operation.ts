@@ -137,8 +137,8 @@ export interface OutsideWriteTools {
    * written outside first, then in ACB (the core's typed operation, every check of a person's run).
    */
   correct(recordId: string, operation: string, body: { expectedVersion: number; fields: Record<string, unknown> }): Promise<Outcome<OutsideWriteAnswer>>
-  /** ［元に戻す］: an applied change of `correct` on this record, only while it is the record's last change (else `CHANGED_SINCE`). */
-  undo(recordId: string, operationId: string): Promise<Outcome<OutsideWriteAnswer>>
+  /** ［元に戻す］: an applied change of `correct` on this record, only while its own fields did not change since (else `CHANGED_SINCE`). */
+  undo(recordId: string, operationId: string, fields?: readonly string[]): Promise<Outcome<OutsideWriteAnswer>>
 }
 
 export interface ComputeTools {

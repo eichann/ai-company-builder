@@ -17,7 +17,7 @@ import type { Outcome, Refusal } from '../outcome'
 import { EXTERNAL_ID_RE, installsAsPrepared, withNow, type Precheck } from './plugin-connector'
 import type { OperationChecks, OperationWrite } from '../plugin-operation-checks'
 import {
-  CREATE_SEARCH_DELAY_MS, LATE_ARRIVAL_MS, conflict, rawOf, same, stripTitle,
+  CREATE_SEARCH_DELAY_MS, LATE_ARRIVAL_MS, conflict, markUndone, rawOf, same, stripTitle,
   type OperationActor, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
 import { actorOf, receiptFor, type OperationRecords } from './plugin-operation-records'
@@ -157,7 +157,7 @@ export function createOperationSending(
     if (standing === 'accepted') {
       if (copied && there) {
         repo.updateOperation(op.id, { state: 'applied' }, clock.now())
-        if (op.undoOf) repo.updateOperation(op.undoOf, { undoneBy: op.id }, clock.now())
+        markUndone(repo, op, clock.now())
       } else repo.releaseOperation(op.id)
     } else if (!unread) {
       if (there) {

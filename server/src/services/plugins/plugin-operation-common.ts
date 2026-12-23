@@ -13,6 +13,7 @@ import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { ConnectorWire } from '../../ports/connector-wire'
 import type { Transactions } from '../../ports/transactions'
+import type { PluginOperationRow, PluginRepository } from '../../ports/plugins'
 import type { Member } from '../access'
 import { refuse } from '../outcome'
 import type { PluginConnector } from './plugin-connector'
@@ -107,6 +108,20 @@ export const isoOf = (raw: string) => (/^\d{1,15}$/.test(raw) ? new Date(Number(
 /** The raw outside values of `names` (absent / null → ''). */
 export const rawOf = (props: ExternalProperties, names: string[]) =>
   Object.fromEntries(names.map(n => [n, props[n] === undefined || props[n] === null ? '' : String(props[n])]))
+/**
+ * An applied undo (`undo`, its `undoOf`) marks what it took back as written back — as a whole only once every property
+ * that operation wrote is taken back by its applied undos (a field at a time, records.undo with `fields`). Both the
+ * undo's own send and a later read that settles it (plugin-operation-sending.ts) call this.
+ */
+export function markUndone(repo: Pick<PluginRepository, 'operation' | 'operationsOn' | 'updateOperation'>, undo: PluginOperationRow, at: string): void {
+  if (!undo.undoOf || undo.recordId === null) return
+  const of = repo.operation(undo.undoOf)
+  if (!of) return
+  const taken = new Set(repo.operationsOn(undo.pluginId, undo.recordId, 500)
+    .filter(o => o.undoOf === of.id && (o.state === 'applied' || o.id === undo.id))
+    .flatMap(o => Object.keys(JSON.parse(o.written) as object)))
+  if (Object.keys(JSON.parse(of.written) as object).every(k => taken.has(k))) repo.updateOperation(of.id, { undoneBy: undo.id }, at)
+}
 export const same = (a: Record<string, string>, b: Record<string, string>) => Object.keys(a).every(k => (a[k] ?? '') === (b[k] ?? ''))
 
 /** ACB values without the record's title / summary (those are not fields of a created record). */
