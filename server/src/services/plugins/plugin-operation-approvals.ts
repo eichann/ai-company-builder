@@ -48,7 +48,7 @@ export function createOperationApprovals(
   /** The member-facing sentences naming the outside system the plugin reaches (outside-words.ts). */
   const words = (companyId: string, pluginId: string) => plugins.outsideWordsFor(companyId, pluginId)
 
-  return {
+  const api = {
     /**
      * The approval seam (milestone 4, design §3-4; the approvals service
      * builds on it). Runs every check a direct run would — except the policy
@@ -197,6 +197,24 @@ export function createOperationApprovals(
       payload: PluginApprovalPayload, reason: string, approverNow: () => boolean = () => true, approvedOnBehalfOf: string | null = null,
       rulesAsAsked: () => boolean = () => true,
     ): Promise<Outcome<OperationView>> {
+      const approvalId = requestedFor.approvalId ?? null
+      const run = () => api.executeNow(approver, requestedFor, payload, reason, approverNow, approvedOnBehalfOf, rulesAsAsked)
+      if (approvalId === null) return run()
+      // One approval's executions run one after another in this process, so a row found here is never one another press
+      // is still sending: it is what an earlier one left. Looked up before any other check (they would trip over what that
+      // first send itself changed outside and here): one not definitely refused is the answer, and nothing more is sent.
+      return serialised(`${approver.companyId}|approval|${approvalId}`, async () => {
+        const started = companyData.forCompany(approver.companyId).plugins.startedOperationOf(approvalId)
+        return started ? ok(records.view(approver.companyId, await settledLeftover(approver.companyId, payload.plugin.id, started))) : run()
+      })
+    },
+
+    /** `executeApproved` once it is known that this approval started nothing yet (or carries no id). */
+    async executeNow(
+      approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null },
+      payload: PluginApprovalPayload, reason: string, approverNow: () => boolean, approvedOnBehalfOf: string | null,
+      rulesAsAsked: () => boolean,
+    ): Promise<Outcome<OperationView>> {
       // The approver lost the right while something was awaited: nothing sent, the request stays pending (no operation).
       const approverGone = () => refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
       // Every precheck also asks the approver, synchronously, right before each request leaves (`withNow`).
@@ -211,13 +229,6 @@ export function createOperationApprovals(
       if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
       if (!isObj(payload) || payload.v !== 1 || payload.kind !== 'plugin_operation' || !isObj(payload.plugin)) return refuse('bad-request', 'payload: a plugin operation (v1)')
       const companyId = approver.companyId
-      // Before any other check (they would trip over what that first send itself changed outside and here): an operation
-      // this approval already started and the outside did not definitely refuse is the answer, and nothing more is sent.
-      // A create left `pending` (stopped after it left) is looked up outside now, as a lost answer is.
-      if (requestedFor.approvalId) {
-        const started = companyData.forCompany(companyId).plugins.startedOperationOf(requestedFor.approvalId)
-        if (started) return ok(records.view(companyId, await settledLeftover(companyId, payload.plugin.id, started)))
-      }
       const role = deps.roleOf(companyId, requestedFor.userId)
       if (role === null) return conflict('お願いした人がもうこの会社のメンバーではありません', 'REQUESTER_NOT_MEMBER')
       const member: Member = { companyId, userId: requestedFor.userId, role }
@@ -397,4 +408,5 @@ export function createOperationApprovals(
       })
     },
   }
+  return api
 }

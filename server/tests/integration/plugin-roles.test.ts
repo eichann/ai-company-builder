@@ -575,7 +575,8 @@ describe('a create of a record whose type needs a role\'s OK: the press of one h
       expect(posts()).toBe(p + 1)
       db.prepare("UPDATE plugin_operations SET state = 'pending' WHERE company_id = ? AND approval_id = ?").run(CO, byApproval.approvalId)
       const again = await services.pluginOperations.executeApproved(m('ro-lead'), byApproval, once.value.payload, '確かめた')
-      expect(again, JSON.stringify(again)).toMatchObject({ ok: true, value: { state: expect.stringMatching(/^(applied|external-ok)$/) } })
+      // Found outside, or not known (never a second one): the answer is that operation.
+      expect(again, JSON.stringify(again)).toMatchObject({ ok: true, value: { state: expect.stringMatching(/^(applied|external-ok|sent-unknown)$/) } })
       expect(posts()).toBe(p + 1)
     } finally {
       store(row.definition)

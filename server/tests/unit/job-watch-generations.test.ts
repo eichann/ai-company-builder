@@ -85,8 +85,9 @@ describe('watch generations are additive', () => {
       outbound_mails: [', receipt_id TEXT'],
       // 「返事の下調べ」: what the AI looked up for a draft, per version.
       outbound_mail_versions: [', basis_json TEXT'],
-      // The outside object an update is still open on (services/plugins/plugin-operation-sending.ts).
-      plugin_operations: [', open_on TEXT'],
+      // The outside object an update is still open on (services/plugins/plugin-operation-sending.ts); the approval that
+      // started it (one per approval, plugin-operation-approvals.ts).
+      plugin_operations: [', open_on TEXT', ', approval_id TEXT'],
       // inbox.md "A meeting time settled by her reply": who wrote each mail that came in (a digest).
       inbox_messages: [', from_digest TEXT'],
       // 「ブラウザの添付」 D2: whether a put's file came from a private folder (NULL = not known).

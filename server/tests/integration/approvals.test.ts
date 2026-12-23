@@ -423,35 +423,6 @@ describe('approving', () => {
     }
   })
 
-  it('one approval starts at most one outside operation: pressed again, it is answered from the one it started; an unclear one stays unclear', async () => {
-    for (const [left, after] of [['pending', 'failed'], ['sent-unknown', 'failed'], ['applied', 'approved']] as const) {
-      const { approval } = await aiAsksAmount('1000000001', left === 'applied' ? 1510000 : left === 'pending' ? 1520000 : 1530000)
-      const n = patches()
-      const spy = settleFailsOnce(approval.id, left)
-      try { await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' }) } finally { spy.mockRestore() }
-      expect(patches()).toBe(n + 1)
-      expect(stateOf(approval.id).state).toBe('pending')
-      // Pressed again: answered from the operation it started (the outside holds our own value now), nothing more sent.
-      const again = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
-      expect(patches(), left).toBe(n + 1)
-      expect(stateOf(approval.id).state, `${left}: ${JSON.stringify(again.body)}`).toBe(after)
-    }
-  })
-
-  it('a definite refusal by the outside leaves the approval free to send again', async () => {
-    const { approval } = await aiAsksAmount('1000000001', 1540000)
-    const was = fake.deal('1000000001')!.properties.amount
-    const n = patches()
-    const spy = settleFailsOnce(approval.id, 'failed')
-    try { await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' }) } finally { spy.mockRestore() }
-    expect(stateOf(approval.id).state).toBe('pending')
-    // Refused for certain: the outside kept its value.
-    fake.changeDealOutside('1000000001', { amount: was! })
-    const again = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
-    expect(again.status, JSON.stringify(again.body)).toBe(200)
-    expect(patches()).toBe(n + 2)
-  })
-
   it('used once: two approvals at the same moment make one PATCH; approved, the operation id, and a decision by the approver', async () => {
     const { approval, deal } = await aiAsksAmount('1000000001', 1500000)
     const decided = vi.spyOn(services.decisions, 'record')
@@ -1343,5 +1314,37 @@ describe('how a record\'s requests stand, for a plugin\'s screen (approvals.stat
     // Sent back: how it ended, and nobody waited for.
     expect((await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: '根拠の資料を添えてください' })).status).toBe(200)
     expect(on('ap-member', deal)[0]).toEqual(expect.objectContaining({ id: approval.id, state: 'sent_back', waitingFor: [], outcome: { by: 'ap-boss', at: expect.any(String), note: '根拠の資料を添えてください' } }))
+  })
+})
+
+// Last in the file: they approve more of the amount field, which the counts above would see.
+describe('one approval starts at most one outside operation', () => {
+  it('one approval starts at most one outside operation: pressed again, it is answered from the one it started; an unclear one stays unclear', async () => {
+    for (const [left, after] of [['pending', 'failed'], ['sent-unknown', 'failed'], ['applied', 'approved']] as const) {
+      const { approval } = await aiAsksAmount('1000000001', left === 'applied' ? 1510000 : left === 'pending' ? 1520000 : 1530000)
+      const n = patches()
+      const spy = settleFailsOnce(approval.id, left)
+      try { await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' }) } finally { spy.mockRestore() }
+      expect(patches()).toBe(n + 1)
+      expect(stateOf(approval.id).state).toBe('pending')
+      // Pressed again: answered from the operation it started (the outside holds our own value now), nothing more sent.
+      const again = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(patches(), left).toBe(n + 1)
+      expect(stateOf(approval.id).state, `${left}: ${JSON.stringify(again.body)}`).toBe(after)
+    }
+  })
+
+  it('a definite refusal by the outside leaves the approval free to send again', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1540000)
+    const was = fake.deal('1000000001')!.properties.amount
+    const n = patches()
+    const spy = settleFailsOnce(approval.id, 'failed')
+    try { await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' }) } finally { spy.mockRestore() }
+    expect(stateOf(approval.id).state).toBe('pending')
+    // Refused for certain: the outside kept its value.
+    fake.changeDealOutside('1000000001', { amount: was! })
+    const again = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    expect(patches()).toBe(n + 2)
   })
 })
