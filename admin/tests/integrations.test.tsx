@@ -19,7 +19,7 @@ import { BusinessDetailPage, BusinessListPage, BusinessesLeftCard } from '@/comp
 import { SkillShelfPage } from '@/components/skill-shelf/skill-shelf-page'
 import { NAV_ITEMS } from '@/components/app/app-shell'
 import type { BrokerKeySummary, BrokerView, Capabilities, CoreConnectorsView, GoogleAdminView, GoogleGrantSummary, PluginDetail, PluginListItem, SlackAdminView, SlackGrantSummary } from '@/lib/api'
-import { autoUnavailable, changeMappingField, closingNote, mappingRows, mappingToYaml } from '@/lib/integrations'
+import { autoUnavailable, changeMappingField, changeUnattended, closingNote, mappingRows, mappingToYaml, unattendedOf } from '@/lib/integrations'
 import { parseYamlLite } from '../../shared/core/yaml-lite'
 import { base, companyRoutes, renderInCompany } from './company-harness'
 import { COMPANY_ID, managerCapabilities, ok, ownerCapabilities } from './fixtures'
@@ -209,6 +209,19 @@ describe('the table view of the mapping', () => {
     expect(again).toEqual(parsed)
     const odd = { deal: { fields: { next_step: { from: 'a "quoted" value: with # and , [x]', write: true } } }, policy: { next_step: 'auto' }, people: { owners: { '007': 'null', yes: 'true' } } }
     expect(parseYamlLite(mappingToYaml(odd))).toEqual({ ok: true, value: odd })
+  })
+
+  it('the unattended choice: preparing is the default and left unwritten; the other is the server\'s own word', () => {
+    expect(unattendedOf(MAPPING)).toBe('prepare')
+    const auto = changeUnattended(MAPPING, 'auto-fields')
+    expect(unattendedOf(auto)).toBe('auto-fields')
+    const v = parseYamlLite(auto)
+    expect(v.ok && (v.value as Record<string, unknown>).unattended).toBe('auto_fields')
+    // Not an object: the table does not list it as one.
+    const rows = mappingRows(auto, [])
+    expect(rows.ok && rows.rows.some((r) => r.object === 'unattended')).toBe(false)
+    const back = parseYamlLite(changeUnattended(auto, 'prepare'))
+    expect(back.ok && 'unattended' in (back.value as Record<string, unknown>)).toBe(false)
   })
 
   it('a choice sets write and an explicit policy; reading only drops the policy; the stage is automatic only with closing stages', () => {

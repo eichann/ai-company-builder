@@ -182,6 +182,24 @@ describe('operations that reach people outside the company are never automatic',
     expect(effectiveOperationPolicy(manifest, 'add_note')).toBe('prior')
   })
 
+  it('an unattended run only prepares: an automatic field asks first unless the company chose unattended: auto_fields', () => {
+    const p = crm()
+    // A person's turn: as before. An unattended run: the automatic field asks first; a prior one stays prior.
+    expect(effectiveFieldPolicy(p, p.mapping, 'update_deal', 'next_step')).toBe('auto')
+    expect(effectiveFieldPolicy(p, p.mapping, 'update_deal', 'next_step', { unattended: true })).toBe('prior')
+    expect(effectiveFieldPolicy(p, p.mapping, 'update_deal', 'amount', { unattended: true })).toBe('prior')
+    expect(effectiveFieldPolicy(p, p.mapping, 'update_deal', 'closed', { unattended: true })).toBe('off')
+    // The company's choice: the automatic fields are written by an unattended run too — never wider than policy.
+    const chose = parsePluginMapping(`${CRM_SALES.mapping}\nunattended: auto_fields\n`, p)
+    if (!chose.ok) throw new Error(chose.errors.join('\n'))
+    expect(effectiveFieldPolicy(p, chose.value, 'update_deal', 'next_step', { unattended: true })).toBe('auto')
+    expect(effectiveFieldPolicy(p, chose.value, 'update_deal', 'amount', { unattended: true })).toBe('prior')
+    const said = parsePluginMapping(`${CRM_SALES.mapping}\nunattended: prepare\n`, p)
+    expect(said.ok && said.value.unattended).toBe(undefined)
+    const bad = parsePluginMapping(`${CRM_SALES.mapping}\nunattended: always\n`, p)
+    expect(bad.ok ? [] : bad.errors.join()).toContain('unattended')
+  })
+
   it('a field the mapping does not write is off; the company overrides the default', () => {
     const p = crm()
     expect(effectiveFieldPolicy(p, p.mapping, 'update_deal', 'closed')).toBe('off')

@@ -47,6 +47,21 @@ export function approverFor(
  */
 export function effectiveFieldPolicy(
   pkg: { manifest: PluginManifest; types: Record<string, Pick<TypeDefinition, 'fields'>> }, mapping: PluginMapping, operationName: string, field: string,
+  when: WriteWhen = {},
+): FieldPolicy {
+  const p = fieldPolicyNow(pkg, mapping, operationName, field)
+  // An unattended run only prepares unless the company chose otherwise (`unattended: auto_fields`): never wider.
+  return when.unattended && p === 'auto' && mapping.unattended !== 'auto-fields' ? 'prior' : p
+}
+
+/**
+ * Who writes (design 「確かめて1回押す」 §6): `unattended` — an AI run with nobody there (the AI's `runId`), which only
+ * prepares unless the company's mapping says `unattended: auto_fields`. A person's turn and a consultation are not.
+ */
+export interface WriteWhen { unattended?: boolean }
+
+function fieldPolicyNow(
+  pkg: { manifest: PluginManifest; types: Record<string, Pick<TypeDefinition, 'fields'>> }, mapping: PluginMapping, operationName: string, field: string,
 ): FieldPolicy {
   const { manifest } = pkg
   const op = manifest.operations[operationName]
@@ -140,12 +155,12 @@ export function closingFieldsOf(plugin: PolicyPlugin, operation: string, fields:
  * values, an `auto` field whose write moves to or from a closing stage is `prior` (at least a
  * department manager approves: `approverFor`).
  */
-export function notAuto(plugin: PolicyPlugin, operation: string, fields: string[], values?: WriteValues): { prior: string[]; off: string[] } {
+export function notAuto(plugin: PolicyPlugin, operation: string, fields: string[], values?: WriteValues, when: WriteWhen = {}): { prior: string[]; off: string[] } {
   const prior: string[] = []
   const off: string[] = []
   const closing = values ? closingFieldsOf(plugin, operation, fields, values) : []
   for (const f of fields) {
-    const p = effectiveFieldPolicy(plugin, plugin.mapping, operation, f)
+    const p = effectiveFieldPolicy(plugin, plugin.mapping, operation, f, when)
     if (p === 'prior' || (p === 'auto' && closing.includes(f))) prior.push(f)
     else if (p !== 'auto') off.push(f)
   }
