@@ -18,6 +18,7 @@
  *   change, pauses the job (`OWNER_LEFT` / `OWNER_RIGHTS_CHANGED`) and tells every owner / admin
  *   (notice `job_paused`), in the same transaction as the change.
  */
+import { aiStopCovers, type AiStopPolicyLike } from '../../shared/core/agent-stop'
 import {
   JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PLUGIN_STEP_SCHEMA, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
   parseJobDecisionFile, parseJobDefinition, type JobDefinition, type JobDeliveryPlace, type JobPauseReason,
@@ -175,6 +176,11 @@ export interface JobServiceDeps {
   automationSteps?: (companyId: string) => AutomationStepFact[]
   /** Display names for the 準備の答え's words (a company member's only; never an email). Absent → none. */
   accounts?: Pick<AccountDirectory, 'byIds'>
+  /**
+   * The AI's emergency stop in force for a member (agent-stops.ts `policyFor`), for the 準備の答え: asked with the run's own
+   * judgement (`unattended-run`). Absent → never stopped here (the claim still refuses).
+   */
+  aiStops?: (member: Pick<Member, 'companyId' | 'userId'>) => AiStopPolicyLike
 }
 
 /**
@@ -720,7 +726,11 @@ export function createJobService(deps: JobServiceDeps) {
       const full = hasFullAccess(member.role)
       const rows = (full ? handle.jobs.list() : handle.jobs.listFor(member.userId)).filter(j => j.state !== 'retired')
       const reader = readerOf(member, handle)
-      const views = rows.map(j => ({ ...view(member, handle, j, false, deps.knownSchemas ?? JOB_SCHEMAS, reader), mayResume: mayResume(handle, j, member), pausedBy: j.pausedBy }))
+      const stopped = (userId: string) => aiStopCovers(deps.aiStops?.({ companyId: member.companyId, userId }), 'unattended-run')
+      const views = rows.map(j => {
+        const v = view(member, handle, j, false, deps.knownSchemas ?? JOB_SCHEMAS, reader)
+        return { ...v, mayResume: mayResume(handle, j, member), pausedBy: j.pausedBy, aiStopped: stopped(v.approved?.responsibleUserId ?? v.actingUserId) }
+      })
       const companyMembers = new Set(memberships.listByCompany(member.companyId).map(m => m.user_id))
       const wanted = [...new Set(views.flatMap(v => [v.approved?.responsibleUserId ?? v.actingUserId, ...(v.pausedBy ? [v.pausedBy] : [])]))].filter(id => companyMembers.has(id))
       const accounts = wanted.length > 0 && deps.accounts ? deps.accounts.byIds(wanted) : new Map()
