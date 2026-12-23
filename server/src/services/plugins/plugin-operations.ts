@@ -172,10 +172,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const policy = notAuto(plugin, operation, names, writeValues(), checks.writeWhen(member, actor))
       if (policy.off.length > 0) return refuse('bad-request', `書き戻さない欄です：${policy.off.join('、')}（何も変えていません）`, { code: 'FIELD_NOT_WRITABLE', fields: policy.off })
       // Before 「承認が要ります」 too: a request that would be refused in the end is not worth making.
-      if (policy.prior.length > 0) {
-        const askedBefore = notAuto(plugin, operation, names, writeValues()).prior
-        return (askedBefore.length === 0 ? null : await approvalStepRefusal(member, actor, pluginId)) ?? approvalRequired(policy.prior)
-      }
+      // What asks only because nobody is there is a request even without the step's `approvals` (prepared for its person).
+      if (policy.prior.length > 0) return (notAuto(plugin, operation, names, writeValues()).prior.length === 0 ? null : await approvalStepRefusal(member, actor, pluginId)) ?? approvalRequired(policy.prior)
       const pkg = { manifest: plugin.manifest, types: plugin.types }
       const translated = acbToExternal(pkg, plugin.mapping, op.object, asked)
       if (!translated.ok) return refuse('bad-request', '書き戻せない値があります（何も変えていません）', { code: 'BAD_VALUE', errors: translated.errors })
