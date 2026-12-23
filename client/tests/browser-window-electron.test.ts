@@ -527,6 +527,9 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.equal(r.typedValue, '山田花子')
   assert.equal(r.selected, 'ok')
   assert.equal(r.selectedValue, '古い順')
+  // A tick box the page draws itself (aria-checked): seen as not ticked, and ticked after the press.
+  assert.equal(r.tickBefore, false)
+  assert.deepEqual((r.tickResult as { state?: unknown }).state, { role: 'checkbox', on: true })
   // …but no press made a write leave the window: the form's submit, a fetch, a confirm (dismissed, never accepted).
   assert.deepEqual(r.writes, [])
   assert.equal(r.evilHits, 0)

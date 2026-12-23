@@ -90,7 +90,10 @@ export interface BrowserBrowseElement {
   /** A text field's current value (never a password's). */
   value?: string
   options?: string[]
+  /** A tick box or radio: ticked or not, as the page says (a field the page draws itself: its aria-checked); absent: not said. */
   checked?: boolean
+  /** An option (a list the page draws itself, a dropdown's): chosen or not, as the page says; absent: not said. */
+  selected?: boolean
   /** Where it is on the screen now (CSS pixels of the viewport: left, top, width, height), when any of it is on screen. */
   box?: [number, number, number, number]
   /**
@@ -246,7 +249,22 @@ export interface BrowserActResult {
   dialogs?: BrowserActDialog[]
   /** Typing: what the field holds against what was typed (the field's value when not the same: page text, the operator's only). */
   typed?: { result: BrowserTypedResult; value?: string }
+  /** A press on a tick box, radio or option: its state read again once the page settled (absent: gone or not said). */
+  state?: { role: 'checkbox' | 'radio' | 'option'; on: boolean }
 }
+
+/** A pressed element's state now (`browseStateScript`), checked; anything else: not told. */
+export function readBrowserState(text: unknown): BrowserActResult['state'] {
+  let v: unknown
+  try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { return undefined }
+  if (!isMap(v) || typeof v.on !== 'boolean' || (v.role !== 'checkbox' && v.role !== 'radio' && v.role !== 'option')) return undefined
+  return { role: v.role, on: v.on }
+}
+
+/** The history's words for a pressed element's state now: they explain themselves (no prompt line for them). */
+export type BrowserStateWord = 'now-ticked' | 'now-not-ticked' | 'now-chosen' | 'now-not-chosen'
+const stateWord = (s: NonNullable<BrowserActResult['state']>): BrowserStateWord =>
+  s.role === 'option' ? (s.on ? 'now-chosen' : 'now-not-chosen') : (s.on ? 'now-ticked' : 'now-not-ticked')
 
 /** What the window's last check before a press by ref answered (JSON from the isolated world): the point to press, or why not. */
 export function readBrowserPressPoint(text: unknown): { ok: true; x: number; y: number } | { ok: false; why: BrowserAimRefusal } | null {
@@ -419,6 +437,7 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     if (role !== 'password' && typeof e.value === 'string' && e.value !== '') el.value = oneLine(e.value, L.name)
     if (role === 'select' && Array.isArray(e.options)) el.options = e.options.slice(0, L.options).map(o => oneLine(o, L.name))
     if ((role === 'checkbox' || role === 'radio') && typeof e.checked === 'boolean') el.checked = e.checked
+    if (role === 'option' && typeof e.selected === 'boolean') el.selected = e.selected
     const box = screenBox(e.box)
     if (box) el.box = box
     elements.push(el)
@@ -663,6 +682,8 @@ export interface BrowserBrowseHistoryEntry {
   dialogs?: Array<{ said: BrowserDialogWord; text: OutsideValue }>
   typed?: BrowserTypedResult
   value?: OutsideValue
+  /** A press on a tick box, radio or option: what it is now (so a second press never un-ticks what was meant). */
+  state?: BrowserStateWord
 }
 
 /** A dialog in the history: its kind and what the app did — never yes. */
@@ -683,6 +704,7 @@ export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActRes
   }
   if (r.pageWrite !== undefined) entry.pageWrite = r.pageWrite ? 'page-wrote' : 'no-page-write'
   if (r.dialogs && r.dialogs.length > 0) entry.dialogs = r.dialogs.slice(0, BROWSER_ACT_LIMITS.dialogs).map(d => ({ said: DIALOG_WORDS[d.kind], text: o(d.text) }))
+  if (r.state) entry.state = stateWord(r.state)
   if (r.typed) {
     entry.typed = r.typed.result
     if (r.typed.value !== undefined) entry.value = o(r.typed.value)
@@ -716,6 +738,7 @@ export function browseMaterial(input: {
         ...(e.value !== undefined ? { value: o(e.value) } : {}),
         ...(e.options ? { options: e.options.map(o) } : {}),
         ...(e.checked !== undefined ? { checked: e.checked } : {}),
+        ...(e.selected !== undefined ? { selected: e.selected } : {}),
       })),
       ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
       ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
