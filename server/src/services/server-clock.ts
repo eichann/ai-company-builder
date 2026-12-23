@@ -103,6 +103,8 @@ export interface ServerClockDeps {
   expireBrowserRecordings?: (companyId: string) => number
   /** Skill drafts past their 30 days (agent-browser.md "A Skill's draft from a recording"). */
   expireBrowserSkillDrafts?: (companyId: string) => number
+  /** Declined / replaced 「会社で使えるようにする」 requests 30 days after: their copied texts emptied (services/browser-skill-requests.ts). */
+  clearBrowserSkillRequests?: (companyId: string) => number
   /** Received webhook events past their retention (webhooks.md): the number removed. Every company. */
   expireWebhookEvents?: (companyId: string) => number
   /** The declared polls that are due (outside-works.md "Reading the events list"), before the routing: the polls run. Every company. */
@@ -201,6 +203,7 @@ export function createServerClock(deps: ServerClockDeps) {
     if (deps.sweepHolding) run.holdingSwept += await deps.sweepHolding(companyId)
     if (deps.expireBrowserRecordings) run.recordingsDeleted += deps.expireBrowserRecordings(companyId)
     if (deps.expireBrowserSkillDrafts) run.draftsDeleted += deps.expireBrowserSkillDrafts(companyId)
+    if (deps.clearBrowserSkillRequests) run.draftsDeleted += deps.clearBrowserSkillRequests(companyId)
     if (deps.expireWebhookEvents) deps.expireWebhookEvents(companyId)
     if (deps.pollOutsideEvents) await deps.pollOutsideEvents(companyId)
     if (deps.routeOutsideEvents) await deps.routeOutsideEvents(companyId)

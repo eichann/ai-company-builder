@@ -91,6 +91,7 @@ import { browserRunsRoute } from './routes/browser-runs'
 import { browserDevicesRoute } from './routes/browser-devices'
 import { browserRecordingsRoute } from './routes/browser-recordings'
 import { browserSkillDraftsRoute } from './routes/browser-skill-drafts'
+import { browserSkillRequestsRoute } from './routes/browser-skill-requests'
 import { browserSkillsRoute } from './routes/browser-skills'
 import { browserFramesRoute } from './routes/browser-frames'
 import { browserReadinessRoute } from './routes/browser-readiness'
@@ -343,6 +344,7 @@ app.route('/api/companies/:companyId', browserLinesRoute)
 app.route('/api/companies/:companyId', browserDevicesRoute)
 app.route('/api/companies/:companyId', browserRecordingsRoute)
 app.route('/api/companies/:companyId', browserSkillDraftsRoute)
+app.route('/api/companies/:companyId', browserSkillRequestsRoute)
 app.route('/api/companies/:companyId', browserSkillsRoute)
 app.route('/api', browserLineReportRoute)
 app.route('/api/companies/:companyId', browserRunsRoute)
