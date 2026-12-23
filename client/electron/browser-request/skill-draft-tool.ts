@@ -48,7 +48,7 @@ export interface BrowserSkillDraftPlans {
    * 「やって見せてください」 (features/browser/show/example.ts): the card into this turn's reply, then the wait for the member;
    * the words back to the AI (the draft made from what was sent). Absent: no card (the action says so).
    */
-  askExample?(input: { companyId: string; conversationId: string | null; host: string; test: 'yes' | 'none'; onAppCard: AppCardSink }): Promise<string>
+  askExample?(input: { companyId: string; conversationId: string | null; host: string; test: 'yes' | 'none'; onAppCard: AppCardSink; signal?: AbortSignal }): Promise<string>
 }
 
 function refusedWords(a: Exclude<Answer<unknown>, { kind: 'ok' }>): string {
@@ -59,7 +59,7 @@ function refusedWords(a: Exclude<Answer<unknown>, { kind: 'ok' }>): string {
 }
 
 /** The tool for one turn of one company. Never throws for the AI. */
-export function createBrowserSkillDraftTool(plans: BrowserSkillDraftPlans, companyId: string, turn: { conversationId: string | null; onAppCard?: AppCardSink } = { conversationId: null }): { description: string; execute(args: unknown): Promise<string> } {
+export function createBrowserSkillDraftTool(plans: BrowserSkillDraftPlans, companyId: string, turn: { conversationId: string | null; onAppCard?: AppCardSink; signal?: AbortSignal } = { conversationId: null }): { description: string; execute(args: unknown): Promise<string> } {
   let calls = 0
   return {
     description: BROWSER_SKILL_DRAFT_DESCRIPTION,
@@ -99,7 +99,8 @@ export function createBrowserSkillDraftTool(plans: BrowserSkillDraftPlans, compa
           }
           case 'ask_example': {
             if (!plans.askExample || !turn.onAppCard) return W.noExample
-            return await plans.askExample({ companyId, conversationId: turn.conversationId, host: input.host, test: input.test, onAppCard: turn.onAppCard })
+            // The turn's signal: stopping or closing the consultation ends the wait at once (never a 10-minute 「使用中」).
+            return await plans.askExample({ companyId, conversationId: turn.conversationId, host: input.host, test: input.test, onAppCard: turn.onAppCard, ...(turn.signal ? { signal: turn.signal } : {}) })
           }
           case 'delete': {
             const a = await plans.remove(companyId, input.draft)

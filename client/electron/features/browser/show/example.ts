@@ -4,8 +4,10 @@
 //     and this PC's key, as the write gate reads them) and draws the card. Then the AI's call **waits** for the member: it
 //     is answered when the example was sent (with the member's own draft the server made from it), dropped, or after
 //     `waitMs` — so the AI goes straight on to the draft, and nobody has to say 「送りました」.
-//   - `browserShow:example`: the card's presses, from the window showing that consultation (or the main window) only:
-//     the member's recording in this company, the same one Settings shows (features/browser/recording.ts).
+//   - `browserShow:example`: the card's presses, from the window showing that consultation (or the main window) only.
+//     That window may start, stop, edit, send or discard the member's recording in this company — the same one Settings
+//     shows (features/browser/recording.ts) — as Settings may. A recording's end answers only the ask whose card started
+//     it (`startedBy`); stopping or closing the consultation ends its wait (the turn's signal).
 // The AI has no path to the presses: its tool only draws the card and waits.
 // Part of the browser show/ module (ブラウザの「初回の見本から2周目の自動まで」): the one place this flow lives in main.
 import { BROWSER_DEVICE_HEADER } from '../../../../../shared/core/browser-device'
@@ -52,6 +54,8 @@ export function createShowExample(deps: ShowExampleDeps) {
   const waiting = new Map<string, { cardId: string; done: (o: BrowserRecordingSettled) => void }>()
   /** Each company's recordings that ended as sent, counted: a press of ［送る］ claims 「送りました」 only when one ended so. */
   const sentCount = new Map<string, number>()
+  /** Which card started the company's recording now under way (a start from Settings: none). Its end answers that card's ask only. */
+  const startedBy = new Map<string, string>()
 
   async function readiness(companyId: string, host: string): Promise<Answer<BrowserReadinessView>> {
     const base = deps.baseUrl().replace(/\/+$/, '')
@@ -73,19 +77,25 @@ export function createShowExample(deps: ShowExampleDeps) {
 
   return {
     /** The AI's `ask_example`: the card, then the wait for the member. */
-    async offer(input: { companyId: string; conversationId: string | null; host: string; test: ShowExampleTest; onAppCard: AppCardSink }): Promise<string> {
+    async offer(input: { companyId: string; conversationId: string | null; host: string; test: ShowExampleTest; onAppCard: AppCardSink; signal?: AbortSignal }): Promise<string> {
       const host = input.host.toLowerCase()
       if (!deps.sites(input.companyId).includes(host)) return SHOW_EXAMPLE_AI_WORDS.notASite(host)
+      if (input.signal?.aborted) return SHOW_EXAMPLE_AI_WORDS.waiting
       if (waiting.has(input.companyId) || deps.recordings.view(input.companyId).state !== 'none') return SHOW_EXAMPLE_AI_WORDS.busy
       // Reserved before anything is awaited: a second ask meanwhile (another consultation) is told busy.
       const cardId = deps.newId()
       const settled = new Promise<BrowserRecordingSettled | null>(resolve => {
         let timer: ReturnType<typeof setTimeout> | null = null
+        let stopped: (() => void) | null = null
         const done = (o: BrowserRecordingSettled | null) => {
           if (timer) clearTimeout(timer)
+          if (stopped) input.signal?.removeEventListener('abort', stopped)
           if (waiting.get(input.companyId)?.done === done) waiting.delete(input.companyId)
           resolve(o)
         }
+        // The consultation stopped or closed: the wait ends now (the card stays; what it sends lands as a draft).
+        stopped = () => done(null)
+        input.signal?.addEventListener('abort', stopped, { once: true })
         timer = setTimeout(() => done(null), waitMs)
         waiting.set(input.companyId, { cardId, done })
       })
@@ -103,7 +113,11 @@ export function createShowExample(deps: ShowExampleDeps) {
     /** The recorder's `settled` (features/browser/recording.ts): answers the AI's waiting call, if any. */
     settled(companyId: string, outcome: BrowserRecordingSettled): void {
       if (outcome.kind === 'sent') sentCount.set(companyId, (sentCount.get(companyId) ?? 0) + 1)
-      waiting.get(companyId)?.done(outcome)
+      const by = startedBy.get(companyId)
+      startedBy.delete(companyId)
+      // Only the ask whose card started this recording: a left-over card's recording never answers a newer ask.
+      const w = waiting.get(companyId)
+      if (w && by === w.cardId) w.done(outcome)
     },
 
     /** A press on the card. */
@@ -113,7 +127,11 @@ export function createShowExample(deps: ShowExampleDeps) {
       const rec = deps.recordings
       switch (c.kind) {
         case 'get': return { ok: true, view: rec.view(companyId) }
-        case 'start': return rec.start(companyId, c.host)
+        case 'start': {
+          const r = await rec.start(companyId, c.host)
+          if (r.ok && r.view.state !== 'none') startedBy.set(companyId, c.cardId)
+          return r
+        }
         case 'stop': return rec.stop(companyId)
         case 'edit': return rec.edit(companyId, c.change)
         case 'send': {
@@ -125,11 +143,12 @@ export function createShowExample(deps: ShowExampleDeps) {
         }
         case 'discard': return rec.discard(companyId)
         case 'decline': {
-          // Only while nothing is being recorded: a recording under way ends with its own ［捨てる］.
+          // Only while nothing is being recorded: a recording under way ends with its own ［やめる］ (the card is told so).
           const view = rec.view(companyId)
+          if (view.state !== 'none') return { ok: false, message: W.stillRecording }
           // Only this card's own wait: a card left from an earlier ask never ends a newer consultation's.
           const w = waiting.get(companyId)
-          if (view.state === 'none' && w && w.cardId === c.cardId) w.done({ kind: 'dropped' })
+          if (w && w.cardId === c.cardId) w.done({ kind: 'dropped' })
           return { ok: true, view }
         }
       }

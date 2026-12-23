@@ -71,7 +71,7 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
       {ended && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${ended === 'sent' ? STATE_BOX.ok : STATE_BOX.plain}`}>{ended === 'sent' ? W.sentAi : W.dropped}</div>}
       {!ended && state === 'none' && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'start', host: card.host })}>{W.start}</Button>
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'start', host: card.host, cardId: card.id })}>{W.start}</Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'decline', cardId: card.id }, () => setEnded('dropped'))}>{W.discard}</Button>
         </div>
       )}

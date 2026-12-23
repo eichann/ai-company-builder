@@ -23,7 +23,7 @@ test('show, check and send inside the consultation; each press carries this cons
   await expect(card.getByRole('status')).toHaveText('送りました。AI が手順にまとめています。')
   await expect(presses).toHaveText([
     'co-preview conv-preview {"kind":"get"}',
-    'co-preview conv-preview {"kind":"start","host":"shop.example.test"}',
+    'co-preview conv-preview {"kind":"start","host":"shop.example.test","cardId":"1"}',
     'co-preview conv-preview {"kind":"stop"}',
     'co-preview conv-preview {"kind":"edit","change":{"kind":"line","id":2}}',
     'co-preview conv-preview {"kind":"send"}',

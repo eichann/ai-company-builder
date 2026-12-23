@@ -62,7 +62,8 @@ export const SHOW_EXAMPLE_CARD = appCardKind({ partType: SHOW_EXAMPLE_PART_TYPE,
 /** The card's one channel to main (`browserShow:example`): the member's recording in this company, as Settings has it. */
 export type ShowExampleCall =
   | { kind: 'get' }
-  | { kind: 'start'; host: string }
+  /** The card's id goes with it: the recording it starts answers that card's ask only. */
+  | { kind: 'start'; host: string; cardId: string }
   | { kind: 'stop' }
   | { kind: 'edit'; change: BrowserRecordingEdit }
   | { kind: 'send' }
@@ -76,7 +77,7 @@ export function readShowExampleCall(v: unknown): ShowExampleCall | null {
   switch (c.kind) {
     case 'get': case 'stop': case 'send': case 'discard': return { kind: c.kind }
     case 'decline': return str(c.cardId, 200) ? { kind: 'decline', cardId: c.cardId } : null
-    case 'start': return typeof c.host === 'string' && HOST_RE.test(c.host) ? { kind: 'start', host: c.host } : null
+    case 'start': return typeof c.host === 'string' && HOST_RE.test(c.host) && str(c.cardId, 200) ? { kind: 'start', host: c.host, cardId: c.cardId } : null
     case 'edit': return c.change && typeof c.change === 'object' ? { kind: 'edit', change: c.change as BrowserRecordingEdit } : null
     default: return null
   }
@@ -99,5 +100,6 @@ export const SHOW_EXAMPLE_WORDS = Object.freeze({
   sentAi: '送りました。AI が手順にまとめています。',
   dropped: 'やめました（何も送っていません）。',
   failed: '進められませんでした。少し待ってから、もう一度押してください。',
+  stillRecording: '見せている途中の記録があります。［見せ終わった］か［やめる］で終わらせてから、もう一度押してください。',
   gone: '見せた記録が、もう残っていません（窓を閉じたか、捨てたため）。もう一度［窓を開いて見せる］から始めてください。',
 })

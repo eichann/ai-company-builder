@@ -142,6 +142,8 @@ interface Session {
   content: BrowserRecordingContent | null
   message: string | null
   sending: boolean
+  /** Ended while its send was in flight: settled with what the server answered, once the send returns. */
+  settleAfterSend?: boolean
 }
 
 /** HMAC-SHA256 under 32 random bytes made now: only this recording's symbols come from it. */
@@ -164,7 +166,9 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
   const discard = (s: Session, note: string | null, outcome: BrowserRecordingSettled = { kind: 'dropped' }) => {
     if (sessions.get(keyOf(s.userId, s.companyId)) === s) {
       sessions.delete(keyOf(s.userId, s.companyId))
-      deps.settled?.(s.companyId, outcome)
+      // Mid-send the server may already have taken it: the send's return says which (never 「捨てた」 for a sent one).
+      if (s.sending) s.settleAfterSend = true
+      else deps.settled?.(s.companyId, outcome)
     }
     if (note) notes.set(keyOf(s.userId, s.companyId), note)
     void s.surface?.stop().catch(() => {})
@@ -272,8 +276,14 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       s.sending = true
       s.message = null
       let result: BrowserRecordingSendAnswer
-      try { result = await deps.api.send(companyId, { domain: s.host, content: s.content }) } finally { s.sending = false }
-      if (current(companyId) !== s) return answer(companyId)
+      try { result = await deps.api.send(companyId, { domain: s.host, content: s.content }) } catch { result = { kind: 'no-answer' } } finally { s.sending = false }
+      if (current(companyId) !== s) {
+        if (s.settleAfterSend) {
+          s.settleAfterSend = false
+          deps.settled?.(s.companyId, result.kind === 'ok' ? { kind: 'sent', draftId: result.draft?.draftId ?? null } : { kind: 'dropped' })
+        }
+        return answer(companyId)
+      }
       if (result.kind === 'ok') {
         discard(s, !result.draft ? W.sent : result.draft.made ? W.sentWithDraft : result.draft.note ? W.sentWithoutDraft(result.draft.note) : W.sent,
           { kind: 'sent', draftId: result.draft?.draftId ?? null })
