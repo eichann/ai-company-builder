@@ -118,4 +118,17 @@ if (uncoveredContracts.length > 0) {
   failed = true
   console.error(`::error::changed-areas.sh: area 'kit' does not list plugin contract / bridge files; a PR changing them would skip the required "Plugin kit" check. Add them to KIT:\n  ${uncoveredContracts.join('\n  ')}`)
 }
+// A draft pull request's run checks nothing: changed-areas.sh says so (`draft=true`, every area false), and the
+// Merge gate fails on it, so a PR cannot be merged on a draft's green run. A ready one is not a draft.
+const areasOf = draft => Object.fromEntries(execFileSync('bash', ['.github/scripts/changed-areas.sh', 'pull_request', 'main'], {
+  cwd: root, encoding: 'utf-8', env: { ...process.env, PR_DRAFT: draft, GITHUB_OUTPUT: '' }, stdio: ['ignore', 'pipe', 'ignore'],
+}).split('\n').filter(l => /^[a-z]+=(true|false)$/.test(l)).map(l => l.split('=')))
+const asDraft = areasOf('true')
+const asReady = areasOf('false')
+const draftWrong = asDraft.draft !== 'true' || Object.entries(asDraft).some(([k, v]) => k !== 'draft' && v !== 'false') || asReady.draft !== 'false'
+console.log(`draft: ${asDraft.draft} (areas all false: ${Object.entries(asDraft).every(([k, v]) => k === 'draft' || v === 'false')}); ready: ${asReady.draft}`)
+if (draftWrong) {
+  failed = true
+  console.error('::error::changed-areas.sh: a draft pull request must answer draft=true with every area false, and a ready one draft=false (the Merge gate reads it)')
+}
 process.exit(failed ? 1 : 0)
