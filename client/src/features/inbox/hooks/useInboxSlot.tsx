@@ -416,7 +416,8 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
     </section>
   )
 
-  const dialog = okWaiversOpen && renderOkWaivers ? renderOkWaivers(() => setOkWaiversOpen(false)) : settings && <NoticeSettingsDialog kinds={settings.kinds} error={settings.error} features={features} fullAccess={settings.fullAccess ?? null} onSwitch={(k, on) => { void switchKind(k, on) }} onClose={() => setSettings(null)} />
+  const dialog = okWaiversOpen && renderOkWaivers ? renderOkWaivers(() => setOkWaiversOpen(false)) : settings && <NoticeSettingsDialog kinds={settings.kinds} error={settings.error} features={features} fullAccess={settings.fullAccess ?? null} onSwitch={(k, on) => { void switchKind(k, on) }} onClose={() => setSettings(null)}
+    {...(renderOkWaivers ? { onOkWaivers: () => { setSettings(null); setOkWaiversOpen(true) } } : {})} />
   const heading = noticesOnly
     // No 「すべて確認した」 (memo 58): what is shown is seen, so there is nothing to clear by hand.
     ? <InboxChips filter={lookFilter} seenCount={view.counts.seen} onFilter={chooseFilter} onSettings={() => { void openSettings() }} only={NOTICE_FILTERS} />

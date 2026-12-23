@@ -408,6 +408,9 @@ describe('「OK を省く」 ②: asked after the OK, taken back by its giver, s
     db.prepare('UPDATE ok_waivers SET rule_hash = ? WHERE id = ?').run('sha256:other', w.id)
     const { migrateOkWaivers } = await import('../../src/db/schema/ok-waivers')
     migrateOkWaivers(db)
+    // Before the clock ends it, narrowing it from the list does not renew it under the new rule.
+    expect(okw.grantBody(manager, { type: 'deal', rule: 'discount_ok', range: [{ field: 'discount', op: 'lte', value: 17 }], perDay: 3, how: 'list' }))
+      .toMatchObject({ ok: false, body: { code: 'OK_WAIVER_NOT_FOUND' } })
     okw.sweep(CO)
     expect(liveOf()).toMatchObject({ id: w.id, end_reason: 'rule_changed' })
     expect(okw.noticeText(manager, `ok_waiver:stopped:${w.id}`)).toMatch(/業務「.+」が新しくなったので、OK を省くのをやめました/)

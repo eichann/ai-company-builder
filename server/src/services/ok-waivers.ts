@@ -361,7 +361,8 @@ export function createOkWaiverService(deps: OkWaiverDeps) {
         // From the list: only narrowing the giver's own waiver in force (never wider, never more a day).
         const mine = companyData.forCompany(member.companyId).okWaivers.live(g.type, g.rule).find(w => w.grantedBy === member.userId)
         const before = mine ? waiverRange(mine) : null
-        if (!mine || !before) return refuse('not-found', OK_WAIVER_REFUSALS.notFound.error, { code: OK_WAIVER_REFUSALS.notFound.code })
+        // One whose rule or plugin changed (before the clock ended it) is never renewed here: that needs a fresh consent.
+        if (!mine || !before || lapse(member.companyId, mine)) return refuse('not-found', OK_WAIVER_REFUSALS.notFound.error, { code: OK_WAIVER_REFUSALS.notFound.code })
         if (!rangeWithin(g.range, { skippable: { upTo: before, perDay: mine.perDay } }) || g.perDay > mine.perDay) {
           return refuse('bad-request', OK_WAIVER_REFUSALS.outOfRange.error, { code: OK_WAIVER_REFUSALS.outOfRange.code })
         }
