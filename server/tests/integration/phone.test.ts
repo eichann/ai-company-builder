@@ -155,6 +155,7 @@ class FakeEl {
   append(...xs: Array<FakeEl | string>) { for (const x of xs) { const c = typeof x === 'string' ? Object.assign(new FakeEl('#text'), { textContent: x }) : x; c.parent = this; this.children.push(c) } }
   replaceChildren(...xs: FakeEl[]) { this.children = []; this.append(...xs) }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this) }
+  after(x: FakeEl) { const p = this.parent!; x.remove(); p.children.splice(p.children.indexOf(this) + 1, 0, x); x.parent = p }
   setAttribute(k: string, v: string) { this.attrs[k] = v }
   addEventListener(k: string, f: (e: unknown) => unknown) { (this.listeners[k] ??= []).push(f) }
   querySelector() { return null }
@@ -164,9 +165,12 @@ class FakeEl {
   async click() { for (const f of this.listeners.click ?? []) await f({}) }
 }
 
-async function runPage(answers: (path: string, body: Json) => Json) {
+async function runPage(answers: (path: string, body: Json) => Json, start: Json = { places: ['cloud'], reason: null, text: '', work: null }) {
   const ids: Record<string, FakeEl> = {}
-  for (const id of ['notice', 'company', 'ask', 'reload', 'works', 'checks', 'approvals', 'words', 'done-when', 'due', 'ask-start', 'ask-submit']) ids[id] = new FakeEl('x', id)
+  for (const id of ['notice', 'company', 'ask', 'reload', 'works', 'checks', 'approvals', 'words', 'done-when', 'due', 'ask-start', 'ask-submit', 'ask-section', 'checks-section', 'approvals-section']) ids[id] = new FakeEl('x', id)
+  // The page's order (index.html): the notice, the form to ask for work, the works, the checks, the requests to approve.
+  const main = new FakeEl('main')
+  main.append(ids.notice, ids['ask-section'], ids['checks-section'], ids['approvals-section'])
   const calls: Array<{ path: string; method: string; body: Json; credentials: string; headers: Record<string, string> }> = []
   const document = { getElementById: (id: string) => ids[id], createElement: (t: string) => new FakeEl(t), createTextNode: (t: string) => Object.assign(new FakeEl('#text'), { textContent: t }) }
   const window = {
@@ -179,13 +183,13 @@ async function runPage(answers: (path: string, body: Json) => Json) {
       const answer = answers(path, body)
       // An answer `{ refused: {...} }` is the server's refusal body.
       if (answer && typeof answer === 'object' && 'refused' in answer) return { status: 409, ok: false, json: async () => ({ success: false, ...answer.refused }) }
-      return { status: 200, ok: true, json: async () => ({ success: true, data: answers(path, body) ?? (path.endsWith('/me/work-start') ? { places: ['cloud'], reason: null, text: '', work: null } : null) }) }
+      return { status: 200, ok: true, json: async () => ({ success: true, data: answers(path, body) ?? (path.endsWith('/me/work-start') ? start : null) }) }
     },
   }
   new Function('document', 'window', PAGE_JS)(document, window)
   for (let i = 0; i < 20; i++) await Promise.resolve()
   await new Promise(r => setTimeout(r, 10))
-  return { ids, calls }
+  return { ids, calls, main }
 }
 
 describe('スマホのページは、サーバーが今始められると言った場所だけを出す', () => {
@@ -327,6 +331,41 @@ describe('承認は、本人がスマホのページで押す人の操作で、�
     card.all().find(e => e.tag === 'textarea')!.value = '予算の範囲内のため'
     await card.all().find(e => e.tag === 'button' && e.textContent === '承認する')!.click()
     expect(ids.notice.textContent).toBe('このお願いは、OK が要る理由を確かめてから押すものです。PC の ACB アプリで承認してください。')
+  })
+
+  it('理由の欄には、お願いの下書きが最初から入り、直さずに1回押せば承認できる（下書きが無ければ空のまま）', async () => {
+    for (const [card, filled, hint] of [
+      [{ ...APPROVAL, proposedReason: '予算の範囲内です', requestedByAi: true }, '予算の範囲内です', 'AI の下書きが入っています。直せます'],
+      [{ ...APPROVAL, proposedReason: '先方と合意済みです', requestedByAi: false }, '先方と合意済みです', 'お願いした人の下書きが入っています。直せます'],
+      [{ ...APPROVAL, proposedReason: null }, '', null],
+    ] as const) {
+      const { ids, calls } = await runPage(path => (path.endsWith('/approvals/ap-1') ? { approval: card } : answers(path)))
+      const li = ids.approvals.children[0]
+      await li.all().find(e => e.tag === 'button' && e.textContent === '中身を見て決める')!.click()
+      expect(li.all().find(e => e.tag === 'textarea')!.value).toBe(filled)
+      if (hint) expect(li.text()).toContain(hint)
+      else expect(li.text()).not.toContain('下書きが入っています')
+      await li.all().find(e => e.tag === 'button' && e.textContent === '承認する')!.click()
+      expect(calls.find(c => c.path.endsWith('/approve'))!.body).toEqual({ hash: 'sha256:abc', reason: filled })
+    }
+  })
+
+  it('承認のお願いがあるときは、頼む欄より上に出る（無いときは今までどおり最後）', async () => {
+    const order = (main: FakeEl) => main.children.map(c => c.id)
+    const some = await runPage(answers)
+    expect(order(some.main)).toEqual(['notice', 'approvals-section', 'ask-section', 'checks-section'])
+    const none = await runPage(path => (path.endsWith('/approvals?scope=to-me&state=pending') ? { approvals: [] } : answers(path)))
+    expect(order(none.main)).toEqual(['notice', 'ask-section', 'checks-section', 'approvals-section'])
+  })
+
+  it('仕事を任せられない会社（サーバーが仕事を受けない）では、頼む欄そのものを出さない。本人が直せる理由のときは理由を言って残す', async () => {
+    const off = await runPage(answers, { places: [], reason: 'NOT_OFFERED', text: 'この会社では、まだ仕事を任せられません。', work: null })
+    expect(off.ids['ask-section'].hidden).toBe(true)
+    const notConnected = await runPage(answers, { places: [], reason: 'NOT_CONNECTED', text: 'つなぎ方を確かめてください。', work: null })
+    expect(notConnected.ids['ask-section'].hidden).toBe(false)
+    expect(notConnected.ids['ask-start'].textContent).toBe('つなぎ方を確かめてください。')
+    const on = await runPage(answers)
+    expect(on.ids['ask-section'].hidden).toBe(false)
   })
 
   it('ページは承認や送信を自分の口の操作として持たず、AI の通行証も HTML も使わない', () => {
