@@ -13,12 +13,16 @@
 //                         (`outside.page`, an op no screen may send) and opens it in the browser through the guard of
 //                         every outside link (external-url.ts), https only. The URL holds the outside id and account:
 //                         it never leaves main and is never logged.
+//   plugins:makeDocument  a screen's documents.make: main asks the server for the page filled from the record
+//                         (`compute.document`) and keeps it in the member's own 今日のフォルダ.
 
 import { COMPANY_ID_RE } from '../../../../shared/core/plugin-declaration-rules'
 import type { PluginBridgeRequest } from '../../../../shared/types/plugin-bridge'
+import type { FilledDocument } from '../../../../shared/types/plugin-bridge-answers'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
 import { isRecordId } from '../../../../shared/types/plugin-bridge-args'
-import { BRIDGE_ERROR, parseBridgeCall, type BridgeDocumentsReadArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, parseBridgeCall, type BridgeDocumentsReadArgs, type PluginBridgeAnswer, type PluginDocumentMade } from '../../../shared/plugin-bridge-ops'
+import type { ReplyPageSaveResult } from '../../../shared/reply-pages'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { safeLog, type SafeLog, logAnswerCode } from '../../app-log'
 
@@ -43,6 +47,8 @@ export interface PluginBridgeDeps {
   runs?: (companyId: string, plugin: PluginPackageRef, op: string, args: Record<string, unknown>, pressed: boolean) => Promise<PluginBridgeAnswer> | null
   /** A screen's `documents.read` (documents.ts): main reads the file on this PC, only one the server lists. */
   documents?: (companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsReadArgs) => Promise<PluginBridgeAnswer>
+  /** Keeps a made document in the member's 今日のフォルダ, never over another file (reply-pages/ipc.ts `createPageSaver`). */
+  savePage?: (rootPath: unknown, todayFolder: unknown, title: string, html: string) => Promise<ReplyPageSaveResult>
 }
 
 /** A screen opens at most one outside page this often: browser tabs are the person's, not the screen's to fill. */
@@ -53,7 +59,7 @@ export const OUTSIDE_ANSWER_MS = 10_000
 const OFFLINE_TEXT = 'サーバーにつながっていません。つながってから、もう一度お試しください。'
 const NOT_AVAILABLE_TEXT = 'この画面は、いまは使えません。'
 
-const refuse = (code: string, message: string): PluginBridgeAnswer => ({ ok: false, error: { code, message } })
+const refuse = (code: string, message: string): Extract<PluginBridgeAnswer, { ok: false }> => ({ ok: false, error: { code, message } })
 const NO_PAGE_TEXT = 'この記録は、つなぎ先の画面では開けません。'
 const TOO_SOON_TEXT = '少し待ってから、もう一度お試しください。'
 
@@ -132,6 +138,22 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
       return relay(companyId, pkg, call.op, call.args, { pressed })
     },
 
+    /** A screen's `documents.make`: the page the server filled from the record, kept as it came in the member's 今日のフォルダ. */
+    async makeDocument(companyId: unknown, plugin: unknown, args: unknown, rootPath: unknown, todayFolder: unknown): Promise<PluginDocumentMade> {
+      if (typeof companyId !== 'string' || !COMPANY_ID_RE.test(companyId)) return refuse(BRIDGE_ERROR.badRequest, 'company')
+      const ref = plugin as Partial<PluginPackageRef> | null
+      if (!ref || typeof ref.id !== 'string' || typeof ref.version !== 'string') return refuse(BRIDGE_ERROR.badRequest, 'plugin')
+      const parsed = parseBridgeCall('documents.make', args)
+      if (!parsed.ok || parsed.value.op !== 'documents.make') return refuse(BRIDGE_ERROR.badRequest, 'args')
+      if (!deps.savePage) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
+      const answer = await relay(companyId, { id: ref.id, version: ref.version }, 'compute.document', { ...parsed.value.args })
+      if (!answer.ok) return answer
+      const page = answer.data as Partial<FilledDocument> | null
+      if (typeof page?.html !== 'string' || typeof page.name !== 'string') return refuse(BRIDGE_ERROR.failed, '資料を作れませんでした。もう一度お試しください。')
+      const saved = await deps.savePage(rootPath, todayFolder, page.name, page.html)
+      return saved.success ? { ok: true, data: { path: saved.path, name: saved.name } } : refuse(BRIDGE_ERROR.failed, saved.error)
+    },
+
     /** A screen's ［外で開く］: the record's page on its outside service, asked and opened here; the answer holds no URL. */
     async openOutside(companyId: unknown, plugin: unknown, recordId: unknown): Promise<PluginBridgeAnswer> {
       if (typeof companyId !== 'string' || !COMPANY_ID_RE.test(companyId)) return refuse(BRIDGE_ERROR.badRequest, 'company')
@@ -179,6 +201,10 @@ export function registerPluginBridgeIpc(ipc: IpcRegistrar, deps: PluginBridgeDep
   ipc.handle('plugins:openOutside', (event, companyId, plugin, recordId) => {
     if (!deps.isMainWindow(event.sender.id)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
     return api.openOutside(companyId, plugin, recordId)
+  })
+  ipc.handle('plugins:makeDocument', (event, companyId, plugin, args, rootPath, todayFolder) => {
+    if (!deps.isMainWindow(event.sender.id)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
+    return api.makeDocument(companyId, plugin, args, rootPath, todayFolder)
   })
   return api
 }

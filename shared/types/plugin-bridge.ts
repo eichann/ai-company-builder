@@ -66,6 +66,8 @@ const BRIDGE_4_OK = ['records.ok_needed', 'records.request_ok', 'records.ok_stat
 const BRIDGE_4_MAILS = ['records.mails'] as const
 /** Bridge 4: the outside service's own page of a record (the server builds the URL, the app opens it). */
 const BRIDGE_4_OUTSIDE = ['outside.page'] as const
+/** Bridge 4: one of the plugin's `documents` filled from a record. A screen asks the app's `documents.make`, which keeps it on the PC. */
+const BRIDGE_4_DOCUMENT = ['compute.document'] as const
 /** Each topic of the release is its own list above and one line here, in the order the registry lists them (operations-contract.test.ts). */
 export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_AROUND,
@@ -77,6 +79,7 @@ export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_OK,
   ...BRIDGE_4_MAILS,
   ...BRIDGE_4_OUTSIDE,
+  ...BRIDGE_4_DOCUMENT,
 ] as const
 /**
  * The app's own part (`ui.app`) a screen needs to call `runs.*`: an app of that part holds the run and answers the screen
@@ -161,7 +164,7 @@ export interface PluginBridgeRequest {
    *   done, as when what a function read changed since; the same is kept with what was changed, made or asked.
    *
    * Bridge 4 (a screen declaring `ui.bridge: 4`):
-   * - `records.made_files`: `{ recordId }` (a record of the plugin's types) — the files the newest open やること of the person's run
+   * - `records.made_files`: `{ recordId }` (a record of the plugin's types) — the files the newest やること (open or done) of the person's run
    *   of **this plugin's** step on that record links in the person's own `.personal/`; answer `{ files: [{ path }] }`
    *   (none when the person's run of the step has made nothing). Paths only: the app reads the files on the PC.
    */

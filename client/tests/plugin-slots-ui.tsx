@@ -34,11 +34,15 @@ import { FileLinkRow } from '../src/features/records/components/RecordRows'
 
 const COMPANY = 'co-preview'
 const ROOT = '/Users/me/会社'
+const TODAY = '営業部/.personal/inbox/日付別/2026/20261224'
 const REF = { id: 'slots-sample', version: '0.1.0' }
 const params = new URLSearchParams(location.search)
 const MANUAL = params.get('manual') === '1'
 const PREPARED = params.get('prepared') === '1'
 const DEAL = 'deal-manual00001'
+/** `&made=1`: the step's files are in the member's `.personal/` (the server calls each broken): one here, one gone, one nobody could look for. */
+const MADE = params.get('made') === '1'
+const MADE_FOLDER = '営業部/.personal/提案書'
 const STEP_TASK = 'task-manual000p1'
 // The manual's 法人営業 (labels from plugins.md's contract-2 example; the real package lives outside this repository).
 const MANUAL_MANIFEST = [
@@ -64,6 +68,10 @@ installElectronAPI({
     if (op === 'records.get') return { ok: true, data: { record: { id: 'program_plan-abc123', title: '春の特番' } } }
     return { ok: true, data: { total: 3, records: [] } }
   },
+  makePluginDocument: async (companyId, plugin, args, rootPath, todayFolder) => {
+    report(`make ${companyId} ${plugin.id}@${plugin.version} ${JSON.stringify(args)}`)
+    return { ok: true, data: { path: `${rootPath}/${todayFolder}/ページ/見積書_春の特番.html`, name: '見積書_春の特番.html' } }
+  },
   getRecordCard: async (_companyId, recordId) => (MANUAL ? {
     success: true,
     card: {
@@ -80,10 +88,15 @@ installElectronAPI({
   ...(MANUAL ? {
     listPersonSteps: async () => [{ pluginId: 'corporate-sales', step: 'prepare_proposal', label: '提案書を用意する' }],
     readStepContinuation: async () => (PREPARED ? { recordId: DEAL, pluginId: 'corporate-sales', step: 'prepare_proposal', label: '提案書を用意する', taskId: STEP_TASK } : null),
+    exists: async path => {
+      if (path === `${ROOT}/${MADE_FOLDER}/見られない.html`) throw new Error('could not look')
+      return path === `${ROOT}/${MADE_FOLDER}/ある.html`
+    },
     readStepDeliverables: async () => (PREPARED ? {
       taskId: STEP_TASK, title: '提案書の下書きを確かめる（A社 研修導入）', prepared: [],
       questions: '・研修の人数は、打ち合わせのメモの「30名」で作りました。合っているか確かめてください。\n・PDF にするには［続きをする］を押してください（自動では作れません）。',
-      files: [{ path: '営業部/提案書/A社_研修のご提案_下書き.html' }, { path: '営業部/提案書/A社_見積の案.md' }],
+      files: MADE ? ['ある.html', 'ない.html', '見られない.html'].map(n => ({ path: `${MADE_FOLDER}/${n}`, broken: true })).concat({ path: '営業部/消した.md', broken: true })
+        : [{ path: '営業部/提案書/A社_研修のご提案_下書き.html' }, { path: '営業部/提案書/A社_見積の案.md' }],
     } : null),
   } : {}),
 })
@@ -122,7 +135,7 @@ function Preview() {
   useCommandHandler('record.open', ({ recordId }) => report(`open record ${recordId}`))
   useCommandHandler('file.open', ({ path }) => report(`open file ${path}`))
   const plugins = pluginSlots({
-    companyId: COMPANY, rootPath: ROOT, plugins: screens, taskItems: TASKS, onFileAction: setFileAction,
+    companyId: COMPANY, rootPath: ROOT, todayFolder: () => TODAY, plugins: screens, taskItems: TASKS, onFileAction: setFileAction,
     frameUrl: src => src.replace('acb-plugin://', '/__plugin/'), at,
   })
   const openAt = (recordId: string, companyId = COMPANY) => {
@@ -154,7 +167,7 @@ function Preview() {
         {MANUAL && <div data-testid="deal-top">
           <PersonStepButtons companyId={COMPANY} rootPath={ROOT} recordId={DEAL} />
           <ContinueStepButton companyId={COMPANY} rootPath={ROOT} recordId={DEAL} />
-          <StepDeliverables companyId={COMPANY} recordId={DEAL} renderPrepared={() => null} renderFile={f => <FileLinkRow rootPath={ROOT} path={f.path} broken={f.broken} />} />
+          <StepDeliverables companyId={COMPANY} rootPath={ROOT} recordId={DEAL} renderPrepared={() => null} renderFile={f => <FileLinkRow rootPath={ROOT} path={f.path} broken={f.broken} />} />
         </div>}
         <RecordCard companyId={COMPANY} rootPath={ROOT} recordId={MANUAL ? DEAL : 'program_plan-abc123'} renderSections={plugins.renderSections} />
         <button type="button" className="m-4 rounded border px-2 py-1 text-xs" onClick={() => openAt('program_plan-abc123')}>受け箱から記録つきで開く</button>

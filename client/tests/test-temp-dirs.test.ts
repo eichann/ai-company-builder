@@ -108,6 +108,18 @@ test('a child still writing in the folder is stopped before the folder goes', as
   assert.equal(fs.existsSync(dir), false, 'and nothing wrote the folder back')
 })
 
+/** A child run's failing tests first (each `not ok` with its error block): the tail alone may not reach them. */
+function failedTests(stdout: string): string {
+  const lines = stdout.split('\n')
+  const out: string[] = []
+  lines.forEach((line, i) => {
+    if (!/^\s*not ok /.test(line)) return
+    const end = lines.findIndex((l, j) => j > i && /^\s*\.\.\.\s*$/.test(l))
+    out.push(...lines.slice(i, end < 0 ? i + 30 : end + 1))
+  })
+  return out.length > 0 ? `failing:\n${out.join('\n').slice(0, 6000)}\n` : ''
+}
+
 test('the test files that left the most behind (kept logins, the document player) leave no temp folder', () => {
   const tmp = fs.realpathSync(makeTempDir('acb-temp-dirs-run-'))
   // Not as a child of this test runner (NODE_TEST_CONTEXT would make it report here instead of running on its own).
@@ -115,7 +127,7 @@ test('the test files that left the most behind (kept logins, the document player
   delete env.NODE_TEST_CONTEXT
   for (const file of ['tests/browser-kept-logins.test.ts', 'tests/doc-player.test.ts']) {
     const run = spawnSync(process.execPath, ['--import', 'tsx', '--test', file], { cwd: clientDir, env: { ...env, TMPDIR: tmp, TMP: tmp, TEMP: tmp }, encoding: 'utf8', timeout: 240_000 })
-    assert.equal(run.status, 0, `${file} passed:\n${run.stdout.slice(-2000)}\n${run.stderr.slice(-2000)}`)
+    assert.equal(run.status, 0, `${file} passed:\n${failedTests(run.stdout)}\n${run.stdout.slice(-2000)}\n${run.stderr.slice(-2000)}`)
     assert.match(run.stdout, /# pass [1-9]/, `${file} ran its tests`)
     assert.deepEqual(fs.readdirSync(tmp).filter(name => name.startsWith('acb-')), [], `${file} left nothing`)
   }

@@ -780,6 +780,20 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     expect(services.pluginSteps.madeFiles(member, deal, null)).toEqual({ taskId, files: [{ path: file }] })
     expect(services.pluginSteps.madeFiles(owner, deal, 'sample-sales')).toBeNull()
     expect(services.pluginSteps.madeFiles(member, deal, 'sample-flow')).toBeNull()
+    // Marked done, the document is still what the step made: the screen keeps it and starts nothing again.
+    const version = async (id: string) => (await services.records.get(member, id)).value.record.version as number
+    expect(await services.recordEngine.act(member, { kind: 'human' as const, source: 'app', conversationId: null, runId: null }, taskId, 'complete', { expectedVersion: await version(taskId) })).toMatchObject({ ok: true })
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toEqual({ taskId, files: [{ path: file }] })
+    expect(services.pluginSteps.madeFiles(owner, deal, 'sample-sales')).toBeNull()
+    // The newest made counts, though the older one was changed after it; a removed one does not.
+    db.prepare("UPDATE record_ledger SET at = '2026-01-01T00:00:00.000Z' WHERE company_id = ? AND record_id = ? AND version = 1").run(CO, taskId)
+    const newer = await makeIn('conv-screen-start')
+    db.prepare("UPDATE records SET updated_at = '2099-01-01T00:00:00.000Z' WHERE company_id = ? AND id = ?").run(CO, taskId)
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')?.taskId).toBe(newer)
+    setState(newer, 'dismissed')
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')?.taskId).toBe(taskId)
+    setState(taskId, 'cancelled')
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toBeNull()
   })
 
   it('「続きをする」 only where an automatic run prepared something: on the deal and on its やること, never for a consultation\'s', async () => {

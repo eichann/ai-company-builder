@@ -1341,12 +1341,12 @@ export const scenes: Scene[] = [
   },
   {
     id: 'task-ai-prepared',
-    about: 'AI が用意したもの at the top of the card: the thank-you mail draft, ［確かめて送る］ is the person\'s.',
+    about: 'AI が用意したもの at the top of the card: the thank-you mail draft, ［この内容で送る］ is the person\'s.',
     ...CARD,
     crop: { target: 'role=region[name="AI が用意したもの"]', padding: { x: 40, y: 16 } },
     annotations: [
       { marker: { target: 'role=region[name="AI が用意したもの"] >> text=AI が用意したもの', label: '1', at: 'right' } },
-      { box: 'role=button[name="確かめて送る"]' }, { marker: { target: 'role=button[name="確かめて送る"]', label: '2', at: 'below' } },
+      { box: 'role=button[name="この内容で送る"]' }, { marker: { target: 'role=button[name="この内容で送る"]', label: '2', at: 'below' } },
     ],
   },
   {
@@ -1824,13 +1824,13 @@ export const scenes: Scene[] = [
   // 30章: 山田さん's mails after the meeting with A社 (mail-draft-card-ui.html ?manual=1).
   {
     id: 'mail-draft-card',
-    about: 'The mail draft card: from, to with where each address came from, the whole body, ［確かめて送る］［直す］［捨てる］.',
+    about: 'The mail draft card: from, to with where each address came from, the whole body, ［この内容で送る］［直す］［捨てる］.',
     ...MAIL,
     crop: { target: THANKS_MAIL, padding: { x: 40, y: 16 } },
     annotations: [
       { marker: { target: `${THANKS_MAIL} >> role=list[name="宛先"]`, label: '1', at: 'right' } },
       { marker: { target: `${THANKS_MAIL} >> [aria-label="本文"]`, label: '2', at: 'left' } },
-      { box: `${THANKS_MAIL} >> role=button[name="確かめて送る"]` }, { marker: { target: `${THANKS_MAIL} >> role=button[name="確かめて送る"]`, label: '3', at: 'below' } },
+      { box: `${THANKS_MAIL} >> role=button[name="この内容で送る"]` }, { marker: { target: `${THANKS_MAIL} >> role=button[name="この内容で送る"]`, label: '3', at: 'below' } },
       { marker: { target: `${THANKS_MAIL} >> role=button[name="直す"]`, label: '4', at: 'below' } },
       { marker: { target: `${THANKS_MAIL} >> role=button[name="捨てる"]`, label: '5', at: 'below' } },
     ],
@@ -1850,14 +1850,12 @@ export const scenes: Scene[] = [
   },
   {
     id: 'mail-confirm',
-    about: 'After ［確かめて送る］: 「送る前に、もう一度確かめてください」, 「返事を待つ」, ［この内容で送る］.',
+    about: 'The last part of the draft card: 「返事を待つ」 and ［この内容で送る］, the one press that sends.',
     ...MAIL,
-    steps: [{ click: `${THANKS_MAIL} >> role=button[name="確かめて送る"]` }, { waitFor: 'role=button[name="この内容で送る"]' }],
     crop: { target: THANKS_MAIL, padding: { x: 40, y: 16 } },
     annotations: [
-      { marker: { target: 'text=送る前に、もう一度確かめてください', label: '1', at: 'left' } },
-      { marker: { target: 'text=/^返事を待つ（来なければ/', label: '2', at: 'left' } },
-      { box: 'role=button[name="この内容で送る"]' }, { marker: { target: 'role=button[name="この内容で送る"]', label: '3', at: 'below' } },
+      { marker: { target: 'text=/^返事を待つ（来なければ/', label: '1', at: 'left' } },
+      { box: `${THANKS_MAIL} >> role=button[name="この内容で送る"]` }, { marker: { target: `${THANKS_MAIL} >> role=button[name="この内容で送る"]`, label: '2', at: 'below' } },
     ],
   },
   {
@@ -1866,7 +1864,7 @@ export const scenes: Scene[] = [
     ...MAIL,
     crop: { target: FILES_MAIL, padding: { x: 40, y: 16 } },
     annotations: [
-      { marker: { target: `${FILES_MAIL} >> text=付いているファイル`, label: '1', at: 'left' } },
+      { marker: { target: `${FILES_MAIL} >> text="付いているファイル"`, label: '1', at: 'left' } },
       { box: 'role=button[name="提案書（A社様）.pdfを開いて確かめる"]' }, { marker: { target: 'role=button[name="提案書（A社様）.pdfを開いて確かめる"]', label: '2' } },
       { box: 'role=button[name="提案書（A社様）.pdfを外す"]' }, { marker: { target: 'role=button[name="提案書（A社様）.pdfを外す"]', label: '3' } },
     ],
@@ -1876,7 +1874,8 @@ export const scenes: Scene[] = [
     about: 'A second thank-you for the same meeting: who sent the first and when, 「それでも送る理由」, ［それでも送る］［送らない］.',
     ...MAIL,
     steps: [
-      { click: `${SECOND_MAIL} >> role=button[name="確かめて送る"]` },
+      // It counts a press only once it has been in view a moment.
+      { run: "document.querySelector('[role=group][aria-label=\"メール：打ち合わせのお礼（山田より）\"] [data-mail-send]').scrollIntoView({ block: 'nearest' })" },
       { click: `${SECOND_MAIL} >> role=button[name="この内容で送る"]` },
       { waitFor: 'role=group[name="先に送られたメール"]' },
     ],
@@ -1906,7 +1905,7 @@ export const scenes: Scene[] = [
     crop: { target: 'role=group[name="Slack の返事の下書き"]', padding: { x: 40, y: 16 } },
     annotations: [
       { marker: { target: 'text=元の Slack のスレッドに、あなたとして返します。', label: '1', at: 'left' } },
-      { box: 'role=group[name="Slack の返事の下書き"] >> role=button[name="確かめて送る"]' }, { marker: { target: 'role=group[name="Slack の返事の下書き"] >> role=button[name="確かめて送る"]', label: '2', at: 'below' } },
+      { box: 'role=group[name="Slack の返事の下書き"] >> role=button[name="この内容で送る"]' }, { marker: { target: 'role=group[name="Slack の返事の下書き"] >> role=button[name="この内容で送る"]', label: '2', at: 'below' } },
     ],
   },
   {

@@ -1,6 +1,7 @@
 import { FileText, LinkBreak, LockSimple } from '@phosphor-icons/react'
 import type { RecordViewSummary } from '../../../../shared/record-views'
-import { ONLY_YOU } from '../../../../shared/thing-words'
+import { isPersonalPath } from '../../../../../shared/core/records'
+import { NOT_FOUND_ON_THIS_PC, ONLY_YOU } from '../../../../shared/thing-words'
 import { runCommand } from '../../../shared/commands/commands'
 
 /**
@@ -41,7 +42,7 @@ export function FileLinkRow({ rootPath, path, broken }: { rootPath: string; path
     return (
       <div className="px-2 py-1 text-small text-gray-500 dark:text-zinc-400">
         <span className="flex items-center gap-1.5"><LinkBreak size={12} /><span className="truncate">{name}</span></span>
-        <span className="block text-caption font-normal">つながりが切れています</span>
+        <span className="block text-caption font-normal">{isPersonalPath(path) ? NOT_FOUND_ON_THIS_PC : 'つながりが切れています'}</span>
       </div>
     )
   }

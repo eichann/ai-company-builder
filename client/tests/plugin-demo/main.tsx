@@ -377,6 +377,8 @@ const api: Partial<ElectronAPI> = {
   callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown, pressed?: true) => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>, pressed === true)),
   // A screen's ［外で開く］: the demo has no outside service to open, so the app's fixed refusal (nothing opens, no error).
   openPluginOutside: async () => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: OUTSIDE_NOT_HERE_TEXT } }),
+  // A screen's documents.make: the demo has no folder to keep it in (the kit's preview shows the page).
+  makePluginDocument: async () => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: 'デモでは資料を作れません。' } }),
   getRecordCard: async (_c: string, recordId: string) => { const c = recordCard(recordId); return (c ? { success: true, card: c } : { success: false, error: '（デモ）見本にない記録です' }) as never },
   getTaskCard: async (_c, recordId) => {
     const base = recordCard(recordId)
@@ -593,18 +595,19 @@ async function askInChat(q: string) {
   input?.focus()
   input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }))
 }
-/** Press a button of the core's mail card in its dialog: 送る = ［確かめて送る］ then ［この内容で送る］ (the real confirmation). */
+/** Press a button of the core's mail card in its dialog: 送る = ［この内容で送る］ (the real card). */
 async function pressSheet(label: string): Promise<boolean> {
   const button = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent?.trim() === text && !b.disabled)
   if (label === 'やめる') { document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="閉じる"]')?.click(); return true }
   if (label === 'この下書きを捨てる') { const b = button('捨てる'); b?.click(); return !!b }
-  const first = button('確かめて送る')
-  if (!first) return false
-  first.click()
-  await until(() => !!button('この内容で送る'), 3000)
-  const second = button('この内容で送る')
-  second?.click()
-  return !!second
+  // The real button counts a press only once its mail has been on screen a moment (MailSendButton.tsx).
+  for (let i = 0; i < 30; i++) {
+    const send = button('この内容で送る')
+    if (i === 0) send?.scrollIntoView({ block: 'nearest' })
+    if (send && send.getAttribute('aria-disabled') !== 'true') { send.click(); return true }
+    await sleep(100)
+  }
+  return false
 }
 
 /** The steps whose recorded AI output was applied (each once), and what went wrong when it could not be. */

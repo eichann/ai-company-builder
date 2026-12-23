@@ -26,8 +26,8 @@ export interface CardLook { title: string; type: string; typeLabel: string; stat
 export function useTaskCard(companyId: string, recordId: string, onLoaded?: (look: CardLook) => void, rootPath?: string, knownVersion?: number) {
   const loadedRef = useLatestRef(onLoaded)
   const [result, show] = useShown(shownCards, companyId, recordId)
-  // Linked files inside a `.personal/` folder that are on this computer (the server never has them).
-  const [personalHere, setPersonalHere] = useState<ReadonlySet<string>>(new Set())
+  // Linked files inside a `.personal/` folder that are on this computer (the server never has them); null until looked for.
+  const [personalHere, setPersonalHere] = useState<ReadonlySet<string> | null>(null)
   // A company without the shared folder: the member's own PC files linked here that are on this computer.
   const [localHere, setLocalHere] = useState<ReadonlySet<string> | null>(null)
   const reload = useCallback(() => {

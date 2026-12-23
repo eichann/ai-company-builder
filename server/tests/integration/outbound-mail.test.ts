@@ -488,12 +488,12 @@ describe('outbound mail', () => {
     const now = (await person('m-sato', 'GET', `/outbound/${draft.id}`)).body.data.draft
     const r = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: now.hash })
     expect([r.status, r.body.code]).toEqual([409, 'RECIPIENTS_UNVERIFIABLE'])
-    expect(r.body.error).toBe('いまは宛先の出どころ（カレンダー・HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度「確かめて送る」を押してください。')
+    expect(r.body.error).toBe('いまは宛先の出どころ（カレンダー・HubSpot）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。')
     expect(sentCount()).toBe(0)
     expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: true })).ok).toBe(true)
   })
 
-  it('「確かめて送る」: the shown hash, sent once from the member\'s Gmail; the deal gets a 「やりとり」', async () => {
+  it('「この内容で送る」: the shown hash, sent once from the member\'s Gmail; the deal gets a 「やりとり」', async () => {
     // Suzuki is still in the calendar and in HubSpot.
     const now = (await person('m-sato', 'GET', `/outbound/${draft.id}`)).body.data.draft
     const r = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: now.hash })
@@ -556,7 +556,7 @@ describe('outbound mail', () => {
     const again = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash })
     expect([again.status, again.body.code]).toEqual([409, 'NOT_DRAFT'])
     expect(sentCount()).toBe(2)
-    // 「送られていなかった」 → back to draft (sending again is a new 確かめて送る).
+    // 「送られていなかった」 → back to draft (sending again is a new この内容で送る).
     const back = await person('m-sato', 'POST', `/outbound/${d.id}/resolve`, { sent: false })
     expect(back.status, back.text).toBe(200)
     expect(back.body.data.draft.state).toBe('draft')
@@ -1578,7 +1578,7 @@ describe('one send per source: what was already sent is shown, a reason lets it 
     expect(sentCount()).toBe(sent)
   })
 
-  it('two people pressing 「確かめて送る」 at the same moment: exactly one mail leaves', async () => {
+  it('two people pressing 「この内容で送る」 at the same moment: exactly one mail leaves', async () => {
     const m = meeting('同時に押した商談')
     const a = (await drafted(satoToken, { meetingId: m })).draft
     const b = (await drafted(tanakaToken, { meetingId: m })).draft

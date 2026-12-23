@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { test, expect, type Page } from '@playwright/test'
 import { pluginFrameCsp } from '../../shared/plugin-bridge'
 import { APP_UI_VERSION } from '../../shared/plugin-bridge-ops'
+import { NOT_FOUND_ON_THIS_PC } from '../../shared/thing-words'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'plugins', 'slots-sample')
@@ -49,6 +50,12 @@ test('the four slots show the plugin\'s screens where it declared them, and none
   await expect(sectionFrame.locator('#context')).toHaveText('{"slot":"record_section","recordId":"program_plan-abc123"}')
   await expect(sectionFrame.locator('#answer')).toHaveText('記録：春の特番')
   await expect(received).toContainText('main co-preview slots-sample@0.1.0 records.get {"recordId":"program_plan-abc123"}')
+
+  // Its button makes a document of the record: one press makes it in the member's 今日のフォルダ and opens it.
+  await sectionFrame.getByRole('button', { name: '見積書を作る' }).click()
+  await expect(sectionFrame.locator('#made')).toHaveText('作りました：見積書_春の特番.html')
+  await expect(received).toContainText('make co-preview slots-sample@0.1.0 {"recordId":"program_plan-abc123","document":"quote"}')
+  await expect(received).toContainText('open file /Users/me/会社/営業部/.personal/inbox/日付別/2026/20261224/ページ/見積書_春の特番.html')
 
   // ① The tab with the declared name, next to the core's; ② its peek on hover lists the member's
   // turn among items implementing `request` only, with the count on the tab.
@@ -125,5 +132,22 @@ test('a plugin that needs a later app keeps its places, each saying that the app
   await page.getByText('企画の資料にする').click()
   await expect(page.getByRole('dialog', { name: '企画の資料にする' })).toContainText(says)
   await expect(page.locator('iframe')).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+// What a step made lies in the member's `.personal/`, which is never synced: the server calls every such file broken. The
+// card asks the disk: there → a row that opens; gone → not found on this PC; nobody could look → nothing is claimed.
+// 「つながりが切れています」 is for a shared file the server says is gone.
+test('a file the AI made for the deal opens from its card; one looked for and gone is not on this PC, a shared one gone is broken', async ({ page }) => {
+  const state = await openPreview(page, 'plugin-slots', { manual: '1', prepared: '1', made: '1' })
+  const box = page.getByRole('region', { name: 'AI が用意したもの' })
+  await expect(box.getByText(`ない.html${NOT_FOUND_ON_THIS_PC}`)).toBeVisible()
+  await expect(box.getByText(NOT_FOUND_ON_THIS_PC)).toHaveCount(1)
+  await expect(box.getByText('消した.mdつながりが切れています')).toBeVisible()
+  await expect(box.getByText('つながりが切れています')).toHaveCount(1)
+  await expect(box.getByRole('button', { name: /^見られない\.html/ })).toBeVisible()
+  await box.getByRole('button', { name: /^ある\.html/ }).click()
+  await expect(page.getByRole('list', { name: '本体が受け取ったもの' })).toContainText('/営業部/.personal/提案書/ある.html')
+  await shot(page, 'made-files')
   expectNoPageErrors(state)
 })

@@ -147,7 +147,7 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
   }) : undefined
   // ACB's consult as the screen meets it (what it shows, the consult AI's tool results): nothing is asked in the preview.
   const consult = createConsultChannel({ now: () => Date.now() })
-  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions), consult, outsideLabel: loaded.outsideLabel, sha256: text => createHash('sha256').update(text, 'utf8').digest('hex'), ...(runs ? { runs } : {}) })
+  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions), pages: loaded.check.pkg.pages, consult, outsideLabel: loaded.outsideLabel, sha256: text => createHash('sha256').update(text, 'utf8').digest('hex'), ...(runs ? { runs } : {}) })
   const slots = slotsOf(loaded)
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   /** The sample's 「きょう」, before a screen's own scripts: a file under its folder, the only place its policy lets a script be. */
@@ -194,6 +194,10 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
       }
       if (req.method === 'GET' && url.pathname === '/__kit/state') {
         return json(res, { base: `${origin}${prefix}`, slots, viewer: bridge.viewer, people: loaded.data.people.map(p => ({ id: p.id, name: p.name })) })
+      }
+      if (req.method === 'GET' && url.pathname === '/__kit/document') {
+        res.writeHead(bridge.madePage === null ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:" })
+        return res.end(bridge.madePage ?? '<p>まだ作っていません。画面で資料を作るボタンを押してから、読み込み直してください。</p>')
       }
       if (req.method === 'GET' && url.pathname === '/__kit/log') return json(res, bridge.log)
       if (req.method === 'POST' && url.pathname === '/__kit/bridge') {
