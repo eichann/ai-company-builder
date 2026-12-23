@@ -18,7 +18,7 @@ import { browserQueryKeptExactly, browserRecordingProblem, type BrowserRecordedS
 import { parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../../shared/core/browser-skill'
 import { browserFrameMismatch } from '../../../shared/core/browser-frame-match'
 import {
-  BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftCoveredProblem, browserSkillDraftFrom, browserSkillDraftRecordingsKey, browserSkillDraftWriteMarks, type BrowserSkillDraft,
+  BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftRecordingsKey, browserSkillDraftWriteMarks, type BrowserSkillDraft,
 } from '../../../shared/core/browser-skill-draft'
 
 const LSTEP = 'manager.linestep.net'
@@ -553,6 +553,17 @@ describe('the draft\'s `body` (agent-browser.md "The run\'s promise": the fields
     const d = draftOf([recording(SHOP, [send(1, 'POST', '/api/a', { fields: null }), send(2, 'POST', '/api/b')])])
     expect(d.writes.map(w => w.marks.includes('body-unread'))).toEqual([true, false])
     expect(BROWSER_SKILL_DRAFT_WORDS.marks['body-unread']).toBe('送る欄は記録で読めませんでした。')
+  })
+
+  it('a write runs from a draft only as the person\'s send when the recordings named none of its fields: none sent, unread or masked (review of #1652)', () => {
+    const d = draftOf([recording(SHOP, [
+      send(1, 'POST', '/api/a'),
+      send(2, 'POST', '/api/b', { fields: null }),
+      send(3, 'POST', '/api/c', { fields: [{ name: 'items[{n}][id]', value: '値1', from: null }] }),
+      send(4, 'POST', '/api/d', { fields: [{ name: 'title', value: '値2', from: null }] }),
+    ])])
+    expect(d.declaration.writes.map(w => w.body ?? null)).toEqual([null, null, null, ['title']])
+    expect(browserSkillDraftFieldsUnknown(d.declaration, d.declaration)).toEqual([true, true, true, false])
   })
 
   it('the same recordings in any order are one key (one line of work for an admin\'s decision)', () => {

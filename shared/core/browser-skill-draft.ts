@@ -379,6 +379,16 @@ export function browserSkillDraftWriteMarks(draft: BrowserSkillDeclaration, base
 }
 
 /**
+ * Per write of `draft`: the recordings named none of the fields it sends — every base write that covers it has no `body`
+ * (its sends carried no field, a body that could not be read, or a name the declaration cannot say). Such a write could send
+ * any field, so a run of the draft sends it only as the person's own send (`confirm: person`: every field shown before they
+ * press; review of #1652). A write no base write covers counts as unknown too (it never saves).
+ */
+export function browserSkillDraftFieldsUnknown(draft: BrowserSkillDeclaration, base: BrowserSkillDeclaration): boolean[] {
+  return draft.writes.map(w => !base.writes.some(b => b.body !== undefined && writeWithin({ draft, base }, w, b)))
+}
+
+/**
  * Null when `draft` (a parsed declaration) is no wider than `base` (what `browserSkillDraftFrom` made), else the first
  * problem and the draft write it is about (1-based; null for the domain).
  */

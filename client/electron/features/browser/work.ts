@@ -29,7 +29,7 @@ import {
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
-import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
+import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftFieldsUnknown, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
 import type { BrowserSkillDraftDetail } from '../../../../shared/types/browser-skill-drafts'
 import { browserSkillStepsCheck, browserSkillStepsText, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
@@ -302,6 +302,7 @@ function refusedWords(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>, now: numbe
   if (code === 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED') return W.skillSiteNotRegistered
   if (code === 'BROWSER_SKILL_NOT_APPROVED') return W.skillNotApproved
   if (code === 'BROWSER_DRAFT_QUERY_OPEN') return W.draftQueryOpen
+  if (code === 'BROWSER_DRAFT_FIELDS_OPEN') return W.draftFieldsOpen
   if (code === 'BROWSER_SKILL_DRAFT_DECLINED') return W.draftDeclined
   if (code === 'BROWSER_SKILL_DRAFT_REVOKED') return W.draftRevoked
   if (code === 'BROWSER_SKILL_DRAFT_WIDER') return W.draftWider
@@ -328,9 +329,12 @@ function draftMarkSentences(d: Pick<BrowserSkillDraftDetail, 'declaration' | 'ba
   const base = parseBrowserSkillDeclaration(d.baseDeclaration)
   if (!now.ok || !base.ok) return []
   const marks = browserSkillDraftWriteMarks(now.declaration, base.declaration, d.notes.writes)
+  const unknown = browserSkillDraftFieldsUnknown(now.declaration, base.declaration)
   return frames.flatMap((f, i) => {
-    const shown = (marks[i] ?? []).filter(m => m === 'may-delete' || m === 'updates-existing' || m === 'body-unread')
-    return shown.length === 0 ? [] : [`${workWriteLine(f.method, f.path, f.query ?? null)}：${shown.map(m => BROWSER_SKILL_DRAFT_WORDS.marks[m]).join('')}`]
+    const shown = (marks[i] ?? []).filter(m => m === 'may-delete' || m === 'updates-existing' || m === 'body-unread').map(m => BROWSER_SKILL_DRAFT_WORDS.marks[m])
+    // Why this write waits for the person's own press (it could send any field otherwise; review of #1652).
+    if (unknown[i]) shown.push(CW.fieldsUnknown)
+    return shown.length === 0 ? [] : [`${workWriteLine(f.method, f.path, f.query ?? null)}：${shown.join('')}`]
   })
 }
 /**

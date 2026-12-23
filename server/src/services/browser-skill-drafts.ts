@@ -23,7 +23,7 @@
  *   time — the later one gets 409 and reads again.
  */
 import type { BrowserRecordingContent } from '../../shared/core/browser-recording'
-import { browserSkillDraftCoveredProblem, browserSkillDraftFrom, browserSkillDraftRecordingsKey, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
+import { browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftRecordingsKey, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
 import { browserConfirmDropped, browserSkillPathOf, parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { isValidSkillName } from '../../shared/core/names'
@@ -110,6 +110,8 @@ export interface BrowserSkillDraftForRun {
   version: string
   declaration: BrowserSkillDeclaration
   steps: string
+  /** Per write: the recordings named none of its fields (`browserSkillDraftFieldsUnknown`); such a write runs only as the person's send. */
+  fieldsUnknown: readonly boolean[]
 }
 
 /** A draft's name: the Skill name rule, short. */
@@ -356,7 +358,7 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
       const base = parseBrowserSkillDeclaration(row.baseDeclaration)
       const wider = base.ok ? browserSkillDraftCoveredProblem(parsed.declaration, base.declaration) : { problem: 'not-covered' as const, write: null }
       if (wider) return refuse('conflict', W.wider, { code: 'BROWSER_SKILL_DRAFT_WIDER', problem: wider.problem, write: wider.write })
-      return ok({ id: row.id, version: row.version, declaration: parsed.declaration, steps: row.steps })
+      return ok({ id: row.id, version: row.version, declaration: parsed.declaration, steps: row.steps, fieldsUnknown: base.ok ? browserSkillDraftFieldsUnknown(parsed.declaration, base.declaration) : parsed.declaration.writes.map(() => true) })
     },
 
     /** DELETE /browser-skill-drafts/:draftId: the author only. */

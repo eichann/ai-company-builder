@@ -200,6 +200,9 @@ export const BROWSER_FRAME_WORDS = {
   draftChanged: '手順の下書きが直されたか、消されました。今の下書きで、もう一度頼んでください',
   draftQueryOpen: '手順の下書きに、送り先のアドレスの ? のあと（query）の値が {x} や {n} のままの書き込みがあります。その値をユーザーに聞いて、下書きの browser.yaml に書いて save してから頼んでください',
   draftTrialsGone: '手順の下書きの送らない試しは、もうありません',
+  draftFieldsOpen: (n: number) => `手順の下書きの ${n} 番目の書き込みは、見本で送る欄が分からなかったので、送る前にユーザーが中身を見て押す形でだけ動かせます。下書きの browser.yaml のその書き込みに body（送る欄の名前）・各欄の show（見出し）か bind・confirm: person を書いて save してから頼んでください`,
+  draftDeclined: '管理者が、この手順を会社で使うのを見送りました。この先は送りません',
+  draftRevoked: '管理者が、この手順から作った会社の Skill を使うのをやめました。この先は送りません',
 } as const
 const W = BROWSER_FRAME_WORDS
 
@@ -555,7 +558,11 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
   function draftNow(member: Member, d: { draftId: string; draftVersion: string }): Refusal | null {
     if (!deps.drafts) return refuse('conflict', W.draftChanged, { code: 'BROWSER_SKILL_DRAFT_CHANGED' })
     const read = deps.drafts.forRun(member, d.draftId, d.draftVersion)
-    return read.ok ? null : refuse('conflict', W.draftChanged, { code: 'BROWSER_SKILL_DRAFT_CHANGED' })
+    if (read.ok) return null
+    // An admin's decision says its own reason (review of #1652); anything else is "changed or gone".
+    if (read.body.code === 'BROWSER_SKILL_DRAFT_DECLINED') return refuse('conflict', W.draftDeclined, { code: 'BROWSER_SKILL_DRAFT_DECLINED' })
+    if (read.body.code === 'BROWSER_SKILL_DRAFT_REVOKED') return refuse('conflict', W.draftRevoked, { code: 'BROWSER_SKILL_DRAFT_REVOKED' })
+    return refuse('conflict', W.draftChanged, { code: 'BROWSER_SKILL_DRAFT_CHANGED' })
   }
 
   /**
@@ -623,6 +630,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       if (t.declaration.writes.some(w => w.query !== null && w.query !== undefined && browserSkillQueryHasPlaceholder(w.query))) {
         return refuse('conflict', W.draftQueryOpen, { code: 'BROWSER_DRAFT_QUERY_OPEN' })
       }
+      // A write whose fields the recordings never named could send any field: only as the person's own send, where every
+      // field is shown before they press (review of #1652). An entry missing counts as unknown.
+      const open = t.declaration.writes.findIndex((w, i) => t.fieldsUnknown[i] !== false && w.confirm !== 'person')
+      if (open !== -1) return refuse('conflict', W.draftFieldsOpen(open + 1), { code: 'BROWSER_DRAFT_FIELDS_OPEN', write: open + 1 })
       // A write the person sends from ACB (`confirm: person`): only from an app that knows the press, as for a Skill.
       if (t.declaration.writes.some(w => w.confirm === 'person') && body.press !== 1) return refuse('conflict', W.personPressNotYet, { code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' })
       return ok({

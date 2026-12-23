@@ -21,7 +21,7 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import { sha256TokenDigest } from '../../src/adapters/system'
 import { createBrowserSkillService, type BrowserSkillService } from '../../src/services/browser-skills'
-import { BROWSER_FRAME_TIMES, WORK_ENDED, createBrowserFrameService, type BrowserFrameService } from '../../src/services/browser-frames'
+import { BROWSER_FRAME_TIMES, BROWSER_FRAME_WORDS, WORK_ENDED, createBrowserFrameService, type BrowserFrameService } from '../../src/services/browser-frames'
 import { BROWSER_RUN_LIMITS } from '../../../shared/core/browser-run-log'
 import { BROWSER_PRESS_FINGERPRINT_RE, BROWSER_PRESS_HOLD_MS, browserHeldWriteFingerprint } from '../../../shared/core/browser-press'
 import { createBrowserRunService, type BrowserRunService } from '../../src/services/browser-runs'
@@ -2410,16 +2410,19 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
   /** The drafts as the drafts' service answers (its own rules are its tests'): alice's draft at `version`; anyone else's is none. */
   let draftVersion: string | null
   let declaration: string
+  /** Per write: the recordings named none of its fields (the drafts' service's answer). */
+  let fieldsUnknown: boolean[] | null
   const readDraft: NonNullable<Parameters<typeof createBrowserFrameService>[0]['drafts']>['forRun'] = (m, id, version) => {
     if (m.userId !== alice.userId || id !== DRAFT || draftVersion === null) return refuse('not-found', 'none', { code: 'BROWSER_SKILL_DRAFT_NOT_FOUND' })
     if (version !== draftVersion) return refuse('conflict', 'changed', { code: 'BROWSER_SKILL_DRAFT_CHANGED' })
     const parsed = parseBrowserSkillDeclaration(declaration)
     if (!parsed.ok) throw new Error('declaration')
-    return { ok: true, value: { id: DRAFT, version, declaration: parsed.declaration, steps: '# 手順\n注文を登録する' } }
+    return { ok: true, value: { id: DRAFT, version, declaration: parsed.declaration, steps: '# 手順\n注文を登録する', fieldsUnknown: fieldsUnknown ?? parsed.declaration.writes.map(() => false) } }
   }
   beforeEach(() => {
     draftVersion = V1
     declaration = yaml
+    fieldsUnknown = null
     frames = makeFrames({ drafts: { forRun: readDraft } })
   })
   const startDraft = async (m: Member = alice, version = V1, extra: Record<string, unknown> = {}) => frames.start(m, { draft: { id: DRAFT, version }, ...extra }, PC)
@@ -2486,6 +2489,33 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
     const made = value(await startDraft())
     expect(made.frames.map(f => f.path)).toEqual(['/api/plans', '/api/plans/{made:1}/items'])
     expect(count('browser_frame_runs')).toBe(2)
+  })
+
+  it('a write whose fields the recordings never named starts only as the person\'s own send, and says which (review of #1652)', async () => {
+    fieldsUnknown = [false, true]
+    const refused = await startDraft()
+    expect(refused).toMatchObject({ ok: false, body: { code: 'BROWSER_DRAFT_FIELDS_OPEN', write: 2 } })
+    expect(count('browser_frame_runs')).toBe(0)
+    // An entry missing counts as unknown (the safe side).
+    fieldsUnknown = []
+    expect(code(await startDraft())).toBe('BROWSER_DRAFT_FIELDS_OPEN')
+    // The same write as the person's send (every field shown before they press): it starts.
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], bind: { title: 名前 }, confirm: person }\n`
+    fieldsUnknown = [true]
+    expect(value(await startDraft(alice, V1, { press: 1 }))).toMatchObject({ state: 'waiting', needsApproval: true })
+  })
+
+  it('an admin\'s decision while the run waits says its own reason, not "changed" (review of #1652)', async () => {
+    for (const c of ['BROWSER_SKILL_DRAFT_DECLINED', 'BROWSER_SKILL_DRAFT_REVOKED']) {
+      frames = makeFrames({ drafts: { forRun: readDraft } })
+      const waiting = value(await startDraft())
+      // Decided between the start and the person's press.
+      frames = makeFrames({ drafts: { forRun: () => refuse('conflict', 'decided', { code: c }) } })
+      const r = await approve(alice, waiting)
+      expect(code(r), c).toBe(c)
+      expect(String((r as Refusal).body.error), c).not.toBe(BROWSER_FRAME_WORDS.draftChanged)
+      expect(value(frames.get(alice, waiting.runId)).state).toBe('ended')
+    }
   })
 
   it('a write the person sends from ACB starts only from an app that knows the press', async () => {

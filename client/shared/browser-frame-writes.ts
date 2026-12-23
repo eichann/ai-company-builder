@@ -1032,6 +1032,8 @@ export const BROWSER_WORK_WORDS = {
   draftRevoked: 'この手順から作った会社の Skill を、管理者が使うのをやめたので、この手順の下書きも動かせません。何もしていません。オーナーか管理者に相談するよう、ユーザーに伝えてください。',
   /** The draft's browser.yaml reaches past what the recordings gave (more uses, another field, a dropped person's send). */
   draftWider: '手順の下書きの browser.yaml が、記録から作った範囲より広くなっていて（書く回数・送る欄・送る前に人が確かめる書き込みなど）、このままでは動かせません。何もしていません。browser_skill_draft の show で「記録から作った範囲」を読み、browser.yaml をその範囲の中に狭めて save し、新しい version で頼み直してください。',
+  /** A draft write whose fields the recordings never named, not yet the person's own send. */
+  draftFieldsOpen: '手順の下書きに、見本で送る欄が分からなかった書き込みがあります。何もしていません。この書き込みは、送る前にユーザーが中身を見て押す形でだけ動かせます。browser_skill_draft の show で下書きを読み、その書き込みに body（送る欄の名前）と、各欄の show（見出し）か bind、そして confirm: person を書いて save し、新しい version で頼み直してください。',
   /** A draft write whose address value is still open: the person's value goes into the draft first (the card then shows it). */
   draftQueryOpen: '手順の下書きに、送り先のアドレスの値が決まっていない書き込みがあります。何もしていません。その値をユーザーに聞き、browser_skill_draft の save で下書きの browser.yaml の query にある {x} や {n} をその値に書き換えてから、新しい version で頼み直してください。',
   skillAmbiguous: 'その名前の Skill が、全社と部署（または複数の部署）にあります。どれのことか決められないので、何もしていません。skill に Skill のパス（全社のものは .claude/skills/<名前>、部署のものは <部署のフォルダ>/.claude/skills/<名前>）を入れて頼み直してください。どれか分からなければユーザーに聞いてください。',
@@ -1120,6 +1122,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   frame: (f: WorkFrame) => `書く先：${browserSkillWriteLine(frameWrite(f))}`,
   /** Where the run reads after it writes, to check what it wrote (the declaration's after_read), in one line. */
   afterRead: (addresses: readonly string[]) => `書いたあと確かめに読むところ：${addresses.join('、')}`,
+  /** A draft write whose fields the recordings never named: it waits for the person's own press. */
+  fieldsUnknown: '見本で送る欄が分からなかったので、送る前に中身を見てあなたが押します。',
   resultTitle: 'AI がサイトで書いたこと',
   writes: '書いたこと',
   writeOutcome: {
