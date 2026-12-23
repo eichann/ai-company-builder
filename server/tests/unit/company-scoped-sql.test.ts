@@ -134,6 +134,8 @@ const HANDLE_TABLES: Record<string, string[]> = {
   plugin_mappings: ['adapters/sqlite/plugins.ts'],
   plugin_history: ['adapters/sqlite/plugins.ts'],
   plugin_external_links: ['adapters/sqlite/plugins.ts'],
+  // What a connected service last held of a record's field (services/record-engine/outside-values.ts).
+  record_outside_values: ['adapters/sqlite/records.ts'],
   plugin_policy_acks: ['adapters/sqlite/plugins.ts'],
   plugin_read_scopes: ['adapters/sqlite/plugins.ts'],
   plugin_audiences: ['adapters/sqlite/plugins.ts'],

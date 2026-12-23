@@ -87,6 +87,9 @@ export function createOperationSending(
     const externalId = op.externalId as string
     const recordId = op.recordId as string
     if (notWholeYen(member.companyId, plugin, op, written)) return repo.operation(op.id)!
+    // ACB's values of these fields as the write leaves: one changed while it waits keeps its newer value (external-writer `sentOver`).
+    const before = deps.valuesOf(member.companyId, recordId).fields
+    const sentOver = Object.fromEntries(Object.keys(acbFields).map(f => [f, before[f] ?? null])) as Record<string, LedgerValue>
     const r = await connector.call(member.companyId, plugin, { endpoint: 'update', object: op.object, id: externalId, body: wire.updateBody(written) },
       rulesNow(member.companyId, plugin, precheck, unmet))
     const at = () => clock.now()
@@ -108,7 +111,7 @@ export function createOperationSending(
       fields: acbFields as Record<string, LedgerValue>, links: {}, action: ledger.action, source: plugin.pluginId, note: ledger.note, decision: ledger.decision,
       // The meeting it rests on, with the member as they are now (the write was awaited); the writer judges it.
       ...(ledger.decision && ledger.restsOn ? { restsOn: ledger.restsOn() ?? undefined } : {}),
-      expectedVersion: current.version,
+      expectedVersion: current.version, sentOver,
       actor: { ...actorOf(op, actor.kind === 'human' ? actor.proposedBy ?? null : null), source: actor.kind === 'ai' ? actor.source ?? null : null, via: actor.kind === 'human' ? actor.via ?? null : null },
       receipt: receiptFor(plugin, op, externalId, wire.updatedAtOf(r.body)),
     })

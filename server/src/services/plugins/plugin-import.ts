@@ -148,6 +148,9 @@ export function createPluginImportService(deps: PluginImportDeps) {
    * Translate one outside object and hand it to the engine; remember the
    * link. Returns what happened, or null when it could not be applied.
    */
+  /** The import report's words for a field it left as ACB had it (changed there alone). */
+  const KEPT_ACB = 'ACB だけで直された欄（取り込みで上書きせずに残しました）'
+
   function applyOne(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string,
     item: { id: string; properties: ExternalProperties }, links: Record<string, string[]>, report: ImportObjectReport | null,
@@ -194,6 +197,8 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (result.reason === 'duplicate' && report) report.problems[DUPLICATE_SKIPPED] = (report.problems[DUPLICATE_SKIPPED] ?? 0) + 1
       return null
     }
+    // A field changed in ACB alone kept its value (record-engine/outside-values.ts): counted, never as an update of it.
+    if (result.keptAcb && report) report.problems[KEPT_ACB] = (report.problems[KEPT_ACB] ?? 0) + result.keptAcb.length
     return { recordId: result.recordId, created: result.created, changed: result.changed }
   }
 

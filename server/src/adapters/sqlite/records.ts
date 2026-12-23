@@ -819,6 +819,18 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         .all(companyId, recordId) as Array<{ record_id: string; turn_version: number; holder_id: string; opened_by: string; opened_at: string }>)
         .map(r => ({ recordId: r.record_id, turnVersion: r.turn_version, holderId: r.holder_id, openedBy: r.opened_by, openedAt: r.opened_at }))
     },
+    outsideValues(recordId) {
+      return (conn.prepare('SELECT field, connection_id, value_hash, external_updated_at, seen_at, differs_since FROM record_outside_values WHERE company_id = ? AND record_id = ? ORDER BY field')
+        .all(companyId, recordId) as Array<{ field: string; connection_id: string; value_hash: string; external_updated_at: string | null; seen_at: string; differs_since: string | null }>)
+        .map(r => ({ field: r.field, connectionId: r.connection_id, valueHash: r.value_hash, externalUpdatedAt: r.external_updated_at, seenAt: r.seen_at, differsSince: r.differs_since }))
+    },
+    saveOutsideValues(recordId, rows) {
+      const put = conn.prepare(`INSERT INTO record_outside_values (company_id, record_id, field, connection_id, value_hash, external_updated_at, seen_at, differs_since)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(company_id, record_id, field) DO UPDATE SET connection_id = excluded.connection_id, value_hash = excluded.value_hash,
+          external_updated_at = excluded.external_updated_at, seen_at = excluded.seen_at, differs_since = excluded.differs_since`)
+      for (const r of rows) put.run(companyId, recordId, r.field, r.connectionId, r.valueHash, r.externalUpdatedAt, r.seenAt, r.differsSince)
+    },
     appendLedger(entry: LedgerEntry) {
       const type = contents.typeOfRecord(entry.recordId)
       const b = contents.batch(entry.recordId, type)

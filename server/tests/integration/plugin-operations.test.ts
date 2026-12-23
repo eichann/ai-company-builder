@@ -409,6 +409,135 @@ describe('one write per outside object at a time', () => {
   })
 })
 
+describe('取り込みは、ACB だけで直された欄を外の古い値で戻さない（外が最後に持っていた値と比べる）', () => {
+  const DEAL = '1000000007' // assignee op-member
+  const member = { companyId: CO, userId: 'op-member', role: 'member' }
+  const id = () => recordOf(DEAL)
+  let companyData: Json
+  beforeAll(async () => { companyData = (await import('../../src/adapters/sqlite/company-data')).sqliteCompanyData(db) })
+  const handle = () => companyData.forCompany(CO)
+  const fieldsOf = () => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id()) as Json).fields)
+  const outside = () => fake.deal(DEAL)!.properties.hs_next_step
+  const differs = () => (db.prepare("SELECT differs_since FROM record_outside_values WHERE company_id = ? AND record_id = ? AND field = 'next_step'").get(CO, id()) as Json | undefined)?.differs_since ?? null
+  const notices = () => (services.notifications.list(member).value.items as Json[]).filter(n => n.kind === 'outside_differs')
+  const importNow = async () => {
+    const r = await services.pluginImport.run(owner, 'sample-sales')
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    return r.value
+  }
+  /** A change made in ACB alone (a person's action on the screen, or a consultation AI's): the record and its entry, no receipt. */
+  const acbEdit = (next_step: string, actorKind: 'human' | 'ai' = 'human') => {
+    const h = handle().records
+    const s = h.states([id()])[0]
+    const before = JSON.parse(s.fields)
+    h.writeState({ recordId: id(), state: s.state, fields: JSON.stringify({ ...before, next_step }), version: s.version + 1, updatedAt: ts() }, s.version)
+    h.appendLedger({
+      recordId: id(), version: s.version + 1, action: 'set_next', fromState: s.state, toState: s.state, actorId: 'op-member', actorKind,
+      actorSource: actorKind === 'ai' ? 'claude-code' : null, at: ts(), note: '', changes: [{ field: 'next_step', before: before.next_step ?? null, after: next_step }],
+      attachments: [], decision: null, isDecision: false, typeVersion: null, reversesVersion: null, proposedBy: null, conversationId: null, receipt: null, runId: null,
+    })
+  }
+  const start = async () => {
+    // The outside agrees with ACB first (the mark goes), then moves to the start value (taken as the outside's change).
+    fake.changeDealOutside(DEAL, { hs_next_step: fieldsOf().next_step ?? '' })
+    await importNow()
+    fake.changeDealOutside(DEAL, { hs_next_step: '契約書の返送待ち' })
+    await importNow()
+    services.notifications.markRead(member, { all: true })
+    expect([fieldsOf().next_step, differs()]).toEqual(['契約書の返送待ち', null])
+  }
+
+  it('人が画面で直した値は、外が変わっていなければ取り込みで戻らず、担当に1回だけ知らせる（値は書かない）', async () => {
+    await start()
+    acbEdit('見積もりを送る')
+    const patchesBefore = patches()
+    const report = await importNow()
+    expect([fieldsOf().next_step, outside()]).toEqual(['見積もりを送る', '契約書の返送待ち'])
+    expect(differs()).not.toBeNull()
+    expect(JSON.stringify(report)).toContain('ACB だけで直された欄')
+    const told = notices().filter(n => n.read === false)
+    expect(told).toHaveLength(1)
+    expect(told[0].text).toContain('次のアクション')
+    expect(told[0].text).not.toContain('見積もりを送る')
+    // Imported again (and the outside touched elsewhere): still kept, not told twice; nothing written to the outside.
+    fake.changeDealOutside(DEAL, { juchu_kakudo: 'high' })
+    await importNow()
+    expect(fieldsOf().next_step).toBe('見積もりを送る')
+    expect(notices().filter(n => n.read === false)).toHaveLength(1)
+    expect(patches()).toBe(patchesBefore)
+    // Only the hash of what the outside held is kept, never its text.
+    expect(JSON.stringify(db.prepare('SELECT * FROM record_outside_values WHERE company_id = ? AND record_id = ?').all(CO, id()))).not.toContain('契約書の返送待ち')
+    // Written to the outside afterwards (the person presses): both sides agree, the mark goes.
+    const w = await person('op-member', 'POST', `/records/${id()}/operations/update_deal`, update(id(), { next_step: '見積もりを送る' }))
+    expect(w.body.data?.operation, JSON.stringify(w.body)).toMatchObject({ state: 'applied' })
+    expect([fieldsOf().next_step, outside(), differs()]).toEqual(['見積もりを送る', '見積もりを送る', null])
+  })
+
+  it('相談の AI が直した値も同じく残る', async () => {
+    await start()
+    acbEdit('AI が直した', 'ai')
+    await importNow()
+    expect(fieldsOf().next_step).toBe('AI が直した')
+  })
+
+  it('外でも変わっていたら外の値にし、ACB で直していた値は記録に残して知らせる', async () => {
+    await start()
+    acbEdit('見積もりを送る')
+    fake.changeDealOutside(DEAL, { hs_next_step: '外で直した' })
+    await importNow()
+    expect([fieldsOf().next_step, differs()]).toEqual(['外で直した', null])
+    const last = services.recordEngine.history(owner, id()).value.entries.at(-1)
+    expect(last.changes).toContainEqual({ field: 'next_step', before: '見積もりを送る', after: '外で直した' })
+    expect(last.note).toContain('ACB で直していた値')
+    expect(notices().filter(n => n.read === false).map(n => n.text).join('\n')).toContain('そちらの値にしました')
+  })
+
+  it('外が ACB と同じ値になったら印は消え、また ACB だけで直すと改めて知らせる', async () => {
+    await start()
+    acbEdit('一致させる')
+    await importNow()
+    expect(differs()).not.toBeNull()
+    fake.changeDealOutside(DEAL, { hs_next_step: '一致させる' })
+    await importNow()
+    expect(differs()).toBeNull()
+    services.notifications.markRead(member, { all: true })
+    acbEdit('もう一度 ACB だけ')
+    await importNow()
+    expect(fieldsOf().next_step).toBe('もう一度 ACB だけ')
+    expect(notices().filter(n => n.read === false)).toHaveLength(1)
+  })
+
+  it('外の値を覚えていない前からの記録は、変更の記録で決める：最後に直したのが ACB なら残し、外の取り込みなら外の値にする', async () => {
+    await start()
+    const forget = () => db.prepare('DELETE FROM record_outside_values WHERE company_id = ? AND record_id = ?').run(CO, id())
+    acbEdit('前から ACB で直していた')
+    forget()
+    await importNow()
+    expect(fieldsOf().next_step).toBe('前から ACB で直していた')
+    // Last changed by an import: the outside's newer value comes in.
+    fake.changeDealOutside(DEAL, { hs_next_step: '外の新しい値' })
+    await importNow()
+    expect(fieldsOf().next_step).toBe('外の新しい値')
+    forget()
+    fake.changeDealOutside(DEAL, { hs_next_step: '外のさらに新しい値' })
+    await importNow()
+    expect(fieldsOf().next_step).toBe('外のさらに新しい値')
+  })
+
+  it('外への書き込みが返事を待つ間に人が直した値は、返事が来ても書いた値で上書きしない', async () => {
+    await start()
+    arrival.on = method => { if (method === 'PATCH') { arrival.on = null; acbEdit('待つ間に人が直した') } }
+    const w = await person('op-member', 'POST', `/records/${id()}/operations/update_deal`, update(id(), { next_step: '外へ書く値' }))
+    arrival.on = null
+    expect(w.status, JSON.stringify(w.body)).toBe(200)
+    expect([fieldsOf().next_step, outside()]).toEqual(['待つ間に人が直した', '外へ書く値'])
+    expect(differs()).not.toBeNull()
+    // The next import keeps it too.
+    await importNow()
+    expect(fieldsOf().next_step).toBe('待つ間に人が直した')
+  })
+})
+
 describe('外への書き込みが途中で切れた・重なった時も、外と ACB がずれたままにならない', () => {
   const EXT = '1000000002'
   const stateOf = (opId: string) => db.prepare('SELECT state, reason FROM plugin_operations WHERE company_id = ? AND id = ?').get(CO, opId) as Json

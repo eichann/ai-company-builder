@@ -37,6 +37,8 @@ export const RECORD_WRITE_CLASSES: Readonly<Record<keyof RecordRepository, Recor
   linksFrom: 'read', driveFileFixed: 'read', driveLinkSources: 'read', fileLinksTo: 'read',
   retargetFileLinks: 'location', moveFolder: 'location', placedIn: 'read', linksTo: 'read', replaceLinks: 'content',
   states: 'read', writeState: 'content', uniqueClash: 'read', rebuildUniqueKeys: 'company', ledger: 'read', appendLedger: 'content',
+  // Bookkeeping of what a connected service held (the record's own write beside it is gated).
+  outsideValues: 'read', saveOutsideValues: 'company',
   noteTurnOpened: 'company', turnOpens: 'read',
   candidates: 'read', candidatePage: 'read', stateFields: 'read', turnEntries: 'read', newestEntries: 'read', byIds: 'read',
   head: 'read', setHead: 'company', clearHeads: 'company',

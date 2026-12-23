@@ -9,6 +9,13 @@ import { checkValue } from '../../../shared/core/record-values'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { rulesRefusal, type RuledWrite } from './type-rules'
 import { meetingMaterial, type EvidenceActor } from './evidence'
+import { basisOf, lastChangeByAcb, outsideDecision, outsideValueHash } from './outside-values'
+import type { OutsideValueRow } from '../../ports/records'
+
+/** The notice kind when an outside value meets a field ACB changed alone (built when read: notifications.ts). */
+export const OUTSIDE_DIFFERS = 'outside_differs' as const
+/** Its keys: `kept` (ACB's value stayed, marked as differing) or `replaced` (both changed; the outside's was written). */
+export const outsideDiffersKey = (how: 'kept' | 'replaced', recordId: string, field: string, at: string | number) => `${OUTSIDE_DIFFERS}:${how}:${recordId}:${field}:${at}`
 
 /** What a connector plugin brings in or wrote out for one record (P5 / P6). */
 export interface ExternalRecordInput {
@@ -55,10 +62,23 @@ export interface ExternalRecordInput {
    * on a deal in the outside system: the record's ledger notes it, with its receipt).
    */
   entryWithoutChanges?: boolean
+  /**
+   * An operation's write: ACB's values of the written fields when it was sent. A field someone changed in ACB while the
+   * write waited for its answer keeps their value (marked as differing from the outside), never written over.
+   */
+  sentOver?: Record<string, LedgerValue>
 }
 
+/** The entry's note when an outside value replaced one ACB had changed alone (the ledger's change keeps ACB's value). */
+const REPLACED_NOTE = 'ACB で直していた値は、つないでいるサービスでも変わったため、そちらの値にしました（前の値はこの記録に残っています）'
+const noteWith = (note: string, replaced: boolean) => (replaced ? (note ? `${note}。${REPLACED_NOTE}` : REPLACED_NOTE) : note)
+
 export type ExternalRecordResult =
-  | { ok: true; recordId: string; version: number; created: boolean; changed: boolean; entry: LedgerEntry | null; problems: string[] }
+  | {
+    ok: true; recordId: string; version: number; created: boolean; changed: boolean; entry: LedgerEntry | null; problems: string[]
+    /** Fields ACB changed alone whose value was kept (not the outside's); absent when none. */
+    keptAcb?: string[]
+  }
   | { ok: false; reason: 'records-off' | 'type-unknown' | 'type-retired' | 'type-mismatch' | 'stale' | 'not-found' | 'duplicate' }
 
 /**
@@ -171,6 +191,9 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
           records.replaceLinks(id, newLinks)
           if (!records.writeState({ recordId: id, state: def.initial, fields: JSON.stringify(fields), version: 1, updatedAt: at }, 0)) throw new Error('record id taken')
           records.appendLedger(entry)
+          records.saveOutsideValues(id, Object.entries(fields).map(([field, value]) => ({
+            field, connectionId: input.receipt.connectionId, valueHash: outsideValueHash(value), externalUpdatedAt: input.receipt.externalUpdatedAt, seenAt: at, differsSince: null,
+          })))
           return true
         })
         if (made === 'duplicate') return { ok: false, reason: 'duplicate' }
@@ -191,8 +214,45 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       try { now = s ? JSON.parse(s.fields) as Record<string, LedgerValue> : {} } catch { now = {} }
       const version = s?.version ?? 0
       if (input.expectedVersion !== undefined && input.expectedVersion !== version) return { ok: false, reason: 'stale' }
+      // Whose change each field holds (outside-values.ts): a field ACB changed alone keeps ACB's value.
+      const handle = deps.companyData.forCompany(companyId)
+      const basis = basisOf(records.outsideValues(row.id), input.receipt.connectionId)
+      let ledgerRead: LedgerEntry[] | null = null
+      const ledgerNow = () => (ledgerRead ??= records.ledger(row.id))
+      const taken: Record<string, LedgerValue> = {}
+      const kept: string[] = []
+      const replaced: string[] = []
+      for (const [field, outside] of Object.entries(fields)) {
+        const d = outsideDecision({
+          acb: now[field], outside, seenHash: basis.get(field)?.valueHash, lastChangeByAcb: () => lastChangeByAcb(ledgerNow(), field),
+          sentOver: input.sentOver && Object.prototype.hasOwnProperty.call(input.sentOver, field) ? input.sentOver[field] : undefined,
+          written: input.receipt.kind === 'written',
+        })
+        if (d === 'keep') { kept.push(field); continue }
+        taken[field] = outside
+        if (d === 'replace') replaced.push(field)
+      }
+      // Only rows that say something new (an import of an unchanged object writes nothing).
+      const outsideRows: OutsideValueRow[] = Object.entries(fields).map(([field, value]): OutsideValueRow => ({
+        field, connectionId: input.receipt.connectionId, valueHash: outsideValueHash(value), externalUpdatedAt: input.receipt.externalUpdatedAt, seenAt: at,
+        differsSince: kept.includes(field) ? basis.get(field)?.differsSince ?? at : null,
+      })).filter(r => { const b = basis.get(r.field); return !b || b.valueHash !== r.valueHash || b.differsSince !== r.differsSince })
+      // Told once per field that starts to differ (and once for each value replaced): to the record's assignee, no value.
+      const assignee = typeof now.assignee === 'string' && deps.isMember(companyId, now.assignee) ? now.assignee : null
+      const notices = (v: number) => assignee === null ? [] : [
+        ...kept.filter(f => !basis.get(f)?.differsSince).map(f => ({ how: 'kept' as const, field: f, key: outsideDiffersKey('kept', row.id, f, at) })),
+        ...replaced.map(f => ({ how: 'replaced' as const, field: f, key: outsideDiffersKey('replaced', row.id, f, v) })),
+      ].map(n => ({
+        id: deps.ids.newId(), userId: assignee, kind: OUTSIDE_DIFFERS, recordId: row.id, recordVersion: v, action: n.how,
+        actorId: null, actorKind: null, dedupeKey: n.key, createdAt: at, readAt: null,
+      }))
+      const keepOutside = (v: number) => {
+        if (outsideRows.length > 0) records.saveOutsideValues(row.id, outsideRows)
+        const rows = notices(v)
+        if (rows.length > 0) handle.notifications.insert(rows)
+      }
       const changes: LedgerChange[] = []
-      for (const [field, after] of Object.entries(fields)) {
+      for (const [field, after] of Object.entries(taken)) {
         const before = now[field] ?? null
         if (before !== after) changes.push({ field, before, after })
       }
@@ -207,10 +267,16 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       }
       const closedNow = () => deps.typeRetirement?.(companyId, def.name) ?? null
       if (changes.length === 0 && !input.entryWithoutChanges) {
-        if ((titleChanged || linksChanged) && !deps.transactions.run(() => { if (closedNow()) return false; sideEffects(); return true })) return { ok: false, reason: 'type-retired' }
-        return { ok: true, recordId: row.id, version, created: false, changed: false, entry: null, problems }
+        // Nothing of the record changes; what the outside holds may still move (and a field ACB changed alone is told).
+        if ((titleChanged || linksChanged || outsideRows.length > 0) && !deps.transactions.run(() => {
+          if (closedNow()) return false
+          if (titleChanged || linksChanged) sideEffects()
+          keepOutside(version)
+          return true
+        })) return { ok: false, reason: 'type-retired' }
+        return { ok: true, recordId: row.id, version, created: false, changed: false, entry: null, problems, ...(kept.length > 0 ? { keptAcb: kept } : {}) }
       }
-      const next = { ...now, ...fields }
+      const next = { ...now, ...taken }
       const state = s?.state ?? def.initial
       // The meeting it rests on, judged now (no await since): one the actor may no longer name is left out.
       const meeting = input.decision && input.restsOn
@@ -219,7 +285,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       const materials = meeting ? [meeting] : []
       const entry: LedgerEntry = {
         recordId: row.id, version: version + 1, action: input.action, fromState: state, toState: state,
-        actorId: actor.id, actorKind: actor.kind, actorSource: actor.source, at, note: input.note ?? '', changes, attachments: [],
+        actorId: actor.id, actorKind: actor.kind, actorSource: actor.source, at, note: noteWith(input.note ?? '', replaced.length > 0), changes, attachments: [],
         decision: input.decision ? { reason: input.note ?? '', materials, policyVersion: null, precedents: [], supersedes: null } : null,
         isDecision: input.decision === true, typeVersion: row.typeVersion, reversesVersion: null,
           proposedBy: 'proposedBy' in actor && actor.kind === 'human' && actor.proposedBy === 'ai' ? 'ai' : null, conversationId: actor.conversationId, receipt: input.receipt,
@@ -233,13 +299,14 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
         if (!records.writeState({ recordId: row.id, state, fields: JSON.stringify(next), version: entry.version, updatedAt: at }, version)) return false
         records.appendLedger(entry)
         sideEffects()
+        keepOutside(entry.version)
         return true
       })
       if (written === 'type-retired') return { ok: false, reason: 'type-retired' }
       if (written === 'duplicate') return { ok: false, reason: 'duplicate' }
       if (!written) return { ok: false, reason: 'stale' }
       tellAbout(next, entry)
-      return { ok: true, recordId: row.id, version: entry.version, created: false, changed: true, entry, problems }
+      return { ok: true, recordId: row.id, version: entry.version, created: false, changed: true, entry, problems, ...(kept.length > 0 ? { keptAcb: kept } : {}) }
     },
   }
 }

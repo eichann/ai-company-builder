@@ -85,6 +85,24 @@ export const recordSchema = `
       PRIMARY KEY (company_id, type, key_name, key_value, record_id)
     );
     CREATE INDEX IF NOT EXISTS idx_record_unique_keys_record ON record_unique_keys(company_id, record_id);
+    -- What a connected service last held of a record's field, as ACB last saw it (an import read it, or a write the
+    -- service confirmed): one row per record and field, written with record_state in its transaction
+    -- (services/record-engine/outside-values.ts). Only the hash of the value (lib/content-hash.ts over its canonical
+    -- JSON), never the text: an erased content stays erased. \`differs_since\`: since when ACB's value is one ACB alone
+    -- changed (an import kept it); null = ACB holds the service's value. A server that does not know the table (an
+    -- older one) writes no row: the next import falls back to the ledger for the fields it touched meanwhile.
+    CREATE TABLE IF NOT EXISTS record_outside_values (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      record_id TEXT NOT NULL,
+      field TEXT NOT NULL,
+      connection_id TEXT NOT NULL,
+      value_hash TEXT NOT NULL,
+      external_updated_at TEXT,
+      seen_at TEXT NOT NULL,
+      differs_since TEXT,
+      PRIMARY KEY (company_id, record_id, field),
+      FOREIGN KEY (company_id, record_id) REFERENCES records(company_id, id)
+    );
     -- An approval request moves between its six states only as its machine allows (shared/core/approval-machine.ts
     -- approvalNext, which the service asks before every write): a decided request is never approved again in the database
     -- either. A state outside the six (a company's own type file may add one) is not judged here, and a new row is not

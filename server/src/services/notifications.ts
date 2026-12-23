@@ -870,6 +870,13 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return `来た連絡から、やることを作りました：${t}`
       case 'nudged':
         return `${actor}から${t}の催促が届きました`
+      case 'outside_differs': {
+        const field = row.dedupeKey?.split(':')[3] ?? ''
+        const label = def?.fields[field]?.label ?? '欄'
+        return row.action === 'replaced'
+          ? `${t}の「${label}」は、つないでいるサービスでも変わったため、そちらの値にしました。ACB で直していた値は変更の記録に残っています`
+          : `${t}の「${label}」は ACB だけで直されていて、つないでいるサービスの値と違います。取り込みでは上書きせずに残しました`
+      }
       case 'minutes_arrived':
         return `議事録が届きました：${t}`
       case 'ai_started': {

@@ -133,6 +133,12 @@ export const NOTIFICATION_KINDS = [
   // waiver stopping by itself (`ok_waiver:stopped:<waiver>`: taken back too often, the plugin's rule changed). Built when
   // read; a digest counts only records the reader reads now. An app built before it drops a recordless kind it does not know.
   'ok_waiver',
+  // A field whose source is a connected service, changed in ACB alone, met the service's value (services/record-engine/
+  // outside-values.ts): ACB's value was kept and marked (`outside_differs:kept:<record>:<field>:<since>`, once per field
+  // until they agree again), or the service's replaced it because both changed (`…:replaced:<record>:<field>:<version>`).
+  // To the record's assignee only; no value in it, its words built when read while they read the record. An app released
+  // before it keeps it (it has a record) and shows the server's text.
+  'outside_differs',
   'others',
 ] as const
 export type NotificationKind = typeof NOTIFICATION_KINDS[number]
@@ -186,6 +192,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   company_restored: '会社のデータをバックアップから戻したため、自動の仕事を止めた（管理者だけ）',
   browser_shape_changed: 'ブラウザ操作で管理者の確かめが要る（サイトの形・Skill。管理者だけ）',
   nudged: '担当していることについて、社内の人から催促が届いた',
+  outside_differs: 'つないでいるサービスと ACB で、欄の値が違うまま残っている',
   push_refused: 'サーバーが同期を受け取れなかった（空き容量・一度に送れる量。管理者だけ）',
   ok_waiver: 'OK を省いて決まったもの（1日1回）と、OK を省くのをやめたとき',
   others: 'そのほかの動き（担当になった・差し戻された・中止されたなど）',
@@ -237,6 +244,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   company_restored: true,
   browser_shape_changed: true,
   nudged: true,
+  outside_differs: true,
   push_refused: true,
   ok_waiver: true,
   others: false,

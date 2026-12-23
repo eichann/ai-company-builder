@@ -274,6 +274,18 @@ export interface MeetingEventRow {
   nextAt: string | null
 }
 
+/** What a connected service last held of one field of a record, as ACB last saw it (`record_outside_values`). */
+export interface OutsideValueRow {
+  field: string
+  connectionId: string
+  /** `outsideValueHash` of the field's value then (never the value: content stays erasable). */
+  valueHash: string
+  externalUpdatedAt: string | null
+  seenAt: string
+  /** Since when ACB's value is one ACB alone changed (an import kept it); null = ACB holds the service's value. */
+  differsSince: string | null
+}
+
 export interface RecordRepository {
   settings(): RecordSettingsRow
   setEnabled(enabled: boolean, by: string, at: string): void
@@ -408,6 +420,10 @@ export interface RecordRepository {
   /** The record's ledger, oldest first. */
   ledger(recordId: string): LedgerEntry[]
   appendLedger(entry: LedgerEntry): void
+  /** What a connected service last held of the record's fields (a row per field seen since the table exists). */
+  outsideValues(recordId: string): OutsideValueRow[]
+  /** Keep these fields' rows, each replacing the field's. In the caller's transaction, with the record's own write. */
+  saveOutsideValues(recordId: string, rows: readonly OutsideValueRow[]): void
 
   /**
    * 「番の人が最初に開いた」 (records.md "Whose turn it was"): keep the first
