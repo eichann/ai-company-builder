@@ -24,7 +24,7 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { Member } from '../../src/services/access'
 import { BY_PLACE, recordReader, recordReaders } from '../../src/services/record-access'
-import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
+import { createRecordEngine, createServiceRecordWriter, type RecordEngine, type ServiceRecordWriter } from '../../src/services/record-engine'
 import { createRecordFind, type RecordFind } from '../../src/services/record-find'
 import { currentTypes, ensureCoreTypes } from '../../src/services/record-index'
 import { inheritedAudience } from '../../src/services/record-engine/audience'
@@ -72,6 +72,7 @@ const typeOf = (text: string): TypeDefinition => {
 let conn: Database.Database
 let source: CompanyDataSource
 let engine: RecordEngine
+let writer: ServiceRecordWriter
 let service: RecordService
 let find: RecordFind
 let viewers: ViewersService
@@ -114,6 +115,7 @@ beforeEach(() => {
   const concerned = concernedOver(source)
   const base = { companyData: source, transactions: sqliteTransactions(conn), clock, ids, roleOf, isMember: (_c: string, u: string) => USERS.includes(u), notify: () => {} }
   engine = createRecordEngine({ ...base, concerned, files: { appendHistoryLine: async () => true, fileAtCommit: async () => true }, managedFolders: () => [] })
+  writer = createServiceRecordWriter(base)
   service = createRecordService({ companyData: source, concerned, clock, indexer: { schedule: async () => {} } })
   find = createRecordFind({ companyData: source, concerned })
   viewers = createViewersService({ companyData: source, concerned, memberships: sqliteMembershipRepository(conn), accounts: accounts as never, roleLabel: (_c, _t, r) => (r === 'legal' ? '法務' : null) })
@@ -207,6 +209,60 @@ describe('what is made from such a record', () => {
       expect(inheritedAudience(records(), types.get(type)!.definition, [{ name: link, targetId: id }], place)).toBe('refused')
     }
     expect(inheritedAudience(records(), types.get('approval')!.definition, [{ name: 'target', targetId: id }], place)).not.toBe('refused')
+  })
+})
+
+describe('linking an existing record to such a record later', () => {
+  // A まとまり of the plugin read only by its 担当 (`owner`): what follows it later must not be read by its folder's readers.
+  const DEAL = `---
+label: 案件
+version: 1
+storage: server
+implements: [bundle]
+fields:
+  owner: { label: 担当, kind: person, source: server }
+  purpose: { label: 目的, kind: text, source: server }
+states: [open, done]
+initial: open
+final: [done]
+actions:
+  finish: { label: 終える, to: done, who: [owner, admin] }
+audience: [{ field: owner }]
+---
+`
+  function deal(): string {
+    const def = parseTypeFile('deal', DEAL, { rules: true })
+    if (!def.ok) throw new Error(def.errors.join('\n'))
+    expect(storeBusinessTypes(source, CO, PLUGIN, { contract: typeOf(TYPE(1)), deal: def.definition }, TS)).toEqual([])
+    const r = engine.create(m('u-rep1'), HUMAN, { type: 'deal', title: 'サンプル商事 案件', folder: '営業部', fields: { owner: 'u-rep1', purpose: '更新' } })
+    if (!r.ok) throw new Error(JSON.stringify(r.body))
+    return r.value.record.id
+  }
+  const link = (id: string, target: string, narrow?: true) =>
+    engine.recordLink(m('u-rep1'), HUMAN, id, 'link', { link: 'bundle', target, expectedVersion: version(id), ...(narrow ? { narrow } : {}) })
+
+  it('a やること is refused, narrowed or not (narrowing gives it the folder, not the 担当)', () => {
+    const d = deal()
+    const t = engine.create(m('u-rep1'), HUMAN, { type: 'task', title: '見積もりを出す', folder: '営業部' })
+    if (!t.ok) throw new Error(JSON.stringify(t.body))
+    for (const narrow of [undefined, true] as const) expect(link(t.value.record.id, d, narrow)).toMatchObject({ ok: false })
+    expect(records().linksFrom([t.value.record.id])).toEqual([])
+    expect(readers(t.value.record.id)).toContain('u-rep2')
+  })
+
+  it('a 決めたこと is refused', () => {
+    const d = deal()
+    const r = writer.create(CO, { type: 'decision', title: '窓口を1つにする', folder: '営業部', actor: { id: 'u-rep1', kind: 'human', source: null } })
+    if (!r.ok) throw new Error(r.reason)
+    expect(link(r.record.id, d)).toMatchObject({ ok: false })
+    expect(records().linksFrom([r.record.id])).toEqual([])
+  })
+
+  it('an owner-only やること of the 担当 may follow it (one reader, who reads the 案件)', () => {
+    const d = deal()
+    const t = engine.create(m('u-rep1'), HUMAN, { type: 'task', title: '自分のメモ', personal: true })
+    if (!t.ok) throw new Error(JSON.stringify(t.body))
+    expect(link(t.value.record.id, d)).toMatchObject({ ok: true })
   })
 })
 
