@@ -110,7 +110,7 @@ export const AREAS = {
   browser: {
     label: 'ブラウザ操作',
     files: ['agent-browser', 'browser-blocked-hosts', 'browser-devices', 'browser-frames', 'browser-requests', 'browser-line-steps', 'browser-lines',
-      'browser-plans', 'browser-recordings', 'browser-runs', 'browser-site-grants', 'browser-skill-drafts',
+      'browser-plans', 'browser-recordings', 'browser-runs', 'browser-site-grants', 'browser-skill-drafts', 'browser-skill-requests',
       'browser-skills'],
   },
   operations: {

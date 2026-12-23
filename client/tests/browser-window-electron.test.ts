@@ -60,6 +60,7 @@ interface Result {
   browse: Record<string, unknown>
   work: Record<string, unknown>
   workPress: Record<string, unknown>
+  attach: Record<string, unknown>
   workFlows: Record<string, Record<string, unknown>>
   verify: Record<string, unknown>
   kept: Record<string, unknown>
@@ -215,8 +216,8 @@ test('in ai mode no write reaches the operated host without an approving step; r
   assert.equal(w.read, 200)
   // (The runner's own writes, to /line/…, are the next tests'.)
   // (The recording's page saves through its own fetch, as a person does: the recording tests' own; a write run's, /work/…, the last test's;
-  // the completion regression's, /flow/…, its own.)
-  const writes = hitsTo('op.test').filter(h => h.method !== 'GET' && !h.path.startsWith('/line/') && !h.path.startsWith('/rec-') && !h.path.startsWith('/work/') && !h.path.startsWith('/flow/'))
+  // the completion regression's, /flow/…, its own; a write carrying a file's, /attach/…, its own.)
+  const writes = hitsTo('op.test').filter(h => h.method !== 'GET' && !h.path.startsWith('/line/') && !h.path.startsWith('/rec-') && !h.path.startsWith('/work/') && !h.path.startsWith('/flow/') && !h.path.startsWith('/attach/'))
   // Only the member's own (human mode) writes and the one approved write arrived: no beacon, form, XHR, WebSocket.
   assert.deepEqual(writes.map(h => `${h.method} ${h.path} ${h.body}`), ['POST /human-save h', 'POST /ai-ok approved', 'POST /human-again h'])
   assert.equal(hitsTo('op.test').some(h => h.method === 'UPGRADE'), false)
@@ -570,6 +571,20 @@ test('a write task on the real window: a press while a held write is being sent 
   // The operator was told in fixed words that its press was not done.
   const last = (r.histories as Array<Array<{ do: string; outcome: string; result?: string }>>).at(-1) ?? []
   assert.deepEqual(last.map(h => [h.do, h.outcome, h.result ?? null]), [['click', 'ok', null], ['click', 'refused', '送っている途中なので押していません']])
+})
+
+test('a write carrying a file on the real window: the page holds only zeros; the site gets the run\'s copy under the app\'s name after the press, and the window never sends a file write without that body nor a body in place of another write', { skip }, () => {
+  const r = result.attach
+  assert.equal(r.entered, true)
+  assert.deepEqual(r.pageSees, { name: 'contract.pdf', size: 22, zeros: true })
+  assert.equal(r.applied, 201)
+  // The card showed the file and who may read it; the permit named its sha256.
+  const card = (r.cards as Array<Array<{ label: string; value: string }>>)[0]
+  assert.equal(card.at(-1)?.label, '契約書')
+  assert.match(card.at(-1)?.value ?? '', /^契約書\.pdf（22 バイト・「法務」から・.+に更新）\n3人だけが見られるファイルです$/)
+  assert.match(JSON.stringify(r.permits), /"files":\{"contract":"sha256:[0-9a-f]{64}"\}/)
+  assert.deepEqual(r.site, [{ path: '/attach/apply', real: true, zeros: false, name: true }])
+  assert.deepEqual(r.tries, { raw: { kind: 'parts', sent: false }, swap: { kind: 'text', sent: false } })
 })
 
 // The completion regression runs once per tool set (agent-browser.md "The operator's tool sets"): the same guards hold in all.

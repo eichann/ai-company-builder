@@ -33,10 +33,35 @@ export interface AttachedFile {
   folder: string
   /** When it last changed (ISO), as read with the copy. */
   modified: string
+  /**
+   * The file is in a folder only some people can read (a private folder): how many (owners and admins included), or
+   * `some` when the app could not ask the server how many. Absent: a folder the whole company reads.
+   */
+  readers?: number | 'some'
 }
 
 /** A held write's body as Chromium hands it over: text the window could read, or a file element left without bytes. */
 export type HeldPart = { kind: 'bytes'; bytes: Uint8Array } | { kind: 'file' }
+
+/** A held multipart write carrying files: at most this many parts as Chromium hands them over, its text parts together at most this size. */
+export const HELD_PARTS_LIMITS = Object.freeze({ parts: 256, textBytes: 1024 * 1024 })
+
+/**
+ * A held multipart write's elements (each its bytes, or null: a file element Chromium left without them) as parts, or null
+ * when more than the window reads (too many parts, too much text): such a write is not readable, never sent.
+ */
+export function heldPartsOf(entries: ReadonlyArray<Uint8Array | null>): HeldPart[] | null {
+  if (entries.length > HELD_PARTS_LIMITS.parts) return null
+  const parts = entries.map((e): HeldPart => (e === null ? { kind: 'file' } : { kind: 'bytes', bytes: e }))
+  return parts.reduce((n, p) => n + (p.kind === 'bytes' ? p.bytes.length : 0), 0) > HELD_PARTS_LIMITS.textBytes ? null : parts
+}
+
+/**
+ * Whether the run's built body may go in place of a held parts write (the window's own check, a second layer behind
+ * `assembleHeldParts`, which never builds a larger one): bytes, not empty, at most the limit.
+ */
+export const builtBodySendable = (built: unknown): built is Uint8Array =>
+  built instanceof Uint8Array && built.length > 0 && built.length <= BROWSER_ATTACH_LIMITS.bodyBytes
 
 export type AssembledBody =
   | {
@@ -63,6 +88,9 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 }
+
+/** A content type as a part's head may carry it: `type/subtype`, lower case, no parameters, nothing else. */
+const CONTENT_TYPE_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/
 
 /** The content type the app sends a file with, from its name's extension (unknown: plain bytes). */
 export function attachContentType(name: string): string {
@@ -180,6 +208,8 @@ export function assembleHeldParts(input: {
     // never read (Codex review). The page chose the delimiter; such a write is not sent.
     if (holds(file.bytes, utf8.encode(`--${boundary}`))) return { ok: false, problem: 'unreadable' }
     const delimiter = `--${boundary}\r\n`
+    // A content type the app gave as `type/subtype` only: anything else (a line break would add a header) is not sent.
+    if (!CONTENT_TYPE_RE.test(file.type)) return { ok: false, problem: 'unreadable' }
     const rebuilt = `${delimiter}Content-Disposition: form-data; name="${head.field}"; filename="${headName(file.name)}"\r\nContent-Type: ${file.type}\r\n\r\n`
     send.push(bytesOf(before.slice(0, head.start)), utf8.encode(rebuilt), file.bytes)
     fields.push(before.slice(from, head.start))
@@ -204,14 +234,23 @@ export function attachSizeText(bytes: number): string {
 }
 
 /**
- * The card's row for a file the person sends (`label` the target's heading for the field): its name, then size, the
- * folder it is in and when it last changed, so two files of one name are told apart. Never the full path on the page:
- * the card is the person's own screen.
+ * The card's line for a file from a folder only some people can read (owner 12-23): said plainly, still one press. Never
+ * the folder's name here (the row above names it to the person, who reads it; this line is about who else may).
  */
-export function attachCardItem(heading: string, file: Pick<AttachedFile, 'name' | 'bytes' | 'folder' | 'modified'>): { label: string; value: string; byAi: false } {
+export function attachLimitedLine(readers: number | 'some'): string {
+  return typeof readers === 'number' && Number.isSafeInteger(readers) && readers > 0 ? `${readers}人だけが見られるファイルです` : '限られた人だけが見られるファイルです'
+}
+
+/**
+ * The card's row for a file the person sends (`label` the target's heading for the field): its name, then size, the
+ * folder it is in and when it last changed, so two files of one name are told apart; a file from a folder only some
+ * people can read says so on the next line. Never the full path on the page: the card is the person's own screen.
+ */
+export function attachCardItem(heading: string, file: Pick<AttachedFile, 'name' | 'bytes' | 'folder' | 'modified' | 'readers'>): { label: string; value: string; byAi: false } {
   const d = new Date(file.modified)
   const day = Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
   const where = file.folder === '' ? '会社のフォルダ' : `「${file.folder}」`
   const facts = [attachSizeText(file.bytes.length), `${where}から`, ...(day ? [`${day}に更新`] : [])]
-  return { label: heading, value: `${file.name}（${facts.join('・')}）`, byAi: false }
+  const limited = file.readers !== undefined ? `\n${attachLimitedLine(file.readers)}` : ''
+  return { label: heading, value: `${file.name}（${facts.join('・')}）${limited}`, byAi: false }
 }

@@ -6,7 +6,7 @@
     "approvals→plugins": 2,
     "approvals→records": 4,
     "broker→foundation": 6,
-    "browser→foundation": 25,
+    "browser→foundation": 27,
     "company→connectors": 1,
     "company→foundation": 30,
     "company→notices": 2,
@@ -513,6 +513,7 @@
       "browser-site-grants#createBrowserSiteGrants",
       "browser-skill-drafts#BROWSER_SKILL_DRAFT_SERVER_WORDS",
       "browser-skill-drafts#createBrowserSkillDraftService",
+      "browser-skill-requests#createBrowserSkillRequestService",
       "browser-skills#BROWSER_SKILL_NOTICE_PREFIX",
       "browser-skills#createBrowserSkillService"
     ],
@@ -535,7 +536,7 @@
     "broker": 17,
     "plugins": 35,
     "works": 1,
-    "browser": 14,
+    "browser": 15,
     "operations": 2
   }
 }

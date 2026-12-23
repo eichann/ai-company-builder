@@ -51,6 +51,7 @@ import {
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
 import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer } from '../shared/browser-frame-writes'
+import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
 import { appLog } from './app-log'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
@@ -83,7 +84,7 @@ export interface BrowserAiGate {
 const HELD_DROPPED_HEADERS = new Set(['host', 'content-length', 'content-type', 'cookie', 'cookie2', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'expect', 'accept-encoding'])
 const heldHeaders = (headers: Record<string, string>): Array<[string, string]> =>
   Object.entries(headers).filter(([k]) => { const n = k.toLowerCase(); return !HELD_DROPPED_HEADERS.has(n) && !n.startsWith('proxy-') && !n.startsWith('sec-') })
-/** A held write's body read at most (larger: not readable, refused). */
+/** A held write's body read at most (larger: not readable, refused); for a write carrying a file, its text parts together. */
 const HELD_BODY_MAX = 1024 * 1024
 /**
  * A redirect's `Location` made absolute against the address the page sent its write to. The page's request is answered at
@@ -611,7 +612,9 @@ export function createBrowserWindowShell(options: {
           if (!allow) refuse(state, hostForLog(request.url), 'ai-read')
         }
       } else {
-        // An upload or a large body has no postData here: `body` is then undefined and the decider must refuse it.
+        // A file the page holds on disk is left out of postData (Electron 45: the text parts only, no sign of the file), and a
+        // large body has none: never read as the whole body here. `decide` is a write step's decider (whole-body steps; a
+        // write run holds its writes above instead), and a multipart write never fits one.
         const write: BrowserWriteAttempt = {
           method: request.method, url: request.url, headers: request.headers ?? {},
           body: request.postData ?? (request.postDataEntries ? request.postDataEntries.map(e => Buffer.from(e.bytes ?? '', 'base64').toString('utf8')).join('') : undefined),
@@ -641,24 +644,44 @@ export function createBrowserWindowShell(options: {
         // The basic rule first: https on the operated host, the AI not stopped, no method-override header.
         const pre = state.site ? await decideAiWrite(state.site, { method: request.method, url: request.url, headers }, () => true, gate?.stopped() ?? true) : { allow: false as const, reason: 'host' as const }
         if (!pre.allow) { refuse(state, hostForLog(request.url), `ai-write:${pre.reason}`); await fail(); return }
-        // The exact bytes the page made (a form's, a JSON's, a multipart's text parts); a file, a stream or a large body: not readable.
+        // The exact bytes the page made (a form's, a JSON's, a multipart's text parts); a stream or a large body: not readable.
+        const contentType = Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
         let bytes: Buffer | null = null
         let readable = true
+        /**
+         * A multipart write carrying a file the page holds on disk: Chromium hands each such file over as an element without
+         * bytes, right after the text ending with its part's head (only the run's own stand-in can be one: the file chooser
+         * is refused). Handed over as its parts, for the run to build what is sent from the copy it read; never sent as held.
+         */
+        let parts: HeldPart[] | null = null
         if (request.postDataEntries && request.postDataEntries.length > 0) {
-          if (request.postDataEntries.some(e => typeof e.bytes !== 'string')) readable = false
-          else bytes = Buffer.concat(request.postDataEntries.map(e => Buffer.from(e.bytes as string, 'base64')))
+          const entries = request.postDataEntries
+          if (entries.every(e => typeof e.bytes === 'string')) bytes = Buffer.concat(entries.map(e => Buffer.from(e.bytes as string, 'base64')))
+          else if (/^multipart\/form-data;/i.test(contentType)) {
+            parts = heldPartsOf(entries.map(e => (typeof e.bytes === 'string' ? new Uint8Array(Buffer.from(e.bytes, 'base64')) : null)))
+            if (!parts) readable = false
+          } else readable = false
         } else if (typeof request.postData === 'string') bytes = Buffer.from(request.postData, 'utf8')
         else if (request.hasPostData === true) readable = false
         if (bytes && bytes.length > HELD_BODY_MAX) readable = false
-        const body: HeldBody = !readable ? { kind: 'unreadable' } : bytes === null || bytes.length === 0 ? { kind: 'none' } : { kind: 'text', text: bytes.toString('utf8') }
-        const contentType = Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
+        const body: HeldBody = parts ? { kind: 'parts', parts } : !readable ? { kind: 'unreadable' } : bytes === null || bytes.length === 0 ? { kind: 'none' } : { kind: 'text', text: bytes.toString('utf8') }
         const copy: SessionRequest = {
           method: request.method, url: request.url, ...(contentType ? { contentType } : {}), headers: heldHeaders(headers),
           ...(bytes && bytes.length > 0 ? { body: new Uint8Array(bytes) } : {}),
         }
+        const notSent = (): Promise<BrowserWriteOutcome> => Promise.resolve({ sent: false, stage: 'prepare' })
+        /**
+         * Exactly the page's request — or, only for a write held as parts, the bytes the run built in its place (its file
+         * parts from the copy the person sees on the card); never anything else. A parts write without them is not sent.
+         */
+        const send = (steps: BrowserWriteSteps, built?: Uint8Array): Promise<BrowserWriteOutcome> => {
+          if (!parts) return built === undefined ? hold.send(copy, steps) : notSent()
+          if (!builtBodySendable(built)) return notSent()
+          return hold.send({ ...copy, body: built }, steps)
+        }
         let answer: HeldPageWriteAnswer
         try {
-          answer = await hold.hooks.holdWrite({ method: request.method, url: request.url, contentType, body, send: steps => hold.send(copy, steps) })
+          answer = await hold.hooks.holdWrite({ method: request.method, url: request.url, contentType, body, send })
         } catch {
           answer = { kind: 'fail' }
         }
