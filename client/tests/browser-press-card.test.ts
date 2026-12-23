@@ -11,6 +11,8 @@ import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { createFrameWriter, type FrameWritesApi, type PressAsk, type WriterPress } from '../electron/features/browser/frame-writes'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { BrowserWriteSteps } from '../shared/browser-runner'
+import { readBrowserWriteView, type BrowserWriteView } from '../shared/browser-line-writes'
+import { readBrowserCard } from '../shared/browser-inspection'
 
 const HOST = 'kounyu.example.test'
 const FORM = 'application/x-www-form-urlencoded'
@@ -161,4 +163,15 @@ test('a field the card cannot explain is refused before any card (an older serve
   assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
   assert.deepEqual([asks, permits.length, sent.length], [0, 0, 0])
   assert.deepEqual(writer.records().map(r => r.why), ['outside-promise'])
+})
+
+test('the renderer keeps the press main sends (else the card never shows ［申請する］); a press off its shape is left off', () => {
+  const press = { seq: 7, line: 'POST /orders/submit', verb: '注文する', items: [{ label: '単価', value: '12,000 円', byAi: true }] }
+  const view: BrowserWriteView = { title: 't', siteLabel: HOST, phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null, press }
+  assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(view)), readBrowserCard)?.press, press)
+  for (const bad of [{ ...press, seq: 0 }, { ...press, verb: '' }, { ...press, items: [] }, { ...press, items: [{ label: 'x', value: 1, byAi: true }] }]) {
+    const got = readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: bad })), readBrowserCard)
+    assert.ok(got, 'the card itself still shows')
+    assert.equal(got.press, undefined)
+  }
 })
