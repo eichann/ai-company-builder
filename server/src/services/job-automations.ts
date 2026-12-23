@@ -27,7 +27,7 @@ export interface AutomationStepFact {
 export function automationList(input: {
   viewer: { userId: string; isAdmin: boolean }
   /** The viewer's jobs as `GET /jobs` answers them, with whether the viewer may lift a pause (jobs.ts `mayResume`). */
-  views: ReadonlyArray<JobView & { mayResume: boolean; pausedBy: string | null }>
+  views: ReadonlyArray<JobView & { mayResume: boolean; pausedBy: string | null; aiStopped: boolean }>
   allJobsStopped: boolean
   steps: readonly AutomationStepFact[]
   /** The display name of a member of the company, or null. */
@@ -54,6 +54,7 @@ export function automationList(input: {
       paused: v.state === 'paused',
       pausedReason: v.pausedReason,
       allJobsStopped: input.allJobsStopped,
+      aiStopped: v.aiStopped,
       approved: v.approvedVersion !== null,
       accepted: v.accepted,
       chainStopped: v.chainStopped?.why ?? null,
@@ -75,7 +76,7 @@ export function automationList(input: {
         origin: { pluginId: s.pluginId, pluginLabel: s.pluginLabel, step: s.step },
         readiness: automationReadiness({
           viewerIsAdmin: true, viewerIsResponsible: false, viewerMayResume: true, pausedByViewer: false, pauserName: null, responsibleName: null, noResponsible: true, stepRuns: s.runs,
-          paused: false, pausedReason: null, allJobsStopped: input.allJobsStopped, approved: false, accepted: false, chainStopped: null,
+          paused: false, pausedReason: null, allJobsStopped: input.allJobsStopped, aiStopped: false, approved: false, accepted: false, chainStopped: null,
         }, checkedAt),
         nextSlot: null, last: null,
       })
