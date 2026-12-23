@@ -71,7 +71,7 @@ export interface PreparedPressDeps {
 
 export const PREPARED_UNREADABLE = { error: 'この中に、あなたが見られないものが入っています。管理者に相談してください', code: 'PREPARED_UNREADABLE' } as const
 export const PREPARED_NOTHING = { error: 'この回で準備したものはありません', code: 'PREPARED_NOTHING' } as const
-export const PRESS_IN_PROGRESS = { error: 'いま送っています。終わるまで少し待ってください', code: 'PRESS_IN_PROGRESS' } as const
+export const PRESS_IN_PROGRESS = { error: 'いま送っています。送れたものは一覧に出ます。終わらないまま時間が過ぎたら、もう一度押せます', code: 'PRESS_IN_PROGRESS' } as const
 const NOT_READY = {
   preparing: { error: 'AI がまだ準備しています。終わってから押してください', code: 'PREPARE_NOT_DONE' },
   stopped: { error: '準備が途中で止まりました。止まった理由を見てから、もう一度頼んでください', code: 'PREPARE_STOPPED' },
@@ -198,6 +198,15 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     return st === 'sent' ? 'sent' : st === 'unknown' ? 'unknown' : 'not-sent'
   }
 
+  /*
+   * Each slot is single-use by its item's own guard, taken before any outside request — so a second press beside a slow
+   * first one (its lease run out, or a wrong clock) can start, but never send an item twice:
+   * - a request: `approvals.approve` runs under the request's lock (`serialised`, approvals.ts) and is used once
+   *   (`approvalNext` → NOT_PENDING); its write takes the open-operation row (`insertOpenOperation`, a unique open write
+   *   per outside object, plugin-operation-approvals.ts) before `sendAndSettle`;
+   * - a mail: `outbound.startSend` (outbound-mail.ts, in the same transaction as the busy check) inserts the send row
+   *   before the provider is called; a second gets SEND_IN_PROGRESS.
+   */
   async function pressRequest(member: Member, v: ApprovalView): Promise<{ state: SlotState; code: string | null }> {
     const answer = await approvals.approve(member, v.id, { hash: v.hash, reason: PRESSED_REASON })
     if (answer.ok) {
@@ -235,12 +244,21 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), state: readBack(member, f) ?? 'ready',
   })
 
+  /**
+   * A press under way now (its lease not run out), and when the set may be pressed again if it never finishes (a press
+   * that stopped between a send and its end leaves `pressing` until then; the slots' own records say what went).
+   */
+  function pressingNow(member: Member, runId: string): PreparedSetView['pressing'] {
+    const p = deps.companyData.forCompany(member.companyId).aiRuns.press(runId)
+    return p && p.state === 'pressing' && p.leaseUntil !== null && Date.parse(p.leaseUntil) > now().getTime() ? { pressAgainAt: p.leaseUntil } : null
+  }
+
   return {
     /** GET /ai-runs/:runId/prepared: the set as the run's person may press it now. */
     async view(member: Member, runId: string): Promise<Outcome<{ prepared: PreparedSetView }>> {
       const set = await readSet(member, runId)
       if (!set.ok) return set
-      return ok({ prepared: { runId, readiness: set.value.readiness, hash: set.value.hash, slots: set.value.filled.map(f => slotView(member, f)) } })
+      return ok({ prepared: { runId, readiness: set.value.readiness, hash: set.value.hash, slots: set.value.filled.map(f => slotView(member, f)), pressing: pressingNow(member, runId) } })
     },
 
     /**
@@ -265,7 +283,10 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       const claim = deps.newClaim()
       const at = now()
       if (!r.claimPress(runId, { hash: b.hash, claim, by: member.userId, at: at.toISOString(), leaseUntil: new Date(at.getTime() + PRESS_LEASE_MS).toISOString() }, at.toISOString())) {
-        return refuse('conflict', PRESS_IN_PROGRESS.error, { code: PRESS_IN_PROGRESS.code })
+        // What already went (each item's own record) and when it may be pressed again: never an endless wait.
+        return refuse('conflict', PRESS_IN_PROGRESS.error, {
+          code: PRESS_IN_PROGRESS.code, pressing: pressingNow(member, runId), slots: first.value.filled.map(f => slotView(member, f)),
+        })
       }
       let ending: 'pressed' | 'waiting' | 'released' = 'released'
       try {

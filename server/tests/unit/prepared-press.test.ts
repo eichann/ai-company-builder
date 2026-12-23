@@ -281,7 +281,13 @@ describe('one claim per set, and the crash points', () => {
     // What the first press left: the mail's own record says sent, the request is still pending, the claim stands.
     w.drafts.set('mail-1', draft('mail-1', { state: 'sent' }))
     w.leftClaim()
+    // Meanwhile the card says what already went and when it may be pressed again — never an endless wait.
+    const seen = await w.service.view(member, 'run-1')
+    expect(seen.ok && seen.value.prepared).toMatchObject({ pressing: { pressAgainAt: expect.any(String) }, slots: [{ state: 'sent' }, { state: 'ready' }] })
+    expect(await w.service.press(member, 'run-1', { hash: shown })).toMatchObject({ ok: false, body: { code: PRESS_IN_PROGRESS.code, pressing: { pressAgainAt: expect.any(String) }, slots: [{ state: 'sent' }, { state: 'ready' }] } })
     w.advance(PRESS_LEASE_MS + 1)
+    const after = await w.service.view(member, 'run-1')
+    expect(after.ok && after.value.prepared.pressing).toBeNull()
     const r = await w.service.press(member, 'run-1', { hash: shown })
     expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['sent', 'sent'])
     expect(w.calls.filter(c => c !== 'claim')).toEqual([`approve:apr-1:${PRESSED_REASON}`])

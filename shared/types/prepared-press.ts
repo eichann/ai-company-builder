@@ -31,6 +31,11 @@ export interface PreparedSetView {
   /** The hash the press carries back. */
   hash: string
   slots: PreparedSlotView[]
+  /**
+   * A press under way, and when the set may be pressed again if it never finishes (`pressAgainAt`, ISO): the slots say
+   * what already went. Null when none is (or its time ran out: press again). Also on a 409 PRESS_IN_PROGRESS.
+   */
+  pressing?: { pressAgainAt: string } | null
 }
 
 export interface PressSlotResult {
