@@ -1,7 +1,8 @@
 /* eslint-disable react-refresh/only-export-components -- standalone preview page entry, never hot-reloaded as a module */
 // Preview page for 「次に確かめるもの」 of a meeting (src/app/preparedNext.ts, NextToConfirm.tsx): the real やること list and
 // the real meeting card, wired as AppShell does, with the real mail card. `?prepared=no|sent|unlinked`: no mail, one sent
-// already, one waiting that is about something else. `?open=1`: the meeting's card is open (the notice's way in).
+// already, one waiting that is about something else. `?open=1`: the meeting's card is open (the notice's way in);
+// `?inbox=1`: the question as a row of 受け箱 and the title bar (the minutes feature's own buttons).
 // Fictional data only. `#log` lists what reached main; `?before=1` draws the card without it.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -11,14 +12,17 @@ import { usePreparedNext } from '../src/app/preparedNext'
 import { renderMeetingPanel } from '../src/app/meetingCard'
 import { renderRecordBundleField } from '../src/app/recordBundleField'
 import { PreparedMailCard } from '../src/features/chat/components/PreparedMailCard'
+import { useMinutesSlots } from '../src/features/minutes/hooks/useMinutesSlots'
 import { useNotices } from '../src/features/notifications/hooks/useNotices'
 import { RecordCard } from '../src/features/records/components/RecordCard'
 import { TaskListPanel } from '../src/features/tasks/components/TaskListPanel'
+import { linkMeetingBundle } from '../src/features/tasks/api'
 import { useAppStore } from '../src/stores/appStore'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import type { RecordSummary } from '../../shared/types/records'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { NoticesState } from '../shared/notifications-app'
+import { DEFAULT_FEATURES } from '../../shared/core/features'
 import { recordDetailOf } from '../shared/record-details'
 import { summaryView, type RecordCardLink } from '../shared/record-views'
 import type { TaskListItem } from '../shared/tasks'
@@ -26,6 +30,7 @@ import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 
 const params = new URLSearchParams(location.search)
 const CO = 'co-preview'
+if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
 useAppStore.setState({ currentCompany: { id: CO, name: 'プレビュー株式会社', rootPath: '/preview', departments: [], createdAt: new Date() } })
 const defs = new Map(coreTypeDefinitions().map(d => [d.name, d]))
 const MEETING = 'meeting-00cc31'
@@ -59,7 +64,9 @@ const row: TaskListItem = {
   id: MEETING, type: 'meeting', typeLabel: '会議', title: 'E社 打ち合わせ', turn: 'mine', state: 'read', stateLabel: null, version: 3, due: null, tags: [], personal: false, own: false,
   actingFor: null, bundle: null, finishedAt: null, waitingFor: `『${DEAL.title}』の会議ですか？`, needsBundle: true, suggestedBundle: DEAL,
 }
-const NOTHING = { reload: () => {} }
+const ITEMS = [row]
+const NO_ITEMS: TaskListItem[] = []
+const INBOX = params.get('inbox') === '1'
 
 installElectronAPI({
   getNotificationsState: async () => waiting(),
@@ -98,21 +105,25 @@ installElectronAPI({
 function Preview() {
   const state = useNotices(CO)
   const [middle, setMiddle] = useState<string | null>(params.get('open') === '1' ? MEETING : null)
-  const [rev, setRev] = useState(0)
   const [answered, setAnswered] = useState(false)
   const next = usePreparedNext({ companyId: CO, notices: state, middle, openRecord: setMiddle })
-  const data = { available: true, me: 'u-abe', members: [], items: answered ? [] : [row], dismissed: [] }
+  const items = answered ? NO_ITEMS : ITEMS
+  const reload = () => setAnswered(linked)
+  const slots = useMinutesSlots({ companyId: CO, features: DEFAULT_FEATURES, taskItems: items, reloadTasks: reload, aiTurnItems: null, tasksShown: !INBOX, bundleWord: '案件',
+    linkBundle: linkMeetingBundle, onLinked: next.show, openRecord: setMiddle, recordsOn: true, showMeetingTable: () => {} })
+  const data = { available: true, me: 'u-abe', members: [], items, dismissed: [] }
   return (
-    <main className="flex h-screen bg-surface text-text">
+    <main className="flex h-screen bg-bg text-text">
       <aside style={{ width: 420 }} className="flex h-screen shrink-0 flex-col overflow-y-auto border-r border-border">
-        <TaskListPanel companyId={CO} rootPath="/preview" list={{ ...NOTHING, data, reload: () => setAnswered(linked) } as never} aiTurns={null} activeRecordId={middle} onOpen={setMiddle}
-          onMeetingLinked={id => { setRev(n => n + 1); next.show(id) }} showCalendar={false} />
-        <button type="button" onClick={() => setMiddle('other')} className="p-2 text-left text-caption">別のものを開く</button>
+        {INBOX
+          ? slots.inboxMeetings.map(m => <div key={m.id} data-testid="inbox-row">{m.title}{m.actions?.map(a => <button key={a.label} type="button" className="m-1 border border-border px-2" onClick={a.run}>{a.label}</button>)}</div>)
+          : <TaskListPanel companyId={CO} rootPath="/preview" list={{ data, reload } as never} aiTurns={null} activeRecordId={middle} onOpen={setMiddle} onMeetingLinked={slots.linked} showCalendar={false} />}
+        <button type="button" onClick={() => setMiddle('other')} className="mt-auto p-2 text-left text-caption">別のものを開く</button>
         <pre id="log" className="p-2 text-caption" />
       </aside>
       <section data-testid="middle" className="min-w-0 flex-1 overflow-y-auto">
-        {middle === MEETING && <RecordCard key={`${middle}:${rev}`} companyId={CO} rootPath="/preview" recordId={middle}
-          renderBundleField={f => renderRecordBundleField(CO, f, { type: 'deal', name: '案件', source: 'plugin' }, '営業部', () => setAnswered(linked), undefined,
+        {middle === MEETING && <RecordCard key={slots.cardKey(middle)} companyId={CO} rootPath="/preview" recordId={middle}
+          renderBundleField={f => renderRecordBundleField(CO, f, { type: 'deal', name: '案件', source: 'plugin' }, '営業部', reload, undefined,
             params.get('before') === '1' ? undefined : { waiting: next.waiting, reveal: next.reveal, renderPrepared: r => <PreparedMailCard key={r.id} companyId={CO} messageId={r.id} /> })}
           renderMeeting={(r, parts) => renderMeetingPanel(CO, r.id, { parts, members: [], onConsult: () => {}, onChanged: () => {} })} />}
         {middle !== null && middle !== MEETING && <p className="p-4">別のもの</p>}

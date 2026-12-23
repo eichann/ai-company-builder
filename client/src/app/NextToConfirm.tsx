@@ -14,6 +14,16 @@ export interface NextToConfirmSource {
   reveal?: { recordId: string; done: boolean } | null
 }
 
+/** Into view, and kept there while the card reads itself in — until the person does anything, or two seconds passed. */
+function bringIntoView(element: HTMLElement): void {
+  const observer = new ResizeObserver(() => element.scrollIntoView({ block: 'nearest' }))
+  const theirs = new AbortController()
+  const stop = () => { observer.disconnect(); theirs.abort() }
+  for (const act of ['wheel', 'pointerdown', 'keydown'] as const) window.addEventListener(act, stop, { signal: theirs.signal, passive: true })
+  setTimeout(stop, 2000)
+  observer.observe(element)
+}
+
 /**
  * Under a meeting's まとまり: what was prepared for the meeting and is the member's own to confirm, in the card it always
  * has. Drawn once the question above is answered (`open`); nothing while there is none, and nothing is said to be on its
@@ -50,13 +60,11 @@ export function NextToConfirm({ companyId, recordId, open, answers, waiting, ren
     shownFor.current = at.answers
     if (!at.drawn || (!fromRow && !fromHere)) return
     if (reveal && fromRow) reveal.done = true
-    section.current?.scrollIntoView({ block: 'nearest' })
+    if (section.current) bringIntoView(section.current)
   })
   if (!drawn) return null
   return (
-    <section ref={section} aria-label="次に確かめるもの" className="mt-3 space-y-2"
-      // The rest of a double press on the answer never presses a button that has just come under the pointer.
-      onClickCapture={e => { if (e.detail > 1 && e.target instanceof Element && e.target.closest('button')) { e.preventDefault(); e.stopPropagation() } }}>
+    <section ref={section} aria-label="次に確かめるもの" className="mt-3 space-y-2">
       <h3 className="text-small font-medium text-text">次に確かめるもの</h3>
       {items.map(r => <div key={r.id}>{renderPrepared(r)}</div>)}
     </section>

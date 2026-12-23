@@ -1,5 +1,5 @@
 // 「次に確かめるもの」 (tests/next-to-confirm-ui.tsx): after 「どの案件の会議ですか？」 is answered, the card of what was prepared for
-// the meeting and waits for the member's press is right there — from the row of やること, from the chooser, and on the
+// the meeting and waits for the member's press is right there — from the row of やること, from 受け箱's, from the chooser, and on the
 // meeting's card (where a notice leads). Guards: a double press on ［はい］ never sends; nothing prepared, sent already or
 // about something else opens and says nothing; one ready later comes in without moving what is read; a member who went
 // elsewhere, and a link that failed, open nothing; the card shows nothing before the question is answered.
@@ -24,6 +24,26 @@ test('［はい］ on the row: the meeting opens with the prepared mail in view,
   await expect(log(page)).toHaveText(LINKED)
   await shoot(page, 'row')
   expectNoPageErrors(state)
+})
+
+test('on a small window the whole card is brought into view, not only its first line; the member\'s own scrolling is left alone after', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 420 })
+  await openPreview(page, 'next-to-confirm')
+  await row(page).getByRole('button', { name: 'はい', exact: true }).click()
+  await expect(section(page).getByRole('button', { name: '捨てる' })).toBeInViewport({ ratio: 1 })
+  const middle = page.getByTestId('middle')
+  await middle.hover()
+  await page.mouse.wheel(0, -2000)
+  await settle(page)
+  expect(await middle.evaluate(e => e.scrollTop)).toBe(0)
+})
+
+test('［はい］ on the meeting\'s row of 受け箱 and the title bar: the same', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { inbox: '1' })
+  await page.getByTestId('inbox-row').getByRole('button', { name: 'はい', exact: true }).dblclick()
+  await expect(section(page)).toContainText('本日のお打ち合わせのお礼')
+  await settle(page)
+  await expect(log(page)).not.toContainText('SEND')
 })
 
 test('chosen in ［ちがう／選ぶ］: the same card comes next', async ({ page }) => {
@@ -74,7 +94,10 @@ test('a press that follows ［はい］ at once does not send; the same button s
   await openPreview(page, 'next-to-confirm')
   await row(page).getByRole('button', { name: 'はい', exact: true }).click()
   const send = section(page).locator('[data-mail-send]')
-  await send.click()
+  // The mouse itself: Playwright's `click` would wait until the button counts.
+  await expect(send).toBeVisible()
+  const at = (await send.boundingBox())!
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
   await settle(page)
   await expect(log(page)).toHaveText(LINKED)
   await page.waitForTimeout(1200)
@@ -111,7 +134,7 @@ test('sent on another PC meanwhile: あなた待ち is read again, so nothing op
 })
 
 test('ready while the member is on the card: it comes in below, and what they read does not move', async ({ page }) => {
-  await page.setViewportSize({ width: 1100, height: 420 })
+  await page.setViewportSize({ width: 1100, height: 300 })
   await openPreview(page, 'next-to-confirm', { prepared: 'no', open: '1' })
   await page.getByTestId('middle').getByRole('button', { name: 'はい' }).click()
   await page.getByRole('button', { name: 'つなぐ', exact: true }).click()
