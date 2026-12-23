@@ -68,13 +68,14 @@ export type ShowExampleCall =
   | { kind: 'send' }
   | { kind: 'discard' }
   /** ［やめる］ before showing anything: the AI's waiting call is answered at once (nothing was recorded). */
-  | { kind: 'decline' }
+  | { kind: 'decline'; cardId: string }
 
 export function readShowExampleCall(v: unknown): ShowExampleCall | null {
   if (!v || typeof v !== 'object') return null
   const c = v as Record<string, unknown>
   switch (c.kind) {
-    case 'get': case 'stop': case 'send': case 'discard': case 'decline': return { kind: c.kind }
+    case 'get': case 'stop': case 'send': case 'discard': return { kind: c.kind }
+    case 'decline': return str(c.cardId, 200) ? { kind: 'decline', cardId: c.cardId } : null
     case 'start': return typeof c.host === 'string' && HOST_RE.test(c.host) ? { kind: 'start', host: c.host } : null
     case 'edit': return c.change && typeof c.change === 'object' ? { kind: 'edit', change: c.change as BrowserRecordingEdit } : null
     default: return null

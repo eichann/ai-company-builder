@@ -90,7 +90,10 @@ test('dropped (the window closed), or not yet after the wait: the AI is told so;
   const no = world()
   const noAnswer = no.ask()
   await tick()
-  await no.show.press(CO, { kind: 'decline' })
+  await no.show.press(CO, { kind: 'decline', cardId: 'card-old' })
+  await tick()
+  assert.equal(await Promise.race([noAnswer, Promise.resolve('still waiting')]), 'still waiting')
+  await no.show.press(CO, { kind: 'decline', cardId: 'card-1' })
   assert.equal(await noAnswer, AI.dropped)
   // A send without a draft says so.
   const nod = world({ sendAnswer: { kind: 'ok', draft: { made: false, note: '短すぎます', draftId: null } } })
@@ -114,7 +117,7 @@ test('a second ask while the first reads what is missing is busy; a send of a re
   assert.equal(await w.ask(), AI.busy)
   await tick()
   assert.equal(w.cards.length, 1)
-  await w.show.press(CO, { kind: 'decline' })
+  await w.show.press(CO, { kind: 'decline', cardId: 'card-1' })
   assert.equal(await first, AI.dropped)
   // A card left in review after its recording was thrown away in Settings.
   await w.show.press(CO, { kind: 'start', host: HOST }); w.typed()

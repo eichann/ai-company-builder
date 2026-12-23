@@ -49,7 +49,7 @@ export function createShowExample(deps: ShowExampleDeps) {
   const doFetch = deps.fetch ?? fetch
   const waitMs = deps.waitMs ?? 10 * 60_000
   /** The AI's call waiting per company (one at a time: a second ask while one waits is refused). */
-  const waiting = new Map<string, (o: BrowserRecordingSettled) => void>()
+  const waiting = new Map<string, { cardId: string; done: (o: BrowserRecordingSettled) => void }>()
   /** Each company's recordings that ended as sent, counted: a press of ［送る］ claims 「送りました」 only when one ended so. */
   const sentCount = new Map<string, number>()
 
@@ -78,20 +78,21 @@ export function createShowExample(deps: ShowExampleDeps) {
       if (!deps.sites(input.companyId).includes(host)) return SHOW_EXAMPLE_AI_WORDS.notASite(host)
       if (waiting.has(input.companyId) || deps.recordings.view(input.companyId).state !== 'none') return SHOW_EXAMPLE_AI_WORDS.busy
       // Reserved before anything is awaited: a second ask meanwhile (another consultation) is told busy.
+      const cardId = deps.newId()
       const settled = new Promise<BrowserRecordingSettled | null>(resolve => {
         let timer: ReturnType<typeof setTimeout> | null = null
         const done = (o: BrowserRecordingSettled | null) => {
           if (timer) clearTimeout(timer)
-          if (waiting.get(input.companyId) === done) waiting.delete(input.companyId)
+          if (waiting.get(input.companyId)?.done === done) waiting.delete(input.companyId)
           resolve(o)
         }
         timer = setTimeout(() => done(null), waitMs)
-        waiting.set(input.companyId, done)
+        waiting.set(input.companyId, { cardId, done })
       })
       const r = await readiness(input.companyId, host)
       // Not known (no answer): the card says nothing is missing rather than guess; the start itself checks again.
       const lines: ShowExampleLine[] = r.kind === 'ok' && !r.value.ready ? [{ who: r.value.next.who, words: r.value.next.words }] : []
-      const card: ShowExampleCardRef = { id: deps.newId(), companyId: input.companyId, conversationId: input.conversationId, host, test: input.test, lines, at: deps.now() }
+      const card: ShowExampleCardRef = { id: cardId, companyId: input.companyId, conversationId: input.conversationId, host, test: input.test, lines, at: deps.now() }
       input.onAppCard(appCardPart(SHOW_EXAMPLE_CARD, card))
       const o = await settled
       if (!o) return SHOW_EXAMPLE_AI_WORDS.waiting
@@ -102,7 +103,7 @@ export function createShowExample(deps: ShowExampleDeps) {
     /** The recorder's `settled` (features/browser/recording.ts): answers the AI's waiting call, if any. */
     settled(companyId: string, outcome: BrowserRecordingSettled): void {
       if (outcome.kind === 'sent') sentCount.set(companyId, (sentCount.get(companyId) ?? 0) + 1)
-      waiting.get(companyId)?.(outcome)
+      waiting.get(companyId)?.done(outcome)
     },
 
     /** A press on the card. */
@@ -126,7 +127,9 @@ export function createShowExample(deps: ShowExampleDeps) {
         case 'decline': {
           // Only while nothing is being recorded: a recording under way ends with its own ［捨てる］.
           const view = rec.view(companyId)
-          if (view.state === 'none') waiting.get(companyId)?.({ kind: 'dropped' })
+          // Only this card's own wait: a card left from an earlier ask never ends a newer consultation's.
+          const w = waiting.get(companyId)
+          if (view.state === 'none' && w && w.cardId === c.cardId) w.done({ kind: 'dropped' })
           return { ok: true, view }
         }
       }
