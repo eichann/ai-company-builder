@@ -71,6 +71,8 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
   'records.trail': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   // Which records changed (door-answers has the paging): ids and versions of readable deals only.
   'changes.since': () => [{ type: 'deal' }, { type: 'deal', cursor: changesStart }, { type: 'customer' }],
+  // The member's own mails about a record (outbound-mail.test.ts has the rest): none here, and the same refusal for one they cannot read.
+  'records.mails': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   'records.count': () => [
     { type: 'deal' }, { type: 'deal', by: 'stage' }, { type: 'deal', by: 'assignee', state: ['open'] }, { type: 'deal', fields: { stage: 'proposal' } },
     { type: 'deal', by: 'confidence' }, { type: 'deal', fields: { purpose: 'x' } }, { type: 'customer' },

@@ -11,13 +11,13 @@
  *   nothing.
  * - Each message is read with `parseBridgeMessage` (its shape, not the
  *   server's ops); refused ones are answered with the reason and go nowhere.
- *   `ui.*` ops are the core screen's (`open`); every other op goes to main
+ *   `ui.*` ops are the core screen's (`open`, `open_mail`); every other op goes to main
  *   (`call`), which adds the session — the frame never sees it.
  * - An op the app or the server does not have is told to the screen's place
  *   (`onMissing`), so the person reads that an update is needed.
  * - At most `maxInFlight` calls at once (`BUSY` beyond).
  */
-import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, type BridgeConsultOpenArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 
 /** What the host needs of the frame's window: only `postMessage`. */
@@ -32,6 +32,11 @@ export interface BridgeHostDeps {
   call: (op: string, args: unknown) => Promise<PluginBridgeAnswer>
   /** `ui.open`: the core app opens it, only what the person may open. */
   open: (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+  /**
+   * `ui.open_mail`: ACB's own window for one of the member's mails, where only their press sends. Without it the screen is
+   * told the op is not here. The answer never says what the window found (the screen reads `records.mails` again).
+   */
+  openMail?: (target: BridgeOpenMailArgs) => void
   /**
    * `screen.context`: keep what the screen says it shows, for the consultation's next message. The answer is the same
    * whatever is kept (the screen never learns what the person can read: main checks that when it is used).
@@ -116,6 +121,12 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
     return { ok: true, data: { accepted: true } }
   }
 
+  function openMail(target: BridgeOpenMailArgs): PluginBridgeAnswer {
+    if (!deps.openMail) return { ok: false, error: { code: BRIDGE_ERROR.unknownOp, message: 'not on this screen' } }
+    deps.openMail(target)
+    return { ok: true, data: null }
+  }
+
   function consultEvents(after: number): PluginBridgeAnswer {
     if (!deps.consultEvents) return { ok: false, error: { code: BRIDGE_ERROR.unknownOp, message: 'not on this screen' } }
     return { ok: true, data: { events: deps.consultEvents(after), retryAfterMs: CONSULT_EVENTS_RETRY_MS } }
@@ -146,8 +157,9 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
       // A server op and a run (`runs.*`, held by main) go to main; the app's own ops are answered here.
       const answer = call.to !== 'app' ? await deps.call(call.op, call.args)
         : call.op === 'ui.open' ? await deps.open(call.args)
-          : call.op === 'screen.context' ? screenContext(call.args)
-            : call.op === 'consult.open' ? await (now() - lastConsultOpen < CONSULT_OPEN_GAP_MS ? CONSULT_OPEN_BUSY : (lastConsultOpen = now(), consultOpen(call.args, deps)))
+          : call.op === 'ui.open_mail' ? openMail(call.args)
+            : call.op === 'screen.context' ? screenContext(call.args)
+              : call.op === 'consult.open' ? await (now() - lastConsultOpen < CONSULT_OPEN_GAP_MS ? CONSULT_OPEN_BUSY : (lastConsultOpen = now(), consultOpen(call.args, deps)))
               : consultEvents(call.args.after)
       if (call.to === 'server' && !answer.ok && answer.error.code === BRIDGE_ERROR.unknownOp) deps.onMissing?.('server')
       reply(envelope.id, answer)

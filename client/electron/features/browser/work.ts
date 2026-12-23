@@ -1108,7 +1108,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
-        ...(marker ? { onEntered: async () => { if (account.first === undefined) account.first = await readAccount() } } : {}),
+        // Read once the entered page has settled (a page still loading reads as none, and none sends nothing in this run).
+        ...(marker ? { onEntered: async () => { await win.settled?.(cut.signal).catch(() => {}); if (account.first === undefined) account.first = await readAccount() } } : {}),
       })
       if (trial) {
         // The test's one result: the server's judgment of the first fitting write, or how the run ended before one.

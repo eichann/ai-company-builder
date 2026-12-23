@@ -77,6 +77,8 @@ import type { Role } from '../../../shared/core/roles'
 
 /** How long a sent / discarded mail's body stays on the server (§9 q9); its files' bytes go with it. */
 export const MAIL_BODY_RETENTION_DAYS = 30
+/** At most this many of the member's own mails about one まとまり are listed for a plugin screen. */
+export const OWN_MAILS_ABOUT_MAX = 20
 /** A draft's record in one of these has ended (the type's final states): its body goes `MAIL_BODY_RETENTION_DAYS` later. */
 export const ENDED_STATES: ReadonlySet<string> = new Set(['sent', 'discarded'])
 /** When a record now in `state` moved into it (its newest entry into that state from another), or null when `state` is no ending. */
@@ -1607,6 +1609,25 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (off) return off
       const d = openable(member, messageId)
       return d ? draftAnswer(member, d.mail) : notFound()
+    },
+
+    /**
+     * The member's own mails about a まとまり — drafts and the ones whose send started, not those thrown away — newest
+     * first, at most `OWN_MAILS_ABOUT_MAX` (a plugin screen's `records.mails`). Their author's alone: a colleague's sent
+     * mail is not here, whoever may read it. Mine first, then sorted and cut, so another's mail never moves what is shown.
+     * The caller has checked that the member reads the record now; nothing here is awaited.
+     */
+    ownMailsAbout(member: Member, bundleId: string): OutboundMailView[] {
+      if (enabled(member.companyId)) return []
+      const handle = companyData.forCompany(member.companyId)
+      const ids = [...new Set(handle.records.linksTo([bundleId]).filter(l => l.name === 'bundle' && l.sourceId.startsWith('outbound_message-')).map(l => l.sourceId))]
+      const live = new Set(handle.records.byIds(ids).filter(r => r.removedAt === null).map(r => r.id))
+      const views = ids.flatMap(id => {
+        const d = live.has(id) ? ownDraft(member, id) : null
+        const view = d && d.state !== 'discarded' && d.mail.bundleId === bundleId ? viewOf(member, d.mail, id) : null
+        return view ? [view] : []
+      })
+      return views.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? 1 : -1)).slice(0, OWN_MAILS_ABOUT_MAX)
     },
 
     /** A new version (person or their AI): PUT /outbound/:id { expectedVersion, toRefs?, ccRefs?, subject?, body? }. */
