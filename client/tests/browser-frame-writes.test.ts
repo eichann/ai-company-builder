@@ -1914,6 +1914,26 @@ test('the stopped card\'s answer: only a ［そのまま進める］ the member 
   assert.equal((await again(PREVIEW_CARD)).words, W.badDecision)
 })
 
+test('a ［そのまま進める］ goes on without the card\'s number: the one card pressed in this consultation, for the same request, once; another consultation or request never takes it', async () => {
+  const world = workWorld({ promise: true, answers: [STOP_ASKS, ...Array(4).fill([SKILL_PLAN, CLICK_SAVE, DONE_PLAIN]).flat()] })
+  await world.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+  const run = async (conversationId: string, task = 'タグを作って') => {
+    const going = world.wiring.work({ companyId: COMPANY, conversationId, companyRoot: null, site: HOST, task, skill: 'coupons', items: [], decision: null, signal: new AbortController().signal, onCard: () => {} })
+    for (let i = 0; i < 100 && viewOf(world.wiring)?.phase !== 'ready'; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+    await going
+    return (world.w.promises.at(-1) as { decisions: string[] }).decisions
+  }
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'proceed'), { ok: true })
+  assert.deepEqual(await run('conv-2'), [], 'another consultation')
+  assert.deepEqual(await run('conv-1', 'クーポンを消して'), [], 'another request in the same consultation')
+  assert.deepEqual(await run('conv-1', ' タグを作って\n'), ['proceed'])
+  // Used once, without its number too.
+  assert.deepEqual(await run('conv-1'), [])
+  // And naming it now is refused.
+  assert.equal((await world.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'x', skill: 'coupons', items: [], decision: PREVIEW_CARD, signal: new AbortController().signal, onCard: () => {} })).words, W.badDecision)
+})
+
 // ログインで止まったら続きから (design memo 12-23, choice A; Codex review 1, 7, 8).
 const STOP_LOGIN = JSON.stringify({ do: 'stop', why: 'need-login', unread: [], question: null })
 
@@ -2314,6 +2334,9 @@ test('事前テスト: a test\'s stopped card goes on only as a test — the AI 
   const before = starts()
   // The same card named by a request that is not a test: refused by the card itself, before any run, window or write.
   assert.equal(await next({}), TW.decisionTrial)
+  assert.equal(starts(), before)
+  // Not named either (the member's plain bubble): a real request of the same task is stopped once with the trial words.
+  assert.equal(await next({ decision: null }), TW.decisionTrialPressed)
   assert.equal(starts(), before)
   assert.equal(t.w.calls.some(c => c.startsWith('framePermit')), false)
   assert.deepEqual(t.w.site.requests, [])
