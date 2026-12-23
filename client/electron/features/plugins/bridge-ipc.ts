@@ -37,7 +37,8 @@ export interface PluginBridgeDeps {
   /** Milliseconds since some start (Date.now): one page a screen's plugin opens per `OUTSIDE_OPEN_GAP_MS`. */
   now?: () => number
   /** A screen's run call (`runs.*`, features/plugin-steps/runs.ts): main answers it, asking the server's door itself. */
-  runs?: (companyId: string, plugin: PluginPackageRef, op: string, args: Record<string, unknown>) => Promise<PluginBridgeAnswer> | null
+  /** A run's op (`pressed`: the call arrived with the person's press, as the renderer's host judged it). */
+  runs?: (companyId: string, plugin: PluginPackageRef, op: string, args: Record<string, unknown>, pressed: boolean) => Promise<PluginBridgeAnswer> | null
   /** A screen's `documents.read` (documents.ts): main reads the file on this PC, only one the server lists. */
   documents?: (companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsReadArgs) => Promise<PluginBridgeAnswer>
 }
@@ -72,14 +73,18 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
   /** When each plugin's screen last had an outside page opened (per company and plugin). */
   const lastOpened = new Map<string, number>()
 
-  /** One call to the server's door for a package the app keeps (the op and arguments are the server's to judge). */
-  async function relay(companyId: string, ref: PluginPackageRef, op: string, args: Record<string, unknown>, waitMs = deps.timeoutMs ?? 30_000): Promise<PluginBridgeAnswer> {
+  /**
+   * One call to the server's door for a package the app keeps (the op and arguments are the server's to judge).
+   * `pressed`: the person's press came with it (sent only then, so a server that does not know the mark never sees it).
+   */
+  async function relay(companyId: string, ref: PluginPackageRef, op: string, args: Record<string, unknown>, how: { waitMs?: number; pressed?: boolean } = {}): Promise<PluginBridgeAnswer> {
+    const waitMs = how.waitMs ?? deps.timeoutMs ?? 30_000
     if (!deps.keeps(ref.id, ref.version, companyId)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
     if (!base || cookies.length === 0) return refuse(BRIDGE_ERROR.offline, OFFLINE_TEXT)
     // The op's name is the server's to know (`PluginBridgeRequest.op` is what it has today).
-    const body: Omit<PluginBridgeRequest, 'op'> & { op: string } = { pluginId: ref.id, version: ref.version, op, args }
+    const body: Omit<PluginBridgeRequest, 'op'> & { op: string; pressed?: true } = { pluginId: ref.id, version: ref.version, op, args, ...(how.pressed === true ? { pressed: true as const } : {}) }
     let res: Response
     try {
       res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/plugin-bridge`, {
@@ -102,7 +107,9 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
 
   return {
     relay,
-    async call(companyId: unknown, plugin: unknown, op: unknown, args: unknown): Promise<PluginBridgeAnswer> {
+    async call(companyId: unknown, plugin: unknown, op: unknown, args: unknown, pressedArg?: unknown): Promise<PluginBridgeAnswer> {
+      // Only `true` is a press: anything else the renderer sent is none.
+      const pressed = pressedArg === true
       if (typeof companyId !== 'string' || !COMPANY_ID_RE.test(companyId)) return refuse(BRIDGE_ERROR.badRequest, 'company')
       const ref = plugin as Partial<PluginPackageRef> | null
       if (!ref || typeof ref.id !== 'string' || typeof ref.version !== 'string') return refuse(BRIDGE_ERROR.badRequest, 'plugin')
@@ -114,13 +121,13 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
       const pkg = { id: ref.id, version: ref.version }
       if (call.to === 'runs') {
         if (!deps.keeps(pkg.id, pkg.version, companyId)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
-        return (deps.runs?.(companyId, pkg, call.op, call.args)) ?? refuse(BRIDGE_ERROR.unknownOp, 'not an operation')
+        return (deps.runs?.(companyId, pkg, call.op, call.args, pressed)) ?? refuse(BRIDGE_ERROR.unknownOp, 'not an operation')
       }
       if (call.to === 'documents') {
         if (!deps.keeps(pkg.id, pkg.version, companyId)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
         return deps.documents ? deps.documents(companyId, pkg, call.args) : refuse(BRIDGE_ERROR.unknownOp, 'not an operation')
       }
-      return relay(companyId, pkg, call.op, call.args)
+      return relay(companyId, pkg, call.op, call.args, { pressed })
     },
 
     /** A screen's ［外で開く］: the record's page on its outside service, asked and opened here; the answer holds no URL. */
@@ -142,7 +149,7 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
         if (lastOpened.get(key) === at) { if (held === undefined) lastOpened.delete(key); else lastOpened.set(key, held) }
         return answer
       }
-      const answer = await relay(companyId, { id: ref.id, version: ref.version }, 'outside.page', { recordId }, Math.min(OUTSIDE_ANSWER_MS, deps.timeoutMs ?? OUTSIDE_ANSWER_MS))
+      const answer = await relay(companyId, { id: ref.id, version: ref.version }, 'outside.page', { recordId }, { waitMs: Math.min(OUTSIDE_ANSWER_MS, deps.timeoutMs ?? OUTSIDE_ANSWER_MS) })
       // The server's own words never reach the screen here: only fixed ones (nothing of the page can ride on them).
       if (!answer.ok) return notOpened(refuse(answer.error.code, answer.error.code === BRIDGE_ERROR.offline ? OFFLINE_TEXT : NO_PAGE_TEXT))
       const url = outsidePageOf(answer.data)
@@ -163,9 +170,9 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
 
 export function registerPluginBridgeIpc(ipc: IpcRegistrar, deps: PluginBridgeDeps): ReturnType<typeof createPluginBridgeApi> {
   const api = createPluginBridgeApi(deps)
-  ipc.handle('plugins:bridge', (event, companyId, plugin, op, args) => {
+  ipc.handle('plugins:bridge', (event, companyId, plugin, op, args, pressed) => {
     if (!deps.isMainWindow(event.sender.id)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
-    return api.call(companyId, plugin, op, args)
+    return api.call(companyId, plugin, op, args, pressed)
   })
   ipc.handle('plugins:openOutside', (event, companyId, plugin, recordId) => {
     if (!deps.isMainWindow(event.sender.id)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)

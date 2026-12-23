@@ -36,6 +36,7 @@ function Preview() {
       <PluginFrameView
         companyId="co-preview"
         plugin={{ id: 'planning', version: '0.1.0' }}
+        uiApp={3}
         entry={`ui/${entry}`}
         title="番組"
         src={`/__plugin/planning/0.1.0/ui/${entry}`}

@@ -1055,7 +1055,7 @@ export interface IpcInvokeChannels {
   // The card's 元のスレッド (outbound-mail.md "Replies"): read now on the server with the member's own permission.
   'threads:get': { args: [companyId: string, recordId: string]; result: RecordThreadResult }
   // One call a plugin's screen made on its bridge (plugin-frame.md): the host names the plugin, main adds the session.
-  'plugins:bridge': { args: [companyId: string, plugin: PluginPackageRef, op: string, args: unknown]; result: PluginBridgeAnswer }
+  'plugins:bridge': { args: [companyId: string, plugin: PluginPackageRef, op: string, args: unknown, pressed?: true]; result: PluginBridgeAnswer }
   // A screen's ui.open { target: 'outside' }: main asks the server for the record's outside page and opens it (no URL comes back).
   'plugins:openOutside': { args: [companyId: string, plugin: PluginPackageRef, recordId: string]; result: PluginBridgeAnswer }
   /** The screens of the plugins the company lists now and this app keeps, verified (A6, plugin-frame.md). */

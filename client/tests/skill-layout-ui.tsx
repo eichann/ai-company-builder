@@ -542,10 +542,10 @@ const api: Partial<ElectronAPI> = {
   // ?plugin=1: one plugin's left tab (its screen is not loaded here; only the tab strip is looked at).
   // ?plugin=deal (with manual=1): the manual's 法人営業 plugin and its 「案件」 (chapter 31), as plugin-slots-ui.html declares it.
   getPluginScreens: async () => ({ success: true, screens: params.get('plugin') === '1' ? [{
-    plugin: { id: 'tv-program', version: '1.0.0' }, label: '番組づくり',
+    plugin: { id: 'tv-program', version: '1.0.0' }, label: '番組づくり', uiApp: 2,
     tab: { label: '番組', icon: 'FilmSlate', entry: 'index.html' }, peek: null, recordSections: [], fileActions: [],
   }] : MANUAL && params.get('plugin') === 'deal' ? [{
-    plugin: { id: 'corporate-sales', version: '0.1.0' }, label: '法人営業',
+    plugin: { id: 'corporate-sales', version: '0.1.0' }, label: '法人営業', uiApp: 2,
     tab: { label: '案件', icon: 'Briefcase', entry: 'ui/index.html' }, peek: null, recordSections: [], fileActions: [],
   }] : [] }) as never,
   // ?check=1: the ☑ on a row (the list reads again; this fake's list does not change).

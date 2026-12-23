@@ -16,8 +16,12 @@
  * - An op the app or the server does not have is told to the screen's place
  *   (`onMissing`), so the person reads that an update is needed.
  * - Calls past what runs at once wait their turn (client/shared/bridge-turns.ts); `BUSY` for what is not run.
+ * - Whether the person pressed is asked once, as a call arrives (`pressed`), never when its turn comes: a press while it
+ *   waited is another one. For a screen of `ui.app` 3 on (`pressFirst`), a call that arrives so is marked for main and the
+ *   server (`call`'s `pressed`), and the app's own ops that change something or take the person somewhere are refused
+ *   without it (`appOpNeedsPress`). A message's own say that it was pressed is not read.
  */
-import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, NOT_PRESSED_TEXT, OUTSIDE_NOT_HERE_TEXT, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { appOpNeedsPress, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, NOT_PRESSED_TEXT, OUTSIDE_NOT_HERE_TEXT, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 import { consultOpenWith } from '../../../shared/document-paragraphs'
 import { BRIDGE_BUSY, createBridgeTurns } from '../../../shared/bridge-turns'
@@ -30,15 +34,22 @@ export interface FrameTarget {
 export type MissingOp = 'app' | 'server'
 
 export interface BridgeHostDeps {
-  /** A server operation, sent through main (`plugins:bridge`). */
-  call: (op: string, args: unknown) => Promise<PluginBridgeAnswer>
+  /**
+   * A server operation or a run's, sent through main (`plugins:bridge`). `pressed`: it arrived with the person's press on
+   * the screen they see, for a `pressFirst` screen only (else always false).
+   */
+  call: (op: string, args: unknown, pressed: boolean) => Promise<PluginBridgeAnswer>
+  /** Has the person just pressed on this screen, and is it seen (pressed.ts `pressedAndSeen`)? Absent: never. */
+  pressed?: () => boolean
+  /** The screen's package declares `ui.app` 3 or later (`PRESS_NEEDS_UI_APP`), read from its verified package, never the frame. */
+  pressFirst?: boolean
   /** `ui.open`: the core app opens it, only what the person may open. */
   open: (target: BridgeUiOpenInApp) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
   /**
    * `ui.open { target: 'outside' }`: main asks for the record's outside page and opens it (`plugins:openOutside`), only on
-   * a person's press. `pressed` is asked as the call arrives, not when its turn comes: a press while it waited is another one.
+   * a person's press (`pressed`), whatever the screen's `ui.app`.
    */
-  openOutside?: { pressed: () => boolean; open: (recordId: string) => Promise<PluginBridgeAnswer> }
+  openOutside?: { open: (recordId: string) => Promise<PluginBridgeAnswer> }
   /**
    * `ui.open_mail`: ACB's own window for one of the member's mails, where only their press sends. Without it the screen is
    * told the op is not here. The answer never says what the window found (the screen reads `records.mails` again).
@@ -82,7 +93,8 @@ export const CONSULT_EVENTS_RETRY_MS = 2000
  * `consult.open`: the document read again through main, the paragraph taken as it is now, only for the version the screen
  * showed (client/shared/document-paragraphs.ts `consultOpenWith`, the one rule the plugin kit answers with too).
  */
-export const consultOpen = (args: BridgeConsultOpenArgs, deps: Pick<BridgeHostDeps, 'call' | 'open'>): Promise<PluginBridgeAnswer> => consultOpenWith(args, deps)
+export const consultOpen = (args: BridgeConsultOpenArgs, deps: Pick<BridgeHostDeps, 'call' | 'open'>): Promise<PluginBridgeAnswer> =>
+  consultOpenWith(args, { call: (op, a) => deps.call(op, a, false), open: deps.open })
 export { CONSULT_QUOTE_MAX } from '../../../shared/document-paragraphs'
 
 /** One `consult.open` per frame within this time: a screen calling it over and over does not keep taking the person's tab. */
@@ -144,13 +156,16 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
       return
     }
     const { id, call } = envelope
-    if (call.op === 'ui.open' && call.args.target === 'outside' && deps.openOutside && !deps.openOutside.pressed()) {
+    const pressed = deps.pressed?.() === true
+    const needsPress = (call.op === 'ui.open' && call.args.target === 'outside' && deps.openOutside) || (deps.pressFirst === true && appOpNeedsPress(call.op))
+    if (needsPress && !pressed) {
       reply(id, { ok: false, error: { code: BRIDGE_ERROR.notPressed, message: NOT_PRESSED_TEXT } })
       return
     }
+    const marked = deps.pressFirst === true && pressed
     inTurn(id, call.op, async () => {
       // A server op and a run (`runs.*`, held by main) go to main; the app's own ops are answered here.
-      const answer = call.to !== 'app' ? await deps.call(call.op, call.args)
+      const answer = call.to !== 'app' ? await deps.call(call.op, call.args, marked)
         : call.op === 'ui.open' ? await openOn(call.args)
           : call.op === 'ui.open_mail' ? openMail(call.args)
             : call.op === 'screen.context' ? screenContext(call.args)

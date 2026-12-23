@@ -1,6 +1,6 @@
 import { PuzzlePiece } from '@phosphor-icons/react'
 import { useCallback, useRef, useState } from 'react'
-import type { BridgeUiOpenInApp, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
+import { PRESS_NEEDS_UI_APP, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
 import { PLUGIN_NEEDS_APP_TEXT, PLUGIN_PART_MISSING_TEXT } from '../../../../shared/plugin-screens'
 import { pluginFrameUrl, type BridgeFrameContext, type PluginPackageRef } from '../../../../shared/plugin-bridge'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
@@ -14,6 +14,8 @@ import { runCommand } from '../../../shared/commands/commands'
 interface Props {
   companyId: string
   plugin: PluginPackageRef
+  /** The package's `ui.app` (`PluginScreens.uiApp`): from 3 on, what changes something needs the person's press. */
+  uiApp: number
   /** The package's `ui/` file the declaration names (`ui.tab.entry`, a record section's `entry`); null: this app cannot show it. */
   entry: string | null
   /** The frame's accessible name (the tab's or section's label). */
@@ -60,7 +62,7 @@ export function PluginFrame(props: Props) {
  * opaque origin: no storage, cookies or the app's window), no popups, forms,
  * top navigation or downloads; `allow=""` grants no device or feature.
  */
-export function PluginFrameView({ companyId, plugin, title, onOpen, context, className, port, src, demoStandIns }: Props & { src: string }) {
+export function PluginFrameView({ companyId, plugin, uiApp, title, onOpen, context, className, port, src, demoStandIns }: Props & { src: string }) {
   const latest = useLatestRef({ companyId, plugin, onOpen, port, context })
   const host = useRef<BridgeHost | null>(null)
   const frame = useRef<HTMLIFrameElement | null>(null)
@@ -73,18 +75,20 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
     if (node) {
       frame.current = node
       host.current = createBridgeHost({
-        call: async (op, args) => {
+        // Only on a person's press on a screen they see: never on the screen's load, a timer, or from a hidden tab.
+        pressed: () => pressedAndSeen(node),
+        // The frame's package, as this app verified it: fixed for the frame's life (a new package is a new frame).
+        pressFirst: uiApp >= PRESS_NEEDS_UI_APP,
+        call: async (op, args, pressed) => {
           const now = latest.current
           // `ui.confirm`: ACB's own card for the run's mail draft opens here (the inbox's; only the person's press sends),
           // unless the frame went away, or showed another company or plugin, while main was asked.
-          const answer = await callPluginBridge(now.companyId, now.plugin, op, args, now.port)
+          const answer = await callPluginBridge(now.companyId, now.plugin, op, args, now.port, pressed)
           const same = () => node.isConnected && latest.current.companyId === now.companyId && latest.current.plugin.id === now.plugin.id
           return confirmSheetAnswer(op, answer, sheet => same() && openConfirmSheet(sheet))
         },
         open: target => latest.current.onOpen(target),
         openOutside: {
-          // Only on a person's press on a screen they see: never on the screen's load, a timer, or from a hidden tab.
-          pressed: () => pressedAndSeen(node),
           open: recordId => {
             const now = latest.current
             return openPluginOutside(now.companyId, now.plugin, recordId, now.port)
@@ -111,7 +115,7 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
     host.current?.close()
     host.current = null
     frame.current = null
-  }, [latest, sayer, demoStandIns])
+  }, [latest, sayer, demoStandIns, uiApp])
 
   // The line comes above the frame; the frame itself stays the same element, so the screen goes on.
   return (

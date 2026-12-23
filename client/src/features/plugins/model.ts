@@ -46,6 +46,8 @@ export function peekItems(peek: PluginScreens['peek'], items: readonly TaskListI
 
 export interface RecordSectionSlot {
   plugin: PluginPackageRef
+  /** Its package's `ui.app` (`PluginScreens`). */
+  uiApp: number
   label: string
   /** null: this app cannot show it (`PluginScreens`). */
   entry: string | null
@@ -53,11 +55,13 @@ export interface RecordSectionSlot {
 
 /** ③ The sections a record card of `recordType` shows, plugin by plugin. */
 export function recordSectionsFor(screens: readonly PluginScreens[], recordType: string): RecordSectionSlot[] {
-  return screens.flatMap(s => s.recordSections.filter(r => r.type === recordType).map(r => ({ plugin: s.plugin, label: r.label, entry: r.entry })))
+  return screens.flatMap(s => s.recordSections.filter(r => r.type === recordType).map(r => ({ plugin: s.plugin, uiApp: s.uiApp, label: r.label, entry: r.entry })))
 }
 
 export interface FileActionSlot {
   plugin: PluginPackageRef
+  /** Its package's `ui.app` (`PluginScreens`). */
+  uiApp: number
   /** The plugin's name, for the dialog's title. */
   pluginLabel: string
   label: string
@@ -79,5 +83,5 @@ export function fileActionsFor(
   if (!p || entry.notDownloaded || p.startsWith('/') || p.split('/').some(seg => seg === '' || seg === '.' || seg === '..' || seg === '.git' || seg === '.backups')) return []
   return screens.flatMap(s => s.fileActions
     .filter(a => fileActionApplies(a.kinds, p, entry.isDirectory))
-    .map(a => ({ plugin: s.plugin, pluginLabel: s.label, label: a.label, entry: a.entry })))
+    .map(a => ({ plugin: s.plugin, uiApp: s.uiApp, pluginLabel: s.label, label: a.label, entry: a.entry })))
 }
