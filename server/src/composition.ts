@@ -727,6 +727,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
     // 「AI が変えました」 says where the AI wrote (outside-words.ts); bound late too.
     outsideLabelOf: (companyId, pluginId) => plugins.outsideLabel(companyId, pluginId),
+    // …and the company spreadsheets that already hold that version (sheet-copies.ts); built below, called only after construction.
+    sheetsWrittenOf: (companyId, pluginId, recordId, version, fields, memo) => sheetCopies.writtenAt(companyId, pluginId, recordId, version, fields, memo),
     // A refused push's notice says the limits in force (push-check.md "Limits on receiving").
     pushLimits: () => pushLimits(),
   })
