@@ -105,6 +105,14 @@ describe('a plugin\'s sheets declaration', () => {
     expect(sheetCell(null)).toEqual({ text: '' })
     expect(sheetCell(Number.NaN)).toEqual({ text: '' })
   })
+  it('a choice is written in the word people see (the company\'s own tables look it up by it), one without a word as it is', () => {
+    const field = { optionLabels: { high: '高', plus: '=1+1' } }
+    expect(sheetCell('high', field)).toEqual({ text: '高' })
+    expect(sheetCell('low', field)).toEqual({ text: 'low' })
+    expect(sheetCell('constructor', field)).toEqual({ text: 'constructor' })
+    expect(sheetCell('plus', field)).toEqual({ text: '=1+1' })
+    expect(sheetCell(null, field)).toEqual({ text: '' })
+  })
 })
 
 describe('the Google cells', () => {

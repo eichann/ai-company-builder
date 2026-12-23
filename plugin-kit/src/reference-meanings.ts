@@ -28,7 +28,7 @@ export const REFERENCE_MEANINGS = {
     upgrade: '途中の仕事を、この版に移してよい状態',
     hands: '画面に渡す型と欄、画面から作れる記録',
     compute: '業務の関数。決まったルールで答えを出す（画面から compute.run で呼ぶ）',
-    sheets: '会社の表に写す型と欄。管理者が認めた表の ACB 専用タブに、記録の今の値を写す',
+    sheets: '会社の表に写す型と欄。管理者が認めた表の ACB 専用タブに、記録の今の値を写す。kind: choice の欄は画面での言葉（option_labels の「高」など）で写るので、表の式もその言葉で書く',
   },
   role: { label: '画面に出す役割の名前', description: 'どんな人が持つか' },
   hands: {
