@@ -63,7 +63,7 @@ import { BROWSER_READINESS_CONDITIONS, browserWriteReadiness, type BrowserReadin
 import type { BrowserReadinessView } from '../../shared/types/browser-readiness'
 import { BROWSER_PRESS_FINGERPRINT_RE, BROWSER_PRESS_HOLD_MS } from '../../shared/core/browser-press'
 import { BROWSER_PLAN_TIMES, BROWSER_REPORT_REASONS } from '../../shared/core/browser-plans'
-import { browserSkillDeclarationFrom, browserSkillPlaceWords, parseBrowserSkillPath, BROWSER_SKILL_LIMITS, BROWSER_SKILL_PROBLEM_WORDS, type BrowserSkillWrite } from '../../shared/core/browser-skill'
+import { browserSkillDeclarationFrom, browserSkillPlaceWords, parseBrowserSkillPath, BROWSER_SKILL_LIMITS, BROWSER_SKILL_PROBLEM_WORDS, isBrowserSkillReceipt, type BrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { BROWSER_DEVICE_WORDS } from '../../shared/core/browser-device'
 import {
   browserAdhocWritesProblem, browserFrameMismatch, browserFramesMayMeet, browserWriteTarget, BROWSER_FRAME_REQUEST_LIMITS, type BrowserFrameRequest, type BrowserMadeIds,
@@ -262,13 +262,15 @@ const framePromiseColumn = (w: BrowserSkillWrite): string | null =>
   (w.body || w.bind ? canonicalJson({
     ...(w.body ? { body: [...w.body] } : {}), ...(w.bind ? { bind: { ...w.bind } } : {}),
     ...(w.show ? { show: { ...w.show } } : {}), ...(w.button !== undefined ? { button: w.button } : {}), ...(w.money ? { money: [...w.money] } : {}),
-    ...(w.files ? { files: { ...w.files } } : {}),
+    ...(w.files ? { files: { ...w.files } } : {}), ...(w.receipt ? { receipt: { ...w.receipt } } : {}),
   }) : null)
 /** A frame row as the promise reads it (a `confirm: person` frame's `show` too: a field it cannot explain is refused). */
-const promiseFrameOf = (f: { path: string; fields: string; promise: string | null; confirm: 'person' | null }): BrowserPromiseFrame & { button?: string; money?: string[]; files?: Record<string, string> } => {
-  const p = f.promise === null ? {} : JSON.parse(f.promise) as { body?: string[]; bind?: Record<string, string>; show?: Record<string, string>; button?: string; money?: string[]; files?: Record<string, string> }
+const promiseFrameOf = (f: { path: string; fields: string; promise: string | null; confirm: 'person' | null }): BrowserPromiseFrame & { button?: string; money?: string[]; files?: Record<string, string>; receipt?: BrowserSkillReceipt } => {
+  const p = f.promise === null ? {} : JSON.parse(f.promise) as { body?: string[]; bind?: Record<string, string>; show?: Record<string, string>; button?: string; money?: string[]; files?: Record<string, string>; receipt?: unknown }
   return {
     path: f.path, fields: JSON.parse(f.fields) as Record<string, string>, ...(p.body ? { body: p.body } : {}), ...(p.bind ? { bind: p.bind } : {}),
+    // The site's receipt the app hands on (a row written before has none).
+    ...(isBrowserSkillReceipt(p.receipt) ? { receipt: { label: p.receipt.label, number: p.receipt.number } } : {}),
     ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: p.show } : {}), ...(typeof p.button === 'string' ? { button: p.button } : {}), ...(Array.isArray(p.money) ? { money: p.money } : {}), ...(isMap(p.files) ? { files: p.files } : {}) } : {}),
   }
 }
@@ -455,6 +457,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           left: usable ? f.max - f.used : 0,
           ...(p.body ? { body: [...p.body] } : {}), ...(p.bind ? { bind: { ...p.bind } } : {}),
           ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: { ...p.show } } : {}), ...(p.button !== undefined ? { button: p.button } : {}), ...(p.money ? { money: [...p.money] } : {}), ...(p.files ? { files: { ...p.files } } : {}) } : {}),
+          ...(p.receipt ? { receipt: { ...p.receipt } } : {}),
         }
       }),
       writes: (() => {
