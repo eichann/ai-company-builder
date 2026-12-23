@@ -306,7 +306,7 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
       const allowed = requireFullAccess(member, AGENT_BROWSER_FORBIDDEN)
       if (!allowed.ok) return allowed
       if (input.run !== undefined && (typeof input.run !== 'string' || input.run.length === 0 || input.run.length > 100)) return refuse('bad-request', 'run is a short id')
-      return deps.transactions.run((): Outcome<{ changed: boolean }> => {
+      const out = deps.transactions.run((): Outcome<{ changed: boolean }> => {
         const before = settingsOf(member.companyId).settings
         if (settingsFingerprint(before) !== input.expected) return refuse('conflict', 'ブラウザ操作の設定が変わりました。画面を開き直してください', { code: 'AGENT_BROWSER_CHANGED' })
         const rank = (l: BrowserOperationLevel) => BROWSER_OPERATION_LEVELS.indexOf(l)
@@ -338,6 +338,9 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
         )
         return ok({ changed: true })
       })
+      // A domain registered here may be a stored sign-in provider: removed, as `update` does.
+      if (out.ok && out.value.changed) pruneSignIns(member.companyId, member.userId)
+      return out
     },
 
     /**
