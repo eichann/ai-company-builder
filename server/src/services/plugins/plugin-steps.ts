@@ -73,8 +73,10 @@ const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効に
 const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' } as const
 /** Work listed per call (a member's 「AI の番」 of plugin steps). */
 const TURNS_SHOWN = 500
+/** A やること put away: what it carried is not shown as made. */
+const REMOVED_TASK_STATES: readonly string[] = ['cancelled', 'dismissed']
 /** A やること in these states waits for nobody: no 「続きをする」. */
-const CLOSED_TASK_STATES: readonly string[] = ['done', 'cancelled', 'dismissed']
+const CLOSED_TASK_STATES: readonly string[] = ['done', ...REMOVED_TASK_STATES]
 
 export interface PluginStepDeps {
   companyData: CompanyDataSource
@@ -330,7 +332,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
 
     /**
      * What a business plugin's step made for a record, for that plugin's screen (係 C3, `records.made_files`): the files
-     * linked from the newest open やること carrying a preparation that **the member's run of this plugin's step on this
+     * linked from the newest made やること — open or done (still there once checked), not one put away — carrying a
+     * preparation that **the member's run of this plugin's step on this
      * record** made — an automatic run, or their own consultation bound to the step (a start from the plugin's screen, which has
      * no run); the task's first ledger entry says which — only links into `.personal/` that the
      * member made (their own, on their PC). Another plugin's, another member's, or a link outside `.personal/`: never.
@@ -343,7 +346,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const found: Array<{ taskId: string; at: string }> = []
       for (const taskId of taskIds) {
         const task = readable(member, taskId)
-        if (!task || task.row.type !== 'task' || CLOSED_TASK_STATES.includes(task.state)) continue
+        if (!task || task.row.type !== 'task' || REMOVED_TASK_STATES.includes(task.state)) continue
         const prep = task.fields.prep_summary
         if (typeof prep !== 'string' || prep.trim() === '') continue
         // The member's own run only: a colleague's newer preparation does not hide the member's (review).
@@ -354,7 +357,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
           ? handle.pluginSteps.consultationStep(member.userId, first.conversationId) : null
         const bound = ofRun ?? ofConsultation
         if (!bound?.pluginId || bound.recordId !== recordId || (pluginId !== null && bound.pluginId !== pluginId)) continue
-        found.push({ taskId, at: task.row.updatedAt })
+        found.push({ taskId, at: first.at })
       }
       found.sort((a, b) => b.at.localeCompare(a.at))
       const newest = found[0]

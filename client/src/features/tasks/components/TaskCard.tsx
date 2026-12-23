@@ -387,7 +387,7 @@ interface BodyProps {
   onLinkFile: ((companyPath: string) => Promise<string | null>) | null
   onUnlinkFile: (companyPath: string) => Promise<string | null>
   /** Linked `.personal/` files that are on this computer. */
-  personalHere: ReadonlySet<string>
+  personalHere: ReadonlySet<string> | null
   /**
    * Drive files in every company (owner decision 2026-11-13) and, without the shared folder, the
    * member's own PC files (「あなただけ」) (records.md "Drive and PC file links"):
@@ -464,7 +464,7 @@ function CardBody({ card, top, onEditText, jobPart, meetingTitle, team, rootPath
       ...(l.removable ? { menu: [{ label: 'つながりを外す', hint: '相手の記録は消えません', onClick: () => { if (!busy) void onUnlinkRecord(l.removable!, l.record!.title).then(setLinkError) } }] } : {}),
     }] : [])),
     ...card.files.map(f => ({
-      ...fileRow(rootPath, f.path, f.broken, personalHere.has(f.path), pathFacts(f, notDownloadedFolderOf)),
+      ...fileRow(rootPath, f.path, f.broken, personalHere?.has(f.path), pathFacts(f, notDownloadedFolderOf)),
       menu: [{ label: 'つながりを外す', hint: 'ファイルは消えません。経緯に残ります', onClick: () => { if (!busy) void unlink(f.path) } }],
     })),
     ...typedFileRows(card, rootPath, typedFiles, busy, setLinkError),
