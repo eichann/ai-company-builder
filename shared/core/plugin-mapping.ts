@@ -66,6 +66,13 @@ export interface PluginMapping {
    * from there — always asks first, at least a department manager. Empty: `stage` is never `auto`.
    */
   closingStages: string[]
+  /**
+   * What an unattended run (an AI run with nobody there: `runId`) may write outside (design 「確かめて1回押す」 §6, owner
+   * 2026-12-23): absent — the default, `unattended: prepare` — it only prepares (an automatic field asks first, like a
+   * `prior` one, and the person's one press sends it); `auto-fields` (`unattended: auto_fields`) — the automatic fields
+   * are written as in a person's turn. Never wider than `policy`: a field that asks first still does.
+   */
+  unattended?: 'auto-fields'
 }
 
 /** The recommended approvers (design §9 q3): 確度・段階 the member, 受注失注・金額 the department manager. */
@@ -277,12 +284,17 @@ export function parsePluginMapping(text: string, pkg: { manifest: PluginManifest
     approvalBy[f] = who as ApproverSpec
   }
 
+  const unattended = raw.unattended
+  if (unattended !== undefined && unattended !== 'prepare' && unattended !== 'auto_fields') {
+    err('unattended は prepare（人がいない回は準備まで。既定）か auto_fields（自動の欄は人がいない回も書く）です')
+  }
+
   if (errors.length > 0) return { ok: false, errors }
-  return { ok: true, value: { objects, people, policy, approvalBy, closingStages } }
+  return { ok: true, value: { objects, people, policy, approvalBy, closingStages, ...(unattended === 'auto_fields' ? { unattended: 'auto-fields' as const } : {}) } }
 }
 
 /** Top-level mapping keys that are not objects. */
-export const MAPPING_SECTIONS: readonly string[] = ['people', 'policy', 'approval_by', 'closing_stages']
+export const MAPPING_SECTIONS: readonly string[] = ['people', 'policy', 'approval_by', 'closing_stages', 'unattended']
 
 /** One outside property as its system lists it (HubSpot `GET …/properties/deals`). */
 export interface ExternalPropertyInfo {

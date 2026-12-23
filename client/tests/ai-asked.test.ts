@@ -229,6 +229,15 @@ test('the chat server marks only a turn the member started with their own words'
   assert.deepEqual(await chatTurn({ appSessionId: 'conv-step-0001' }, { stepWriteArea: async () => 'sales/.personal/deal-1' }), [false])
 })
 
+test('a business plugin step\'s run opens its record tools only with the run main holds; a consultation does not need one', async () => {
+  const runs: Array<boolean | undefined> = []
+  const capture = { createRecordTools: async (request: { requireRun?: boolean }) => { runs.push(request.requireRun); return null } }
+  const ceiling = { pluginStepTools: () => ({ allowsRecordTool: () => true, builtinTools: [] }), stepWriteArea: async () => 'sales/.personal/deal-1' }
+  await chatTurn({ appSessionId: 'conv-step-run1', aiTurnStep: 'sample-sales__work' }, { ...ceiling, ...capture })
+  await chatTurn({ appSessionId: 'conv-plain-0002' }, capture)
+  assert.deepEqual(runs, [true, undefined])
+})
+
 test('what the setting opens is said the same in its three places: the off sentence, the AI\'s instructions and 設定\'s description (review of #894)', () => {
   for (const words of ['確かめる人', '終わったら', '期限', '責任者', 'アーカイブ', '引き受ける', '済んだ', '完了にする']) {
     for (const [where, text] of [['off', AI_ASKED_REFUSALS.off.error], ['instructions', AI_ASKED_INSTRUCTIONS], ['設定', AI_COMPLETES_SWITCH_TEXT]] as const) {

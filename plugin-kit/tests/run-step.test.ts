@@ -62,7 +62,9 @@ test('手順を1回動かすと、使った道具・変わった記録・外へ�
   }))
   assert.equal(r.bad, '')
   assert.equal(r.good, true)
-  assert.match(r.all, /外への書き込み 1 件/)
+  // Nobody is there: the automatic field is only prepared (an approval request the person checks themself), not written.
+  assert.match(r.all, /外への書き込み 0 件/)
+  assert.match(r.all, /approval-[0-9a-z]+ の欄「approver_rule」: なし → "self"/)
   assert.match(r.all, /deal-000002 の状態: "after_meeting" → "open"/)
   assert.match(r.all, /deal-000002 の欄「next_step」: なし → "見積もりを送る"/)
   assert.match(r.all, /新しい記録 task-[0-9a-z]+（見られる人: .*u-tamura/)
