@@ -22,15 +22,18 @@ export const APP_BRIDGE_VERSION = 1
  */
 export const APP_UI_VERSION = 2
 
-/** A business plugin's run (`runs.*`): main holds it (the consultation is on this PC); main asks the server's door itself. */
-export const isRunOp = (op: unknown): boolean => typeof op === 'string' && op.startsWith('runs.')
+/**
+ * A business plugin's run (`runs.*`, and `ui.confirm`: the core's send sheet for the run's open confirm): main holds it
+ * (the consultation is on this PC); main asks the server's door itself.
+ */
+export const isRunOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('runs.') || op === 'ui.confirm')
 
 /**
  * Handled by the core app's screen; never sent to the server. Told in the hello (`appOps`): a screen calls an app op
  * other than `ui.open` only when the hello lists it (an older app does not list it, and would send it on to the server,
  * which does not know it, and show 「使えません」).
  */
-export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open'] as const
+export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm'] as const
 export type BridgeLocalOp = typeof BRIDGE_LOCAL_OPS[number]
 /** The app's own ops, known or not: a later app's `ui.`, `documents.` or `consult.` op is not the server's to answer. */
 export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op.startsWith('documents.') || op.startsWith('consult.') || op === 'screen.context')
