@@ -24,6 +24,7 @@ import { PHONE_CSP, phoneOpsRoute, phonePageRoute } from '../../src/routes/phone
 import { OPERATIONS } from '../../src/services/operations/registry'
 import { createOperationsDoor } from '../../src/services/operations/door'
 import { titleOfWords, workStart } from '../../../shared/core/works'
+import { PHONE_PAGE_JS as PAGE_JS, runPhonePage, type FakeEl } from '../helpers/phone-page'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -35,7 +36,6 @@ const app = new Hono().route('/m', phonePageRoute).route('/api/companies/:compan
 const opCall = (name: string, body: unknown) => app.request(`/api/companies/${CO}/phone/ops/${encodeURIComponent(name)}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
-const PAGE_JS = readFileSync(join(__dirname, '../../src/phone/phone.js'), 'utf8')
 
 beforeAll(() => {
   initDatabase()
@@ -134,62 +134,13 @@ describe('スマホの口は、一覧にある操作だけを、本人として�
   })
 })
 
-/** A very small stand-in for the browser's DOM: enough for phone.js to draw and be pressed (no HTML is ever parsed). */
-class FakeEl {
-  children: FakeEl[] = []
-  parent: FakeEl | null = null
-  textContent = ''
-  className = ''
-  hidden = false
-  disabled = false
-  value = ''
-  type = ''
-  rows = 0
-  maxLength = 0
-  placeholder = ''
-  attrs: Record<string, string> = {}
-  listeners: Record<string, Array<(e: unknown) => unknown>> = {}
-  constructor(public tag: string, public id = '') {}
-  get childElementCount() { return this.children.length }
-  get lastChild() { return this.children[this.children.length - 1] ?? null }
-  append(...xs: Array<FakeEl | string>) { for (const x of xs) { const c = typeof x === 'string' ? Object.assign(new FakeEl('#text'), { textContent: x }) : x; c.parent = this; this.children.push(c) } }
-  replaceChildren(...xs: FakeEl[]) { this.children = []; this.append(...xs) }
-  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this) }
-  after(x: FakeEl) { const p = this.parent!; x.remove(); p.children.splice(p.children.indexOf(this) + 1, 0, x); x.parent = p }
-  setAttribute(k: string, v: string) { this.attrs[k] = v }
-  addEventListener(k: string, f: (e: unknown) => unknown) { (this.listeners[k] ??= []).push(f) }
-  querySelector() { return null }
-  reset() {}
-  text(): string { return this.textContent + this.children.map(c => c.text()).join('') }
-  all(): FakeEl[] { return [this, ...this.children.flatMap(c => c.all())] }
-  async click() { for (const f of this.listeners.click ?? []) await f({}) }
-}
-
 async function runPage(answers: (path: string, body: Json) => Json, start: Json = { places: ['cloud'], reason: null, text: '', work: null }) {
-  const ids: Record<string, FakeEl> = {}
-  for (const id of ['notice', 'company', 'ask', 'reload', 'works', 'checks', 'approvals', 'words', 'done-when', 'due', 'ask-start', 'ask-submit', 'ask-section', 'checks-section', 'approvals-section']) ids[id] = new FakeEl('x', id)
-  // The page's order (index.html): the notice, the form to ask for work, the works, the checks, the requests to approve.
-  const main = new FakeEl('main')
-  main.append(ids.notice, ids['ask-section'], ids['checks-section'], ids['approvals-section'])
-  const calls: Array<{ path: string; method: string; body: Json; credentials: string; headers: Record<string, string> }> = []
-  const document = { getElementById: (id: string) => ids[id], createElement: (t: string) => new FakeEl(t), createTextNode: (t: string) => Object.assign(new FakeEl('#text'), { textContent: t }) }
-  const window = {
-    crypto: { getRandomValues: (a: Uint8Array) => a },
-    location: { href: '' },
-    confirm: () => true,
-    fetch: async (path: string, init: { method?: string; body?: string; credentials: string; headers?: Record<string, string> }) => {
-      const body = init.body ? JSON.parse(init.body) : null
-      calls.push({ path, method: init.method ?? 'GET', body, credentials: init.credentials, headers: init.headers ?? {} })
-      const answer = answers(path, body)
-      // An answer `{ refused: {...} }` is the server's refusal body.
-      if (answer && typeof answer === 'object' && 'refused' in answer) return { status: 409, ok: false, json: async () => ({ success: false, ...answer.refused }) }
-      return { status: 200, ok: true, json: async () => ({ success: true, data: answers(path, body) ?? (path.endsWith('/me/work-start') ? start : null) }) }
-    },
-  }
-  new Function('document', 'window', PAGE_JS)(document, window)
-  for (let i = 0; i < 20; i++) await Promise.resolve()
-  await new Promise(r => setTimeout(r, 10))
-  return { ids, calls, main }
+  return runPhonePage(async ({ path, body }) => {
+    const answer = answers(path, body)
+    // An answer `{ refused: {...} }` is the server's refusal body.
+    if (answer && typeof answer === 'object' && 'refused' in answer) return { status: 409, json: { success: false, ...answer.refused } }
+    return { status: 200, json: { success: true, data: answer ?? (path.endsWith('/me/work-start') ? start : null) } }
+  })
 }
 
 describe('スマホのページは、サーバーが今始められると言った場所だけを出す', () => {
