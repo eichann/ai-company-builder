@@ -86,6 +86,10 @@ export function migrateAiRunColumns(conn: Database.Database): void {
   // plugin-operation-sending.ts `settleRead`). Null on every row from before: they never hold a new write up.
   if (!cols('plugin_operations').has('open_on')) conn.exec('ALTER TABLE plugin_operations ADD COLUMN open_on TEXT')
   conn.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_plugin_operations_open ON plugin_operations(company_id, open_on) WHERE open_on IS NOT NULL')
+  // The approval an operation was started for: an approval starts at most one outside operation that is not definitely
+  // refused (`failed`), kept by the database. Null on every row from before (and on rows no approval started).
+  if (!cols('plugin_operations').has('approval_id')) conn.exec('ALTER TABLE plugin_operations ADD COLUMN approval_id TEXT')
+  conn.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_plugin_operations_approval ON plugin_operations(company_id, approval_id) WHERE approval_id IS NOT NULL AND state != 'failed'")
   // Which procedure (records.md "Which procedure"): JSON of AiRunProcedure on the run (set at each
   // claim) and copied onto each ledger entry written in it (never rewritten afterwards).
   if (!cols('ai_runs').has('procedure')) conn.exec('ALTER TABLE ai_runs ADD COLUMN procedure TEXT')

@@ -439,16 +439,19 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
   // The AI's changes on one record, summed up on its row (the row that said 「AI が…を始めました」 moves on to
   // 「3か所直しました（顧客の台帳・係数表）」) while its newest unread notice is one of them. Never a row of あなた待ち.
   // ［元に戻す］ would write back only the newest of several changes: the summed-up row opens the screen instead, where
-  // each change is written back on its own.
+  // each change is written back on its own. A row about a record the AI changed through a plugin opens that plugin's
+  // screen whatever its line says — read, written back or followed by another notice (the record is shown there).
   for (const row of rows.values()) {
     if (!row.key.startsWith('record:') || row.stop || row.meetingId || row.section === 'waiting') continue
     const id = row.key.slice('record:'.length)
     const unread = notices.filter(n => !n.read && n.recordId === id)
     const summary = aiChangesSummary(unread)
+    const pluginId = summary?.pluginId ?? notices.find(n => n.recordId === id && n.kind === 'ai_changed' && n.aiChange)?.aiChange?.pluginId
+    if (!pluginId) continue
+    row.action = { kind: 'openPluginScreen', pluginId, recordId: id, title: row.title }
+    row.actionLabel = '開く'
     if (!summary) continue
     row.line = summary.line
-    row.action = { kind: 'openPluginScreen', pluginId: summary.pluginId, recordId: id, title: row.title }
-    row.actionLabel = '開く'
     delete row.undo
   }
 
