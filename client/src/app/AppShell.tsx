@@ -838,7 +838,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     // never kept, and the reply box under it (`renderContactReply`, above).
     renderContactMessage: id => currentCompany ? <ContactMessage key={id} companyId={currentCompany.id} interactionId={id} /> : null,
     renderContactReply,
-    // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's opt-in"); switched off,
+    // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's registration"); switched off,
     // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
     // A write run's card waiting for a press (`bf_…`) is the consultation's own card, opened here as it is there.
     browserPlans: currentCompany ? {

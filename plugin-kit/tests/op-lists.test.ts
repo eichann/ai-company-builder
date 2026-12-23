@@ -64,6 +64,7 @@ test('回の操作は、再生の道具（回の再生・相談）が付いた�
     'runs.answer': { runId: 'run-0001', waitId: 'wait-0001', text: 'はい' },
     'runs.stop': { runId: 'run-0001' },
     'ui.confirm': { runId: 'run-0001', waitId: 'wait-0001' },
+    'runs.open': { runId: 'run-0001' },
     'consult.events': { after: 0, version: 2 },
     'screen.context': { recordId: 'episode-000001' },
   }

@@ -4,7 +4,7 @@
  * company Skill from it. **The server is the authority** on what may be stored and who reads it:
  *
  * - **Sending** (`send`): the person is a member (the route), this PC may use 「ブラウザ操作」 (`devices.check`: an enabled
- *   registration, or the owner's transition exception — the same first check as every plan step), the company's setting
+ *   registration of this PC, for every role — the same first check as every plan step), the company's setting
  *   is 「使う」 for them, lists the domain, and lets this person at least 見るだけ there (`siteGrants.allows`, 「使える人」), and the content is exactly a recording of that domain as the core's rules
  *   write it (`browserRecordingProblem`: every label, address and key already in its kept form, no value, no token field).
  *   Stored with `delete_at` = 30 days later.

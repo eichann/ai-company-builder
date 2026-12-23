@@ -35,7 +35,7 @@ function world(opts: { withKey: boolean }) {
   const key = createBrowserDeviceKey({ box: box(), dir: () => dir, server: () => SERVER })
   if (opts.withKey) key.ensure()
   const device = createBrowserDevice({ key, baseUrl: () => SERVER, cookies: () => ['s=1'], userId: () => 'u1', computerName: () => 'pc', fetch: fetchFn })
-  const aiSwitch = createRegisteredPcSwitch({ optIn: () => false, registered: () => device.enabledHere() })
+  const aiSwitch = createRegisteredPcSwitch({ registered: () => device.enabledHere() })
   let now = 0
   const fresh = createFreshBeforeTurn({ on: aiSwitch, hasKey: () => key.header() !== null, ask: c => device.view(c), now: () => now })
   return {

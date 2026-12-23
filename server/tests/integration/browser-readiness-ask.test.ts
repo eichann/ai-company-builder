@@ -35,6 +35,7 @@ const HOST = 'orders.example.co.jp'
 const DEVICE_HEADER = 'X-ACB-Browser-Device'
 const ts = (ms = Date.now()) => new Date(ms).toISOString()
 const ALICE_PC = `v1.${randomBytes(32).toString('base64url')}`
+const OWNER_PC = `v1.${randomBytes(32).toString('base64url')}`
 let alicePcId = ''
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -104,10 +105,14 @@ describe('「管理者に頼む」 from the browser 準備の1枚', () => {
     expect(askRows().filter(r => r.k.startsWith('browser_ask:pc-waiting:') && r.u === 'ba-owner')).toHaveLength(1)
     expect(asText(await inbox('ba-owner'))).toContain('Name ba-aliceさんの PC を確かめて')
 
-    // The owner asking about their own missing part (the company off) is not sent to themselves.
+    // The owner asking about their own missing part (the company off) is not sent to themselves. Their PC is registered and
+    // usable first (since D5 no role passes without one: without it, the PC would be the missing part, the owner's own).
+    const ownerPc = await call('ba-owner', 'POST', `${BASE}/browser-devices`, { label: 'owner の Mac' }, OWNER_PC)
+    expect(ownerPc.status).toBe(201)
+    expect((await call('ba-owner', 'POST', `${BASE}/browser-devices/${ownerPc.json.data.id}/enable`)).status).toBe(200)
     expect((await call('ba-owner', 'PUT', `${BASE}/agent-browser`, { mode: 'off', sites: [{ host: HOST, level: 'write', assetHosts: [] }] })).status).toBe(200)
     const before = askRows().length
-    const own = await call('ba-owner', 'POST', `${BASE}/browser-readiness/ask`, { host: HOST })
+    const own = await call('ba-owner', 'POST', `${BASE}/browser-readiness/ask`, { host: HOST }, OWNER_PC)
     expect(own.status, JSON.stringify(own.json)).toBe(409)
     expect(own.json.error).toBe(BROWSER_ASK_WORDS.yours)
     expect(askRows()).toHaveLength(before)
