@@ -17,12 +17,12 @@
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { readdir, realpath, stat } from 'node:fs/promises'
-import { JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK, JOB_STEP_CHECK_KIND, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, isOccurrenceId, parseJobDecisionFile, parseJobRunResult, type JobDecision, type JobGrant, type JobRunResult } from '../../../../shared/core/jobs'
+import { JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, isOccurrenceId, parseJobDecisionFile, parseJobRunResult, type JobDecision, type JobGrant, type JobRunResult } from '../../../../shared/core/jobs'
 import { jobPathProblem } from '../../../../shared/core/jobs'
 import { diskKey } from '../../../../shared/core/paths'
 import { literalPathspec } from '../../../shared/git-pathspec'
 import {
-  JOB_PC_STEP, jobFirstMessage, jobStepFirstMessage, jobStepToolAccess, jobToolAccess, jobWriteArea, parseJobTurn, parseJobTurns,
+  JOB_PC_STEP, JOB_STEP_APP_CHECKS, jobFirstMessage, jobStepFirstMessage, jobStepToolAccess, jobToolAccess, jobWriteArea, parseJobTurn, parseJobTurns,
   type JobFound, type JobToolAccess, type JobWriteArea, type QueuedJobTurn,
 } from '../../../shared/ai-turn-steps/job'
 import type { AiTurnClaimResult, AiTurnSettleResult } from '../../../shared/ai-turns'
@@ -373,8 +373,9 @@ export function createJobRuns(deps: JobRunDeps) {
       // before stage 4-0 ignores it and lists time slots).
       // 4b-4 PR5: a set watch's turn is listed only to an app naming its check (`?checks=matched_record`), and only an app that
       // runs it here (its file work given) names it.
-      // A timed plugin step's turn (schema 7) likewise: only to an app naming `plugin_step`, and only one that can read its text.
-      const checks = [...(deps.setWatch ? [JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK] : []), ...(deps.readStepProcedure ? [JOB_STEP_CHECK_KIND] : [])]
+      // A plugin step's turn (schema 7) likewise: only to an app naming `plugin_step`, and only one that can read its text; one
+      // started by a meeting's minutes only with its lock too (`JOB_STEP_APP_CHECKS`: this app reads that turn).
+      const checks = [...(deps.setWatch ? [JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK] : []), ...(deps.readStepProcedure ? JOB_STEP_APP_CHECKS : [])]
       const r = await deps.session(companyId, 'GET', `/me/job-turns?kinds=${JOB_KINDS_RUN.join(',')}${checks.length > 0 ? `&checks=${checks.join(',')}` : ''}`)
       // Lost answers are looked at only while the server answers, never in the listing's way (one pass at a time).
       if (r?.status === 200 && deps.setWatch && !reconciling.has(companyId)) {
@@ -426,7 +427,7 @@ export function createJobRuns(deps: JobRunDeps) {
       // A timed plugin step (schema 7) likewise: only by an app that reads its text here.
       if (listedTurn.step && !deps.readStepProcedure) return { claimed: false, reason: 'not-allowed' }
       const answer = await deps.session(companyId, 'POST', '/job-run-claims', {
-        occurrenceId, deviceId: deps.deviceId, conversationId, checks: [...JOB_PC_CHECK_KINDS, ...(event ? JOB_EVENT_CHECK_KINDS : []), ...(listedTurn.set ? [JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK] : []), ...(listedTurn.step ? [JOB_STEP_CHECK_KIND] : [])],
+        occurrenceId, deviceId: deps.deviceId, conversationId, checks: [...JOB_PC_CHECK_KINDS, ...(event ? JOB_EVENT_CHECK_KINDS : []), ...(listedTurn.set ? [JOB_SET_CHECK_KIND, JOB_SET_FIRST_READ_LOCK] : []), ...(listedTurn.step ? JOB_STEP_APP_CHECKS : [])],
         ...(event ? { kinds: [...JOB_KINDS_RUN] } : {}), ...(point?.commit ? { checkedCommit: point.commit } : {}),
       })
       if (!answer || answer.status >= 500) return { claimed: false, reason: 'unavailable' }
@@ -521,7 +522,7 @@ export function createJobRuns(deps: JobRunDeps) {
       const left = deadlineMs - JOB_STOP_BEFORE_MS - now()
       if (left <= 0) { dropSet(); return giveUp({ class: 'bad-input', code: 'TIME_LIMIT' }) }
       // A timed plugin step's ceiling is its step's (what the server's routes and gate let through).
-      held.access = turn.step ? jobStepToolAccess(turn.step) : jobToolAccess(turn.grant, turn.check, turn.deliverTo, held.cloudContinue)
+      held.access = turn.step ? jobStepToolAccess(turn.step, turn.source) : jobToolAccess(turn.grant, turn.check, turn.deliverTo, held.cloudContinue)
       held.deliversWith = turn.deliverTo?.connector ?? null
       // A timed plugin step's grant is empty (the one parser's schema 7): no place to write, none to read.
       held.area = set ? setWriteArea(set, turn.grant) : jobWriteArea(turn.grant)
@@ -569,7 +570,7 @@ export function createJobRuns(deps: JobRunDeps) {
           }),
         }
       }
-      if (found.kind === 'step') return { claimed: true, version: null, message: jobStepFirstMessage({ name: turn.name, procedure, step: found.step, deadline: deadlineText }) }
+      if (found.kind === 'step') return { claimed: true, version: null, message: jobStepFirstMessage({ name: turn.name, procedure, step: found.step, deadline: deadlineText, source: turn.source }) }
       return {
         claimed: true, version: null,
         message: jobFirstMessage({ name: turn.name, found, procedure, grant: turn.grant, deadline: `${deadline.getHours()}:${String(deadline.getMinutes()).padStart(2, '0')}`, deliverTo: turn.deliverTo, madeBefore: turn.madeBefore, madeBeforeTotal: turn.madeBeforeTotal }),

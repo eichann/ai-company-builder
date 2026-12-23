@@ -176,3 +176,66 @@ test('the PC is kept awake while a run is held here, released once at its end; a
   assert.equal((await other.claims.claim(COMPANY, OCC, 1, 'conv-step-0006')).claimed, false)
   assert.deepEqual(none, { held: 0, released: 0 })
 })
+
+// A step started by a meeting's minutes (2c, `when: minutes_read`): the server hands it only to an app naming
+// `plugin_step_event` beside `plugin_step`; its turn names the one record it is about and the meeting. This app runs it on
+// the same path as a timed step's (one claim, the same consent, generation and lease), and says both in its first message.
+const MEETING = 'meeting-0123456789ab'
+const DEAL = 'deal-0123456789ab'
+const EVENT_TURN = { kind: 'event', source: { recordId: DEAL, meetingId: MEETING } }
+
+test('a step started by minutes is read with its record and meeting; one without the other, or a timed one with a source, is refused', () => {
+  const t = parseJobTurn(turn(EVENT_TURN))
+  assert.equal(t?.kind, 'event')
+  assert.deepEqual(t?.source, { recordId: DEAL, meetingId: MEETING })
+  assert.deepEqual(t?.step, STEP)
+  // A timed step's turn has neither.
+  const timed = parseJobTurn(turn())
+  assert.equal(timed?.kind, undefined)
+  assert.equal(timed?.source, undefined)
+  for (const over of [
+    { kind: 'event', source: { recordId: DEAL } }, { kind: 'event', source: { meetingId: MEETING } }, { kind: 'event' },
+    { kind: 'event', source: { recordId: DEAL, meetingId: DEAL } }, { kind: 'event', source: { recordId: '../x', meetingId: MEETING } },
+    { source: { recordId: DEAL, meetingId: MEETING } }, { kind: 'set', source: { recordId: DEAL, meetingId: MEETING } },
+  ]) assert.equal(parseJobTurn(turn(over)), null, JSON.stringify(over))
+})
+
+test('the list and the claim name plugin_step_event beside plugin_step; the run reads that one meeting\'s minutes and is told both', async () => {
+  const server = fakeServer(EVENT_TURN)
+  const { claims } = claimsFor(server)
+  await claims.jobTurns(COMPANY)
+  const query = new URLSearchParams(server.calls.find(c => c.path === '/me/job-turns')?.query ?? '')
+  assert.deepEqual(query.get('checks')?.split(',').filter(c => c.startsWith('plugin_step')).sort(), ['plugin_step', 'plugin_step_event'])
+  const r = await claims.claim(COMPANY, OCC, 1, 'conv-step-0101')
+  assert.ok(r.claimed, JSON.stringify(r))
+  const claim = server.calls.find(c => c.path === '/job-run-claims')?.body
+  assert.ok((claim?.checks as string[]).includes('plugin_step') && (claim?.checks as string[]).includes('plugin_step_event'))
+  // An event occurrence's claim says it runs event occurrences (the server's lock on the kind).
+  assert.ok((claim?.kinds as string[] | undefined)?.includes('event'))
+  assert.ok(r.message?.includes(MEETING) && r.message.includes(DEAL) && r.message.includes('minutes_read'), r.message)
+  const tools = claims.jobTools('conv-step-0101', 'job-procedure')
+  assert.ok(tools?.allowsRecordTool('minutes_read') && tools.allowsRecordTool('task__set_due') && !tools.allowsRecordTool('mail_draft_create'))
+  assert.deepEqual(claims.jobWriteArea('conv-step-0101'), { nowhere: true, reads: [] })
+})
+
+test('a timed step\'s run gets no minutes and its first message names no meeting', async () => {
+  assert.ok(!jobStepToolAccess(STEP as never).allowsRecordTool('minutes_read'))
+  const server = fakeServer()
+  const { claims } = claimsFor(server)
+  await claims.jobTurns(COMPANY)
+  const r = await claims.claim(COMPANY, OCC, 1, 'conv-step-0103')
+  assert.ok(r.claimed)
+  assert.doesNotMatch(r.message ?? '', /議事録/)
+  assert.ok(!claims.jobTools('conv-step-0103', 'job-procedure')?.allowsRecordTool('minutes_read'))
+})
+
+test('a claim answering a timed step for a listed minutes step (or the reverse) is not run', async () => {
+  for (const [listed, answered] of [[EVENT_TURN, {}], [{}, EVENT_TURN]] as const) {
+    const server = fakeServer(listed, answered)
+    const { claims } = claimsFor(server)
+    await claims.jobTurns(COMPANY)
+    const r = await claims.claim(COMPANY, OCC, 1, 'conv-step-0104')
+    assert.equal(r.claimed, false)
+    assert.match(JSON.stringify(server.calls.find(c => c.path === '/ai-runs/run-s1/finish')?.body), /TURN_NOT_READABLE/)
+  }
+})
