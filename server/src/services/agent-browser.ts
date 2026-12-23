@@ -14,10 +14,13 @@
  *   every read, so a domain registered later can never be another domain's part.
  */
 import {
+  BROWSER_OPERATION_LEVELS,
   BROWSER_OPERATION_MODES,
   DEFAULT_BROWSER_OPERATION_SETTINGS,
   levelAllows,
+  normalizeBrowserHost,
   parseBrowserOperationSettings,
+  type BrowserOperationLevel,
   type BrowserOperationMode,
   type BrowserOperationSettings,
 } from '../../shared/core/browser-operation'
@@ -31,6 +34,7 @@ import type { Transactions } from '../ports/transactions'
 import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { logId, safeLog, type SafeLog } from '../lib/error-log'
+import { sha256Hex } from '../lib/content-hash'
 import { createBrowserBlockedHostService, type BrowserBlockedHostDeps } from './browser-blocked-hosts'
 
 export const AGENT_BROWSER_FORBIDDEN = 'Only owners and admins can manage browser operation'
@@ -131,6 +135,22 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
     return valid
   }
 
+  /** Every host a stored 「詳しい設定」 names (parts, scripts, login helpers); a row that does not read names none. */
+  function partsHostsOf(parts: string): string[] {
+    let raw: unknown
+    try { raw = JSON.parse(parts) } catch { return [] }
+    if (!raw || typeof raw !== 'object') return []
+    const row = raw as { assetHosts?: unknown; scriptHosts?: unknown; loginHelpers?: unknown }
+    const strs = (v: unknown) => (Array.isArray(v) ? v.filter((h): h is string => typeof h === 'string') : [])
+    const helpers = Array.isArray(row.loginHelpers) ? row.loginHelpers.map(h => (h as { host?: unknown } | null)?.host) : []
+    return [...strs(row.assetHosts), ...strs(row.scriptHosts), ...strs(helpers)]
+  }
+
+  /** The company setting's digest (`settingsFingerprint`): its mode and every site, in their stored order. */
+  function settingsFingerprint(settings: BrowserOperationSettings): string {
+    return `sha256:${sha256Hex(new TextEncoder().encode(JSON.stringify(settings)))}`
+  }
+
   function view(companyId: string): AgentBrowserView {
     const { settings, updatedAt, updatedBy } = settingsOf(companyId)
     const joined = new Map(memberships.listByCompany(companyId).map(m => [m.user_id, m.created_at]))
@@ -203,6 +223,58 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
         })
       }
       return ok(view(member.companyId))
+    },
+
+    /**
+     * What the company setting is now, as a caller that reads it first passes back to `addSites` (「まとめて整える」): a digest
+     * of the setting (mode and every site), not a lock.
+     */
+    settingsFingerprint(companyId: string): string {
+      return settingsFingerprint(settingsOf(companyId).settings)
+    },
+
+    /**
+     * For 「まとめて整える」 (design memo 12-23 PR 11; a caller inside the server only, owner/admin): add the given hosts at
+     * their level, or raise a registered one to it — all of them in one transaction or none. Never lowers, never removes,
+     * never touches another host, its parts or the company's mode (on/off). Refused, nothing written:
+     * - the setting changed since the caller read it (`expected`, `settingsFingerprint`): `AGENT_BROWSER_CHANGED`;
+     * - a new host is one another registered site's 「詳しい設定」 names (parts, scripts, a login helper): registering it
+     *   would take it out of that site's setting (`sitePartsOf`), so it is the admin's to decide there: `AGENT_BROWSER_SITE_LENT`;
+     * - the result would not be a valid setting (too many sites…).
+     * One history line (`target: company`, before → after, and `run`), as a screen's change. The caller announces the
+     * policy (the route does for `update`).
+     */
+    addSites(member: Member, input: { sites: ReadonlyArray<{ host: string; level: BrowserOperationLevel }>; expected: string; run?: string }): Outcome<{ changed: boolean }> {
+      const allowed = requireFullAccess(member, AGENT_BROWSER_FORBIDDEN)
+      if (!allowed.ok) return allowed
+      return deps.transactions.run((): Outcome<{ changed: boolean }> => {
+        const before = settingsOf(member.companyId).settings
+        if (settingsFingerprint(before) !== input.expected) return refuse('conflict', 'ブラウザ操作の設定が変わりました。画面を開き直してください', { code: 'AGENT_BROWSER_CHANGED' })
+        const rank = (l: BrowserOperationLevel) => BROWSER_OPERATION_LEVELS.indexOf(l)
+        const sites = before.sites.map(s => ({ ...s, assetHosts: [...s.assetHosts] }))
+        const fresh: string[] = []
+        for (const want of input.sites) {
+          const host = normalizeBrowserHost(want.host)
+          if (!host || host !== want.host || !BROWSER_OPERATION_LEVELS.includes(want.level)) return refuse('bad-request', 'site host or level is not valid')
+          const found = sites.find(s => s.host === host)
+          if (!found) { sites.push({ host, level: want.level, assetHosts: [] }); fresh.push(host) }
+          else if (rank(want.level) > rank(found.level)) found.level = want.level
+        }
+        const named = new Set(agentBrowser.siteParts(member.companyId).flatMap(r => partsHostsOf(r.parts)))
+        const lent = fresh.filter(h => named.has(h))
+        if (lent.length > 0) return refuse('conflict', 'ほかのサイトの「詳しい設定」で使っているサイトです。そちらの設定で決めてください', { code: 'AGENT_BROWSER_SITE_LENT' })
+        const parsed = parseBrowserOperationSettings({ mode: before.mode, sites })
+        if ('error' in parsed) return refuse('conflict', parsed.error, { code: 'AGENT_BROWSER_TOO_MANY' })
+        const after = parsed.value
+        if (JSON.stringify(before) === JSON.stringify(after)) return ok({ changed: false })
+        const at = clock.now()
+        agentBrowser.save(
+          member.companyId,
+          { settings: JSON.stringify(after), updatedAt: at, updatedBy: member.userId },
+          { id: ids.newId(), changedAt: at, changedBy: member.userId, change: JSON.stringify({ target: 'company', before, after, ...(input.run ? { run: input.run } : {}) }) },
+        )
+        return ok({ changed: true })
+      })
     },
 
     /**
