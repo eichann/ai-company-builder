@@ -11,6 +11,7 @@
  *       as: u-tamura                                         # whose eyes (default: the step before, else the sample's viewer)
  *       screen: タブ「案件」                                  # a screen, as `kit.open` finds it (default: the step before)
  *       ai: ai/reflect-meeting.json                          # a recorded AI output, applied when the step opens
+ *       ai_shows: [confidence, amount]                       # its fields shown while its band is folded (default: names only)
  *       shows: [進めている]                                   # seen when the step opens
  *       press: { button: 打ち合わせをした, in: みほん商事 新規導入 }   # the button the step is about
  *       then: [{ text: 打ち合わせのあと, in: みほん商事 新規導入 }]     # seen after it is pressed
@@ -66,6 +67,8 @@ export interface AiOutput {
   args: Record<string, string | number | boolean>
   /** The arguments in the type's own words (field label → value), as the demo shows them. */
   shown: Array<[string, string | number | boolean]>
+  /** The fields the script chose for the folded band (`ai_shows:`), in its order; empty: the band names the fields only. */
+  brief: Array<[string, string | number | boolean]>
   note?: string
   says?: string
   /** The file, relative to the script (shown with the output). */
@@ -168,11 +171,20 @@ function aiOutputOf(path: string, file: string, loaded: Loaded, where: string, o
     recorded: { from: rec.from as string, on: rec.on },
     record: record.id, action: v.action as string, actionLabel: action.label ?? (v.action as string),
     args: args as AiOutput['args'],
-    shown: Object.entries(args as AiOutput['args']).map(([k, val]) => [type!.fields[k]?.label ?? k, val]),
+    shown: Object.entries(args as AiOutput['args']).map(([k, val]) => [type!.fields[k]?.label ?? k, shownValue(type!, k, val, loaded)]),
+    brief: [],
     ...(typeof v.note === 'string' ? { note: v.note } : {}),
     ...(typeof v.says === 'string' ? { says: v.says } : {}),
     file,
   }
+}
+
+/** A value as people read it: a person by name, a choice by its label (never the stored id). */
+function shownValue(type: TypeDefinition, field: string, v: string | number | boolean, loaded: Loaded): string | number | boolean {
+  const def = type.fields[field]
+  if (def?.kind === 'person' && typeof v === 'string') return loaded.data.people.find(p => p.id === v)?.name ?? '—'
+  if (def?.kind === 'choice' && typeof v === 'string') return def.optionLabels?.[v] ?? v
+  return v
 }
 
 const CLOCK_RE = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -225,7 +237,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   y.steps.forEach((s, i) => {
     const where = `手順 ${i + 1}`
     if (!isObj(s)) { out.push(`${where}: title・say・screen などを持つ形で書いてください`); return }
-    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open', 'clock', 'run'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・shows・press・then・consult・clock・run）`)
+    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'ai_shows', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open', 'clock', 'run'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・ai_shows・shows・press・then・consult・clock・run）`)
     const stepTitle = str(s.title)
     if (!stepTitle) out.push(`${where}: title（「会議が終わる」のような一言）を書いてください`)
     if (s.as !== undefined) {
@@ -264,6 +276,17 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
     if (s.ai !== undefined) {
       if (typeof s.ai !== 'string') out.push(`${where}: ai は AI の出力の記録のファイル（台本からの相対パス）で書いてください`)
       else ai = aiOutputOf(resolve(dirname(path), s.ai), s.ai, loaded, where, out, sources)
+    }
+    if (s.ai_shows !== undefined) {
+      const names = Array.isArray(s.ai_shows) && s.ai_shows.length > 0 && s.ai_shows.every(x => typeof x === 'string') ? s.ai_shows as string[] : null
+      if (!names) out.push(`${where}: ai_shows は、たたんだ帯に出す欄の名前の並びです（例: [confidence, amount]）`)
+      else if (s.ai === undefined) out.push(`${where}: ai_shows は ai（AI の出力の記録）といっしょに書きます`)
+      else if (ai) {
+        const type = loaded.world.types.get(loaded.data.records.find(r => r.id === ai!.record)!.type)
+        const missing = names.filter(n => !Object.prototype.hasOwnProperty.call(ai!.args, n))
+        if (missing.length) out.push(`${where}: ai_shows の「${missing.join('」「')}」は、この AI の出力に無い欄です（${Object.keys(ai.args).join('・') || 'ありません'}）`)
+        else ai = { ...ai, brief: names.map(n => [type?.fields[n]?.label ?? n, type ? shownValue(type, n, ai!.args[n], loaded) : ai!.args[n]]) }
+      }
     }
     const clock = s.clock !== undefined || s.run !== undefined ? clockOf(s, loaded, where, out) : undefined
     if (clock) {

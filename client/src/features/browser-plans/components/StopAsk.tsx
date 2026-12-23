@@ -86,7 +86,7 @@ function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
     if (asked.current || !cardId || !say) return
     asked.current = true
     void decideLogin(companyId, cardId, 'returned', decisions).then((r) => {
-      if (r.ok) { setState('sent'); say(loginResumeMessage(cardId)); return }
+      if (r.ok) { setState('sent'); say(loginResumeMessage(host)); return }
       setGone(r.message)
       setState('gone')
     })

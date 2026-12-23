@@ -63,7 +63,7 @@ import { BROWSER_READINESS_CONDITIONS, browserWriteReadiness, type BrowserReadin
 import type { BrowserReadinessView } from '../../shared/types/browser-readiness'
 import { BROWSER_PRESS_FINGERPRINT_RE, BROWSER_PRESS_HOLD_MS } from '../../shared/core/browser-press'
 import { BROWSER_PLAN_TIMES, BROWSER_REPORT_REASONS } from '../../shared/core/browser-plans'
-import { browserSkillDeclarationFrom, browserSkillPlaceWords, parseBrowserSkillPath, BROWSER_SKILL_PROBLEM_WORDS, type BrowserSkillWrite } from '../../shared/core/browser-skill'
+import { browserSkillDeclarationFrom, browserSkillPlaceWords, parseBrowserSkillPath, BROWSER_SKILL_LIMITS, BROWSER_SKILL_PROBLEM_WORDS, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { BROWSER_DEVICE_WORDS } from '../../shared/core/browser-device'
 import {
   browserAdhocWritesProblem, browserFrameMismatch, browserFramesMayMeet, browserWriteTarget, BROWSER_FRAME_REQUEST_LIMITS, type BrowserFrameRequest, type BrowserMadeIds,
@@ -168,6 +168,7 @@ export const BROWSER_FRAME_WORDS = {
   personPressNotYet: 'この Skill は、送る前に ACB で人が中身を見て押す形です。アプリを新しくすると使えます',
   pressNotPerson: 'この送り先は、ACB で人が押して送る形ではありません',
   pressRequired: 'この書き込みは、ACB で本人が［申請する］を押してから送ります',
+  fileNotDeclared: 'この書き込み先には、ファイルを送れません（手順で添付の欄に決められていません）',
   pressExpired: '押せる時間が過ぎました。もう一度確かめてください',
   pressMismatch: '確かめた内容と、送ろうとしている内容が違います。もう一度確かめてください',
   pressReplaced: 'あとから新しい確かめが出たので、この確かめは使えません',
@@ -234,6 +235,16 @@ const applicationRefOf = (v: unknown): { id: string; page: number; part: string 
   return { id: v.id, page: v.page as number, part: v.part }
 }
 
+/**
+ * A permit's `files: { field: 'sha256:…' }` (design 「ブラウザの添付」 12-23): 1 to the most a target declares, each the
+ * sha256 of the one file the app assembled into that field — never a name or a path. Null when malformed.
+ */
+const filesRefOf = (v: unknown): Record<string, string> | null => {
+  if (!isMap(v)) return null
+  const keys = Object.keys(v)
+  if (keys.length < 1 || keys.length > BROWSER_SKILL_LIMITS.files) return null
+  return keys.every(k => typeof v[k] === 'string' && /^sha256:[0-9a-f]{64}$/.test(v[k] as string)) ? { ...v } as Record<string, string> : null
+}
 /** A permit's `press: { seq, fingerprint }`, or null when malformed. */
 const pressRefOf = (v: unknown): { seq: number; fingerprint: string } | null => {
   if (!isMap(v) || !keysWithin(v, ['seq', 'fingerprint']) || !Number.isSafeInteger(v.seq) || (v.seq as number) < 1) return null
@@ -244,19 +255,21 @@ const ms = (s: string) => Date.parse(s)
 const RESULTS: readonly BrowserFrameWriteResult[] = ['done', 'not_sent', 'unknown', 'refused']
 /**
  * A frame's promise fields as the frames table keeps them (`{ body?, bind?, show?, button? }`), or null when none were
- * declared. `show` and `button` (a `confirm: person` target's card) are kept beside them; a row written before has neither.
+ * declared. `show`, `button`, `money` and `files` (a `confirm: person` target's card) are kept beside them; a row written
+ * before has none of them (a `confirm: person` target always declares `body`, so its row is never null).
  */
 const framePromiseColumn = (w: BrowserSkillWrite): string | null =>
   (w.body || w.bind ? canonicalJson({
     ...(w.body ? { body: [...w.body] } : {}), ...(w.bind ? { bind: { ...w.bind } } : {}),
     ...(w.show ? { show: { ...w.show } } : {}), ...(w.button !== undefined ? { button: w.button } : {}), ...(w.money ? { money: [...w.money] } : {}),
+    ...(w.files ? { files: { ...w.files } } : {}),
   }) : null)
 /** A frame row as the promise reads it (a `confirm: person` frame's `show` too: a field it cannot explain is refused). */
-const promiseFrameOf = (f: { path: string; fields: string; promise: string | null; confirm: 'person' | null }): BrowserPromiseFrame & { button?: string; money?: string[] } => {
-  const p = f.promise === null ? {} : JSON.parse(f.promise) as { body?: string[]; bind?: Record<string, string>; show?: Record<string, string>; button?: string; money?: string[] }
+const promiseFrameOf = (f: { path: string; fields: string; promise: string | null; confirm: 'person' | null }): BrowserPromiseFrame & { button?: string; money?: string[]; files?: Record<string, string> } => {
+  const p = f.promise === null ? {} : JSON.parse(f.promise) as { body?: string[]; bind?: Record<string, string>; show?: Record<string, string>; button?: string; money?: string[]; files?: Record<string, string> }
   return {
     path: f.path, fields: JSON.parse(f.fields) as Record<string, string>, ...(p.body ? { body: p.body } : {}), ...(p.bind ? { bind: p.bind } : {}),
-    ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: p.show } : {}), ...(typeof p.button === 'string' ? { button: p.button } : {}), ...(Array.isArray(p.money) ? { money: p.money } : {}) } : {}),
+    ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: p.show } : {}), ...(typeof p.button === 'string' ? { button: p.button } : {}), ...(Array.isArray(p.money) ? { money: p.money } : {}), ...(isMap(p.files) ? { files: p.files } : {}) } : {}),
   }
 }
 const CONFIRM_ANSWERS: readonly BrowserFrameConfirmAnswer[] = ['done', 'not_done']
@@ -441,7 +454,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           fields: p.fields as Record<string, string>, max: f.max, used: f.used,
           left: usable ? f.max - f.used : 0,
           ...(p.body ? { body: [...p.body] } : {}), ...(p.bind ? { bind: { ...p.bind } } : {}),
-          ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: { ...p.show } } : {}), ...(p.button !== undefined ? { button: p.button } : {}), ...(p.money ? { money: [...p.money] } : {}) } : {}),
+          ...(f.confirm === 'person' ? { confirm: 'person' as const, ...(p.show ? { show: { ...p.show } } : {}), ...(p.button !== undefined ? { button: p.button } : {}), ...(p.money ? { money: [...p.money] } : {}), ...(p.files ? { files: { ...p.files } } : {}) } : {}),
         }
       }),
       writes: (() => {
@@ -775,7 +788,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     async permit(member: Member, runId: string, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFramePermit>> {
       const found = ownRun(member, runId)
       if (!found) return missing()
-      if (!isMap(body) || !keysWithin(body, ['frame', 'request', 'check', 'press', 'application']) || !own(body, 'request') || !Number.isSafeInteger(body.frame) || (body.frame as number) < 1) return bad()
+      if (!isMap(body) || !keysWithin(body, ['frame', 'request', 'check', 'press', 'application', 'files']) || !own(body, 'request') || !Number.isSafeInteger(body.frame) || (body.frame as number) < 1) return bad()
+      // The files the app assembled into the write (`files`): their fields are checked against the frame below.
+      const files = own(body, 'files') ? filesRefOf(body.files) : null
+      if (own(body, 'files') && !files) return bad()
       // An application's page (services/browser-requests.ts): which one, which page, and the part the app holds now.
       const application = own(body, 'application') ? applicationRefOf(body.application) : null
       if (own(body, 'application') && !application) return bad()
@@ -807,6 +823,12 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (frame.used >= frame.max) return refuse('conflict', W.usedUp, { code: 'BROWSER_FRAME_USED_UP' })
         const mismatch = browserFrameMismatch({ method: frame.method, path: frame.path, query: frame.query, max: frame.max, fields: JSON.parse(frame.fields) as Record<string, string> }, request, madeIds(r.made(run.id)))
         if (mismatch) return refuse('conflict', W.mismatch, { code: 'BROWSER_FRAME_MISMATCH', reason: mismatch })
+        // A file goes only to a field its target declares (`files`, a `confirm: person` target's): anything else is refused,
+        // nothing taken (the app refuses it first; the server decides).
+        if (files) {
+          const declared = promiseFrameOf(frame).files ?? {}
+          if (Object.keys(files).some(k => !Object.prototype.hasOwnProperty.call(declared, k))) return refuse('conflict', W.fileNotDeclared, { code: 'BROWSER_FRAME_FILE_NOT_DECLARED' })
+        }
         // A write the person sends from ACB (`MayPermit`, PressLife.tla): only with their press of the run's latest
         // confirmation, within its time, for a write with the very fingerprint they saw. Nothing is taken when refused.
         if (frame.confirm === 'person') {
