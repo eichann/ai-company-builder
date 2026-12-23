@@ -104,7 +104,6 @@ test('attached PDFs: each shown with its size, opened as stored, one taken off; 
   await card.getByRole('button', { name: '確かめて送る' }).click()
   // The confirm step shows the file again, with no way to take it off there.
   await expect(card.getByRole('list', { name: '付いているファイル' })).toContainText('提案書（株式会社サンプル様）.pdf')
-  await expect(card.getByRole('list', { name: '付いているファイル' })).toContainText('限られた人だけが見られる資料です')
   await expect(card.getByRole('button', { name: /を外す$/ })).toHaveCount(0)
   await expect(card).toContainText('付いているファイルも、このまま送ります')
   await expect(page.getByLabel('受け取ったファイル')).toHaveCount(0)

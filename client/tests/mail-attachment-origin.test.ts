@@ -115,6 +115,20 @@ test('the chat tells the server only `private` or `unknown` with the file, asked
   } finally { c.done() }
 })
 
+test('a link moved elsewhere while the server is asked: the mark is about the very bytes that go up', async () => {
+  const c = company()
+  try {
+    c.write('営業部/契約書/a.pdf', Buffer.from('%PDF-1.7\nsecret\n%%EOF\n'))
+    c.write('営業部/配布/a.pdf')
+    const link = path.join(c.root, '営業部/近道')
+    fs.symlinkSync(path.join(c.root, '営業部/契約書'), link)
+    const t = await chat(c.root, { privates: ['営業部/契約書'], asked: () => { fs.unlinkSync(link); fs.symlinkSync(path.join(c.root, '営業部/配布'), link) } })
+    await t.attach('営業部/近道/a.pdf')
+    const secret = Buffer.from(String(t.uploads[0].contentBase64), 'base64').toString().includes('secret')
+    assert.equal(t.uploads[0].origin === 'private', secret)
+  } finally { c.done() }
+})
+
 test('a file already on the draft without the mark is sent up again when it now carries one, and not when it says the same', async () => {
   const c = company()
   try {

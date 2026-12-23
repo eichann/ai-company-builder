@@ -324,10 +324,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       }
       // A mail draft's PDFs are read here, in main, inside this consultation's company folder only.
       const readAttachment = companyRoot ? async (file: string) => {
-        const read = readMailAttachment(file, companyRoot)
-        if ('error' in read) return read
         // Asked now, not from the turn's start: a folder made private meanwhile counts. A working folder has none.
         const privates = workingFolder ? [] : await deps.privateFolders.readableFresh(companyId, 3000) ?? null
+        // Read and judged with no wait in between: a link moved while the server was asked cannot part the two.
+        const read = readMailAttachment(file, companyRoot)
+        if ('error' in read) return read
         const origin = originOfFile(companyRoot, file.trim(), privates)
         return { ...read, ...(origin ? { origin } : {}) }
       } : undefined
