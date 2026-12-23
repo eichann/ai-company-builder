@@ -51,6 +51,7 @@ export type AgentEvent =
   | { type: 'rate-limits'; update: (previous: RateLimitSnapshot | undefined) => RateLimitSnapshot | undefined }
   | { type: 'agent-progress'; progress: AgentProgressEvent }
 import type { TurnSteering } from './steering'
+import type { AppDataFence } from './app-data-fence'
 
 /**
  * Ask the member a choice prompt in this conversation (choice-prompt.ts) and
@@ -252,6 +253,8 @@ export interface AgentHostConfig {
   onToolEvent?: (event: AgentToolEvent) => void
   /** Folders whose paths an event marks as secret places (home, the app's userData). */
   toolEventPaths?: () => { home?: string; appDataDirs?: string[] }
+  /** The app's data folder closed to a turn's CLI and all it starts (app-data-fence.ts); none = runs as before. */
+  appDataFence?: Pick<AppDataFence, 'forTurn'>
   requestInteraction?: (request: AgentInteraction, appSessionId: string, signal: AbortSignal) => Promise<AgentInteractionResponse>
   getShellEnv: () => Record<string, string>
   requestToolApproval?: (

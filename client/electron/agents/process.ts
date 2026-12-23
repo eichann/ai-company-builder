@@ -42,7 +42,15 @@ interface SpawnInput {
   signal?: AbortSignal
   /** Never log the child's stderr (it is still read, so the child cannot block on a full pipe). */
   quiet?: boolean
+  /**
+   * macOS: the Seatbelt profile the child starts inside (app-data-fence.ts: the app's data folder closed to the AI).
+   * The child and everything it starts stay inside; ignored elsewhere (never set there).
+   */
+  fence?: string
 }
+
+/** macOS's own command that starts a program inside a Seatbelt profile. */
+export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 
 function logOrDrain(child: ReturnType<typeof nodeSpawn>, quiet: boolean | undefined) {
   if (quiet) {
@@ -83,11 +91,12 @@ export function spawnAgentProcess(input: SpawnInput) {
       fs.openSync('/dev/null', fd === 0 ? 'r' : 'w')
     }
   }
+  // Inside the fence, the CLI is started by sandbox-exec (after the descriptors are closed, so neither sees them).
+  const run = opts.fence && process.platform === 'darwin' ? [SANDBOX_EXEC, '-p', opts.fence, opts.command, ...opts.args] : [opts.command, ...opts.args]
   const child = nodeSpawn('/bin/sh', [
     '-c',
     'for f in /dev/fd/*; do n="${f##*/}"; [ "$n" -gt 2 ] 2>/dev/null && eval "exec $n>&-" 2>/dev/null || true; done; exec "$0" "$@"',
-    opts.command,
-    ...opts.args,
+    ...run,
   ], {
     cwd: opts.cwd,
     env: opts.env,

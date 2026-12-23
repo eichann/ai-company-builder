@@ -5,14 +5,14 @@
  * app never enforces (Windows).
  */
 import { test } from 'node:test'
-import { mkdirSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import type { claudeCode } from 'ai-sdk-provider-claude-code'
 import { createClaudeConnection, type ClaudeConnectionConfig } from '../electron/agents/claude'
 import type { TurnSandbox } from '../electron/agents/connection'
 import type { WriteGuard } from '../electron/write-guard'
-import { SANDBOX_MESSAGES, decideTurnSandbox, resolveSandbox, sandboxPlatform } from '../shared/agents/sandbox-policy'
+import { SANDBOX_MESSAGES, appDataFenceProfile, decideTurnSandbox, resolveSandbox, sandboxPlatform } from '../shared/agents/sandbox-policy'
 import { AGENTS } from '../shared/agents/registry'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
@@ -89,6 +89,28 @@ test('observe or off: the CLI runs exactly as before (no sandbox, no extra denie
     assert.equal(options.settings?.permissions, undefined)
     assert.equal(options.settings?.sandbox, undefined)
   }
+})
+
+test('the app\'s data folder is closed to an observe or off turn\'s CLI and what it runs; a turn under the company\'s sandbox is not wrapped again', { skip: process.platform !== 'darwin' }, async () => {
+  const root = realpathSync(makeTempDir('acb-fence-turn-'))
+  try {
+    const data = path.join(root, 'userData')
+    mkdirSync(data)
+    writeFileSync(path.join(data, 'config.json'), 'secret')
+    const asked: Array<{ companySandbox: boolean; readsSettings: boolean }> = []
+    const profile = appDataFenceProfile([data])!
+    const config: ClaudeConnectionConfig = { ...base, appDataFence: { forTurn: t => { asked.push({ companySandbox: t.companySandbox, readsSettings: t.readsSettings }); return t.companySandbox ? { skip: 'company-sandbox' } : { profile } } } }
+    const calls: Options[] = []
+    // The fake CLI tries to read the app's folder: it fails (exit 1 = an error part) only inside the fence.
+    const connection = createClaudeConnection(config, fakeFactory(() => `cat "${path.join(data, 'config.json')}" >/dev/null`, calls))
+    for (const sandbox of [undefined, { ...enforce(), mode: 'observe' as const }]) {
+      assert.match(await text(connection.createChatModel({ appSessionId: 'f1', workingDirectory: COMPANY, ...(sandbox ? { sandbox } : {}) })), /exited with code 1/)
+    }
+    const open = createClaudeConnection(base, fakeFactory(() => `cat "${path.join(data, 'config.json')}" >/dev/null`, []))
+    assert.equal(await text(open.createChatModel({ appSessionId: 'f2', workingDirectory: COMPANY })), 'ran unsandboxed', 'without the fence: as before')
+    await text(connection.createChatModel({ appSessionId: 'f3', workingDirectory: COMPANY, sandbox: enforce() }))
+    assert.deepEqual(asked, [{ companySandbox: false, readsSettings: true }, { companySandbox: false, readsSettings: true }, { companySandbox: true, readsSettings: true }])
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test('the sandbox cannot start + company says stop: no AI, a plain sentence', async () => {

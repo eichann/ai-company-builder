@@ -262,6 +262,24 @@ export function managedSettingsTouchSandbox(source: { kind: 'json' | 'plist'; te
 }
 
 // ---------------------------------------------------------------------------
+// The app's data folder, closed to every AI turn that runs tools (owner decision 2026-12-23)
+
+/**
+ * The macOS Seatbelt profile that keeps the app's own data folders (userData: the kept logins, the session, the settings,
+ * the private folders held aside) unreadable and unwritable by the AI's CLI and everything it starts, whatever the company
+ * set for 「AI の囲い」: everything else is allowed as before (`allow default`), so a 「囲わない」 company's AI works on its
+ * folders, files, tools and network exactly as without it. Seatbelt matches the real path, so a link into the folder
+ * is closed too. Nothing inside the folders is let through (no exception to keep right). Null when a folder is not an
+ * absolute path the profile can name (never a profile that closes nothing while looking like one).
+ */
+export function appDataFenceProfile(dirs: readonly string[]): string | null {
+  const named = dirs.map(dir => trimSlash(dir))
+  if (named.length === 0 || named.some(dir => !dir.startsWith('/') || dir === '/' || [...dir].some(ch => ch.charCodeAt(0) < 0x20))) return null
+  const quoted = named.map(dir => `"${dir.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)
+  return `(version 1)(allow default)(deny file-read* file-write* ${quoted.map(q => `(subpath ${q})`).join(' ')})`
+}
+
+// ---------------------------------------------------------------------------
 // Recording (observe) and reading the sandbox's refusals (enforce)
 // ---------------------------------------------------------------------------
 

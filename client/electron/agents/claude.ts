@@ -849,7 +849,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // 3. Spawn via shell wrapper that closes all inherited FDs > 2
           //    before exec'ing claude, so claude starts with a clean FD table
           spawnClaudeCodeProcess: opts => {
-            const child = spawnClaudeCodeProcess(opts)
+            // The app's data folder closed to this turn (every turn with tools; 「囲わない」 too): app-data-fence.ts.
+            const fence = config.appDataFence?.forTurn({ cwd: opts.cwd, env: opts.env, companySandbox: sandboxed, readsSettings: !unattended })
+            const child = spawnClaudeCodeProcess(fence && 'profile' in fence ? { ...opts, fence: fence.profile } : opts)
             // The SDK can discard stderr on result errors; inspect only these exact startup failures.
             let pending = ''
             if (existingCliSessionId || mode === 'auto' || sandboxed) child.stderr?.on('data', (chunk: Buffer) => {

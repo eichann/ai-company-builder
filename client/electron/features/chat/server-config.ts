@@ -56,8 +56,11 @@ import type { BrowserSkillDraftPlans } from '../../browser-request/skill-draft-t
 import type { HeldOutsideWork } from '../../../shared/ai-turn-steps/outside-work'
 import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
 import { logId, logWarn } from '../../app-log'
+import type { AppDataFence } from '../../agents/app-data-fence'
 
 export interface ChatServerConfigDeps {
+  /** The app's data folder closed to every AI turn with tools (agents/app-data-fence.ts). */
+  appDataFence?: Pick<AppDataFence, 'forTurn'>
   config: ConfigStore
   /** The API key in clear text (services/api-key-store.ts), read per use. */
   apiKey: () => string | undefined
@@ -377,6 +380,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
     oneShotAiAllowed: deps.agentStop ? () => deps.agentStop!.oneShotAiAllowed() : undefined,
     onToolEvent: event => deps.agentEvents.record(event),
     toolEventPaths: () => deps.agentEvents.paths(),
+    appDataFence: deps.appDataFence,
     onSkillUsed: deps.skillUses ? sighting => deps.skillUses?.observe(sighting) : undefined,
     jobRepeatAsk: deps.jobRepeatAsks ? turn => deps.jobRepeatAsks?.turn(turn) : undefined,
 }

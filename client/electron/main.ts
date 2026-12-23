@@ -7,7 +7,7 @@ import { app, BrowserWindow, ipcMain, powerSaveBlocker, type IpcMainEvent, type 
 import path from 'path'
 import os from 'node:os'
 import { existsSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'url'
 
 import { startChatServer } from './chat-server'
@@ -220,6 +220,8 @@ import { createStepWriteAreas } from './features/plugin-steps/write-areas'
 import { registerAppCommandsIpc } from './features/app-commands/ipc'
 import { createStartupTimeline } from './services/startup-timeline'
 import { appLog, logError, logInfo, logId, safeLog } from './app-log'
+import { createAppDataFence } from './agents/app-data-fence'
+import { claudeManagedSandboxPresent } from './agents/claude-managed-settings'
 // lane C ▲
 
 // The always-on startup timeline (services/startup-timeline.ts, shared/startup-timeline.ts): a timestamp per phase
@@ -262,6 +264,10 @@ const allowedRoots = new AllowedRoots()
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const userDataDir = () => app.getPath('userData')
+// The app's data folder closed to every AI turn with tools, 「囲わない」 companies too (owner decision 2026-12-23;
+// agents/app-data-fence.ts): checked once here, then each turn's CLI starts inside it where it can.
+const appDataFence = createAppDataFence({ dirs: () => [userDataDir()], managedSandboxPresent: () => claudeManagedSandboxPresent() })
+void appDataFence.start()
 
 // Settings (<userData>/config.json), the environment for spawned processes,
 // and the member's Claude Code CLI (electron/services/).
@@ -821,7 +827,9 @@ const aiTurnClaims = createAiTurnClaims({
     setWatch: createSetWatchFs({
       git: jobGit,
       gitBlob: (root, sha) => appGit.create(root, { GIT_NO_LAZY_FETCH: '1' }).binaryCatFile(['blob', sha]),
-      copiesRoot: () => path.join(userDataDir(), 'job-skill-copies'),
+      // Outside the app's data folder, which no AI turn may open (agents/app-data-fence.ts); this PC's account's own temp
+      // folder, one per app data folder (a second app on the PC never shares it). Copies are removed after each run.
+      copiesRoot: () => path.join(os.tmpdir(), `acb-job-skill-copies-${createHash('sha256').update(userDataDir()).digest('hex').slice(0, 16)}`),
       recordsRoot: () => path.join(userDataDir(), 'job-set-runs'),
     }),
   },
@@ -1644,6 +1652,7 @@ app.whenReady().then(async () => {
   try {
     const serverConfig = createChatServerConfig({
       config,
+      appDataFence,
       // 所属 decides whose department instruction texts a working folder's turn gets (owner decision 2026-12-12).
       myAffiliation: myAffiliation.read,
       narrowing: tomariNarrowing,
