@@ -12,7 +12,6 @@ import { AssistantMessageParts } from '../src/features/chat/components/MessagePa
 import { useAppStore } from '../src/stores/appStore'
 import { COMPANY_SKILL_PART_TYPE, type CompanySkillCardRef } from '../shared/browser-show/company-skill-card'
 import { installElectronAPI } from './ui/fixtures/electron-api'
-import { ReviewActionsContext } from '../src/features/chat/review-context'
 
 useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュー株式会社', rootPath: '/preview', departments: [], createdAt: new Date() } })
 
@@ -27,14 +26,7 @@ const card = (id: string, draftId: string, name: string, version: string, title:
 
 let report: (line: string) => void = () => {}
 installElectronAPI({
-  // Each card's latest 送らない試し: passed with a person's check (order-entry), not passed (stock-entry), and one of an older
-  // version (invoice-entry: the draft was changed after it).
-  companySkillState: async (_companyId, draftId) => {
-    const trial = draftId === NEW ? { draftId, draftVersion: V(1), outcome: 'would_permit' as const, code: null, card: ['件名', '金額'] }
-      : draftId === WAITING ? { draftId, draftVersion: V(2), outcome: 'refused' as const, code: 'BROWSER_FRAME_MISMATCH', card: null }
-        : { draftId, draftVersion: V(9), outcome: 'would_permit' as const, code: null, card: null }
-    return draftId === WAITING ? { kind: 'state', state: 'pending', mine: true, trial } : { kind: 'none', trial }
-  },
+  companySkillState: async (_companyId, draftId) => (draftId === WAITING ? { kind: 'state', state: 'pending', mine: true } : { kind: 'none' }),
   makeCompanySkill: async (companyId, draftId, version) => {
     report(`${companyId} ${draftId} ${version}`)
     return draftId === ASKS ? { kind: 'asked', name: 'invoice-entry' } : { kind: 'approved', name: 'order-entry' }
@@ -55,16 +47,12 @@ if (new URLSearchParams(location.search).get('theme') === 'dark') document.docum
 
 function Preview() {
   const [presses, setPresses] = useState<string[]>([])
-  const [said, setSaid] = useState<string[]>([])
   report = line => setPresses(p => [...p, line])
   return (
     <main className="min-h-screen bg-bg p-8 text-text">
       <p className="mb-4 text-caption text-text-muted">表示確認用の人工データ。本番の Skill は変えません。</p>
-      <ReviewActionsContext.Provider value={{ confirm: () => {}, requestChanges: () => {}, say: text => setSaid(s => [...s, text]) }}>
-        <section className="mx-auto max-w-xl"><AssistantMessageParts parts={message.parts} isStreaming={false} markdown /></section>
-      </ReviewActionsContext.Provider>
+      <section className="mx-auto max-w-xl"><AssistantMessageParts parts={message.parts} isStreaming={false} markdown /></section>
       <ul aria-label="受け取った押し">{presses.map((a, i) => <li key={i}>{a}</li>)}</ul>
-      <ul aria-label="相談に送った言葉">{said.map((a, i) => <li key={i}>{a}</li>)}</ul>
     </main>
   )
 }

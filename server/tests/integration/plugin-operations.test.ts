@@ -30,6 +30,7 @@ import { enableSampleSales, PLUGIN_FIXTURES, putSampleHub } from '../helpers/plu
 import { parseTypeFile } from '../../../shared/core/record-types'
 import { withRecordText } from '../helpers/record-text'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { SIMILAR_MAX } from '../../../shared/types/approvals'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -1736,6 +1737,119 @@ describe('access taken away while the outside system answers (second authorizati
       arrival.on = null
       spy.mockRestore()
       db.prepare('UPDATE plugin_installs SET connection_id = ? WHERE company_id = ? AND plugin_id = ?').run(connector.connection_id, CO, connector.plugin_id)
+    }
+  })
+
+  /** A deal someone made in the outside system only (ACB does not have it yet): its id. */
+  const dealMadeOutside = async (dealname: string, pipeline = 'default') => {
+    const res = await fake.app.request('https://api.hubapi.com/crm/v3/objects/deals', {
+      method: 'POST', headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ properties: { dealname, pipeline, dealstage: 'appointmentscheduled' } }),
+    })
+    expect(res.status).toBe(201)
+    return (await res.json() as Json).id as string
+  }
+  const linked = (externalId: string) => db.prepare("SELECT record_id FROM plugin_external_links WHERE company_id = ? AND object = 'deal' AND external_id = ?").get(CO, externalId) as Json
+
+  it('similar deals: one made only in the outside system is brought in first and shown, so it is not made twice', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const outsideId = await dealMadeOutside('ゼミ研修 北の架空大学')
+    expect(linked(outsideId)).toBeUndefined()
+    const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（北の架空大学）', meetingId: null })
+    expect(r.ok).toBe(true)
+    const id = linked(outsideId)?.record_id
+    expect(id).toBeTruthy()
+    expect(r.value.items).toContainEqual(expect.objectContaining({ recordId: id, title: 'ゼミ研修 北の架空大学', matchedBy: 'outside' }))
+    // Asked again: it is the record already here (nothing is made twice).
+    const again = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（北の架空大学）', meetingId: null })
+    expect(again.value.items.filter((x: Json) => x.recordId === id)).toHaveLength(1)
+    expect(db.prepare("SELECT COUNT(*) AS n FROM plugin_external_links WHERE company_id = ? AND object = 'deal' AND external_id = ?").get(CO, outsideId)).toEqual({ n: 1 })
+  })
+
+  it('similar deals: taken away while the outside deal is read, nothing of it is brought in or shown', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const outsideId = await dealMadeOutside('ゼミ研修 南の架空大学')
+    try {
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith(`/deals/${outsideId}`)) { arrival.on = null; takeAway() } }
+      const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（南の架空大学）', meetingId: null })
+      expect(linked(outsideId)).toBeUndefined()
+      expect(JSON.stringify(r)).not.toContain('南の架空大学')
+    } finally {
+      arrival.on = null
+      giveBack()
+    }
+  })
+
+  it('similar deals: an outside match that cannot be read now is not said to be checked', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const outsideId = await dealMadeOutside('ゼミ研修 中央の架空大学')
+    try {
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith(`/deals/${outsideId}`)) { arrival.on = null; fake.faults.failNext(1, 403) } }
+      const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（中央の架空大学）', meetingId: null })
+      expect(r.ok).toBe(true)
+      expect(linked(outsideId)).toBeUndefined()
+      expect(r.value.outside).toBe('unavailable')
+    } finally {
+      arrival.on = null
+      fake.faults.reset()
+    }
+  })
+
+  it('similar deals: one brought in comes without its links (their records are not written for the person), and costs one read', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const res = await fake.app.request('https://api.hubapi.com/crm/v3/objects/deals', {
+      method: 'POST', headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ properties: { dealname: 'ゼミ研修 港の架空大学', pipeline: 'default', dealstage: 'appointmentscheduled' }, associations: [{ to: { id: '2000000003' }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 5 }] }] }),
+    })
+    expect(res.status).toBe(201)
+    const outsideId = (await res.json() as Json).id as string
+    const asIs = await fake.app.request(`https://api.hubapi.com/crm/v3/objects/deals/${outsideId}?associations=companies`, { headers: { authorization: `Bearer ${KEY}` } })
+    expect((await asIs.json() as Json).associations.companies.results).toHaveLength(1)
+    const companyGets = () => fake.requests.filter(q => q.method === 'GET' && q.path.includes('/companies/')).length
+    const dealGetsNow = () => fake.requests.filter(q => q.method === 'GET' && q.path.endsWith(`/deals/${outsideId}`)).length
+    const before = companyGets()
+    const dealsBefore = dealGetsNow()
+    const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（港の架空大学）', meetingId: null })
+    const id = linked(outsideId)?.record_id
+    expect(r.value.items.map((x: Json) => x.recordId)).toContain(id)
+    expect(companyGets()).toBe(before)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM record_links WHERE company_id = ? AND source_id = ?').get(CO, id)).toEqual({ n: 0 })
+    expect(dealGetsNow() - dealsBefore).toBe(1)
+  })
+
+  it('similar deals: an outside match whose read answers another deal is not brought in as that one', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const outsideId = await dealMadeOutside('ゼミ研修 丘の架空大学')
+    const other = recordOf('1000000001')
+    const otherVersion = versionOf(other)
+    fake.faults.answerGetWithOther('deals', outsideId, '1000000001')
+    const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（丘の架空大学）', meetingId: null })
+    expect(r.ok).toBe(true)
+    expect(linked(outsideId)).toBeUndefined()
+    expect(versionOf(other)).toBe(otherVersion)
+    expect(r.value.outside).toBe('unavailable')
+  })
+
+  it('similar deals: at most as many outside deals are brought in as can be shown', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const ids: string[] = []
+    for (let i = 1; i <= SIMILAR_MAX + 2; i++) ids.push(await dealMadeOutside(`ゼミ合宿 西の架空大学 第${i}回`))
+    const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ合宿（西の架空大学）', meetingId: null })
+    expect(r.ok).toBe(true)
+    expect(ids.filter(id => linked(id))).toHaveLength(SIMILAR_MAX)
+    expect(ids.reduce((n, id) => n + fake.requests.filter(q => q.method === 'GET' && q.path.endsWith(`/deals/${id}`)).length, 0)).toBe(SIMILAR_MAX)
+  })
+
+  it('similar deals: one in a pipeline the import does not take is not brought in', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const outsideId = await dealMadeOutside('ゼミ研修 東の架空大学')
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING.replace('pipelines: [default]', 'pipelines: [presales]'), acknowledgeAuto: ACK })).ok).toBe(true)
+    try {
+      const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（東の架空大学）', meetingId: null })
+      expect(r.ok).toBe(true)
+      expect(linked(outsideId)).toBeUndefined()
+    } finally {
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
     }
   })
 

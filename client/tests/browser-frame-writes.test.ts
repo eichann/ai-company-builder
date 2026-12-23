@@ -24,7 +24,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_LABEL_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
+  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_LABEL_NOT_TYPED, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, workBusinessOf,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
@@ -34,6 +34,8 @@ import { readBrowserCard } from '../shared/browser-inspection'
 import { browserNeverReadFits, browserWriteAnswerKind } from '../../shared/core/browser-frame-match'
 import { browserRunWritesProblem } from '../../shared/core/browser-run-log'
 import { browserSkillDeclarationFrom } from '../../shared/core/browser-skill'
+import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
+import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { createFrameWriter, type FrameWritesApi } from '../electron/features/browser/frame-writes'
@@ -43,10 +45,10 @@ import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import type { BrowserWriteSteps } from '../shared/browser-runner'
-import type { BrowserWriteView } from '../shared/browser-line-writes'
+import { BROWSER_WRITE_CARD_WORDS, readBrowserWriteView, type BrowserWriteView } from '../shared/browser-line-writes'
 import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
-import { BROWSER_STOP_WORDS } from '../shared/browser-operator-trail'
+import { BROWSER_STOP_WORDS, draftFixMessage, readFixDraft } from '../shared/browser-operator-trail'
 import type { AttachRefusal, PreparedAttach, RunAttachments } from '../electron/features/browser/attach-files'
 import type { AttachedFile } from '../shared/browser-attach'
 
@@ -537,6 +539,10 @@ interface WorkWorld {
   onStep?: (prompt: string) => void
   /** The Skill steps read from the company folder (by the Skill the server's frames run names); none: no company folder. */
   skillSteps?: (skill: string) => string | null
+  /** The member's own draft's steps as the server holds them (by its id); absent: main reads no draft. */
+  draftSteps?: (draftId: string) => string | null
+  /** The draft's text and the server's notes beside its steps (absent: none, so no marks on the card). */
+  draftTexts?: { declaration: string; baseDeclaration: string; notes: { writes: Array<{ write: number; marks: Array<'updates-existing' | 'id-in-body' | 'may-delete' | 'query-value-open'>; body?: 'none' | 'unread' | 'many'; idFields: string[] }>; leftOut: [] } }
   /** The window starts closed; the controller's `windowForRun` opens it (true) or has nothing to open (false). */
   reopens?: boolean
   /** The screen image each operator step got (decoded), in order. */
@@ -723,13 +729,17 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
     ...(w.attachments ? { attachments: w.attachments } : {}),
     ...(w.skillSteps ? { skillSteps: async (_root: string, skill: string) => { const t = w.skillSteps?.(skill) ?? null; return t === null ? { kind: 'none' as const } : { kind: 'text' as const, text: t } } } : {}),
+    ...(w.draftSteps ? { draftRead: async (_companyId: string, draftId: string) => {
+      const steps = w.draftSteps?.(draftId) ?? null
+      return steps === null ? null : { version: `sha256:${'5'.repeat(64)}`, steps, ...(w.draftTexts ?? { declaration: '', baseDeclaration: '', notes: { writes: [], leftOut: [] } }) }
+    } } : {}),
   })
   const cards: string[] = []
   const tool = createBrowserWorkTool(input => {
     const turn = new AbortController()
     if (w.abortAfterMs !== undefined) setTimeout(() => turn.abort(), w.abortAfterMs)
     return wiring.work({
-      companyId: COMPANY, conversationId: 'conv-1', companyRoot: w.skillSteps || w.files ? '/company' : null, site: input.site, task: input.task, skill: input.skill, items: input.items,
+      companyId: COMPANY, conversationId: 'conv-1', companyRoot: w.skillSteps || w.files ? '/company' : null, site: input.site, task: input.task, skill: input.skill, draft: input.draft, items: input.items,
       said: input.said, values: input.values, decision: input.decision, trial: input.trial, files: input.files, picked: input.picked,
       signal: turn.signal, onCard: id => cards.push(id),
       ...(w.ownWords !== undefined ? { ownWords: w.ownWords } : {}),
@@ -1522,6 +1532,110 @@ test('a department Skill: the AI\'s name or path goes to the server as given, an
   const byPath = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), skill: DEPT_SKILL } }) })
   await byPath.tool.execute({ site: HOST, task: 'x', skill: DEPT_SKILL.normalize('NFD') })
   assert.ok(byPath.w.calls.includes(`frameStart ${JSON.stringify({ skill: DEPT_SKILL, conversationId: 'conv-1' })}`), byPath.w.calls.join('\n'))
+})
+
+// The member's own draft, for real (owner decision 2026-12-23): after the example, the next run is the preview, one
+// ［任せる］ on the card, then the work — within the draft's frames the server built, from its steps the server sealed.
+const DRAFT = { id: `bd_${'d'.repeat(32)}`, version: `sha256:${'5'.repeat(64)}` }
+const DRAFT_STEPS = '# 手順\nクーポンを作る'
+const draftSeal = () => sealOf((browserSkillStepsText([{ name: 'SKILL.md', text: DRAFT_STEPS }]) as { text: string }).text)
+const draftStarted = (over: Record<string, unknown> = {}) => ({ kind: 'ok' as const, value: { ...started({ needsApproval: true, adhoc: true }), draft: DRAFT, steps: draftSeal(), ...over } })
+
+test('a draft runs for real: the server builds its frames, the preview follows its steps, and nothing is sent before ［任せる］', async () => {
+  const t = workWorld({ answers: [SKILL_PLAN, CLICK_SAVE, DONE_PLAIN], frameStart: () => draftStarted(), draftSteps: id => (id === DRAFT.id ? DRAFT_STEPS : null) })
+  const words = t.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
+  for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  // Asked by the draft (never as a trial, never a plan of the AI's), before the preview; nothing sent while the card waits.
+  assert.ok(t.w.calls.includes(`frameStart ${JSON.stringify({ draft: DRAFT, conversationId: 'conv-1' })}`), t.w.calls.join('\n'))
+  assert.equal(t.w.calls.filter(c => c.startsWith('frameStart')).length, 1)
+  assert.deepEqual(t.w.site.requests, [])
+  assert.deepEqual(t.wiring.waiting(COMPANY).map(c => c.kind), ['approve'])
+  // The operator worked from the draft's steps, as for a Skill (not from the consultation AI's request).
+  assert.ok(JSON.stringify(t.w.materials[0]).includes('クーポンを作る'))
+  await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  assert.equal((await words).startsWith(W.doneUnconfirmed), true)
+  assert.equal(t.w.site.requests.length, 1)
+})
+
+test('a draft run stops before anything when the server\'s answer is not that draft waiting for the card, or its steps differ', async () => {
+  for (const over of [{ draft: { ...DRAFT, version: `sha256:${'6'.repeat(64)}` } }, { needsApproval: false, state: 'open' }, { trial: true }, { draft: undefined }]) {
+    const t = workWorld({ answers: [SKILL_PLAN], frameStart: () => draftStarted(over), draftSteps: () => DRAFT_STEPS })
+    assert.equal(await t.tool.execute({ site: HOST, task: 'x', draft: DRAFT }), W.failed, JSON.stringify(over))
+    assert.deepEqual(t.w.materials, [], JSON.stringify(over))
+  }
+  // The server's reason, in words the AI can act on (ask the person the value; read the draft again) — never a Skill's words.
+  // A draft wider than its recordings has its own words (narrow browser.yaml and save), never "read it again" (review of #1652).
+  for (const [code, words] of [['BROWSER_DRAFT_QUERY_OPEN', W.draftQueryOpen], ['BROWSER_SKILL_DRAFT_CHANGED', W.draftChanged], ['BROWSER_SKILL_DRAFT_NOT_FOUND', W.draftChanged],
+    ['BROWSER_SKILL_DRAFT_WIDER', W.draftWider], ['BROWSER_SKILL_DRAFT_DECLINED', W.draftDeclined], ['BROWSER_SKILL_DRAFT_REVOKED', W.draftRevoked]] as const) {
+    const t = workWorld({ frameStart: () => ({ kind: 'refused', code }), draftSteps: () => DRAFT_STEPS })
+    assert.equal(await t.tool.execute({ site: HOST, task: 'x', draft: DRAFT }), words, code)
+  }
+  const changed = workWorld({ answers: [SKILL_PLAN], frameStart: () => draftStarted(), draftSteps: () => '# 手順\n別の手順' })
+  // Said as the draft's (read from the server), never as a folder to sync.
+  assert.equal(await changed.tool.execute({ site: HOST, task: 'x', draft: DRAFT }), workWordsForAi({ kind: 'stopped', why: 'draft-steps-changed' }, [], []))
+  assert.deepEqual(changed.w.materials, [])
+  assert.deepEqual(changed.w.site.requests, [])
+  const gone = workWorld({ answers: [SKILL_PLAN], frameStart: () => draftStarted(), draftSteps: () => null })
+  assert.equal(await gone.tool.execute({ site: HOST, task: 'x', draft: DRAFT }), workWordsForAi({ kind: 'stopped', why: 'draft-steps-missing' }, [], []))
+  assert.ok(!W.stoppedBy['draft-steps-changed'].includes('同期'))
+})
+
+test('a draft run that stops where the draft can be mended offers 「AI に手順を直してもらう」 on its card; a Skill run does not', async () => {
+  const viewNow = (world: ReturnType<typeof workWorld>) => (world.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView } | null)?.view
+  const t = workWorld({ answers: [SKILL_PLAN], frameStart: () => draftStarted(), draftSteps: () => DRAFT_STEPS })
+  const words = t.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
+  for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await words
+  assert.equal(viewNow(t)?.fixDraft, true)
+  // The press's words: fixed, no card number, no tool word.
+  assert.equal(draftFixMessage().includes('bf_'), false)
+  // After a write reached the site: no press (a second send must not be one press away); the card says what was done.
+  const wrote = workWorld({ answers: [SKILL_PLAN, CLICK_SAVE], frameStart: () => draftStarted(), draftSteps: () => DRAFT_STEPS })
+  const wroteWords = wrote.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
+  for (let i = 0; i < 200 && wrote.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await wrote.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await wroteWords
+  assert.equal(wrote.w.site.requests.length, 1)
+  assert.equal(viewNow(wrote)?.fixDraft, undefined)
+  assert.ok((viewNow(wrote)?.result?.done.length ?? 0) > 0)
+  const skill = workWorld({ answers: [SKILL_PLAN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
+  const said = skill.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  for (let i = 0; i < 200 && skill.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await skill.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await said
+  assert.equal(viewNow(skill)?.fixDraft, undefined)
+  // Off its shape, the reader leaves it off (the card then offers no press).
+  for (const v of [{ wrote: false }, 'true', 1, null]) assert.equal(readFixDraft(v), null)
+})
+
+test('a draft run\'s card says which writes may delete or change what exists (the draft\'s own marks), and only those', async () => {
+  const yaml = 'domain: shop.example.test\nwrites:\n  - { method: POST, path: /coupons, max: 1 }\nsafe_pattern: none\n'
+  const t = workWorld({
+    answers: [SKILL_PLAN], frameStart: () => draftStarted({ afterRead: ['/coupons/{n}', '/coupons'] }), draftSteps: () => DRAFT_STEPS,
+    draftTexts: { declaration: yaml, baseDeclaration: yaml, notes: { writes: [{ write: 1, marks: ['may-delete', 'updates-existing', 'id-in-body'], body: 'none', idFields: [] }], leftOut: [] } },
+  })
+  const words = t.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
+  for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  const sentences = (t.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view.sentences
+  const marked = sentences.filter(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.marks['may-delete']))
+  assert.equal(marked.length, 1)
+  assert.ok(marked[0].includes(BROWSER_SKILL_DRAFT_WORDS.marks['updates-existing']))
+  // A write whose fields the recording did not name says so, and that each is asked (review of #1652).
+  assert.ok(marked[0].includes(BROWSER_SKILL_DRAFT_WORDS.body.none))
+  assert.equal(sentences.some(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.marks['id-in-body'])), false)
+  // Where it reads after writing, in one line.
+  assert.deepEqual(sentences.filter(x => x.startsWith('書いたあと確かめに読むところ')), [CW.afterRead(['/coupons/{n}', '/coupons'])])
+  t.wiring.cancel(COMPANY, FRAME_RUN)
+  await words
+})
+
+test('a draft goes only by its id and version, never beside a Skill or a 事前テスト', async () => {
+  const t = workWorld({ draftSteps: () => DRAFT_STEPS })
+  for (const args of [{ draft: DRAFT, skill: 'coupons' }, { draft: DRAFT, skill: 'coupons', trial: true }, { draft: { id: 'bd_x', version: DRAFT.version } }, { draft: { ...DRAFT, extra: 1 } }]) {
+    assert.equal(await t.tool.execute({ site: HOST, task: 'x', ...args }), W.badInput, JSON.stringify(args))
+  }
+  assert.equal(t.w.calls.some(c => c.startsWith('frameStart')), false)
 })
 
 test('a Skill\'s steps are read from its own folder: a department\'s, the company\'s, nothing else', async () => {
@@ -2723,9 +2837,14 @@ test('a hidden name in the person\'s own words that also say to leave something 
   const withhold = world({ ownWords: { kind: 'own-words', texts: ['取引先A の請求書を送って。社名は本文に入れないで'] }, askPerson: () => ({ answers: [{ selected: ['やめる'] }] }) })
   assert.equal(await withhold.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A 様\n請求書です' }] }), W.valueNotAllowed)
   assert.match(withhold.w.asked?.[0][0].question ?? '', /・本文：取引先A 様↵請求書です/)
+  // A heading the question cannot show is refused before asking (a value with such a character never gets this far: the
+  // tool refuses it at the entry, in words).
   const hidden = world({ askPerson: () => ({ answers: [{ selected: ['入力する'] }] }) })
-  assert.equal(await hidden.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A\u202e様' }] }), W.valueNotShowable)
+  assert.equal(await hidden.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本\u202e文', value: '取引先A 様' }] }), W.valueNotShowable)
   assert.equal(hidden.w.asked, undefined)
+  const entry = world({ askPerson: () => ({ answers: [{ selected: ['入力する'] }] }) })
+  assert.equal(await entry.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A\u202e様' }] }), W.valueHidden)
+  assert.equal(entry.w.asked, undefined)
 })
 
 test('the promise keeps a value\'s heading as said even when the operator is told it with a hidden name (a Skill\'s field binds by it)', async () => {
@@ -2799,4 +2918,120 @@ test('an attach right after a press waits for the write that press may still sta
   const third = w.materials[2] as { history: Array<{ do: string; outcome: string }> }
   assert.deepEqual(third.history.map(h => [h.do, h.outcome]), [['click', 'ok'], ['attach', 'refused']])
   assert.deepEqual(files.kept, [])
+})
+
+// ── Long text and line breaks into a field (review of #1651): through the real work wiring ──────────────────────────────
+
+const LONG = `お世話になっております。\n${'お見積りの件でご相談です。'.repeat(60)}\nよろしくお願いいたします。`
+
+test('the operator\'s "<<値N>>" is typed as the person\'s value N, whole, line breaks and all — the operator never retypes it', async () => {
+  const { w, tool } = workWorld({
+    answers: [JSON.stringify({ do: 'type', ref: 3, text: '<<値2>>' }), DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: '氏名', value: '架空 太郎' }, { label: 'ご相談の内容', value: LONG }] })
+  assert.deepEqual(w.typed, [LONG])
+})
+
+test('a value number among other text, or naming no value, types nothing and the operator reads why; the person\'s own marker-like value is typed as said', async () => {
+  const { w, tool } = workWorld({
+    answers: [
+      JSON.stringify({ do: 'type', ref: 3, text: '件名：<<値1>>' }),
+      JSON.stringify({ do: 'type', ref: 3, text: '<<値1>> ' }),
+      JSON.stringify({ do: 'type', ref: 3, text: '<<値 1>>' }),
+      JSON.stringify({ do: 'type', ref: 3, text: '<<値9>>' }),
+      DONE_PLAIN,
+    ],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: '件名', value: 'お見積り' }] })
+  assert.deepEqual(w.typed, [])
+  const last = w.materials[4] as { history: Array<{ do: string; outcome: string; result?: string }> }
+  assert.deepEqual(last.history.map(h => h.result), [WORK_VALUE_NOT_TYPED['value-mixed'], WORK_VALUE_NOT_TYPED['value-mixed'], WORK_VALUE_NOT_TYPED['value-mixed'], WORK_VALUE_NOT_TYPED['no-value']])
+
+  const own = workWorld({
+    answers: [JSON.stringify({ do: 'type', ref: 3, text: '記号は <<値 1>> です' }), DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await own.tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: '記号', value: '記号は <<値 1>> です' }] })
+  assert.deepEqual(own.w.typed, ['記号は <<値 1>> です'])
+})
+
+test('the promise\'s digest reads a form\'s \\r\\n as the person\'s \\n: a long text with line breaks in a bound field is sent, not refused', async () => {
+  const value = '一行目\n二行目\n三行目'
+  const { w, tool } = workWorld({
+    promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND() }),
+    saveBody: JSON.stringify({ title: value.replace(/\n/g, '\r\n'), _token: 'csrf-9' }),
+  })
+  await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: [{ label: '名前', value }] })
+  assert.ok(w.calls.includes('framePermit'), w.calls.join(' / '))
+  assert.equal(w.site.requests.length, 1)
+})
+
+test('a preview value written as "<<値N>>" is promised as the person\'s value; one the card showed shortened is not promised', async () => {
+  const plan = JSON.stringify({ do: 'plan', summary: 'クーポンを作ります', affects: '', values: [{ label: '名前', value: '<<値1>>' }, { label: '説明', value: 'あ'.repeat(201) }, { label: '回', value: '冬の回' }], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
+  const world = workWorld({ promise: true, answers: [plan, CLICK_SAVE, DONE_PLAIN] })
+  const words = world.tool.execute({ site: HOST, task: 'クーポンを作って', values: [{ label: '名前', value: '一行目\n二行目' }] })
+  for (let i = 0; i < 50 && world.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await words
+  const values = (world.w.promises[0] as { values: Array<{ digest: string; source: string }> }).values
+  // The marker is the person's value (one digest, kept once); the shortened value is left out; 冬の回 is promised.
+  assert.deepEqual(values.map(v => v.source), ['person', 'preview'])
+  // The card names which of the person's values it is, never the number.
+  assert.equal(viewOf(world.wiring)?.values[0].value, BROWSER_WRITE_CARD_WORDS.ownValueRef('名前'))
+})
+
+test('the ［書いてよい］ card shows a value\'s line breaks and refuses a value with a hidden or turning character (as the ［申請する］ card does)', async () => {
+  const frames = () => ({ kind: 'ok' as const, value: BOUND({ body: ['title'] }) })
+  const shown = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: frames, saveBody: JSON.stringify({ title: '一行目\r\n二行目', memo: 'x' }) })
+  const running = shown.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  const asked = await untilPromiseAsk(shown.wiring)
+  assert.deepEqual(asked?.ask?.items, [CW.askField('memo'), CW.askValue('title', '一行目\n二行目')])
+  shown.wiring.allow(COMPANY, FRAME_RUN, false)
+  await running
+
+  for (const hidden of ['冬の\u2028クーポン', '冬の\u00adクーポン', '冬の\u2060クーポン', '\u061c冬のクーポン', '冬の\u200dクーポン']) {
+    const refused = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: frames, saveBody: JSON.stringify({ title: hidden, memo: 'x' }) })
+    await refused.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+    assert.equal(viewOf(refused.wiring)?.ask, undefined, JSON.stringify(hidden))
+    assert.equal(refused.w.calls.includes('framePermit'), false)
+    assert.equal((refused.w.materials.at(-1) as { writes: Array<{ why?: string }> }).writes[0].why, WORK_WRITE_WHY_WORDS.unreadable)
+  }
+})
+
+test('the card lists the person\'s own values whole (each label with its length, opening to the full text)', async () => {
+  const world = workWorld({ answers: [SKILL_PLAN, CLICK_SAVE, DONE_PLAIN] })
+  const words = world.tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: 'ご相談の内容', value: LONG }] })
+  for (let i = 0; i < 100 && viewOf(world.wiring)?.phase !== 'ready'; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  const view = viewOf(world.wiring)
+  assert.deepEqual(view?.mine, [{ label: 'ご相談の内容', value: LONG }])
+  // As the renderer takes it: whole, past the old 1000-character cap.
+  assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(view)), readBrowserCard)?.mine, [{ label: 'ご相談の内容', value: LONG }])
+  await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await words
+})
+
+test('a draft run meets the long-text road: "<<値N>>" types the person\'s text whole, and a write whose fields no recording named asks it on the card before it is sent (merge of #1651 and #1652)', async () => {
+  const value = '一行目\n二行目\n三行目'
+  const t = workWorld({
+    promise: true,
+    answers: [SKILL_PLAN, JSON.stringify({ do: 'type', ref: 3, text: '<<値1>>' }), CLICK_SAVE, DONE_PLAIN],
+    frameStart: () => draftStarted({ frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 2, used: 0, left: 2, body: [] }] }),
+    draftSteps: id => (id === DRAFT.id ? DRAFT_STEPS : null),
+    saveBody: JSON.stringify({ title: value.replace(/\n/g, '\r\n') }),
+  })
+  const running = t.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT, values: [{ label: 'ご相談の内容', value }] })
+  for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  // Typed whole, never retyped by the operator.
+  const asked = await untilPromiseAsk(t.wiring)
+  assert.deepEqual(t.w.typed, [value])
+  // The draft's write promises no field (`body: []`): the field is asked by name on ［書いてよい］, nothing sent yet.
+  assert.deepEqual(asked?.ask?.items, [CW.askField('title')])
+  assert.deepEqual(t.w.site.requests, [])
+  t.wiring.allow(COMPANY, FRAME_RUN, true)
+  await running
+  assert.ok(t.w.calls.includes('framePermit'), t.w.calls.join(' / '))
+  assert.equal(t.w.site.requests.length, 1)
 })

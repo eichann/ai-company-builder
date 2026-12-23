@@ -90,6 +90,9 @@ export type ExternalRecordResult =
  * compare-and-set on the version, tell whom the record names — and nothing
  * else: it sends nothing outside, computes nothing, writes no file.
  */
+/** The fields that put a person in charge of a record or next to act on it: who is told of a change. */
+const PEOPLE_FIELDS = ['assignee', 'next_actor'] as const
+
 export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'recordWritten' | 'typeRetirement'>) {
   /** The values of a write the record would keep, and what is said of the others. */
   function keptValues(companyId: string, def: TypeDefinition, given: Readonly<Record<string, unknown>>): { fields: Record<string, LedgerValue>; problems: string[] } {
@@ -163,10 +166,14 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
         }
         return kept.map((t, i) => ({ sourceId: id, name, position: i, targetId: t, targetPath: null }))
       })
-      const tellAbout = (values: Record<string, LedgerValue>, entry: LedgerEntry) => {
+      const tellAbout = (values: Record<string, LedgerValue>, entry: LedgerEntry, before: Record<string, LedgerValue>) => {
         try { deps.recordChanged?.(companyId, entry.recordId) } catch { /* the app's own check catches up */ }
         try { deps.recordWritten?.(companyId, { type: def.name, entry, fields: values }) } catch { /* a follower's own failure is its own */ }
-        const to = [...new Set([values.assignee, values.next_actor].filter((u): u is string => typeof u === 'string'))]
+        // What the outside system changed by itself tells a person only when it makes them the one in charge or the
+        // one to act next: the outside is followed often, and each edit made there would otherwise be a notice. A write
+        // on someone's behalf (`input.actor`) tells whom the record names, as the engine's actions do.
+        const named = PEOPLE_FIELDS.filter(f => input.actor !== undefined || values[f] !== (before[f] ?? null)).map(f => values[f])
+        const to = [...new Set(named.filter((u): u is string => typeof u === 'string'))]
         if (to.length > 0) { try { deps.notify(companyId, to, { type: def.name, entry, fields: values }) } catch { /* the app's own check catches up */ } }
       }
       const title = input.title === null ? null : input.title.normalize('NFC').slice(0, 200)
@@ -201,7 +208,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
         })
         if (made === 'duplicate') return { ok: false, reason: 'duplicate' }
         if (!made) return { ok: false, reason: 'type-retired' }
-        tellAbout(fields, entry)
+        tellAbout(fields, entry, {})
         return { ok: true, recordId: id, version: 1, created: true, changed: true, entry, problems }
       }
 
@@ -224,16 +231,23 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       }
       const titleChanged = title !== null && title !== row.title
       const wanted = linkRows(row.id, row)
+      // Compared in one order (by name, each name's targets in their own order): stored links come back by name, the
+      // wanted ones in the mapping's order, so with two kinds of links the same links would otherwise look changed.
+      const inOneOrder = (ls: Array<{ name: string; targetId: string | null }>) =>
+        JSON.stringify([...ls].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map(l => [l.name, l.targetId]))
       const linksChanged = Object.keys(input.links).length > 0
-        && JSON.stringify(records.linksFrom([row.id]).filter(l => l.name in input.links).map(l => [l.name, l.targetId]))
-          !== JSON.stringify(wanted.map(l => [l.name, l.targetId]))
+        && inOneOrder(records.linksFrom([row.id]).filter(l => l.name in input.links)) !== inOneOrder(wanted)
       const sideEffects = () => {
         if (titleChanged) records.upsert({ ...row, title: title as string, updatedAt: at })
         if (linksChanged) records.replaceLinks(row.id, [...records.linksFrom([row.id]).filter(l => !(l.name in input.links)), ...wanted])
       }
       const closedNow = () => deps.typeRetirement?.(companyId, def.name) ?? null
       if (changes.length === 0 && !input.entryWithoutChanges) {
-        if ((titleChanged || linksChanged) && !deps.transactions.run(() => { if (closedNow()) return false; sideEffects(); return true })) return { ok: false, reason: 'type-retired' }
+        if (titleChanged || linksChanged) {
+          if (!deps.transactions.run(() => { if (closedNow()) return false; sideEffects(); return true })) return { ok: false, reason: 'type-retired' }
+          // The title or a link is what members see: their apps read it again (no entry, so no notice and no copy).
+          try { deps.recordChanged?.(companyId, row.id) } catch { /* the app's own check catches up */ }
+        }
         return { ok: true, recordId: row.id, version, created: false, changed: false, entry: null, problems }
       }
       const next = { ...now, ...fields }
@@ -264,7 +278,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       if (written === 'type-retired') return { ok: false, reason: 'type-retired' }
       if (written === 'duplicate') return { ok: false, reason: 'duplicate' }
       if (!written) return { ok: false, reason: 'stale' }
-      tellAbout(next, entry)
+      tellAbout(next, entry, now)
       return { ok: true, recordId: row.id, version: entry.version, created: false, changed: true, entry, problems }
     },
   }

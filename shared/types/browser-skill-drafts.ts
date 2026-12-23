@@ -10,7 +10,7 @@
  *   DELETE /browser-skill-drafts/:draftId   → { deleted: true }
  */
 import type { BrowserRecordingContent } from '../core/browser-recording'
-import type { BrowserSkillDraftLeftOut, BrowserSkillDraftMark } from '../core/browser-skill-draft'
+import type { BrowserSkillDraftBodyNote, BrowserSkillDraftLeftOut, BrowserSkillDraftMark } from '../core/browser-skill-draft'
 
 export interface BrowserSkillDraftSummary {
   id: string
@@ -30,7 +30,8 @@ export interface BrowserSkillDraftSummary {
 
 /** What the rule said about the declaration it made (fixed words; the writes counted from 1). */
 export interface BrowserSkillDraftNotes {
-  writes: Array<{ write: number; marks: BrowserSkillDraftMark[]; idFields: string[] }>
+  /** `body`: why no body was drafted (absent when one was; an older server never says). */
+  writes: Array<{ write: number; marks: BrowserSkillDraftMark[]; body?: BrowserSkillDraftBodyNote; idFields: string[] }>
   leftOut: Array<{ recording: number; step: number; reason: BrowserSkillDraftLeftOut }>
 }
 

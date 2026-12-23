@@ -115,22 +115,19 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
       return (conn.prepare(`SELECT ${TRIAL_COLUMNS} FROM browser_frame_trial_results WHERE company_id = ? AND skill = ? AND (? IS NULL OR user_id = ?)
         ORDER BY at DESC, rowid DESC LIMIT ?`).all(companyId, skill, userId, userId, limit) as TrialDb[]).map(toTrial)
     },
-    insertRunDraft(runId, draftId, draftVersion, createdAt) {
-      conn.prepare('INSERT INTO browser_frame_run_drafts (company_id, run_id, draft_id, draft_version, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run(companyId, runId, draftId, draftVersion, createdAt)
-    },
     runDraft(runId) {
       const r = conn.prepare('SELECT draft_id, draft_version FROM browser_frame_run_drafts WHERE company_id = ? AND run_id = ?').get(companyId, runId) as
         { draft_id: string; draft_version: string } | undefined
       return r ? { draftId: r.draft_id, draftVersion: r.draft_version } : null
     },
-    draftTrialResult(runId) {
-      const r = conn.prepare(`SELECT ${DRAFT_TRIAL_COLUMNS} FROM browser_draft_trial_results WHERE company_id = ? AND run_id = ?`).get(companyId, runId) as DraftTrialDb | undefined
-      return r ? toDraftTrial(r) : null
+    insertDraftRun(runId, draftId, draftVersion, createdAt) {
+      conn.prepare('INSERT INTO browser_frame_draft_runs (company_id, run_id, draft_id, draft_version, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(companyId, runId, draftId, draftVersion, createdAt)
     },
-    insertDraftTrialResult(t) {
-      return conn.prepare(`INSERT OR IGNORE INTO browser_draft_trial_results (company_id, ${DRAFT_TRIAL_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(companyId, t.runId, t.userId, t.deviceId, t.draftId, t.draftVersion, t.outcome, t.code, t.frame, t.card === null ? null : JSON.stringify(t.card), t.at).changes === 1
+    draftRun(runId) {
+      const r = conn.prepare('SELECT draft_id, draft_version FROM browser_frame_draft_runs WHERE company_id = ? AND run_id = ?').get(companyId, runId) as
+        { draft_id: string; draft_version: string } | undefined
+      return r ? { draftId: r.draft_id, draftVersion: r.draft_version } : null
     },
     draftTrialResults(draftId, userId, limit) {
       return (conn.prepare(`SELECT ${DRAFT_TRIAL_COLUMNS} FROM browser_draft_trial_results WHERE company_id = ? AND draft_id = ? AND user_id = ?

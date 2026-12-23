@@ -172,15 +172,13 @@ export interface BrowserFrameRepository {
   insertTrialResult(row: FrameTrialResultRow): boolean
   /** The latest results for a Skill (by its path), newest first; `userId`: only that member's. */
   trialResults(skill: string, userId: string | null, limit: number): FrameTrialResultRow[]
-  /** Which draft (and version) a run's frames came from — only at its start, before it is put under test (the trigger). */
-  insertRunDraft(runId: string, draftId: string, draftVersion: string, createdAt: string): void
-  /** The draft a run's frames came from, or null (a Skill's or an ad-hoc plan's run). */
+  /** The draft a 送らない試し's run came from (no longer started: a run from before), or null. */
   runDraft(runId: string): { draftId: string; draftVersion: string } | null
-  /** A draft's run under test: its result, or null while it has none. */
-  draftTrialResult(runId: string): FrameDraftTrialResultRow | null
-  /** Keep a draft's run result (once: false when one is there already). */
-  insertDraftTrialResult(row: FrameDraftTrialResultRow): boolean
-  /** The latest results for one author's draft, newest first. */
+  /** Which draft (and version) a real run's frames came from — only at its start, while it waits for the card (the trigger). */
+  insertDraftRun(runId: string, draftId: string, draftVersion: string, createdAt: string): void
+  /** The draft a real run's frames came from, or null (a Skill's, an ad-hoc plan's or a trial's run). */
+  draftRun(runId: string): { draftId: string; draftVersion: string } | null
+  /** The latest 送らない試し results kept for one author's draft (none is added now), newest first. */
   draftTrialResults(draftId: string, userId: string, limit: number): FrameDraftTrialResultRow[]
   request(id: string): BrowserRequestRow | null
   requestAt(origin: string, capability: string, item: string): BrowserRequestRow | null

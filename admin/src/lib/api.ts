@@ -30,6 +30,7 @@ import {
   browserSkillRequestSchema,
   browserSkillRequestsSchema,
   browserSkillSchema,
+  browserSkillStepsSchema,
   browserSkillsSchema,
   browserBlockedHostsSchema,
   browserRecordingSchema,
@@ -1023,7 +1024,7 @@ export const browserRecordingsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-recordings/${enc(recordingId)}`, browserRecordingDeletedSchema, { method: 'DELETE' }),
 }
 
-export type { BrowserSkillApprovalMode, BrowserSkillStatus, BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
+export type { BrowserSkillApprovalMode, BrowserSkillStatus, BrowserSkillStepsView, BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
 
 /**
  * 「Skill の承認」: the company's and departments' Skills with a browser declaration; approve exactly the version seen, or
@@ -1035,6 +1036,9 @@ export const browserSkillsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals`, browserSkillSchema, { method: 'POST', body }),
   revoke: (companyId: string, skill: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals/revoke`, browserSkillRevokedSchema, { method: 'POST', body: { skill } }),
+  /** Its steps now, who changed them when, and the steps its approval saw. */
+  steps: (companyId: string, skill: string) =>
+    getData(`/api/companies/${enc(companyId)}/browser-skill-approvals?steps=${encodeURIComponent(skill)}`, browserSkillStepsSchema),
 }
 
 export type { BrowserSkillRequestView } from '../../../shared/types/browser-skill-requests'

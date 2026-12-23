@@ -183,11 +183,14 @@ export function createOperationApprovals(
      * writes the operation record and sends exactly the payload's raw values
      * (never re-translated); the ledger actor is the requester, the entry a
      * decision with the approver's reason, the approver on the receipt and the
-     * operation record. Never re-sent on a lost answer.
+     * operation record. Never re-sent on a lost answer. `rulesAsAsked` (synchronous): the `ok_by` rules the write needs
+     * are still those recorded in the request; when not — at the start, after the outside was read, or right before the
+     * request leaves — nothing is sent and the request is stale (APPROVAL_STALE).
      */
     async executeApproved(
       approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null },
       payload: PluginApprovalPayload, reason: string, approverNow: () => boolean = () => true, approvedOnBehalfOf: string | null = null,
+      rulesAsAsked: () => boolean = () => true,
     ): Promise<Outcome<OperationView>> {
       // The approver lost the right while something was awaited: nothing sent, the request stays pending (no operation).
       const approverGone = () => refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
@@ -195,7 +198,10 @@ export function createOperationApprovals(
       // Stopped before it left by the approver's re-check (`asApproved`'s own reason): nothing was sent, so the request
       // stays pending rather than failed (Codex follow-up rounds 1–2; an outside refusal is not this).
       const stoppedForApprover = (o: { state: string; reason: string | null }) => o.state === 'failed' && o.reason === 'approver-changed'
-      const asApproved = (p: Precheck): Precheck => withNow(p, () => p.now?.() ?? (approverNow() ? null : 'approver-changed'))
+      const asApproved = (p: Precheck): Precheck => withNow(p, () => p.now?.() ?? (!approverNow() ? 'approver-changed' : rulesAsAsked() ? null : 'rules-changed'))
+      // The rules the write needs changed since it was asked (an OK the card did not show, or one it showed no longer so).
+      const rulesChanged = () => conflict('お願いのあとで、OK が要る決まりが変わったため、送っていません。もう一度お願いしてください', 'APPROVAL_STALE')
+      const stoppedForRules = (o: { state: string; reason: string | null }) => o.state === 'failed' && o.reason === 'rules-changed'
       const reasonProblem = approvalReasonProblem(reason)
       if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
       if (!isObj(payload) || payload.v !== 1 || payload.kind !== 'plugin_operation' || !isObj(payload.plugin)) return refuse('bad-request', 'payload: a plugin operation (v1)')
@@ -221,6 +227,7 @@ export function createOperationApprovals(
         || plugin.connectionId !== payload.connectionId || (plugin.accountId !== null && plugin.accountId !== payload.accountId)) {
         return conflict('承認のあとで設定（プラグインの版・読み替え表・つなぎ先）が変わったため、送っていません。もう一度お願いしてください', 'APPROVAL_STALE')
       }
+      if (!rulesAsAsked()) return rulesChanged()
       // The requester's AI stopped (now, or while the account or the outside values were read, or right before the send):
       // nothing is sent and the request stays pending (never stale or failed for it), as for an approver who changed.
       const aiStopped = () => actor.kind === 'ai' && aiStopCovers(deps.aiStops(member), 'plugin-operation')
@@ -243,6 +250,7 @@ export function createOperationApprovals(
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
         const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId, author: () => approverWrites(place) }, payload.accountId)
         if (sent.ok && sent.value.operation && stoppedForApprover(sent.value.operation)) return approverGone()
+        if (sent.ok && sent.value.operation && stoppedForRules(sent.value.operation)) return rulesChanged()
         // The requester's AI stopped while the account was read or right before the send: nothing left, still pending.
         if (!sent.ok && aiStopped()) return aiStoppedRefusal()
         if (sent.ok && sent.value.operation && stoppedForAi(sent.value.operation)) return aiStoppedRefusal()
@@ -269,6 +277,7 @@ export function createOperationApprovals(
         const account = await importer.verifyAccount(companyId, plugin, precheck)
         if (!approverNow()) return approverGone()
         if (aiStopped()) return aiStoppedRefusal()
+        if (!rulesAsAsked()) return rulesChanged()
         if (!account.ok || account.accountId !== payload.accountId) return conflict(words(companyId, payload.plugin.id).accountOfApproval, 'ACCOUNT_CHANGED')
         // The ACB words of what is sent, from the payload's raw content (for the operation record and card).
         const fields: Record<string, AcbValue> = {}
@@ -283,6 +292,7 @@ export function createOperationApprovals(
         repo.insertOperation(row0)
         const settled = await sending.sendCreate(companyId, plugin, row0, link.externalId, precheck, decided)
         if (stoppedForApprover(settled)) return approverGone()
+        if (stoppedForRules(settled)) return rulesChanged()
         if (stoppedForAi(settled)) return aiStoppedRefusal()
         return settled.state === 'failed'
           ? refuse('conflict', words(companyId, payload.plugin.id).writeFailed, { code: 'WRITE_FAILED', reason: settled.reason, operation: records.view(companyId, settled) })
@@ -305,12 +315,14 @@ export function createOperationApprovals(
         const account = await importer.verifyAccount(companyId, plugin, precheck)
         if (!approverNow()) return approverGone()
         if (aiStopped()) return aiStoppedRefusal()
+        if (!rulesAsAsked()) return rulesChanged()
         if (!account.ok) { const held = open(); if (held) return held } // The request stays pending.
         if (!account.ok || account.accountId !== payload.accountId) return conflict(words(companyId, payload.plugin.id).accountOfApproval, 'ACCOUNT_CHANGED')
         const props = payload.changes.map(c => c.property)
         const outside = await sending.readBeforeWrite(companyId, plugin, link.accountId, link.object, externalId, props, precheck)
         if (!approverNow()) return approverGone()
         if (aiStopped()) return aiStoppedRefusal()
+        if (!rulesAsAsked()) return rulesChanged()
         // The whole precheck again before the answer is written into the record (the plugin off, a renewed connection).
         if (outside && precheck.now?.()) return refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
         if (!outside) return open() ?? refuse('unavailable', words(companyId, payload.plugin.id).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
@@ -332,6 +344,8 @@ export function createOperationApprovals(
         }
         const refused = unmet()
         if (refused) return refused
+        // The record now holds what the outside holds: the rules its write needs, judged again on it.
+        if (!rulesAsAsked()) return rulesChanged()
         const row0 = records.newRow(member, actor, plugin, {
           operation, accountId: payload.accountId, object: link.object, externalId, recordId,
           fields: JSON.stringify(asked), written: JSON.stringify(written), previous: JSON.stringify(Object.fromEntries(props.map(p => [p, now[p]]))), approvedBy: approver.userId,
@@ -345,6 +359,7 @@ export function createOperationApprovals(
         } })
         // Stopped before it left because the approver changed: nothing was sent, the request stays pending (not failed).
         if (stoppedForApprover(settled)) return approverGone()
+        if (stoppedForRules(settled)) return rulesChanged()
         if (stoppedForAi(settled)) return aiStoppedRefusal()
         const stopped = refusedByRules(settled, unmet)
         if (stopped) return stopped
