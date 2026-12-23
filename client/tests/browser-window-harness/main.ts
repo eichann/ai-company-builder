@@ -217,6 +217,7 @@ async function run() {
   result.recording = await recordingScenarios(win, shell, site, js)
   result.browse = await browseScenarios(win, sites)
   result.work = await workScenarios(win, sites)
+  result.sent = await sentScenarios(win)
   result.workPress = await workPressScenario(win, sites)
   result.attach = await attachScenario(win, sites, dir)
   // The same regression in every tool set (agent-browser.md "The operator's tool sets"): the site starts afresh for each.
@@ -791,6 +792,41 @@ async function workScenarios(win: BrowserShellWindow, sites: Sites) {
   out.records = writer.records().map(r => ({ line: r.line, outcome: r.outcome }))
   out.log = writer.log()
   out.work = sites.work.map(w => ({ ...w }))
+  await page.loadURL('https://op.test/').catch(() => {})
+  await wait(300)
+  return out
+}
+
+/**
+ * "Sent" rests on what the site shows (browser-after-send.ts) on the real window: a form of each usual kind is filled and
+ * sent through the real frame writer with the window's probe — a redirect to a thank-you page, the same page cleared with a
+ * message and a single-page app's fetch are told done; the form returned with its values and an error is told unknown.
+ */
+async function sentScenarios(win: BrowserShellWindow) {
+  const out: Record<string, unknown> = {}
+  const page = win.webContents
+  const js = (code: string) => page.executeJavaScript(code, true)
+  for (const kind of ['redirect', 'message', 'spa', 'error']) {
+    const reports: string[] = []
+    const cut = new AbortController()
+    const writer = createFrameWriter({
+      companyId: 'company-1', runId: `bf_${'e'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+      frames: [{ frame: 1, method: 'POST', path: `/sent/${kind}`, query: null, fields: {}, max: 1, left: 1 }],
+      api: {
+        async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: 1, frame: (body as { frame: number }).frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
+        async frameReport(_c, _r, body) { const b = body as { result: string; reason?: string }; reports.push(`${b.result}${b.reason ? ` ${b.reason}` : ''}`); return { kind: 'ok', value: {} } },
+      },
+      afterSend: { probe: () => win.browse.afterSendProbe!(), settled: () => win.browse.settled!(cut.signal) },
+    })
+    await page.loadURL(`https://op.test/sent/${kind}`)
+    await wait(200)
+    await win.browse.enter(() => false, { holdWrite: held => writer.hold(held), neverRead: () => false, detached: () => writer.close() })
+    await js(`document.getElementById('name').value = '架空 太郎'; document.getElementById('note').value = '見積りの件'; document.getElementById('f').requestSubmit(); 1`)
+    await wait(500)
+    await Promise.race([writer.idle(), wait(15000)])
+    out[kind] = { reports, outcome: writer.records().map(r => r.outcome), locked: writer.locked() }
+    await win.browse.leave()
+  }
   await page.loadURL('https://op.test/').catch(() => {})
   await wait(300)
   return out

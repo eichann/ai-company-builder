@@ -378,6 +378,8 @@ export interface BrowserBrowseSurface {
   address?(): string | null
   /** The page settles again (the same rule as after an action: a moment, then until it stops loading, ≤ `settleMs`). */
   settled?(signal: AbortSignal): Promise<void>
+  /** The page's fields and error / taken notices (browser-after-send.ts `BROWSER_AFTER_SEND_SCRIPT`), as its JSON; null when not read. */
+  afterSendProbe?(): Promise<unknown>
   /**
    * Which account the site has signed in, as the content of the page's `<meta name="<meta>">` (a Skill's `account_marker`):
    * a digest of it, never the value itself; null when the page has none or cannot be read. Optional: a surface without it

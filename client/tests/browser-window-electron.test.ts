@@ -214,10 +214,10 @@ test('in ai mode no write reaches the operated host without an approving step; r
   assert.equal(w.xhr, 'refused')
   assert.equal(w.websocket, 'refused')
   assert.equal(w.read, 200)
-  // (The runner's own writes, to /line/…, are the next tests'.)
+  // (The runner's own writes, to /line/…, are the next tests'; the writer's own sends, to /sent/…, are "sent"'s.)
   // (The recording's page saves through its own fetch, as a person does: the recording tests' own; a write run's, /work/…, the last test's;
   // the completion regression's, /flow/…, its own; a write carrying a file's, /attach/…, its own.)
-  const writes = hitsTo('op.test').filter(h => h.method !== 'GET' && !h.path.startsWith('/line/') && !h.path.startsWith('/rec-') && !h.path.startsWith('/work/') && !h.path.startsWith('/flow/') && !h.path.startsWith('/attach/'))
+  const writes = hitsTo('op.test').filter(h => h.method !== 'GET' && !h.path.startsWith('/line/') && !h.path.startsWith('/rec-') && !h.path.startsWith('/work/') && !h.path.startsWith('/flow/') && !h.path.startsWith('/attach/') && !h.path.startsWith('/sent/'))
   // Only the member's own (human mode) writes and the one approved write arrived: no beacon, form, XHR, WebSocket.
   assert.deepEqual(writes.map(h => `${h.method} ${h.path} ${h.body}`), ['POST /human-save h', 'POST /ai-ok approved', 'POST /human-again h'])
   assert.equal(hitsTo('op.test').some(h => h.method === 'UPGRADE'), false)
@@ -626,6 +626,14 @@ for (const toolset of BROWSER_OPERATOR_TOOLSETS) test(`the completion regression
     assert.deepEqual(m.plan, { summary: '秋の回をコピーして登録します', affects: 'なし', values: [{ label: 'コピー元', value: '秋の回' }] })
     assert.equal(m.request, null)
   }
+})
+
+test('"sent" rests on what the site shows: a thank-you redirect, a cleared page with a message and an SPA are done; the form returned with an error is unknown and the run sends nothing more', { skip }, () => {
+  const r = result.sent as Record<string, { reports: string[]; outcome: string[]; locked: boolean }>
+  assert.deepEqual(r.redirect, { reports: ['done'], outcome: ['done'], locked: false })
+  assert.deepEqual(r.message, { reports: ['done'], outcome: ['done'], locked: false })
+  assert.deepEqual(r.spa, { reports: ['done'], outcome: ['done'], locked: false })
+  assert.deepEqual(r.error, { reports: ['unknown page-unclear'], outcome: ['unknown'], locked: true })
 })
 
 test('a write run sends each page write once within the plan: the page\'s own cookie and CSRF, its answer without Set-Cookie, one at a time; outside the plan, a file, past the max, after a stop and after a lost answer nothing is sent', { skip }, () => {

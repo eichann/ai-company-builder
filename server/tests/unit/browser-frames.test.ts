@@ -1455,6 +1455,14 @@ describe('the write ledger across requests (agent-browser.md "The write ledger a
     expect(code(await permit(third.runId, 1))).toBe('ok')
   })
 
+  it('a write the site answered with its form still filled in, or an error, is kept as unknown with its reason (the person answers on the card)', async () => {
+    const run = await startAdhoc()
+    value(await approve(alice, run))
+    value(await permit(run.runId, 1))
+    value(frames.report(alice, run.runId, { write: 1, result: 'unknown', reason: 'page-unclear' }, PC))
+    expect(conn.prepare('SELECT state, reason FROM browser_frame_writes WHERE company_id = ? AND run_id = ?').get(CO, run.runId)).toEqual({ state: 'unknown', reason: 'page-unclear' })
+  })
+
   it('the site\'s answer ends it: a late done (also the app\'s read-back), or a late refusal read again and found unchanged — a refusal alone does not', async () => {
     const first = await lostAnswer()
     value(frames.report(alice, first, { write: 1, result: 'done', reason: 'read-back' }, PC))
