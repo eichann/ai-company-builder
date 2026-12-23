@@ -95,6 +95,8 @@ const inspect = (m: Member, key: string | undefined) => svc.create(m, { line: re
 /** A PC registered by `m` and enabled by the owner (or an admin for another company's member). */
 function enabledPc(m: Member, key = newKey()): { key: string; device: BrowserDeviceView } {
   const asked = value(dev.register(m, key, { label: `${m.userId} の Mac` }))
+  // An owner / admin's own registration is usable at once.
+  if (asked.device.state === 'enabled') return { key, device: asked.device as BrowserDeviceView }
   const by = m.companyId === CO ? owner : otherOwner
   return { key, device: value(dev.enable(by, (asked.device as BrowserDeviceView).id)) }
 }
@@ -163,7 +165,7 @@ describe('registering this PC', () => {
 })
 
 describe('who enables and stops', () => {
-  it('only an owner or admin enables or stops (a member: 403); an admin and an owner may enable their own PC with one press', () => {
+  it('only an owner or admin enables or stops (a member: 403); an owner / admin\'s own PC is usable as soon as they register it', () => {
     const d = deviceOf(dev.register(alice, newKey(), { label: 'x' }))
     expect(status(dev.enable(alice, d.id))).toBe('forbidden')
     expect(status(dev.enable(bob, d.id))).toBe('forbidden')
@@ -171,8 +173,22 @@ describe('who enables and stops', () => {
     expect(status(dev.list(alice))).toBe('forbidden')
     expect(value(dev.enable(admin, d.id))).toMatchObject({ state: 'enabled', enabledBy: admin.userId })
     for (const m of [owner, admin]) {
-      const own = deviceOf(dev.register(m, newKey(), { label: 'mine' }))
-      expect(value(dev.enable(m, own.id))).toMatchObject({ state: 'enabled', enabledBy: m.userId })
+      const key = newKey()
+      const own = deviceOf(dev.register(m, key, { label: 'mine' }))
+      expect(own).toMatchObject({ state: 'enabled', enabledBy: m.userId, enabledAt: iso(now) })
+      expect(code(inspect(m, key))).toBe('ok')
+      // Recorded as asked and enabled by themself, as two presses would have left it.
+      expect(value(dev.list(owner)).history.filter(h => h.deviceId === own.id).map(h => [h.action, h.actorId])).toEqual([['enable', m.userId], ['request', m.userId]])
+    }
+  })
+
+  it('the role at the request decides, never the app: a member\'s registration waits; an admin lowered to member registers one that waits', () => {
+    for (const m of [alice, { ...admin, role: 'member' }]) {
+      const key = newKey()
+      expect(deviceOf(dev.register(m, key, { label: 'x' }))).toMatchObject({ state: 'pending', enabledAt: null, enabledBy: null })
+      expect(code(inspect(m, key))).toBe('BROWSER_DEVICE_PENDING')
+      // Asking again does not make it usable either.
+      expect(deviceOf(dev.register(m, key, { label: 'x' })).state).toBe('pending')
     }
   })
 
@@ -196,7 +212,7 @@ describe('who enables and stops', () => {
   })
 
   it('another company\'s registration is one that does not exist (the same 404), and is left as it was', () => {
-    const theirs = deviceOf(dev.register(otherOwner, newKey(), { label: 'x' }))
+    const theirs = deviceOf(dev.register(aliceElsewhere, newKey(), { label: 'x' }))
     const nowhere = `bd_${'0'.repeat(32)}`
     for (const act of [dev.enable, dev.revoke]) {
       const cross = act(owner, theirs.id)
