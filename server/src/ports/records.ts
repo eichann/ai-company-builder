@@ -480,6 +480,11 @@ export interface RecordLedgerReader {
    */
   eventsInto(type: string, toState: string, afterSeq: number, upToSeq: number, limit: number): LedgerEventRow[]
   /**
+   * The company's rows of `action` on records of `type` that stayed in `state` (the state before and after it), with a
+   * delivery number in (`afterSeq`, `upToSeq`], in delivery order, at most `limit` (a meeting linked after its reading).
+   */
+  actionsIn(type: string, state: string, action: string, afterSeq: number, upToSeq: number, limit: number): LedgerEventRow[]
+  /**
    * The delivery number of the record's first row into `state` (a real change), or of its first row when `state` is null:
    * `{ seq }` (null when that row has none: written before delivery numbers), or null when there is no such row.
    */
