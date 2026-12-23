@@ -635,6 +635,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
     // 「自動の仕事」's 準備の答え (PR 4): the business plugins' triggered steps; bound late (built below).
     automationSteps: companyId => pluginsLane.pluginSteps.stepJobs.automationSteps(companyId),
+    // …and the AI's emergency stop of the person each job runs as (the run's claim asks the same: ai-runs.ts).
+    aiStops: member => agentStops.policyFor(member),
   })
   const works = createWorkService({
     ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
@@ -1197,9 +1199,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
       sheetStatus: (companyId, pluginId, recordId) => sheetCopies.statusOf(companyId, pluginId, recordId),
       shownEntries: (m, recordId) => {
-        const h = recordEngine.history(m, recordId)
+        const h = recordEngine.shownHistory(m, recordId)
         return h.ok ? new Map(h.value.entries.map(e => [e.version, {
-          note: e.note, changes: e.changes,
+          note: e.note, changes: e.changes, at: e.at, action: e.action, actorId: e.actorId, cause: e.cause, whole: e.whole,
           // Its source records: the materials the 経緯 still names for this reader (evidence.ts scrubs the rest).
           from: (e.decision?.materials ?? []).flatMap(m => (m.kind === 'record' ? [m.id] : [])),
         }])) : null
@@ -1236,6 +1238,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
     stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
+    membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
   })
   // lanes ▲
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).

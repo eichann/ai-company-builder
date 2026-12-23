@@ -18,9 +18,10 @@ import { JOB_SYSTEM_PAUSE_REASONS, type JobPauseReason } from './jobs'
  * In the order they are told, which follows the jobs' own (`waitingOf`: paused → company stopped → not approved → not
  * accepted), with what makes a step unable to run at all first: the step's own gate (`stepNow`: the plugin off or stopped,
  * the step gone, its procedure replaced or changed — nobody can be chosen usefully then), then nobody chosen to run it.
+ * The AI's emergency stop for the person it runs as comes beside the jobs' own stop: the run's claim refuses it too.
  */
 export const AUTOMATION_READINESS_CONDITIONS = [
-  'step-unavailable', 'no-responsible', 'server-stopped', 'paused', 'company-stopped', 'not-approved', 'not-accepted', 'chain-stopped',
+  'step-unavailable', 'no-responsible', 'server-stopped', 'paused', 'company-stopped', 'ai-stopped', 'not-approved', 'not-accepted', 'chain-stopped',
 ] as const
 export type AutomationReadinessCondition = typeof AUTOMATION_READINESS_CONDITIONS[number]
 
@@ -37,6 +38,8 @@ export type AutomationReadinessCondition = typeof AUTOMATION_READINESS_CONDITION
  * - `paused` / `pausedReason`, `allJobsStopped`, `approved`, `accepted` (the approved version's consent): the job's state;
  *   `allJobsStopped` is the jobs' own switch 「自動の仕事をすべて止める」 (`jobs.stopped()`), not the AI's emergency stop
  *   (`agent-stop.ts` `aiStopCovers`, which the run itself asks);
+ * - `aiStopped`: that emergency stop covers an unattended run of the person it runs as (`aiStopCovers(…, 'unattended-run')`,
+ *   the claim's own judgement, services/ai-runs.ts `unattendedRunStopped`): the company's stop or one of that person;
  * - `chainStopped`: the stopped watch chain's words as this viewer may read them, null when none (or hidden from them).
  */
 export interface AutomationReadinessFacts {
@@ -51,6 +54,7 @@ export interface AutomationReadinessFacts {
   paused: boolean
   pausedReason: JobPauseReason | null
   allJobsStopped: boolean
+  aiStopped: boolean
   approved: boolean
   accepted: boolean
   chainStopped: string | null
@@ -79,6 +83,10 @@ function wordsFor(f: AutomationReadinessFacts): Record<AutomationReadinessCondit
       ? { who: f.pausedByViewer ? 'you' : admin ? 'admin' : 'person', canAct: f.viewerMayResume, words: f.pausedByViewer ? 'あなたが止めています。再開すると動きます。' : `${f.pauserName ? `${f.pauserName}さん` : '担当者'}が止めています。再開すると動きます。` }
       : { who: 'admin', canAct: f.viewerMayResume, words: admin ? '止めています。再開すると動きます。' : '管理者が止めています。再開すると動きます。' },
     'company-stopped': { who: 'admin', canAct: admin, words: admin ? 'この会社の自動の仕事をすべて止めています。動かせるようにすると動きます。' : '管理者がこの会社の自動の仕事をすべて止めています。' },
+    // Never the reason or whose stop it is to anyone but an admin (agent-stop.ts `AI_STOPPED_WORDS`, owner decisions 10/31, 12/18).
+    'ai-stopped': admin
+      ? { who: 'admin', canAct: true, words: 'AI の動きを止めています（「AI を止める」）。再開すると動きます。' }
+      : { who: 'admin', canAct: false, words: '管理者が AI の動きを止めています。再開されるまで動きません。' },
     'not-approved': { who: 'admin', canAct: admin, words: !admin ? '管理者の承認を待っています。' : isStep ? '業務の画面の「手順」で動かす人を選ぶと動きます。' : '内容を確かめて承認すると動きます。' },
     'not-accepted': f.viewerIsResponsible
       ? { who: 'you', canAct: true, words: '内容を確かめて受け取ると動きます。' }
@@ -97,6 +105,7 @@ export function automationReadiness(f: AutomationReadinessFacts, checkedAt: stri
       case 'server-stopped': return f.paused && f.pausedReason !== null && JOB_SYSTEM_PAUSE_REASONS.includes(f.pausedReason)
       case 'paused': return f.paused
       case 'company-stopped': return f.allJobsStopped
+      case 'ai-stopped': return f.aiStopped
       case 'not-approved': return !f.noResponsible && !f.approved
       case 'not-accepted': return !f.noResponsible && !f.accepted
       case 'chain-stopped': return f.chainStopped !== null
