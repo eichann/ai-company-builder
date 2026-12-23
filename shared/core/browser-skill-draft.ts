@@ -423,6 +423,9 @@ export function browserSkillDraftCoveredProblem(draft: BrowserSkillDeclaration, 
     for (const j of covering) {
       const b = base.writes[j]
       if (b.body !== undefined && !namesWithinBody(w, b.body)) return { problem: 'body', write }
+      // No recorded body: no field name is known to be one the person sent, so no fixed field is added (a fixed value is
+      // sent unasked; Codex review of #1652). The base's own fixed fields stay as they are.
+      if (b.body === undefined && Object.keys(w.fields).some(k => !Object.prototype.hasOwnProperty.call(b.fields, k))) return { problem: 'body', write }
       if (b.confirm === 'person' && w.confirm !== 'person') return { problem: 'confirm', write }
     }
     // One target split into many narrower ones keeps one budget: every base write that covers it counts its uses, never past

@@ -132,7 +132,10 @@ safe_pattern: none
     const withBodies = HAND_MADE
       .replace('query: "return", max: 1 }', 'query: "return", max: 1, body: [group_id, name] }')
       .replace('path: /api/landings, max: 1 }', 'path: /api/landings, max: 1, body: [action_id, group_id, name] }')
-    expect(browserSkillDraftCoveredProblem(parsed(withBodies), draft.declaration)).toBeNull()
+    // The action's fields were masked in the recording (no body): fixing `aid` adds a field nobody saw sent, so it is wider;
+    // without it the change is within (a run then asks the person each of its fields).
+    expect(browserSkillDraftCoveredProblem(parsed(withBodies), draft.declaration)).toEqual({ problem: 'body', write: 2 })
+    expect(browserSkillDraftCoveredProblem(parsed(withBodies.replace('    fields: { aid: "0" }\n', '')), draft.declaration)).toBeNull()
   })
 
   it('its frames take the very writes of the trial and refuse the same path with another query', () => {
@@ -432,9 +435,9 @@ safe_pattern: none
 `)
   const change = (writes: string, domain = SHOP) => browserSkillDraftCoveredProblem(parsed(`domain: ${domain}\nwrites:\n${writes}\nsafe_pattern: none\n`), BASE)
 
-  it('dropping, reordering, a fixed field added, a placeholder narrowed, reads and a marker added', () => {
-    expect(change('  - { method: POST, path: "/api/plans", max: 1, fields: { kind: "0" } }')).toBeNull()
-    expect(change('  - { method: PUT, path: "/api/notes/today", max: 1 }\n  - { method: POST, path: "/api/orders/12", query: "return", max: 1, fields: { _method: PATCH, mode: copy } }')).toBeNull()
+  it('dropping, reordering, a placeholder narrowed, reads and a marker added; a fixed field added where no body was recorded is wider (Codex review of #1652)', () => {
+    expect(change('  - { method: POST, path: "/api/plans", max: 1, fields: { kind: "0" } }')).toEqual({ problem: 'body', write: 1 })
+    expect(change('  - { method: PUT, path: "/api/notes/today", max: 1 }\n  - { method: POST, path: "/api/orders/12", query: "return", max: 1, fields: { _method: PATCH } }')).toBeNull()
     expect(change('  - { id: a, method: POST, path: "/api/plans", max: 1 }\n  - { method: POST, path: "/api/orders/{made:a}", query: "return", max: 1, fields: { _method: PATCH } }')).toBeNull()
     expect(browserSkillDraftCoveredProblem(parsed(`domain: shop.example.test
 writes:
@@ -495,7 +498,8 @@ writes:
   it('a fixed field of the base is kept: dropping or changing it is wider', () => {
     const base = parsed('domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/plans", max: 1, fields: { kind: "0" } }\n')
     const draft = (fields: string) => parsed(`domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/plans", max: 1${fields} }\n`)
-    expect(browserSkillDraftCoveredProblem(draft(', fields: { kind: "0", mode: copy }'), base)).toBeNull()
+    expect(browserSkillDraftCoveredProblem(draft(', fields: { kind: "0" }'), base)).toBeNull()
+    expect(browserSkillDraftCoveredProblem(draft(', fields: { kind: "0", mode: copy }'), base)).toEqual({ problem: 'body', write: 1 })
     expect(browserSkillDraftCoveredProblem(draft(''), base)).toEqual({ problem: 'not-covered', write: 1 })
     expect(browserSkillDraftCoveredProblem(draft(', fields: { kind: "1" }'), base)).toEqual({ problem: 'not-covered', write: 1 })
   })
