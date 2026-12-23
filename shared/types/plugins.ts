@@ -425,6 +425,13 @@ export interface PluginStepTurn extends PluginStepView {
    * itself"): `start` stays `person`, so an app that does not know this leaves the turn alone.
    */
   auto?: true
+  /**
+   * The member's own press put the record at this step (the ledger row that brought it to its state is their own action:
+   * ACB's screen, or a plugin screen whose writes need a press — `PRESS_NEEDS_UI_APP`). The app starts it without waiting
+   * for the pass cap of automatic turns (it still counts toward it). Added later: absent from an older server, ignored
+   * by an older app.
+   */
+  pressed?: true
 }
 
 /**

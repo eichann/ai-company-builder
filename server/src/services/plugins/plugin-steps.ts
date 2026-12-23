@@ -46,7 +46,8 @@ import { isGate, isSameOrAncestorPath } from '../../../shared/core/permissions'
 import type { PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
 import type { Clock } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
-import type { RecordRow } from '../../ports/records'
+import type { RecordArrivalRow, RecordRow } from '../../ports/records'
+import { PRESS_NEEDS_UI_APP } from '../../../shared/types/plugin-bridge'
 import type { ActorInput } from '../record-engine/types'
 import { requireFullAccess, type Member } from '../access'
 import type { AiTurnCheck } from '../run-subjects'
@@ -73,6 +74,17 @@ const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効に
 const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' } as const
 /** Work listed per call (a member's 「AI の番」 of plugin steps). */
 const TURNS_SHOWN = 500
+
+/**
+ * Whether the member's own press brought the record to its state (`PluginStepTurn.pressed`): the ledger row of that
+ * move is this member's own action — ACB's own screens, or a plugin screen whose writes the door lets through only on
+ * a press (`PRESS_NEEDS_UI_APP` and up: an older screen may write without one, so it never counts). The AI, another
+ * member, an outside system, a sync or the server's own rules never count.
+ */
+export function pressedBy(member: Member, arrival: RecordArrivalRow | undefined, uiAppOf: (pluginId: string, version: string) => number | null | undefined): boolean {
+  if (!arrival || arrival.actorKind !== 'human' || arrival.actorId !== member.userId) return false
+  return arrival.via === null || (uiAppOf(arrival.via.plugin, arrival.via.version) ?? 1) >= PRESS_NEEDS_UI_APP
+}
 /** A やること put away: what it carried is not shown as made. */
 const REMOVED_TASK_STATES: readonly string[] = ['cancelled', 'dismissed']
 /** A やること in these states waits for nobody: no 「続きをする」. */
@@ -555,12 +567,14 @@ export function createPluginStepService(deps: PluginStepDeps) {
         .flatMap(field => handle.records.candidates({ types, states: statesWanted, fields: [{ name: field, values: ids }] }, TURNS_SHOWN))
         .filter(r => !seen.has(r.id) && (seen.add(r.id), true) && reader.record(r))
       const states = new Map(handle.records.states(rows.map(r => r.id)).map(s => [s.recordId, s]))
+      const arrived = new Map(handle.records.arrivals(rows.map(r => r.id)).map(a => [a.recordId, a]))
       const turns: PluginStepTurn[] = []
       for (const row of rows) {
         const s = states.get(row.id)
         for (const st of steps) {
           if (row.type !== st.step.for.type || (s?.state ?? '') !== st.step.for.state || takenBy(member.companyId, row.id, st.pluginId, st.name, taken)) continue
-          turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step) })
+          const pressed = pressedBy(member, arrived.get(row.id), (pluginId, version) => shelf.find(member.companyId, pluginId, version)?.pkg.manifest.ui?.app)
+          turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step), ...(pressed ? { pressed: true as const } : {}) })
         }
       }
       return ok({ turns: [...turns, ...asked].slice(0, TURNS_SHOWN) })

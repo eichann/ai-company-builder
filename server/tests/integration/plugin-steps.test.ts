@@ -385,6 +385,50 @@ describe("a person's start", () => {
   })
 })
 
+describe('a turn the member\'s own press put there (`pressed`): read from the ledger row that brought the record to its state', () => {
+  const currentVersion = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
+  /** One more ledger row (as the engine writes it), the record's version moved on to it. */
+  const entry = (id: string, row: { from: string; to: string; actorId: string; actorKind: string; via?: Json }) => {
+    const v = currentVersion(id) + 1
+    db.prepare(`INSERT INTO record_ledger (company_id, record_id, version, action, from_state, to_state, actor_id, actor_kind, at, via)
+      VALUES (?, ?, ?, 'move', ?, ?, ?, ?, ?, ?)`).run(CO, id, v, row.from, row.to, row.actorId, row.actorKind, ts(), row.via ? JSON.stringify(row.via) : null)
+    db.prepare('UPDATE record_state SET version = ? WHERE company_id = ? AND record_id = ?').run(v, CO, id)
+  }
+  const pressedOf = (id: string) => (services.pluginSteps.turns(member).value.turns as Json[]).find(t => t.recordId === id && t.step === 'work')?.pressed
+  const back = (id: string, actorId: string, actorKind: string, via?: Json) => entry(id, { from: 'after_meeting', to: 'open', actorId, actorKind, via })
+
+  it('the member\'s own action in ACB\'s screens counts; the AI, another member, an outside system, the server never do', () => {
+    const d = recordOf('1000000002')
+    back(d, 'ps-member', 'human')
+    expect(pressedOf(d)).toBe(true)
+    back(d, 'ps-member', 'ai')
+    expect(pressedOf(d)).toBeUndefined()
+    back(d, 'ps-owner', 'human')
+    expect(pressedOf(d)).toBeUndefined()
+    back(d, 'hubspot', 'external')
+    expect(pressedOf(d)).toBeUndefined()
+    back(d, 'acb:rules', 'external')
+    expect(pressedOf(d)).toBeUndefined()
+  })
+
+  it('only the row that moved the state counts: the member\'s later field change on what the AI brought there does not', () => {
+    const d = recordOf('1000000002')
+    back(d, 'ps-member', 'ai')
+    entry(d, { from: 'open', to: 'open', actorId: 'ps-member', actorKind: 'human' })
+    expect(pressedOf(d)).toBeUndefined()
+  })
+
+  it('through a plugin screen: only one whose writes the door lets through on a press alone (an older screen may write without one)', () => {
+    const d = recordOf('1000000002')
+    // sample-sales 0.1.0's screen is written for an app before the press mark: it never counts.
+    back(d, 'ps-member', 'human', { plugin: 'sample-sales', version: '0.1.0' })
+    expect(pressedOf(d)).toBeUndefined()
+    // A version not on the shelf (cannot be told): not counted either.
+    back(d, 'ps-member', 'human', { plugin: 'sample-sales', version: '9.9.9' })
+    expect(pressedOf(d)).toBeUndefined()
+  })
+})
+
 describe('「使う記録」 (F20, record-switch-work.test.ts): a step run by itself stops with the member’s やること, unless required', () => {
   it('off: no ai_turn step listed or claimed for them; required: listed again', async () => {
     const a = recordOf('1000000001')

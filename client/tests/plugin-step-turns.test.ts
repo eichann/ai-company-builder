@@ -15,7 +15,7 @@ import { createRunRegistry } from '../electron/records/runs'
 import { createPersonStepBinder, registerPluginStepsIpc } from '../electron/features/plugin-steps/ipc'
 import { buildChatRequestBody, type ChatRequestSources } from '../src/features/chat/chatRequestBody'
 import type { IpcRegistrar } from '../electron/ipc/registrar'
-import { parsePluginStepsOn, parsePluginStepTurns, pluginRunStep, pluginStepToolAccess, type PluginStepProcedurePin } from '../shared/ai-turn-steps/plugin'
+import { parsePluginStepsOn, parsePluginStepTurns, pluginRunStep, pluginTurnCandidate, pluginStepToolAccess, type PluginStepProcedurePin } from '../shared/ai-turn-steps/plugin'
 import { AI_RUN_STEP_RE } from '../../shared/core/ai-runs'
 import { stepRunNameProblems } from '../../shared/core/plugin-run-step-name'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -330,3 +330,16 @@ test('the binder posts the consultation and the step to the server and says whet
   assert.equal(await binder(COMPANY, 'conv-person-0002', step), false)
   assert.deepEqual(sent[0], { path: `/api/companies/${COMPANY}/me/plugin-steps/consultations`, body: { conversationId: 'conv-person-0002', ...step } })
 })
+
+test('a turn the server says the member pressed is kept as pressed (only `true`); an answer without it, as an older server sends, parses as before', () => {
+  const turn = { recordId: DEAL, version: 2, pluginId: 'p', step: 'work', label: '進める', start: 'ai_turn' }
+  const [plain] = parsePluginStepTurns({ turns: [turn] }) ?? []
+  assert.equal('pressed' in plain, false)
+  assert.equal(pluginTurnCandidate(plain).pressed, undefined)
+  const [pressed] = parsePluginStepTurns({ turns: [{ ...turn, pressed: true }] }) ?? []
+  assert.equal(pluginTurnCandidate(pressed).pressed, true)
+  const [said] = parsePluginStepTurns({ turns: [{ ...turn, pressed: 'yes' }] }) ?? []
+  assert.equal('pressed' in said, false)
+  assert.deepEqual({ ...pressed, pressed: undefined }, { ...plain, pressed: undefined })
+})
+
