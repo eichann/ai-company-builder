@@ -405,6 +405,8 @@ export const browserSkillSchema = topLevel<BrowserSkillView>({
   approval: z.nullable(obj),
 })
 export const browserSkillRevokedSchema = topLevel<{ revoked: true }>({ revoked: z.literal(true) })
+/** POST /browser-devices-enable: every PC made usable with one press. */
+export const browserDevicesEnabledSchema = topLevel<{ devices: BrowserDeviceView[] }>({ devices: list })
 export const browserDeviceSchema = topLevel<BrowserDeviceView>({
   id: str, userId: str, label: str, state: z.enum(['pending', 'enabled', 'revoked']), revokeReason: nullableStr,
   requestedAt: str, enabledAt: nullableStr, enabledBy: nullableStr, revokedAt: nullableStr, revokedBy: nullableStr, lastUsedAt: nullableStr,

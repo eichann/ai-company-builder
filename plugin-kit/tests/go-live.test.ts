@@ -35,6 +35,10 @@ test('a real site: setting, level, people, PC and the Skill\'s approval, all an 
   assert.match(approvals[0].what, /Skill「ringi」/)
   // The FDE's (an owner's or admin's) own push is the approval: nothing more to press then; only someone else's push waits.
   assert.match(approvals[0].what, /オーナーか管理者が会社のフォルダに入れると、その時点で承認されます.*ほかの人が入れたときだけ/)
+  // A Skill pushed before its site is registered cannot be used: the item says to register the site first.
+  assert.match(approvals[0].what, /サイトの登録（上の項目）が済んでから入れます/)
+  const register = lines.findIndex(l => /^オーナーか管理者\|「ブラウザ操作」を「使う」に/.test(l))
+  assert.ok(register >= 0 && register < lines.findIndex(l => /Skill の承認/.test(l)), lines.join('\n'))
   assert.ok(lines.some(l => /^オーナーか管理者\|つなぎ先「crm-hub」.*「API キー」/.test(l)))
   // The last check, after the approvals: the person who uses it runs each procedure up to its first write, nothing sent.
   const trial = lines.findIndex(l => /^使う人\|承認のあと、相談の AI に「Skill「ringi」「credit」を事前テストして」.*サイトには何も送りません/.test(l))

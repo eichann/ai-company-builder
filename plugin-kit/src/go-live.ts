@@ -121,7 +121,7 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     // the FDE, usually an admin, has nothing more to press. Only someone else's push waits in 「Skill の承認」.
     approvals.push({
       who: 'オーナーか管理者',
-      what: `Skill「${s.name}」${steps ? `（手順「${steps.join('」「')}」で使います）` : ''}は、オーナーか管理者が会社のフォルダに入れると、その時点で承認されます（使うたびに確かめる形）。ほかの人が入れたときだけ、「Skill の承認」でブラウザの手順を確かめて承認します。`,
+      what: `Skill「${s.name}」${steps ? `（手順「${steps.join('」「')}」で使います）` : ''}は、オーナーか管理者が会社のフォルダに入れると、その時点で承認されます（使うたびに確かめる形）。ほかの人が入れたときだけ、「Skill の承認」でブラウザの手順を確かめて承認します。サイトの登録（上の項目）が済んでから入れます。先に入れると、サイトが登録されるまで使えません。`,
       details: d.declaration.writes.map(browserSkillWriteLine),
     })
   }

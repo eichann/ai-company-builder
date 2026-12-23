@@ -243,6 +243,9 @@ function refusedWords(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>, now: numbe
   if (code === 'BROWSER_AI_STOPPED') return W.stopped
   if (code.startsWith('BROWSER_DEVICE_')) return W.pc
   if (code === 'BROWSER_SKILL_AMBIGUOUS') return W.skillAmbiguous
+  // What the person does next, when the server says which (trial 12/23: the reason was only on the admin's screen).
+  if (code === 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED') return W.skillSiteNotRegistered
+  if (code === 'BROWSER_SKILL_NOT_APPROVED') return W.skillNotApproved
   if (code.startsWith('BROWSER_SKILL_')) return W.skill
   return W.failed
 }
@@ -1114,7 +1117,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const unreadAddresses = reads.filter(r => !r.after).map(r => r.pattern)
       // Sent is not done (agent-browser.md "Sent is not done"): what reading back says of the writes the site took.
-      const business = workBusinessOf(doneRecords.length, reads)
+      // None of the run's writes reached the site (the operator ended before the send): said as it is (trial 12/23).
+      const business = workBusinessOf(doneRecords.length, reads, records.filter(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused').length)
       // A held write refused as outside the frames is why the operator then stopped: said first (incident 2026-11-27).
       const end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' }
         : worked.kind === 'refused' ? { kind: 'stopped', why: worked.why }
@@ -1361,7 +1365,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const open = new Set(openRefusals(records))
     const unknown = records.filter(r => r.outcome === 'unknown' || open.has(r)).map(r => r.line)
     return {
-      outcome: end.kind === 'done' ? 'succeeded' : end.kind === 'unknown' ? 'unknown' : records.some(r => r.outcome === 'done') ? 'partial' : 'stopped',
+      outcome: end.kind === 'done' ? (end.business === 'nothing-sent' ? 'stopped' : 'succeeded') : end.kind === 'unknown' ? 'unknown' : records.some(r => r.outcome === 'done') ? 'partial' : 'stopped',
       headline: headline ?? (end.kind === 'stopped' ? W.stoppedBy[end.why] : end.kind === 'unknown' ? CW.unknown : CW.doneUnconfirmed),
       done: records.filter(r => r.outcome === 'done').map(r => r.line),
       notDone: records.filter(r => r.outcome === 'not-sent' || r.outcome === 'refused' || (r.outcome === 'site-refused' && !open.has(r))).map(r => r.line),

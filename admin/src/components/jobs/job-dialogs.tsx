@@ -20,6 +20,7 @@ import { SetWatchFields } from './set-watch-fields'
 import { describeJobError } from '@/lib/errors'
 import { PROPOSAL_CLOSED_TEXT, proposalClosed, proposalVersionText } from '@/lib/job-proposals'
 import {
+  APP_MY_JOBS,
   JOB_EXPIRY_CHOICES, JOB_HOURS, JOB_MINUTES, JOB_VERSION_HIDDEN, definitionFromForm, editableDefinition, emptyJobForm, hiddenVersion, jobProblemText,
   JOB_FORM_CANNOT_EDIT, jobEditForm, needsNewerScreen, setWatchTriggerText, setWatchOverlaps, setWatchSkillNames, switchJobForm, type JobForm,
 } from '@/lib/jobs'
@@ -515,8 +516,8 @@ export function JobApproveDialog({ job, members, myUserId, jobs = [], onClose, o
                 ? 'あなたは責任者として、この内容（だれの権限で・何を・どこで）をすでに受け取っています。承認すると、受け取り直しなしでこの版に切り替わります。'
                 : own && (placeOutside || proposal)
                 ? proposal && !placeOutside
-                  ? `あなたが責任者です。${JOB_OWN_APPROVAL_NOTE}承認したあと、あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で受け取ってください。`
-                  : `あなたが責任者です。${JOB_OWN_APPROVAL_NOTE}できたものを置く先は、承認したあとにあなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で選んで受け取ってください。`
+                  ? `あなたが責任者です。${JOB_OWN_APPROVAL_NOTE}承認したあと、あなたのアプリの${APP_MY_JOBS}で受け取ってください。`
+                  : `あなたが責任者です。${JOB_OWN_APPROVAL_NOTE}できたものを置く先は、承認したあとにあなたのアプリの${APP_MY_JOBS}で選んで受け取ってください。`
                 : own
                 ? `あなたが責任者です。${JOB_OWN_APPROVAL_NOTE}承認したあと、この画面の「受け取る」を押してください。`
                 : mustAccept
@@ -612,7 +613,7 @@ export function JobAcceptDialog({ job, members, onClose, onAccepted }: {
             <JobVersionWords definition={definition} members={members} />
             <p className="rounded-control border border-info-border bg-info-bg px-3 py-2 text-sm text-info-text" role="note">
               {placeOutside
-                ? 'できたものを置く先を選んで受け取るので、あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で受け取ってください。'
+                ? `できたものを置く先を選んで受け取るので、あなたのアプリの${APP_MY_JOBS}で受け取ってください。`
                 : '受け取ると、この内容のとおりにあなたの名前と権限で動きます。違うところがあれば、受け取らずに直してください。'}
             </p>
           </div>
