@@ -27,7 +27,7 @@ import type { AgentBrowserView } from '../../../shared/types/agent-browser'
 import type { BrowserDeviceView, BrowserDevicesList } from '../../../shared/types/browser-devices'
 import type { BrowserSiteGrantsView } from '../../../shared/types/browser-site-grants'
 import type { BrowserRecordingDetail, BrowserRecordingsList } from '../../../shared/types/browser-recordings'
-import type { BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
+import type { BrowserSkillStepsView, BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
 import type { BrowserSkillRequestView, BrowserSkillRequestsView } from '../../../shared/types/browser-skill-requests'
 import type { BrowserBlockedHostsView } from '../../../shared/types/browser-blocked-hosts'
 import type { RecordQueryResult } from '../../../shared/types/records'
@@ -406,6 +406,10 @@ export const browserSkillSchema = topLevel<BrowserSkillView>({
   status: z.enum(['waiting', 'approved', 'pre_approved', 'text_changed', 'revoked', 'invalid']),
   problem: nullableStr, domain: nullableStr, writes: list, neverRead: list, afterRead: list, accountMarker: nullableStr,
   approval: z.nullable(obj),
+})
+/** GET /browser-skill-approvals?steps=: a Skill's steps now, who changed them when, and the steps its approval saw. */
+export const browserSkillStepsSchema = topLevel<BrowserSkillStepsView>({
+  skill: str, files: str, now: z.nullable(list), editedBy: z.nullable(obj), editedAt: nullableStr, textChanged: bool, atApproval: z.nullable(obj),
 })
 export const browserSkillRevokedSchema = topLevel<{ revoked: true }>({ revoked: z.literal(true) })
 export const browserSkillRequestsSchema = topLevel<BrowserSkillRequestsView>({ requests: list })

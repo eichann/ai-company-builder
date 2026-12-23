@@ -17,10 +17,11 @@ import { loadPlugin } from '../src/load'
 import { startPreviewServer, type PreviewServer, type Slot } from '../src/preview-server'
 import { demoRunsFor } from '../src/demo/runs-for'
 import type { BridgeLogEntry } from '../src/fake-bridge'
+import { MARKS_SHAPE, readMarkInput, type ScreenMark } from '../src/contract'
 export { strayEmptyValues } from '../src/screen-text'
 
-/** Codes that mean the screen called the bridge wrongly (never a business answer like NOT_ALLOWED). */
-export const CONTRACT_CODES = new Set(['PLUGIN_BRIDGE_REFUSED', 'UNKNOWN_OP', 'BAD_REQUEST'])
+/** Codes that mean the screen called the bridge wrongly, `BUSY` for far too many calls at once (never a business answer like NOT_ALLOWED). */
+export const CONTRACT_CODES = new Set(['PLUGIN_BRIDGE_REFUSED', 'UNKNOWN_OP', 'BAD_REQUEST', 'BUSY'])
 
 export interface Kit {
   server: PreviewServer
@@ -31,6 +32,21 @@ export interface Kit {
   problems(): string[]
   /** Wait until the screen stops calling the bridge (quiet for 600 ms, at most 10 s). */
   settle(): Promise<void>
+  /**
+   * The consultation's AI marks fields of a record on the open screen, exactly as ACB's app hands it to a screen
+   * (`consult.events`: a `consult_show` of shape `acb_marks` with `{ recordId, fields, mark }`, client/shared/screen-events.ts).
+   */
+  mark(mark: ScreenMark): void
+  /**
+   * What a step's AI wrote through the plugin's operation (`update_deal` …), as `as` (default: the viewer), before the
+   * screen reads it: it is then in `records.history` as the AI's write (`by: 'ai'`), the way the app tells it.
+   */
+  aiWrote(recordId: string, operation: string, fields: Record<string, string | number | boolean | null>, as?: string): Promise<void>
+  /**
+   * A file a step's run made for a record on the person's PC (a `.personal/` md・txt・html path; default: the viewer's):
+   * `records.made_files` lists it and `documents.read` answers its paragraphs, as the app does. Again: the file changed.
+   */
+  madeFile(recordId: string, path: string, text: string, as?: string): void
 }
 
 export function pluginUnderTest(): { dir: string; data: string } {
@@ -68,6 +84,20 @@ export async function watch(page: Page, server: PreviewServer): Promise<Kit> {
         if (n > 0 && Date.now() - quietSince > 600) return
         await page.waitForTimeout(100)
       }
+    },
+    mark(mark: ScreenMark) {
+      const data = readMarkInput(mark)
+      if (!data) throw new Error('印は { recordId, fields: [欄], mark: look / check / changed } です')
+      server.consult.emit({ kind: 'consult_show', consultId: 'consult-kit-marks', shape: MARKS_SHAPE, data }, server.bridge.viewer)
+    },
+    madeFile(recordId, path, text, as) { server.bridge.madeFile(recordId, path, text, as) },
+    async aiWrote(recordId, operation, fields, as = server.bridge.viewer) {
+      const { world } = server
+      const member = world.memberOf(as)
+      const got = member && world.get(member, recordId)
+      if (!member || !got || !got.ok) throw new Error(`記録「${recordId}」がありません`)
+      const r = await world.runUpdate(member, { kind: 'ai' }, world.manifest.id, recordId, operation, { expectedVersion: got.value.record.version, fields })
+      if (!r.ok) throw new Error(`AI の書き込みが断られました: ${String(r.body.error)}`)
     },
     async open(label: string) {
       const slot = server.slots.find(s => s.label.includes(label) || s.id === label)

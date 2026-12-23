@@ -36,7 +36,7 @@ export function renderMeetingBundleChooser(companyId: string, meeting: { id: str
 }) {
   return (
     <BundleChooser
-      companyId={companyId} meetingTitle={meeting.title} word={opts.word}
+      companyId={companyId} meetingId={meeting.id} meetingTitle={meeting.title} word={opts.word}
       onChoose={async b => {
         const r = await linkMeetingBundle(companyId, meeting.id, b.id)
         opts.onChosen()

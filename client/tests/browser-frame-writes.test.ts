@@ -24,7 +24,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_LABEL_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
+  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_LABEL_NOT_TYPED, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, workBusinessOf,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
@@ -43,7 +43,7 @@ import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import type { BrowserWriteSteps } from '../shared/browser-runner'
-import type { BrowserWriteView } from '../shared/browser-line-writes'
+import { BROWSER_WRITE_CARD_WORDS, readBrowserWriteView, type BrowserWriteView } from '../shared/browser-line-writes'
 import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { BROWSER_STOP_WORDS } from '../shared/browser-operator-trail'
@@ -80,6 +80,11 @@ test('a held write with a file, an unreadable or unknown body, `_method` twice o
   assert.deepEqual(read(FORM, { kind: 'unreadable' }), { ok: false, problem: 'unreadable' })
   assert.deepEqual(read('text/plain;charset=UTF-8', text('x')), { ok: false, problem: 'unreadable' })
   assert.deepEqual(read(JSON_TYPE, text('{not json')), { ok: false, problem: 'unreadable' })
+  // JSON that is not one object names no field for what it sends: refused, never read as "no field" (review of #1652).
+  for (const body of ['[{"title":"冬","status":"closed"}]', '[]', '"delete-all"', '42', 'null', 'true']) {
+    assert.deepEqual(read(JSON_TYPE, text(body)), { ok: false, problem: 'unreadable' }, body)
+  }
+  assert.deepEqual(read(JSON_TYPE, text('{}')), { ok: true, shape: { method: 'POST', path: '/coupons', query: null, fields: new Map() } })
   assert.deepEqual(read(FORM, text('_method=PUT&_method=DELETE')), { ok: false, problem: 'repeated-method' })
   assert.deepEqual(read(FORM, text('a=1'), 'https://other.example.test/coupons'), { ok: false, problem: 'host' })
   assert.deepEqual(read(FORM, text('a=1'), `http://${HOST}/coupons`), { ok: false, problem: 'host' })
@@ -566,7 +571,7 @@ interface WorkWorld {
   onTrialCheck?: (hooks: Parameters<BrowserBrowseSurface['enter']>[1]) => void
   /** The files the request names (the page then shows a file field, ref 5), and main's run files for them. */
   files?: string[]
-  attachments?: (companyId: string, companyRoot: string) => RunAttachments
+  attachments?: (companyId: string, companyRoot: string | null) => RunAttachments
   /** What the window was told to type, in order. */
   typed: string[]
   /** The window's attach answers this (after telling the run, as when the page moved its fields meanwhile). */
@@ -725,7 +730,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     if (w.abortAfterMs !== undefined) setTimeout(() => turn.abort(), w.abortAfterMs)
     return wiring.work({
       companyId: COMPANY, conversationId: 'conv-1', companyRoot: w.skillSteps || w.files ? '/company' : null, site: input.site, task: input.task, skill: input.skill, items: input.items,
-      said: input.said, values: input.values, decision: input.decision, trial: input.trial, files: input.files,
+      said: input.said, values: input.values, decision: input.decision, trial: input.trial, files: input.files, picked: input.picked,
       signal: turn.signal, onCard: id => cards.push(id),
       ...(w.ownWords !== undefined ? { ownWords: w.ownWords } : {}),
       ...(w.askPerson ? { askPerson: async (q: ChoiceQuestion[]) => { (w.asked ??= []).push(q); return w.askPerson!(q) } } : {}),
@@ -2456,6 +2461,11 @@ function runFiles(refuse: Record<string, AttachRefusal> = {}, privateFolders: Re
       const file: AttachedFile = { name: p.split('/').pop()!, type: 'application/pdf', bytes: new Uint8Array([1]), sha256: 'a'.repeat(64), folder: '', modified: '2026-12-20T00:00:00.000Z' }
       return { ok: true, prepared: { file, standIn: `/stand-ins/${p.length}/添付.pdf`, privateFolders: privateFolders[p] ?? [] } satisfies PreparedAttach }
     },
+    async preparePicked(id) {
+      if (refuse[`picked:${id}`]) return { ok: false, why: refuse[`picked:${id}`] }
+      const file: AttachedFile = { name: '給与一覧.pdf', type: 'application/pdf', bytes: new Uint8Array([1]), sha256: 'a'.repeat(64), folder: '', modified: '', from: 'つなぎ先' }
+      return { ok: true, prepared: { file, standIn: `/stand-ins/picked/添付.pdf`, privateFolders: [], alsoWords: [id], alsoTitles: ['給与一覧'] } satisfies PreparedAttach }
+    },
     keep(prepared, field) { kept.push(`${field}=${prepared.file.name}`); return () => { kept.push(`undo ${field}`) } },
     approved: () => new Map(),
     async dispose() { disposed = true },
@@ -2713,9 +2723,14 @@ test('a hidden name in the person\'s own words that also say to leave something 
   const withhold = world({ ownWords: { kind: 'own-words', texts: ['取引先A の請求書を送って。社名は本文に入れないで'] }, askPerson: () => ({ answers: [{ selected: ['やめる'] }] }) })
   assert.equal(await withhold.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A 様\n請求書です' }] }), W.valueNotAllowed)
   assert.match(withhold.w.asked?.[0][0].question ?? '', /・本文：取引先A 様↵請求書です/)
+  // A heading the question cannot show is refused before asking (a value with such a character never gets this far: the
+  // tool refuses it at the entry, in words).
   const hidden = world({ askPerson: () => ({ answers: [{ selected: ['入力する'] }] }) })
-  assert.equal(await hidden.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A\u202e様' }] }), W.valueNotShowable)
+  assert.equal(await hidden.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本\u202e文', value: '取引先A 様' }] }), W.valueNotShowable)
   assert.equal(hidden.w.asked, undefined)
+  const entry = world({ askPerson: () => ({ answers: [{ selected: ['入力する'] }] }) })
+  assert.equal(await entry.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A\u202e様' }] }), W.valueHidden)
+  assert.equal(entry.w.asked, undefined)
 })
 
 test('the promise keeps a value\'s heading as said even when the operator is told it with a hidden name (a Skill\'s field binds by it)', async () => {
@@ -2729,6 +2744,27 @@ test('the promise keeps a value\'s heading as said even when the operator is tol
   assert.equal(JSON.stringify(w.materials).includes('取引先A'), false)
   const promise = w.promises[0] as { binds: Array<{ frame: number; field: string }> }
   assert.deepEqual(promise.binds.map(b => [b.frame, b.field]), [[1, 'title']])
+})
+
+test('a file picked in a connected service goes after the company files, numbered after them; the operator learns neither its id nor its title (D2)', async () => {
+  const files = runFiles({ 'picked:1BadFile_xyz': 'not-attachable' })
+  const ok = workWorld({ files: ['営業/契約書.pdf'], attachments: files.make, answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  await ok.tool.execute({ site: HOST, task: '1AbCdEf_ghi（「給与一覧」）を送る', skill: 'coupons', files: ['営業/契約書.pdf'], picked: ['1AbCdEf_ghi'] })
+  const told = JSON.stringify(ok.w.materials)
+  assert.equal(told.includes('1AbCdEf_ghi') || told.includes('給与一覧'), false, told)
+  assert.match(told, /ファイル2（\.pdf・1 バイト）/)
+  // One that cannot go refuses the request before anything opens, by its number after the company files.
+  const no = workWorld({ files: ['営業/契約書.pdf'], attachments: files.make, answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  assert.equal(await no.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/契約書.pdf'], picked: ['1BadFile_xyz'] }), W.attachPickedRefused(1, 'not-attachable'))
+  assert.equal(no.w.calls.some(c => c.startsWith('frameStart') || c === 'enter'), false)
+  // Only an id's shape, and no more files than the limit together.
+  const bad = () => workWorld({ attachments: files.make, answers: [DONE_PLAIN] }).tool
+  assert.equal(await bad().execute({ site: HOST, task: 'x', skill: 'coupons', picked: ['../x'] }), W.badInput)
+  assert.equal(await bad().execute({ site: HOST, task: 'x', skill: 'coupons', files: Array(5).fill('a.pdf'), picked: Array(4).fill('abc') }), W.badInput)
+  // Picked files only, without a company folder: still sent.
+  const only = workWorld({ attachments: files.make, answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  await only.tool.execute({ site: HOST, task: 'x', skill: 'coupons', picked: ['1AbCdEf_ghi'] })
+  assert.ok(only.w.calls.includes('enter'))
 })
 
 test('a file the window did not keep in its field is let go again, so no write is asked for it (independent review)', async () => {
@@ -2768,4 +2804,96 @@ test('an attach right after a press waits for the write that press may still sta
   const third = w.materials[2] as { history: Array<{ do: string; outcome: string }> }
   assert.deepEqual(third.history.map(h => [h.do, h.outcome]), [['click', 'ok'], ['attach', 'refused']])
   assert.deepEqual(files.kept, [])
+})
+
+// ── Long text and line breaks into a field (review of #1651): through the real work wiring ──────────────────────────────
+
+const LONG = `お世話になっております。\n${'お見積りの件でご相談です。'.repeat(60)}\nよろしくお願いいたします。`
+
+test('the operator\'s "<<値N>>" is typed as the person\'s value N, whole, line breaks and all — the operator never retypes it', async () => {
+  const { w, tool } = workWorld({
+    answers: [JSON.stringify({ do: 'type', ref: 3, text: '<<値2>>' }), DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: '氏名', value: '架空 太郎' }, { label: 'ご相談の内容', value: LONG }] })
+  assert.deepEqual(w.typed, [LONG])
+})
+
+test('a value number among other text, or naming no value, types nothing and the operator reads why; the person\'s own marker-like value is typed as said', async () => {
+  const { w, tool } = workWorld({
+    answers: [
+      JSON.stringify({ do: 'type', ref: 3, text: '件名：<<値1>>' }),
+      JSON.stringify({ do: 'type', ref: 3, text: '<<値1>> ' }),
+      JSON.stringify({ do: 'type', ref: 3, text: '<<値 1>>' }),
+      JSON.stringify({ do: 'type', ref: 3, text: '<<値9>>' }),
+      DONE_PLAIN,
+    ],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: '件名', value: 'お見積り' }] })
+  assert.deepEqual(w.typed, [])
+  const last = w.materials[4] as { history: Array<{ do: string; outcome: string; result?: string }> }
+  assert.deepEqual(last.history.map(h => h.result), [WORK_VALUE_NOT_TYPED['value-mixed'], WORK_VALUE_NOT_TYPED['value-mixed'], WORK_VALUE_NOT_TYPED['value-mixed'], WORK_VALUE_NOT_TYPED['no-value']])
+
+  const own = workWorld({
+    answers: [JSON.stringify({ do: 'type', ref: 3, text: '記号は <<値 1>> です' }), DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await own.tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: '記号', value: '記号は <<値 1>> です' }] })
+  assert.deepEqual(own.w.typed, ['記号は <<値 1>> です'])
+})
+
+test('the promise\'s digest reads a form\'s \\r\\n as the person\'s \\n: a long text with line breaks in a bound field is sent, not refused', async () => {
+  const value = '一行目\n二行目\n三行目'
+  const { w, tool } = workWorld({
+    promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND() }),
+    saveBody: JSON.stringify({ title: value.replace(/\n/g, '\r\n'), _token: 'csrf-9' }),
+  })
+  await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: [{ label: '名前', value }] })
+  assert.ok(w.calls.includes('framePermit'), w.calls.join(' / '))
+  assert.equal(w.site.requests.length, 1)
+})
+
+test('a preview value written as "<<値N>>" is promised as the person\'s value; one the card showed shortened is not promised', async () => {
+  const plan = JSON.stringify({ do: 'plan', summary: 'クーポンを作ります', affects: '', values: [{ label: '名前', value: '<<値1>>' }, { label: '説明', value: 'あ'.repeat(201) }, { label: '回', value: '冬の回' }], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
+  const world = workWorld({ promise: true, answers: [plan, CLICK_SAVE, DONE_PLAIN] })
+  const words = world.tool.execute({ site: HOST, task: 'クーポンを作って', values: [{ label: '名前', value: '一行目\n二行目' }] })
+  for (let i = 0; i < 50 && world.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await words
+  const values = (world.w.promises[0] as { values: Array<{ digest: string; source: string }> }).values
+  // The marker is the person's value (one digest, kept once); the shortened value is left out; 冬の回 is promised.
+  assert.deepEqual(values.map(v => v.source), ['person', 'preview'])
+  // The card names which of the person's values it is, never the number.
+  assert.equal(viewOf(world.wiring)?.values[0].value, BROWSER_WRITE_CARD_WORDS.ownValueRef('名前'))
+})
+
+test('the ［書いてよい］ card shows a value\'s line breaks and refuses a value with a hidden or turning character (as the ［申請する］ card does)', async () => {
+  const frames = () => ({ kind: 'ok' as const, value: BOUND({ body: ['title'] }) })
+  const shown = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: frames, saveBody: JSON.stringify({ title: '一行目\r\n二行目', memo: 'x' }) })
+  const running = shown.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  const asked = await untilPromiseAsk(shown.wiring)
+  assert.deepEqual(asked?.ask?.items, [CW.askField('memo'), CW.askValue('title', '一行目\n二行目')])
+  shown.wiring.allow(COMPANY, FRAME_RUN, false)
+  await running
+
+  for (const hidden of ['冬の\u2028クーポン', '冬の\u00adクーポン', '冬の\u2060クーポン', '\u061c冬のクーポン', '冬の\u200dクーポン']) {
+    const refused = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: frames, saveBody: JSON.stringify({ title: hidden, memo: 'x' }) })
+    await refused.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+    assert.equal(viewOf(refused.wiring)?.ask, undefined, JSON.stringify(hidden))
+    assert.equal(refused.w.calls.includes('framePermit'), false)
+    assert.equal((refused.w.materials.at(-1) as { writes: Array<{ why?: string }> }).writes[0].why, WORK_WRITE_WHY_WORDS.unreadable)
+  }
+})
+
+test('the card lists the person\'s own values whole (each label with its length, opening to the full text)', async () => {
+  const world = workWorld({ answers: [SKILL_PLAN, CLICK_SAVE, DONE_PLAIN] })
+  const words = world.tool.execute({ site: HOST, task: 'x', skill: 'coupons', values: [{ label: 'ご相談の内容', value: LONG }] })
+  for (let i = 0; i < 100 && viewOf(world.wiring)?.phase !== 'ready'; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  const view = viewOf(world.wiring)
+  assert.deepEqual(view?.mine, [{ label: 'ご相談の内容', value: LONG }])
+  // As the renderer takes it: whole, past the old 1000-character cap.
+  assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(view)), readBrowserCard)?.mine, [{ label: 'ご相談の内容', value: LONG }])
+  await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await words
 })

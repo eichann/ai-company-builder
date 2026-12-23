@@ -1,7 +1,7 @@
 import { appCardKind } from './app-card'
 import { DRAFT_BASIS_LIMITS, REPLY_CONTEXT_KINDS, type DraftBasisView } from '../../shared/core/reply-context'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
-import { ATTACHMENT_LIMITS, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, replySubject, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
+import { ATTACHMENT_LIMITS, isAttachmentOrigin, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, replySubject, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
 import { SOURCE_KINDS }
  from '../../shared/core/source-slots'
 import { mailToAiText } from '../../shared/core/outbound-words'
@@ -111,6 +111,8 @@ export const MAIL_WORDS = {
   attachmentGone: '保存の期間を過ぎたため、サーバーから消しました',
   attachmentsConfirm: '付いているファイルも、このまま送ります。中身は「開いて確かめる」で見られます。',
   attachmentOpened: 'ファイルを開きました。',
+  /** A file from a folder only some members read; never the folder's name. */
+  attachmentOrigin: { private: '限られた人だけが見られる資料です', unknown: '限られた資料かどうか確かめられませんでした' },
   alreadySentOpen: '開く',
   alreadySentAsk: '送る前に、先に送られたメールを確かめてください。それでも送るときは、理由をひとこと書いてください（経緯に残ります）。',
   /** The earlier mail is its parties' alone (当事者だけ): nothing to open, so nothing to check first. */
@@ -243,7 +245,9 @@ function readAttachments(v: unknown): MailAttachmentView[] {
       || typeof a.sha256 !== 'string' || !SHA256_HEX_RE.test(a.sha256)) return []
     const gone = a.bytesDeleted === true
     const why = gone && typeof a.bytesDeletedText === 'string' && a.bytesDeletedText.length > 0 && a.bytesDeletedText.length <= 200 ? a.bytesDeletedText : null
-    out.push({ name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: gone, ...(why ? { bytesDeletedText: why } : {}) })
+    out.push({ name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: gone, ...(why ? { bytesDeletedText: why } : {}),
+      // A mark this app does not know is read as 「確かめられませんでした」, never as nothing.
+      ...(a.origin === undefined ? {} : { origin: isAttachmentOrigin(a.origin) ? a.origin : 'unknown' as const }) })
   }
   return out
 }

@@ -38,7 +38,7 @@ import { slackSchema } from './schema/slack'
 import { migrateSheetCopies, sheetCopySchema } from './schema/sheet-copies'
 import { migrateOkWaivers, okWaiverSchema } from './schema/ok-waivers'
 import { webhookSchema } from './schema/webhooks'
-import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
+import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutPrivateSource, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
 // lane A ▲
 // lane B ▼
 import { identitySchema, migrateIdentityMemberMarked, migrateIdentityProposalMembersSeen } from './schema/identities'
@@ -55,7 +55,7 @@ import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
 import { browserRecordingSchema } from './schema/browser-recordings'
 import { browserSkillDraftSchema } from './schema/browser-skill-drafts'
 import { browserSkillRequestSchema } from './schema/browser-skill-requests'
-import { browserSkillSchema } from './schema/browser-skills'
+import { browserSkillSchema, migrateBrowserSkillTextVersions } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
 import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
@@ -289,6 +289,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateBrowserRequests(conn)
   // 事前テスト: a run under test and its result (after the writes' and presses' tables: its triggers name them).
   migrateBrowserFrameTrials(conn)
+  // Who changed a Skill's steps and what each member saw (services/browser-skills.ts): additive columns and tables.
+  migrateBrowserSkillTextVersions(conn)
   migrateBrowserRunWriteSiteRefused(conn)
   // Before the seeding below: it deletes stale manager rows per company.
   migrateRuleAndManagerCompanies(conn)
@@ -305,6 +307,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // Drive puts that updated a file ACB made (google-drive.md "Overwriting").
   migrateDrivePutUpdates(conn)
   migrateDrivePutDocFingerprints(conn)
+  migrateDrivePutPrivateSource(conn)
   // A files pick for linking offers every file type (google-drive.md "Linking any file").
   migrateDrivePickTicketPurpose(conn)
   // A put waiting for the member's press also for a new file of any kind (google-drive.md "Asking before a put").

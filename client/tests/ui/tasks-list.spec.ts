@@ -315,6 +315,19 @@ test('a kind only found by name: the chooser and the one line say so, and the na
   expectNoPageErrors(state)
 })
 
+test('the likely 案件 are offered before anything is typed; one press on one links it', async ({ page }) => {
+  const state = await openPreview(page, 'tasks-list', { byname: '1', likely: '1' })
+  const mine = page.getByRole('region', { name: 'このあと' })
+  await mine.getByTestId('task-row').filter({ hasText: 'C社 打ち合わせ' }).getByRole('button', { name: '案件を選ぶ', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'どの案件の会議ですか？' })
+  await expect(dialog).toContainText('この会議に近いもの')
+  await expect(dialog).toContainText('ほかの案件は、名前で探すと出ます')
+  await expect(page.locator('#acted')).toHaveText('')
+  await dialog.getByRole('button', { name: /株式会社サンプル 追加の相談/ }).click()
+  await expect(page.locator('#acted')).toHaveText('meeting-00aa11:bundle deal-c00010')
+  expectNoPageErrors(state)
+})
+
 test('「『…』の会議ですか？」: はい links the suggested まとまり; ちがう／選ぶ opens the chooser instead', async ({ page }) => {
   const state = await openPreview(page, 'tasks-list')
   const row = page.getByRole('region', { name: 'このあと' }).getByTestId('task-row').filter({ hasText: 'E社 打ち合わせ' })

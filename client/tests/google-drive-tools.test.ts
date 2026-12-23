@@ -544,3 +544,63 @@ test('a local file check on its own: a missing file, a folder', () => {
   const ok = readLocalFileForDrive(path.join(root, '営業部', 'ご提案.pdf'), root, deps)
   assert.ok('bytes' in ok && ok.kind === 'pdf' && ok.name === 'ご提案.pdf')
 })
+
+test('a copy to attach comes with the member\'s session, its bytes decoded; the server\'s refusals become the browser feature\'s plain reasons', async () => {
+  const answers: Array<[number, unknown]> = []
+  const seen: Array<{ url: string; body: string; cookie: string }> = []
+  const fetch = (async (url: string, init: RequestInit) => {
+    seen.push({ url, body: String(init.body), cookie: String((init.headers as Record<string, string>).Cookie) })
+    const [status, body] = answers.shift()!
+    return new Response(JSON.stringify(body), { status })
+  }) as unknown as typeof globalThis.fetch
+  const { p } = picking({ fetch, seen: [] } as never, { fetch })
+  answers.push([200, { data: { name: '見積.pdf', mimeType: 'application/pdf', modifiedTime: null, sha256: 'a'.repeat(64), bytesBase64: PDF.toString('base64'), from: 'Google Drive' } }])
+  const ok = await p.attachCopy('co', DOC)
+  assert.ok(ok.ok)
+  assert.deepEqual(Buffer.from(ok.copy.bytes), PDF)
+  assert.equal(ok.copy.from, 'Google Drive')
+  assert.equal(seen[0].url, 'https://acb.example.jp/api/companies/co/me/google/drive/attach-copy')
+  assert.equal(seen[0].body, JSON.stringify({ fileId: DOC }))
+  assert.equal(seen[0].cookie, SESSION)
+  for (const [code, why] of [['DRIVE_NOT_PICKED', 'not-picked'], ['DRIVE_ATTACH_BUSY', 'busy'], ['DRIVE_TYPE_NOT_ATTACHABLE', 'not-attachable'], ['DRIVE_NO_ACCESS', 'gone'], ['ACB_STOPPED', 'stopped'], ['DRIVE_FILE_TOO_LARGE', 'too-large'], ['DRIVE_FILE_CHANGED', 'moved'], ['GOOGLE_CONSENT_NEEDED', 'unavailable'], ['GOOGLE_UNAVAILABLE', 'failed'], ['SOMETHING_NEW', 'failed']] as const) {
+    answers.push([403, { error: 'x', code }])
+    assert.deepEqual(await p.attachCopy('co', DOC), { ok: false, why }, code)
+  }
+  // A server from before the route: told as such, not as a passing fault.
+  for (const body of [{ error: 'Not found', code: 'NOT_FOUND' }, { error: 'Not found' }]) {
+    answers.push([404, body])
+    assert.deepEqual(await p.attachCopy('co', DOC), { ok: false, why: 'not-supported' })
+  }
+  // An answer without its bytes: not a copy.
+  answers.push([200, { data: { name: '見積.pdf' } }])
+  assert.deepEqual(await p.attachCopy('co', DOC), { ok: false, why: 'failed' })
+  // The origin and the listed names are passed on as given (an older server sends neither).
+  answers.push([200, { data: { name: '見積.pdf', mimeType: 'application/pdf', modifiedTime: null, sha256: 'a'.repeat(64), bytesBase64: PDF.toString('base64'), from: 'Google Drive', origin: 'private', knownNames: ['2026/12 見積'] } }])
+  const withOrigin = await p.attachCopy('co', DOC)
+  assert.ok(withOrigin.ok && withOrigin.copy.origin === 'private' && withOrigin.copy.knownNames[0] === '2026/12 見積')
+})
+
+test('a copy to attach has its own time limit (not a short request\'s), and a stop is told as a stop', async () => {
+  // A server that never answers (a timer keeps the test alive, as a pending socket would).
+  const hang = (async (_url: string, init: RequestInit) => new Promise((_, reject) => {
+    const alive = setTimeout(() => reject(new Error('never')), 10_000)
+    init.signal?.addEventListener('abort', () => { clearTimeout(alive); reject(new Error('aborted')) })
+  })) as unknown as typeof globalThis.fetch
+  const { p } = picking({ fetch: hang, seen: [] } as never, { fetch: hang, requestTimeoutMs: 5, attachCopyTimeoutMs: 60 })
+  const began = Date.now()
+  assert.deepEqual(await p.attachCopy('co', DOC), { ok: false, why: 'copy-offline' })
+  assert.ok(Date.now() - began >= 50, 'not cut at the short request limit')
+  const stop = new AbortController()
+  setTimeout(() => stop.abort(), 5)
+  assert.deepEqual(await p.attachCopy('co', DOC, stop.signal), { ok: false, why: 'cancelled' })
+})
+
+test('files picked to attach to a browser write may be any type: the picker is asked for the link purpose', async () => {
+  const asked: unknown[] = []
+  const pick = picking(fakeServer('act'))
+  pick.p.pick = (async (_c: string, _m: string, _s: unknown, o: unknown) => { asked.push(o); return { ok: false, reason: 'cancelled' } }) as never
+  const { t } = await tools('act', null, {}, pick)
+  await t.execute('drive_pick_files', { forAttach: true })
+  await t.execute('drive_pick_files', {})
+  assert.deepEqual(asked, [{ purpose: 'link' }, {}])
+})

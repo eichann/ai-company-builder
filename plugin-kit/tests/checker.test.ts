@@ -312,7 +312,7 @@ test('procedure-tool and waiting-states: a version folder is checked for them to
   assert.equal(warnings(r.findings, 'prior-on-action').length, 1, JSON.stringify(r.findings))
 })
 
-test('sheet-words: a choice copied into a company spreadsheet whose word is another option\'s word or value', () => {
+test('sheet-words: a choice copied into a company spreadsheet that two options show as the same word', () => {
   const sheet: [RegExp, string] = [/$/, '\nsheets:\n  forecast: { label: 係数表, type: deal, fields: [confidence] }\n']
   const of = (labels: string, withSheet = true) => variant({ ...(withSheet ? { 'plugin.yaml': [sheet] } : {}), 'types/deal.md': [[/(confidence: \{[^\n]*option_labels: \{)[^}]*/, `$1 ${labels} `]] })
   assert.deepEqual(warnings(of('a: 高, b: 中, c: 低').findings, 'sheet-words'), [])
@@ -320,7 +320,9 @@ test('sheet-words: a choice copied into a company spreadsheet whose word is anot
   assert.deepEqual(warnings(twice.findings, 'sheet-words').map(f => f.where), ['types/deal.md: fields.confidence'])
   assert.match(warnings(twice.findings, 'sheet-words')[0].message, /「a」と「b」/)
   assert.deepEqual(errors(twice.findings, 'package'), [])
-  assert.match(warnings(of('a: b, b: 中, c: 低').findings, 'sheet-words')[0].message, /「a」と「b」/)
+  // One option's word is another's value: told apart while that other has a word of its own, not when it is shown as its value.
+  assert.deepEqual(warnings(of('a: b, b: 中, c: 低').findings, 'sheet-words'), [])
+  assert.match(warnings(of('a: b, c: 低').findings, 'sheet-words')[0].message, /「a」と「b」/)
   // Not copied into a sheet: nothing to tell apart.
   assert.deepEqual(warnings(of('a: 高, b: 高, c: 低', false).findings, 'sheet-words'), [])
 })

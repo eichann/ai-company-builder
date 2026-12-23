@@ -310,6 +310,7 @@ export function browserSkillSource(deps: { companyData: CompanyDataSource; hasCo
         : []
       return {
         ...content, declarationChanged: before !== after, previousDeclaration: before === null ? null : declarationText(before),
+        previousFiles: versions.before === null ? null : `shelf:${versions.before}`,
         sameElsewhere: { paths: elsewhere, complete: true },
       }
     },
@@ -386,7 +387,9 @@ export function browserSkillSource(deps: { companyData: CompanyDataSource; hasCo
               sameElsewhere = { paths: [], complete: false }
             }
           }
-          out.push({ ...content, declarationChanged: before !== after, previousDeclaration, sameElsewhere })
+          // The folder right before this push: whose text the new version holds is carried from it (review of #1653).
+          const beforeTree = created ? null : await entryOf(git.repo, oldId, place.path, 'tree')
+          out.push({ ...content, declarationChanged: before !== after, previousDeclaration, previousFiles: beforeTree ? `git:${beforeTree}` : null, sameElsewhere })
         }
       }
       return out.slice(0, MAX_SKILLS)

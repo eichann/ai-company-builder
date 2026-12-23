@@ -3,7 +3,7 @@
 // Styling is kept to the existing tabs and cards (the visual pass comes later).
 import { useState, type ReactNode } from 'react'
 import { PuzzlePiece, X } from '@phosphor-icons/react'
-import type { BridgeUiOpenArgs, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
+import type { BridgeUiOpenInApp, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
 import type { PluginScreens } from '../../../../shared/plugin-screens'
 import { PLUGIN_SCREENS_OFFLINE_TEXT } from '../../../../shared/plugin-screens'
 import type { TaskListItem } from '../../../../shared/tasks'
@@ -13,7 +13,7 @@ import { PEEK_GROUP_LABELS, type FileActionSlot, type RecordSectionSlot } from '
 import { PluginCalmMessage, PluginFrame } from './PluginFrame'
 import { Dialog } from '../../../shared/ui/Dialog'
 
-type OpenFromPlugin = (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+type OpenFromPlugin = (target: BridgeUiOpenInApp) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
 
 /** ① A plugin's left tab: its `ui.tab.entry` in the frame, filling the panel. */
 export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, demoStandIns, port, at, above }: {
@@ -41,7 +41,7 @@ export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, de
       key={shown?.visit ?? 0}
       companyId={companyId} plugin={screen.plugin} entry={screen.tab.entry} title={screen.tab.label}
       context={shown ? { slot: 'tab', recordId: shown.recordId } : { slot: 'tab' }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
-      className="block h-full w-full border-0 bg-white dark:bg-zinc-900"
+      className="block h-full w-full border-0 bg-white"
     />
   )
   if (!above) return frame
@@ -106,7 +106,7 @@ export function PluginRecordSections({ companyId, recordId, sections, onOpen, fr
           <PluginFrame
             companyId={companyId} plugin={s.plugin} entry={s.entry} title={s.label}
             context={{ slot: 'record_section', recordId }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
-            className="block h-56 w-full rounded-md border border-gray-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+            className="block h-56 w-full rounded-md border border-gray-200 bg-white dark:border-zinc-800"
           />
         </section>
       ))}
@@ -137,7 +137,7 @@ export function PluginFileActionDialog({ companyId, action, companyPath, isFolde
         <PluginFrame
           companyId={companyId} plugin={action.plugin} entry={action.entry} title={action.label}
           context={{ slot: 'file_action', path: companyPath, isFolder }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
-          className="block min-h-0 w-full flex-1 border-0 bg-white dark:bg-zinc-900"
+          className="block min-h-0 w-full flex-1 border-0 bg-white"
         />
     </Dialog>
   )

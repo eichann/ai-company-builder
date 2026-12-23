@@ -118,6 +118,6 @@ export {
 } from './plugin-mapping'
 export { approverFor, closingFieldsOf, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy, notAuto } from './plugin-policies'
 export type { PolicyPlugin, WriteValues } from './plugin-policies'
-export { acbToExternal, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, type AcbValue, type ExternalProperties } from './plugin-values'
+export { acbToExternal, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, writeViews, type AcbValue, type ExternalProperties } from './plugin-values'
 export { companyExtensionConflicts, withCompanyChoices } from './plugin-type-upgrade'
 export { PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath } from './plugin-package-paths'

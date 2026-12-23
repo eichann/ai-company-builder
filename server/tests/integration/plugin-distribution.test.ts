@@ -279,6 +279,15 @@ describe('a sheet of a plugin says a choice in the company\'s own words (.acb/ty
     expect([known, 'hot'].map(v => sheetCell(v, now.words.fields.confidence))).toEqual([{ text: '会社の言い方' }, { text: '至急' }])
     expect(now.def).toEqual(before.def)
     expect(sheetShape(now.sheet, now.def)).toBe(sheetShape(before.sheet, before.def))
+
+    // A newer definition in force, whatever its source (a plugin put back to an older version), that leaves a word out:
+    // the screens show the value then, and so does the cell; the package's word is not brought back.
+    c.optionLabels = { hot: '特急' }
+    db.prepare('INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(WORDS, 'deal', 9, canonicalTypeJson({ ...extended.definition, version: 9 }), 'plugin', null, ts())
+    const [later] = services.plugins.sheetsFor(WORDS, 'deal') as Json[]
+    expect([known, 'hot'].map(v => sheetCell(v, later.words.fields.confidence))).toEqual([{ text: known }, { text: '特急' }])
+    expect(later.def).toEqual(before.def)
   })
 })
 

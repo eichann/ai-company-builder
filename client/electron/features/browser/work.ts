@@ -37,7 +37,7 @@ import type { BrowserTrialStop } from '../../../../shared/core/browser-trial'
 import type { BrowserPermitCheck } from '../../../../shared/core/browser-run-promise'
 import type { BrowserPreviewSurface } from '../../../shared/browser-runner'
 import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
-import type { BrowserWriteGetResult, BrowserWriteResultView, BrowserWriteView } from '../../../shared/browser-line-writes'
+import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteGetResult, type BrowserWriteResultView, type BrowserWriteView } from '../../../shared/browser-line-writes'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import { answerProblemOf, BROWSER_STOP_WORDS, browserStopScreen, createOperatorTrail, trailForCard, type BrowserStopNext, type BrowserStopScreen, type BrowserTrailRun, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
 import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
@@ -49,9 +49,9 @@ import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
 import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
-import { pressValueShowable, WORK_VALUE_ASK, workValueQuestion, type PressCardItem } from '../../../shared/browser-frame-writes'
+import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueNamed, workValueQuestion, type PressCardItem } from '../../../shared/browser-frame-writes'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
-import { browserPromiseState, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
+import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
@@ -108,7 +108,7 @@ export interface BrowserWorkDeps {
    * The files of one run that the person sends (design 「ブラウザの添付」 12-23; attach-files.ts), read from this company
    * folder. Absent: a request naming files is refused before anything opens.
    */
-  attachments?(companyId: string, companyRoot: string): RunAttachments
+  attachments?(companyId: string, companyRoot: string | null): RunAttachments
 }
 
 export interface BrowserWorkInput {
@@ -141,6 +141,11 @@ export interface BrowserWorkInput {
    */
   files?: readonly string[]
   /**
+   * Files the person picked in a connected service, by their id there (numbered after `files`): a copy each, made by the
+   * server with the person's own permission, at the start; offered and sent like `files`.
+   */
+  picked?: readonly string[]
+  /**
    * 事前テスト (design memo 「段14」): run the Skill like the real thing up to the first write that fits a frame, and send
    * nothing — the server judges that write as a permit would and keeps the result. Only with a Skill.
    */
@@ -169,6 +174,8 @@ interface Entry {
   host: string
   phase: BrowserWriteView['phase']
   values: WorkPlanValue[]
+  /** The member's own values the work may type (whole), for the card. */
+  mine: Array<{ label: string; value: string }>
   sentences: string[]
   planHash: string | null
   /** The server's one-time approval value: never in a view, a tool's answer or a log. */
@@ -375,17 +382,24 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     deps.onWaiting?.(e.companyId)
   }
 
+  /** A preview value given as the member's value N (`<<値N>>`) is shown as which of theirs it is, never as the number. */
+  const ownValueShown = (value: string, mine: ReadonlyArray<{ label: string; value: string }>): string => {
+    const named = workValueNamed(value, mine)
+    return 'text' in named && named.text !== value ? BROWSER_WRITE_CARD_WORDS.ownValueRef(mine.find(m => m.value === named.text)?.label ?? '') : value
+  }
+
   function viewOf(e: Entry): BrowserWriteView {
     // A write in doubt: ［済んでいた］［されていなかった］ from its time (the server decides at the press).
     const result = e.result && e.inDoubt
       ? { ...e.result, confirm: { from: e.inDoubt.from, canNow: e.inDoubt.from === null || now() >= Date.parse(e.inDoubt.from) } }
       : e.result
     return {
-      title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: v.value, needsConfirm: false, confirmed: false })),
+      title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: ownValueShown(v.value, e.mine), needsConfirm: false, confirmed: false })),
       sentences: [...e.sentences], card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
       result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
       ...(e.ask ? { ask: { line: e.ask.line, items: [...e.ask.items] } } : {}),
       ...(e.press ? { press: { seq: e.press.seq, line: e.press.line, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
+      ...(e.mine.length > 0 ? { mine: e.mine.map(v => ({ ...v })) } : {}),
     }
   }
 
@@ -565,11 +579,18 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         history.push({ do: 'attach', ref: answer.ref, ...(put.ok ? { outcome: 'ok' as const } : put.why === 'moved' ? { outcome: 'refused' as const, why: 'moved' as const } : { outcome: 'failed' as const }) })
         continue
       }
-      const action: BrowserBrowseAction = answer
+      // The person's value by its number (`<<値N>>`): typed exactly as they gave it — any length, its line breaks too.
+      // A number among other text, or one with no value, types nothing (the operator reads why in its history).
+      const typed = answer.do === 'type' ? workValueNamed(answer.text, o.person.values) : undefined
+      if (typed && 'refused' in typed) {
+        history.push({ do: 'type', ...('ref' in answer && typeof answer.ref === 'number' ? { ref: answer.ref } : {}), outcome: 'refused', why: typed.refused })
+        continue
+      }
+      const action: BrowserBrowseAction = answer.do === 'type' && typed ? { ...answer, text: typed.text } : answer
       // A file's label is never typed into the site, nor sent in an address it goes to (the person asked for their values,
       // not the app's words for a file); the card says the app held it back.
       if (o.typesLabel && ((action.do === 'type' && o.typesLabel(action.text)) || (action.do === 'go' && o.typesLabel(decodedPath(action.path))))) {
-        history.push({ do: action.do, ...('ref' in action ? { ref: action.ref } : {}), outcome: 'refused', why: 'label' })
+        history.push({ do: action.do, ...('ref' in action && typeof action.ref === 'number' ? { ref: action.ref } : {}), outcome: 'refused', why: 'label' })
         o.trail.labelHeld()
         continue
       }
@@ -776,12 +797,19 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     try {
       const resolved = await operator.resolve(deps.cliPath(), deps.parentEnv())
       if (!resolved.ok) return said(W.noOperator)
-      if (input.files && input.files.length > 0) {
-        if (!input.companyRoot || !deps.attachments) return said(W.attachUnavailable)
+      const files = input.files ?? []
+      const picked = input.picked ?? []
+      if (files.length + picked.length > 0) {
+        if ((files.length > 0 && !input.companyRoot) || !deps.attachments) return said(W.attachUnavailable)
         runFiles = deps.attachments(companyId, input.companyRoot)
-        for (const [i, f] of input.files.entries()) {
+        for (const [i, f] of files.entries()) {
           const p = await runFiles.prepare(f)
           if (!p.ok) return said(W.attachRefused(i + 1, p.why))
+          prepared.push(p.prepared)
+        }
+        for (const [i, id] of picked.entries()) {
+          const p = await runFiles.preparePicked(id, cut.signal)
+          if (!p.ok) return said(W.attachPickedRefused(i + 1, p.why))
           prepared.push(p.prepared)
         }
       }
@@ -789,7 +817,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // What the consultation AI wrote for it: the request, the person's limits and the headings to read. Never the person's
       // values: they are what reaches the site, exactly as asked (the person sees them on the card and presses that write);
       // and the operator never types a label (`typesLabel`), so a label is never a value either.
-      const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file), privateFolders: p.privateFolders }))
+      const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file), privateFolders: p.privateFolders, ...(p.alsoWords ? { alsoWords: p.alsoWords } : {}), ...(p.alsoTitles ? { alsoTitles: p.alsoTitles } : {}) }))
       const hide = (t: string) => (labelled.length > 0 ? withFileLabels(t, labelled) : t)
       const personValues = (input.values ?? []).map(v => v.value)
       const labelCheck = { files: labelled.length, hidFolder: labelled.some(l => l.privateFolders.length > 0), values: personValues }
@@ -835,7 +863,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const doubts = run.doubts ?? []
         if (doubts.length === 0) return null
         const e: Entry = {
-          userId, companyId, runId: run.runId, host, phase: 'preparing', values: [],
+          userId, companyId, runId: run.runId, host, phase: 'preparing', values: [], mine: [],
           sentences: workPlanSentences({ summary, affects: '', frames: workFrames(run.frames) }),
           planHash: null, approvalToken: null, card: null, readAt: null, message: null, result: null, decide: null,
           inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: [], next: null, screen: null,
@@ -894,7 +922,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           const failed = frameRun
           if (!entry) {
             entry = {
-              userId, companyId, runId: failed.runId, host, phase: 'failed', values: [], sentences: workPlanSentences({ summary: input.task, affects: '', frames: workFrames(failed.frames) }),
+              userId, companyId, runId: failed.runId, host, phase: 'failed', values: [], mine: [], sentences: workPlanSentences({ summary: input.task, affects: '', frames: workFrames(failed.frames) }),
               planHash: null, approvalToken: null, card: null, readAt: null, message: null, result: null, decide: null,
               inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: [], next: null, screen: null,
             }
@@ -969,7 +997,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const run = frameRun as BrowserFrameRunStart
       entry = {
-        userId, companyId, runId: run.runId, host, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [],
+        userId, companyId, runId: run.runId, host, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], mine: (input.values ?? []).map(v => ({ label: v.label, value: v.value })),
         sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : input.task, affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) })],
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
         inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null,
@@ -982,10 +1010,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // preview's values this card shows them (only when there is a card: a pre-approved Skill's run has no preview, so
       // nothing read from the screen is promised), a stopped card's answer it continues. Digests under this run's own key.
       const runKey = randomBytes(32)
-      const digest = (v: string) => `hmac:${createHmac('sha256', runKey).update(v.normalize('NFC'), 'utf8').digest('hex')}`
+      const digest = (v: string) => `hmac:${createHmac('sha256', runKey).update(browserPromiseValueKey(v), 'utf8').digest('hex')}`
       const built = buildBrowserRunPromise({
         // A plan exists only from a preview, which runs only for a run with a card: a pre-approved run promises nothing read.
-        frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? plan.values : null, decisions: decided ? ['proceed'] : [], digest,
+        frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? workPlanPromiseValues(plan.values, input.values ?? []) : null, decisions: decided ? ['proceed'] : [], digest,
       })
       let promised: BrowserRunPromiseInput | null = null
       /** When the work's operator run stops operating (its deadline, set once it started). */

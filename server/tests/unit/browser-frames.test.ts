@@ -502,29 +502,54 @@ describe('frames: a run of free operation', () => {
     expect(value(await frames.start(alice, { skill: SKILL }, PC))).toMatchObject({ state: 'open', approval: 'pre_approved', needsApproval: false })
   })
 
-  it('a pre-approved Skill whose text changed needs the card once; seen with the server\'s own files', async () => {
+  it('a pre-approved Skill whose text an owner changed runs with no card (owner decision 2026-12-23)', async () => {
     put(yaml)
     await approveSkill('pre_approved')
-    put(yaml, 'v2') // only the steps' text moved
+    put(yaml, 'v2') // only the steps' text moved, landed by an owner
+    sqliteCompanyData(conn).forCompany(CO).browserSkills.noteTextEditor(SKILL_P, store[CO][SKILL_P].files, { userId: owner.userId, byAdmin: true, at: iso(now), textOf: 'admins' })
+    const run = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(run).toMatchObject({ state: 'open', needsApproval: false })
+    // Still told to owners / admins.
+    expect(value(await skills.approvedFrames(alice, SKILL))).toMatchObject({ textChanged: true, needsRunCard: false })
+    value(frames.end(alice, run.runId))
+  })
+
+  it('a text somebody else changed on a Skill that leaves values open: each member\'s card once, the press theirs alone', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    put(yaml, 'v2') // nobody known landed it: somebody else
+    const first = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(first).toMatchObject({ state: 'waiting', needsApproval: true })
+    value(await approve(alice, first))
+    value(frames.end(alice, first.runId))
+    // Alice pressed it: her next run opens at once; Bob's press is still his own to make.
+    expect(value(await frames.start(alice, { skill: SKILL }, PC))).toMatchObject({ state: 'open', needsApproval: false })
+    expect(value(await skills.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
+  })
+
+  it('a per-run Skill\'s card is seen with the server\'s own files', async () => {
+    put(yaml)
+    await approveSkill('per_run')
+    put(yaml, 'v2')
     const first = value(await frames.start(alice, { skill: SKILL }, PC))
     expect(first.state).toBe('waiting')
     // The approval names nothing but the plan's hash: a `files` from the request is refused.
     expect(code(await frames.approve(alice, first.runId, { planHash: first.planHash, approvalToken: first.approvalToken, files: 'git:0000' }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
     value(await approve(alice, first))
-    expect(value(await skills.approvedFrames(alice, SKILL))).toMatchObject({ textChanged: false, needsRunCard: false })
+    // A run's press never stands for the approval: owners / admins see the text as changed until they approve again.
+    expect(value(await skills.approvedFrames(alice, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
     value(frames.end(alice, first.runId))
-    expect(value(await frames.start(alice, { skill: SKILL }, PC)).state).toBe('open')
   })
 
   it('a text changed again while the card was up: the approval ends the run and marks nothing seen', async () => {
     put(yaml)
-    await approveSkill('pre_approved')
+    await approveSkill('per_run')
     put(yaml, 'v2')
     const run = value(await frames.start(alice, { skill: SKILL }, PC))
     put(yaml, 'v3')
     expect(code(await approve(alice, run))).toBe('BROWSER_SKILL_CHANGED')
     expect(value(frames.get(alice, run.runId)).state).toBe('ended')
-    expect(value(await skills.approvedFrames(alice, SKILL)).needsRunCard).toBe(true)
+    expect(value(await skills.approvedFrames(alice, SKILL)).textChanged).toBe(true)
   })
 
   it('another member\'s or company\'s run is not found', async () => {
@@ -2329,16 +2354,15 @@ describe('事前テスト: a run under test writes nothing, and its first fittin
     expect(value(frames.get(alice, real.runId)).endReason).toBe('ended')
   })
 
-  it('a test does not count as the card shown: a changed text still shows the real run its card', async () => {
+  it('a test does not count as the card shown: a changed text stays told to owners / admins after it', async () => {
     put(yaml)
-    await approveSkill('pre_approved')
+    await approveSkill('per_run')
     put(yaml, 'v2')
     const t = await startTrial()
     expect(t.state).toBe('waiting')
     value(await approve(alice, t))
-    expect(value(await skills.approvedFrames(alice, SKILL))).toMatchObject({ needsRunCard: true })
+    expect(value(await skills.approvedFrames(alice, SKILL))).toMatchObject({ textChanged: true })
     value(frames.end(alice, t.runId))
-    expect(value(await frames.start(alice, { skill: SKILL }, PC)).state).toBe('waiting')
   })
 
   it('a confirm: person frame needs no press here: the result names its card\'s headings, and a press is refused', async () => {

@@ -24,7 +24,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import {
-  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen,
+  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, writeViews,
   mappingPlaceProblems, newMappingProblems, parsePluginManifest, parsePluginMapping, pluginAvailableTo, typeNameLayerProblem, validatePluginPackage,
   type AcbValue, type PluginMapping, type PluginPackage,
 } from '../../../shared/core/plugins'
@@ -180,6 +180,16 @@ describe('operations that reach people outside the company are never automatic',
     expect(effectiveFieldPolicy(p, p.mapping, 'update_deal', 'next_step')).toBe('auto')
     expect(effectiveFieldPolicy({ ...p, manifest }, p.mapping, 'update_deal', 'next_step')).toBe('prior')
     expect(effectiveOperationPolicy(manifest, 'add_note')).toBe('prior')
+  })
+
+  it('a write is judged as asked and as read back: a field read from a property written changes too (the card and the send read this one copy)', () => {
+    const p = crm()
+    const fields = p.mapping.objects.deal.fields
+    // Two fields from one outside property: writing one changes the other once the outside is read back.
+    const mapping = { ...p.mapping, objects: { ...p.mapping.objects, deal: { ...p.mapping.objects.deal, fields: { ...fields, title: { ...fields.title, from: 'next_step' } } } } }
+    const [asked, readBack] = writeViews(p, mapping, 'deal', { next_step: '見積を送る' }, { next_step: '見積を送る' })
+    expect(asked).toEqual({ next_step: '見積を送る' })
+    expect(readBack).toMatchObject({ next_step: '見積を送る', title: '見積を送る' })
   })
 
   it('a field the mapping does not write is off; the company overrides the default', () => {

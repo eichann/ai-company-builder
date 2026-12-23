@@ -226,6 +226,8 @@ test('a new deal with similar ones: the approver first says whether it is the sa
   await expect(similar).toContainText('研修導入（検証A社）')
   await expect(similar).toContainText('提案・担当 佐藤さん・更新 2026年10月30日・同じ相手')
   await expect(similar).toContainText('名前が似ています')
+  // Always under the list: what the approver cannot read is left out.
+  await expect(card.getByText('あなたが見られない記録は、ここには出ません。')).toBeVisible()
   await card.getByRole('textbox').fill('新しい研修の相談のため')
   // Not before choosing: approving a possible duplicate is one click away from a second deal.
   await expect(card.getByRole('button', { name: '承認する', exact: true })).toBeDisabled()

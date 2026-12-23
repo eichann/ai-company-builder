@@ -18,7 +18,7 @@ import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
 import { browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { isSensitiveFieldName } from '../../shared/core/browser-recording'
-import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
+import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserValueText, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
 import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardCheck, type BrowserCardRow, type BrowserCardSection, type BrowserCardValue } from '../../shared/core/browser-card'
 import type { BrowserFrameView } from '../../shared/types/browser-frames'
@@ -62,7 +62,10 @@ export const BROWSER_WORK_LIMITS = Object.freeze({
   saidChars: 300,
   personValues: 16,
   personLabel: 40,
-  personValue: 200,
+  /** One value may be long and hold line breaks (a form's text area); the operator types it by number (`<<値N>>`). */
+  personValue: 5000,
+  /** All the person's values together (each step's material carries them). */
+  personValuesChars: 10_000,
   /**
    * After the operator's press, typing or choice: how long main still watches for a write the page's script makes a
    * moment later, before the next look at the page (one value for every site; then every held write is waited for).
@@ -150,12 +153,16 @@ const formFields = (text: string): Map<string, string[]> => {
   return out
 }
 
-/** A JSON body's top-level fields as text; not an object → no field (its `_method` cannot ride in it either). */
+/**
+ * A JSON body's top-level fields as text, or null when it is not one object: a list (`[{"title":…}]`), a string, a number
+ * or `null` carries what it sends without any field name, so no frame, promise or card could say what goes — it was read
+ * as "no field" before and passed every field check (review of #1652). Refused as unreadable, never sent.
+ */
 function jsonFields(text: string): Map<string, string[]> | null {
   let v: unknown
   try { v = JSON.parse(text) } catch { return null }
   const out = new Map<string, string[]>()
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return out
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
     out.set(k, [typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : x === null ? '' : '\u0000'])
   }
@@ -288,20 +295,24 @@ export function pressMoneyText(value: string): string {
 
 /**
  * A value the card could not show as it is sent: a nested JSON value (read as `\u0000`) or a character that is invisible
- * or turns text around (control, zero-width, bidirectional). A line break and a tab are shown as they are.
+ * or turns text around (control, zero-width, soft hyphen, word joiner, bidirectional marks, the line and paragraph
+ * separators that look like no break). A line break and a tab are shown as they are. The zero-width joiner is the one
+ * exception, and only inside an emoji sequence (👩‍💻), where it is what the emoji is (`PRESS_ZWJ_BAD_RE`).
  */
 // eslint-disable-next-line no-control-regex -- the point is to find control characters
-const PRESS_VALUE_BAD_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
+const PRESS_VALUE_BAD_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200c\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/
+/** A zero-width joiner not between two parts of an emoji (an emoji, its variation selector or skin tone, then another emoji). */
+const PRESS_ZWJ_BAD_RE = /(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f?)\u200d|\u200d(?!\p{Extended_Pictographic})/u
 
-/** Whether the card can show this text as it is (none of `PRESS_VALUE_BAD_RE`): a file's name on the card, too. */
-export const pressValueShowable = (value: string): boolean => !PRESS_VALUE_BAD_RE.test(value)
+/** Whether the card can show this text as it is (`PRESS_VALUE_BAD_RE`, `PRESS_ZWJ_BAD_RE`): a file's name on the card, too. */
+export const pressValueShowable = (value: string): boolean => !PRESS_VALUE_BAD_RE.test(value) && !PRESS_ZWJ_BAD_RE.test(value)
 
 /**
  * What the person's card shows of a held write to a `confirm: person` frame: the address's open parts (which record it
  * writes to), then every body field it carries that is bound or shown, in the order the page sent them, with the value as
  * sent (several values joined; an empty one said so). Fixed fields (the Skill's own) and the frameworks' anti-forgery
  * fields are left out; a field nobody can explain never gets here (the promise refused it first). Null when a value
- * cannot be shown as it is sent (`PRESS_VALUE_BAD_RE`): such a write is refused, never pressed.
+ * cannot be shown as it is sent (`pressValueShowable`): such a write is refused, never pressed.
  */
 export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'money'>, shape: HeldWriteShape): PressCardItem[] | null {
   const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
@@ -311,14 +322,16 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
   for (const i of browserOpenSegments(frame.path)) {
     let seg = segments[i] ?? ''
     try { seg = decodeURIComponent(seg) } catch { /* shown as sent */ }
-    if (PRESS_VALUE_BAD_RE.test(seg)) return null
+    if (!pressValueShowable(seg)) return null
     items.push({ label: BROWSER_WORK_CARD_WORDS.pressTarget, value: seg, byAi: true })
   }
-  for (const [k, values] of shape.fields) {
+  for (const [k, sent] of shape.fields) {
     const bound = own(frame.bind, k)
     if (!bound && !own(frame.show, k)) continue
+    // A text area's line breaks, as a form sends them (`\r\n`), shown as the line breaks they are.
+    const values = sent.map(browserValueText)
     const label = bound ? (frame.bind as Record<string, string>)[k] : (frame.show as Record<string, string>)[k]
-    if (values.some(v => PRESS_VALUE_BAD_RE.test(v))) return null
+    if (!values.every(pressValueShowable)) return null
     const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
     items.push({ label, value: shown.every(v => v === '') ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound, ...(money.has(k) ? { money: true } : {}) })
   }
@@ -496,7 +509,8 @@ export function readBackLanded(sent: Readonly<Record<string, string>> | null, be
     const x = o[k]
     return typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : null
   }
-  return fields.every(([k, v]) => plain(now, k) === v) && fields.some(([k, v]) => { const b = plain(was, k); return b !== null && b !== v })
+  const same = (x: string | null, v: string) => x !== null && browserValueText(x) === browserValueText(v)
+  return fields.every(([k, v]) => same(plain(now, k), v)) && fields.some(([k, v]) => { const b = plain(was, k); return b !== null && !same(b, v) })
 }
 /**
  * "Sent is not done": a refused write is known **not saved** only when its own address, read right before it and again
@@ -535,7 +549,11 @@ export function sentBodyWhole(shape: HeldWriteShape): boolean {
   return true
 }
 
-/** A page's JSON object as the card's rows: its top-level plain values (a list of plain values joined), at most 30. Null: not a JSON object. */
+/**
+ * A page's JSON object as the card's rows: its top-level plain values (a list of plain values joined), at most 30, each
+ * **whole** (review of #1651: an 800-character text cut here read as differing from what was sent, inviting a second send).
+ * The card cuts a value for display only (`afterReadSection`). Null: not a JSON object.
+ */
 export function topFields(answerText: string): Array<[string, string]> | null {
   let v: unknown
   try { v = JSON.parse(answerText) } catch { return null }
@@ -548,14 +566,15 @@ export function topFields(answerText: string): Array<[string, string]> | null {
       : typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean' ? String(x)
         : Array.isArray(x) && x.every(e => e === null || ['string', 'number', 'boolean'].includes(typeof e)) ? (x.length ? x.map(String).join('、') : 'なし')
           : '（入れ子の値）'
-    out.push([k.slice(0, 60), text.slice(0, L.afterValue)])
+    out.push([k.slice(0, 60), text])
   }
   return out
 }
 
 // ── The operator: its answers and what it is shown ──────────────────────────────────────────────────────────────────
 
-export interface WorkPlanValue { label: string; value: string }
+/** A key value the preview read; `shortened`: the operator's text was longer or held control characters, so `value` is not it whole. */
+export interface WorkPlanValue { label: string; value: string; shortened?: true }
 export interface WorkCheck { item: string; before: string | null; after: string; compared: string | null; ok: boolean }
 
 export type WorkAnswer =
@@ -645,7 +664,7 @@ export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapsh
       const label = cut(x.label, L.valueLabel)
       const value = cut(x.value, L.value)
       if (!label || label.trim() === '' || value === null) return { problem: 'plan-value' }
-      values.push({ label, value })
+      values.push({ label, value, ...(value !== x.value ? { shortened: true as const } : {}) })
     }
     let writes: AdhocPlanWrite[] | null = null
     if (ctx.adhoc) {
@@ -718,7 +737,53 @@ const WORK_STOP_LINE = '{"do":"stop","why":"need-login|need-person|not-found|blo
  * the preview's card; an ad-hoc task's request. The consultation AI's own additions are not in the material at all when a
  * Skill is used (`workMaterial`), so no line has to rank them.
  */
-const WORK_SOURCE_LINE = (work: boolean) => `することと入れる値は person（本人の言葉）・steps（会社の Skill の手順）・${work ? 'plan（承認された下見の計画。null は下見なし）・' : ''}request（頼み）のとおりに、記号もそのまま。person.said の禁止・制約は steps より先に守る。`
+const WORK_SOURCE_LINE = (work: boolean) => `することと入れる値は person（本人の言葉）・steps（会社の Skill の手順）・${work ? 'plan（承認された下見の計画。null は下見なし）・' : ''}request（頼み）のとおりに、記号もそのまま。person.said の禁止・制約は steps より先に守る。${WORK_VALUE_LINE}`
+/** How a person's value goes in whole (`workValueNamed`): any length, its line breaks too. */
+const WORK_VALUE_LINE = 'person.values の値を入力するときは、入れる文字を "<<値N>>"（N はその number）とだけ書くと、その値がそのまま入る。長い値・改行のある値はかならずこの書き方で。'
+
+/** `<<値N>>`: the whole text names the person's value N. */
+const WORK_VALUE_MARK_RE = /^<<値(\d{1,2})>>$/
+/** Anything shaped like a value's number (`<<値N>>`, spaced or not), anywhere in the text. */
+const WORK_VALUE_MARK_ANYWHERE_RE = /<<\s*値\s*\d*\s*>>/
+/** Why the app typed nothing for a `type` that named a value: none with that number, or a number among other text. */
+export type WorkValueRefusal = 'no-value' | 'value-mixed'
+/**
+ * The text to type for an operator's `type`: the person's value N exactly as they gave it when the whole text (NFKC) is
+ * `<<値N>>` (any length, its line breaks too: it never passes through the operator's own words). Refused — nothing typed —
+ * when there is no value N, or when the text holds that shape among other text (「件名：<<値1>>」, a trailing space,
+ * `<<値 1>>`): it would reach the site as those letters (review of #1651). A text that is one of the person's own values
+ * as they gave it is typed as it is, whatever it looks like. Any other text: as written.
+ */
+export function workValueNamed(text: string, values: ReadonlyArray<{ value: string }>): { text: string } | { refused: WorkValueRefusal } {
+  const plain = text.normalize('NFKC')
+  const m = WORK_VALUE_MARK_RE.exec(plain)
+  if (m) {
+    const v = values[Number(m[1]) - 1]
+    return v ? { text: v.value } : { refused: 'no-value' }
+  }
+  if (!WORK_VALUE_MARK_ANYWHERE_RE.test(plain)) return { text }
+  return values.some(v => browserValueText(v.value) === browserValueText(text)) ? { text } : { refused: 'value-mixed' }
+}
+/** What the operator reads in its history for a refused value (`WorkValueRefusal`): what happened, what to do instead. */
+export const WORK_VALUE_NOT_TYPED: Readonly<Record<WorkValueRefusal, string>> = Object.freeze({
+  'no-value': '入力しませんでした：その番号の値は person.values にありません。person.values の number を確かめて、"<<値N>>" だけを書いてください。',
+  'value-mixed': '入力しませんでした："<<値N>>" はほかの文字と混ぜられません（前後の空白や、値と数字の間の空白も不可）。値をそのまま入れるときは "<<値N>>" だけを書き、ほかの文字は別の入力にしてください。',
+})
+/**
+ * The preview's values the run may promise (agent-browser.md "The run's promise"): a value written as a person's number
+ * (`<<値N>>`) is that person's value as they gave it; a value the card showed shortened, or a number naming nothing, is not
+ * promised — a write carrying it is asked about on the card (［書いてよい］) instead (review of #1651: a cut value promised
+ * would refuse the right write, or let a write of the cut text pass).
+ */
+export function workPlanPromiseValues(values: readonly WorkPlanValue[], person: ReadonlyArray<{ value: string }>): Array<{ label: string; value: string }> {
+  const out: Array<{ label: string; value: string }> = []
+  for (const v of values) {
+    if (v.shortened) continue
+    const named = workValueNamed(v.value, person)
+    if ('text' in named) out.push({ label: v.label, value: named.text })
+  }
+  return out
+}
 /** When the operator may stop: these only (incident 2026-11-27: four stops, half of them on words the prompt itself gave). */
 const WORK_STOP_WHEN = (work: boolean) => `stop は、ログインが要る（need-login）、頼まれたものがない（not-found）、${work ? 'writes に「分からない」（blocked）、' : ''}どこにも答えのない分かれ道（need-person。question は「はい」で進められる問い）のときだけ。person.said と steps がぶつかるときは、書く前に一度だけ need-person で聞く。ほかは手順に沿って進める。`
 const commonLines = (screen: readonly string[]) => [OPERATOR_OUTSIDE_LINE, ...screen, OPERATOR_REASON_LINE]
@@ -881,7 +946,7 @@ export function workMaterial(input: {
   return {
     phase: input.phase,
     person: {
-      said: [...input.person.said], values: input.person.values.map(v => ({ label: v.label, value: v.value })),
+      said: [...input.person.said], values: input.person.values.map((v, i) => ({ number: i + 1, label: v.label, value: v.value })),
       ...(input.person.decided && input.person.decided.length > 0 ? { decided: input.person.decided.map(d => ({ question: o(d.question), answer: DECIDED_WORDS[d.answer] })) } : {}),
     },
     steps: input.steps === null || input.steps === '' ? null : input.steps,
@@ -902,8 +967,8 @@ export function workMaterial(input: {
       ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
       ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
     },
-    history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'label'
-      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'label' ? WORK_LABEL_NOT_TYPED : WORK_NOT_PRESSED_WHILE_SENDING }
+    history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'label' || h.why === 'no-value' || h.why === 'value-mixed'
+      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'label' ? WORK_LABEL_NOT_TYPED : h.why === 'sending' ? WORK_NOT_PRESSED_WHILE_SENDING : WORK_VALUE_NOT_TYPED[h.why] }
       : { number: i + 1, ...h })),
     writes: input.writes.map((w, i) => ({
       number: i + 1, frame: w.frame, afterAction: w.afterAction,
@@ -983,11 +1048,23 @@ const WORK_ATTACH_REFUSED = {
   moved: '読んでいる間にファイルが変わりました。もう一度頼んでください。',
   offline: 'サーバーにつながらず、誰が見られるファイルかを確かめられませんでした。少し待ってから、もう一度頼んでください。',
   'not-listed': '誰が見られるファイルかを確かめられませんでした（このフォルダを見られなくなったのかもしれません）。ユーザーに同期してもらってから、頼み直してください。',
+  'not-picked': 'ユーザーが選んだファイルの中にありません。つなぎ先の道具で、添付する用に（どの種類のファイルでも選べる形で）選んでもらってから、頼み直してください。',
+  busy: '別のファイルを用意している途中です。少し待ってから、もう一度頼んでください。',
+  'not-attachable': 'この種類のファイルは添付できません。ユーザーにそう伝えてください。',
+  gone: '見つからないか、ユーザーが開けないファイルです（消された、共有が外れた、ダウンロードが止められているなど）。ユーザーに確かめてもらってください。',
+  'not-supported': 'いまの会社のサーバーは、つなぎ先のファイルの添付にまだ対応していません。ユーザーにそう伝えてください（会社のフォルダに置いたファイルなら添付できます）。',
+  stopped: 'AI を止める設定になっているため、ファイルを用意できません。ユーザーにそう伝えてください。',
+  unavailable: 'いまはこのつなぎ先からファイルを用意できません（つなぐ許可がないか、会社で止められています）。ユーザーにそう伝えてください。',
+  failed: 'ファイルを用意できませんでした。少し待ってから、もう一度頼んでください。',
+  'copy-offline': 'つなぎ先のファイルを用意できませんでした（サーバーにつながらないか、時間内に終わりませんでした。大きいファイルは時間がかかります）。少し待ってから、もう一度頼んでください。',
+  cancelled: '止められたので、ファイルを用意する前にやめました。',
 } as const
 
 export const BROWSER_WORK_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
-  badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。{"label","value"} を16個まで、label 40字・value 200字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス。8個まで）を入れて、もう一度呼んでください。',
+  badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。改行もそのまま。{"label","value"} を16個まで、label 40字・value 5000字まで、合わせて10000字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス）、picked（つなぎ先のファイルの ID。files と合わせて8個まで）を入れて、もう一度呼んでください。',
+  /** A person's value holding a character that hides or turns text around (the cards could not show it as it is sent). */
+  valueHidden: 'values の値に、見えない文字や文字の向きを変える文字（ゼロ幅の文字・ソフトハイフン・行区切りなど）が入っています。サイトに送る前に本人が確かめられないので、その文字を取り除いた値で、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいま書き込みに使えません。ユーザーにそう伝えてください。',
   notGranted: 'ユーザーには、このサイトを AI に変えてもらう許可（変えてよい）がありません。管理者に頼むようユーザーに伝えてください。',
   stopped: 'AI の動きが止められているため、サイトに触れませんでした。ユーザーにそう伝えてください。',
@@ -1012,6 +1089,8 @@ export const BROWSER_WORK_WORDS = {
   valueNotAllowed: 'ユーザーが、限られた人だけが見られるフォルダの名前を含む値をサイトに入れることを選びませんでした。サイトには何も書いていません。その値を外すか、ユーザーに確かめてから頼み直してください。',
   /** One of `files` cannot go (its number, why): nothing opened, nothing written. */
   attachRefused: (n: number, why: keyof typeof WORK_ATTACH_REFUSED) => `files の ${n} 番目のファイルは添付できません：${WORK_ATTACH_REFUSED[why]}サイトには何も書いていません。`,
+  /** One of `picked` cannot go (its place in `picked`, why): nothing opened, nothing written. */
+  attachPickedRefused: (n: number, why: keyof typeof WORK_ATTACH_REFUSED) => `picked の ${n} 番目のファイルは添付できません：${WORK_ATTACH_REFUSED[why]}サイトには何も書いていません。`,
   skill: 'その Skill は、いまブラウザ操作に使えません（承認されていない・直されて承認待ち・見つからないなど）。ユーザーに管理者へ確かめてもらってください。',
   /** The Skill's site is not one of the company's browser sites yet (trial 12/23: the Skill was put in before the site). */
   skillSiteNotRegistered: 'その Skill のサイトが、会社のブラウザ操作にまだ登録されていないため、この Skill はまだ使えません。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」でこのサイトを登録してもらい、そのあと「Skill の承認」で Skill を承認してもらうよう伝えてください（登録だけでは使えるようになりません）。',
@@ -1251,6 +1330,8 @@ export function workBusinessOf(done: number, reads: readonly AfterReadResult[], 
 }
 
 const read = (text: string): BrowserCardValue => ({ status: 'read', text })
+/** A read value as the card shows it: at most `afterValue` characters (compared whole before this). */
+const shownRead = (text: string): BrowserCardValue => read(text.length > L.afterValue ? `${text.slice(0, /[\ud800-\udbff]/.test(text.charAt(L.afterValue - 2)) ? L.afterValue - 2 : L.afterValue - 1)}…` : text)
 const unreadable: BrowserCardValue = { status: 'unreadable' }
 
 /**
@@ -1266,15 +1347,15 @@ export function afterReadSection(r: AfterReadResult): { section: BrowserCardSect
   let compared = 0
   const has = (o: Record<string, string> | null | undefined, k: string): o is Record<string, string> => !!o && Object.prototype.hasOwnProperty.call(o, k)
   const rows: BrowserCardRow[] = r.after.map(([k, now]) => {
-    const was: BrowserCardValue = r.before === 'created' ? read(CW.created) : before?.has(k) ? read(before.get(k) as string) : unreadable
+    const was: BrowserCardValue = r.before === 'created' ? read(CW.created) : before?.has(k) ? shownRead(before.get(k) as string) : unreadable
     const want = has(r.promised, k) ? r.promised[k] : has(r.sent, k) ? r.sent[k] : null
     if (want !== null) {
       compared++
-      const ok = want === now
+      const ok = browserValueText(want) === browserValueText(now)
       if (!ok) { differs.push(k); if (has(r.promised, k)) promisedDiffers.push(k) }
-      return { label: k, before: was, after: read(now), compared: read(want), by: 'machine', mark: ok ? 'ok' : 'ng' }
+      return { label: k, before: was, after: shownRead(now), compared: shownRead(want), by: 'machine', mark: ok ? 'ok' : 'ng' }
     }
-    return { label: k, before: was, after: read(now), by: 'none' }
+    return { label: k, before: was, after: shownRead(now), by: 'none' }
   })
   const shown = new Set(r.after.map(([k]) => k))
   const unconfirmed = Object.keys(r.promised ?? {}).filter(k => !shown.has(k))

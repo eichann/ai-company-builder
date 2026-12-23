@@ -176,6 +176,9 @@ async function runPage(answers: (path: string, body: Json) => Json) {
     fetch: async (path: string, init: { method?: string; body?: string; credentials: string }) => {
       const body = init.body ? JSON.parse(init.body) : null
       calls.push({ path, method: init.method ?? 'GET', body, credentials: init.credentials })
+      const answer = answers(path, body)
+      // An answer `{ refused: {...} }` is the server's refusal body.
+      if (answer && typeof answer === 'object' && 'refused' in answer) return { status: 409, ok: false, json: async () => ({ success: false, ...answer.refused }) }
       return { status: 200, ok: true, json: async () => ({ success: true, data: answers(path, body) ?? (path.endsWith('/me/work-start') ? { places: ['cloud'], reason: null, text: '', work: null } : null) }) }
     },
   }
@@ -268,6 +271,16 @@ describe('承認は、本人がスマホのページで押す人の操作で、�
       expect(card.text()).toContain(`${why}差し戻しはできます。`)
       expect(card.all().some(e => e.tag === 'button' && e.textContent === '差し戻す')).toBe(true)
     }
+  })
+
+  it('OK の理由を見せていないので、OK が要るお願いは断られ、PC の ACB アプリで承認するよう言う（アプリを新しくする話はしない）', async () => {
+    const refused = { refused: { error: 'このお願いは、OK が要る理由を確かめてから押すものです。アプリを新しくしてから承認してください。', code: 'OK_NEEDS_APP' } }
+    const { ids } = await runPage(path => (path.endsWith('/approve') ? refused : answers(path)))
+    const card = ids.approvals.children[0]
+    await card.all().find(e => e.tag === 'button' && e.textContent === '中身を見て決める')!.click()
+    card.all().find(e => e.tag === 'textarea')!.value = '予算の範囲内のため'
+    await card.all().find(e => e.tag === 'button' && e.textContent === '承認する')!.click()
+    expect(ids.notice.textContent).toBe('このお願いは、OK が要る理由を確かめてから押すものです。PC の ACB アプリで承認してください。')
   })
 
   it('ページは承認や送信を自分の口の操作として持たず、AI の通行証も HTML も使わない', () => {

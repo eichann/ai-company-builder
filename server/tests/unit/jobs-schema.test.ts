@@ -101,6 +101,10 @@ const LATER_TABLES = [
   'browser_skill_requests',
   // agent-browser.md "A Skill's browser declaration and its approval": which version of a Skill's declaration is approved.
   'browser_skill_approvals',
+  // Who changed a Skill's steps, what each member saw, the steps an approval saw (`migrateBrowserSkillTextVersions`).
+  'browser_skill_text_editors',
+  'browser_skill_text_seen',
+  'browser_skill_approval_steps',
   // agent-browser.md "The operator's window tools": the operator's runs and their log.
   'browser_runs',
   'browser_run_log',
@@ -234,7 +238,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   // records.md "Audiences": a type's own audience and the plugin that stored it.
   record_types: ['plugin_id TEXT', 'audience TEXT'],
   // google-drive.md "Overwriting": the file a put gave a new revision; "A Google document's own changes": its baseline.
-  google_drive_puts: ['updated_file_id TEXT', 'doc_fingerprint TEXT', 'doc_revision TEXT', 'doc_revision_at TEXT', 'doc_baseline_at TEXT'],
+  // 「ブラウザの添付」 D2: whether a put's file came from a private folder (NULL = an earlier receipt, not known).
+  google_drive_puts: ['updated_file_id TEXT', 'doc_fingerprint TEXT', 'doc_revision TEXT', 'doc_revision_at TEXT', 'doc_baseline_at TEXT', 'private_source INTEGER'],
   // records.md "Delivery order": each row's delivery number and origin mark; "The AI at the member's request": who asked.
   record_ledger: ['delivery_seq INTEGER', 'origin TEXT', 'asked_by TEXT'],
   // records.md "The AI at the member's request": a member's turn's mark and its count.

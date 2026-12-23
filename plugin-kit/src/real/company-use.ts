@@ -2,6 +2,7 @@
  * What a company's people have and are in the middle of, on a test company: read, made and compared the same way
  * whatever is about to change under them — the plugin's version (upgrade.ts) or the core's (core-test.ts).
  */
+import { APPROVING_APP } from './api'
 import type { AcceptanceCase, Step } from './cases'
 import { runCase } from './run-cases'
 import type { RealWorld } from './world'
@@ -103,7 +104,7 @@ export async function approversOf(w: RealWorld, id: string): Promise<string[]> {
 export async function approve(w: RealWorld, id: string, person: string): Promise<{ status: number; code: string | null }> {
   const path = `/api/companies/${w.companyId}/approvals/${id}`
   const card = await w.as(person)('GET', path)
-  const r = await w.as(person)('POST', `${path}/approve`, { hash: card.data?.approval?.hash ?? '', reason: '版の入れ替えの確かめ（キット）' })
+  const r = await w.as(person)('POST', `${path}/approve`, { hash: card.data?.approval?.hash ?? '', reason: '版の入れ替えの確かめ（キット）' }, APPROVING_APP)
   return { status: r.status, code: r.body?.code ?? null }
 }
 
