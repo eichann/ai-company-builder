@@ -52,17 +52,28 @@ export function effectiveFieldPolicy(
   pkg: { manifest: PluginManifest; types: Record<string, Pick<TypeDefinition, 'fields'>> }, mapping: PluginMapping, operationName: string, field: string,
   when: WriteWhen = {},
 ): FieldPolicy {
-  return asUnattended(fieldPolicyNow(pkg, mapping, operationName, field), mapping, when)
+  return asUnattended(fieldPolicyNow(pkg, mapping, operationName, field), mapping, when, () => writtenUnattended(pkg.manifest, mapping, operationName, field))
 }
 
-/** An unattended run only prepares unless the company chose otherwise (`unattended: auto_fields`): never wider. */
-function asUnattended(p: FieldPolicy, mapping: Pick<PluginMapping, 'unattended'> | null | undefined, when: WriteWhen): FieldPolicy {
-  return when.unattended && p === 'auto' && mapping?.unattended !== 'auto-fields' ? 'prior' : p
+/**
+ * An unattended run only prepares unless the company chose otherwise (`unattended`): all the automatic fields, or the
+ * listed ones (`listed`; a create is no field, so a list never holds one). Never wider than the policy.
+ */
+function asUnattended(p: FieldPolicy, mapping: Pick<PluginMapping, 'unattended'> | null | undefined, when: WriteWhen, listed: () => boolean = () => false): FieldPolicy {
+  return when.unattended && p === 'auto' && mapping?.unattended !== 'auto-fields' && !listed() ? 'prior' : p
+}
+
+/** Listed, with every field read from the same outside property: the write changes that property for all of them (review §5.3). */
+function writtenUnattended(manifest: PluginManifest, mapping: PluginMapping, operationName: string, field: string): boolean {
+  const list = mapping.unattended
+  if (!Array.isArray(list)) return false
+  const fields = mapping.objects[manifest.operations[operationName]?.object ?? '']?.fields ?? {}
+  return list.includes(field) && Object.entries(fields).every(([other, r]) => r.from !== fields[field]?.from || list.includes(other))
 }
 
 /**
  * Who writes (design 「確かめて1回押す」 §6): `unattended` — an AI run with nobody there (the AI's `runId`), which only
- * prepares unless the company's mapping says `unattended: auto_fields`. A person's turn and a consultation are not.
+ * prepares unless the company's mapping says otherwise (`unattended`). A person's turn and a consultation are not.
  */
 export interface WriteWhen { unattended?: boolean }
 

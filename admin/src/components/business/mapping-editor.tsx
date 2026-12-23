@@ -73,6 +73,7 @@ export function MappingEditor({ pluginId, system, detail, busy, nameOf, onSave, 
     setDraft(saved)
   }
   const table = mappingRows(draft, detail.policies)
+  const unattendedNow = unattendedOf(draft)
   const dirty = draft !== saved
 
   const askOutside = async () => {
@@ -150,12 +151,18 @@ export function MappingEditor({ pluginId, system, detail, busy, nameOf, onSave, 
               <legend className="text-body font-medium">AI がひとりで動くとき（人がいない回）</legend>
               {(Object.keys(UNATTENDED_LABELS) as UnattendedChoice[]).map((c) => (
                 <label key={c} className="flex items-center gap-2 text-body">
-                  <input type="radio" name={`unattended-${pluginId}`} checked={unattendedOf(draft) === c}
+                  <input type="radio" name={`unattended-${pluginId}`} checked={unattendedNow === c}
                     onChange={() => setDraft((t) => changeUnattended(t, c))} />
                   {UNATTENDED_LABELS[c]}
                 </label>
               ))}
-              <p className="text-small text-muted-foreground">「承認してから書き戻す」の欄は、どちらでも承認のお願いになります。</p>
+              {typeof unattendedNow === 'object' && (
+                <label className="flex items-center gap-2 text-body">
+                  <input type="radio" name={`unattended-${pluginId}`} checked readOnly />
+                  {`選んだ欄だけ、人がいなくても書き戻す：${unattendedNow.listed.join('・') || 'なし'}（欄を変えるのは「文字で直す」から）`}
+                </label>
+              )}
+              <p className="text-small text-muted-foreground">「承認してから書き戻す」の欄は、どれを選んでも承認のお願いになります。</p>
               <p className="text-small text-muted-foreground">保存すると、この業務でまだ承認されていないお願いは使えなくなり、お願いし直しになります。</p>
             </fieldset>
             <p className="mt-2 text-small text-muted-foreground">

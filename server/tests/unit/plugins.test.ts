@@ -204,6 +204,32 @@ describe('operations that reach people outside the company are never automatic',
     expect(bad.ok ? [] : bad.errors.join()).toContain('unattended')
   })
 
+  it('unattended as a list: only the listed automatic fields are written by a run, a field it does not know is refused by name', () => {
+    const p = crm()
+    const text = CRM_SALES.mapping
+    const with_ = (line: string, extra = text) => { const r = parsePluginMapping(`${extra}\nunattended: ${line}\n`, p); if (!r.ok) throw new Error(r.errors.join('\n')); return r.value }
+    const run = (mapping: ReturnType<typeof with_>, field: string) => effectiveFieldPolicy(p, mapping, 'update_deal', field, { unattended: true })
+    const some = with_('[next_step, amount]')
+    expect(run(some, 'next_step')).toBe('auto')
+    // Never wider than the field's own policy.
+    expect(run(some, 'amount')).toBe('prior')
+    // Not listed: prepared by a run, and as before for a person.
+    const other = with_('[amount]')
+    expect(run(other, 'next_step')).toBe('prior')
+    expect(effectiveFieldPolicy(p, other, 'update_deal', 'next_step')).toBe('auto')
+    expect(run(with_('[]'), 'next_step')).toBe('prior')
+    // A create is no field: a list never lets a run make a record by itself.
+    expect(effectiveOperationPolicy(p.manifest, 'log_meeting', some, { unattended: true })).toBe('prior')
+    // Two fields read from one outside property: writing one writes the other, so both must be listed.
+    const deal = some.objects.deal
+    const shared = { ...some, policy: { ...some.policy, confidence: 'auto' as const }, objects: { ...some.objects, deal: { ...deal, fields: { ...deal.fields, confidence: { ...deal.fields.next_step } } } } }
+    expect(run(shared, 'next_step')).toBe('prior')
+    expect(run({ ...shared, unattended: ['next_step', 'confidence'] }, 'next_step')).toBe('auto')
+    const unknown = parsePluginMapping(`${text}\nunattended: [next_step, no_such_field]\n`, p)
+    expect(unknown.ok ? [] : unknown.errors.filter(e => e.includes('no_such_field'))).toHaveLength(1)
+    expect(parsePluginMapping(`${text}\nunattended: [1]\n`, p).ok).toBe(false)
+  })
+
   it('a write is judged as asked and as read back: a field read from a property written changes too (the card and the send read this one copy)', () => {
     const p = crm()
     const fields = p.mapping.objects.deal.fields
