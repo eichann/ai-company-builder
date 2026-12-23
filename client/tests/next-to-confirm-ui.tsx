@@ -85,10 +85,12 @@ installElectronAPI({
   },
   declineMinutesBundle: async (_c, id) => { say(`nobundle ${id}`); return { success: true } },
   getRecordCard: async (_c, id) => {
+    // `?slowcard=1`: once linked, what is prepared is known only a moment later.
+    if (linked && params.get('slowcard') === '1') await new Promise(r => setTimeout(r, 500))
     if (id !== MEETING) return { success: false, offline: false, error: '見られません' }
     const links: RecordCardLink[] = [
       ...(linked ? [{ label: 'まとまり', bundle: true as const, record: summaryView(rec(DEAL.id, 'deal', DEAL.title, 'open'), undefined) }] : []),
-      ...(mail && params.get('prepared') !== 'unlinked' ? [{ label: '会議', record: summaryView(mailRecord(), defs.get('outbound_message')) }] : []),
+      ...(mail && params.get('prepared') !== 'unlinked' && (linked || params.get('slowcard') !== '1') ? [{ label: '会議', record: summaryView(mailRecord(), defs.get('outbound_message')) }] : []),
     ]
     return { success: true, card: { record: summaryView(meeting, defs.get('meeting')), version: 3, detail: recordDetailOf(meeting, { 'u-abe': '阿部', 'u-suzuki': '鈴木' }, 'u-abe') ?? undefined,
       fields: [], links, history: [], viewers: { kind: 'people' as const, text: '2人が見られます', count: 2 } } }

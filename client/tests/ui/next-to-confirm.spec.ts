@@ -67,6 +67,14 @@ test('the meeting\'s card (a notice\'s way in): nothing before the answer, the p
   expectNoPageErrors(state)
 })
 
+test('on the meeting\'s card, found only a moment after the answer: still brought into view', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 300 })
+  await openPreview(page, 'next-to-confirm', { open: '1', slowcard: '1' })
+  await page.getByTestId('middle').getByRole('button', { name: 'はい' }).click()
+  await page.getByRole('button', { name: 'つなぐ', exact: true }).click()
+  await expect(section(page).getByRole('button', { name: '捨てる' })).toBeInViewport({ ratio: 1 })
+})
+
 test('a double press on ［はい］ or ［つなぐ］ never sends, wherever the prepared mail\'s button comes up', async ({ page }) => {
   for (const open of ['', '1']) {
     await openPreview(page, 'next-to-confirm', open ? { open } : {})

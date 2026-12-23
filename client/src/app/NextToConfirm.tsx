@@ -37,7 +37,8 @@ export function NextToConfirm({ companyId, recordId, open, answers, waiting, ren
   /** How often the question was answered on this card: each brings what is ready into view. */
   answers: number
 }) {
-  const [items, setItems] = useState<RecordViewSummary[]>([])
+  // `readFor`: the answer the last finished read was for (0: none yet).
+  const [{ items, readFor }, setFound] = useState<{ items: RecordViewSummary[]; readFor: number }>({ items: [], readFor: 0 })
   const section = useRef<HTMLElement>(null)
   // Read when the card opens, when あなた待ち changes and when the question is answered; the same ids read nothing.
   const waitingKey = [...waiting].sort().join('\n')
@@ -45,19 +46,21 @@ export function NextToConfirm({ companyId, recordId, open, answers, waiting, ren
     listener({ waiting: new Set(waitingKey ? waitingKey.split('\n') : []), answers })
   }, [waitingKey, answers])
   useIpcEvent(read, at => {
-    if (at.waiting.size === 0) return
-    void getRecordCard(companyId, recordId).then(r => {
-      const now = preparedFor(r, at.waiting)
-      setItems(shown => { const more = now.filter(n => !shown.some(s => s.id === n.id)); return more.length > 0 ? [...shown, ...more] : shown })
-    }, () => {})
+    const found = (now: RecordViewSummary[]) => setFound(was => {
+      const more = now.filter(n => !was.items.some(s => s.id === n.id))
+      return more.length > 0 || at.answers > was.readFor ? { items: [...was.items, ...more], readFor: Math.max(was.readFor, at.answers) } : was
+    })
+    if (at.waiting.size === 0) { found([]); return }
+    void getRecordCard(companyId, recordId).then(r => found(preparedFor(r, at.waiting)), () => found([]))
   })
   const drawn = open && items.length > 0
-  const show = useCallback((listener: (at: { drawn: boolean; answers: number }) => void) => { listener({ drawn, answers }) }, [drawn, answers])
+  const show = useCallback((listener: (at: { drawn: boolean; readFor: number }) => void) => { listener({ drawn, readFor }) }, [drawn, readFor])
   const shownFor = useRef(0)
   useIpcEvent(show, at => {
     const fromRow = !!reveal && reveal.recordId === recordId && !reveal.done
-    const fromHere = at.answers !== shownFor.current
-    shownFor.current = at.answers
+    // Once per answer, by the read it started: what becomes ready after that read never scrolls.
+    const fromHere = at.readFor !== shownFor.current
+    shownFor.current = at.readFor
     if (!at.drawn || (!fromRow && !fromHere)) return
     if (reveal && fromRow) reveal.done = true
     if (section.current) bringIntoView(section.current)
