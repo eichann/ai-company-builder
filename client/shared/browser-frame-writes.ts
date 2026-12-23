@@ -1018,12 +1018,12 @@ export const BROWSER_WORK_CARD_WORDS = {
   askDeny: '書かない',
   askGone: '答えを受け取れませんでした（作業が終わったか、時間が過ぎました）。',
   /** The person's card before a write they send from ACB (`confirm: person`). */
-  pressHeadline: (verb: string) => `この中身で${verb}前に、確かめてください。押すまで送りません。`,
+  // The card is itself the confirmation (owner decision §8-3): one press sends, so the card says what pressing does.
+  pressHeadline: (verb: string) => `${verb}準備ができました。中身を確かめて、押してください。押すまで送りません。`,
+  pressNote: '押すと、このカードの中身のままサイトに送ります（中身が変わっていたら送りません）。送ったあとは、ACB からは取り消せません。',
   pressByAi: 'あなたが入れた値ではありません',
   pressTarget: '書く先',
   pressEmpty: '（空）',
-  pressConfirmTitle: (verb: string) => `この中身で［${verb}］を押しますか？`,
-  pressConfirmBody: '押すと、この中身のままサイトに送ります。送ったあとは、ACB からは取り消せません。',
   pressCancel: 'やめる',
   pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',
   pressFailed: '押したことを ACB に記録できませんでした。サイトには送っていません。少し待ってから、もう一度押してください。',

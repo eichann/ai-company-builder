@@ -550,6 +550,13 @@ export interface StepJobView {
   responsible: string | null
   jobId: string | null
   state: JobState | null
+  /**
+   * Who the choice starts with: the people the step's `runs_as` names who could be chosen (members who see its records), in
+   * its order; [] when the step names none or nobody fits. A hint only — nothing is chosen until the admin presses.
+   */
+  suggested: string[]
+  /** Who may be chosen now: the members who see the plugin's records (whom the server accepts). The picker lists only these. */
+  choosable: string[]
 }
 export interface PluginStepJobsView { steps: StepJobView[] }
 
