@@ -26,6 +26,8 @@ const LATER_TABLES = [
   // 送らない試し of a draft (the same `migrateBrowserFrameTrials`): which draft a run under test came from, and its one result.
   'browser_frame_run_drafts',
   'browser_draft_trial_results',
+  // A real run of the member's own draft (`migrateBrowserFrameDraftRuns`): which draft its frames came from.
+  'browser_frame_draft_runs',
   // A browser flow's approval (db/schema/browser-skills.ts): over exactly its steps' Skill approvals.
   'browser_flow_approvals',
   // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.

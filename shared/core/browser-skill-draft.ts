@@ -25,15 +25,16 @@
  *   delete / remove in a word (`may-delete`: only the method DELETE is left out; a POST can delete too). The same recordings
  *   always give the same text, and that text always parses.
  * - `browserSkillDraftCoveredProblem(draft, base)`: a change of a draft's declaration is taken only when it is no wider
- *   than what was made from the recordings (`base`): each write fits one base write — the same method, query and method
- *   override, a path the same or narrower at every segment, a `{made}` still made by a write within the base's own maker
+ *   than what was made from the recordings (`base`): each write fits one base write — the same method and method override,
+ *   the same query or one whose open values (`{n}` / `{x}`) are written out as values the base's query takes (all of them:
+ *   a run of a draft refuses a query value still open, so the person's value is written into the draft and shown), a path the same or narrower at every segment, a `{made}` still made by a write within the base's own maker
  *   (or, for a base `{n}` / `{x}`, within a plain create of the base), every fixed field of the base kept —, the uses of the draft
  *   writes a base write covers together at most 20 (one target split into many literal ones keeps one budget), never a
  *   delete, never a path beginning with a placeholder, the same domain. Reads (`never_read`, `after_read`) and the account
  *   marker may be added: they only narrow.
  */
 import { browserRecordingProblem, type BrowserRecordedSend, type BrowserRecordingContent } from './browser-recording'
-import { browserMadeSegmentPlace, browserPromiseFieldName, browserSkillQueryHasPlaceholder, browserSkillQueryProblem, BROWSER_SKILL_LIMITS, isBrowserSkillPath, parseBrowserSkillDeclaration, type BrowserSkillDeclaration, type BrowserSkillWrite } from './browser-skill'
+import { browserMadeSegmentPlace, browserPromiseFieldName, browserSkillQueryFits, browserSkillQueryHasPlaceholder, browserSkillQueryProblem, BROWSER_SKILL_LIMITS, isBrowserSkillPath, parseBrowserSkillDeclaration, type BrowserSkillDeclaration, type BrowserSkillWrite } from './browser-skill'
 import { browserPromiseImplicitField } from './browser-run-promise'
 
 export const BROWSER_SKILL_DRAFT_LIMITS = Object.freeze({
@@ -323,8 +324,12 @@ function segmentWithin(ctx: Within, draft: string, base: string): boolean {
   return false
 }
 
+/** A draft's query within the base's: the same, or every open value written out as a value the base's query takes. */
+const queryWithin = (draft: string | null, base: string | null): boolean =>
+  draft === base || (draft !== null && base !== null && !browserSkillQueryHasPlaceholder(draft) && browserSkillQueryFits(base, draft))
+
 function writeWithin(ctx: Within, draft: BrowserSkillWrite, base: BrowserSkillWrite): boolean {
-  if (draft.method !== base.method || draft.query !== base.query) return false
+  if (draft.method !== base.method || !queryWithin(draft.query, base.query)) return false
   if (draft.fields._method !== base.fields._method) return false
   if (!Object.entries(base.fields).every(([k, v]) => draft.fields[k] === v)) return false
   const d = draft.path.split('/')

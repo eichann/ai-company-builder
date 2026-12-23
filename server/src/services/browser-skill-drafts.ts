@@ -57,8 +57,6 @@ export const BROWSER_SKILL_DRAFT_SERVER_LIMITS = Object.freeze({
   stepsBytes: 32 * 1024,
   /** Skill names (the name rule's own limit is the folder's; a draft's stays short). */
   name: 64,
-  /** The pages a draft's trial may open (address patterns of the author's own recordings), at most. */
-  trialPages: 50,
 })
 const L = BROWSER_SKILL_DRAFT_SERVER_LIMITS
 
@@ -98,13 +96,12 @@ const utf8Bytes = (s: string) => new TextEncoder().encode(s).length
 const stepsTooLarge = (steps: string): boolean =>
   utf8Bytes(steps) > L.stepsBytes || browserSkillStepsText([{ name: 'SKILL.md', text: steps }]).kind === 'too-large'
 
-/** A draft as a run under test reads it (`forTrial`): its parsed declaration, its steps and the pages shown. */
-export interface BrowserSkillDraftForTrial {
+/** A draft as a run from it reads it (`forRun`): its parsed declaration and its steps. */
+export interface BrowserSkillDraftForRun {
   id: string
   version: string
   declaration: BrowserSkillDeclaration
   steps: string
-  pages: string[]
 }
 
 /** A draft's name: the Skill name rule, short. */
@@ -294,31 +291,22 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
     },
 
     /**
-     * 送らない試し of a draft (design 「送らない試しと何サイトもまたぐ」 12-23 §2): the author's own draft at exactly `version`,
-     * read by the server for a run under test — the same "whose" as every read here (the author, a member this time, within
-     * its 30 days; anyone else's is the same answer as none), and a version moved since is refused (the run would test text
-     * the person never saw). With it, the pages the author opened while showing it (their own recordings still kept, as
-     * address patterns): the only pages the trial's window goes to.
+     * A run of the author's own draft (owner decision 2026-12-23: after the example, the next run is a real one with the
+     * person's ［任せる］ before anything is sent): the author's own draft at exactly `version` — the same "whose" as every
+     * read here (the author, a member this time, within its 30 days; anyone else's is the same answer as none) — and a
+     * version moved since is refused (the card would show what the person never saw). Read at the run's start, its
+     * approval and every permit.
      */
-    forTrial(member: Member, draftId: unknown, version: unknown): Outcome<BrowserSkillDraftForTrial> {
+    forRun(member: Member, draftId: unknown, version: unknown): Outcome<BrowserSkillDraftForRun> {
       if (typeof draftId !== 'string' || !DRAFT_ID_RE.test(draftId) || typeof version !== 'string' || !HASH_RE.test(version)) return bad()
       const since = sinceOf(member)
       if (since === null) return missing()
-      const at = now()
-      const row = drafts(member.companyId).byId(member.userId, draftId, at, since)
+      const row = drafts(member.companyId).byId(member.userId, draftId, now(), since)
       if (!row) return missing()
       if (row.version !== version) return refuse('conflict', W.changed, { code: 'BROWSER_SKILL_DRAFT_CHANGED', version: row.version })
       const parsed = parseBrowserSkillDeclaration(row.declaration)
       if (!parsed.ok) return refuse('conflict', W.badDeclaration, { code: 'BROWSER_SKILL_DRAFT_BAD_DECLARATION', problem: parsed.problem })
-      const pages: string[] = []
-      for (const id of JSON.parse(row.recordingIds) as string[]) {
-        const source = ownRecording(member, id, since, at)
-        if (!source || source.content.domain !== row.domain) continue
-        for (const step of source.content.steps) {
-          if (step.kind === 'page' && !pages.includes(step.address) && pages.length < L.trialPages) pages.push(step.address)
-        }
-      }
-      return ok({ id: row.id, version: row.version, declaration: parsed.declaration, steps: row.steps, pages })
+      return ok({ id: row.id, version: row.version, declaration: parsed.declaration, steps: row.steps })
     },
 
     /** DELETE /browser-skill-drafts/:draftId: the author only. */

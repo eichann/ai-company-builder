@@ -422,26 +422,26 @@ describe('30 days after the last change (D5)', () => {
   })
 })
 
-describe('read for a 送らない試し (forTrial, design 12-23 §2): the author\'s own draft at exactly the version tried', () => {
-  it('the author reads its declaration, steps and the pages they opened; anyone else, a changed version or a gone draft is refused', () => {
+describe('read for a run of a draft (forRun, owner decision 2026-12-23): the author\'s own draft at exactly the version the card shows', () => {
+  it('the author reads its declaration and steps; anyone else, a changed version or a gone draft is refused', () => {
     const d = draftOf(alice)
-    const read = value(drafts.forTrial(alice, d.id, d.version))
-    expect(read).toMatchObject({ id: d.id, version: d.version, steps: d.steps, pages: ['/orders/new'] })
+    const read = value(drafts.forRun(alice, d.id, d.version))
+    expect(read).toEqual({ id: d.id, version: d.version, steps: d.steps, declaration: read.declaration })
     expect(read.declaration.domain).toBe(DOMAIN)
-    // Nobody else's draft is ever tried: the same not-found as none, for another member, an owner, an admin, another company.
-    for (const m of [bob, owner, admin, otherOwner]) expect(code(drafts.forTrial(m, d.id, d.version)), m.userId).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
-    // A trial is of one version: after a change the old version is refused (the run would try what is no longer there).
+    // Nobody else's draft is ever run: the same not-found as none, for another member, an owner, an admin, another company.
+    for (const m of [bob, owner, admin, otherOwner]) expect(code(drafts.forRun(m, d.id, d.version)), m.userId).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
+    // A run is of one version: after a change the old version is refused (the card would show what is no longer there).
     const saved = value(drafts.save(alice, d.id, { expectedVersion: d.version, steps: '# 手順' }))
-    expect(code(drafts.forTrial(alice, d.id, d.version))).toBe('BROWSER_SKILL_DRAFT_CHANGED')
-    expect(value(drafts.forTrial(alice, d.id, saved.version)).steps).toBe('# 手順')
+    expect(code(drafts.forRun(alice, d.id, d.version))).toBe('BROWSER_SKILL_DRAFT_CHANGED')
+    expect(value(drafts.forRun(alice, d.id, saved.version)).steps).toBe('# 手順')
     value(drafts.remove(alice, d.id))
-    expect(code(drafts.forTrial(alice, d.id, saved.version))).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
-    expect(code(drafts.forTrial(alice, 'bd_x', saved.version))).toBe('BROWSER_SKILL_DRAFT_BAD')
+    expect(code(drafts.forRun(alice, d.id, saved.version))).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
+    expect(code(drafts.forRun(alice, 'bd_x', saved.version))).toBe('BROWSER_SKILL_DRAFT_BAD')
   })
 
   it('a member who left reads nothing of their draft', () => {
     const d = draftOf(alice)
     leave(CO, alice.userId)
-    expect(code(drafts.forTrial(alice, d.id, d.version))).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
+    expect(code(drafts.forRun(alice, d.id, d.version))).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
   })
 })

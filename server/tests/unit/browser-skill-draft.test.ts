@@ -437,6 +437,20 @@ account_marker: { meta: shop-account-id }
 `), BASE)).toBeNull()
   })
 
+  it('an open query value written out as a value the recorded query takes is narrower; left open in part, another name or a value it never takes is not', () => {
+    const open = parsed(`domain: shop.example.test
+writes:
+  - { method: POST, path: "/api/tags", query: "kind={x}&page={n}", max: 1 }
+safe_pattern: none
+`)
+    const tags = (query: string) => browserSkillDraftCoveredProblem(parsed(`domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/tags", query: "${query}", max: 1 }\nsafe_pattern: none\n`), open)
+    expect(tags('kind=member&page=2')).toBeNull()
+    expect(tags('kind={x}&page={n}')).toBeNull()
+    for (const q of ['kind=member&page={n}', 'kind=member&page=two', 'page=2&kind=member', 'kind=member', 'kind=member&page=2&x=1', 'type=member&page=2']) {
+      expect(tags(q)?.problem, q).toBe('not-covered')
+    }
+  })
+
   it('refused: a write not recorded, another method, query, override or fewer fixed fields, a wider or other segment', () => {
     expect(change('  - { method: POST, path: "/api/refunds", max: 1 }')).toEqual({ problem: 'not-covered', write: 1 })
     expect(change('  - { method: PATCH, path: "/api/plans", max: 1 }')).toEqual({ problem: 'not-covered', write: 1 })
