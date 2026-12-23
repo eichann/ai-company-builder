@@ -343,12 +343,12 @@ describe('who changed the declaration', () => {
 
 describe('only the steps\' text changed', () => {
   const textNotices = (userId: string) => noticesOf(userId).filter(n => n.k.startsWith('browser_skill:text:'))
-  it('frames still given; the card needed once even when pre-approved; owners / admins told once', async () => {
+  it('frames still given and no card for the text alone (owner decision 2026-12-23); owners / admins told once', async () => {
     put(CO, SKILL, yaml())
     value(await svc.approve(owner, { skill: SKILL, declarationHash: await hashOf(owner), files: store[CO]?.[P]?.files ?? '', mode: 'pre_approved' }))
     await land(editor, yaml(), 'v2')
     const after = value(await svc.approvedFrames(owner, SKILL))
-    expect(after).toMatchObject({ mode: 'pre_approved', textChanged: true, needsRunCard: true })
+    expect(after).toMatchObject({ mode: 'pre_approved', textChanged: true, needsRunCard: false })
     expect(value(await svc.list(owner)).items[0].status).toBe('text_changed')
     const keys = textNotices(owner.userId).map(n => n.k)
     expect(keys).toHaveLength(1)
@@ -359,11 +359,11 @@ describe('only the steps\' text changed', () => {
     await svc.approvedFrames(owner, SKILL)
     await svc.list(owner)
     expect(textNotices(owner.userId)).toHaveLength(1)
-    // Step ⑤ showed the card: no more card, until the text moves again.
+    // A card shown for this version (a per-run card) counts it seen: told no more, until the text moves again.
     expect(svc.runCardShown(owner, SKILL, after.declarationHash, after.files)).toBe(true)
     expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: false, needsRunCard: false })
     put(CO, SKILL, yaml(), 'v3')
-    expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
+    expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: true, needsRunCard: false })
     expect(textNotices(owner.userId)).toHaveLength(2)
     // Approving again counts the text as seen.
     value(await svc.approve(owner, { skill: SKILL, declarationHash: await hashOf(owner), files: store[CO]?.[P]?.files ?? '', mode: 'pre_approved' }))
@@ -384,7 +384,7 @@ describe('only the steps\' text changed', () => {
     value(await svc.approve(owner, { skill: SKILL, declarationHash: await hashOf(owner), files: store[CO]?.[P]?.files ?? '', mode: 'pre_approved' }))
     put(CO, SKILL, yaml(), 'v2')
     expect(svc.runCardShown(owner, SKILL, `sha256:${'1'.repeat(64)}`, store[CO][P].files)).toBe(false)
-    expect(value(await svc.approvedFrames(owner, SKILL)).needsRunCard).toBe(true)
+    expect(value(await svc.approvedFrames(owner, SKILL)).textChanged).toBe(true)
   })
 })
 

@@ -10,7 +10,8 @@ export const BROWSER_SKILL_APPROVAL_MODES: readonly BrowserSkillApprovalMode[] =
  * - `waiting`: this declaration has no approval (new, changed by someone other than an owner / admin, or approved earlier
  *   in another version);
  * - `approved` / `pre_approved`: approved for this declaration (each run's card / no card);
- * - `text_changed`: approved, but the Skill's other files changed since — the next run shows the card once;
+ * - `text_changed`: approved, but the Skill's other files changed since — owners / admins are told; runs go on as
+ *   approved (no card for the text alone, owner decision 2026-12-23);
  * - `revoked`: an owner / admin took the approval back;
  * - `invalid`: the declaration cannot be used (its problem says why) — it cannot be approved.
  */

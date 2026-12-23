@@ -13,9 +13,11 @@
  *   authenticated it and the push checker accepted it, or the shelf's publisher): that counts as approving it (`edited`,
  *   who is kept). A change by anyone else (「Skill を直せる人」) waits, and owners / admins are told. An approval taken back
  *   stays taken back whoever edits next.
- * - **Only the other files changed** (the steps' text, site notes): nothing is blocked; the next run shows the per-run
- *   card once even when pre-approved (`textChanged` / `needsRunCard`, until step ⑤ calls `runCardShown`), and owners /
- *   admins are told 「手順が直りました」 once per version.
+ * - **Only the other files changed** (the steps' text, site notes): nothing is blocked and no card is added (owner
+ *   decision 2026-12-23: what may be written is the declaration's, unchanged; a card for wording would teach people to
+ *   press without reading). Owners / admins are told 「手順が直りました」 once per version (`textChanged`) and see it in the
+ *   list until someone approves again or a per-run card is shown for it (`runCardShown`). The card still comes once after
+ *   an approval nobody has seen run yet (`filesSeen` null), and on every run of a `per_run` Skill.
  * - **The frames** (`approvedFrames`, for step ⑤'s permit): built by the server from the approved declaration it read,
  *   re-checked on every call (a few git reads): the declaration valid, its domain registered by the company now, the
  *   approval in force for this very hash. Anything else is a refusal with a fixed code.
@@ -127,7 +129,7 @@ export interface BrowserSkillApproved {
   approval: number
   /** The Skill's other files changed since the approver or the last run's card saw them. */
   textChanged: boolean
-  /** The run must show the per-run card: `per_run`, or the text changed. */
+  /** The run must show the per-run card: `per_run`, or an approval no run has shown yet (never for the text alone). */
   needsRunCard: boolean
 }
 
@@ -425,7 +427,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       if (textChanged) noticeTextChanged(member.companyId, j, null)
       return ok({
         skill: j.place.path, declarationHash: j.hash, files: content.files, frames: browserSkillFrames(j.declaration), mode: approval.mode, approval: approval.seq,
-        textChanged, needsRunCard: approval.mode === 'per_run' || approval.filesSeen !== content.files,
+        textChanged, needsRunCard: approval.mode === 'per_run' || approval.filesSeen === null,
       })
     },
 
@@ -506,7 +508,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       const skill = `${browserSkillPlaceWords(department)}の Skill「${m[3]}」`
       return m[1] === 'waiting'
         ? `ブラウザ操作：${skill}の宣言（書き込み先など）が直されました。管理画面の「Skill の承認」で確かめて承認するまで、この Skill では書き込めません`
-        : `ブラウザ操作：${skill}の手順が直りました。次に動かすときは、前もって承認していても、実行の前に確かめのカードが1回出ます`
+        : `ブラウザ操作：${skill}の手順が直りました。書いてよい送り先と回数は変わらないので、止めずに動きます。直した中身を一度確かめてください`
     },
   }
   /** A flow's approval over exactly its steps' approvals of this service (services/browser-flows.ts). */

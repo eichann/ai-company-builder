@@ -7,10 +7,10 @@ import type { BadgeVariant } from '@/components/ui/badge'
 export const SKILLS_TITLE = 'Skill の承認'
 export const SKILLS_LINK_DESCRIPTION = 'ブラウザを使う Skill の宣言（書き込み先と回数）を確かめて承認する・取り消す'
 export const SKILLS_INTRO =
-  'ブラウザを使う会社の Skill は、書いてよい送り先と回数を「宣言」に書いています。AI がこの Skill で書き込めるのは、ここで承認した宣言の範囲だけです。宣言をオーナー・管理者が直したときは、直したことが承認になります。ほかの人が直したときは、ここで承認するまで書き込めません。手順の文だけが直ったときは止めず、次の実行の前に確かめのカードが1回出ます。'
+  'ブラウザを使う会社の Skill は、書いてよい送り先と回数を「宣言」に書いています。AI がこの Skill で書き込めるのは、ここで承認した宣言の範囲だけです。宣言をオーナー・管理者が直したときは、直したことが承認になります。ほかの人が直したときは、ここで承認するまで書き込めません。手順の文だけが直ったときは止めずに動き、オーナー・管理者にお知らせが届きます。'
 export const SKILLS_EMPTY = 'ブラウザを使う Skill はまだありません。'
 export const SKILL_PER_RUN_NOTE = '「承認する」：実行のたびに、計画のカードで［任せる］を押してもらいます。'
-export const SKILL_PRE_APPROVED_NOTE = '「前もって承認」：カードなしで動きます（自動の仕事など）。手順の文が直ったあとの最初の1回だけ、カードが出ます。'
+export const SKILL_PRE_APPROVED_NOTE = '「前もって承認」：カードなしで動きます（自動の仕事など）。宣言を直したことで承認になったときと、頼まれた手順を承認したときは、最初の1回だけカードが出ます。'
 export const SKILL_REVOKE_TITLE = 'この Skill の承認を取り消しますか？'
 export const SKILL_REVOKE_DESCRIPTION = '取り消すと、もう一度承認するまで、この Skill では書き込めません。動いている途中の実行は、次の書き込みの前に止まります。'
 

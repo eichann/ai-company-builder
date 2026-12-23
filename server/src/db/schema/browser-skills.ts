@@ -7,9 +7,9 @@
  *   names: approving another version supersedes it, and a declaration put back to an older text needs approving again.
  * - `how`: `approved` (pressed on the admin page) or `edited` (an owner / admin changed the declaration: that counts as
  *   approving it, and who did is kept in `approved_by`).
- * - `files_seen`: the Skill's whole-folder fingerprint the approver saw, or the one a run's card was last shown for; a
- *   Skill whose files moved since shows the card once (step ⑤ marks it seen). Owners / admins are told 「手順が直りました」
- *   once per folder version by the notice's own dedupe key (no column here).
+ * - `files_seen`: the Skill's whole-folder fingerprint the approver saw, or the one a run's card was last shown for (null:
+ *   approved without a run shown yet — that first run shows the card). Files moved since add no card (owner decision
+ *   2026-12-23); owners / admins are told 「手順が直りました」 once per folder version by the notice's own dedupe key.
  * - Who, what and when are fixed once written (trigger); revoking sets `revoked_at` / `revoked_by` once.
  *
  * `browser_flow_approvals` (design 12-23 §3-2, B2a): which version of a browser **flow** (`flow.yaml`, shared/core/browser-flow.ts)
