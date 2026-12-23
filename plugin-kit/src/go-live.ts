@@ -54,8 +54,8 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
       details: ['選べるのは、その記録を見られる人です。選ぶまで、この手順は一度も動きません。'],
     })
     items.push({
-      who: '使う人', what: `選ばれた人が、ACB の「自分の自動の仕事」で手順「${label}」を受け取ります。`,
-      details: ['受け取るまで動きません。動くのはその人の PC の ACB が開いているときです。', 'その人の ACB は、自動の仕事を受け取れる新しい版にしておきます。'],
+      who: '使う人', what: `選ばれた人が、ACB の「自分の自動の仕事」で手順「${label}」を引き受けます。`,
+      details: ['引き受けるまで動きません。動くのはその人の PC の ACB が開いているときです。', 'その人の ACB は、自動の仕事を引き受けられる新しい版にしておきます。'],
     })
   }
   if (m.uses) {
@@ -95,7 +95,13 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     hosts.set(host, (hosts.get(host) ?? false) || deletes)
     const steps = usedBy.get(s.name)
     real.push(s.name)
-    approvals.push({ who: 'オーナーか管理者', what: `「Skill の承認」で、Skill「${s.name}」のブラウザの手順を確かめて承認します。${steps ? `手順「${steps.join('」「')}」で使います。` : ''}`, details: d.declaration.writes.map(browserSkillWriteLine) })
+    // An owner's or an admin's own push of a new Skill is their approval (server browser-skills.ts, `how: 'edited'`, per run):
+    // the FDE, usually an admin, has nothing more to press. Only someone else's push waits in 「Skill の承認」.
+    approvals.push({
+      who: 'オーナーか管理者',
+      what: `Skill「${s.name}」${steps ? `（手順「${steps.join('」「')}」で使います）` : ''}は、オーナーか管理者が会社のフォルダに入れると、その時点で承認されます（使うたびに確かめる形）。ほかの人が入れたときだけ、「Skill の承認」でブラウザの手順を確かめて承認します。`,
+      details: d.declaration.writes.map(browserSkillWriteLine),
+    })
   }
   if (problems.length > 0) return { ok: false, problems }
   if (sample) {
