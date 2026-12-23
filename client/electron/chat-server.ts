@@ -3,6 +3,7 @@ import { boundedShelfPrompt } from '../shared/skill-shelf'
 import { chosenSkillInstruction, type ChosenSkill } from '../shared/chosen-skill'
 import { JOB_PC_STEP } from '../../shared/core/jobs'
 import { aiTurnStepAllowsRecordCall, aiTurnStepAllowsRecordTool, aiTurnStepCreateTypes, aiTurnStepDefinition, isAiTurnStep } from '../shared/ai-turn-steps/registry'
+import { pluginStepSiteInstruction } from '../shared/ai-turn-steps/plugin'
 import { REFERENCE_INSTRUCTIONS, type ReferenceTools } from './consultations/tools'
 import { narrowCreateTypes, type RecordTools } from './records/tools'
 import { JOB_PROPOSAL_CREATE_TOOL } from './records/job-proposal-tools'
@@ -788,6 +789,11 @@ export async function startChatServer(config: ChatServerConfig) {
       ? await Promise.resolve().then(() => config.stepWriteArea!(companyId, appSessionId)).then(area => ({ area }), () => ({ failed: true as const }))
       : { area: null }
     const stepArea = writeGuard && 'area' in stepLookup ? stepLookup.area : null
+    // A person's consultation of a business plugin step (its first turn binds it; later ones the server lists): only the
+    // app's MCP servers (agents/connection.ts `appMcpOnly`), so a site is reached through ACB's browser operation or not at
+    // all, and the AI is told which (trial 12/23, hole 18). An unattended step is held tighter already.
+    const stepConsultation = !aiTurnStep && (!!requestedPluginStep || ('area' in stepLookup && stepLookup.area !== null))
+    if (stepConsultation) turnPrompt += pluginStepSiteInstruction(!!browserInspect?.work)
     if (writeGuard && stepArea) {
       writeGuard = typeof stepArea === 'string' ? { ...writeGuard, writeArea: { folder: stepArea } }
         // A scheduled job's run: its grant's write area and, for its file reads, its read places (jobs.md).
@@ -1001,7 +1007,7 @@ export async function startChatServer(config: ChatServerConfig) {
     // settings off) and the API key keep everything in the system message as before.
     const standingSlot = connection.ownsConversation && !aiTurnStep
     const turnSystem = standingSlot ? turnPrompt.trim() : `${finalSystemPrompt || ''}${turnPrompt}`
-    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, ...(skillFolders?.length ? { skillFolders } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
+    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, ...(skillFolders?.length ? { skillFolders } : {}), ...(stepConsultation ? { appMcpOnly: true } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
     let usedMemo = false
     const recoveryEvent = (status: HandoffRecovery['status']) => {
       if (companyId && appSessionId) config.onRecovery?.(companyId, appSessionId, { status, usedMemo, at: new Date().toISOString() })

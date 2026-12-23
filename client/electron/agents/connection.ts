@@ -147,6 +147,13 @@ export interface AgentConnection {
      * caller believes are gone.
      */
     ownTools?: OwnTools
+    /**
+     * A business plugin step's consultation (chat-server.ts): only the app's MCP servers are loaded — none the member
+     * configured (their settings, `.mcp.json`, plugins, the provider's connectors) — and none of the agent's own browser
+     * integrations, so a site is reached through ACB's browser operation (its guards) or not at all. The agent's own
+     * built-in tools stay. An agent that loads no outside MCP server has nothing to drop.
+     */
+    appMcpOnly?: boolean
     resumeId?: string
     /**
      * A file that marks the project root in a folder without `.git` (Codex: `project_root_markers`,
