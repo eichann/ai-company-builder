@@ -226,7 +226,7 @@ describe('記録から作った資料をメールに付ける（添付の ask �
     const d = await drafted(id)
     change(id, { seats: 1230 })
     const before = sent.length
-    expect(await send(d)).toMatchObject({ ok: false, body: { code: 'DOCUMENT_CHANGED' } })
+    expect(await send(d)).toMatchObject({ ok: false, body: { code: 'DOCUMENT_CHANGED', error: expect.stringContaining('ファイルを外すと') } })
     expect(sent.length).toBe(before)
     const now = (await page(id)).value
     expect(now.html).toContain('<b>1,230,000</b>')
@@ -238,20 +238,43 @@ describe('記録から作った資料をメールに付ける（添付の ask �
     expect(sent.length).toBe(before + 1)
   })
 
-  it('AI が本文を書き直したら「変わった」は消え、宛先や件名に触れない直しでは消えない', async () => {
-    const id = make(member, '書き直す', { seats: 1800, next_step: 'x' })
+  /** 180万円の本文のまま、記録だけが 123万円になった下書き。 */
+  async function moved(title: string) {
+    const id = make(member, title, { seats: 1800, next_step: 'x' })
     const d = await drafted(id)
     change(id, { seats: 1230 })
-    // The AI rewrites before anyone opened the card: its words stand beside the record as it is now.
-    const reworded = (await mail.update(member, byAi, d.id, { expectedVersion: d.version, body: '合計は 1,230,000 円です。' })).value.draft
-    const now = (await page(id)).value
-    const renewed = attach(reworded, now, d.attachments[0].sha256).value.draft
-    expect(renewed.attachments[0].record.changed).toBeUndefined()
-    change(id, { seats: 1000 })
-    const again = attach(renewed, (await page(id)).value, renewed.attachments[0].sha256).value.draft
-    expect(again.attachments[0].record.changed).toBe(true)
-    const cc = (await mail.update(member, byAi, d.id, { expectedVersion: again.version, ccRefs: [] })).value.draft
+    return { d, now: (await page(id)).value }
+  }
+  const reword = async (who: Json, d: Json, over: Json) => (await mail.update(member, who, d.id, { expectedVersion: d.version, ...over })).value.draft
+  const POLITE = { body: 'お世話になっております。合計は 1,800,000 円でございます。' }
+
+  it('AI が言い回しだけ直しても「変わった」は残る：PDF の作り直しが、直しの後でも前でも', async () => {
+    const after = await moved('直しの後に作り直す')
+    const polite = await reword(byAi, after.d, POLITE)
+    // Told at once, before any card renewed the PDF, with the digest to name.
+    expect(polite.attachments[0].record).toMatchObject({ now: after.now.record.digest })
+    expect(attach(polite, after.now, after.d.attachments[0].sha256).value.draft.attachments[0].record.changed).toBe(true)
+
+    const before = await moved('直しの前に作り直す')
+    const renewed = attach(before.d, before.now, before.d.attachments[0].sha256).value.draft
+    expect((await reword(byAi, renewed, POLITE)).attachments[0].record).toMatchObject({ changed: true, now: before.now.record.digest })
+  })
+
+  it('AI が、読み直した資料を名指しして本文を直したら「変わった」は消える。前の資料の名指しでは消えない', async () => {
+    const { d, now } = await moved('読み直す')
+    const old = await reword(byAi, d, { ...POLITE, documentsRead: [d.attachments[0].record.digest] })
+    expect(old.attachments[0].record.now).toBe(now.record.digest)
+    const right = await reword(byAi, old, { body: '合計は 1,230,000 円です。', documentsRead: [now.record.digest] })
+    expect(right.attachments[0].record.now).toBeUndefined()
+    expect(attach(right, now, d.attachments[0].sha256).value.draft.attachments[0].record.changed).toBeUndefined()
+  })
+
+  it('本人がカードを見て本文を直したら「変わった」は消え、宛先だけの直しでは消えない', async () => {
+    const { d, now } = await moved('本人が直す')
+    const renewed = attach(d, now, d.attachments[0].sha256).value.draft
+    const cc = await reword(human, renewed, { ccRefs: [] })
     expect(cc.attachments[0].record.changed).toBe(true)
+    expect((await reword(human, cc, { body: '合計は 1,230,000 円です。' })).attachments[0].record.changed).toBeUndefined()
   })
 
   it('ページが変わっても PDF が同じ中身なら、元の情報だけが新しくなり、送れる', async () => {
@@ -272,8 +295,10 @@ describe('記録から作った資料をメールに付ける（添付の ask �
     change(id, { seats: null })
     const before = sent.length
     const r = await send(d)
-    expect(r).toMatchObject({ ok: false, body: { code: 'DOCUMENT_NOT_MADE', error: expect.stringContaining('「席数」') } })
+    expect(r).toMatchObject({ ok: false, body: { code: 'DOCUMENT_NOT_MADE', error: expect.stringMatching(/「席数」.*ファイルを外すと/) } })
     expect(sent.length).toBe(before)
+    const off = mail.detach(member, human, d.id, d.attachments[0].sha256, d.version).value.draft
+    expect((await send(off)).ok).toBe(true)
   })
 
   it('何から作ったかの形が違う添付は受け取らない', async () => {

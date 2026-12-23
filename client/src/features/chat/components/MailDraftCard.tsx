@@ -64,7 +64,7 @@ function AttachmentList({ files, busy, onOpen, onRemove }: {
             : <button type="button" className={BUTTON} disabled={busy} aria-label={`${f.name}を${MAIL_WORDS.openAttachment}`} onClick={() => onOpen(f)}>{MAIL_WORDS.openAttachment}</button>}
           {onRemove && <button type="button" className={BUTTON} disabled={busy} aria-label={`${f.name}を${MAIL_WORDS.removeAttachment}`} onClick={() => onRemove(f)}>{MAIL_WORDS.removeAttachment}</button>}
           {f.made && <p className={`w-full text-caption ${f.made.asOf ? 'text-warning-text' : 'text-text-muted'}`}>{MAIL_WORDS.attachmentMade(f.made)}</p>}
-          {f.record && <p className={`w-full text-caption ${f.record.changed ? 'text-warning-text' : 'text-text-muted'}`}>{f.record.changed ? MAIL_WORDS.attachmentRecordChanged : MAIL_WORDS.attachmentOfRecord}</p>}
+          {f.record && <p className={`w-full text-caption ${f.record.changed || f.record.notRenewed ? 'text-warning-text' : 'text-text-muted'}`}>{f.record.notRenewed ? MAIL_WORDS.attachmentNotRenewed : f.record.changed ? MAIL_WORDS.attachmentRecordChanged : MAIL_WORDS.attachmentOfRecord}</p>}
           {f.origin && <p className="w-full text-caption text-text-muted">{MAIL_WORDS.attachmentOrigin[f.origin]}</p>}
         </li>)}
       </ul>

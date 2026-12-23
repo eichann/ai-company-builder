@@ -164,7 +164,7 @@ const KIND = 'outbound_message' as const
 
 /** One answer for a record not there, not theirs to read, and a plugin turned off: none of them is told apart. */
 const NO_DOCUMENT = () => refuse('not-found', 'この記録から作れる資料が見つかりません。記録と、資料を作る道具が使えるかを確かめてください。', { code: 'DOCUMENT_NOT_FOUND' })
-const RECORD_CHANGED_TEXT = 'もとの記録が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。'
+const RECORD_CHANGED_TEXT = 'もとの記録が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。新しい PDF にならないときは、ファイルを外すと、メールだけを送れます。'
 
 export interface OutboundMailDeps {
   companyData: CompanyDataSource
@@ -1130,7 +1130,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     for (const { name, record } of files) {
       if (!record) continue
       const now = await documentNow(member, record)
-      if (!now.ok) return refuse('conflict', `「${name}」を、もとの記録から作り直せないため、まだ送っていません。${now.body.error}`, { code: 'DOCUMENT_NOT_MADE' })
+      if (!now.ok) return refuse('conflict', `「${name}」を、もとの記録から作り直せないため、まだ送っていません。${now.body.error}ファイルを外すと、メールだけを送れます。`, { code: 'DOCUMENT_NOT_MADE' })
       if (now.value.record.digest !== record.digest) return refuse('conflict', RECORD_CHANGED_TEXT, { code: 'DOCUMENT_CHANGED' })
     }
     return null
@@ -1151,15 +1151,22 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   const documentNow = (member: Member, { id, plugin, document }: AttachmentRecord) => recordDocument(member, { recordId: id, plugin, document })
 
   /**
-   * The files of a version whose words are written now: those words stand beside each document as it is now for the AI's,
-   * and as the card showed it for a person's.
+   * The files of a version whose words are written now. A person wrote them with the card before them: beside the document
+   * attached. An AI may have changed only the tone, so its words stay beside the earlier document, unless it names the
+   * document it read (`documentsRead`) and that is the one of now. `moved`: file → the document of now, for words still older.
    */
-  async function besideWords(member: Member, actor: ActorInput, files: readonly MailAttachment[]): Promise<MailAttachment[]> {
-    return Promise.all(files.map(async f => {
+  async function besideWords(member: Member, actor: ActorInput, files: readonly MailAttachment[], read: unknown): Promise<{ files: MailAttachment[]; moved: Map<string, string> }> {
+    const moved = new Map<string, string>()
+    return { moved, files: await Promise.all(files.map(async f => {
       if (!f.record) return f
-      const now = actor.kind === 'ai' ? await documentNow(member, f.record) : null
-      return { ...f, record: { ...f.record, words: now === null ? f.record.digest : now.ok ? now.value.record.digest : f.record.words } }
-    }))
+      if (actor.kind !== 'ai') return { ...f, record: { ...f.record, words: f.record.digest } }
+      const now = await documentNow(member, f.record)
+      if (!now.ok || now.value.record.digest === f.record.words) return f
+      const { digest } = now.value.record
+      if (Array.isArray(read) && read.includes(digest)) return { ...f, record: { ...f.record, words: digest } }
+      moved.set(f.sha256, digest)
+      return f
+    })) }
   }
 
   /**
@@ -1823,7 +1830,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         if (!chatBasis.ok) return chatBasis
         return newVersion(member, actor, d, version, chatChecked.canonical, '', [], [], {}, { list: [] }, chatBasis.value)
       }
-      const kept = wordsOf(body) === '' ? current.attachments ?? [] : await besideWords(member, actor, current.attachments ?? [])
+      const { files: kept, moved } = wordsOf(body) === '' ? { files: current.attachments ?? [], moved: new Map<string, string>() } : await besideWords(member, actor, current.attachments ?? [], body.documentsRead)
       const resolved = await resolveRefs(member, { to: toRefs ?? current.to.map(r => r.ref), cc: ccRefs ?? current.cc.map(r => r.ref) },
         [...current.to, ...current.cc, ...handle.outbound.typedRecipients(d.mail.messageId)],
         draftCtx(member.companyId, d.mail))
@@ -1839,7 +1846,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       // Checked for the member as they are now (after the sources' awaits).
       const basis = draftBasisFor(now, actor, aboutOf(member.companyId, d.mail), wordsOf(body), body.basis, current.basis ?? null)
       if (!basis.ok) return basis
-      return newVersion(now, actor, d, version, checked.canonical, checked.subject, resolved.to, resolved.cc, mark, { list: kept }, basis.value)
+      const made = newVersion(now, actor, d, version, checked.canonical, checked.subject, resolved.to, resolved.cc, mark, { list: kept }, basis.value)
+      if (!made.ok || moved.size === 0) return made
+      // Told to the AI that wrote: its words are older than the record.
+      const { draft } = made.value
+      return ok({ ...made.value, draft: { ...draft, attachments: (draft.attachments ?? []).map(a => (a.record && moved.has(a.sha256) ? { ...a, record: { ...a.record, now: moved.get(a.sha256)! } } : a)) } })
     },
 
     /**
@@ -1862,7 +1873,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (body.replaces !== undefined && (typeof body.replaces !== 'string' || !SHA256_HEX_RE.test(body.replaces))) return bad('replaces: the sha256 of a file of this draft', 'ATTACHMENT_INVALID')
       const replaces = body.replaces
       const record = body.record === undefined ? null : attachmentRecordOf(body.record)
-      if (body.record !== undefined && !record) return bad('record: what /outbound-documents answered', 'ATTACHMENT_INVALID')
+      if (body.record !== undefined && !record) return bad('record: what `ask` on this route answered', 'ATTACHMENT_INVALID')
       const bytes = base64Bytes(body.contentBase64)
       if (!bytes) return bad('ファイルの中身を読めませんでした（10 MB までの PDF だけ付けられます）。', 'ATTACHMENT_INVALID')
       if (!looksLikePdf(bytes)) return bad('付けられるのは PDF のファイルだけです。', 'ATTACHMENT_INVALID')

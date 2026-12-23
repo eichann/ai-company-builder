@@ -147,8 +147,10 @@ export interface MailAttachmentView {
   /**
    * Made from a record (its author's alone to know): at the send the server makes the document again and refuses when it
    * is another one (409 `DOCUMENT_CHANGED`). `changed` (a draft only): it is not the one the mail's words were written beside.
+   * `now`: only in the answer to an AI's change of words that are older than the record: the digest of the document of now.
+   * `notRenewed`: said by the app, never by the server: the record changed and no new PDF could be made.
    */
-  record?: AttachmentRecord & { changed?: true }
+  record?: AttachmentRecord & { changed?: true; now?: string; notRenewed?: true }
   /**
    * Said by the app on the computer that made this PDF from a document, never by the server: when it was made,
    * `remade` when it was made again because the document changed, and `asOf` when the document has changed or gone since and a new PDF could not be made (it is as of that time).
@@ -188,6 +190,8 @@ export interface MailDraftChange {
   subject?: string
   body?: string
   expectsReply?: boolean
+  /** An AI's only, with `subject` / `body`: the digests of the records' documents it read again before writing these words. */
+  documentsRead?: string[]
 }
 
 /** 「この内容で送る」's body. */

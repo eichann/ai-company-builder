@@ -31,7 +31,7 @@ const quiet = { warn: () => {} }
 
 function world(over: Partial<OutboundMailView> = {}) {
   const w = {
-    amount: '1,800,000', refuse: null as string | null, printed: 0, beforeAttach: () => {}, attached: [] as MailAttachInput[], asked: [] as unknown[], urls: [] as string[],
+    amount: '1,800,000', refuse: null as string | null, printed: 0, unprintable: false, beforeAttach: () => {}, attached: [] as MailAttachInput[], asked: [] as unknown[], puts: [] as unknown[], urls: [] as string[],
     draft: {
       id: MAIL, state: 'draft', version: 1, hash: `sha256:${'b'.repeat(64)}`, channel: 'email', interactionId: null, from: 'sato@kensho-a.example', byMe: true,
       to: [{ ref: REF, email: 'suzuki@a-corp.example', name: '鈴木', source: 'typed', firstTime: false }], cc: [], subject: '見積書のご送付', body: '合計は 1,800,000 円です。',
@@ -41,6 +41,7 @@ function world(over: Partial<OutboundMailView> = {}) {
   const page = () => { const html = `<p>${w.amount}円</p>`; return { record: { id: DEAL, plugin: 'sample-flow', document: 'quote', digest: sha(html) }, name: '見積書_見本.pdf', html } }
   const fetch = (async (url: string, init: RequestInit = {}) => {
     w.urls.push(url)
+    if (init.method === 'PUT') w.puts.push(JSON.parse(String(init.body)))
     const json = (status: number, data: unknown) => new Response(JSON.stringify(status < 400 ? { success: true, data } : data), { status })
     if (url.endsWith('/me/record-tokens')) return json(201, { token: 'acb_rec_co.' + 'a'.repeat(64), tokenId: 'tok-1', scope: 'act', expiresAt: 'x' })
     if (url.endsWith('/types')) return json(200, { types: [{ definition: { name: 'outbound_message', storage: 'server', actions: {}, fields: {} } as unknown as TypeDefinition }] })
@@ -57,7 +58,7 @@ function world(over: Partial<OutboundMailView> = {}) {
     }
     return json(200, { draft: w.draft })
   }) as unknown as typeof globalThis.fetch
-  const pagePdf = async (html: string) => ({ ok: true as const, bytes: new Uint8Array(Buffer.from(`%PDF-1.7 ${++w.printed} ${html}`)) })
+  const pagePdf = async (html: string) => w.unprintable ? { ok: false as const, message: 'x' } : ({ ok: true as const, bytes: new Uint8Array(Buffer.from(`%PDF-1.7 ${++w.printed} ${html}`)) })
   const card = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch, pagePdf, log: quiet })
   const tools = async () => {
     const access = await createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], fetch }).openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act' })
@@ -124,9 +125,25 @@ test('opening the card: the record as it is now is what is attached; unchanged, 
   assert.equal(raced.success && raced.draft.subject, 'ほかで直した')
   assert.equal(w.attached.length, 2)
 
+  w.unprintable = true
+  w.amount = '900,000'
+  const stuck = await card.get('co', MAIL)
+  assert.equal(stuck.success && stuck.draft.attachments![0].record!.notRenewed, true)
+
   w.refuse = 'x'
   const kept = await card.get('co', MAIL)
   assert.equal(kept.success && kept.draft.attachments!.length, 1)
+})
+
+test('words older than the record: the AI is told to read it again and which document to name, and names it with the words', async () => {
+  for (const older of [{ now: 'e'.repeat(64) }, { changed: true as const, digest: 'e'.repeat(64) }]) {
+    const { w, tools } = world({ attachments: [{ name: 'a.pdf', size: 3, sha256: 'c'.repeat(64), bytesDeleted: false, record: { id: DEAL, plugin: 'sample-flow', document: 'quote', digest: 'd'.repeat(64), ...older } }] })
+    const t = await tools()
+    const told = JSON.parse(await t.execute('mail_draft_update', { id: MAIL, expectedVersion: 1, body: 'もう少し丁寧に' }))
+    assert.match(told.attachments[0].changed, new RegExp(`もとの記録が変わっています。.*documentsRead: \\["${'e'.repeat(64)}"\\]`))
+    await t.execute('mail_draft_update', { id: MAIL, expectedVersion: 1, body: '直した', documentsRead: ['e'.repeat(64)] })
+    assert.deepEqual(w.puts.at(-1), { expectedVersion: 1, body: '直した', documentsRead: ['e'.repeat(64)] })
+  }
 })
 
 test('a sent mail, and one of someone else\'s, are shown as they went: nothing is asked or made', async () => {

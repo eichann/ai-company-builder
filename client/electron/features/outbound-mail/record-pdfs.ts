@@ -17,16 +17,18 @@ export interface RecordPdfsDeps {
 /** The draft as opened now, each PDF of a record's document made again when the record gives another one. */
 export async function withRecordPdfsNow(given: OutboundMailView, deps: RecordPdfsDeps): Promise<OutboundMailView> {
   let draft = given
+  const notRenewed = new Set<string>()
   for (const { sha256, record, bytesDeleted } of given.attachments ?? []) {
     if (!record || bytesDeleted || draft.state !== 'draft' || draft.byMe === false) continue
     const now = readRecordDocument(await deps.documentNow({ recordId: record.id, plugin: record.plugin, document: record.document }))
     if (!now || now.record.digest === record.digest) continue
     const pdf = await attachmentOfPage(now, deps.pagePdf)
-    if ('error' in pdf) continue
+    if ('error' in pdf) { notRenewed.add(sha256); continue }
     const answer: OutboundMailResult = await deps.files.attach({ expectedVersion: draft.version, name: pdf.name, contentBase64: Buffer.from(pdf.bytes).toString('base64'), record: now.record, replaces: sha256 })
     // Changed elsewhere meanwhile (another card renewed it too): shown as it is now.
     const after = answer.success ? answer : await deps.files.read()
     if (after.success) draft = after.draft
   }
-  return draft
+  if (notRenewed.size === 0) return draft
+  return { ...draft, attachments: (draft.attachments ?? []).map(a => (a.record && notRenewed.has(a.sha256) ? { ...a, record: { ...a.record, notRenewed: true as const } } : a)) }
 }

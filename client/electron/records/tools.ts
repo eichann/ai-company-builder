@@ -55,7 +55,7 @@ import { SETTLE_PROPOSAL_CARD } from '../../shared/settle-proposals'
 import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import { proposeSettle, SETTLE_PROPOSAL_DESCRIPTOR, SETTLE_PROPOSAL_INSTRUCTIONS, SETTLE_PROPOSAL_SCHEMA } from './settle-proposal-tool'
 import { onceMore, RecordsApiError, type RecordTurnAccess } from './api'
-import { carefulOrigin, sameRecordDocument, type AttachmentOrigin, type AttachmentRecord } from '../../../shared/core/mail'
+import { carefulOrigin, sameRecordDocument, SHA256_HEX_RE, type AttachmentOrigin, type AttachmentRecord } from '../../../shared/core/mail'
 import { attachmentOfPage, readRecordDocument, type MailAttachmentRead, type PdfOfPage } from './mail-attachments'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { JOB_PROPOSAL_INSTRUCTIONS, JOB_PROPOSAL_PLACES_TOOL, jobCandidateSummaryForAi, jobProposalRefusalForAi, jobProposalToolSpecs } from './job-proposal-tools'
@@ -566,6 +566,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       toRefs: z.array(mailRef).min(1).max(20).optional(), ccRefs: z.array(mailRef).max(20).optional(),
       subject: z.string().min(1).max(200).optional(), body: z.string().min(1).max(20000).optional(),
       expectsReply: z.boolean().optional().describe('相手の返事が要るメールか（「返事を待つ」の最初のチェック） / whether the mail needs their answer (pre-ticks 「返事を待つ」)'),
+      documentsRead: z.array(z.string().regex(SHA256_HEX_RE)).max(3).optional().describe('「もとの記録が変わっています」と言われたときだけ：記録を読み直し、金額などを合わせた body と一緒に、そこに書かれた値を渡す / only after reading the changed record again, with the corrected body: the value the answer named'),
       attachments: mailAttachments.optional().describe('付いているファイルを、ちょうどこの一覧にする（空の配列で全部外す。渡さなければそのまま） / the files the draft carries become exactly this list ([] removes all; leave out to keep them)'),
       schedule: mailSchedule,
       basis: mailBasis,

@@ -138,6 +138,7 @@ export const MAIL_WORDS = {
   attachmentOfRecord: '記録から作った PDF です。',
   /** The document is another one than when the mail's words were written. */
   attachmentRecordChanged: 'この下書きを書いたあとに記録が変わり、PDF を作り直しました。本文は前に書いたままです。金額などが合っているか確かめてください。',
+  attachmentNotRenewed: 'もとの記録が変わりましたが、PDF を作り直せませんでした。このままでは送れません。ファイルを外すと、メールだけを送れます。',
   attachmentsChecking: '付いているファイルを確かめています。もとの資料が変わっていれば、PDF を作り直します。',
   alreadySentOpen: '開く',
   alreadySentAsk: '送る前に、先に送られたメールを確かめてください。それでも送るときは、理由をひとこと書いてください（経緯に残ります）。',
@@ -274,9 +275,10 @@ function readSchedule(v: unknown): Pick<OutboundMailView, 'schedule'> {
   return { schedule: { date: s.date, start: s.start, end: s.end } }
 }
 
+const readNow = (now: unknown) => (typeof now === 'string' && SHA256_HEX_RE.test(now) ? { now } : {})
 function recordMade(v: unknown): Pick<MailAttachmentView, 'record'> {
   const record = attachmentRecordOf(v)
-  return record ? { record: { ...record, ...((v as { changed?: unknown }).changed === true ? { changed: true as const } : {}) } } : {}
+  return record ? { record: { ...record, ...((v as { changed?: unknown }).changed === true ? { changed: true as const } : {}), ...readNow((v as { now?: unknown }).now) } } : {}
 }
 
 /** The files of a version as the server listed them (none: an older server, a stored card from before, or a malformed list). */
@@ -330,14 +332,15 @@ export function aiMailSummary(draft: OutboundMailView, shown = false): Record<st
     // Names and sizes only (never a path): the member opens each file on the card.
     // A file retention removed says so (the member attaches it again to send it).
     attachments: (draft.attachments ?? []).map(a => ({ name: a.name, size: a.size, ...(a.bytesDeleted ? { removed: a.bytesDeletedText ?? MAIL_WORDS.attachmentGone } : {}),
-      ...(a.record ? { record: a.record.id, document: a.record.document } : {}), ...(a.record?.changed ? { changed: RECORD_CHANGED_FOR_AI } : {}) })),
+      ...(a.record ? { record: a.record.id, document: a.record.document } : {}), ...(a.record?.now ?? a.record?.changed ? { changed: recordChangedForAi(a.record.now ?? a.record.digest) } : {}) })),
     // The meeting time this reply settles (audit H05): shown so the AI can give it again with a change.
     ...(draft.schedule ? { schedule: draft.schedule } : {}),
     instruction: mailToAiText(draft, shown ? 'shown' : 'made') + (draft.state === 'draft' && draft.schedule ? SCHEDULE_AGAIN : ''),
   }
 }
 
-const RECORD_CHANGED_FOR_AI = 'The record changed after this mail was written; the PDF was made again. Check the amounts in the body against the record and tell the member if they differ.'
+/** The words are older than the record: what the AI does about it by itself (`digest`: the document of now). */
+const recordChangedForAi = (digest: string) => `もとの記録が変わっています。金額などを読み直し、本文を直してください（mail_draft_update に、直した body と documentsRead: ["${digest}"] を一緒に渡す）。`
 
 /** A version without `schedule` settles nothing: the one field an update gives again although it did not change. */
 const SCHEDULE_AGAIN = ' This reply settles the meeting time in `schedule`: whenever you change it with mail_draft_update, give schedule again — the time the reply accepts now (the same one unless the member changed it); leave it out only when the reply no longer accepts a time (a version without it settles none).'
