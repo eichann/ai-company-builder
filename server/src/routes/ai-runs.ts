@@ -14,17 +14,22 @@
  *   POST /ai-runs/:runId/finish                      { generation, outcome, failure? }
  *   POST /ai-runs/:runId/retry                       「もう一度」
  *   POST /ai-runs/:runId/operations/:key/reconcile   { done }
+ *   GET  /ai-runs/:runId/prepared                    what the run prepared (services/prepared-press.ts)
+ *   POST /ai-runs/:runId/prepared/press              { items: [{ id, hash, … }] }  「確かめて1回押す」
  *
  * `/ai-run-claims`, not `/ai-runs/claim`: a static segment next to `:runId`
  * makes Hono change routers (records.md).
  */
 import { Hono } from 'hono'
 import { services } from '../composition'
-import { answer } from './respond'
+import { answer, answerNoStore } from './respond'
 import { companyMember, serviceBody } from './guards'
+import { meetsMinimumAppVersion } from '../../shared/core/client-version'
+import { OK_REASONS_APP_VERSION } from '../../shared/core/approvals'
+import { CLIENT_VERSION_HEADER } from '../lib/client-activity'
 
 export const aiRunsRoute = new Hono()
-const { aiRuns } = services
+const { aiRuns, preparedPress } = services
 
 aiRunsRoute.get('/ai-runs', companyMember, async (c) => {
   const m = c.var.member
@@ -61,4 +66,16 @@ aiRunsRoute.post('/ai-runs/:runId/retry', companyMember, async (c) => {
 aiRunsRoute.post('/ai-runs/:runId/operations/:key/reconcile', companyMember, serviceBody, async (c) => {
   const m = c.var.member
   return answer(c, aiRuns.reconcile(m, c.req.param('runId'), c.req.param('key'), c.var.body))
+})
+
+aiRunsRoute.get('/ai-runs/:runId/prepared', companyMember, async (c) => {
+  const m = c.var.member
+  return answerNoStore(c, await preparedPress.view(m, c.req.param('runId')))
+})
+
+aiRunsRoute.post('/ai-runs/:runId/prepared/press', companyMember, serviceBody, async (c) => {
+  const m = c.var.member
+  // An OK (`ok_by`) is given only from an app whose card shows why it is asked (as the approvals route judges it).
+  const showsOkReasons = meetsMinimumAppVersion(c.req.header(CLIENT_VERSION_HEADER) ?? null, OK_REASONS_APP_VERSION)
+  return answer(c, await preparedPress.press(m, c.req.param('runId'), c.var.body, { showsOkReasons }))
 })

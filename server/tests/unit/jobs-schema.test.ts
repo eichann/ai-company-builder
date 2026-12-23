@@ -239,6 +239,8 @@ const LATER_INDEXES = [
  * the table's text grows by exactly that): taken out before comparing, and nothing else may differ.
  */
 const LATER_COLUMNS: Record<string, string[]> = {
+  // 「確かめて1回押す」: the person's one press of what a run prepared (services/prepared-press.ts).
+  ai_runs: ['press_state TEXT', 'press_hash TEXT', 'press_claim TEXT', 'press_lease_until TEXT', 'pressed_by TEXT', 'pressed_at TEXT'],
   // records.md "Audiences".
   records: ['audience_id TEXT'],
   // records.md "Audiences": a type's own audience and the plugin that stored it.
