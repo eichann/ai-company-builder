@@ -22,11 +22,24 @@ export interface BrowserPcView {
 
 export type BrowserPcResult = { ok: true; view: BrowserPcView } | { ok: false; message: string }
 
+/**
+ * One site's 準備の1枚 for AI writes, as Settings › 「ブラウザ操作」 shows it under the site (UX check 12-23: the member
+ * reads the one missing thing and, when it is the admins', asks them in one press): `ready`; the one next thing in plain
+ * words with `ask` when it is the admins' part; or `quiet` — nothing to say here (the server did not answer, or the next
+ * thing is this PC's, which 「この PC」 below already says).
+ */
+export type BrowserSiteReadinessView = { kind: 'ready' } | { kind: 'next'; words: string; ask: boolean } | { kind: 'quiet' }
+
+/** The answer to ［管理者に頼む］: the server's plain sentence either way (asked, or why not). */
+export type BrowserAskResult = { ok: boolean; message: string }
+
 export const BROWSER_PC_WORDS = {
   heading: 'この PC',
   states: BROWSER_DEVICE_WORDS.states,
   none: 'この PC で、AI にブラウザ操作を任せるには、PC の登録が必要です。',
-  pending: '管理者の確認を待っています。管理者に「登録しました」と伝えて、使えるようにしてもらってください。',
+  // The owners and admins get a notice in their inbox when a PC is registered (server: browser-devices.ts `tellAdmins`):
+  // the member no longer passes it on by word of mouth.
+  pending: '管理者の確認を待っています。管理者の受け箱に、この PC の登録の知らせが出ています。',
   enabled: 'この PC で使えます。',
   revoked: 'この PC での利用は止まっています。もう一度使うには、登録し直してください。',
   unavailable: 'この PC では使えません（安全な保存ができません）。',
@@ -47,4 +60,6 @@ export const BROWSER_PC_WORDS = {
   cancel: 'やめない',
   failed: 'うまくいきませんでした。しばらくしてから、もう一度お試しください。',
   notMainWindow: 'この操作は、アプリのメインの画面からだけできます。',
+  ask: '管理者に頼む',
+  askFailed: '管理者に頼めませんでした。少し待ってから、もう一度押してください。',
 } as const

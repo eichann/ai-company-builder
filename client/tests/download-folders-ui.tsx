@@ -239,6 +239,14 @@ Object.assign(window, {
     getBrowserSites: async () => ({ sites: params.get('browser') ? [{ host: 'manager.example.net', ...(params.get('browser') === 'kept' ? { kept: true } : params.get('browser') === 'observe' ? { notKeptBySandbox: true } : {}) }] : [] }),
     onBrowserChanged: () => () => {},
     openBrowserSite: async (_companyId: string, host: string) => { (window as unknown as { browserOpened: string[] }).browserOpened = [...((window as unknown as { browserOpened?: string[] }).browserOpened ?? []), host]; return { ok: true } },
+    // `?readiness=ask`: the site's next thing is the admins' part (［管理者に頼む］ records the ask on the window).
+    getBrowserSiteReadiness: async () => (params.get('readiness') === 'ask'
+      ? { kind: 'next' as const, words: 'このサイトを AI に変えてもらう許可（変えてよい）が、まだありません。管理者に付けてもらってください。', ask: true }
+      : { kind: 'quiet' as const }),
+    askAdminsForBrowserSite: async (_companyId: string, host: string) => {
+      ;(window as unknown as { askedFor?: string }).askedFor = host
+      return { ok: true, message: '管理者にお願いしました。使えるようになったら、もう一度頼んでください。' }
+    },
     clearBrowserLogin: async () => (params.get('browser') === 'clearFails' ? { ok: false, message: 'ログインを消せませんでした。もう一度お試しください。' } : { ok: true }),
     // 「係の道具」: this PC's tool set (`?toolsetFails=1` fails the save); what was saved is kept on the window.
     getBrowserOperatorToolset: async () => (window as unknown as { browserToolset?: BrowserOperatorToolset }).browserToolset ?? 'current',

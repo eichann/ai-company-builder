@@ -73,7 +73,7 @@ export const BROWSER_DEVICE_WORDS = {
   states: { pending: '確認待ち', enabled: '使える', revoked: '止めた' } satisfies Record<BrowserDeviceState, string>,
   refusals: {
     BROWSER_DEVICE_NOT_REGISTERED: 'この PC は、ブラウザ操作に使う PC として登録されていません。設定 › ブラウザ操作 から登録できます',
-    BROWSER_DEVICE_PENDING: 'この PC は、管理者の確認を待っています。管理者に「登録しました」と伝えてください',
+    BROWSER_DEVICE_PENDING: 'この PC は、管理者の確認を待っています。管理者の受け箱には、この PC の登録の知らせが出ています',
     BROWSER_DEVICE_REVOKED: 'この PC でのブラウザ操作は止まっています。もう一度使うには、登録し直してください',
     BROWSER_DEVICE_ELSEWHERE: '別の PC で作った計画です。その PC で開いてください（ここでは［やめる］だけできます）',
   } satisfies Record<BrowserDeviceRefusal, string>,

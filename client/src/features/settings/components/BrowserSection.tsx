@@ -1,9 +1,10 @@
 // Settings → 「ブラウザ操作」: the sites the company allowed, each opened in a window of its own where
 // the member logs in themselves. Shown only while the member's policy is on with at least one site.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button, Card, SectionHeader } from '../../../shared/ui/primitives'
 import { BROWSER_WORDS, type BrowserSiteView } from '../../../../shared/browser-operation'
-import { clearBrowserLogin, openBrowserSite } from '../api'
+import { BROWSER_PC_WORDS, type BrowserSiteReadinessView } from '../../../../shared/browser-device'
+import { askAdminsForBrowserSite, clearBrowserLogin, getBrowserSiteReadiness, openBrowserSite } from '../api'
 import { BrowserPcSection } from './BrowserPcSection'
 import { BrowserRecordingSection } from './BrowserRecordingSection'
 
@@ -40,12 +41,44 @@ export function BrowserSection({ companyId, sites }: { companyId: string; sites:
             <p className="text-small text-zinc-500 dark:text-zinc-400">
               {site.kept ? BROWSER_WORDS.loginKept : site.notKeptBySandbox ? BROWSER_WORDS.loginNotKeptBySandbox : BROWSER_WORDS.loginNotKept}
             </p>
+            <SiteReadiness companyId={companyId} host={site.host} />
             {message?.host === site.host && <p role="status" className="text-small text-zinc-600 dark:text-zinc-300">{message.text}</p>}
           </div>
         ))}
       </Card>
       {sites.length > 0 && <BrowserRecordingSection companyId={companyId} sites={sites} />}
       <BrowserPcSection companyId={companyId} />
+    </div>
+  )
+}
+
+/**
+ * Under a site: the one thing still missing before the AI may write there from this PC (UX check 12-23), in plain words,
+ * and — when it is the admins' part — ［管理者に頼む］, one press that leaves the request in their inbox instead of the
+ * member passing it on by word of mouth. Nothing when ready, or when the server did not answer.
+ */
+function SiteReadiness({ companyId, host }: { companyId: string; host: string }) {
+  const [view, setView] = useState<BrowserSiteReadinessView>({ kind: 'quiet' })
+  const [asked, setAsked] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let live = true
+    void getBrowserSiteReadiness(companyId, host).then(v => { if (live && v) setView(v) }).catch(() => {})
+    return () => { live = false }
+  }, [companyId, host])
+  if (view.kind !== 'next') return null
+  const ask = () => {
+    setBusy(true)
+    void askAdminsForBrowserSite(companyId, host)
+      .then(r => setAsked(r.message))
+      .catch(() => setAsked(BROWSER_PC_WORDS.askFailed))
+      .finally(() => setBusy(false))
+  }
+  return (
+    <div data-site-readiness className="space-y-1">
+      <p className="text-small text-zinc-600 dark:text-zinc-300">{view.words}</p>
+      {view.ask && asked === null && <Button size="sm" disabled={busy} onClick={ask}>{BROWSER_PC_WORDS.ask}</Button>}
+      {asked !== null && <p role="status" className="text-small text-zinc-600 dark:text-zinc-300">{asked}</p>}
     </div>
   )
 }
