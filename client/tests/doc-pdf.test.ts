@@ -18,7 +18,7 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 const quiet = { warn: () => {} }
 const PRINTER = 71
 const bytes = new Uint8Array(Buffer.from('%PDF-1.4 x'))
-const whole: DocPrintOutcome = { ok: true, bytes, blocked: [], missed: 0 }
+const whole: DocPrintOutcome = { ok: true, bytes, blocked: [], missed: 0, broken: 0 }
 
 function world(outcome: () => DocPrintOutcome) {
   const base = fs.realpathSync(makeTempDir('acb-doc-pdf-'))
@@ -89,6 +89,8 @@ test('a PDF lacking a part its page wanted is not handed over; the reason names 
     assert.match(await refusal(), /読み込めない部品を/)
     outcome = { ...whole, missed: 1 }
     assert.match(await refusal(), /見つからない/)
+    outcome = { ...whole, broken: 1 }
+    assert.match(await refusal(), /壊れていて/)
     outcome = { ok: false, why: 'unsettled' }
     assert.match(await refusal(), /動き続けている/)
   } finally { w.done() }

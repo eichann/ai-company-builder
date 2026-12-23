@@ -301,7 +301,7 @@ test('review: the page\'s synthetic events read nothing; the member\'s drag read
  * stopped, never another page than the one asked for, no window left behind.
  */
 describe('printed to PDF', () => {
-  interface Printed { ok: boolean; why?: string; pdf?: string; blocked?: string[]; missed?: number }
+  interface Printed { ok: boolean; why?: string; pdf?: string; blocked?: string[]; missed?: number; broken?: number }
   let printedPages: Record<string, Printed> & { together: Printed[]; windowsLeft: number }
 
   /** The size of each page in points, rounded (Chromium writes its page objects as plain text). */
@@ -341,9 +341,16 @@ describe('printed to PDF', () => {
     printedPages = read
   })
 
+  /** Chromium rounds a paper size to whole pixels: within 2 points of the one meant. */
+  const assertSizes = (printed: Printed, count: number, [width, height]: [number, number]) => {
+    const sizes = sizesOf(printed)
+    assert.equal(sizes.length, count, sizes.join(' '))
+    for (const [w, h] of sizes.map(size => size.split('x').map(Number))) assert.ok(Math.abs(w - width) <= 2 && Math.abs(h - height) <= 2, `${w}x${h}`)
+  }
+
   test('A4 by default, the page\'s own @page when it has one, its page breaks kept', { skip }, () => {
-    assert.deepEqual(sizesOf(printedPages['a4.html']), ['595x842', '595x842'])
-    assert.deepEqual(sizesOf(printedPages['slide.html']), ['960x540', '960x540'])
+    assertSizes(printedPages['a4.html'], 2, [595, 842])
+    assertSizes(printedPages['slide.html'], 2, [960, 540])
     assert.deepEqual([printedPages['a4.html'].blocked, printedPages['a4.html'].missed], [[], 0])
   })
 
@@ -351,10 +358,42 @@ describe('printed to PDF', () => {
     assert.equal(sizesOf(printedPages['late.html']).length, 3)
   })
 
-  test('an internet picture and a picture not found are told, one further down waiting to be scrolled to included', { skip }, () => {
+  test('what appears only when it is scrolled to is in it', { skip }, () => {
+    assert.equal(printedPages['reveal.html'].missed, 3)
+  })
+
+  test('an internet picture and a picture not found are told, one waiting to come into view included', { skip }, () => {
     assert.equal(printedPages['web-image.html'].blocked?.length, 1)
     assert.equal(printedPages['missing-image.html'].missed, 1)
     assert.equal(printedPages['missing-lazy.html'].missed, 1)
+  })
+
+  test('a chart still growing on a canvas is printed at its end, one that never ends not at all', { skip }, () => {
+    // The two pages show the same thing in the end, so their PDFs draw the same picture.
+    const picture = (printed: Printed) => [...(printed.pdf ?? '').matchAll(/\/Subtype \/Image[\s\S]*?stream\r?\n([\s\S]*?)endstream/g)].map(m => m[1])
+    assert.equal(printedPages['chart.html'].ok, true)
+    assert.ok(picture(printedPages['chart-still.html']).length > 0)
+    assert.deepEqual(picture(printedPages['chart.html']), picture(printedPages['chart-still.html']))
+    assert.deepEqual(printedPages['chart-endless.html'], { ok: false, why: 'unsettled' })
+  })
+
+  test('a picture that cannot be drawn is told: a damaged file, damaged data, one a script added later', { skip }, () => {
+    for (const name of ['broken-image.html', 'broken-data.html', 'broken-later.html']) assert.equal(printedPages[name].broken, 1, name)
+    assert.equal(printedPages['a4.html'].broken, 0)
+  })
+
+  test('a page is laid out for the paper from the start', { skip }, () => {
+    assert.equal(sizesOf(printedPages['print-media.html']).length, 2)
+  })
+
+  test('what only the print asks for is told when it is missing; a font of the same folder is in the PDF', { skip }, () => {
+    assert.ok((printedPages['print-image.html'].missed ?? 0) > 0)
+    if (process.platform === 'darwin') assert.match(printedPages['font.html'].pdf ?? '', /\/BaseFont \/[A-Z]{6}\+AndaleMono/)
+  })
+
+  test('a link to the web stays; one into the document\'s folder is taken off, its address with it', { skip }, () => {
+    assert.match(printedPages['links.html'].pdf ?? '', /https:\/\/www\.example\.com\/x/)
+    assert.doesNotMatch(printedPages['links.html'].pdf ?? '', /acb-doc:/)
   })
 
   test('a page that never rests, or spins, gives no PDF', { skip }, () => {
@@ -363,8 +402,8 @@ describe('printed to PDF', () => {
   })
 
   test('a page going to another page of its folder is not printed as that page', { skip }, () => {
-    const printed = printedPages['goes-away.html']
-    if (printed.ok) assert.equal(sizesOf(printed).length, 1)
+    assert.equal(printedPages['goes-away.html'].ok, true)
+    assert.equal(sizesOf(printedPages['goes-away.html']).length, 1)
   })
 
   test('two at once each get their own answer, and no window is left', { skip }, () => {

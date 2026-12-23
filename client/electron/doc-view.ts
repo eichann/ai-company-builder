@@ -39,7 +39,7 @@ import { startRefusingProxy } from './browser-window'
 import type { DocViewBounds } from '../shared/doc-frame'
 import type { DocViewHandle, DocViewHooks, DocViewPort } from './features/doc-frames/views'
 import { REVIEW_WORLD } from './features/doc-frames/review-world'
-import { SETTLE_CODE, type DocPrintOutcome, type DocPrintPort } from './features/doc-frames/pdf'
+import { printAtRest, SETTLE_CODE, type DocPrintOutcome, type DocPrintPort } from './features/doc-frames/pdf'
 import { DRIVE_PLAYER_SCHEME, parseDrivePlayerUrl } from '../shared/doc-drive-player'
 import type { DrivePlayerHandle, DrivePlayerHooks, DrivePlayerPort } from './features/doc-frames/players'
 import { stageCode, SUSPEND_CODE } from './features/doc-frames/player-page'
@@ -317,11 +317,14 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort & 
         let missed = 0
         missedReporters.set(token, () => { missed++ })
         const work = (async (): Promise<DocPrintOutcome> => {
+          // As printed from the start: what only the print shows (its pictures, its layout) loads and settles too.
+          // Not awaited: it is answered only once a page is there.
+          contents.debugger.sendCommand('Emulation.setEmulatedMedia', { media: 'print' }).catch(() => {})
           await contents.loadURL(url)
-          if (await contents.executeJavaScriptInIsolatedWorld(PRINT_WORLD, [{ code: SETTLE_CODE }]) !== true) return { ok: false, why: 'unsettled' }
+          const settled = await contents.executeJavaScriptInIsolatedWorld(PRINT_WORLD, [{ code: SETTLE_CODE }]) as { broken: number }
           // A4 with the default margins unless the page's own @page says otherwise.
-          const bytes = await contents.printToPDF({ printBackground: true, preferCSSPageSize: true, pageSize: 'A4' })
-          return { ok: true, bytes: new Uint8Array(bytes), blocked: [...blocked], missed }
+          const bytes = await printAtRest(async () => new Uint8Array(await contents.printToPDF({ printBackground: true, preferCSSPageSize: true, pageSize: 'A4' })))
+          return bytes ? { ok: true, bytes, blocked: [...blocked], missed, broken: settled.broken } : { ok: false, why: 'unsettled' }
         })().catch((): DocPrintOutcome => ({ ok: false, why: 'failed' }))
         // A page spinning its CPU never answers, and a crashed one may not reject: both end here.
         const ended = new Promise<DocPrintOutcome>(resolve => {
