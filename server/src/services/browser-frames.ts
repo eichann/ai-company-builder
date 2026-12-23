@@ -82,7 +82,7 @@ import { BROWSER_REQUEST_MAX_PAGES } from '../../shared/core/browser-request'
 import { createBrowserRequests } from './browser-requests'
 import type { BrowserRequestPress, BrowserRequestPressRegistered, BrowserRequestView } from '../../shared/types/browser-requests'
 import type { BrowserFrameRepository, FramePressRow, FrameRunRow, FrameWriteRow } from '../ports/browser-frames'
-import { BROWSER_TRIAL_STOPS, browserTrialStopOutcome, type BrowserTrialResult, type BrowserTrialStop } from '../../shared/core/browser-trial'
+import { BROWSER_TRIAL_STOPS, browserTrialStopOutcome, type BrowserDraftTrialResult, type BrowserTrialResult, type BrowserTrialStop } from '../../shared/core/browser-trial'
 import type { Clock, IdGenerator, MonotonicClock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
@@ -92,7 +92,8 @@ import { hasFullAccess, type Member } from './access'
 import type { BrowserDeviceGate } from './browser-devices'
 import type { BrowserSiteGrants } from './browser-site-grants'
 import { BROWSER_SKILL_REF_MAX, type BrowserSkillApproved, type BrowserSkillService } from './browser-skills'
-import type { BrowserSkillStepsSeal } from '../../shared/core/browser-skill-steps'
+import { browserSkillStepsSeal, browserSkillStepsText, type BrowserSkillStepsSeal } from '../../shared/core/browser-skill-steps'
+import { isBrowserSkillDraftId, type BrowserSkillDraftService } from './browser-skill-drafts'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { logCode, logError, logId, safeLog, type SafeLog } from '../lib/error-log'
 
@@ -124,6 +125,11 @@ export interface BrowserFrameDeps {
    * flight can be used for nothing more, so it ends at once (`work-ended`) and lets the domain go. Absent: never.
    */
   workRunOver?: (companyId: string, frameRunId: string) => boolean
+  /**
+   * 送らない試し of a draft (design 12-23 §2): the member's own Skill draft at the version they name, read by the drafts' own
+   * service (services/browser-skill-drafts.ts: whose, a member this time, within its 30 days). Absent: no draft is tried.
+   */
+  drafts?: Pick<BrowserSkillDraftService, 'forTrial'>
   /** Where a report that contradicts the person's answer is noted (ids and fixed words only; default console). */
   log?: Pick<SafeLog, 'warn'>
   /** 「管理者に頼む」's people and inbox (the end of this file). Absent: no one can be asked (tests of the gate). */
@@ -188,7 +194,9 @@ export const BROWSER_FRAME_WORDS = {
   promiseFull: 'この作業の約束には、これ以上書き足せません',
   trial: '事前テストでは、書き込みを送りません',
   notTrial: 'この実行は事前テストではありません',
-  trialPlan: '事前テストは、承認された会社の Skill でだけできます',
+  trialPlan: '事前テストは、承認された会社の Skill か、自分の手順の下書きでだけできます',
+  draftTrialOnly: '手順の下書きは、送らない試し（trial）でだけ動かせます',
+  draftChanged: '手順の下書きが直されたか、消されました。今の下書きで、もう一度試してください',
 } as const
 const W = BROWSER_FRAME_WORDS
 
@@ -316,6 +324,8 @@ interface StartFrames {
   steps: BrowserSkillStepsSeal | null
   /** A Skill's approval row the frames rest on (checked again inside the start's transaction). */
   approval: number | null
+  /** The member's own draft the frames came from (a run under test only), with the pages its trial may open; else null. */
+  draft: { id: string; version: string; pages: readonly string[] } | null
 }
 
 /** A press id in a path: the run's confirmation number. */
@@ -367,18 +377,33 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     const r = repo(companyId)
     r.setRunState(run.id, run.state, 'ended', { endReason: reason, endedAt: iso(now) })
     // A run under test that ends with no result (the app's stop, its time, the gate, leaving…) keeps one: how it stopped.
-    if (r.isTrial(run.id) && !r.trialResult(run.id)) keepTrialResult(companyId, run, { outcome, code: TRIAL_CODE_RE.test(reason) ? reason : 'ended', frame: null, card: null }, now)
+    if (r.isTrial(run.id) && !trialResultOf(companyId, run.id)) keepTrialResult(companyId, run, { outcome, code: TRIAL_CODE_RE.test(reason) ? reason : 'ended', frame: null, card: null }, now)
     // `RunEnds` (PressLife.tla): a confirmation not used yet is gone with its run.
     for (const p of r.presses(run.id)) if (p.state === 'waiting' || p.state === 'pressed') r.setPressState(run.id, p.seq, p.state, 'gone')
     requests.runEnded(companyId, run.id)
   }
 
-  /** A run under test's one result, from the run's own row (who, which PC, which Skill version): never from the request. */
+  /**
+   * A run under test's one result, from the run's own rows (who, which PC, which Skill version — or which draft at which
+   * version): never from the request.
+   */
   function keepTrialResult(companyId: string, run: FrameRunRow, v: Pick<BrowserTrialResult, 'outcome' | 'code' | 'frame' | 'card'>, now: number): void {
-    repo(companyId).insertTrialResult({
+    const r = repo(companyId)
+    const draft = r.runDraft(run.id)
+    if (draft) {
+      r.insertDraftTrialResult({ runId: run.id, draftId: draft.draftId, draftVersion: draft.draftVersion, userId: run.userId, deviceId: run.deviceId, ...v, at: iso(now) })
+      return
+    }
+    r.insertTrialResult({
       runId: run.id, skill: run.skill as string, declarationHash: run.declarationHash as string, files: run.files as string,
       approvalSeq: run.approvalSeq as number, userId: run.userId, deviceId: run.deviceId, ...v, at: iso(now),
     })
+  }
+
+  /** A run under test's result as kept (a Skill's or a draft's), or null while it has none. */
+  function trialResultOf(companyId: string, runId: string): BrowserTrialResult | BrowserDraftTrialResult | null {
+    const r = repo(companyId)
+    return r.trialResult(runId) ?? r.draftTrialResult(runId)
   }
 
   /**
@@ -434,9 +459,9 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     return r.run(found.id) as FrameRunRow
   }
 
-  /** An open Skill run whose one work run is over, with no write `permitted` (`settle`). */
+  /** An open Skill run (or a draft's run under test: one work run too) whose one work run is over, with no write `permitted` (`settle`). */
   function workOver(companyId: string, run: FrameRunRow): boolean {
-    if (run.state !== 'open' || run.source !== 'skill' || !deps.workRunOver) return false
+    if (run.state !== 'open' || !deps.workRunOver || (run.source !== 'skill' && !repo(companyId).runDraft(run.id))) return false
     if (repo(companyId).writes(run.id).some(w => w.state === 'permitted')) return false
     return deps.workRunOver(companyId, run.id)
   }
@@ -447,6 +472,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     return {
       runId: run.id, state: run.state, endReason: run.endReason, host: run.host, source: run.source, skill: run.skill,
       ...(r.isTrial(run.id) ? { trial: true as const } : {}),
+      ...((d) => (d ? { draft: { id: d.draftId, version: d.draftVersion } } : {}))(r.runDraft(run.id)),
       planHash: run.planHash, needsApproval: run.state === 'waiting', approval: run.approval,
       createdAt: run.createdAt, expiresAt: run.expiresAt, endedAt: run.endedAt,
       frames: r.frames(run.id).map((f) => {
@@ -520,6 +546,16 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     return null
   }
 
+  /**
+   * A draft's run under test, judged now: its draft still the author's own at exactly the version the run read (a draft
+   * changed, deleted or past its days since says nothing about what was tried).
+   */
+  function draftNow(member: Member, d: { draftId: string; draftVersion: string }): Refusal | null {
+    if (!deps.drafts) return refuse('conflict', W.draftChanged, { code: 'BROWSER_SKILL_DRAFT_CHANGED' })
+    const read = deps.drafts.forTrial(member, d.draftId, d.draftVersion)
+    return read.ok ? null : refuse('conflict', W.draftChanged, { code: 'BROWSER_SKILL_DRAFT_CHANGED' })
+  }
+
   /** A held write's target as the ledger keeps it (its hash only: the path is never kept as text). */
   const targetOf = (request: BrowserFrameRequest): string => hashCanonical(canonicalJson(browserWriteTarget(request)))
 
@@ -557,7 +593,26 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
 
   /** What a start's body names: a Skill (its approved frames, read now) or an ad-hoc plan (checked as a declaration). */
   async function framesOf(member: Member, body: Record<string, unknown>): Promise<Outcome<StartFrames>> {
-    if (own(body, 'skill') === own(body, 'plan')) return bad()
+    if ([own(body, 'skill'), own(body, 'plan'), own(body, 'draft')].filter(Boolean).length !== 1) return bad()
+    if (own(body, 'draft')) {
+      // 送らない試し of the member's own draft (a run under test only: the start checks): its frames are the draft's
+      // declaration as the server stored it — never wider than what the author's recordings gave (services/browser-skill-drafts.ts)
+      // — and its steps are the draft's `SKILL.md`, sealed as a company Skill's would be (the app hands the operator exactly that text).
+      if (!deps.drafts) return refuse('conflict', W.trialPlan, { code: 'BROWSER_FRAME_BAD_PLAN' })
+      const d = body.draft
+      if (!isMap(d) || !keysWithin(d, ['id', 'version'])) return bad()
+      const read = deps.drafts.forTrial(member, d.id, d.version)
+      if (!read.ok) return read
+      const t = read.value
+      return ok({
+        host: t.declaration.domain, source: 'adhoc', skill: null, declarationHash: null, files: null, writes: t.declaration.writes,
+        afterRead: t.declaration.afterRead, neverRead: t.declaration.neverRead, accountMarker: t.declaration.accountMarker?.meta ?? null,
+        // Nothing of a run under test is ever permitted (the tables refuse it): no card to approve first.
+        preApproved: true, approval: null,
+        steps: browserSkillStepsSeal(browserSkillStepsText(t.steps.length > 0 ? [{ name: 'SKILL.md', text: t.steps }] : []), text => tokenDigest.digest(text)),
+        draft: { id: t.id, version: t.version, pages: t.pages },
+      })
+    }
     if (own(body, 'skill')) {
       if (typeof body.skill !== 'string' || body.skill.length === 0 || body.skill.length > BROWSER_SKILL_REF_MAX) return bad()
       // A Skill path, or a name only when exactly one Skill of it is there for this member (never a guess); the run keeps
@@ -578,7 +633,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       return ok({
         host: a.frames.domain, source: 'skill', skill: a.skill, declarationHash: a.declarationHash, files: a.files, writes: a.frames.writes,
         afterRead: a.frames.afterRead, neverRead: a.frames.neverRead, accountMarker: a.frames.accountMarker?.meta ?? null,
-        preApproved: a.mode === 'pre_approved' && !a.needsRunCard, approval: a.approval, steps,
+        preApproved: a.mode === 'pre_approved' && !a.needsRunCard, approval: a.approval, steps, draft: null,
       })
     }
     const plan = body.plan
@@ -596,7 +651,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     return ok({
       host: parsed.declaration.domain, source: 'adhoc', skill: null, declarationHash: null, files: null,
       writes: parsed.declaration.writes.map(w => ({ method: w.method, path: w.path, query: w.query, max: w.max, fields: w.fields })),
-      afterRead: [], neverRead: [], accountMarker: null, preApproved: false, approval: null, steps: null,
+      afterRead: [], neverRead: [], accountMarker: null, preApproved: false, approval: null, steps: null, draft: null,
     })
   }
 
@@ -663,13 +718,13 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
      * an operator run naming it never outlives it), `busy` while an ended run's write to it may still be on its way, else
      * null. Time-outs judged first.
      */
-    holderOn(companyId: string, host: string): { runId: string; userId: string; source: FrameRunRow['source']; state: FrameRunRow['state']; endsAt: number } | 'busy' | null {
+    holderOn(companyId: string, host: string): { runId: string; userId: string; source: FrameRunRow['source']; draft?: true; state: FrameRunRow['state']; endsAt: number } | 'busy' | null {
       const now = clock.nowMs()
       const r = repo(companyId)
       const live = r.liveRunOn(host)
       if (live) settle(companyId, live, now)
       const still = r.liveRunOn(host)
-      if (still) return { runId: still.id, userId: still.userId, source: still.source, state: still.state, endsAt: endsAt(still) }
+      if (still) return { runId: still.id, userId: still.userId, source: still.source, ...(r.runDraft(still.id) ? { draft: true as const } : {}), state: still.state, endsAt: endsAt(still) }
       for (const ended of r.runsInFlightOn(host)) settle(companyId, ended, now)
       return r.runsInFlightOn(host).length > 0 ? 'busy' : null
     },
@@ -683,12 +738,14 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
      * run: a new start ends the older one (`superseded`; its card can no longer approve).
      */
     async start(member: Member, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFrameRunStart>> {
-      if (!isMap(body) || !keysWithin(body, ['skill', 'plan', 'conversationId', 'press', 'trial'])) return bad()
+      if (!isMap(body) || !keysWithin(body, ['skill', 'plan', 'draft', 'conversationId', 'press', 'trial'])) return bad()
       if (own(body, 'press') && body.press !== 1) return bad()
-      // 事前テスト: a company Skill's run that writes nothing (never an ad-hoc plan: there is no reviewed version to vouch for).
+      // 事前テスト: a company Skill's run that writes nothing (never an ad-hoc plan: there is no reviewed version to vouch for),
+      // or the member's own draft's (送らない試し: a draft is only ever run under test).
       const trial = own(body, 'trial')
       if (trial && body.trial !== 1) return bad()
-      if (trial && !own(body, 'skill')) return refuse('bad-request', W.trialPlan, { code: 'BROWSER_FRAME_BAD_PLAN' })
+      if (trial && !own(body, 'skill') && !own(body, 'draft')) return refuse('bad-request', W.trialPlan, { code: 'BROWSER_FRAME_BAD_PLAN' })
+      if (!trial && own(body, 'draft')) return refuse('bad-request', W.draftTrialOnly, { code: 'BROWSER_FRAME_BAD_PLAN' })
       if (body.conversationId !== undefined && (typeof body.conversationId !== 'string' || !CONVERSATION_RE.test(body.conversationId))) return bad()
       const framed = await framesOf(member, body)
       if (!framed.ok) return framed
@@ -730,11 +787,13 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           endReason: null, createdAt: iso(now), expiresAt: iso(now + BROWSER_FRAME_TIMES.run), endedAt: null,
         }
         r.insertRun(run, f.writes.map((w, i) => ({ idx: i + 1, method: w.method, path: w.path, query: w.query, fields: canonicalJson({ ...w.fields }), max: w.max, promise: framePromiseColumn(w), confirm: w.confirm === 'person' ? 'person' as const : null })))
+        // From a draft: named in the same transaction, before it is put under test (the tables take it only in this order).
+        if (f.draft) r.insertRunDraft(run.id, f.draft.id, f.draft.version, iso(now))
         // Under test from its start, in the same transaction (the table refuses it later): it can never be given a permit.
         if (trial) r.insertTrial(run.id, iso(now))
         // The write ledger: earlier writes in doubt this run's frames may meet — the app asks the person before writing.
         const doubts = doubtsFor(member.companyId, f.host, member.userId, f.writes)
-        return ok({ ...view(member.companyId, run), approvalToken, afterRead: [...f.afterRead], neverRead: [...f.neverRead], ...(f.accountMarker ? { accountMarker: f.accountMarker } : {}), doubts, ...(f.steps ? { steps: f.steps } : {}) })
+        return ok({ ...view(member.companyId, run), approvalToken, afterRead: [...f.afterRead], neverRead: [...f.neverRead], ...(f.accountMarker ? { accountMarker: f.accountMarker } : {}), doubts, ...(f.steps ? { steps: f.steps } : {}), ...(f.draft ? { pages: [...f.draft.pages] } : {}) })
       })
     },
 
@@ -1204,6 +1263,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (run.state === 'waiting') return refuse('conflict', W.notApproved, { code: 'BROWSER_RUN_NOT_APPROVED' })
         if (run.state === 'locked') return refuse('conflict', W.afterUnknown, { code: 'BROWSER_RUN_AFTER_UNKNOWN' })
         if (run.state === 'ended') return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
+        // A run under test (a Skill's or a draft's) sends nothing, so it never takes up an application the member pressed.
+        if (repo(member.companyId).isTrial(run.id)) return refuse('conflict', W.trial, { code: 'BROWSER_RUN_TRIAL' })
         const passed = gate(member, run.host, deviceKey, run)
         const refused: Refusal | null = !passed.ok ? passed : skillNow ? sameSkill(member, run, skillNow) : null
         if (refused) { endRun(member.companyId, run, String(refused.body.code ?? 'refused'), now); return refused }
@@ -1229,7 +1290,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
      * `confirm: person` frame needs no press here (nothing is sent): its result names the card's headings instead. Asked
      * again, the result already kept is answered. The app never sends a value: shapes and digests, as for a permit.
      */
-    async trialCheck(member: Member, runId: string, body: unknown, deviceKey?: string): Promise<Outcome<BrowserTrialResult>> {
+    async trialCheck(member: Member, runId: string, body: unknown, deviceKey?: string): Promise<Outcome<BrowserTrialResult | BrowserDraftTrialResult>> {
       const found = ownRun(member, runId)
       if (!found) return missing()
       if (!isMap(body) || !keysWithin(body, ['frame', 'request', 'check']) || !own(body, 'request') || !Number.isSafeInteger(body.frame) || (body.frame as number) < 1) return bad()
@@ -1239,18 +1300,20 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       const requestPath = request.path.split('?')[0]
       const check = own(body, 'check') ? readBrowserPermitCheck(body.check, browserPathSegments(requestPath).length) : null
       if (own(body, 'check') && !check) return bad()
-      const skillNow = await deps.skills.approvedFrames(member, found.skill as string)
-      return transactions.run((): Outcome<BrowserTrialResult> => {
+      // A Skill's run is judged against its approval as read now; a draft's against the draft as read now (`draftNow`).
+      const fromDraft = repo(member.companyId).runDraft(found.id)
+      const skillNow = fromDraft ? null : await deps.skills.approvedFrames(member, found.skill as string)
+      return transactions.run((): Outcome<BrowserTrialResult | BrowserDraftTrialResult> => {
         const now = clock.nowMs()
         const r = repo(member.companyId)
         if (!r.isTrial(found.id)) return refuse('conflict', W.notTrial, { code: 'BROWSER_RUN_NOT_TRIAL' })
-        const kept = r.trialResult(found.id)
+        const kept = trialResultOf(member.companyId, found.id)
         if (kept) return ok(kept)
         const run = settle(member.companyId, found, now)
         // Ended without a result (an older build ended it while it ran): kept now as stopped, so the answer is never empty.
         if (run.state === 'ended') {
-          if (!r.trialResult(run.id)) keepTrialResult(member.companyId, run, { outcome: 'stopped', code: 'ended', frame: null, card: null }, now)
-          return ok(r.trialResult(run.id) as BrowserTrialResult)
+          if (!trialResultOf(member.companyId, run.id)) keepTrialResult(member.companyId, run, { outcome: 'stopped', code: 'ended', frame: null, card: null }, now)
+          return ok(trialResultOf(member.companyId, run.id) as BrowserTrialResult | BrowserDraftTrialResult)
         }
         // Waiting: the card is not answered yet.
         if (run.state === 'waiting') return refuse('conflict', W.notApproved, { code: 'BROWSER_RUN_NOT_APPROVED' })
@@ -1274,7 +1337,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
             asks = v.kind === 'ask'
           }
           const passed = gate(member, run.host, deviceKey, run)
-          const refused = !passed.ok ? passed : sameSkill(member, run, skillNow)
+          const refused = !passed.ok ? passed : fromDraft ? draftNow(member, fromDraft) : sameSkill(member, run, skillNow as Outcome<BrowserSkillApproved>)
           if (refused) {
             const c = String(refused.body.code ?? '')
             return { outcome: 'refused', code: TRIAL_CODE_RE.test(c) ? c : 'refused' }
@@ -1283,7 +1346,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         })()
         keepTrialResult(member.companyId, run, { ...verdict, frame: frameIdx, card }, now)
         r.setRunState(run.id, run.state, 'ended', { endReason: 'trial-checked', endedAt: iso(now) })
-        return ok(r.trialResult(run.id) as BrowserTrialResult)
+        return ok(trialResultOf(member.companyId, run.id) as BrowserTrialResult | BrowserDraftTrialResult)
       })
     },
 
@@ -1291,7 +1354,20 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
      * GET /browser-trials?skill=<path|name>: the latest results of 事前テスト for a Skill the member may use (resolved as a
      * run's start resolves it), newest first — the member's own; an owner's or an admin's: everyone's in the company.
      */
-    async trialResults(member: Member, skill: unknown): Promise<Outcome<{ results: BrowserTrialResult[] }>> {
+    /**
+     * GET /browser-trials?draft=<id>: the latest results of the member's own trials of their own draft, newest
+     * first (every version: the reader shows only the one for the version it holds, `browserDraftTrialFits`). Only the
+     * member's own: anyone else's draft id answers the same empty list as one never tried. Kept after the draft goes (what
+     * was tried stays told).
+     */
+    draftTrialResults(member: Member, draftId: unknown): Outcome<{ results: BrowserDraftTrialResult[] }> {
+      if (!isBrowserSkillDraftId(draftId)) return bad()
+      return ok({ results: repo(member.companyId).draftTrialResults(draftId, member.userId, BROWSER_TRIAL_RESULTS_MAX) })
+    },
+
+    async trialResults(member: Member, skill: unknown, draft?: unknown): Promise<Outcome<{ results: BrowserTrialResult[] | BrowserDraftTrialResult[] }>> {
+      // A draft's results or a Skill's: one asked at a time.
+      if (draft !== undefined) return skill === undefined ? frames.draftTrialResults(member, draft) : bad()
       if (typeof skill !== 'string' || skill.length === 0 || skill.length > BROWSER_SKILL_REF_MAX) return bad()
       const which = await deps.skills.resolve(member, skill)
       if (!which.ok) return which

@@ -4,7 +4,7 @@
  * compare-and-set; the CHECKs and triggers of db/schema/browser-frames.ts refuse anything else.
  */
 import type Database from 'better-sqlite3'
-import type { BrowserFrameRepository, BrowserRequestChange, BrowserRequestRow, FramePressRow, FrameRow, FrameRunRow, FrameTrialResultRow, FrameWriteRow } from '../../ports/browser-frames'
+import type { BrowserFrameRepository, BrowserRequestChange, BrowserRequestRow, FramePressRow, FrameRow, FrameRunRow, FrameDraftTrialResultRow, FrameTrialResultRow, FrameWriteRow } from '../../ports/browser-frames'
 
 type RunDb = {
   id: string; user_id: string; host: string; device_id: string | null; conversation_id: string | null; source: string
@@ -61,6 +61,17 @@ const toTrial = (r: TrialDb): FrameTrialResultRow => ({
   card: r.card === null ? null : JSON.parse(r.card) as string[], at: r.at,
 })
 
+type DraftTrialDb = {
+  run_id: string; user_id: string; device_id: string | null; draft_id: string; draft_version: string
+  outcome: string; code: string | null; frame_idx: number | null; card: string | null; at: string
+}
+const DRAFT_TRIAL_COLUMNS = 'run_id, user_id, device_id, draft_id, draft_version, outcome, code, frame_idx, card, at'
+const toDraftTrial = (r: DraftTrialDb): FrameDraftTrialResultRow => ({
+  runId: r.run_id, userId: r.user_id, deviceId: r.device_id, draftId: r.draft_id, draftVersion: r.draft_version,
+  outcome: r.outcome as FrameDraftTrialResultRow['outcome'], code: r.code, frame: r.frame_idx,
+  card: r.card === null ? null : JSON.parse(r.card) as string[], at: r.at,
+})
+
 type RequestDb = {
   id: string; user_id: string; origin: string; capability: string; item: string; host: string; pages: number; version: number; payload_digest: string
   parts: string; state: string; press_token_hash: string | null; pressed_version: number | null; pressed_by: string | null; pressed_at: string | null
@@ -103,6 +114,27 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
     trialResults(skill, userId, limit) {
       return (conn.prepare(`SELECT ${TRIAL_COLUMNS} FROM browser_frame_trial_results WHERE company_id = ? AND skill = ? AND (? IS NULL OR user_id = ?)
         ORDER BY at DESC, rowid DESC LIMIT ?`).all(companyId, skill, userId, userId, limit) as TrialDb[]).map(toTrial)
+    },
+    insertRunDraft(runId, draftId, draftVersion, createdAt) {
+      conn.prepare('INSERT INTO browser_frame_run_drafts (company_id, run_id, draft_id, draft_version, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(companyId, runId, draftId, draftVersion, createdAt)
+    },
+    runDraft(runId) {
+      const r = conn.prepare('SELECT draft_id, draft_version FROM browser_frame_run_drafts WHERE company_id = ? AND run_id = ?').get(companyId, runId) as
+        { draft_id: string; draft_version: string } | undefined
+      return r ? { draftId: r.draft_id, draftVersion: r.draft_version } : null
+    },
+    draftTrialResult(runId) {
+      const r = conn.prepare(`SELECT ${DRAFT_TRIAL_COLUMNS} FROM browser_draft_trial_results WHERE company_id = ? AND run_id = ?`).get(companyId, runId) as DraftTrialDb | undefined
+      return r ? toDraftTrial(r) : null
+    },
+    insertDraftTrialResult(t) {
+      return conn.prepare(`INSERT OR IGNORE INTO browser_draft_trial_results (company_id, ${DRAFT_TRIAL_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(companyId, t.runId, t.userId, t.deviceId, t.draftId, t.draftVersion, t.outcome, t.code, t.frame, t.card === null ? null : JSON.stringify(t.card), t.at).changes === 1
+    },
+    draftTrialResults(draftId, userId, limit) {
+      return (conn.prepare(`SELECT ${DRAFT_TRIAL_COLUMNS} FROM browser_draft_trial_results WHERE company_id = ? AND draft_id = ? AND user_id = ?
+        ORDER BY at DESC, rowid DESC LIMIT ?`).all(companyId, draftId, userId, limit) as DraftTrialDb[]).map(toDraftTrial)
     },
     request(id) {
       const row = conn.prepare(`SELECT ${REQUEST_COLUMNS} FROM browser_requests WHERE company_id = ? AND id = ?`).get(companyId, id) as RequestDb | undefined

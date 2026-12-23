@@ -9,7 +9,9 @@
  *   room after `operateMs` for a write on its way (≤ 45 s), giving the window back and its `finish`.
  * - **Which budget** (`browserRunBudgetFor`, asked by the server only, at the start, from its own rows — never the app's
  *   word): `skill` only for a run naming its member's frames run that was built from an approved company Skill's
- *   declaration and is already `open` (approved on the card, or a pre-approved version) — the work of a Skill run.
+ *   declaration and is already `open` (approved on the card, or a pre-approved version) — the work of a Skill run — or
+ *   from the member's own Skill draft (`draft`: its 送らない試し, always under test, opened at once), whose trial is that same
+ *   work up to the first write.
  *   Its preview (a write run naming that frames run while it still waits for approval) gets `skill_preview` — an
  *   allowance of its own, so the preview never takes the work's. Everything else — reading (`browser_browse`), an ad-hoc
  *   plan's preview and work — is `standard`, as before.
@@ -53,8 +55,8 @@ export const browserRunBudget = (name: unknown): Readonly<BrowserRunBudget> => B
  * company Skill's frames run gets more: `skill` when that frames run is open (its work), `skill_preview` while it still
  * waits for the person's approval (its preview: the frames run is made before it). Everything else is `standard`.
  */
-export function browserRunBudgetFor(run: { write: boolean; frameRun: { source: string; state: string } | null }): BrowserRunBudgetName {
-  if (!run.write || run.frameRun === null || run.frameRun.source !== 'skill') return 'standard'
+export function browserRunBudgetFor(run: { write: boolean; frameRun: { source: string; state: string; draft?: boolean } | null }): BrowserRunBudgetName {
+  if (!run.write || run.frameRun === null || (run.frameRun.source !== 'skill' && run.frameRun.draft !== true)) return 'standard'
   return run.frameRun.state === 'open' ? 'skill' : run.frameRun.state === 'waiting' ? 'skill_preview' : 'standard'
 }
 
