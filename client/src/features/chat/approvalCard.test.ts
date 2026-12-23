@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { APPROVE_HASH_NOTE } from '../../../../shared/types/approvals'
-import { answerHint, basisSummary, foldsRest, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
+import { answerHint, basisSummary, foldsRest, hiddenText, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
 
 test('the folded basis row shows the quote\'s first line, cut where it is long and marked when more follows', () => {
   assert.equal(quotePeek('受講者を 40 名から 60 名に増やしたい'), '受講者を 40 名から 60 名に増やしたい')
@@ -72,6 +72,19 @@ void test('a request whose rule was written otherwise since cannot be approved f
   assert.match(answerHint({ mustChoose: false, reasonEmpty: false, rulesChanged: true }), /承認できません/)
   assert.match(rulesChangedText(true), /もう一度お願いしてください/)
   assert.match(rulesChangedText(false), /お願いした人に/)
+})
+
+test('a card without its content says why, and names only what its viewer can do on it', () => {
+  const v = { contentHidden: true as const, state: 'pending' as const, viewerMayApprove: true, viewerIsRequester: false }
+  const why = '対象の記録を今は読めないため、中身を出していません。'
+  assert.equal(hiddenText({ ...v, contentHidden: undefined }), null)
+  assert.equal(hiddenText(v), `${why}差し戻しはできます。`)
+  assert.equal(hiddenText({ ...v, recordGone: true }), '対象の記録が消されたため、中身を出していません。差し戻しはできます。')
+  assert.equal(hiddenText({ ...v, viewerMayApprove: false, viewerIsRequester: true }), `${why}取り下げはできます。`)
+  assert.equal(hiddenText({ ...v, state: 'sent_back', viewerMayApprove: false, viewerIsRequester: true }), `${why}取り下げはできます。`)
+  // Asked by and of the same person: the card offers no 取り下げ then; decided: nothing to press.
+  assert.equal(hiddenText({ ...v, viewerIsRequester: true }), why)
+  assert.equal(hiddenText({ ...v, state: 'approved', viewerMayApprove: false }), why)
 })
 
 test('an OK asked for an ACB action folds the unmarked changes; a write outside that also gives a rule\'s OK keeps them all in sight', () => {
