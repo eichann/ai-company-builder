@@ -34,7 +34,7 @@
  */
 import { marksLeft } from '../../../shared/core/unfilled-marks'
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
-import { CLOCK_ACTOR } from '../../../shared/core/core-types'
+import { CLOCK_ACTOR, MAIL_SENT_ACTOR, PROPOSALS } from '../../../shared/core/core-types'
 import { CONTENT_HASH_RE } from '../../../shared/core/fixed-content'
 import {
   ATTACHMENT_LIMITS, attachmentListProblems, carefulOrigin, isAttachmentOrigin, looksLikePdf, sanitizeAttachmentName, SHA256_HEX_RE, type MailAttachment,
@@ -1103,6 +1103,34 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return view ? ok({ outcome: 'unknown', draft: view, message: MAIL_UNKNOWN_TEXT }) : notFound()
   }
 
+  /**
+   * A mail went out: the proposals (案, core-types `PROPOSALS`) it was prepared for ask for nothing any more, so each is
+   * put away with why. Only its author's own, still a proposal, and only once everything prepared for it has been sent.
+   * A やること someone took on is theirs to finish. The mail is sent whatever happens here: a proposal that could not be
+   * put away stays, with its 「要らない」; one put away too much comes back with 「戻す」.
+   */
+  function putProposalsAway(companyId: string, mail: OutboundMailRow): void {
+    try {
+      const handle = companyData.forCompany(companyId)
+      const { records } = handle
+      const stateOf = (id: string) => records.states([id])[0]?.state ?? null
+      const sources = records.linksTo([mail.messageId]).filter(l => l.name === 'prepared').map(l => l.sourceId)
+      for (const row of records.byIds([...new Set(sources)])) {
+        const proposal = Object.prototype.hasOwnProperty.call(PROPOSALS, row.type) ? PROPOSALS[row.type] : undefined
+        const now = records.states([row.id])[0]
+        if (!proposal || !now || row.removedAt !== null || now.state !== proposal.state) continue
+        if (fieldsOf(handle, row.id).fields.assignee !== mail.authorId) continue
+        const prepared = records.linksFrom([row.id]).filter(l => l.name === 'prepared')
+        if (!prepared.every(l => l.targetId !== null && l.targetId.startsWith('outbound_message-') && stateOf(l.targetId) === 'sent')) continue
+        const away = writer.transition(companyId, {
+          recordId: row.id, action: 'dismiss', expectedVersion: now.version, to: 'dismissed', quiet: true,
+          note: '用意していたメールを送ったので、しまいました', actor: MAIL_SENT_ACTOR,
+        })
+        if (!away.ok) logError('outbound-mail', 'proposal not put away', undefined, { message: logId(mail.messageId), reason: logCode(away.reason) })
+      }
+    } catch (err) { logError('outbound-mail', 'proposals not put away', err, { message: logId(mail.messageId) }) }
+  }
+
   /** The record → sent, the retention clock, and the 「やりとり」 on its まとまり (design §1-6 step 19). */
   function finishSent(
     member: Member, mail: OutboundMailRow, recordVersion: number, at: string, gmailId: string | null, recipients: string[], actor: { id: string; kind: 'human'; source: null }, sendId: string | null,
@@ -1114,6 +1142,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       fields: { sent_at: at, ...(gmailId ? { provider_message_id: gmailId } : {}), ...(awaiting.waitDay ? { reply_wait_until: awaiting.waitDay } : {}) },
     })
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
+    else putProposalsAway(member.companyId, mail)
     handle.outbound.setFinished(mail.messageId, at)
     dropUnsentFiles(member.companyId, mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)
@@ -1247,6 +1276,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       fields: { sent_at: at, ...(ts ? { provider_message_id: ts } : {}) },
     })
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
+    else putProposalsAway(member.companyId, mail)
     companyData.forCompany(member.companyId).outbound.setFinished(mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)
     if (interactionId && ts) tellReplySent(member, interactionId, mail.messageId, 'chat', `${ref.channelId}:${ts}`, `slack:${ref.channelId}:${ts}`, at, mail.fromEmail)
