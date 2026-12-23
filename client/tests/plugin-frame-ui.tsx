@@ -42,6 +42,8 @@ function Preview() {
         className="h-64 w-full border"
         onOpen={target => { report(`open ${JSON.stringify(target)}`); return { ok: true, data: null } }}
       />
+      {/* A field of the app beside the screen (the consultation's composer stands for it). */}
+      <input aria-label="相談の入力" className="mt-2 border" />
       <ul aria-label="本体が受け取ったもの">{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
     </main>
   )

@@ -16,7 +16,14 @@ export interface PressState {
  * UI test shows it in Chromium), and it lapses after a few seconds, so a screen's own load or timer never has one. A
  * screen hidden (display: none, visibility, opacity 0) or no longer in the window is not seen. No press state at all
  * (an old engine) is no press.
+ * The press state is the whole window's: typing in the consultation beside the screen keeps it active too. So the press
+ * must also have been in the screen: the window's focus is on its frame (a press or a key inside the frame puts it
+ * there; a press or typing anywhere else in ACB takes it away).
  */
-export function pressedAndSeen(frame: SeenFrame, press: PressState | undefined = (globalThis.navigator as { userActivation?: PressState } | undefined)?.userActivation): boolean {
-  return press?.isActive === true && frame.isConnected && frame.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+export function pressedAndSeen(
+  frame: SeenFrame,
+  press: PressState | undefined = (globalThis.navigator as { userActivation?: PressState } | undefined)?.userActivation,
+  focused: unknown = (globalThis.document as { activeElement?: unknown } | undefined)?.activeElement,
+): boolean {
+  return press?.isActive === true && focused === frame && frame.isConnected && frame.checkVisibility({ visibilityProperty: true, opacityProperty: true })
 }

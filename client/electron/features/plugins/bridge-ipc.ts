@@ -44,6 +44,8 @@ export interface PluginBridgeDeps {
 
 /** A screen opens at most one outside page this often: browser tabs are the person's, not the screen's to fill. */
 export const OUTSIDE_OPEN_GAP_MS = 2_000
+/** How long main waits for the server's page: a browser opened long after the press is not what the person pressed for. */
+export const OUTSIDE_ANSWER_MS = 10_000
 
 const OFFLINE_TEXT = 'サーバーにつながっていません。つながってから、もう一度お試しください。'
 const NOT_AVAILABLE_TEXT = 'この画面は、いまは使えません。'
@@ -71,7 +73,7 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
   const lastOpened = new Map<string, number>()
 
   /** One call to the server's door for a package the app keeps (the op and arguments are the server's to judge). */
-  async function relay(companyId: string, ref: PluginPackageRef, op: string, args: Record<string, unknown>): Promise<PluginBridgeAnswer> {
+  async function relay(companyId: string, ref: PluginPackageRef, op: string, args: Record<string, unknown>, waitMs = deps.timeoutMs ?? 30_000): Promise<PluginBridgeAnswer> {
     if (!deps.keeps(ref.id, ref.version, companyId)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
@@ -81,7 +83,7 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
     let res: Response
     try {
       res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/plugin-bridge`, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 30_000),
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(waitMs),
         headers: { Cookie: cookies.join('; '), 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       })
@@ -133,20 +135,26 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
       const since = at - (lastOpened.get(key) ?? -Infinity)
       // A clock set back (since < 0) never holds the screen back: only a page opened within the gap does.
       if (since >= 0 && since < OUTSIDE_OPEN_GAP_MS) return refuse(BRIDGE_ERROR.busy, TOO_SOON_TEXT)
+      const held = lastOpened.get(key)
       lastOpened.set(key, at)
-      const answer = await relay(companyId, { id: ref.id, version: ref.version }, 'outside.page', { recordId })
+      // Nothing opened: the gap is not spent, so the person's next press is not held back.
+      const notOpened = (answer: PluginBridgeAnswer) => {
+        if (lastOpened.get(key) === at) { if (held === undefined) lastOpened.delete(key); else lastOpened.set(key, held) }
+        return answer
+      }
+      const answer = await relay(companyId, { id: ref.id, version: ref.version }, 'outside.page', { recordId }, Math.min(OUTSIDE_ANSWER_MS, deps.timeoutMs ?? OUTSIDE_ANSWER_MS))
       // The server's own words never reach the screen here: only fixed ones (nothing of the page can ride on them).
-      if (!answer.ok) return refuse(answer.error.code, answer.error.code === BRIDGE_ERROR.offline ? OFFLINE_TEXT : NO_PAGE_TEXT)
+      if (!answer.ok) return notOpened(refuse(answer.error.code, answer.error.code === BRIDGE_ERROR.offline ? OFFLINE_TEXT : NO_PAGE_TEXT))
       const url = outsidePageOf(answer.data)
       if (url === null) {
         log.warn('[plugins] bridge: the outside page was not one to open')
-        return refuse(BRIDGE_ERROR.notAvailable, NO_PAGE_TEXT)
+        return notOpened(refuse(BRIDGE_ERROR.notAvailable, NO_PAGE_TEXT))
       }
       try {
         await deps.openExternal(url)
       } catch {
         log.warn('[plugins] bridge: the browser did not open the outside page')
-        return refuse(BRIDGE_ERROR.failed, 'ブラウザで開けませんでした。もう一度お試しください。')
+        return notOpened(refuse(BRIDGE_ERROR.failed, 'ブラウザで開けませんでした。もう一度お試しください。'))
       }
       return { ok: true, data: null }
     },

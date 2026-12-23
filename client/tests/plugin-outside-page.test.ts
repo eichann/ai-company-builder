@@ -163,3 +163,14 @@ test('the one outside-link guard main opens the page through hands the OS only a
   assert.deepEqual(await openAllowedLink(open, PAGE), { success: true })
   assert.deepEqual(opened, [PAGE])
 })
+
+test('a press that opened nothing (the server refused, or the browser did not open) does not hold the next press back', async () => {
+  const t = 1_000_000
+  const refused = main({ status: 403, body: { success: false, error: 'x', code: 'PLUGIN_BRIDGE_REFUSED' } }, { now: () => t })
+  assert.equal((await refused.api.openOutside('c1', PLUGIN, REC)).ok, false)
+  assert.equal(((await refused.api.openOutside('c1', PLUGIN, REC)) as { error: { code: string } }).error.code !== 'BUSY', true)
+  assert.equal(refused.sent.length, 2)
+  const noBrowser = main({ status: 200, body: { success: true, data: { url: PAGE } } }, { now: () => t, opens: 'fail' })
+  await noBrowser.api.openOutside('c1', PLUGIN, REC)
+  assert.notEqual(((await noBrowser.api.openOutside('c1', PLUGIN, REC)) as { error: { code: string } }).error.code, 'BUSY')
+})
