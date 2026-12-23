@@ -31,7 +31,7 @@ export function StopAsk({ next, companyId, cardId, host, say, screen, decisions 
       .then((r) => {
         if (!r.ok) { setSent('failed'); return }
         setSent('sent')
-        say(stopAnswerMessage(a, cardId))
+        say(stopAnswerMessage(a))
       })
   }
   return (

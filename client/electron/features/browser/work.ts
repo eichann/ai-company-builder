@@ -630,6 +630,17 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       decision = d
       // A login carries no decision of the person's (Codex review 1): nothing goes to the operator or into the promise.
       if (d.login === undefined) decided = { question: d.question, answer: 'proceed' }
+    } else if (input.conversationId) {
+      // No card named: the member's ［そのまま進める］ in this very consultation is found here (whole-picture check 4, item 9:
+      // the member's bubble carries no card number and no tool word). Only the one card they pressed in this consultation,
+      // for this site, Skill and kind of run, unused and in time; two such cards: none is taken (the AI goes on without).
+      const mine = `${userId}|${companyId}|`
+      const pressed = [...decidables.entries()].filter(([k, d]) => k.startsWith(mine) && d.login === undefined && !d.used && d.choice === 'proceed'
+        && d.conversationId === input.conversationId && d.host === host && d.skill === input.skill && d.trial === trial && now() - d.at <= DECISION_MS)
+      if (pressed.length === 1) {
+        decision = pressed[0][1]
+        decided = { question: decision.question, answer: 'proceed' }
+      }
     }
     const operator = deps.operator()
     if (!operator) return said(W.noOperator)

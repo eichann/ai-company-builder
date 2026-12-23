@@ -1914,6 +1914,23 @@ test('the stopped card\'s answer: only a ［そのまま進める］ the member 
   assert.equal((await again(PREVIEW_CARD)).words, W.badDecision)
 })
 
+test('a ［そのまま進める］ goes on without the card\'s number: the one card pressed in this consultation, for this site and Skill, once; another consultation never takes it', async () => {
+  const world = workWorld({ promise: true, answers: [STOP_ASKS, SKILL_PLAN, CLICK_SAVE, DONE_PLAIN, SKILL_PLAN, CLICK_SAVE, DONE_PLAIN] })
+  await world.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+  const run = async (conversationId: string) => {
+    const going = world.wiring.work({ companyId: COMPANY, conversationId, companyRoot: null, site: HOST, task: 'タグを作って', skill: 'coupons', items: [], decision: null, signal: new AbortController().signal, onCard: () => {} })
+    for (let i = 0; i < 100 && viewOf(world.wiring)?.phase !== 'ready'; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+    await going
+    return (world.w.promises.at(-1) as { decisions: string[] }).decisions
+  }
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'proceed'), { ok: true })
+  assert.deepEqual(await run('conv-2'), [], 'another consultation')
+  assert.deepEqual(await run('conv-1'), ['proceed'])
+  // Used once: naming it now is refused.
+  assert.equal((await world.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'x', skill: 'coupons', items: [], decision: PREVIEW_CARD, signal: new AbortController().signal, onCard: () => {} })).words, W.badDecision)
+})
+
 // ログインで止まったら続きから (design memo 12-23, choice A; Codex review 1, 7, 8).
 const STOP_LOGIN = JSON.stringify({ do: 'stop', why: 'need-login', unread: [], question: null })
 
