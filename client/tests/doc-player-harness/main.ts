@@ -18,6 +18,9 @@ import { createDocViews } from '../../electron/features/doc-frames/views'
 import { createDrivePlayers, type DrivePlayerPort } from '../../electron/features/doc-frames/players'
 import { DRIVE_PLAYER_SCHEME } from '../../shared/doc-drive-player'
 
+// A window wholly behind another one draws no frame on macOS, and this one opens on a machine somebody is using.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+
 const dir = process.env.PLAYER_TEST_DIR!
 const fixtures = path.join(import.meta.dirname, '..', 'fixtures', 'video')
 app.setPath('userData', path.join(dir, 'userData'))
