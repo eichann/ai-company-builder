@@ -110,12 +110,13 @@ test('光っているボタンを見る人が自分で押しても、台本ど�
       // Every button the script names glows, once, for the viewer to press: on the screen, on the core's sheet
       // (outside the screen) or among the side consult's questions.
       if (step.press && 'sheet' in step.press) {
-        // The core's own confirmation, as a member presses it: ［確かめて送る］, then ［この内容で送る］.
-        await expect(sheetButton(page, '確かめて送る')).toBeEnabled({ timeout: settleMs })
+        // The core's own confirmation, as a member presses it: ［この内容で送る］.
+        // It counts a press only once it has been in view a moment.
+        await sheetButton(page, 'この内容で送る').scrollIntoViewIfNeeded()
+        await expect(sheetButton(page, 'この内容で送る')).toBeEnabled({ timeout: settleMs })
         if (step.press.sheet === 'やめる') await page.locator(SHEET).getByRole('button', { name: '閉じる' }).click()
         else if (step.press.sheet === 'この下書きを捨てる') await sheetButton(page, '捨てる').click()
         else {
-          await sheetButton(page, '確かめて送る').click()
           await sheetButton(page, 'この内容で送る').click()
         }
       } else {
@@ -168,7 +169,7 @@ test('AI の実行: 送る前の確かめは本物のメールのカードで、
   // The confirmation is the core's (the real mail card), never inside the plugin's frame.
   await expect(page.frameLocator(FRAME).locator('[role="dialog"]')).toHaveCount(0)
   await expect(page.locator(SHEET)).toContainText('プラグインの画面からは送れません')
-  await expect(sheetButton(page, '確かめて送る')).toBeVisible()
+  await expect(sheetButton(page, 'この内容で送る')).toBeVisible()
   // Closing only closes it: the run still waits, and nothing was sent.
   await page.locator(SHEET).getByRole('button', { name: '閉じる' }).click()
   await expect(page.locator(SHEET)).toBeHidden()
@@ -187,8 +188,9 @@ test('AI の実行: 見る人が台本より先に窓で送っても、次の窓
   // Still on the step before: the viewer presses its own button, the run goes on to the send and the sheet opens by
   // itself — and the viewer presses the sheet's button ahead of the script.
   await page.frameLocator(FRAME).locator('[data-acb-demo-target]').click()
-  await expect(sheetButton(page, '確かめて送る')).toBeEnabled({ timeout: settleMs })
-  await sheetButton(page, '確かめて送る').click()
+  // It counts a press only once it has been in view a moment.
+  await sheetButton(page, 'この内容で送る').scrollIntoViewIfNeeded()
+  await expect(sheetButton(page, 'この内容で送る')).toBeEnabled({ timeout: settleMs })
   await sheetButton(page, 'この内容で送る').click()
   for (let i = at - 1; i < steps; i++) {
     await stepIs(page, i)

@@ -3,7 +3,7 @@
 // server allows, one press ends both records and the next row takes its place (UX 11番), the list's ［取り消す］ brings
 // both back, a refusal says nothing changed.
 import { test, expect, type Page } from '@playwright/test'
-import { expectNoPageErrors, openPreview } from './helpers'
+import { expectNoPageErrors, openPreview, pressMailSend } from './helpers'
 
 const row = (page: Page) => page.locator('[data-inbox-row="contact:interaction-prev01a"]')
 const card = (page: Page) => page.getByRole('region', { name: '連絡', exact: true })
@@ -55,6 +55,7 @@ test('with a draft the card shows the message that came and the AI\'s draft in a
   await expect(message.getByLabel('来た連絡の本文')).toContainText('20名分の見積をいただけますでしょうか')
   // The draft right under it, editable where it is; ［送る］ is the one primary press — no second way to the draft.
   await expect(card(page).getByRole('textbox', { name: '返事の本文' })).toHaveValue(/金曜日までにお送りします/)
+  await card(page).getByRole('button', { name: '送る', exact: true }).scrollIntoViewIfNeeded()
   await expect(card(page).getByRole('button', { name: '送る', exact: true })).toBeEnabled()
   for (const name of ['下書きを確かめて送る', '返した', '確かめて送る']) await expect(card(page).getByRole('button', { name, exact: true })).toHaveCount(0)
   await expect(card(page).getByRole('button', { name: '経緯を見る' })).toBeVisible()
@@ -71,7 +72,7 @@ test('what the member wrote in the reply box is what is sent: the edit is saved 
   const state = await openPreview(page, 'inbox', { contact: 'draft' })
   await openCard(page)
   await card(page).getByRole('textbox', { name: '返事の本文' }).fill('鈴木様\n\n見積は木曜日にお送りします。\n\n阿部')
-  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await pressMailSend(card(page).getByRole('button', { name: '送る', exact: true }))
   await expect(page.locator('#acted')).toHaveText(`edit {"expectedVersion":2,"body":"鈴木様\\n\\n見積は木曜日にお送りします。\\n\\n阿部"}|send sha256:${'d5'.repeat(32)}`)
   await expect(notice(page)).toContainText('「A社 見積のご相談」を片づけました。次の件です')
   await expect(page.locator('#opened')).toHaveText('record task-asked0001')
@@ -80,7 +81,7 @@ test('what the member wrote in the reply box is what is sent: the edit is saved 
   // Not changed: sent as it is, with the hash of the version shown (no new version).
   await openPreview(page, 'inbox', { contact: 'draft' })
   await openCard(page)
-  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await pressMailSend(card(page).getByRole('button', { name: '送る', exact: true }))
   await expect(page.locator('#acted')).toHaveText(`send sha256:${'c4'.repeat(32)}`)
 })
 
@@ -88,9 +89,9 @@ test('a draft changed elsewhere while the card is open: an untouched box shows t
   const state = await openPreview(page, 'inbox', { contact: 'draft', changed: '1' })
   await openCard(page)
   const box = card(page).getByRole('textbox', { name: '返事の本文' })
-  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await pressMailSend(card(page).getByRole('button', { name: '送る', exact: true }))
   await expect(box).toHaveValue(/見積は明日お送りします/)
-  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await pressMailSend(card(page).getByRole('button', { name: '送る', exact: true }))
   // No edit of the old text over the new version: the new version is sent as it is.
   await expect(page.locator('#acted')).toHaveText(`send sha256:${'c4'.repeat(32)}|send sha256:${'e6'.repeat(32)}`)
   expectNoPageErrors(state)
@@ -98,12 +99,12 @@ test('a draft changed elsewhere while the card is open: an untouched box shows t
   await openPreview(page, 'inbox', { contact: 'draft', changed: '1' })
   await openCard(page)
   await box.fill('鈴木様\n\n見積は木曜日にお送りします。')
-  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await pressMailSend(card(page).getByRole('button', { name: '送る', exact: true }))
   // Refused as stale (the server sends no draft): read again, the member's words kept and the change said.
   await expect(card(page).getByRole('status')).toContainText('箱には、あなたが直した文を残しています')
   await expect(box).toHaveValue(/木曜日/)
   // The next press is an edit on the version now held, then the send of that version.
-  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await pressMailSend(card(page).getByRole('button', { name: '送る', exact: true }))
   await expect(page.locator('#acted')).toHaveText(`edit {"expectedVersion":2,"body":"鈴木様\\n\\n見積は木曜日にお送りします。"}|edit {"expectedVersion":3,"body":"鈴木様\\n\\n見積は木曜日にお送りします。"}|send sha256:${'d5'.repeat(32)}`)
 })
 
@@ -112,19 +113,19 @@ test('what the confirm step warns of still goes through it: a link added, a file
   await openCard(page)
   await expect(card(page)).toContainText('送ったメールは取り消せません。')
   await card(page).getByRole('textbox', { name: '返事の本文' }).fill('鈴木様\n\n資料: https://example.com/doc')
-  await card(page).getByRole('button', { name: '送る', exact: true }).click()
+  await pressMailSend(card(page).getByRole('button', { name: '送る', exact: true }))
   // Saved, not sent: the confirm step shows the mail again with its link warning.
   await expect(card(page)).toContainText('送る前に、もう一度確かめてください')
   await expect(card(page)).toContainText('本文にリンクが 1 つあります')
   await expect(page.locator('#acted')).toHaveText('edit {"expectedVersion":2,"body":"鈴木様\\n\\n資料: https://example.com/doc"}')
-  await card(page).getByRole('button', { name: 'この内容で送る' }).click()
+  await pressMailSend(card(page).getByRole('button', { name: 'この内容で送る' }))
   await expect(page.locator('#acted')).toHaveText(`edit {"expectedVersion":2,"body":"鈴木様\\n\\n資料: https://example.com/doc"}|send sha256:${'d5'.repeat(32)}`)
   expectNoPageErrors(state)
 
   for (const risky of ['first', 'files']) {
     await openPreview(page, 'inbox', { contact: 'draft', risky })
     await openCard(page)
-    await card(page).getByRole('button', { name: '送る', exact: true }).click()
+    await pressMailSend(card(page).getByRole('button', { name: '送る', exact: true }))
     await expect(card(page).getByRole('button', { name: 'この内容で送る' })).toBeVisible()
     await expect(page.locator('#acted')).toHaveText('')
   }
@@ -293,7 +294,7 @@ test('no draft yet: the card shows an empty reply box with where it goes; what t
   for (const name of ['返した', '下書きを確かめて送る']) await expect(card(page).getByRole('button', { name, exact: true })).toHaveCount(0)
 
   await box(page).fill('鈴木様\n\n見積は金曜日にお送りします。\n\n阿部')
-  await sendButton(page).click()
+  await pressMailSend(sendButton(page))
   // One press: the draft made with exactly the text typed, then that draft's hash sent — no other text, no edit.
   await expect(page.locator('#acted')).toHaveText(`create {"interactionId":"interaction-prev01a","body":"鈴木様\\n\\n見積は金曜日にお送りします。\\n\\n阿部","toRefs":["r${'9'.repeat(24)}"],"subject":"Re: 見積のご相談"}|send ${MINE_HASH}`)
   await expect(notice(page)).toContainText('「A社 見積のご相談」を片づけました。次の件です')
@@ -307,7 +308,7 @@ test('a Slack 連絡 with no draft: the box replies in its thread, the body only
   await expect(card(page)).toContainText('送った返事は取り消せません。')
   await expect(card(page).getByRole('group', { name: '宛先' })).toHaveCount(0)
   await box(page).fill('確認して、今日中に返します。')
-  await sendButton(page).click()
+  await pressMailSend(sendButton(page))
   await expect(page.locator('#acted')).toHaveText(`create {"interactionId":"interaction-prev01a","body":"確認して、今日中に返します。"}|send ${MINE_HASH}`)
   await expect(notice(page)).toContainText('を片づけました')
   // Read again, the 返事のお願い is the AI's to check (確かめ中), as after any reply of ours in the thread: no box any more.
@@ -322,11 +323,11 @@ test('a reply written on the card goes through the same confirm step: a link typ
     await openPreview(page, 'inbox', { contact: 'own', ...(risky ? { risky } : {}) })
     await openCard(page)
     await box(page).fill(text)
-    await sendButton(page).click()
+    await pressMailSend(sendButton(page))
     await expect(card(page)).toContainText('送る前に、もう一度確かめてください')
     await expect(card(page)).toContainText(warn)
     await expect(page.locator('#acted')).not.toContainText('send')
-    await card(page).getByRole('button', { name: 'この内容で送る' }).click()
+    await pressMailSend(card(page).getByRole('button', { name: 'この内容で送る' }))
     await expect(page.locator('#acted')).toContainText(`|send ${MINE_HASH}`)
   }
 })
@@ -340,7 +341,7 @@ test('the AI still preparing: the empty box says so; a draft arriving while the 
   await expect(card(page).getByRole('status').filter({ hasText: 'この連絡の返事の下書きがあります' })).toBeVisible()
   await expect(box(page)).toHaveValue('鈴木様\n\n承知しました。')
   // ［送る］ sends the member's own words, never the AI's unseen.
-  await sendButton(page).click()
+  await pressMailSend(sendButton(page))
   await expect(page.locator('#acted')).toHaveText(`create {"interactionId":"interaction-prev01a","body":"鈴木様\\n\\n承知しました。","toRefs":["r${'9'.repeat(24)}"],"subject":"Re: 見積のご相談"}|send ${MINE_HASH}`)
   expectNoPageErrors(state)
 
@@ -358,7 +359,7 @@ test('a reply that did not reach the server: the member\'s text stays and nothin
   await openPreview(page, 'inbox', { contact: 'own', create: 'offline' })
   await openCard(page)
   await box(page).fill('鈴木様')
-  await sendButton(page).click()
+  await pressMailSend(sendButton(page))
   await expect(card(page).getByRole('alert')).toContainText('サーバーに接続できない')
   await expect(box(page)).toHaveValue('鈴木様')
   await expect(page.locator('#acted')).not.toContainText('send')

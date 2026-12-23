@@ -151,7 +151,7 @@ const MAIL_UNAVAILABLE = 'いまは Google でメールを送れません（止�
 const MAIL_TURNED_OFF = '「メールを送る」をオフにしています。アプリの「設定」→「Google」でオンにしてから、もう一度押してください。何も送っていません。'
 /** The sources named when a recipient cannot be checked: the calendar and each connector that can provide contacts. */
 const unverifiableText = (contactSources: string[]) =>
-  `いまは宛先の出どころ（${['カレンダー', ...contactSources].join('・')}）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度「確かめて送る」を押してください。`
+  `いまは宛先の出どころ（${['カレンダー', ...contactSources].join('・')}）を読めず、宛先を確かめられないため送れません。少し待ってから、もう一度送ってください。`
 const recipientGoneText = (contactSources: string[]) =>
   `宛先の中に、もう出どころ（${['カレンダーの参加者', ...contactSources.map(s => `${s} の連絡先`)].join('・')}など）にない人がいます。宛先を直してから、もう一度確かめてください。`
 
@@ -1250,7 +1250,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
   }
 
-  /** 「確かめて送る」 of a Slack reply: the member's permission to reply, the send row first, one post into the thread. */
+  /** 「この内容で送る」 of a Slack reply: the member's permission to reply, the send row first, one post into the thread. */
   async function chatSendStep(member: Member, d: NonNullable<ReturnType<typeof ownDraft>>, approved: ApprovedContent, resendReason: string | null, leaveUnfilled: boolean): Promise<Outcome<MailSendAnswer>> {
     const handle = companyData.forCompany(member.companyId)
     // The reply built by the gate from the approved version alone (its thread and text).
@@ -1972,7 +1972,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return ok({ recipient: { ...row, firstTime: isExternalAddress(email, internalDomains(member.companyId, d.mail.fromEmail)) && !sent.has(emailDomain(email)) }, draft: view })
     },
 
-    /** 「確かめて送る」: POST /outbound/:id/send { hash }. A person's session only (no AI route exists). */
+    /** 「この内容で送る」: POST /outbound/:id/send { hash }. A person's session only (no AI route exists). */
     send: sendStep,
 
     /** Who hears a reply that left (the inbox: the company's own message in the thread). Bound once at wiring. */
@@ -1981,7 +1981,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     /** Who starts waiting for their answer to a new mail sent with 「返事を待つ」 (the inbox). Bound once at wiring. */
     onAwaitingReply(listen: (a: SentAwaitingReply) => void): void { awaitListeners.push(listen) },
 
-    /** After an unknown send: POST /outbound/:id/resolve { sent }. sent → `sent`; not sent → back to `draft` (sending again needs 確かめて送る again). */
+    /** After an unknown send: POST /outbound/:id/resolve { sent }. sent → `sent`; not sent → back to `draft` (sending again needs この内容で送る again). */
     resolve(member: Member, messageId: unknown, rawBody: unknown): Outcome<{ draft: OutboundMailView }> {
       const off = enabled(member.companyId)
       if (off) return off
@@ -2006,7 +2006,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
           }, resendNote(last?.resendReason))
         return r.ok ? ok({ draft: r.value.draft }) : r
       }
-      // Not sent: the 「返事を待つ」 of that try is chosen again at the next 確かめて送る.
+      // Not sent: the 「返事を待つ」 of that try is chosen again at the next この内容で送る.
       const moved = writer.transition(member.companyId, {
         recordId: d.mail.messageId, action: 'not_sent', expectedVersion: d.recordVersion, to: 'draft', actor,
         ...(typeof d.fields.reply_wait_until === 'string' ? { fields: { reply_wait_until: null } } : {}),

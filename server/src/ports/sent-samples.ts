@@ -28,7 +28,7 @@ export interface ThreadParty {
 }
 
 /**
- * One message ACB itself sent as the member through a role (a reply or a mail confirmed with 「確かめて送る」), or may
+ * One message ACB itself sent as the member through a role (a reply or a mail confirmed with 「この内容で送る」), or may
  * have sent (`sending`, `unknown`, or `sent` settled by the person without the provider's id): it is never a sample —
  * AI text would become "the member's style". Pointers only, never content.
  */

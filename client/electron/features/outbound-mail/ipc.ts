@@ -6,7 +6,7 @@
 //   outboundMail:recipients     its verified recipients (sources, typed ones included)
 //   outboundMail:update         a new version (the person's edit)
 //   outboundMail:addRecipient   「あなたが入力」 an address
-//   outboundMail:send           「確かめて送る」 with the hash of the version shown (+ 「返事を待つ」's day,
+//   outboundMail:send           「この内容で送る」 with the hash of the version shown (+ 「返事を待つ」's day,
 //                               + the files shown: outbound-mail.md "Attachments", + 「それでも送る」's
 //                               reason after an earlier send on the same source: "One send per source")
 

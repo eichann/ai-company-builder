@@ -16,7 +16,7 @@
  *                                           { ask }: a record's document as it is now, to print and attach
  *   DELETE /outbound/:messageId/attachments/:sha256?expectedVersion=N   a file taken off → a new version
  *   GET  /outbound/:messageId/attachments/:sha256   the file's bytes (the person opens what will be sent)
- *   POST /outbound/:messageId/send          「確かめて送る」 { hash, awaitReply?, attachmentsShown?, resendReason?, leaveUnfilled? }
+ *   POST /outbound/:messageId/send          「この内容で送る」 { hash, awaitReply?, attachmentsShown?, resendReason?, leaveUnfilled? }
  *   POST /outbound/:messageId/resolve       { sent } after an unknown send
  *   POST /outbound/:messageId/discard       「捨てる」
  *
