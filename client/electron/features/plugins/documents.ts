@@ -16,13 +16,13 @@ import path from 'node:path'
 import { isPersonalPath } from '../../../../shared/core/records'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
 import { BRIDGE_ERROR, type BridgeDocumentsReadArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { DOCUMENT_MAX_BYTES, DOCUMENT_NOT_READ_TEXT, DOCUMENT_TEXT_KINDS, documentVersionWith, paragraphSpansWith, paragraphsWith, type DocumentAnswer, type DocumentParagraph, type ParagraphSpan } from '../../../shared/document-paragraphs'
 
-export const DOCUMENT_MAX_BYTES = 1024 * 1024
-const TEXT_KINDS = ['.md', '.markdown', '.txt', '.html', '.htm']
-const NOT_READ_TEXT = 'この文書は、いまは読めません。'
+export { DOCUMENT_MAX_BYTES } from '../../../shared/document-paragraphs'
+const TEXT_KINDS = DOCUMENT_TEXT_KINDS
+const NOT_READ_TEXT = DOCUMENT_NOT_READ_TEXT
 
-export interface DocumentParagraph { id: string; text: string }
-export interface DocumentAnswer { path: string; version: string; paragraphs: DocumentParagraph[] }
+export type { DocumentAnswer, DocumentParagraph, ParagraphSpan } from '../../../shared/document-paragraphs'
 
 export interface PluginDocumentsDeps {
   /** The server's door, asked as the plugin (bridge-ipc.ts `relay`). */
@@ -35,44 +35,13 @@ const notRead = (): PluginBridgeAnswer => ({ ok: false, error: { code: BRIDGE_ER
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
 /** A document's version: a hash of its whole content (a screen and a rewrite compare it). */
-export const documentVersion = (text: string): string => hash(text).slice(0, 32)
+export const documentVersion = (text: string): string => documentVersionWith(hash, text)
 
-/** A paragraph and where its text lies in the (line-feed) text it came from: `text === source.slice(start, end)`. */
-export interface ParagraphSpan extends DocumentParagraph { start: number; end: number }
+/** The paragraphs of a line-feed text with where each lies (client/shared/document-paragraphs.ts, the one rule). */
+export const paragraphSpans = (text: string): ParagraphSpan[] => paragraphSpansWith(hash, text)
 
-/** A blank line (and any more after it): what separates paragraphs. */
-const BETWEEN = /\n[ \t]*\n+/g
-
-/**
- * The paragraphs of a text whose line ends are line feeds, with where each lies (the one split `paragraphsOf` answers with).
- */
-export function paragraphSpans(text: string): ParagraphSpan[] {
-  const seen = new Map<string, number>()
-  const out: ParagraphSpan[] = []
-  let from = 0
-  const pieces: Array<[number, number]> = []
-  for (const m of text.matchAll(BETWEEN)) { pieces.push([from, m.index]); from = m.index + m[0].length }
-  pieces.push([from, text.length])
-  for (const [a, b] of pieces) {
-    const piece = text.slice(a, b)
-    const lead = /^\n*/.exec(piece)![0].length
-    const p = piece.replace(/^\n+|\s+$/g, '')
-    if (p.trim() === '') continue
-    const base = hash(p).slice(0, 16)
-    const n = (seen.get(base) ?? 0) + 1
-    seen.set(base, n)
-    out.push({ id: n === 1 ? base : `${base}-${n}`, text: p, start: a + lead, end: a + lead + p.length })
-  }
-  return out
-}
-
-/**
- * Paragraphs: the text between blank lines, trimmed of the line ends around it; empty ones dropped. An id comes from the
- * paragraph's content (so a changed one gets another); the same paragraph again gets its count after it, so ids are unique.
- */
-export function paragraphsOf(text: string): DocumentParagraph[] {
-  return paragraphSpans(text.replace(/\r\n?/g, '\n')).map(({ id, text: t }) => ({ id, text: t }))
-}
+/** The paragraphs of a text (client/shared/document-paragraphs.ts). */
+export const paragraphsOf = (text: string): DocumentParagraph[] => paragraphsWith(hash, text)
 
 /** A made file read on this PC: its real place, its bytes and their text (the checks `read` names above, step 2). */
 export interface PersonalDocument { real: string; bytes: Buffer; text: string; mode: number }

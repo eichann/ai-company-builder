@@ -19,6 +19,7 @@
  */
 import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
+import { consultOpenWith } from '../../../shared/document-paragraphs'
 
 /** What the host needs of the frame's window: only `postMessage`. */
 export interface FrameTarget {
@@ -72,25 +73,12 @@ export const standInNames = (s: DemoStandIns | undefined): string[] =>
 export const CONSULT_EVENTS_RETRY_MS = 2000
 
 /** The most of a paragraph quoted in the composer (the rest is cut, said with 「…」). */
-export const CONSULT_QUOTE_MAX = 2000
-const DOCUMENT_CHANGED: PluginBridgeAnswer = { ok: false, error: { code: 'DOCUMENT_CHANGED', message: '文書が変わりました。読み直してから、もう一度お試しください。' } }
-
 /**
- * `consult.open`: the document read again through main (`documents.read`: every check of that read again, and its one
- * refusal as it is), the paragraph taken as it is now — only when the version is the one the screen showed — and the
- * consultation about the record opened with it quoted. The screen's words never reach the composer.
+ * `consult.open`: the document read again through main, the paragraph taken as it is now, only for the version the screen
+ * showed (client/shared/document-paragraphs.ts `consultOpenWith`, the one rule the plugin kit answers with too).
  */
-export async function consultOpen(args: BridgeConsultOpenArgs, deps: Pick<BridgeHostDeps, 'call' | 'open'>): Promise<PluginBridgeAnswer> {
-  const read = await deps.call('documents.read', { recordId: args.recordId, path: args.path })
-  if (!read.ok) return read
-  const doc = read.data as { version?: unknown; paragraphs?: unknown } | null
-  if (doc?.version !== args.version || !Array.isArray(doc.paragraphs)) return DOCUMENT_CHANGED
-  const paragraph = (doc.paragraphs as Array<{ id?: unknown; text?: unknown }>).find(p => p?.id === args.paragraphId)
-  if (!paragraph || typeof paragraph.text !== 'string') return DOCUMENT_CHANGED
-  const text = paragraph.text.length > CONSULT_QUOTE_MAX ? `${paragraph.text.slice(0, CONSULT_QUOTE_MAX)}…` : paragraph.text
-  const source = args.path.split('/').pop() ?? args.path
-  return deps.open({ target: 'consultation', recordId: args.recordId, quote: { source, text } })
-}
+export const consultOpen = (args: BridgeConsultOpenArgs, deps: Pick<BridgeHostDeps, 'call' | 'open'>): Promise<PluginBridgeAnswer> => consultOpenWith(args, deps)
+export { CONSULT_QUOTE_MAX } from '../../../shared/document-paragraphs'
 
 /** One `consult.open` per frame within this time: a screen calling it over and over does not keep taking the person's tab. */
 export const CONSULT_OPEN_GAP_MS = 3000

@@ -50,6 +50,8 @@ const CORE_ALLOWED = [
   'client/shared/ai-turn-steps/plugin.ts',
   // The demo's consultation shows only what the app passes to a screen (the marks): one rule, read here.
   'client/shared/screen-events.ts',
+  // A made document's paragraphs and version (`documents.read`): the practice company answers in the app's own split.
+  'client/shared/document-paragraphs.ts',
 ]
 
 test('the kit imports only the core\'s public contracts', () => {
