@@ -736,8 +736,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         }
       }
       // What the operator is told never names a file the person sends, only its label (independent review of #1617).
-      const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file) }))
-      const operatorTask = labelled.length > 0 ? withFileLabels(input.task, labelled) : input.task
+      // Everything the consultation AI wrote for it: the request, the person's limits, values and the headings to read. A
+      // value that is exactly a file's name stays: it is said to be typed into the page, which then learns that name anyway.
+      const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file), privateFolders: p.privateFolders }))
+      const hide = (t: string) => (labelled.length > 0 ? withFileLabels(t, labelled) : t)
+      const isName = (t: string) => labelled.some(l => l.name.normalize('NFC') === t.normalize('NFC').trim())
+      const operatorTask = hide(input.task)
+      const operatorItems = (input.items ?? []).map(hide)
       // This member's own leftover ends on this company (a lost `end` / `finish`) go first, so the lock they hold is let go.
       await deps.pendingEnds?.flush(userId, companyId)
       // When the frames run was asked for: the card waits no longer than the server keeps a waiting run (counted from then).
@@ -831,7 +836,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (earlier) return stoppedBefore(earlier)
       }
       if (decision) decision.used = true
-      const person: WorkPerson = { said: (input.said ?? []).map(t => (labelled.length > 0 ? withFileLabels(t, labelled) : t)), values: input.values ?? [], ...(decided ? { decided: [decided] } : {}) }
+      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ ...v, label: hide(v.label), value: isName(v.value) ? v.value : hide(v.value) })), ...(decided ? { decided: [decided] } : {}) }
       // The consultation AI's request is withheld only when the Skill's steps are what the operator works from: a Skill with
       // no steps here (none in it, or a company without the company folder) keeps the request, as before (Codex review).
       const skillRun = steps !== null
@@ -847,7 +852,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewFinished = { ok: false }
         const previewRan: { runId: string | null } = { runId: null }
         const previewed = await runOperator({
-          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: input.items, steps,
+          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps,
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
         })
@@ -1108,7 +1113,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
       const worked = await runOperator({
         trial,
-        phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: input.items, steps,
+        phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),

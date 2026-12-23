@@ -243,16 +243,53 @@ export function attachOperatorLabel(n: number, file: Pick<AttachedFile, 'name' |
   return `ファイル${n}（${ext ? `.${ext.toLowerCase()}・` : ''}${attachSizeText(file.bytes.length)}）`
 }
 
+/** One of the work's files as the operator must not learn it: where it is, its name, the private folders on its way. */
+export interface FileToHide {
+  /** Its company path as the request gave it. */
+  path: string
+  name: string
+  /** What the operator is told instead (`attachOperatorLabel`). */
+  label: string
+  /** The private folders holding it (company paths): their names are not told either. */
+  privateFolders?: readonly string[]
+}
+
+/** What a private folder holding one of the work's files is called to the operator. */
+export const HIDDEN_FOLDER_WORD = '限られたフォルダ'
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** A path however it is written: `/` or `\` between its parts, `./` or `/` before it. */
+const pathRe = (segs: readonly string[]) => `(?:\\.?[/\\\\])?${segs.map(escapeRe).join('[/\\\\]')}`
+/** Only where it stands alone (not inside a longer ASCII name: `olddata.pdf` is not `data.pdf`). */
+const edgedRe = (p: string) => `(?<![A-Za-z0-9_.\\-])${p}(?![A-Za-z0-9_\\-])`
+
 /**
- * `text` (the request the consultation AI wrote for the operator) with each file's path and name replaced by its label, so
- * the operator is not told a name it could type into the page before the press. Longest first (a path holds its name).
+ * `text` (what the consultation AI wrote for the operator) with each file's path and name replaced by its label and each
+ * private folder on its way by 「限られたフォルダ」, so the operator is not told a name it could type into the page before
+ * the press. Compared in NFC (a Mac lists names decomposed); a path however it is written; a bare name only where it
+ * stands alone, only with an extension and more than one letter before it (「見積」 or `a.pdf` are left as written).
+ * Longest first (a path holds its name).
  */
-export function withFileLabels(text: string, files: ReadonlyArray<{ path: string; name: string; label: string }>): string {
-  const swaps = files.flatMap(f => [{ from: f.path, to: f.label }, { from: f.name, to: f.label }])
-    .filter(w => w.from.length > 0)
-    .sort((a, b) => b.from.length - a.from.length)
-  let out = text
-  for (const w of swaps) out = out.split(w.from).join(w.to)
+export function withFileLabels(text: string, files: readonly FileToHide[]): string {
+  const swaps: Array<{ re: string; to: string; size: number }> = []
+  for (const f of files) {
+    const segs = f.path.normalize('NFC').split(/[/\\]/).filter(x => x !== '' && x !== '.')
+    // A path of one part is only its name (the rule below).
+    if (segs.length > 1) swaps.push({ re: edgedRe(pathRe(segs)), to: f.label, size: segs.join('/').length })
+    const name = f.name.normalize('NFC')
+    const ext = /^(.+)\.[A-Za-z0-9]{1,10}$/.exec(name)
+    if (ext && [...ext[1]].length > 1) swaps.push({ re: edgedRe(escapeRe(name)), to: f.label, size: name.length })
+    for (const folder of f.privateFolders ?? []) {
+      const fsegs = folder.normalize('NFC').split('/').filter(x => x !== '')
+      if (fsegs.length === 0) continue
+      swaps.push({ re: edgedRe(pathRe(fsegs)), to: HIDDEN_FOLDER_WORD, size: fsegs.join('/').length })
+      const last = fsegs[fsegs.length - 1]
+      if ([...last].length > 1) swaps.push({ re: edgedRe(escapeRe(last)), to: HIDDEN_FOLDER_WORD, size: last.length })
+    }
+  }
+  swaps.sort((a, b) => b.size - a.size)
+  let out = text.normalize('NFC')
+  for (const w of swaps) out = out.replace(new RegExp(w.re, 'gu'), w.to)
   return out
 }
 
