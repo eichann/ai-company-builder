@@ -623,6 +623,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     occurrenceRetry: (member, occ) => jobRetry.viewFor(member, occ),
     // Event-triggered jobs (jobs.md): the states a business plugin runs as 「AI の番」 (never a trigger's); built below.
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
+    // 「自動の仕事」's 準備の答え (PR 4): the business plugins' triggered steps; bound late (built below).
+    automationSteps: companyId => pluginsLane.pluginSteps.stepJobs.automationSteps(companyId),
   })
   const works = createWorkService({
     ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,

@@ -74,6 +74,14 @@ export function createStepJobs(deps: StepJobDeps) {
     return made.ok ? ok(made.definition) : NO_STEP()
   }
 
+  /** Whether a job chosen for the step now could run: the plugin on and not stopped, no company Skill given to it, its text there. */
+  function choosable(companyId: string, pluginId: string, version: string, stepName: string): boolean {
+    const inst = installed(companyId, pluginId)
+    const step = inst && Object.prototype.hasOwnProperty.call(inst.steps, stepName) ? inst.steps[stepName] : null
+    if (!inst || !step || !inst.enabled || shelf.stoppedNow(pluginId, version)) return false
+    return !Object.prototype.hasOwnProperty.call(inst.skills, stepName) && Object.prototype.hasOwnProperty.call(inst.files, step.procedure.default)
+  }
+
   /** The step's job, unless retired (a retired one is replaced on the next choice). */
   function liveJob(companyId: string, pluginId: string, stepName: string): { jobId: string; actingUser: string; state: JobState } | null {
     const handle = companyData.forCompany(companyId)
@@ -167,6 +175,32 @@ export function createStepJobs(deps: StepJobDeps) {
     async stepOfRunNow(companyId: string, runId: string): Promise<PluginStep | false | null> {
       await shelf.refreshStops()
       return this.stepOfRun(companyId, runId)
+    },
+
+    /**
+     * Every triggered step of the company's installed business plugins, for 「自動の仕事」's 準備の答え (services/job-automations.ts):
+     * the plugin's display name, the step's live job (null: nobody chosen yet) and whether the step's gate lets that job run
+     * now (`stepNow` over its approved version, else its newest) — with no job, whether a job chosen now could run. Read only;
+     * the caller decides who may see a step.
+     */
+    automationSteps(companyId: string): Array<{ pluginId: string; pluginLabel: string; step: string; label: string; jobId: string | null; runs: boolean }> {
+      const handle = companyData.forCompany(companyId)
+      const out: Array<{ pluginId: string; pluginLabel: string; step: string; label: string; jobId: string | null; runs: boolean }> = []
+      for (const install of handle.plugins.installs()) {
+        const m = shelf.find(companyId, install.pluginId, install.version)?.pkg.manifest
+        if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) continue
+        for (const [step, s] of Object.entries(m.steps)) {
+          if (!isTriggeredStep(s)) continue
+          const live = liveJob(companyId, install.pluginId, step)
+          const job = live ? handle.jobs.find(live.jobId) : null
+          const version = job ? handle.jobs.version(job.id, job.approvedVersion ?? job.latestVersion) : null
+          const definition = version ? storedJobDefinition(version) : null
+          // No job yet: whether choosing someone could make one that runs (the plugin on and not stopped, the step's own text).
+          const runs = definition !== null ? stepNow(companyId, definition) !== null : live === null && choosable(companyId, install.pluginId, install.version, step)
+          out.push({ pluginId: install.pluginId, pluginLabel: m.label, step, label: s.label, jobId: live?.jobId ?? null, runs })
+        }
+      }
+      return out
     },
 
     /** `GET /plugins/:pluginId/step-jobs` (owner / admin): the plugin's steps started by `when`, and who runs each. */
