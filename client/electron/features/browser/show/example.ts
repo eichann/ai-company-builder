@@ -32,6 +32,11 @@ export const SHOW_EXAMPLE_AI_WORDS = Object.freeze({
 export interface ShowExampleDeps {
   /** The server's 準備の1枚 for the site, as it answered (the PC module's read: features/browser/device.ts); null = no answer. */
   readiness: (companyId: string, host: string) => Promise<BrowserReadinessView | null>
+  /**
+   * ［管理者に頼む］ for the site (the PC module's `askAdmins`: the server decides what is asked of whom, once a day per
+   * need). Asked by itself when what is missing is the admins' part, so the member never has to pass it on.
+   */
+  askAdmins?: (companyId: string, host: string) => Promise<{ ok: boolean; message: string }>
   /** The member's current sites (hosts) in the company. */
   sites: (companyId: string) => string[]
   recordings: Pick<BrowserRecordings, 'view' | 'start' | 'stop' | 'edit' | 'send' | 'discard'>
@@ -77,7 +82,14 @@ export function createShowExample(deps: ShowExampleDeps) {
       const r = await deps.readiness(input.companyId, host).catch(() => null)
       // Not known (no answer): the card says nothing is missing rather than guess; the start itself checks again.
       const lines: ShowExampleLine[] = r && !r.ready ? [{ who: r.next.who, words: r.next.words }] : []
-      const card: ShowExampleCardRef = { id: cardId, companyId: input.companyId, conversationId: input.conversationId, host, test: input.test, lines, at: deps.now() }
+      // The admins' part, and not one the member may do themselves: asked before the card is drawn (the card then says
+      // so). Only a confirmed ask is said; otherwise the line above still says who does it.
+      const ask = r && !r.ready && r.next.who === 'admin' && r.next.canAct !== true && deps.askAdmins
+        ? await deps.askAdmins(input.companyId, host).catch(() => null) : null
+      const card: ShowExampleCardRef = {
+        id: cardId, companyId: input.companyId, conversationId: input.conversationId, host, test: input.test, lines,
+        ...(ask?.ok && ask.message ? { asked: ask.message.slice(0, 300) } : {}), at: deps.now(),
+      }
       input.onAppCard(appCardPart(SHOW_EXAMPLE_CARD, card))
       const o = await settled
       if (!o) return SHOW_EXAMPLE_AI_WORDS.waiting
