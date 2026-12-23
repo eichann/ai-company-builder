@@ -35,6 +35,11 @@ export interface AttachedFile {
   folder: string
   /** When it last changed (ISO), as read with the copy. */
   modified: string
+  /**
+   * The file is in a folder only some people can read (a private folder): how many (owners and admins included), or
+   * `some` when the app could not ask the server how many. Absent: a folder the whole company reads.
+   */
+  readers?: number | 'some'
 }
 
 /** A held write's body as Chromium hands it over: text the window could read, or a file element left without bytes. */
@@ -206,14 +211,23 @@ export function attachSizeText(bytes: number): string {
 }
 
 /**
- * The card's row for a file the person sends (`label` the target's heading for the field): its name, then size, the
- * folder it is in and when it last changed, so two files of one name are told apart. Never the full path on the page:
- * the card is the person's own screen.
+ * The card's line for a file from a folder only some people can read (owner 12-23): said plainly, still one press. Never
+ * the folder's name here (the row above names it to the person, who reads it; this line is about who else may).
  */
-export function attachCardItem(heading: string, file: Pick<AttachedFile, 'name' | 'bytes' | 'folder' | 'modified'>): { label: string; value: string; byAi: false } {
+export function attachLimitedLine(readers: number | 'some'): string {
+  return typeof readers === 'number' && Number.isSafeInteger(readers) && readers > 0 ? `${readers}人だけが見られるファイルです` : '限られた人だけが見られるファイルです'
+}
+
+/**
+ * The card's row for a file the person sends (`label` the target's heading for the field): its name, then size, the
+ * folder it is in and when it last changed, so two files of one name are told apart; a file from a folder only some
+ * people can read says so on the next line. Never the full path on the page: the card is the person's own screen.
+ */
+export function attachCardItem(heading: string, file: Pick<AttachedFile, 'name' | 'bytes' | 'folder' | 'modified' | 'readers'>): { label: string; value: string; byAi: false } {
   const d = new Date(file.modified)
   const day = Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
   const where = file.folder === '' ? '会社のフォルダ' : `「${file.folder}」`
   const facts = [attachSizeText(file.bytes.length), `${where}から`, ...(day ? [`${day}に更新`] : [])]
-  return { label: heading, value: `${file.name}（${facts.join('・')}）`, byAi: false }
+  const limited = file.readers !== undefined ? `\n${attachLimitedLine(file.readers)}` : ''
+  return { label: heading, value: `${file.name}（${facts.join('・')}）${limited}`, byAi: false }
 }

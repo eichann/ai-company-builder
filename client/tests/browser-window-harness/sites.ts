@@ -189,6 +189,18 @@ const WORK_PAGE = `<!doctype html><meta charset="utf-8"><title>work</title><p>wo
 </script>`
 
 /**
+ * An application form with a file field (design 「ブラウザの添付」 12-23): its script sends the form as multipart, as most
+ * sites do (`fetch(new FormData(form))`); `zeros` says whether the file the field holds is all zeros (what the page sees).
+ */
+const ATTACH_PAGE = `<!doctype html><meta charset="utf-8"><title>attach</title>
+<form id="f"><input name="title" value="山田商事"><input id="contract" type="file" name="contract"></form>
+<script>
+  window.send = path => fetch(path, { method: 'POST', body: new FormData(document.getElementById('f')) }).then(r => r.status, () => 'failed')
+  window.sendText = path => fetch(path, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'title=x' }).then(r => r.status, () => 'failed')
+  window.zeros = () => { const f = document.getElementById('contract').files[0]; return f ? f.arrayBuffer().then(b => ({ name: f.name, size: f.size, zeros: new Uint8Array(b).every(x => x === 0) })) : null }
+</script>`
+
+/**
  * A save button whose script sends its write a moment after the first press (as a page that checks the form first) and
  * at once on any later press; the site answers slowly. A press while the first save is on its way must make no second
  * save (the operator's press is not done while a held write is being sent: agent-browser.md "Writes within frames, in
@@ -368,12 +380,14 @@ export interface Sites {
   work: WorkHit[]
   /** The copy-and-register flow's writes as the site received them (path and body). */
   flow: Array<{ path: string; body: string }>
+  /** Writes that carried a file, as the site received them (path and body). */
+  attach: Array<{ path: string; body: string }>
   close(): void
 }
 
 export async function startSites(certDir: string, ports: { site: number; evil: number; udp: number }): Promise<Sites> {
   const tls = { key: fs.readFileSync(path.join(certDir, 'key.pem')), cert: fs.readFileSync(path.join(certDir, 'cert.pem')) }
-  const state: Sites = { hits: [], lstep: { 201: ['300'], 202: [] }, evilConnections: 0, udpPackets: 0, work: [], flow: [], close: () => {} }
+  const state: Sites = { hits: [], lstep: { 201: ['300'], 202: [] }, evilConnections: 0, udpPackets: 0, work: [], flow: [], attach: [], close: () => {} }
   const record = (req: import('node:http').IncomingMessage, body: string) =>
     state.hits.push({ host: (req.headers.host ?? '').split(':')[0], method: req.method ?? '', path: req.url ?? '/', body })
 
@@ -449,6 +463,17 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
         state.flow.push({ path: url, body })
         res.writeHead(201, { 'content-type': 'application/json' })
         res.end(url === '/flow/copy' ? '{"id":99}' : '{"ok":true}')
+        return
+      }
+      if (host === 'op.test' && url === '/attach') {
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end(ATTACH_PAGE)
+        return
+      }
+      if (host === 'op.test' && req.method === 'POST' && url.startsWith('/attach/')) {
+        state.attach.push({ path: url, body })
+        res.writeHead(201, { 'content-type': 'application/json' })
+        res.end('{"ok":true}')
         return
       }
       if (host === 'op.test' && url === '/work-slow') {
