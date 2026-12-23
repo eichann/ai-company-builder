@@ -4,7 +4,8 @@
  * - a change the outside system made by itself notifies a person only when it makes them the one in charge
  *   (`assignee`) or the one to act next (`next_actor`); a new record tells the people it names;
  * - a write on someone's behalf tells whom the record names, as the engine's actions do;
- * - a change of the title or a link alone (no entry) still tells the apps to read again, and notifies no one.
+ * - a change of the title or a link alone (no entry) still tells the apps to read again, and notifies no one; the same
+ *   links in another order are no change.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -92,6 +93,21 @@ describe('a write on someone\'s behalf', () => {
 })
 
 describe('the title or a link alone', () => {
+  it('the same links of two kinds, given in another order than stored: nothing changed, no signal', () => {
+    const other = apply(null, {}).recordId
+    const meeting = writer().apply('a', { recordId: null, type: 'meeting', folder: null, audience: null, title: '外の会議', fields: {}, links: {}, action: 'x.import', source: 'x', receipt: RECEIPT } as never)
+    if (!meeting.ok) throw new Error(meeting.reason)
+    // `related` before `meeting`: the mapping's order; stored links come back by name (`meeting` first).
+    const links = { related: [other], meeting: [meeting.recordId] }
+    const made = apply(null, { assignee: 'u-alice' }, { links })
+    const stored = source.forCompany('a').records.linksFrom([made.recordId]).map(l => l.name)
+    expect(stored).toEqual(['meeting', 'related'])
+    signals = []
+    const again = apply(made.recordId, { assignee: 'u-alice' }, { links })
+    expect(again).toMatchObject({ ok: true, changed: false })
+    expect(signals).toEqual([])
+  })
+
   it('changed outside: the apps read it again, no one is notified', () => {
     const made = apply(null, { assignee: 'u-alice' })
     told = []
