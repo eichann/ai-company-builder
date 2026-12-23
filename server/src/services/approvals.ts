@@ -500,6 +500,23 @@ export function createApprovalService(deps: ApprovalDeps) {
     return !!row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
   }
 
+  /**
+   * Whether this member is shown the words a plugin operation's request carries (its values, the title of what it would
+   * add, the quote it rests on, the draft reason written with it): a request about a record, only while they read that record now — the one rule of the
+   * card and the list, so what is hidden on one is hidden on the other. One that makes a new record is about none.
+   */
+  const contentShown = (member: Member, handle: CompanyData, payload: PluginApprovalPayload): boolean =>
+    !payload.record || readsNow(member, handle, payload.record.id)
+
+  /**
+   * What a card without its content says of why: the record is there and the member does not read it now, or it is gone
+   * (a removed record is none to `byIds`; the fixed content named a real one). Nothing of the record is told either way.
+   */
+  function hiddenMark(handle: CompanyData, recordId: string): Pick<ApprovalView, 'contentHidden' | 'recordGone'> {
+    const there = handle.records.byIds([recordId]).some(r => r.removedAt === null)
+    return { contentHidden: true, ...(there ? {} : { recordGone: true as const }) }
+  }
+
   async function view(viewer: Member, a: Loaded): Promise<ApprovalView | null> {
     const handle = companyData.forCompany(viewer.companyId)
     const any = payloadOf(viewer.companyId, a.row.id)
@@ -535,33 +552,35 @@ export function createApprovalService(deps: ApprovalDeps) {
       requests = similarRequests(viewer, a, payload)
     }
     const pending = a.state === 'pending'
+    // The request's words came from the record: shown only while the viewer reads it now (review #8) — asked after the
+    // awaits above; a request about a record that went private after it was made shows none of them.
+    const shows = contentShown(viewer, handle, payload)
     // The OK this request's write also needs (`ok_by`; the approver's own press gives it, owner decision 2026-12-22):
     // the rules' words on the card, and the request kept out of a batch approval (approval-batches.ts `keyOf`). Read
     // with the rules as they are now, while pending and while the viewer reads the record; a rule written otherwise
     // after the request was made makes the press stale (`rulesStillAsked`), so the card never shows an OK the press won't be.
-    const okRules = pending && def?.rules && (!payload.record || readsNow(viewer, handle, payload.record.id)) ? okRulesOf(handle, def, plugin, payload) : null
+    const okRules = pending && def?.rules && shows ? okRulesOf(handle, def, plugin, payload) : null
     const okSays = okRules?.says ?? []
     return {
+      ...(!shows && payload.record ? hiddenMark(handle, payload.record.id) : {}),
       ...(okSays.length > 0 ? { okRequest: { says: okSays }, glance: { reasons: okSays, rulesChanged: false, steady: [], fold: false } } : {}),
       id: a.row.id, state: a.state, recordVersion: a.version, pluginId: payload.plugin.id, operation: payload.operation,
       operationLabel: plugin?.manifest.operations[payload.operation]?.label ?? payload.operation,
       systemLabel: plugin?.manifest.label ?? payload.plugin.id,
       recordId: aboutRow && reader.record(aboutRow) ? aboutRow.id : null,
       recordTitle: aboutRow && reader.record(aboutRow) ? aboutRow.title : null,
-      // The values came from the record: shown only while the viewer reads it now (review #8) — a request about a
-      // record that went private after it was made shows what changes for none of them.
       // A field the rule looks at is marked as the rule's, so an app that folds by marks (before `fold`) shows it on top.
-      changes: !payload.record || readsNow(viewer, handle, payload.record.id)
+      changes: shows
         ? fieldViews(payload, def).map(c => (okSays.length > 0 && okRules?.fields.has(c.field) ? { ...c, mark: 'rule' as const } : c)) : [],
-      create, similar, similarRequests: requests,
+      create: shows ? create : null, similar, similarRequests: requests,
       basis: {
         meetingId: meetingRow && reader.record(meetingRow) ? meetingRow.id : null,
         meetingTitle: meetingRow && reader.record(meetingRow) ? meetingRow.title : null,
-        quote: payload.basis?.quote ?? null,
+        quote: shows ? payload.basis?.quote ?? null : null,
       },
       precedents: precedents(viewer, handle, a, payload, def),
       materials: materials(viewer, handle, a, payload),
-      proposedReason: str(a.fields.reason),
+      proposedReason: shows ? str(a.fields.reason) : null,
       requestedBy: a.requestedBy, requestedByAi: first?.actorKind === 'ai',
       approver: str(a.fields.assignee), ...ruleView(viewer.companyId, a),
       hash: fp.hash, version: fp.version, createdAt: a.row.createdAt,
@@ -594,6 +613,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     const changes: ApprovalFieldView[] = glance ? glance.order.map(field => ({ ...actionChange(def, byField.get(field)!), mark: glance.marks.get(field) ?? null })) : []
     const values = glance && pending && glance.steady.length > 0 ? recordValues(handle, payload.record.id) : {}
     return {
+      ...(reads ? {} : hiddenMark(handle, payload.record.id)),
       id: a.row.id, state: a.state, recordVersion: a.version, pluginId: payload.plugin.id, operation: payload.action,
       operationLabel: def?.actions[payload.action]?.label ?? a.row.title,
       systemLabel: deps.pluginLabel?.(viewer.companyId, payload.plugin.id) ?? 'ACB',
@@ -602,7 +622,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       basis: { meetingId: null, meetingTitle: null, quote: null },
       precedents: { total: 0, items: [] },
       materials: reads && aboutRow ? [{ kind: 'record', recordId: aboutRow.id, title: aboutRow.title, version: payload.record.version }] : [],
-      proposedReason: str(a.fields.reason),
+      proposedReason: reads ? str(a.fields.reason) : null,
       requestedBy: a.requestedBy, requestedByAi: first?.actorKind === 'ai',
       approver: str(a.fields.assignee), ...ruleView(viewer.companyId, a),
       hash: fp.hash, version: fp.version, createdAt: a.row.createdAt,
@@ -1288,11 +1308,12 @@ export function createApprovalService(deps: ApprovalDeps) {
         const skill = fp ? null : payloadOf(member.companyId, a.row.id)?.payload
         const aboutRow = a.about ? handle.records.byIds([a.about])[0] : undefined
         const readsAbout = aboutRow ? aboutRow.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(aboutRow) : false
-        // The values come from the record: in the line only while the viewer reads it (as on the card, review #8).
-        const values = fp && (!a.about || readsAbout) ? fp.payload.changes.map(c => `${shownValue(c.before)} → ${shownValue(c.after)}`).join('、') : ''
+        // The request's words in the line only while the viewer reads its record: the card's rule (review #8).
+        const words = fp && contentShown(member, handle, fp.payload)
+          ? fp.payload.changes.map(c => `${shownValue(c.before)} → ${shownValue(c.after)}`).join('、') || (fp.payload.create?.title ?? '') : ''
         const okValues = isRecordActionPayload(skill) && readsAbout
           ? skill.changes.filter(c => c.field !== 'state' && !c.field.startsWith('links.')).map(c => `${shownValue(c.before as PluginFieldValue)} → ${shownValue(c.after as PluginFieldValue)}`).join('、') : ''
-        const summary = isSkillSharePayload(skill) ? skillPlaceWords(skill) : fp ? values || (fp.payload.create?.title ?? '') : okValues
+        const summary = isSkillSharePayload(skill) ? skillPlaceWords(skill) : fp ? words : okValues
         items.push({
           id: a.row.id, state: a.state, operationLabel: a.row.title, recordTitle: readsAbout && aboutRow ? aboutRow.title : null,
           summary: `${a.row.title}：${summary}`.slice(0, 300), requestedBy: a.requestedBy, approver: str(a.fields.assignee), createdAt: a.row.createdAt,

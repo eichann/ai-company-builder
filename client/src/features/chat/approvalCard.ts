@@ -36,6 +36,18 @@ export function basisSummary(view: Pick<ApprovalView, 'basis' | 'materials'>): s
   return materials > 0 ? `根拠：材料 ${materials}` : null
 }
 
+/**
+ * Why a card shows no content (`contentHidden`), and what its viewer can still do on it; null when the content is there.
+ * Only what this card offers is named: 差し戻し to who decides, 取り下げ to who asked.
+ */
+export function hiddenText(view: Pick<ApprovalView, 'contentHidden' | 'recordGone' | 'state' | 'viewerMayApprove' | 'viewerIsRequester'>): string | null {
+  if (!view.contentHidden) return null
+  const why = view.recordGone ? '対象の記録が消されたため、中身を出していません。' : '対象の記録を今は読めないため、中身を出していません。'
+  const pending = view.state === 'pending'
+  if (view.viewerIsRequester) return (pending && !view.viewerMayApprove) || view.state === 'sent_back' ? `${why}取り下げはできます。` : why
+  return pending && view.viewerMayApprove ? `${why}差し戻しはできます。` : why
+}
+
 /** The line beside the buttons: what the approver still has to do, else what pressing 「承認する」 checks. */
 export function answerHint(o: { mustChoose: boolean; reasonEmpty: boolean; rulesChanged?: boolean }): string {
   if (o.rulesChanged) return '決まりが書き換わったので、承認できません（差し戻せます）'
