@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { APPROVE_HASH_NOTE } from '../../../../shared/types/approvals'
-import { answerHint, basisSummary, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
+import { answerHint, basisSummary, foldsRest, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
 
 test('the folded basis row shows the quote\'s first line, cut where it is long and marked when more follows', () => {
   assert.equal(quotePeek('受講者を 40 名から 60 名に増やしたい'), '受講者を 40 名から 60 名に増やしたい')
@@ -72,4 +72,11 @@ void test('a request whose rule was written otherwise since cannot be approved f
   assert.match(answerHint({ mustChoose: false, reasonEmpty: false, rulesChanged: true }), /承認できません/)
   assert.match(rulesChangedText(true), /もう一度お願いしてください/)
   assert.match(rulesChangedText(false), /お願いした人に/)
+})
+
+test('an OK asked for an ACB action folds the unmarked changes; a write outside that also gives a rule\'s OK keeps them all in sight', () => {
+  const glance = { reasons: ['確度を A にするには OK が要ります'], rulesChanged: false, steady: [] }
+  assert.equal(foldsRest({ glance }), true)
+  assert.equal(foldsRest({ glance: { ...glance, fold: false } }), false)
+  assert.equal(foldsRest({ glance: null }), false)
 })

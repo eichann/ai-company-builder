@@ -263,7 +263,7 @@ describe('a check made before an await is asked again after it (authorization re
     const calls = [...body.matchAll(/precheckFor\(/g)].map(m => body.slice(Math.max(0, (m.index ?? 0) - 11), m.index))
     expect(calls.length).toBeGreaterThan(0)
     expect(calls.filter(l => l !== 'asApproved('), 'wrap it: asApproved(precheckFor(…))').toEqual([])
-    expect(text('services/approvals.ts')).toMatch(/executeApproved\([^\n]*approverNow\)/)
+    expect(text('services/approvals.ts')).toMatch(/executeApproved\([^\n]*approverNow[,)]/)
   })
 
   it('an import writes an object only after asking its run\'s right again (stillWrites)', () => {

@@ -15,7 +15,7 @@ import type { PluginOperationRow } from '../../ports/plugins'
 import type { Member } from '../access'
 import type { Outcome, Refusal } from '../outcome'
 import { EXTERNAL_ID_RE, installsAsPrepared, withNow, type Precheck } from './plugin-connector'
-import type { OperationChecks } from '../plugin-operation-checks'
+import type { OperationChecks, OperationWrite } from '../plugin-operation-checks'
 import {
   CREATE_SEARCH_DELAY_MS, LATE_ARRIVAL_MS, conflict, rawOf, same, stripTitle,
   type OperationActor, type PluginOperationDeps, type RunAnswer,
@@ -356,11 +356,11 @@ export function createOperationSending(
   async function sendNewRecord(
     member: Member, actor: OperationActor, plugin: ActivePlugin, operation: string, op: PluginOperation,
     input: { fields: Record<string, AcbValue>; properties: Record<string, string> }, precheck: Precheck,
-    how: { note: string; decision?: boolean; approvedBy: string | null }, expectedAccount?: string,
+    how: { note: string; decision?: boolean; approvedBy: string | null; author?: () => OperationWrite['author'] }, expectedAccount?: string,
   ): Promise<Outcome<RunAnswer>> {
     // What is written grows by the correlation property below: the rules are asked again of all of it before sending.
     let sent: Record<string, string> = input.properties
-    const unmet = () => deps.unmetRules(member.companyId, plugin, { object: op.object, recordId: null, asked: input.fields, written: sent, by: how.approvedBy === null ? actor : { kind: 'human' } })
+    const unmet = () => deps.unmetRules(member.companyId, plugin, { object: op.object, recordId: null, asked: input.fields, written: sent, by: how.approvedBy === null ? actor : { kind: 'human' }, author: how.author?.() })
     const refused = unmet()
     if (refused) return refused
     const account = await importer.verifyAccount(member.companyId, plugin, precheck)
