@@ -81,6 +81,7 @@ const staleFiles: OutboundMailView = {
 const staleFilesCard: MailDraftCard = { ...card, id: 'card-6', draft: staleFiles }
 // Another such card: 「開いて確かめる」 finds the copy gone and the card reads the draft again.
 const staleOpen: OutboundMailView = { ...staleFiles, id: 'outbound_message-7c7c7c7c7c7c7c7c', subject: '以前の資料のお送り（開こうとした）' }
+const openedOnce = new Set<string>()
 const staleOpenCard: MailDraftCard = { ...card, id: 'card-7', draft: staleOpen }
 const afterRemoval: OutboundMailView = { ...withFiles, version: 4, hash: `sha256:${'f1'.repeat(32)}`, attachments: [withFiles.attachments![0]] }
 // A colleague already sent this meeting's thank-you (outbound-mail.md "One send per source").
@@ -185,7 +186,10 @@ else if (MIRRORED) installElectronAPI({
   },
 })
 else installElectronAPI({
-  getOutboundMail: async (_companyId, messageId) => (messageId === staleFiles.id || messageId === staleOpen.id
+  // The card reads a draft with files as it opens: still there then, removed after.
+  getOutboundMail: async (_companyId, messageId) => (!openedOnce.has(messageId) && openedOnce.add(messageId) && (messageId === staleFiles.id || messageId === staleOpen.id)
+    ? { success: true, draft: messageId === staleOpen.id ? staleOpen : staleFiles }
+    : messageId === staleFiles.id || messageId === staleOpen.id
     ? { success: true, draft: { ...(messageId === staleOpen.id ? staleOpen : staleFiles), attachments: idleFiles.attachments } }
     : { success: false, offline: false, code: 'MAIL_NOT_FOUND', error: 'メールの下書きが見つかりません' }),
   openOutboundMailAttachment: async (_companyId, messageId, sha256) => {

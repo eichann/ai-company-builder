@@ -121,6 +121,9 @@ import { registerNotificationsIpc } from './features/notifications/ipc'
 import { fileShownStore } from './features/notifications/shown-store'
 import { createAiWriteKeeper } from './features/backups/ai-write-keeper'
 import { createOutboundMailApi, registerOutboundMailIpc } from './features/outbound-mail/ipc'
+import { originOfFile } from './private-origin'
+import { createMadePdfs } from './features/outbound-mail/made-pdfs'
+import { createDocPdf, createDocUnchanged } from './features/doc-frames/pdf'
 import type { AppLifecycle } from './features/ports'
 import { createAppGit } from './services/app-git'
 import { createWorkingFolders, withoutWorkingFolders } from './services/working-folders'
@@ -361,7 +364,8 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) mainWindowHost.open()
+  // A document being printed has a window nobody sees or can focus (doc-view.ts): it is not the app being open.
+  if (!BrowserWindow.getAllWindows().some(win => win.isFocusable())) mainWindowHost.open()
 })
 
 // 「別ウィンドウで開く」: consultations in windows of their own (features/chat-windows).
@@ -727,8 +731,6 @@ registerRecordSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cook
 registerWorkSwitchesIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, onSwitches: (companyId, switches) => insights.memberSwitch(companyId, switches.insights?.on) })
 // 見られる人 for the lists (features/viewers): with the session.
 registerViewersIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
-// The chat's mail card: drafts edited and sent by the person, with the session (outbound-mail.md).
-registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell })
 // The chat AI's read-only company files (company-files/): the session stays
 // here in the main process; answers are cached briefly per member.
 const companyFilesApi = createCompanyFilesApi({ baseUrl: getServerApiUrl, cookies: session.cookies, log: appLog })
@@ -1651,10 +1653,26 @@ registerBackupsIpc(ipc, { paths: allowedRoots, shell: desktopShell, writeRefusal
 // The HTML viewer (doc-frame.md): each document in a view of its own on the document session, which
 // alone serves acb-doc:// — only that document's folder, granted to that view and revoked with it.
 const docFrames = createDocFrames({ paths: allowedRoots, notDownloaded: root => readSparseConfig(root).excluded })
+const docViewShell = createDocViewShell({ serve: request => docFrames.serve(request) })
+// 「この資料を PDF に」, and a mail draft's PDFs made that way: opening the draft makes a changed document's again.
+const docPdf = createDocPdf({ frames: docFrames, shell: docViewShell })
+const madePdfs = createMadePdfs({
+  file: () => path.join(userDataDir(), 'made-pdfs.json'),
+  docPdf,
+  unchanged: createDocUnchanged(docFrames),
+  originOf: async (companyId, file) => {
+    const root = allowedRoots.rootOf(file)
+    if (!root) return 'unknown'
+    const privates = workingFolders.has(root) ? [] : await privateFolderGuards.readableFresh(companyId, 3000) ?? null
+    return originOfFile(root, path.relative(root, file), privates)
+  },
+})
+// The chat's mail card: drafts edited and sent by the person, with the session.
+registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs })
 // Views open in the main window only (the IPC's sender check), so their events go to it.
 const docViews = createDocViews({
   frames: docFrames,
-  shell: createDocViewShell({ serve: request => docFrames.serve(request) }),
+  shell: docViewShell,
   notify: (_windowId, event) => appWindow.send('docView:event', event),
   players: drivePlayers,
 })
@@ -1714,6 +1732,8 @@ app.whenReady().then(async () => {
       records: recordsApi,
       recordsChanged: recordsChangedHere,
       memberId: session.userId,
+      docPdf,
+      madePdfs,
       skillUses,
       jobRepeatAsks,
       toolApprovals,

@@ -301,8 +301,8 @@ test('review: the page\'s synthetic events read nothing; the member\'s drag read
  * stopped, never another page than the one asked for, no window left behind.
  */
 describe('printed to PDF', () => {
-  interface Printed { ok: boolean; why?: string; pdf?: string; blocked?: string[]; missed?: number; broken?: number }
-  let printedPages: Record<string, Printed> & { together: Printed[]; windowsLeft: number }
+  interface Printed { ok: boolean; why?: string; pdf?: string; blocked?: string[]; missed?: number; broken?: number; hiddenSlides?: number }
+  let printedPages: Record<string, Printed> & { together: Printed[]; stopped: Printed & { quick: boolean; countsAsOpen: boolean }; windowsLeft: number }
 
   /** The size of each page in points, rounded (Chromium writes its page objects as plain text). */
   const sizesOf = (printed: Printed) => {
@@ -404,6 +404,17 @@ describe('printed to PDF', () => {
   test('a page going to another page of its folder is not printed as that page', { skip }, () => {
     assert.equal(printedPages['goes-away.html'].ok, true)
     assert.equal(sizesOf(printedPages['goes-away.html']).length, 1)
+  })
+
+  test('a deck showing one slide at a time is told by the slides the print leaves out; one that prints them all is not', { skip }, () => {
+    assert.equal(printedPages['deck-one.html'].hiddenSlides, 2)
+    assert.equal(printedPages['deck-print.html'].hiddenSlides, 0)
+    assert.equal(printedPages['slide.html'].hiddenSlides, 0)
+  })
+
+  // main.ts opens the main window on `activate` when no window can be focused.
+  test('a printing stopped by its caller ends then, and its window never counts as the app being open', { skip }, () => {
+    assert.deepEqual(printedPages.stopped, { ok: false, why: 'failed', quick: true, countsAsOpen: false })
   })
 
   test('two at once each get their own answer, and no window is left', { skip }, () => {

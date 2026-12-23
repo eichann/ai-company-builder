@@ -1,0 +1,47 @@
+// A mail card whose PDF was made from a document (tests/mail-made-pdf-ui.tsx). Protects: opening the card reads the draft
+// as it is now, saying so, and nothing can be pressed on what may be replaced; a document changed before the press sends
+// nothing — the new PDF, with its time, is shown and one more press sends exactly that version; one that could not be made
+// again says from when the PDF is.
+import { test, expect, type Locator } from '@playwright/test'
+import { expectNoPageErrors, openPreview } from './helpers'
+
+/** Press the send (whatever steps the card has before it). */
+async function send(card: Locator) {
+  const first = card.getByRole('button', { name: '確かめて送る' })
+  if (await first.count()) await first.click()
+  const press = card.getByRole('button', { name: 'この内容で送る' })
+  await expect(press).not.toHaveAttribute('aria-disabled', 'true')
+  await press.click()
+}
+
+test('the PDF is made again as the card opens, and once more when the document changed before the press', async ({ page }) => {
+  const state = await openPreview(page, 'mail-made-pdf')
+  const card = page.getByRole('group', { name: 'メール：提案書のご送付' })
+  await expect(card).toContainText('もとの資料が変わっていれば、PDF を作り直します')
+  await expect(card.getByRole('button', { name: /送る$/ })).toBeDisabled()
+  await expect(card.getByRole('button', { name: '提案書.pdfを外す' })).toBeDisabled()
+  await page.evaluate(() => (window as unknown as { answer: () => void }).answer())
+  await expect(card).toContainText('資料から作った PDF（12月24日 14:05）')
+  await expect(card).not.toContainText('PDF を作り直します')
+
+  await send(card)
+  await expect(card).toContainText('まだ送っていません')
+  await expect(card).toContainText('資料が変わったので PDF を作り直しました（12月24日 15:30）')
+  await expect(page.getByLabel('送った版')).toHaveCount(0)
+
+  await send(card)
+  await expect(page.getByLabel('送った版')).toHaveText(`sha256:${'3'.repeat(64)}`)
+  expectNoPageErrors(state)
+})
+
+test('a document that cannot be made again: the card says from when its PDF is, and that one can be sent', async ({ page }) => {
+  const state = await openPreview(page, 'mail-made-pdf', { gone: '1' })
+  const card = page.getByRole('group', { name: 'メール：提案書のご送付' })
+  await expect(card).toContainText('付いているファイルを確かめています')
+  await page.evaluate(() => (window as unknown as { answer: () => void }).answer())
+  await send(card)
+  await expect(card).toContainText('12月24日 14:05 に作った PDF です。もとの資料から作り直せなかったため、このときのままです。')
+  await send(card)
+  await expect(page.getByLabel('送った版')).toHaveText(`sha256:${'2'.repeat(64)}`)
+  expectNoPageErrors(state)
+})

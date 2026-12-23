@@ -981,6 +981,31 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     expect((await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.attachments[0].origin).toBe('private')
   })
 
+  it('a file put in the place of another is one new version, the others and the order as they were — also when the draft is full', async () => {
+    const d = await draft()
+    const [a, b, c, a2] = ['a', 'b', 'c', 'a2'].map(seed => pdf(1000, seed))
+    for (const [i, file] of [a, b, c].entries()) expect((await attach({ token }, d.id, i + 1, file, `${i}.pdf`)).status).toBe(200)
+    const swap = (expectedVersion: number, replaces: unknown) => person('m-sato', 'POST', `/outbound/${d.id}/attachments`, { expectedVersion, name: '0.pdf', contentBase64: a2.toString('base64'), origin: 'private', replaces })
+    expect((await swap(4, '../0.pdf')).body.code).toBe('ATTACHMENT_INVALID')
+    expect((await swap(4, 'd'.repeat(64))).status).toBe(404)
+    expect((await swap(3, sha(a))).body.code).toBe('VERSION_CONFLICT')
+    expect(versions(d.id)).toBe(4)
+    const now = (await swap(4, sha(a))).body.data.draft
+    // Swapped with the person's session, but they changed nothing: still the AI's draft.
+    expect(now).toMatchObject({ version: 5, lastChangedBy: 'ai', attachments: [{ name: '0.pdf', sha256: sha(a2), origin: 'private' }, { sha256: sha(b) }, { sha256: sha(c) }] })
+    // The new bytes are on the draft already, unmarked: one file is left, and it says the more careful of the two.
+    const same = await person('m-sato', 'POST', `/outbound/${d.id}/attachments`, { expectedVersion: 5, name: '0.pdf', contentBase64: b.toString('base64'), origin: 'private', replaces: sha(a2) })
+    expect(same.body.data.draft).toMatchObject({ version: 6, attachments: [{ sha256: sha(b), origin: 'private' }, { sha256: sha(c) }] })
+    // The person's own version stays theirs; the AI's swap after it is the AI's.
+    expect((await person('m-sato', 'PUT', `/outbound/${d.id}`, { expectedVersion: 6, subject: '直した件名' })).body.data.draft.lastChangedBy).toBe('human')
+    const next = (file: Buffer, expectedVersion: number, replaces: string) => ({ expectedVersion, name: '0.pdf', contentBase64: file.toString('base64'), replaces })
+    expect((await person('m-sato', 'POST', `/outbound/${d.id}/attachments`, next(a, 7, sha(b)))).body.data.draft).toMatchObject({ version: 8, lastChangedBy: 'human' })
+    expect((await ai(token, 'POST', `/outbound/${d.id}/attachments`, next(b, 8, sha(a)))).body.data.draft).toMatchObject({ version: 9, lastChangedBy: 'ai' })
+    // What was shown before is not what would be sent: refused.
+    const old = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash, attachmentsShown: [sha(a), sha(b), sha(c)] })
+    expect(old.body.code).toBe('CONTENT_CHANGED')
+  })
+
   it('only PDFs, 3 at most, 10 MB together, a name ending in .pdf; a stale version refused — nothing written', async () => {
     const d = await draft()
     const notPdf = await attach({ token }, d.id, 1, Buffer.concat([Buffer.from('MZ'), randomBytes(100)]))

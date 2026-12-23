@@ -143,6 +143,11 @@ export interface MailAttachmentView {
   bytesDeletedText?: string
   /** The file came from a folder only some members read (`private`), or the app could not tell (`unknown`). Never a name. */
   origin?: AttachmentOrigin
+  /**
+   * Said by the app on the computer that made this PDF from a document, never by the server: when it was made,
+   * `remade` when it was made again because the document changed, and `asOf` when the document has changed or gone since and a new PDF could not be made (it is as of that time).
+   */
+  made?: { at: string; remade?: true; asOf?: true }
 }
 
 export interface MailRecipientsView {
@@ -236,6 +241,8 @@ export interface MailAttachInput {
   contentBase64: string
   /** Where the app took the file from (absent: a folder the whole company reads, or an older app). */
   origin?: AttachmentOrigin
+  /** The sha256 of a file of the draft whose place this one takes, in the same new version. */
+  replaces?: string
 }
 
 export type MailSendAnswer =

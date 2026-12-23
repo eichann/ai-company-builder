@@ -1489,7 +1489,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   /** A new version of a draft: the content, the record's fields and the recipients, all or nothing. */
   function newVersion(
     member: Member, actor: ActorInput, d: NonNullable<ReturnType<typeof ownDraft>>, version: number, canonical: string, subject: string, to: OutboundRecipientRow[], cc: OutboundRecipientRow[],
-    extra: Record<string, LedgerValue> = {}, files: { list: readonly MailAttachment[]; store?: () => void } = { list: [] }, basis: StoredDraftBasis | null = null,
+    extra: Record<string, LedgerValue> = {}, files: { list: readonly MailAttachment[]; store?: () => void; writtenBy?: ActorInput['kind'] } = { list: [] }, basis: StoredDraftBasis | null = null,
   ): Outcome<{ draft: OutboundMailView }> {
     const handle = companyData.forCompany(member.companyId)
     const next = version + 1
@@ -1508,7 +1508,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!r.ok) throw new WriteFailed(r)
       // A new file's bytes with the version that names it (all or nothing).
       files.store?.()
-      handle.outbound.insertVersion({ messageId: d.mail.messageId, version: next, to, cc, attachments: [...files.list], basis, actorKind: actor.kind, createdAt: at })
+      handle.outbound.insertVersion({ messageId: d.mail.messageId, version: next, to, cc, attachments: [...files.list], basis, actorKind: files.writtenBy ?? actor.kind, createdAt: at })
       return r
     })
     if (accepted) return accepted
@@ -1523,7 +1523,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    */
   function changeFiles(
     member: Member, actor: ActorInput, d: NonNullable<ReturnType<typeof ownDraft>>, expectedVersion: number,
-    change: (list: readonly MailAttachment[]) => { list: MailAttachment[]; store?: (handle: ReturnType<CompanyDataSource['forCompany']>) => void } | null | 'not-found',
+    change: (list: readonly MailAttachment[]) => { list: MailAttachment[]; store?: (handle: ReturnType<CompanyDataSource['forCompany']>) => void; swapped?: true } | null | 'not-found',
   ): Outcome<{ draft: OutboundMailView }> {
     if (d.state !== 'draft') return refuse('conflict', 'この下書きはもう直せません。', { code: 'NOT_DRAFT', state: d.state })
     const handle = companyData.forCompany(member.companyId)
@@ -1545,6 +1545,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if ('ok' in checked) return checked
     return newVersion(member, actor, d, version, checked.canonical, checked.subject, current.to, current.cc, {}, {
       list: next.list, ...(next.store ? { store: () => next.store!(handle) } : {}),
+      // The app put a file's newer PDF in its place: the person changed nothing, so an AI's version stays the AI's, with its
+      // notes on the card. (A swap by the AI is always the AI's; the record's history names who asked.)
+      ...(next.swapped && actor.kind === 'human' ? { writtenBy: current.actorKind } : {}),
     }, current.basis ?? null)
   }
 
@@ -1782,7 +1785,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
 
     /**
      * A PDF attached (person or their AI): POST /outbound/:id/attachments { expectedVersion, name,
-     * contentBase64 } → a new version whose fixed content names the file (name, size, sha256).
+     * contentBase64, origin?, replaces? } → a new version whose fixed content names the file (name, size, sha256).
      * The same bytes attached already change nothing — unless retention deleted them: then they
      * are kept again with a new version (so the idle clock starts over).
      */
@@ -1797,6 +1800,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!name) return bad('ファイルの名前は「.pdf」で終わる名前にしてください（120 文字まで）。', 'ATTACHMENT_INVALID')
       if (body.origin !== undefined && !isAttachmentOrigin(body.origin)) return bad('origin: private or unknown', 'ATTACHMENT_INVALID')
       const origin = body.origin
+      if (body.replaces !== undefined && (typeof body.replaces !== 'string' || !SHA256_HEX_RE.test(body.replaces))) return bad('replaces: the sha256 of a file of this draft', 'ATTACHMENT_INVALID')
+      const replaces = body.replaces
       const bytes = base64Bytes(body.contentBase64)
       if (!bytes) return bad('ファイルの中身を読めませんでした（10 MB までの PDF だけ付けられます）。', 'ATTACHMENT_INVALID')
       if (!looksLikePdf(bytes)) return bad('付けられるのは PDF のファイルだけです。', 'ATTACHMENT_INVALID')
@@ -1808,6 +1813,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const store = (handle: ReturnType<CompanyDataSource['forCompany']>) => handle.outbound.putAttachment({ messageId: d.mail.messageId, sha256, name, size: bytes.byteLength, bytes, addedBy: member.userId, addedAt: deps.clock.now() })
       return changeFiles(member, actor, d, body.expectedVersion, list => {
         const there = list.find(a => a.sha256 === sha256)
+        // In the place of another of its files, in the one new version: no version holds both, or neither.
+        if (replaces !== undefined && replaces !== sha256) {
+          if (!list.some(a => a.sha256 === replaces)) return 'not-found'
+          const file = { name, size: bytes.byteLength, sha256, ...(origin ? { origin } : {}) }
+          if (!there) return { list: list.map(a => (a.sha256 === replaces ? file : a)), store, swapped: true }
+          const said = carefulOrigin(there.origin, origin)
+          return { list: list.filter(a => a.sha256 !== replaces).map(a => (a === there && said ? { ...a, origin: said } : a)), store, swapped: true }
+        }
         if (there) {
           // The same bytes, now known to come from a private folder: a new version says so (never less careful than before).
           const said = carefulOrigin(there.origin, origin)

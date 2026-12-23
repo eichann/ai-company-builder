@@ -5,6 +5,8 @@
  * - main decides it from where the file is and the private folders the server lists now (the AI says nothing about it);
  * - what cannot be told is said as such (`unknown`), never passed as an ordinary file;
  * - the server is told only `private` / `unknown`: no folder's name leaves this PC;
+ * - an HTML document goes up as its PDF with the document's own mark; what it was made from stays on this PC, and
+ *   stopping the consultation reaches the printing;
  * - bytes already on the draft without the mark are sent up again when they now carry one.
  */
 import { test } from 'node:test'
@@ -13,6 +15,7 @@ import { createHash } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { originOfFile } from '../electron/private-origin'
+import type { PdfOfDocument } from '../electron/records/mail-attachments'
 import { createRecordsApi } from '../electron/records/api'
 import { createChatServerConfig, type ChatServerConfigDeps } from '../electron/features/chat/server-config'
 import { createWorkingFolders } from '../electron/services/working-folders'
@@ -55,7 +58,7 @@ test('a file is from a private folder by its place, a link\'s real place or the 
   } finally { c.done() }
 })
 
-async function chat(root: string, o: { privates?: string[] | undefined; asked?: () => void; workingFolder?: boolean; attached?: unknown[] }) {
+async function chat(root: string, o: { privates?: string[] | undefined; asked?: () => void; workingFolder?: boolean; attached?: unknown[]; docPdf?: PdfOfDocument; noted?: unknown[][]; signal?: AbortSignal }) {
   const uploads: Array<Record<string, unknown>> = []
   let current: Record<string, unknown> = {
     id: MAIL, state: 'draft', version: 1, hash: `sha256:${'b'.repeat(64)}`, channel: 'email', interactionId: null, from: 'sato@div.example',
@@ -80,9 +83,10 @@ async function chat(root: string, o: { privates?: string[] | undefined; asked?: 
   const deps = {
     workingFolders, records: { openTurnFor: async () => ({ access: await api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }) }) },
     history: { get: () => null }, claudeCli: {}, config: { load: () => ({}) }, shellEnv: { env: () => ({}) }, chatHistory: { changed: () => {} },
+    docPdf: o.docPdf ?? (async () => { throw new Error('no document here') }), madePdfs: { note: (...args: unknown[]) => { o.noted?.push(args) } },
     privateFolders: { readableFresh: async () => { o.asked?.(); return o.privates } },
   } as unknown as ChatServerConfigDeps
-  const made = await createChatServerConfig(deps).createRecordTools!({ companyId: 'co', companyRoot: root, conversationId: 'c', agent: 'claude-code', actions: true, memberTurn: true } as never)
+  const made = await createChatServerConfig(deps).createRecordTools!({ companyId: 'co', companyRoot: root, conversationId: 'c', agent: 'claude-code', actions: true, memberTurn: true } as never, o.signal)
   assert.ok(made && 'execute' in made, JSON.stringify(made))
   const attach = async (...paths: string[]) => JSON.parse(await made.execute('mail_draft_update', { id: MAIL, expectedVersion: 1, attachments: paths.map(p => ({ path: p })) })) as Record<string, unknown>
   return { attach, uploads }
@@ -112,6 +116,23 @@ test('the chat tells the server only `private` or `unknown` with the file, asked
     const own = await chat(c.root, { privates: undefined, workingFolder: true })
     await own.attach(open)
     assert.deepEqual(own.uploads.map(u => 'origin' in u), [false])
+  } finally { c.done() }
+})
+
+test('an HTML document goes up as its PDF with the document\'s mark, and what it was made from is kept here only', async () => {
+  const c = company()
+  try {
+    const secret = c.write('営業部/契約書/提案書.html', '<p>x</p>')
+    const stop = new AbortController()
+    const noted: unknown[][] = []
+    let printing: AbortSignal | undefined
+    const parts = { '提案書.html': 'a'.repeat(64) }
+    const t = await chat(c.root, { privates: ['営業部/契約書'], noted, signal: stop.signal, docPdf: async (_file, signal) => { printing = signal; return { ok: true, name: '提案書.pdf', bytes: PDF, parts } } })
+    await t.attach(secret)
+    assert.deepEqual(t.uploads, [{ expectedVersion: 1, name: '提案書.pdf', contentBase64: PDF.toString('base64'), origin: 'private' }])
+    assert.deepEqual(noted, [['co', SHA, { file: path.join(c.root, secret), parts }]])
+    stop.abort()
+    assert.equal(printing?.aborted, true)
   } finally { c.done() }
 })
 

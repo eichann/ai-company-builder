@@ -23,6 +23,9 @@ export interface MailAttachmentFile {
   sha256: string
 }
 
+/** The document a PDF was made from: its place on this PC, and the files its page used (features/doc-frames/pdf.ts). */
+export interface MadeFrom { file: string; parts: Readonly<Record<string, string>> }
+
 export type MailAttachmentRead = MailAttachmentFile | { error: string }
 
 const inside = (root: string, target: string) => {
@@ -75,21 +78,26 @@ export function readMailAttachment(input: unknown, companyRoot: string): MailAtt
 }
 
 /** The PDF of the HTML document at an absolute path (features/doc-frames/pdf.ts), or why there is none. */
-export type PdfOfDocument = (filePath: string) => Promise<{ ok: true; name: string; bytes: Uint8Array } | { ok: false; message: string }>
+export type PdfOfDocument = (filePath: string, signal?: AbortSignal) => Promise<{ ok: true; name: string; bytes: Uint8Array; parts: MadeFrom['parts'] } | { ok: false; message: string }>
+
+/** The PDF of the document at `file` (absolute) as a mail can carry it, with what it was made from. */
+export async function attachmentOfDocument(file: string, pdfOf: PdfOfDocument, signal?: AbortSignal): Promise<MailAttachmentFile & { madeFrom: MadeFrom } | { error: string }> {
+  const pdf = await pdfOf(file, signal)
+  if (!pdf.ok) return { error: pdf.message }
+  const name = sanitizeAttachmentName(pdf.name)
+  if (!name) return { error: 'ファイルの名前が長すぎるか、使えない名前です。名前を変えてください。' }
+  if (!looksLikePdf(pdf.bytes)) return { error: 'PDF にできませんでした。もう一度お試しください。' }
+  if (pdf.bytes.byteLength > ATTACHMENT_LIMITS.totalBytes) return { error: `PDF にすると${TOO_LARGE}画像を小さくしてください。` }
+  return { name, bytes: pdf.bytes, sha256: sha256Of(pdf.bytes), madeFrom: { file, parts: pdf.parts } }
+}
 
 /** Reads what the AI names for a draft of a consultation in `companyRoot`: a PDF as it is, an HTML document as its PDF. */
-export function mailAttachmentReader(companyRoot: string, pdfOf: PdfOfDocument): (input: unknown) => Promise<MailAttachmentRead> {
+export function mailAttachmentReader(companyRoot: string, pdfOf: PdfOfDocument, signal?: AbortSignal): (input: unknown) => Promise<MailAttachmentFile & { madeFrom?: MadeFrom } | { error: string }> {
   return async input => {
     if (typeof input !== 'string' || !isHtmlDocumentName(input.trim())) return readMailAttachment(input, companyRoot)
     // This consultation's own company folder, before the document is opened at all.
     const place = placeOf(input, companyRoot)
     if ('error' in place) return place
-    const pdf = await pdfOf(place.abs)
-    if (!pdf.ok) return { error: pdf.message }
-    const name = sanitizeAttachmentName(pdf.name)
-    if (!name) return { error: 'ファイルの名前が長すぎるか、使えない名前です。名前を変えてください。' }
-    if (!looksLikePdf(pdf.bytes)) return { error: 'PDF にできませんでした。もう一度お試しください。' }
-    if (pdf.bytes.byteLength > ATTACHMENT_LIMITS.totalBytes) return { error: `PDF にすると${TOO_LARGE}画像を小さくしてください。` }
-    return { name, bytes: pdf.bytes, sha256: sha256Of(pdf.bytes) }
+    return attachmentOfDocument(place.abs, pdfOf, signal)
   }
 }
