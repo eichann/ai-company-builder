@@ -24,10 +24,18 @@ export function approverNameProblem(by: string): string | null {
   return null
 }
 
-/** The file's text with one more approval at the end of its `approved:` list (or a new list at the end). */
-export function withApproval(text: string, a: Approval): string {
-  const line = `  - { by: ${a.by.trim()}, on: ${a.on}, fingerprint: "${a.fingerprint}" }`
+const approvalLine = (a: Approval) => `  - { by: ${a.by.trim()}, on: ${a.on}, fingerprint: "${a.fingerprint}" }`
+
+/**
+ * The file's text with one more approval at the end of its `approved:` list (or a new list at the end). A list written on
+ * one line (`approved: []`, `approved: [{ … }]`) becomes a block list of `earlier` (the file's approvals, as read) and
+ * the new one; the caller checks the result reads back with every earlier approval kept.
+ */
+export function withApproval(text: string, a: Approval, earlier: readonly Approval[] = []): string {
+  const line = approvalLine(a)
   const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n')
+  const inline = lines.findIndex(l => /^approved:\s*\[.*\]\s*(?:#.*)?$/.test(l))
+  if (inline >= 0) return [...lines.slice(0, inline), 'approved:', ...earlier.map(approvalLine), line, ...lines.slice(inline + 1)].join('\n') + '\n'
   const at = lines.findIndex(l => /^approved:\s*(?:#.*)?$/.test(l))
   if (at < 0) return `${lines.join('\n')}\napproved:\n${line}\n`
   // The list goes on while lines are indented (its items, a comment, a blank line between).
@@ -56,7 +64,7 @@ export function approveCases(dir: string, picks: ReadonlyArray<{ file: string; f
     if (!now.ok) return { file, ok: false, why: `ケースの書き方に直すところがあります: ${now.problems.join(' / ')}` }
     if (now.value.fingerprint !== fingerprint) return { file, ok: false, why: '見せた後で手順か期待する結果が変わりました。もう一度見てから認めてください' }
     if (now.value.approval === 'approved') return { file, ok: false, why: 'もう認められています' }
-    const next = withApproval(text, { by, on, fingerprint })
+    const next = withApproval(text, { by, on, fingerprint }, now.value.approved)
     const after = parseCase(file, next)
     const kept = after.ok && after.value.approval === 'approved' && after.value.approved.length === now.value.approved.length + 1
       && now.value.approved.every((a, i) => sameApproval(a, after.value.approved[i]))

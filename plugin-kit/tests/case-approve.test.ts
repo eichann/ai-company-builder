@@ -40,6 +40,18 @@ test('an approval is added at the end of the list (or a new list), earlier ones 
   assert.equal(p2.value.approval, 'approved')
 })
 
+test('a list written on one line (empty, or with earlier approvals) gets the new one too, the earlier kept', () => {
+  const earlier = `  - { by: 山田（FDE）, on: 2026-12-22, fingerprint: "${fp(CASE)}" }`
+  const changed = CASE.replace('16', '17')
+  const dir = folder({ 'a.yaml': `${CASE}approved: []\n`, 'b.yaml': `${changed}approved: [{ by: 山田（FDE）, on: 2026-12-22, fingerprint: "${fp(CASE)}" }]\n` })
+  const r = approveCases(dir, [{ file: 'a.yaml', fingerprint: fp(CASE) }, { file: 'b.yaml', fingerprint: fp(changed) }], '佐藤', '2026-12-23')
+  assert.deepEqual(r.map(x => x.ok), [true, true], JSON.stringify(r))
+  const b = parseCase('b.yaml', readFileSync(join(dir, 'b.yaml'), 'utf8'))
+  assert.ok(b.ok)
+  assert.deepEqual(b.value.approved.map(a => a.by), ['山田（FDE）', '佐藤'])
+  assert.match(readFileSync(join(dir, 'b.yaml'), 'utf8'), new RegExp(earlier.replace(/[()[\]{}.*+?^$|\\]/g, '\\$&')))
+})
+
 test('only what the person saw is approved: a case changed since, or approved already, is left as it is', () => {
   const approvedText = withApproval(CASE, { by: '山田（FDE）', on: '2026-12-22', fingerprint: fp(CASE) })
   const dir = folder({ 'a.yaml': CASE, 'b.yaml': CASE, 'c.yaml': approvedText })
