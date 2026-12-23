@@ -61,7 +61,7 @@ for (const theme of ['light', 'dark'] as const) {
     test('the mail draft card\'s main action', async ({ page }) => {
       await open(page, 'mail-draft-card', theme)
       const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
-      await expectPrimary(page, card.getByRole('button', { name: '確かめて送る' }), { hover: true })
+      await expectPrimary(page, card.getByRole('button', { name: 'この内容で送る' }), { hover: true })
     })
 
     test('「バックアップに保存して進める」 proceeds as the primary action, not as a danger', async ({ page }) => {

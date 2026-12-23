@@ -9,7 +9,7 @@ import type { FixedPayloadOwnerKind } from './fixed-payloads'
 declare const approvedMark: unique symbol
 /**
  * 承認した中身: one version of one owner's fixed content (`fixed_payloads`) that a person was shown and approved —
- * the sender's own 「確かめて送る」 or an approver's 「承認」. Names the version and its hash; the text stays in the gate.
+ * the sender's own 「この内容で送る」 or an approver's 「承認」. Names the version and its hash; the text stays in the gate.
  */
 export interface ApprovedContent {
   readonly [approvedMark]: true

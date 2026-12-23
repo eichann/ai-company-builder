@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { type Locator, expect, type Page } from '@playwright/test'
 
 /**
  * Opens a preview page (tests/<name>-ui.html) with the given query and fails
@@ -18,4 +18,10 @@ export async function openPreview(page: Page, name: string, query: Record<string
 /** No uncaught exception happened in the page so far. */
 export function expectNoPageErrors(state: { errors: string[] }): void {
   expect(state.errors, 'uncaught exceptions in the page').toEqual([])
+}
+
+/** Press a mail card's send button as a person does: it counts a press only once it has been in view a moment (MailSendButton.tsx). */
+export async function pressMailSend(button: Locator): Promise<void> {
+  await button.scrollIntoViewIfNeeded()
+  await button.click()
 }

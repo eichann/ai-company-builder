@@ -105,7 +105,7 @@ export interface OutboundMailView {
   lastChangedBy: 'human' | 'ai'
   updatedAt: string
   /**
-   * 「返事を待つ」 at 確かめて送る — only for a new mail (absent for a reply, a Slack reply, or from an
+   * 「返事を待つ」 at この内容で送る — only for a new mail (absent for a reply, a Slack reply, or from an
    * older server). `expected`: the drafting AI marked it as expecting an answer (pre-ticked);
    * `defaultUntil`: the third business day from now (`YYYY-MM-DD`); `chosenUntil`: the day chosen
    * when it was sent (null: not waited for).
@@ -184,7 +184,7 @@ export interface MailDraftChange {
   expectsReply?: boolean
 }
 
-/** 「確かめて送る」's body. */
+/** 「この内容で送る」's body. */
 export interface MailSendInput {
   hash: string
   /** 「返事を待つ」 ticked: the day to notice silence (`YYYY-MM-DD`, today … 180 days). A new mail only. */
