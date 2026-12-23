@@ -10,7 +10,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/ca
 import { Switch } from '@/components/ui/switch'
 import {
   REQUEST_FIRST_RUN_NOTE, REQUEST_NOT_REGISTERED, REQUEST_PRE_APPROVED_LABEL, REQUEST_STEPS_SUMMARY, REQUEST_WRITES_TITLE,
-  REQUESTS_DESCRIPTION, REQUESTS_TITLE, isOpenRequest, requestFromWords,
+  REQUESTS_DESCRIPTION, REQUESTS_LOAD_FAILED, REQUESTS_TITLE, isOpenRequest, requestFromWords,
 } from '@/lib/agent-browser-skills'
 import { browserSkillRequestsApi, type BrowserSkillRequestView } from '@/lib/api'
 import { describeError } from '@/lib/errors'
@@ -27,6 +27,15 @@ export function SkillRequests({ companyId, onDecided }: { companyId: string; onD
   // Comfort first (owner 2026-12-23): 前もって承認 unless the approver turns it off.
   const [preApproved, setPreApproved] = useState<Record<string, boolean>>({})
   const open = (list.data?.requests ?? []).filter(isOpenRequest)
+  // Never an empty-looking page when the requests could not be read: say so, with a retry.
+  if (list.error && !list.data) {
+    return (
+      <Callout variant="warning">
+        {REQUESTS_LOAD_FAILED}
+        <Button size="sm" variant="outline" className="ml-2" onClick={list.reload}>もう一度読む</Button>
+      </Callout>
+    )
+  }
   if (open.length === 0) return null
 
   const decide = async (r: BrowserSkillRequestView, action: 'approve' | 'decline') => {

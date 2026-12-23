@@ -186,6 +186,13 @@ describe('会社で使えるようにしてほしい手順', () => {
     await waitFor(() => expect(calls.some(c => c.method === 'POST' && c.url.endsWith('/decline'))).toBe(true))
   })
 
+  it('requests that could not be read are said so, with a retry (never an empty-looking page)', async () => {
+    stubApi(ownerCapabilities, { ...routes, [`GET ${base}/browser-skill-requests`]: { status: 500, body: { error: 'x' } } })
+    renderInCompany(<BrowserSkillsPage />)
+    expect(await screen.findByText(/読み込めませんでした/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'もう一度読む' })).toBeInTheDocument()
+  })
+
   it('a site not in the company\'s list says so and cannot be approved yet', async () => {
     stubApi(ownerCapabilities, reqRoutes({ ...request, domainRegistered: false }))
     renderInCompany(<BrowserSkillsPage />)
