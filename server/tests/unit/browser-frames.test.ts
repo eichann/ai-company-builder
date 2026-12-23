@@ -2454,6 +2454,8 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
     expect(code(await permit(run.runId, 1))).toBe('ok')
     expect(code(await permit(run.runId, 1, alice, { method: 'POST', path: '/api/other', fields: {} }))).not.toBe('ok')
     expect(count('browser_frame_writes')).toBe(1)
+    // The site's answer came: nothing in flight holds the domain once the run ends.
+    expect(code(report(run.runId, 1, 'done'))).toBe('ok')
     value(frames.end(alice, run.runId))
     // The site's setting moved to read only for this member: refused and the run ends, as any run's.
     const fresh = value(await approve(alice, value(await startDraft())))

@@ -123,8 +123,13 @@ safe_pattern: none
     expect(draft.writes[3].seen).toEqual([{ recording: 1, step: 12 }])
   })
 
-  it('the hand-made Skill is a change within it: the action fixed to a new one, the save of an existing route taken out', () => {
-    expect(browserSkillDraftCoveredProblem(parsed(HAND_MADE), draft.declaration)).toBeNull()
+  it('the hand-made Skill is a change within it once it keeps the recorded bodies: the action fixed to a new one, the save of an existing route taken out', () => {
+    // Written before drafts carried `body`: without it a write could send any field, which is wider (review of #1652).
+    expect(browserSkillDraftCoveredProblem(parsed(HAND_MADE), draft.declaration)).toEqual({ problem: 'body', write: 1 })
+    const withBodies = HAND_MADE
+      .replace('query: "return", max: 1 }', 'query: "return", max: 1, body: [group_id, name] }')
+      .replace('path: /api/landings, max: 1 }', 'path: /api/landings, max: 1, body: [action_id, group_id, name] }')
+    expect(browserSkillDraftCoveredProblem(parsed(withBodies), draft.declaration)).toBeNull()
   })
 
   it('its frames take the very writes of the trial and refuse the same path with another query', () => {
@@ -493,7 +498,7 @@ writes:
   })
 
   it('never more uses than recorded: one target, or one split into many narrower ones, keeps the recorded count (independent review of #1652)', () => {
-    expect(change('  - { method: POST, path: "/api/plans/{made:w1}/items", max: 2 }')).toBeNull()
+    expect(change('  - { id: w1, method: POST, path: "/api/plans", max: 1 }\n  - { method: POST, path: "/api/plans/{made:w1}/items", max: 2 }')).toBeNull()
     expect(change('  - { method: POST, path: "/api/plans", max: 2 }')).toEqual({ problem: 'too-many-uses', write: 1 })
     expect(change('  - { method: PUT, path: "/api/notes/a", max: 1 }\n  - { method: PUT, path: "/api/notes/b", max: 1 }')).toEqual({ problem: 'too-many-uses', write: 2 })
     expect(change('  - { method: POST, path: "/api/orders/1", query: "return", max: 1, fields: { _method: PATCH } }\n  - { method: POST, path: "/api/orders/{n}", query: "return", max: 1, fields: { _method: PATCH } }'))
@@ -501,13 +506,13 @@ writes:
   })
 
   it('a recorded body is kept (fewer fields only) and a person\'s send stays theirs (independent review of #1652)', () => {
-    const base = parsed(`domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/orders", max: 1, body: [title, amount], bind: { title: 件名 }, confirm: person }\nsafe_pattern: none\n`)
+    const base = parsed(`domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/orders", max: 1, body: [title, amount], bind: { title: 件名 }, show: { amount: 金額 }, confirm: person }\nsafe_pattern: none\n`)
     const w = (rest: string) => browserSkillDraftCoveredProblem(parsed(`domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/orders", max: 1${rest} }\nsafe_pattern: none\n`), base)
-    expect(w(', body: [title, amount], bind: { title: 件名 }, confirm: person')).toBeNull()
+    expect(w(', body: [title, amount], bind: { title: 件名 }, show: { amount: 金額 }, confirm: person')).toBeNull()
     expect(w(', body: [title], bind: { title: 件名 }, confirm: person')).toBeNull()
-    expect(w(', confirm: person')).toEqual({ problem: 'body', write: 1 })
-    expect(w(', body: [title, amount, note], confirm: person')).toEqual({ problem: 'body', write: 1 })
-    expect(w(', body: [title, amount], bind: { title: 件名 }')).toEqual({ problem: 'confirm', write: 1 })
+    expect(w('')).toEqual({ problem: 'body', write: 1 })
+    expect(w(', body: [title, amount, note], bind: { title: 件名 }, show: { amount: 金額, note: メモ }, confirm: person')).toEqual({ problem: 'body', write: 1 })
+    expect(w(', body: [title, amount]')).toEqual({ problem: 'confirm', write: 1 })
   })
 
   it('with a recorded body, every name the write may send is one the recording carried: a fixed field, a bind or a file named elsewhere is wider (review of #1652)', () => {

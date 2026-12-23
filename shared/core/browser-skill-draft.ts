@@ -128,7 +128,7 @@ interface DraftTarget {
    * `body` is drafted and no field is "outside the promise" for it.
    */
   bodyNames: Set<string> | null
-  /** A send's body could not be read, or held a name the promise cannot name: the card says the fields were not read. */
+  /** A send's body could not be read at all (`fields` null): the card says the fields were not read. */
   bodyUnread: boolean
 }
 
@@ -227,7 +227,7 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
         if (s.fields === null) { g.bodyNames = null; g.bodyUnread = true }
         else for (const f of s.fields) {
           if (browserPromiseImplicitField(f.name)) continue
-          if (!browserPromiseFieldName(f.name)) { g.bodyNames = null; g.bodyUnread = true; break }
+          if (!browserPromiseFieldName(f.name)) { g.bodyNames = null; break }
           g.bodyNames.add(f.name)
         }
       }
