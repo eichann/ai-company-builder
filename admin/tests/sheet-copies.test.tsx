@@ -9,7 +9,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { BusinessDetailPage } from '@/components/business/business-pages'
 import type { PluginListItem, PluginSheetsView, SheetDestinationView } from '@/lib/api'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { AuthProvider } from '@/lib/auth-context'
+import { CompanyProvider } from '@/lib/company-context'
 import { base, companyRoutes, renderInCompany } from './company-harness'
+import { COMPANY_ID } from './fixtures'
 import { ok, ownerCapabilities } from './fixtures'
 import type { Call } from './mock-api'
 
@@ -87,13 +91,50 @@ describe('表に写す', () => {
     expect(posts(calls, '/approve')[0].body).toEqual({ link: LINK, groups: ['sales@div.example'] })
   })
 
-  it('リンクで誰でも開ける表・外の人が開ける表は、直し方を言い、認められない', async () => {
+  it.each([
+    ['link', /リンクを知っている人なら誰でも開ける表です/],
+    ['outside', /会社の外の人も開ける表です/],
+    ['unknown', /確かめきれませんでした/],
+  ])('%s の表は、直し方を言い、認められない', async (verdict, says) => {
     nav.query = `tab=settings&sheet=forecast&link=${encodeURIComponent(LINK)}`
-    stub(view(null), { [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'link', groups: [] }) } })
+    stub(view(null), { [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict, groups: [] }) } })
     renderInCompany(<BusinessDetailPage pluginId="sales" />)
     const s = await section()
-    expect(await within(s).findByText(/リンクを知っている人なら誰でも開ける表です/)).toBeInTheDocument()
+    expect(await within(s).findByText(says)).toBeInTheDocument()
     expect(within(s).queryByRole('button', { name: '認める' })).toBeNull()
+  })
+
+  it('画面のリンクが別の表に変わったら、その表を確かめ直し、前の表は認めない', async () => {
+    const OTHER = 'https://docs.google.com/spreadsheets/d/other456/edit'
+    nav.query = `tab=settings&sheet=forecast&link=${encodeURIComponent(LINK)}`
+    const calls = stub(view(null), {
+      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [] }) },
+      [`POST ${base}/plugins/sales/sheets/forecast/approve`]: { body: ok(view(place())) },
+    })
+    const r = renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    const s = await section()
+    await within(s).findByRole('button', { name: '認める' })
+    nav.query = `tab=settings&sheet=forecast&link=${encodeURIComponent(OTHER)}`
+    // The same page, its address changed (a new link handed over): rendered again, not mounted anew.
+    r.rerender(<TooltipProvider><AuthProvider><CompanyProvider companyId={COMPANY_ID}><BusinessDetailPage pluginId="sales" /></CompanyProvider></AuthProvider></TooltipProvider>)
+    const s2 = await section()
+    await waitFor(() => expect(posts(calls, '/check').at(-1)?.body).toEqual({ link: OTHER }))
+    await userEvent.click(await within(s2).findByRole('button', { name: '認める' }))
+    await waitFor(() => expect(posts(calls, '/approve')).toHaveLength(1))
+    expect(posts(calls, '/approve')[0].body).toEqual({ link: OTHER, groups: [] })
+  })
+
+  it('認めるのを断られたら、確かめた案は消え、もう一度確かめるまで押せない', async () => {
+    nav.query = `tab=settings&sheet=forecast&link=${encodeURIComponent(LINK)}`
+    stub(view(null), {
+      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [] }) },
+      [`POST ${base}/plugins/sales/sheets/forecast/approve`]: { status: 409, body: { error: 'この表を開ける人が、確かめたときと変わっています。もう一度確かめてください', code: 'SHEET_AUDIENCE_CHANGED' } },
+    })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    const s = await section()
+    await userEvent.click(await within(s).findByRole('button', { name: '認める' }))
+    await waitFor(() => expect(within(s).queryByRole('button', { name: '認める' })).toBeNull())
+    expect(within(s).getByRole('button', { name: '確かめる' })).toBeInTheDocument()
   })
 
   it('ページのリンクが無いときは、表のリンクを貼って確かめられる', async () => {
@@ -108,8 +149,10 @@ describe('表に写す', () => {
   })
 
   it('残った行は、確かめてから押した人のアカウントで空にし、残りの件数を言う', async () => {
+    let emptied = false
     const calls = stub(view(place({ toEmpty: 3, notEmptied: 3, notEmptiedReason: 'keeper-gone' })), {
-      [`POST ${base}/plugins/sales/sheet-places/d1/empty`]: { body: ok({ emptied: 3, left: 0, reason: null }) },
+      [`POST ${base}/plugins/sales/sheet-places/d1/empty`]: () => { emptied = true; return { body: ok({ emptied: 3, left: 0, reason: null }) } },
+      [`GET ${base}/plugins/sales/sheets`]: () => ({ body: ok(view(place(emptied ? {} : { toEmpty: 3, notEmptied: 3, notEmptiedReason: 'keeper-gone' }))) }),
     })
     renderInCompany(<BusinessDetailPage pluginId="sales" />)
     const s = await section()
@@ -120,12 +163,15 @@ describe('表に写す', () => {
     expect(within(dialog).getByText(/あなたの Google のアカウントで空にします/)).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: '残った内容を消す' }))
     await waitFor(() => expect(posts(calls, '/empty')).toHaveLength(1))
+    // Shown again from the server: nothing is left.
+    await waitFor(() => expect(within(s).queryByRole('button', { name: '残った内容を消す' })).toBeNull())
   })
 
   it('表を使わない業務では、何も出さない', async () => {
-    stub({ pluginId: 'sales', sheets: [] })
+    const calls = stub({ pluginId: 'sales', sheets: [] })
     renderInCompany(<BusinessDetailPage pluginId="sales" />)
-    await screen.findByRole('tab', { name: '設定' }).catch(() => null)
-    await waitFor(() => expect(screen.queryByRole('region', { name: '表に写す' })).toBeNull())
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/plugins/sales/sheets'))).toBe(true))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByRole('region', { name: '表に写す' })).toBeNull()
   })
 })

@@ -29,7 +29,10 @@ export const NOT_EMPTIED_TEXT: Record<string, string> = {
   'tab-changed': 'ACB のタブの見出しが、手で変えられています',
   'tab-gone': 'ACB のタブが、表からなくなっています',
   'shape-changed': '業務の表の形が変わりました',
-  failed: 'Google が混み合っているか、この表を直せませんでした',
+  'approval-ended': 'この表に写すのが、途中で終わりました',
+  'reads-again': 'その記録は、また全員が見られるようになりました',
+  unknown: '空にしたかどうか、Google から答えが返りませんでした。少し待ってから表を開いて確かめてください',
+  failed: '空にできませんでした。少し待ってから、もう一度押してください',
 }
 const notEmptiedText = (reason: string | null) => (reason ? NOT_EMPTIED_TEXT[reason] ?? NOT_EMPTIED_TEXT.failed : NOT_EMPTIED_TEXT.failed)
 
@@ -140,23 +143,28 @@ function ChoosePlan({ pluginId, sheet, onView, askedLink }: {
   const [link, setLink] = useState(askedLink ?? '')
   const [check, setCheck] = useState<Check | null>(null)
   const [busy, setBusy] = useState(false)
+  // The newest check asked for: an answer for an older link (the address changed meanwhile) is dropped, never approved.
+  const latest = useRef(0)
   const checkLink = async (target: string) => {
+    const mine = ++latest.current
+    setCheck(null)
     setBusy(true)
     try {
       const r = await pluginsApi.checkSheetFile(companyId, pluginId, sheet.name, target.trim())
-      setCheck({ link: target.trim(), ...r })
+      if (mine === latest.current) setCheck({ link: target.trim(), ...r })
     } catch (err) {
-      setCheck(null)
-      toast.error('表を確かめられませんでした', { description: describeError(err) })
+      if (mine === latest.current) toast.error('表を確かめられませんでした', { description: describeError(err) })
     } finally {
-      setBusy(false)
+      if (mine === latest.current) setBusy(false)
     }
   }
   // A link handed over in the page's address is checked at once (reading only): the admin sees the plan, not a form.
-  const checkedAsked = useRef(false)
+  // Each new link in the address is checked again (the plan shown is always the address's own).
+  const checkedAsked = useRef<string | null>(null)
   useEffect(() => {
-    if (!askedLink || checkedAsked.current) return
-    checkedAsked.current = true
+    if (!askedLink || checkedAsked.current === askedLink) return
+    checkedAsked.current = askedLink
+    setLink(askedLink)
     void checkLink(askedLink)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [askedLink])
@@ -167,7 +175,9 @@ function ChoosePlan({ pluginId, sheet, onView, askedLink }: {
       onView(await pluginsApi.approveSheet(companyId, pluginId, sheet.name, check.link, check.verdict === 'new-group' ? check.groups : []))
       toast.success(`「${sheet.label}」を写す表を決めました`)
     } catch (err) {
-      toast.error('決められませんでした', { description: describeError(err) })
+      // What was checked may no longer hold (who can open the file changed): checked again before another press.
+      setCheck(null)
+      toast.error('決められませんでした', { description: `${describeError(err)} もう一度確かめてから押してください。` })
     } finally {
       setBusy(false)
     }
