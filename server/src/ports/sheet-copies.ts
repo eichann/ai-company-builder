@@ -54,6 +54,12 @@ export interface SheetCopyRepository {
   anyLive(): boolean
   /** Every destination of the company still approved. */
   liveDestinations(): SheetDestinationRow[]
+  /** Every destination of the company, approved or ended: the sweep looks after all their tabs (rows stay after an approval ends). */
+  allDestinations(): SheetDestinationRow[]
+  /** Any destination at all, approved or ended (a cheap check before a sweep). */
+  anyDestination(): boolean
+  /** Wanted copies (`pending`) written before `before` and never made (a stop cut them off), oldest first, at most `limit`. */
+  stalePending(before: string, limit: number): SheetCopyRow[]
   /**
    * The records of a destination whose values may be in its tab now: their latest copy that wrote or may have written
    * a row (applied, unchanged, checked, or any copy whose cells were about to leave) did not empty it (reason

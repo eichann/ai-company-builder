@@ -39,6 +39,16 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
     anyLive() {
       return conn.prepare('SELECT 1 FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL LIMIT 1').get(companyId) !== undefined
     },
+    allDestinations() {
+      return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
+    },
+    anyDestination() {
+      return conn.prepare('SELECT 1 FROM sheet_destinations WHERE company_id = ? LIMIT 1').get(companyId) !== undefined
+    },
+    stalePending(before, limit) {
+      return (conn.prepare(`SELECT ${C_COLUMNS} FROM sheet_copies WHERE company_id = ? AND state = 'pending' AND created_at < ? ORDER BY created_at, rowid LIMIT ?`)
+        .all(companyId, before, limit) as CRow[]).map(toCopy)
+    },
     liveDestinations() {
       return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
     },
