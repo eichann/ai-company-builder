@@ -124,6 +124,9 @@ function shownNow(): string {
 const bridge = createFakeBridge(world, { runs: player, consult: channel, runFunction: pageFunctions, viewer: data.steps[0]?.as ?? data.sample.viewer })
 setInterval(() => { void player.pump() }, 150)
 
+/** About what the server takes to answer a screen's call. */
+const SERVER_MS = 30
+
 /** The run contract's core ops (ui.confirm, consult.events…), answered by the kit's bridge where this app has none. */
 const demoStandIns = {
   names: Object.entries(RUN_OPS).filter(([, o]) => o.where === 'core').map(([name]) => name),
@@ -370,7 +373,8 @@ const api: Partial<ElectronAPI> = {
     return { success: true, screens: s ? [s] : [] }
   },
   // The server's ops (the app's ops and stand-ins never come here): the kit's gate, refusing what the server has not.
-  callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown) => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>)),
+  // Each takes a moment, as the server's answer does: a screen that asks many at once meets the app's turns here too.
+  callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown) => sleep(SERVER_MS).then(async () => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>))),
   getRecordCard: async (_c: string, recordId: string) => { const c = recordCard(recordId); return (c ? { success: true, card: c } : { success: false, error: '（デモ）見本にない記録です' }) as never },
   getTaskCard: async (_c, recordId) => {
     const base = recordCard(recordId)
@@ -529,6 +533,7 @@ window.addEventListener('message', e => {
   if (m.kind === 'pressed') onPressed?.()
   if (m.kind === 'strayed') strayed = true
   if (m.kind === 'unknown-op' && typeof (m as { op?: unknown }).op === 'string') heard((m as { op: string }).op, { ok: false, error: { code: 'UNKNOWN_OP', message: '' } })
+  if (m.kind === 'busy') document.documentElement.dataset.acbDemoBusy = 'true'
   if (m.kind === 'checked') for (const w of frameWaiters) if (w.id === m.id) { frameWaiters.delete(w); w.resolve(m.missing ?? []) }
 })
 /** A send / discard in the core's mail card: the sheet step's press (or one made ahead of the script). */

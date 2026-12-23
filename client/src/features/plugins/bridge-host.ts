@@ -15,11 +15,12 @@
  *   (`call`), which adds the session — the frame never sees it.
  * - An op the app or the server does not have is told to the screen's place
  *   (`onMissing`), so the person reads that an update is needed.
- * - At most `maxInFlight` calls at once (`BUSY` beyond).
+ * - Calls past what runs at once wait their turn (client/shared/bridge-turns.ts); `BUSY` only when too many wait.
  */
 import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 import { consultOpenWith } from '../../../shared/document-paragraphs'
+import { BRIDGE_BUSY, createBridgeTurns } from '../../../shared/bridge-turns'
 
 /** What the host needs of the frame's window: only `postMessage`. */
 export interface FrameTarget {
@@ -49,7 +50,6 @@ export interface BridgeHostDeps {
   context?: BridgeFrameContext
   /** The screen called an op this app (a `ui.*` one) or the server does not have. */
   onMissing?: (where: MissingOp) => void
-  maxInFlight?: number
   /**
    * The plugin kit's one-file demo only (client/tests/plugin-demo): app ops of the run-event contract this app does
    * not have yet (`ui.confirm`…), answered by the page's stand-in and listed in the hello's `appOps`
@@ -82,17 +82,15 @@ export { CONSULT_QUOTE_MAX } from '../../../shared/document-paragraphs'
 
 /** One `consult.open` per frame within this time: a screen calling it over and over does not keep taking the person's tab. */
 export const CONSULT_OPEN_GAP_MS = 3000
-const CONSULT_OPEN_BUSY: PluginBridgeAnswer = { ok: false, error: { code: BRIDGE_ERROR.busy, message: '少し待ってから、もう一度お試しください。' } }
 
 export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) {
-  const maxInFlight = deps.maxInFlight ?? 8
+  const turns = createBridgeTurns()
   const standIns = standInNames(deps.demoStandIns)
   const now = deps.now ?? Date.now
   let lastConsultOpen = -Infinity
   let port: MessagePort | null = null
   let handed = false
   let closed = false
-  let inFlight = 0
 
   const reply = (id: BridgeCallId, answer: PluginBridgeAnswer) => {
     if (closed || !port) return
@@ -120,13 +118,13 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
     return { ok: true, data: { events: deps.consultEvents(after), retryAfterMs: CONSULT_EVENTS_RETRY_MS } }
   }
 
-  async function onMessage(data: unknown): Promise<void> {
+  function onMessage(data: unknown): void {
     const m = data as { id?: unknown; op?: unknown; args?: unknown } | null
     if (deps.demoStandIns && m && typeof m === 'object' && typeof m.op === 'string' && standIns.includes(m.op) && (typeof m.id === 'string' || typeof m.id === 'number')) {
       const id = m.id
-      if (inFlight >= maxInFlight) { reply(id, { ok: false, error: { code: BRIDGE_ERROR.busy, message: 'too many calls at once' } }); return }
-      inFlight++
-      try { reply(id, await deps.demoStandIns.call(m.op, m.args ?? {})) } catch { reply(id, { ok: false, error: { code: BRIDGE_ERROR.failed, message: 'the call failed' } }) } finally { inFlight-- }
+      const { op, args } = m as { op: string; args?: unknown }
+      const { demoStandIns } = deps
+      inTurn(id, op, () => demoStandIns.call(op, args ?? {}))
       return
     }
     const envelope = parseBridgeMessage(data)
@@ -135,27 +133,28 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
       if (envelope.id !== null) reply(envelope.id, { ok: false, error: { code: envelope.code, message: envelope.message } })
       return
     }
-    if (inFlight >= maxInFlight) {
-      reply(envelope.id, { ok: false, error: { code: BRIDGE_ERROR.busy, message: 'too many calls at once' } })
-      return
-    }
-    inFlight++
-    try {
-      const { call } = envelope
+    const { id, call } = envelope
+    inTurn(id, call.op, async () => {
       // A server op and a run (`runs.*`, held by main) go to main; the app's own ops are answered here.
       const answer = call.to !== 'app' ? await deps.call(call.op, call.args)
         : call.op === 'ui.open' ? await deps.open(call.args)
           : call.op === 'ui.open_mail' ? openMail(call.args)
             : call.op === 'screen.context' ? screenContext(call.args)
-              : call.op === 'consult.open' ? await (now() - lastConsultOpen < CONSULT_OPEN_GAP_MS ? CONSULT_OPEN_BUSY : (lastConsultOpen = now(), consultOpen(call.args, deps)))
+              : call.op === 'consult.open' ? await (now() - lastConsultOpen < CONSULT_OPEN_GAP_MS ? BRIDGE_BUSY : (lastConsultOpen = now(), consultOpen(call.args, deps)))
               : consultEvents(call.args.after)
       if (call.to === 'server' && !answer.ok && answer.error.code === BRIDGE_ERROR.unknownOp) deps.onMissing?.('server')
-      reply(envelope.id, answer)
-    } catch {
-      reply(envelope.id, { ok: false, error: { code: BRIDGE_ERROR.failed, message: 'the call failed' } })
-    } finally {
-      inFlight--
-    }
+      return answer
+    })
+  }
+
+  /** Answer one call in its turn: what `ask` gives, a failure said as one, or `BUSY` when too many wait. */
+  function inTurn(id: BridgeCallId, op: string, ask: () => Promise<PluginBridgeAnswer>): void {
+    const taken = turns.take(op, async () => {
+      let answer: PluginBridgeAnswer
+      try { answer = await ask() } catch { answer = { ok: false, error: { code: BRIDGE_ERROR.failed, message: 'the call failed' } } }
+      reply(id, answer)
+    })
+    if (!taken) reply(id, BRIDGE_BUSY)
   }
 
   return {
@@ -165,16 +164,17 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
       handed = true
       const channel = new MessageChannel()
       port = channel.port1
-      port.onmessage = (event: MessageEvent) => { void onMessage(event.data) }
+      port.onmessage = (event: MessageEvent) => { onMessage(event.data) }
       // The frame's origin is opaque (sandboxed without allow-same-origin): `*` is the only target
       // that reaches it. What is sent is the hello and the port, nothing of the app's.
       const hello = bridgeHello(deps.context)
       frame.postMessage(standIns.length > 0 ? { ...hello, appOps: [...hello.appOps, ...standIns] } : hello, '*', [channel.port2])
       return true
     },
-    /** The frame is gone: no more answers; the port is closed. */
+    /** The frame is gone: what waits never runs, no more answers; the port is closed. */
     close(): void {
       closed = true
+      turns.close()
       if (port) { port.onmessage = null; port.close() }
       port = null
     },

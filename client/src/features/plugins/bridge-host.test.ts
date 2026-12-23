@@ -205,3 +205,32 @@ test('consult.events stays in the app: the frame\'s own marks after `after`, wit
     host.close()
   }
 })
+
+test('a screen that reads four things of each of its records gets every answer (12/23: the calls past eight were refused); far too many are told so in words', async () => {
+  const open: Array<() => void> = []
+  const host = createBridgeHost({
+    call: (op, args) => (op === 'records.act' ? Promise.resolve({ ok: true, data: 'acted' }) : new Promise(r => { open.push(() => { r({ ok: true, data: args }) }) })),
+    open: () => ({ ok: true, data: null }),
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  const got: Array<{ id: number; ok: boolean; error?: { code: string; message: string } }> = []
+  port.onmessage = (event: MessageEvent) => { got.push(event.data) }
+  const until = async (n: number) => { for (let i = 0; got.length < n && i < 200; i++) { open.splice(0).forEach(done => { done() }); await new Promise(r => setTimeout(r, 1)) } }
+  try {
+    for (let id = 0; id < 16; id++) port.postMessage({ id, op: 'records.trail', args: { recordId: REC } })
+    await until(16)
+    assert.deepEqual(got.map(a => [a.id, a.ok]), Array.from({ length: 16 }, (_, id) => [id, true]))
+
+    got.length = 0
+    for (let id = 0; id < 73; id++) port.postMessage({ id, op: 'records.trail', args: { recordId: REC } })
+    port.postMessage({ id: 100, op: 'records.act', args: {} })
+    for (let i = 0; got.length < 2 && i < 200; i++) await new Promise(r => setTimeout(r, 1))
+    // With every read still open: the one too many is told so, the press is answered.
+    assert.deepEqual(got.map(a => [a.id, a.error?.code ?? a.ok, a.error?.message]), [[72, 'BUSY', '少し待ってから、もう一度お試しください。'], [100, true, undefined]])
+  } finally {
+    port.close()
+    host.close()
+  }
+})
