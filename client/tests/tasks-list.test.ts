@@ -363,6 +363,9 @@ test('a suggested まとまり asks 「『…』の会議ですか？」 and is 
   assert.equal(item.waitingFor, '『A社 研修導入』の会議ですか？')
   assert.deepEqual(item.suggestedBundle, { id: 'deal-abcdef01', title: 'A社 研修導入' })
   assert.equal(item.bundle, null)
+  // Another is as near: said, so a quick はい is not taken for the only one.
+  const [oneOf] = classifyTasks(src({ bundleQuestions: [{ ...q, suggested: { ...q.suggested, others: true } }] }))
+  assert.equal(oneOf.waitingFor, '『A社 研修導入』の会議ですか？（ほかにも近いものがあります）')
   const [plain] = classifyTasks(src({ bundleQuestions: [{ ...q, suggested: null }] }))
   assert.equal(plain.suggestedBundle, undefined)
   assert.equal(plain.waitingFor, 'どの案件・プロジェクトの会議か選んでください')

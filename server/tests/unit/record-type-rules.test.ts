@@ -204,6 +204,10 @@ describe('a write that needs someone\'s OK (ok_by)', () => {
     expect(make({ probability: 'p80' })).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
     const outside = createExternalRecordWriter(deps)
     expect(outside.unmetRules(CO, { type: 'deal', recordId: id, fields: { probability: 'p80' }, by: PERSON, gives: () => true })).toMatchObject({ body: { code: 'RULE_NOT_MET' } })
+    // A write sent outside is judged as the engine's: the label of who must say OK, and the writer's own OK, as given.
+    expect(outside.unmetRules(CO, { type: 'deal', recordId: id, fields: { probability: 'p80' }, by: PERSON, gives: () => true, roleLabel: () => '営業の責任者' }))
+      .toMatchObject({ body: { error: expect.stringContaining('営業の責任者の OK が要ります') } })
+    expect(outside.unmetRules(CO, { type: 'deal', recordId: id, fields: { probability: 'p80' }, by: PERSON, gives: () => true, writerOks: by => by === 'role:sales_manager' })).toBeNull()
   })
 
   it('the one ok_by names makes the change themselves: their own write is their OK, never their AI\'s nor someone else\'s', async () => {

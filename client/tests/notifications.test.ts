@@ -392,14 +392,14 @@ test('「あなたの番」 by kind, each with what to do; the same kind once, i
 test('an AI change notice keeps what it changed and where it wrote — for the inbox’s 「Nか所直しました（…）」 — only as plain short words', async () => {
   const base = { kind: 'ai_changed', recordId: 'deal-cccccc03', recordType: 'deal', recordTitle: '研修導入', version: 4, text: '自動で変えました', createdAt: '2026-11-06T01:00:00Z', read: false }
   const op = { pluginId: 'corporate-sales', operationId: 'op-0123abcd', undone: false }
-  const good = { ...base, id: 'n-ai1', aiChange: { ...op, changed: ['金額', '確度'], place: '顧客の台帳' } }
-  const bad = { ...base, id: 'n-ai2', aiChange: { ...op, changed: ['金額', 3], place: 'x'.repeat(81) } }
+  const good = { ...base, id: 'n-ai1', aiChange: { ...op, changed: ['金額', '確度'], place: '顧客の台帳', places: ['顧客の台帳', '係数表'] } }
+  const bad = { ...base, id: 'n-ai2', aiChange: { ...op, changed: ['金額', 3], place: 'x'.repeat(81), places: ['顧客の台帳', 7] } }
   const server: Server = { turn: [], notices: { available: true, unread: 2, items: [good, bad] }, calls: [] }
   const watcher = createNotificationsWatcher({
     baseUrl: () => 'https://acb.example.jp', cookies: () => ['s=1'], onChanged: () => {},
     fetch: fakeServer(server), log: quiet, setInterval: () => 0, clearInterval: () => {},
   })
   await watcher.watch('co')
-  assert.deepEqual(watcher.state('co').notices.items.map(i => i.aiChange), [{ ...op, changed: ['金額', '確度'], place: '顧客の台帳' }, op])
+  assert.deepEqual(watcher.state('co').notices.items.map(i => i.aiChange), [{ ...op, changed: ['金額', '確度'], place: '顧客の台帳', places: ['顧客の台帳', '係数表'] }, op])
   watcher.stop()
 })

@@ -46,6 +46,11 @@ export interface DrivePutRow {
    * edit. Null: not a document, a put found after a lost answer, or the baseline could not be proven.
    */
   docBaseline: DriveDocBaseline | null
+  /**
+   * The put's file came from a private folder of the company folder (true) or not (false); null: an earlier receipt, not
+   * known. Absent when built by code that does not set it (read back as null).
+   */
+  privateSource?: boolean | null
 }
 
 /** A Google document as ACB left it: its text, its newest revision and when (the upload's `modifiedTime`). */

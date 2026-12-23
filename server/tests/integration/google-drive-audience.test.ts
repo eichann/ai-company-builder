@@ -333,6 +333,21 @@ describe('a private folder\'s file (google-drive.md "Asking before a put")', () 
     expect((await ai(token, 'POST', '/put', pdfBody('ふつう.pdf', { folderId: GOOGLE_SEED.proposalsFolder }))).body.data?.drivePut.state).toBe('done')
   })
 
+  it('a copy of a put for a browser write says it came from a private folder; a plain put says nothing; an earlier receipt says it is not known (D2)', async () => {
+    const token = await tokenFor('m-sato')
+    google.setDrivePermissions(GOOGLE_SEED.proposalsFolder, [owner(GOOGLE_SEED.member)])
+    const fromPrivate = (await ai(token, 'POST', '/put', pdfBody('限られた見積.pdf', { folderId: GOOGLE_SEED.proposalsFolder, privateSource: true }))).body.data.drivePut
+    const plain = (await ai(token, 'POST', '/put', pdfBody('ふつうの見積.pdf', { folderId: GOOGLE_SEED.proposalsFolder }))).body.data.drivePut
+    const copy = (fileId: string) => person('m-sato', 'POST', '/me/google/drive/attach-copy', { fileId })
+    const a = await copy(fromPrivate.fileId)
+    expect(a.status, a.text).toBe(200)
+    expect(a.body.data.origin).toBe('private')
+    expect((await copy(plain.fileId)).body.data.origin).toBeUndefined()
+    // A receipt from before the column (NULL): not known.
+    db.prepare('UPDATE google_drive_puts SET private_source = NULL WHERE company_id = ? AND file_id = ?').run(CO, plain.fileId)
+    expect((await copy(plain.fileId)).body.data.origin).toBe('unknown')
+  })
+
   it('a folder in a shared drive (its members may not be listed): a private folder\'s file always asks', async () => {
     const token = await tokenFor('m-sato')
     google.setDrivePermissions(GOOGLE_SEED.proposalsFolder, [owner(GOOGLE_SEED.member)])

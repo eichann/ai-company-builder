@@ -9,10 +9,15 @@
 // decides (the op and its arguments, the person × what the company allowed the plugin × the
 // operation's `via`) and records `via: plugin`. Only the main window may call. Nothing of a call is
 // logged, its op's name neither (any word of the screen's): only the status and the code.
+//   plugins:openOutside   a screen's ui.open { target: 'outside', recordId }: main asks the server for the record's page
+//                         (`outside.page`, an op no screen may send) and opens it in the browser through the guard of
+//                         every outside link (external-url.ts), https only. The URL holds the outside id and account:
+//                         it never leaves main and is never logged.
 
 import { COMPANY_ID_RE } from '../../../../shared/core/plugin-declaration-rules'
 import type { PluginBridgeRequest } from '../../../../shared/types/plugin-bridge'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
+import { isRecordId } from '../../../../shared/types/plugin-bridge-args'
 import { BRIDGE_ERROR, parseBridgeCall, type BridgeDocumentsReadArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { safeLog, type SafeLog, logAnswerCode } from '../../app-log'
@@ -27,23 +32,48 @@ export interface PluginBridgeDeps {
   fetch?: typeof fetch
   log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
+  /** The browser, through the app's one outside-link guard (external-url.ts `openAllowedLink`); only a page `outside.page` answered, https. */
+  openExternal?: (url: string) => Promise<void>
+  /** Milliseconds since some start (Date.now): one page a screen's plugin opens per `OUTSIDE_OPEN_GAP_MS`. */
+  now?: () => number
   /** A screen's run call (`runs.*`, features/plugin-steps/runs.ts): main answers it, asking the server's door itself. */
   runs?: (companyId: string, plugin: PluginPackageRef, op: string, args: Record<string, unknown>) => Promise<PluginBridgeAnswer> | null
   /** A screen's `documents.read` (documents.ts): main reads the file on this PC, only one the server lists. */
   documents?: (companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsReadArgs) => Promise<PluginBridgeAnswer>
 }
 
+/** A screen opens at most one outside page this often: browser tabs are the person's, not the screen's to fill. */
+export const OUTSIDE_OPEN_GAP_MS = 2_000
+/** How long main waits for the server's page: a browser opened long after the press is not what the person pressed for. */
+export const OUTSIDE_ANSWER_MS = 10_000
+
 const OFFLINE_TEXT = 'サーバーにつながっていません。つながってから、もう一度お試しください。'
 const NOT_AVAILABLE_TEXT = 'この画面は、いまは使えません。'
 
 const refuse = (code: string, message: string): PluginBridgeAnswer => ({ ok: false, error: { code, message } })
+const NO_PAGE_TEXT = 'この記録は、つなぎ先の画面では開けません。'
+const TOO_SOON_TEXT = '少し待ってから、もう一度お試しください。'
+
+/** The page `outside.page` answered, as main opens it: a string, https (the opener's guard then checks it again). */
+function outsidePageOf(data: unknown): string | null {
+  const url = data !== null && typeof data === 'object' ? (data as { url?: unknown }).url : undefined
+  if (typeof url !== 'string' || url.length > 2000) return null
+  try {
+    return new URL(url).protocol === 'https:' ? url : null
+  } catch {
+    return null
+  }
+}
 
 export function createPluginBridgeApi(deps: PluginBridgeDeps) {
   const doFetch = deps.fetch ?? fetch
   const log = deps.log ?? safeLog
+  const now = deps.now ?? Date.now
+  /** When each plugin's screen last had an outside page opened (per company and plugin). */
+  const lastOpened = new Map<string, number>()
 
   /** One call to the server's door for a package the app keeps (the op and arguments are the server's to judge). */
-  async function relay(companyId: string, ref: PluginPackageRef, op: string, args: Record<string, unknown>): Promise<PluginBridgeAnswer> {
+  async function relay(companyId: string, ref: PluginPackageRef, op: string, args: Record<string, unknown>, waitMs = deps.timeoutMs ?? 30_000): Promise<PluginBridgeAnswer> {
     if (!deps.keeps(ref.id, ref.version, companyId)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
@@ -53,7 +83,7 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
     let res: Response
     try {
       res = await doFetch(`${base}/api/companies/${encodeURIComponent(companyId)}/plugin-bridge`, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(deps.timeoutMs ?? 30_000),
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(waitMs),
         headers: { Cookie: cookies.join('; '), 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       })
@@ -92,6 +122,42 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
       }
       return relay(companyId, pkg, call.op, call.args)
     },
+
+    /** A screen's ［外で開く］: the record's page on its outside service, asked and opened here; the answer holds no URL. */
+    async openOutside(companyId: unknown, plugin: unknown, recordId: unknown): Promise<PluginBridgeAnswer> {
+      if (typeof companyId !== 'string' || !COMPANY_ID_RE.test(companyId)) return refuse(BRIDGE_ERROR.badRequest, 'company')
+      const ref = plugin as Partial<PluginPackageRef> | null
+      if (!ref || typeof ref.id !== 'string' || typeof ref.version !== 'string') return refuse(BRIDGE_ERROR.badRequest, 'plugin')
+      if (!isRecordId(recordId)) return refuse(BRIDGE_ERROR.badRequest, 'recordId')
+      if (!deps.openExternal) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
+      const key = `${companyId}\n${ref.id}`
+      const at = now()
+      const since = at - (lastOpened.get(key) ?? -Infinity)
+      // A clock set back (since < 0) never holds the screen back: only a page opened within the gap does.
+      if (since >= 0 && since < OUTSIDE_OPEN_GAP_MS) return refuse(BRIDGE_ERROR.busy, TOO_SOON_TEXT)
+      const held = lastOpened.get(key)
+      lastOpened.set(key, at)
+      // Nothing opened: the gap is not spent, so the person's next press is not held back.
+      const notOpened = (answer: PluginBridgeAnswer) => {
+        if (lastOpened.get(key) === at) { if (held === undefined) lastOpened.delete(key); else lastOpened.set(key, held) }
+        return answer
+      }
+      const answer = await relay(companyId, { id: ref.id, version: ref.version }, 'outside.page', { recordId }, Math.min(OUTSIDE_ANSWER_MS, deps.timeoutMs ?? OUTSIDE_ANSWER_MS))
+      // The server's own words never reach the screen here: only fixed ones (nothing of the page can ride on them).
+      if (!answer.ok) return notOpened(refuse(answer.error.code, answer.error.code === BRIDGE_ERROR.offline ? OFFLINE_TEXT : NO_PAGE_TEXT))
+      const url = outsidePageOf(answer.data)
+      if (url === null) {
+        log.warn('[plugins] bridge: the outside page was not one to open')
+        return notOpened(refuse(BRIDGE_ERROR.notAvailable, NO_PAGE_TEXT))
+      }
+      try {
+        await deps.openExternal(url)
+      } catch {
+        log.warn('[plugins] bridge: the browser did not open the outside page')
+        return notOpened(refuse(BRIDGE_ERROR.failed, 'ブラウザで開けませんでした。もう一度お試しください。'))
+      }
+      return { ok: true, data: null }
+    },
   }
 }
 
@@ -100,6 +166,10 @@ export function registerPluginBridgeIpc(ipc: IpcRegistrar, deps: PluginBridgeDep
   ipc.handle('plugins:bridge', (event, companyId, plugin, op, args) => {
     if (!deps.isMainWindow(event.sender.id)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
     return api.call(companyId, plugin, op, args)
+  })
+  ipc.handle('plugins:openOutside', (event, companyId, plugin, recordId) => {
+    if (!deps.isMainWindow(event.sender.id)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
+    return api.openOutside(companyId, plugin, recordId)
   })
   return api
 }

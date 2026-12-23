@@ -39,6 +39,16 @@ export interface OperationWrite {
   by: { kind: string }
   /** Whether the same call may carry this field too; absent: what it writes is fixed (an approved request, an undo). */
   gives?: (field: string) => boolean
+  /**
+   * A person's own write, as the engine's (record-engine/type-rules.ts `writerOk`): one `ok_by` names gives their OK by
+   * writing it themselves. Absent: no write here is anyone's OK.
+   */
+  author?: { member: Member; actor: Pick<OperationActor, 'kind' | 'via'>; place: string }
+  /**
+   * A request that goes to an approval: an `ok_by` rule is the approver's to give by approving (owner decision
+   * 2026-12-22), asked when it is approved (`author`: the approver) — not refused when the request is made.
+   */
+  okAtApproval?: true
 }
 
 /**
@@ -126,7 +136,8 @@ export const placeOf = (row: RecordRow) => row.path ?? row.folder ?? ''
  * Bound once by the plugins lane (plan C3, `composition/plugins.ts`); until
  * then a `role:` entry in an operation's `who` matches no one.
  */
-export type OperationRoleHolds = (companyId: string, pluginId: string, recordId: string | null, role: string, userId: string) => boolean
+/** `direct`: the holder themselves only, never a delegate standing in for an absent one (a writer's own OK, `ok_by`). */
+export type OperationRoleHolds = (companyId: string, pluginId: string, recordId: string | null, role: string, userId: string, direct?: boolean) => boolean
 
 /**
  * The step a run may use (plan C5, services/plugins/plugin-steps.ts `stepOfRun`): the
@@ -409,8 +420,16 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const mapped = plugin.mapping.objects[w.object]?.fields ?? {}
     const read = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, w.object, w.written).values
     const unreadable = Object.keys(mapped).filter(f => Object.prototype.hasOwnProperty.call(w.written, mapped[f].from) && !(f in read))
+    // Who must say OK, by the label the plugin gives the role; and the writer's own OK, by the engine's one rule.
+    const roleLabel = (role: string) => (Object.prototype.hasOwnProperty.call(plugin.manifest.roles, role) ? plugin.manifest.roles[role].label : null)
+    const writerOks = w.okAtApproval ? () => true : undefined
+    const author = w.okAtApproval || w.author === undefined ? undefined : {
+      ...w.author, managedFolders: deps.managedFolders,
+      holdsOnRecord: (c: string, _type: string, recordId: string, role: string, userId: string) => roleHolds?.(c, plugin.pluginId, recordId, role, userId, true) === true,
+      holdsInCompany: (c: string, _type: string, role: string, userId: string) => roleHolds?.(c, plugin.pluginId, null, role, userId, true) === true,
+    }
     const judge = (fields: Record<string, AcbValue>) => deps.writer.unmetRules(companyId, {
-      type, recordId: w.recordId, fields: fields as Record<string, LedgerValue>, by: w.by, gives: w.gives ?? (() => false),
+      type, recordId: w.recordId, fields: fields as Record<string, LedgerValue>, by: w.by, gives: w.gives ?? (() => false), roleLabel, writerOks, author,
     })
     return judge(w.asked) ?? judge({ ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...w.asked })
   }

@@ -4,6 +4,7 @@
 // same-origin, the sandbox makes it a stranger.
 import { test, expect, type Frame, type Page } from '@playwright/test'
 import { pluginFrameCsp } from '../../shared/plugin-bridge'
+import { NOT_PRESSED_TEXT } from '../../shared/plugin-bridge-ops'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const BASE_PATH = '/__plugin/planning/0.1.0/ui/'
@@ -20,6 +21,21 @@ window.addEventListener('message', event => {
   window.__port.onmessage = e => window.__answers.push(e.data)
 })`],
   'app.css': ['text/css', 'p { color: rgb(1, 2, 3); }'],
+  // A screen with ［外で開く］ that also asks on its own load, with nobody pressing.
+  'press.html': ['text/html; charset=utf-8', '<!doctype html><html><head><script src="./press.js"></script></head><body><p id="t">番組の画面</p><button id="open" type="button">外で開く</button></body></html>'],
+  'press.js': ['text/javascript', `window.__answers = []
+window.addEventListener('message', event => {
+  // The app's window asks the screen to ask (a stand-in for the screen's own timer: no read of Playwright's in the frame).
+  if (event.data && typeof event.data.askAs === 'number') { window.__open(event.data.askAs); return }
+  const port = event.ports[0]
+  if (!port) return
+  port.onmessage = e => window.__answers.push(e.data)
+  window.__open = id => port.postMessage({ id, op: 'ui.open', args: { target: 'outside', recordId: 'program_plan-abc123' } })
+  // The screen asks by itself, with nobody pressing: later than a press lasts (5 s in Chromium), so the activation
+  // Playwright's own page reads give the window (they run as a gesture) has lapsed by then.
+  setTimeout(() => window.__open(1), 7000)
+  document.getElementById('open').onclick = () => window.__open(2)
+})`],
 }
 
 async function servePlugin(page: Page) {
@@ -122,4 +138,48 @@ test('the port is handed once; only calls on it reach main, the window\'s messag
   const reloaded = page.frames().find(f => f.url().includes(BASE_PATH))!
   await page.waitForTimeout(200)
   expect(await reloaded.evaluate(() => (window as unknown as { __ports: number }).__ports)).toBe(0)
+})
+
+test('a screen opens the browser only on a press inside it while it is seen: not on its own load, not while the person types elsewhere in ACB, not once hidden', async ({ page }) => {
+  const network = await servePlugin(page)
+  const state = await openPreview(page, 'plugin-frame', { entry: 'press.html' })
+  // Nothing touches the page until the screen has asked by itself: every read of Playwright's counts as a press.
+  await page.waitForTimeout(8000)
+  const inFrame = page.frameLocator('iframe[title="番組"]')
+  const frame = page.frames().find(f => f.url().includes(`${BASE_PATH}press.html`))!
+  type Answer = { id: number }
+  const answers = () => frame.evaluate(() => (window as unknown as { __answers: Answer[] }).__answers)
+  const received = page.getByRole('list', { name: '本体が受け取ったもの' })
+  const refused = (id: number) => ({ id, ok: false, error: { code: 'NOT_PRESSED', message: NOT_PRESSED_TEXT } })
+  // The app's window asks the screen to ask now (no read inside the frame, nothing moves the focus).
+  const screenAsks = (id: number) => page.evaluate(n => (document.querySelector('iframe[title="番組"]') as HTMLIFrameElement).contentWindow!.postMessage({ askAs: n }, '*'), id)
+
+  // On its own, nobody pressing: refused with the fixed words, nothing reached main.
+  await expect.poll(answers).toEqual([refused(1)])
+  await expect(received.getByRole('listitem')).toHaveCount(0)
+
+  // A real press inside the sandboxed frame, with nothing read before it for longer than a press lasts: main is asked.
+  const box = (await inFrame.getByRole('button', { name: '外で開く' }).boundingBox())!
+  await page.waitForTimeout(6000)
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(received.getByRole('listitem')).toHaveText(['outside co-preview planning@0.1.0 program_plan-abc123'])
+  expect((await answers())[1]).toEqual({ id: 2, ok: true, data: null })
+
+  // The person types in ACB beside the screen (the window is active), and the screen asks then: refused.
+  await page.getByLabel('相談の入力').click()
+  await page.keyboard.type('来週の予定')
+  await screenAsks(3)
+  await expect.poll(async () => (await answers()).length).toBe(3)
+  expect((await answers())[2]).toEqual(refused(3))
+
+  // Right after a press inside the screen, but the screen is no longer seen (opacity 0; its frame keeps the focus): refused.
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(received.getByRole('listitem')).toHaveCount(2)
+  await page.locator('iframe[title="番組"]').evaluate(el => { (el as HTMLElement).style.opacity = '0' })
+  await screenAsks(4)
+  await expect.poll(async () => (await answers()).length).toBe(5)
+  expect((await answers())[4]).toEqual(refused(4))
+  await expect(received.getByRole('listitem')).toHaveCount(2)
+  expect(network).toEqual([])
+  expectNoPageErrors(state)
 })

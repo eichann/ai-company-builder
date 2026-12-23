@@ -192,6 +192,7 @@ function ChoosePlan({ pluginId, sheet, onView, askedLink }: {
           {line.approvable && (
             <ul className="list-disc space-y-1 pl-5 text-small text-muted-foreground">
               <li>表に「ACB：{sheet.label}」というタブを足します（ほかのタブには書きません）。</li>
+              <li>同じ名前のタブがもうあるときは、「（2）」のように番号を付けます。前からあるタブには写らないので、式は新しいタブを見るように直してください。</li>
               <li>見出し：{sheet.headings.join('・')}</li>
               <li>あなたの Google のアカウントで足します。</li>
             </ul>

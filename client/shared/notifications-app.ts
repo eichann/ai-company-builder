@@ -175,7 +175,7 @@ export interface MeetingTurn {
   needsPerson: boolean
   ai: AiTurnItemView | null
   /** `bundle` only: the server's one suggested まとまり (はい links it). */
-  suggestedBundle?: { id: string; title: string }
+  suggestedBundle?: { id: string; title: string; others?: true }
 }
 
 const AI_WORDS: Record<AiTurnItemView['state'], string> = {
@@ -193,7 +193,7 @@ export function meetingTurns(items: readonly TaskListItem[], ai: readonly AiTurn
   for (const i of items) {
     if (i.needsBundle) {
       const s = i.suggestedBundle
-      out.push({ id: i.id, title: i.title, kind: 'bundle', text: s ? meetingSuggestedBundleText(s.title) : ask, needsPerson: true, ai: null, ...(s ? { suggestedBundle: s } : {}) })
+      out.push({ id: i.id, title: i.title, kind: 'bundle', text: s ? meetingSuggestedBundleText(s) : ask, needsPerson: true, ai: null, ...(s ? { suggestedBundle: s } : {}) })
     } else if (i.type === 'meeting' && i.turn === 'ai') {
       const view = ai.find(a => a.recordId === i.id) ?? null
       const words = view ? (view.reason ? `${AI_WORDS[view.state]}：${view.reason}` : AI_WORDS[view.state]) : '議事録が届きました'

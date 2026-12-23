@@ -151,6 +151,8 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   job_proposal: { tone: 'info', word: '案が届きました' },
   // A set watch's 見送る (4b-4 PR6): opens 「自動の仕事」, where its ［作ってもらう］ is.
   job_set_declined: { tone: 'neutral', word: 'AI は作りませんでした' },
+  // An owner / admin made the member's registered PC usable for 「ブラウザ操作」: news, nothing to press.
+  browser_pc_ready: { tone: 'neutral', word: 'PC を使えるようにしました' },
 }
 const NEWS_DEFAULT = { tone: 'neutral' as const, word: 'お知らせ' }
 
@@ -249,6 +251,7 @@ function noticeAction(n: NotificationItem): InboxAction {
   if (n.recordId === '') {
     if (n.kind === 'job_accept_needed') return { kind: 'openJobAccept' }
     if (n.kind === 'ok_waiver') return { kind: 'openOkWaivers' }
+    if (n.kind === 'browser_pc_ready') return { kind: 'none' }
     const job = jobNoticeTarget(n.kind)
     if (job === 'jobs') return { kind: 'openJobs' }
     if (job === 'none') return { kind: 'none' }
@@ -270,7 +273,8 @@ export function aiChangesSummary(unreadNewestFirst: readonly NotificationItem[])
   const fields = new Set(changes.flatMap(n => n.aiChange?.changed ?? []))
   if (fields.size === 0) return null
   // In the order it wrote (oldest first).
-  const places = [...new Set([...changes].reverse().flatMap(n => (n.aiChange?.place ? [n.aiChange.place] : [])))]
+  // `places` from a server that names the spreadsheets too; `place` alone from one before it.
+  const places = [...new Set([...changes].reverse().flatMap(n => n.aiChange?.places ?? (n.aiChange?.place ? [n.aiChange.place] : [])))]
   return { line: `${fields.size}か所直しました${places.length > 0 ? `（${places.join('・')}）` : ''}`, pluginId: newest.aiChange.pluginId }
 }
 

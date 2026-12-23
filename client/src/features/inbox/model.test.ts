@@ -395,6 +395,22 @@ test('the AI-change summary steps aside: a newer other notice, a change written 
   assert.equal(inboxView(state([], [change({})])).news[0].line, '1か所直しました')
 })
 
+test('one AI change that wrote to the outside system and a company spreadsheet names both places; a server before `places` is read from `place`', () => {
+  const T2 = '2026-11-26T01:04:00Z', T3 = '2026-11-26T01:05:00Z'
+  const both = notice('ai_changed', 'deal-4', T2, false, { aiChange: { pluginId: 'corporate-sales', operationId: 'op-41', undone: false, changed: ['金額', '確度', '次のアクション'], place: '顧客の台帳', places: ['顧客の台帳', '係数表'] } })
+  assert.equal(inboxView(state([], [both])).news[0].line, '3か所直しました（顧客の台帳・係数表）')
+  // A newer server's notice beside an older server's (place only): each read its own way, each place once.
+  const old = notice('ai_changed', 'deal-4', T3, false, { aiChange: { pluginId: 'corporate-sales', operationId: 'op-42', undone: false, changed: ['確度'], place: '顧客の台帳' } })
+  assert.equal(inboxView(state([], [both, old])).news[0].line, '3か所直しました（顧客の台帳・係数表）')
+})
+
+test('a change written back names none of its places: only the changes still standing are summed up', () => {
+  const T2 = '2026-11-26T01:04:00Z', T3 = '2026-11-26T01:05:00Z'
+  const back = notice('ai_changed', 'deal-5', T2, false, { aiChange: { pluginId: 'corporate-sales', operationId: 'op-51', undone: true, changed: ['金額'], place: '顧客の台帳', places: ['顧客の台帳', '係数表'] } })
+  const stands = notice('ai_changed', 'deal-5', T3, false, { aiChange: { pluginId: 'corporate-sales', operationId: 'op-52', undone: false, changed: ['確度'], place: '顧客の台帳', places: ['顧客の台帳'] } })
+  assert.equal(inboxView(state([], [back, stands])).news[0].line, '1か所直しました（顧客の台帳）')
+})
+
 test('an AI turn that ended with nothing changed is a looked-at row saying so, never 新着 nor counted', () => {
   const over = notice('ai_started', 'deal-3', AFTER, true, { aiTurnOver: true, text: 'AI が「deal-3」を読みました。直す所はありませんでした' })
   const v = inboxView(state([], [over]))
@@ -415,4 +431,12 @@ test('「OK を省く」\'s digest or stop opens the list where each write can b
   const row = v.news.find(i => i.key === `notice:${digest.id}`)
   assert.deepEqual(row?.action, { kind: 'openOkWaivers' })
   assert.equal(row?.title, 'OK を省いている決まり')
+})
+
+test('a PC made usable by an admin is news with its own word and nothing to open (not the task list)', () => {
+  const ready = notice('browser_pc_ready', '', AFTER, false, { text: 'ブラウザ操作：PC「Mac」を、管理者がブラウザ操作に使えるようにしました' })
+  const row = inboxView(state([], [ready])).news.find(i => i.key === `notice:${ready.id}`)
+  assert.deepEqual(row?.action, { kind: 'none' })
+  assert.equal(row?.actionLabel, '確認した')
+  assert.deepEqual(row?.badge, { tone: 'neutral', word: 'PC を使えるようにしました' })
 })

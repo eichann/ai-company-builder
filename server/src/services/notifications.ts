@@ -119,6 +119,11 @@ export interface NotificationServiceDeps {
    * built from the stored names and counts while the member is an owner / admin, else null (not shown). Absent → never shown.
    */
   browserShapeNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
+  /**
+   * 「ブラウザ操作」: the member's registered PC was made usable (`browser_pc_ready`, services/browser-devices.ts
+   * `readyNoticeText`): its words for the member now, or null (not shown). Absent → never shown.
+   */
+  browserPcReadyNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** 「OK を省く」 (`ok_waiver`, services/ok-waivers.ts `noticeText`): its words for the member now, or null (not shown). Absent → never shown. */
   okWaiverNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** The member's role in the company, or null (a notice goes only to someone who reads the record). */
@@ -137,6 +142,11 @@ export interface NotificationServiceDeps {
    * `outsideName`), or null: `ai_changed` says where the AI wrote (「顧客の台帳」). Absent → not said.
    */
   outsideLabelOf?: (companyId: string, pluginId: string) => string | null
+  /**
+   * The labels of a business plugin's company spreadsheets that already hold this version of the record
+   * (services/sheet-copies.ts `writtenAt`): `ai_changed` names them after the outside system. Absent → none named.
+   */
+  sheetsWrittenOf?: (companyId: string, pluginId: string, recordId: string, version: number, fields: readonly string[], everyoneReadsMemo: Map<string, boolean>) => string[]
   /** The limits on receiving a push in force (lib/config.ts `pushLimits`): `push_refused` says them. Absent → no numbers. */
   pushLimits?: () => PushLimitSettings
   /**
@@ -1112,6 +1122,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       // Its return, to the proposer: `job_proposal_returned:<proposal id>`.
       const returnedNotice = (r: NotificationRow) => deps.jobProposalReturnedOf?.(member, (r.dedupeKey ?? '').split(':')[1] ?? '') ?? null
       const shapeNotice = (r: NotificationRow) => deps.browserShapeNoticeOf?.(member, r.dedupeKey) ?? null
+      const pcReadyNotice = (r: NotificationRow) => deps.browserPcReadyNoticeOf?.(member, r.dedupeKey) ?? null
       // 「OK を省く」: asked once per row (the filter and the words read the same answer).
       const waiverTexts = new Map<string, string | null>()
       const waiverNotice = (r: NotificationRow) => {
@@ -1149,6 +1160,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const places = new Map<string, string | null>()
       const placeOf = (pluginId: string) => { if (!places.has(pluginId)) places.set(pluginId, deps.outsideLabelOf?.(member.companyId, pluginId) ?? null); return places.get(pluginId) ?? null }
       const turnsOver = aiStartsOver(rows, ledgerOf)
+      const sheetReads = new Map<string, boolean>()
       const visible = rows.filter(r => {
         if (r.kind === 'job_set_declined') return r.recordId === '' && setDeclined(r) !== null
         if (r.kind === 'job_chain_stopped') return r.recordId === '' && chainStopped(r) !== null
@@ -1158,6 +1170,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'job_proposal') return r.recordId === '' && proposalNotice(r) !== null
         if (r.kind === 'job_proposal_returned') return r.recordId === '' && returnedNotice(r) !== null
         if (r.kind === 'browser_shape_changed') return r.recordId === '' && shapeNotice(r) !== null
+        if (r.kind === 'browser_pc_ready') return r.recordId === '' && pcReadyNotice(r) !== null
         if (r.kind === 'ok_waiver') return r.recordId === '' && waiverNotice(r) !== null
         // After a restore (deployment.md): only while the member is an owner / admin (they alone can resume).
         if (r.kind === 'company_restored') return r.recordId === '' && hasFullAccess(member.role)
@@ -1255,6 +1268,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'browser_shape_changed') {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: shapeNotice(r) as string, createdAt: r.createdAt, read }
         }
+        if (r.kind === 'browser_pc_ready') {
+          return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: pcReadyNotice(r) as string, createdAt: r.createdAt, read }
+        }
         if (r.kind === 'job_proposal_returned') {
           const p = returnedNotice(r) as { name: string; reason: string }
           const text = `出した自動の仕事の案「${p.name}」は差し戻されました（理由：${p.reason}）。必要なら、AI にもう一度頼んでください`
@@ -1311,10 +1327,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           const op = handle.plugins.operation(r.dedupeKey?.slice('ai_changed:'.length) ?? '')
           if (op && op.recordId === rec.id) {
             // What it changed (the type's labels) and where it wrote: the inbox sums a row's changes up 「3か所直しました（顧客の台帳）」.
-            const changed = (ledgerOf(rec.id).find(e => e.version === r.recordVersion)?.changes ?? [])
-              .filter(c => c.field !== 'state').map(c => def?.fields[c.field]?.label ?? c.field)
+            const changes = ledgerOf(rec.id).find(e => e.version === r.recordVersion)?.changes ?? []
+            const changed = changes.filter(c => c.field !== 'state').map(c => def?.fields[c.field]?.label ?? c.field)
             const place = placeOf(op.pluginId)
-            aiChange = { pluginId: op.pluginId, operationId: op.id, undone: op.undoneBy !== null, changed, ...(place ? { place } : {}) }
+            // Every place it wrote, the outside system first (`place` stays for apps before `places`).
+            const places = [...(place ? [place] : []), ...(deps.sheetsWrittenOf?.(member.companyId, op.pluginId, rec.id, r.recordVersion, changes.map(c => c.field), sheetReads) ?? [])]
+            aiChange = { pluginId: op.pluginId, operationId: op.id, undone: op.undoneBy !== null, changed, ...(place ? { place } : {}), ...(places.length > 0 ? { places } : {}) }
             if (aiChange.undone) text = `${text}（元に戻しました）`
           }
         }

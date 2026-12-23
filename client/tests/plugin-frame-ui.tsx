@@ -18,7 +18,15 @@ installElectronAPI({
     if (op === 'approvals.approve') return { ok: false, error: { code: 'UNKNOWN_OP', message: 'unknown op' } }
     return { ok: true, data: { total: 0, records: [] } }
   },
+  // A screen's ［外で開く］ as it reaches main (main asks the server and opens the browser; here it is only listed).
+  openPluginOutside: async (companyId, plugin, recordId) => {
+    report(`outside ${companyId} ${plugin.id}@${plugin.version} ${recordId}`)
+    return { ok: true, data: null }
+  },
 })
+// ?entry=<file>: another page of the package (the spec serves it).
+const asked = new URLSearchParams(location.search).get('entry') ?? ''
+const entry = /^[a-z]+\.html$/.test(asked) ? asked : 'index.html'
 
 function Preview() {
   const [lines, setLines] = useState<string[]>([])
@@ -28,12 +36,14 @@ function Preview() {
       <PluginFrameView
         companyId="co-preview"
         plugin={{ id: 'planning', version: '0.1.0' }}
-        entry="ui/index.html"
+        entry={`ui/${entry}`}
         title="番組"
-        src="/__plugin/planning/0.1.0/ui/index.html"
+        src={`/__plugin/planning/0.1.0/ui/${entry}`}
         className="h-64 w-full border"
         onOpen={target => { report(`open ${JSON.stringify(target)}`); return { ok: true, data: null } }}
       />
+      {/* A field of the app beside the screen (the consultation's composer stands for it). */}
+      <input aria-label="相談の入力" className="mt-2 border" />
       <ul aria-label="本体が受け取ったもの">{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
     </main>
   )

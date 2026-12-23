@@ -8,7 +8,7 @@ import type { BundleChoice } from '../../../../shared/tasks'
 import { runCommand } from '../../../shared/commands/commands'
 import { SMALL_BUTTON } from '../../../shared/ui/RecordPage'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
-import { foundByNameHint, shownBundles } from '../bundleChoices'
+import { bundleSections, foundByNameHint } from '../bundleChoices'
 import { useBundleChoices, useBundleSearch } from '../hooks/useBundleChoices'
 import type { NewBundlePlaces, NewBundleSource } from './NewBundleDialog'
 import { privateBundleRights } from '../api'
@@ -23,11 +23,15 @@ export interface BundleQuestion {
   text: string
   /** ［はい］: the one the server suggests. null = done; else the reason in words. */
   yes?: () => Promise<string | null>
+  /** The likely ones the server finds, shown first in the chooser. */
+  likely?: BundleChoice[]
   /** The chooser's button, when it says something else than ［〇〇につなぐ］. */
   pick?: string
   /** ［〇〇はない］. */
   none?: { label: string; press: () => Promise<string | null> }
 }
+
+const NO_LIKELY: BundleChoice[] = []
 
 const QUIET = 'inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-small text-gray-500 hover:bg-gray-100 hover:text-link disabled:opacity-50 dark:text-zinc-400 dark:hover:bg-zinc-800'
 
@@ -90,15 +94,16 @@ export function BundleField({ companyId, bundle, word, canSet, canRemove = true,
       </div>
       {error && <p role="alert" className="mt-1 text-small text-red-600 dark:text-red-400">{error}</p>}
       {making && newFrom && onCreate && <Suspense fallback={null}><NewBundleDialog companyId={companyId} word={name} source={newFrom} {...(places ? { places, privateRights: rights } : {})} onCreate={onCreate} onPick={onSet} onClose={() => setMaking(false)} /></Suspense>}
-      {picking && <BundlePicker companyId={companyId} word={name} current={bundle?.id ?? null} onClose={() => setPicking(false)} onChoose={onSet} />}
+      {picking && <BundlePicker companyId={companyId} word={name} current={bundle?.id ?? null} likely={asked?.likely ?? NO_LIKELY} onClose={() => setPicking(false)} onChoose={onSet} />}
     </div>
   )
 }
 
-function BundlePicker({ companyId, word, current, onChoose, onClose }: {
+function BundlePicker({ companyId, word, current, likely, onChoose, onClose }: {
   companyId: string
   word: string
   current: string | null
+  likely: BundleChoice[]
   onChoose: (bundle: BundleChoice) => Promise<string | null>
   onClose: () => void
 }) {
@@ -107,8 +112,9 @@ function BundlePicker({ companyId, word, current, onChoose, onClose }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const search = useBundleSearch(companyId, [q])
-  const shown = choices?.success ? shownBundles(choices.bundles, q, search.bundles) : []
-  const hint = foundByNameHint(choices, q)
+  const sections = choices?.success ? bundleSections(choices.bundles, likely, q, search.bundles, word) : []
+  const none = sections.every(s => s.bundles.length === 0)
+  const hint = foundByNameHint(choices, q, sections[0]?.heading != null)
   const choose = async (b: BundleChoice) => {
     setBusy(true)
     const failure = await onChoose(b)
@@ -129,8 +135,10 @@ function BundlePicker({ companyId, word, current, onChoose, onClose }: {
         <ul className="max-h-[280px] overflow-y-auto p-1">
           {choices === null && <li className="px-2 py-2 text-small text-gray-400">読み込んでいます</li>}
           {choices && !choices.success && <li role="alert" className="px-2 py-2 text-small text-gray-500">{choices.error}</li>}
-          {choices?.success && shown.length === 0 && !hint && <li role={search.failed ? 'alert' : undefined} className="px-2 py-2 text-small text-text-muted">{search.searching ? '探しています' : search.failed ?? '見つかりませんでした'}</li>}
-          {shown.map(b => (
+          {choices?.success && none && !hint && <li role={search.failed ? 'alert' : undefined} className="px-2 py-2 text-small text-text-muted">{search.searching ? '探しています' : search.failed ?? '見つかりませんでした'}</li>}
+          {sections.flatMap(s => [
+            ...(s.heading ? [<li key={s.heading} className="px-2 pb-0.5 pt-1.5 text-caption text-text-muted">{s.heading}</li>] : []),
+            ...s.bundles.map(b => (
             <li key={b.id}>
               <button type="button" disabled={busy || b.id === current} onClick={() => void choose(b)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-zinc-700">
                 <ThingIcon kind="bundle" typeLabel={b.typeLabel} size={13} label="" />
@@ -138,7 +146,8 @@ function BundlePicker({ companyId, word, current, onChoose, onClose }: {
                 <span className="text-caption font-normal text-gray-400">{b.id === current ? 'いまのもの' : b.typeLabel}</span>
               </button>
             </li>
-          ))}
+            )),
+          ])}
           {hint && <li className="px-2 py-2 text-small text-text-muted">{hint}</li>}
         </ul>
         {error && <p role="alert" className="border-t border-gray-100 px-3 py-1.5 text-small text-red-600 dark:border-zinc-700 dark:text-red-400">{error}</p>}

@@ -66,8 +66,8 @@ describe('the core\'s sheet calls on the practice Google', () => {
     expect(await cells.audience(who, SHEET, [])).toEqual({ ok: true, verdict: 'company', groups: [] })
     const tabId = 812_345_678
     expect(await cells.readCells(who, SHEET, tabId, 4)).toEqual({ ok: true, rows: null })
-    expect(await cells.addTab(who, SHEET, tabId, 'ACB：係数表', () => true)).toEqual({ ok: true })
-    expect((await cells.addTab(who, SHEET, tabId, 'ACB：係数表', () => true)).ok).toBe(false)
+    expect(await cells.addTab(who, SHEET, tabId, ['ACB：係数表'], () => true)).toEqual({ ok: true })
+    expect((await cells.addTab(who, SHEET, tabId, ['ACB：係数表'], () => true)).ok).toBe(false)
     expect(await cells.writeCells(who, SHEET, tabId, [
       { at: 0, cells: [{ text: 'ACB の番号' }, { text: '名前' }, { text: '確度' }, { text: '金額' }] },
       { at: 'append', cells: [{ text: 'r-1' }, { text: '研修導入' }, { text: '高' }, { number: 1800000 }] },
@@ -78,8 +78,11 @@ describe('the core\'s sheet calls on the practice Google', () => {
       ['ACB の番号', '名前', '確度', '金額'], ['r-1', '研修導入', '中', 1200000], ['r-2', '新人研修', '中', 600000],
     ] })
     // A write with one bad request in it changes nothing (batchUpdate is all or nothing), and a second tab of the name is refused.
-    expect((await cells.addTab(who, SHEET, tabId + 1, 'ACB：係数表', () => true)).ok).toBe(false)
+    expect((await cells.addTab(who, SHEET, tabId + 1, ['ACB：係数表'], () => true)).ok).toBe(false)
     expect(fake.spreadsheet(SHEET)!.sheets.map(sh => [sh.title, sh.rows.length])).toEqual([['係数表', 1], ['ACB：係数表', 3]])
+    // A name the file already uses is passed over; the tab is found by its id all the same.
+    expect(await cells.addTab(who, SHEET, tabId + 1, ['ACB：係数表', 'ACB：係数表（2）'], () => true)).toEqual({ ok: true })
+    expect(await cells.readCells(who, SHEET, tabId + 1, 4)).toEqual({ ok: true, rows: [] })
     // A reader reads the tab (a POST that only reads) but cannot write it, nor read who opens the file.
     const reader = cellsAs(await sheetsToken(S.colleague))
     expect((await reader.readCells({ ...who, userId: 'u2' }, SHEET, tabId, 4)).ok).toBe(true)
