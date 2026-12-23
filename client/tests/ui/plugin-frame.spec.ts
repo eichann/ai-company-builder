@@ -29,7 +29,9 @@ window.addEventListener('message', event => {
   if (!port) return
   port.onmessage = e => window.__answers.push(e.data)
   window.__open = id => port.postMessage({ id, op: 'ui.open', args: { target: 'outside', recordId: 'program_plan-abc123' } })
-  window.__open(1)
+  // The screen asks by itself, with nobody pressing: later than a press lasts (5 s in Chromium), so the activation
+  // Playwright's own page reads give the window (they run as a gesture) has lapsed by then.
+  setTimeout(() => window.__open(1), 7000)
   document.getElementById('open').onclick = () => window.__open(2)
 })`],
 }
@@ -139,6 +141,8 @@ test('the port is handed once; only calls on it reach main, the window\'s messag
 test('a screen opens the browser only on a press inside it while it is seen: not on its own load, not once hidden', async ({ page }) => {
   const network = await servePlugin(page)
   const state = await openPreview(page, 'plugin-frame', { entry: 'press.html' })
+  // Nothing touches the page until the screen has asked by itself: every read of Playwright's counts as a press.
+  await page.waitForTimeout(8000)
   const inFrame = page.frameLocator('iframe[title="番組"]')
   await expect(inFrame.locator('#t')).toHaveText('番組の画面')
   const frame = page.frames().find(f => f.url().includes(`${BASE_PATH}press.html`))!
@@ -147,8 +151,9 @@ test('a screen opens the browser only on a press inside it while it is seen: not
   const received = page.getByRole('list', { name: '本体が受け取ったもの' })
   const refused = (id: number) => ({ id, ok: false, error: { code: 'NOT_PRESSED', message: NOT_PRESSED_TEXT } })
 
-  // On the screen's own load nobody pressed: refused with the fixed words, nothing reached main.
+  // On its own, nobody pressing: refused with the fixed words, nothing reached main.
   await expect.poll(answers).toEqual([refused(1)])
+  await expect(received.getByRole('listitem')).toHaveCount(0)
   // A real press inside the sandboxed frame counts in the app's window (activation reaches the parent): main is asked.
   await inFrame.getByRole('button', { name: '外で開く' }).click()
   await expect(received.getByRole('listitem')).toHaveText(['outside co-preview planning@0.1.0 program_plan-abc123'])
