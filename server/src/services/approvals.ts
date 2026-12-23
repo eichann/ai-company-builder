@@ -1365,6 +1365,8 @@ export function createApprovalService(deps: ApprovalDeps) {
         const requestedFor = {
           userId: a.requestedBy, actorKind: first?.actorKind === 'ai' ? 'ai' as const : 'human' as const,
           conversationId: first?.conversationId ?? null, source: first?.actorSource ?? null,
+          // The operation it starts keeps this approval's id: at most one per approval, also after a crash.
+          approvalId: a.row.id,
         }
         const actor = { id: member.userId, kind: 'human' as const, source: null, onBehalfOf: stand.onBehalfOf }
         // The approver as they are now, asked after every await of the send and right before it leaves (authorization

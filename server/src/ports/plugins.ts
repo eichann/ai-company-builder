@@ -176,6 +176,8 @@ export interface PluginOperationRow {
   conversationId: string | null
   /** The AI's execution run (S10b) the operation was made in; null otherwise (absent on rows built before). */
   runId?: string | null
+  /** The approval request this operation was started for (absent or null: none, or a row from before). */
+  approvalId?: string | null
   state: PluginOperationState
   /** JSON: the ACB fields and values asked for. */
   fields: string
@@ -335,6 +337,13 @@ export interface PluginRepository {
    * `observed` or `failed`, or `releaseOperation`.
    */
   insertOpenOperation(row: PluginOperationRow): boolean
+  /**
+   * Start the operation an approval sends (`row.approvalId` set), in one transaction: when a row of the same approval
+   * already started and is not `failed` (definitely not taken by the outside), nothing is written and that row is
+   * answered (`existing`) — an approval sends at most once, also after a crash or a failed settle. `open`: as
+   * `insertOpenOperation` (an update), `existing` null and `started` false when another write is open on the object.
+   */
+  startApprovedOperation(row: PluginOperationRow & { approvalId: string }, open: boolean): { started: true } | { started: false; existing: PluginOperationRow | null }
   /** The update still open on an outside object, if any. */
   openOperation(connectionId: string, object: string, externalId: string): PluginOperationRow | null
   /** What is known of it stays as it is, but it no longer holds up the next write to that object. */

@@ -10,6 +10,7 @@ import { approvalReasonProblem, type ApprovalFieldChange, type ApproverSpec, typ
 import { acbToExternal, approverFor, closingFieldsOf, effectiveFieldPolicy, externalToAcb, moneyNotWholeYen, notAuto, type AcbValue } from '../../../shared/core/plugins'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../../shared/core/agent-stop'
 import type { Member } from '../access'
+import type { PluginOperationRow } from '../../ports/plugins'
 import { ok, refuse, type Outcome } from '../outcome'
 import { withNow, type Precheck } from './plugin-connector'
 import { createPolicy, placeOf, type OperationChecks } from '../plugin-operation-checks'
@@ -181,7 +182,7 @@ export function createOperationApprovals(
      * request leaves — nothing is sent and the request is stale (APPROVAL_STALE).
      */
     async executeApproved(
-      approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null },
+      approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null },
       payload: PluginApprovalPayload, reason: string, approverNow: () => boolean = () => true, approvedOnBehalfOf: string | null = null,
       rulesAsAsked: () => boolean = () => true,
     ): Promise<Outcome<OperationView>> {
@@ -202,6 +203,22 @@ export function createOperationApprovals(
       const role = deps.roleOf(companyId, requestedFor.userId)
       if (role === null) return conflict('お願いした人がもうこの会社のメンバーではありません', 'REQUESTER_NOT_MEMBER')
       const member: Member = { companyId, userId: requestedFor.userId, role }
+      /**
+       * Start the operation this approval sends: at most one per approval (the database holds it). One already started and
+       * not definitely refused — a crash or a failed settle after it left — is answered from its row and nothing is sent
+       * again (done when the outside took it, else its unknown state, which the approval keeps as not known to have
+       * arrived). A request from before (no id) inserts as before. null: started, go on and send.
+       */
+      const startFor = (row0: PluginOperationRow, open: null | (() => Outcome<OperationView> | null)): Outcome<OperationView> | null => {
+        const approvalId = requestedFor.approvalId ?? null
+        if (approvalId === null) {
+          if (!open) { repo.insertOperation(row0); return null }
+          return repo.insertOpenOperation(row0) ? null : open()!
+        }
+        const r = repo.startApprovedOperation({ ...row0, approvalId }, open !== null)
+        if (r.started) { row0.approvalId = approvalId; return null }
+        return r.existing ? ok(records.view(companyId, r.existing)) : open!()!
+      }
       // The approver's own press is their OK of an `ok_by` rule (owner decision 2026-12-22), judged with the role they
       // pressed with, and only while they still have it at each ask (also right before the request leaves); never a
       // delegate's, who approves for an absent approver.
@@ -241,7 +258,7 @@ export function createOperationApprovals(
         if (createPolicy(plugin, operation, op) === 'off') return operationOff()
         const precheck = asApproved(precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off', { creates: op.object }))
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
-        const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId, author: () => approverWrites(place) }, payload.accountId)
+        const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId, author: () => approverWrites(place), approvalId: requestedFor.approvalId ?? null }, payload.accountId)
         if (sent.ok && sent.value.operation && stoppedForApprover(sent.value.operation)) return approverGone()
         if (sent.ok && sent.value.operation && stoppedForRules(sent.value.operation)) return rulesChanged()
         // The requester's AI stopped while the account was read or right before the send: nothing left, still pending.
@@ -281,7 +298,8 @@ export function createOperationApprovals(
           operation, accountId: payload.accountId, object: op.object, externalId: null, recordId, fields: JSON.stringify(fields), written: '', previous: '{}', approvedBy: approver.userId,
         })
         row0.written = JSON.stringify({ ...payload.create.properties, [op.correlationProperty as string]: row0.id })
-        repo.insertOperation(row0)
+        const start = startFor(row0, null)
+        if (start !== null) return start
         const settled = await sending.sendCreate(companyId, plugin, row0, link.externalId, precheck, decided)
         if (stoppedForApprover(settled)) return approverGone()
         if (stoppedForRules(settled)) return rulesChanged()
@@ -343,7 +361,8 @@ export function createOperationApprovals(
           fields: JSON.stringify(asked), written: JSON.stringify(written), previous: JSON.stringify(Object.fromEntries(props.map(p => [p, now[p]]))), approvedBy: approver.userId,
         })
         // An earlier write may still arrive: nothing sent, the request stays pending.
-        if (!repo.insertOpenOperation(row0)) return open()!
+        const start = startFor(row0, open)
+        if (start !== null) return start
         const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true, restsOn: () => {
           // The meeting the request named (shown on the card), kept with the decision while the requester may still name it.
           const id = payload.basis?.meetingId

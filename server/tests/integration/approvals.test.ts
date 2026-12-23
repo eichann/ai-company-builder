@@ -408,6 +408,39 @@ describe('approving', () => {
     }
   })
 
+  /**
+   * What a crash, a failed settle or an exception after the send leaves: the request back at pending (its settle never
+   * ran) and its operation row in `state` (pending: the outside took it, the result never stored).
+   */
+  const leftAfterSend = (approvalId: string, state: string) => {
+    db.prepare("UPDATE record_state SET state = 'pending' WHERE company_id = ? AND record_id = ?").run(CO, approvalId)
+    expect(db.prepare('UPDATE plugin_operations SET state = ? WHERE company_id = ? AND approval_id = ?').run(state, CO, approvalId).changes).toBe(1)
+  }
+
+  it('an approval sends at most once: pressed again after a crash that left it pending, nothing goes outside a second time', async () => {
+    for (const [left, after] of [['pending', 'failed'], ['sent-unknown', 'failed'], ['applied', 'approved']] as const) {
+      const { approval } = await aiAsksAmount('1000000001', left === 'applied' ? 1510000 : left === 'pending' ? 1520000 : 1530000)
+      const n = patches()
+      expect((await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })).status).toBe(200)
+      expect(patches()).toBe(n + 1)
+      leftAfterSend(approval.id, left)
+      // Pressed again: answered from the operation already started, nothing sent.
+      const again = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(patches(), left).toBe(n + 1)
+      // Taken by the outside: approved; not known: the request keeps it as not known to have arrived (never sent again).
+      expect(stateOf(approval.id).state, `${left}: ${JSON.stringify(again.body)}`).toBe(after)
+    }
+  })
+
+  it('a deliberate retry after a definite refusal by the outside: that row is closed as not sent, and the next press sends', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1540000)
+    const n = patches()
+    expect((await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })).status).toBe(200)
+    leftAfterSend(approval.id, 'failed')
+    expect((await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })).status).toBe(200)
+    expect(patches()).toBe(n + 2)
+  })
+
   it('used once: two approvals at the same moment make one PATCH; approved, the operation id, and a decision by the approver', async () => {
     const { approval, deal } = await aiAsksAmount('1000000001', 1500000)
     const decided = vi.spyOn(services.decisions, 'record')
