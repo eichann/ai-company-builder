@@ -206,8 +206,16 @@ test('a private folder whose count the server did not give still says it is limi
   assert.ok(r.ok)
   assert.equal(r.prepared.file.readers, 'some')
   await odd.dispose()
-  // 営業/契約書 is a private folder's own copy on this PC (its own .git), but the server lists it no more: taken away.
+  // 営業/契約書 with a .git of something else (a member's own project): an ordinary folder of the company folder.
   fs.mkdirSync(path.join(root, '営業', '契約書', '.git'))
+  fs.writeFileSync(path.join(root, '営業', '契約書', '.git', 'config'), '[remote "origin"]\n\turl = https://git.example.test/me/tools.git\n')
+  const own = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
+  const o = await own.prepare('営業/契約書/a.pdf')
+  assert.ok(o.ok, 'a member\'s own project is not told to sync')
+  assert.equal(o.prepared.file.readers, undefined)
+  await own.dispose()
+  // Now it is a private folder's own copy (its remote is a private folder repository), but the server lists it no more.
+  fs.writeFileSync(path.join(root, '営業', '契約書', '.git', 'config'), '[remote "origin"]\n\turl = https://acb.example.test/api/git-http/c1/scopes/s9.git\n')
   const gone = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [{ path: '営業', viewerCount: 9 }] })
   assert.deepEqual(await gone.prepare('営業/契約書/a.pdf'), { ok: false, why: 'not-listed' })
   await gone.dispose()
@@ -252,6 +260,26 @@ test('the operator knows a file by number, type and size only; a request naming 
   assert.equal(attachOperatorLabel(1, { name: 'メモ', bytes: new Uint8Array(3) }), 'ファイル1（3 バイト）')
   const files = [{ path: '営業/春の提案書.pdf', name: '春の提案書.pdf', label: 'ファイル1（.pdf・2 KB）' }]
   assert.equal(withFileLabels('営業/春の提案書.pdf を付けて。春の提案書.pdf です', files), 'ファイル1（.pdf・2 KB） を付けて。ファイル1（.pdf・2 KB） です')
+})
+
+test('what the operator is told never holds the file\'s path however written, its name where it stands alone, or a private folder\'s name; other words stay (independent review)', async () => {
+  const { withFileLabels, HIDDEN_FOLDER_WORD: H } = await import('../shared/browser-attach')
+  const f = [{ path: '営業/秘密案件/春の提案書.pdf', name: '春の提案書.pdf', label: 'L1', privateFolders: ['営業/秘密案件'] }]
+  assert.equal(withFileLabels('./営業/秘密案件/春の提案書.pdf を送る', f), 'L1 を送る')
+  assert.equal(withFileLabels('/営業/秘密案件/春の提案書.pdf', f), 'L1')
+  assert.equal(withFileLabels('営業\\秘密案件\\春の提案書.pdf', f), 'L1', 'a backslashed path')
+  assert.equal(withFileLabels('秘密案件フォルダの 春の提案書.pdf', f), `${H}フォルダの L1`)
+  assert.equal(withFileLabels('営業/秘密案件 の資料', f), `${H} の資料`, 'the private folder by its path')
+  // A Mac lists names decomposed (ガ is カ + ゛): either side may come so.
+  const d = [{ path: '営業/ガイド.pdf', name: 'ガイド.pdf', label: 'L5' }]
+  assert.notEqual('ガイド.pdf'.normalize('NFD'), 'ガイド.pdf')
+  assert.equal(withFileLabels('ガイド.pdf を送る'.normalize('NFD'), d), 'L5 を送る')
+  assert.equal(withFileLabels('ガイド.pdf を送る', [{ ...d[0], name: 'ガイド.pdf'.normalize('NFD') }]), 'L5 を送る')
+  // A bare name only where it stands alone, only with an extension and more than one letter: the rest stays as written.
+  const g = [{ path: 'x/data.pdf', name: 'data.pdf', label: 'L2' }, { path: '見積', name: '見積', label: 'L3' }, { path: 'y/a.pdf', name: 'a.pdf', label: 'L4' }]
+  assert.equal(withFileLabels('mydata.pdf と data.pdf と 見積 と a.pdf', g), 'mydata.pdf と L2 と 見積 と a.pdf')
+  assert.equal(withFileLabels('y/a.pdf', g), 'L4', 'a short name is still found by its path')
+  assert.equal(withFileLabels('営業の進め方', f), '営業の進め方', 'a folder that is not private stays')
 })
 
 test('the window takes only a stand-in: inside main\'s folder, named as one, zeros only, no link', async () => {
