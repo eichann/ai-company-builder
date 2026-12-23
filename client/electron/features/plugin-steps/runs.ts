@@ -112,6 +112,8 @@ interface Run {
   mailCheckedAt: number
   mailReading: Promise<void> | null
   sheetAskedAt: number
+  /** When `runs.open` last opened its consultation. */
+  openAskedAt: number
   /** The consultation's name in 「AIへの相談」 (null until the door answered the step). */
   title: string | null
   /** The consultation says the AI waits on the person there (not a question the screen holds: `wait`). */
@@ -331,7 +333,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     const run: Run = {
       runId: newId(), companyId, account, plugin, recordId, step, requestId, sealed: true, startId: null, conversationId: null,
       state: 'running', events: [], wait: null, checkedAt: now(),
-      confirms: [], confirmed: new Set(), endAfter: null, mailCheckedAt: 0, mailReading: null, sheetAskedAt: 0,
+      confirms: [], confirmed: new Set(), endAfter: null, mailCheckedAt: 0, mailReading: null, sheetAskedAt: 0, openAskedAt: 0,
       title: null, chatWait: false, said: null, worked: false,
     }
     runs.set(run.runId, run)
@@ -478,6 +480,23 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     return answer({ opened: true, sheet: { kind: 'mail', id: open.draftId } })
   }
 
+  /**
+   * `runs.open` (［答える］): the run's own consultation, for the screen's frame in the renderer, which opens it in the chat
+   * and hands the screen `{ opened }` only (confirm-sheet.ts). The person's own run, asked of the door again first; one that
+   * has no consultation yet opens nothing. Taken at most once per CONFIRM_SHEET_MS per run (a screen calling it in a loop
+   * does not keep taking the person's chat).
+   */
+  async function openConsultation(companyId: string, plugin: Plugin, a: Record<string, unknown>): Promise<PluginBridgeAnswer> {
+    const held = ownRun(companyId, plugin, a.runId)
+    if (held && now() - held.openAskedAt < CONFIRM_SHEET_MS) return answer({ opened: false })
+    const run = await seenRun(companyId, plugin, a.runId, true)
+    if (!run) return refused()
+    if (run.conversationId === null || now() - run.openAskedAt < CONFIRM_SHEET_MS) return answer({ opened: false })
+    run.openAskedAt = now()
+    log.info('[plugin-runs] its consultation was asked for', { run: logId(run.runId) })
+    return answer({ opened: true, consultation: { id: run.conversationId } })
+  }
+
   return {
     /** A screen's run call (the bridge's run handlers); null for an op that is not one. Its arguments read as the contract says. */
     handle(companyId: string, plugin: Plugin, op: string, args: unknown): Promise<PluginBridgeAnswer> | null {
@@ -491,6 +510,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
         case 'runs.answer': return answerAsk(companyId, plugin, a)
         case 'runs.stop': return stop(companyId, plugin, a)
         case 'ui.confirm': return confirmSheet(companyId, plugin, a)
+        case 'runs.open': return openConsultation(companyId, plugin, a)
         default: return null
       }
     },
