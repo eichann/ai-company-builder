@@ -78,9 +78,23 @@ describe('agentBrowser.addSites', () => {
     expect((await settings()).settings).toEqual(before)
   })
 
-  it('a removed site\'s kept 「詳しい設定」 lends nothing: its former helper host may be added', async () => {
+  it('a removed site\'s kept 「詳しい設定」 lends nothing, but comes back with it only by the admin\'s own hand', async () => {
     const now = (await settings()).settings
     expect((await call('PUT', '/agent-browser', { ...now, sites: now.sites.filter((s: Json) => s.host !== SHOP) })).status).toBe(200)
+    // Re-adding the removed site would revive its old login helpers unseen: refused.
+    expect(code(services.agentBrowser.addSites(owner, { sites: [{ host: SHOP, level: 'read' }], expected: fp() }))).toBe('AGENT_BROWSER_SITE_HAS_OLD_SETTING')
     expect(services.agentBrowser.addSites(owner, { sites: [{ host: HELPER, level: 'read' }], expected: fp() })).toMatchObject({ ok: true, value: { changed: true } })
+  })
+
+  it('never above 変えてよい, never a host spelled otherwise than stored, never a site\'s own parts host: refused, nothing written', async () => {
+    const now = (await settings()).settings
+    expect((await call('PUT', '/agent-browser', { ...now, sites: now.sites.map((s: Json) => (s.host === DESK ? { ...s, assetHosts: ['cdn.example.net'] } : s)) })).status).toBe(200)
+    const before = (await settings()).settings
+    for (const sites of [[{ host: 'x.example.org', level: 'delete' as const }], [{ host: 'Apply2.Example.org', level: 'read' as const }], [{ host: 'apply2.example.org.', level: 'read' as const }]]) {
+      expect(code(services.agentBrowser.addSites(owner, { sites, expected: fp() })), JSON.stringify(sites)).toBe('bad-request')
+    }
+    expect(code(services.agentBrowser.addSites(owner, { sites: [{ host: DESK, level: 'delete' }], expected: fp() }))).toBe('bad-request')
+    expect(code(services.agentBrowser.addSites(owner, { sites: [{ host: 'cdn.example.net', level: 'read' }], expected: fp() }))).toBe('AGENT_BROWSER_SITE_LENT')
+    expect((await settings()).settings).toEqual(before)
   })
 })

@@ -236,10 +236,15 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
     /**
      * For 「まとめて整える」 (design memo 12-23 PR 11; a caller inside the server only, owner/admin): add the given hosts at
      * their level, or raise a registered one to it — all of them in one transaction or none. Never lowers, never removes,
-     * never touches another host, its parts or the company's mode (on/off). Refused, nothing written:
+     * never touches another host, its parts or the company's mode (on/off), and never goes above 変えてよい (`write`: 消してよい
+     * is the admin's own choice on the screen). Refused, nothing written:
+     * - a host not written as the setting stores it, or a level above `write`: bad request;
      * - the setting changed since the caller read it (`expected`, `settingsFingerprint`): `AGENT_BROWSER_CHANGED`;
-     * - a new host is one another registered site's 「詳しい設定」 names (parts, scripts, a login helper): registering it
-     *   would take it out of that site's setting (`sitePartsOf`), so it is the admin's to decide there: `AGENT_BROWSER_SITE_LENT`;
+     * - a new host is one another registered site's 「詳しい設定」 names (parts, scripts, a login helper) or one of a site's
+     *   own parts hosts: registering it would take it out of that site's setting (`sitePartsOf`), so it is the admin's to
+     *   decide there: `AGENT_BROWSER_SITE_LENT`;
+     * - a new host still has a 「詳しい設定」 from when it was registered before: adding it would bring that back unseen
+     *   (`sitePartsOf` reads a row again once its host is registered): `AGENT_BROWSER_SITE_HAS_OLD_SETTING`;
      * - the result would not be a valid setting (too many sites…).
      * One history line (`target: company`, before → after, and `run`), as a screen's change. The caller announces the
      * policy (the route does for `update`).
@@ -247,6 +252,7 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
     addSites(member: Member, input: { sites: ReadonlyArray<{ host: string; level: BrowserOperationLevel }>; expected: string; run?: string }): Outcome<{ changed: boolean }> {
       const allowed = requireFullAccess(member, AGENT_BROWSER_FORBIDDEN)
       if (!allowed.ok) return allowed
+      if (input.run !== undefined && (typeof input.run !== 'string' || input.run.length === 0 || input.run.length > 100)) return refuse('bad-request', 'run is a short id')
       return deps.transactions.run((): Outcome<{ changed: boolean }> => {
         const before = settingsOf(member.companyId).settings
         if (settingsFingerprint(before) !== input.expected) return refuse('conflict', 'ブラウザ操作の設定が変わりました。画面を開き直してください', { code: 'AGENT_BROWSER_CHANGED' })
@@ -255,14 +261,16 @@ export function createAgentBrowserService(deps: AgentBrowserDeps) {
         const fresh: string[] = []
         for (const want of input.sites) {
           const host = normalizeBrowserHost(want.host)
-          if (!host || host !== want.host || !BROWSER_OPERATION_LEVELS.includes(want.level)) return refuse('bad-request', 'site host or level is not valid')
+          if (!host || host !== want.host || (want.level !== 'read' && want.level !== 'write')) return refuse('bad-request', 'site host or level is not valid (read or write)')
           const found = sites.find(s => s.host === host)
           if (!found) { sites.push({ host, level: want.level, assetHosts: [] }); fresh.push(host) }
           else if (rank(want.level) > rank(found.level)) found.level = want.level
         }
         // Only the 「詳しい設定」 of sites registered once this applies (a removed site's row is kept, unused: `sitePartsOf`).
         const registered = new Set(sites.map(s => s.host))
-        const named = new Set(agentBrowser.siteParts(member.companyId).filter(r => registered.has(r.host)).flatMap(r => partsHostsOf(r.parts)))
+        const stored = agentBrowser.siteParts(member.companyId)
+        const named = new Set([...stored.filter(r => registered.has(r.host)).flatMap(r => partsHostsOf(r.parts)), ...before.sites.flatMap(s => s.assetHosts)])
+        if (fresh.some(h => stored.some(r => r.host === h))) return refuse('conflict', '前に登録した時の「詳しい設定」が残っているサイトです。ブラウザ操作の設定で確かめてから登録してください', { code: 'AGENT_BROWSER_SITE_HAS_OLD_SETTING' })
         const lent = fresh.filter(h => named.has(h))
         if (lent.length > 0) return refuse('conflict', 'ほかのサイトの「詳しい設定」で使っているサイトです。そちらの設定で決めてください', { code: 'AGENT_BROWSER_SITE_LENT' })
         const parsed = parseBrowserOperationSettings({ mode: before.mode, sites })
