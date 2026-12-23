@@ -182,7 +182,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
   /** Would the member see a record the plugin made in `folder` now? Its folder **and** the plugin's audience. */
   function newRecordReadable(member: Member, pluginId: string, folder: string): boolean {
     const handle = companyData.forCompany(member.companyId)
-    return recordReader(member, handle.scopes.listWithRules()).record({ id: '', type: '', scopeId: null, path: null, folder, personalOwner: null, members: null, audience: pluginAudience(handle, pluginId) })
+    return recordReader(member, handle.scopes.listWithRules()).record({ id: '', type: '', scopeId: null, path: null, folder, personalOwner: null, members: null, audience: pluginAudience(handle, pluginId), typeAudience: null })
   }
 
   function valuesOf(companyId: string, recordId: string): { version: number; fields: Record<string, LedgerValue> } {

@@ -76,7 +76,14 @@ const writeResult = (value: unknown) => {
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
   fs.renameSync(`${file}.tmp`, file)
 }
+/**
+ * The first failure is the one told: on the harness's own time limit the app quits, and whatever was still running then
+ * fails with its window gone — that later error must not hide the time limit (main's macOS CI, 2026-12-23).
+ */
+let failed = false
 const fail = (error: unknown) => {
+  if (failed) return
+  failed = true
   writeResult({ error: error instanceof Error ? error.stack : String(error) })
   app.exit(1)
 }

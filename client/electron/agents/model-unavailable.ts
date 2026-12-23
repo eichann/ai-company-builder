@@ -1,6 +1,6 @@
 /**
- * A Claude turn whose model the member's account cannot use (Opus 5.6 needs 30-day data retention; a model may not have
- * reached an account yet): the member reads which model to choose, never the CLI's English. Wrapped around the connection
+ * A turn whose model the member's account or API key cannot use (Opus 5.6 needs 30-day data retention; a model may not
+ * have reached an account yet, or is retired): the member reads what to choose, never the provider's English. Wrapped around the connection
  * (agents/registry.ts), so nothing else in the chat knows of it.
  */
 import { wrapLanguageModel } from 'ai'
@@ -12,11 +12,11 @@ const CLAUDE = AGENTS['claude-code']
 /** The CLI's line for a 404 on the model (measured on 2.1.304, 2.1.347 and 2.1.357), also written as the reply's text. */
 const MODEL_LINE = "There's an issue with the selected model ("
 /** …and the API's sentence for an organisation that keeps no data (`API Error: 400 …`, passed on as it is). */
-const RETENTION_RE = /API Error: 400\b.*must have data retention enabled/is
+const RETENTION_RE = /must have data retention enabled/i
 
 export function isClaudeModelUnavailable(error: unknown): boolean {
   const text = (error as { message?: unknown } | undefined)?.message
-  return typeof text === 'string' && (text.startsWith(MODEL_LINE) || RETENTION_RE.test(text))
+  return typeof text === 'string' && (text.startsWith(MODEL_LINE) || (/API Error: 400\b/.test(text) && RETENTION_RE.test(text)))
 }
 
 /** What the member reads; `modelId` is the UI key the turn ran on (none = the chat's default). */
@@ -28,6 +28,21 @@ export function modelUnavailableWords(modelId: string | undefined): string {
   return `いまの Claude のアカウントでは、${used ? `「${used}」` : '選んでいるモデル'}を使えません（会社の Claude の契約や設定によることがあります）。`
     + `入力欄のそばのモデル名を押して、${other ? `「${other}」` : 'ほかのモデル'}を選んでから、もう一度送ってください。`
 }
+
+/** The API key's own chat (the Anthropic API itself): a 404 for the model — a retired one too — or the retention 400. */
+function isApiModelUnavailable(error: unknown): boolean {
+  const { statusCode, message } = (error ?? {}) as { statusCode?: unknown; message?: unknown }
+  return statusCode === 404 || (statusCode === 400 && typeof message === 'string' && RETENTION_RE.test(message))
+}
+
+/** That path has no model to choose: another way to connect, or the person who made the key. */
+export const API_MODEL_UNAVAILABLE_WORDS = 'この API キーでは、相談に使う AI を使えません（Anthropic の契約や設定によることがあります）。'
+  + '「認証設定」で「Claude Max / Pro」など、ほかのつなぎ方を選ぶか、管理者に相談してください。'
+
+/** How one agent's failure is recognised, and what the member reads for it. */
+interface Unavailable { is(error: unknown): boolean; words(modelId: string | undefined): string }
+const CLAUDE_CODE: Unavailable = { is: isClaudeModelUnavailable, words: modelUnavailableWords }
+export const API_KEY_UNAVAILABLE: Unavailable = { is: isApiModelUnavailable, words: () => API_MODEL_UNAVAILABLE_WORDS }
 
 type Part = { type: string; id?: string; delta?: string; error?: unknown }
 
@@ -56,13 +71,13 @@ function plainWords<P extends { type: string }>(toWords: (error: unknown) => unk
   })
 }
 
-export function withModelUnavailableWords(connection: AgentConnection): AgentConnection {
+export function withModelUnavailableWords(connection: AgentConnection, unavailable: Unavailable = CLAUDE_CODE): AgentConnection {
   return {
     ...connection,
     createChatModel(request) {
       const model = connection.createChatModel(request)
       if (typeof model === 'string' || model.specificationVersion !== 'v3') return model
-      const toWords = (error: unknown) => isClaudeModelUnavailable(error) ? new Error(modelUnavailableWords(request.modelId)) : error
+      const toWords = (error: unknown) => unavailable.is(error) ? new Error(unavailable.words(request.modelId)) : error
       return wrapLanguageModel({ model, middleware: {
         specificationVersion: 'v3',
         wrapStream: async ({ doStream }) => {

@@ -6,6 +6,10 @@
  *   GET  /browser-skill-approvals          the company Skills with `browser.yaml`, as the server reads them now
  *   POST /browser-skill-approvals          { skill, declarationHash, files, mode }: approve exactly the version seen
  *   POST /browser-skill-approvals/revoke   { skill }: take the approval back
+ *   GET  /browser-skill-approvals?flow=    a browser flow (`flow.yaml`) as read now, its steps' approvals and its own
+ *   POST /browser-skill-approvals          { flow, flowHash, children }: approve a flow over exactly the steps' approvals seen
+ *   POST /browser-skill-approvals/revoke   { flow }: take a flow's approval back
+ * (flows: services/browser-flows.ts, shared/types/browser-flows.ts; a body naming `flow` is a flow's, else a Skill's)
  */
 import { Hono } from 'hono'
 import { services } from '../composition'
@@ -13,21 +17,25 @@ import { refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const browserSkillsRoute = new Hono()
-const { browserSkills } = services
+const { browserSkills, browserFlows } = services
+/** A body naming a flow (`flow`) is a flow's approval; any other is a Skill's (each service checks its own body exactly). */
+const isFlowBody = (body: unknown): boolean => typeof body === 'object' && body !== null && Object.prototype.hasOwnProperty.call(body, 'flow')
 
 browserSkillsRoute.get('/browser-skill-approvals', companyMember, async (c) => {
-  const r = await browserSkills.list(c.var.member)
+  const flow = c.req.query('flow')
+  const r = flow !== undefined ? await browserFlows.view(c.var.member, flow) : await browserSkills.list(c.var.member)
   if (!r.ok) return refusal(c, r)
   c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: r.value })
 })
 
 browserSkillsRoute.post('/browser-skill-approvals', companyMember, serviceBody, async (c) => {
-  const r = await browserSkills.approve(c.var.member, c.var.body)
+  const r = isFlowBody(c.var.body) ? await browserFlows.approve(c.var.member, c.var.body) : await browserSkills.approve(c.var.member, c.var.body)
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 
 browserSkillsRoute.post('/browser-skill-approvals/revoke', companyMember, serviceBody, (c) => {
-  const r = browserSkills.revoke(c.var.member, c.var.body)
+  const r = isFlowBody(c.var.body) ? browserFlows.revoke(c.var.member, c.var.body) : browserSkills.revoke(c.var.member, c.var.body)
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
+

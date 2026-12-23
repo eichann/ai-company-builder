@@ -375,7 +375,7 @@ export function createPluginService(deps: PluginServiceDeps) {
           repo.addMapping({ pluginId, version: 1, text: found.recommendedMapping, createdAt: at, createdBy: member.userId },
             history(pluginId, 'mapping', member.userId, at, { version: 1, from: 'recommended' }))
         }
-        if (row.enabled && manifest.role === 'business') storeBusinessTypes(companyData, member.companyId, found.pkg.types, at, retiredIn(member.companyId))
+        if (row.enabled && manifest.role === 'business') storeBusinessTypes(companyData, member.companyId, pluginId, found.pkg.types, at, retiredIn(member.companyId))
         return ok('written')
       }))
       if (!written.ok) return written
@@ -393,7 +393,7 @@ export function createPluginService(deps: PluginServiceDeps) {
             if (typeExtensionConflict(member.companyId, found.pkg)) return false
             if (!repo.changeInstall(pluginId, seenOf(seen), { enabled: true }, at, member.userId,
               history(pluginId, 'enable', member.userId, at, { version: seen.version, from: 'install' }))) return false
-            storeBusinessTypes(companyData, member.companyId, found.pkg.types, at, retiredIn(member.companyId))
+            storeBusinessTypes(companyData, member.companyId, pluginId, found.pkg.types, at, retiredIn(member.companyId))
             return true
           }))
           if (turned === true) deps.recordsOn?.(member)
@@ -448,7 +448,7 @@ export function createPluginService(deps: PluginServiceDeps) {
           const result = turnOn(false)
           if (result === 'changed') return pluginChanged()
           // Its types are the company's from now on (owner decision 2026-11-01), import or not.
-          if (result === 'on') storeBusinessTypes(companyData, member.companyId, p.found.pkg.types, at, retiredIn(member.companyId))
+          if (result === 'on') storeBusinessTypes(companyData, member.companyId, pluginId, p.found.pkg.types, at, retiredIn(member.companyId))
           return ok(result)
         }))
         if (!turned.ok) return turned

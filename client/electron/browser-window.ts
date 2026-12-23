@@ -51,6 +51,7 @@ import {
   BROWSE_CLICKED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browseSelectScript,
 } from '../shared/browser-browse-script'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
+import { settlePage } from './features/browser/page-settle'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
 import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
@@ -1113,8 +1114,10 @@ export function createBrowserWindowShell(options: {
         signal.addEventListener('abort', onStop, { once: true })
         const timer = setTimeout(onStop, BROWSER_BROWSE_LIMITS.settleMs)
         try {
+          // A window closed meanwhile throws on the load itself (not only in its promise): that is a load that did not end.
+          const loading = (() => { try { return start() } catch (error) { return Promise.reject(error) } })()
           const ended = await Promise.race([
-            start().then(() => true, () => false),
+            loading.then(() => true, () => false),
             new Promise<false>(resolve => { if (cut.signal.aborted) resolve(false); else cut.signal.addEventListener('abort', () => resolve(false), { once: true }) }),
           ])
           if (!ended && !contents.isDestroyed()) contents.stop()
@@ -1132,18 +1135,11 @@ export function createBrowserWindowShell(options: {
       let actedOnPage = false
       // While the operator has the window (and while it is given back), a page's beforeunload never keeps its document.
       contents.on('will-prevent-unload', event => { if (browsing || actedOnPage) event.preventDefault() })
-      /** After an action: a moment, then until the page stops loading (at most `settleMs`). */
-      const settle = async (signal: AbortSignal, mayNavigate: boolean) => {
-        // A press may start a navigation a little later: give it up to a second to start before reading "done".
-        let started = false
-        const onStart = () => { started = true }
-        contents.once('did-start-loading', onStart)
-        await pause(300, signal)
-        for (let i = 0; mayNavigate && i < 7 && !started && !contents.isLoading() && !signal.aborted; i++) await pause(100, signal)
-        contents.removeListener('did-start-loading', onStart)
-        const until = Date.now() + BROWSER_BROWSE_LIMITS.settleMs
-        while (!signal.aborted && !contents.isDestroyed() && contents.isLoading() && Date.now() < until) await pause(100, signal)
-      }
+      /**
+       * After an action: a moment, then until the page stops loading (at most `settleMs`). A window closed meanwhile is never
+       * asked again (`settlePage`); the caller's `browseReady()` then ends the action as failed.
+       */
+      const settle = (signal: AbortSignal, mayNavigate: boolean) => settlePage(contents, signal, mayNavigate, { pause, settleMs: BROWSER_BROWSE_LIMITS.settleMs })
       /** A write run's held write, sent once through the window's write session (exactly the page's request: step ⑤b). */
       const sendHeld = (request: SessionRequest, steps: BrowserWriteSteps): Promise<BrowserWriteOutcome> => {
         if (closed()) return Promise.resolve({ sent: false, stage: 'prepare' })

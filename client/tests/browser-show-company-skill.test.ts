@@ -134,6 +134,33 @@ test('the card drawn again shows the member\'s own latest request made from this
   assert.deepEqual(await none.companySkill.state(CO, DRAFT), { kind: 'none' })
 })
 
+test('the card drawn again reads the latest 送らない試し of this draft: only what the card shows, only this draft\'s', async () => {
+  const result = (over: Record<string, unknown> = {}) => ({
+    runId: `bf_${'1'.repeat(32)}`, draftId: DRAFT, draftVersion: VERSION, userId: 'u-1', deviceId: 'bd_pc', outcome: 'would_permit', code: null, frame: 1,
+    card: ['件名', '金額'], at: '2026-12-23T01:00:00.000Z', ...over,
+  })
+  const answering = (results: unknown[]) => world({
+    answer: req => (new URL(req.url).pathname.endsWith('/browser-trials')
+      ? json(200, { success: true, data: { results } })
+      : json(200, { success: true, data: { requests: [] } })),
+  })
+  const w = answering([result(), result({ outcome: 'refused', code: 'BROWSER_FRAME_MISMATCH' })])
+  // The newest one, without who, which PC or the run (the card never needs them).
+  assert.deepEqual(await w.companySkill.state(CO, DRAFT), {
+    kind: 'none', trial: { draftId: DRAFT, draftVersion: VERSION, outcome: 'would_permit', code: null, card: ['件名', '金額'] },
+  })
+  const asked = w.seen.map(r => new URL(r.url)).find(u => u.pathname.endsWith('/browser-trials'))
+  assert.equal(asked?.searchParams.get('draft'), DRAFT)
+  // Read and none: null (the card says 「まだ…していません」). Another draft's result, a malformed one, or no answer: left out,
+  // so the card never says 「まだ」 when it cannot tell (Codex review).
+  assert.equal((await answering([]).companySkill.state(CO, DRAFT)).trial, null)
+  for (const results of [[result({ draftId: `bd_${'b'.repeat(32)}` })], [result({ outcome: 'passed' })], [result({ card: ['a\nb'] })]]) {
+    assert.ok(!('trial' in await answering(results).companySkill.state(CO, DRAFT)))
+  }
+  const down = world({ answer: req => (new URL(req.url).pathname.endsWith('/browser-trials') ? new Response('{}', { status: 503 }) : json(200, { success: true, data: { requests: [] } })) })
+  assert.deepEqual(await down.companySkill.state(CO, DRAFT), { kind: 'none' })
+})
+
 test('the press and the state answer only a window showing a consultation of that company', async () => {
   const handlers = new Map<string, (event: IpcInvokeEvent, ...args: unknown[]) => Promise<unknown>>()
   const ipc = { handle: (c: string, h: (event: IpcInvokeEvent, ...args: unknown[]) => Promise<unknown>) => { handlers.set(c, h) }, on() {} } as unknown as IpcRegistrar

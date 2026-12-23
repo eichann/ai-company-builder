@@ -213,7 +213,7 @@ export interface AgentDescriptor<ModelId extends string = string> {
   /** For a member with no saved choice (owner's decision, 2026-10-23). */
   readonly defaultModel?: ModelId
   readonly defaultEffort?: AgentEffort
-  /** What a member whose account cannot use their model is told to choose (electron/agents/claude-model-unavailable.ts). */
+  /** What a member whose account cannot use their model is told to choose (electron/agents/model-unavailable.ts). */
   readonly fallbackModel?: ModelId
   readonly tasks: AgentTaskModels
   readonly capabilities: AgentCapabilities
@@ -435,7 +435,8 @@ const API_KEY: AgentDescriptor = {
   askNames: [],
   models: [],
   tasks: {
-    chat: 'claude-sonnet-4-20250514',
+    // Claude Sonnet 4 was retired on 2026-06-15; Sonnet 5.6 needs no 30-day data retention (Opus 5.6 does).
+    chat: 'claude-sonnet-5-6',
     title: 'claude-haiku-4-5-20251001',
     // Commit messages moved to the newer Haiku with sync's AI messages; voice keeps 4.5.
     commitMessage: 'claude-haiku-5-5',

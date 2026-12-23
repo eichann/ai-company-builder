@@ -2295,8 +2295,10 @@ test('事前テスト: a refusal is said in the member\'s words (never the code)
   assert.deepEqual(t.w.calls.filter(c => c.startsWith('frameTrialCheck')), ['frameTrialCheck 1 /coupons'])
   assert.deepEqual(t.w.site.requests, [])
   const headline = viewNow(t)?.card?.headline ?? ''
-  assert.ok(headline.startsWith('本番なら、ここで止まります：書き込みが、承認された送り先の枠に合いませんでした。'), headline)
+  assert.ok(headline.startsWith('本番なら、ここで止まります：サイトに送ろうとした中身か送り先が、手順に書いてある書き込みと違っていました。'), headline)
   assert.equal(headline.includes('BROWSER_'), false)
+  // And what to do next: the procedure is what must change (the AI can do it).
+  assert.ok(viewNow(t)?.card?.notes.includes('AI に手順を直してもらってから、もう一度試してください。'))
 })
 
 test('事前テスト: a test that ends before any fitting write tells the server how (no write, the login), and the AI hears it stopped', async () => {
@@ -2365,7 +2367,7 @@ test('事前テスト: the window losing its hold while the check is asked is un
   })
   assert.equal(await other.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), TW.forAi.refused)
   assert.equal(other.w.calls.some(c => c.startsWith('frameTrialCheck')), false)
-  assert.ok((viewNow(other)?.card?.headline ?? '').includes('作業を始めたときと違いました'))
+  assert.ok((viewNow(other)?.card?.headline ?? '').includes('試しを始めたときと違うか'))
   assert.deepEqual(other.w.site.requests, [])
 })
 
@@ -2399,7 +2401,7 @@ test('事前テスト: how a test that reached no write is told — its own stop
   assert.equal(trialStopOf({ kind: 'end', end: { kind: 'stopped', why: 'context-changed' } }, false), null)
   assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'need-login' } }, false), 'need-login')
   assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'blocked' } }, false), 'no-write')
-  assert.ok(workTrialCard({ outcome: 'stopped', code: 'no-answer', card: null }, 'POST /coupons').headline.includes('答えを受け取れませんでした'))
+  assert.ok(workTrialCard({ outcome: 'stopped', code: 'no-answer', card: null }, 'POST /coupons').headline.includes('答えが返ってきませんでした'))
 })
 
 test('事前テスト: a test\'s stopped card goes on only as a test — the AI naming it without trial gets fixed words and nothing starts, so nothing can be written; with trial it goes on as a test', async () => {

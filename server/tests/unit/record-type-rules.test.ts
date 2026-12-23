@@ -56,7 +56,7 @@ const alice: Member = { companyId: CO, userId: 'u-alice', role: 'member' }
 const PERSON = { kind: 'human' as const }
 const AI = { kind: 'ai' as const, source: 'claude' }
 const records = () => source.forCompany(CO).records
-const store = (def: TypeDefinition) => storeBusinessTypes(source, CO, { deal: def }, TS)
+const store = (def: TypeDefinition) => storeBusinessTypes(source, CO, 'plugin-test', { deal: def }, TS)
 const now = (id: string) => { const s = records().states([id])[0]; return { version: s.version, fields: JSON.parse(s.fields) as Record<string, unknown> } }
 const entries = (id: string) => records().ledger(id).length
 const make = (fields: Record<string, unknown>) => engine.create(alice, PERSON, { type: 'deal', title: '見本の案件', fields })

@@ -6,8 +6,10 @@
  * Guards (each mutation-checked):
  * - the scan: a first reading after the acceptance, of a meeting the responsible person reads, linked to exactly one open record
  *   of the step's type they read too, makes one occurrence pinning that record and the meeting; a second pass makes nothing more;
- * - none or more than one such record (a closed one does not count): an occurrence written skipped `STEP_ABOUT_UNCLEAR`, told
- *   once to the responsible person alone;
+ * - more than one such record: an occurrence written skipped `STEP_ABOUT_UNCLEAR`, told once to the responsible person alone;
+ * - none yet (or only a closed one): nothing written, nobody told — it waits for the person's まとまり answer (owner decision
+ *   2026-12-23); that answer after the reading starts it, at most once per meeting (relinked, or two answers before a scan);
+ *   an answer for a meeting read before the acceptance starts nothing;
  * - a meeting they do not read: nothing made, nobody told; a record they do not read: nothing made;
  * - the step unable to run now (`timedSteps.stepNow`): nothing made; a reading before the acceptance: nothing made;
  * - the day's limit: nothing beyond it, its one notice;
@@ -123,6 +125,14 @@ async function read(meetingId: string, by = alice()): Promise<void> {
   ok(await services.recordEngine.act(by, AI, meetingId, 'start_reading', { expectedVersion: versionOf(meetingId) }))
   ok(await services.recordEngine.act(by, AI, meetingId, 'finish_reading', { expectedVersion: versionOf(meetingId), args: { summary_text: '次は見積もり' } }))
 }
+/** The person's まとまり answer, as `minutes.linkBundle` writes it: a `link_bundle` row that keeps the meeting's state. */
+function answer(meetingId: string, bundleId: string): void {
+  const r = writer.transition(CO, {
+    recordId: meetingId, action: 'link_bundle', expectedVersion: versionOf(meetingId), to: null,
+    links: { bundle: [bundleId], counterpart: [] }, actor: { id: ALICE, kind: 'human' },
+  } as Json)
+  if (!r.ok) throw new Error(r.reason)
+}
 const occurrences = (job: string) => db.prepare('SELECT id, state, outcome_code, event_record_id, event_meeting_id, job_id, job_version FROM ai_job_occurrences WHERE company_id = ? AND job_id = ? ORDER BY created_at').all(CO, job) as Json[]
 const notices = (kind: string) => db.prepare('SELECT user_id FROM notifications WHERE company_id = ? AND kind = ?').all(CO, kind) as Json[]
 const handle = () => companyData.forCompany(CO)
@@ -160,18 +170,68 @@ describe('the scan', () => {
     expect(occurrences(job)).toHaveLength(1)
   })
 
-  it('none, two, or only a closed one: written skipped as unclear and told once to her alone', async () => {
+  it('two open ones: written skipped as unclear and told once to her alone', async () => {
+    const job = await running()
+    const m = meeting([(await project()), (await project())])
+    await read(m)
+    tick()
+    tick()
+    expect(occurrences(job).map(o => [o.state, o.outcome_code, o.event_record_id])).toEqual([['skipped', 'STEP_ABOUT_UNCLEAR', m]])
+    expect(notices('job_skipped')).toEqual([{ user_id: ALICE }])
+    // Answered afterwards: still once per meeting.
+    answer(m, (await project()))
+    tick()
+    expect(occurrences(job)).toHaveLength(1)
+    // Said in its own words, not as an absence.
+    expect(jobOccurrenceText('job_skipped', { name: '打ち合わせの反映', dueSlot: '2026-12-23T10:00', outcomeCode: 'STEP_ABOUT_UNCLEAR' })).toMatch(/1つに決まらなかった/)
+  })
+
+  it('none yet, or only a closed one: nothing written, nobody told — it waits', async () => {
     const job = await running()
     const closed = (await project())
     db.prepare("UPDATE record_state SET state = 'done' WHERE company_id = ? AND record_id = ?").run(CO, closed)
-    const cases = [meeting([]), meeting([(await project()), (await project())]), meeting([closed])]
-    for (const m of cases) await read(m)
+    for (const m of [meeting([]), meeting([closed])]) await read(m)
+    tick()
+    expect(occurrences(job)).toEqual([])
+    expect(notices('job_skipped')).toEqual([])
+  })
+
+  it('her まとまり answer after the reading starts it once, pinning that record; a later answer makes nothing more', async () => {
+    const job = await running()
+    const m = meeting([])
+    await read(m)
+    tick()
+    const p = (await project())
+    answer(m, p)
+    tick()
+    expect(occurrences(job)).toEqual([expect.objectContaining({ state: 'due', event_record_id: p, event_meeting_id: m })])
+    // Linked to another, or the same again: the step already had its one occurrence for this meeting.
+    answer(m, (await project()))
+    answer(m, p)
     tick()
     tick()
-    expect(occurrences(job).map(o => [o.state, o.outcome_code, o.event_record_id])).toEqual(cases.map(m => ['skipped', 'STEP_ABOUT_UNCLEAR', m]))
-    expect(notices('job_skipped')).toEqual(cases.map(() => ({ user_id: ALICE })))
-    // Said in its own words, not as an absence.
-    expect(jobOccurrenceText('job_skipped', { name: '打ち合わせの反映', dueSlot: '2026-12-23T10:00', outcomeCode: 'STEP_ABOUT_UNCLEAR' })).toMatch(/1つに決まらなかった/)
+    expect(occurrences(job)).toHaveLength(1)
+  })
+
+  it('two answers before one scan: one occurrence, for the one it is linked to then', async () => {
+    const job = await running()
+    const m = meeting([])
+    await read(m)
+    const first = (await project())
+    const second = (await project())
+    answer(m, first)
+    answer(m, second)
+    tick()
+    expect(occurrences(job).map(o => [o.state, o.event_record_id])).toEqual([['due', second]])
+  })
+
+  it('an answer for a meeting read before the acceptance starts nothing', async () => {
+    const m = meeting([])
+    await read(m)
+    const job = await running()
+    answer(m, (await project()))
+    tick()
+    expect(occurrences(job)).toEqual([])
   })
 
   it('a meeting she does not read: nothing made, nobody told; a record she does not read: nothing made', async () => {

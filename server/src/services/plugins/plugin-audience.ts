@@ -141,7 +141,7 @@ export function createPluginAudienceService(deps: PluginAudienceDeps) {
       if (!named.has(m.userId) || FULL_ACCESS_ROLES.has(m.role)) return []
       // A question about folders only (no record is shown): the place's rule.
       const reader = recordReader({ companyId: handle.companyId, ...m }, scopes, BY_PLACE)
-      const not = folders.filter(folder => !reader.record({ id: '', type: '', scopeId: null, path: null, folder, personalOwner: null, members: null, audience: null }))
+      const not = folders.filter(folder => !reader.record({ id: '', type: '', scopeId: null, path: null, folder, personalOwner: null, members: null, audience: null, typeAudience: null }))
       return not.length > 0 ? [{ userId: m.userId, folders: not }] : []
     })
   }

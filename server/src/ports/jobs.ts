@@ -330,6 +330,10 @@ export interface JobRepository {
    * number in (`afterSeq`, `upToSeq`], in delivery order, at most `limit` (indexed by the state they went into).
    */
   ledgerInto(type: string, toState: string, afterSeq: number, upToSeq: number, limit: number): LedgerEventRow[]
+  /** The company's ledger rows of `action` on records of `type` that stayed in `state` (`RecordLedgerReader.actionsIn`). */
+  ledgerActionsIn(type: string, state: string, action: string, afterSeq: number, upToSeq: number, limit: number): LedgerEventRow[]
+  /** Whether the job has any occurrence, in any state, made for this meeting (a step started by its minutes runs once per meeting). */
+  hasMeetingOccurrence(jobId: string, meetingId: string): boolean
   /**
    * The delivery number of the record's first ledger row into `state` (a real change), or of its first row when `state` is
    * null (its making): `{ seq }` — `seq` null when that row has none (written before delivery numbers) —, or null: no such row.

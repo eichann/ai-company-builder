@@ -111,7 +111,7 @@ export const AREAS = {
     label: 'ブラウザ操作',
     files: ['agent-browser', 'browser-blocked-hosts', 'browser-devices', 'browser-frames', 'browser-requests', 'browser-line-steps', 'browser-lines',
       'browser-plans', 'browser-recordings', 'browser-runs', 'browser-site-grants', 'browser-skill-drafts', 'browser-skill-requests',
-      'browser-skills'],
+      'browser-skills', 'browser-flows'],
   },
   operations: {
     label: '業務の操作の口',

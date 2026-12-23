@@ -41,7 +41,7 @@ import { CHAIN_STOP_REMINDED, companyNow } from './notifications'
 import { recordReader } from './record-access'
 import { currentTypes } from './record-index'
 import { isStepEventDefinition, openAboutRecordsOf, stepEventShown } from './job-step-events'
-import { MEETING_TYPE } from '../../shared/core/minutes'
+import { MEETING_BUNDLE_LINKED_ACTION, MEETING_TYPE } from '../../shared/core/minutes'
 import { isSetWatchDefinition, meetingFirstReadEvent, setGuardRefusal, setOccurrenceShown, setWatchEvent, setWatchKindKnown, setWatchMarkKey, setWatchMarked, setWatchReviewKeyToo, setWatchRowsOf, type MinutesReviewId } from './job-set-watch'
 import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
 import type { Role } from '../../shared/core/roles'
@@ -486,12 +486,18 @@ export function createJobEvents(deps: JobEventDeps) {
    * transaction: the company's meetings that went into `read` after its cursor (by delivery number, at most
    * `EVENT_ROWS_PER_TICK`); for each first reading (`meetingFirstReadEvent`, as the set watch's second line) that came after its
    * acceptance and outside a pause's gap, and that the responsible person reads: the one open record of the step's type the
-   * meeting is linked to (`aboutRecordOf`) — when there is none or more than one, an occurrence is written already skipped
+   * meeting is linked to (`aboutRecordOf`) — when there is more than one, an occurrence is written already skipped
    * (`STEP_ABOUT_UNCLEAR`, told once to the responsible person alone: no count, no record's name); else, while the person also
    * reads that record and the day's limit allows, its occurrence (`ev:<seq>`, the record and the meeting pinned). Its time to
-   * run counts from the reading (24 hours by default); one read longer ago than that is not made. One occurrence per reading
-   * (`UNIQUE (company, job, event_seq)`), the notice in the same transaction as the occurrence and the cursor's move: a second
-   * pass or another clock makes and tells nothing twice.
+   * run counts from the reading (24 hours by default); one read longer ago than that is not made.
+   *
+   * None linked yet (owner decision 2026-12-23): nothing is written and nobody is told — the meeting waits, and the person
+   * sees why in the question they already get (「どのまとまりの会議ですか？」). Their answer (`link_bundle` on the read meeting, a
+   * row that stays in `read`) is read by the same scan, in delivery order with the readings: for a meeting whose first reading
+   * counted (after the acceptance's boundary, outside a gap), the open records it is linked to then decide as above, the time to
+   * run counted from the answer. A step runs at most once per meeting (`hasMeetingOccurrence`, whatever became of the first:
+   * a link removed and made again, or two answers, make nothing more). The occurrence, its notice and the cursor's move are one
+   * transaction (`UNIQUE (company, job, event_seq)` besides): a second pass or another clock makes and tells nothing twice.
    */
   function scanStepEventJob(handle: CompanyData, job: JobRow, stopped: boolean, t: { nowMs: number; stamp: string; zone: string; day: string }, told: Set<string>): number {
     const version = handle.jobs.version(job.id, job.approvedVersion as number)
@@ -505,7 +511,12 @@ export function createJobEvents(deps: JobEventDeps) {
     return transactions.run((): number => {
       const newest = handle.jobs.ledgerSeqNow()
       if (newest <= at.seen) return 0
-      const rows = handle.jobs.ledgerInto(MEETING_TYPE, 'read', at.seen, newest, EVENT_ROWS_PER_TICK)
+      const readings = handle.jobs.ledgerInto(MEETING_TYPE, 'read', at.seen, newest, EVENT_ROWS_PER_TICK)
+      const answers = handle.jobs.ledgerActionsIn(MEETING_TYPE, 'read', MEETING_BUNDLE_LINKED_ACTION, at.seen, newest, EVENT_ROWS_PER_TICK)
+      // Both in delivery order: a full list may have more after its last row, so this tick reads neither past it.
+      const lastOf = (list: typeof readings) => list.length >= EVENT_ROWS_PER_TICK ? list[list.length - 1].seq : newest
+      const upTo = Math.min(lastOf(readings), lastOf(answers))
+      const rows = [...readings, ...answers].filter(r => r.seq <= upTo).sort((a, b) => a.seq - b.seq)
       const gaps = handle.jobs.eventGaps(job.id)
       const inGap = (seq: number) => gaps.some(g => seq > g.from && (g.until === null || seq <= g.until))
       let today = handle.jobs.eventOccurrencesOn(job.id, t.day)
@@ -513,8 +524,10 @@ export function createJobEvents(deps: JobEventDeps) {
       for (const row of rows) {
         // Only a reading after this consent was accepted (its cursor started there), never one inside a pause's gap (③).
         if (inGap(row.seq)) continue
-        const event = meetingFirstReadEvent(handle, row)
+        const event = row.action === MEETING_BUNDLE_LINKED_ACTION ? answeredAfterReading(handle, row, at.setBoundary, inGap) : meetingFirstReadEvent(handle, row)
         if (!event || !responsible) continue
+        // Once per meeting: whatever its first occurrence became, a later answer (or an answer read with its reading) makes nothing.
+        if (handle.jobs.hasMeetingOccurrence(job.id, event.meetingId)) continue
         // The step may not run now (its plugin off or stopped, its procedure not the accepted one): this reading makes nothing.
         if (!deps.timedSteps?.stepNow(handle.companyId, definition)) continue
         // 「使う記録」 (F20): the responsible person's meetings start nothing of theirs unless the company requires the job.
@@ -527,6 +540,8 @@ export function createJobEvents(deps: JobEventDeps) {
         // One of them they do not read: nothing made, nobody told — whether it ran, or was unclear, never depends on a record
         // hidden from them (independent review L1: an 「unclear」 notice would say a hidden one is linked).
         if (open.some(id => !stepEventShown(handle, responsible, id, event.meetingId))) continue
+        // None linked yet: it waits for the person's answer to the question they already get (nothing written, nobody told).
+        if (open.length === 0) continue
         const recordId = open.length === 1 ? open[0] : null
         const base = (id: string) => ({
           id, jobId: job.id, jobVersion: version.version, dueSlot: eventDueSlot(row.seq), timeZone: t.zone,
@@ -561,6 +576,19 @@ export function createJobEvents(deps: JobEventDeps) {
       if (!handle.jobs.moveEventCursor(job.id, at.seen, to, t.stamp)) throw new CursorMoved()
       return n
     })
+  }
+
+  /**
+   * The meeting a まとまり answer (`link_bundle`, staying in `read`) starts, or null: its first reading must itself have counted
+   * for this job — after the boundary its acceptance set, outside a pause's gap, the reader AI's (`meetingFirstReadEvent`) — and
+   * come before the answer. A meeting read before the acceptance stays out, as its reading did.
+   */
+  function answeredAfterReading(handle: CompanyData, row: LedgerEventRow, boundary: number | null, inGap: (seq: number) => boolean): { meetingId: string } | null {
+    if (boundary === null) return null
+    const first = handle.jobs.firstLedgerSeq(row.recordId, 'read')?.seq ?? null
+    if (first === null || first <= boundary || first >= row.seq || inGap(first)) return null
+    const reading = handle.jobs.ledgerInto(MEETING_TYPE, 'read', first - 1, first, 1)[0]
+    return reading && reading.recordId === row.recordId ? meetingFirstReadEvent(handle, reading) : null
   }
 
   /** 「始めませんでした」 (`STEP_ABOUT_UNCLEAR`): to the responsible person alone, once per occurrence (its words built when read). */
