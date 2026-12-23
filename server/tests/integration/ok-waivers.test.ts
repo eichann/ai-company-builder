@@ -161,6 +161,9 @@ describe('「OK を省く」: asked after enough OKs, given within authority, ju
       clock: { now: () => new Date(now).toISOString(), nowMs: () => now } as Json,
       givesOkOn: (m: Json, recordId: string, by: string) => services.recordEngine.givesOkOn(m, recordId, by),
       typeOwner: (companyId: string, type: string) => services.plugins.typeOwner(companyId, type),
+      okRowOf: (m: Json, recordId: string, fields: string[]) => services.recordEngine.okRowOf(m, recordId, fields),
+      roleOf: (companyId: string, userId: string) => (db.prepare('SELECT role FROM memberships WHERE company_id = ? AND user_id = ?').get(companyId, userId) as Json)?.role ?? null,
+      pluginLabel: () => '営業の流れ',
     })
   })
 
@@ -296,5 +299,117 @@ describe('「OK を省く」: asked after enough OKs, given within authority, ju
     expect(waivers.ask(manager, 'deal', 'discount_ok')).toBeNull()
     now += 31 * DAY
     expect(waivers.ask(manager, 'deal', 'discount_ok')).not.toBeNull()
+  })
+})
+
+describe('「OK を省く」 ②: asked after the OK, taken back by its giver, stopped by itself, told once a day', () => {
+  // The app's service (the real clock): the past OKs above are weeks old by now.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let okw: any
+  const notices = (userId: string) => db.prepare("SELECT dedupe_key FROM notifications WHERE company_id = ? AND user_id = ? AND kind = 'ok_waiver' ORDER BY dedupe_key").all(CO, userId).map((r: Json) => r.dedupe_key) as string[]
+  const undo = (m: Json, id: string, version: number) => services.recordEngine.undo(m, { kind: 'human' }, id, { version, expectedVersion: stateOf(id).version })
+  const liveOf = () => db.prepare("SELECT id, end_reason FROM ok_waivers WHERE company_id = ? AND granted_by = ? ORDER BY granted_at DESC, rowid DESC LIMIT 1").get(CO, manager.userId) as Json
+  const grantNow = () => okw.grantBody(manager, { type: 'deal', rule: 'discount_ok', range: [{ field: 'discount', op: 'lte', value: 18 }], perDay: 3, how: 'card' })
+
+  beforeAll(() => {
+    okw = services.okWaivers
+    db.prepare('DELETE FROM ok_waiver_declines WHERE company_id = ?').run(CO)
+    db.prepare('DELETE FROM ok_waiver_uses WHERE company_id = ?').run(CO)
+  })
+
+  it('right after an OK of the rule, the approve is followed by the card: the facts and the widest the declaration allows', async () => {
+    const deal = makeDeal('カードの案件')
+    const approval = asked(await ask(deal, 17))
+    expect((await approve(manager, approval)).ok).toBe(true)
+    const card = okw.askAfterApproval(manager, approval)
+    expect(card).toMatchObject({ type: 'deal', typeLabel: expect.any(String), rule: 'discount_ok', range: [{ field: 'discount', op: 'lte', value: 18 }],
+      upTo: [{ field: 'discount', op: 'lte', value: 25 }], perDayMax: 3, fields: [{ field: 'discount', label: '割引', kind: 'number' }] })
+    expect(card.count).toBeGreaterThanOrEqual(8)
+    // Someone who does not give this OK is never asked, even about an approval they can name.
+    expect(okw.askAfterApproval(other, approval)).toBeNull()
+  })
+
+  it('the giver takes back a write that skipped their OK; anyone else may not; two taken back in a week stop it, and its giver is told once', async () => {
+    expect(grantNow().ok).toBe(true)
+    const w = liveOf()
+    const a = makeDeal('戻す案件A')
+    expect((await actDiscount(seller, a, 16)).ok).toBe(true)
+    const va = stateOf(a).version
+    // Neither the actor's colleague nor anyone without the OK may take it back for them.
+    expect(await undo(other, a, va)).toMatchObject({ ok: false, body: { code: 'NOT_ALLOWED' } })
+    expect((await undo(manager, a, va)).ok).toBe(true)
+    expect(stateOf(a).fields.discount ?? null).toBeNull()
+    expect(db.prepare('SELECT undone_by FROM ok_waiver_uses WHERE company_id = ? AND record_id = ? AND record_version = ?').get(CO, a, va)).toEqual({ undone_by: manager.userId })
+    // A write of theirs that skipped nothing is not theirs to take back.
+    const plain = makeDeal('省いていない案件')
+    expect((await actDiscount(seller, plain, 10)).ok).toBe(true)
+    expect(await undo(manager, plain, stateOf(plain).version)).toMatchObject({ ok: false, body: { code: 'NOT_ALLOWED' } })
+    expect(liveOf()).toMatchObject({ id: w.id, end_reason: null })
+
+    const b = makeDeal('戻す案件B')
+    expect((await actDiscount(seller, b, 17)).ok).toBe(true)
+    expect((await undo(manager, b, stateOf(b).version)).ok).toBe(true)
+    expect(liveOf()).toMatchObject({ id: w.id, end_reason: 'undone_twice' })
+    // Stopped: the next write inside the range needs the OK again.
+    const c = makeDeal('止まった後')
+    expect(await actDiscount(seller, c, 16)).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+
+    okw.sweep(CO)
+    okw.sweep(CO)
+    expect(notices(manager.userId).filter(k => k.startsWith('ok_waiver:stopped:'))).toEqual([`ok_waiver:stopped:${w.id}`])
+    expect(notices(seller.userId)).toEqual([])
+    expect(okw.noticeText(manager, `ok_waiver:stopped:${w.id}`)).toContain('7日の間に2件元に戻したので、OK を省くのをやめました')
+    expect(okw.noticeText(other, `ok_waiver:stopped:${w.id}`)).toBeNull()
+    // The member's notices show it in those words (built when read).
+    const listed = services.notifications.list(manager)
+    expect(listed.value.items.find((i: Json) => i.kind === 'ok_waiver')?.text).toContain('OK を省くのをやめました')
+  })
+
+  it('the previous day\'s digest goes to the giver once, counting only records they read now', async () => {
+    const { companyDayOf } = await import('../../shared/core/company-day')
+    const yesterday = companyDayOf(new Date(Date.now() - DAY).toISOString(), 'Asia/Tokyo') as string
+    const w = liveOf()
+    const d = makeDeal('昨日の案件')
+    db.prepare(`INSERT INTO ok_waiver_uses (company_id, waiver_id, type, rule, granted_by, record_id, record_version, day, at) VALUES (?, ?, 'deal', 'discount_ok', ?, ?, 1, ?, ?)`)
+      .run(CO, w.id, manager.userId, d, yesterday, ts())
+    okw.sweep(CO)
+    okw.sweep(CO)
+    expect(notices(manager.userId).filter(k => k.startsWith('ok_waiver:digest:'))).toEqual([`ok_waiver:digest:${yesterday}`])
+    expect(okw.noticeText(manager, `ok_waiver:digest:${yesterday}`)).toMatch(/OK を省いて決まった.+：1件/)
+    // Its record made owner-only: no longer counted, and the notice is not shown.
+    db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(seller.userId, CO, d)
+    expect(okw.noticeText(manager, `ok_waiver:digest:${yesterday}`)).toBeNull()
+  })
+
+  it('the list: the giver sees theirs with the writes they read; an owner sees every one in force and may stop them all; nobody else', async () => {
+    expect(grantNow().ok).toBe(true)
+    const w = liveOf()
+    const e = makeDeal('一覧の案件')
+    expect((await actDiscount(seller, e, 16)).ok).toBe(true)
+    const mine = okw.list(manager).value
+    expect(mine.mayStopAll).toBe(false)
+    expect(mine.waivers.find((x: Json) => x.id === w.id)).toMatchObject({ mine: true, say: expect.any(String), uses: [expect.objectContaining({ recordId: e, undone: false })] })
+    expect(okw.list(other).value.waivers).toEqual([])
+    expect(okw.list(owner).value.waivers.map((x: Json) => x.id)).toContain(w.id)
+    // Narrowed from the list: only narrower, never wider.
+    expect(okw.grantBody(manager, { type: 'deal', rule: 'discount_ok', range: [{ field: 'discount', op: 'lte', value: 20 }], perDay: 3, how: 'list' }))
+      .toMatchObject({ ok: false, body: { code: 'OK_WAIVER_OUT_OF_RANGE' } })
+    expect(okw.grantBody(manager, { type: 'deal', rule: 'discount_ok', range: [{ field: 'discount', op: 'lte', value: 17 }], perDay: 2, how: 'list' }).ok).toBe(true)
+    expect(okw.stopAll(manager)).toMatchObject({ ok: false })
+    expect(okw.stopAll(owner)).toMatchObject({ ok: true, value: { ended: 1 } })
+    expect(liveOf().end_reason).toBe('all_stopped')
+  })
+
+  it('a waiver whose rule changed ends by the clock, and its giver is told in the plugin\'s words', async () => {
+    db.prepare('DELETE FROM ok_waiver_declines WHERE company_id = ?').run(CO)
+    expect(grantNow().ok).toBe(true)
+    const w = liveOf()
+    db.exec('DROP TRIGGER ok_waivers_fixed')
+    db.prepare('UPDATE ok_waivers SET rule_hash = ? WHERE id = ?').run('sha256:other', w.id)
+    const { migrateOkWaivers } = await import('../../src/db/schema/ok-waivers')
+    migrateOkWaivers(db)
+    okw.sweep(CO)
+    expect(liveOf()).toMatchObject({ id: w.id, end_reason: 'rule_changed' })
+    expect(okw.noticeText(manager, `ok_waiver:stopped:${w.id}`)).toMatch(/業務「.+」が新しくなったので、OK を省くのをやめました/)
   })
 })

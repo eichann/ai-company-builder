@@ -17,6 +17,14 @@
  *   POST /approval-batches/:key/approve     { items: [{ id, hash }], reason }   each item through the one approve above
  *   POST /approval-batches/:key/send-back   { ids, reason }                     each item through the one send-back above
  *
+ * 「OK を省く」 (services/ok-waivers.ts; design 「承認から自動へ」 12/23): a person's own acts on ACB's screen, never the AI's
+ * token, a plugin's screen or a key. An approve of a type rule's OK carries `okWaiver` when the past OKs ask now.
+ *   GET  /ok-waivers                                   「OK を省いている決まり」 (their own; an owner / admin: every one in force)
+ *   POST /ok-waivers               { type, rule, range, perDay, how }   ［次から OK を省く］ (how: card) / narrowed in the list (list)
+ *   POST /ok-waivers/decline       { type, rule }      ［今のままにする］
+ *   POST /ok-waivers/:waiverId/end                     ［毎回 OK に戻す］ (its giver, or an owner / admin)
+ *   POST /ok-waivers/stop-all                          an owner / admin: every waiver of the company ends
+ *
  * A request the member may not read (another company's, or not theirs to
  * see) is the same 404 as one that does not exist. A Skill asked to be shared is offered only to an app that
  * says it shows its card (`X-ACB-Approval-Kinds: skill-share`), and the plain approve refuses it
@@ -29,7 +37,7 @@ import { companyMember, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const approvalsRoute = new Hono()
-const { approvals, approvalBatches } = services
+const { approvals, approvalBatches, okWaivers } = services
 
 approvalsRoute.get('/approvals', companyMember, async (c) => {
   const member = c.var.member
@@ -43,8 +51,19 @@ approvalsRoute.get('/approvals/:approvalId', companyMember, async (c) => {
 
 approvalsRoute.post('/approvals/:approvalId/approve', companyMember, serviceBody, async (c) => {
   const member = c.var.member
-  return answerNoStore(c, await approvals.approve(member, c.req.param('approvalId'), c.var.body))
+  // Right after their OK: whether to ask about skipping it from now on (built from approvals they gave, never from a trial).
+  return answerNoStore(c, okWaivers.afterApprove(member, await approvals.approve(member, c.req.param('approvalId'), c.var.body)))
 })
+
+approvalsRoute.get('/ok-waivers', companyMember, (c) => answerNoStore(c, okWaivers.list(c.var.member)))
+
+approvalsRoute.post('/ok-waivers', companyMember, serviceBody, (c) => answerNoStore(c, okWaivers.grantBody(c.var.member, c.var.body)))
+
+approvalsRoute.post('/ok-waivers/decline', companyMember, serviceBody, (c) => answerNoStore(c, okWaivers.declineBody(c.var.member, c.var.body)))
+
+approvalsRoute.post('/ok-waivers/stop-all', companyMember, (c) => answerNoStore(c, okWaivers.stopAll(c.var.member)))
+
+approvalsRoute.post('/ok-waivers/:waiverId/end', companyMember, (c) => answerNoStore(c, okWaivers.end(c.var.member, c.req.param('waiverId'))))
 
 approvalsRoute.post('/approvals/:approvalId/send-back', companyMember, serviceBody, async (c) => {
   const member = c.var.member

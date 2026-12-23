@@ -54,4 +54,20 @@ export interface OkWaiverRepository {
   /** When and at what count this person said 「今のままにする」 for the rule, or null. */
   declined(type: string, rule: string, userId: string): { at: string; count: number } | null
   decline(type: string, rule: string, userId: string, at: string, count: number): void
+  /** Every waiver in force in the company (the clock's look for lapsed ones; the admin's list). */
+  liveAll(): OkWaiverRow[]
+  /** The waivers that ended at or after `since`. */
+  endedSince(since: string): OkWaiverRow[]
+  /** The waivers a person gave, in force or ended since `since` (their list). */
+  givenBy(userId: string, since: string): OkWaiverRow[]
+  /** The writes that went through a waiver at this record version (one per rule), undone or not. */
+  usesOf(recordId: string, version: number): OkWaiverUseRow[]
+  /** The writes that went through a waiver since `since` (oldest first), at most `limit`. */
+  usesOfWaiver(waiverId: string, since: string, limit: number): OkWaiverUseRow[]
+  /** The writes of a company day (the digest), at most `limit`. */
+  usesOnDay(day: string, limit: number): OkWaiverUseRow[]
+  /** Mark the uses of this record version undone (once); those marked now. */
+  markUndone(recordId: string, version: number, by: string, at: string): OkWaiverUseRow[]
+  /** How many of the waiver's uses were undone at or after `since`. */
+  undoneSince(waiverId: string, since: string): number
 }

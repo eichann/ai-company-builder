@@ -43,6 +43,8 @@ export type InboxAction =
    * line and ［引き受ける］ — never the settings screen. Only the card's own button accepts.
    */
   | { kind: 'openJobAccept' }
+  /** 「OK を省く」's digest or stop (`ok_waiver`): the list 「OK を省いている決まり」, where each can be taken back. */
+  | { kind: 'openOkWaivers' }
   /** A notice about nothing that can be opened: its text says it all. */
   | { kind: 'none' }
 
@@ -246,6 +248,7 @@ function meetingRow(m: MeetingNews): InboxItem {
 function noticeAction(n: NotificationItem): InboxAction {
   if (n.recordId === '') {
     if (n.kind === 'job_accept_needed') return { kind: 'openJobAccept' }
+    if (n.kind === 'ok_waiver') return { kind: 'openOkWaivers' }
     const job = jobNoticeTarget(n.kind)
     if (job === 'jobs') return { kind: 'openJobs' }
     if (job === 'none') return { kind: 'none' }
@@ -283,7 +286,7 @@ function noticeRow(n: NotificationItem, section: InboxSection, badge: InboxItem[
   return {
     key: n.recordId ? `record:${n.recordId}` : `notice:${n.id}`, section, rank: section === 'waiting' ? RANK.stopped : RANK.other,
     thing: n.recordId ? thingKindOf({ type: n.recordType }) : 'notice',
-    title: n.recordTitle || (n.kind.startsWith('job_') ? '自動の仕事' : '知らせ'),
+    title: n.recordTitle || (n.kind.startsWith('job_') ? '自動の仕事' : n.kind === 'ok_waiver' ? 'OK を省いている決まり' : '知らせ'),
     line: n.text, badge, source: '知らせ', due: null, at: n.createdAt, unreadNoticeIds: n.read ? [] : [n.id],
     action, actionLabel: action.kind === 'none' ? '確認した' : action.kind === 'openJobAccept' ? '引き受ける…' : '開く',
     ...(undo ? { undo } : {}),
