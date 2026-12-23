@@ -22,8 +22,9 @@
  *   ids is the reviewer's check at 「Skill の承認」, as for every `{made}`. Each write carries marks for the person and the
  *   reviewer: it changes something that already exists (`updates-existing`), its body names an id field not taken from an
  *   earlier answer (`id-in-body`: fixing its value for a create keeps it from changing an existing one), its address says
- *   delete / remove in a word (`may-delete`: only the method DELETE is left out; a POST can delete too), its body could not be
- *   read (`body-unread`: no `body` is drafted, so the card says the fields were not read). The same recordings
+ *   delete / remove in a word (`may-delete`: only the method DELETE is left out; a POST can delete too), no `body` could be
+ *   drafted (`body-unread`: no field sent, a body not read, a masked name or too many — a run of the draft asks the person
+ *   each field). The same recordings
  *   always give the same text, and that text always parses.
  * - `browserSkillDraftCoveredProblem(draft, base)`: a change of a draft's declaration is taken only when it is no wider
  *   than what was made from the recordings (`base`): each write fits one base write — the same method and method override,
@@ -128,8 +129,6 @@ interface DraftTarget {
    * `body` is drafted and no field is "outside the promise" for it.
    */
   bodyNames: Set<string> | null
-  /** A send's body could not be read at all (`fields` null): the card says the fields were not read. */
-  bodyUnread: boolean
 }
 
 /** A recorded send as a write target, or why it is left out. */
@@ -163,6 +162,10 @@ function targetOf(s: BrowserRecordedSend): { method: DraftTarget['method']; over
 const DELETE_WORD_RE = /(^|[-_])(delete|remove|destroy|trash|erase|purge|discard)([-_]|$)/i
 const saysDelete = (path: string, query: string | null) =>
   [...path.split('/'), ...(query === null ? [] : query.split(/[&=]/))].some(w => DELETE_WORD_RE.test(w))
+
+/** The draft's `body` of a target: the names its sends carried, or null when none can be declared (none, unread, masked, too many). */
+const bodyOf = (g: DraftTarget): string[] | null =>
+  g.bodyNames && g.bodyNames.size > 0 && g.bodyNames.size <= BROWSER_SKILL_LIMITS.body ? [...g.bodyNames].sort() : null
 
 /** A body field's last word ends with `id` (`aid`, `group_id`, `items[{n}][id]`): it may name an existing thing. */
 const namesAnId = (name: string) => /id$/i.test(name.split(/[.[\]]+/).filter(Boolean).pop() ?? '')
@@ -214,7 +217,7 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
       const key = JSON.stringify([t.method, t.override, t.path, t.query])
       let g = groups.get(key)
       if (!g) {
-        g = { ...t, seen: [], perRecording: new Map(), idFields: new Set(), first: order, answersId: false, recording, bodyNames: new Set(), bodyUnread: false }
+        g = { ...t, seen: [], perRecording: new Map(), idFields: new Set(), first: order, answersId: false, recording, bodyNames: new Set() }
         groups.set(key, g)
         g.answersId = t.method === 'POST' && t.override === null && (s.answerKeys ?? []).some((k: string) => ANSWER_ID_KEYS.includes(k))
       }
@@ -224,7 +227,7 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
       // The draft's `body`: every name the sends carried (never `_method` or a login / CSRF / session one); one the promise
       // cannot name, or a body not read, leaves it undeclared.
       if (g.bodyNames !== null) {
-        if (s.fields === null) { g.bodyNames = null; g.bodyUnread = true }
+        if (s.fields === null) g.bodyNames = null
         else for (const f of s.fields) {
           if (browserPromiseImplicitField(f.name)) continue
           if (!browserPromiseFieldName(f.name)) { g.bodyNames = null; break }
@@ -258,7 +261,7 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
       const path = maker ? g.path.split('/').map(seg => (isPlaceholder(seg) ? `{made:${ids.get(maker)}}` : seg)).join('/') : g.path
       // What one run of the work did: the most it was sent in one recording, never the sum over recordings (review).
       const max = Math.min(Math.max(...g.perRecording.values()), BROWSER_SKILL_LIMITS.max)
-      const body = g.bodyNames && g.bodyNames.size > 0 && g.bodyNames.size <= BROWSER_SKILL_LIMITS.body ? [...g.bodyNames].sort() : null
+      const body = bodyOf(g)
       return { id: ids.get(g) ?? null, method: g.method, path, query: g.query, max, override: g.override, body }
     }))
   }
@@ -294,7 +297,8 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
     if (idFields.length > 0) marks.push('id-in-body')
     if (saysDelete(g.path, g.query)) marks.push('may-delete')
     if (g.query !== null && browserSkillQueryHasPlaceholder(g.query)) marks.push('query-value-open')
-    if (g.bodyUnread) marks.push('body-unread')
+    // No `body` drafted (no field sent, a body not read, a masked name, too many): a run asks the person each field.
+    if (bodyOf(g) === null) marks.push('body-unread')
     return { write: i + 1, marks, idFields, seen: g.seen }
   })
   return { ok: true, draft: { text, declaration: parsed.declaration, writes, leftOut } }
@@ -376,6 +380,17 @@ export function browserSkillDraftWriteMarks(draft: BrowserSkillDeclaration, base
     if (saysDelete(w.path, w.query)) marks.add('may-delete')
     return [...marks]
   })
+}
+
+/**
+ * Does `after` stop asking the person for a write `before` asked them for (review of #1652)? True when a write of `after`
+ * that lies within a `confirm: person` write of `before` — or one that write lies within (made wider again) — is not
+ * `confirm: person`. Narrowing it (a value written out, a field fixed) with `confirm: person` kept is fine, and so is
+ * dropping the write. The drafts' own rule: a company Skill's edit keeps `browserConfirmDropped`.
+ */
+export function browserSkillDraftConfirmDropped(before: BrowserSkillDeclaration, after: BrowserSkillDeclaration): boolean {
+  return after.writes.some(w => w.confirm !== 'person' && before.writes.some(b => b.confirm === 'person'
+    && (writeWithin({ draft: after, base: before }, w, b) || writeWithin({ draft: before, base: after }, b, w))))
 }
 
 /**

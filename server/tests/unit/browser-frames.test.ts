@@ -2491,18 +2491,20 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
     expect(count('browser_frame_runs')).toBe(2)
   })
 
-  it('a write whose fields the recordings never named starts only as the person\'s own send, and says which (review of #1652)', async () => {
-    fieldsUnknown = [false, true]
-    const refused = await startDraft()
-    expect(refused).toMatchObject({ ok: false, body: { code: 'BROWSER_DRAFT_FIELDS_OPEN', write: 2 } })
-    expect(count('browser_frame_runs')).toBe(0)
-    // An entry missing counts as unknown (the safe side).
+  it('a write whose fields the recordings never named promises none: its frame carries `body: []`, so each field is asked of the person (review of #1652)', async () => {
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 2, body: [title] }\n  - { method: POST, path: "/api/orders/{n}/note", max: 1 }\n`
+    fieldsUnknown = [true, false]
+    // Whatever body the draft wrote, nothing recorded backs it; the other write keeps its own (none declared here).
+    expect(value(await startDraft()).frames.map(f => f.body ?? null)).toEqual([[], null])
+    frames = makeFrames({ drafts: { forRun: readDraft } })
     fieldsUnknown = []
-    expect(code(await startDraft())).toBe('BROWSER_DRAFT_FIELDS_OPEN')
-    // The same write as the person's send (every field shown before they press): it starts.
+    const missing = value(await startDraft())
+    expect(missing.frames.map(f => f.body ?? null)).toEqual([[], []])
+    value(frames.end(alice, missing.runId))
+    // A person's own send keeps its body (every field is shown before they press).
     declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], bind: { title: 名前 }, confirm: person }\n`
     fieldsUnknown = [true]
-    expect(value(await startDraft(alice, V1, { press: 1 }))).toMatchObject({ state: 'waiting', needsApproval: true })
+    expect(value(await startDraft(alice, V1, { press: 1 })).frames[0].body).toEqual(['title'])
   })
 
   it('an admin\'s decision while the run waits says its own reason, not "changed" (review of #1652)', async () => {

@@ -18,7 +18,7 @@ import { browserQueryKeptExactly, browserRecordingProblem, type BrowserRecordedS
 import { parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../../shared/core/browser-skill'
 import { browserFrameMismatch } from '../../../shared/core/browser-frame-match'
 import {
-  BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftRecordingsKey, browserSkillDraftWriteMarks, type BrowserSkillDraft,
+  BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftRecordingsKey, browserSkillDraftWriteMarks, type BrowserSkillDraft,
 } from '../../../shared/core/browser-skill-draft'
 
 const LSTEP = 'manager.linestep.net'
@@ -83,6 +83,8 @@ const draftOf = (recordings: BrowserRecordingContent[]): BrowserSkillDraft => {
   if (!r.ok) throw new Error(`no draft: ${r.refusal}`)
   return r.draft
 }
+/** The marks but `body-unread` (most fixtures send no field; that mark has tests of its own). */
+const other = (marks: readonly string[]) => marks.filter(m => m !== 'body-unread')
 const parsed = (text: string): BrowserSkillDeclaration => {
   const r = parseBrowserSkillDeclaration(text)
   if (!r.ok) throw new Error(`does not parse: ${r.problem}`)
@@ -117,7 +119,8 @@ safe_pattern: none
   })
 
   it('marks the save of an existing route and the id field typed into the action', () => {
-    expect(draft.writes.map(w => w.marks)).toEqual([[], ['id-in-body'], [], ['updates-existing']])
+    // The action's fields have masked names (`inputs[{n}][type]`): no body, so a run asks the person each field.
+    expect(draft.writes.map(w => w.marks)).toEqual([[], ['id-in-body', 'body-unread'], [], ['updates-existing']])
     // `aid` was typed (no earlier answer gave it); the route's `action_id` and `group_id` came from earlier answers.
     expect(draft.writes.map(w => w.idFields)).toEqual([[], ['aid'], [], []])
     expect(draft.writes[3].seen).toEqual([{ recording: 1, step: 12 }])
@@ -229,10 +232,10 @@ describe('what is left out, and why', () => {
     // A masked name is never named, values or not; a name that says delete is still marked.
     const masked = draftOf([recording(SHOP, [send(1, 'POST', '/api/a?{x}', { bareQuery: false }), send(2, 'POST', '/api/b?purge', { bareQuery: false })])])
     expect(masked.leftOut).toEqual([{ recording: 0, step: 1, reason: 'query' }])
-    expect(masked.writes[0].marks).toEqual(['may-delete', 'query-value-open'])
+    expect(other(masked.writes[0].marks)).toEqual(['may-delete', 'query-value-open'])
     // A name that says id with its value left open may point at any existing thing: marked as changing what exists.
     const ids = draftOf([recording(SHOP, [send(1, 'POST', '/api/notes?item_id', { bareQuery: false }), send(2, 'POST', '/api/notes?paid', { bareQuery: true })])])
-    expect(ids.writes.map(w => w.marks)).toEqual([['updates-existing', 'query-value-open'], []])
+    expect(ids.writes.map(w => other(w.marks))).toEqual([['updates-existing', 'query-value-open'], []])
   })
 
   it('a write whose address says delete or remove is marked: only the method DELETE is left out', () => {
@@ -272,12 +275,12 @@ describe('the targets', () => {
   it('a method override the declaration can say becomes its fixed `_method`, and changes something that exists', () => {
     const d = draftOf([recording(SHOP, [send(1, 'POST', '/api/orders/{n}', { override: 'PATCH' })])])
     expect(d.declaration.writes[0].fields).toEqual({ _method: 'PATCH' })
-    expect(d.writes[0].marks).toEqual(['updates-existing'])
+    expect(other(d.writes[0].marks)).toEqual(['updates-existing'])
   })
 
   it('a PUT or PATCH without a placeholder still changes something that exists; a plain create does not', () => {
     const d = draftOf([recording(SHOP, [send(1, 'PUT', '/api/settings'), send(2, 'PATCH', '/api/profile'), send(3, 'POST', '/api/orders')])])
-    expect(d.writes.map(w => w.marks)).toEqual([['updates-existing'], ['updates-existing'], []])
+    expect(d.writes.map(w => other(w.marks))).toEqual([['updates-existing'], ['updates-existing'], []])
   })
 
   it('`id-in-body` only for a create, only for a field not taken from an earlier answer, and never an empty one', () => {
@@ -308,7 +311,7 @@ describe('`{made}`: what this run made', () => {
     expect(d.text).toContain('{ method: POST, path: "/api/plans/{made:w1}/items", max: 2 }')
     expect(d.text).toContain('{ method: PATCH, path: "/api/plans/{made:w1}", max: 1 }')
     // Changing what this run made is not changing something that existed.
-    expect(d.writes.map(w => w.marks)).toEqual([[], [], []])
+    expect(d.writes.map(w => other(w.marks))).toEqual([[], [], []])
     // The frame then fits only what this run made.
     const items = d.declaration.writes[1]
     expect(browserFrameMismatch(items, { method: 'POST', path: '/api/plans/77/items', fields: {} })).toBe('made')
@@ -347,7 +350,7 @@ describe('`{made}`: what this run made', () => {
       recording(SHOP, [send(1, 'POST', '/api/plans/{n}/items?full', { bareQuery: true })]),
     ])
     expect(d.declaration.writes.map(w => w.path)).toEqual(['/api/plans', '/api/plans/{n}/items', '/api/plans/{n}/items'])
-    expect(d.writes[1].marks).toEqual(['updates-existing'])
+    expect(other(d.writes[1].marks)).toEqual(['updates-existing'])
   })
 
   it('a `{x}` that does not become `{made}` leaves its write out: it would fit any segment (a masked or hidden word)', () => {
@@ -549,21 +552,28 @@ describe('the draft\'s `body` (agent-browser.md "The run\'s promise": the fields
     expect(writes.map(w => w.body ?? null)).toEqual([['group_id', 'name'], null, ['action_id', 'group_id', 'name'], ['name']])
   })
 
-  it('a write whose body the recording could not read is marked so the card says it (review of #1652); one with no fields is not', () => {
-    const d = draftOf([recording(SHOP, [send(1, 'POST', '/api/a', { fields: null }), send(2, 'POST', '/api/b')])])
-    expect(d.writes.map(w => w.marks.includes('body-unread'))).toEqual([true, false])
-    expect(BROWSER_SKILL_DRAFT_WORDS.marks['body-unread']).toBe('送る欄は記録で読めませんでした。')
-  })
-
-  it('a write runs from a draft only as the person\'s send when the recordings named none of its fields: none sent, unread or masked (review of #1652)', () => {
+  it('a write with no body drafted is marked so the card says it (review of #1652): no field sent, a body not read, masked names, more fields than a body holds', () => {
+    const many = Array.from({ length: 33 }, (_, k) => ({ name: `f${k}`, value: `値${k + 1}`, from: null }))
     const d = draftOf([recording(SHOP, [
       send(1, 'POST', '/api/a'),
       send(2, 'POST', '/api/b', { fields: null }),
       send(3, 'POST', '/api/c', { fields: [{ name: 'items[{n}][id]', value: '値1', from: null }] }),
-      send(4, 'POST', '/api/d', { fields: [{ name: 'title', value: '値2', from: null }] }),
+      send(4, 'POST', '/api/d', { fields: many }),
+      send(5, 'POST', '/api/e', { fields: [{ name: 'title', value: '値2', from: null }] }),
     ])])
-    expect(d.declaration.writes.map(w => w.body ?? null)).toEqual([null, null, null, ['title']])
-    expect(browserSkillDraftFieldsUnknown(d.declaration, d.declaration)).toEqual([true, true, true, false])
+    expect(d.declaration.writes.map(w => w.body ?? null)).toEqual([null, null, null, null, ['title']])
+    expect(d.writes.map(w => w.marks.includes('body-unread'))).toEqual([true, true, true, true, false])
+    expect(browserSkillDraftFieldsUnknown(d.declaration, d.declaration)).toEqual([true, true, true, true, false])
+    expect(BROWSER_SKILL_DRAFT_WORDS.marks['body-unread']).toBe('送る欄は記録で読めませんでした。')
+  })
+
+  it('a person\'s send narrowed with `confirm: person` kept is not dropping it; a write within it or wider again without it is (review of #1652)', () => {
+    const before = parsed('domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/items", query: "action={x}", max: 1, body: [title], bind: { title: 件名 }, confirm: person }\n')
+    const after = (rest: string, query = 'action=1') => parsed(`domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/items", query: "${query}", max: 1${rest} }\n`)
+    expect(browserSkillDraftConfirmDropped(before, after(', body: [title], bind: { title: 件名 }, confirm: person'))).toBe(false)
+    expect(browserSkillDraftConfirmDropped(before, parsed('domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/other", max: 1 }\n'))).toBe(false)
+    expect(browserSkillDraftConfirmDropped(before, after(', body: [title]'))).toBe(true)
+    expect(browserSkillDraftConfirmDropped(before, after(', body: [title]', 'action={x}'))).toBe(true)
   })
 
   it('the same recordings in any order are one key (one line of work for an admin\'s decision)', () => {

@@ -502,6 +502,22 @@ describe('read for a run of a draft (forRun, owner decision 2026-12-23): the aut
     expect(runs(draftOf(alice))).toBe('ok')
   })
 
+  it('the line is followed to the end: a remake of a draft that shares recordings with a declined one stays declined (review of #1652)', () => {
+    const requests = sqliteCompanyData(conn).forCompany(CO).browserSkillRequests
+    const r1 = sendRecording(alice).id
+    const r2 = sendRecording(alice).id
+    const a = value(drafts.create(alice, { recordingIds: [r1] }))
+    requests.insert({
+      id: 'ra', userId: alice.userId, draftId: a.id, name: 'order-note', domain: DOMAIN, declaration: a.declaration, steps: '', version: a.version,
+      state: 'pending', requestedAt: iso(now), writingAt: null, decidedBy: null, decidedAt: null, mode: null, closedAt: null,
+    })
+    expect(requests.decline('ra', admin.userId, iso(now))).toBe(true)
+    const b = value(drafts.create(alice, { recordingIds: [r1, r2], replaces: a.id }))
+    expect(code(drafts.forRun(alice, b.id, b.version))).toBe('BROWSER_SKILL_DRAFT_DECLINED')
+    const c = value(drafts.create(alice, { recordingIds: [r1, r2] }))
+    expect(code(drafts.forRun(alice, c.id, c.version))).toBe('BROWSER_SKILL_DRAFT_DECLINED')
+  })
+
   it('the line of a draft is kept after it goes, and never changes (trigger)', () => {
     const d = draftOf(alice)
     value(drafts.remove(alice, d.id))

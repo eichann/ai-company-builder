@@ -38,8 +38,8 @@ export interface BrowserSkillDraftRepository {
   /** The line a draft of the author was made in, or null (a draft from before the lines were kept, or none). */
   lineOf(userId: string, id: string): BrowserSkillDraftLine | null
   /**
-   * Every draft id of the author in this line — the same lineage or the same recordings — gone ones included, and the
-   * lineage itself (the first draft's id).
+   * Every draft id of the author in this line — the same lineage or the same recordings, followed until nothing is added —
+   * gone ones included, and each lineage itself (a first draft's id).
    */
   kin(userId: string, line: BrowserSkillDraftLine): string[]
   /** The author's draft, unless past its `deleteAt` at `now` or made before `since` (the author's current membership). */

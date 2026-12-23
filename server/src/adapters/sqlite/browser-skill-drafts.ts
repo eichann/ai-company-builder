@@ -33,9 +33,23 @@ export function sqliteBrowserSkillDraftRepository(conn: Database.Database, compa
       return r ? { lineage: r.lineage, recordings: r.recordings } : null
     },
     kin(userId, line) {
-      const rows = conn.prepare('SELECT draft_id FROM browser_skill_draft_lineage WHERE company_id = ? AND user_id = ? AND (lineage = ? OR recordings = ?)')
-        .all(companyId, userId, line.lineage, line.recordings) as Array<{ draft_id: string }>
-      return [...new Set([line.lineage, ...rows.map(r => r.draft_id)])]
+      // Followed until nothing is added: a remake of a remake, or one sharing recordings with any of them, is one line
+      // (review of #1652: one step lost a decline two remakes back). Bounded by the author's own rows.
+      const step = conn.prepare(`SELECT draft_id, lineage, recordings FROM browser_skill_draft_lineage WHERE company_id = ? AND user_id = ?
+        AND (lineage IN (SELECT value FROM json_each(?)) OR recordings IN (SELECT value FROM json_each(?)))`)
+      const lineages = new Set([line.lineage])
+      const recordings = new Set([line.recordings])
+      const ids = new Set([line.lineage])
+      for (let grew = true; grew;) {
+        grew = false
+        for (const r of step.all(companyId, userId, JSON.stringify([...lineages]), JSON.stringify([...recordings])) as Array<{ draft_id: string; lineage: string; recordings: string }>) {
+          for (const [set, v] of [[ids, r.draft_id], [lineages, r.lineage], [recordings, r.recordings]] as const) {
+            if (!set.has(v)) { set.add(v); grew = true }
+          }
+        }
+      }
+      for (const l of lineages) ids.add(l)
+      return [...ids]
     },
     byId(userId, id, now, since) {
       const r = conn.prepare(`SELECT ${COLUMNS} FROM browser_skill_drafts WHERE company_id = ? AND user_id = ? AND id = ? AND delete_at > ? AND created_at >= ?`)

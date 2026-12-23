@@ -23,8 +23,8 @@
  *   time — the later one gets 409 and reads again.
  */
 import type { BrowserRecordingContent } from '../../shared/core/browser-recording'
-import { browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftRecordingsKey, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
-import { browserConfirmDropped, browserSkillPathOf, parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../shared/core/browser-skill'
+import { browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftRecordingsKey, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
+import { browserSkillPathOf, parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { isValidSkillName } from '../../shared/core/names'
 import { canonicalJson } from '../../shared/core/fixed-content'
@@ -93,7 +93,7 @@ const utf8Bytes = (s: string) => new TextEncoder().encode(s).length
 /** The stored declaration (text) had a write the person sends from ACB that `after` no longer asks them for. */
 const confirmDroppedBy = (before: string, after: BrowserSkillDeclaration): boolean => {
   const b = parseBrowserSkillDeclaration(before)
-  return b.ok && browserConfirmDropped(b.declaration, after)
+  return b.ok && browserSkillDraftConfirmDropped(b.declaration, after)
 }
 
 /**

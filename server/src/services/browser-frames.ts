@@ -200,7 +200,6 @@ export const BROWSER_FRAME_WORDS = {
   draftChanged: '手順の下書きが直されたか、消されました。今の下書きで、もう一度頼んでください',
   draftQueryOpen: '手順の下書きに、送り先のアドレスの ? のあと（query）の値が {x} や {n} のままの書き込みがあります。その値をユーザーに聞いて、下書きの browser.yaml に書いて save してから頼んでください',
   draftTrialsGone: '手順の下書きの送らない試しは、もうありません',
-  draftFieldsOpen: (n: number) => `手順の下書きの ${n} 番目の書き込みは、見本で送る欄が分からなかったので、送る前にユーザーが中身を見て押す形でだけ動かせます。下書きの browser.yaml のその書き込みに body（送る欄の名前）・各欄の show（見出し）か bind・confirm: person を書いて save してから頼んでください`,
   draftDeclined: '管理者が、この手順を会社で使うのを見送りました。この先は送りません',
   draftRevoked: '管理者が、この手順から作った会社の Skill を使うのをやめました。この先は送りません',
 } as const
@@ -630,14 +629,15 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       if (t.declaration.writes.some(w => w.query !== null && w.query !== undefined && browserSkillQueryHasPlaceholder(w.query))) {
         return refuse('conflict', W.draftQueryOpen, { code: 'BROWSER_DRAFT_QUERY_OPEN' })
       }
-      // A write whose fields the recordings never named could send any field: only as the person's own send, where every
-      // field is shown before they press (review of #1652). An entry missing counts as unknown.
-      const open = t.declaration.writes.findIndex((w, i) => t.fieldsUnknown[i] !== false && w.confirm !== 'person')
-      if (open !== -1) return refuse('conflict', W.draftFieldsOpen(open + 1), { code: 'BROWSER_DRAFT_FIELDS_OPEN', write: open + 1 })
       // A write the person sends from ACB (`confirm: person`): only from an app that knows the press, as for a Skill.
       if (t.declaration.writes.some(w => w.confirm === 'person') && body.press !== 1) return refuse('conflict', W.personPressNotYet, { code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' })
+      // A write whose fields the recordings never named (none sent, unread, masked, too many) promises none of them: every
+      // field it carries is asked of the person, once each (`body: []`; review of #1652) — whatever `body` the draft wrote,
+      // since nothing recorded backs it. A person's own send (`confirm: person`) shows every field anyway. An entry missing
+      // counts as unknown. A company Skill's and a one-off plan's writes are unchanged.
+      const writes = t.declaration.writes.map((w, i) => (t.fieldsUnknown[i] !== false && w.confirm !== 'person' ? { ...w, body: [] as readonly string[] } : w))
       return ok({
-        host: t.declaration.domain, source: 'adhoc', skill: null, declarationHash: null, files: null, writes: t.declaration.writes,
+        host: t.declaration.domain, source: 'adhoc', skill: null, declarationHash: null, files: null, writes,
         afterRead: t.declaration.afterRead, neverRead: t.declaration.neverRead, accountMarker: t.declaration.accountMarker?.meta ?? null,
         preApproved: false, approval: null,
         steps: browserSkillStepsSeal(browserSkillStepsText(t.steps.length > 0 ? [{ name: 'SKILL.md', text: t.steps }] : []), text => tokenDigest.digest(text)),
