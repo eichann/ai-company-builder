@@ -175,6 +175,32 @@ describe('records.correct: 「その場で直す」 from a screen', () => {
   })
 })
 
+describe('records.correct and the entry rule (a field HubSpot owns is never changed in ACB alone)', () => {
+  it('the change reaches the record only through the outside write: HubSpot first, then ACB by the receipt', async () => {
+    const id = recordOf('1000000001')
+    const before = writes()
+    const r = await correct(member, id, { next_step: '入口の決まりの確かめ' })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(writes()).toBe(before + 1)
+    expect(fake.deal('1000000001')?.properties).toMatchObject({ hs_next_step: '入口の決まりの確かめ' })
+    // ACB's entry for it is the external writer's (it carries the receipt), never an ACB-only change.
+    const last = (db.prepare('SELECT receipt FROM record_ledger WHERE company_id = ? AND record_id = ? ORDER BY version DESC LIMIT 1').get(CO, id) as Json)
+    expect(JSON.parse(last.receipt)).toMatchObject({ object: 'deal', externalId: '1000000001' })
+    expect(services.plugins.outsideOwned(CO, id)?.fields).toMatchObject({ next_step: 'writable', title: 'read-only', assignee: 'read-only' })
+  })
+
+  it('a field HubSpot alone changes (write: false) cannot be reached: nothing written, here or there', async () => {
+    const id = recordOf('1000000001')
+    const before = writes()
+    const v = versionOf(id)
+    for (const fields of [{ assignee: 'oc-other' }, { title: '別の件名' }]) {
+      expect((await correct(member, id, fields)).ok).toBe(false)
+    }
+    expect(writes()).toBe(before)
+    expect(versionOf(id)).toBe(v)
+  })
+})
+
 describe('records.undo: ［元に戻す］ the last change only', () => {
   it('the last change is written back to the values before, in HubSpot and the record', async () => {
     const id = recordOf('1000000002')

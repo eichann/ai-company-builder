@@ -71,7 +71,7 @@ steps:
     tools: [records, plugin_operations, files_read, files_write]
 
 ui:
-  bridge: 3
+  bridge: 4
   tab: { label: 案件, icon: Briefcase, entry: ui/index.html }
   record_sections:
     - { type: deal, label: 案件の進み, entry: ui/deal.html }

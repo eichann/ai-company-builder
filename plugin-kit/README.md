@@ -375,6 +375,8 @@ compute:
 - `approvals.status` の `input` は `{ fields: { 欄: 頼んだ値 } }` です。`hands.bridge` を書いた画面には `null`（中身と承認した人の言葉 `note` は ACB の画面で見ます）。
 - `waitingFor` は、今それを承認できる人（役割を持ち、その場所を読める人。頼んだ本人は入りません）の名前です。
 - `records.correct` の断り：承認が要る欄があれば `APPROVAL_REQUIRED`（`approvals.request` でお願いにします）、見た版が古ければ `VERSION_CONFLICT`。外の道具に先に書き、そのあと ACB に書きます。
+- `records.correct` は、人が押したとき（ボタン・送信）だけ呼んでください。読み込んだとき・タイマー・値が変わっただけでは呼びません（外の道具に書く操作なので、人が押した1回が書く理由です）。画面のコードからこれを確実に見分ける仕組みは道具にありません。レビューで確かめてください。
+- 外の道具が正の欄（読み替え表で `write: true`）は、型の操作の `args` で変えられません（本体が断ります。`acb-kit check` の `not-written-back`）。操作は状態を動かすだけにし、欄は `records.correct` で直します。
 - `records.undo` の断り：あとで変わっていれば `CHANGED_SINCE`、外の道具で変わっていれば `CHANGED_OUTSIDE`。
 - 練習用の会社には外の道具がありません。キットは `uses.operations` の操作を全部「更新」として扱います（読み直しの操作も書き込みになります。本物のサーバーでは断られます）。
 - **型の操作（`records.act`）は、外の道具には書きません。** 確度や次のアクションを型の操作で変えても、変わるのは ACB の記録だけです。

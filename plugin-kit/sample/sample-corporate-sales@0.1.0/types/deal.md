@@ -23,8 +23,6 @@ actions:
   finish_after_meeting: { label: 打ち合わせの反映を終える, from: [after_meeting], to: open, who: [ai] }
   take_back:            { label: 自分で反映する, from: [after_meeting], to: open, who: [assignee], via: [screen, plugin] }
   cannot_reflect:       { label: 反映できずに担当へ渡す, from: [after_meeting], to: open, who: [ai], note: required }
-  set_next:             { label: 次のアクションを決める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin, run] }
-  set_confidence:       { label: 確度を変える, from: [open], who: [assignee], args: { confidence: choice }, via: [screen, plugin] }
   win:                  { label: 受注にする, from: [open], to: won, who: [assignee, role:sales_manager], decision: true, via: [screen, plugin] }
   lose:                 { label: 失注にする, from: [open], to: lost, who: [assignee, role:sales_manager], note: required, via: [screen, plugin] }
   reopen:               { label: 進めている状態に戻す, from: [won, lost], to: open, who: [role:sales_manager], note: required }
@@ -32,4 +30,4 @@ actions:
 # 案件
 
 見本の案件。打ち合わせをしたら（会議の要約が読まれて案件につながったときは、本体が AI として押す）「打ち合わせのあと」になり、会社の PC の AI が中身を反映して「進めている」に戻す。
-会議の要約が無いときは、AI が理由を書いて「反映できずに担当へ渡す」。AI が止まったときは担当が「自分で反映する」で引き取る。受注・失注は担当か営業の責任者。金額は承認のお願いでしか変わらない。
+会議の要約が無いときは、AI が理由を書いて「反映できずに担当へ渡す」。AI が止まったときは担当が「自分で反映する」で引き取る。受注・失注は担当か営業の責任者。確度・次のアクション・金額は外の CRM が正なので、案件の操作では変えず、画面の「その場で直す」（つなぎ先の更新の操作）で外に書いてから ACB に入る。金額は承認のお願いでしか変わらない。
