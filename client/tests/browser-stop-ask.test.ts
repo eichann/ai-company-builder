@@ -45,11 +45,12 @@ const page = (): BrowserPageSnapshot => readBrowserPageSnapshot(JSON.stringify({
 
 const step = (o: Record<string, unknown>) => JSON.stringify(o)
 
-function workWorld(answers: string[], skill: string | null) {
+function workWorld(answers: string[], skill: string | null, signingIn?: boolean) {
   // A click while the work runs makes the page hold one write (its permit never answers, so it is not sent).
   let hooks: BrowserWorkHooks | null = null
   const surface: BrowserBrowseSurface = {
-    async enter(_stopped, h) { hooks = h ?? null; return true }, async leave() {}, async snapshot() { return page() },
+    async enter(_stopped, h) { hooks = h ?? null; return signingIn === undefined }, async leave() {}, async snapshot() { return page() },
+    ...(signingIn !== undefined ? { signingIn: () => signingIn } : {}),
     async act(a) {
       if (a.do === 'click' && hooks) {
         await hooks.holdWrite({ method: 'POST', url: `https://${HOST}/tags`, contentType: 'application/json', body: { kind: 'text', text: '{"name":"x"}' }, send: async () => ({ kind: 'not-sent' }) as never })
@@ -138,8 +139,10 @@ test('an operator that put its question in its stop reason (as every one did bef
 test('need-login asks for the window; any other stop asks nothing, its question dropped', async () => {
   const login = workWorld([step({ do: 'stop', why: 'need-login', unread: [], question: QUESTION })], null)
   const loginSaid = await login.work()
-  assert.deepEqual(login.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login' })
+  // A preview wrote nothing: the card goes on after the login (design memo 「ログインで止まったら続きから」 12-23).
+  assert.deepEqual(login.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login', resume: true })
   assert.equal(loginSaid.words.includes(WW.askedFooter), false)
+  assert.equal(loginSaid.words.includes(WW.loginFooter), true)
   for (const why of ['blocked', 'not-found']) {
     const w = workWorld([step({ do: 'stop', why, unread: [], question: QUESTION, reason: REASON })], null)
     const said = await w.work()
@@ -155,6 +158,15 @@ test('need-login asks for the window; any other stop asks nothing, its question 
   assert.equal(bad.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
   // A need-person the app turned into a refused write asks nothing (the person did not get to decide anything).
   assert.equal(workStopNext(workEndAfterRefusals({ kind: 'stopped', why: 'need-person' }, ['refused']), QUESTION), null)
+})
+
+test('a window on a company account screen (「ログインの時に移る先」) never gets the AI: the card asks for the login; refused otherwise, it asks nothing', async () => {
+  const on = workWorld([], null, true)
+  await on.work()
+  assert.deepEqual(on.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login', resume: true })
+  const off = workWorld([], null, false)
+  await off.work()
+  assert.equal(off.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
 })
 
 test('a write run that stops for a decision: the question first on its card, the reason once, nothing written said plainly; never the AI\'s words or the log', async () => {
@@ -238,12 +250,12 @@ test('after the run held a write, the card shows the question without its answer
   assert.deepEqual(readBrowserStopNext({ kind: 'question', question: QUESTION }), { kind: 'question', question: QUESTION })
 })
 
-test('the buttons\' words: fixed words and the card\'s id only — never the operator\'s question (agent-browser.md "The stopped card\'s answer")', () => {
-  const CARD = `bo_${'a'.repeat(32)}`
-  const go = stopAnswerMessage('proceed', CARD)
-  assert.ok(go.includes(CARD) && go.includes('decision'), go)
+test('the buttons\' words: fixed plain words only — no card number, no tool word, never the operator\'s question (the member\'s own bubble)', () => {
+  const go = stopAnswerMessage('proceed')
+  assert.equal(/bo_|bf_|decision/.test(go), false, go)
+  assert.match(go, /［そのまま進める］を押しました/)
   assert.equal(go.includes(QUESTION), false)
-  const stop = stopAnswerMessage('cancel', CARD)
+  const stop = stopAnswerMessage('cancel')
   assert.equal(stop.includes(QUESTION), false)
   assert.match(stop, /やめます/)
 })

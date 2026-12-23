@@ -10,7 +10,7 @@ export const SKILLS_INTRO =
   'ブラウザを使う会社の Skill は、書いてよい送り先と回数を「宣言」に書いています。AI がこの Skill で書き込めるのは、ここで承認した宣言の範囲だけです。宣言をオーナー・管理者が直したときは、直したことが承認になります。ほかの人が直したときは、ここで承認するまで書き込めません。手順の文だけが直ったときは止めず、次の実行の前に確かめのカードが1回出ます。'
 export const SKILLS_EMPTY = 'ブラウザを使う Skill はまだありません。'
 export const SKILL_PER_RUN_NOTE = '「承認する」：実行のたびに、計画のカードで［任せる］を押してもらいます。'
-export const SKILL_PRE_APPROVED_NOTE = '「前もって承認」：カードなしで動きます（定期の仕事など）。手順の文が直ったあとの最初の1回だけ、カードが出ます。'
+export const SKILL_PRE_APPROVED_NOTE = '「前もって承認」：カードなしで動きます（自動の仕事など）。手順の文が直ったあとの最初の1回だけ、カードが出ます。'
 export const SKILL_REVOKE_TITLE = 'この Skill の承認を取り消しますか？'
 export const SKILL_REVOKE_DESCRIPTION = '取り消すと、もう一度承認するまで、この Skill では書き込めません。動いている途中の実行は、次の書き込みの前に止まります。'
 
@@ -59,3 +59,18 @@ export const SKILLS_INCOMPLETE = 'すべての場所を確かめられません�
 
 /** A row's name for screen readers: its name and where it belongs. */
 export const skillLabel = (s: { name: string; department: string | null }) => `${s.name}（${skillPlaceWords(s.department)}）`
+
+// 「会社で使えるようにしてほしい手順」: members' Skill drafts made from what they showed the AI (services/browser-skill-requests.ts).
+export const REQUESTS_TITLE = '会社で使えるようにしてほしい手順'
+export const REQUESTS_DESCRIPTION =
+  'メンバーが AI に作業をやって見せて、AI が手順にしたものです。［会社で使えるようにする］を押すと、下の手順の文と書き込み先がそのまま会社の Skill として置かれ、同時に承認されます。'
+export const REQUESTS_LOAD_FAILED = 'メンバーからの「会社で使えるようにしてほしい手順」を読み込めませんでした。'
+export const REQUEST_PRE_APPROVED_LABEL = '前もって承認（実行のたびの確かめのカードを出さない）'
+export const REQUEST_FIRST_RUN_NOTE = 'どちらでも、最初の1回の実行の前には確かめのカードが出ます。送る前に人が確かめる決まりの書き込みは、いつも本人が押します。'
+export const REQUEST_NOT_REGISTERED = (domain: string) => `サイト「${domain}」は、まだ会社のブラウザ操作の一覧にありません。先に一覧に足すと、使えるようにできます。`
+export const REQUEST_STEPS_SUMMARY = '手順の文（SKILL.md）を読む'
+export const REQUEST_WRITES_TITLE = '書いてよい送り先と回数'
+export const requestFromWords = (name: string | null, at: string) => `${name ?? '（いまはメンバーでない人）'}さんから・${at}`
+
+/** Only the requests still waiting for an owner / admin are listed (the decided ones stay in the sender's view). */
+export const isOpenRequest = (r: { state: string }) => r.state === 'pending' || r.state === 'writing'

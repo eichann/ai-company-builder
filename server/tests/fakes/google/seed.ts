@@ -137,6 +137,11 @@ export interface SeedSpreadsheet {
   sheets: Array<{ sheetId: number; title: string; rows: string[][] }>
   /** In a shared drive (Drive then names no owner, only `driveId`). */
   driveId?: string
+  /**
+   * Its sharing as Drive's `permissions.list` answers it (a domain, a group, anyone with the link). Absent: the owner,
+   * the editors and the readers, one user each.
+   */
+  permissions?: Array<{ type: 'user' | 'group' | 'domain' | 'anyone'; role: string; emailAddress?: string; domain?: string }>
 }
 
 /** A Google Doc the relay reads and writes (U2', google-connector.md "The relay"): who may read and edit it, its text. */

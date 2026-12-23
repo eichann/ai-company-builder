@@ -174,6 +174,45 @@ describe('確かめが要る任せた仕事（確かめる人が別の人）は�
     expect(ok(works.get(alice, w.id)).state).toBe('check')
   })
 
+  it('完了の知らせを取りこぼしたあと確かめる人がやり直したら、見回りも続けて頼むも、仕事を終わりにしない', async () => {
+    const w = await finished(bob.userId)
+    const id = taskIdOf(w.id) as string
+    const missed = vi.spyOn(works, 'checkActed').mockImplementation(() => {})
+    try {
+      ok(await recordEngine.act(bob, human(bob.userId), id, 'complete', { expectedVersion: taskState(id).version }))
+      ok(await recordEngine.act(bob, human(bob.userId), id, 'reopen', { expectedVersion: taskState(id).version }))
+    } finally { missed.mockRestore() }
+    await works.sweep(CO)
+    expect(ok(works.get(alice, w.id)).state).toBe('check')
+    ok(await works.followUp(alice, w.id, { version: w.version, note: '価格の列も足して' }))
+    expect(ok(works.get(alice, w.id)).state).toBe('waiting')
+  })
+
+  it('完了の知らせを取りこぼしたあとで止めても、確かめる人の完了が勝ち、仕事は終わったまま', async () => {
+    const w = await finished(bob.userId)
+    const id = taskIdOf(w.id) as string
+    const missed = vi.spyOn(works, 'checkActed').mockImplementation(() => {})
+    try {
+      ok(await recordEngine.act(bob, human(bob.userId), id, 'complete', { expectedVersion: taskState(id).version }))
+    } finally { missed.mockRestore() }
+    expect(works.stop(alice, w.id)).toMatchObject({ ok: false })
+    expect(ok(works.get(alice, w.id)).state).toBe('done')
+    expect(taskState(id).state).toBe('done')
+  })
+
+  it('取りこぼしたあと確かめる人がやり直していたら、止めると止まる（昔の完了は確かめたことにならない）', async () => {
+    const w = await finished(bob.userId)
+    const id = taskIdOf(w.id) as string
+    const missed = vi.spyOn(works, 'checkActed').mockImplementation(() => {})
+    try {
+      ok(await recordEngine.act(bob, human(bob.userId), id, 'complete', { expectedVersion: taskState(id).version }))
+      ok(await recordEngine.act(bob, human(bob.userId), id, 'reopen', { expectedVersion: taskState(id).version }))
+    } finally { missed.mockRestore() }
+    ok(works.stop(alice, w.id))
+    expect(ok(works.get(alice, w.id)).state).toBe('stopped')
+    expect(taskState(id).state).toBe('dismissed')
+  })
+
   it('完了の知らせを取りこぼしても、次の見回りで仕事が終わる', async () => {
     const w = await finished(bob.userId)
     const id = taskIdOf(w.id) as string

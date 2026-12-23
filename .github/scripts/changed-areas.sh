@@ -3,11 +3,19 @@
 # $GITHUB_OUTPUT (stdout when unset) for: sync, client, clientmac, ui, perf,
 # universal, server, admin, model, kit.
 #
-# Pull requests are filtered by path. A push to main runs the Linux areas
-# (client, ui, server, admin, model, kit) and skips the macOS ones (sync, clientmac, perf,
-# universal): the PR already ran them and macOS runners are scarce. The nightly
-# schedule and a manual run (workflow_dispatch) run everything. Typecheck and
-# lint are not areas: they always run.
+# Owner decision 2026-12-23 (macOS runners and the PR queue were the bottleneck):
+# - Pull requests are filtered by path, and run no macOS job except the sync
+#   harness when sync's inputs change: clientmac, perf and universal are always
+#   false on a pull request. A draft pull request runs nothing (env PR_DRAFT=true):
+#   its checks run once it is marked ready for review.
+# - A push to main, the nightly schedule and a manual run (workflow_dispatch)
+#   run every Linux job; the macOS areas (sync, clientmac, perf, universal) are
+#   false there because ci-mac.yml runs those jobs, unfiltered, on its own queue
+#   (main's Linux checks must not wait for the Mac). clientmac, perf and
+#   universal stay as areas for check-areas.mjs (`--files`).
+# - The renderer bundle's size budget (ci.yml) runs on main and nightly only;
+#   on a pull request the same job builds and checks the preloads (area ui).
+# Typecheck and lint are not areas: they run on every non-draft run.
 #
 # The lists follow what each job's tests load. For the areas with test entry
 # points (sync, client, clientmac, perf, ui) that is checked on every run by
@@ -16,7 +24,7 @@
 # silently fall behind the code. For model (the browser plan model), the same
 # script checks that every code file the model cites is in MODEL. Files read at run time (the pre-receive hook
 # template, the push checker the hook runs) are named here by hand. A path in
-# COMMON (dependencies, the workflow itself) runs every job.
+# COMMON (dependencies, the workflow itself) runs every job a pull request may run.
 #
 # Usage: changed-areas.sh <event-name> <base-ref>
 #        changed-areas.sh --files <area>   # tracked files that run <area> (check-areas.mjs)
@@ -26,7 +34,7 @@ areas=(sync client clientmac ui perf universal server admin model kit)
 
 COMMON=(
   package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches/
-  .github/workflows/ci.yml .github/actions/ .github/scripts/changed-areas.sh
+  .github/workflows/ci.yml .github/workflows/sync-harness.yml .github/actions/ .github/scripts/changed-areas.sh
 )
 
 # Sync harness (4 macOS shards). What client/tests/sync/*.test.ts load, plus
@@ -53,10 +61,18 @@ SYNC=(
   shared/core/connector-roles.ts shared/core/names.ts shared/core/plugin-step-runs.ts
   shared/core/skill-autorun.ts shared/core/skill-shelf.ts shared/core/secret-patterns.ts
   shared/core/client-version.ts shared/core/push-limits.ts shared/core/local-folders.ts
-  shared/core/core-type-extension.ts shared/core/core-types.ts shared/core/approval-machine.ts shared/core/business-days.ts shared/core/type-create.ts
+  shared/core/core-type-extension.ts shared/core/core-types.ts shared/core/approval-machine.ts shared/core/business-days.ts shared/core/type-create.ts shared/core/who-subjects.ts
   shared/types/private-folders.ts shared/package.json shared/tsconfig.json
   shared/testing/
   .github/scripts/sync-shard.mjs
+  # Not imported by the harness, listed by hand (owner decision 2026-12-23: the one macOS job a pull
+  # request runs must run for every change to how a member's files are written): the app's own ways of
+  # saving, moving, deleting and restoring files (file operations, their guards, backups, history), and
+  # the app's git runner. Path rules (shared/core/paths.ts), sync's git (sync/live-git.ts) and the
+  # dependencies (COMMON, client/package.json) are already above.
+  client/electron/features/fs/ client/electron/file-guards.ts client/electron/verified-files.ts
+  client/electron/company-files/ client/electron/features/backups/ client/electron/features/git-history/
+  client/electron/services/app-git.ts
 )
 # Client node tests on Linux (most of client/tests/*.test.ts and the colocated
 # renderer tests). They import server/src/lib (git-server, push-check rules)
@@ -93,9 +109,12 @@ CLIENT_MAC=(
   client/tests/ipc-harness/ ':(glob)client/tsconfig*.json' client/package.json shared/
   .github/scripts/client-tests.mjs
 )
-# Renderer UI tests (Playwright) and the renderer bundle size, both on Linux; the bundle job also
-# checks the preloads the same build emits (check-preloads.mjs): preload.ts and the area files it
-# imports from preload/ (the contract, shared/ipc-contract.ts and shared/ipc/, is under client/shared/).
+# Renderer UI tests (Playwright) and the renderer build's checks, both on Linux: the screens' code
+# (client/src/, the client/shared/ and shared/ it reads: shared parts, the IPC contract under
+# client/shared/ipc*), the UI specs and preview pages, the build and Playwright config, the
+# dependencies, and the preloads the same build emits (check-preloads.mjs: preload.ts and the area
+# files it imports from preload/). The bundle job checks the preloads on a pull request too; its size
+# budget runs on main and nightly only (ci.yml).
 # tests/manual/: the manual's screenshot scenes, type-checked by the UI job (tsc -p tests/ui).
 UI=(
   client/src/ client/shared/ client/tests/ui/ client/tests/manual/ ':(glob)client/tests/*-ui.*'
@@ -119,7 +138,7 @@ PERF=(
   client/shared/settle-proposals.ts client/shared/ask-proposals.ts client/shared/nudge-proposals.ts client/shared/nudge-proposal-press.ts client/shared/share-proposals.ts client/shared/ai-asked.ts client/shared/app-card.ts client/shared/acb-tool-displays.ts client/shared/app-instruction.ts
   client/shared/thing-words.ts client/shared/tool-display-text.ts client/shared/reply-answer.ts client/shared/tool-display.ts shared/core/business-days.ts shared/core/core-types.ts
   shared/core/approval-machine.ts
-  shared/core/record-types.ts shared/core/type-rules.ts shared/core/comparisons.ts shared/core/records.ts shared/core/yaml-lite.ts shared/core/type-create.ts
+  shared/core/record-types.ts shared/core/type-rules.ts shared/core/comparisons.ts shared/core/records.ts shared/core/yaml-lite.ts shared/core/type-create.ts shared/core/who-subjects.ts
 )
 UNIVERSAL=(client/scripts/universal-git.mjs client/package.json)
 # shared/design-tokens/ (the design tokens, their Tailwind bridges and the design lint) is under
@@ -197,17 +216,20 @@ emit() {
   if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1=$2" >> "$GITHUB_OUTPUT"; fi
 }
 
-if [ "$event" = "push" ]; then
-  echo "Event push: Linux jobs only (macOS jobs ran on the PR; nightly runs everything)."
+if [ "$event" != "pull_request" ]; then
+  echo "Event $event: running every Linux job (the macOS ones are ci-mac.yml's)."
   for a in "${areas[@]}"; do
-    case "$a" in client|ui|server|admin|model|kit) emit "$a" true ;; *) emit "$a" false ;; esac
+    case "$a" in
+      sync|clientmac|perf|universal) emit "$a" false ;;
+      *) emit "$a" true ;;
+    esac
   done
   exit 0
 fi
 
-if [ "$event" != "pull_request" ]; then
-  echo "Event $event: running every job."
-  for a in "${areas[@]}"; do emit "$a" true; done
+if [ "${PR_DRAFT:-false}" = "true" ]; then
+  echo "Draft pull request: no jobs (they run once it is marked ready for review)."
+  for a in "${areas[@]}"; do emit "$a" false; done
   exit 0
 fi
 
@@ -216,6 +238,10 @@ echo "Changes since $base:"
 git -c core.quotePath=false diff --name-only "$base" HEAD | sed 's/^/  /'
 
 for a in "${areas[@]}"; do
+  case "$a" in
+    # macOS jobs that never run on a pull request (main, nightly and manual runs do).
+    clientmac|perf|universal) echo "$a: not on pull requests (main and nightly run it)"; emit "$a" false; continue ;;
+  esac
   specs_of "$a"
   # git diff --quiet exits 1 when something under the pathspecs changed.
   if git diff --quiet "$base" HEAD -- "${COMMON[@]}" "${specs[@]}"; then emit "$a" false; else emit "$a" true; fi

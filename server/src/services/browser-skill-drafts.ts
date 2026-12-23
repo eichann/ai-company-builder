@@ -24,7 +24,8 @@
  */
 import type { BrowserRecordingContent } from '../../shared/core/browser-recording'
 import { browserSkillDraftCoveredProblem, browserSkillDraftFrom, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
-import { parseBrowserSkillDeclaration } from '../../shared/core/browser-skill'
+import { parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../shared/core/browser-skill'
+import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { isValidSkillName } from '../../shared/core/names'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import type {
@@ -56,6 +57,8 @@ export const BROWSER_SKILL_DRAFT_SERVER_LIMITS = Object.freeze({
   stepsBytes: 32 * 1024,
   /** Skill names (the name rule's own limit is the folder's; a draft's stays short). */
   name: 64,
+  /** The pages a draft's trial may open (address patterns of the author's own recordings), at most. */
+  trialPages: 50,
 })
 const L = BROWSER_SKILL_DRAFT_SERVER_LIMITS
 
@@ -68,7 +71,7 @@ export const BROWSER_SKILL_DRAFT_SERVER_WORDS = Object.freeze({
   changed: '下書きが、ほかの所で直されました。読み直してから、もう一度直してください。',
   badName: `名前は、半角の小文字・数字・「-」「_」で、${L.name}字までにしてください（先頭は小文字か数字）。`,
   nameTaken: '同じ名前の下書きが、もうあります。別の名前にしてください。',
-  stepsTooLarge: '手順書（SKILL.md）が長すぎます（32KB まで）。',
+  stepsTooLarge: '手順書（SKILL.md）が長すぎます。AI が会社の手順としてそのまま読める長さ（約2万字）までにしてください。',
   badDeclaration: 'browser.yaml の形が決まりに合っていません。',
   wider: 'browser.yaml は、記録から作った範囲より広げられません（狭める直しだけができます）。',
   nothing: '直すもの（name・declaration・steps のどれか）がありません。',
@@ -79,11 +82,30 @@ const W = BROWSER_SKILL_DRAFT_SERVER_WORDS
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const DRAFT_ID_RE = /^bd_[0-9a-f]{32}$/
+/** A draft's id as the server makes it (any other text names no draft). */
+export const isBrowserSkillDraftId = (v: unknown): v is string => typeof v === 'string' && DRAFT_ID_RE.test(v)
 const RECORDING_ID_RE = /^br_[0-9a-f]{32}$/
 const HASH_RE = /^sha256:[0-9a-f]{64}$/
 const iso = (ms: number) => new Date(ms).toISOString()
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length
+
+/**
+ * Steps too large to be a company Skill's: over the stored limit, or longer than the operator is ever handed — the one rule of
+ * `browserSkillStepsText` (shared/core/browser-skill-steps.ts), read over `SKILL.md` alone as the company Skill made from a
+ * draft holds it. A draft that could be saved but never run (its steps refused whole at every start) is refused here instead.
+ */
+const stepsTooLarge = (steps: string): boolean =>
+  utf8Bytes(steps) > L.stepsBytes || browserSkillStepsText([{ name: 'SKILL.md', text: steps }]).kind === 'too-large'
+
+/** A draft as a run under test reads it (`forTrial`): its parsed declaration, its steps and the pages shown. */
+export interface BrowserSkillDraftForTrial {
+  id: string
+  version: string
+  declaration: BrowserSkillDeclaration
+  steps: string
+  pages: string[]
+}
 
 /** A draft's name: the Skill name rule, short. */
 export const isDraftName = (v: unknown): v is string => typeof v === 'string' && v.length <= L.name && isValidSkillName(v)
@@ -242,7 +264,7 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
       if (body.name === undefined && body.declaration === undefined && body.steps === undefined) return refuse('bad-request', W.nothing, { code: 'BROWSER_SKILL_DRAFT_BAD' })
       if (body.name !== undefined && !isDraftName(body.name)) return refuse('bad-request', W.badName, { code: 'BROWSER_SKILL_DRAFT_BAD_NAME' })
       if (body.steps !== undefined && typeof body.steps !== 'string') return bad()
-      if (typeof body.steps === 'string' && utf8Bytes(body.steps) > L.stepsBytes) return refuse('bad-request', W.stepsTooLarge, { code: 'BROWSER_SKILL_DRAFT_TOO_LARGE' })
+      if (typeof body.steps === 'string' && stepsTooLarge(body.steps)) return refuse('bad-request', W.stepsTooLarge, { code: 'BROWSER_SKILL_DRAFT_TOO_LARGE' })
       if (body.declaration !== undefined) {
         if (typeof body.declaration !== 'string') return bad()
         const parsed = parseBrowserSkillDeclaration(body.declaration)
@@ -269,6 +291,34 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
         if (!repo.change(member.userId, row.id, row.version, change)) return refuse('conflict', W.changed, { code: 'BROWSER_SKILL_DRAFT_CHANGED', version: row.version })
         return ok(detail(member, { ...row, ...change }, since, at))
       })
+    },
+
+    /**
+     * 送らない試し of a draft (design 「送らない試しと何サイトもまたぐ」 12-23 §2): the author's own draft at exactly `version`,
+     * read by the server for a run under test — the same "whose" as every read here (the author, a member this time, within
+     * its 30 days; anyone else's is the same answer as none), and a version moved since is refused (the run would test text
+     * the person never saw). With it, the pages the author opened while showing it (their own recordings still kept, as
+     * address patterns): the only pages the trial's window goes to.
+     */
+    forTrial(member: Member, draftId: unknown, version: unknown): Outcome<BrowserSkillDraftForTrial> {
+      if (typeof draftId !== 'string' || !DRAFT_ID_RE.test(draftId) || typeof version !== 'string' || !HASH_RE.test(version)) return bad()
+      const since = sinceOf(member)
+      if (since === null) return missing()
+      const at = now()
+      const row = drafts(member.companyId).byId(member.userId, draftId, at, since)
+      if (!row) return missing()
+      if (row.version !== version) return refuse('conflict', W.changed, { code: 'BROWSER_SKILL_DRAFT_CHANGED', version: row.version })
+      const parsed = parseBrowserSkillDeclaration(row.declaration)
+      if (!parsed.ok) return refuse('conflict', W.badDeclaration, { code: 'BROWSER_SKILL_DRAFT_BAD_DECLARATION', problem: parsed.problem })
+      const pages: string[] = []
+      for (const id of JSON.parse(row.recordingIds) as string[]) {
+        const source = ownRecording(member, id, since, at)
+        if (!source || source.content.domain !== row.domain) continue
+        for (const step of source.content.steps) {
+          if (step.kind === 'page' && !pages.includes(step.address) && pages.length < L.trialPages) pages.push(step.address)
+        }
+      }
+      return ok({ id: row.id, version: row.version, declaration: parsed.declaration, steps: row.steps, pages })
     },
 
     /** DELETE /browser-skill-drafts/:draftId: the author only. */

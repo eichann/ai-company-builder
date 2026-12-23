@@ -81,7 +81,7 @@ const WRITERS: BrowserLineWriters = {
   },
 }
 
-function harness(o: { openedFile?: unknown; writers?: BrowserLineWriters; loseAnswer?: boolean; steps?: unknown[]; sites?: Parameters<typeof wireBrowserWriteLines>[1]['sites']; lines?: typeof LINES; extraGet?: (a: string) => { status: number; body: string } | null; frameCards?: Parameters<typeof wireBrowserWriteLines>[1]['frameCards']; confirmWait?: () => Promise<void> } = {}) {
+function harness(o: { openedFile?: unknown; writers?: BrowserLineWriters; loseAnswer?: boolean; steps?: unknown[]; sites?: Parameters<typeof wireBrowserWriteLines>[1]['sites']; lines?: typeof LINES; extraGet?: (a: string) => { status: number; body: string } | null; frameCards?: Parameters<typeof wireBrowserWriteLines>[1]['frameCards']; stopCards?: Parameters<typeof wireBrowserWriteLines>[1]['stopCards']; confirmWait?: () => Promise<void> } = {}) {
   const landings = new Map<string, Record<string, unknown>>([['2597458', landing()]])
   const actions = new Map<string, Record<string, unknown>>([['7001', action([21])]])
   const reads: string[] = []
@@ -173,6 +173,7 @@ function harness(o: { openedFile?: unknown; writers?: BrowserLineWriters; loseAn
     sites: o.sites ?? [{ map: site.map, readers: site.readers, addresses: { ...site.addresses, tag: { kind: 'object', path: '/test-tags/{id}' } }, account: site.account, writers: o.writers ?? WRITERS }],
     lines: o.lines ?? LINES, declarations: [lstep.declaration], fetch: fetchFake, openedFile: o.openedFile ?? approvedOpened(),
     ...(o.frameCards ? { frameCards: o.frameCards } : {}),
+    ...(o.stopCards ? { stopCards: o.stopCards } : {}),
   })
   // Every event from a window's main frame unless a frame inside it is named (a plugin's or a document's frame).
   const ev = (sender: number, frame = 1) => ({ sender: { id: sender, isDestroyed: () => false, send() {}, mainFrame: { frameTreeNodeId: 1 } }, senderFrame: { frameTreeNodeId: frame } }) as unknown as IpcInvokeEvent
@@ -319,6 +320,17 @@ test('a card is pressed from the window that shows its consultation too, never f
   assert.equal(h.writes.length > 0, true)
 })
 
+test('a stopped card\'s ［ログインが済んだので続ける］ reaches main only from a window showing its consultation: never another consultation\'s window or a frame inside its own', async () => {
+  const card = `bo_${'a'.repeat(32)}`
+  const decided: unknown[] = []
+  const h = harness({ stopCards: { placeOf: () => ({ conversationId: 'conv-1' }), decide: (_c, _id, choice) => { decided.push(choice); return { ok: true } } } })
+  assert.equal((await h.call('browserLines:decide', 2, card, 'signedIn')).ok, false, 'another consultation\'s window')
+  assert.equal((await h.callFromFrame('browserLines:decide', 3, card, 'signedIn')).ok, false, 'a frame inside its own window')
+  assert.deepEqual(decided, [])
+  assert.equal((await h.call('browserLines:decide', 3, card, 'signedIn')).ok, true)
+  assert.deepEqual(decided, ['signedIn'])
+})
+
 test('a write run\'s card (bf_) is read and pressed only from a window showing its consultation: ［任せる］, ［やめる］ and the answer', async () => {
   const RUN = `bf_${'7'.repeat(32)}`
   const pressed: string[] = []
@@ -376,4 +388,17 @@ test('a write in doubt answered from two windows at once: one answer reaches the
   assert.equal(h.server.filter(r => r.path.endsWith('/confirm')).length, 1)
   assert.deepEqual(first.ok && first.view.result, second.ok && second.view.result, 'the other window shows the one answer given')
   assert.equal(second.ok && second.view.result?.confirm, null)
+})
+
+test('the cards waiting for the member are listed to the main window only (受け箱, a business plugin\'s screen): never a consultation\'s window or a frame inside a window', async () => {
+  const RUN = `bf_${'7'.repeat(32)}`
+  const card = { cardId: RUN, kind: 'press' as const, host: 'ringi.example', verb: '申請する', until: null, since: new Date().toISOString() }
+  const view = { ok: true as const, view: { title: 't', siteLabel: 's', phase: 'ready' as const, values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null } }
+  const h = harness({
+    frameCards: { card: () => view, approve: async () => view, cancel: () => view, placeOf: () => ({ conversationId: 'conv-1' }), waiting: () => [card] },
+  })
+  const list = (sender: number, frame = false) => (frame ? h.callFromFrame : h.call)('browserLines:waiting', sender) as unknown as Promise<{ ok: boolean; cards?: unknown[] }>
+  for (const sender of [2, 3, 99]) assert.equal((await list(sender)).ok, false, `window ${sender}`)
+  assert.equal((await list(1, true)).ok, false, 'a frame inside the main window')
+  assert.deepEqual(await list(1), { ok: true, cards: [card] })
 })

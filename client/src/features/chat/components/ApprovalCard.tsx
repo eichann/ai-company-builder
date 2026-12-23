@@ -9,12 +9,15 @@ import { approveApproval, getApproval, placeAskedSkill, sameAsApproval, sendBack
 import { useAppStore } from '../../../stores/appStore'
 import { SKILL_PLACED } from '../../../../shared/skill-asks'
 import { putApproval } from '../approvalStore'
-import { answerHint, dayText, pressFinished, type ApprovalPress } from '../approvalCard'
+import { answerHint, approvable, dayText, pressFinished, type ApprovalPress } from '../approvalCard'
 import { useApproval } from '../hooks/useApproval'
 import { useUnknownResult } from '../hooks/useUnknownResult'
 import { unknownMessage, type PressOutcome, type UnknownWords } from '../unknownResult'
 import { BasisFolds, ChangeSection, DuplicateCheck } from './ApprovalCardParts'
 import { SkillShareContent } from './ApprovalSkillParts'
+import { OkWaiverAsk } from './OkWaiverParts'
+import { OkWaiversDialog } from './OkWaiversDialog'
+import type { OkWaiverAskView } from '../../../../../shared/types/ok-waivers'
 
 /** What the card says when a press's answer did not come (it never says 「開き直すと分かります」). */
 const PRESS_WORDS: Record<ApprovalPress, UnknownWords> = {
@@ -69,6 +72,9 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
   // null until the approver edits it: the AI's draft is shown first.
   const [edited, setEdited] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // 「OK を省く」: the question the approve's answer carried, and the list opened from it.
+  const [waiverAsk, setWaiverAsk] = useState<OkWaiverAskView | null>(null)
+  const [waiverList, setWaiverList] = useState(false)
   // 「別の…として作る」 holds for the content it was chosen on: new content (another hash) asks again.
   const [distinctFor, setDistinctFor] = useState<string | null>(null)
   const [linkMeeting, setLinkMeeting] = useState(true)
@@ -133,7 +139,9 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
           ? await (outbound ? sendBackApproval(card.companyId, shown.id, reason, outbound) : sendBackApproval(card.companyId, shown.id, reason))
           : await (outbound ? withdrawApproval(card.companyId, shown.id, outbound) : withdrawApproval(card.companyId, shown.id))
       putApproval(key, r)
-      if (r.success) { if (pressFinished(kind, r.approval.state)) callbacks.current.onDone?.() }
+      // Right after a rule's OK, the card may ask about skipping it from now on: the next one waits for the answer.
+      if (r.success && r.okWaiver) setWaiverAsk(r.okWaiver)
+      else if (r.success) { if (pressFinished(kind, r.approval.state)) callbacks.current.onDone?.() }
       else if (r.offline) void settle(kind, shown.state, 'start')
       else {
         setMessage({ tone: 'error', text: r.error })
@@ -206,6 +214,8 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
           onDistinct={() => setDistinctFor(view.hash)} onChooseAgain={() => setDistinctFor(null)} />}
         {!canAnswer && view.proposedReason && <p className="mt-2 text-small text-text-muted">{view.requestedByAi ? 'AI のまとめ（参考）' : 'お願いした人のまとめ'}：{view.proposedReason}</p>}
         {message && <div role="alert" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX[message.tone]}`}>{message.text}</div>}
+        {waiverAsk && <OkWaiverAsk companyId={card.companyId} ask={waiverAsk} onAnswered={what => { if (what === 'declined') callbacks.current.onDone?.() }} onOpenList={() => setWaiverList(true)} />}
+        {waiverList && <OkWaiversDialog companyId={card.companyId} onClose={() => setWaiverList(false)} />}
         {unsureBox}
         {answering && <label className="mt-3 block text-small text-text-muted">
           {skillView ? '理由（必ず書きます。断るときは、この理由がお願いした人に届きます）' : '理由（必ず書きます）'}
@@ -226,10 +236,10 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
           <Button variant="primary" aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void placeSkill(view)}>{busy ? '置いています…' : '承認して置く'}</Button>
           <Button aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>断る</Button>
         </> : <>
-          <Button variant="primary" aria-describedby={hintId} disabled={busy || reasonEmpty || mustChoose} onClick={() => void act('approve', view)}>{busy ? '承認しています…' : '承認する'}</Button>
+          <Button variant="primary" aria-describedby={hintId} disabled={busy || reasonEmpty || mustChoose || !approvable(view)} onClick={() => void act('approve', view)}>{busy ? '承認しています…' : '承認する'}</Button>
           <Button aria-describedby={hintId} disabled={busy || reasonEmpty} onClick={() => void act('send-back', view)}>差し戻す</Button>
         </>}
-        <span id={hintId} className="text-caption font-normal text-text-subtle">{answerHint({ mustChoose, reasonEmpty })}</span>
+        <span id={hintId} className="text-caption font-normal text-text-subtle">{answerHint({ mustChoose, reasonEmpty, rulesChanged: !approvable(view) })}</span>
       </div>}
     </div>
   )

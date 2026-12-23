@@ -1,4 +1,4 @@
-// Settings → 「定期の仕事」 (jobs.md "The screens", PR 4): the scheduled jobs the member is responsible for,
+// Settings → 「自動の仕事」 (jobs.md "The screens", PR 4): the scheduled jobs the member is responsible for,
 // read and changed with the member's **session** (the server decides who may accept, pause, resume).
 //   jobs:mine     the member's jobs: what waits for their 「受け取る」, whether they run it
 //   jobs:accept   accept the version shown (its fingerprint: the server refuses another); a version that puts its
@@ -97,7 +97,7 @@ export function parseMyJobOccurrence(v: unknown): MyJobOccurrence | null {
   return {
     ...(report ? { report } : {}),
     id: o.id, jobId: o.jobId,
-    name: typeof o.name === 'string' && o.name.length > 0 && o.name.length <= 200 ? o.name : '定期の仕事',
+    name: typeof o.name === 'string' && o.name.length > 0 && o.name.length <= 200 ? o.name : '自動の仕事',
     dueSlot: typeof o.dueSlot === 'string' && o.dueSlot.length <= 40 ? o.dueSlot : '',
     state: (JOB_OCCURRENCE_STATES as readonly unknown[]).includes(o.state) ? o.state as JobOccurrenceState : null,
     outcomeCode: code(o.outcomeCode), retry, unknownOperations, madeBefore,
@@ -193,7 +193,11 @@ export function createJobsApi(deps: JobsDeps) {
   function toAccept(detail: JobView, why: 'accept' | 'place'): MyJob['toAccept'] {
     const v = detail.versions?.find(x => x.version === detail.approvedVersion)
     // A shape this app does not show (a server that ignored the header) is shown as one it cannot show (stage 4b-0.5).
-    return v ? { version: v.version, fingerprint: v.fingerprint, definition: appReadsJobDefinition(v.definition), why } : null
+    if (!v) return null
+    const definition = appReadsJobDefinition(v.definition)
+    // Hidden because this app cannot read its shape (the server's word, or one it sent anyway) — never a place's reason.
+    const needsUpdate = v.needsUpdate === true || (v.definition !== null && definition === null)
+    return { version: v.version, fingerprint: v.fingerprint, definition, why, needsUpdate }
   }
 
   async function act<W extends string>(what: Fixed<W>, companyId: unknown, jobId: unknown, path: (id: string) => string, body?: unknown): Promise<JobActionResult> {

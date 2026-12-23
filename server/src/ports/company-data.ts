@@ -29,6 +29,8 @@ import type { ConnectorRepository } from './connectors'
 import type { DepartmentRepository } from './departments'
 import type { GoogleDriveRepository } from './google-drive'
 import type { FixedPayloadRepository } from './fixed-payloads'
+import type { SheetCopyRepository } from './sheet-copies'
+import type { OkWaiverRepository } from './ok-waivers'
 import type { GroupRepository, PermissionHistoryRepository } from './groups'
 import type { HoldingItemRepository, HoldingTicketRepository } from './holding'
 import type { InvitationRepository } from './invitations'
@@ -38,7 +40,7 @@ import type { OrphanedScopeReader } from './orphaned-scopes'
 import type { OutboundMailRepository } from './outbound-mail'
 import type { PluginRepository } from './plugins'
 import type { PrivateFolderRepository } from './private-folders'
-import type { RecordRepository } from './records'
+import type { RecordLedgerReader, RecordRepository } from './records'
 import type { RecordMigrationRepository } from './record-migrations'
 import type { ScopeRepository } from './scopes'
 import type { SecondOpinionSettingRepository } from './second-opinion'
@@ -67,7 +69,8 @@ import type { BrowserLineRepository } from './browser-lines'
 import type { BrowserDeviceRepository } from './browser-devices'
 import type { BrowserRecordingRepository } from './browser-recordings'
 import type { BrowserSkillDraftRepository } from './browser-skill-drafts'
-import type { BrowserSkillApprovalRepository } from './browser-skills'
+import type { BrowserSkillRequestRepository } from './browser-skill-requests'
+import type { BrowserFlowApprovalRepository, BrowserSkillApprovalRepository } from './browser-skills'
 import type { BrowserRunRepository } from './browser-runs'
 import type { BrowserFrameRepository } from './browser-frames'
 import type { OutsideWorkRepository } from './outside-works'
@@ -106,6 +109,10 @@ export interface CompanyData {
   readonly outbound: OutboundMailRepository
   /** Fixed content of approval requests and outbound mail, per version (ports/fixed-payloads.ts). */
   readonly fixedPayloads: FixedPayloadRepository
+  /** Copies of records into ACB's own tab of a company spreadsheet: approved destinations and each copy (ports/sheet-copies.ts). */
+  readonly sheetCopies: SheetCopyRepository
+  /** 「OK を省く」: waivers given, the writes through them, who declined (ports/ok-waivers.ts). */
+  readonly okWaivers: OkWaiverRepository
   /** Notices per member, their read state and kind switches (ports/notifications.ts). */
   readonly notifications: NotificationRepository
   /** Task settings (task list departments, reply 目安, auto-run) and department membership (ports/task-settings.ts). */
@@ -114,6 +121,8 @@ export interface CompanyData {
   readonly aiRuns: AiRunRepository
   /** Scheduled jobs: definitions, their append-only versions, the company's stop switch (ports/jobs.ts, jobs.md). */
   readonly jobs: JobRepository
+  /** The ledger's rows by delivery number, read only (ports/records.ts `RecordLedgerReader`). */
+  readonly ledger: RecordLedgerReader
   /** Which company Skills members' consultations used (ports/skill-uses.ts, records.md "Which Skill"). */
   readonly skillUses: SkillUseRepository
   /** 気づき: each member's marks on insights and their reviews; never a title or a name (ports/insights.ts, notifications.md "気づき"). */
@@ -154,8 +163,12 @@ export interface CompanyData {
   readonly browserRecordings: BrowserRecordingRepository
   /** Skill drafts made from a member's own recordings, each its author's alone (ports/browser-skill-drafts.ts, agent-browser.md "A Skill's draft from a recording"). */
   readonly browserSkillDrafts: BrowserSkillDraftRepository
+  /** 「会社で使えるようにする」: requests that a member's own Skill draft becomes a company Skill (ports/browser-skill-requests.ts). */
+  readonly browserSkillRequests: BrowserSkillRequestRepository
   /** 「Skill の承認」: which version of a company Skill's `browser.yaml` is approved (ports/browser-skills.ts, agent-browser.md). */
   readonly browserSkills: BrowserSkillApprovalRepository
+  /** Which version of a browser flow is approved, over which of its steps' Skill approvals (ports/browser-skills.ts). */
+  readonly browserFlows: BrowserFlowApprovalRepository
   /** The operator's runs of 「ブラウザ操作」 and their log (ports/browser-runs.ts, agent-browser.md "The operator's window tools"). */
   readonly browserRuns: BrowserRunRepository
   /** Writes within frames: a run's frames and the writes permitted (ports/browser-frames.ts, agent-browser.md "Writes within frames"). */

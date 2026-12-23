@@ -10,6 +10,16 @@ import type { ActorInput, RecordEngineDeps } from './types'
 export const conflict = (error: string, code: string, extra: Record<string, unknown> = {}) => refuse('conflict', error, { code, ...extra })
 
 /** Says nothing about where the record is (a private folder's name never leaks). */
+/**
+ * A change after which whoever makes it no longer reads the record (its type is read by the people its fields hold, and
+ * they take themselves out): asked once before it is written (`WOULD_LOSE_SIGHT`, 409). The app shows `error` in its
+ * ConfirmDialog and sends the action again with `loseSight: true`; an AI is not let through (the person decides it).
+ */
+export const WOULD_LOSE_SIGHT = {
+  code: 'WOULD_LOSE_SIGHT',
+  error: (labels: string) => `「${labels}」を変えると、あなたはこの記録を見られなくなります。`,
+  ai: (labels: string) => `「${labels}」を変えると、頼んだ人がこの記録を見られなくなるため、AI では変えません。本人に画面で変えてもらってください。`,
+} as const
 export const ASSIGNEE_CANNOT_READ = 'この人はこの記録を見られないため、担当にできません。見られる人を選んでください。'
 /** The same for the person who checks the work (確かめる人, task `reviewer`): their turn would be a record they cannot open. */
 /** A まとまり's 責任者 (the `bundle` interface's `owner`) must be able to open it (review of #894). */

@@ -1,4 +1,4 @@
-// 「会議のあとの見張りを足す」 in 設定 →「定期の仕事」 (4b-4 PR6b, src/features/jobs/components/SetWatchAdd.tsx) on
+// 「会議のあとの見張りを足す」 in 設定 →「自動の仕事」 (4b-4 PR6b, src/features/jobs/components/SetWatchAdd.tsx) on
 // tests/download-folders-ui.html?manual=1&tab=jobs. Guards: the member chooses the Skill it runs and the Skills it reads, and
 // only then may ask for the 案; the 案 is shown in the 受け取る words before anything is sent; 「これで管理者に出す」 sends exactly
 // the candidate and fingerprint shown; nothing is sent to an owner / admin without that press.

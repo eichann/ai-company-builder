@@ -3,7 +3,7 @@
  * 使う」 v2 §3-2, §8-2): the PC's key is made once, kept only encrypted by the OS keychain and sent only in
  * `X-ACB-Browser-Device` — by the PC routes and by the plan clients on the steps the server's gate asks, never on any
  * other request; the screen gets a state, a name and the combinations, never the key; without a keychain nothing is
- * registered; the switch is on for an enabled PC, and the hand-placed opt-in still turns the owner's PC on (transition).
+ * registered; the switch is on only for an enabled PC (D5: no opt-in, no owner exception).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,6 +12,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BROWSER_DEVICE_HEADER, BROWSER_DEVICE_WORDS, parseBrowserDeviceKey } from '../../shared/core/browser-device'
 import { BROWSER_PC_WORDS } from '../shared/browser-device'
+import { BROWSER_READINESS_WORDS } from '../../shared/core/browser-readiness'
 import { browserDeviceKeyFile, createBrowserDevice, createBrowserDeviceKey, newBrowserDeviceKey } from '../electron/features/browser/device'
 import { createRegisteredPcSwitch } from '../electron/features/browser/ai-switch'
 import { createBrowserPlansHttp } from '../electron/features/browser/plans-api'
@@ -360,17 +361,69 @@ test('the new path: the key rides only on a plan\'s creation, approve, claim and
   assert.equal(server.seen.length, 14)
 })
 
-test('the transition: a PC without a key sends no header (the owner\'s opt-in still works through the server\'s exception), and the opt-in alone turns the switch on', async () => {
+test('a PC without a key sends no header (the server refuses that for every role); the switch is on only with an enabled registration', async () => {
   const server = fakeServer()
   const http = createBrowserPlansHttp({ baseUrl: () => SERVER, cookies: () => ['s=1'], deviceKey: () => null, fetch: server.fetch })
   await http.claim(CO, PLAN)
   assert.equal(server.seen[0].headers.has(BROWSER_DEVICE_HEADER), false)
-  let optIn = true
   let registered = false
-  const sw = createRegisteredPcSwitch({ optIn: () => optIn, registered: () => registered })
-  assert.equal(sw(), true, 'the hand-placed opt-in (owner\'s PC) still turns it on')
-  optIn = false
-  assert.equal(sw(), false, 'neither: off')
+  const sw = createRegisteredPcSwitch({ registered: () => registered })
+  assert.equal(sw(), false, 'not enabled: off')
   registered = true
   assert.equal(sw(), true, 'an enabled registration turns it on')
+  registered = false
+  assert.equal(sw(), false, 'stopped: off at once')
+})
+
+test('a site\'s next thing: this app\'s own words for what the server named; ［管理者に頼む］ only for the admins\' part; this PC\'s part never twice', async () => {
+  const { dir } = tempFile()
+  try {
+    let next: unknown = { condition: 'person-read-only', who: 'admin', words: '<b>server text</b>' }
+    const server = fakeServer(req => {
+      if (req.path.endsWith('/browser-readiness')) return { json: { success: true, data: next === null ? { ready: true, checkedAt: 'x' } : { ready: false, next, checkedAt: 'x' } } }
+      if (req.path.endsWith('/browser-readiness/ask')) return { json: { success: true, data: { asked: true, words: '管理者にお願いしました。' } } }
+      return { status: 500, json: {} }
+    })
+    const device = createBrowserDevice({ key: createBrowserDeviceKey({ box: box(), dir: () => dir, server: () => SERVER }), baseUrl: () => SERVER, cookies: () => ['s=1'], userId: () => 'u1', computerName: () => 'pc', fetch: server.fetch })
+    assert.deepEqual(await device.readiness(CO, 'forms.example.test'), { kind: 'next', words: BROWSER_READINESS_WORDS['person-read-only'].words, ask: true })
+    next = { condition: 'skill-not-found', who: 'you', words: 'x' }
+    assert.deepEqual(await device.readiness(CO, 'forms.example.test'), { kind: 'next', words: BROWSER_READINESS_WORDS['skill-not-found'].words, ask: false })
+    // The person may do it themselves (an owner, an admin): no button to ask.
+    next = { condition: 'site-read-only', who: 'admin', words: 'x', canAct: true }
+    assert.equal((await device.readiness(CO, 'forms.example.test') as { ask: boolean }).ask, false)
+    for (const c of ['pc-not-registered', 'pc-stopped', 'pc-waiting', 'made-up']) {
+      next = { condition: c, who: 'admin', words: 'x' }
+      assert.deepEqual(await device.readiness(CO, 'forms.example.test'), { kind: 'quiet' }, c)
+    }
+    // The consultation's 「やって見せてください」 reads the answer as the server gave it: this PC's own part too, with who.
+    next = { condition: 'pc-not-registered', who: 'you', words: 'この PC を登録してください。' }
+    assert.deepEqual(await device.readinessAnswer(CO, 'forms.example.test'), { ready: false, next, checkedAt: 'x' })
+    next = { condition: 'pc-not-registered', who: 'someone', words: 'x' }
+    assert.equal(await device.readinessAnswer(CO, 'forms.example.test'), null, 'an unknown who is no answer')
+    next = { condition: 'pc-not-registered', who: 'you', words: 'x'.repeat(301) }
+    assert.equal(await device.readinessAnswer(CO, 'forms.example.test'), null, 'an over-long sentence is no answer')
+    next = null
+    assert.deepEqual(await device.readiness(CO, 'forms.example.test'), { kind: 'ready' })
+    assert.deepEqual(await device.readinessAnswer(CO, 'forms.example.test'), { ready: true, checkedAt: 'x' })
+    // A name that is not a site's is never put in an address.
+    const before = server.seen.length
+    assert.deepEqual(await device.readiness(CO, 'a/b?c'), { kind: 'quiet' })
+    assert.equal(await device.readinessAnswer(CO, 'a/b?c'), null)
+    assert.equal((await device.askAdmins(CO, 'a/b')).ok, false)
+    assert.equal(server.seen.length, before)
+    assert.deepEqual(await device.askAdmins(CO, 'forms.example.test'), { ok: true, message: '管理者にお願いしました。' })
+    assert.equal(server.seen.at(-1)?.body, JSON.stringify({ host: 'forms.example.test' }))
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('a permit carrying files sends them as they are to the server, which checks each field is declared; one without sends none', async () => {
+  const server = fakeServer()
+  const http = createBrowserLinesHttp({ baseUrl: () => SERVER, cookies: () => ['s=1'], deviceKey: () => KEY, fetch: server.fetch })
+  const run = `bf_${'a'.repeat(32)}`
+  const request = { method: 'POST', path: '/apply', fields: {} }
+  const files = { contract: `sha256:${'b'.repeat(64)}` }
+  await http.framePermit(CO, run, { frame: 1, request, press: { seq: 1, fingerprint: `sha256:${'c'.repeat(64)}` }, files })
+  await http.framePermit(CO, run, { frame: 1, request })
+  assert.deepEqual(JSON.parse(server.seen[0].body ?? '{}').files, files)
+  assert.equal('files' in JSON.parse(server.seen[1].body ?? '{}'), false)
 })

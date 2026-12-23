@@ -363,6 +363,7 @@ export function applyRecordChanges(records: RecordRepository, input: ApplyInput)
       personalOwner: null,
       members: null,
       audience: null,
+      typeAudience: null,
       title: rec.title,
       summary: rec.summary,
       createdAt: row?.createdAt ?? at,

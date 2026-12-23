@@ -43,8 +43,12 @@
 import { RECORD_ID_RE } from './records'
 import { ONTOLOGY_NAME_RE } from './record-types'
 
-/** This contract's newest version: every kind's `since` is at most this. */
-export const RUN_EVENTS_VERSION = 1
+/**
+ * This contract's newest version: every kind's `since` is at most this. 2 (owner 12/21: consulting the AI is ACB's own
+ * chat — とまり or the consultation panel — never a plugin's): the consult AI's tool results reach the screen
+ * (`consult_show`, `consult_changed`), read with `consult.events`; the screen tells ACB what it shows (`screen.context`).
+ */
+export const RUN_EVENTS_VERSION = 2
 
 export type RunEventWriter = 'runner' | 'server' | 'core'
 /** The two waits a screen can see (design 2-3; the third, `wait` for an outside event, is a later kind). */
@@ -228,6 +232,16 @@ export const RUN_EVENT_KINDS = {
     about: 'The side consult\'s answer.',
     fields: { consultId: ID, text: LINE(4000) },
   },
+  consult_show: {
+    since: 2, writer: 'core', toScreen: true, sideConsult: true,
+    about: 'A tool the consult AI called while answering hands the screen data to draw as it likes (candidate cards), for the screen open now only (design 2-7: never kept in a run). Its words stay in ACB\'s chat.',
+    fields: { consultId: ID, shape: NAME, title: { type: 'string', max: 120 }, data: { type: 'json', required: true, maxChars: 32_000 } },
+  },
+  consult_changed: {
+    since: 2, writer: 'core', toScreen: true, sideConsult: true,
+    about: 'The consult AI changed these records through the plugin\'s declared operations: the screen reads them again (it gets no values here).',
+    fields: { consultId: ID, recordIds: { type: 'list', required: true, max: 50, items: RECORD_ID } },
+  },
 } as const satisfies Record<string, RunEventKindSpec>
 
 export type RunEventKind = keyof typeof RUN_EVENT_KINDS
@@ -255,6 +269,8 @@ export type RunEventBody = {
   run_failed: { text: Str }
   consult_asked: { consultId: Str; text: Str }
   consult_answered: { consultId: Str; text: Str }
+  consult_show: { consultId: Str; shape: Str; title?: Str; data: unknown }
+  consult_changed: { consultId: Str; recordIds: Str[] }
 }
 export type RunEvent = { [K in RunEventKind]: RunEventBase & { kind: K } & RunEventBody[K] }[RunEventKind]
 export type RunEventOf<K extends RunEventKind> = Extract<RunEvent, { kind: K }>
@@ -382,7 +398,7 @@ export function runEventForScreen(event: RunEvent, opts: { version: number; seal
     // Only the declared fields, at every depth: whatever else the writer's object carries never reaches a screen.
     const body = readFields(spec.fields, event as unknown as Record<string, unknown>, '')
     if (!body.ok) return null
-    return { kind: event.kind, seq: event.seq, at: event.at, runId: event.runId, ...body.value } as unknown as RunEvent
+    return { kind: event.kind, seq: event.seq, at: event.at, ...(event.runId !== undefined ? { runId: event.runId } : {}), ...body.value } as unknown as RunEvent
   }
   if (!spec.sealed) return null
   const out: Record<string, unknown> = { kind: event.kind, seq: event.seq, at: event.at, runId: event.runId }
@@ -430,6 +446,8 @@ export function runEventsProblems(events: readonly RunEvent[]): string[] {
         asking = e.consultId
       }
       if (e.kind === 'consult_answered') { if (asking !== e.consultId) out.push(`${where}: 聞かれていない相談への答えです`); else asking = null }
+      // A tool's result comes while its question is being answered, never after.
+      if ((e.kind === 'consult_show' || e.kind === 'consult_changed') && asking !== e.consultId) out.push(`${where}: 答えている相談（${e.consultId}）の道具の結果ではありません`)
       return
     }
     if (i === 0 && e.kind !== 'run_started') out.push(`${where}: 実行は run_started から始まります`)
@@ -535,6 +553,27 @@ export const RUN_OPS = {
     by: ['screen', 'core'], where: 'server',
     args: { runId: ARG(64) },
     answer: { stopped: { type: 'boolean', required: true } },
+    refusals: ['PLUGIN_BRIDGE_REFUSED'],
+  },
+  'screen.context': {
+    about: 'The screen tells ACB\'s consultation (とまり, the consultation panel) what it shows now: the record, the names of the handed fields on view, the records selected. Never values: the consult AI reads them again with the person\'s rights. A newer call replaces the older. The app reads its shape (`parseScreenContext`) and keeps only a record the person reads, field names the plugin hands for it and selected records they read, dropping the rest without telling the screen (the answer is the same).',
+    by: ['screen'], where: 'core',
+    args: { recordId: { ...RECORD_ID, required: undefined }, fields: { type: 'list', max: 40, items: NAME }, selected: { type: 'list', max: 50, items: RECORD_ID } },
+    answer: { accepted: { type: 'boolean', required: true } },
+    refusals: ['PLUGIN_BRIDGE_REFUSED'],
+  },
+  'consult.events': {
+    about: 'The consult AI\'s tool results for the screen open now (`consult_show`, `consult_changed`; version 2 or later), after `after`. Never the question or the answer: those are ACB\'s chat.',
+    by: ['screen'], where: 'core',
+    args: { after: { type: 'integer', required: true, min: 0 }, version: { type: 'integer', required: true, min: 1 } },
+    answer: { events: { type: 'list', required: true, max: 500, items: { type: 'json', maxChars: 40_000 } }, retryAfterMs: { type: 'integer', required: true, min: 0 } },
+    refusals: ['PLUGIN_BRIDGE_REFUSED'],
+  },
+  'runs.open': {
+    about: 'Open the run\'s own consultation in ACB\'s chat (the AI waits on the person there: a permission, a review, a question the screen does not hold; or to read the rest). Only the person\'s own run, asked of the server again first. Answers whether it opened; the consultation is never named to the screen. An app without it answers UNKNOWN_OP: the screen then says where to look instead.',
+    by: ['screen'], where: 'core',
+    args: { runId: ARG(64) },
+    answer: { opened: { type: 'boolean', required: true } },
     refusals: ['PLUGIN_BRIDGE_REFUSED'],
   },
   'ui.confirm': {

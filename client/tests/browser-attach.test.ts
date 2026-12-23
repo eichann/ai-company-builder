@@ -1,0 +1,396 @@
+/**
+ * Files the person sends with a write (design 「ブラウザの添付」 12-23): how the app builds the body from what Chromium held
+ * (`assembleHeldParts`, client/shared/browser-attach.ts) and where main reads a file from (`createRunAttachments`,
+ * client/electron/features/browser/attach-files.ts). The parts are shaped as the window's probe found them in Electron 45:
+ * text with the part's head, an element without bytes for a file put into a field, then the text that closes the part.
+ *
+ * Guards (each test fails when its guard is removed or inverted):
+ * - the bytes sent for a file are the approved copy's, under the app's own name and type, never the page's;
+ * - a file element for a field the target does not declare, with no approved file, or given twice refuses the write;
+ * - a file element without a head right before it, or with a head the app does not know, is unreadable;
+ * - the core's text has no filled file part (so it reads the write's fields), but a file the page read into memory and
+ *   sent as bytes stays in it (the core refuses that as before); an empty optional file field is left out of it;
+ * - main reads only a regular file inside the company folder (no `..`, no link on the way, not `.git`), at most 10 MB and
+ *   8 per run, and the stand-in the page gets holds zeros of the same name and size.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createHash } from 'node:crypto'
+import { assembleHeldParts, attachCardItem, builtBodySendable, heldPartsOf, HELD_PARTS_LIMITS, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
+import { readHeldWrite } from '../shared/browser-frame-writes'
+import { createRunAttachments, isStandIn } from '../electron/features/browser/attach-files'
+
+const B = 'WebKitFormBoundaryX1'
+const CT = `multipart/form-data; boundary=${B}`
+const enc = (s: string) => new TextEncoder().encode(s)
+const text = (s: string): HeldPart => ({ kind: 'bytes', bytes: enc(s) })
+const FILE: HeldPart = { kind: 'file' }
+const head = (name: string, filename: string, type = 'application/pdf') =>
+  `--${B}\r\nContent-Disposition: form-data; name="${name}"; filename="${filename}"\r\nContent-Type: ${type}\r\n\r\n`
+const field = (name: string, value: string) => `--${B}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`
+
+const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x0d, 0x0a, 0x80])
+const approvedFile: AttachedFile = {
+  name: '契約書_山田商事.pdf', type: 'application/pdf', bytes: pdf, sha256: createHash('sha256').update(pdf).digest('hex'),
+  folder: '営業/契約書', modified: '2026-12-20T03:00:00.000Z',
+}
+const approved = new Map([['contract', approvedFile]])
+const declared = { contract: '契約書' }
+
+/** The parts a form with a title, a file field `contract` and a note makes. */
+const formParts = (fileField = 'contract', pageName = 'renamed-by-page.bin'): HeldPart[] => [
+  text(`${field('title', '山田商事 契約')}${head(fileField, pageName, 'application/macbinary')}`),
+  FILE,
+  text(`\r\n${field('note', 'よろしく')}--${B}--\r\n`),
+]
+
+const concat = (...xs: Uint8Array[]) => {
+  const out = new Uint8Array(xs.reduce((n, x) => n + x.length, 0))
+  let at = 0
+  for (const x of xs) { out.set(x, at); at += x.length }
+  return out
+}
+
+test('the file part is built from the approved copy under the app\'s own name and type; the core reads the other fields', () => {
+  const r = assembleHeldParts({ contentType: CT, parts: formParts(), declared, approved })
+  assert.ok(r.ok)
+  const expected = concat(
+    enc(`${field('title', '山田商事 契約')}--${B}\r\nContent-Disposition: form-data; name="contract"; filename="契約書_山田商事.pdf"\r\nContent-Type: application/pdf\r\n\r\n`),
+    pdf,
+    enc(`\r\n${field('note', 'よろしく')}--${B}--\r\n`),
+  )
+  assert.deepEqual(r.body, expected)
+  assert.deepEqual(r.files.map(f => [f.field, f.file.sha256]), [['contract', approvedFile.sha256]])
+  const read = readHeldWrite({ method: 'POST', url: 'https://example.test/apply', host: 'example.test', contentType: CT, body: { kind: 'text', text: r.fieldsText } })
+  assert.ok(read.ok)
+  assert.deepEqual([...read.shape.fields.keys()], ['title', 'note'])
+})
+
+test('a file for a field the target does not declare, with no approved file, or given twice is refused', () => {
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: formParts('other'), declared: { other: 'x', contract: '契約書' }, approved }), { ok: false, problem: 'file' })
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: formParts('contract'), declared: undefined, approved }), { ok: false, problem: 'file' })
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: formParts('extra'), declared, approved: new Map([['extra', approvedFile]]) }), { ok: false, problem: 'file' })
+  const twice: HeldPart[] = [text(head('contract', 'a.pdf')), FILE, text(`\r\n${head('contract', 'b.pdf')}`), FILE, text(`\r\n--${B}--\r\n`)]
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: twice, declared, approved }), { ok: false, problem: 'file' })
+})
+
+test('a file element without the head right before it, or with a head the app does not know, is unreadable', () => {
+  const unreadable = { ok: false, problem: 'unreadable' }
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: [FILE, text(`\r\n--${B}--\r\n`)], declared, approved }), unreadable)
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: [text(field('title', 'x')), FILE, text(`\r\n--${B}--\r\n`)], declared, approved }), unreadable)
+  const extraHeader = `--${B}\r\nContent-Disposition: form-data; name="contract"; filename="a.pdf"\r\nContent-Transfer-Encoding: base64\r\n\r\n`
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: [text(extraHeader), FILE, text(`\r\n--${B}--\r\n`)], declared, approved }), unreadable)
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: [text(head('contract', 'a.pdf')), FILE, text('trailing')], declared, approved }), unreadable)
+  assert.deepEqual(assembleHeldParts({ contentType: 'application/json', parts: formParts(), declared, approved }), unreadable)
+  const smuggling = { ...approvedFile, bytes: enc(`%PDF\r\n--${B}\r\nContent-Disposition: form-data; name="amount"\r\n\r\n1`) }
+  assert.deepEqual(assembleHeldParts({ contentType: CT, parts: formParts(), declared, approved: new Map([['contract', smuggling]]) }), unreadable)
+})
+
+test('a file the page read into memory and sent as bytes stays for the core, which refuses it; an empty optional field is left out', () => {
+  const inMemory = assembleHeldParts({ contentType: CT, parts: [text(`${head('contract', 'a.pdf')}%PDF\r\n--${B}--\r\n`)], declared, approved })
+  assert.ok(inMemory.ok)
+  assert.equal(readHeldWrite({ method: 'POST', url: 'https://example.test/a', host: 'example.test', contentType: CT, body: { kind: 'text', text: inMemory.fieldsText } }).ok, false)
+  const withEmpty = assembleHeldParts({
+    contentType: CT,
+    parts: [text(`${field('title', 'x')}${head('optional', '', 'application/octet-stream')}\r\n${head('contract', 'a.pdf')}`), FILE, text(`\r\n--${B}--\r\n`)],
+    declared, approved,
+  })
+  assert.ok(withEmpty.ok)
+  const read = readHeldWrite({ method: 'POST', url: 'https://example.test/a', host: 'example.test', contentType: CT, body: { kind: 'text', text: withEmpty.fieldsText } })
+  assert.ok(read.ok)
+  assert.deepEqual([...read.shape.fields.keys()], ['title'])
+  assert.ok(new TextDecoder().decode(withEmpty.body).includes('name="optional"; filename=""'), 'the empty field still goes to the site as the page made it')
+})
+
+test('the card row tells the file by name, size, folder and day', () => {
+  assert.deepEqual(attachCardItem('契約書', approvedFile), { label: '契約書', value: '契約書_山田商事.pdf（9 バイト・「営業/契約書」から・2026年12月20日に更新）', byAi: false })
+  assert.match(attachCardItem('見積', { ...approvedFile, folder: '', bytes: new Uint8Array(1536) }).value, /（2 KB・会社のフォルダから・/)
+})
+
+function company(): { root: string; temp: string } {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-attach-'))
+  const root = path.join(base, 'company')
+  fs.mkdirSync(path.join(root, '営業', '契約書'), { recursive: true })
+  fs.writeFileSync(path.join(root, '営業', '契約書', 'a.pdf'), Buffer.from(pdf))
+  fs.mkdirSync(path.join(root, '.git'))
+  fs.writeFileSync(path.join(root, '.git', 'config'), '[core]\n')
+  fs.mkdirSync(path.join(base, 'outside'))
+  fs.writeFileSync(path.join(base, 'outside', 'secret.pdf'), 'secret')
+  fs.mkdirSync(path.join(base, 'temp'))
+  return { root, temp: path.join(base, 'temp') }
+}
+
+test('main reads a company file once and the page gets a stand-in of zeros of its size, named only by its extension', async () => {
+  const { root, temp } = company()
+  const run = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
+  const r = await run.prepare('営業/契約書/a.pdf')
+  assert.ok(r.ok)
+  assert.deepEqual(r.prepared.file.bytes, pdf)
+  assert.equal(r.prepared.file.sha256, createHash('sha256').update(pdf).digest('hex'))
+  assert.equal(r.prepared.file.folder, '営業/契約書')
+  assert.equal(path.basename(r.prepared.standIn), '添付.pdf', 'the page never learns the file\'s name before the press')
+  assert.equal(r.prepared.file.readers, undefined, 'a folder the whole company reads says nothing more')
+  assert.deepEqual(fs.readFileSync(r.prepared.standIn), Buffer.alloc(pdf.length))
+  fs.writeFileSync(path.join(root, '営業', '契約書', 'a.pdf'), 'changed later')
+  run.keep(r.prepared, 'contract')
+  assert.deepEqual(run.approved().get('contract')?.bytes, pdf, 'the copy read once is what goes')
+  await run.dispose()
+  assert.equal(fs.existsSync(r.prepared.standIn), false)
+})
+
+test('main refuses a file outside the company folder, through a link, in .git, missing, too large, or past the run\'s limit', async () => {
+  const { root, temp } = company()
+  const run = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
+  fs.symlinkSync(path.join(root, '..', 'outside'), path.join(root, 'link'))
+  fs.symlinkSync(path.join(root, '..', 'outside', 'secret.pdf'), path.join(root, 'secret.pdf'))
+  fs.writeFileSync(path.join(root, 'big.pdf'), Buffer.alloc(BROWSER_ATTACH_LIMITS.fileBytes + 1))
+  const why = async (p: string) => { const r = await run.prepare(p); return r.ok ? 'ok' : r.why }
+  assert.equal(await why('../outside/secret.pdf'), 'place')
+  assert.equal(await why('link/secret.pdf'), 'place')
+  assert.equal(await why('secret.pdf'), 'place')
+  assert.equal(await why('.git/config'), 'place')
+  assert.equal(await why('.GIT/config'), 'place')
+  assert.equal(await why('営業/none.pdf'), 'not-file')
+  assert.equal(await why('営業'), 'not-file')
+  assert.equal(await why('big.pdf'), 'too-large')
+  // Asked all at once (the operator's steps may overlap): still 8, and every stand-in goes with the run.
+  const all = await Promise.all(Array.from({ length: BROWSER_ATTACH_LIMITS.perRun + 1 }, () => why('営業/契約書/a.pdf')))
+  assert.deepEqual(all.filter(w => w === 'ok').length, BROWSER_ATTACH_LIMITS.perRun)
+  assert.equal(await why('営業/契約書/a.pdf'), 'too-many')
+  await run.dispose()
+  assert.deepEqual(fs.readdirSync(temp), [])
+})
+
+test('the window reads a held file write only within its limits: at most so many parts, so much text; nothing more is ever held as parts', () => {
+  const text = (n: number) => new Uint8Array(n)
+  assert.deepEqual(heldPartsOf([text(3), null, text(2)])?.map(p => p.kind), ['bytes', 'file', 'bytes'])
+  assert.ok(heldPartsOf(Array.from({ length: HELD_PARTS_LIMITS.parts }, () => null)))
+  assert.equal(heldPartsOf(Array.from({ length: HELD_PARTS_LIMITS.parts + 1 }, () => null)), null, 'too many parts')
+  assert.ok(heldPartsOf([text(HELD_PARTS_LIMITS.textBytes), null]))
+  assert.equal(heldPartsOf([text(HELD_PARTS_LIMITS.textBytes), null, text(1)]), null, 'too much text')
+})
+
+test('the window sends a built body in place of a held file write only when it is bytes within the limit (a second layer behind the assembly)', () => {
+  assert.equal(builtBodySendable(new Uint8Array(1)), true)
+  assert.equal(builtBodySendable(new Uint8Array(BROWSER_ATTACH_LIMITS.bodyBytes)), true)
+  assert.equal(builtBodySendable(new Uint8Array(BROWSER_ATTACH_LIMITS.bodyBytes + 1)), false)
+  assert.equal(builtBodySendable(new Uint8Array(0)), false)
+  assert.equal(builtBodySendable(undefined), false)
+  assert.equal(builtBodySendable('body'), false)
+})
+
+test('a file in a private folder carries how many may read it (the deepest folder); not asked: not sent', async () => {
+  const { root, temp } = company()
+  const run = createRunAttachments({
+    companyRoot: root, tempRoot: temp,
+    readers: async () => [{ path: '営業', viewerCount: 9 }, { path: '営業/契約書', viewerCount: 3 }, { path: '営業/契約', viewerCount: 1 }],
+  })
+  const r = await run.prepare('営業/契約書/a.pdf')
+  assert.ok(r.ok)
+  assert.equal(r.prepared.file.readers, 3)
+  assert.match(attachCardItem('契約書', r.prepared.file).value, /\n3人だけが見られるファイルです$/)
+  await run.dispose()
+  const offline = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => null })
+  const o = await offline.prepare('営業/契約書/a.pdf')
+  assert.deepEqual(o, { ok: false, why: 'offline' })
+  await offline.dispose()
+})
+
+test('a private folder whose count the server did not give still says it is limited; a copy the server no longer lists for this member is not sent (independent review)', async () => {
+  const { root, temp } = company()
+  const odd = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [{ path: '営業/契約書', viewerCount: '3' }] })
+  const r = await odd.prepare('営業/契約書/a.pdf')
+  assert.ok(r.ok)
+  assert.equal(r.prepared.file.readers, 'some')
+  await odd.dispose()
+  // 営業/契約書 with a .git of something else (a member's own project): an ordinary folder of the company folder.
+  fs.mkdirSync(path.join(root, '営業', '契約書', '.git'))
+  fs.writeFileSync(path.join(root, '営業', '契約書', '.git', 'config'), '[remote "origin"]\n\turl = https://git.example.test/me/tools.git\n')
+  const own = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
+  const o = await own.prepare('営業/契約書/a.pdf')
+  assert.ok(o.ok, 'a member\'s own project is not told to sync')
+  assert.equal(o.prepared.file.readers, undefined)
+  await own.dispose()
+  // Now it is a private folder's own copy (its remote is a private folder repository), but the server lists it no more.
+  fs.writeFileSync(path.join(root, '営業', '契約書', '.git', 'config'), '[remote "origin"]\n\turl = https://acb.example.test/api/git-http/c1/scopes/s9.git\n')
+  const gone = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [{ path: '営業', viewerCount: 9 }] })
+  assert.deepEqual(await gone.prepare('営業/契約書/a.pdf'), { ok: false, why: 'not-listed' })
+  await gone.dispose()
+  const listed = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [{ path: '営業/契約書', viewerCount: 2 }] })
+  const l = await listed.prepare('営業/契約書/a.pdf')
+  assert.ok(l.ok)
+  assert.equal(l.prepared.file.readers, 2)
+  await listed.dispose()
+})
+
+test('the backup history is never a place a file is sent from (it may hold copies of private folders\' files)', async () => {
+  const { root, temp } = company()
+  fs.mkdirSync(path.join(root, '.backups', '2026-12-20'), { recursive: true })
+  fs.writeFileSync(path.join(root, '.backups', '2026-12-20', 'a.pdf'), Buffer.from(pdf))
+  const run = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
+  assert.deepEqual(await run.prepare('.backups/2026-12-20/a.pdf'), { ok: false, why: 'place' })
+  assert.deepEqual(await run.prepare('.Backups/2026-12-20/a.pdf'), { ok: false, why: 'place' })
+  await run.dispose()
+})
+
+test('a file that did not stay in its field is let go: the field carries what it carried before', async () => {
+  const { root, temp } = company()
+  fs.writeFileSync(path.join(root, '営業', 'b.pdf'), Buffer.from(pdf))
+  const run = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
+  const a = await run.prepare('営業/契約書/a.pdf')
+  const b = await run.prepare('営業/b.pdf')
+  assert.ok(a.ok && b.ok)
+  run.keep(a.prepared, 'contract')
+  const undo = run.keep(b.prepared, 'contract')
+  assert.equal(run.approved().get('contract')?.name, 'b.pdf')
+  undo()
+  assert.equal(run.approved().get('contract')?.name, 'a.pdf')
+  const undoNew = run.keep(b.prepared, 'other')
+  undoNew()
+  assert.equal(run.approved().has('other'), false)
+  await run.dispose()
+})
+
+test('the operator knows a file by number, type and size only; a request naming it is told the label instead', async () => {
+  const { attachOperatorLabel, withFileLabels } = await import('../shared/browser-attach')
+  assert.equal(attachOperatorLabel(2, { name: '春の提案書.PDF', bytes: new Uint8Array(2048) }), 'ファイル2（.pdf・2 KB）')
+  assert.equal(attachOperatorLabel(1, { name: 'メモ', bytes: new Uint8Array(3) }), 'ファイル1（3 バイト）')
+  const files = [{ path: '営業/春の提案書.pdf', name: '春の提案書.pdf', label: 'ファイル1（.pdf・2 KB）' }]
+  assert.equal(withFileLabels('営業/春の提案書.pdf を付けて。春の提案書.pdf です', files), 'ファイル1（.pdf・2 KB） を付けて。ファイル1（.pdf・2 KB） です')
+})
+
+test('what the operator is told never holds the file\'s path however written, its name where it stands alone, or a private folder\'s name; other words stay (independent review)', async () => {
+  const { withFileLabels, HIDDEN_FOLDER_WORD: H } = await import('../shared/browser-attach')
+  const f = [{ path: '営業/秘密案件/春の提案書.pdf', name: '春の提案書.pdf', label: 'L1', privateFolders: ['営業/秘密案件'] }]
+  assert.equal(withFileLabels('./営業/秘密案件/春の提案書.pdf を送る', f), 'L1 を送る')
+  assert.equal(withFileLabels('/営業/秘密案件/春の提案書.pdf', f), 'L1')
+  assert.equal(withFileLabels('営業\\秘密案件\\春の提案書.pdf', f), 'L1', 'a backslashed path')
+  assert.equal(withFileLabels('秘密案件フォルダの 春の提案書.pdf', f), `${H}フォルダの L1`)
+  assert.equal(withFileLabels('営業/秘密案件 の資料', f), `${H} の資料`, 'the private folder by its path')
+  // A Mac lists names decomposed (ガ is カ + ゛): either side may come so.
+  const d = [{ path: '営業/ガイド.pdf', name: 'ガイド.pdf', label: 'L5' }]
+  assert.notEqual('ガイド.pdf'.normalize('NFD'), 'ガイド.pdf')
+  assert.equal(withFileLabels('ガイド.pdf を送る'.normalize('NFD'), d), 'L5 を送る')
+  assert.equal(withFileLabels('ガイド.pdf を送る', [{ ...d[0], name: 'ガイド.pdf'.normalize('NFD') }]), 'L5 を送る')
+  // A bare name only where it stands alone, only with an extension and more than one letter: the rest stays as written.
+  const g = [{ path: 'x/data.pdf', name: 'data.pdf', label: 'L2' }, { path: '見積', name: '見積', label: 'L3' }, { path: 'y/a.pdf', name: 'a.pdf', label: 'L4' }]
+  assert.equal(withFileLabels('mydata.pdf と data.pdf と 見積 と a.pdf', g), 'mydata.pdf と L2 と 見積 と a.pdf')
+  assert.equal(withFileLabels('y/a.pdf', g), 'L4', 'a short name is still found by its path')
+  assert.equal(withFileLabels('営業の進め方', f), '営業の進め方', 'a folder that is not private stays')
+})
+
+test('the window takes only a stand-in: inside main\'s folder, named as one, zeros only, no link', async () => {
+  const { root, temp } = company()
+  const run = createRunAttachments({ companyRoot: root, tempRoot: temp, readers: async () => [] })
+  const r = await run.prepare('営業/契約書/a.pdf')
+  assert.ok(r.ok)
+  assert.equal(await isStandIn(r.prepared.standIn, temp), fs.realpathSync(r.prepared.standIn), 'its real place, what the window puts in')
+  assert.equal(await isStandIn(path.join(root, '営業', '契約書', 'a.pdf'), temp), null, 'a real file of the company folder')
+  assert.equal(await isStandIn(r.prepared.standIn, root), null, 'outside the folder the window was given')
+  const dir = path.dirname(r.prepared.standIn)
+  fs.writeFileSync(path.join(dir, '添付.txt'), 'not zeros')
+  assert.equal(await isStandIn(path.join(dir, '添付.txt'), temp), null, 'content that is not zeros')
+  fs.writeFileSync(path.join(dir, 'other.pdf'), Buffer.alloc(4))
+  assert.equal(await isStandIn(path.join(dir, 'other.pdf'), temp), null, 'a name a stand-in never has')
+  fs.symlinkSync(r.prepared.standIn, path.join(dir, '添付.zip'))
+  assert.equal(await isStandIn(path.join(dir, '添付.zip'), temp), null, 'a link')
+  await run.dispose()
+})
+
+test('the page\'s file fields are listed as `file` (a hidden one too, behind the page\'s own button), only with a name; never pressed', async () => {
+  const { JSDOM } = await import('jsdom')
+  const { BROWSER_SNAPSHOT_SCRIPT } = await import('../shared/browser-browse-script')
+  const dom = new JSDOM(`<!doctype html><html><body>
+    <label for="c">契約書を選ぶ</label><input id="c" type="file" name="contract" style="display:none">
+    <input type="file" aria-label="名前のない欄">
+    <input type="file" name="off" disabled>
+    <button>送る</button></body></html>`, { runScripts: 'outside-only', url: 'https://shop.example.test/' })
+  const w = dom.window as unknown as { Element: { prototype: { getClientRects(): unknown[]; getBoundingClientRect(): unknown } }; eval(s: string): unknown }
+  w.Element.prototype.getBoundingClientRect = function (this: { style?: { display?: string } }) {
+    return this.style?.display === 'none' ? { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 } : { left: 1, top: 1, right: 11, bottom: 11, width: 10, height: 10 }
+  }
+  // jsdom has no layout and no innerText: the text content stands in for it.
+  Object.defineProperty((dom.window as unknown as { HTMLElement: { prototype: object } }).HTMLElement.prototype, 'innerText', { get(this: { textContent: string }) { return this.textContent } })
+  const page = JSON.parse(String(w.eval(BROWSER_SNAPSHOT_SCRIPT))) as { elements: Array<{ role: string; name: string }> }
+  const files = page.elements.filter(e => e.role === 'file')
+  assert.deepEqual(files.map(e => e.name), ['契約書を選ぶ'])
+  const aim = (w as unknown as { __acbAim: { press(ref: number): { ok: boolean; why?: string } } }).__acbAim
+  const ref = page.elements.findIndex(e => e.role === 'file')
+  assert.deepEqual(JSON.parse(JSON.stringify(aim.press(ref))), { ok: false, why: 'file' }, 'a press on a file field is refused in the page as well')
+})
+
+test('every tool set reads an attach as the app\'s own word and shows it back with its ref', async () => {
+  const { readToolsetAnswer, toolsetHistory, BROWSER_OPERATOR_TOOLSETS } = await import('../shared/browser-operator-toolsets')
+  for (const set of BROWSER_OPERATOR_TOOLSETS) {
+    assert.deepEqual(readToolsetAnswer(set, '{"do":"attach","ref":5,"file":1}', { page: null, history: [] } as never), { text: '{"do":"attach","ref":5,"file":1}' }, set)
+    assert.deepEqual(toolsetHistory(set, [{ do: 'attach', ref: 5, outcome: 'ok' }]), [{ do: 'attach', ref: 5, outcome: 'ok' }], set)
+  }
+})
+
+test('a file label is found in NFKC without spaces for this run\'s numbers only, and text inside one of the person\'s values passes (independent review of #1629)', async () => {
+  const { carriesFileLabel } = await import('../shared/browser-attach')
+  const o = { files: 2, hidFolder: false, values: ['見積はファイル1 の形式で'] }
+  for (const t of ['ファイル1をお送りします', 'ファイル２', 'ﾌｧｲﾙ2', 'ファイル 2(.pdf・1 KB)']) assert.equal(carriesFileLabel(t, o), true, t)
+  assert.equal(carriesFileLabel('ﾌｧｲﾙ1', { ...o, values: [] }), true)
+  // Another number (not one of this run's files), or one followed by a digit.
+  for (const t of ['ファイル3', 'ファイル10', 'ファイル', '']) assert.equal(carriesFileLabel(t, o), false, t)
+  // Part of the person's value, written with other spaces.
+  assert.equal(carriesFileLabel('ファイル1の形式', o), false)
+  assert.equal(carriesFileLabel('限られたフォルダ', o), false)
+  assert.equal(carriesFileLabel('限られた フォルダ', { ...o, hidFolder: true }), true)
+  // A counter after the number: a count, not a label.
+  for (const t of ['ファイル1件', 'ファイル2つ', 'ファイル1枚']) assert.equal(carriesFileLabel(t, { ...o, values: [] }), false, t)
+  // A whole value taken out first: joined with fixed text, or inside an address.
+  assert.equal(carriesFileLabel('件名：ファイル1 の形式で（自動）', { ...o, values: ['ファイル1 の形式で'] }), false)
+  assert.equal(carriesFileLabel('/search?q=ファイル1の形式で&ファイル2', { ...o, values: ['ファイル1の形式で'] }), true)
+  // Part of a value never cuts a number: 「ファイル12」 does not let 「ファイル1」 through.
+  assert.equal(carriesFileLabel('ファイル1', { files: 2, hidFolder: false, values: ['ファイル12'] }), true)
+  assert.equal(carriesFileLabel('ファイル12', { files: 2, hidFolder: false, values: ['ファイル12'] }), false)
+})
+
+test('a value with a sent file\'s folder and name is found however the path is written; a name alone is not', async () => {
+  const { valueWithFilePath } = await import('../shared/browser-attach')
+  const files = [{ path: '営業/提案/春.pdf' }, { path: '直下.pdf' }]
+  assert.equal(valueWithFilePath(['a', '営業\\提案\\春.pdf を'], files), 1)
+  assert.equal(valueWithFilePath(['/営業/提案/春.pdf'.normalize('NFD')], files), 0)
+  assert.equal(valueWithFilePath(['春.pdf', '直下.pdf', '提案/春.pdf'], files), -1)
+})
+
+test('a private folder\'s name in a value is found where it stands alone, compared like a label; a folder inside it is as hidden (second review of #1629)', async () => {
+  const { privateNamesIn } = await import('../shared/browser-attach')
+  const files = [{ path: '営業/取引先A/2024年度/請求書.pdf', privateFolders: ['営業/取引先A', 'x/B'] }]
+  assert.deepEqual(privateNamesIn('宛先：取引先A 様', files), ['取引先A'])
+  // Full-width letters and spaces read the same.
+  assert.deepEqual(privateNamesIn('取引先 Ａ', files), ['取引先A'])
+  // A folder below the private folder on the file's path.
+  assert.deepEqual(privateNamesIn('2024年度 分', files), ['2024年度'])
+  // Above it, or one letter: never looked for; nothing private: none.
+  assert.deepEqual(privateNamesIn('営業 部', files), [])
+  assert.deepEqual(privateNamesIn('B 案', files), [])
+  assert.deepEqual(privateNamesIn('取引先A', [{ path: '取引先A/a.pdf', privateFolders: [] }]), [])
+})
+
+test('the operator is not told a folder inside a private folder either', async () => {
+  const { withFileLabels, HIDDEN_FOLDER_WORD: H } = await import('../shared/browser-attach')
+  const files = [{ path: '営業/取引先A/2024年度/請求書.pdf', name: '請求書.pdf', label: 'ファイル1（.pdf・1 KB）', privateFolders: ['営業/取引先A'] }]
+  assert.equal(withFileLabels('2024年度 の分', files), `${H} の分`)
+})
+
+test('the person\'s own words that also say to leave something out never count for a hidden name', async () => {
+  const { ownWordsWithhold } = await import('../shared/browser-attach')
+  assert.equal(ownWordsWithhold(['取引先A の名前は入れないで']), true)
+  assert.equal(ownWordsWithhold(['社名は伏せて送って']), true)
+  assert.equal(ownWordsWithhold(['取引先A に請求書を送って']), false)
+})
+
+test('the card shows each file\'s label with its name, keeps another bracket after it, and leaves a number the person\'s value holds (second review of #1629)', async () => {
+  const { withFileNames } = await import('../shared/browser-attach')
+  const files = [{ label: 'ファイル1（.pdf・2 KB）', name: '春.pdf' }, { label: 'ファイル2（.xlsx・1 KB）', name: '夏.xlsx' }]
+  assert.equal(withFileNames('ファイル1（.pdf・2 KB）とファイル２を添付', files), 'ファイル1（春.pdf）とファイル2（夏.xlsx）を添付')
+  assert.equal(withFileNames('ファイル1（取引先B社にも共有されます）', files), 'ファイル1（春.pdf）（取引先B社にも共有されます）')
+  assert.equal(withFileNames('ファイル3 と ファイル1件', files), 'ファイル3 と ファイル1件')
+  assert.equal(withFileNames('ファイル1 の欄に入れる', files, ['ファイル1']), 'ファイル1 の欄に入れる')
+})

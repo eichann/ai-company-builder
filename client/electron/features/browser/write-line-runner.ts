@@ -84,14 +84,14 @@ export interface BrowserWriteRunInput {
 }
 
 export interface BrowserWriteRunnerDeps {
-  /** The switch (this PC's opt-in; default: the build's, off): off = refused at once, nothing asked, read or sent. */
+  /** The switch (this PC's enabled registration; default: the build's, off): off = refused at once, nothing asked, read or sent. */
   aiSwitch?: BrowserAiSwitch
   api: BrowserLineWritesApi
   /** The read runner's `run` (read-line-runner.ts), through the member's window's page-less read session. */
   read(input: BrowserReadRunInput): Promise<BrowserReadRunResult>
   /** The emergency stop for the company's AI (`browserAiStopped`). */
   stopped(companyId: string): boolean
-  /** The member's current valid policy lets the site be written now (on, listed, level 「入力・保存まで」). */
+  /** The member's current valid policy lets the site be written now (on, listed, level 「変えてよい」). */
   allowed(companyId: string, host: string): boolean
   window(companyId: string, host: string): BrowserWriteRunWindow | null
   /** Captures the context now (sign-in, company, setting generation, the switch); the answer says whether it still holds. */

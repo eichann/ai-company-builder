@@ -41,7 +41,18 @@ const RULES_BROKEN = {
     { rule: 'when_hidden', say: '内緒が s1 なら点は 4 から', missing: [missingScore] },
   ],
 }
-const TASK: TypeDefinition = { fields: { note: { label: 'メモ', kind: 'text', source: 'server' } }, links: { deal: { label: '案件', target: 'deal', cardinality: 'one' } }, placeFollows: 'deal' } as unknown as TypeDefinition
+const TASK: TypeDefinition = { label: 'やること', stateLabels: { open: '進行中' }, fields: { note: { label: 'メモ', kind: 'text', source: 'server' } }, links: { deal: { label: '案件', target: 'deal', cardinality: 'one' } }, placeFollows: 'deal' } as unknown as TypeDefinition
+const MEMO: TypeDefinition = { label: 'メモ書き', fields: { body: { label: '本文', kind: 'text', source: 'server' } }, links: {} } as unknown as TypeDefinition
+
+/** A mail as outbound mail views it for its author: the from, the addresses and the content's hash are what sending needs. */
+const MAIL_VIEW = {
+  id: 'outbound_message-000001', state: 'draft', version: 2, hash: 'sha256:abc', channel: 'email', interactionId: null,
+  from: 'me@co.example', byMe: true, to: [{ ref: 'r1', email: 'taro@client.example', name: '田中 太郎', source: 'hubspot', firstTime: false }],
+  cc: [{ ref: 'r2', email: 'boss@co.example', name: null, source: 'member', firstTime: false }], subject: 'お礼', body: '本日はありがとうございました',
+  bodyDeleted: false, linkCount: 0, meetingId: 'meeting-000001', bundleId: 'deal-000001', sentAt: null, providerMessageId: 'gm-1',
+  lastChangedBy: 'ai', updatedAt: '2026-12-22T00:00:00.000Z', attachments: [{ name: 'a.pdf', size: 10, sha256: 'f'.repeat(64), bytesDeleted: false, bytesDeletedText: null }],
+  basis: { sources: [{ kind: 'record', ref: 'deal-000001' }] }, schedule: null, awaitReply: null,
+} as never
 
 function world() {
   const log: string[] = []
@@ -53,24 +64,38 @@ function world() {
     ['memo-000001', rec('memo-000001', 'memo', { body: 'x' })],
   ])
   const links: Record<string, Array<{ name: string; direction: 'out' | 'in'; to: string }>> = { 'deal-000001': [{ name: 'task', direction: 'out', to: 'task-000001' }, { name: 'memo', direction: 'out', to: 'memo-000001' }], 'task-000001': [{ name: 'deal', direction: 'out', to: 'deal-000001' }] }
-  const manifest = (version: string) => version === '1.0.0'
-    ? {
-        role: 'business', ui: { bridge: 2 }, types: ['deal', 'task'], roles: { lead: {}, helper: {} },
-        uses: { operations: { 'svc_update': { via: ['screen', 'plugin'] }, 'svc_gone': { via: ['plugin'] }, 'svc_delete': {} } },
-        hands: { bridge: { deal: { fields: ['stage', 'amount', 'score', 'owner'], create: { fields: ['stage'], links: ['task'], state: null, place: 'company' } }, task: { fields: ['note'], create: { fields: ['note'], links: ['deal'], state: 'open', place: 'parent' } } } },
-      }
-    : { role: 'business', ui: { bridge: 1 }, types: ['deal'], roles: {}, uses: { operations: { 'svc_update': { via: ['plugin'] } } } }
+  const current = {
+    role: 'business', ui: { bridge: 2 }, types: ['deal', 'task'], roles: { lead: {}, helper: {} },
+    uses: { operations: { 'svc_update': { via: ['screen', 'plugin'] }, 'svc_gone': { via: ['plugin'] }, 'svc_delete': {} } },
+    hands: { bridge: { deal: { fields: ['stage', 'amount', 'score', 'owner'], create: { fields: ['stage'], links: ['task'], state: null, place: 'company' } }, task: { fields: ['note'], create: { fields: ['note'], links: ['deal'], state: 'open', place: 'parent' } } } },
+  }
+  // 1.1.0: the same on a bridge-4 screen; 1.2.0: bridge 4 without `hands` (every type of its own, every field).
+  const manifest = (version: string) => version === '1.0.0' ? current
+    : version === '1.1.0' ? { ...current, ui: { bridge: 4 } }
+      : version === '1.2.0' ? { ...current, ui: { bridge: 4 }, types: ['deal', 'task'], hands: undefined }
+        : { role: 'business', ui: { bridge: 1 }, types: ['deal'], roles: {}, uses: { operations: { 'svc_update': { via: ['plugin'] } } } }
+  // Bridge 4 (records.mails): 2.0.0 has a step that drafts mail, 2.1.0 only one that does not.
+  const manifestOf = (version: string) => version.startsWith('2.')
+    ? { ...manifest('1.0.0'), ui: { bridge: 4 }, steps: { thank: { tools: version === '2.0.0' ? ['records', 'outbound_draft'] : ['records'] } } }
+    : manifest(version)
   const me: Member = { companyId: 'co', userId: 'u-me', role: 'member' } as Member
   // A read of the membership turns stale at the next await: a read past it (on what the membership allowed) is logged.
   const fresh = (what: string) => { if (state.stale) log.push(`${what} read after an await since the membership was read`) }
-  const readable = (as: Member, id: string) => { fresh('record'); return as.userId === 'u-me' && records.has(id) }
+  const readable = (as: Member, id: string) => { fresh('record'); return (as.userId === 'u-me' || (as.userId === 'u-other' && id === 'deal-000001')) && records.has(id) }
   const writeDone = () => { if (state.revokeOnWrite) state.listed = false; if (state.demoteOnWrite) state.member = false; if (state.unshelveOnWrite) state.shelved = false }
   const deps: OperationsDoorDeps = {
-    listed: async () => (state.listed ? [{ id: 'p', version: '1.0.0', fingerprint: 'f1', use: 'current' }, { id: 'p', version: '0.9.0', fingerprint: 'f0', use: 'pinned' }] : []),
+    listed: async () => (state.listed ? [{ id: 'p', version: '1.0.0', fingerprint: 'f1', use: 'current' }, { id: 'p', version: '0.9.0', fingerprint: 'f0', use: 'pinned' },
+      { id: 'p', version: '1.1.0', fingerprint: 'f11', use: 'pinned' }, { id: 'p', version: '1.2.0', fingerprint: 'f12', use: 'pinned' },
+      { id: 'p', version: '2.0.0', fingerprint: 'f2', use: 'pinned' }, { id: 'p', version: '2.1.0', fingerprint: 'f3', use: 'pinned' }] : []),
     // The grant can end right after a check of it (before the next await resolves): only a check with no await
     // between it and the read sees that.
     listedNow: () => { const now = state.listed; if (state.endGrantAfterCheck) queueMicrotask(() => { state.listed = false }); return now },
-    shelf: { find: (_c: string, _p: string, v: string) => (state.shelved ? { pkg: { manifest: manifest(v) } } : null) } as never,
+    // Sealing as plain text that says to whom it was given (adapters/sealed-text.ts is the real one, tested on its own).
+    cursors: {
+      seal: (plain, context) => `${plain}@${context.split('\n').join('/')}`,
+      open: (sealed, context) => (sealed.endsWith(`@${context.split('\n').join('/')}`) ? sealed.slice(0, sealed.lastIndexOf('@')) : null),
+    },
+    shelf: { find: (_c: string, _p: string, v: string) => (state.shelved ? { pkg: { manifest: manifestOf(v) } } : null) } as never,
     records: {
       query: (_m, body) => {
         fresh('query')
@@ -88,10 +113,18 @@ function world() {
         const rows = [...records.values()].filter(r => r.type === b.type && Object.entries(b.fields ?? {}).every(([f, c]) => !c.in || c.in.includes(String(r.fields[f]))))
         return { ok: true, value: { records: rows, complete: true } }
       },
-      typeOf: (_m, type) => (fresh('type'), type === 'deal' ? DEAL : type === 'task' ? TASK : null),
+      // The ledger's numbers: 7 now; after 3, the two deals (the core's reading of the ledger is tested on the real one).
+      changesAfter: (_m, type, afterSeq) => {
+        fresh('changes')
+        if (afterSeq === null) return { ok: true, value: { records: [], cursor: 7, more: false } }
+        return { ok: true, value: { records: [...records.values()].filter(r => r.type === type), cursor: 7, more: afterSeq < 3 } }
+      },
+      typeOf: (_m, type) => (fresh('type'), type === 'deal' ? DEAL : type === 'task' ? TASK : type === 'memo' ? MEMO : null),
     },
     names: (_m, ids) => (fresh('names'), Object.fromEntries(ids.filter(i => i.startsWith('u-')).map(i => [i, `name of ${i}`]))),
     holdsRole: (_c, _p, role) => (fresh('roles'), role === 'lead'),
+    // lead: the member and another who reads deal-000001; helper: one who reads nothing, and an id that is no member.
+    roleHolders: (_c, _p, role) => (fresh('roles'), role === 'lead' ? ['u-other', 'u-me'] : ['u-outside', 'x-gone']),
     checkPlace: async (_m, body) => { log.push(`checkPlace ${JSON.stringify(body)}`); writeDone(); return (body as { folder?: string }).folder === 'nope' ? { ok: false, kind: 'invalid', body: { error: 'その場所には置けません', code: 'BAD_PLACE' } } as never : { ok: true, value: null } },
     create: (m, actor, body, chosen) => {
       log.push(`create ${JSON.stringify({ actor, body, id: chosen.id })}`)
@@ -102,7 +135,11 @@ function world() {
       records.set(chosen.id, r)
       return { ok: true, value: { record: r } }
     },
-    memberNow: () => { state.stale = false; queueMicrotask(() => { state.stale = true }); return state.member ? me : null },
+    memberNow: (_c, userId) => {
+      // Anyone `u-…` is a member (u-stranger one who reads no record here), but u-gone, who left; anyone else is no member.
+      if (userId !== me.userId) return userId.startsWith('u-') && userId !== 'u-gone' ? { ...me, userId } as Member : null
+      state.stale = false; queueMicrotask(() => { state.stale = true }); return state.member ? me : null
+    },
     act: async (_m, actor, id, action, body) => {
       log.push(`act ${JSON.stringify({ actor, id, action, body })}`)
       writeDone()
@@ -120,6 +157,66 @@ function world() {
       return { ok: true, value: { outcome: 'approval-requested', approval: { id: 'ap1', before: 'stale card' }, existing: false } }
     },
     approvalCard: async () => ({ ok: true, value: { approval: { id: 'ap1', card: 'as seen now' } } }),
+    // The member's own mails about a record, as outbound mail views them (with what sending needs, which a screen never gets).
+    mailsAbout: (m, recordId) => {
+      fresh('mails')
+      log.push(`mailsAbout ${m.userId} ${recordId}`)
+      return [MAIL_VIEW]
+    },
+    // The core's typed operation (plugin-operations.ts `run`, updates only) and its undo: the full view, trimmed by the door.
+    runUpdate: async (_m, actor, pluginId, recordId, operation, body) => {
+      log.push(`runUpdate ${JSON.stringify({ actor, pluginId, recordId, operation, body })}`)
+      writeDone()
+      if ((body as { fields: Record<string, unknown> }).fields.amount !== undefined) return { ok: false, kind: 'conflict', body: { error: '承認が要ります', code: 'APPROVAL_REQUIRED', fields: ['amount'] } } as never
+      return { ok: true, value: { operation: { id: 'op-00000001', state: 'applied', undoable: true, changes: [{ field: 'stage', before: 'a', after: 'b' }], recordTitle: 'secret title' }, record: { id: recordId, version: 8 } } } as never
+    },
+    undoLast: async (_m, pluginId, operationId, last) => {
+      log.push(`undoLast ${JSON.stringify({ pluginId, operationId, last })}`)
+      writeDone()
+      if (operationId === 'op-moved-on') return { ok: false, kind: 'conflict', body: { error: 'このあとに変わったため、元に戻せません', code: 'CHANGED_SINCE' } } as never
+      if (operationId === 'op-not-here') return { ok: false, kind: 'not-found', body: { error: 'その操作はありません', code: 'OPERATION_RECORD_NOT_FOUND' } } as never
+      return { ok: true, value: { operation: { id: 'op-00000002', state: 'applied', undoable: false, changes: [] }, record: { id: last.recordId, version: 9 } } } as never
+    },
+    operationsOn: (m, pluginId, recordId) => {
+      fresh('operations')
+      if (!readable(m, recordId)) return { ok: false, kind: 'not-found', body: { error: 'ない', code: 'OPERATION_RECORD_NOT_FOUND' } } as never
+      const op = (id: string, actorId: string, fields: Record<string, unknown>, state: string, recordVersion: number | null, more: Record<string, unknown> = {}) =>
+        ({ id, pluginId, operation: 'svc_update', recordId, actorId, actorKind: 'human', fields: JSON.stringify(fields), state, reason: null, recordVersion, undoneBy: null, createdAt: `2026-12-2${id.slice(-1)}T00:00:00.000Z`, ...more })
+      return { ok: true, value: { outside: '外の道具', operations: [
+        // Newer than all of them: 60 writes of a field the screen is not handed (they must not take the places shown).
+        ...Array.from({ length: 60 }, (_, i) => op(`hidden-${i}9`, 'u-me', { secret: i }, 'applied', null)),
+        // It asked a field the screen is not handed too (unchanged there): its reason is not told.
+        op('op7', 'u-me', { stage: 'a', secret: 's1' }, 'applied', 1),
+        // Another person's (a member who does not read this record), applied: not this member's to write back.
+        op('op6', 'u-stranger', { score: 3 }, 'applied', 2),
+        op('op5', 'u-gone', { amount: 1 }, 'failed', null),
+        op('op4', 'u-me', { stage: 'c' }, 'applied', 3),
+        op('op3', 'u-me', { secret: 'x' }, 'applied', 2, { actorKind: 'ai' }),
+        op('op2', 'u-stranger', { stage: 'b', secret: 'y' }, 'external-ok', null, { reason: 'records-off' }),
+        op('op1', 'u-me', { stage: 'a' }, 'applied', 1, { actorKind: 'ai' }),
+      ] } } as never
+    },
+    // The record's company spreadsheets (services/sheet-copies.ts `statusOf`): asked only after the record was found readable.
+    sheetStatus: (_co, pluginId, recordId) => (fresh('sheets'), [{ label: `係数表（${pluginId}・${recordId}）`, status: 'behind' as const }]),
+    // Version 3's entry is hidden from this reader (a link into another member's .personal/, say).
+    // Its 経緯's entries as the reader is shown them (values of a field the screen is not handed among them).
+    shownEntries: (m, recordId) => (fresh('ledger'), readable(m, recordId) ? new Map([
+      // A source the screen may open (a deal), one of a type it is not given (a memo), one it cannot read.
+      [1, { note: '会議で決まったため', changes: [{ field: 'stage', before: null, after: 'a' }], from: ['deal-000002', 'memo-000001', 'meeting-000001'], at: '2026-12-20T01:00:00.000Z', action: 'set_stage', actorId: 'u-me', cause: 'plugin' as const, whole: true }],
+      // Its reason may speak of the field the screen is not handed.
+      [2, { note: '内緒の欄が x になったため', changes: [{ field: 'secret', before: 'ひみつ', after: 'x' }, { field: 'score', before: 1, after: 3 }, { field: 'place.folder', before: '', after: '人事/内緒' }], from: [], at: '2026-12-20T02:00:00.000Z', action: 'set_secret', actorId: 'x-gone', cause: 'ai' as const, whole: true }],
+      // Only a field the screen is not handed and the title line: not told at all.
+      [4, { note: '題名を直した', changes: [{ field: 'secret', before: 'x', after: 'y' }, { field: 'record.title', before: '旧', after: '新（内緒の名前）' }], from: [], at: '2026-12-20T04:00:00.000Z', action: 'rename', actorId: 'u-me', cause: 'person' as const, whole: true }],
+    ]) : null),
+    // The requests about a record the member reads (services/approvals.ts `onRecord`): one decided, one waiting.
+    approvalsOn: (m, pluginId, operations, recordId) => {
+      fresh('approvals')
+      log.push(`approvalsOn ${JSON.stringify({ as: m.userId, pluginId, operations, recordId })}`)
+      return recordId !== 'deal-000001' ? [] : [
+        { id: 'ap2', operation: 'svc_update', state: 'approved', askedAt: '2026-12-20T02:00:00.000Z', requestedBy: 'u-me', asked: [{ field: 'stage', after: 'b' }, { field: 'secret', after: 't' }], waitingFor: [], outcome: { by: 'u-other', at: '2026-12-20T03:00:00.000Z', note: '確かめました' } },
+        { id: 'ap1', operation: 'svc_update', state: 'pending', askedAt: '2026-12-20T01:00:00.000Z', requestedBy: 'u-me', asked: [{ field: 'amount', after: 900 }], waitingFor: ['u-other', 'x-gone'], outcome: null },
+      ]
+    },
     compute: { run: async () => ({ ok: false, reason: 'error', message: 'not here' }) },
     confirmations: { keep: () => {} },
     now: () => '2026-12-21T00:00:00.000Z',
@@ -131,7 +228,7 @@ function world() {
       stop: (_m, id) => { log.push(`works.stop ${id}`); return { ok: true, value: { id, state: 'stopped' } } },
     },
   }
-  return { door: createOperationsDoor(deps), me, state, log }
+  return { door: createOperationsDoor(deps), me, state, log, records }
 }
 
 type Call = { via: 'bridge'; version?: string; op: string; args: Record<string, unknown>; before?: (s: ReturnType<typeof world>['state']) => void } | { via: 'phone'; op: string; args: unknown; before?: (s: ReturnType<typeof world>['state']) => void }
@@ -176,6 +273,46 @@ const CALLS: Record<string, Call> = {
   'approval request for a gone operation': { via: 'bridge', op: 'approvals.request', args: { recordId: null, operation: 'svc_gone', input: {} } },
   'approval request on the old version (whole card)': { via: 'bridge', version: '0.9.0', op: 'approvals.request', args: { recordId: 'deal-000001', operation: 'svc_update', input: {} } },
   'approval request, the member removed meanwhile': { via: 'bridge', op: 'approvals.request', args: { recordId: null, operation: 'svc_update', input: {} }, before: s => { s.demoteOnWrite = true } },
+  'history of a handed record': { via: 'bridge', version: '1.1.0', op: 'records.history', args: { recordId: 'deal-000001' } },
+  'history of a record of another type': { via: 'bridge', version: '1.1.0', op: 'records.history', args: { recordId: 'memo-000001' } },
+  'history of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.history', args: { recordId: 'deal-000009' } },
+  'history on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'records.history', args: { recordId: 'deal-000001' } },
+  'trail of a handed record': { via: 'bridge', version: '1.1.0', op: 'records.trail', args: { recordId: 'deal-000001' } },
+  'trail of a record of another type': { via: 'bridge', version: '1.1.0', op: 'records.trail', args: { recordId: 'memo-000001' } },
+  'trail of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.trail', args: { recordId: 'deal-000009' } },
+  'changes, first call (only where to start)': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal' } },
+  'changes since a cursor': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '3@co/p/u-me/deal' } },
+  'changes, more left': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '1@co/p/u-me/deal' } },
+  'changes of a type not handed': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'memo', cursor: '3@co/p/u-me/memo' } },
+  'changes with a cursor given for another type': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'task', cursor: '3@co/p/u-me/deal' } },
+  'changes with a cursor given to another person': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '3@co/p/u-other/deal' } },
+  'changes with a cursor not sealed': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '3' } },
+  'changes with a cursor not given by the server': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '2026-12-19T00:00:00.000Z~' } },
+  'changes on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'changes.since', args: { type: 'deal', cursor: '3@co/p/u-me/deal' } },
+  'linked, held to the handed types (no file, no field)': { via: 'bridge', version: '1.1.0', op: 'records.linked', args: { recordId: 'deal-000001' } },
+  'linked, only the plugin types (no file, no field)': { via: 'bridge', version: '1.2.0', op: 'records.linked', args: { recordId: 'deal-000001' } },
+  'linked of a record of another type': { via: 'bridge', version: '1.2.0', op: 'records.linked', args: { recordId: 'memo-000001' } },
+  'linked of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.linked', args: { recordId: 'deal-000009' } },
+  'linked on a bridge-2 screen': { via: 'bridge', op: 'records.linked', args: { recordId: 'deal-000001' } },
+  'me': { via: 'bridge', version: '1.1.0', op: 'me.person', args: {} },
+  'me, no longer a member': { via: 'bridge', version: '1.1.0', op: 'me.person', args: {}, before: s => { s.member = false } },
+  'approvals of a record, hands written (no values, no words)': { via: 'bridge', version: '1.1.0', op: 'approvals.status', args: { recordId: 'deal-000001' } },
+  'approvals of a record, every field': { via: 'bridge', version: '1.2.0', op: 'approvals.status', args: { recordId: 'deal-000001' } },
+  'approvals of a record of another type': { via: 'bridge', version: '1.2.0', op: 'approvals.status', args: { recordId: 'memo-000001' } },
+  'correct, a handed field': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } } },
+  'correct, a field not handed (nothing asked)': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { secret: 't' } } },
+  'correct, a field that needs approval': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { amount: 1 } } },
+  'correct, every field (no hands)': { via: 'bridge', version: '1.2.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { secret: 't' } } },
+  'correct on a bridge-3 screen': { via: 'bridge', version: '1.0.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } } },
+  'correct of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000009', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } } },
+  'correct, removed meanwhile': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } }, before: s => { s.demoteOnWrite = true } },
+  'correct, the grant taken away meanwhile': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } }, before: s => { s.revokeOnWrite = true } },
+  'correct, the package off the shelf meanwhile': { via: 'bridge', version: '1.1.0', op: 'records.correct', args: { recordId: 'deal-000001', operation: 'svc_update', expectedVersion: 7, fields: { stage: 'b' } }, before: s => { s.unshelveOnWrite = true } },
+  'undo the last change': { via: 'bridge', version: '1.1.0', op: 'records.undo', args: { recordId: 'deal-000001', operationId: 'op-00000001' } },
+  'undo, changed since': { via: 'bridge', version: '1.1.0', op: 'records.undo', args: { recordId: 'deal-000001', operationId: 'op-moved-on' } },
+  'undo, not of this record': { via: 'bridge', version: '1.1.0', op: 'records.undo', args: { recordId: 'deal-000001', operationId: 'op-not-here' } },
+  'undo of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.undo', args: { recordId: 'deal-000009', operationId: 'op-00000001' } },
+  'approvals of a missing record': { via: 'bridge', version: '1.1.0', op: 'approvals.status', args: { recordId: 'deal-000009' } },
   'a work through the bridge': { via: 'bridge', op: 'works.list', args: {} },
   'an unknown op': { via: 'bridge', op: 'records.delete', args: { recordId: 'deal-000001' } },
   'the grant ended right after it was checked': { via: 'bridge', op: 'records.get', args: { recordId: 'deal-000001' }, before: s => { s.endGrantAfterCheck = true } },
@@ -242,5 +379,36 @@ describe('決まりの断りは、画面に渡した欄の決まりだけを言�
   })
   it('hands のない版の画面（どの欄も渡す）には、エンジンの断りをそのまま渡す', async () => {
     expect(await call('records.act', { recordId: 'deal-000001', action: 'rule', expectedVersion: 1 }, '0.9.0')).toEqual(RULES_BROKEN)
+  })
+})
+
+describe('画面が読むのは、本人のメールの見せる欄だけ（v3 段15 records.mails）', () => {
+  const mails = async (args: Record<string, unknown>, version = '2.0.0', before?: (s: ReturnType<typeof world>['state']) => void) => {
+    const w = world()
+    before?.(w.state)
+    return { answer: await w.door.bridge(w.me, { pluginId: 'p', version, op: 'records.mails', args }), log: w.log }
+  }
+  it('メールの下書きを作る手順のあるプラグインの画面には、見せる欄だけを渡す（宛先は名前だけ・送る時の印なし）', async () => {
+    const { answer } = await mails({ recordId: 'deal-000001' })
+    expect(answer).toEqual({ ok: true, value: { status: 200, value: { mails: [{
+      id: 'outbound_message-000001', state: 'draft', channel: 'email', subject: 'お礼', body: '本日はありがとうございました',
+      to: [{ name: '田中 太郎' }], ccCount: 1, attachments: [{ name: 'a.pdf', size: 10, bytesDeleted: false }],
+      sentAt: null, updatedAt: '2026-12-22T00:00:00.000Z', lastChangedBy: 'ai',
+    }] } } })
+    for (const leak of ['@', 'sha256', 'gm-1', 'meeting-000001', 'hubspot', 'sources']) expect(JSON.stringify(answer)).not.toContain(leak)
+  })
+  it('メールを作る手順のないプラグイン・読めない記録・渡していない型・本人でなくなった時は、同じ断りで何も読まない', async () => {
+    for (const [args, version, before] of [
+      [{ recordId: 'deal-000001' }, '2.1.0', undefined],
+      [{ recordId: 'deal-000001' }, '1.0.0', undefined],
+      [{ recordId: 'deal-000009' }, '2.0.0', undefined],
+      [{ recordId: 'memo-000001' }, '2.0.0', undefined],
+      [{ recordId: 'deal-000001' }, '2.0.0', (s: ReturnType<typeof world>['state']) => { s.member = false }],
+      [{ recordId: 'deal-000001' }, '2.0.0', (s: ReturnType<typeof world>['state']) => { s.listed = false }],
+    ] as const) {
+      const { answer, log } = await mails(args, version, before)
+      expect(answer, JSON.stringify(args) + version).toEqual({ ok: false, kind: 'forbidden', body: { error: 'この画面からはできない操作です', code: 'PLUGIN_BRIDGE_REFUSED' } })
+      expect(log).toEqual([])
+    }
   })
 })

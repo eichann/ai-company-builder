@@ -11,6 +11,8 @@ import { sqliteConnectorRepository } from './connectors'
 import { sqliteDepartmentRepository } from './departments'
 import { sqliteGoogleDriveRepository } from './google-drive'
 import { sqliteFixedPayloadRepository } from './fixed-payloads'
+import { sqliteSheetCopyRepository } from './sheet-copies'
+import { sqliteOkWaiverRepository } from './ok-waivers'
 import { sqliteGroupRepository, sqlitePermissionHistoryRepository } from './groups'
 import { sqliteHoldingItemRepository, sqliteHoldingTicketRepository } from './holding'
 import { sqliteInvitationRepository } from './invitations'
@@ -49,7 +51,8 @@ import { sqliteBrowserLineRepository } from './browser-lines'
 import { sqliteBrowserDeviceRepository } from './browser-devices'
 import { sqliteBrowserRecordingRepository } from './browser-recordings'
 import { sqliteBrowserSkillDraftRepository } from './browser-skill-drafts'
-import { sqliteBrowserSkillApprovalRepository } from './browser-skills'
+import { sqliteBrowserSkillRequestRepository } from './browser-skill-requests'
+import { sqliteBrowserFlowApprovalRepository, sqliteBrowserSkillApprovalRepository } from './browser-skills'
 import { sqliteBrowserRunRepository } from './browser-runs'
 import { sqliteBrowserFrameRepository } from './browser-frames'
 import { sqliteOutsideWorkRepository } from './outside-works'
@@ -101,10 +104,13 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         googleDrive: sqliteGoogleDriveRepository(conn, companyId),
         outbound: sqliteOutboundMailRepository(conn, companyId),
         fixedPayloads: sqliteFixedPayloadRepository(conn, companyId),
+        sheetCopies: sqliteSheetCopyRepository(conn, companyId),
+        okWaivers: sqliteOkWaiverRepository(conn, companyId),
         notifications: sqliteNotificationRepository(conn, companyId),
         tasks: sqliteTaskSettingsRepository(conn, companyId),
         aiRuns: sqliteAiRunRepository(conn, companyId),
         jobs: sqliteJobRepository(conn, companyId, sqliteRecordLedgerReader(conn, companyId)),
+        ledger: sqliteRecordLedgerReader(conn, companyId),
         skillUses: sqliteSkillUseRepository(conn, companyId),
         insights: sqliteInsightRepository(conn, companyId),
         tomariCounts: sqliteTomariCountRepository(conn, companyId),
@@ -128,7 +134,9 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         browserDevices: sqliteBrowserDeviceRepository(conn, companyId),
         browserRecordings: sqliteBrowserRecordingRepository(conn, companyId),
         browserSkillDrafts: sqliteBrowserSkillDraftRepository(conn, companyId),
+        browserSkillRequests: sqliteBrowserSkillRequestRepository(conn, companyId),
         browserSkills: sqliteBrowserSkillApprovalRepository(conn, companyId),
+        browserFlows: sqliteBrowserFlowApprovalRepository(conn, companyId),
         browserRuns: sqliteBrowserRunRepository(conn, companyId),
         browserFrames: sqliteBrowserFrameRepository(conn, companyId),
         outsideWorks: sqliteOutsideWorkRepository(conn, companyId),

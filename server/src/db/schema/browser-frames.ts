@@ -345,7 +345,10 @@ export function migrateBrowserFrameWriteRefused(conn: Database.Database): boolea
     after: [BROWSER_FRAME_WRITES_IN_FLIGHT, BROWSER_FRAME_WRITES_MOVES, BROWSER_FRAME_MADE_DONE, BROWSER_WRITE_LEDGER_BESIDE_WRITE, BROWSER_FRAME_REFUSAL_CHECK_BESIDE, BROWSER_FRAME_PROMISES_BEFORE_WRITES],
     drop: ['DROP TRIGGER IF EXISTS browser_frame_writes_moves', 'DROP INDEX IF EXISTS idx_browser_frame_writes_in_flight', 'DROP TRIGGER IF EXISTS browser_frame_made_done',
       'DROP TRIGGER IF EXISTS browser_write_ledger_beside_write', 'DROP TRIGGER IF EXISTS browser_frame_refusal_checks_beside',
-      'DROP TRIGGER IF EXISTS browser_frame_promises_before_writes'],
+      'DROP TRIGGER IF EXISTS browser_frame_promises_before_writes',
+      // 事前テスト's triggers name this table (migrateBrowserFrameTrials makes them again after this, on every start).
+      'DROP TRIGGER IF EXISTS browser_frame_writes_not_in_trial', 'DROP TRIGGER IF EXISTS browser_frame_trials_at_start',
+      'DROP TRIGGER IF EXISTS browser_frame_writes_not_from_draft', 'DROP TRIGGER IF EXISTS browser_frame_run_drafts_at_start'],
     columns: ['company_id', 'run_id', 'seq', 'frame_idx', 'state', 'reason', 'permitted_at', 'permitted_mono_ms', 'permitted_boot', 'settled_at'],
   })
 }
@@ -410,6 +413,331 @@ export function migrateBrowserFramePresses(conn: Database.Database): void {
       WHEN EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = OLD.company_id AND id = OLD.run_id)
     BEGIN
       SELECT RAISE(ABORT, 'a press is kept as made');
+    END;
+  `)
+}
+
+/**
+ * One application as one operation (shared/core/browser-request.ts; RequestLife.tla): the approved contents as digests
+ * only (the payload's and each page's part, keyed by the app's run key — never a value), its version (a new version goes
+ * back to `drafted`; the press of the old one no longer counts), the person's press (the one-time value's digest, the
+ * version it was for, the server's monotonic time and boot id), the one admission (the frames run that sends it), each
+ * page's state and the final page's read-back. One per origin (the step run or the consultation) × capability × item (the
+ * application's key in that run: several applications of one run are several operations). One press may cover several
+ * operations of the same person in the same run (`press_batch`, owner 12-23: 「1回の押しでまとめて」). An operation
+ * outlives a frames run (plan A: contents made in one run, sent in another after the press), so it names its sending run
+ * only once admitted.
+ *
+ * Held by the table (each mutation-tested in browser-requests-schema.test.ts): born drafted; fixed columns; the state moves
+ * only forward (`BROWSER_REQUEST_MOVES`; unknown never back to sending; a press that lapsed goes back to drafted at the same
+ * version with the press cleared, as the model's `Lapse`); a new version only before admission and one up; the contents
+ * change only with it; a press only in `approved` and later, by the row's own person, fixed once made; the sending run only
+ * from admission on; every page `none` until sending, then forward only (none → permitted → done | unknown), a page unknown
+ * never with `sending`; the read-back once, only while sending, after every page before the last is done. Idempotent.
+ */
+export function migrateBrowserRequests(conn: Database.Database): void {
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS browser_requests (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      origin TEXT NOT NULL,
+      capability TEXT NOT NULL,
+      item TEXT NOT NULL,
+      host TEXT NOT NULL,
+      pages INTEGER NOT NULL CHECK (pages BETWEEN 1 AND 8),
+      version INTEGER NOT NULL CHECK (version >= 1),
+      payload_digest TEXT NOT NULL CHECK (payload_digest GLOB 'hmac:*' AND length(payload_digest) = 69 AND substr(payload_digest, 6) NOT GLOB '*[^0-9a-f]*'),
+      parts TEXT NOT NULL CHECK (json_valid(parts) AND json_type(parts) = 'array' AND json_array_length(parts) = pages),
+      state TEXT NOT NULL CHECK (state IN ('drafted', 'approved', 'sending', 'done', 'not_sent', 'partial', 'unknown', 'handed', 'lapsed')),
+      press_token_hash TEXT,
+      pressed_version INTEGER,
+      pressed_by TEXT,
+      pressed_at TEXT,
+      pressed_mono_ms REAL,
+      pressed_boot TEXT,
+      press_batch TEXT,
+      sending_run_id TEXT,
+      admitted_at TEXT,
+      page_states TEXT NOT NULL CHECK (json_valid(page_states) AND json_type(page_states) = 'array' AND json_array_length(page_states) = pages),
+      read_back TEXT NOT NULL DEFAULT 'none' CHECK (read_back IN ('none', 'same', 'differ')),
+      end_reason TEXT CHECK (end_reason IS NULL OR (length(end_reason) BETWEEN 1 AND 40 AND end_reason NOT GLOB '*[^a-z-]*')),
+      created_at TEXT NOT NULL,
+      ended_at TEXT,
+      PRIMARY KEY (company_id, id),
+      -- The press: all of it or none of it; only in approved and later; by the row's own person (IS NOT NULL: a NULL
+      -- comparison would pass a CHECK).
+      CHECK ((pressed_version IS NULL) = (pressed_by IS NULL) AND (pressed_by IS NULL) = (pressed_at IS NULL)
+        AND (pressed_at IS NULL) = (pressed_mono_ms IS NULL) AND (pressed_mono_ms IS NULL) = (pressed_boot IS NULL)),
+      CHECK ((state IN ('drafted', 'lapsed')) = (pressed_version IS NULL) OR state = 'lapsed'),
+      CHECK (pressed_by IS NULL OR pressed_by = user_id),
+      CHECK (state <> 'approved' OR (pressed_version IS NOT NULL AND pressed_version = version)),
+      CHECK (press_batch IS NULL OR pressed_version IS NOT NULL),
+      -- Admitted once: the sending run exactly from sending on.
+      CHECK ((state IN ('drafted', 'approved', 'lapsed')) = (sending_run_id IS NULL) AND (sending_run_id IS NULL) = (admitted_at IS NULL)),
+      CHECK (read_back = 'none' OR state IN ('sending', 'handed', 'unknown', 'done', 'not_sent', 'partial')),
+      CHECK ((state IN ('done', 'not_sent', 'partial', 'lapsed')) = (ended_at IS NOT NULL))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_requests_origin ON browser_requests(company_id, origin, capability, item);
+    CREATE INDEX IF NOT EXISTS idx_browser_requests_batch ON browser_requests(company_id, press_batch) WHERE press_batch IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_browser_requests_user ON browser_requests(company_id, user_id, state);
+    CREATE TRIGGER IF NOT EXISTS browser_requests_born_drafted BEFORE INSERT ON browser_requests
+      WHEN NEW.state IS NOT 'drafted' OR NEW.version IS NOT 1 OR NEW.read_back IS NOT 'none' OR NEW.press_token_hash IS NOT NULL
+        OR EXISTS (SELECT 1 FROM json_each(NEW.page_states) WHERE value IS NOT 'none')
+    BEGIN
+      SELECT RAISE(ABORT, 'an application starts drafted');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_requests_parts BEFORE INSERT ON browser_requests
+      WHEN EXISTS (SELECT 1 FROM json_each(NEW.parts) WHERE type IS NOT 'text' OR value NOT GLOB 'hmac:*' OR length(value) <> 69 OR substr(value, 6) GLOB '*[^0-9a-f]*')
+    BEGIN
+      SELECT RAISE(ABORT, 'an application keeps digests only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_requests_parts_update BEFORE UPDATE OF parts ON browser_requests
+      WHEN EXISTS (SELECT 1 FROM json_each(NEW.parts) WHERE type IS NOT 'text' OR value NOT GLOB 'hmac:*' OR length(value) <> 69 OR substr(value, 6) GLOB '*[^0-9a-f]*')
+    BEGIN
+      SELECT RAISE(ABORT, 'an application keeps digests only');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_requests_moves BEFORE UPDATE ON browser_requests
+      WHEN NEW.company_id IS NOT OLD.company_id OR NEW.id IS NOT OLD.id OR NEW.user_id IS NOT OLD.user_id OR NEW.origin IS NOT OLD.origin
+        OR NEW.capability IS NOT OLD.capability OR NEW.item IS NOT OLD.item OR NEW.host IS NOT OLD.host OR NEW.pages IS NOT OLD.pages
+        OR NEW.created_at IS NOT OLD.created_at
+        OR NOT (
+          (OLD.state = NEW.state AND OLD.state NOT IN ('done', 'not_sent', 'partial', 'lapsed'))
+          OR (OLD.state = 'drafted' AND NEW.state IN ('approved', 'lapsed'))
+          OR (OLD.state = 'approved' AND NEW.state IN ('drafted', 'sending', 'lapsed'))
+          OR (OLD.state = 'sending' AND NEW.state IN ('done', 'not_sent', 'partial', 'unknown', 'handed'))
+          OR (OLD.state = 'unknown' AND NEW.state IN ('done', 'not_sent', 'partial'))
+          OR (OLD.state = 'handed' AND NEW.state IN ('done', 'unknown', 'not_sent', 'partial')))
+        -- A new version only before admission, one up, back to drafted; the contents change only with it.
+        OR (NEW.version IS NOT OLD.version AND (NEW.version IS NOT OLD.version + 1 OR NEW.state IS NOT 'drafted' OR OLD.state NOT IN ('drafted', 'approved')))
+        OR (NEW.version IS OLD.version AND (NEW.payload_digest IS NOT OLD.payload_digest OR NEW.parts IS NOT OLD.parts))
+        -- The press is made once (drafted → approved) and then fixed; back to drafted (a lapse or a new version) clears it.
+        OR (NEW.state = 'approved' AND OLD.state = 'drafted' AND (NEW.press_token_hash IS NULL OR NEW.press_token_hash IS NOT OLD.press_token_hash))
+        OR (OLD.state NOT IN ('drafted') AND NEW.state NOT IN ('drafted', 'lapsed') AND (NEW.pressed_version IS NOT OLD.pressed_version OR NEW.pressed_by IS NOT OLD.pressed_by
+          OR NEW.pressed_at IS NOT OLD.pressed_at OR NEW.pressed_mono_ms IS NOT OLD.pressed_mono_ms OR NEW.pressed_boot IS NOT OLD.pressed_boot
+          OR NEW.press_token_hash IS NOT OLD.press_token_hash OR NEW.press_batch IS NOT OLD.press_batch))
+        OR (NEW.state = 'drafted' AND (NEW.pressed_version IS NOT NULL OR NEW.press_batch IS NOT NULL OR (OLD.state = 'approved' AND NEW.press_token_hash IS NOT NULL)))
+        -- A registration is for one version: a new version clears it (a value registered for the old one never presses the new).
+        OR (NEW.version IS NOT OLD.version AND NEW.press_token_hash IS NOT NULL)
+        -- Admitted once: the sending run and its time never change after.
+        OR (OLD.sending_run_id IS NOT NULL AND (NEW.sending_run_id IS NOT OLD.sending_run_id OR NEW.admitted_at IS NOT OLD.admitted_at))
+        -- The read-back: once, while sending, after every page before the last is done.
+        OR (NEW.read_back IS NOT OLD.read_back AND (OLD.read_back IS NOT 'none' OR OLD.state IS NOT 'sending'
+          OR EXISTS (SELECT 1 FROM json_each(OLD.page_states) WHERE key < OLD.pages - 1 AND value IS NOT 'done')))
+    BEGIN
+      SELECT RAISE(ABORT, 'an application only moves forward');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_requests_pages BEFORE UPDATE OF page_states, state ON browser_requests
+      WHEN (NEW.state IN ('drafted', 'approved', 'lapsed') AND EXISTS (SELECT 1 FROM json_each(NEW.page_states) WHERE value IS NOT 'none'))
+        OR EXISTS (SELECT 1 FROM json_each(NEW.page_states) WHERE type IS NOT 'text' OR value NOT IN ('none', 'permitted', 'done', 'unknown'))
+        OR EXISTS (SELECT 1 FROM json_each(NEW.page_states) n JOIN json_each(OLD.page_states) o ON n.key = o.key
+          WHERE NOT (n.value = o.value OR (o.value = 'none' AND n.value = 'permitted') OR (o.value = 'permitted' AND n.value IN ('done', 'unknown'))))
+        OR (NEW.state = 'sending' AND EXISTS (SELECT 1 FROM json_each(NEW.page_states) WHERE value = 'unknown'))
+    BEGIN
+      SELECT RAISE(ABORT, 'a page only moves forward');
+    END;
+    -- A press card (one registration for 1 to 5 applications): its one-time value's digest, good for 10 minutes by the
+    -- monotonic clock of the process that registered it (another start: gone). Kept as made.
+    CREATE TABLE IF NOT EXISTS browser_request_cards (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      registered_mono_ms REAL NOT NULL,
+      registered_boot TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, token_hash)
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_request_cards_fixed BEFORE UPDATE ON browser_request_cards
+    BEGIN
+      SELECT RAISE(ABORT, 'a press card is kept as made');
+    END;
+    -- Which application's page a frames write was (one row per write, kept as made): the report of the write moves the page.
+    CREATE TABLE IF NOT EXISTS browser_request_writes (
+      company_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      request_id TEXT NOT NULL,
+      page INTEGER NOT NULL CHECK (page BETWEEN 1 AND 8),
+      PRIMARY KEY (company_id, run_id, seq),
+      UNIQUE (company_id, request_id, page),
+      FOREIGN KEY (company_id, request_id) REFERENCES browser_requests(company_id, id) ON DELETE CASCADE
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_request_writes_fixed BEFORE UPDATE ON browser_request_writes
+    BEGIN
+      SELECT RAISE(ABORT, 'an application page write is kept as made');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_requests_no_delete BEFORE DELETE ON browser_requests
+      WHEN EXISTS (SELECT 1 FROM companies WHERE id = OLD.company_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'an application is kept as made');
+    END;
+  `)
+}
+
+/**
+ * 事前テスト (design memo 「段14 事前テスト」 12-23; shared/core/browser-trial.ts): a run under test and its one result.
+ * New tables and triggers only; an older build never makes a run under test, so it never meets them.
+ *
+ * - `browser_frame_trials`: a Skill run marked "under test" — only in its start's transaction (the run not ended, no write,
+ *   no press yet), never changed, never removed while its run exists.
+ * - A run under test has **no write row and no press** (the triggers below): nothing it does can be permitted or sent,
+ *   whatever the service does.
+ * - `browser_frame_trial_results`: one result per run under test, kept as given (never changed; removed only with its
+ *   company). It holds codes, numbers and the card's headings: never a value of the page.
+ *
+ * 送らない試し of a Skill **draft** (design 「送らない試しと何サイトもまたぐ」 12-23 §2): the same run under test, its frames
+ * built by the server from the member's own draft (never a company Skill's, never the app's word).
+ *
+ * - `browser_frame_run_drafts`: which draft (and the version read) a run's frames came from — made only at the run's start
+ *   (an `adhoc` run, not ended, no write, no press), before it is put under test, never changed, never removed while its
+ *   run exists. A run from a draft is never anything but under test: it has no write row and no press either way (the
+ *   triggers below), and `browser_frame_trials_at_start` takes an `adhoc` run only when it came from a draft.
+ * - `browser_draft_trial_results`: one result per such run, of exactly the draft version it read, kept as given.
+ *
+ * `browser_frame_trials_at_start`'s body changed with drafts: it is dropped and made again on every start (an older body
+ * would refuse a draft's run under test).
+ *
+ * Names `browser_frame_runs`, `browser_frame_writes` and `browser_frame_presses` inside its triggers: called after their
+ * migrations. A rebuild of any of those tables (`rebuildTableFor`) must list in its `drop` the triggers here that name it —
+ * `browser_frame_trials_at_start` names all three — else SQLite points them at the renamed old table and every later
+ * rename fails; this call, run on every start after the rebuilds, makes them again.
+ */
+export function migrateBrowserFrameTrials(conn: Database.Database): void {
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS browser_frame_trials (
+      company_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, run_id),
+      FOREIGN KEY (company_id, run_id) REFERENCES browser_frame_runs(company_id, id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS browser_frame_run_drafts (
+      company_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      draft_id TEXT NOT NULL CHECK (draft_id GLOB 'bd_*'),
+      draft_version TEXT NOT NULL CHECK (draft_version GLOB 'sha256:*'),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, run_id),
+      FOREIGN KEY (company_id, run_id) REFERENCES browser_frame_runs(company_id, id) ON DELETE CASCADE
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_frame_run_drafts_at_start BEFORE INSERT ON browser_frame_run_drafts
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = NEW.company_id AND id = NEW.run_id AND source = 'adhoc' AND state = 'open')
+        OR EXISTS (SELECT 1 FROM browser_frame_writes WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+        OR EXISTS (SELECT 1 FROM browser_frame_presses WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+        OR EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run comes from a draft only from its start');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_run_drafts_no_update BEFORE UPDATE ON browser_frame_run_drafts
+    BEGIN
+      SELECT RAISE(ABORT, 'a run keeps the draft it came from');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_run_drafts_no_delete BEFORE DELETE ON browser_frame_run_drafts
+      WHEN EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = OLD.company_id AND id = OLD.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run keeps the draft it came from');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_writes_not_from_draft BEFORE INSERT ON browser_frame_writes
+      WHEN EXISTS (SELECT 1 FROM browser_frame_run_drafts WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run from a draft writes nothing');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_presses_not_from_draft BEFORE INSERT ON browser_frame_presses
+      WHEN EXISTS (SELECT 1 FROM browser_frame_run_drafts WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run from a draft has no press');
+    END;
+    DROP TRIGGER IF EXISTS browser_frame_trials_at_start;
+    CREATE TRIGGER browser_frame_trials_at_start BEFORE INSERT ON browser_frame_trials
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = NEW.company_id AND id = NEW.run_id AND state IN ('waiting', 'open')
+          AND (source = 'skill' OR (source = 'adhoc' AND EXISTS (SELECT 1 FROM browser_frame_run_drafts WHERE company_id = NEW.company_id AND run_id = NEW.run_id))))
+        OR EXISTS (SELECT 1 FROM browser_frame_writes WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+        OR EXISTS (SELECT 1 FROM browser_frame_presses WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run is put under test only at its start');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_trials_no_update BEFORE UPDATE ON browser_frame_trials
+    BEGIN
+      SELECT RAISE(ABORT, 'a run under test stays under test');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_trials_no_delete BEFORE DELETE ON browser_frame_trials
+      WHEN EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = OLD.company_id AND id = OLD.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run under test stays under test');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_writes_not_in_trial BEFORE INSERT ON browser_frame_writes
+      WHEN EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run under test writes nothing');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_presses_not_in_trial BEFORE INSERT ON browser_frame_presses
+      WHEN EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run under test has no press');
+    END;
+    CREATE TABLE IF NOT EXISTS browser_frame_trial_results (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      device_id TEXT,
+      skill TEXT NOT NULL,
+      declaration_hash TEXT NOT NULL,
+      files TEXT NOT NULL,
+      approval_seq INTEGER NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('would_permit', 'would_ask', 'refused', 'stopped', 'unknown')),
+      code TEXT CHECK (code IS NULL OR (length(code) <= 64 AND code NOT GLOB '*[^A-Za-z0-9_-]*')),
+      frame_idx INTEGER CHECK (frame_idx IS NULL OR frame_idx >= 1),
+      card TEXT,
+      at TEXT NOT NULL,
+      PRIMARY KEY (company_id, run_id),
+      CHECK ((outcome = 'would_permit') = (code IS NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_browser_frame_trial_results_skill ON browser_frame_trial_results(company_id, skill, at);
+    CREATE TRIGGER IF NOT EXISTS browser_frame_trial_results_of_trial BEFORE INSERT ON browser_frame_trial_results
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a result is kept only for a run under test');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_trial_results_no_update BEFORE UPDATE ON browser_frame_trial_results
+    BEGIN
+      SELECT RAISE(ABORT, 'a test''s result is kept as given');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_trial_results_no_delete BEFORE DELETE ON browser_frame_trial_results
+      WHEN EXISTS (SELECT 1 FROM companies WHERE id = OLD.company_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a test''s result is kept as given');
+    END;
+    CREATE TABLE IF NOT EXISTS browser_draft_trial_results (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      device_id TEXT,
+      draft_id TEXT NOT NULL,
+      draft_version TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('would_permit', 'would_ask', 'refused', 'stopped', 'unknown')),
+      code TEXT CHECK (code IS NULL OR (length(code) <= 64 AND code NOT GLOB '*[^A-Za-z0-9_-]*')),
+      frame_idx INTEGER CHECK (frame_idx IS NULL OR frame_idx >= 1),
+      card TEXT,
+      at TEXT NOT NULL,
+      PRIMARY KEY (company_id, run_id),
+      CHECK ((outcome = 'would_permit') = (code IS NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_browser_draft_trial_results_draft ON browser_draft_trial_results(company_id, draft_id, at);
+    CREATE TRIGGER IF NOT EXISTS browser_draft_trial_results_of_trial BEFORE INSERT ON browser_draft_trial_results
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+        OR NOT EXISTS (SELECT 1 FROM browser_frame_run_drafts WHERE company_id = NEW.company_id AND run_id = NEW.run_id
+          AND draft_id = NEW.draft_id AND draft_version = NEW.draft_version)
+    BEGIN
+      SELECT RAISE(ABORT, 'a draft''s result is kept only for its run under test, of the version it read');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_draft_trial_results_no_update BEFORE UPDATE ON browser_draft_trial_results
+    BEGIN
+      SELECT RAISE(ABORT, 'a test''s result is kept as given');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_draft_trial_results_no_delete BEFORE DELETE ON browser_draft_trial_results
+      WHEN EXISTS (SELECT 1 FROM companies WHERE id = OLD.company_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a test''s result is kept as given');
     END;
   `)
 }

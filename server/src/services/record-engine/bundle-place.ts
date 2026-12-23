@@ -50,7 +50,7 @@ export const NAMED_PERSON_CANNOT_READ = {
 const NOBODY_MEMBER = '\u0000any-member'
 const NOBODY_ADMIN = '\u0000any-admin'
 
-type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members' | 'memberSets' | 'audience'>
+type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members' | 'memberSets' | 'audience' | 'typeAudience'>
 
 /**
  * Is every member who reads `task` also a reader of `bundle` (and `task` in `bundle`'s audience, when it has one)? `roleOf` is the company's role of a

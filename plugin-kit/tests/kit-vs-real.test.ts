@@ -38,7 +38,7 @@ function plugin(): { dir: string; data: string } {
     for (const [from, to] of changes) { assert.ok(text.includes(from), `${file}: ${from}`); text = text.replace(from, to) }
     writeFileSync(join(dir, file), text)
   }
-  edit('plugin.yaml', [['  bridge: 1\n', '  bridge: 2\n'], ['\nui:\n', `
+  edit('plugin.yaml', [['  bridge: 1\n', '  bridge: 4\n'], ['\nui:\n', `
 hands:
   bridge:
     job: {}
@@ -211,6 +211,27 @@ test('記録の操作：下見と本物で、答えも、操作の後の記録�
   const list = await both('u-aoyama', 'records.query', { type: 'work_entry', limit: 1 })
   assert.deepEqual(list.kit, list.real)
   assert.equal((list.kit.value as { records: Array<{ id: string }> }).records[0].id, third)
+})
+
+test('記録の経緯（records.trail）：下見と本物で、画面の操作のあとの前 → 後・だれ・理由が同じ', async () => {
+  // The practice company keeps no past of the sample (the real one made its records through the engine): the changes
+  // made by the calls above only, newest first, each side counted from its start.
+  const since = (v: unknown, side: 'kit' | 'real') => {
+    const o = v as { entries: Array<{ version: number }>; more: boolean }
+    const from = start[side].get(W1)!
+    return { ...o, entries: o.entries.filter(e => e.version > from).map(e => ({ ...e, version: e.version - from })) }
+  }
+  const r = await both('u-aoyama', 'records.trail', { recordId: W1 })
+  assert.equal(r.real.status, 200, JSON.stringify(r.real))
+  const kitSide = since(r.kit.value, 'kit')
+  const realSide = since(r.real.value, 'real')
+  assert.ok(kitSide.entries.length >= 2, JSON.stringify(kitSide))
+  assert.deepEqual(kitSide.entries, realSide.entries)
+  // An id that is none, and an argument the op does not take: the same refusal on both.
+  for (const args of [{ recordId: 'work_entry-999999' }, { recordId: W1, more: 1 }]) {
+    const x = await both('u-aoyama', 'records.trail', args)
+    assert.deepEqual(x.kit, x.real, JSON.stringify(args))
+  }
 })
 
 /** Creates in order: `requestId` again is the same record. */

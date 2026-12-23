@@ -18,7 +18,7 @@ import { COMPANY_ID_RE } from '../../../../shared/core/plugin-declaration-rules'
 import type { PluginBridgeRequest } from '../../../../shared/types/plugin-bridge'
 import type { PluginPackageRef } from '../../../shared/plugin-bridge'
 import { isRecordId } from '../../../../shared/types/plugin-bridge-args'
-import { BRIDGE_ERROR, parseBridgeCall, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, parseBridgeCall, type BridgeDocumentsReadArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { safeLog, type SafeLog, logAnswerCode } from '../../app-log'
 
@@ -38,6 +38,8 @@ export interface PluginBridgeDeps {
   now?: () => number
   /** A screen's run call (`runs.*`, features/plugin-steps/runs.ts): main answers it, asking the server's door itself. */
   runs?: (companyId: string, plugin: PluginPackageRef, op: string, args: Record<string, unknown>) => Promise<PluginBridgeAnswer> | null
+  /** A screen's `documents.read` (documents.ts): main reads the file on this PC, only one the server lists. */
+  documents?: (companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsReadArgs) => Promise<PluginBridgeAnswer>
 }
 
 /** A screen opens at most one outside page this often: browser tabs are the person's, not the screen's to fill. */
@@ -111,6 +113,10 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
       if (call.to === 'runs') {
         if (!deps.keeps(pkg.id, pkg.version, companyId)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
         return (deps.runs?.(companyId, pkg, call.op, call.args)) ?? refuse(BRIDGE_ERROR.unknownOp, 'not an operation')
+      }
+      if (call.to === 'documents') {
+        if (!deps.keeps(pkg.id, pkg.version, companyId)) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
+        return deps.documents ? deps.documents(companyId, pkg, call.args) : refuse(BRIDGE_ERROR.unknownOp, 'not an operation')
       }
       return relay(companyId, pkg, call.op, call.args)
     },

@@ -35,15 +35,15 @@ test('every former settings item has a section the member reaches (nothing dropp
 test('each section is in exactly one group, and every section is listed', () => {
   const ids = SETTINGS_GROUPS.flatMap(group => group.items.map(item => item.id))
   assert.equal(new Set(ids).size, ids.length)
-  // 使う記録 (2026-12-12) and クラウドで動かす (2026-12-21) are new: they had no item before the reordering.
-  assert.deepEqual([...new Set([...Object.values(BEFORE), 'records', 'cloud'])].sort(), [...ids].sort())
+  // 使う記録 (2026-12-12) and クラウドで動かす (2026-12-21) are new; ブラウザ操作の道具 (2026-12-23) moved out of ブラウザ操作.
+  assert.deepEqual([...new Set([...Object.values(BEFORE), 'records', 'cloud', 'browsertools'])].sort(), [...ids].sort())
 })
 
 test('grouped by what the member wants to do, with 詳しい設定 (the .env keys and AI environment) folded last', () => {
   assert.deepEqual(settingsGroupsFor(ALL).map(group => group.label), ['画面', 'AI', 'つないでいるサービス', '知らせ', 'ファイルと同期', '詳しい設定'])
   const advanced = settingsGroupsFor(ALL).at(-1)!
   assert.equal(advanced.folded, true)
-  assert.deepEqual(advanced.items.map(item => item.id), ['gitignore', 'envkeys', 'aienv'])
+  assert.deepEqual(advanced.items.map(item => item.id), ['gitignore', 'envkeys', 'aienv', 'browsertools'])
 })
 
 test('a company without the shared folder shows nothing about syncing; everything else stays', () => {
@@ -56,6 +56,12 @@ test('a company without the shared folder shows nothing about syncing; everythin
 test('ブラウザ操作 only while the member has a site to operate', () => {
   assert.ok(!shownSectionIds({ sharedFolder: true, browserSites: false }).includes('browser'))
   assert.ok(shownSectionIds(ALL).includes('browser'))
+})
+
+test('係の道具 is under 詳しい設定 for developers, not in ブラウザ操作, and only while there is a site', () => {
+  assert.ok(!shownSectionIds({ sharedFolder: true, browserSites: false }).includes('browsertools'))
+  const advanced = settingsGroupsFor(ALL).find(group => group.id === 'advanced')!
+  assert.ok(advanced.items.some(item => item.id === 'browsertools'))
 })
 
 test('a section asked for that this member does not see opens 「AI に任せること」 instead', () => {

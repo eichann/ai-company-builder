@@ -304,7 +304,7 @@ export function createBrowserLineService(deps: BrowserLineDeps) {
    * registration of the member, the plan's own registration — `devices.check`), the line, the setting, the stop, the person's level on the site.
    */
   function gate(member: Member, ref: BrowserLineRef, effect: BrowserOperationEffect, device: { key: string | undefined; planId: string | null }):
-    Outcome<LoadedLine & { deviceId: string | null }> {
+    Outcome<LoadedLine & { deviceId: string }> {
     const pc = deps.devices.check(member, device.key, device.planId === null ? null : { path: 'line', planId: device.planId })
     if (!pc.ok) return pc
     const line = findLine(ref)
@@ -317,7 +317,7 @@ export function createBrowserLineService(deps: BrowserLineDeps) {
   }
 
   /**
-   * The gate for a plan of writes (approve, claim, every permit): the line's gate at level 「入力・保存まで」 — an approved
+   * The gate for a plan of writes (approve, claim, every permit): the line's gate at level 「変えてよい」 — an approved
    * row exactly (the PC registration adds its check in `gate`, the one seam) —, and the row's line must write exactly as
    * many times as the plan holds: a plan whose line writes nothing (an inspection's row) or writes otherwise is never
    * approved, claimed or permitted, whatever a row in the database says.
@@ -420,7 +420,7 @@ export function createBrowserLineService(deps: BrowserLineDeps) {
      * POST /browser-line-plans { line, values, conversationId?, account? }: without `account`, an inspection of an approved
      * line that writes nothing (the gate at level 「見るだけ」; a line that writes is refused, `BROWSER_LINE_WRITES_NOT_YET`);
      * with `account` (the site's marker as the app read it, a plain id), a **plan of writes** of an approved line that writes
-     * (the gate at level 「入力・保存まで」), made `draft`: the writes and every lock derived here from the line, its map and the
+     * (the gate at level 「変えてよい」), made `draft`: the writes and every lock derived here from the line, its map and the
      * values (C11). Values: where they come from (§16-4; which / when and every person's value confirmed one by one).
      */
     create(member: Member, body: unknown, deviceKey?: string): Outcome<BrowserLinePlanView> {

@@ -7,7 +7,7 @@ import type { BrowserInspectionView } from '../../../../shared/browser-inspectio
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
-import { allowBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
+import { allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
 import { WRITE_CARD_UNREADABLE, useBrowserWrite } from '../hooks/useBrowserWrite'
 import { putWrite } from '../writeStore'
 import { writeCardRefreshMs } from '../model'
@@ -74,6 +74,8 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
       .then(r => putWrite(key, r, WRITE_CARD_UNREADABLE))
       .finally(() => setBusy(false))
   }
+  const sendPress = (seq: number, pressed: boolean) =>
+    press(() => (ports.answers ? pressBrowserWrite(companyId, cardId, seq, pressed, ports.answers) : pressBrowserWrite(companyId, cardId, seq, pressed)))
   if (!view) {
     return (
       <section role="group" aria-label="書き込みのカード" className={`my-2 rounded-card border p-3 ${STATE_BOX.plain}`}>
@@ -106,9 +108,37 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         </div>
       )}
 
+      {/* A write the person sends from ACB (confirm: person): what will be sent, row by row as the page holds it, the
+          AI-entered rows marked; nothing is sent until they press. The card is the confirmation (owner 12-23 §8-3: one
+          press): the press names the registration it shows (a card replaced meanwhile is never pressed), and main sends
+          only the write whose fingerprint is the one pressed. */}
+      {view.press && (
+        <div data-press-card className="mt-2">
+          <Callout tone="warning">
+            <p className="text-body font-strong text-text">{WW.pressHeadline(view.press.verb)}</p>
+            <p className="mt-1 text-small text-text-muted">{view.press.line}</p>
+            <dl className="mt-2 text-body">
+              {view.press.items.map((item, i) => (
+                <div key={i} data-press-item data-by-ai={item.byAi ? 'true' : undefined} className="mt-1 flex flex-wrap gap-x-3">
+                  <dt className="text-text-muted">{item.label}</dt>
+                  <dd className={`whitespace-pre-wrap break-words ${item.byAi ? 'rounded-control border border-warning-border bg-warning-bg px-1 text-warning-text' : 'text-text'}`}>
+                    {item.value}{item.byAi && <span className="ml-2 text-small">{WW.pressByAi}</span>}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </Callout>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button variant="danger" size="sm" disabled={busy} onClick={() => sendPress(view.press!.seq, true)}>{view.press.verb}</Button>
+            <Button size="sm" disabled={busy} onClick={() => sendPress(view.press!.seq, false)}>{WW.pressCancel}</Button>
+          </div>
+          <p className="mt-1 text-small text-text-muted">{WW.pressNote}</p>
+        </div>
+      )}
+
       {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
       {result && <p role="status" className="mt-1 text-body font-strong text-text">{result.headline}</p>}
-      {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} host={view.siteLabel} screen={view.screen} />}
+      {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
 
       {view.phase === 'confirming' && (
         <div className="mt-2">

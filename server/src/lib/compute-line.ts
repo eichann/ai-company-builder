@@ -1,5 +1,9 @@
 /**
- * The line a 業務の関数 that reads records waits in before it reads them (compute-tools.ts): reading and comparing its
+ * The one way the server queues a 業務の関数's runs: the line a run that reads records waits in before it reads them
+ * (services/operations/compute-tools.ts), and the line the sandbox's workers wait in (adapters/compute-sandbox.ts).
+ * A freed turn passes to the next waiting run in the same step, so nothing arriving meanwhile takes it.
+ *
+ * For reading records (compute-tools.ts): reading and comparing its
  * records runs on the server's one request thread, so at most `running` such runs at once, and at most `perCompany`
  * of one company — one company's large runs never make the others wait behind them. A run waits its turn at most
  * `waitMs`, with at most `waiting` waiting (`perCompanyWaiting` of one company); past either it is answered busy, and
@@ -20,7 +24,8 @@ export interface ComputeLine {
   enter(companyId: string): Promise<ComputeTurn | null>
 }
 
-export interface ComputeLineLimits { running: number; perCompany: number; waiting: number; perCompanyWaiting: number; waitMs: number; holdMs: number }
+/** `holdMs` null: the holder always gives its turn back itself (nothing is taken back after a while). */
+export interface ComputeLineLimits { running: number; perCompany: number; waiting: number; perCompanyWaiting: number; waitMs: number; holdMs: number | null }
 
 export const COMPUTE_LINE_LIMITS: ComputeLineLimits = { running: 4, perCompany: 1, waiting: 16, perCompanyWaiting: 2, waitMs: 5000, holdMs: 60_000 }
 
@@ -54,14 +59,14 @@ export function createComputeLine(limits: ComputeLineLimits = COMPUTE_LINE_LIMIT
     const giveBack = () => {
       if (!held) return
       held = false
-      timers.clear(lease)
+      if (lease !== null) timers.clear(lease)
       running--
       const n = (runningOf.get(companyId) ?? 1) - 1
       if (n > 0) runningOf.set(companyId, n)
       else runningOf.delete(companyId)
       wake()
     }
-    const lease = timers.set(giveBack, limits.holdMs)
+    const lease = limits.holdMs === null ? null : timers.set(giveBack, limits.holdMs)
     return { giveBack, holds: () => held }
   }
 

@@ -1,0 +1,107 @@
+/**
+ * 「やって見せてください」 (owner decisions 2026-12-23, ブラウザの「初回の見本から2周目の自動まで」 step 2): inside the
+ * consultation, the AI asks the member to show the work once on a site. The card says what is still missing for the AI to
+ * do it later (the server's 準備の1枚, `GET /browser-readiness`), whether the example really sends (the AI asked first
+ * whether the site has a test category), and holds the recording from start to ［送る］ — no trip to Settings. Sending
+ * makes the member's own Skill draft on the server; the AI's call that drew the card is answered with it and goes on.
+ *
+ * Pure: main, the renderer and tests use it. The card's words are the app's, never the AI's text.
+ * Room kept (not built here): a no-send trial of the draft, and an example across several sites (another design, 12-23).
+ */
+import { appCardKind } from '../app-card'
+import type { BrowserRecordingEdit } from '../browser-recorder'
+
+export const SHOW_EXAMPLE_PART_TYPE = 'data-browser-show-example'
+
+/** Whether the site has a test category the example can use (the AI asked the member first). */
+export const SHOW_EXAMPLE_TEST = ['yes', 'none'] as const
+export type ShowExampleTest = typeof SHOW_EXAMPLE_TEST[number]
+
+/** One thing still missing before the AI can do this work itself: who does it, in the server's plain words. */
+export interface ShowExampleLine { who: 'you' | 'admin' | 'maker' | 'person'; words: string }
+
+export interface ShowExampleCardRef {
+  id: string
+  companyId: string
+  /** The consultation the card belongs to: its presses are taken from the window showing it (or the main window). */
+  conversationId: string | null
+  host: string
+  test: ShowExampleTest
+  /** What the server said is still missing (at most 4), when the card was made. */
+  lines: ShowExampleLine[]
+  /** The admins were asked for the missing part before the card was drawn: the server's sentence (step 3). */
+  asked?: string
+  at: string
+}
+
+const HOST_RE = /^[a-z0-9.-]{1,253}$/
+const WHO = new Set(['you', 'admin', 'maker', 'person'])
+const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
+
+/** A stored / streamed card, validated (undefined when malformed). */
+export function readShowExampleCard(data: unknown): ShowExampleCardRef | undefined {
+  if (!data || typeof data !== 'object') return undefined
+  const d = data as Record<string, unknown>
+  if (!str(d.id, 200) || !str(d.companyId, 200) || typeof d.host !== 'string' || !HOST_RE.test(d.host) || !str(d.at, 40)) return undefined
+  if (d.test !== 'yes' && d.test !== 'none') return undefined
+  if (!Array.isArray(d.lines) || d.lines.length > 4) return undefined
+  const lines: ShowExampleLine[] = []
+  for (const l of d.lines) {
+    if (!l || typeof l !== 'object') return undefined
+    const { who, words } = l as Record<string, unknown>
+    if (typeof who !== 'string' || !WHO.has(who) || !str(words, 300)) return undefined
+    lines.push({ who: who as ShowExampleLine['who'], words })
+  }
+  return {
+    id: d.id, companyId: d.companyId, conversationId: typeof d.conversationId === 'string' && d.conversationId.length <= 200 ? d.conversationId : null,
+    host: d.host, test: d.test, lines, ...(str(d.asked, 300) ? { asked: d.asked } : {}), at: d.at,
+  }
+}
+
+/** 「やって見せてください」. The app's card kind (app-card.ts). */
+export const SHOW_EXAMPLE_CARD = appCardKind({ partType: SHOW_EXAMPLE_PART_TYPE, idPrefix: 'browser-show-example', field: 'browserShowExamples', read: readShowExampleCard })
+
+/** The card's one channel to main (`browserShow:example`): the member's recording in this company, as Settings has it. */
+export type ShowExampleCall =
+  | { kind: 'get' }
+  /** The card's id goes with it: the recording it starts answers that card's ask only. */
+  | { kind: 'start'; host: string; cardId: string }
+  | { kind: 'stop' }
+  | { kind: 'edit'; change: BrowserRecordingEdit }
+  | { kind: 'send' }
+  | { kind: 'discard' }
+  /** ［やめる］ before showing anything: the AI's waiting call is answered at once (nothing was recorded). */
+  | { kind: 'decline'; cardId: string }
+
+export function readShowExampleCall(v: unknown): ShowExampleCall | null {
+  if (!v || typeof v !== 'object') return null
+  const c = v as Record<string, unknown>
+  switch (c.kind) {
+    case 'get': case 'stop': case 'send': case 'discard': return { kind: c.kind }
+    case 'decline': return str(c.cardId, 200) ? { kind: 'decline', cardId: c.cardId } : null
+    case 'start': return typeof c.host === 'string' && HOST_RE.test(c.host) && str(c.cardId, 200) ? { kind: 'start', host: c.host, cardId: c.cardId } : null
+    case 'edit': return c.change && typeof c.change === 'object' ? { kind: 'edit', change: c.change as BrowserRecordingEdit } : null
+    default: return null
+  }
+}
+
+export const SHOW_EXAMPLE_WORDS = Object.freeze({
+  heading: (host: string) => `やって見せてください：${host}`,
+  intro: 'いつもの作業を、サイトの窓で1回通してやってください。AI が見て、次からは AI がやる手順にします。入力した値・パスワード・ログインの情報は記録しません。',
+  testYes: '試験用の区分（試験用の名前やフォルダ）を使ってやってください。',
+  testNone: 'このサイトには試験用の区分がないので、見せる作業は本当に送られます（いつもの本番の1件として、やってください）。',
+  missingTitle: 'AI が次からやるために、まだ足りないこと',
+  whoYou: 'あなた',
+  whoAdmin: '管理者',
+  whoMaker: '手順を作った人',
+  whoPerson: '担当の人',
+  start: '窓を開いて見せる',
+  recording: '窓で作業しています。終わったら［見せ終わった］を押してください。',
+  stop: '見せ終わった',
+  discard: 'やめる',
+  sentAi: '送りました。AI が手順にまとめています。',
+  dropped: 'やめました（何も送っていません）。',
+  failed: '進められませんでした。少し待ってから、もう一度押してください。',
+  stillRecording: '見せている途中の記録があります。［見せ終わった］か［やめる］で終わらせてから、もう一度押してください。',
+  gone: '見せた記録が、もう残っていません（窓を閉じたか、捨てたため）。もう一度［窓を開いて見せる］から始めてください。',
+})

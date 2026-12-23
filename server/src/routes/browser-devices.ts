@@ -9,6 +9,7 @@
  *   DELETE /browser-devices-me                  + the PC's key header: 取り下げる / この PC での利用をやめる
  *   GET    /browser-devices                     owner/admin: every registration and the history
  *   POST   /browser-devices/:deviceId/enable    owner/admin: 使えるようにする
+ *   POST   /browser-devices-enable              owner/admin; { deviceIds }: まとめて使えるようにする (all waiting, or none)
  *   POST   /browser-devices/:deviceId/revoke    owner/admin: 止める
  */
 import { Hono } from 'hono'
@@ -47,6 +48,12 @@ browserDevicesRoute.get('/browser-devices', companyMember, (c) => {
   if (!r.ok) return refusal(c, r)
   c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: r.value })
+})
+
+// Its own segment (beside /browser-devices/:deviceId/enable): 「まとめて使えるようにする」, all the listed PCs or none.
+browserDevicesRoute.post('/browser-devices-enable', companyMember, serviceBody, (c) => {
+  const r = browserDevices.enableMany(c.var.member, c.var.body)
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 
 browserDevicesRoute.post('/browser-devices/:deviceId/enable', companyMember, (c) => {

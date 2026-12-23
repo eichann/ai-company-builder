@@ -4,6 +4,7 @@ contract.events app:closeRequested
 contract.events appCommand:request
 contract.events appUpdate:required
 contract.events browser:changed
+contract.events browserLines:waitingChanged
 contract.events chat-server:info
 contract.events chat:hiddenStart
 contract.events chatHistory:changed
@@ -74,7 +75,9 @@ contract.invoke brokerKeys:save
 contract.invoke browser:clearLogin
 contract.invoke browser:open
 contract.invoke browser:sites
+contract.invoke browserDevice:ask
 contract.invoke browserDevice:get
+contract.invoke browserDevice:readiness
 contract.invoke browserDevice:register
 contract.invoke browserDevice:withdraw
 contract.invoke browserLines:allowWrite
@@ -83,7 +86,9 @@ contract.invoke browserLines:card
 contract.invoke browserLines:confirmValue
 contract.invoke browserLines:confirmWrite
 contract.invoke browserLines:decide
+contract.invoke browserLines:pressWrite
 contract.invoke browserLines:runWrite
+contract.invoke browserLines:waiting
 contract.invoke browserLines:writeCard
 contract.invoke browserPlans:cancel
 contract.invoke browserPlans:confirm
@@ -96,6 +101,9 @@ contract.invoke browserRecording:get
 contract.invoke browserRecording:send
 contract.invoke browserRecording:start
 contract.invoke browserRecording:stop
+contract.invoke browserShow:companySkillState
+contract.invoke browserShow:example
+contract.invoke browserShow:makeCompanySkill
 contract.invoke calendar:today
 contract.invoke chat-server:getInfo
 contract.invoke chat:hiddenClaim
@@ -160,6 +168,8 @@ contract.invoke docView:reload
 contract.invoke docView:review
 contract.invoke docView:setBounds
 contract.invoke docView:setZoom
+contract.invoke documents:rewriteParagraph
+contract.invoke documents:undoParagraph
 contract.invoke editor:backupBeforeOverwrite
 contract.invoke editor:backupEdits
 contract.invoke editor:saveImage
@@ -280,6 +290,11 @@ contract.invoke notifications:setSetting
 contract.invoke notifications:settings
 contract.invoke notifications:state
 contract.invoke notifications:watch
+contract.invoke okWaivers:decline
+contract.invoke okWaivers:end
+contract.invoke okWaivers:grant
+contract.invoke okWaivers:list
+contract.invoke okWaivers:stopAll
 contract.invoke outboundMail:addRecipient
 contract.invoke outboundMail:createReply
 contract.invoke outboundMail:discard
@@ -531,6 +546,7 @@ contract.type ElectronAPI.answerCloseRequest = answerCloseRequest: Invoke<'app:c
 contract.type ElectronAPI.answerTomariAsked = answerTomariAsked: Invoke<'tomari:answer'>
 contract.type ElectronAPI.approveApproval = approveApproval: Invoke<'approvals:approve'>
 contract.type ElectronAPI.archiveChatSessions = archiveChatSessions: Invoke<'chatHistory:archive'>
+contract.type ElectronAPI.askAdminsForBrowserSite = askAdminsForBrowserSite: Invoke<'browserDevice:ask'>
 contract.type ElectronAPI.askManagerForSkill = askManagerForSkill: Invoke<'skillAsk:ask'>
 contract.type ElectronAPI.askTomariSummary = askTomariSummary: Invoke<'tomari:askSummary'>
 contract.type ElectronAPI.backupBeforeOverwrite = backupBeforeOverwrite: Invoke<'editor:backupBeforeOverwrite'>
@@ -551,6 +567,7 @@ contract.type ElectronAPI.clearBrowserLogin = clearBrowserLogin: Invoke<'browser
 contract.type ElectronAPI.closeChatWindows = closeChatWindows: Invoke<'chatWindow:closeAll'>
 contract.type ElectronAPI.closeDocView = closeDocView: Invoke<'docView:close'>
 contract.type ElectronAPI.closeOutsideWork = closeOutsideWork: Invoke<'jobs:closeOutsideWork'>
+contract.type ElectronAPI.companySkillState = companySkillState: Invoke<'browserShow:companySkillState'>
 contract.type ElectronAPI.completeHandoffTurn = completeHandoffTurn: Invoke<'handoff:complete'>
 contract.type ElectronAPI.confirmBrowserExecution = confirmBrowserExecution: Invoke<'browserPlans:confirm'>
 contract.type ElectronAPI.confirmBrowserWrite = confirmBrowserWrite: Invoke<'browserLines:confirmWrite'>
@@ -575,6 +592,7 @@ contract.type ElectronAPI.createWork = createWork: Invoke<'works:create'>
 contract.type ElectronAPI.decideBrowserStop = decideBrowserStop: Invoke<'browserLines:decide'>
 contract.type ElectronAPI.decideDriveOverwrite = decideDriveOverwrite: Invoke<'google:decideDriveOverwrite'>
 contract.type ElectronAPI.declineMinutesBundle = declineMinutesBundle: Invoke<'minutes:noBundle'>
+contract.type ElectronAPI.declineOkWaiver = declineOkWaiver: Invoke<'okWaivers:decline'>
 contract.type ElectronAPI.deleteChatSession = deleteChatSession: Invoke<'chatHistory:deleteSession'>
 contract.type ElectronAPI.deleteChatSessionIfBlank = deleteChatSessionIfBlank: Invoke<'chatHistory:deleteIfBlank'>
 contract.type ElectronAPI.deleteItem = deleteItem: Invoke<'fs:delete'>
@@ -589,6 +607,7 @@ contract.type ElectronAPI.dismissAppLinkServer = dismissAppLinkServer: Invoke<'a
 contract.type ElectronAPI.dropLinkOnRecord = dropLinkOnRecord: Invoke<'tasks:dropLink'>
 contract.type ElectronAPI.editBrowserRecording = editBrowserRecording: Invoke<'browserRecording:edit'>
 contract.type ElectronAPI.editCompanySkillLocally = editCompanySkillLocally: Invoke<'skillShelf:editLocally'>
+contract.type ElectronAPI.endOkWaiver = endOkWaiver: Invoke<'okWaivers:end'>
 contract.type ElectronAPI.exists = exists: Invoke<'fs:exists'>
 contract.type ElectronAPI.exportManual = exportManual: Invoke<'manual:export'>
 contract.type ElectronAPI.findDocViewQuote = findDocViewQuote: Invoke<'docView:findQuote'>
@@ -619,6 +638,7 @@ contract.type ElectronAPI.getBrowserOperatorToolset = getBrowserOperatorToolset:
 contract.type ElectronAPI.getBrowserPc = getBrowserPc: Invoke<'browserDevice:get'>
 contract.type ElectronAPI.getBrowserPlan = getBrowserPlan: Invoke<'browserPlans:get'>
 contract.type ElectronAPI.getBrowserRecording = getBrowserRecording: Invoke<'browserRecording:get'>
+contract.type ElectronAPI.getBrowserSiteReadiness = getBrowserSiteReadiness: Invoke<'browserDevice:readiness'>
 contract.type ElectronAPI.getBrowserSites = getBrowserSites: Invoke<'browser:sites'>
 contract.type ElectronAPI.getBrowserWriteCard = getBrowserWriteCard: Invoke<'browserLines:writeCard'>
 contract.type ElectronAPI.getBundleChoices = getBundleChoices: Invoke<'tasks:bundles'>
@@ -665,6 +685,7 @@ contract.type ElectronAPI.getMyOutsideWorks = getMyOutsideWorks: Invoke<'jobs:ou
 contract.type ElectronAPI.getMyPrivateFolders = getMyPrivateFolders: Invoke<'privateFolders:mine'>
 contract.type ElectronAPI.getNotificationSettings = getNotificationSettings: Invoke<'notifications:settings'>
 contract.type ElectronAPI.getNotificationsState = getNotificationsState: Invoke<'notifications:state'>
+contract.type ElectronAPI.getOkWaivers = getOkWaivers: Invoke<'okWaivers:list'>
 contract.type ElectronAPI.getOutboundMail = getOutboundMail: Invoke<'outboundMail:get'>
 contract.type ElectronAPI.getOutboundMailRecipients = getOutboundMailRecipients: Invoke<'outboundMail:recipients'>
 contract.type ElectronAPI.getPermissionMode = getPermissionMode: Invoke<'config:getPermissionMode'>
@@ -716,6 +737,7 @@ contract.type ElectronAPI.gitRevertFile = gitRevertFile: Invoke<'git:revertFile'
 contract.type ElectronAPI.gitSetupCompanyRemote = gitSetupCompanyRemote: Invoke<'git:setupCompanyRemote'>
 contract.type ElectronAPI.gitSync = gitSync: Invoke<'git:sync'>
 contract.type ElectronAPI.gitUnsharedLargeFiles = gitUnsharedLargeFiles: Invoke<'git:unsharedLargeFiles'>
+contract.type ElectronAPI.grantOkWaiver = grantOkWaiver: Invoke<'okWaivers:grant'>
 contract.type ElectronAPI.handJobRunToCloud = handJobRunToCloud: Invoke<'aiTurns:jobHandOver'>
 contract.type ElectronAPI.handTomariReview = handTomariReview: Invoke<'tomari:reviewHandOff'>
 contract.type ElectronAPI.hasApiKey = hasApiKey: Invoke<'config:hasApiKey'>
@@ -734,8 +756,10 @@ contract.type ElectronAPI.listOwnBrokerKeys = listOwnBrokerKeys: Invoke<'brokerK
 contract.type ElectronAPI.listPersonSteps = listPersonSteps: Invoke<'pluginSteps:onRecord'>
 contract.type ElectronAPI.listPluginStepTurns = listPluginStepTurns: Invoke<'aiTurns:pluginTurns'>
 contract.type ElectronAPI.listSkills = listSkills: Invoke<'skills:list'>
+contract.type ElectronAPI.listWaitingBrowserCards = listWaitingBrowserCards: Invoke<'browserLines:waiting'>
 contract.type ElectronAPI.makeBundlePrivate = makeBundlePrivate: Invoke<'tasks:makeBundlePrivate'>
 contract.type ElectronAPI.makeBundlePrivatePlan = makeBundlePrivatePlan: Invoke<'tasks:makeBundlePrivatePlan'>
+contract.type ElectronAPI.makeCompanySkill = makeCompanySkill: Invoke<'browserShow:makeCompanySkill'>
 contract.type ElectronAPI.makeSkillPrivate = makeSkillPrivate: Invoke<'skills:makePrivate'>
 contract.type ElectronAPI.markGoogleSeen = markGoogleSeen: Invoke<'google:markSeen'>
 contract.type ElectronAPI.markInsight = markInsight: Invoke<'insights:mark'>
@@ -777,6 +801,7 @@ contract.type ElectronAPI.onSkillShelfChanged = onSkillShelfChanged: Subscribe<'
 contract.type ElectronAPI.onSparseProgress = onSparseProgress: Subscribe<'sparse:progress'>
 contract.type ElectronAPI.onTomariChanged = onTomariChanged: Subscribe<'tomari:changed'>
 contract.type ElectronAPI.onToolApprovalRequest = onToolApprovalRequest: Subscribe<'tool-approval-request'>
+contract.type ElectronAPI.onWaitingBrowserCardsChanged = onWaitingBrowserCardsChanged: Subscribe<'browserLines:waitingChanged'>
 contract.type ElectronAPI.onWriteAccessChanged = onWriteAccessChanged: Subscribe<'writeAccess:changed'>
 contract.type ElectronAPI.openBrowserSite = openBrowserSite: Invoke<'browser:open'>
 contract.type ElectronAPI.openChatWindow = openChatWindow: Invoke<'chatWindow:open'>
@@ -799,6 +824,7 @@ contract.type ElectronAPI.pauseJob = pauseJob: Invoke<'jobs:pause'>
 contract.type ElectronAPI.placeAskedSkill = placeAskedSkill: Invoke<'skillAsk:place'>
 contract.type ElectronAPI.playDocViewDriveVideo = playDocViewDriveVideo: Invoke<'docView:playDriveVideo'>
 contract.type ElectronAPI.playDocViewLinkedVideo = playDocViewLinkedVideo: Invoke<'docView:playLinkedVideo'>
+contract.type ElectronAPI.pressBrowserWrite = pressBrowserWrite: Invoke<'browserLines:pressWrite'>
 contract.type ElectronAPI.pressMeetingFindings = pressMeetingFindings: Invoke<'minutes:pressFindings'>
 contract.type ElectronAPI.pressRelayCard = pressRelayCard: Invoke<'relay:press'>
 contract.type ElectronAPI.pressTomariFinish = pressTomariFinish: Invoke<'tomari:finish'>
@@ -847,6 +873,7 @@ contract.type ElectronAPI.retryJobOccurrence = retryJobOccurrence: Invoke<'jobs:
 contract.type ElectronAPI.retryTaskRun = retryTaskRun: Invoke<'tasks:retryRun'>
 contract.type ElectronAPI.reviseJobCandidate = reviseJobCandidate: Invoke<'jobProposals:revise'>
 contract.type ElectronAPI.rewatchJob = rewatchJob: Invoke<'jobs:rewatch'>
+contract.type ElectronAPI.rewriteParagraph = rewriteParagraph: Invoke<'documents:rewriteParagraph'>
 contract.type ElectronAPI.runBrowserPlan = runBrowserPlan: Invoke<'browserPlans:run'>
 contract.type ElectronAPI.runBrowserWrite = runBrowserWrite: Invoke<'browserLines:runWrite'>
 contract.type ElectronAPI.sameAsApproval = sameAsApproval: Invoke<'approvals:sameAs'>
@@ -894,6 +921,7 @@ contract.type ElectronAPI.settleRelay = settleRelay: Invoke<'relay:settle'>
 contract.type ElectronAPI.shareTask = shareTask: Invoke<'tasks:share'>
 contract.type ElectronAPI.shareTaskToBundle = shareTaskToBundle: Invoke<'tasks:shareToBundle'>
 contract.type ElectronAPI.shareTaskToCompany = shareTaskToCompany: Invoke<'tasks:shareCompany'>
+contract.type ElectronAPI.showExample = showExample: Invoke<'browserShow:example'>
 contract.type ElectronAPI.signIn = signIn: Invoke<'auth:signIn'>
 contract.type ElectronAPI.signOut = signOut: Invoke<'auth:signOut'>
 contract.type ElectronAPI.signUp = signUp: Invoke<'auth:signUp'>
@@ -907,6 +935,7 @@ contract.type ElectronAPI.startBrowserRecording = startBrowserRecording: Invoke<
 contract.type ElectronAPI.startClaudeSignIn = startClaudeSignIn: Invoke<'claudeSignIn:start'>
 contract.type ElectronAPI.startDrag = startDrag: (...args: SendArgs<'fs:startDrag'>) => void
 contract.type ElectronAPI.startPersonStep = startPersonStep: Invoke<'pluginSteps:start'>
+contract.type ElectronAPI.stopAllOkWaivers = stopAllOkWaivers: Invoke<'okWaivers:stopAll'>
 contract.type ElectronAPI.stopBrowserRecording = stopBrowserRecording: Invoke<'browserRecording:stop'>
 contract.type ElectronAPI.stopDrivePick = stopDrivePick: Invoke<'tasks:cancelDrivePick'>
 contract.type ElectronAPI.submitJobProposal = submitJobProposal: Invoke<'jobProposals:submit'>
@@ -915,6 +944,7 @@ contract.type ElectronAPI.toggleSkillNurturing = toggleSkillNurturing: Invoke<'s
 contract.type ElectronAPI.tomariCardAnswered = tomariCardAnswered: Invoke<'tomari:cardAnswered'>
 contract.type ElectronAPI.tomariClearAsked = tomariClearAsked: Invoke<'tomari:clearAsked'>
 contract.type ElectronAPI.undoContactFinish = undoContactFinish: Invoke<'inbox:undoContact'>
+contract.type ElectronAPI.undoParagraph = undoParagraph: Invoke<'documents:undoParagraph'>
 contract.type ElectronAPI.undoPluginOperation = undoPluginOperation: Invoke<'pluginOperations:undo'>
 contract.type ElectronAPI.undoTaskAction = undoTaskAction: Invoke<'tasks:undo'>
 contract.type ElectronAPI.unlinkFileFromTask = unlinkFileFromTask: Invoke<'tasks:unlinkFile'>
@@ -1046,6 +1076,7 @@ contract.type IpcEventChannels.'app:closeRequested' = 'app:closeRequested': []
 contract.type IpcEventChannels.'appCommand:request' = 'appCommand:request': [request: AppCommandRequest]
 contract.type IpcEventChannels.'appUpdate:required' = 'appUpdate:required': [info: AppUpdateRequired]
 contract.type IpcEventChannels.'browser:changed' = 'browser:changed': [change: { companyId: string }]
+contract.type IpcEventChannels.'browserLines:waitingChanged' = 'browserLines:waitingChanged': [change: { companyId: string }]
 contract.type IpcEventChannels.'chat-server:info' = 'chat-server:info': [info: ChatServerInfo]
 contract.type IpcEventChannels.'chat:hiddenStart' = 'chat:hiddenStart': [request: HiddenStartRequest]
 contract.type IpcEventChannels.'chatHistory:changed' = 'chatHistory:changed': [data: ChatHistoryChange]
@@ -1117,7 +1148,9 @@ contract.type IpcInvokeChannels.'brokerKeys:save' = 'brokerKeys:save': { args: [
 contract.type IpcInvokeChannels.'browser:clearLogin' = 'browser:clearLogin': { args: [companyId: string, host: string]; result: BrowserActionResult }
 contract.type IpcInvokeChannels.'browser:open' = 'browser:open': { args: [companyId: string, host: string]; result: BrowserActionResult }
 contract.type IpcInvokeChannels.'browser:sites' = 'browser:sites': { args: [companyId: string]; result: BrowserSitesResult }
+contract.type IpcInvokeChannels.'browserDevice:ask' = 'browserDevice:ask': { args: [companyId: string, host: string]; result: BrowserAskResult }
 contract.type IpcInvokeChannels.'browserDevice:get' = 'browserDevice:get': { args: [companyId: string]; result: BrowserPcResult }
+contract.type IpcInvokeChannels.'browserDevice:readiness' = 'browserDevice:readiness': { args: [companyId: string, host: string]; result: BrowserSiteReadinessView }
 contract.type IpcInvokeChannels.'browserDevice:register' = 'browserDevice:register': { args: [companyId: string, label: string]; result: BrowserPcResult }
 contract.type IpcInvokeChannels.'browserDevice:withdraw' = 'browserDevice:withdraw': { args: [companyId: string]; result: BrowserPcResult }
 contract.type IpcInvokeChannels.'browserLines:allowWrite' = 'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
@@ -1125,8 +1158,10 @@ contract.type IpcInvokeChannels.'browserLines:cancelWrite' = 'browserLines:cance
 contract.type IpcInvokeChannels.'browserLines:card' = 'browserLines:card': { args: [companyId: string, planId: string]; result: BrowserInspectionGetResult }
 contract.type IpcInvokeChannels.'browserLines:confirmValue' = 'browserLines:confirmValue': { args: [companyId: string, cardId: string, name: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:confirmWrite' = 'browserLines:confirmWrite': { args: [companyId: string, cardId: string, result: 'done' | 'not_done']; result: BrowserWriteGetResult }
-contract.type IpcInvokeChannels.'browserLines:decide' = 'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop']; result: { ok: true } | { ok: false; message: string } }
+contract.type IpcInvokeChannels.'browserLines:decide' = 'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned' | 'signedIn']; result: { ok: true } | { ok: false; message: string; waiting?: true } }
+contract.type IpcInvokeChannels.'browserLines:pressWrite' = 'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:runWrite' = 'browserLines:runWrite': { args: [companyId: string, cardId: string, contentHash: string]; result: BrowserWriteGetResult }
+contract.type IpcInvokeChannels.'browserLines:waiting' = 'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
 contract.type IpcInvokeChannels.'browserLines:writeCard' = 'browserLines:writeCard': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserPlans:cancel' = 'browserPlans:cancel': { args: [companyId: string, planId: string]; result: BrowserPlanActAnswer }
 contract.type IpcInvokeChannels.'browserPlans:confirm' = 'browserPlans:confirm': { args: [companyId: string, executionId: string, result: BrowserConfirmResult]; result: BrowserPlanActAnswer }
@@ -1139,6 +1174,9 @@ contract.type IpcInvokeChannels.'browserRecording:get' = 'browserRecording:get':
 contract.type IpcInvokeChannels.'browserRecording:send' = 'browserRecording:send': { args: [companyId: string]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'browserRecording:start' = 'browserRecording:start': { args: [companyId: string, host: string]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'browserRecording:stop' = 'browserRecording:stop': { args: [companyId: string]; result: BrowserRecordingResult }
+contract.type IpcInvokeChannels.'browserShow:companySkillState' = 'browserShow:companySkillState': { args: [companyId: string, draftId: string, conversationId?: string | null]; result: CompanySkillState }
+contract.type IpcInvokeChannels.'browserShow:example' = 'browserShow:example': { args: [companyId: string, conversationId: string | null, call: ShowExampleCall]; result: BrowserRecordingResult }
+contract.type IpcInvokeChannels.'browserShow:makeCompanySkill' = 'browserShow:makeCompanySkill': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillPressResult }
 contract.type IpcInvokeChannels.'calendar:today' = 'calendar:today': { args: [companyId: string, options?: CalendarTodayOptions]; result: CalendarTodayResult }
 contract.type IpcInvokeChannels.'chat-server:getInfo' = 'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
 contract.type IpcInvokeChannels.'chat:hiddenClaim' = 'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string; topicRecordId?: string } | null }
@@ -1203,6 +1241,8 @@ contract.type IpcInvokeChannels.'docView:reload' = 'docView:reload': { args: [vi
 contract.type IpcInvokeChannels.'docView:review' = 'docView:review': { args: [viewId: number, review: DocViewReview | null]; result: void }
 contract.type IpcInvokeChannels.'docView:setBounds' = 'docView:setBounds': { args: [viewId: number, bounds: DocViewBounds | null]; result: void }
 contract.type IpcInvokeChannels.'docView:setZoom' = 'docView:setZoom': { args: [viewId: number, factor: number]; result: void }
+contract.type IpcInvokeChannels.'documents:rewriteParagraph' = 'documents:rewriteParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
+contract.type IpcInvokeChannels.'documents:undoParagraph' = 'documents:undoParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
 contract.type IpcInvokeChannels.'editor:backupBeforeOverwrite' = 'editor:backupBeforeOverwrite': { args: [rootPath: string, filePath: string]; result: EditorBackupResult }
 contract.type IpcInvokeChannels.'editor:backupEdits' = 'editor:backupEdits': { args: [rootPath: string, filePath: string, content: string, reason?: EditorEditsReason]; result: EditorBackupResult }
 contract.type IpcInvokeChannels.'editor:saveImage' = 'editor:saveImage': { args: [documentPath: string, bytes: ArrayBuffer]; result: DocumentImageResult }
@@ -1323,6 +1363,11 @@ contract.type IpcInvokeChannels.'notifications:setSetting' = 'notifications:setS
 contract.type IpcInvokeChannels.'notifications:settings' = 'notifications:settings': { args: [companyId: string]; result: { success: true; kinds: Record<string, boolean> } | { success: false; error: string } }
 contract.type IpcInvokeChannels.'notifications:state' = 'notifications:state': { args: [companyId: string]; result: NoticesState }
 contract.type IpcInvokeChannels.'notifications:watch' = 'notifications:watch': { args: [companyId: string | null]; result: void }
+contract.type IpcInvokeChannels.'okWaivers:decline' = 'okWaivers:decline': { args: [companyId: string, type: string, rule: string]; result: OkWaiverActResult }
+contract.type IpcInvokeChannels.'okWaivers:end' = 'okWaivers:end': { args: [companyId: string, waiverId: string]; result: OkWaiverActResult }
+contract.type IpcInvokeChannels.'okWaivers:grant' = 'okWaivers:grant': { args: [companyId: string, input: OkWaiverGrantInput]; result: OkWaiverActResult }
+contract.type IpcInvokeChannels.'okWaivers:list' = 'okWaivers:list': { args: [companyId: string]; result: OkWaiverListResult }
+contract.type IpcInvokeChannels.'okWaivers:stopAll' = 'okWaivers:stopAll': { args: [companyId: string]; result: OkWaiverActResult }
 contract.type IpcInvokeChannels.'outboundMail:addRecipient' = 'outboundMail:addRecipient': { args: [companyId: string, messageId: string, email: string, name?: string]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:createReply' = 'outboundMail:createReply': { args: [companyId: string, interactionId: string, reply: MailReplyInput]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:discard' = 'outboundMail:discard': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
@@ -1577,7 +1622,9 @@ main.handle brokerKeys:save @ features/broker/ipc.ts (companyId: string, service
 main.handle browser:clearLogin @ features/browser/ipc.ts (companyId, host)
 main.handle browser:open @ features/browser/ipc.ts (companyId, host)
 main.handle browser:sites @ features/browser/ipc.ts (companyId)
+main.handle browserDevice:ask @ features/browser/device-ipc.ts (companyId, host)
 main.handle browserDevice:get @ features/browser/device-ipc.ts (companyId)
+main.handle browserDevice:readiness @ features/browser/device-ipc.ts (companyId, host)
 main.handle browserDevice:register @ features/browser/device-ipc.ts (companyId, label)
 main.handle browserDevice:withdraw @ features/browser/device-ipc.ts (companyId)
 main.handle browserLines:allowWrite @ features/browser/write-lines.ts (companyId, cardId, allow)
@@ -1586,7 +1633,9 @@ main.handle browserLines:card @ features/browser/inspect.ts (companyId, planId)
 main.handle browserLines:confirmValue @ features/browser/write-lines.ts (companyId, cardId, name)
 main.handle browserLines:confirmWrite @ features/browser/write-lines.ts (companyId, cardId, result)
 main.handle browserLines:decide @ features/browser/write-lines.ts (companyId, cardId, choice)
+main.handle browserLines:pressWrite @ features/browser/write-lines.ts (companyId, cardId, seq, pressed)
 main.handle browserLines:runWrite @ features/browser/write-lines.ts (companyId, cardId, contentHash)
+main.handle browserLines:waiting @ features/browser/write-lines.ts (companyId)
 main.handle browserLines:writeCard @ features/browser/write-lines.ts (companyId, cardId)
 main.handle browserPlans:cancel @ features/browser/plans-ipc.ts (companyId, planId)
 main.handle browserPlans:confirm @ features/browser/plans-ipc.ts (companyId, executionId, result)
@@ -1599,6 +1648,9 @@ main.handle browserRecording:get @ features/browser/recording-ipc.ts (companyId)
 main.handle browserRecording:send @ features/browser/recording-ipc.ts (companyId)
 main.handle browserRecording:start @ features/browser/recording-ipc.ts (companyId, host)
 main.handle browserRecording:stop @ features/browser/recording-ipc.ts (companyId)
+main.handle browserShow:companySkillState @ features/browser/show/company-skill.ts (companyId, draftId, conversationId)
+main.handle browserShow:example @ features/browser/show/example.ts (companyId, conversationId, call)
+main.handle browserShow:makeCompanySkill @ features/browser/show/company-skill.ts (companyId, draftId, version, conversationId)
 main.handle calendar:today @ features/calendar/ipc.ts (companyId: string, options?: CalendarTodayOptions)
 main.handle chat-server:getInfo @ main.ts ()
 main.handle chat:hiddenClaim @ features/chat/hidden-starts.ts (startId: unknown, conversationId: unknown)
@@ -1663,6 +1715,8 @@ main.handle docView:reload @ features/doc-frames/ipc.ts (viewId)
 main.handle docView:review @ features/doc-frames/ipc.ts (viewId, review)
 main.handle docView:setBounds @ features/doc-frames/ipc.ts (viewId, bounds)
 main.handle docView:setZoom @ features/doc-frames/ipc.ts (viewId, factor)
+main.handle documents:rewriteParagraph @ features/plugins/paragraph-rewrites.ts (companyId, cardId)
+main.handle documents:undoParagraph @ features/plugins/paragraph-rewrites.ts (companyId, cardId)
 main.handle editor:backupBeforeOverwrite @ features/fs/ipc.ts (rootPath: string, filePath: string)
 main.handle editor:backupEdits @ features/fs/ipc.ts (rootPath: string, filePath: string, content: string, reason?: unknown)
 main.handle editor:saveImage @ features/fs/ipc.ts (documentPath: string, bytes: unknown)
@@ -1783,6 +1837,11 @@ main.handle notifications:setSetting @ features/notifications/ipc.ts (companyId,
 main.handle notifications:settings @ features/notifications/ipc.ts (companyId)
 main.handle notifications:state @ features/notifications/ipc.ts (companyId)
 main.handle notifications:watch @ features/notifications/ipc.ts (companyId)
+main.handle okWaivers:decline @ features/approvals/ipc.ts (companyId, type, rule)
+main.handle okWaivers:end @ features/approvals/ipc.ts (companyId, waiverId)
+main.handle okWaivers:grant @ features/approvals/ipc.ts (companyId, input)
+main.handle okWaivers:list @ features/approvals/ipc.ts (companyId)
+main.handle okWaivers:stopAll @ features/approvals/ipc.ts (companyId)
 main.handle outboundMail:addRecipient @ features/outbound-mail/ipc.ts (companyId, messageId, email, name)
 main.handle outboundMail:createReply @ features/outbound-mail/ipc.ts (companyId, interactionId, reply)
 main.handle outboundMail:discard @ features/outbound-mail/ipc.ts (companyId, messageId)
@@ -1932,6 +1991,7 @@ main.send app:closeRequested @ main.ts
 main.send appCommand:request @ features/app-commands/ipc.ts
 main.send appUpdate:required @ main.ts
 main.send browser:changed @ main.ts
+main.send browserLines:waitingChanged @ main.ts
 main.send chat-server:info @ main.ts
 main.send chat:hiddenStart @ main.ts
 main.send chatHistory:changed @ features/chat-history/ipc.ts
@@ -1982,6 +2042,8 @@ preload approveApproval -> invoke approvals:approve($0, $1, $2, $3)
 preload approveApproval : (companyId: string, approvalId: string, hash: string, reason: string) => Promise<ApprovalResult>
 preload archiveChatSessions -> invoke chatHistory:archive($0, $1)
 preload archiveChatSessions : (companyId: string, sessionIds: string[]) => Promise<string[]>
+preload askAdminsForBrowserSite -> invoke browserDevice:ask($0, $1)
+preload askAdminsForBrowserSite : (companyId: string, host: string) => Promise<BrowserAskResult>
 preload askManagerForSkill -> invoke skillAsk:ask($0, $1)
 preload askManagerForSkill : (rootPath: string, skillPath: string) => Promise<SkillAskResult>
 preload askTomariSummary -> invoke tomari:askSummary($0, $1, $2)
@@ -2022,6 +2084,8 @@ preload closeDocView -> invoke docView:close($0, $1)
 preload closeDocView : (viewId: number, keepPlace?: boolean | undefined) => Promise<void>
 preload closeOutsideWork -> invoke jobs:closeOutsideWork($0, $1)
 preload closeOutsideWork : (companyId: string, workId: string) => Promise<JobActionResult>
+preload companySkillState -> invoke browserShow:companySkillState($0, $1, $2)
+preload companySkillState : (companyId: string, draftId: string, conversationId?: string | null | undefined) => Promise<CompanySkillState>
 preload completeHandoffTurn -> invoke handoff:complete($0, $1, $2)
 preload completeHandoffTurn : (company: string, id: string, receipt: HandoffCompletion) => Promise<void>
 preload confirmBrowserExecution -> invoke browserPlans:confirm($0, $1, $2)
@@ -2065,11 +2129,13 @@ preload createTask : (companyId: string, input: TaskCreateInput) => Promise<Task
 preload createWork -> invoke works:create($0, $1)
 preload createWork : (companyId: string, input: unknown) => Promise<WorkCreateResult>
 preload decideBrowserStop -> invoke browserLines:decide($0, $1, $2)
-preload decideBrowserStop : (companyId: string, cardId: string, choice: "stop" | "proceed") => Promise<{ ok: true; } | { ok: false; message: string; }>
+preload decideBrowserStop : (companyId: string, cardId: string, choice: "stop" | "proceed" | "login" | "returned" | "signedIn") => Promise<{ ok: true; } | { ok: false; message: string; waiting?: true | undefined; }>
 preload decideDriveOverwrite -> invoke google:decideDriveOverwrite($0, $1, $2, $3)
 preload decideDriveOverwrite : (companyId: string, confirmationId: string, action: "confirm" | "decline", trust?: boolean | undefined) => Promise<DriveOverwriteDecisionResult>
 preload declineMinutesBundle -> invoke minutes:noBundle($0, $1)
 preload declineMinutesBundle : (companyId: string, minutesId: string) => Promise<MinutesActionResult>
+preload declineOkWaiver -> invoke okWaivers:decline($0, $1, $2)
+preload declineOkWaiver : (companyId: string, type: string, rule: string) => Promise<OkWaiverActResult>
 preload deleteChatSession -> invoke chatHistory:deleteSession($0, $1)
 preload deleteChatSession : (companyId: string, sessionId: string) => Promise<boolean>
 preload deleteChatSessionIfBlank -> invoke chatHistory:deleteIfBlank($0, $1)
@@ -2098,6 +2164,8 @@ preload editBrowserRecording -> invoke browserRecording:edit($0, $1)
 preload editBrowserRecording : (companyId: string, change: BrowserRecordingEdit) => Promise<BrowserRecordingResult>
 preload editCompanySkillLocally -> invoke skillShelf:editLocally($0, $1)
 preload editCompanySkillLocally : (rootPath: string, skillPath: string) => Promise<SimpleResult>
+preload endOkWaiver -> invoke okWaivers:end($0, $1)
+preload endOkWaiver : (companyId: string, waiverId: string) => Promise<OkWaiverActResult>
 preload exists -> invoke fs:exists($0)
 preload exists : (path: string) => Promise<boolean>
 preload exportManual -> invoke manual:export()
@@ -2158,6 +2226,8 @@ preload getBrowserPlan -> invoke browserPlans:get($0, $1)
 preload getBrowserPlan : (companyId: string, planId: string) => Promise<BrowserPlanGetResult>
 preload getBrowserRecording -> invoke browserRecording:get($0)
 preload getBrowserRecording : (companyId: string) => Promise<BrowserRecordingResult>
+preload getBrowserSiteReadiness -> invoke browserDevice:readiness($0, $1)
+preload getBrowserSiteReadiness : (companyId: string, host: string) => Promise<BrowserSiteReadinessView>
 preload getBrowserSites -> invoke browser:sites($0)
 preload getBrowserSites : (companyId: string) => Promise<BrowserSitesResult>
 preload getBrowserWriteCard -> invoke browserLines:writeCard($0, $1)
@@ -2250,6 +2320,8 @@ preload getNotificationSettings -> invoke notifications:settings($0)
 preload getNotificationSettings : (companyId: string) => Promise<{ success: true; kinds: Record<string, boolean>; } | { success: false; error: string; }>
 preload getNotificationsState -> invoke notifications:state($0)
 preload getNotificationsState : (companyId: string) => Promise<NoticesState>
+preload getOkWaivers -> invoke okWaivers:list($0)
+preload getOkWaivers : (companyId: string) => Promise<OkWaiverListResult>
 preload getOutboundMail -> invoke outboundMail:get($0, $1)
 preload getOutboundMail : (companyId: string, messageId: string) => Promise<OutboundMailResult>
 preload getOutboundMailRecipients -> invoke outboundMail:recipients($0, $1)
@@ -2352,6 +2424,8 @@ preload gitSync -> invoke git:sync($0, $1, $2)
 preload gitSync : (repoPath: string, companyId: string, commitMessage: string) => Promise<GitResult>
 preload gitUnsharedLargeFiles -> invoke git:unsharedLargeFiles($0)
 preload gitUnsharedLargeFiles : (repoPath: string) => Promise<{ success: boolean; files: string[]; }>
+preload grantOkWaiver -> invoke okWaivers:grant($0, $1)
+preload grantOkWaiver : (companyId: string, input: OkWaiverGrantInput) => Promise<OkWaiverActResult>
 preload handJobRunToCloud -> invoke aiTurns:jobHandOver($0, $1)
 preload handJobRunToCloud : (companyId: string, occurrenceId: string) => Promise<{ ok: true; } | { ok: false; reason: string; }>
 preload handTomariReview -> invoke tomari:reviewHandOff($0, $1, $2, $3)
@@ -2388,10 +2462,14 @@ preload listPluginStepTurns -> invoke aiTurns:pluginTurns($0)
 preload listPluginStepTurns : (companyId: string) => Promise<QueuedPluginStep[]>
 preload listSkills -> invoke skills:list($0, $1, $2, $3, $4)
 preload listSkills : (rootPath: string, departmentFolder: string, departmentId: string, departmentName?: string | undefined, options?: { force?: boolean | undefined; } | undefined) => Promise<SkillsResult>
+preload listWaitingBrowserCards -> invoke browserLines:waiting($0)
+preload listWaitingBrowserCards : (companyId: string) => Promise<BrowserWaitingListResult>
 preload makeBundlePrivate -> invoke tasks:makeBundlePrivate($0, $1, $2, $3)
 preload makeBundlePrivate : (companyId: string, recordId: string, folder: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload makeBundlePrivatePlan -> invoke tasks:makeBundlePrivatePlan($0, $1)
 preload makeBundlePrivatePlan : (companyId: string, recordId: string) => Promise<MakePrivatePlanResult>
+preload makeCompanySkill -> invoke browserShow:makeCompanySkill($0, $1, $2, $3)
+preload makeCompanySkill : (companyId: string, draftId: string, version: string, conversationId?: string | null | undefined) => Promise<CompanySkillPressResult>
 preload makeSkillPrivate -> invoke skills:makePrivate($0, $1)
 preload makeSkillPrivate : (rootPath: string, skillRelativePath: string) => Promise<SimpleResult & { code?: "already_shared" | undefined; }>
 preload markGoogleSeen -> invoke google:markSeen($0)
@@ -2474,6 +2552,8 @@ preload onTomariChanged -> on tomari:changed(<fn>) ; removeListener tomari:chang
 preload onTomariChanged : (callback: (data: { companyId: string; }) => void) => () => void
 preload onToolApprovalRequest -> on tool-approval-request(<fn>) ; removeListener tool-approval-request(<fn>)
 preload onToolApprovalRequest : (callback: (data: ToolApprovalRequest) => void) => () => void
+preload onWaitingBrowserCardsChanged -> on browserLines:waitingChanged(<fn>) ; removeListener browserLines:waitingChanged(<fn>)
+preload onWaitingBrowserCardsChanged : (callback: (change: { companyId: string; }) => void) => () => void
 preload onWriteAccessChanged -> on writeAccess:changed(<fn>) ; removeListener writeAccess:changed(<fn>)
 preload onWriteAccessChanged : (callback: (data: { companyId: string; access: WriteAccess; }) => void) => () => void
 preload openBrowserSite -> invoke browser:open($0, $1)
@@ -2518,6 +2598,8 @@ preload playDocViewDriveVideo -> invoke docView:playDriveVideo($0, $1)
 preload playDocViewDriveVideo : (viewId: number, index: number) => Promise<void>
 preload playDocViewLinkedVideo -> invoke docView:playLinkedVideo($0, $1)
 preload playDocViewLinkedVideo : (viewId: number, videoLink: number) => Promise<void>
+preload pressBrowserWrite -> invoke browserLines:pressWrite($0, $1, $2, $3)
+preload pressBrowserWrite : (companyId: string, cardId: string, seq: number, pressed: boolean) => Promise<BrowserWriteGetResult>
 preload pressMeetingFindings -> invoke minutes:pressFindings($0, $1, $2, $3, $4)
 preload pressMeetingFindings : (companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string) => Promise<MeetingFindingsResult>
 preload pressRelayCard -> invoke relay:press($0, $1, $2, $3)
@@ -2614,6 +2696,8 @@ preload reviseJobCandidate -> invoke jobProposals:revise($0, $1, $2, $3)
 preload reviseJobCandidate : (companyId: string, candidateId: string, fingerprint: string, input: JobCandidateInput) => Promise<JobCandidateReviseResult>
 preload rewatchJob -> invoke jobs:rewatch($0, $1, $2, $3)
 preload rewatchJob : (companyId: string, jobId: string, version: number, recordId: string) => Promise<JobActionResult>
+preload rewriteParagraph -> invoke documents:rewriteParagraph($0, $1)
+preload rewriteParagraph : (companyId: string, cardId: string) => Promise<ParagraphRewriteOutcome>
 preload runBrowserPlan -> invoke browserPlans:run($0, $1, $2)
 preload runBrowserPlan : (companyId: string, planId: string, contentHash: string) => Promise<BrowserPlanRunAnswer>
 preload runBrowserWrite -> invoke browserLines:runWrite($0, $1, $2)
@@ -2708,6 +2792,8 @@ preload shareTaskToBundle -> invoke tasks:shareToBundle($0, $1, $2)
 preload shareTaskToBundle : (companyId: string, recordId: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload shareTaskToCompany -> invoke tasks:shareCompany($0, $1, $2)
 preload shareTaskToCompany : (companyId: string, recordId: string, expectedVersion: number) => Promise<TaskWriteResult>
+preload showExample -> invoke browserShow:example($0, $1, $2)
+preload showExample : (companyId: string, conversationId: string | null, call: ShowExampleCall) => Promise<BrowserRecordingResult>
 preload signIn -> invoke auth:signIn($0, $1, $2)
 preload signIn : (email: string, password: string, server: string) => Promise<AuthResult>
 preload signOut -> invoke auth:signOut()
@@ -2734,6 +2820,8 @@ preload startDrag -> send fs:startDrag($0)
 preload startDrag : (filePath: string) => void
 preload startPersonStep -> invoke pluginSteps:start($0, $1, $2, $3, $4)
 preload startPersonStep : (companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string | undefined) => Promise<PluginStepStartResult>
+preload stopAllOkWaivers -> invoke okWaivers:stopAll($0)
+preload stopAllOkWaivers : (companyId: string) => Promise<OkWaiverActResult>
 preload stopBrowserRecording -> invoke browserRecording:stop($0)
 preload stopBrowserRecording : (companyId: string) => Promise<BrowserRecordingResult>
 preload stopDrivePick -> invoke tasks:cancelDrivePick($0)
@@ -2750,6 +2838,8 @@ preload tomariClearAsked -> invoke tomari:clearAsked($0, $1)
 preload tomariClearAsked : (companyId: string, requestId: string) => Promise<boolean>
 preload undoContactFinish -> invoke inbox:undoContact($0, $1, $2)
 preload undoContactFinish : (companyId: string, interactionId: string, input: ContactUndoRequest) => Promise<ContactUndoAnswer>
+preload undoParagraph -> invoke documents:undoParagraph($0, $1)
+preload undoParagraph : (companyId: string, cardId: string) => Promise<ParagraphRewriteOutcome>
 preload undoPluginOperation -> invoke pluginOperations:undo($0, $1, $2, $3)
 preload undoPluginOperation : (companyId: string, pluginId: string, operationId: string, conversationId?: string | undefined) => Promise<PluginOperationResult>
 preload undoTaskAction -> invoke tasks:undo($0, $1, $2, $3)

@@ -10,6 +10,7 @@ import type { MeetingNews, NoticesState, TurnItem } from '../../../shared/notifi
 import { jobNoticeTarget } from '../../../shared/jobs'
 import { CONTACT_NAME, thingKindOf, thingName, type ThingKind } from '../../../shared/thing-words'
 import type { BrowserInboxPlans } from '../../../shared/browser-plans'
+import { BROWSER_WAITING_WORDS, browserWaitingText } from '../../../shared/browser-waiting-cards'
 import type { ContactView } from '../../../shared/contact-card'
 import { contactLook, contactPlace } from './contactModel'
 
@@ -37,6 +38,13 @@ export type InboxAction =
   | { kind: 'openPluginScreen'; pluginId: string; recordId: string; title: string }
   | { kind: 'openTasks' }
   | { kind: 'openJobs' }
+  /**
+   * 「受け取ってください」 (UX check 12-23 ★4): the card beside the list with the member's jobs waiting for them, each with its
+   * line and ［引き受ける］ — never the settings screen. Only the card's own button accepts.
+   */
+  | { kind: 'openJobAccept' }
+  /** 「OK を省く」's digest or stop (`ok_waiver`): the list 「OK を省いている決まり」, where each can be taken back. */
+  | { kind: 'openOkWaivers' }
   /** A notice about nothing that can be opened: its text says it all. */
   | { kind: 'none' }
 
@@ -141,7 +149,7 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   job_accept_needed: { tone: 'neutral', word: '受け取ってください' },
   job_proposal_returned: { tone: 'neutral', word: '差し戻されました' },
   job_proposal: { tone: 'info', word: '案が届きました' },
-  // A set watch's 見送る (4b-4 PR6): opens 「定期の仕事」, where its ［作ってもらう］ is.
+  // A set watch's 見送る (4b-4 PR6): opens 「自動の仕事」, where its ［作ってもらう］ is.
   job_set_declined: { tone: 'neutral', word: 'AI は作りませんでした' },
 }
 const NEWS_DEFAULT = { tone: 'neutral' as const, word: 'お知らせ' }
@@ -191,6 +199,13 @@ function browserRows(b: BrowserInboxPlans): InboxItem[] {
       ? { ...base(e.planId, e.label, e.permittedAt), section: 'waiting', rank: RANK.unsure, line: 'サイトで確かめて、済んでいたかどうかをカードで押してください', badge: { tone: 'needsAction', word: '届いたか分かりません' }, actionLabel: '確かめる…' }
       : { ...base(e.planId, e.label, e.permittedAt), section: 'moving', rank: RANK.other, line: 'しばらくすると、届いたかどうかをカードで確かめられます', badge: { tone: 'neutral', word: '結果を待っています' }, actionLabel: '開く…' })
   }
+  // A write run's card on this PC that waits for the member's press now (automation redesign 12-23 §3-2): あなた待ち until
+  // its time, then gone; the row only opens the card, which alone sends.
+  for (const c of b.cards ?? []) {
+    const t = browserWaitingText(c)
+    rows.set(c.cardId, { ...base(c.cardId, t.title, c.since), source: BROWSER_WAITING_WORDS.source, section: 'waiting', rank: RANK.unsure, line: t.line,
+      badge: { tone: 'awaitingApproval', word: BROWSER_WAITING_WORDS.badge }, actionLabel: BROWSER_WAITING_WORDS.open })
+  }
   return [...rows.values()]
 }
 
@@ -232,6 +247,8 @@ function meetingRow(m: MeetingNews): InboxItem {
 
 function noticeAction(n: NotificationItem): InboxAction {
   if (n.recordId === '') {
+    if (n.kind === 'job_accept_needed') return { kind: 'openJobAccept' }
+    if (n.kind === 'ok_waiver') return { kind: 'openOkWaivers' }
     const job = jobNoticeTarget(n.kind)
     if (job === 'jobs') return { kind: 'openJobs' }
     if (job === 'none') return { kind: 'none' }
@@ -269,9 +286,9 @@ function noticeRow(n: NotificationItem, section: InboxSection, badge: InboxItem[
   return {
     key: n.recordId ? `record:${n.recordId}` : `notice:${n.id}`, section, rank: section === 'waiting' ? RANK.stopped : RANK.other,
     thing: n.recordId ? thingKindOf({ type: n.recordType }) : 'notice',
-    title: n.recordTitle || (n.kind.startsWith('job_') ? '定期の仕事' : '知らせ'),
+    title: n.recordTitle || (n.kind.startsWith('job_') ? '自動の仕事' : n.kind === 'ok_waiver' ? 'OK を省いている決まり' : '知らせ'),
     line: n.text, badge, source: '知らせ', due: null, at: n.createdAt, unreadNoticeIds: n.read ? [] : [n.id],
-    action, actionLabel: action.kind === 'none' ? '確認した' : '開く',
+    action, actionLabel: action.kind === 'none' ? '確認した' : action.kind === 'openJobAccept' ? '引き受ける…' : '開く',
     ...(undo ? { undo } : {}),
   }
 }

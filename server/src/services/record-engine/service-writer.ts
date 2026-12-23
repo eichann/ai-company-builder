@@ -236,7 +236,7 @@ export function listReadsSources(
  * members it names told (kind + version only). Whether that actor may do it
  * (an approver approving, the author sending) is the calling service's rule.
  */
-export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'featureOff'>) {
+export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'recordWritten' | 'featureOff'>) {
   const { companyData } = deps
 
   /** Every person value can read a record at `place` (a private folder's name is never said). */
@@ -272,6 +272,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
   function tell(companyId: string, actorId: string, userIds: Array<LedgerValue | undefined>, change: RecordChange, quiet = false, alsoActor = false) {
     // Every reader hears that it changed (the app refetches); quiet: that signal only, no notice.
     try { deps.recordChanged?.(companyId, change.entry.recordId) } catch { /* the app's own check catches up */ }
+    try { deps.recordWritten?.(companyId, change) } catch { /* a follower's own failure is its own */ }
     if (quiet) return
     const to = [...new Set(userIds.filter((u): u is string => typeof u === 'string' && (alsoActor || u !== actorId)))]
     if (to.length > 0) { try { deps.notify(companyId, to, change) } catch { /* the app's own check catches up */ } }
@@ -352,7 +353,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
     const audience = inheritedAudience(records, def, links, { folder, personalOwner, members, memberSets, audience: input.audience ?? null })
     if (audience === 'refused') return fail('bad-place')
     // Owner-only / members-only only when the calling service says whose (the inbox) or a meeting's list is inherited.
-    const place: RecordAccessRow = { id, type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience }
+    const place: RecordAccessRow = { id, type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience, typeAudience: null }
     // A type that follows its parent (`place_follows`, records.md "Following the parent's 見える範囲"): the place a
     // service says is never wider than the parent it links (else `bad-place`, nothing written; never narrowed here).
     if (!withinParents(companyId, records, def, place, links)) return fail('bad-place')
@@ -394,7 +395,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
           if (!SERVICE_RECEIPT_TYPES.includes(def.name) && deps.featureOff?.(companyId, def.name)) return 'feature-off'
           records.upsert({
             id, type: def.name, typeVersion: existing?.typeVersion ?? def.version, scopeId: null, path: null, folder: p.folder, personalOwner: p.personalOwner,
-            members: p.members, audience: p.audience, title: p.title, summary: p.summary, createdAt: existing?.createdAt ?? at, updatedAt: at, removedAt: null,
+            members: p.members, audience: p.audience, typeAudience: null, title: p.title, summary: p.summary, createdAt: existing?.createdAt ?? at, updatedAt: at, removedAt: null,
           })
           if (p.members !== null) records.addMembers(id, p.members, input.actor.id, at)
           if (p.members !== null && p.memberSets.length > 0) records.addMemberSets(id, p.memberSets, input.actor.id, at)

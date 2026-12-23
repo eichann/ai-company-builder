@@ -213,6 +213,8 @@ export interface AgentDescriptor<ModelId extends string = string> {
   /** For a member with no saved choice (owner's decision, 2026-10-23). */
   readonly defaultModel?: ModelId
   readonly defaultEffort?: AgentEffort
+  /** What a member whose account cannot use their model is told to choose (electron/agents/model-unavailable.ts). */
+  readonly fallbackModel?: ModelId
   readonly tasks: AgentTaskModels
   readonly capabilities: AgentCapabilities
   /**
@@ -242,12 +244,13 @@ export interface AgentDescriptor<ModelId extends string = string> {
 // Claude Code
 // ---------------------------------------------------------------------------
 
-// Opus is split into explicit 4.6 / 4.8 / 5 / 5.5 choices that request the
+// Opus is split into explicit 4.6 / 4.8 / 5 / 5.5 / 5.6 choices that request the
 // 1M-context variant ([1m]); Fable 5 has a native 1M context window, so it
 // takes no suffix; sonnet/haiku remain CLI aliases. `xhigh` is only accepted
-// on Opus 4.7+ (incl. 4.8), Opus 5, Opus 5.5 and Fable 5.
+// on Opus 4.7+ (incl. 4.8), Opus 5, Opus 5.5, Opus 5.6 and Fable 5.
 const CLAUDE_MODELS = [
   { id: 'fable-5', label: 'Fable 5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], context: '1m', cliModel: 'claude-fable-5' },
+  { id: 'opus-5-6', label: 'Opus 5.6', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], context: '1m', cliModel: 'claude-opus-5-6[1m]' },
   { id: 'opus-5-5', label: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], context: '1m', cliModel: 'claude-opus-5-5[1m]' },
   { id: 'opus-5', label: 'Opus 5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], context: '1m', cliModel: 'claude-opus-5[1m]' },
   { id: 'opus-4-8', label: 'Opus 4.8', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], context: '1m', cliModel: 'claude-opus-4-8[1m]' },
@@ -260,8 +263,14 @@ export type ClaudeModelId = typeof CLAUDE_MODELS[number]['id']
 
 /** The CLI alias for the small fast model (titles, `claude -p` one-shots, hand-off memos). */
 const CLAUDE_LIGHT_MODEL = 'haiku'
-/** The chat default; also the Web reader's (owner decision 2026-10-29: a light reader did not dig). */
-const CLAUDE_CHAT_MODEL = 'claude-opus-5-5[1m]'
+/** The chat default (owner request 2026-12-23). An organisation that keeps no data cannot use it (`fallbackModel`). */
+const CLAUDE_CHAT_MODEL = 'claude-opus-5-6[1m]'
+/**
+ * The strong model of the jobs that never see the member's own choice: the Web reader (owner decision 2026-10-29: a
+ * light reader did not dig), a second opinion, the browser operator. One every account has: on the chat's default they
+ * would keep failing for a member who already moved the chat to `fallbackModel`.
+ */
+const CLAUDE_HELPER_MODEL = 'claude-opus-5-5[1m]'
 
 const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
   id: 'claude-code',
@@ -269,7 +278,8 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
   label: 'Claude Code',
   askNames: ['Claude', 'クロード'],
   models: CLAUDE_MODELS,
-  defaultModel: 'opus-5-5',
+  defaultModel: 'opus-5-6',
+  fallbackModel: 'opus-5-5',
   defaultEffort: 'medium',
   tasks: {
     chat: CLAUDE_CHAT_MODEL,
@@ -279,11 +289,11 @@ const CLAUDE_CODE: AgentDescriptor<ClaudeModelId> = {
     writingStyle: CLAUDE_LIGHT_MODEL,
     tomariMemo: CLAUDE_LIGHT_MODEL,
     handoff: CLAUDE_LIGHT_MODEL,
-    webReader: CLAUDE_CHAT_MODEL,
+    webReader: CLAUDE_HELPER_MODEL,
     // A second opinion is worth the strong model (no tools, one answer).
-    secondOpinion: CLAUDE_CHAT_MODEL,
+    secondOpinion: CLAUDE_HELPER_MODEL,
     // The operator chooses among a page's items: the strong model (no tools, one JSON answer per step).
-    browserOperator: CLAUDE_CHAT_MODEL,
+    browserOperator: CLAUDE_HELPER_MODEL,
   },
   // The oldest CLI the operator's closed start with its screen image (`--input-format stream-json`, an image block) was
   // checked on (2.1.329–2.1.332 on the owner's Mac, 2026-11-27; agent-browser.md "The operator sees the screen").
@@ -334,8 +344,8 @@ export function claudeCliModel(modelId?: string): string {
  * `xhigh` on a CLI model that does not accept it is demoted to `high`, so a
  * stale selection — e.g. one carried over by session resume — doesn't error on
  * the CLI. A substring test on purpose: 'claude-opus-4-5' does not contain
- * 'opus-5', while 'claude-opus-5-5[1m]' does — keep it a substring test, not
- * an exact match, or Opus 5.5 silently loses xhigh. It also covers ids the
+ * 'opus-5', while 'claude-opus-5-5[1m]' and 'claude-opus-5-6[1m]' do — keep it a
+ * substring test, not an exact match, or they silently lose xhigh. It also covers ids the
  * member's CLI knows but this table does not.
  */
 export function claudeCliEffort(cliModel: string, effort?: AgentEffort): AgentEffort | undefined {
@@ -425,7 +435,8 @@ const API_KEY: AgentDescriptor = {
   askNames: [],
   models: [],
   tasks: {
-    chat: 'claude-sonnet-4-20250514',
+    // Claude Sonnet 4 was retired on 2026-06-15; Sonnet 5.6 needs no 30-day data retention (Opus 5.6 does).
+    chat: 'claude-sonnet-5-6',
     title: 'claude-haiku-4-5-20251001',
     // Commit messages moved to the newer Haiku with sync's AI messages; voice keeps 4.5.
     commitMessage: 'claude-haiku-5-5',

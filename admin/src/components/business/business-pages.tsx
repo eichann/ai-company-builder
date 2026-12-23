@@ -59,7 +59,7 @@ export function useListSetup(enabled: boolean) {
   const routes = useQuery(enabled ? `outside-routes:${companyId}` : null, () => outsideApi.routes(companyId))
   const all = list.data?.plugins ?? []
   const rowsOf = (business: PluginListItem): SetupRow[] => setupPath({
-    business, connector: connectorOf(all, business), keys: broker.data?.keys ?? null, readScope: null, roles: null, audienceChosen: null,
+    business, connector: connectorOf(all, business), keys: broker.data?.keys ?? null, readScope: null, roles: null, audienceChosen: null, stepJobs: null,
     routes: (routes.data?.routes ?? []).filter((r) => r.pluginId === business.id), endpoints: [],
   }).filter((r) => r.id !== 'connector-readers' && r.id !== 'endpoint')
   return { list, broker, rowsOf, ready: !!list.data && !!broker.data }

@@ -1,13 +1,16 @@
 /**
- * `acb-kit export-demo`: the plugin's screens, the fake bridge, the sample company and the demo script in ONE
- * HTML file a client opens in any browser (a phone too), without ACB, without a server and without the network.
+ * `acb-kit export-demo`: the plugin's screens inside the REAL ACB app, in ONE HTML file a client opens in any browser
+ * (a phone too), without ACB, a server, the AI or the network (owner 12/21: demos are built from ACB's own parts).
  *
- * - No network: the page's content security policy (a <meta>, which also binds the screens' frame: an
- *   `about:srcdoc` frame inherits it) is `default-src 'none'`, scripts only by their hash. A screen that calls
- *   fetch or loads an outside image is refused by the browser, as in the app (ui-test/demo.spec.ts breaks it once).
- * - The screens run as in the app: a sandboxed frame (`allow-scripts` only, so no storage and no same origin), one
- *   MessagePort handed over with the app's hello, every call through the fake bridge's gate. Their files are put
- *   inline (styles, scripts, images as data: addresses), since a single file has no `ui/` folder to load from.
+ * - The page is the client's demo host (client/tests/plugin-demo): the real AppShell — とまり on the left, the
+ *   consultation chat on the right, the real plugin frame and its bridge host, the core's mail card as the send
+ *   confirmation — over a fake preload API, built once by Vite into one script and one style sheet (cached by the
+ *   sources it is built from) and put inline here with this demo's data (the sample company, the screens, the script).
+ * - No network: the page's content security policy (a <meta>; the screens' frames, blob: copies made in the page,
+ *   inherit it and carry their own) is `default-src 'none'`, scripts only by their hash. The chat's server is a
+ *   stand-in inside the page; a screen that calls fetch or loads an outside image is refused by the browser.
+ * - The screens run as in the app: the real frame (`allow-scripts` only), one MessagePort with the app's hello, every
+ *   call through the kit's gate (the fake bridge, checked against the server's). Their files are put inline.
  * - Sample only (guard.ts): the data must be the plugin's sample set, and no real-looking address or number that
  *   the sample does not hold may go into the file. Refused before anything is written.
  */
@@ -15,13 +18,14 @@ import { createHash } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
-import { build } from 'esbuild'
+import { spawnSync, execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { functionExpression } from '../contract'
 import { loadPlugin } from '../load'
 import { clockScript } from '../sample-clock'
 import { slotsOf } from '../preview-server'
 import { dataSourceProblem, strayContacts } from './guard'
-import type { DemoData } from './player'
+import type { DemoData } from './data'
 import { readDemoScript } from './script'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -62,41 +66,100 @@ function packagePath(from: string, ref: string): string | null {
  * The frame's part of the demo (not the plugin's): marks the script's button (it glows), tells the page when it is
  * pressed, presses it for ［次へ］, and answers whether the script's texts are seen. Talks only to its parent.
  */
-const FRAME_HELPER = `(() => {
+export const FRAME_HELPER = `(() => {
   const CARD = 'li, tr, article, section, [data-record], .acb-card'
-  let target = null, pressed = false, lastFound = -1
+  let target = null, pressed = false, lastFound = -1, observing = false
+  const sleep = ms => new Promise(r => setTimeout(r, ms))
   const say = m => parent.postMessage(Object.assign({ type: 'acb-demo-frame' }, m), '*')
+  // Every call the screen makes through acb.call: one the app and the server do not know (UNKNOWN_OP) is told to the
+  // page, so the export's trial refuses a demo that shows what ACB cannot do (design 2-2).
+  let acbNow
+  Object.defineProperty(window, 'acb', { configurable: true, get: () => acbNow, set: v => {
+    if (v && typeof v.call === 'function') { const call = v.call.bind(v); v.call = (op, args) => call(op, args).then(a => { if (a && a.ok === false && a.error && a.error.code === 'UNKNOWN_OP') say({ kind: 'unknown-op', op: String(op) }); return a }) }
+    acbNow = v
+  } })
   const norm = s => (s || '').replace(/\\s+/g, ' ').trim()
   const textOf = el => { let t = el.innerText || ''; for (const f of el.querySelectorAll('input, textarea, select')) if (f.type !== 'hidden' && f.getClientRects().length > 0) t += '\\n' + (f.value || ''); return norm(t) }
   const cardOf = el => el.closest(CARD) || document.body
   const innermost = text => [...document.querySelectorAll(CARD)].filter(c => textOf(c).includes(text) && ![...c.querySelectorAll(CARD)].some(d => textOf(d).includes(text)))
-  const buttons = t => [...document.querySelectorAll('button, [role=button]')].filter(b => norm(b.textContent) === t.button && !b.disabled && (!t.in || textOf(cardOf(b)).includes(t.in)))
+  const named = (b, name) => norm(b.textContent) === name || b.getAttribute('aria-label') === name
+  const shown = () => [...document.querySelectorAll('button, [role=button]')].filter(b => !b.disabled && b.getClientRects().length > 0)
+  const field = name => [...document.querySelectorAll('input, textarea')].find(f => !f.disabled && f.getClientRects().length > 0 && (f.getAttribute('aria-label') === name || [...(f.labels || [])].some(l => norm(l.textContent) === name))) || null
+  const fields = t => Object.keys(t.fill || {}).map(field)
+  // What the press is on now: its button (or, when it only types, its fields); before those are there, the first button.
+  const buttons = t => {
+    // Another field's editor may be open, with the same button: until the press's own fields are there, it is the first.
+    const last = t.first && !fields(t).every(Boolean) ? [] : t.button ? shown().filter(b => named(b, t.button) && (!t.in || textOf(cardOf(b)).includes(t.in))) : fields(t).filter(Boolean)
+    return last.length || !t.first ? last : shown().filter(b => named(b, t.first) && (!t.in || textOf(cardOf(b)).includes(t.in)))
+  }
+  const final = t => (t.button ? shown().some(b => named(b, t.button)) : true) && fields(t).every(Boolean)
+  const typedAll = t => !!t.fill && Object.entries(t.fill).every(([k, v]) => { const f = field(k); return f && f.value === v })
+  const put = (f, v) => { Object.getOwnPropertyDescriptor(f.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(f, v); f.dispatchEvent(new Event('input', { bubbles: true })) }
+  async function typeIn(t) {
+    for (const [k, v] of Object.entries(t.fill || {})) {
+      const f = field(k)
+      if (!f || f.value === v) continue
+      f.focus()
+      // The value grows a letter at a time, as it does when a person types (the screen may draw the field anew meanwhile).
+      for (let i = 1; i <= v.length; i++) { put(field(k) || f, v.slice(0, i)); await sleep(120) }
+      ;(field(k) || f).dispatchEvent(new Event('change', { bubbles: true }))
+      await sleep(250)
+    }
+  }
   const seen = c => c.in ? innermost(c.in).some(card => textOf(card).includes(c.text)) : textOf(document.body).includes(c.text)
   function mark() {
     for (const e of document.querySelectorAll('[data-acb-demo-target]')) e.removeAttribute('data-acb-demo-target')
     if (!target || pressed) return
     const found = buttons(target)
-    if (found.length === 1) found[0].setAttribute('data-acb-demo-target', '')
+    if (found.length === 1) {
+      found[0].setAttribute('data-acb-demo-target', '')
+      // What to press is on view when the step opens, wherever the screen was left.
+      if (lastFound !== 1) { const r = found[0].getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (!at || !(found[0].contains(at) || at.contains(found[0]))) found[0].scrollIntoView({ block: 'center' }) }
+    }
     if (found.length !== lastFound) { lastFound = found.length; say({ kind: 'target', found: found.length }) }
   }
   document.addEventListener('click', e => {
-    if (target && !pressed && e.target instanceof Element && e.target.closest('[data-acb-demo-target]')) { pressed = true; mark(); say({ kind: 'pressed' }) }
+    if (e.isTrusted && e.target instanceof Element && e.target.closest('button, [role=button]') && !e.target.closest('[data-acb-demo-target]')) say({ kind: 'strayed' })
+    if (target && target.button && !pressed && final(target) && e.target instanceof Element && e.target.closest('[data-acb-demo-target]')) { pressed = true; mark(); say({ kind: 'pressed' }) }
   }, true)
+  document.addEventListener('input', () => { if (target && !target.button && !pressed && typedAll(target)) { pressed = true; mark(); say({ kind: 'pressed' }) } }, true)
   window.addEventListener('load', () => say({ kind: 'ready' }))
   window.addEventListener('message', e => {
     const m = e.data
     if (e.source !== parent || !m || m.type !== 'acb-demo') return
-    if (m.kind === 'target') { target = m.press; mark(); new MutationObserver(mark).observe(document.documentElement, { childList: true, subtree: true, characterData: true }) }
+    if (m.kind === 'target') { target = m.press; pressed = false; lastFound = -1; mark(); if (!observing) { observing = true; new MutationObserver(mark).observe(document.documentElement, { childList: true, subtree: true, characterData: true }) } }
     if (m.kind === 'press') {
       const start = Date.now()
-      const tryPress = () => { const b = target && buttons(target); if (b && b.length === 1) { b[0].setAttribute('data-acb-demo-target', ''); b[0].click() } else if (Date.now() - start < 5000) setTimeout(tryPress, 100); else say({ kind: 'press-failed' }) }
+      let first = false
+      const tryPress = async () => {
+        const b = target && buttons(target)
+        if (b && b.length >= 1 && !final(target) && !first) { first = true; b[0].click(); setTimeout(tryPress, 400); return }
+        if (target && target.fill && final(target)) { await typeIn(target); if (!target.button) return }
+        const last = target && buttons(target)
+        if (last && last.length === 1 && final(target)) { last[0].setAttribute('data-acb-demo-target', ''); last[0].click() } else if (Date.now() - start < 5000) setTimeout(tryPress, 100); else say({ kind: 'press-failed' })
+      }
       tryPress()
     }
+    // The way to the step's place: the buttons that lead there, unless the last one says it is there (aria-current).
+    if (m.kind === 'go') void (async () => {
+      const at = name => shown().find(b => named(b, name))
+      // There: the last place and the one it is in both say so (the same tab of another record is not it).
+      const there = () => m.names.slice(-2).every(n => [...document.querySelectorAll('[aria-current]')].some(b => b.getClientRects().length > 0 && named(b, n)))
+      for (const name of m.names) { if (there()) break; for (let i = 0; i < 30 && !at(name); i++) await sleep(100); const b = at(name); if (b) { b.click(); await sleep(350) } }
+      say({ kind: 'checked', id: m.id, missing: [] })
+    })()
+    // Whether the viewer already did what the step asks: its press is not there to make, and what follows it is seen.
+    if (m.kind === 'done') void (async () => {
+      const t = m.press
+      for (let i = 0; i < 12 && !(t && buttons(t).length); i++) await sleep(100)
+      const done = t && t.fill && !t.button ? typedAll(t) : !(t && buttons(t).length)
+      say({ kind: 'checked', id: m.id, missing: done && m.checks.length && m.checks.every(seen) ? [] : ['not yet'] })
+    })()
     if (m.kind === 'check') {
       const start = Date.now()
       const tick = () => {
         const missing = m.checks.filter(c => !seen(c))
-        if (missing.length === 0 || Date.now() - start > 5000) say({ kind: 'checked', id: m.id, missing: missing.map(c => c.in ? '「' + c.in + '」の「' + c.text + '」' : '「' + c.text + '」') })
+        if (missing.length === 0 || Date.now() - start > (m.wait || 5000)) say({ kind: 'checked', id: m.id, missing: missing.map(c => c.in ? '「' + c.in + '」の「' + c.text + '」' : '「' + c.text + '」') })
         else setTimeout(tick, 100)
       }
       tick()
@@ -153,42 +216,49 @@ function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: s
   return { html, scripts }
 }
 
-/** The player, bundled for the browser (the fake bridge and the sample company in memory; no Node). */
-async function playerBundle(): Promise<string> {
-  const out = await build({
-    entryPoints: [join(HERE, 'player.ts')],
-    bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', charset: 'utf8', legalComments: 'none',
-    // The kit's modules read files in Node; the player never calls those parts.
-    plugins: [{ name: 'no-node', setup(b) { b.onResolve({ filter: /^node:/ }, a => ({ path: a.path, namespace: 'no-node' })); b.onLoad({ filter: /.*/, namespace: 'no-node' }, () => ({ contents: 'export default {}; export const readFileSync = () => { throw new Error("no files in the demo") }; export const createHash = () => { throw new Error("no hashing in the demo") }', loader: 'js' })) } }],
-  })
-  return out.outputFiles[0].text
+const REPO = resolve(HERE, '..', '..', '..')
+const CLIENT = join(REPO, 'client')
+/** Where the built host is kept, one folder per source state. */
+const HOST_CACHE = join(REPO, 'plugin-kit', '.acb-kit', 'demo-host')
+/** What the host is built from: a change in any of these builds it again. */
+const HOST_SOURCES = ['client/src', 'client/shared', 'client/electron/features/plugins', 'client/tests/plugin-demo', 'client/tests/ui/fixtures', 'client/package.json', 'client/tailwind.config.js', 'client/postcss.config.js', 'pnpm-lock.yaml', 'shared/core', 'shared/types', 'shared/design-tokens', 'plugin-kit/src']
+
+/** The source state's key: the files as committed, plus what is changed and not yet committed. */
+function hostKey(): string {
+  const git = (args: string[]) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  const h = createHash('sha256')
+  h.update(git(['ls-files', '-s', '--', ...HOST_SOURCES]))
+  h.update(git(['diff', 'HEAD', '--', ...HOST_SOURCES]))
+  // Files not yet committed: by their content (their names alone would keep a stale build).
+  for (const f of git(['ls-files', '--others', '--exclude-standard', '--', ...HOST_SOURCES]).split('\n').filter(Boolean)) h.update(f).update(readFileSync(join(REPO, f)))
+  return h.digest('hex').slice(0, 16)
 }
 
-const PAGE_STYLE = `
-*{box-sizing:border-box}
-body{margin:0;font:15px/1.7 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:#1f2328;background:#f4f3ef}
-header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:10px 16px;background:#fff;border-bottom:1px solid #ddd}
-header h1{font-size:16px;margin:0;flex:1 1 auto}
-.layout{display:grid;grid-template-columns:minmax(280px,360px) 1fr;gap:12px;padding:12px;min-height:calc(100vh - 56px)}
-.panel{display:flex;flex-direction:column;gap:12px}
-.card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:12px 14px}
-.card h2{font-size:17px;margin:0 0 4px}
-.muted{color:#5b636b;font-size:13px;margin:4px 0}
-#check{font-size:13px;margin:8px 0 0;padding:6px 8px;border-radius:6px;background:#eef3f8}
-#check[data-state=ok]{background:#e7f5ec}#check[data-state=ng]{background:#fdecec;color:#9b1c1c}
-#ai{border-color:#c9b6f2;background:#f7f3ff}
-.badge{display:inline-block;margin:0;padding:1px 8px;border-radius:99px;background:#6b46c1;color:#fff;font-size:12px}
-.says{white-space:pre-wrap;margin:6px 0}
-button{font:inherit;padding:7px 14px;border-radius:8px;border:1px solid #bbb;background:#fff;cursor:pointer}
-button.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
-button:disabled{opacity:.5;cursor:default}
-.frame-wrap{background:#fff;border:1px solid #ddd;border-radius:10px;overflow:hidden;min-height:480px}
-iframe{width:100%;height:100%;min-height:480px;border:0;display:block}
-textarea{width:100%;min-height:72px;font:inherit;padding:6px;border-radius:6px;border:1px solid #bbb}
-#note-list{padding-left:18px;margin:6px 0;font-size:13px}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-@media (max-width:760px){.layout{grid-template-columns:1fr}.frame-wrap,iframe{min-height:70vh}}
-`
+/** The real app's demo host, built (or taken from the cache): its one script and its one style sheet. */
+export function demoHost(): { js: string; css: string } {
+  const dir = join(HOST_CACHE, hostKey())
+  if (!existsSync(join(dir, 'demo.js'))) {
+    mkdirSync(HOST_CACHE, { recursive: true })
+    // Builds of other source states are ~8 MB each: dropped once no export can still be reading them.
+    for (const old of readdirSync(HOST_CACHE)) {
+      const p = join(HOST_CACHE, old)
+      if (p !== dir && Date.now() - statSync(p).mtimeMs > 60 * 60 * 1000) rmSync(p, { recursive: true, force: true })
+    }
+    // Built beside its place and moved there when whole: two exports at once never read each other's half-written build.
+    const making = `${dir}.${process.pid}`
+    const r = spawnSync('npx', ['vite', 'build', '-c', 'tests/plugin-demo/vite.config.ts'], { cwd: CLIENT, env: { ...process.env, ACB_DEMO_OUT: making }, encoding: 'utf8' })
+    if (r.status !== 0 || !existsSync(join(making, 'demo.js'))) {
+      rmSync(making, { recursive: true, force: true })
+      throw new DemoRefused([`本体の画面（デモの土台）を組み立てられませんでした。本体の client の準備（pnpm install）を確かめてください。\n${(r.stderr || r.stdout || '').slice(-2000)}`])
+    }
+    try { renameSync(making, dir) } catch (e) {
+      // Another export finished the same build first: its copy is the same.
+      rmSync(making, { recursive: true, force: true })
+      if (!existsSync(join(dir, 'demo.js'))) throw e
+    }
+  }
+  return { js: readFileSync(join(dir, 'demo.js'), 'utf8'), css: existsSync(join(dir, 'demo.css')) ? readFileSync(join(dir, 'demo.css'), 'utf8') : '' }
+}
 
 /** Build the demo. Throws DemoRefused with every problem (sentences for the FDE) when it may not be written. */
 export async function buildDemo(opts: { dir: string; data: string; script: string }): Promise<string> {
@@ -200,12 +270,15 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   if (!read.ok) throw new DemoRefused(read.problems)
   const { script } = read
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
+  // The declaration and the types go into the page too (as written, comments included).
+  const declared = loaded.check.pkg.files.filter(f => f.path === 'plugin.yaml' || f.path.startsWith('types/')).map(f => ({ where: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
   const problems = strayContacts(readFileSync(opts.data, 'utf8'), [
     ...script.sources,
+    ...declared,
     ...[...files].filter(([p]) => /\.(?:html|js|mjs|css|json|svg)$/.test(p)).map(([p, b]) => ({ where: p, text: Buffer.from(b).toString('utf8') })),
     ...Object.entries(loaded.check.pkg.functions).map(([where, text]) => ({ where, text })),
   ])
-  // The 業務の関数's files: pure, so the page runs them itself (player.ts `pageFunctions`), each a script allowed by its
+  // The 業務の関数's files: pure, so the page runs them itself (page-functions.ts), each a script allowed by its
   // hash. Each is put in as a maker, so every run starts from the file afresh (as in the engine); line ends as the
   // browser reads them (an HTML page has no CR), so the hash is of what runs.
   const functionScripts = Object.entries(loaded.check.pkg.functions)
@@ -218,19 +291,27 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     scripts.push(...screen.scripts)
   }
   if (problems.length > 0) throw new DemoRefused(problems)
-  const player = inlineSafe(await playerBundle(), 'script')
-  // One policy for the page and its screens' frame: nothing from the network, only these scripts.
+  const unsupported = script.steps.find(st => (st.screen.hello as { context?: { slot?: string } }).context?.slot === 'file_action')
+  if (unsupported) throw new DemoRefused([`手順「${unsupported.title}」: ファイルの操作の画面（${unsupported.screen.label}）は、本体の画面のデモでは、まだ見せられません（タブと記録のカードの画面だけです）`])
+  const host = demoHost()
+  const js = inlineSafe(host.js, 'script')
+  // One policy for the page and its screens' frames: nothing from the network, only these scripts.
   const policy = [
     "default-src 'none'",
-    `script-src ${[...new Set([player, ...functionScripts, ...scripts])].map(sha256).join(' ')}`,
-    "style-src 'unsafe-inline'", 'img-src data:', 'font-src data:', "base-uri 'none'", "form-action 'none'",
+    `script-src ${[...new Set([js, ...functionScripts, ...scripts])].map(sha256).join(' ')}`,
+    "style-src 'unsafe-inline'", 'img-src data: blob:', 'font-src data:', 'frame-src blob:', 'worker-src blob:', "base-uri 'none'", "form-action 'none'",
   ].join('; ')
   for (const entry of Object.keys(frames)) frames[entry] = frames[entry].replace(CSP_SLOT, () => policy)
   const { manifest } = loaded.world
   const data: DemoData = {
     title: script.title,
     plugin: { id: manifest.id, version: manifest.version, label: manifest.label },
-    manifest, types: [...loaded.world.types], sample: loaded.data, frames, steps: script.steps,
+    manifest, manifestText: Buffer.from(loaded.check.pkg.files.find(f => f.path === 'plugin.yaml')!.bytes).toString('utf8'),
+    packageFiles: loaded.check.pkg.files.map(f => f.path),
+    types: [...loaded.world.types], sample: loaded.data, frames, steps: script.steps,
+    runs: script.runs, consult: script.consult, outside: script.outside,
+    // AI runs play between a press and what it shows (a few seconds each): the checks wait for them.
+    checkWaitMs: script.runs.length > 0 ? 30_000 : 8000,
   }
   const json = JSON.stringify(data).replace(/</g, '\\u003c')
   const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -240,25 +321,12 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>${esc(script.title)} — デモ</title>
-<style>${PAGE_STYLE}</style>
+<style>${inlineSafe(host.css, 'style')}</style>
 </head><body>
-<header><h1>${esc(script.title)}</h1><span class="muted">見本のデータで動くデモです（どこにもつながりません）</span>
-<span class="row"><span id="step-count" class="muted"></span><button id="restart" type="button">最初から</button><button id="next" type="button" class="primary">次へ</button></span></header>
-<div class="layout">
-<div class="panel">
-<section class="card" aria-live="polite"><h2 id="step-title"></h2><p id="step-say"></p><p id="step-as" class="muted"></p><p id="check" data-state="wait"></p></section>
-<section class="card" id="ai" hidden></section>
-<section class="card"><h2>ここが分かりにくい</h2>
-<p class="muted">この画面で気になったことを書いてください。書いたものはこのページの中だけにあり、［ファイルに書き出す］で保存できます。</p>
-<textarea id="note-text" aria-label="ここが分かりにくい" placeholder="例: このボタンを押すと何が起きるのか分からない"></textarea>
-<div class="row"><button id="note-add" type="button">この画面の感想を残す</button><span id="note-count" class="muted">0 件</span><button id="note-export" type="button" disabled>ファイルに書き出す</button></div>
-<ol id="note-list"></ol></section>
-</div>
-<div class="frame-wrap"><iframe id="frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="プラグインの画面"></iframe></div>
-</div>
+<div id="root"></div>
 <script type="application/json" id="acb-demo-data">${json}</script>
 ${functionScripts.map(s => `<script>${s}</script>`).join('\n')}
-<script>${player}</script>
+<script type="module">${js}</script>
 </body></html>
 `
 }

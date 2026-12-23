@@ -265,6 +265,50 @@ export function fileOwnership(meta: unknown, domain: string, sharedDrives: reado
   return 'inside'
 }
 
+/**
+ * Who can open a file, from Drive's permission list (`permissions.list` with `supportsAllDrives`: a shared drive's
+ * members come as inherited permissions, the file's own as the rest), for a copy of records every member reads
+ * (services/sheet-copies.ts). Each entry:
+ * - `anyone` (a link anyone can open) → `link`;
+ * - a person (`user`) whose address is not of the company's Workspace domain, or a `domain` other than it → `outside`;
+ * - a `group`: who is in it cannot be read with the member's permission, so a group passes only when the admin saw
+ *   it when approving (`approvedGroups`); one not seen → `new-group` (asked again, never guessed);
+ * - anything else, or a list Drive did not give → `unknown`.
+ * The worst finding wins (link, outside, unknown, new-group). `groups` are the groups listed, for the admin's screen.
+ * Unsure is never `company`: the server must not allow when unsure.
+ */
+export type FileAudienceVerdict = 'company' | 'outside' | 'link' | 'new-group' | 'unknown'
+export function fileAudience(permissions: unknown, domain: string, approvedGroups: readonly string[] = []): { verdict: FileAudienceVerdict; groups: string[] } {
+  const want = domain.trim().toLowerCase()
+  const groups: string[] = []
+  if (!want || !Array.isArray(permissions) || permissions.length === 0) return { verdict: 'unknown', groups }
+  const ofDomain = (email: unknown): email is string => {
+    if (typeof email !== 'string') return false
+    const at = email.lastIndexOf('@')
+    return at > 0 && email.slice(at + 1).toLowerCase() === want
+  }
+  const approved = new Set(approvedGroups.map(g => g.toLowerCase()))
+  const rank: Record<FileAudienceVerdict, number> = { company: 0, 'new-group': 1, unknown: 2, outside: 3, link: 4 }
+  let verdict: FileAudienceVerdict = 'company'
+  const worse = (v: FileAudienceVerdict) => { if (rank[v] > rank[verdict]) verdict = v }
+  for (const p of permissions) {
+    if (!p || typeof p !== 'object' || Array.isArray(p)) { worse('unknown'); continue }
+    const { type, domain: pd, emailAddress, deleted } = p as { type?: unknown; domain?: unknown; emailAddress?: unknown; deleted?: unknown }
+    if (deleted === true) continue
+    if (type === 'anyone') worse('link')
+    else if (type === 'domain') { if (typeof pd !== 'string' || pd.toLowerCase() !== want) worse('outside') }
+    else if (type === 'user') { if (!ofDomain(emailAddress)) worse(typeof emailAddress === 'string' ? 'outside' : 'unknown') }
+    else if (type === 'group') {
+      if (typeof emailAddress !== 'string') { worse('unknown'); continue }
+      const g = emailAddress.toLowerCase()
+      if (!groups.includes(g)) groups.push(g)
+      if (!ofDomain(g)) worse('outside')
+      else if (!approved.has(g)) worse('new-group')
+    } else worse('unknown')
+  }
+  return { verdict, groups }
+}
+
 /** The same rule under its first name (sheets): one copy, two names. */
 export const sheetOwnership = fileOwnership
 

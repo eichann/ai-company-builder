@@ -10,6 +10,9 @@
  * - `ai-turn-no-human`  a state where the AI holds the turn with no action a person may take there
  *                       (nobody could take the work back from the AI); an `ai_turn` step on a state that
  *                       is never the AI's turn (it would never start).
+ * - `not-written-back` a step's AI changing, by a type's action, a field the mapping writes back, with no way to write it
+ *                       back (no `plugin_operations`, or a `when:` step): ACB and the outside service then disagree (info;
+ *                       written-back.ts).
  * - `step-name`         a step whose run name (`<plugin id>__<step>`) is too long (shared/core `stepRunNameProblems`): ACB refuses the version.
  * - `step-records`      a step that uses records but does not say what it may do to them when it runs by itself
  *                       (a notice only); an action it says that the AI of such a run cannot take.
@@ -20,6 +23,8 @@
  * - `ui-op`             a screen calling an op the bridge does not have, an action of the plugin's types
  *                       that is not `via: [… plugin …]`, or an operation whose use is not `via: plugin`
  *                       (every such call is refused by the server's gate).
+ * - `ui-file`           a page loading a file of its own package (`./acb-bridge.js`, a style) that is not there: the
+ *                       screen would stay blank, without a word.
  * - `ui-network`        what the frame's CSP and sandbox refuse at run time: network calls, outside URLs,
  *                       inline scripts and handlers, eval, storage.
  * - `ui-silent`         what the frame's sandbox ignores without a word to the person: printing, saving a file, the
@@ -30,6 +35,8 @@
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
+ * - `sheet-words`       a choice copied into a company spreadsheet whose word on screen is another option's word or code:
+ *                       the sheet's formulas cannot tell the two apart (warning).
  * - `type-rule`         a rule of a type asking for a field no action sets (warning).
  * - `left-out-choice`   an option or state added since the version beside it, which a 業務の関数 or a table names the
  *                       others of but not this one (left-out-choices.ts): a table certain to send it to `otherwise`
@@ -37,20 +44,21 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  BRIDGE_OPS, TYPE_LAYER_WORDS, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
+  APP_UI_VERSION, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
-import { basename } from 'node:path'
+import { basename, posix } from 'node:path'
 import { leftOutChoices, versionBefore } from './left-out-choices'
 import { fingerprintOf, readPackageFolder, type PackageFiles } from './package-files'
 import { procedureFindings } from './procedure-tools'
 import { loadSampleData, sampleDataProblems, typesWithCore, type SampleData } from './sample-data'
 import { unreachableNeeds } from './type-rules'
 import { waitingFindings } from './waiting-states'
+import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
-export type RuleId = 'package' | 'dead-end' | 'step-records' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'sample-data' | 'open-create'
-  | 'procedure-tool' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
+export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'sample-data' | 'open-create'
+  | 'sheet-words' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -120,7 +128,9 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...flowFindings(manifest, types))
   findings.push(...waitingFindings(manifest, types))
   findings.push(...procedureFindings(manifest, types, pkg.steps))
+  findings.push(...writtenBackFindings(manifest, types, pkg.mapping))
   findings.push(...createFindings(types))
+  findings.push(...sheetWordFindings(manifest, types))
   findings.push(...ruleFindings(manifest, types))
   findings.push(...roleFindings(manifest, types, data))
   findings.push(...settingFindings(manifest, pkg))
@@ -132,7 +142,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
 /**
  * For the core's refusal of a type name (typeNameLayerProblem), which part of the name it matched: the core says
  * only that the name carries the plugin's name or a layer word, and `cost_entry` in `fde-cost` left the FDE guessing.
- * Mirrors the core's rule (words split on `_`, the id's words split on `-`); empty for any other message.
+ * Asks the core's own judgement (`carriesPluginId`); empty for any other message.
  */
 export function typeNameMatch(message: string, manifestText: string): string {
   const name = /^型の名前「([^」]+)」に(プラグインの名前|置き場所)/.exec(message)
@@ -141,8 +151,7 @@ export function typeNameMatch(message: string, manifestText: string): string {
   if (name[2] === 'プラグインの名前') {
     const id = /^id:\s*([a-z0-9-]+)\s*$/m.exec(manifestText)?.[1] ?? ''
     if (name[1] === id.replace(/-/g, '_')) return `（当たったところ: 型の名前がプラグインの id「${id}」と同じです）`
-    const hit = words.filter(w => id.split('-').includes(w))
-    return hit.length ? `（当たったところ: 「${hit.join('」「')}」がプラグインの id「${id}」の一部です）` : ''
+    return id && carriesPluginId(name[1], id) ? `（当たったところ: プラグインの id「${id}」がそのまま入っています。単語が1つ同じなだけなら使えます）` : ''
   }
   const hit = words.filter(w => TYPE_LAYER_WORDS.includes(w))
   return hit.length ? `（当たったところ: 「${hit.join('」「')}」は置き場所を表す言葉です。この言葉を外してください）` : ''
@@ -173,6 +182,14 @@ function typeRuleFindings(manifest: PluginManifest, types: Record<string, TypeDe
 }
 
 /** A person on a plugin's screen: the call its bridge makes. */
+const RUN_OP_NAMES: readonly string[] = Object.keys(RUN_OPS)
+/** The bridge script's helper → the op it calls (ui-parts/acb-bridge.js). */
+const HELPER_OPS: Record<string, string> = {
+  'runs.start': 'runs.start', 'runs.list': 'runs.list', 'runs.watch': 'runs.events', 'runs.answer': 'runs.answer', 'runs.stop': 'runs.stop', 'runs.confirm': 'ui.confirm',
+  'screen.context': 'screen.context', 'consult.watch': 'consult.events',
+}
+/** Words of a chat with the AI drawn by the screen itself (its own input, log or panel). */
+const CHAT_RE = /AI\s*に(?:相談|聞く|質問|話しかけ)|チャット|\b(?:chat|consult)[-_ ]?(?:panel|box|input|log|messages?|send)\b|相談(?:する|欄|の欄)/i
 const ON_SCREEN = { from: 'plugin', by: 'person' } as const
 
 const fromStates = (t: TypeDefinition, from: string[] | null): string[] => from ?? t.states.filter(s => !t.final.includes(s))
@@ -245,6 +262,22 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
 /** A `who` entry that names people the company chose: a business role, a department's manager, an admin (`system`: nobody). */
 const isChosen = (w: string): boolean => roleOfWho(w) !== null || w === 'dept_manager' || w === 'admin' || w === 'system'
 
+/** A copied choice's cell says its word on screen (`sheetCell`): two options that read the same are one in the sheet. */
+export function sheetWordFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>): Finding[] {
+  const out: Finding[] = []
+  const copied = new Set(Object.values(manifest.sheets ?? {}).flatMap(s => s.fields.map(f => `${s.type}\n${f}`)))
+  for (const key of copied) {
+    const [type, name] = key.split('\n')
+    const field = types[type]?.fields[name]
+    if (field?.kind !== 'choice') continue
+    const options = field.options ?? []
+    const word = (o: string) => { const cell = sheetCell(o, field); return 'text' in cell ? cell.text : o }
+    const alike = options.flatMap((o, i) => options.slice(i + 1).filter(p => word(o) === word(p) || word(o) === p || word(p) === o).map(p => `「${o}」と「${p}」`))
+    if (alike.length > 0) out.push({ rule: 'sheet-words', severity: 'warning', where: `types/${type}.md: fields.${name}`, message: `欄「${field.label}」の選択肢 ${alike.join('・')} は、画面での言葉（option_labels）が同じか、相手の値と同じです。会社の表にはこの言葉が写るので、表の式で見分けられません。違う言葉にしてください` })
+  }
+  return out
+}
+
 /** What only chosen people may set or reach by an action, but anyone who makes a record may give at once. */
 export function createFindings(types: Record<string, TypeDefinition>): Finding[] {
   const out: Finding[] = []
@@ -253,7 +286,10 @@ export function createFindings(types: Record<string, TypeDefinition>): Finding[]
     if (t.storage === 'file') continue
     const actions = Object.values(t.actions)
     // Whoever else may do it (`ok_from`, `who_fallback`) counts too.
-    const onlyChosen = (some: ActionDef[]) => some.length > 0 && some.every(a => [...a.who, ...(a.okFrom ?? []), ...(a.whoFallback ?? [])].every(isChosen))
+    const whoOf = (a: ActionDef) => [...a.who, ...(a.okFrom ?? []), ...(a.whoFallback ?? [])]
+    // `create_who` narrowed to people who may give it later anyway: making the record gives no one anything new.
+    const creatorsMay = (some: ActionDef[]) => t.createWho !== undefined && t.createWho.every(c => some.some(a => whoOf(a).includes(c)))
+    const onlyChosen = (some: ActionDef[]) => some.length > 0 && some.every(a => whoOf(a).every(isChosen)) && !creatorsMay(some)
     const fields = Object.entries(t.fields).filter(([f, d]) => d.source === 'server' && !d.money && !d.onCreate
       && onlyChosen(actions.filter(a => Object.prototype.hasOwnProperty.call(a.args, f)))).map(([f]) => f)
     if (fields.length > 0) {
@@ -359,7 +395,7 @@ export function uiCalls(file: string, text: string): UiCall[] {
  * anywhere in the file: `// acb-kit ops: records.query, records.act`. The declared ops are checked against the
  * bridge instead of each call; without one, the calls the checker cannot read are mentioned once for the file.
  */
-export const OPS_DECLARATION_RE = /acb-kit ops:\s*([a-z.]+(?:\s*,\s*[a-z.]+)*)/
+export const OPS_DECLARATION_RE = /acb-kit ops:\s*([a-z._]+(?:\s*,\s*[a-z._]+)*)/
 
 /** An op newer than the screen's bridge version (`ui.bridge`): an app that shows the screen may not know it. */
 export function newerOpProblem(op: string, bridge: number): string | null {
@@ -477,8 +513,17 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
   }
   const opUses = manifest.uses?.operations ?? {}
   const screenBridge = manifest.ui?.bridge ?? 1
+  // The app's own part a screen needs (`ui.app`): up to the app's number (the one copy, client/shared/plugin-bridge-ops.ts),
+  // which the app reads to show the screen (screens.ts) and the server's runs.* ask for (RUNS_NEED_UI_APP). A later number
+  // is shown by no app; any number is not shown by an app from before it, so it is told until every member has a new one.
   if (manifest.ui && manifest.ui.app !== null) {
-    out.push({ rule: 'ui-app', severity: manifest.ui.app > 1 ? 'error' : 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app は、まだ書かないでください。今配られているアプリは、app と書いてある版（1 でも）の画面を出しません' })
+    const app = manifest.ui.app
+    out.push(app > APP_UI_VERSION
+      ? { rule: 'ui-app', severity: 'error', where: 'plugin.yaml: ui.app', message: `ui の app は ${APP_UI_VERSION} までです。${app} の画面を出せるアプリはまだありません` }
+      : app === 1
+        // 1 is what an unwritten app means, but an app from before `ui.app` shows no screen that writes it.
+        ? { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app: 1 は書かないのと同じです。書くと、古いアプリの人には画面が出ません。消してください' }
+        : { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: `ui の app: ${app} の画面は、その版を持つ新しいアプリにだけ出ます。古いアプリの人には画面が出ません。使う人全員のアプリが新しくなったことを確かめてください` })
   }
   const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
   const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && definedForAll(withoutComments(s.text), p.name!)) ? [p.name] : [])))
@@ -493,7 +538,20 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     for (const m of text.matchAll(/(?:src|href|action)\s*=\s*["']\s*(?:https?:)?\/\/[^"']+|url\(\s*["']?(?:https?:)?\/\/[^)]+\)|@import\s+["']?(?:https?:)?\/\//gi)) {
       out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `外の場所を読み込もうとしています（${m[0].slice(0, 80)}）。画面は自分の包みのファイルしか読めません` })
     }
+    // Consulting the AI is ACB's own chat (とまり, the consultation panel), never a panel of the screen (owner 12/21).
+    if (f.path !== 'ui/acb-bridge.js') {
+      const chat = CHAT_RE.exec(isScript ? withoutComments(text) : text)
+      if (chat) out.push({ rule: 'ui-chat', severity: 'warning', where: `${f.path}:${lineOf(chat.index)}`, message: `画面の中に AI と話す場所を作っているようです（「${chat[0]}」）。AI への相談は ACB の「とまり」と右の「AIへの相談」でします。画面は acb.screen.context で「いま見せている物」を ACB に伝え、相談の AI が出した物は acb.consult.watch で受け取って描きます` })
+    }
     if (isHtml) {
+      for (const m of text.matchAll(/<(?:script|link|img)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"'#?]+)/gi)) {
+        const ref = m[1].trim()
+        if (/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(ref)) continue
+        const target = posix.normalize(posix.join(posix.dirname(f.path), ref))
+        if (!pkg.files.some(g => g.path === target)) {
+          out.push({ rule: 'ui-file', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: `画面が読む「${ref}」が包みにありません。画面は何も出ないまま止まります。部品なら acb-kit sync-parts で置いてください` })
+        }
+      }
       for (const m of text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
         if (!/\bsrc\s*=/.test(m[1]) && m[2].trim() !== '') out.push({ rule: 'ui-network', severity: 'error', where: `${f.path}:${lineOf(m.index ?? 0)}`, message: 'html の中に直接書いたスクリプトは動きません（画面の決まり）。.js のファイルに分けてください' })
       }
@@ -514,9 +572,16 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
     // The kit's own bridge part defines `call`; it makes no call of its own.
     if (f.path === 'ui/acb-bridge.js') continue
     const unnamed: number[] = []
+    // Runs (acb.runs, or their ops by name): the kit's preview and demo play them; the app does not have them yet.
+    // The bridge script's helpers for the run's ops (acb.runs.*, acb.screen.context, acb.consult.watch): told only
+    // while their op is still on the run's list alone (not yet the app's or the server's).
+    const runOps: number[] = [...code.matchAll(/\bacb\.(runs|screen|consult)\.([a-z]+)\s*\(/g)]
+      .filter(m => !BRIDGE_OPS.includes(HELPER_OPS[`${m[1]}.${m[2]}`] ?? ''))
+      .map(m => lineOf(m.index ?? 0))
     for (const c of uiCalls(f.path, code)) {
       const where = `${c.file}:${c.line}`
       if (c.op === null) { unnamed.push(c.line); continue }
+      if (RUN_OP_NAMES.includes(c.op) && !BRIDGE_OPS.includes(c.op)) { runOps.push(c.line); continue }
       if (!BRIDGE_OPS.includes(c.op)) {
         out.push({ rule: 'ui-op', severity: 'error', where, message: `「${c.op}」は橋にない操作です。使えるのは ${BRIDGE_OPS.join(' / ')} だけです` })
         continue
@@ -548,6 +613,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
         }
       }
     }
+    if (runOps.length > 0) out.push({ rule: 'ui-op', severity: 'info', where: `${f.path}:${runOps[0]}`, message: `AI の実行と相談の受け取り（acb.runs・acb.consult）のうち、まだアプリにない操作を使っています。キットの下見とデモでは動きます。アプリでは、アプリがその操作を持つまで、画面は「まだ使えません」を受け取ります（同じ約束のまま動くようになります）` })
     out.push(...unnamedOpFindings(f.path, text, unnamed, screenBridge))
   }
   return out

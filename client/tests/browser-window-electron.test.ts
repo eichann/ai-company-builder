@@ -55,10 +55,12 @@ interface Result {
   urlDuringClicks: string
   runner: Record<string, unknown>
   helpers: Record<string, unknown>
+  signIns: Record<string, unknown>
   recording: Record<string, unknown>
   browse: Record<string, unknown>
   work: Record<string, unknown>
   workPress: Record<string, unknown>
+  attach: Record<string, unknown>
   workFlows: Record<string, Record<string, unknown>>
   verify: Record<string, unknown>
   kept: Record<string, unknown>
@@ -149,7 +151,7 @@ test('a run that opened the window waits until its first page has loaded (not pa
   assert.equal(result.whenLoadedUrl, 'https://op.test/', 'the site\'s page is there when it answers')
 })
 
-test('a window a run opens again is shown without taking the keyboard from the app; 「開いてログイン」 takes it', { skip }, () => {
+test('a window a run opens again is shown without taking the keyboard from the app; 「開いてログインする」 takes it', { skip }, () => {
   assert.equal(result.focus.appFocusedFirst, true, JSON.stringify(result.focus))
   assert.deepEqual(result.focus.inactive, { visible: true, appKeepsKeyboard: true })
   assert.deepEqual(result.focus.active, { visible: true, appKeepsKeyboard: false })
@@ -214,8 +216,8 @@ test('in ai mode no write reaches the operated host without an approving step; r
   assert.equal(w.read, 200)
   // (The runner's own writes, to /line/…, are the next tests'.)
   // (The recording's page saves through its own fetch, as a person does: the recording tests' own; a write run's, /work/…, the last test's;
-  // the completion regression's, /flow/…, its own.)
-  const writes = hitsTo('op.test').filter(h => h.method !== 'GET' && !h.path.startsWith('/line/') && !h.path.startsWith('/rec-') && !h.path.startsWith('/work/') && !h.path.startsWith('/flow/'))
+  // the completion regression's, /flow/…, its own; a write carrying a file's, /attach/…, its own.)
+  const writes = hitsTo('op.test').filter(h => h.method !== 'GET' && !h.path.startsWith('/line/') && !h.path.startsWith('/rec-') && !h.path.startsWith('/work/') && !h.path.startsWith('/flow/') && !h.path.startsWith('/attach/'))
   // Only the member's own (human mode) writes and the one approved write arrived: no beacon, form, XHR, WebSocket.
   assert.deepEqual(writes.map(h => `${h.method} ${h.path} ${h.body}`), ['POST /human-save h', 'POST /ai-ok approved', 'POST /human-again h'])
   assert.equal(hitsTo('op.test').some(h => h.method === 'UPGRADE'), false)
@@ -452,11 +454,24 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.equal(snap.address, '/browse')
   assert.equal(JSON.stringify(snap).includes('pw-in-page-5555'), false, 'a password field\'s value is never read')
   assert.deepEqual(snap.elements.find(e => e.role === 'password')?.value, undefined)
+  // The page script says the page has a password field (a sign-in page: the operator is stopped before its screen).
+  assert.equal((r.snapshot as { signIn?: boolean }).signIn, true)
   // Real typing and choosing work…
   assert.equal(r.typed, 'ok')
   assert.equal(r.typedValue, '山田花子')
   assert.equal(r.selected, 'ok')
   assert.equal(r.selectedValue, '古い順')
+  // Dates: words naming no whole date put nothing in and say so; a whole date goes in in the field's own form, heard by the
+  // page, and is judged against it; a date split into boxes is typed part by part.
+  assert.equal(r.dateError, undefined)
+  assert.deepEqual((r.dateUnclear as { result: unknown }).result, { outcome: 'ok', typed: { result: 'date-not-understood' } })
+  assert.equal(r.dateUnclearValue, '')
+  assert.deepEqual((r.date as { result: { typed?: unknown } }).result.typed, { result: 'value-same' })
+  assert.deepEqual(r.dateValue, ['2027-01-20', '2027-01-20'])
+  assert.deepEqual(r.dateParts, ['value-same', 'value-same', 'value-same'])
+  // A tick box the page draws itself (aria-checked): seen as not ticked, and ticked after the press.
+  assert.equal(r.tickBefore, false)
+  assert.deepEqual((r.tickResult as { state?: unknown }).state, { role: 'checkbox', on: true })
   // …but no press made a write leave the window: the form's submit, a fetch, a confirm (dismissed, never accepted).
   assert.deepEqual(r.writes, [])
   assert.equal(r.evilHits, 0)
@@ -567,6 +582,27 @@ test('a write task on the real window: a press while a held write is being sent 
   // The operator was told in fixed words that its press was not done.
   const last = (r.histories as Array<Array<{ do: string; outcome: string; result?: string }>>).at(-1) ?? []
   assert.deepEqual(last.map(h => [h.do, h.outcome, h.result ?? null]), [['click', 'ok', null], ['click', 'refused', '送っている途中なので押していません']])
+})
+
+test('a write carrying a file on the real window: the page holds only zeros; the site gets the run\'s copy under the app\'s name after the press, and the window never sends a file write without that body nor a body in place of another write', { skip }, () => {
+  const r = result.attach
+  assert.equal(r.entered, true)
+  // The window puts only main's stand-in into the page (a real file of the same name is refused, the field stays empty),
+  // into the field the snapshot listed as `file`, told to the run before it goes in.
+  assert.deepEqual(r.fileField, { role: 'file', name: 'contract' })
+  assert.deepEqual(r.notStandIn, { ok: false, why: 'failed' })
+  assert.equal(r.afterRefused, null)
+  assert.deepEqual(r.attached, { ok: true, field: 'contract' })
+  assert.deepEqual(r.held, ['contract'])
+  assert.deepEqual(r.pageSees, { name: '添付.pdf', size: 22, zeros: true })
+  assert.equal(r.applied, 201)
+  // The card showed the file and who may read it; the permit named its sha256.
+  const card = (r.cards as Array<Array<{ label: string; value: string }>>)[0]
+  assert.equal(card.at(-1)?.label, '契約書')
+  assert.match(card.at(-1)?.value ?? '', /^契約書\.pdf（22 バイト・「法務」から・.+に更新）\n3人だけが見られるファイルです$/)
+  assert.match(JSON.stringify(r.permits), /"files":\{"contract":"sha256:[0-9a-f]{64}"\}/)
+  assert.deepEqual(r.site, [{ path: '/attach/apply', real: true, zeros: false, name: true }])
+  assert.deepEqual(r.tries, { raw: { kind: 'parts', sent: false }, swap: { kind: 'text', sent: false } })
 })
 
 // The completion regression runs once per tool set (agent-browser.md "The operator's tool sets"): the same guards hold in all.
@@ -691,10 +727,11 @@ test('what a press did (the real-window probe of 2026-11-27): a ref whose row wa
   assert.deepEqual(r.confirm, { outcome: 'ok', pressed: { role: 'button', name: '確認して保存', row: 'same' }, dialogs: [{ kind: 'confirm', text: '本当に保存しますか？' }] })
   assert.deepEqual(r.alert, { outcome: 'ok', pressed: { role: 'button', name: '知らせる', row: 'same' }, dialogs: [{ kind: 'alert', text: '入力に誤りがあります' }] })
   assert.deepEqual(r.dialogClicks, ['not-confirmed', 'alerted'])
-  // 5. Typing: a maxlength cut, a filter that reformatted, a date field and a refused input left empty, a contenteditable memo.
+  // 5. Typing: a maxlength cut, a filter that reformatted, a date field that now takes the date (its own form), a refused
+  // input left empty, a contenteditable memo.
   assert.deepEqual(r.code, { outcome: 'ok', typed: { result: 'value-cut', value: 'ABCDE' } })
   assert.deepEqual(r.tel, { outcome: 'ok', typed: { result: 'value-changed', value: '0312345678' } })
-  assert.deepEqual(r.day, { outcome: 'ok', typed: { result: 'value-empty' } })
+  assert.deepEqual(r.day, { outcome: 'ok', typed: { result: 'value-same' } })
   assert.deepEqual(r.amount, { outcome: 'ok', typed: { result: 'value-empty' } })
   assert.equal(r.memoListed, 'textbox')
   assert.deepEqual(r.memo, { outcome: 'ok', typed: { result: 'value-same' } })
@@ -704,4 +741,23 @@ test('what a press did (the real-window probe of 2026-11-27): a ref whose row wa
   // The read page's own confirm (「消す」) is told too, and typing into its search field holds what was typed.
   assert.deepEqual((result.browse.confirmResult as { dialogs?: unknown }).dialogs, [{ kind: 'confirm', text: '消しますか？' }])
   assert.deepEqual((result.browse.typedResult as { typed?: unknown }).typed, { result: 'value-same' })
+})
+
+test('a sign-in page (「ログインの時に移る先」): the person moves there and back; the AI never starts there nor reaches it; a recording is discarded before it', { skip }, () => {
+  const s = result.signIns
+  assert.equal(s.humanOnIdp, 'https://idp.test/login/start', 'the main page moved to the sign-in page while the person operates')
+  assert.equal(s.signingIn, true)
+  assert.equal(s.enterOnIdp, false, 'no AI on a sign-in page')
+  assert.equal(s.humanFetch, 'idp-ok', 'the sign-in page works for the person')
+  assert.equal(s.backOnSite, 'https://op.test/after-login', 'its form sends, and the site takes the window back')
+  assert.equal(s.enterOnSite, true)
+  assert.equal(s.aiUrl, 'https://op.test/after-login', 'in ai mode the main page never moves to it')
+  assert.equal(s.outsidePathUrl, 'https://op.test/after-login', 'outside the written paths: refused for the person too')
+  assert.deepEqual(hitsTo('idp.test').filter(h => /ai=1|outside=1/.test(h.path)), [], 'nothing reached it in ai mode or outside its paths')
+  assert.deepEqual(s.recordingEnded, ['sign-in'])
+  assert.equal(s.recordingActive, false)
+  assert.equal(JSON.stringify(s.recorded).includes('idp.test'), false, 'the recording observed nothing of the sign-in page')
+  assert.equal(JSON.stringify(s.recorded).includes('secret-pw-9999'), false)
+  assert.equal(s.onIdpBeforeRemoval, 'https://idp.test/login/removed')
+  assert.equal(s.afterRemoval, 'https://op.test/', 'a sign-in page the admin removed: the window goes back to the site')
 })

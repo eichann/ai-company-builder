@@ -18,16 +18,18 @@ import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg, startsAiTurn }
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import { actionRefusedByHistory } from '../../../shared/core/interaction-closure'
 import { WriteEffect } from '../../../shared/core/send-outcome'
+import { withFieldValues } from '../../../shared/core/who-subjects'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
-import { linkAllowed, type RecordReader } from '../record-access'
+import { inAudience, linkAllowed, type RecordReader } from '../record-access'
 import type { EngineContext } from './context'
 import { evidenceToWrite, refId } from './evidence'
 import { checkReviewedFiles, handedFilesOf, okAttachments, withBlob, type FilePlace } from './reviewed-files'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
 import { linksShown, scrubLedger } from './personal-links'
-import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
-import { readsRecord, rulesRefusal, writerOk } from './type-rules'
+import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE, WOULD_LOSE_SIGHT } from './refusals'
+import { okWaiverFor, readsRecord, recordWaiverUses, rulesJudged, rulesRefusal, writerOk } from './type-rules'
+import { okByLabel, okNeededBy } from '../../../shared/core/type-rules'
 import { actorGone, credentialGone, type ActorInput } from './types'
 import { checkValue, NOTE_MAX } from '../../../shared/core/record-values'
 import { OK_REQUIRED, parseMaterials, parseOkStatement, provenance, REF_RE } from './values'
@@ -162,7 +164,38 @@ export interface PreparedWrite<T> {
   write(): true | false | Refusal
 }
 
+/** What an action would write, as `prepare` decided it: for an OK request (the values its type's rules are asked on). */
+export interface PlannedAct {
+  type: string
+  /** The record's version the action was prepared on (its write is a compare-and-set on it). */
+  version: number
+  typeVersion: number | null
+  before: Record<string, LedgerValue>
+  after: Record<string, LedgerValue>
+  changes: LedgerChange[]
+  /** Whether it waits on something outside the write (files attached or checked, a decision, an OK statement): never an OK request's. */
+  waits: boolean
+  /** The rules of its type whose OK (`ok_by`) this write needs. */
+  okNeeded: Array<{ rule: string; by: string; label: string; say: string }>
+  /** What else it breaks, even with those OKs given: the refusal the write would get (null: none). */
+  rest: Refusal | null
+}
+
+/** An approved OK request's write (services/approvals.ts, the one caller): the rules whose OK it carries. */
+export interface ApprovedWrite {
+  okGiven: ReadonlySet<string>
+  /** The changes the approver saw: the write must make exactly these (a default worked out again, a value moved). */
+  changes: ReadonlyArray<{ field: string; before: unknown; after: unknown }>
+}
+
+const changesKey = (cs: ReadonlyArray<{ field: string; before: unknown; after: unknown }>) =>
+  JSON.stringify(cs.map(c => [c.field, c.before ?? null, c.after ?? null]))
+const sameChanges = (a: ReadonlyArray<{ field: string; before: unknown; after: unknown }>, b: ReadonlyArray<{ field: string; before: unknown; after: unknown }>) =>
+  changesKey(a) === changesKey(b)
+
 interface PreparedAct extends PreparedWrite<ActAnswer> {
+  /** What it would write (`rest` asked only by `planAct`: it reads the type's unique keys). */
+  planned: (Omit<PlannedAct, 'rest'> & { rest(): Refusal | null }) | null
   /**
    * After the commit: duties 4 and 5, the follow-ups, the answer — null when, after those awaits, the member no longer
    * reads the record (the write stands; the caller gets the ordinary missing answer, `goneAfterWrite`).
@@ -288,10 +321,12 @@ export function acting(ctx: EngineContext) {
     },
 
     /** Run an action of the record's type. */
-    async act(member: Member, actor: ActorInput, recordId: string, actionName: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ActAnswer>> {
-      const prepared = await prepare(member, actor, recordId, actionName, body)
+    async act(member: Member, actor: ActorInput, recordId: string, actionName: string, body: unknown, held?: HeldInWrite<Refusal>, approved?: ApprovedWrite): Promise<Outcome<ActAnswer>> {
+      const prepared = await prepare(member, actor, recordId, actionName, body, approved)
       if (!prepared.ok) return prepared
       const p = prepared.value
+      // An approved write is exactly what was asked: one that changes nothing, or waits on files, is no longer that.
+      if (approved && (p.unchanged || !p.planned || p.planned.waits || !sameChanges(p.planned.changes, approved.changes))) return conflict(VERSION_CONFLICT_TEXT, 'APPROVAL_STALE')
       // Nothing changes: nothing is written, so nothing is held either.
       if (p.unchanged) return ok(p.unchanged)
       let written: boolean | Refusal
@@ -311,6 +346,18 @@ export function acting(ctx: EngineContext) {
       if (!written) return conflict(VERSION_CONFLICT_TEXT, 'VERSION_CONFLICT')
       const answer = await p.finish()
       return answer ? ok(answer) : goneAfterWrite(recordId)
+    },
+
+    /**
+     * What an action would write, with every check `act` makes before writing, and nothing written: the values its type's
+     * rules are asked on, for an OK request (services/approvals.ts `requestAction`). Its refusal is the one `act` gives.
+     */
+    async planAct(member: Member, actor: ActorInput, recordId: string, actionName: string, body: unknown): Promise<Outcome<PlannedAct>> {
+      const prepared = await prepare(member, actor, recordId, actionName, body)
+      if (!prepared.ok) return prepared
+      const p = prepared.value
+      if (p.unchanged || !p.planned) return conflict('この操作では何も変わりません', 'NOTHING_CHANGES')
+      return ok({ ...p.planned, rest: p.planned.rest() })
     },
 
     /**
@@ -360,7 +407,7 @@ export function acting(ctx: EngineContext) {
    * Duties 1 and 2 and every check of an action, with the entry it would write: nothing is written here. `write` is
    * duty 3 (synchronous, inside the caller's transaction); `finish` duties 4 and 5 and the follow-ups after the commit.
    */
-  async function prepare(member: Member, actor: ActorInput, recordId: string, actionName: string, body: unknown): Promise<Outcome<PreparedAct>> {
+  async function prepare(member: Member, actor: ActorInput, recordId: string, actionName: string, body: unknown, approved?: ApprovedWrite): Promise<Outcome<PreparedAct>> {
       const opened = open(member)
       if (!opened) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const { records, reader } = opened
@@ -697,13 +744,24 @@ export function acting(ctx: EngineContext) {
         ...(call.from === 'plugin' && actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
         ...(askedTurn ? { askedBy: member.userId } : {}),
       }
+      // A change that takes the member out of who reads it (the type's audience by its fields): asked once, by them only
+      // (an approved request's write was asked when it was requested, and is not asked again). The row was read through
+      // `reader.record` above; the write moves only the type's audience, so that part alone is asked again.
+      if (row.typeAudience != null && !approved) {
+        if (!inAudience({ subjects: withFieldValues(row.typeAudience, nextFields) }, member)) {
+          const fed = row.typeAudience.filter(s => s.type === 'field' && current.fields[s.id] !== nextFields[s.id]).map(s => def.fields[s.id]?.label ?? s.id)
+          const labels = fed.join('・') || '見られる人'
+          if (actor.kind === 'ai') return refuse('conflict', WOULD_LOSE_SIGHT.ai(labels), { code: WOULD_LOSE_SIGHT.code })
+          if (b.loseSight !== true) return refuse('conflict', WOULD_LOSE_SIGHT.error(labels), { code: WOULD_LOSE_SIGHT.code })
+        }
+      }
       // Duty 3: state and ledger together, only if nobody changed the record since `expectedVersion`.
       const expected = b.expectedVersion as number
       if (expected !== current.version) return conflict(VERSION_CONFLICT_TEXT, 'VERSION_CONFLICT', { version: current.version })
       // A correction that changes nothing (the same 件名, the same 目的): no entry, no new version, not one of the turn's.
       if (correction && changes.length === 0) {
         const unchanged = { record: summaryOf(records, row.id, reader), entry: null }
-        return ok({ unchanged, write: () => true, finish: async () => unchanged })
+        return ok({ unchanged, planned: null, write: () => true, finish: async () => unchanged })
       }
       /** The member as they are now (their role and reader read again): null when they no longer read the record. */
       const readsNow = () => {
@@ -712,8 +770,24 @@ export function acting(ctx: EngineContext) {
         const rowNow = now?.records.byIds([row.id])[0]
         return now && rowNow && rowNow.removedAt === null && now.reader.record(rowNow) ? now : null
       }
+      // 「OK を省く」: a waiver in force lets the write skip a rule's OK (judged in the write itself; `planned` asks the same).
+      const waivers = ctx.companyData.forCompany(member.companyId).okWaivers
+      const waiverFor = okWaiverFor(ctx, records, waivers, member.companyId, row)
       return ok({
         unchanged: null,
+        planned: (() => {
+          const roleLabel = (r: string) => ctx.roles()?.labelOnType(member.companyId, row.type, r) ?? null
+          // An OK a waiver lets this write skip is not asked (records.ok_needed answers without it; the write goes through).
+          const okNeeded = okNeededBy(def, current.fields, nextFields).filter(o => !waiverFor?.(o.rule, o.by, nextFields))
+            .map(o => ({ ...o, label: okByLabel(o.by, roleLabel), say: def.rules?.[o.rule]?.say ?? '' }))
+          return {
+            type: row.type, version: current.version, typeVersion: row.typeVersion ?? null, before: current.fields, after: nextFields, changes, okNeeded,
+            waits: attachments.length > 0 || checksFiles || decision !== null || okStatement !== null,
+            // The OKs asked count as given and the waived ones as skipped: what remains is what the write breaks besides.
+            rest: () => rulesRefusal(records, { type: row.type, before: current.fields, after: nextFields, by: actor, gives: f => Object.prototype.hasOwnProperty.call(action.args, f),
+              roleLabel, okGiven: new Set(okNeeded.map(o => o.rule)), waiverFor, recordId: row.id, readable: readsRecord(records, reader) }),
+          }
+        })(),
         write: () => {
           // The run's fence again, after the awaits above (attached files): a stop or a re-claim meanwhile writes nothing.
           const fenced = runFenceRefusal(deps, member, actor)
@@ -724,15 +798,21 @@ export function acting(ctx: EngineContext) {
           if (checksFiles && !readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
           // The member's setting again, after those awaits: turned off meanwhile, nothing is written.
           if (askedNeedsSetting && deps.aiAskedOn?.(member.companyId, member.userId) !== true) return refuse('forbidden', AI_ASKED_REFUSALS.off.error, { code: AI_ASKED_REFUSALS.off.code })
-          const unmet = rulesRefusal(records, { type: row.type, before: current.fields, after: nextFields, by: actor, gives: f => Object.prototype.hasOwnProperty.call(action.args, f), roleLabel: r => ctx.roles()?.labelOnType(member.companyId, row.type, r) ?? null,
-            writerOks: writerOk(ctx, member, actor, onBehalfOf, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' }), recordId: row.id, readable: readsRecord(records, reader) })
-          if (unmet) return unmet
+          // An approved OK request's write needs no second `who` here: `approveAction` reads the requester's role and calls
+          // `act`, and `prepare` decides `who` with it, with no await between that and this write (an OK request has no
+          // files to fetch: `waits` refuses it), so nothing can change in between (ok-requests.test.ts).
+          const judged = rulesJudged(records, { type: row.type, before: current.fields, after: nextFields, by: actor, gives: f => Object.prototype.hasOwnProperty.call(action.args, f), roleLabel: r => ctx.roles()?.labelOnType(member.companyId, row.type, r) ?? null,
+            okGiven: approved?.okGiven,
+            writerOks: writerOk(ctx, member, actor, onBehalfOf, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' }), waiverFor, recordId: row.id, readable: readsRecord(records, reader) })
+          if (judged.refusal) return judged.refusal
           if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(nextFields), version: entry.version, updatedAt: at }, expected)) return false
           // One of the turn's `AI_ASKED_PER_TURN`, taken with the write (a write refused gives it back).
           if (askedTurn && !records.takeAskedAction(member.userId, askedTurn.tokenId, AI_ASKED_PER_TURN)) throw new AskedLimitReached()
           if (nextLinks) records.replaceLinks(row.id, nextLinks)
           if (retitled) writeTitle(records, row.id, nextTitle as string, at)
           records.appendLedger(entry)
+          // The OKs a waiver let it skip, with the write (its version): the giver's daily count and what they are told.
+          recordWaiverUses(waivers, { type: row.type, recordId: row.id, version: entry.version, at }, judged.skipped)
           return true
         },
         finish: async () => {

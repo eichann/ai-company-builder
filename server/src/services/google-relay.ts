@@ -22,8 +22,9 @@
  *
  * Also the admin's settings (owner/admin) and the member's own view (records of their own calls).
  */
-import { mayHaveLeft, sendOutcomeOf } from '../../shared/core/send-outcome'
+import { mayHaveLeft, sendOutcomeOf, type SendFailureKind } from '../../shared/core/send-outcome'
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
+import { SHEET_TAB_WARNING } from '../../shared/core/plugin-sheets-declaration'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import { DRIVE_OWNER_FIELDS, GOOGLE_API_HOSTS, GOOGLE_SCOPE, googleCompanyFeatureOn, googleCompanySwitched } from '../../shared/core/google'
@@ -38,6 +39,7 @@ import type { AgentEventRow } from '../ports/agent-events'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorChangeRow, ConnectorRepository, GoogleRelaySettingsRow } from '../ports/connectors'
+import { MAX_SHEET_TAB_ID } from '../ports/spreadsheet-cells'
 import { requireFullAccess, type Member } from './access'
 import type { PersonRelay, PersonRelayCall, PersonRelayResult, RelayErrorCode } from './broker-relay'
 import type { GoogleClient, GoogleResult } from './google-client'
@@ -68,6 +70,90 @@ const SERVICE_WORDS: Record<GoogleRelayService, { thing: string; name: string; f
   docs: { thing: 'ドキュメント', name: 'ドキュメント', feature: 'ドキュメントを中継で使う', scope: GOOGLE_SCOPE.documents, api: 'docs', outside: 'ACB_OUTSIDE_DOCUMENT' },
 }
 const sharedDriveMessage = (service: GoogleRelayService) => `この${SERVICE_WORDS[service].thing}は、会社に登録されていない共有ドライブにあるため、中継では書き込めません。管理者に「API キー → 本人の許可で中継する」でこの共有ドライブを登録してもらってください（読むことはできます）。`
+
+/**
+ * A call the core makes for itself with one member's own Google permission (a sheet copy, services/sheet-copies.ts,
+ * through adapters/google-sheet-cells.ts): no script and no broker token, so it skips the HTTP checks of `relay`, but
+ * passes the same admin stops, AI emergency stop (only when `ai`), company switch and daily cap, and only the few calls
+ * `coreCallKind` lists leave. Every call is recorded by the Google client (the AI action log), never its cells.
+ */
+export interface RelayCoreRequest {
+  who: { companyId: string; userId: string; ai: boolean }
+  api: 'sheets' | 'drive'
+  method: 'GET' | 'POST'
+  path: string
+  query?: Record<string, string>
+  body?: unknown
+  /** The log's operation name (`sheets.copy.write`), never a value. */
+  operation: string
+  /** Asked right before the call leaves (nothing awaited after it): false → not sent. */
+  beforeSend?: () => boolean
+}
+export type RelayCoreResult =
+  | { ok: true; json: unknown }
+  /** The Google client's own words (shared/core/send-outcome.ts): the caller asks `mayHaveLeft` of a write. */
+  | { ok: false; kind: SendFailureKind; reason: string }
+
+const CORE_FILE_ID = /^[A-Za-z0-9_-]{10,200}$/
+const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const sameKeys = (o: Record<string, unknown>, keys: readonly string[]) => Object.keys(o).length === keys.length && keys.every(k => k in o)
+/** A cell that holds one plain value: a text or a number (never a formula, a format or anything else). */
+const plainCell = (c: unknown) => isPlain(c) && sameKeys(c, ['userEnteredValue']) && isPlain(c.userEnteredValue)
+  && ((sameKeys(c.userEnteredValue, ['stringValue']) && typeof c.userEnteredValue.stringValue === 'string')
+    || (sameKeys(c.userEnteredValue, ['numberValue']) && typeof c.userEnteredValue.numberValue === 'number'))
+/**
+ * A batchUpdate that only writes plain values into given cells: each request exactly one `appendCells`
+ * `{sheetId, rows, fields}` or `updateCells` `{start, rows, fields}` with `fields: 'userEnteredValue'`, every cell
+ * `plainCell`. An `updateCells` with a `range` (it clears what its rows do not cover), without rows, with other
+ * fields, or a formula never passes.
+ */
+function onlyWritesValues(body: unknown): boolean {
+  if (!isPlain(body) || !sameKeys(body, ['requests']) || !Array.isArray(body.requests) || body.requests.length === 0 || body.requests.length > 1000) return false
+  return body.requests.every(r => {
+    if (!isPlain(r) || Object.keys(r).length !== 1) return false
+    const op = isPlain(r.appendCells) && sameKeys(r.appendCells, ['sheetId', 'rows', 'fields']) ? r.appendCells
+      : isPlain(r.updateCells) && sameKeys(r.updateCells, ['start', 'rows', 'fields']) ? r.updateCells : null
+    if (!op || op.fields !== 'userEnteredValue' || !Array.isArray(op.rows) || op.rows.length === 0) return false
+    return op.rows.every(row => isPlain(row) && sameKeys(row, ['values']) && Array.isArray(row.values) && row.values.length > 0 && row.values.every(plainCell))
+  })
+}
+
+const boundedText = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && v.length <= max
+/**
+ * A batchUpdate that only adds ACB's own tab: exactly an `addSheet` `{properties: {sheetId, title}}` and an
+ * `addProtectedRange` over that same whole tab that only warns (`warningOnly: true`, ACB's one wording), nothing else. The tab
+ * id is chosen by the caller (so a retry after a lost answer asks for the same tab, never a second one).
+ */
+function onlyAddsTab(body: unknown): boolean {
+  if (!isPlain(body) || !sameKeys(body, ['requests']) || !Array.isArray(body.requests) || body.requests.length !== 2) return false
+  const [add, guard] = body.requests as unknown[]
+  if (!isPlain(add) || !sameKeys(add, ['addSheet']) || !isPlain(add.addSheet) || !sameKeys(add.addSheet, ['properties'])) return false
+  const p = add.addSheet.properties
+  if (!isPlain(p) || !sameKeys(p, ['sheetId', 'title']) || !Number.isInteger(p.sheetId) || (p.sheetId as number) < 0 || (p.sheetId as number) > MAX_SHEET_TAB_ID || !boundedText(p.title, 100)) return false
+  if (!isPlain(guard) || !sameKeys(guard, ['addProtectedRange']) || !isPlain(guard.addProtectedRange) || !sameKeys(guard.addProtectedRange, ['protectedRange'])) return false
+  const r = guard.addProtectedRange.protectedRange
+  return isPlain(r) && sameKeys(r, ['range', 'warningOnly', 'description']) && r.warningOnly === true && r.description === SHEET_TAB_WARNING
+    && isPlain(r.range) && sameKeys(r.range, ['sheetId']) && r.range.sheetId === p.sheetId
+}
+
+/**
+ * The core's calls, and nothing else: who may open a file (Drive's permission list; the Google client checks its query
+ * and fields), a tab's rows by its id, a batchUpdate that only writes values (`onlyWritesValues`: never a delete or a
+ * clear), and one that only adds ACB's own tab with a warning (`onlyAddsTab`). null: not one of them.
+ */
+export function coreCallKind(r: Pick<RelayCoreRequest, 'api' | 'method' | 'path' | 'body' | 'query'>): 'read' | 'write' | null {
+  const seg = r.path.split('/')
+  if (r.api === 'drive') {
+    return r.method === 'GET' && seg.length === 6 && seg[0] === '' && seg[1] === 'drive' && seg[2] === 'v3' && seg[3] === 'files' && CORE_FILE_ID.test(seg[4]) && seg[5] === 'permissions' ? 'read' : null
+  }
+  // A Sheets call takes no query parameters (the Drive one's are checked by the Google client's own list).
+  if (r.method !== 'POST' || (r.query && Object.keys(r.query).length > 0) || seg[0] !== '' || seg[1] !== 'v4' || seg[2] !== 'spreadsheets') return null
+  if (seg.length === 5 && CORE_FILE_ID.test(seg[3]) && seg[4] === 'values:batchGetByDataFilter') return 'read'
+  if (seg.length === 4 && seg[3].endsWith(':batchUpdate') && CORE_FILE_ID.test(seg[3].slice(0, -':batchUpdate'.length))) {
+    return onlyWritesValues(r.body) || onlyAddsTab(r.body) ? 'write' : null
+  }
+  return null
+}
 
 export interface GoogleRelayDeps {
   companyData: CompanyDataSource
@@ -500,9 +586,62 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
     },
   }
 
+  /** The admin's stops, the company's switch and (an AI's call) the emergency stop, read fresh; null when the call may go. */
+  function coreStopped(who: RelayCoreRequest['who'], write: boolean): { reason: string } | { settings: GoogleRelaySettingsRow } {
+    if (who.ai && (write ? aiStopCovers(deps.aiStops(who), 'google-relay-write') : aiStopCovers(deps.aiStops(who), 'google-relay'))) return { reason: 'ai-stopped' }
+    const connectors = connectorsOf(who.companyId)
+    const settings = connectors.relaySettings()
+    if (!settings) return { reason: 'google-off' }
+    if (settings.stopped || (settings.stoppedUserIds ?? []).includes(who.userId)) return { reason: 'relay-stopped' }
+    if (!servicesOn(connectors).includes('sheets')) return { reason: 'sheets-off' }
+    return { settings }
+  }
+
+  /** See `RelayCoreRequest`. */
+  async function coreCall(req: RelayCoreRequest): Promise<RelayCoreResult> {
+    const kind = coreCallKind(req)
+    if (kind === null) return { ok: false, kind: 'not-sent', reason: 'not-relayed' }
+    const write = kind === 'write'
+    const first = coreStopped(req.who, write)
+    if ('reason' in first) return { ok: false, kind: 'not-sent', reason: first.reason }
+    const day = deps.dayOf(clock.nowMs())
+    if (deps.usage.count(req.who.companyId, req.who.userId, day) >= capOf(first.settings)) return { ok: false, kind: 'not-sent', reason: 'over-cap' }
+    deps.usage.add(req.who.companyId, req.who.userId, day)
+    let stoppedAtSend: string | null = null
+    const result = await google.request(req.who.companyId, req.who.userId, {
+      api: req.api, method: req.method, path: req.path,
+      ...(req.query ? { query: req.query } : {}),
+      ...(req.body !== undefined ? { body: req.body } : {}),
+      scope: req.api === 'drive' ? GOOGLE_SCOPE.driveMetadataReadonly : GOOGLE_SCOPE.spreadsheets,
+      feature: GOOGLE_RELAY_SERVICE_FEATURE.sheets,
+      operation: req.operation,
+      beforeSend: () => {
+        // The caller's own last check first (it may take a moment), then the stops: the very last thing before it leaves.
+        if (req.beforeSend && !req.beforeSend()) return false
+        const now = coreStopped(req.who, write)
+        stoppedAtSend = 'reason' in now ? now.reason : null
+        return stoppedAtSend === null
+      },
+    })
+    if (result.ok) return { ok: true, json: result.json }
+    if (result.kind === 'not-sent') {
+      // Given back only for a stop seen right before it left (like the script relay): a read the client tried again
+      // may have gone out once before.
+      if (stoppedAtSend !== null) {
+        deps.usage.release(req.who.companyId, req.who.userId, day)
+        return { ok: false, kind: 'not-sent', reason: stoppedAtSend }
+      }
+      return { ok: false, kind: 'not-sent', reason: String(result.reason) }
+    }
+    return { ok: false, kind: result.kind, reason: result.googleReason ? result.googleReason.slice(0, 60) : String(result.reason) }
+  }
+
   return {
     /** The person relay the key broker's relay hands `/api/broker/google/…` to. */
     relay,
+
+    /** The core's own calls with a member's permission (a sheet copy): `RelayCoreRequest`. */
+    coreCall,
 
     /** GET …/google/relay (owner/admin). */
     async adminView(member: Member): Promise<Outcome<GoogleRelayAdminView>> {
