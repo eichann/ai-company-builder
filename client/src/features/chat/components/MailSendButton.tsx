@@ -22,7 +22,7 @@ export function MailSendButton({ disabled, quiet = false, onSend, onEarly, child
   })
   return (
     <button ref={inView} type="button" data-mail-send disabled={disabled} aria-disabled={!settled || undefined}
-      className={quiet ? 'rounded-control border border-border-control px-3 py-1.5 text-small text-text hover:bg-surface-sunken disabled:opacity-50' : `rounded-control px-3 py-1.5 text-small font-medium ${PRIMARY_ACTION}`}
+      className={quiet ? 'rounded-control border border-border-control px-3 py-1.5 text-small text-text hover:bg-surface-sunken disabled:opacity-disabled' : `rounded-control px-3 py-1.5 text-small font-medium ${PRIMARY_ACTION}`}
       onKeyDown={e => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault() }}
       onClick={e => {
         if (e.detail > 1) return
