@@ -1199,7 +1199,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       shownEntries: (m, recordId) => {
         const h = recordEngine.history(m, recordId)
         return h.ok ? new Map(h.value.entries.map(e => [e.version, {
-          note: e.note, changes: e.changes,
+          note: e.note, changes: e.changes, at: e.at, action: e.action, actorId: e.actorId, cause: e.cause,
           // Its source records: the materials the 経緯 still names for this reader (evidence.ts scrubs the rest).
           from: (e.decision?.materials ?? []).flatMap(m => (m.kind === 'record' ? [m.id] : [])),
         }])) : null
