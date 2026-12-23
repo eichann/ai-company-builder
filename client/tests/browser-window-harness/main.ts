@@ -125,7 +125,7 @@ async function run() {
   const loginHelpers = browserLoginHelpers([LSTEP_DECLARATION.replace('host: manager.linestep.net', 'host: op.test')
     .replace('[d1nhtjid4lgi9y.cloudfront.net, profile.line-scdn.net]', '[assets.test]')
     .replace('host: www.google.com', 'host: helper.test').replace('host: www.gstatic.com', 'host: helper-parts.test')])
-  const shell = createBrowserWindowShell({ show: false, log: { warn: line => { refusalLog.push(String(line)) } }, loginHelpers })
+  const shell = createBrowserWindowShell({ show: false, log: { warn: line => { refusalLog.push(String(line)) } }, loginHelpers, standInRoot: () => path.join(dir, 'stand-ins') })
   const site: BrowserSiteSetting = { host: 'op.test', level: 'write', assetHosts: ['assets.test'] }
   const partition = browserPartition('user-1', 'company-1', 'op.test')
   result.partitionInMemory = !partition.startsWith('persist:')
@@ -796,8 +796,13 @@ async function attachScenario(win: BrowserShellWindow, sites: Sites, dir: string
   const page = win.webContents
   const js = (code: string) => page.executeJavaScript(code, true)
   const real = new TextEncoder().encode('%PDF-REAL-CONTENT-7f3a')
-  const standIn = path.join(dir, 'contract.pdf')
+  // main's stand-in (attach-files.ts: zeros, 「添付.<ext>」, inside its folder), and a real file of the same name beside it.
+  fs.mkdirSync(path.join(dir, 'stand-ins', 'f-1'), { recursive: true })
+  fs.mkdirSync(path.join(dir, 'stand-ins', 'f-2'), { recursive: true })
+  const standIn = path.join(dir, 'stand-ins', 'f-1', '添付.pdf')
   fs.writeFileSync(standIn, new Uint8Array(real.length))
+  const notStandIn = path.join(dir, 'stand-ins', 'f-2', '添付.pdf')
+  fs.writeFileSync(notStandIn, real)
   const sha = (d: Uint8Array) => crypto.createHash('sha256').update(d).digest('hex')
   const copy = { name: '契約書.pdf', type: 'application/pdf', bytes: real, sha256: sha(real), folder: '法務', modified: new Date().toISOString(), readers: 3 }
   const permits: unknown[] = []
@@ -816,9 +821,16 @@ async function attachScenario(win: BrowserShellWindow, sites: Sites, dir: string
   let hooks: (held: HeldPageWrite) => Promise<HeldPageWriteAnswer> = held => writer.hold(held)
   await page.loadURL('https://op.test/attach')
   out.entered = await win.browse.enter(() => false, { holdWrite: held => hooks(held), neverRead: () => false })
-  const doc = await page.debugger.sendCommand('DOM.getDocument', {}) as { root: { nodeId: number } }
-  const { nodeId } = await page.debugger.sendCommand('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#contract' }) as { nodeId: number }
-  await page.debugger.sendCommand('DOM.setFileInputFiles', { nodeId, files: [standIn] })
+  // The window's own attach, as the operator's answer reaches it: the snapshot lists the field as `file`.
+  const snap = await win.browse.snapshot()
+  const field = snap?.elements.find(e => e.role === 'file')
+  out.fileField = field ? { role: field.role, name: field.name } : null
+  const held: string[] = []
+  const cut = new AbortController()
+  out.notStandIn = await win.browse.attach?.(field?.ref ?? -1, notStandIn, cut.signal, f => { held.push(f); return () => { held.push(`undo ${f}`) } })
+  out.afterRefused = await js(`zeros()`)
+  out.attached = await win.browse.attach?.(field?.ref ?? -1, standIn, cut.signal, f => { held.push(f); return () => { held.push(`undo ${f}`) } })
+  out.held = held
   out.pageSees = await js(`zeros()`)
   out.applied = await js(`send('/attach/apply')`)
   out.cards = cards

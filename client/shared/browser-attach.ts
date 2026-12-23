@@ -234,6 +234,29 @@ export function attachSizeText(bytes: number): string {
 }
 
 /**
+ * How the operator AI knows one of the work's files (independent review of #1617): its number, extension and size only.
+ * The operator reads the page's untrusted content and can type into any field, so the file's name, folder and path never
+ * reach it; the person sees them on the card. 「ファイル1（.pdf・820 KB）」.
+ */
+export function attachOperatorLabel(n: number, file: Pick<AttachedFile, 'name' | 'bytes'>): string {
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(file.name)?.[1]
+  return `ファイル${n}（${ext ? `.${ext.toLowerCase()}・` : ''}${attachSizeText(file.bytes.length)}）`
+}
+
+/**
+ * `text` (the request the consultation AI wrote for the operator) with each file's path and name replaced by its label, so
+ * the operator is not told a name it could type into the page before the press. Longest first (a path holds its name).
+ */
+export function withFileLabels(text: string, files: ReadonlyArray<{ path: string; name: string; label: string }>): string {
+  const swaps = files.flatMap(f => [{ from: f.path, to: f.label }, { from: f.name, to: f.label }])
+    .filter(w => w.from.length > 0)
+    .sort((a, b) => b.from.length - a.from.length)
+  let out = text
+  for (const w of swaps) out = out.split(w.from).join(w.to)
+  return out
+}
+
+/**
  * The card's line for a file from a folder only some people can read (owner 12-23): said plainly, still one press. Never
  * the folder's name here (the row above names it to the person, who reads it; this line is about who else may).
  */

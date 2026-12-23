@@ -67,7 +67,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       if (t === 'checkbox') return 'checkbox'
       if (t === 'radio') return 'radio'
       if (['submit', 'button', 'reset', 'image'].includes(t)) return 'button'
-      if (['file', 'hidden', 'range', 'color'].includes(t)) return 'other'
+      if (t === 'file') return 'file'
+      if (['hidden', 'range', 'color'].includes(t)) return 'other'
       return 'textbox'
     }
     if (tag === 'button' || tag === 'summary') return 'button'
@@ -87,7 +88,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const nameOf = (el, role) => {
     const label = labelOf(el)
     if (label) return clean(label)
-    if (role === 'textbox' || role === 'password' || role === 'select' || role === 'checkbox' || role === 'radio') {
+    if (role === 'textbox' || role === 'password' || role === 'select' || role === 'checkbox' || role === 'radio' || role === 'file') {
       return clean(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '')
     }
     if (el.tagName.toLowerCase() === 'input') return clean(role === 'button' ? (el.value || el.getAttribute('alt') || el.getAttribute('title') || '') : (el.getAttribute('alt') || el.getAttribute('title') || ''))
@@ -110,7 +111,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   }
   const logLabelOf = (el, role) => {
     if (role === 'link' || role === 'option') return ''
-    if (['textbox', 'password', 'select', 'checkbox', 'radio'].includes(role) && !el.isContentEditable) return fieldLabel(el)
+    if (['textbox', 'password', 'select', 'checkbox', 'radio', 'file'].includes(role) && !el.isContentEditable) return fieldLabel(el)
     return controlLabel(el)
   }
 
@@ -167,11 +168,16 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only]'
   const controls = []
   const listed = new Set()
+  // A file field (role \`file\`): listed even when the page hides it behind its own button (most do), only with a name
+  // (what the write carries it under). It is never pressed or typed into (no file chooser of this computer ever opens): a
+  // write run puts the person's file into it (browseFileFieldScript and the window's \`attach\`).
+  const fileInput = el => el.tagName.toLowerCase() === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'file'
   const takeControl = el => {
     if (listed.has(el) || controls.length >= MAX_POOL) return
-    if (el.disabled || !visible(el)) return
-    // Never a hidden input, and never a file chooser (the operator must not open a dialog of this computer).
-    if (el.tagName.toLowerCase() === 'input' && ['hidden', 'file'].includes((el.getAttribute('type') || '').toLowerCase())) return
+    if (el.disabled) return
+    if (fileInput(el) ? !el.getAttribute('name') : !visible(el)) return
+    // Never a hidden input.
+    if (el.tagName.toLowerCase() === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'hidden') return
     listed.add(el)
     controls.push(el)
   }
@@ -498,6 +504,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const pressRef = ref => {
     const el = refs[ref]
     if (!el || !sameAsSeen(el)) return no('moved')
+    if (fileField(el)) return no('file')
     for (const [x, y] of pointsOf(el)) if (takesPress(el, x, y)) { arm(); return { ok: true, x, y } }
     return no('covered')
   }
@@ -636,6 +643,32 @@ export function browseSelectScript(ref: number, option: string): string {
   el.dispatchEvent(new Event('input', { bubbles: true }))
   el.dispatchEvent(new Event('change', { bubbles: true }))
   return true
+})()`
+}
+
+/**
+ * A write run's file field, checked right before the person's file goes in (design 「ブラウザの添付」 12-23): still what the
+ * snapshot showed, a file field that is not disabled, with a name — `{ ok, field, index, count }` as JSON (`index` among the
+ * document's file fields, `count` of them: how the window finds the same element through DevTools), else
+ * `{ ok: false, why: 'moved' | 'not-file' }`.
+ */
+export function browseFileFieldScript(ref: number): string {
+  return `(() => {
+  const el = ${element(ref)}
+  const a = window.__acbAim
+  if (!el || !a || !a.same(${JSON.stringify(ref)})) return JSON.stringify({ ok: false, why: 'moved' })
+  if (!(el instanceof HTMLInputElement) || el.type !== 'file' || el.disabled || !el.getAttribute('name')) return JSON.stringify({ ok: false, why: 'not-file' })
+  const all = Array.from(document.querySelectorAll('input[type=file i]'))
+  return JSON.stringify({ ok: true, field: el.getAttribute('name'), index: all.indexOf(el), count: all.length })
+})()`
+}
+
+/** Whether the file field `ref` now holds exactly one file of this name and size (the stand-in went where it was meant to). */
+export function browseFileHeldScript(ref: number, name: string, size: number): string {
+  return `(() => {
+  const el = ${element(ref)}
+  if (!el || !(el instanceof HTMLInputElement) || !el.files) return false
+  return el.files.length === 1 && el.files[0].name === ${JSON.stringify(name)} && el.files[0].size === ${JSON.stringify(size)}
 })()`
 }
 

@@ -23,7 +23,7 @@
  * flow). `browserFlowChildProblem` checks the wiring against the steps' own declarations once they are read.
  */
 import { isSensitiveFieldName } from './browser-recording'
-import { browserPromiseFieldName, BROWSER_SKILL_WRITE_ID_RE, parseBrowserSkillPath, type BrowserSkillPlace, type BrowserSkillWrite } from './browser-skill'
+import { browserPromiseFieldName, browserSkillDeclarationFrom, BROWSER_SKILL_LIMITS, BROWSER_SKILL_WRITE_ID_RE, parseBrowserSkillPath, type BrowserSkillPlace, type BrowserSkillWrite } from './browser-skill'
 import { isYamlMap, parseYamlLite, type YamlValue } from './yaml-lite'
 
 /** The file's name inside the flow's Skill folder (beside its `SKILL.md`). */
@@ -167,6 +167,24 @@ function carryOf(v: unknown, at: number): Readonly<Record<string, BrowserFlowCar
 export interface BrowserFlowChild {
   writes: ReadonlyArray<Pick<BrowserSkillWrite, 'fields' | 'body' | 'bind' | 'show' | 'confirm'>>
   writeIds: ReadonlyMap<string, number>
+}
+
+/**
+ * A step's Skill as the wiring needs it, from its `browser.yaml` text — read by the one declaration rule
+ * (`browserSkillDeclarationFrom`, which drops the targets' ids once it has placed them), then each target's `id` taken from the
+ * same checked value by its place. Null when the declaration is refused (a step whose Skill cannot be read fits no wiring).
+ */
+export function browserFlowChildOf(text: string): BrowserFlowChild | null {
+  if (utf8Length(text) > BROWSER_SKILL_LIMITS.bytes) return null
+  const parsed = parseYamlLite(text)
+  if (!parsed.ok) return null
+  const declared = browserSkillDeclarationFrom(parsed.value)
+  if (!declared.ok || !isMap(parsed.value) || !Array.isArray(parsed.value.writes)) return null
+  const writeIds = new Map<string, number>()
+  for (const [i, w] of parsed.value.writes.entries()) {
+    if (isMap(w) && typeof w.id === 'string') writeIds.set(w.id, i + 1)
+  }
+  return { writes: declared.declaration.writes, writeIds }
 }
 
 /** Why a flow's wiring does not fit its steps' Skills (checked once every step's declaration is read). */
