@@ -12,3 +12,5 @@ entry connectors sheet-copies#createSheetCopyService  # 理由: 新しい本体�
 entry connectors sheet-copies#createSheetCopyReach  # 理由: 同じ機能で、写してよい記録か（会社の全員が読む記録か・本人が今も読むか）を composition が渡す 期限: 2027-03-31 承認: オーナー 2026-12-23
 entrance connectors +2  # 理由: 同じ機能で、入口の名前が上の2つ増える 期限: 2027-03-31 承認: オーナー 2026-12-23
 edge connectors→foundation +1  # 理由: 同じ機能で、写してよい記録かを共通の土台の読む判定（recordReaders・readsRecordNow）でそのまま聞く（判定を二重に持たない） 期限: 2027-03-31 承認: オーナー 2026-12-23
+entry records ok-waivers#createOkWaiverService  # 理由: 任せる段②「OK を省く」：OK の直後のカード・一覧・1日1回のまとめ・自動で止める仕組みの本体を composition が作る（記録の区画の中、決まりの判定は record-engine のまま） 期限: 2027-03-31 承認: オーナー 2026-12-23（任せる段②の了承）
+entrance records +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-23（任せる段②の了承）

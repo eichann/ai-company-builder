@@ -21,6 +21,7 @@ import type { BrowserOperatorToolset } from '../shared/browser-operator-toolsets
 import type { CreatePrivateFolderRequest, SetPrivateFolderMembersRequest } from '../shared/private-folder-ui'
 import type { GoogleFeature, GoogleRelayService } from '../shared/google'
 import type { MailAwaitReply, MailDraftEdit, MailReplyInput } from '../shared/outbound-mail'
+import type { OkWaiverGrantInput } from '../shared/approvals'
 import type { AbsenceAddInput } from '../shared/absences'
 import type { SetWatchChoice } from '../shared/job-proposals'
 import type { WorkAct } from '../shared/work-proposals'
@@ -232,6 +233,11 @@ const api: ElectronAPI = {
   sendBackApproval: (companyId: string, approvalId: string, reason: string) => invoke('approvals:sendBack', companyId, approvalId, reason),
   withdrawApproval: (companyId: string, approvalId: string) => invoke('approvals:withdraw', companyId, approvalId),
   sameAsApproval: (companyId: string, approvalId: string, recordId: string, linkMeeting: boolean) => invoke('approvals:sameAs', companyId, approvalId, recordId, linkMeeting),
+  getOkWaivers: (companyId: string) => invoke('okWaivers:list', companyId),
+  grantOkWaiver: (companyId: string, input: OkWaiverGrantInput) => invoke('okWaivers:grant', companyId, input),
+  declineOkWaiver: (companyId: string, type: string, rule: string) => invoke('okWaivers:decline', companyId, type, rule),
+  endOkWaiver: (companyId: string, waiverId: string) => invoke('okWaivers:end', companyId, waiverId),
+  stopAllOkWaivers: (companyId: string) => invoke('okWaivers:stopAll', companyId),
   getAbsences: (companyId: string) => invoke('absences:get', companyId),
   addAbsence: (companyId: string, input: AbsenceAddInput) => invoke('absences:add', companyId, input),
   removeAbsence: (companyId: string, absenceId: string) => invoke('absences:remove', companyId, absenceId),

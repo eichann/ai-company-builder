@@ -111,6 +111,8 @@ export interface ServerClockDeps {
   routeOutsideEvents?: (companyId: string) => Promise<number>
   /** The holding place's retention (private-folders.md "Holding: the member's upload"): items expired or removed. Every company. */
   sweepHolding?: (companyId: string) => Promise<number>
+  /** 「OK を省く」 (services/ok-waivers.ts `sweep`): lapsed waivers end, their givers and the day's digests are told. Every company. */
+  okWaiverSweep?: (companyId: string) => number
   /** Start the jobs' runner (services/job-occurrences.ts `createJobRunner`): never awaited by the clock. */
   startJobRunner?: () => void
   /** Let the event loop serve requests between companies. */
@@ -205,6 +207,7 @@ export function createServerClock(deps: ServerClockDeps) {
     if (deps.securitySweep) run.alerts += await deps.securitySweep(companyId)
     deps.driveSweep?.(companyId)
     deps.sheetSweep?.(companyId)
+    deps.okWaiverSweep?.(companyId)
     const handle = deps.companyData.forCompany(companyId)
     if (!handle.records.settings().enabled) return
     if (deps.interruptedSends) run.interrupted += deps.interruptedSends(companyId)
