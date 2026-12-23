@@ -172,7 +172,8 @@ export const browserLineSchema = `
     );
 
     -- Who changed whose level on which site, and from what (design memo 12-23 PR 11 「まとめて整える」, Codex review):
-    -- append-only, one row per change actually made (a press that changes nothing leaves none). before_level is the
+    -- append-only, one row per change made by a person's press or a run (a press storing what is stored leaves none;
+    -- rows a lowered site or a leaving member takes away are told by the company setting's history and the removal). before_level is the
     -- person's level as it counted then (the default when no row counted); run_id names the 「まとめて整える」 run that
     -- made it (null: the 使える人 screen). Never a site's page or a key. Additive only.
     CREATE TABLE IF NOT EXISTS browser_site_grant_history (

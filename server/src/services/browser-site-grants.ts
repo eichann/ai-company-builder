@@ -11,8 +11,10 @@
  *   override must be on (the setting's rule, as before);
  * - owners and admins follow the same table (no implicit 変えてよい);
  * - only owners / admins read or change the table; a change names a member and a registered host exactly;
- * - every change actually made leaves one history line (who, whom, site, before → after, and the 「まとめて整える」 run that
- *   made it), in the same transaction as the change; a change to what is already the level writes nothing;
+ * - every change made through `set` leaves one history line (who, whom, site, before → after, and the 「まとめて整える」 run
+ *   that made it), in the same transaction as the change; a press that stores what is already stored writes nothing (an
+ *   explicit 見るだけ is still stored: it stays the person's when the default changes). The rows a lowered site or a leaving
+ *   member takes away are told by the company setting's own history and the membership's removal, not here;
  * - a caller that read the level first (「まとめて整える」) passes what it read (`expected`): changed since → refused, nothing
  *   written (compare-and-set in the write's own transaction).
  * The rule itself is `shared/core/browser-operation.ts` (`browserPersonAllows`), so the admin console shows the same cap.
@@ -114,11 +116,13 @@ export function createBrowserSiteGrants(deps: BrowserSiteGrantDeps) {
       if (b.level === 'write' && !levelAllows(site.level, 'write')) return refuse('conflict', W.aboveSite, { code: 'BROWSER_SITE_LEVEL_ABOVE_SITE' })
       const level = b.level
       const changed = deps.transactions.run((): Outcome<boolean> => {
+        const r = repo(member.companyId)
         const before = personLevel(member.companyId, userId, host)
         if (opts.expected !== undefined && before !== opts.expected) return refuse('conflict', W.changed, { code: 'BROWSER_SITE_GRANT_CHANGED' })
-        if (before === level) return ok(false)
+        const stored = r.siteGrantOf(userId, host)
+        const joined = deps.memberships.joinedAt(member.companyId, userId)
+        if (stored && typeof joined === 'string' && stored.updatedAt >= joined && stored.level === level) return ok(false)
         const at = deps.clock.now()
-        const r = repo(member.companyId)
         r.saveSiteGrant({ userId, host, level, grantedBy: member.userId, updatedAt: at })
         r.appendSiteGrantHistory({ userId, host, beforeLevel: before, afterLevel: level, actorId: member.userId, at, runId: opts.runId ?? null })
         return ok(true)

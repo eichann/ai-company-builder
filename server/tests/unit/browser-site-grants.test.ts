@@ -172,11 +172,16 @@ describe('every change is written down, and a caller that read first changes onl
       { userId: alice.userId, host: HOST, beforeLevel: 'read', afterLevel: 'write', actorId: owner.userId, at: iso(T0), runId: null },
     ])
     expect(announced).toBe(2)
-    // The same level again: no row, no announcement; the default (見るだけ) set explicitly is the same level too.
+    // What is stored again: no row, no announcement.
     value(svc.set(owner, alice.userId, { host: HOST, level: 'none' }))
-    value(svc.set(owner, admin.userId, { host: HOST, level: 'read' }))
     expect(history()).toHaveLength(2)
     expect(announced).toBe(2)
+    // 見るだけ chosen explicitly is stored (it stays theirs if the default ever changes) and written down, once.
+    value(svc.set(owner, admin.userId, { host: HOST, level: 'read' }))
+    value(svc.set(owner, admin.userId, { host: HOST, level: 'read' }))
+    expect(history()[0]).toMatchObject({ userId: admin.userId, beforeLevel: 'read', afterLevel: 'read' })
+    expect(history()).toHaveLength(3)
+    expect(value(svc.view(owner)).grants.some(g => g.userId === admin.userId && g.level === 'read')).toBe(true)
     expect(history(OTHER_CO)).toEqual([])
   })
 
