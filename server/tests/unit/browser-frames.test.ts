@@ -1831,6 +1831,37 @@ describe('a Skill whose write the person sends from ACB (confirm: person, browse
     expect(code(await frames.permit(alice, run.runId, { frame: 2, request: FITS[2], press: { seq: reg.press, fingerprint: FP(1) } }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
   })
 
+  it('添付: a file only to a field the target declares (`files`), as a sha256 — anything else refused, nothing taken', async () => {
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 2, body: [title], bind: { title: 名前 }, files: { contract: 契約書 }, confirm: person }\n`)
+    await approveSkill('per_run')
+    const started = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    expect(started.frames[0].files).toEqual({ contract: '契約書' })
+    value(frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D('冬の回') }], decisions: [] }, PC))
+    const run = value(await approve(alice, started))
+    const reg = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    const withFiles = (files: unknown) => frames.permit(alice, run.runId, {
+      frame: 1, request: FITS[1], press: { seq: reg.press, fingerprint: FP(1) }, check: { fields: { title: D('冬の回') }, segments: [null, null, null] }, files,
+    }, PC)
+    const SHA = `sha256:${'ab'.repeat(32)}`
+    expect(code(await withFiles({ other: SHA }))).toBe('BROWSER_FRAME_FILE_NOT_DECLARED')
+    expect(code(await withFiles({ contract: 'C:/契約書.pdf' }))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    expect(code(await withFiles({}))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
+    expect(value(await withFiles({ contract: SHA })).write).toBe(1)
+  })
+
+  it('添付: a target that declares no file field takes no file', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    const r = await frames.permit(alice, run.runId, {
+      frame: 1, request: FITS[1], press: { seq: reg.press, fingerprint: FP(1) }, check: { fields: { title: D('冬の回') }, segments: [null, null, null] }, files: { contract: `sha256:${'ab'.repeat(32)}` },
+    }, PC)
+    expect(code(r)).toBe('BROWSER_FRAME_FILE_NOT_DECLARED')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
+  })
+
   it('P2 / P5: the press needs the one-time value the registration alone answered; one press, one write', async () => {
     const run = await openPersonRun(2)
     const reg = value(await register(run.runId, FP(1)))
@@ -1962,6 +1993,212 @@ describe('a Skill whose write the person sends from ACB (confirm: person, browse
     ]) expect(browserHeldWriteFingerprint(other, shaBytes)).not.toBe(fp)
     // A line break in a header part would let two writes share a header: refused.
     expect(() => browserHeldWriteFingerprint({ ...base, contentType: 'text/plain\n/x' }, shaBytes)).toThrow()
+  })
+})
+
+describe('申請の1回: one application as one operation (services/browser-requests.ts; RequestLife.tla)', () => {
+  const H = (c: string) => `hmac:${c.repeat(64)}`
+  const draft = (m: Member = alice, over: Record<string, unknown> = {}) =>
+    frames.requestDraft(m, { origin: 'step-1', capability: 'order', item: 'line-1', host: DOMAIN, pages: 2, payload: H('a'), parts: [H('b'), H('c')], ...over })
+  const pressAll = (refs: Array<{ id: string; version: number }>, m: Member = alice) => {
+    const card = value(frames.requestRegisterPress(m, { requests: refs }, PC))
+    return frames.requestPress(m, { pressToken: card.pressToken, requests: refs }, PC)
+  }
+  const ref = (v: { id: string; version: number }) => ({ id: v.id, version: v.version })
+  const pagePermit = (runId: string, id: string, page: number, part: string, frame = 1) =>
+    frames.permit(alice, runId, { frame, request: FITS[frame], application: { id, page, part } }, PC)
+  /** An application pressed and admitted to an open ad-hoc run. */
+  async function sending() {
+    const a = value(draft())
+    value(pressAll([ref(a)]))
+    const run = await openAdhoc()
+    value(await frames.requestAdmit(alice, run.runId, a.id, PC))
+    return { a, run }
+  }
+
+  it('keeps digests only, one per origin × capability × item, a new version when the contents change before it is sent', () => {
+    const a = value(draft())
+    expect(a).toMatchObject({ version: 1, state: 'drafted', pages: ['none', 'none'] })
+    expect(value(draft()).version).toBe(1)
+    expect(value(draft(alice, { payload: H('d') })).version).toBe(2)
+    expect(code(draft(alice, { payload: '冬のクーポン' }))).toBe('BROWSER_REQUEST_BAD_REQUEST')
+    expect(code(draft(alice, { parts: [H('b')] }))).toBe('BROWSER_REQUEST_BAD_REQUEST')
+    expect(code(draft(alice, { pages: 3, parts: [H('b'), H('c'), H('e')] }))).toBe('BROWSER_REQUEST_SHAPE_CHANGED')
+    expect(code(draft(bob))).toBe('BROWSER_REQUEST_TAKEN')
+    // Another member, another company: never found.
+    expect(code(frames.requestGet(bob, a.id))).toBe('BROWSER_REQUEST_NOT_FOUND')
+    expect(code(frames.requestGet(otherOwner, a.id))).toBe('BROWSER_REQUEST_NOT_FOUND')
+  })
+
+  it('one press for several applications of one origin, all or none, only with the card\'s one-time value of the version it showed', () => {
+    const a = value(draft())
+    const b = value(draft(alice, { item: 'line-2' }))
+    const other = value(draft(alice, { origin: 'step-2' }))
+    expect(code(frames.requestRegisterPress(alice, { requests: [ref(a), ref(other)] }, PC))).toBe('BROWSER_REQUEST_NOT_TOGETHER')
+    const six = Array.from({ length: 6 }, (_, i) => ref(value(draft(alice, { item: `many-${i}` }))))
+    expect(code(frames.requestRegisterPress(alice, { requests: six }, PC))).toBe('BROWSER_REQUEST_BATCH_TOO_MANY')
+    const card = value(frames.requestRegisterPress(alice, { requests: [ref(a), ref(b)] }, PC))
+    expect(code(frames.requestPress(alice, { pressToken: 'f'.repeat(64), requests: [ref(a), ref(b)] }, PC))).toBe('BROWSER_REQUEST_PRESS_REFUSED')
+    expect(code(frames.requestPress(bob, { pressToken: card.pressToken, requests: [ref(a), ref(b)] }, PC))).toBe('BROWSER_REQUEST_NOT_FOUND')
+    // The contents changed after the card: the card's version no longer presses.
+    const a2 = value(draft(alice, { payload: H('d') }))
+    expect(code(frames.requestPress(alice, { pressToken: card.pressToken, requests: [ref(a), ref(b)] }, PC))).toBe('BROWSER_REQUEST_VERSION_CHANGED')
+    expect(code(frames.requestPress(alice, { pressToken: card.pressToken, requests: [ref(a2), ref(b)] }, PC))).toBe('BROWSER_REQUEST_PRESS_REFUSED')
+    const pressed = value(pressAll([ref(a2), ref(b)]))
+    expect(pressed.requests.map(r => r.state)).toEqual(['approved', 'approved'])
+    const batches = conn.prepare('SELECT DISTINCT press_batch FROM browser_requests WHERE id IN (?, ?)').all(a.id, b.id)
+    expect(batches).toHaveLength(1)
+    // A card left open past its 10 minutes no longer presses (register again).
+    const d = value(draft(alice, { item: 'line-4' }))
+    const late = value(frames.requestRegisterPress(alice, { requests: [ref(d)] }, PC))
+    now += BROWSER_PRESS_HOLD_MS
+    expect(code(frames.requestPress(alice, { pressToken: late.pressToken, requests: [ref(d)] }, PC))).toBe('BROWSER_REQUEST_CARD_LATE')
+    value(pressAll([ref(d)]))
+    // The AI stop closes the gate: nothing is pressed.
+    const c = value(draft(alice, { item: 'line-3' }))
+    const cardC = value(frames.requestRegisterPress(alice, { requests: [ref(c)] }, PC))
+    stopped = true
+    expect(code(frames.requestPress(alice, { pressToken: cardC.pressToken, requests: [ref(c)] }, PC))).toBe('BROWSER_AI_STOPPED')
+  })
+
+  it('admitted once, within 10 minutes of the press; a late press goes back to drafted at the same version and is pressed again', async () => {
+    const a = value(draft())
+    const run = await openAdhoc()
+    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_REQUEST_NOT_PRESSED')
+    value(pressAll([ref(a)]))
+    now += BROWSER_PRESS_HOLD_MS
+    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_REQUEST_PRESS_LATE')
+    expect(value(frames.requestGet(alice, a.id))).toMatchObject({ state: 'drafted', version: 1 })
+    value(pressAll([ref(a)]))
+    expect(value(await frames.requestAdmit(alice, run.runId, a.id, PC)).state).toBe('sending')
+    expect(value(await frames.requestAdmit(alice, run.runId, a.id, PC)).state).toBe('sending')
+    // Another run never takes it over.
+    value(frames.end(alice, run.runId))
+    const second = await openAdhoc()
+    expect(code(await frames.requestAdmit(alice, second.runId, a.id, PC))).toBe('BROWSER_REQUEST_NOT_PRESSED')
+  })
+
+  it('a press made before the server restarted never admits', async () => {
+    const a = value(draft())
+    value(pressAll([ref(a)]))
+    frames = makeFrames({ monotonic: { bootId: 'boot-2', monoMs: () => now - monoBase } })
+    const run = await openAdhoc()
+    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_REQUEST_RESTARTED')
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('drafted')
+  })
+
+  it('pages go in order, once, each with the pressed part; the final one only after the draft read back the same; then done', async () => {
+    const { a, run } = await sending()
+    // A run sending an application permits nothing else.
+    expect(code(await permit(run.runId, 1))).toBe('BROWSER_REQUEST_REQUIRED')
+    expect(code(await pagePermit(run.runId, a.id, 2, H('c')))).toBe('BROWSER_REQUEST_ORDER')
+    expect(code(await pagePermit(run.runId, a.id, 1, H('9')))).toBe('BROWSER_REQUEST_PART_MISMATCH')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
+    const w1 = value(await pagePermit(run.runId, a.id, 1, H('b')))
+    value(report(run.runId, w1.write, 'done'))
+    expect(value(frames.requestGet(alice, a.id)).pages).toEqual(['done', 'none'])
+    expect(code(await pagePermit(run.runId, a.id, 1, H('b')))).toBe('BROWSER_REQUEST_ORDER')
+    expect(code(await pagePermit(run.runId, a.id, 2, H('c')))).toBe('BROWSER_REQUEST_READ_BACK')
+    value(frames.requestReadBack(alice, run.runId, a.id, { result: 'same' }, PC))
+    const w2 = value(await pagePermit(run.runId, a.id, 2, H('c')))
+    value(report(run.runId, w2.write, 'done'))
+    expect(value(frames.requestGet(alice, a.id))).toMatchObject({ state: 'done', pages: ['done', 'done'] })
+  })
+
+  it('a draft read back different hands the final page to the person; nothing more is sent', async () => {
+    const { a, run } = await sending()
+    const w1 = value(await pagePermit(run.runId, a.id, 1, H('b')))
+    // Never while a page is in flight (its result would be lost), never for a one-page application.
+    expect(code(frames.requestReadBack(alice, run.runId, a.id, { result: 'differ' }, PC))).toBe('BROWSER_REQUEST_ORDER')
+    value(report(run.runId, w1.write, 'done'))
+    const one = value(draft(alice, { item: 'single', pages: 1, parts: [H('b')] }))
+    value(pressAll([ref(one)]))
+    value(await frames.requestAdmit(alice, run.runId, one.id, PC))
+    expect(code(frames.requestReadBack(alice, run.runId, one.id, { result: 'differ' }, PC))).toBe('BROWSER_REQUEST_ORDER')
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    expect(value(frames.requestReadBack(alice, run.runId, a.id, { result: 'differ' }, PC)).state).toBe('handed')
+    expect(code(await pagePermit(run.runId, a.id, 2, H('c')))).toBe('BROWSER_REQUEST_NOT_SENDING')
+    // Nor as a plain write of the run (the read-back and the order are never skipped by leaving the application out).
+    expect(code(await permit(run.runId, 2))).toBe('BROWSER_REQUEST_REQUIRED')
+    // Its result is not known yet: the same origin's next application waits for the person's answer.
+    expect(code(await frames.requestAdmit(alice, run.runId, b.id, PC))).toBe('BROWSER_REQUEST_IN_DOUBT')
+    value(frames.requestSettle(alice, a.id, { result: 'done' }, PC))
+    expect(value(await frames.requestAdmit(alice, run.runId, b.id, PC)).state).toBe('sending')
+  })
+
+  it('an application already admitted waits too when another of its origin turns doubtful', async () => {
+    const { a, run } = await sending()
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    value(await frames.requestAdmit(alice, run.runId, b.id, PC))
+    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'done'))
+    value(frames.requestReadBack(alice, run.runId, a.id, { result: 'differ' }, PC))
+    expect(code(await pagePermit(run.runId, b.id, 1, H('b')))).toBe('BROWSER_REQUEST_IN_DOUBT')
+  })
+
+  it('pages are sent within 10 minutes of the press; past it, with nothing in flight, the application ends — and the run never writes outside an application', async () => {
+    const { a, run } = await sending()
+    now += BROWSER_PRESS_HOLD_MS
+    expect(code(await pagePermit(run.runId, a.id, 1, H('b')))).toBe('BROWSER_REQUEST_PRESS_LATE')
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('not_sent')
+    expect(code(await permit(run.runId, 1))).toBe('BROWSER_REQUEST_REQUIRED')
+  })
+
+  it('a page of another member\'s application, or of one another run sends, is never permitted', async () => {
+    const { a } = await sending()
+    value(frames.end(alice, (conn.prepare('SELECT sending_run_id AS r FROM browser_requests WHERE id = ?').get(a.id) as { r: string }).r))
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    const run = await openAdhoc()
+    value(await frames.requestAdmit(alice, run.runId, b.id, PC))
+    expect(code(await pagePermit(run.runId, a.id, 1, H('b')))).toBe('BROWSER_REQUEST_NOT_ADMITTED')
+    value(frames.end(alice, run.runId))
+    const bobs = value(draft(bob, { origin: 'step-bob' }))
+    value(pressAll([ref(bobs)], bob))
+    const bobRun = await openAdhoc(bob)
+    expect(code(await frames.requestAdmit(alice, bobRun.runId, bobs.id, PC))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
+    expect(code(await frames.permit(bob, bobRun.runId, { frame: 1, request: FITS[1], application: { id: b.id, page: 1, part: H('b') } }, PC))).toBe('BROWSER_REQUEST_NOT_ADMITTED')
+  })
+
+  it('a page the site refused ends the application (not sent before any page went); a page with no answer by its time is unknown', async () => {
+    const { a, run } = await sending()
+    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'refused'))
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('not_sent')
+    value(frames.end(alice, run.runId))
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    const run2 = await openAdhoc()
+    value(await frames.requestAdmit(alice, run2.runId, b.id, PC))
+    value(await pagePermit(run2.runId, b.id, 1, H('b')))
+    now += BROWSER_FRAME_TIMES.permit + BROWSER_FRAME_TIMES.grace
+    value(frames.get(alice, run2.runId))
+    expect(value(frames.requestGet(alice, b.id))).toMatchObject({ state: 'unknown', pages: ['unknown', 'none'] })
+  })
+
+  it('a page not known locks the run until the person answers; unknown never goes back to sending', async () => {
+    const { a, run } = await sending()
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'unknown'))
+    expect(value(frames.requestGet(alice, a.id))).toMatchObject({ state: 'unknown', pages: ['unknown', 'none'] })
+    // The run is locked (nothing more of it), and the origin's other application waits for the answer.
+    expect(code(await frames.requestAdmit(alice, run.runId, b.id, PC))).toBe('BROWSER_RUN_AFTER_UNKNOWN')
+    expect(value(frames.requestSettle(alice, a.id, { result: 'not_sent' }, PC)).state).toBe('not_sent')
+    expect(code(frames.requestSettle(alice, a.id, { result: 'done' }, PC))).toBe('BROWSER_REQUEST_NOT_SETTLEABLE')
+  })
+
+  it('a run that ends with no page in flight ends its application: not sent before any page went, partial after', async () => {
+    const { a, run } = await sending()
+    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'done'))
+    value(frames.end(alice, run.runId))
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('partial')
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    const run2 = await openAdhoc()
+    value(await frames.requestAdmit(alice, run2.runId, b.id, PC))
+    value(frames.end(alice, run2.runId))
+    expect(value(frames.requestGet(alice, b.id)).state).toBe('not_sent')
   })
 })
 

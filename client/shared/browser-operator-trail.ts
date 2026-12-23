@@ -335,18 +335,20 @@ export const BROWSER_STOP_WORDS = {
  * (`browserLines:decide`) bound to that card; to go on, the consultation AI names the card (`decision`) in its next request
  * and that run takes the answer into its promise and the question to its operator. To stop, fixed words only.
  */
-export function stopAnswerMessage(answer: 'proceed' | 'cancel', cardId: string): string {
+export function stopAnswerMessage(answer: 'proceed' | 'cancel'): string {
   if (answer === 'cancel') return 'ブラウザ操作の係の AI が止まった作業は、ここでやめます。続けないでください。'
-  return `ブラウザ操作のカード（${cardId}）で［そのまま進める］を押しました。そのカードの番号を decision に入れて、同じ頼みをもう一度してください。`
+  // No card number and no tool word in the member's own bubble: main finds the card they pressed in this consultation.
+  return '［そのまま進める］を押しました。止まったところから、同じ頼みをもう一度進めてください。'
 }
 
 /**
  * The member's message when they come back to ACB after ［開いてログインする］ on a card of a run that wrote nothing: fixed
- * words and the card's id only. It does not say the login worked (the app cannot know: a run that still finds the login page
- * stops again, and that card never goes on by itself).
+ * plain words and the site's name — shown in the member's own bubble, so no card id and no tool word (whole-picture check 4,
+ * item 9). The id is not needed: a login card carries no decision of the person's, so the AI simply asks again. It does not
+ * say the login worked (the app cannot know: a run that still finds the login page stops again).
  */
-export function loginResumeMessage(cardId: string): string {
-  return `ブラウザ操作のカード（${cardId}）の［開いてログインする］から ACB に戻りました。そのカードの番号を decision に入れて、同じ頼みをもう一度してください。`
+export function loginResumeMessage(site: string): string {
+  return `${site} のログインの画面から ACB に戻りました。さっきの頼みを、続きから進めてください。`
 }
 
 /** The operator's question as the card may show it: one line, NFC, no control / bidirectional / zero-width character, ≤ 300; none → null. */

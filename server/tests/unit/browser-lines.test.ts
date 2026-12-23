@@ -75,7 +75,7 @@ function build() {
     opened: { file: () => opened }, catalog: CATALOG, executionLookup: sqliteBrowserLineExecutionLookup(conn),
     memberships: sqliteMembershipRepository(conn), accounts: { byIds: () => new Map() },
     browserPolicy: () => policy, aiStops: () => stops, devices: anyPc, log: { warn: () => {} },
-    siteGrants: createBrowserSiteGrants({ companyData: data, clock, memberships: sqliteMembershipRepository(conn), browserPolicy: () => policy }),
+    siteGrants: createBrowserSiteGrants({ companyData: data, transactions: sqliteTransactions(conn), clock, memberships: sqliteMembershipRepository(conn), browserPolicy: () => policy }),
   })
 }
 function join(companyId: string, userId: string, role: string, at = iso(T0 - 3_600_000)) {

@@ -41,6 +41,8 @@ import { createFakeBridge } from '../../../plugin-kit/src/fake-bridge'
 import { createRunPlayer, type SheetRequest } from '../../../plugin-kit/src/run-player'
 import { pageFunctions } from '../../../plugin-kit/src/demo/page-functions'
 import { clockBandText } from '../../../plugin-kit/src/demo/clock-band'
+import { aiBandBrief, aiBandFull, aiBandSource } from '../../../plugin-kit/src/demo/ai-band'
+import { OUTSIDE_NOTE, OUTSIDE_WAITING, outsideRows, outsideTitle } from '../../../plugin-kit/src/demo/outside-look'
 import { createConsultChannel } from '../../../plugin-kit/src/demo-consult'
 import { RUN_OPS } from '../../../plugin-kit/src/contract'
 import type { DemoData } from '../../../plugin-kit/src/demo/data'
@@ -626,6 +628,9 @@ function Guide() {
   const [notes, setNotes] = useState<Note[]>(keptNotes)
   const [note, setNote] = useState('')
   const [more, setMore] = useState(false)
+  // The AI output band opens per step: a new step starts it folded again.
+  const [aiOpen, setAiOpen] = useState(false)
+  useEffect(() => { setAiOpen(false) }, [index])
   const context = useSyncExternalStore(watchScreenContext, screenContextNow)
   const step = data.steps[index]
   const press = step.press
@@ -783,8 +788,10 @@ function Guide() {
         {!done && clockBandText(step) !== null && <p id="clock" role="status" className="demo-bar-small">{clockBandText(step)}</p>}
         {step.ai && !done && (
           <div id="ai" className="demo-bar-ai">
-            <b className="badge">AI の出力（記録）</b>
-            <span>{step.ai.recorded.from === '手書き' ? '手で書いた見本' : 'テスト会社で動かした AI の答え'}（{step.ai.recorded.on}）を、そのまま再生しています。「{step.ai.actionLabel}」{step.ai.shown.map(([label, v]) => ` ${label}: ${String(v)}`).join('、')}{step.ai.says ? `。${step.ai.says}` : ''}</span>
+            <b className="badge" title={aiBandSource(step.ai)}>AI の出力（記録）</b>
+            {/* Folded by default (one line; the script picks what it shows with ai_shows); opened: every argument. */}
+            <span>{aiOpen ? `${aiBandSource(step.ai)}。${aiBandFull(step.ai)}` : aiBandBrief(step.ai)}</span>
+            <button type="button" id="ai-open" aria-expanded={aiOpen} className="demo-bar-link" onClick={() => setAiOpen(!aiOpen)}>{aiOpen ? 'たたむ' : '中身を見る'}</button>
           </div>
         )}
         <div className="demo-bar-line">
@@ -799,6 +806,7 @@ function Guide() {
         {skip}
         <button type="button" id="next" disabled={busy || done} className="demo-bar-next" onClick={() => void next()}>{index === data.steps.length - 1 ? 'おしまい' : '次へ'}</button>
       </div>
+      {!done && step.outside && <OutsideLook key={step.outside} recordId={step.outside} />}
       {more && (
         <div className="demo-more">
           <section className="rounded-card border border-border bg-surface-raised p-3">
@@ -808,6 +816,46 @@ function Guide() {
           {feedback}
           <p className="text-caption text-text-muted">どこにもつながりません。この帯と、「デモ」と書いた窓のほかは、本物の ACB の画面です。人・会社・金額は、すべて作りものです。</p>
         </div>
+      )}
+    </aside>
+  )
+}
+
+/**
+ * 「外のサービスでの見え方」 (outside-look.ts): one sample record as the connected service would list it, beside the app,
+ * the fields this demo wrote there marked. Read again a few times a second (a press in the screen writes outside).
+ */
+function OutsideLook({ recordId }: { recordId: string }) {
+  const [, tick] = useState(0)
+  const [open, setOpen] = useState(true)
+  useEffect(() => { const t = setInterval(() => tick(n => n + 1), 400); return () => clearInterval(t) }, [])
+  // The app gives the window its own strip on the right while it is shown, so it never covers the screen (12/23 trial).
+  useEffect(() => { document.documentElement.dataset.outside = 'shown'; return () => { delete document.documentElement.dataset.outside } }, [])
+  const imported = data.sample.records.find(r => r.id === recordId)
+  const look = imported && data.outside.find(l => l.type === imported.type)
+  if (!imported || !look) return null
+  const nameOf = (id: string) => data.sample.people.find(p => p.id === id)?.name ?? null
+  const rows = outsideRows(look, imported, world.outsideWritesOf(recordId), world.waitingOutside(recordId), world.types.get(look.type), nameOf)
+  const time = (at: string) => new RealDate(at).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' })
+  return (
+    <aside id="outside-look" aria-label={outsideTitle(look.service)} className="demo-outside">
+      <div className="demo-outside-head">
+        <b>{outsideTitle(look.service)}</b>
+        <button type="button" id="outside-open" aria-expanded={open} className="demo-outside-fold" onClick={() => setOpen(!open)}>{open ? 'たたむ' : '開く'}</button>
+      </div>
+      {open && (
+        <>
+          <p className="demo-outside-title">{imported.title}</p>
+          <dl className="demo-outside-rows">
+            {rows.map(r => (
+              <div key={r.field} data-wrote={r.wroteAt ? 'true' : 'false'} data-waiting={r.waiting ? 'true' : 'false'} className="demo-outside-row">
+                <dt>{r.heading}</dt>
+                <dd>{r.value}{r.wroteAt && <span className="demo-outside-when">{time(r.wroteAt)} に ACB から</span>}{r.waiting && <span className="demo-outside-when">{OUTSIDE_WAITING}</span>}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="demo-outside-note">{OUTSIDE_NOTE}</p>
+        </>
       )}
     </aside>
   )

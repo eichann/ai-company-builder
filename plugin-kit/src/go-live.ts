@@ -2,10 +2,12 @@
  * `acb-kit go-live <version folder> [browser.yaml...]`: what has to be done before the business plugin is used for real,
  * and by whom, read from what the FDE made (browser design 12-22: the AI tells the admin what to do for production). Only
  * a list: the kit changes nothing in a company, and each item is done in ACB by the person named, on the screen named.
- * Every company step is an owner's or an admin's (the server's `requireFullAccess`); the shelf is the operator's.
+ * Every company step is an owner's or an admin's (the server's `requireFullAccess`); the shelf is the operator's. A sheet
+ * the records are copied into is chosen by an owner or an admin before anything is written.
  */
 import { readFileSync } from 'node:fs'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { readCases } from './real/run-cases'
 import { BROWSER_LEVEL_WORDS } from '../../shared/core/browser-operation'
 import { browserSkillWriteLine, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS } from '../../shared/core/browser-skill'
 import { parsePluginManifest } from '../../shared/core/plugin-manifest'
@@ -31,19 +33,31 @@ const isSampleConnector = (id: string) => id.startsWith('sample-')
 /** A Skill by its folder's name (`.claude/skills/<name>/browser.yaml`), as 「Skill の承認」 lists it. */
 export const skillNameOf = (path: string): string => basename(dirname(path)) || path
 
-/** The list from the plugin's `plugin.yaml` text and each browser Skill's `browser.yaml` text with its Skill's name. */
-export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: string; text: string }>): GoLiveList {
+/**
+ * The list from the plugin's `plugin.yaml` text and each browser Skill's `browser.yaml` text with its Skill's name.
+ * `unapprovedCases`: the acceptance cases a person has not approved (yet, or since they changed), by their names.
+ */
+export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: string; text: string }>, unapprovedCases: readonly string[] = []): GoLiveList {
   const parsed = parsePluginManifest(manifestText)
   if (!parsed.ok) return { ok: false, problems: parsed.errors.map(e => `plugin.yaml：${e}`) }
   const m = parsed.value
   if (m.role !== 'business') return { ok: false, problems: ['業務のプラグインの版のフォルダを渡してください（つなぎ先のプラグインではなく）。'] }
-  const items: GoLiveItem[] = [
+  const items: GoLiveItem[] = []
+  // What the plugin is held to was approved by a person before it goes live (受け入れのケース; owner M2).
+  if (unapprovedCases.length > 0) {
+    items.push({
+      who: 'FDE と業務を知っている人',
+      what: `受け入れのケースのうち ${unapprovedCases.length} 件が、まだ人に認められていません。FDE が自分の PC で \`acb-kit cases approve <版のフォルダ>\` を実行し、業務を知っている人に見てもらって認めます。`,
+      details: unapprovedCases.map(n => `「${n}」`),
+    })
+  }
+  items.push(
     { who: 'ACB の運用担当者', what: `業務プラグイン「${m.label}」の版 ${m.version} を、その会社で選べるようにします。`, details: [] },
     {
       who: 'オーナーか管理者', what: `「プラグイン」で「${m.label}」をこの版で入れ、使えるようにします。`,
       details: ['役割に入る人（初めは部署の責任者）と、記録を見られる人を確かめます。'],
     },
-  ]
+  )
   // A step started by a time (`when:`, design memo 「きっかけで動く手順」): it runs only once an owner or an admin names its
   // one responsible person and that person accepts it in their ACB (the server's step jobs; nobody chosen = never runs).
   for (const [name, step] of Object.entries(m.steps ?? {})) {
@@ -54,8 +68,16 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
       details: ['選べるのは、その記録を見られる人です。選ぶまで、この手順は一度も動きません。'],
     })
     items.push({
-      who: '使う人', what: `選ばれた人が、ACB の「自分の自動の仕事」で手順「${label}」を受け取ります。`,
-      details: ['受け取るまで動きません。動くのはその人の PC の ACB が開いているときです。', 'その人の ACB は、自動の仕事を受け取れる新しい版にしておきます。'],
+      who: '使う人', what: `選ばれた人が、ACB の「自分の自動の仕事」で手順「${label}」を引き受けます。`,
+      details: ['引き受けるまで動きません。動くのはその人の PC の ACB が開いているときです。', 'その人の ACB は、自動の仕事を引き受けられる新しい版にしておきます。'],
+    })
+  }
+  // A company spreadsheet the records are copied into (`sheets:`): nothing is written until an owner or an admin chooses
+  // the file, after checking who opens it (the server's sheet approval: only a file everyone in the company may open).
+  for (const sheet of Object.values(m.sheets ?? {})) {
+    items.push({
+      who: 'オーナーか管理者', what: `「業務」の「${m.label}」の「設定」で、「${sheet.label}」を写す表を確かめて［認める］を押します。`,
+      details: ['表のリンクを開いた画面を渡されたら、確かめて押すだけです。無いときは、表のリンクを貼って確かめます。', '選べるのは、会社の人だけが開ける表です。選ぶまで、表には何も書きません。', 'ACB は表に自分のタブを足し、そこだけに書きます。'],
     })
   }
   if (m.uses) {
@@ -83,6 +105,8 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
   const hosts = new Map<string, boolean>()
   let sample = false
   const approvals: GoLiveItem[] = []
+  /** The Skills on a real site (a sample's is recorded again first): the ones 事前テスト is asked for. */
+  const real: string[] = []
   for (const s of skills) {
     const d = parseBrowserSkillDeclaration(s.text)
     if (!d.ok) { problems.push(`${s.name}：${BROWSER_SKILL_PROBLEM_WORDS[d.problem]}`); continue }
@@ -92,7 +116,14 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     const deletes = d.declaration.writes.some(w => w.method === 'DELETE' || w.fields._method?.toUpperCase() === 'DELETE')
     hosts.set(host, (hosts.get(host) ?? false) || deletes)
     const steps = usedBy.get(s.name)
-    approvals.push({ who: 'オーナーか管理者', what: `「Skill の承認」で、Skill「${s.name}」のブラウザの手順を確かめて承認します。${steps ? `手順「${steps.join('」「')}」で使います。` : ''}`, details: d.declaration.writes.map(browserSkillWriteLine) })
+    real.push(s.name)
+    // An owner's or an admin's own push of a new Skill is their approval (server browser-skills.ts, `how: 'edited'`, per run):
+    // the FDE, usually an admin, has nothing more to press. Only someone else's push waits in 「Skill の承認」.
+    approvals.push({
+      who: 'オーナーか管理者',
+      what: `Skill「${s.name}」${steps ? `（手順「${steps.join('」「')}」で使います）` : ''}は、オーナーか管理者が会社のフォルダに入れると、その時点で承認されます（使うたびに確かめる形）。ほかの人が入れたときだけ、「Skill の承認」でブラウザの手順を確かめて承認します。`,
+      details: d.declaration.writes.map(browserSkillWriteLine),
+    })
   }
   if (problems.length > 0) return { ok: false, problems }
   if (sample) {
@@ -119,11 +150,29 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
       ],
     })
     items.push(...approvals)
+    // 事前テスト (design memo 「段14」): the approved procedure run on the real site up to its first write, nothing sent —
+    // the last check before real use, by the person who will use it, on their own PC and login.
+    items.push({
+      who: '使う人',
+      what: `承認のあと、相談の AI に「Skill「${real.join('」「')}」を事前テストして」と頼みます。本物のサイトで送る直前まで通して止まり、サイトには何も送りません。`,
+      details: [
+        'サイトの窓でログインしてから頼みます。',
+        'カードに「本番なら、ここで送れる状態でした」と出たら準備は済みです。',
+        '「止まります」「行けませんでした」と出たら、カードの理由を FDE に伝えて直してもらい、承認からやり直します。',
+      ],
+    })
   }
   return { ok: true, items }
 }
 
 const readText = (path: string): string | null => { try { return readFileSync(path, 'utf8') } catch { return null } }
+
+/** The cases beside the version folder (`acceptance/`) a person has not approved: a case not readable counts too. */
+function unapprovedBeside(dir: string): string[] {
+  return readCases(join(dirname(resolve(dir)), 'acceptance'))
+    .filter(r => !r.parsed.ok || r.parsed.value.approval !== 'approved')
+    .map(r => (r.parsed.ok ? r.parsed.value.name : r.file))
+}
 
 /** The command: the plugin folder's `plugin.yaml`, then each given `browser.yaml`. */
 export function goLiveCommand(pos: string[]): number {
@@ -137,7 +186,7 @@ export function goLiveCommand(pos: string[]): number {
     if (text === null) { console.error(`✗ ${f} を読めません。`); return 1 }
     skills.push({ name: skillNameOf(f), text })
   }
-  const r = goLiveList(manifest, skills)
+  const r = goLiveList(manifest, skills, unapprovedBeside(dir))
   if (!r.ok) { for (const p of r.problems) console.error(`✗ ${p}`); return 1 }
   console.log('本番で使う前にやること（ACB の中で、書いてある人が行います）：')
   r.items.forEach((it, i) => {

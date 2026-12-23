@@ -90,6 +90,14 @@ export const CONCEPTS: readonly Concept[] = [
     definition: '承認した版の本文と指紋。送る直前にもう一度確かめる（#1296）。',
     differsFrom: { compute: '承認した版から変わっていないことを守る。業務の関数の確かめは「計算の答えが同じ」こと。' },
   },
+  {
+    id: 'ok-waivers', label: 'OK を省く', area: 'records', tables: ['ok_waivers', 'ok_waiver_uses', 'ok_waiver_declines'],
+    definition: '型の決まりの OK を出す人が、決めた範囲の中だけ OK なしで決まるようにしたこと（足すだけ・終わるだけ）と、それで決まった書き込み。',
+    differsFrom: {
+      approvals: '承認のお願いは1件ずつ人が押す。OK を省くのは、押す人が前もって範囲を決め、その中の書き込みに承認のお願いを作らない。',
+      works: '「任せた仕事」は AI への頼みごと。OK を省くのは人の承認の手間を減らす決め。',
+    },
+  },
   // ── メール ──
   {
     id: 'inbox', label: '来た連絡', area: 'mail', definition: 'つないだ受信箱から読んだメールと、その読み方の設定。',
@@ -215,9 +223,9 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'browser', label: 'ブラウザ操作', area: 'browser', definition: '登録した PC のブラウザで行う操作の計画・線・枠・実行と、その許可。',
     tables: ['browser_devices', 'browser_device_history', 'browser_plan_devices', 'browser_plans', 'browser_executions', 'browser_execution_reports',
       'browser_target_locks', 'browser_type_grants', 'browser_line_plans', 'browser_line_executions', 'browser_execution_steps', 'browser_line_grants',
-      'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
+      'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_site_grant_history', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
       'browser_frame_runs', 'browser_frame_promises', 'browser_frame_promise_adds', 'browser_frame_made', 'browser_frame_writes',
-      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_frame_trials', 'browser_frame_trial_results', 'browser_requests', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
+      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_frame_trials', 'browser_frame_trial_results', 'browser_requests', 'browser_request_writes', 'browser_request_cards', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
       'browser_recordings', 'browser_skill_drafts', 'browser_skill_approvals', 'agent_browser_settings', 'agent_browser_overrides',
       'agent_browser_history', 'agent_browser_site_parts', 'browser_blocked_hosts'],
     differsFrom: { 'ai-runs': '単発・線・枠の3系列が、許可の期限と「結果が分からない」の確認を別々に持つ（棚卸し 2-6）。' },

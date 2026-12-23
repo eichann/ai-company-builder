@@ -11,6 +11,7 @@
  *       as: u-tamura                                         # whose eyes (default: the step before, else the sample's viewer)
  *       screen: タブ「案件」                                  # a screen, as `kit.open` finds it (default: the step before)
  *       ai: ai/reflect-meeting.json                          # a recorded AI output, applied when the step opens
+ *       ai_shows: [confidence, amount]                       # its fields shown while its band is folded (default: names only)
  *       shows: [進めている]                                   # seen when the step opens
  *       press: { button: 打ち合わせをした, in: みほん商事 新規導入 }   # the button the step is about
  *       then: [{ text: 打ち合わせのあと, in: みほん商事 新規導入 }]     # seen after it is pressed
@@ -18,6 +19,9 @@
  *       clock: "08:00"                                       # a step started by a time (`when:`) at that time, its run replayed
  *       run: morning_check                                   # which one, only when several start at that time
  *       ai: ai/morning-check.json                            # what that run did (one action it may take: its tools and actions)
+ *
+ * A plugin that writes to an outside service may add `outside:` at the top and `outside: <記録>` on a step: the record as
+ * the service would list it, beside the screen, the fields the demo wrote there marked (outside-look.ts).
  *
  * A `clock` step is narration plus a recorded output: the demo's own clock does not move and nothing is scheduled; it only
  * says the output is an example of the step that starts at that time, and refuses an output that step may not write.
@@ -39,6 +43,7 @@
  *   { "kind": "acb-kit/ai-output", "recorded": { "from": "preview --real", "on": "2026-12-20" },
  *     "record": "deal-000001", "action": "finish_after_meeting", "args": { "next_step": "…" }, "says": "…" }
  */
+import { readOutsideLooks, type OutsideLookSpec } from './outside-look'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { isTriggeredStep, parseYamlLite, stepRunMayWrite, type TypeDefinition } from '../contract'
@@ -66,6 +71,8 @@ export interface AiOutput {
   args: Record<string, string | number | boolean>
   /** The arguments in the type's own words (field label → value), as the demo shows them. */
   shown: Array<[string, string | number | boolean]>
+  /** The fields the script chose for the folded band (`ai_shows:`), in its order; empty: the band names the fields only. */
+  brief: Array<[string, string | number | boolean]>
   note?: string
   says?: string
   /** The file, relative to the script (shown with the output). */
@@ -96,6 +103,8 @@ export interface DemoStep {
   then: DemoCheck[]
   /** A step started by a time (`clock:`): the time, the plugin step and its label (the output is an example of its run). */
   clock?: DemoClock
+  /** A sample record whose 「外のサービスでの見え方」 is shown beside the step (its type has a look in `outside:`). */
+  outside?: string
 }
 
 export interface DemoScript {
@@ -103,6 +112,8 @@ export interface DemoScript {
   /** Each step's AI run (empty: the plugin has none in its demo). */
   runs: RunScript[]
   consult: ConsultItem[]
+  /** The 「外のサービスでの見え方」 looks (`outside:` at the top; outside-look.ts). */
+  outside: OutsideLookSpec[]
 }
 
 const RECORDED_FROM = ['preview --real', '手書き']
@@ -168,11 +179,20 @@ function aiOutputOf(path: string, file: string, loaded: Loaded, where: string, o
     recorded: { from: rec.from as string, on: rec.on },
     record: record.id, action: v.action as string, actionLabel: action.label ?? (v.action as string),
     args: args as AiOutput['args'],
-    shown: Object.entries(args as AiOutput['args']).map(([k, val]) => [type!.fields[k]?.label ?? k, val]),
+    shown: Object.entries(args as AiOutput['args']).map(([k, val]) => [type!.fields[k]?.label ?? k, shownValue(type!, k, val, loaded)]),
+    brief: [],
     ...(typeof v.note === 'string' ? { note: v.note } : {}),
     ...(typeof v.says === 'string' ? { says: v.says } : {}),
     file,
   }
+}
+
+/** A value as people read it: a person by name, a choice by its label (never the stored id). */
+function shownValue(type: TypeDefinition, field: string, v: string | number | boolean, loaded: Loaded): string | number | boolean {
+  const def = type.fields[field]
+  if (def?.kind === 'person' && typeof v === 'string') return loaded.data.people.find(p => p.id === v)?.name ?? '—'
+  if (def?.kind === 'choice' && typeof v === 'string') return def.optionLabels?.[v] ?? v
+  return v
 }
 
 const CLOCK_RE = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -216,6 +236,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   if (!title) out.push('台本に title（デモの名前）を書いてください')
   if (!Array.isArray(y.steps) || y.steps.length === 0) return { ok: false, problems: [...out, '台本に steps（手順の並び）を書いてください'] }
   if (y.world !== undefined) out.push('台本の world（ACB にまだ無い操作を演じる物）は使えません。デモは ACB にある操作だけで作ります。要る操作は、本体への提案（proposals/）に書きます')
+  const looks = readOutsideLooks(y.outside, loaded, out)
   const runParts = readRunScripts(y, path, loaded, sources)
   out.push(...runParts.problems)
   const hasRuns = runParts.runs.length > 0
@@ -225,7 +246,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   y.steps.forEach((s, i) => {
     const where = `手順 ${i + 1}`
     if (!isObj(s)) { out.push(`${where}: title・say・screen などを持つ形で書いてください`); return }
-    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open', 'clock', 'run'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・shows・press・then・consult・clock・run）`)
+    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'ai_shows', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open', 'clock', 'run', 'outside'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・ai_shows・shows・press・then・consult・clock・run・outside）`)
     const stepTitle = str(s.title)
     if (!stepTitle) out.push(`${where}: title（「会議が終わる」のような一言）を書いてください`)
     if (s.as !== undefined) {
@@ -265,6 +286,17 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       if (typeof s.ai !== 'string') out.push(`${where}: ai は AI の出力の記録のファイル（台本からの相対パス）で書いてください`)
       else ai = aiOutputOf(resolve(dirname(path), s.ai), s.ai, loaded, where, out, sources)
     }
+    if (s.ai_shows !== undefined) {
+      const names = Array.isArray(s.ai_shows) && s.ai_shows.length > 0 && s.ai_shows.every(x => typeof x === 'string') ? s.ai_shows as string[] : null
+      if (!names) out.push(`${where}: ai_shows は、たたんだ帯に出す欄の名前の並びです（例: [confidence, amount]）`)
+      else if (s.ai === undefined) out.push(`${where}: ai_shows は ai（AI の出力の記録）といっしょに書きます`)
+      else if (ai) {
+        const type = loaded.world.types.get(loaded.data.records.find(r => r.id === ai!.record)!.type)
+        const missing = names.filter(n => !Object.prototype.hasOwnProperty.call(ai!.args, n))
+        if (missing.length) out.push(`${where}: ai_shows の「${missing.join('」「')}」は、この AI の出力に無い欄です（${Object.keys(ai.args).join('・') || 'ありません'}）`)
+        else ai = { ...ai, brief: names.map(n => [type?.fields[n]?.label ?? n, type ? shownValue(type, n, ai!.args[n], loaded) : ai!.args[n]]) }
+      }
+    }
     const clock = s.clock !== undefined || s.run !== undefined ? clockOf(s, loaded, where, out) : undefined
     if (clock) {
       if (press || then.length > 0) out.push(`${where}: 自動の仕事の場面（clock）には press・then は書けません（人が押す場面ではありません）`)
@@ -277,6 +309,13 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
         }
       }
     }
+    let outside: string | undefined
+    if (s.outside !== undefined) {
+      const rec = typeof s.outside === 'string' ? loaded.data.records.find(r => r.id === s.outside) : undefined
+      if (!rec) out.push(`${where}: outside は、見本の記録の番号です（例: deal-000001）`)
+      else if (!looks.some(l => l.type === rec.type)) out.push(`${where}: 記録「${rec.id}」の種類には、台本の outside（外のサービスでの見え方）がありません`)
+      else outside = rec.id
+    }
     const person = loaded.data.people.find(p => p.id === as)!
     steps.push({
       title: stepTitle ?? '', say: typeof s.say === 'string' ? s.say : '', as, asName: person.name,
@@ -284,8 +323,8 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       ...(s.app === 'tasks' || s.app === 'inbox' ? { app: s.app } : {}), ...(typeof s.open === 'string' ? { open: s.open } : {}),
       ...(typeof s.at === 'string' ? { at: s.at } : {}), ...(Array.isArray(s.go) ? { go: s.go as string[] } : {}),
       ...(ai ? { ai } : {}), shows: checksOf(s.shows, where, out), ...(press ? { press } : {}), then,
-      ...(consulted ? { consult: consulted } : {}), ...(clock ? { clock } : {}),
+      ...(consulted ? { consult: consulted } : {}), ...(clock ? { clock } : {}), ...(outside ? { outside } : {}),
     })
   })
-  return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult } }
+  return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult, outside: looks } }
 }

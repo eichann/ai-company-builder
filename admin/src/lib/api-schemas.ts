@@ -522,6 +522,8 @@ export const pluginStepSkillsSchema = topLevel<PluginStepSkillsView>({ steps: li
 export const stepJobSchema = topLevel<StepJobView>({
   step: str, label: str, responsible: nullableStr, jobId: nullableStr,
   state: z.nullable(z.enum(['draft', 'active', 'paused', 'retired'])),
+  suggested: z.array(str),
+  choosable: z.array(str),
 })
 export const pluginStepJobsSchema = topLevel<PluginStepJobsView>({ steps: z.array(stepJobSchema) })
 export const stepJobClearedSchema = topLevel<{ cleared: boolean }>({ cleared: bool })

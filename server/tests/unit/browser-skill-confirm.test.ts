@@ -113,6 +113,23 @@ writes:
     expect(problemOf(withWrite('{ method: POST, path: /requests/submit, max: 1, body: [title], bind: { title: 件名 }, money: [title] }'))).toBe('bad-money')
   })
 
+  it('files: the file fields of a target the person sends, each under a heading, never a text field or a login one; the frames keep them', () => {
+    const w = (extra: string, confirm = ', confirm: person') => withWrite(`{ method: POST, path: /requests/submit, max: 1, fields: { kind: a }, body: [title, note], bind: { title: 件名 }, show: { note: 備考 }${extra}${confirm} }`)
+    const r = parseBrowserSkillDeclaration(w(', files: { contract: 契約書, estimate: 見積書 }'))
+    if (!r.ok) throw new Error(r.problem)
+    expect(r.declaration.writes[0].files).toEqual({ contract: '契約書', estimate: '見積書' })
+    expect(browserSkillFrames(r.declaration).writes[0].files).toEqual({ contract: '契約書', estimate: '見積書' })
+    expect(browserSkillWriteLine(r.declaration.writes[0])).toContain('添付するファイルの欄：contract＝「契約書」、estimate＝「見積書」')
+    // Only on a target the person sends (they see the file on the card before it goes).
+    expect(problemOf(withWrite('{ method: POST, path: /requests/submit, max: 1, body: [title], bind: { title: 件名 }, files: { contract: 契約書 } }'))).toBe('bad-files')
+    // Never a field the target sends as text, nor a login one; a heading each; one to four.
+    for (const f of ['kind', 'title', 'note', 'password']) expect(problemOf(w(`, files: { ${f}: ファイル }`))).toBe('bad-files')
+    expect(problemOf(w(', files: { contract: "" }'))).toBe('bad-files')
+    expect(problemOf(w(', files: {}'))).toBe('bad-files')
+    expect(problemOf(w(', files: [contract]'))).toBe('bad-files')
+    expect(problemOf(w(', files: { a: 一, b: 二, c: 三, d: 四, e: 五 }'))).toBe('bad-files')
+  })
+
   it('an AI-written plan cannot ask for it', () => {
     const r = parseBrowserSkillDeclaration(SUBMIT)
     if (!r.ok) throw new Error(r.problem)

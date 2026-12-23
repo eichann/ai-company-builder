@@ -24,6 +24,7 @@
  */
 import { mayHaveLeft, sendOutcomeOf, type SendFailureKind } from '../../shared/core/send-outcome'
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
+import { SHEET_TAB_WARNING } from '../../shared/core/plugin-sheets-declaration'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import { DRIVE_OWNER_FIELDS, GOOGLE_API_HOSTS, GOOGLE_SCOPE, googleCompanyFeatureOn, googleCompanySwitched } from '../../shared/core/google'
@@ -38,6 +39,7 @@ import type { AgentEventRow } from '../ports/agent-events'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorChangeRow, ConnectorRepository, GoogleRelaySettingsRow } from '../ports/connectors'
+import { MAX_SHEET_TAB_ID } from '../ports/spreadsheet-cells'
 import { requireFullAccess, type Member } from './access'
 import type { PersonRelay, PersonRelayCall, PersonRelayResult, RelayErrorCode } from './broker-relay'
 import type { GoogleClient, GoogleResult } from './google-client'
@@ -116,10 +118,28 @@ function onlyWritesValues(body: unknown): boolean {
   })
 }
 
+const boundedText = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && v.length <= max
+/**
+ * A batchUpdate that only adds ACB's own tab: exactly an `addSheet` `{properties: {sheetId, title}}` and an
+ * `addProtectedRange` over that same whole tab that only warns (`warningOnly: true`, ACB's one wording), nothing else. The tab
+ * id is chosen by the caller (so a retry after a lost answer asks for the same tab, never a second one).
+ */
+function onlyAddsTab(body: unknown): boolean {
+  if (!isPlain(body) || !sameKeys(body, ['requests']) || !Array.isArray(body.requests) || body.requests.length !== 2) return false
+  const [add, guard] = body.requests as unknown[]
+  if (!isPlain(add) || !sameKeys(add, ['addSheet']) || !isPlain(add.addSheet) || !sameKeys(add.addSheet, ['properties'])) return false
+  const p = add.addSheet.properties
+  if (!isPlain(p) || !sameKeys(p, ['sheetId', 'title']) || !Number.isInteger(p.sheetId) || (p.sheetId as number) < 0 || (p.sheetId as number) > MAX_SHEET_TAB_ID || !boundedText(p.title, 100)) return false
+  if (!isPlain(guard) || !sameKeys(guard, ['addProtectedRange']) || !isPlain(guard.addProtectedRange) || !sameKeys(guard.addProtectedRange, ['protectedRange'])) return false
+  const r = guard.addProtectedRange.protectedRange
+  return isPlain(r) && sameKeys(r, ['range', 'warningOnly', 'description']) && r.warningOnly === true && r.description === SHEET_TAB_WARNING
+    && isPlain(r.range) && sameKeys(r.range, ['sheetId']) && r.range.sheetId === p.sheetId
+}
+
 /**
  * The core's calls, and nothing else: who may open a file (Drive's permission list; the Google client checks its query
- * and fields), a tab's rows by its id, and a batchUpdate that only writes values (`onlyWritesValues`: never a delete or a
- * clear). null: not one of them.
+ * and fields), a tab's rows by its id, a batchUpdate that only writes values (`onlyWritesValues`: never a delete or a
+ * clear), and one that only adds ACB's own tab with a warning (`onlyAddsTab`). null: not one of them.
  */
 export function coreCallKind(r: Pick<RelayCoreRequest, 'api' | 'method' | 'path' | 'body' | 'query'>): 'read' | 'write' | null {
   const seg = r.path.split('/')
@@ -130,7 +150,7 @@ export function coreCallKind(r: Pick<RelayCoreRequest, 'api' | 'method' | 'path'
   if (r.method !== 'POST' || (r.query && Object.keys(r.query).length > 0) || seg[0] !== '' || seg[1] !== 'v4' || seg[2] !== 'spreadsheets') return null
   if (seg.length === 5 && CORE_FILE_ID.test(seg[3]) && seg[4] === 'values:batchGetByDataFilter') return 'read'
   if (seg.length === 4 && seg[3].endsWith(':batchUpdate') && CORE_FILE_ID.test(seg[3].slice(0, -':batchUpdate'.length))) {
-    return onlyWritesValues(r.body) ? 'write' : null
+    return onlyWritesValues(r.body) || onlyAddsTab(r.body) ? 'write' : null
   }
   return null
 }

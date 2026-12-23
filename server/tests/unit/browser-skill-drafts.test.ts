@@ -115,7 +115,7 @@ function build(makeOnSend?: BrowserSkillDraftService['makeOnSend']) {
   const memberships = sqliteMembershipRepository(conn)
   const transactions = sqliteTransactions(conn)
   dev = createBrowserDeviceService({ companyData: data, transactions, clock, ids, tokenDigest: sha256TokenDigest, accounts: { byIds: () => new Map() } })
-  const grants = createBrowserSiteGrants({ companyData: data, clock, memberships, browserPolicy: () => policy })
+  const grants = createBrowserSiteGrants({ companyData: data, transactions: sqliteTransactions(conn), clock, memberships, browserPolicy: () => policy })
   drafts = createBrowserSkillDraftService({ companyData: data, clock, ids, memberships, transactions })
   recordings = createBrowserRecordingService({
     companyData: data, clock, ids, memberships, accounts: { byIds: () => new Map() }, siteGrants: grants, devices: dev.gate, transactions,

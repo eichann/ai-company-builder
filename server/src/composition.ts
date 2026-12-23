@@ -450,6 +450,16 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     operatorRunOn: (companyId, host) => browserRuns.runningOn(companyId, host),
     // A Skill run whose one work run is over lets the domain go at once (agent-browser.md "Letting a domain go").
     workRunOver: (companyId, frameRunId) => browserRuns.workRunOver(companyId, frameRunId),
+    // 「管理者に頼む」 from the 準備の1枚 (UX check 12-23): an inbox notice to owners and admins.
+    asks: {
+      memberships: repos.memberships,
+      nameOf: (companyId, userId) => {
+        if (!access.memberOf(companyId, userId)) return null
+        const a = shared.accounts.byIds([userId]).get(userId)
+        return a ? (a.name ?? a.email) : null
+      },
+      noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+    },
   })
   const browserPlans = createBrowserPlanService({
     ...shared, memberships: repos.memberships, tokenDigest: sha256TokenDigest, monotonic: systemMonotonicClock,
@@ -625,6 +635,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
     // 「自動の仕事」's 準備の答え (PR 4): the business plugins' triggered steps; bound late (built below).
     automationSteps: companyId => pluginsLane.pluginSteps.stepJobs.automationSteps(companyId),
+    // …and the AI's emergency stop of the person each job runs as (the run's claim asks the same: ai-runs.ts).
+    aiStops: member => agentStops.policyFor(member),
   })
   const works = createWorkService({
     ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
@@ -665,7 +677,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // site's shape.
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
       // Each answers only its own key's shape (null otherwise), so the next one is asked.
-      : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
+      : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserFrames.askNoticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),
@@ -972,6 +984,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null, memberOf: (co, u) => access.memberOf(co, u) }),
     runNow: (companyId, runId) => shared.companyData.forCompany(companyId).aiRuns.byId(runId) ?? null,
     keepsSheets: (companyId, userId) => FULL_ACCESS_ROLES.has(access.memberOf(companyId, userId)?.role ?? ''),
+    pluginSheets: (companyId, pluginId) => plugins.sheetsOf(companyId, pluginId),
   })
   followSheets = (companyId, entry) => sheetCopies.follow(companyId, entry)
   sweepSheets = companyId => sheetCopies.sweep(companyId)
@@ -1185,10 +1198,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       undoLast: (m, pluginId, operationId, last) => pluginOperations.undo(m, pluginId, operationId, {}, last),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
+      sheetStatus: (companyId, pluginId, recordId) => sheetCopies.statusOf(companyId, pluginId, recordId),
       shownEntries: (m, recordId) => {
-        const h = recordEngine.history(m, recordId)
+        const h = recordEngine.shownHistory(m, recordId)
         return h.ok ? new Map(h.value.entries.map(e => [e.version, {
-          note: e.note, changes: e.changes,
+          note: e.note, changes: e.changes, at: e.at, action: e.action, actorId: e.actorId, cause: e.cause, whole: e.whole,
           // Its source records: the materials the 経緯 still names for this reader (evidence.ts scrubs the rest).
           from: (e.decision?.materials ?? []).flatMap(m => (m.kind === 'record' ? [m.id] : [])),
         }])) : null
@@ -1225,6 +1239,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
     stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
+    membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
   })
   // lanes ▲
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
@@ -1378,6 +1393,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     approvals,
     approvalBatches,
     pluginMoneyBatches,
+    // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
+    sheetCopies,
     stepJobs,
     fixedPayloads,
     companies: createCompanyService({ ...repos, ...shared, repoStore, trackReaderChange,
