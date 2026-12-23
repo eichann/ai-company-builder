@@ -562,6 +562,32 @@ describe('read for a run of a draft (forRun, owner decision 2026-12-23): the aut
     expect(runs(fresh)).toBe('BROWSER_SKILL_DRAFT_REVOKED')
   })
 
+  it('after a decline, an approval frees the recordings only for a draft within what was approved: the declined write put back stays stopped (review of #1652)', () => {
+    const requests = sqliteCompanyData(conn).forCompany(CO).browserSkillRequests
+    const d = draftOf(alice)
+    const ask = (id: string, x: { id: string; declaration: string; version: string }, at: number) => requests.insert({
+      id, userId: alice.userId, draftId: x.id, name: `note-${id}`, domain: DOMAIN, declaration: x.declaration, steps: '', version: x.version,
+      state: 'pending', requestedAt: iso(at), writingAt: null, decidedBy: null, decidedAt: null, mode: null, closedAt: null,
+    })
+    const runs = (x: { id: string; version: string }) => code(drafts.forRun(alice, x.id, x.version))
+    // Declined with the profile change in it; the change removed; approved without it.
+    ask('q1', d, now)
+    expect(requests.decline('q1', admin.userId, iso(now))).toBe(true)
+    const without = d.declaration.split('\n').filter(l => !l.includes('/api/profile')).join('\n')
+    expect(without).not.toBe(d.declaration)
+    const saved = value(drafts.save(alice, d.id, { expectedVersion: d.version, declaration: without }))
+    ask('q2', saved, now + 1000)
+    expect(requests.claim('q2', iso(now + 1000), iso(now)) && requests.approve('q2', iso(now + 1000), admin.userId, iso(now + 1000), 'per_run')).toBe(true)
+    expect(runs(saved)).toBe('ok')
+    // Put back (remade from the same recording): stopped, the admin's decline of that write holds.
+    const remade = value(drafts.create(alice, { recordingIds: saved.recordingIds, replaces: saved.id }))
+    expect(remade.declaration).toContain('/api/profile')
+    expect(runs(remade)).toBe('BROWSER_SKILL_DRAFT_DECLINED')
+    // The same draft without it again: runs.
+    const again = value(drafts.save(alice, remade.id, { expectedVersion: remade.version, declaration: without }))
+    expect(runs(again)).toBe('ok')
+  })
+
   it('which recordings a draft held is kept after it goes, and never changes (trigger)', () => {
     const d = draftOf(alice)
     value(drafts.remove(alice, d.id))

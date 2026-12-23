@@ -169,7 +169,7 @@ const SCHEMA = [
   browserRecordingSchema,
   // Skill drafts from a member's own recordings (agent-browser.md "A Skill's draft from a recording"): a new table only.
   browserSkillDraftSchema,
-  // Which drafts are one line of work, for an admin's decision on a request (a new table only; kept after a draft goes).
+  // Which recordings each draft held, for an admin's decision on a request per recording (a new table only; kept after a draft goes).
   browserSkillDraftRecordingsSchema,
   // 「会社で使えるようにする」: a member's draft asked to become a company Skill (services/browser-skill-requests.ts): a new table only.
   browserSkillRequestSchema,

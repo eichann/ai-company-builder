@@ -71,7 +71,11 @@ export const browserSkillDraftRecordingsSchema = `
     END;
 `
 
-/** Drafts made before the table: their recordings, once (a row already there is kept). */
+/**
+ * Drafts made before the table: their recordings, once (a row already there is kept). A draft already gone before this
+ * update has no row, so a decline of it is not seen for its recordings: not fail-safe, but bounded (a request lives 30
+ * days).
+ */
 export function migrateBrowserSkillDraftRecordings(conn: Database.Database): void {
   const rows = conn.prepare(`SELECT d.company_id, d.id, d.user_id, d.recording_ids FROM browser_skill_drafts d
     WHERE NOT EXISTS (SELECT 1 FROM browser_skill_draft_recordings l WHERE l.company_id = d.company_id AND l.draft_id = d.id)`).all() as Array<{ company_id: string; id: string; user_id: string; recording_ids: string }>

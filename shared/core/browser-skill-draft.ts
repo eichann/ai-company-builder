@@ -89,7 +89,7 @@ export const BROWSER_SKILL_DRAFT_WORDS = Object.freeze({
   body: Object.freeze({
     none: '記録では送る欄がありませんでした。送る欄があれば、送る前に1つずつ聞きます。',
     unread: '送る欄の名前を記録から読み取れませんでした。送る前に1つずつ聞きます。',
-    many: '送る欄が多すぎて、AI には送れません。この書き込みは、ご本人がサイトで行ってください。',
+    many: '送る欄が多すぎて、AI には送れないことがあります。送れなかったときは、ご本人がサイトで行ってください。',
   } satisfies Record<BrowserSkillDraftBodyNote, string>),
   leftOut: Object.freeze({
     'no-answer': 'サイトから答えがなかった書き込みは入れていません。',

@@ -573,6 +573,8 @@ describe('the draft\'s `body` (agent-browser.md "The run\'s promise": the fields
     for (const b of ['none', 'unread'] as const) expect(BROWSER_SKILL_DRAFT_WORDS.body[b]).toContain('送る前に1つずつ聞きます')
     expect(BROWSER_SKILL_DRAFT_WORDS.body.many).not.toContain('聞きます')
     expect(BROWSER_SKILL_DRAFT_WORDS.body.many).toContain('ご本人が')
+    // The count is of all sends to that address together: it may fail, not always.
+    expect(BROWSER_SKILL_DRAFT_WORDS.body.many).toContain('送れないことがあります')
   })
 
   it('a person\'s send narrowed with `confirm: person` kept is not dropping it; a write within it or wider again without it is (review of #1652)', () => {

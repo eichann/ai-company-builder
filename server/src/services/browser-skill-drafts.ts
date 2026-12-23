@@ -177,25 +177,38 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
    * an approval of a draft without it never frees it. How the draft was made (remade, deleted and made again) plays no
    * part. A request asked again but not decided yet changes nothing. Recordings nobody decided on: null.
    */
+  /** The draft's declaration (text) is no wider than an approved one; unreadable either way counts as not within. */
+  const withinApproved = (draft: string, approved: string | undefined): boolean => {
+    const d = parseBrowserSkillDeclaration(draft)
+    const a = approved === undefined ? null : parseBrowserSkillDeclaration(approved)
+    return d.ok && a !== null && a.ok && browserSkillDraftCoveredProblem(d.declaration, a.declaration) === null
+  }
+
   function decidedAgainst(member: Member, r: BrowserSkillDraftRow): Refusal | null {
     const data = deps.companyData.forCompany(member.companyId)
     const mine = JSON.parse(r.recordingIds) as string[]
     const holders = drafts(member.companyId).sharingRecordings(member.userId, mine)
     const held = new Map(holders.map(h => [h.draftId, h.recordings]))
     /** Every decision on those drafts, as events on each recording they held; oldest first, a take-back after its approval. */
-    const events: Array<{ at: string; kind: 'approved' | 'declined' | 'taken-back'; recordings: readonly string[] }> = []
+    const events: Array<{ at: string; kind: 'approved' | 'declined' | 'taken-back'; recordings: readonly string[]; declaration?: string }> = []
     for (const q of data.browserSkillRequests.decidedOf(member.userId, [...held.keys()])) {
       const recordings = held.get(q.draftId) ?? []
-      events.push({ at: q.decidedAt ?? '', kind: q.state === 'declined' ? 'declined' : 'approved', recordings })
+      events.push(q.state === 'declined' ? { at: q.decidedAt ?? '', kind: 'declined', recordings } : { at: q.decidedAt ?? '', kind: 'approved', recordings, declaration: q.declaration })
       const back = q.state === 'approved' ? data.browserSkills.latest(browserSkillPathOf(null, q.name))?.revokedAt ?? null : null
       if (back !== null) events.push({ at: back, kind: 'taken-back', recordings })
     }
     // Stable: equal times keep the order above (a decision before its own take-back).
     events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     for (const rec of mine) {
-      const last = events.filter(e => e.recordings.includes(rec)).at(-1)
+      const own = events.filter(e => e.recordings.includes(rec))
+      const last = own.at(-1)
       if (last?.kind === 'declined') return refuse('conflict', W.declined, { code: 'BROWSER_SKILL_DRAFT_DECLINED' })
       if (last?.kind === 'taken-back') return refuse('conflict', W.revoked, { code: 'BROWSER_SKILL_DRAFT_REVOKED' })
+      // An approval after a decline or take-back frees the recording only for a draft within what was approved (the
+      // request keeps its declaration): a write the admin declined and that was removed to be approved stays out.
+      if (last && own.slice(0, -1).some(e => e.kind !== 'approved') && !withinApproved(r.declaration, last.declaration)) {
+        return refuse('conflict', W.declined, { code: 'BROWSER_SKILL_DRAFT_DECLINED' })
+      }
     }
     return null
   }
