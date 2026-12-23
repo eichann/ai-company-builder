@@ -458,7 +458,7 @@ export function aiStartedOf(userId: string, change: RecordChange, def: TypeDefin
  * Where the AI's turn of each of the member's unread `ai_started` notices stands: `over` once a later entry of the record
  * left that state (the turn's end); `changed` when an entry of the turn changed a field or an `ai_changed` of it came;
  * `waitingOn` — who is to approve (ids, once each) the 承認のお願い about this record made since the start and still
- * pending: what the AI prepared but has not written (an unattended run's writes wait for a person). Over with nothing
+ * pending, up to the turn's end: what the AI prepared but has not written (an unattended run's writes wait for a person). Over with nothing
  * changed and nothing waiting reads 「読みました。直す所はありませんでした」; something waiting says what waits and for whom.
  * Only notices whose turn is over or that have something waiting are listed. Reads each record's ledger once, through
  * `ledgerOf` (shared by one list).
@@ -472,7 +472,7 @@ export interface AiTurnSoFar {
 }
 
 export function aiTurnsOf(
-  rows: readonly NotificationRow[], ledgerOf: (recordId: string) => LedgerEntry[], waitingOf: (recordId: string, since: string) => string[],
+  rows: readonly NotificationRow[], ledgerOf: (recordId: string) => LedgerEntry[], waitingOf: (recordId: string, since: string, until: string | null) => string[],
 ): Map<string, AiTurnSoFar> {
   const turns = new Map<string, AiTurnSoFar>()
   for (const r of rows) {
@@ -482,7 +482,7 @@ export function aiTurnsOf(
     if (!start || start.toState === null) continue
     const end = ledger.find(e => e.version > r.recordVersion && e.fromState === start.toState && e.toState !== start.toState)
     const last = end?.version ?? Infinity
-    const waitingOn = waitingOf(r.recordId, start.at)
+    const waitingOn = waitingOf(r.recordId, start.at, end?.at ?? null)
     if (!end && waitingOn.length === 0) continue
     const turn = ledger.filter(e => e.version > r.recordVersion && e.version <= last)
     const fieldsChanged = turn.some(e => e.changes.some(c => c.field !== 'state'))
@@ -1187,14 +1187,15 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const ledgerOf = (recordId: string) => { let l = ledgers.get(recordId); if (!l) { l = handle.records.ledger(recordId); ledgers.set(recordId, l) } return l }
       const places = new Map<string, string | null>()
       const placeOf = (pluginId: string) => { if (!places.has(pluginId)) places.set(pluginId, deps.outsideLabelOf?.(member.companyId, pluginId) ?? null); return places.get(pluginId) ?? null }
-      // The 承認のお願い about a record made since `since` and still pending, that this member may read: their approvers.
-      const waitingOf = (recordId: string, since: string): string[] => {
+      // The 承認のお願い about a record made between `since` and `until` (the turn's end, if over) and still pending, that
+      // this member may read: their approvers.
+      const waitingOf = (recordId: string, since: string, until: string | null): string[] => {
         const ids = handle.records.linksTo([recordId]).filter(l => l.name === 'bundle').map(l => l.sourceId)
         if (ids.length === 0) return []
         const pending = new Map(handle.records.states(ids).filter(st => st.state === 'pending').map(st => [st.recordId, st]))
         const out: string[] = []
         for (const a of handle.records.byIds([...pending.keys()])) {
-          if (a.type !== 'approval' || a.removedAt !== null || a.createdAt < since || !reader.record(a)) continue
+          if (a.type !== 'approval' || a.removedAt !== null || a.createdAt < since || (until !== null && a.createdAt > until) || !reader.record(a)) continue
           let approver: string | null
           try { approver = str((JSON.parse(pending.get(a.id)!.fields) as Record<string, LedgerValue>).assignee) } catch { approver = null }
           if (approver && !out.includes(approver)) out.push(approver)

@@ -114,6 +114,9 @@ test('the AI band never says 「反映しました」 for what only waits: a pen
   const both = aiOnRecord('deal-1', [run('done')], [human, moved, entry(3, 'ai', '2026-12-24T02:01:00Z', ['amount'])], undefined, people, [approval('ap-1', 'u-abe', '2026-12-24T02:00:00Z')], 'u-abe')?.done
   assert.deepEqual([both?.prepared, both?.waitsFor], [undefined, 'あなた'])
   // An approval from before the AI's changes, or one already decided, is not what it prepared.
+  // A person's press started the turn and the AI's first change on the record is its finish, after the request it made.
+  const pressed = aiOnRecord('deal-1', [run('done')], [human, entry(2, 'ai', '2026-12-24T03:00:00Z', ['state'])], undefined, people, [approval('ap-3', 'u-kashiwagi', '2026-12-24T02:30:00Z')], 'u-abe')?.done
+  assert.deepEqual([pressed?.prepared, pressed?.waitsFor], [true, '柏木さん'])
   for (const a of [approval('ap-0', 'u-kashiwagi', '2026-12-24T00:30:00Z'), approval('ap-2', 'u-kashiwagi', '2026-12-24T02:00:00Z', 'approved')]) {
     const d = aiOnRecord('deal-1', [run('done')], [human, moved], undefined, people, [a], 'u-abe')?.done
     assert.deepEqual([d?.prepared, d?.waitsFor], [undefined, undefined])

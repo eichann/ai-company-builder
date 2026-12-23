@@ -387,7 +387,7 @@ function viewersOf(a: Answer, recordId: string): { viewers?: ViewersLabel } {
 /**
  * The AI on a record (plan I.4): a run of it the AI holds or may pick up now is 「反映しています」;
  * otherwise, when the newest change is the AI's, what it did. Nothing about the run's contents.
- * The 承認のお願い about it (`linked`) made since the AI's latest changes began and still pending are what it prepared
+ * The 承認のお願い about it (`linked`) made since the last change before the AI's latest ones and still pending are what it prepared
  * but did not write: `waitsFor` names who checks them, and `prepared` says nothing of its own was written — the
  * band never says 「反映しました」 for what waits.
  */
@@ -401,9 +401,11 @@ export function aiOnRecord(
   const newest = shown[0]
   if (working || newest?.actorKind !== 'ai') return { working, done: null }
   const done: NonNullable<NonNullable<RecordCardView['ai']>['done']> = { at: newest.at, text: historyLines([newest], def, people)[0].text.replace(/^AI：/, '') }
-  // The AI's latest changes: the newest ones in a row that are the AI's.
-  const turn = shown.slice(0, (i => (i < 0 ? shown.length : i))(shown.findIndex(e => e.actorKind !== 'ai')))
-  const since = turn[turn.length - 1].at
+  // The AI's latest changes: the newest ones in a row that are the AI's, since the last change of someone else (a
+  // person's press may have started the turn; a 承認のお願い it made leaves no entry here).
+  const others = shown.findIndex(e => e.actorKind !== 'ai')
+  const turn = others < 0 ? shown : shown.slice(0, others)
+  const since = others < 0 ? '' : shown[others].at
   const approvers: string[] = []
   for (const a of linked) {
     const by = typeof a.fields.assignee === 'string' ? a.fields.assignee : ''

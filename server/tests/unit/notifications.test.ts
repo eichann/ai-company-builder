@@ -889,10 +889,13 @@ actions:
     expect(writer.transition('a', { recordId: first.id, action: 'approve', expectedVersion: 1, to: 'approved', actor: { id: 'u-bob', kind: 'human', source: null }, notify: [] }).ok).toBe(true)
     expect(ofKind('u-alice', 'ai_started')[0]).not.toMatchObject({ text: expect.stringContaining('待っています') })
     // A turn that changed a field and left a change for her own check: both, her own as あなた.
+    nowMs += 60_000
     ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 3 }))
     ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'set_amount', { expectedVersion: 4, args: { amount: 1800000 } }))
     ask('u-alice')
     ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 5 }))
     expect(ofKind('u-alice', 'ai_started').find(n => n.version === 4)).toMatchObject({ text: 'AI が「みなと商事」に反映しました。ほかの変更は、あなたの確かめを待っています' })
+    // A later turn's request is never the earlier, ended turn's.
+    expect(ofKind('u-alice', 'ai_started').find(n => n.version === 2)).not.toMatchObject({ text: expect.stringContaining('待っています') })
   })
 })
