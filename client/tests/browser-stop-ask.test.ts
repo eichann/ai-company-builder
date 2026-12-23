@@ -163,7 +163,7 @@ test('need-login asks for the window; any other stop asks nothing, its question 
 test('a window on a company account screen (「ログインの時に移る先」) never gets the AI: the card asks for the login; refused otherwise, it asks nothing', async () => {
   const on = workWorld([], null, true)
   await on.work()
-  assert.deepEqual(on.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login' })
+  assert.deepEqual(on.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login', resume: true })
   const off = workWorld([], null, false)
   await off.work()
   assert.equal(off.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
