@@ -64,6 +64,8 @@ const LATER_TABLES = [
   'agent_browser_history',
   // agent-browser.md "A domain's parts and login helpers" (redesign step ②): each registered domain's 詳しい設定.
   'agent_browser_site_parts',
+  // 「外部の読み込み先」 a registered domain's pages tried to load and a member's window refused, for an admin to decide.
+  'browser_blocked_hosts',
   // agent-browser.md "Plans, executions, permits and locks": plans, executions, reports, target locks, type grants.
   'browser_plans',
   'browser_executions',
@@ -79,6 +81,7 @@ const LATER_TABLES = [
   'browser_line_locks',
   'browser_line_grants',
   'browser_site_grants',
+  'browser_site_grant_history',
   'browser_shape_notices',
   'browser_shape_report_counts',
   // agent-browser.md "This PC's registration": PC registrations, their history, each plan's PC.
@@ -114,6 +117,8 @@ const LATER_TABLES = [
   'browser_frame_presses',
   // 申請の1回の土台 (shared/core/browser-request.ts): one application as one operation.
   'browser_requests',
+  'browser_request_writes',
+  'browser_request_cards',
   // private-folders.md "Access removed: holding tickets": who stopped reading which private folder.
   'holding_tickets',
   // private-folders.md "Holding: the member's upload": what members handed over with their tickets.
@@ -176,6 +181,10 @@ const LATER_TABLES = [
   // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts).
   'sheet_destinations',
   'sheet_copies',
+  // 「OK を省く」 (services/ok-waivers.ts): the waivers given, the writes through them, who declined.
+  'ok_waivers',
+  'ok_waiver_uses',
+  'ok_waiver_declines',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [

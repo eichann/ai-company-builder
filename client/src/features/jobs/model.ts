@@ -1,13 +1,15 @@
 // 「自動の仕事」 in the app: what a message says after the member's act, from the job as the server answers
 // after it (it may still not run: paused, the company's stop; a PC job runs only while the app is open).
+import type { WorkSwitchState } from '../../../../shared/core/work-switches'
+import { WORK_SWITCH_NAMES } from '../../../shared/work-switches'
 import { isSetWatchDefinition, setWatchOffer, type MyJob, type MyJobOccurrence, type MyOutsideWork } from '../../../shared/jobs'
 import { SET_WATCH_READ_SKILLS_MAX, jobProposalStateLine, jobProposalStateWord, type SetWatchChoice, type SetWatchSkill } from '../../../shared/job-proposals'
 import type { JobProposalView } from '../../../../shared/types/job-proposals'
 import { JOB_SET_WATCH_OPENED, isAutoJob, isCloudJob, isRecordTrigger, isSetTrigger, type JobDefinition, type JobSetTrigger } from '../../../../shared/core/jobs'
 import {
-  JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, jobCloudGrantLines, jobCloudLines, SET_WATCH_SEEN_NOTE, jobCheckText, jobGrantLines, jobMadeBeforeText, jobMissedText, jobOccurrenceText, jobOperationKindText,
+  JOB_EVENT_NOTE, SET_WATCH_NOT_RUN_NOTE, jobCloudGrantLines, jobCloudLines, SET_WATCH_SEEN_NOTE, jobCheckText, jobGrantLines, jobStepLines, jobMadeBeforeText, jobMissedText, jobOccurrenceText, jobOperationKindText,
   jobPlacementText, jobRetryBlockText, jobRunText, jobRunsText, jobSetTriggerText, jobSlotText, jobTriggerText, setWatchConditionLines, setWatchGrantLines,
-  setWatchJudgementText, setWatchMissedText, setWatchReadSkillsText, setWatchReasonLabels,
+  setWatchJudgementText, setWatchMissedText, setWatchReadSkillsText, setWatchReasonLabels, setWatchSummaryLines,
 } from '../../../../shared/core/job-words'
 
 export const runsLine = (job: MyJob) => `いまは「${jobRunsText(job.waiting, job.pausedReason, job.placement)}」です。`
@@ -27,9 +29,21 @@ export function placeLine(job: MyJob): string | null {
   return `できたものを置く先：${d.label}${d.name ? `「${d.name}」` : ''}${when}`
 }
 
-/** After 受け取る: what will really happen. */
-export function acceptedText(after: MyJob | null): string {
+/** A job that starts on this PC waits for the member's 「AI が自動で進める」 (client/electron/features/ai-turns/claims.ts). */
+export const startsOnThisPc = (job: MyJob) => job.placement === 'a' || job.placement === 'auto'
+
+/**
+ * After 受け取る: what will really happen. `autoRun`: the member's 「AI が自動で進める」 as read just after (null = not read:
+ * the condition is said, not judged). Off, a job starting on this PC does not run, and that is said — with the press that
+ * turns it on when the company allows it.
+ */
+export function acceptedText(after: MyJob | null, autoRun: WorkSwitchState | null = null): string {
   if (!after) return '受け取りました。'
+  if (after.waiting === null && startsOnThisPc(after) && autoRun && !autoRun.on) {
+    return autoRun.allowed
+      ? `受け取りました。ただ、いまは「${WORK_SWITCH_NAMES.autoRun}」が切れているため動きません。［自動で進めるを入れる］を押すと、次の回から動きます。`
+      : `受け取りました。ただ、会社の設定で「${WORK_SWITCH_NAMES.autoRun}」が止まっているため、いまは動きません。管理者に相談してください。`
+  }
   if (after.waiting === null && after.placement === 'a') return '受け取りました。次の回から、このアプリが開いていて「自動で進める」が入っているときに動きます。'
   if (after.waiting === null && after.placement === 'auto') return '受け取りました。次の回から、この PC で始め、PC が使えなくなったらあなたのクラウドの実行係が続きを進めます。'
   if (after.waiting === null && after.placement === 'cloud') return '受け取りました。次の回から、夜のあいだにあなたのクラウドの実行係が動かします（PC を閉じていても動きます）。'
@@ -100,6 +114,19 @@ export function proposalRows(proposals: readonly JobProposalView[], jobs: readon
  * by line — the trigger, for a set watch the records it takes and never takes, when it does not run, the Skills it reads and
  * the reasons it judges by, what runs, on whose rights, the grant, the wait and who sees its occurrences.
  */
+/**
+ * The few lines 受け取る says first, the rest behind ［くわしく］ (owner FB #37; UX check 12-23 ★4): a set watch's three, a
+ * business plugin's timed step's three (when, what, what leaves); none for any other job (every line is shown).
+ */
+export function acceptSummaryLines(d: JobDefinition): string[] {
+  const set = setWatchSummaryLines(d, 'responsible')
+  if (set.length > 0) return set
+  if (d.run.kind !== 'plugin_step') return []
+  // One line per job, as the card in 受け箱 says it (「自動の仕事」 words of 2026-12-23): when, what, and what leaves.
+  const outside = d.run.tools.includes('outbound_draft') ? 'メールは下書きまでで、送るのは人です。' : '外部へ送信することはありません。'
+  return [`${jobTriggerText(d.trigger)}：業務の手順を、あなたの PC の AI が進めます。${outside}`]
+}
+
 export function acceptanceLines(d: JobDefinition): string[] {
   const rights = `だれの権限で：あなた（動く場所：${jobPlacementText(d.placement)}）`
   const check = jobCheckText(d.check)
@@ -126,8 +153,10 @@ export function acceptanceLines(d: JobDefinition): string[] {
     `すること：${jobRunText(d.run, d.placement)}`,
     ...(check ? [check] : []),
     rights,
-    // A job allowed to run in the cloud (schema 6): where, whose subscription, what it reads, its limits, how it stops.
-    ...(isCloudJob(d) || isAutoJob(d) ? [...jobCloudLines(d), ...jobCloudGrantLines(d.grant)] : jobGrantLines(d.grant, d.trigger)),
+    // A job allowed to run in the cloud (schema 6): where, whose subscription, what it reads, its limits, how it stops. A
+    // business plugin's step started by `when:` (schema 7): what its step lets it do (its grant is empty).
+    ...(d.run.kind === 'plugin_step' ? jobStepLines(d.run, d.grant.limits)
+      : isCloudJob(d) || isAutoJob(d) ? [...jobCloudLines(d), ...jobCloudGrantLines(d.grant)] : jobGrantLines(d.grant, d.trigger)),
     jobMissedText(d.missed, d.trigger),
   ]
 }

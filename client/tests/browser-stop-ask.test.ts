@@ -138,8 +138,10 @@ test('an operator that put its question in its stop reason (as every one did bef
 test('need-login asks for the window; any other stop asks nothing, its question dropped', async () => {
   const login = workWorld([step({ do: 'stop', why: 'need-login', unread: [], question: QUESTION })], null)
   const loginSaid = await login.work()
-  assert.deepEqual(login.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login' })
+  // A preview wrote nothing: the card goes on after the login (design memo 「ログインで止まったら続きから」 12-23).
+  assert.deepEqual(login.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login', resume: true })
   assert.equal(loginSaid.words.includes(WW.askedFooter), false)
+  assert.equal(loginSaid.words.includes(WW.loginFooter), true)
   for (const why of ['blocked', 'not-found']) {
     const w = workWorld([step({ do: 'stop', why, unread: [], question: QUESTION, reason: REASON })], null)
     const said = await w.work()
@@ -238,12 +240,12 @@ test('after the run held a write, the card shows the question without its answer
   assert.deepEqual(readBrowserStopNext({ kind: 'question', question: QUESTION }), { kind: 'question', question: QUESTION })
 })
 
-test('the buttons\' words: fixed words and the card\'s id only — never the operator\'s question (agent-browser.md "The stopped card\'s answer")', () => {
-  const CARD = `bo_${'a'.repeat(32)}`
-  const go = stopAnswerMessage('proceed', CARD)
-  assert.ok(go.includes(CARD) && go.includes('decision'), go)
+test('the buttons\' words: fixed plain words only — no card number, no tool word, never the operator\'s question (the member\'s own bubble)', () => {
+  const go = stopAnswerMessage('proceed')
+  assert.equal(/bo_|bf_|decision/.test(go), false, go)
+  assert.match(go, /［そのまま進める］を押しました/)
   assert.equal(go.includes(QUESTION), false)
-  const stop = stopAnswerMessage('cancel', CARD)
+  const stop = stopAnswerMessage('cancel')
   assert.equal(stop.includes(QUESTION), false)
   assert.match(stop, /やめます/)
 })

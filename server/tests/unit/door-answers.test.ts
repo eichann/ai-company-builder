@@ -75,6 +75,11 @@ function world() {
     // The grant can end right after a check of it (before the next await resolves): only a check with no await
     // between it and the read sees that.
     listedNow: () => { const now = state.listed; if (state.endGrantAfterCheck) queueMicrotask(() => { state.listed = false }); return now },
+    // Sealing as plain text that says to whom it was given (adapters/sealed-text.ts is the real one, tested on its own).
+    cursors: {
+      seal: (plain, context) => `${plain}@${context.split('\n').join('/')}`,
+      open: (sealed, context) => (sealed.endsWith(`@${context.split('\n').join('/')}`) ? sealed.slice(0, sealed.lastIndexOf('@')) : null),
+    },
     shelf: { find: (_c: string, _p: string, v: string) => (state.shelved ? { pkg: { manifest: manifest(v) } } : null) } as never,
     records: {
       query: (_m, body) => {
@@ -92,6 +97,12 @@ function world() {
         const b = body as { type: string; fields?: Record<string, { in?: string[] }> }
         const rows = [...records.values()].filter(r => r.type === b.type && Object.entries(b.fields ?? {}).every(([f, c]) => !c.in || c.in.includes(String(r.fields[f]))))
         return { ok: true, value: { records: rows, complete: true } }
+      },
+      // The ledger's numbers: 7 now; after 3, the two deals (the core's reading of the ledger is tested on the real one).
+      changesAfter: (_m, type, afterSeq) => {
+        fresh('changes')
+        if (afterSeq === null) return { ok: true, value: { records: [], cursor: 7, more: false } }
+        return { ok: true, value: { records: [...records.values()].filter(r => r.type === type), cursor: 7, more: afterSeq < 3 } }
       },
       typeOf: (_m, type) => (fresh('type'), type === 'deal' ? DEAL : type === 'task' ? TASK : type === 'memo' ? MEMO : null),
     },
@@ -164,13 +175,17 @@ function world() {
         op('op1', 'u-me', { stage: 'a' }, 'applied', 1, { actorKind: 'ai' }),
       ] } } as never
     },
+    // The record's company spreadsheets (services/sheet-copies.ts `statusOf`): asked only after the record was found readable.
+    sheetStatus: (_co, pluginId, recordId) => (fresh('sheets'), [{ label: `係数表（${pluginId}・${recordId}）`, status: 'behind' as const }]),
     // Version 3's entry is hidden from this reader (a link into another member's .personal/, say).
     // Its 経緯's entries as the reader is shown them (values of a field the screen is not handed among them).
     shownEntries: (m, recordId) => (fresh('ledger'), readable(m, recordId) ? new Map([
       // A source the screen may open (a deal), one of a type it is not given (a memo), one it cannot read.
-      [1, { note: '会議で決まったため', changes: [{ field: 'stage', before: null, after: 'a' }], from: ['deal-000002', 'memo-000001', 'meeting-000001'] }],
+      [1, { note: '会議で決まったため', changes: [{ field: 'stage', before: null, after: 'a' }], from: ['deal-000002', 'memo-000001', 'meeting-000001'], at: '2026-12-20T01:00:00.000Z', action: 'set_stage', actorId: 'u-me', cause: 'plugin' as const, whole: true }],
       // Its reason may speak of the field the screen is not handed.
-      [2, { note: '内緒の欄が x になったため', changes: [{ field: 'secret', before: 'ひみつ', after: 'x' }, { field: 'score', before: 1, after: 3 }, { field: 'place.folder', before: '', after: '人事/内緒' }], from: [] }],
+      [2, { note: '内緒の欄が x になったため', changes: [{ field: 'secret', before: 'ひみつ', after: 'x' }, { field: 'score', before: 1, after: 3 }, { field: 'place.folder', before: '', after: '人事/内緒' }], from: [], at: '2026-12-20T02:00:00.000Z', action: 'set_secret', actorId: 'x-gone', cause: 'ai' as const, whole: true }],
+      // Only a field the screen is not handed and the title line: not told at all.
+      [4, { note: '題名を直した', changes: [{ field: 'secret', before: 'x', after: 'y' }, { field: 'record.title', before: '旧', after: '新（内緒の名前）' }], from: [], at: '2026-12-20T04:00:00.000Z', action: 'rename', actorId: 'u-me', cause: 'person' as const, whole: true }],
     ]) : null),
     // The requests about a record the member reads (services/approvals.ts `onRecord`): one decided, one waiting.
     approvalsOn: (m, pluginId, operations, recordId) => {
@@ -192,7 +207,7 @@ function world() {
       stop: (_m, id) => { log.push(`works.stop ${id}`); return { ok: true, value: { id, state: 'stopped' } } },
     },
   }
-  return { door: createOperationsDoor(deps), me, state, log }
+  return { door: createOperationsDoor(deps), me, state, log, records }
 }
 
 type Call = { via: 'bridge'; version?: string; op: string; args: Record<string, unknown>; before?: (s: ReturnType<typeof world>['state']) => void } | { via: 'phone'; op: string; args: unknown; before?: (s: ReturnType<typeof world>['state']) => void }
@@ -241,6 +256,18 @@ const CALLS: Record<string, Call> = {
   'history of a record of another type': { via: 'bridge', version: '1.1.0', op: 'records.history', args: { recordId: 'memo-000001' } },
   'history of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.history', args: { recordId: 'deal-000009' } },
   'history on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'records.history', args: { recordId: 'deal-000001' } },
+  'trail of a handed record': { via: 'bridge', version: '1.1.0', op: 'records.trail', args: { recordId: 'deal-000001' } },
+  'trail of a record of another type': { via: 'bridge', version: '1.1.0', op: 'records.trail', args: { recordId: 'memo-000001' } },
+  'trail of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.trail', args: { recordId: 'deal-000009' } },
+  'changes, first call (only where to start)': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal' } },
+  'changes since a cursor': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '3@co/p/u-me/deal' } },
+  'changes, more left': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '1@co/p/u-me/deal' } },
+  'changes of a type not handed': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'memo', cursor: '3@co/p/u-me/memo' } },
+  'changes with a cursor given for another type': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'task', cursor: '3@co/p/u-me/deal' } },
+  'changes with a cursor given to another person': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '3@co/p/u-other/deal' } },
+  'changes with a cursor not sealed': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '3' } },
+  'changes with a cursor not given by the server': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '2026-12-19T00:00:00.000Z~' } },
+  'changes on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'changes.since', args: { type: 'deal', cursor: '3@co/p/u-me/deal' } },
   'linked, held to the handed types (no file, no field)': { via: 'bridge', version: '1.1.0', op: 'records.linked', args: { recordId: 'deal-000001' } },
   'linked, only the plugin types (no file, no field)': { via: 'bridge', version: '1.2.0', op: 'records.linked', args: { recordId: 'deal-000001' } },
   'linked of a record of another type': { via: 'bridge', version: '1.2.0', op: 'records.linked', args: { recordId: 'memo-000001' } },
@@ -333,3 +360,4 @@ describe('決まりの断りは、画面に渡した欄の決まりだけを言�
     expect(await call('records.act', { recordId: 'deal-000001', action: 'rule', expectedVersion: 1 }, '0.9.0')).toEqual(RULES_BROKEN)
   })
 })
+

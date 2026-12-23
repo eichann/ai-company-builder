@@ -16,7 +16,8 @@
  *   POST /job-run-claims               the responsible person's app claims one { occurrenceId, deviceId, conversationId }
  *                                      (the run core of services/ai-runs.ts; `/job-run-claims`, not `/jobs/…`: its own segment)
  *   POST /jobs/:jobId/occurrences/:occurrenceId/retry                      owner/admin: 「もう一度」 (B PR 5b, services/job-retry.ts);
- *                                                                           since 4b-1 also an event PC occurrence's responsible person (D11)
+ *                                                                           since 4b-1 also an event PC occurrence's responsible person (D11),
+ *                                                                           and a PC time occurrence's that their PC never took (［いま動かす］)
  *   POST /jobs/:jobId/occurrences/:occurrenceId/operations/:key/reconcile  owner/admin { done }: its run's unknown outside result;
  *                                                                           since 4b-1 also the pinned responsible person of an event PC occurrence
  *   GET  /me/job-occurrences           the event PC occurrences the caller ran as responsible person (4b-1, D11)
@@ -65,6 +66,14 @@ const refusal: typeof respondRefusal = (c, r) => {
 jobsRoute.get('/jobs', companyMember, async (c) => {
   const result = jobs.list(c.var.member, reads(c))
   if (!result.ok) return refusal(c, result)
+  return c.json({ success: true, data: result.value })
+})
+
+// 「自動の仕事」 with each one's 準備の答え (design memo 12-23 §4): read only, uncached.
+jobsRoute.get('/automations', companyMember, async (c) => {
+  const result = jobs.automations(c.var.member)
+  if (!result.ok) return refusal(c, result)
+  c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: result.value })
 })
 

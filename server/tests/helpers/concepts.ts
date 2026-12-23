@@ -50,7 +50,7 @@ export const CONCEPTS: readonly Concept[] = [
   },
   // ── 記録 ──
   {
-    id: 'records', label: '記録', area: 'records', ops: ['records'],
+    id: 'records', label: '記録', area: 'records', ops: ['records', 'changes'],
     definition: '会社の型に沿った1件（案件・やること・承認のお願い…）。書くのは record-engine。',
     tables: ['records', 'record_state', 'record_links', 'record_ledger', 'record_ledger_seq', 'record_settings', 'record_types',
       'record_viewers', 'record_viewer_sets', 'record_audiences', 'record_audience_subjects', 'record_index_heads',
@@ -89,6 +89,14 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'approved-content', label: '承認した中身', area: 'approvals', tables: ['fixed_payloads'],
     definition: '承認した版の本文と指紋。送る直前にもう一度確かめる（#1296）。',
     differsFrom: { compute: '承認した版から変わっていないことを守る。業務の関数の確かめは「計算の答えが同じ」こと。' },
+  },
+  {
+    id: 'ok-waivers', label: 'OK を省く', area: 'records', tables: ['ok_waivers', 'ok_waiver_uses', 'ok_waiver_declines'],
+    definition: '型の決まりの OK を出す人が、決めた範囲の中だけ OK なしで決まるようにしたこと（足すだけ・終わるだけ）と、それで決まった書き込み。',
+    differsFrom: {
+      approvals: '承認のお願いは1件ずつ人が押す。OK を省くのは、押す人が前もって範囲を決め、その中の書き込みに承認のお願いを作らない。',
+      works: '「任せた仕事」は AI への頼みごと。OK を省くのは人の承認の手間を減らす決め。',
+    },
   },
   // ── メール ──
   {
@@ -215,11 +223,11 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'browser', label: 'ブラウザ操作', area: 'browser', definition: '登録した PC のブラウザで行う操作の計画・線・枠・実行と、その許可。',
     tables: ['browser_devices', 'browser_device_history', 'browser_plan_devices', 'browser_plans', 'browser_executions', 'browser_execution_reports',
       'browser_target_locks', 'browser_type_grants', 'browser_line_plans', 'browser_line_executions', 'browser_execution_steps', 'browser_line_grants',
-      'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
+      'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_site_grant_history', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
       'browser_frame_runs', 'browser_frame_promises', 'browser_frame_promise_adds', 'browser_frame_made', 'browser_frame_writes',
-      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_frame_trials', 'browser_frame_trial_results', 'browser_requests', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
+      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_frame_trials', 'browser_frame_trial_results', 'browser_requests', 'browser_request_writes', 'browser_request_cards', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
       'browser_recordings', 'browser_skill_drafts', 'browser_skill_approvals', 'agent_browser_settings', 'agent_browser_overrides',
-      'agent_browser_history', 'agent_browser_site_parts'],
+      'agent_browser_history', 'agent_browser_site_parts', 'browser_blocked_hosts'],
     differsFrom: { 'ai-runs': '単発・線・枠の3系列が、許可の期限と「結果が分からない」の確認を別々に持つ（棚卸し 2-6）。' },
   },
   // ── 業務の操作の口 ──
@@ -243,8 +251,8 @@ export const CONCEPTS: readonly Concept[] = [
   // ── 予定（まだ表も操作もない） ──
   {
     id: 'run-events', label: '実行のできごと（画面向け）', area: null, tables: [],
-    definition: '実行の様子を画面へ伝える契約（尋ねる・確かめる・見せる・成果物・終わり、#1368）。runs.* が入る時に持ち主を決める。',
-    differsFrom: { 'ai-runs': 'finished で実行は終わり。ai_run_events の finished とは意味が違う（棚卸し 2-5）。' },
+    definition: '実行の様子を画面へ伝える契約（尋ねる・確かめる・見せる・成果物・終わり、#1368。AIへの相談の道具の結果と、画面がいま見せている物も運ぶ）。runs.* が入る時に持ち主を決める。',
+    differsFrom: { 'ai-runs': '実行の居場所を表す種類（run_started・run_stopped・run_resumed・run_done・run_failed）は、ai_runs の今の状態から作る。ai_run_events の finished からは作らない（棚卸し 2-5）。' },
   },
   {
     id: 'deliverables', label: '成果物', area: null, tables: [],

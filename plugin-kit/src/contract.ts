@@ -22,7 +22,7 @@ export { PLUGIN_STEP_TOOLS, PLUGIN_BRIDGE_VERSIONS } from '../../shared/core/plu
 export { handedTypes, HAND_ENTRANCES, CREATE_PLACES } from '../../shared/core/plugin-hands-declaration'
 export type { HandedType, HandedCreate, PluginHands } from '../../shared/core/plugin-hands-declaration'
 export { aiTurnStates, viaOf, reachOf, reaches, callOf, VIA_READING, isMoneyField, RECORD_TITLE_ARG, actionWho, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, normalizeRecordTitle, setsRecordTitle, implementsInterface, parseTagsValue } from '../../shared/core/record-types'
-export { RECORD_TITLE_CHANGE, type LedgerEntry } from '../../shared/core/record-ledger'
+export { RECORD_TITLE_CHANGE, ledgerCause, type LedgerEntry } from '../../shared/core/record-ledger'
 export { countRows, sumRows } from '../../shared/core/record-aggregates'
 export { parseRecordQuery, queryProblem } from '../../shared/core/record-query'
 export { checkValue, notOnCreate, NOTE_MAX } from '../../shared/core/record-values'
@@ -51,6 +51,8 @@ export { APP_UI_VERSION, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from 
 export type { PluginBridgeAnswer, BridgeCall } from '../../client/shared/plugin-bridge-ops'
 export { pluginFrameCsp, bridgeHello, parseBridgeMessage, BRIDGE_HELLO_TYPE } from '../../client/shared/plugin-bridge'
 export type { BridgeFrameContext } from '../../client/shared/plugin-bridge'
+// What the app passes from the consultation's AI to a screen: the demo shows only that.
+export { MARKS_SHAPE, readMarkInput } from '../../client/shared/screen-events'
 export { parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStepFirstMessage, pluginStepToolAccess } from '../../client/shared/ai-turn-steps/plugin'
 export type { PluginStepToolAccess, QueuedPluginStep } from '../../client/shared/ai-turn-steps/plugin'
 export type { PluginAiOperation, PluginAiTools } from '../../shared/types/plugins'
@@ -68,3 +70,5 @@ export {
   RUN_EVENTS_VERSION, RUN_EVENT_KINDS, RUN_EVENT_ENVELOPE, RUN_OPS, CONFIRM_ACTIONS, mayWrite, parseRunEvent, parseRunOpArgs, runEventForScreen, runEventKindSpec, runEventKindsFor, runEventsContract, runEventsProblems,
 } from '../../shared/core/run-events'
 export type { RunEvent, RunEventKind, RunEventOf, RunEventKindSpec, RunEventWriter, ParsedRunEvent, RunOp } from '../../shared/core/run-events'
+/** A value as the record engine keeps it (the demo's outside window reads the practice company's writes in it). */
+export type { LedgerValue } from '../../shared/core/record-ledger'

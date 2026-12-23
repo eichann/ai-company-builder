@@ -4,7 +4,8 @@
  * the setting, its level (deleting when a target deletes), the people, the PC and its Skill's approval with every target;
  * a connector's key goes through 「API キー」 first; every company step is an owner's or an admin's. When the steps say which
  * browser procedures they use (`browser_skills`), the Skills given are exactly those, each approval says its steps, and a
- * Skill name given twice is refused (the company could not tell them apart).
+ * Skill name given twice is refused (the company could not tell them apart). Last, the person who uses each real procedure
+ * asks for its 事前テスト (run up to its first write, nothing sent); a sample site's never.
  */
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
@@ -32,7 +33,12 @@ test('a real site: setting, level, people, PC and the Skill\'s approval, all an 
   const approvals = r.items.filter(i => /Skill の承認/.test(i.what))
   assert.deepEqual(approvals.map(a => [a.who, a.details.length]), [['オーナーか管理者', 1], ['オーナーか管理者', 1]])
   assert.match(approvals[0].what, /Skill「ringi」/)
+  // The FDE's (an owner's or admin's) own push is the approval: nothing more to press then; only someone else's push waits.
+  assert.match(approvals[0].what, /オーナーか管理者が会社のフォルダに入れると、その時点で承認されます.*ほかの人が入れたときだけ/)
   assert.ok(lines.some(l => /^オーナーか管理者\|つなぎ先「crm-hub」.*「API キー」/.test(l)))
+  // The last check, after the approvals: the person who uses it runs each procedure up to its first write, nothing sent.
+  const trial = lines.findIndex(l => /^使う人\|承認のあと、相談の AI に「Skill「ringi」「credit」を事前テストして」.*サイトには何も送りません/.test(l))
+  assert.ok(trial > Math.max(...lines.map((l, i) => (/Skill の承認/.test(l) ? i : -1))), lines.join('\n'))
 })
 
 test('a sample site or connector is never offered for production: record or replace first', () => {
@@ -41,7 +47,7 @@ test('a sample site or connector is never offered for production: record or repl
   assert.ok(r.ok)
   const lines = whats(r)
   assert.equal(lines.some(l => /acb-twin/.test(l)), false)
-  assert.equal(lines.some(l => /Skill の承認/.test(l)), false)
+  assert.equal(lines.some(l => /Skill の承認|事前テスト/.test(l)), false)
   assert.ok(lines.some(l => /^FDE と業務を知っている人\|見本のサイト.*本物のサイトで1回記録/.test(l)))
   assert.ok(lines.some(l => /^FDE と業務を知っている人\|つなぎ先「sample-hub」はキットの見本/.test(l)))
   assert.equal(lines.some(l => /API キー/.test(l)), false)
@@ -66,7 +72,7 @@ test('a step started by a time: an owner or an admin names who runs it, and that
   assert.ok(r.ok, r.ok ? '' : r.problems.join())
   const lines = whats(r)
   assert.ok(lines.some(l => /^オーナーか管理者\|「プラグイン」の.*自動の仕事「朝の確かめ」（毎日 08:00）を動かす人を1人選びます/.test(l)), lines.join('\n'))
-  assert.ok(lines.some(l => /^使う人\|選ばれた人が、ACB の「自分の自動の仕事」で手順「朝の確かめ」を受け取ります/.test(l)))
+  assert.ok(lines.some(l => /^使う人\|選ばれた人が、ACB の「自分の自動の仕事」で手順「朝の確かめ」を引き受けます/.test(l)))
   // A step started by a record's state needs neither.
   assert.equal(whats(goLiveList(MANIFEST, [])).some(l => /自動の仕事|自動の仕事/.test(l)), false)
 })
@@ -85,4 +91,15 @@ test('browser_skills: the Skills given are exactly the ones the steps use; one n
   assert.ok(goLiveList(REAL, [ringi, { name: 'credit', text: skill('ringi.acme-corp.co.jp') }]).ok)
   const twice = goLiveList(REAL, [ringi, ringi])
   assert.ok(!twice.ok && /Skill「ringi」が2つ渡されています/.test(twice.problems.join()))
+})
+
+test('受け入れのケースのうち人に認められていない物があれば、本番の前の一番目に、名前を挙げて「認めてもらう」が出る', () => {
+  const r = goLiveList(MANIFEST, [], ['値引きが15%を超えたら部長の承認'])
+  assert.ok(r.ok)
+  assert.deepEqual(r.items[0], {
+    who: 'FDE と業務を知っている人',
+    what: '受け入れのケースのうち 1 件が、まだ人に認められていません。FDE が自分の PC で `acb-kit cases approve <版のフォルダ>` を実行し、業務を知っている人に見てもらって認めます。',
+    details: ['「値引きが15%を超えたら部長の承認」'],
+  })
+  assert.ok(goLiveList(MANIFEST, []).ok && !whats(goLiveList(MANIFEST, [])).some(w => w.includes('受け入れのケース')))
 })

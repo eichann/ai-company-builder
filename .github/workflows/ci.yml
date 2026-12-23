@@ -355,6 +355,7 @@ jobs:
             plugin-kit/.acb-kit/sample-corporate-sales.demo.html
             plugin-kit/.acb-kit/sample-time-sheet.demo.html
             plugin-kit/.acb-kit/sample-mentor-match.demo.html
+            plugin-kit/.acb-kit/sample-show-making.demo.html
           retention-days: 7
 
   model-browser-plan:

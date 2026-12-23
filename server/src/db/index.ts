@@ -36,6 +36,7 @@ import { holdingSchema, migrateHoldingErased } from './schema/holding'
 // lane A ▼
 import { slackSchema } from './schema/slack'
 import { migrateSheetCopies, sheetCopySchema } from './schema/sheet-copies'
+import { migrateOkWaivers, okWaiverSchema } from './schema/ok-waivers'
 import { webhookSchema } from './schema/webhooks'
 import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
 // lane A ▲
@@ -50,6 +51,7 @@ import { pluginRoleSchema } from './schema/plugin-roles'
 import { browserPlanSchema, migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './schema/browser-plans'
 import { browserLineSchema } from './schema/browser-lines'
 import { browserDeviceSchema } from './schema/browser-devices'
+import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
 import { browserRecordingSchema } from './schema/browser-recordings'
 import { browserSkillDraftSchema } from './schema/browser-skill-drafts'
 import { browserSkillSchema } from './schema/browser-skills'
@@ -140,6 +142,8 @@ const SCHEMA = [
   // lane A ▼
   // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts): new tables only.
   sheetCopySchema,
+  // 「OK を省く」 (services/ok-waivers.ts): new tables only.
+  okWaiverSchema,
   // The Slack connection (slack-connector.md).
   slackSchema,
   // Webhooks (webhooks.md).
@@ -170,6 +174,8 @@ const SCHEMA = [
   browserRunSchema,
   // Writes within frames (agent-browser.md "Writes within frames"): new tables only.
   browserFrameSchema,
+  // 「外部の読み込み先」 the members' windows refused, for an owner / admin to decide: a new table only.
+  browserBlockedHostSchema,
   // Outside works: one work about one outside subject, and its writes (outside-works.md).
   outsideWorkSchema,
   // lane C ▲
@@ -302,6 +308,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateDrivePutConfirmations(conn)
   // Copies of records into a spreadsheet: an approval is only ended, a copy stays in its company.
   migrateSheetCopies(conn)
+  // 「OK を省く」: a waiver is only ended, a use stays with its waiver.
+  migrateOkWaivers(conn)
   // lane A ▲
   // lane B ▼
   // The groups as proposed, so an approval after they changed is reviewed again (identity.md "Approving").

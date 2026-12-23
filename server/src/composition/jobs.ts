@@ -52,6 +52,10 @@ export interface JobsWiringDeps<R extends { memberships: MembershipRepository }>
   occurrenceRetry: NonNullable<JobServiceDeps['occurrenceRetry']>
   /** Event-triggered jobs: a business plugin step's 「AI の番」 states (built later: the plugins' lane). */
   aiStepStates: NonNullable<JobServiceDeps['aiStepStates']>
+  /** 「自動の仕事」's 準備の答え: the business plugins' triggered steps (built later: the plugins' lane). */
+  automationSteps: NonNullable<JobServiceDeps['automationSteps']>
+  /** 「自動の仕事」's 準備の答え: the AI's emergency stop in force for a member (agent-stops.ts `policyFor`). */
+  aiStops: NonNullable<JobServiceDeps['aiStops']>
   /** Member proposals: whether a folder exists and its sub-folders (the permission editor's, over the repositories). */
   placeExists: JobProposalDeps['placeExists']
   placeFolders: JobProposalDeps['placeFolders']
@@ -92,6 +96,8 @@ export function wireJobs<R extends { memberships: MembershipRepository }>(deps: 
     // 「もう一度」 on an owner / admin's occurrence view (jobs.md "「もう一度」"); bound late (built later).
     occurrenceRetry: deps.occurrenceRetry,
     aiStepStates: deps.aiStepStates,
+    automationSteps: deps.automationSteps,
+    aiStops: deps.aiStops,
   })
 
   // A member proposes a time job from the AI chat (jobs.md "Member proposals"): candidates, the submit, withdraw / return.
@@ -122,6 +128,8 @@ export interface JobRetryWiringDeps {
   placeUsable: NonNullable<JobOccurrenceDeps['placeUsable']>
   /** An event occurrence run by the PC: its conditions now (the occurrences' service, built later). */
   eventCondition: NonNullable<JobRetryDeps['eventCondition']>
+  /** A business plugin's timed step may run now (the plugins' lane, built later). */
+  stepRunnable: NonNullable<JobRetryDeps['stepRunnable']>
 }
 
 export function wireJobRetry(deps: JobRetryWiringDeps) {
@@ -134,6 +142,7 @@ export function wireJobRetry(deps: JobRetryWiringDeps) {
     aiStops: member => agentStops.policyFor(member),
     placeUsable: deps.placeUsable,
     eventCondition: deps.eventCondition,
+    stepRunnable: deps.stepRunnable,
     reconcileFor: (companyId, runId, key, done, by) => aiRuns.reconcileFor(companyId, runId, key, done, by),
     // The clock's own slots (its zone and days off): the newest at or before now, and the next one.
     slotsOf: (companyId, definition) => {

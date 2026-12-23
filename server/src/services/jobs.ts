@@ -18,6 +18,7 @@
  *   change, pauses the job (`OWNER_LEFT` / `OWNER_RIGHTS_CHANGED`) and tells every owner / admin
  *   (notice `job_paused`), in the same transaction as the change.
  */
+import { aiStopCovers, type AiStopPolicyLike } from '../../shared/core/agent-stop'
 import {
   JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PLUGIN_STEP_SCHEMA, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
   parseJobDecisionFile, parseJobDefinition, type JobDefinition, type JobDeliveryPlace, type JobPauseReason,
@@ -27,6 +28,9 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobOccurrenceRow, JobPauseSnapshot, JobProposalRow, JobRow, JobVersionRow } from '../ports/jobs'
 import type { MembershipRepository } from '../ports/memberships'
+import type { AccountDirectory } from '../ports/accounts'
+import type { AutomationList } from '../../shared/types/automations'
+import { automationList, type AutomationStepFact } from './job-automations'
 import type { Transactions } from '../ports/transactions'
 import { hashCanonical } from '../lib/content-hash'
 import { hasFullAccess, memberNow, type Member } from './access'
@@ -79,7 +83,7 @@ const NEEDS_NARROWING = () => refuse('bad-request', '出来事で動く自動の
 const TRIGGER_NOT_ALLOWED = (problems: string[]) => refuse('conflict', 'きっかけにした出来事は、いまの会社の設定では使えません（「AI の番」の状態か、最初のやることが見つからないなど）。選び直してください。', { code: 'JOB_TRIGGER_NOT_ALLOWED', problems })
 const NOT_RESPONSIBLE_TO_REWATCH = () => refuse('forbidden', '見張るやることを選び直せるのは、この仕事の責任者だけです。', { code: 'JOB_NOT_RESPONSIBLE' })
 const DRAFT_WAITING = () => refuse('conflict', '管理者が内容を直している途中のため、いまは選び直せません。管理者に確かめてください。', { code: 'JOB_DRAFT_WAITING' })
-const ACCEPT_BEFORE_REWATCH = () => refuse('conflict', 'この仕事の新しい内容をまだ受け取っていません。先に内容を確かめて「受け取る」を押してから、見張るやることを選び直してください。', { code: 'JOB_NOT_ACCEPTED' })
+const ACCEPT_BEFORE_REWATCH = () => refuse('conflict', 'この仕事の新しい内容をまだ引き受けていません。先に内容を確かめて［引き受ける］を押してから、見張るやることを選び直してください。', { code: 'JOB_NOT_ACCEPTED' })
 /**
  * An acceptance from a screen whose 「受け取る」 is not its own press (an admin console from before the split, which
  * accepted with the approval's press; owner decision 2026-11-18): approving never consents for oneself; the approval stays.
@@ -165,6 +169,18 @@ export interface JobServiceDeps {
   knownSchemas?: readonly number[]
   /** Event-triggered jobs (stage 4a): a business plugin step's states that run as 「AI の番」 (never a trigger's, ⑧). Absent → none. */
   aiStepStates?: AiStepStates
+  /**
+   * 「自動の仕事」's 準備の答え (PR 4): the business plugins' triggered steps with their live jobs and whether each step's gate lets
+   * it run now (services/plugins/plugin-step-jobs.ts `automationSteps`). Bound late. Absent → no steps.
+   */
+  automationSteps?: (companyId: string) => AutomationStepFact[]
+  /** Display names for the 準備の答え's words (a company member's only; never an email). Absent → none. */
+  accounts?: Pick<AccountDirectory, 'byIds'>
+  /**
+   * The AI's emergency stop in force for a member (agent-stops.ts `policyFor`), for the 準備の答え: asked with the run's own
+   * judgement (`unattended-run`). Absent → never stopped here (the claim still refuses).
+   */
+  aiStops?: (member: Pick<Member, 'companyId' | 'userId'>) => AiStopPolicyLike
 }
 
 /**
@@ -378,6 +394,15 @@ export function createJobService(deps: JobServiceDeps) {
     return job.actingUserId === userId || responsibleOf(handle, job) === userId
   }
   /** Does the member control the job (pause / resume)? Only the approved version's responsible person — never someone a draft names. */
+  /**
+   * Whether `member` may lift the job's pause (`resume`; 「自動の仕事」's 準備の答え asks the same): an owner / admin, or a
+   * pause the member made themselves while they are still the approved version's responsible person (someone a later draft
+   * names may see the job, not lift another's pause).
+   */
+  function mayResume(handle: CompanyData, job: JobRow, member: Pick<Member, 'userId' | 'role'>): boolean {
+    return hasFullAccess(member.role) || (job.pausedReason === 'BY_RESPONSIBLE' && job.pausedBy === member.userId && controls(handle, job, member.userId))
+  }
+
   function controls(handle: CompanyData, job: JobRow, userId: string): boolean {
     return responsibleOf(handle, job) === userId
   }
@@ -692,6 +717,35 @@ export function createJobService(deps: JobServiceDeps) {
       return ok({ stopped: handle.jobs.stopped(), canManage: full, jobs: rows.map(j => view(member, handle, j, false, reads, reader)) })
     },
 
+    /**
+     * `GET /automations` (design memo 12-23 §4, PR 4): the viewer's 自動の仕事 — the jobs `GET /jobs` gives them, live ones only,
+     * and for an owner / admin the business plugins' triggered steps nobody runs yet — each with its 準備の答え. Read only.
+     */
+    automations(member: Member): Outcome<AutomationList> {
+      const handle = companyData.forCompany(member.companyId)
+      const full = hasFullAccess(member.role)
+      const rows = (full ? handle.jobs.list() : handle.jobs.listFor(member.userId)).filter(j => j.state !== 'retired')
+      const reader = readerOf(member, handle)
+      const stopped = (userId: string) => aiStopCovers(deps.aiStops?.({ companyId: member.companyId, userId }), 'unattended-run')
+      const views = rows.map(j => {
+        const v = view(member, handle, j, false, deps.knownSchemas ?? JOB_SCHEMAS, reader)
+        return { ...v, mayResume: mayResume(handle, j, member), pausedBy: j.pausedBy, aiStopped: stopped(v.approved?.responsibleUserId ?? v.actingUserId) }
+      })
+      const companyMembers = new Set(memberships.listByCompany(member.companyId).map(m => m.user_id))
+      const wanted = [...new Set(views.flatMap(v => [v.approved?.responsibleUserId ?? v.actingUserId, ...(v.pausedBy ? [v.pausedBy] : [])]))].filter(id => companyMembers.has(id))
+      const accounts = wanted.length > 0 && deps.accounts ? deps.accounts.byIds(wanted) : new Map()
+      return ok(automationList({
+        viewer: { userId: member.userId, isAdmin: full },
+        views,
+        allJobsStopped: handle.jobs.stopped(),
+        // The steps are an owner / admin's list, or what a member's own jobs are (none: nothing to read).
+        steps: full || rows.length > 0 ? deps.automationSteps?.(member.companyId) ?? [] : [],
+        nameOf: id => (companyMembers.has(id) ? accounts.get(id)?.name?.trim() || null : null),
+        hiddenName: HIDDEN_JOB_NAME,
+        checkedAt: clock.now(),
+      }))
+    },
+
     /** `GET /jobs/:jobId`: with every version, newest first. */
     get(member: Member, jobId: string, reads: readonly number[] = SCHEMA_1_ONLY): Outcome<JobView> {
       const found = visibleJob(member, jobId)
@@ -938,11 +992,7 @@ export function createJobService(deps: JobServiceDeps) {
       if (!found) return NOT_FOUND()
       const { handle, job } = found
       if (job.state !== 'paused') return ok(view(member, handle, job, true, reads))
-      // A non-admin resumes only a pause they made themselves, while still the approved version's
-      // responsible person (someone a later draft names may see the job, not lift another's pause).
-      const mayResume = (j: JobRow, role: string) => hasFullAccess(role)
-        || (j.pausedReason === 'BY_RESPONSIBLE' && j.pausedBy === member.userId && controls(handle, j, member.userId))
-      if (!mayResume(job, member.role)) return PAUSED_BY_OTHER()
+      if (!mayResume(handle, job, member)) return PAUSED_BY_OTHER()
       // The pause this press lifts, as read now: the write below happens only while the job still holds exactly it.
       const from: JobPauseSnapshot = { pausedReason: job.pausedReason, pausedBy: job.pausedBy, pausedAt: job.pausedAt, approvedVersion: job.approvedVersion }
       if (job.approvedVersion !== null) {
@@ -963,7 +1013,7 @@ export function createJobService(deps: JobServiceDeps) {
         const current = handle.jobs.find(jobId) as JobRow
         if (now === null || (!hasFullAccess(now.role) && !isResponsible(handle, current, member.userId))) return NOT_FOUND()
         if (current.state !== 'paused') return ok(now)
-        if (!mayResume(current, now.role)) return PAUSED_BY_OTHER()
+        if (!mayResume(handle, current, { userId: member.userId, role: now.role })) return PAUSED_BY_OTHER()
         if (!samePause(current, from)) return PAUSE_CHANGED()
         if (current.approvedVersion !== null) {
           const approved = handle.jobs.version(jobId, current.approvedVersion) as JobVersionRow
@@ -1037,7 +1087,8 @@ export function createJobService(deps: JobServiceDeps) {
       const found = visibleJob(member, jobId)
       if (!found) return NOT_FOUND()
       // 「もう一度」 (B PR 5b): whether it works now and why not, only for those who may press it (owner / admin; since
-      // stage 4b-1 also an event PC occurrence's responsible person, D11 — `viewFor` decides).
+      // stage 4b-1 also an event PC occurrence's responsible person, D11, and a PC time occurrence's that their PC never took,
+      // ［いま動かす］ — `viewFor` decides).
       const retry = deps.occurrenceRetry
       return ok({
         // Only what the viewer may see (⑥): an event occurrence of a record they cannot read is not there, owners and admins too.

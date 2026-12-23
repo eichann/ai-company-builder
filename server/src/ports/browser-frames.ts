@@ -4,6 +4,7 @@
  * services/browser-frames.ts alone; the table's CHECKs and triggers (db/schema/browser-frames.ts) are the second layer.
  */
 import type { BrowserTrialResult } from '../../shared/core/browser-trial'
+import type { BrowserRequestPageState, BrowserRequestState } from '../../shared/core/browser-request'
 
 export type FrameRunState = 'waiting' | 'open' | 'locked' | 'ended'
 export type FrameWriteState = 'permitted' | 'done' | 'verified' | 'not_sent' | 'unknown' | 'refused'
@@ -125,6 +126,40 @@ export interface FramePressRow {
 /** A run under test's result as kept (shared/core/browser-trial.ts). */
 export type FrameTrialResultRow = BrowserTrialResult
 
+
+/** One application as one operation (shared/core/browser-request.ts): digests only, never a value. */
+export interface BrowserRequestRow {
+  id: string
+  userId: string
+  origin: string
+  capability: string
+  item: string
+  host: string
+  pages: number
+  version: number
+  payloadDigest: string
+  parts: string[]
+  state: BrowserRequestState
+  pressTokenHash: string | null
+  pressedVersion: number | null
+  pressedBy: string | null
+  pressedAt: string | null
+  pressedMonoMs: number | null
+  pressedBoot: string | null
+  pressBatch: string | null
+  sendingRunId: string | null
+  admittedAt: string | null
+  pageStates: BrowserRequestPageState[]
+  readBack: 'none' | 'same' | 'differ'
+  endReason: string | null
+  createdAt: string
+  endedAt: string | null
+}
+
+/** The columns an application's move may change (compare-and-set on its state and version). */
+export type BrowserRequestChange = Partial<Pick<BrowserRequestRow, 'state' | 'version' | 'payloadDigest' | 'parts' | 'pressTokenHash' | 'pressedVersion'
+  | 'pressedBy' | 'pressedAt' | 'pressedMonoMs' | 'pressedBoot' | 'pressBatch' | 'sendingRunId' | 'admittedAt' | 'pageStates' | 'readBack' | 'endReason' | 'endedAt'>>
+
 export interface BrowserFrameRepository {
   /** Put a run under test (only in its start's transaction: the trigger). */
   insertTrial(runId: string, createdAt: string): void
@@ -136,6 +171,20 @@ export interface BrowserFrameRepository {
   insertTrialResult(row: FrameTrialResultRow): boolean
   /** The latest results for a Skill (by its path), newest first; `userId`: only that member's. */
   trialResults(skill: string, userId: string | null, limit: number): FrameTrialResultRow[]
+  request(id: string): BrowserRequestRow | null
+  requestAt(origin: string, capability: string, item: string): BrowserRequestRow | null
+  requestsOfOrigin(origin: string): BrowserRequestRow[]
+  /** The applications a frames run was admitted to send. */
+  requestsSentBy(runId: string): BrowserRequestRow[]
+  insertRequest(row: Pick<BrowserRequestRow, 'id' | 'userId' | 'origin' | 'capability' | 'item' | 'host' | 'pages' | 'payloadDigest' | 'parts' | 'createdAt'>): void
+  /** Compare-and-set: changes the row only while it is still in `from` state at `fromVersion`; false otherwise. */
+  updateRequest(id: string, from: BrowserRequestState, fromVersion: number, change: BrowserRequestChange): boolean
+  /** Which application's page a frames write is (none: not an application's write). */
+  requestWrite(runId: string, seq: number): { requestId: string; page: number } | null
+  insertRequestWrite(runId: string, seq: number, requestId: string, page: number): void
+  /** A press card's registration (its one-time value's digest, when and in which process it was made). */
+  requestCard(tokenHash: string): { userId: string; registeredMonoMs: number; registeredBoot: string } | null
+  insertRequestCard(card: { tokenHash: string; userId: string; registeredMonoMs: number; registeredBoot: string; createdAt: string }): void
 
   run(runId: string): FrameRunRow | null
   /** The run not ended on this domain, if any (at most one: a unique index). */
