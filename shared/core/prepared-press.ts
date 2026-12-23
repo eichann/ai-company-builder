@@ -14,13 +14,14 @@
  * Pure: no I/O.
  */
 import type { PluginStepSend } from './plugin-declaration'
+import type { SendState } from './send-outcome'
 
 /**
  * What a slot became: `sent` (送れた), `not-sent` (送れていない), `unknown` (分からない), `waiting` (an OK someone else
  * gives, or a slot resting on one), `held` (not tried: a slot it rests on did not go), `absent` (an optional slot the
  * run left empty).
  */
-export type SlotState = 'sent' | 'not-sent' | 'unknown' | 'waiting' | 'held' | 'absent'
+export type SlotState = SendState | 'waiting' | 'held' | 'absent'
 
 export type SlotGate = 'go' | 'wait' | 'hold'
 

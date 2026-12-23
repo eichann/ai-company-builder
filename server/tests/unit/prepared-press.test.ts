@@ -240,6 +240,17 @@ describe('what is pressed is what was shown, slot by slot', () => {
   })
 })
 
+describe('a request closed before it went fills no slot', () => {
+  it('withdrawn, sent back or stale, and asked again in the same run: the new one fills the slot and the set is pressable', async () => {
+    for (const closed of ['withdrawn', 'sent_back', 'stale'] as const) {
+      const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-old', { state: closed }), approval('apr-1')], drafts: [draft('mail-1')] })
+      const v = await w.service.view(member, 'run-1')
+      expect(v.ok && v.value.prepared.readiness, closed).toBe('ready')
+      expect(v.ok && v.value.prepared.slots.find(x => x.slot === 'amount')!.id).toBe('apr-1')
+    }
+  })
+})
+
 describe('someone else\'s OK: the mail goes first, what rests on it waits', () => {
   it('a request only someone else approves waits; the mail after it goes; a slot resting on it waits', async () => {
     const w = world({

@@ -74,6 +74,8 @@ export const PREPARED_UNREADABLE = { error: 'この中に、あなたが見ら�
 export const PREPARED_NOTHING = { error: 'この回で準備したものはありません', code: 'PREPARED_NOTHING' } as const
 /** Refusals of an approve that leave a write possibly gone (never said to be not sent). */
 const MAY_HAVE_GONE = new Set(['WRITE_UNSETTLED', 'CHANGED_OUTSIDE'])
+/** Requests closed before anything of them was sent. */
+const CLOSED_UNSENT = new Set<ApprovalView['state']>(['withdrawn', 'sent_back', 'stale'])
 
 export const PRESS_IN_PROGRESS = { error: 'いま送っています。送れたものは一覧に出ます。終わらないまま時間が過ぎたら、もう一度押せます', code: 'PRESS_IN_PROGRESS' } as const
 const NOT_READY = {
@@ -149,6 +151,8 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         const a = await approvals.get(member, item.id)
         if (!a.ok) return refuse('forbidden', PREPARED_UNREADABLE.error, { code: PREPARED_UNREADABLE.code })
         const v = a.value.approval
+        // A request withdrawn, sent back or gone stale fills no slot (nothing of it went; the AI may ask again).
+        if (CLOSED_UNSENT.has(v.state)) continue
         at = v.pluginId === pluginId ? slots.findIndex(s => s.kind === 'operation' && s.operation === v.operation) : -1
         if (at >= 0 && !filled[at].approval) { filled[at].approval = v; continue }
       } else {
