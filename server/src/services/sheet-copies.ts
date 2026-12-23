@@ -88,7 +88,7 @@ export interface PackageSheet {
 }
 /** One records are copied for now, in the company's words. */
 export interface DeclaredSheet extends PackageSheet {
-  /** The same type with the company's own choices and their words in force now: what a cell says. */
+  /** The same type with the choices' words in force in the company now: what a cell says. */
   words: TypeDefinition
 }
 
@@ -125,6 +125,8 @@ export const SHEET_RESUME_AFTER_MS = 2 * 60_000
 export const SHEET_SETTLE_AFTER_MS = 10 * 60_000
 /** Lost answers read per sweep to find those due (the ones waiting an hour after a try are passed over). */
 const SHEET_SETTLE_LOOKED = 500
+/** Names tried for ACB's own tab, one after the other, when the file already uses them. */
+const SHEET_TAB_NAMES_TRIED = 10
 /** The causes of a control record that only empties a row (the sweep's, an admin's press): never a copy of values. */
 const EMPTYING: ReadonlySet<string> = new Set(['sweep', 'admin-empty'])
 /** Open copies whose cells may have reached the file (a lost answer, or cut off mid-send): settled by reading back, not overwritten. */
@@ -352,7 +354,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (clearing) return clearRow(at[0] ?? null)
 
     const want = rowNow()
-    if (!want) return refuse('not-readable')
+    // No row: the record is gone, or the plugin was turned off while the tab was read.
+    if (!want) return refuse(declaredNow() ? 'not-readable' : 'plugin-off')
     // Only the change it follows: a later one (someone else's, or one seen outside) is not sent with this actor's permission.
     if (version !== null && want.version !== version) return refuse('superseded')
     if (want.cells.some(c => 'text' in c && c.text.length > SHEET_TEXT_MAX)) return refuse('value-too-long')
@@ -838,8 +841,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       let tab = await cells.readCells(caller, fileId, tabId, header.length)
       if (!tab.ok) return refuse('unavailable', SHEET_UNREADABLE.error, { code: SHEET_UNREADABLE.code })
       if (tab.rows === null) {
-        const title = before === 0 ? `ACB：${d.sheet.label}` : `ACB：${d.sheet.label}（${before + 1}）`
-        const added = await cells.addTab(caller, fileId, tabId, title.slice(0, 100), stillMine)
+        const titles = Array.from({ length: SHEET_TAB_NAMES_TRIED }, (_, i) => before + i).map(n => (n === 0 ? `ACB：${d.sheet.label}` : `ACB：${d.sheet.label}（${n + 1}）`).slice(0, 100))
+        const added = await cells.addTab(caller, fileId, tabId, titles, stillMine)
         if (!added.ok && !mayHaveLeft(sendOutcomeOf(added))) {
           return refuse(added.kind === 'refused' ? 'conflict' : 'unavailable', SHEET_TAB_NOT_ADDED.error, { code: SHEET_TAB_NOT_ADDED.code })
         }

@@ -272,8 +272,8 @@ export function sheetWordFindings(manifest: PluginManifest, types: Record<string
     if (field?.kind !== 'choice') continue
     const options = field.options ?? []
     const word = (o: string) => { const cell = sheetCell(o, field); return 'text' in cell ? cell.text : o }
-    const alike = options.flatMap((o, i) => options.slice(i + 1).filter(p => word(o) === word(p) || word(o) === p || word(p) === o).map(p => `「${o}」と「${p}」`))
-    if (alike.length > 0) out.push({ rule: 'sheet-words', severity: 'warning', where: `types/${type}.md: fields.${name}`, message: `欄「${field.label}」の選択肢 ${alike.join('・')} は、画面での言葉（option_labels）が同じか、相手の値と同じです。会社の表にはこの言葉が写るので、表の式で見分けられません。違う言葉にしてください` })
+    const alike = options.flatMap((o, i) => options.slice(i + 1).filter(p => word(o) === word(p)).map(p => `「${o}」と「${p}」`))
+    if (alike.length > 0) out.push({ rule: 'sheet-words', severity: 'warning', where: `types/${type}.md: fields.${name}`, message: `欄「${field.label}」の選択肢 ${alike.join('・')} は、画面での言葉（option_labels。無ければ値そのもの）が同じです。会社の表にはこの言葉が写るので、表の式で見分けられません。違う言葉にしてください` })
   }
   return out
 }
