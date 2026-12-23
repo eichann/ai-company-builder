@@ -483,6 +483,9 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/ai-runs/:runId/finish', w => ({ path: `${C(w)}/ai-runs/no-such-run/finish`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/ai-runs/:runId/retry', w => ({ path: `${C(w)}/ai-runs/no-such-run/retry` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/ai-runs/:runId/operations/:key/reconcile', w => ({ path: `${C(w)}/ai-runs/no-such-run/operations/k1/reconcile`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  // 「確かめて1回押す」: what the member's own run prepared, and its one press (services/prepared-press.ts)
+  r('GET /api/companies/:companyId/ai-runs/:runId/prepared', w => ({ path: `${C(w)}/ai-runs/no-such-run/prepared` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/ai-runs/:runId/prepared/press', w => ({ path: `${C(w)}/ai-runs/no-such-run/prepared/press`, body: { items: [{ id: 'x', hash: 'sha256:x' }] } }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/me/agent-policy', w => ({ path: `${C(w)}/me/agent-policy` }), MEMBERS),
   r('GET /api/companies/:companyId/agent-stops', w => ({ path: `${C(w)}/agent-stops` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/agent-stops', w => ({ path: `${C(w)}/agent-stops`, body: { tool: 'no-such-tool' } }), [400, 400, 403, 403, 404, 401]),
@@ -1108,6 +1111,8 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/ai-runs/:runId/finish', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/finish`, body: { generation: 1, outcome: 'done' } }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/ai-runs/:runId/retry', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/retry` }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/ai-runs/:runId/operations/:key/reconcile', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/operations/k1/reconcile`, body: { done: true } }), w => w.other.aiRun),
+  x('GET /api/companies/:companyId/ai-runs/:runId/prepared', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/prepared` }), w => w.other.aiRun),
+  x('POST /api/companies/:companyId/ai-runs/:runId/prepared/press', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/prepared/press`, body: { items: [{ id: 'x', hash: 'sha256:x' }] } }), w => w.other.aiRun),
 
   x('DELETE /api/companies/:companyId/me/record-tokens/:tokenId', (w, id) => ({ path: `${C(w)}/me/record-tokens/${id}` }), w => w.other.recordToken),
 
