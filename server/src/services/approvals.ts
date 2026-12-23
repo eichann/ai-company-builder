@@ -536,7 +536,8 @@ export function createApprovalService(deps: ApprovalDeps) {
     // the rules' words on the card, and the request kept out of a batch approval (approval-batches.ts `keyOf`). Read
     // with the rules as they are now, while pending and while the viewer reads the record; a rule written otherwise
     // between opening the card and pressing is not caught here (the stored rules come with their own change).
-    const okSays = pending && def?.rules && (!payload.record || readsNow(viewer, handle, payload.record.id)) ? okSaysOf(handle, def, plugin, payload) : []
+    const okRules = pending && def?.rules && (!payload.record || readsNow(viewer, handle, payload.record.id)) ? okRulesOf(handle, def, plugin, payload) : null
+    const okSays = okRules?.says ?? []
     return {
       ...(okSays.length > 0 ? { okRequest: { says: okSays }, glance: { reasons: okSays, rulesChanged: false, steady: [], fold: false } } : {}),
       id: a.row.id, state: a.state, recordVersion: a.version, pluginId: payload.plugin.id, operation: payload.operation,
@@ -546,7 +547,9 @@ export function createApprovalService(deps: ApprovalDeps) {
       recordTitle: aboutRow && reader.record(aboutRow) ? aboutRow.title : null,
       // The values came from the record: shown only while the viewer reads it now (review #8) — a request about a
       // record that went private after it was made shows what changes for none of them.
-      changes: !payload.record || readsNow(viewer, handle, payload.record.id) ? fieldViews(payload, def) : [],
+      // A field the rule looks at is marked as the rule's, so an app that folds by marks (before `fold`) shows it on top.
+      changes: !payload.record || readsNow(viewer, handle, payload.record.id)
+        ? fieldViews(payload, def).map(c => (okSays.length > 0 && okRules?.fields.has(c.field) ? { ...c, mark: 'rule' as const } : c)) : [],
       create, similar, similarRequests: requests,
       basis: {
         meetingId: meetingRow && reader.record(meetingRow) ? meetingRow.id : null,
@@ -621,9 +624,12 @@ export function createApprovalService(deps: ApprovalDeps) {
     return v === null || v === '' || (Array.isArray(v) && v.length === 0) ? '（空）' : '入っています'
   }
 
-  /** A record's server values now (its state row), or none when it cannot be read. */
-  /** The words of each `ok_by` rule a plugin request's write needs, by the rules now (each once, in the type's order). */
-  function okSaysOf(handle: CompanyData, def: TypeDefinition, plugin: ActivePlugin | null, payload: PluginApprovalPayload): string[] {
+  /**
+   * Each `ok_by` rule a plugin request's write needs, by the rules now: their words (each once, in the type's order) and
+   * the fields they look at (`when`). Judged on the values asked; the send also judges the values read back from outside,
+   * so a mapping that changes a value may need an OK the card does not name (the send still refuses without it).
+   */
+  function okRulesOf(handle: CompanyData, def: TypeDefinition, plugin: ActivePlugin | null, payload: PluginApprovalPayload): { says: string[]; fields: Set<string> } {
     let before: Record<string, LedgerValue> | null = null
     let after: Record<string, LedgerValue>
     if (payload.record) {
@@ -632,12 +638,13 @@ export function createApprovalService(deps: ApprovalDeps) {
     } else if (payload.create && plugin) {
       after = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, payload.object, payload.create.properties).values as Record<string, LedgerValue>
     } else {
-      return []
+      return { says: [], fields: new Set() }
     }
-    const says = okNeededBy(def, before, after).map(o => def.rules?.[o.rule]?.say).filter((x): x is string => typeof x === 'string')
-    return [...new Set(says)]
+    const rules = okNeededBy(def, before, after).map(o => def.rules?.[o.rule]).filter(r => r !== undefined)
+    return { says: [...new Set(rules.map(r => r.say))], fields: new Set(rules.flatMap(r => r.when.map(w => w.field))) }
   }
 
+  /** A record's server values now (its state row), or none when it cannot be read. */
   function recordValues(handle: CompanyData, recordId: string): Record<string, LedgerValue> {
     const s = handle.records.states([recordId])[0]
     try { return s ? JSON.parse(s.fields) as Record<string, LedgerValue> : {} } catch { return {} }

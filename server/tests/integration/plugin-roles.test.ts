@@ -331,6 +331,16 @@ describe('a plugin write\'s ok_by, on an approval: the approver\'s own press is 
       expect(card.ok, JSON.stringify(card)).toBe(true)
       expect(card.value.approval.glance).toMatchObject({ reasons: ['金額には OK が要ります'], fold: false })
       expect(card.value.approval.okRequest).toEqual({ says: ['金額には OK が要ります'] })
+      // With a batch setting that would take this small amount change, the request is still not in any card.
+      const batch = (body: unknown) => call({ user: 'ro-owner', method: 'PUT', path: `/api/companies/${CO}/plugins/sample-sales/money-batches/amount`, body })
+      expect((await batch({ thresholdYen: 100000000, window: 'day' })).status).toBe(200)
+      try {
+        const cards = await services.approvalBatches.cards({ companyId: CO, userId: 'ro-lead', role: 'member' })
+        expect(cards.ok).toBe(true)
+        expect(JSON.stringify(cards.value.cards)).not.toContain(a.id)
+      } finally {
+        expect((await batch({ setting: null })).status).toBe(200)
+      }
       expect((await approve('ro-lead', a)).status).toBe(200)
       expect(amountOf('1000000001')).toBe('1310000')
       // A rule naming someone the approver is not (the department's manager): the press is not that OK; nothing sent.
@@ -380,18 +390,14 @@ describe('a department manager\'s own plugin write is the dept_manager OK only w
       expect(blind.status).toBe(404)
       expect(JSON.stringify(blind.body)).not.toContain('営業部')
       expect(kakudo('1000000005')).toBe(before)
-      // An admin demoted after pressing (the member read at the press still says admin): their write is no longer the OK.
-      db.prepare("UPDATE memberships SET role = 'member' WHERE id = 'm-ro-admin'").run()
-      try {
-        const deal10 = recordOf('1000000010')
-        const kept = kakudo('1000000010')
-        const demoted = await services.pluginOperations.run({ companyId: CO, userId: 'ro-admin', role: 'admin' }, { kind: 'human' }, 'sample-sales', deal10, 'update_deal',
-          { expectedVersion: versionOf(deal10), fields: { confidence: 'a' }, note: '確度を上げる' })
-        expect(demoted).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
-        expect(kakudo('1000000010')).toBe(kept)
-      } finally {
-        db.prepare("UPDATE memberships SET role = 'admin' WHERE id = 'm-ro-admin'").run()
-      }
+      // Someone pressed as an admin and is a member by the time the rule is asked (the member read at the press still
+      // says admin; ro-member is in charge of the deal and reads 営業部): their write is no longer every rule's OK.
+      const deal10 = recordOf('1000000010')
+      const kept = kakudo('1000000010')
+      const demoted = await services.pluginOperations.run({ companyId: CO, userId: 'ro-member', role: 'admin' }, { kind: 'human' }, 'sample-sales', deal10, 'update_deal',
+        { expectedVersion: versionOf(deal10), fields: { confidence: 'a' }, note: '確度を上げる' })
+      expect(demoted).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+      expect(kakudo('1000000010')).toBe(kept)
       // An approver who does not read the deal's place (the role's only holder): cannot approve; nothing sent.
       expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-blind'] } })).status).toBe(200)
       const a = await aiAsksAmount('1000000004', 1810000)
@@ -402,6 +408,35 @@ describe('a department manager\'s own plugin write is the dept_manager OK only w
       expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
       db.prepare('DELETE FROM department_managers WHERE company_id = ? AND user_id = ?').run(CO, 'ro-blind')
       db.prepare('DELETE FROM memberships WHERE id = ?').run('m-ro-blind')
+    }
+  })
+})
+
+describe('a create of a record whose type needs a role\'s OK: the press of one holding the role in the company\'s assignment is the OK (owner decision 2026-12-23)', () => {
+  it('approved by the role\'s holder it is made outside; by someone else it is not', async () => {
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    const text = readFileSync(join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md'), 'utf8')
+      .replace('states: [open', 'rules:\n  high_ok: { when: { confidence: a }, ok_by: role:sales_manager, say: 確度 A には責任者の OK が要ります }\nstates: [open')
+    const parsed = parseTypeFile('deal', text, { rules: true })
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    const made = () => (db.prepare("SELECT COUNT(*) AS n FROM plugin_operations WHERE company_id = ? AND operation = 'create_deal' AND state IN ('applied', 'external-ok')").get(CO) as Json).n as number
+    const asker = { userId: 'ro-member', actorKind: 'human' as const, conversationId: null }
+    try {
+      store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+      const n = made()
+      const other = await services.pluginOperations.prepareApproval(m('ro-member'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '見本の新しい取引（ほかの人）', fields: { confidence: 'a' }, folder: '営業部' })
+      expect(other.ok, JSON.stringify(other)).toBe(true)
+      expect(await services.pluginOperations.executeApproved(m('ro-boss'), asker, other.value.payload, '確かめた')).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+      expect(made()).toBe(n)
+      const own = await services.pluginOperations.prepareApproval(m('ro-member'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '見本の新しい取引（責任者）', fields: { confidence: 'a' }, folder: '営業部' })
+      expect(own.ok, JSON.stringify(own)).toBe(true)
+      const r = await services.pluginOperations.executeApproved(m('ro-lead'), asker, own.value.payload, '確かめた')
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      expect(made()).toBe(n + 1)
+    } finally {
+      store(row.definition)
     }
   })
 })
