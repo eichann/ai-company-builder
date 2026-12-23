@@ -23,7 +23,6 @@ export { handedTypes, HAND_ENTRANCES, CREATE_PLACES } from '../../shared/core/pl
 export type { HandedType, HandedCreate, PluginHands } from '../../shared/core/plugin-hands-declaration'
 export { aiTurnStates, viaOf, reachOf, reaches, callOf, VIA_READING, isMoneyField, RECORD_TITLE_ARG, actionWho, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, normalizeRecordTitle, setsRecordTitle, implementsInterface, parseTagsValue } from '../../shared/core/record-types'
 export { RECORD_TITLE_CHANGE, type LedgerEntry } from '../../shared/core/record-ledger'
-export type { LedgerValue } from '../../shared/core/record-ledger'
 export { countRows, sumRows } from '../../shared/core/record-aggregates'
 export { parseRecordQuery, queryProblem } from '../../shared/core/record-query'
 export { checkValue, notOnCreate, NOTE_MAX } from '../../shared/core/record-values'
@@ -71,3 +70,5 @@ export {
   RUN_EVENTS_VERSION, RUN_EVENT_KINDS, RUN_EVENT_ENVELOPE, RUN_OPS, CONFIRM_ACTIONS, mayWrite, parseRunEvent, parseRunOpArgs, runEventForScreen, runEventKindSpec, runEventKindsFor, runEventsContract, runEventsProblems,
 } from '../../shared/core/run-events'
 export type { RunEvent, RunEventKind, RunEventOf, RunEventKindSpec, RunEventWriter, ParsedRunEvent, RunOp } from '../../shared/core/run-events'
+/** A value as the record engine keeps it (the demo's outside window reads the practice company's writes in it). */
+export type { LedgerValue } from '../../shared/core/record-ledger'
