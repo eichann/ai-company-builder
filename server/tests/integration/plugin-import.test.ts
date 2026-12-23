@@ -33,6 +33,7 @@ import { fakeUpstream } from '../helpers/fake-upstream'
 import { PLUGIN_FIXTURES, enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { withRecordText } from '../helpers/record-text'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { LINK_NOT_READ, NOT_READ_WHOLE } from '../../src/services/plugins/plugin-import'
 
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn().mockResolvedValue(null),
@@ -214,6 +215,86 @@ describe('one record at a time', () => {
     const r = await services.pluginImport.refreshRecord(member, 'sample-sales', id)
     expect(r).toMatchObject({ ok: true, value: { changed: true, accountId: '90000001' } })
     expect(JSON.parse(db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id).fields).amount).toBe(2500000)
+  })
+})
+
+describe('the answer read is the object asked about, read whole', () => {
+  it('a record whose outside object was merged into another is not refreshed from that other one: nothing changes, no record is made', async () => {
+    const id = recordOf('1000000004')
+    const into = recordOf('1000000005')
+    const before = { count: deals().length, mine: db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id), into: db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, into) }
+    fake.changeDealOutside('1000000005', { hs_next_step: '統合後の次の一手' })
+    fake.mergeDealsOutside('1000000004', '1000000005')
+    const r = await services.pluginImport.refreshRecord(member, 'sample-sales', id)
+    expect(r).toMatchObject({ ok: false, body: { code: 'OUTSIDE_UNAVAILABLE', reason: 'other-object' } })
+    expect(deals().length).toBe(before.count)
+    expect(db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id)).toEqual(before.mine)
+    // The other object's record is not written by this refresh either (its own refresh or the import brings its change).
+    expect(db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, into)).toEqual(before.into)
+    expect(linkOf(id)).toMatchObject({ external_id: '1000000004' })
+  })
+
+  it('an object whose own read fails during the import is not applied from the search alone: its values and links stay, the report counts it', async () => {
+    const id = recordOf('1000000002')
+    const linksBefore = db.prepare("SELECT name, target_id FROM record_links WHERE company_id = ? AND source_id = ? ORDER BY name").all(CO, id)
+    expect(linksBefore.length).toBeGreaterThan(0)
+    const stateBefore = db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id)
+    fake.changeDealOutside('1000000002', { hs_next_step: '読めなかった回の値' })
+    fake.faults.failGetOfDeal('1000000002', 404)
+    const r = await services.pluginImport.run(owner, 'sample-sales')
+    expect(r.value.objects.deal.problems[NOT_READ_WHOLE]).toBe(1)
+    expect(db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id)).toEqual(stateBefore)
+    expect(db.prepare("SELECT name, target_id FROM record_links WHERE company_id = ? AND source_id = ? ORDER BY name").all(CO, id)).toEqual(linksBefore)
+    // Read whole the next time: brought in.
+    const again = await services.pluginImport.run(owner, 'sample-sales')
+    expect(again.value.objects.deal.problems[NOT_READ_WHOLE]).toBeUndefined()
+    expect(JSON.parse(db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id).fields).next_step).toBe('読めなかった回の値')
+  })
+})
+
+describe('an answer about another object during the import', () => {
+  const customerOf = (recordId: string) => (db.prepare("SELECT target_id FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer'").all(CO, recordId) as Json[]).map(l => l.target_id)
+
+  it('an object whose own read answers another object is not applied from that answer; the report counts it', async () => {
+    const id = recordOf('1000000007')
+    const before = db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id)
+    fake.faults.answerGetWithOther('deals', '1000000007', '1000000008')
+    const r = await services.pluginImport.run(owner, 'sample-sales')
+    expect(r.value.objects.deal.problems[NOT_READ_WHOLE]).toBe(1)
+    expect(db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id)).toEqual(before)
+  })
+
+  it('a linked object whose read answers another one is not linked as that one: the link it has stays', async () => {
+    const deal = recordOf('1000000006')
+    const other = recordOf('1000000001')
+    const sampleCustomer = customerOf(other)[0]
+    const before = customerOf(deal)
+    expect(sampleCustomer).toBeTruthy()
+    expect(before).toHaveLength(1)
+    expect(before).not.toContain(sampleCustomer)
+    fake.faults.answerGetWithOther('companies', '2000000004', '2000000001')
+    await services.pluginImport.run(owner, 'sample-sales')
+    expect(customerOf(deal)).toEqual(before)
+  })
+
+  it('a linked object refused now keeps the link the records have (every row sharing it)', async () => {
+    const deals = [recordOf('1000000007'), recordOf('1000000008')]
+    const before = deals.map(customerOf)
+    expect(before.every(l => l.length === 1)).toBe(true)
+    fake.faults.failGetOfCompany('2000000005', 403)
+    const r = await services.pluginImport.run(owner, 'sample-sales')
+    expect(deals.map(customerOf)).toEqual(before)
+    expect(r.value.objects.deal.problems[LINK_NOT_READ]).toBeUndefined()
+  })
+
+  it("a deal's contacts are offered only from the answer about that deal, and each contact only as itself", async () => {
+    const id = recordOf('1000000003')
+    fake.faults.answerGetWithOther('deals', '1000000003', '1000000001')
+    expect(await services.pluginImport.recordContacts(member, id)).toEqual({ ok: false, reason: 'other-object' })
+    fake.faults.answerGetWithOther('contacts', '5000000001', '5000000002')
+    expect(await services.pluginImport.recordContacts(member, recordOf('1000000001'))).toEqual({ ok: false, reason: 'other-object' })
+    const fine = await services.pluginImport.recordContacts(member, recordOf('1000000001'))
+    expect(fine.ok && fine.contacts.map(c => c.externalId).sort()).toEqual(['5000000001', '5000000002'])
   })
 })
 
