@@ -317,6 +317,11 @@ export const BROWSER_STOP_WORDS = {
   loginAskAgain: 'ログインしてから、相談でもう一度頼んでください。',
   /** Sent the continuation (never "ログインできました": the app cannot know, Codex review 2). */
   loginResuming: '続きから再開しています。',
+  /**
+   * Came back while the site's window still shows the sign-in page it stopped on (D-2, owner 12-23): the card keeps
+   * waiting; said as what the app saw, never "ログインできていません" (it sees only the address).
+   */
+  loginNotYet: 'サイトの窓は、まだログインの画面のままです。ログインを済ませてから、ACB の画面に戻ってください。',
   /** The wait ended (time, the card gone, already sent once): the member asks again. */
   loginGone: 'ログインの待ちが終わりました。ログインしてから、相談でもう一度頼んでください。',
   /** Under the two buttons: what they do (fixed words; the question itself is above). */

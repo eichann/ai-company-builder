@@ -87,6 +87,8 @@ function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
     asked.current = true
     void decideLogin(companyId, cardId, 'returned', decisions).then((r) => {
       if (r.ok) { setState('sent'); say(loginResumeMessage(host)); return }
+      // The site's window is still on its sign-in page: the card keeps waiting (the next return is asked again).
+      if ('waiting' in r && r.waiting) { setGone(r.message); asked.current = false; return }
       setGone(r.message)
       setState('gone')
     })
@@ -107,7 +109,7 @@ function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
         ? <p role="status" className="mt-1 text-small text-text-muted">{W.loginResuming}</p>
         : state === 'gone'
           ? <p role="status" className="mt-1 text-small text-text-muted">{gone ?? W.loginGone}</p>
-          : <p className="mt-1 text-small text-text-muted">{goesOn ? W.loginNote : W.loginAskAgain}</p>}
+          : <p className="mt-1 text-small text-text-muted">{gone ?? (goesOn ? W.loginNote : W.loginAskAgain)}</p>}
       {shot}
     </div>
   )
