@@ -44,12 +44,12 @@ import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, ty
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { PreparedAttach, RunAttachments } from './attach-files'
-import { attachOperatorLabel, carriesFileLabel, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
+import { attachOperatorLabel, carriesFileLabel, ownWordsWithhold, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
 import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
 import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
-import { WORK_VALUE_ASK, workValueQuestion, type PressCardItem } from '../../../shared/browser-frame-writes'
+import { pressValueShowable, WORK_VALUE_ASK, workValueQuestion, type PressCardItem } from '../../../shared/browser-frame-writes'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { browserPromiseState, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
@@ -799,12 +799,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // they press for it once here, before anything opens (independent review of #1629).
       const withPath = valueWithFilePath(personValues, labelled)
       if (withPath >= 0) return said(W.valueHasPath(withPath + 1))
-      const toAsk = (input.values ?? []).flatMap(v => {
-        const names = privateNamesIn(v.value, labelled).filter(n => !isOwnWordsFragment(n, input.ownWords))
-        return names.length > 0 ? [v] : []
-      })
+      // Their own words count only when they do not also say to leave something out (then they are asked).
+      const ownSaid = (name: string) => isOwnWordsFragment(name, input.ownWords) && !ownWordsWithhold(input.ownWords?.texts ?? [])
+      const toAsk = (input.values ?? []).flatMap(v => (privateNamesIn(v.value, labelled).some(n => !ownSaid(n)) ? [v] : []))
       if (toAsk.length > 0) {
         if (!input.askPerson) return said(W.valueNeedsPerson)
+        // The question shows each value exactly: one with an invisible or text-turning character cannot be, so it is refused.
+        if (!toAsk.every(v => pressValueShowable(v.label) && pressValueShowable(v.value))) return said(W.valueNotShowable)
         const answer = await input.askPerson([{
           question: workValueQuestion(toAsk), header: WORK_VALUE_ASK.header, multiSelect: false,
           options: [{ label: WORK_VALUE_ASK.yes, description: WORK_VALUE_ASK.yesAbout }, { label: WORK_VALUE_ASK.no, description: WORK_VALUE_ASK.noAbout }],
@@ -812,8 +813,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const yes = 'answers' in answer && answer.answers.length === 1 && answer.answers[0].selected.length === 1 && answer.answers[0].selected[0] === WORK_VALUE_ASK.yes && !answer.answers[0].other
         if (!yes) return said(W.valueNotAllowed)
       }
-      /** The operator's words for the person's card: each file's label back to its name (the card lists the files). */
-      const forCard = (t: string) => withFileNames(t, labelled.map(l => l.name))
+      /** The operator's words for the person's card: each file's label shown with its name (`withFileNames`). */
+      const forCard = (t: string) => withFileNames(t, labelled, personValues)
       const operatorTask = hide(input.task)
       const operatorItems = (input.items ?? []).map(hide)
       // This member's own leftover ends on this company (a lost `end` / `finish`) go first, so the lock they hold is let go.

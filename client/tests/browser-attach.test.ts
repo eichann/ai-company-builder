@@ -341,6 +341,14 @@ test('a file label is found in NFKC without spaces for this run\'s numbers only,
   assert.equal(carriesFileLabel('ファイル1の形式', o), false)
   assert.equal(carriesFileLabel('限られたフォルダ', o), false)
   assert.equal(carriesFileLabel('限られた フォルダ', { ...o, hidFolder: true }), true)
+  // A counter after the number: a count, not a label.
+  for (const t of ['ファイル1件', 'ファイル2つ', 'ファイル1枚']) assert.equal(carriesFileLabel(t, { ...o, values: [] }), false, t)
+  // A whole value taken out first: joined with fixed text, or inside an address.
+  assert.equal(carriesFileLabel('件名：ファイル1 の形式で（自動）', { ...o, values: ['ファイル1 の形式で'] }), false)
+  assert.equal(carriesFileLabel('/search?q=ファイル1の形式で&ファイル2', { ...o, values: ['ファイル1の形式で'] }), true)
+  // Part of a value never cuts a number: 「ファイル12」 does not let 「ファイル1」 through.
+  assert.equal(carriesFileLabel('ファイル1', { files: 2, hidFolder: false, values: ['ファイル12'] }), true)
+  assert.equal(carriesFileLabel('ファイル12', { files: 2, hidFolder: false, values: ['ファイル12'] }), false)
 })
 
 test('a value with a sent file\'s folder and name is found however the path is written; a name alone is not', async () => {
@@ -351,17 +359,38 @@ test('a value with a sent file\'s folder and name is found however the path is w
   assert.equal(valueWithFilePath(['春.pdf', '直下.pdf', '提案/春.pdf'], files), -1)
 })
 
-test('a private folder\'s name in a value is found where it stands alone (the folder holding a sent file)', async () => {
+test('a private folder\'s name in a value is found where it stands alone, compared like a label; a folder inside it is as hidden (second review of #1629)', async () => {
   const { privateNamesIn } = await import('../shared/browser-attach')
-  const files = [{ privateFolders: ['営業/取引先A', 'x/B'] }]
+  const files = [{ path: '営業/取引先A/2024年度/請求書.pdf', privateFolders: ['営業/取引先A', 'x/B'] }]
   assert.deepEqual(privateNamesIn('宛先：取引先A 様', files), ['取引先A'])
-  // One letter is never looked for; nothing private: none.
+  // Full-width letters and spaces read the same.
+  assert.deepEqual(privateNamesIn('取引先 Ａ', files), ['取引先A'])
+  // A folder below the private folder on the file's path.
+  assert.deepEqual(privateNamesIn('2024年度 分', files), ['2024年度'])
+  // Above it, or one letter: never looked for; nothing private: none.
+  assert.deepEqual(privateNamesIn('営業 部', files), [])
   assert.deepEqual(privateNamesIn('B 案', files), [])
-  assert.deepEqual(privateNamesIn('取引先A', [{ privateFolders: [] }]), [])
+  assert.deepEqual(privateNamesIn('取引先A', [{ path: '取引先A/a.pdf', privateFolders: [] }]), [])
 })
 
-test('the card reads the files\' names where the operator wrote their labels', async () => {
+test('the operator is not told a folder inside a private folder either', async () => {
+  const { withFileLabels, HIDDEN_FOLDER_WORD: H } = await import('../shared/browser-attach')
+  const files = [{ path: '営業/取引先A/2024年度/請求書.pdf', name: '請求書.pdf', label: 'ファイル1（.pdf・1 KB）', privateFolders: ['営業/取引先A'] }]
+  assert.equal(withFileLabels('2024年度 の分', files), `${H} の分`)
+})
+
+test('the person\'s own words that also say to leave something out never count for a hidden name', async () => {
+  const { ownWordsWithhold } = await import('../shared/browser-attach')
+  assert.equal(ownWordsWithhold(['取引先A の名前は入れないで']), true)
+  assert.equal(ownWordsWithhold(['社名は伏せて送って']), true)
+  assert.equal(ownWordsWithhold(['取引先A に請求書を送って']), false)
+})
+
+test('the card shows each file\'s label with its name, keeps another bracket after it, and leaves a number the person\'s value holds (second review of #1629)', async () => {
   const { withFileNames } = await import('../shared/browser-attach')
-  assert.equal(withFileNames('ファイル1（.pdf・2 KB）とファイル２を添付', ['春.pdf', '夏.xlsx']), '春.pdfと夏.xlsxを添付')
-  assert.equal(withFileNames('ファイル3', ['春.pdf']), 'ファイル3')
+  const files = [{ label: 'ファイル1（.pdf・2 KB）', name: '春.pdf' }, { label: 'ファイル2（.xlsx・1 KB）', name: '夏.xlsx' }]
+  assert.equal(withFileNames('ファイル1（.pdf・2 KB）とファイル２を添付', files), 'ファイル1（春.pdf）とファイル2（夏.xlsx）を添付')
+  assert.equal(withFileNames('ファイル1（取引先B社にも共有されます）', files), 'ファイル1（春.pdf）（取引先B社にも共有されます）')
+  assert.equal(withFileNames('ファイル3 と ファイル1件', files), 'ファイル3 と ファイル1件')
+  assert.equal(withFileNames('ファイル1 の欄に入れる', files, ['ファイル1']), 'ファイル1 の欄に入れる')
 })

@@ -2649,8 +2649,8 @@ test('a plan\'s own words name the files on the person\'s card, not the operator
   const words = tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書.pdf'] })
   for (let i = 0; i < 100 && cards.length === 0; i++) await new Promise(r => setTimeout(r, 5))
   const card = wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: { sentences: string[] } }
-  assert.ok(card.view.sentences.some(t => t.includes('請求書.pdfを添付して送ります')), JSON.stringify(card.view.sentences))
-  assert.equal(card.view.sentences.some(t => t.includes('ファイル1')), false)
+  assert.ok(card.view.sentences.some(t => t.includes('ファイル1（請求書.pdf）を添付して送ります')), JSON.stringify(card.view.sentences))
+  assert.equal(card.view.sentences.some(t => t.includes('.pdf・1 バイト')), false)
   void w
   await words.catch(() => undefined)
 })
@@ -2700,6 +2700,33 @@ test('a value naming a private folder goes when the person\'s own words this tur
   // No card to ask on: refused in fixed words.
   const none = world({})
   assert.equal(await none.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: value }), W.valueNeedsPerson)
+})
+
+test('a hidden name in the person\'s own words that also say to leave something out is asked about; a value the question cannot show is refused; line breaks are shown (second review of #1629)', async () => {
+  const at = '営業/取引先A/請求書.pdf'
+  const world = (o: Partial<WorkWorld>) => {
+    const files = runFiles({}, { [at]: ['営業/取引先A'] })
+    return workWorld({ files: [at], attachments: files.make, answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }), ...o })
+  }
+  const withhold = world({ ownWords: { kind: 'own-words', texts: ['取引先A の請求書を送って。社名は本文に入れないで'] }, askPerson: () => ({ answers: [{ selected: ['やめる'] }] }) })
+  assert.equal(await withhold.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A 様\n請求書です' }] }), W.valueNotAllowed)
+  assert.match(withhold.w.asked?.[0][0].question ?? '', /・本文：取引先A 様↵請求書です/)
+  const hidden = world({ askPerson: () => ({ answers: [{ selected: ['入力する'] }] }) })
+  assert.equal(await hidden.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A\u202e様' }] }), W.valueNotShowable)
+  assert.equal(hidden.w.asked, undefined)
+})
+
+test('the promise keeps a value\'s heading as said even when the operator is told it with a hidden name (a Skill\'s field binds by it)', async () => {
+  const at = '営業/取引先A/請求書.pdf'
+  const files = runFiles({}, { [at]: ['営業/取引先A'] })
+  const { w, tool } = workWorld({
+    files: [at], attachments: files.make, promise: true, answers: [CLICK_SAVE, DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: BOUND({ bind: { title: '取引先Aの件名' } }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '取引先Aの件名', value: '冬のクーポン' }] })
+  assert.equal(JSON.stringify(w.materials).includes('取引先A'), false)
+  const promise = w.promises[0] as { binds: Array<{ frame: number; field: string }> }
+  assert.deepEqual(promise.binds.map(b => [b.frame, b.field]), [[1, 'title']])
 })
 
 test('a file the window did not keep in its field is let go again, so no write is asked for it (independent review)', async () => {
