@@ -42,6 +42,16 @@ export function sqliteRecordLedgerReader(conn: Database.Database, companyId: str
           ORDER BY l.delivery_seq LIMIT ?`)
         .all(companyId, toState, afterSeq, upToSeq, type, limit) as EventDbRow[]).map(eventOf)
     },
+    actionsIn(type, state, action, afterSeq, upToSeq, limit) {
+      // The same index as eventsInto (company, to_state, delivery_seq): the rows stayed in `state`.
+      return (conn.prepare(`SELECT l.delivery_seq AS seq, l.record_id, l.version, r.type, l.action, l.from_state, l.to_state, l.actor_kind, l.actor_id,
+          l.run_id, l.origin, l.via, l.at
+          FROM record_ledger l JOIN records r ON r.company_id = l.company_id AND r.id = l.record_id
+          WHERE l.company_id = ? AND l.to_state = ? AND l.delivery_seq IS NOT NULL AND l.delivery_seq > ? AND l.delivery_seq <= ?
+            AND l.from_state = l.to_state AND l.action = ? AND r.type = ?
+          ORDER BY l.delivery_seq LIMIT ?`)
+        .all(companyId, state, afterSeq, upToSeq, action, type, limit) as EventDbRow[]).map(eventOf)
+    },
     changedOfType(type, afterSeq, upToSeq, limit) {
       // The next `limit` rows in delivery order (a row written later with an earlier time is never passed by), then
       // each record once with the newest of its numbers among them.
