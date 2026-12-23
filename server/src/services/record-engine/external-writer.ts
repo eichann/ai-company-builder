@@ -7,8 +7,29 @@ import { interfaceLinkMisses } from './links'
 import type { RecordEngineDeps } from './types'
 import { checkValue } from '../../../shared/core/record-values'
 import type { TypeDefinition } from '../../../shared/core/record-types'
-import { rulesRefusal, type RuledWrite } from './type-rules'
+import { rulesRefusal, writerOk, type RuledWrite, type WriterHoldsInCompany } from './type-rules'
+import type { RoleHolders } from './types'
 import { meetingMaterial, type EvidenceActor } from './evidence'
+
+/**
+ * The person whose own write a refusal is judged for (P6): their write gives their OK of an `ok_by` rule naming them,
+ * as on ACB's own writes. `managedFolders` and `holdsOnRecord` are the caller's (a plugin's roles; a holder only).
+ */
+export interface WriteAuthor {
+  member: { companyId: string; userId: string; role: string }
+  actor: { kind: string; via?: unknown }
+  place: string
+  managedFolders(companyId: string, userId: string): string[]
+  holdsOnRecord: RoleHolders['holdsOnRecord']
+  /** A create (no record yet): whether they hold the role in the company's assignment. */
+  holdsInCompany?: WriterHoldsInCompany
+}
+
+/** Whether `author`'s own write is the OK `ok_by` asks, by the engine's one rule (`writerOk`). */
+export function authorOks(type: string, recordId: string | null, author: WriteAuthor): (by: string) => boolean {
+  return writerOk({ deps: { managedFolders: author.managedFolders }, roles: () => ({ holdsOnRecord: author.holdsOnRecord, holdsInCompany: author.holdsInCompany }) },
+    author.member, author.actor, null, { type, id: recordId, place: author.place })
+}
 
 /** What a connector plugin brings in or wrote out for one record (P5 / P6). */
 export interface ExternalRecordInput {
@@ -92,14 +113,19 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
      * asked before it is sent, since `apply` copies what the outside took and never refuses it. Judged on what `apply`
      * would keep of `fields`: a value it would leave out does not count as given.
      */
-    unmetRules(companyId: string, w: Omit<RuledWrite, 'before' | 'after'> & { recordId: string | null; fields: Record<string, LedgerValue> }) {
+    unmetRules(companyId: string, w: Omit<RuledWrite, 'before' | 'after' | 'waiverFor'> & { recordId: string | null; fields: Record<string, LedgerValue>; author?: WriteAuthor }) {
       const records = deps.companyData.forCompany(companyId).records
       const def = currentTypes(records).get(w.type)?.definition
       if (!def?.rules && !def?.unique) return null
       const stored = w.recordId === null ? undefined : records.states([w.recordId])[0]
       let before: Record<string, LedgerValue> | null = null
       if (w.recordId !== null) { try { before = stored ? JSON.parse(stored.fields) as Record<string, LedgerValue> : {} } catch { before = {} } }
-      return rulesRefusal(records, { type: w.type, before, after: { ...before, ...keptValues(companyId, def, w.fields).fields }, by: w.by, gives: w.gives, recordId: w.recordId })
+      return rulesRefusal(records, {
+        type: w.type, before, after: { ...before, ...keptValues(companyId, def, w.fields).fields }, by: w.by, gives: w.gives, recordId: w.recordId,
+        roleLabel: w.roleLabel, okGiven: w.okGiven, readable: w.readable,
+        // A person's own write is their OK of an `ok_by` naming them, by the engine's one rule (`writerOk`).
+        writerOks: w.writerOks ?? (w.author === undefined ? undefined : authorOks(w.type, w.recordId, w.author)),
+      })
     },
 
     apply(companyId: string, input: ExternalRecordInput): ExternalRecordResult {

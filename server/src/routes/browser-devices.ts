@@ -4,7 +4,7 @@
  * its header (`X-ACB-Browser-Device`), never in a URL or a body, and is never answered.
  *
  * Mounted at /api/companies/:companyId:
- *   POST   /browser-devices                     + the PC's key header; { label }: this member registers this PC (pending)
+ *   POST   /browser-devices                     + the PC's key header; { label }: this member registers this PC (pending; an owner / admin's own: usable)
  *   GET    /browser-devices-me                  + the PC's key header: this member's registration of this PC (or none)
  *   DELETE /browser-devices-me                  + the PC's key header: 取り下げる / この PC での利用をやめる
  *   GET    /browser-devices                     owner/admin: every registration and the history

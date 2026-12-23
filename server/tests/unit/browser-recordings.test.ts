@@ -68,7 +68,8 @@ const status = (r: { ok: boolean; kind?: string }) => (r.ok ? 'ok' : r.kind)
 function enabledPc(m: Member): string {
   const key = newKey()
   const asked = value(dev.register(m, key, { label: 'PC' }))
-  value(dev.enable(m.companyId === CO ? owner : otherOwner, (asked.device as BrowserDeviceView).id))
+  // An owner / admin's own registration is usable at once.
+  if (asked.device.state === 'pending') value(dev.enable(m.companyId === CO ? owner : otherOwner, (asked.device as BrowserDeviceView).id))
   return key
 }
 

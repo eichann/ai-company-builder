@@ -84,6 +84,8 @@ export interface OutboundMailRepository {
   insertMail(row: OutboundMailRow): void
   mail(messageId: string): OutboundMailRow | null
   setFinished(messageId: string, at: string | null): void
+  /** Ties a mail that names no まとまり yet to one (a mail already tied stays as it is). */
+  setBundle(messageId: string, bundleId: string): void
   /** Drafts finished before `before` whose body is not yet deleted. */
   finishedBefore(before: string, limit: number): OutboundMailRow[]
   /**

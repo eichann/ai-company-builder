@@ -21,7 +21,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { assembleHeldParts, attachCardItem, builtBodySendable, heldPartsOf, HELD_PARTS_LIMITS, BROWSER_ATTACH_LIMITS, type AttachedFile, type HeldPart } from '../shared/browser-attach'
 import { readHeldWrite } from '../shared/browser-frame-writes'
-import { createRunAttachments, isStandIn } from '../electron/features/browser/attach-files'
+import { createRunAttachments, isStandIn, type PickedCopy } from '../electron/features/browser/attach-files'
 
 const B = 'WebKitFormBoundaryX1'
 const CT = `multipart/form-data; boundary=${B}`
@@ -106,8 +106,8 @@ test('a file the page read into memory and sent as bytes stays for the core, whi
 })
 
 test('the card row tells the file by name, size, folder and day', () => {
-  assert.deepEqual(attachCardItem('契約書', approvedFile), { label: '契約書', value: '契約書_山田商事.pdf（9 バイト・「営業/契約書」から・2026年12月20日に更新）', byAi: false })
-  assert.match(attachCardItem('見積', { ...approvedFile, folder: '', bytes: new Uint8Array(1536) }).value, /（2 KB・会社のフォルダから・/)
+  assert.deepEqual(attachCardItem('契約書', approvedFile), { label: '契約書', value: '契約書_山田商事.pdf\n9 バイト・「営業/契約書」から・2026年12月20日に更新', byAi: false })
+  assert.match(attachCardItem('見積', { ...approvedFile, folder: '', bytes: new Uint8Array(1536) }).value, /\n2 KB・会社のフォルダから・/)
 })
 
 function company(): { root: string; temp: string } {
@@ -393,4 +393,95 @@ test('the card shows each file\'s label with its name, keeps another bracket aft
   assert.equal(withFileNames('ファイル1（取引先B社にも共有されます）', files), 'ファイル1（春.pdf）（取引先B社にも共有されます）')
   assert.equal(withFileNames('ファイル3 と ファイル1件', files), 'ファイル3 と ファイル1件')
   assert.equal(withFileNames('ファイル1 の欄に入れる', files, ['ファイル1']), 'ファイル1 の欄に入れる')
+})
+
+test('a file picked in a connected service is checked again here (a plain name, its sha256 counted again) and gets the same stand-in; its id and title are hidden from the operator', async () => {
+  const { temp } = company()
+  const bytes = new TextEncoder().encode('%PDF-1.4 見積')
+  const sha = createHash('sha256').update(bytes).digest('hex')
+  const copy = (over: Record<string, unknown> = {}) => ({ name: '春の見積.pdf', mimeType: 'application/pdf', bytes, sha256: sha, modifiedTime: '2026-12-20T00:00:00.000Z', from: 'つなぎ先', ...over })
+  const answers: Array<Awaited<ReturnType<PickedCopy>>> = []
+  const run = createRunAttachments({ companyRoot: null, tempRoot: temp, readers: async () => [], picked: async () => answers.shift()! })
+  answers.push({ ok: true, copy: copy() })
+  const r = await run.preparePicked('id-abc_123')
+  assert.ok(r.ok)
+  assert.equal(r.prepared.file.from, 'つなぎ先')
+  assert.equal(r.prepared.file.folder, '')
+  assert.equal(path.basename(r.prepared.standIn), '添付.pdf')
+  assert.deepEqual(fs.readFileSync(r.prepared.standIn), Buffer.alloc(bytes.length))
+  assert.deepEqual(r.prepared.alsoWords, ['id-abc_123'])
+  assert.deepEqual(r.prepared.alsoTitles, ['春の見積'])
+  // Its other names in the person's lists are hidden too; the origin of a put says so on the card.
+  answers.push({ ok: true, copy: copy({ knownNames: ['2026/12 給与一覧'], origin: 'private' }) })
+  const named = await run.preparePicked('id-2')
+  assert.ok(named.ok)
+  assert.deepEqual(named.prepared.alsoTitles, ['春の見積', '2026/12 給与一覧'])
+  assert.equal(named.prepared.file.readers, 'some')
+  answers.push({ ok: true, copy: copy({ origin: 'unknown' }) })
+  const unknown = await run.preparePicked('id-3')
+  assert.ok(unknown.ok && unknown.prepared.file.originUnknown === true && unknown.prepared.file.readers === undefined)
+  // What the server sent does not hold together: refused here.
+  answers.push({ ok: true, copy: copy({ sha256: 'b'.repeat(64) }) })
+  assert.deepEqual(await run.preparePicked('x'), { ok: false, why: 'moved' })
+  answers.push({ ok: true, copy: copy({ name: '../春.pdf' }) })
+  assert.deepEqual(await run.preparePicked('x'), { ok: false, why: 'failed' })
+  const big = new Uint8Array(BROWSER_ATTACH_LIMITS.fileBytes + 1)
+  answers.push({ ok: true, copy: copy({ bytes: big, sha256: createHash('sha256').update(big).digest('hex') }) })
+  assert.deepEqual(await run.preparePicked('x'), { ok: false, why: 'too-large' })
+  // The source name the card shows: one plain line (invisible, text-turning, filler characters, long runs of spaces).
+  for (const from of ['つなぎ\u202e先', 'つなぎ\u2066先', 'つなぎ\u3164先', 'つなぎ\u00ad先', 'つなぎ\u115f先', 'つなぎ\n先', 'つなぎ          先', '', 'あ'.repeat(101)]) {
+    answers.push({ ok: true, copy: copy({ from }) })
+    assert.deepEqual(await run.preparePicked('x'), { ok: false, why: 'failed' }, JSON.stringify(from))
+  }
+  // The type is the one the shown name's extension says, whatever the server said.
+  answers.push({ ok: true, copy: copy({ mimeType: 'text/html' }) })
+  const odd = await run.preparePicked('x')
+  assert.ok(odd.ok && odd.prepared.file.type === 'application/pdf', 'the type follows the name shown')
+  // A wiring that throws: a stop is told as a stop, anything else as the copy not coming.
+  const throwing = createRunAttachments({ companyRoot: null, tempRoot: temp, readers: async () => [], picked: async () => { throw new Error('x') } })
+  assert.deepEqual(await throwing.preparePicked('x'), { ok: false, why: 'copy-offline' })
+  const stop = new AbortController()
+  stop.abort()
+  assert.deepEqual(await throwing.preparePicked('x', stop.signal), { ok: false, why: 'cancelled' })
+  await throwing.dispose()
+  // The service's reason is passed on; no wiring: not one they picked.
+  answers.push({ ok: false, why: 'busy' })
+  assert.deepEqual(await run.preparePicked('x'), { ok: false, why: 'busy' })
+  const none = createRunAttachments({ companyRoot: null, tempRoot: temp, readers: async () => [] })
+  assert.deepEqual(await none.preparePicked('x'), { ok: false, why: 'not-picked' })
+  // No company folder: a company path is refused, never read.
+  assert.deepEqual(await none.prepare('営業/a.pdf'), { ok: false, why: 'place' })
+  await run.dispose()
+})
+
+test('the card says when a copy\'s origin is not known, on its own line under the facts', async () => {
+  const { attachCardItem, ATTACH_ORIGIN_UNKNOWN_LINE } = await import('../shared/browser-attach')
+  const f = { name: '見積.pdf', bytes: new Uint8Array(9), folder: '', modified: '', from: 'Google Drive' }
+  assert.equal(attachCardItem('見積', { ...f, originUnknown: true }).value.split('\n').at(-1), ATTACH_ORIGIN_UNKNOWN_LINE)
+  assert.equal(attachCardItem('見積', { ...f, readers: 'some', originUnknown: true }).value.split('\n').at(-1), '限られた人だけが見られるファイルです')
+  assert.equal(attachCardItem('見積', f).value.split('\n').length, 2)
+  // Where it came from is the service's name, not 「会社のフォルダ」 (L1).
+  assert.equal(attachCardItem('見積', f).value, '見積.pdf\n9 バイト・Google Driveから')
+  assert.match(attachCardItem('見積', { ...f, from: undefined }).value, /\n9 バイト・会社のフォルダから$/)
+})
+
+test('picked files count toward the run\'s file limit with company files (L1)', async () => {
+  const { temp } = company()
+  const bytes = new TextEncoder().encode('%PDF-1.4')
+  const sha = createHash('sha256').update(bytes).digest('hex')
+  const run = createRunAttachments({ companyRoot: null, tempRoot: temp, readers: async () => [], picked: async () => ({ ok: true, copy: { name: 'a.pdf', mimeType: 'application/pdf', bytes, sha256: sha, modifiedTime: null, from: 'つなぎ先' } }) })
+  for (let i = 0; i < BROWSER_ATTACH_LIMITS.perRun; i++) assert.ok((await run.preparePicked(`id-${i}`)).ok)
+  assert.deepEqual(await run.preparePicked('one-more'), { ok: false, why: 'too-many' })
+  await run.dispose()
+})
+
+test('the operator is told neither a picked file\'s id nor its title before the app gave it an extension', async () => {
+  const { withFileLabels } = await import('../shared/browser-attach')
+  const files = [{ path: '', name: '給与一覧.pdf', label: 'ファイル1（.pdf・1 KB）', alsoWords: ['1AbCdEf_ghi'], alsoTitles: ['給与一覧', '2026/12 給与一覧'] }]
+  // An ordinary-word title only where quoted; a title with digits or a slash wherever it stands alone.
+  assert.equal(withFileLabels('Drive の 1AbCdEf_ghi（「給与一覧」）を送る', files), 'Drive の ファイル1（.pdf・1 KB）（「ファイル1（.pdf・1 KB）」）を送る')
+  assert.equal(withFileLabels('2026/12 給与一覧 を送る', files), 'ファイル1（.pdf・1 KB） を送る')
+  // A bare ordinary word in the request stays (「契約書」 must not rewrite what was asked).
+  const contract = [{ path: '', name: '契約書.pdf', label: 'ファイル1（.pdf・1 KB）', alsoTitles: ['契約書'] }]
+  assert.equal(withFileLabels('契約書の欄に添付する', contract), '契約書の欄に添付する')
 })
