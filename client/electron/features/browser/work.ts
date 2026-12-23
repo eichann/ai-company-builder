@@ -578,14 +578,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // A number among other text, or one with no value, types nothing (the operator reads why in its history).
       const typed = answer.do === 'type' ? workValueNamed(answer.text, o.person.values) : undefined
       if (typed && 'refused' in typed) {
-        history.push({ do: 'type', ...('ref' in answer ? { ref: answer.ref } : {}), outcome: 'refused', why: typed.refused })
+        history.push({ do: 'type', ...('ref' in answer && typeof answer.ref === 'number' ? { ref: answer.ref } : {}), outcome: 'refused', why: typed.refused })
         continue
       }
       const action: BrowserBrowseAction = answer.do === 'type' && typed ? { ...answer, text: typed.text } : answer
       // A file's label is never typed into the site, nor sent in an address it goes to (the person asked for their values,
       // not the app's words for a file); the card says the app held it back.
       if (o.typesLabel && ((action.do === 'type' && o.typesLabel(action.text)) || (action.do === 'go' && o.typesLabel(decodedPath(action.path))))) {
-        history.push({ do: action.do, ...('ref' in action ? { ref: action.ref } : {}), outcome: 'refused', why: 'label' })
+        history.push({ do: action.do, ...('ref' in action && typeof action.ref === 'number' ? { ref: action.ref } : {}), outcome: 'refused', why: 'label' })
         o.trail.labelHeld()
         continue
       }
