@@ -135,6 +135,7 @@ const BRIDGE_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
   'records.undo': { required: ['recordId', 'operationId'], checks: { recordId: isRecordId, operationId: v => typeof v === 'string' && REQUEST_ID_RE.test(v) } },
   // Bridge 4: where the plugin's writes on a record went.
   'records.history': { required: ['recordId'], checks: { recordId: isRecordId } },
+  'records.trail': { required: ['recordId'], checks: { recordId: isRecordId } },
   'changes.since': { required: ['type'], checks: { type: isName, cursor: v => typeof v === 'string' && v.length <= 100 } },
   // Bridge 4: what the plugin's own step made for a record.
   'records.made_files': { required: ['recordId'], checks: { recordId: isRecordId } },

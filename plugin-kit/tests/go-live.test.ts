@@ -95,6 +95,17 @@ test('a sheet the records are copied into: an owner or an admin chooses its file
   const withSheet = `${REAL.trimEnd()}\nsheets:\n  forecast:\n    label: 係数表\n    type: deal\n    fields: [confidence]\n`
   const r = goLiveList(withSheet, [])
   assert.ok(r.ok, JSON.stringify(r))
-  assert.ok(whats(r).some(l => /^オーナーか管理者\|.*「係数表」を写す表のリンクを貼り.*［この表に写す］/.test(l)), whats(r).join('\n'))
+  assert.ok(whats(r).some(l => /^オーナーか管理者\|.*「設定」で、「係数表」を写す表を確かめて［認める］/.test(l)), whats(r).join('\n'))
   assert.ok(!whats(goLiveList(REAL, [])).some(l => /写す表/.test(l)))
+})
+
+test('受け入れのケースのうち人に認められていない物があれば、本番の前の一番目に、名前を挙げて「認めてもらう」が出る', () => {
+  const r = goLiveList(MANIFEST, [], ['値引きが15%を超えたら部長の承認'])
+  assert.ok(r.ok)
+  assert.deepEqual(r.items[0], {
+    who: 'FDE と業務を知っている人',
+    what: '受け入れのケースのうち 1 件が、まだ人に認められていません。FDE が自分の PC で `acb-kit cases approve <版のフォルダ>` を実行し、業務を知っている人に見てもらって認めます。',
+    details: ['「値引きが15%を超えたら部長の承認」'],
+  })
+  assert.ok(goLiveList(MANIFEST, []).ok && !whats(goLiveList(MANIFEST, [])).some(w => w.includes('受け入れのケース')))
 })
