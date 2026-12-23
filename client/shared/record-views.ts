@@ -170,7 +170,14 @@ export interface RecordCardView {
   /** 見られる人 (who can see it, `POST …/viewers`); absent when the server did not say. */
   viewers?: ViewersLabel
   /** The AI on this record (plan I.4): working on it now, or what it last did after the last person's change. */
-  ai?: { working: boolean; done: { at: string; text: string } | null }
+  ai?: {
+    working: boolean
+    /**
+     * `waitsFor`: who checks what the AI prepared and has not written (「あなた」「〇〇さん」); `prepared`: it wrote nothing
+     * of its own yet, only prepared.
+     */
+    done: { at: string; text: string; waitsFor?: string; prepared?: true } | null
+  }
   /** A 非公開 案件・プロジェクト: the private folder that is its 見える範囲 (its 参加者 are that folder's readers). */
   privateFolder?: { scopeId: string; path: string }
   /**
