@@ -963,6 +963,15 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
       return resolveRows((conn.prepare(`SELECT ${COLUMNS} FROM records WHERE company_id = ? AND removed_at IS NULL AND id IN (SELECT value FROM json_each(?))`)
         .all(companyId, JSON.stringify(ids)) as Row[]).map(toRecord))
     },
+    requestTargets(approvalIds) {
+      if (approvalIds.length === 0) return new Map()
+      const rows = conn.prepare(`
+        SELECT owner_id, json_extract(canonical, '$.record.id') AS target FROM fixed_payloads f
+          WHERE company_id = ? AND owner_kind = 'approval' AND owner_id IN (SELECT value FROM json_each(?))
+            AND version = (SELECT MAX(version) FROM fixed_payloads g WHERE g.company_id = f.company_id AND g.owner_kind = 'approval' AND g.owner_id = f.owner_id)
+            AND CASE WHEN json_valid(canonical) THEN 1 ELSE 0 END`).all(companyId, JSON.stringify(approvalIds)) as Array<{ owner_id: string; target: string | null }>
+      return new Map(rows.map(r => [r.owner_id, r.target]))
+    },
 
     head(repo) {
       const r = conn.prepare('SELECT commit_sha FROM record_index_heads WHERE company_id = ? AND repo = ?').get(companyId, repo) as { commit_sha: string } | undefined
