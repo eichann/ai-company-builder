@@ -170,6 +170,7 @@ type Reply = { status?: number; body: unknown }
 function quiet(method: string, url: string): Reply | undefined {
   if (method !== 'GET') return undefined
   if (/\/plugins\/[^/]+\/roles$/.test(url)) return { body: ok({ pluginId: 'x', label: 'x', roles: [], overrides: [], history: [] }) }
+  if (/\/plugins\/[^/]+\/step-jobs$/.test(url)) return { body: ok({ steps: [] }) }
   if (/\/plugins\/[^/]+\/audience$/.test(url)) return { body: ok({ chosen: true, revision: 1, subjects: [{ type: 'everyone', id: '' }], records: 0, cannotReadFolder: [] }) }
   if (url.endsWith('/groups')) return { body: ok({ groups: [] }) }
   if (url.endsWith('/outside-work-routes')) return { body: ok({ routes: [] }) }
