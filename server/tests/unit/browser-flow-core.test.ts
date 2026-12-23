@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  BROWSER_FLOW_LIMITS, browserFlowChildProblem, parseBrowserFlow,
+  BROWSER_FLOW_LIMITS, browserFlowChildOf, browserFlowChildProblem, parseBrowserFlow,
   type BrowserFlow, type BrowserFlowChild,
 } from '../../../shared/core/browser-flow'
 
@@ -123,5 +123,34 @@ describe('flow.yaml: the wiring against the steps\' Skills', () => {
 
   it('needs one Skill per step', () => {
     expect(browserFlowChildProblem(f, [source])).toBe('steps-mismatch')
+  })
+})
+
+describe('a step\'s Skill read for the wiring (browserFlowChildOf)', () => {
+  const SOURCE = [
+    'domain: apply.example.test',
+    'writes:',
+    '  - { method: POST, path: /api/search, max: 3 }',
+    '  - { id: apply, method: POST, path: /api/requests, max: 1 }',
+    '',
+  ].join('\n')
+  const TARGET = [
+    'domain: partner.example.test',
+    'writes:',
+    '  - { method: POST, path: /api/partners, max: 1, body: [request_no, memo] }',
+    '',
+  ].join('\n')
+
+  it('keeps each named target\'s place (the declaration itself drops the ids), so a flow wires to the right write', () => {
+    const child = browserFlowChildOf(SOURCE)
+    expect(child && [...child.writeIds]).toEqual([['apply', 2]])
+    const target = browserFlowChildOf(TARGET)
+    expect(target).not.toBeNull()
+    expect(browserFlowChildProblem(flowOf(GOOD), [child as BrowserFlowChild, target as BrowserFlowChild])).toBeNull()
+  })
+
+  it('reads nothing from a Skill whose declaration is refused (a step that cannot be read fits no wiring)', () => {
+    expect(browserFlowChildOf(SOURCE.replace('max: 1 }', 'max: 1, color: red }'))).toBeNull()
+    expect(browserFlowChildOf('domain: [')).toBeNull()
   })
 })
