@@ -125,6 +125,12 @@ export function createOperationUndo(
       return refuse('forbidden', '自分の（自分の AI の）変更か、担当する記録を AI が変えたものか、管理者だけが書き戻せます', { code: 'NOT_ALLOWED' })
     }
     if (op.operation === 'undo' || op.undoneBy !== null) return conflict('この変更はもう書き戻してあるか、書き戻しそのものです', 'NOT_UNDOABLE')
+    // The whole change, when a field of it is back already (a field at a time, from the screen): the rest is the screen's
+    // to take back field by field — never again over a value someone put there since. Told before the outside is read.
+    if (!last?.fields && op.recordId !== null && companyData.forCompany(member.companyId).plugins.operationsOn(op.pluginId, op.recordId, 500)
+      .some(o => o.undoOf === op.id && o.state === 'applied')) {
+      return conflict('一部の欄はもう戻してあります。残りは画面で欄ごとに戻してください', 'NOT_UNDOABLE')
+    }
     if (op.state !== 'applied') {
       return conflict(op.state === 'observed'
         ? words(member.companyId, pluginId).observedNoUndo
