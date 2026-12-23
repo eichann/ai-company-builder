@@ -170,8 +170,10 @@ export function createOperationSimilar(
               if (link) { if (link.pluginId === pluginId) ids.push(link.recordId); continue }
               if (!landsReadable || brought >= SIMILAR_MAX) continue
               brought++
-              const made = await importer.bringIn(member.companyId, plugin, account.accountId, search.object, id, precheck).catch(() => null)
-              if (made) ids.push(made)
+              const made = await importer.bringIn(member.companyId, plugin, account.accountId, search.object, id, precheck).catch(() => ({ left: 'not-read' as const }))
+              if ('recordId' in made) ids.push(made.recordId)
+              // A match that could not be read now may be the very duplicate: the card says the outside was not fully asked.
+              else if (made.left === 'not-read') outside = 'unavailable'
             }
             add(handle.records.byIds(ids), 'outside')
           }

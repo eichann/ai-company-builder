@@ -210,11 +210,12 @@ export function createPluginImportService(deps: PluginImportDeps) {
    * One outside object not in ACB yet, brought in as the import would (similar records before a create: a deal the
    * person is about to make again). Read whole, with its links; only as the object asked for; only in a pipeline the
    * import takes (another pipeline is another business). Not its `updated_within_days`: an old deal is still the one the
-   * person would duplicate. The caller decides that the member may read where it lands. Null: not brought in.
+   * person would duplicate. The caller decides that the member may read where it lands. Not brought in: `not-read` (it
+   * could not be read now: the caller says the outside was not fully asked) or `not-taken` (it is not one ACB keeps).
    */
-  async function bringIn(companyId: string, plugin: ActivePlugin, accountId: string, object: string, externalId: string, precheck: Precheck): Promise<string | null> {
+  async function bringIn(companyId: string, plugin: ActivePlugin, accountId: string, object: string, externalId: string, precheck: Precheck): Promise<{ recordId: string } | { left: 'not-read' | 'not-taken' }> {
     const rule = plugin.mapping.objects[object]
-    if (!rule || !plugin.manifest.objects[object]?.endpoints.get || !EXTERNAL_ID_RE.test(externalId)) return null
+    if (!rule || !plugin.manifest.objects[object]?.endpoints.get || !EXTERNAL_ID_RE.test(externalId)) return { left: 'not-taken' }
     const pipelines = rule.import.pipelines
     const associations = Object.values(rule.links).map(l => l.fromAssociation)
     const properties = [...new Set([...propertiesOf(plugin, object), ...(pipelines.length > 0 ? [wire.pipeline] : [])])]
@@ -222,11 +223,12 @@ export function createPluginImportService(deps: PluginImportDeps) {
       endpoint: 'get', object, id: externalId, query: wire.getQuery({ properties, ...(associations.length > 0 ? { associations } : {}) }),
     }, precheck)
     const full = got.ok ? objectOf(got.body) : null
-    if (!full || full.id !== externalId) return null
-    if (pipelines.length > 0 && !pipelines.includes(String(full.properties[wire.pipeline] ?? ''))) return null
+    if (!full || full.id !== externalId) return { left: 'not-read' }
+    if (pipelines.length > 0 && !pipelines.includes(String(full.properties[wire.pipeline] ?? ''))) return { left: 'not-taken' }
     const links = associations.length > 0 ? await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, new Map()) : {}
-    if (stillWrites(precheck)) return null
-    return applyOne(companyId, plugin, accountId, object, full, links, null)?.recordId ?? null
+    if (stillWrites(precheck)) return { left: 'not-read' }
+    const applied = applyOne(companyId, plugin, accountId, object, full, links, null)
+    return applied ? { recordId: applied.recordId } : { left: 'not-taken' }
   }
 
   /** Records for the associated objects of `item` (their own get, mapped like any object), by link name. */
