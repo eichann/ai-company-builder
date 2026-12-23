@@ -12,7 +12,7 @@
 import { chromium, type Browser, type Route } from '@playwright/test'
 import { browserFrameMismatch, browserNeverReadFits } from '../../../shared/core/browser-frame-match'
 import { browserPromiseImplicitField, browserPromiseLabelKey } from '../../../shared/core/browser-run-promise'
-import { browserConfirmUnexplained, parseBrowserSkillDeclaration, type BrowserSkillWrite } from '../../../shared/core/browser-skill'
+import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, parseBrowserSkillDeclaration, type BrowserSkillWrite } from '../../../shared/core/browser-skill'
 import { buildReplica, replicaPageProblem } from './replica'
 import { siteExpired, type SiteShape } from './site'
 
@@ -70,7 +70,9 @@ function decide(frame: BrowserSkillWrite, idx: number, sent: Map<string, string>
     ...Object.entries(frame.show ?? {}).map(([f, h]) => ({ heading: h, value: sent.get(f) ?? '' })),
   ]
   card({ page: pageTitle, lines, fixed: Object.keys(frame.fields).length })
-  return press ? { send: true, why: '［申請する］を押した形で、見本に送りました。' } : { send: false, why: '［申請する］を押していないので、送っていません。' }
+  // The button as the person's card names it (the frame's `button`, else the app's default), never a fixed 「申請する」.
+  const button = frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
+  return press ? { send: true, why: `［${button}］を押した形で、見本に送りました。` } : { send: false, why: `［${button}］を押していないので、送っていません。` }
 }
 
 export async function tryBrowserStep(input: TryInput): Promise<TryResult> {
