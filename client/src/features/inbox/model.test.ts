@@ -123,6 +123,11 @@ test('an arrived meeting whose notice was already read (or switched off) stays i
   assert.equal(v.counts.news, 0)
 })
 
+test('a meeting that still asks which 〇〇 it belongs to stays in sight once looked at, not counted, until it is answered', () => {
+  const v = inboxView(state([], []), [meeting('meeting-q', 'read', { seen: true, asks: true }), meeting('meeting-s', 'read', { seen: true })])
+  assert.deepEqual([v.moving.map(r => [r.key, r.asks]), v.seen.map(r => r.key), v.counts.news], [[['record:meeting-q', true]], ['record:meeting-s'], 0])
+})
+
 test('a stop about a record that waits makes that row a stop (its look, first place); a settled one changes nothing of the row', () => {
   const stop = notice('ai_turn_stuck', 'approval-9', LATER)
   const v = inboxView(state([turn('outbound_message-1', 'outbound_message', 'draft'), turn('approval-9', 'approval', 'pending')], [stop]))

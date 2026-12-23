@@ -47,10 +47,11 @@ const newestFirst = (a: InboxItem, b: InboxItem) => (b.at ?? '').localeCompare(a
  * server and leaves `view.news` for `view.seen`; until the chips change it stays in 新着's order, without its dot and
  * uncounted — drawn from the server's row of now (`view.seen`), never from memory: a row the server no longer lists (gone,
  * or no longer theirs to read) is not kept. A kept row that is now あなた待ち (a stop came about it) is that row only.
+ * A meeting that still asks something (`asks`) is not in `view.seen` but moves on: kept in its place too.
  */
 export function withLingering(view: InboxView, lingering: ReadonlySet<string>): InboxItem[] {
   if (lingering.size === 0) return view.news
-  const kept = view.seen.filter(i => lingering.has(i.key)).map(i => ({ ...i, section: 'new' as const, seenHere: true as const }))
+  const kept = [...view.seen, ...view.moving.filter(i => i.asks)].filter(i => lingering.has(i.key)).map(i => ({ ...i, section: 'new' as const, seenHere: true as const }))
   return [...view.news, ...kept].sort(newestFirst)
 }
 
@@ -59,7 +60,7 @@ export function sectionsOf(view: InboxView, filter: InboxFilter, lingering: Read
   const none: InboxItem[] = []
   if (filter === 'seen') return { waiting: none, news: none, moving: none, seen: view.seen }
   if (filter === 'waiting') return { waiting: view.waiting, news: none, moving: none, seen: none }
-  return { waiting: view.waiting, news: withLingering(view, lingering), moving: view.moving, seen: none }
+  return { waiting: view.waiting, news: withLingering(view, lingering), moving: view.moving.filter(i => !(i.asks && lingering.has(i.key))), seen: none }
 }
 
 /**
