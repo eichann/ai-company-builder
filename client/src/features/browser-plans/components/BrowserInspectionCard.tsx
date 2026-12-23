@@ -9,6 +9,7 @@ import { useBrowserInspection } from '../hooks/useBrowserInspection'
 import { BrowserWriteCard } from './BrowserWriteCard'
 import { OperatorTrail } from './OperatorTrail'
 import { StopAsk } from './StopAsk'
+import { FixDraftAsk } from './FixDraftAsk'
 
 // Everything ✓ is green; a ✗ or something unread asks the member to look at the site, so amber (design-system.md
 // 「止まっている」の色: something to do).
@@ -109,6 +110,7 @@ export function InspectionBody({ view, companyId, cardId, say, headline = true }
       {next && next.kind !== 'login' && companyId && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} />}
       {headline && <p role="status" className="mt-1 text-body text-text">{card.headline}</p>}
       {next?.kind === 'login' && companyId && <StopAsk next={next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} />}
+      {view.fixDraft && <FixDraftAsk say={say} />}
 
       {card.checks.length > 0 && <div className="mt-2">
         <p className="text-small font-strong text-text-muted">{W.checks}</p>

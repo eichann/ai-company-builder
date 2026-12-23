@@ -351,6 +351,25 @@ export const BROWSER_STOP_WORDS = {
  * (`browserLines:decide`) bound to that card; to go on, the consultation AI names the card (`decision`) in its next request
  * and that run takes the answer into its promise and the question to its operator. To stop, fixed words only.
  */
+/**
+ * A run of the member's own draft that stopped where the draft itself can be mended (its steps or its writes) **before
+ * anything reached the site**: the card's one press hands that to the AI in this consultation, as the 送らない試し's
+ * ［AI に直してもらう］ did (owner 2026-12-23). A run that already wrote offers no press: its card says what was done and
+ * what is left, and the member decides (a second send must never be one press away; independent review of #1652).
+ * Fixed words only — no card number, no tool word, nothing the page showed.
+ */
+export const DRAFT_FIX_WORDS = {
+  line: '見本から作った手順の下書きで動かしたところ、ここで止まりました。手順を直すと、次はうまくいくかもしれません。',
+  press: 'AI に手順を直してもらう',
+  asked: '相談で AI に頼みました。',
+  askHere: 'この相談で、AI に「手順を直して、もう一度」と頼んでください。',
+} as const
+/** `fixDraft` only as `true` (else left off: the card then offers no press). */
+export const readFixDraft = (v: unknown): true | null => (v === true ? true : null)
+
+export const draftFixMessage = (): string =>
+  '手順の下書きで動かした作業が止まりました（サイトにはまだ何も送っていません）。止まったわけに合わせて手順の下書きを直してから、もう一度頼んでください。'
+
 export function stopAnswerMessage(answer: 'proceed' | 'cancel'): string {
   if (answer === 'cancel') return 'ブラウザ操作の係の AI が止まった作業は、ここでやめます。続けないでください。'
   // No card number and no tool word in the member's own bubble: main finds the card they pressed in this consultation.

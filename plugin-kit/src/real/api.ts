@@ -1,3 +1,5 @@
+import { OK_REASONS_APP_VERSION } from '../contract'
+
 /** One person's way into the test company's server: their session, as the app and the admin console send it. */
 
 export interface Answer {
@@ -9,6 +11,12 @@ export interface Answer {
 }
 
 export interface Session { cookie: string; token: string; userId: string }
+
+/**
+ * What an approve sends as the app's version: the server takes an `ok_by` OK only from an app whose card shows why it
+ * is asked (`OK_REASONS_APP_VERSION`), and the kit approves as that app does.
+ */
+export const APPROVING_APP = { 'X-ACB-Client-Version': OK_REASONS_APP_VERSION }
 
 export function client(base: string, session: Session | null) {
   return async function req(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Answer> {

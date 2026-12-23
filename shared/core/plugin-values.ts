@@ -150,3 +150,19 @@ export function acbToExternal(
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, properties }
 }
+
+/**
+ * The two views of a plugin write that its record type's rules judge (the send's check and the approval card read this
+ * one copy, so the card never names fewer OKs than the send needs): the fields asked, and the record once what the outside
+ * then holds is read back — every field read from the properties written (two fields can come from one property), one
+ * ACB cannot read counted as empty, the asked fields over them.
+ */
+export function writeViews(
+  pkg: { manifest: PluginManifest; types: Record<string, TypeDefinition> }, mapping: PluginMapping, objectName: string,
+  asked: Record<string, AcbValue>, written: ExternalProperties,
+): [Record<string, AcbValue>, Record<string, AcbValue>] {
+  const mapped = mapping.objects[objectName]?.fields ?? {}
+  const read = externalToAcb(pkg, mapping, objectName, written).values
+  const unreadable = Object.keys(mapped).filter(f => Object.prototype.hasOwnProperty.call(written, mapped[f].from) && !(f in read))
+  return [asked, { ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...asked }]
+}

@@ -37,7 +37,7 @@ import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../s
 import { CLOCK_ACTOR } from '../../../shared/core/core-types'
 import { CONTENT_HASH_RE } from '../../../shared/core/fixed-content'
 import {
-  ATTACHMENT_LIMITS, attachmentListProblems, looksLikePdf, sanitizeAttachmentName, SHA256_HEX_RE, type MailAttachment,
+  ATTACHMENT_LIMITS, attachmentListProblems, carefulOrigin, isAttachmentOrigin, looksLikePdf, sanitizeAttachmentName, SHA256_HEX_RE, type MailAttachment,
   awaitReplyDefault, awaitReplyUntilProblem, awaitReplyWaitUntil,
   chatReplyCanonical, chatReplyProblems, countLinks, emailDomain, isExternalAddress, mailContentCanonical, mailContentProblems, MAIL_LIMITS,
   MESSAGE_ID_RE, normalizeEmail, REPLY_REFERENCES_MAX, type MailReplyHeaders, type RecipientSource,
@@ -601,7 +601,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       providerMessageId: typeof fields.provider_message_id === 'string' ? fields.provider_message_id : null,
       lastChangedBy: v.actorKind,
       updatedAt: s.updatedAt,
-      attachments: attachmentViews(companyId, mail, s.state ?? '', v.attachments ?? []),
+      attachments: attachmentViews(companyId, member.userId, mail, s.state ?? '', v.attachments ?? []),
       // What the AI looked up (「調べたこと」): its author's alone, read again for them now; an AI version that kept none says so.
       // Never once the body is gone (retention; a version an older build cleaned keeps its column, but it is not shown).
       ...(mail.authorId === member.userId && mail.bodyDeletedAt === null && body !== null && (v.basis || v.actorKind === 'ai') ? { basis: replyContext.basisView(member, v.basis ?? null) } : {}),
@@ -635,13 +635,17 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return mail.finishedAt ?? endedAtOf(companyData.forCompany(companyId).records.ledger(mail.messageId), state)
   }
 
-  /** A version's files as shown: name, size, sha256 and whether the bytes were deleted (retention). */
-  function attachmentViews(companyId: string, mail: OutboundMailRow, state: string, list: readonly MailAttachment[]): MailAttachmentView[] {
+  /**
+   * A version's files as shown to `userId`: name, size, sha256 and whether the bytes were deleted (retention). Where a file
+   * came from (`origin`) is its author's alone: others who open the sent mail learn nothing of a folder only some read.
+   */
+  function attachmentViews(companyId: string, userId: string, mail: OutboundMailRow, state: string, list: readonly MailAttachment[]): MailAttachmentView[] {
     if (list.length === 0) return []
     const deleted = new Map(companyData.forCompany(companyId).outbound.deletedAttachmentBytes(mail.messageId).map(r => [r.sha256, r.deletedAt]))
+    const originOf = (a: MailAttachment) => (mail.authorId === userId && a.origin ? { origin: a.origin } : {})
     return list.map(a => deleted.has(a.sha256)
-      ? { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: true, bytesDeletedText: fileGoneText(endedAt(companyId, mail, state), state, deleted.get(a.sha256) ?? null) }
-      : { name: a.name, size: a.size, sha256: a.sha256, bytesDeleted: false })
+      ? { name: a.name, size: a.size, sha256: a.sha256, ...originOf(a), bytesDeleted: true, bytesDeletedText: fileGoneText(endedAt(companyId, mail, state), state, deleted.get(a.sha256) ?? null) }
+      : { name: a.name, size: a.size, sha256: a.sha256, ...originOf(a), bytesDeleted: false })
   }
 
   /** The member's own draft (the author only; anyone else, another company's id or a missing one: the same 404). */
@@ -1761,6 +1765,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (typeof body.expectedVersion !== 'number' || !Number.isInteger(body.expectedVersion)) return bad('expectedVersion: the version you read')
       const name = sanitizeAttachmentName(body.name)
       if (!name) return bad('ファイルの名前は「.pdf」で終わる名前にしてください（120 文字まで）。', 'ATTACHMENT_INVALID')
+      if (body.origin !== undefined && !isAttachmentOrigin(body.origin)) return bad('origin: private or unknown', 'ATTACHMENT_INVALID')
+      const origin = body.origin
       const bytes = base64Bytes(body.contentBase64)
       if (!bytes) return bad('ファイルの中身を読めませんでした（10 MB までの PDF だけ付けられます）。', 'ATTACHMENT_INVALID')
       if (!looksLikePdf(bytes)) return bad('付けられるのは PDF のファイルだけです。', 'ATTACHMENT_INVALID')
@@ -1771,10 +1777,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const sha256 = deps.digestBytes(bytes)
       const store = (handle: ReturnType<CompanyDataSource['forCompany']>) => handle.outbound.putAttachment({ messageId: d.mail.messageId, sha256, name, size: bytes.byteLength, bytes, addedBy: member.userId, addedAt: deps.clock.now() })
       return changeFiles(member, actor, d, body.expectedVersion, list => {
-        if (list.some(a => a.sha256 === sha256)) {
-          return companyData.forCompany(member.companyId).outbound.attachment(d.mail.messageId, sha256)?.bytes ? null : { list: [...list], store }
+        const there = list.find(a => a.sha256 === sha256)
+        if (there) {
+          // The same bytes, now known to come from a private folder: a new version says so (never less careful than before).
+          const said = carefulOrigin(there.origin, origin)
+          const kept = companyData.forCompany(member.companyId).outbound.attachment(d.mail.messageId, sha256)?.bytes
+          return kept && said === there.origin ? null : { list: list.map(a => (a === there && said ? { ...a, origin: said } : a)), store }
         }
-        return { list: [...list, { name, size: bytes.byteLength, sha256 }], store }
+        return { list: [...list, { name, size: bytes.byteLength, sha256, ...(origin ? { origin } : {}) }], store }
       })
     },
 

@@ -93,7 +93,3 @@ export interface BrowserDraftTrialResult {
   card: string[] | null
   at: string
 }
-
-/** Whether a draft trial's result speaks for this draft as it is now: the same draft at the same version. */
-export const browserDraftTrialFits = (r: Pick<BrowserDraftTrialResult, 'draftId' | 'draftVersion'>, now: { draftId: string; draftVersion: string }): boolean =>
-  r.draftId === now.draftId && r.draftVersion === now.draftVersion

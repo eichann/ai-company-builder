@@ -316,7 +316,9 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
         // approval before it, so the text still counts as changed and each member gets the card once.
         ...(textOf === 'admins' || latest === null
           ? { approvedFiles: content.files, steps }
-          : { approvedFiles: approvedFilesOf(latest), steps: r.approvedSteps(latest.seq) }),
+          // An approval an older server kept has no files: the folder before this change stands in, so a member's text in
+          // it still counts as changed (review of #1652).
+          : { approvedFiles: approvedFilesOf(latest) ?? content.previousFiles, steps: r.approvedSteps(latest.seq) }),
       })
       return
     }

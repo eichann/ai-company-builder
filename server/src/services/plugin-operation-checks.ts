@@ -8,7 +8,7 @@
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import {
-  PLUGIN_ID_RE, asksFirst, effectiveOperationPolicy, externalToAcb, notAuto,
+  PLUGIN_ID_RE, asksFirst, effectiveOperationPolicy, notAuto, writeViews,
   type AcbValue, type FieldPolicy, type WriteValues, type PluginManifest, type PluginOperation, type PluginStep,
 } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
@@ -417,9 +417,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
   function unmetRules(companyId: string, plugin: ActivePlugin, w: OperationWrite): Refusal | null {
     const type = plugin.manifest.objects[w.object]?.recordType
     if (!type) return null
-    const mapped = plugin.mapping.objects[w.object]?.fields ?? {}
-    const read = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, w.object, w.written).values
-    const unreadable = Object.keys(mapped).filter(f => Object.prototype.hasOwnProperty.call(w.written, mapped[f].from) && !(f in read))
+    const [asked, readBack] = writeViews({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, w.object, w.asked, w.written)
     // Who must say OK, by the label the plugin gives the role; and the writer's own OK, by the engine's one rule.
     const roleLabel = (role: string) => (Object.prototype.hasOwnProperty.call(plugin.manifest.roles, role) ? plugin.manifest.roles[role].label : null)
     const writerOks = w.okAtApproval ? () => true : undefined
@@ -431,7 +429,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const judge = (fields: Record<string, AcbValue>) => deps.writer.unmetRules(companyId, {
       type, recordId: w.recordId, fields: fields as Record<string, LedgerValue>, by: w.by, gives: w.gives ?? (() => false), roleLabel, writerOks, author,
     })
-    return judge(w.asked) ?? judge({ ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...w.asked })
+    return judge(asked) ?? judge(readBack)
   }
 
   return { readable, basisOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }

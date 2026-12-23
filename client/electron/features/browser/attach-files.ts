@@ -14,6 +14,7 @@ import { normalizeRepoPath, lookalikeKey, pathKey } from '../../../../shared/cor
 import { isAttachFileName } from '../../../../shared/core/attach-limits'
 import { attachContentType, BROWSER_ATTACH_LIMITS, type AttachedFile } from '../../../shared/browser-attach'
 import { linkOnTheWay } from '../../file-guards'
+import { deepestPrivateCopy, deepestPrivateFolder } from '../../private-origin'
 import { notDownloadedFolderFor } from '../../sync/not-downloaded'
 import { withVerifiedFile } from '../../verified-files'
 
@@ -90,16 +91,6 @@ export async function isStandIn(file: string, root: string): Promise<string | nu
   }
 }
 
-/** Whether `dir` is a private folder's own copy (its `.git` config names a private folder repository as a remote). */
-export function isPrivateCopy(dir: string): boolean {
-  try {
-    const config = fs.readFileSync(path.join(dir, '.git', 'config'), 'utf8')
-    return config.split('\n').some(line => /^\s*url\s*=\s*\S*\/scopes\/[^/\s]+\.git\s*$/.test(line))
-  } catch {
-    return false
-  }
-}
-
 /** A file read for the run, with the stand-in the window puts into the page. */
 /**
  * `privateFolders`: the private folders holding it (company paths), whose names the operator is not told either;
@@ -168,31 +159,11 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
   async function readersOf(folder: string): Promise<number | 'some' | undefined | null | 'not-listed'> {
     privates ??= await deps.readers().catch(() => null)
     if (privates === null) return null
-    const key = pathKey(folder)
-    let best: { path: string; viewerCount: unknown } | undefined
-    for (const p of privates) {
-      const k = pathKey(p.path)
-      if ((key === k || key.startsWith(`${k}/`)) && (!best || k.length > pathKey(best.path).length)) best = p
-    }
-    const copy = deepestPrivateCopy(folder)
+    const best = deepestPrivateFolder(folder, privates)
+    const copy = deps.companyRoot === null ? null : deepestPrivateCopy(deps.companyRoot, folder)
     if (copy !== null && !privates.some(p => pathKey(p.path) === pathKey(copy))) return 'not-listed'
     if (!best) return undefined
     return typeof best.viewerCount === 'number' && Number.isSafeInteger(best.viewerCount) && best.viewerCount > 0 ? best.viewerCount : 'some'
-  }
-
-  /**
-   * The deepest folder on the way to `folder` (itself included) that is a private folder's own copy: its own `.git` whose
-   * origin is one of the server's private folder repositories (`…/scopes/<id>.git`, server services/private-folders.ts).
-   * A folder with a `.git` of something else (a member's own project) is not one.
-   */
-  function deepestPrivateCopy(folder: string): string | null {
-    if (folder === '' || deps.companyRoot === null) return null
-    const root = deps.companyRoot
-    const segs = folder.split('/')
-    for (let i = segs.length; i > 0; i--) {
-      if (isPrivateCopy(path.join(root, ...segs.slice(0, i)))) return segs.slice(0, i).join('/')
-    }
-    return null
   }
 
   /** The private folders holding `folder` (company paths, as the server listed them). */

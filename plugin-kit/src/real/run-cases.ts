@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { canonicalJson } from '../contract'
-import type { Answer } from './api'
+import { APPROVING_APP, type Answer } from './api'
 import { parseCase, type AcceptanceCase, type Step } from './cases'
 import { fill } from './control'
 import type { RealWorld } from './world'
@@ -101,7 +101,7 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
         const id = savedId(r.approve, 'approval')
         // The card the approver opens holds the content's hash; what they approve is what they were shown.
         const card = await req('GET', `${api}/approvals/${id}`)
-        return req('POST', `${api}/approvals/${id}/approve`, { hash: card.data?.approval?.hash ?? card.data?.hash ?? '', reason: r.reason ?? '受け入れのケースで承認' })
+        return req('POST', `${api}/approvals/${id}/approve`, { hash: card.data?.approval?.hash ?? card.data?.hash ?? '', reason: r.reason ?? '受け入れのケースで承認' }, APPROVING_APP)
       }
       case 'approval': return req('GET', `${api}/approvals/${savedId(r.approval, 'approval')}`)
       case 'read': return req('GET', `${api}/records/item/${rec(s.raw.read)}`)
@@ -110,7 +110,9 @@ export async function runCase(w: RealWorld, c: AcceptanceCase, manifestVersion: 
         return req('POST', `${api}/records/query`, { type: r[s.action], ...(r.state !== undefined ? { state: Array.isArray(r.state) ? r.state : [r.state] } : {}), ...(s.action === 'count' ? { countOnly: true } : {}) })
       case 'screen': {
         const call = r.screen as { op: string; args?: Record<string, unknown> }
-        return req('POST', `${api}/plugin-bridge`, { pluginId: w.pluginId, version: manifestVersion, op: call.op, args: call.args ?? {} })
+        // A screen step is a person's press on the screen: the app marks such a call (a change of a ui.app 3 screen without
+        // the mark is refused NOT_PRESSED). A compute step below is no press: computations need none.
+        return req('POST', `${api}/plugin-bridge`, { pluginId: w.pluginId, version: manifestVersion, op: call.op, args: call.args ?? {}, pressed: true })
       }
       case 'reconcile': return req('POST', `${api}/plugins/${w.pluginId}/operations/${savedId(r.reconcile, 'operation')}/reconcile`)
       case 'outside': {

@@ -300,6 +300,29 @@ describe('まとめて承認', () => {
     expect(stateOf(a2.id)).toBe('sent_back')
   })
 
+  it('OK が要る決まりのある項目は、まとめての承認では承認しない（カードに理由が出ないため）', async () => {
+    await clearPending()
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    const text = readFileSync(join(shelfDir, `sample-sales@${SAMPLE_SALES.version}`, 'types', 'deal.md'), 'utf8')
+      .replace('states: [open', 'rules:\n  first: { when: { amount: { gte: 1 } }, ok_by: dept_manager, say: 金額には OK が要ります }\nstates: [open')
+    const parsed = parseTypeFile('deal', text, { rules: true })
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    try {
+      // On the card while no OK was needed; the rule comes before the press. A batch card shows no OK's reasons.
+      const a1 = await aiAsksAmount('1000000002', 920000)
+      const [card] = await cards()
+      store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+      const n = patches()
+      const r = await person('mb-boss', 'POST', `/approval-batches/${card.key}/approve`, { items: [{ id: a1.id, hash: a1.hash }], reason: '妥当' })
+      // The batch's own check takes it off the card before any approve (the approve would refuse it too: OK_NEEDS_APP).
+      expect(r.body.data.results, JSON.stringify(r.body)).toEqual([{ approvalId: a1.id, result: 'not-in-batch', send: 'unknown', error: null }])
+      expect(patches()).toBe(n)
+      expect(stateOf(a1.id)).toBe('pending')
+    } finally { store(row.definition) }
+  })
+
   it('見せたものと中身が違う（古いハッシュの）項目は承認しない', async () => {
     await clearPending()
     const a1 = await aiAsksAmount('1000000002', 910000)

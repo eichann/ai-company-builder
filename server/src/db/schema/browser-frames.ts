@@ -741,3 +741,52 @@ export function migrateBrowserFrameTrials(conn: Database.Database): void {
     END;
   `)
 }
+
+/**
+ * A run of the member's own Skill **draft**, for real (owner decision 2026-12-23: after the example, the next run is a real
+ * run with the person's ［任せる］ before anything is sent; the no-send trial of a draft is not used any more).
+ *
+ * - `browser_frame_draft_runs`: which draft (and the version read) a real run's frames came from. Made only at the run's
+ *   start, in its transaction: an `adhoc` run still `waiting` for the person's card with no approval (a run from a draft
+ *   is **never pre-approved**), never one under test or one named by the trial's own link (`browser_frame_run_drafts`).
+ *   Never changed; never removed while its run exists. Its writes and presses are a run's like any other: the server
+ *   reads the draft again at the approval and at every permit (services/browser-frames.ts `draftNow`).
+ *
+ * Its triggers name `browser_frame_runs`, `browser_frame_run_drafts` and `browser_frame_trials`, none of which is rebuilt,
+ * and sit on its own table and `browser_frame_trials` only (a run's approval moves `waiting` → `open` only on the card:
+ * `approve`, the one place that sets it, writes `card`).
+ */
+export function migrateBrowserFrameDraftRuns(conn: Database.Database): void {
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS browser_frame_draft_runs (
+      company_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      draft_id TEXT NOT NULL CHECK (draft_id GLOB 'bd_*'),
+      draft_version TEXT NOT NULL CHECK (draft_version GLOB 'sha256:*'),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, run_id),
+      FOREIGN KEY (company_id, run_id) REFERENCES browser_frame_runs(company_id, id) ON DELETE CASCADE
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_frame_draft_runs_at_start BEFORE INSERT ON browser_frame_draft_runs
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = NEW.company_id AND id = NEW.run_id AND source = 'adhoc' AND state = 'waiting' AND approval IS NULL)
+        OR EXISTS (SELECT 1 FROM browser_frame_run_drafts WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+        OR EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run comes from a draft only from its start, waiting for the card');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_draft_runs_no_update BEFORE UPDATE ON browser_frame_draft_runs
+    BEGIN
+      SELECT RAISE(ABORT, 'a run keeps the draft it came from');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_draft_runs_no_delete BEFORE DELETE ON browser_frame_draft_runs
+      WHEN EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = OLD.company_id AND id = OLD.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run keeps the draft it came from');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_draft_runs_never_trial BEFORE INSERT ON browser_frame_trials
+      WHEN EXISTS (SELECT 1 FROM browser_frame_draft_runs WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a real run from a draft is never put under test');
+    END;
+  `)
+}

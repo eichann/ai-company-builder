@@ -5,10 +5,6 @@ import { STATE_BOX, type StateBoxTone } from '../../shared/ui/stateStyles'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
 import { companySkillState, makeCompanySkill, type CompanySkillPort } from './api'
 import { COMPANY_SKILL_WORDS as W, type CompanySkillCardRef, type CompanySkillState } from '../../../shared/browser-show/company-skill-card'
-import { DRAFT_TRIAL_WORDS, draftTrialSection, type DraftTrialSection, type DraftTrialTone } from '../../../shared/browser-show/draft-trial'
-
-/** The trial section's box by how it came out (the state tokens only). */
-const TRIAL_TONE: Record<DraftTrialTone, StateBoxTone> = { ok: 'ok', note: 'ok', stop: 'warn', none: 'plain' }
 
 type Outcome = { tone: StateBoxTone; text: string; final: boolean }
 
@@ -30,16 +26,9 @@ function stateOutcome(s: CompanySkillState, name: string): Outcome | null {
  * card's draft version with their session, and the server decides (an owner / admin: written and approved now; anyone else:
  * one request to the owners and admins).
  */
-/**
- * `say`: the consultation's own send (the member's message, as if typed), handed in by the chat that draws the card; absent
- * outside a consultation (the card then says what to ask instead of a button).
- */
-export const CompanySkillCard = memo(function CompanySkillCard({ card, port, say }: { card: CompanySkillCardRef; port?: CompanySkillPort; say?: (text: string) => void }) {
+export const CompanySkillCard = memo(function CompanySkillCard({ card, port }: { card: CompanySkillCardRef; port?: CompanySkillPort }) {
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
-  // The latest 送らない試し of exactly this card's draft version, once read (nothing is said before it is).
-  const [trial, setTrial] = useState<DraftTrialSection | null>(null)
-  const [handed, setHanded] = useState(false)
 
   // Read once the card is seen (an old reply scrolled into view, or a decision made since): a press already shown wins.
   const asked = useRef(false)
@@ -47,11 +36,7 @@ export const CompanySkillCard = memo(function CompanySkillCard({ card, port, say
     if (asked.current) return
     asked.current = true
     companySkillState(card.companyId, card.draftId, card.conversationId, port)
-      .then((s) => {
-        setOutcome(o => o ?? stateOutcome(s, card.name))
-        // A main before 12-23 answers no `trial`: the section is left out rather than saying 「まだ試していません」.
-        if (s.trial !== undefined) setTrial(draftTrialSection(s.trial, { draftId: card.draftId, draftVersion: card.version }))
-      })
+      .then(s => setOutcome(o => o ?? stateOutcome(s, card.name)))
       .catch(() => { /* drawn with its buttons: the press says what happened */ })
   })
 
@@ -87,14 +72,6 @@ export const CompanySkillCard = memo(function CompanySkillCard({ card, port, say
           </ul>
         </div>
       )}
-      {trial && (
-        <div data-draft-trial={trial.tone} className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX[TRIAL_TONE[trial.tone]]}`}>
-          <p className="font-strong text-text">{DRAFT_TRIAL_WORDS.title}</p>
-          <p className="text-text">{trial.lines[0]}</p>
-          {trial.lines.slice(1).map(l => <p key={l} className="text-text-muted">{l}</p>)}
-          {trial.next && <TrialNext next={trial.next} headline={trial.lines[0]} say={say} asked={handed} onAsk={() => setHanded(true)} />}
-        </div>
-      )}
       <p className="mt-2 text-small text-text-muted">{W.firstRun}</p>
       {outcome && <div role={outcome.tone === 'error' ? 'alert' : 'status'} className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX[outcome.tone]}`}>{outcome.text}</div>}
       {!finished && (
@@ -107,27 +84,3 @@ export const CompanySkillCard = memo(function CompanySkillCard({ card, port, say
   )
 })
 
-/**
- * The next step of a trial that did not pass: the procedure to fix or the trial to run again is one press that hands it to
- * the AI in this consultation (fixed words and the result's sentence, never a value); someone else's to change or a question
- * to answer first is said only. Outside a consultation (no way to send) the ask is said instead of a button.
- */
-function TrialNext({ next, headline, say, asked, onAsk }: {
-  next: NonNullable<DraftTrialSection['next']>; headline: string; say: ((text: string) => void) | undefined; asked: boolean; onAsk: () => void
-}) {
-  const pressable = next.kind === 'fix' || next.kind === 'retry' || next.kind === 'login' || next.kind === 'account'
-  return (
-    <>
-      <p className="mt-1 text-text">{next.text}</p>
-      {pressable && (say
-        ? (
-          <div className="mt-1.5">
-            <Button size="sm" variant="secondary" disabled={asked} onClick={() => { onAsk(); say(next.kind === 'fix' ? DRAFT_TRIAL_WORDS.fixAsk(headline) : DRAFT_TRIAL_WORDS.retryAsk) }}>
-              {next.kind === 'fix' ? DRAFT_TRIAL_WORDS.fixPress : DRAFT_TRIAL_WORDS.retryPress}
-            </Button>
-          </div>
-        )
-        : <p className="mt-1 text-text-muted">{DRAFT_TRIAL_WORDS.askHere}</p>)}
-    </>
-  )
-}

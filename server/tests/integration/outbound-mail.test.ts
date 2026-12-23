@@ -963,6 +963,24 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     expect(v3.body.data.draft.attachments.map((a: Json) => a.sha256)).toEqual([sha(file)])
   })
 
+  it('a file from a folder only some members read keeps that mark in its version and through edits; the content\'s hash does not carry it', async () => {
+    const d = await draft()
+    const file = pdf(1000, 'origin')
+    const send = (expectedVersion: number, bytes: Buffer, origin?: unknown) => ai(token, 'POST', `/outbound/${d.id}/attachments`, { expectedVersion, name: NAME, contentBase64: bytes.toString('base64'), ...(origin === undefined ? {} : { origin }) })
+    // Only the two marks: anything else (a folder's name) is refused, not kept.
+    expect((await send(1, file, '人事部/評価')).body.code).toBe('ATTACHMENT_INVALID')
+    const plain = (await send(1, file)).body.data.draft
+    expect(plain.attachments[0].origin).toBeUndefined()
+    const marked = (await send(2, file, 'private')).body.data.draft
+    expect(marked).toMatchObject({ version: 3, hash: plain.hash, attachments: [{ sha256: sha(file), origin: 'private' }] })
+    // Said less carefully later (or by an older app): the mark stays, and nothing new is written.
+    expect((await send(3, file, 'unknown')).body.data.draft).toMatchObject({ version: 3, attachments: [{ origin: 'private' }] })
+    expect((await send(3, file)).body.data.draft).toMatchObject({ version: 3, attachments: [{ origin: 'private' }] })
+    const edited = await ai(token, 'PUT', `/outbound/${d.id}`, { expectedVersion: 3, body: '本文を直しました。' })
+    expect(edited.body.data.draft.attachments[0].origin).toBe('private')
+    expect((await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.attachments[0].origin).toBe('private')
+  })
+
   it('only PDFs, 3 at most, 10 MB together, a name ending in .pdf; a stale version refused — nothing written', async () => {
     const d = await draft()
     const notPdf = await attach({ token }, d.id, 1, Buffer.concat([Buffer.from('MZ'), randomBytes(100)]))
@@ -1092,6 +1110,25 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       { ...up, path: '/upload/gmail/v1/users/me/drafts' }, { ...up, path: '/upload/gmail/v1/users/someone@else.example/messages/send' },
       { ...up, path: '/upload/gmail/v1/users/me/messages/import' }, { ...up, api: 'drive' },
     ]) expect(gmailCallAllowed(bad), JSON.stringify(bad)).toBe(false)
+  })
+
+  it('the mark is the author\'s alone: a colleague who opens the sent mail gets its files without it', async () => {
+    const d = await draft()
+    const file = pdf(1000, 'origin-sent')
+    const marked = (await ai(token, 'POST', `/outbound/${d.id}/attachments`, { expectedVersion: 1, name: NAME, contentBase64: file.toString('base64'), origin: 'private' })).body.data.draft
+    // The colleague is on CC, so the sent mail opens for them in full.
+    const typed = await person('m-sato', 'POST', `/outbound/${d.id}/recipients`, { email: EMAILS['m-tanaka'] })
+    const v = (await person('m-sato', 'PUT', `/outbound/${d.id}`, { expectedVersion: marked.version, ccRefs: [typed.body.data.recipient.ref] })).body.data.draft
+    expect(v.cc.map((r: Json) => r.email)).toEqual([EMAILS['m-tanaka']])
+    const sent = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: v.hash, attachmentsShown: [sha(file)] })
+    expect(sent.body.data?.outcome, sent.text).toBe('sent')
+    const files = async (user: string) => (await person(user, 'GET', `/outbound/${d.id}`)).body.data.draft.attachments
+    expect(await files('m-sato')).toMatchObject([{ sha256: sha(file), origin: 'private' }])
+    expect(await files('m-tanaka')).toEqual([{ name: NAME, size: file.byteLength, sha256: sha(file), bytesDeleted: false }])
+    // The same once the file itself is gone (the other way a file is listed).
+    db.prepare('UPDATE outbound_mail_attachments SET bytes = NULL, bytes_deleted_at = ? WHERE company_id = ? AND message_id = ?').run(new Date().toISOString(), CO, d.id)
+    expect(await files('m-sato')).toMatchObject([{ bytesDeleted: true, origin: 'private' }])
+    expect((await files('m-tanaka')).map((a: Json) => [a.bytesDeleted, 'origin' in a])).toEqual([[true, false]])
   })
 
   it('a person takes a file off (a new version); the bytes of files no longer in it go when the draft is discarded, the rest 30 days after', async () => {
