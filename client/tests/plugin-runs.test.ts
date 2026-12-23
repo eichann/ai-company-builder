@@ -581,3 +581,20 @@ test('a consultation that went on within the grace is not ended; a turn that end
   assert.equal(seen.state, 'ended', 'never left waiting with nothing to wait for on the screen')
   assert.equal((seen.events.at(-1) as { kind: string }).kind, 'run_done')
 })
+
+test('the consultation is over while a draft\'s confirm is open and the turn\'s end was not heard: done once the person sent it, never stuck', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  const owner = w.owners.at(-1)!
+  owner.status({ state: 'working' })
+  w.mails.set(MAIL1, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  owner.status({ state: 'unseen' })
+  w.runLater()
+  assert.equal((await eventsOf(w, runId)).state, 'waiting')
+  w.mails.set(MAIL1, 'sent')
+  w.tick(10_000)
+  const seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'ended')
+  assert.equal((seen.events.at(-1) as { kind: string }).kind, 'run_done')
+})

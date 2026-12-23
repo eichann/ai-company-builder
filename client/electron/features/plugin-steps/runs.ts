@@ -202,6 +202,8 @@ export function createPluginRuns(deps: PluginRunsDeps) {
   const doneText = (run: Run) => (run.title ? RUN_WORDS.doneIn(run.title) : RUN_WORDS.done)
   /** Still going on its turn: running, or waiting on the person in the consultation only (nothing the screen holds). */
   const onTurn = (run: Run) => run.state === 'running' || (run.state === 'waiting' && run.chatWait && !run.wait)
+  /** Waiting on a confirm of this turn's draft: done once it closes (`end` keeps it for then). */
+  const onConfirm = (run: Run) => run.state === 'waiting' && !run.wait && run.confirms.length > 0
 
   /**
    * The consultation's own status (its tab, or its window): a second way the run learns where its AI is, so the screen
@@ -231,8 +233,8 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     // consultation went on meanwhile (a failure said just after wins).
     if (!run.worked) return
     if (run.state === 'waiting' && waited && !run.wait && run.confirms.length === 0) run.state = 'running'
-    if (run.state !== 'running') return
-    later(DONE_GRACE_MS, () => { if (run.state === 'running' && (run.said === 'idle' || run.said === 'unseen')) end(run, 'run_done', doneText(run)) })
+    if (run.state !== 'running' && !onConfirm(run)) return
+    later(DONE_GRACE_MS, () => { if ((run.state === 'running' || onConfirm(run)) && (run.said === 'idle' || run.said === 'unseen')) end(run, 'run_done', doneText(run)) })
   }
 
   /** Open the next draft's confirm, when none is open and the AI is not waiting on the person for something else. */
@@ -566,8 +568,6 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     /** A turn of a consultation ended: a run still going there is done (unless its tab says it failed just after). */
     turnEnded(conversationId: string): void {
       const run = byConversation(conversationId)
-      // Waiting on a confirm of this turn's draft: done once it closes (end keeps it for then).
-      const onConfirm = (r: Run) => r.state === 'waiting' && !r.wait && r.confirms.length > 0
       if (!run || (!onTurn(run) && !onConfirm(run))) return
       later(DONE_GRACE_MS, () => { if (onTurn(run) || onConfirm(run)) end(run, 'run_done', doneText(run)) })
     },
