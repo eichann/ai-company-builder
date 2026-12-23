@@ -10,6 +10,7 @@
  * Pure (server/tests/unit/core-purity.test.ts).
  */
 import { canonicalJson } from './fixed-content'
+import { ONTOLOGY_NAME_RE } from './record-types'
 import { RECORD_ID_RE } from './records'
 import { isInt, keysExactly, uniqueStrings, type Obj } from './strict-shape'
 
@@ -98,7 +99,21 @@ export interface JobSetTrigger {
   guards: string[]
 }
 
-export type JobTrigger = JobTimeTrigger | JobRecordTrigger | JobSetTrigger
+/**
+ * A business plugin's step started by an event (schema 7 only; design memo 「when 2b」 §14): `minutes_read` — a meeting's
+ * minutes first read — about the one open record of type `about` (one of the plugin's own types) the meeting is linked to.
+ * Which record it is is the server's to find at the event (exactly one, or nothing runs); the step never chooses.
+ */
+export interface JobStepEventTrigger {
+  kind: 'step_event'
+  event: JobStepEvent
+  about: string
+}
+/** The events a step's `when:` may name today (each opened on its own; the mail and the outside signal come later). */
+export const JOB_STEP_EVENTS = ['minutes_read'] as const
+export type JobStepEvent = typeof JOB_STEP_EVENTS[number]
+
+export type JobTrigger = JobTimeTrigger | JobRecordTrigger | JobSetTrigger | JobStepEventTrigger
 
 /** A missed occurrence: only the latest one runs (`latest_only`), or none (`skip`); either expires. */
 export interface JobMissed { policy: 'latest_only' | 'skip'; expiresAfterMinutes: number }
@@ -108,7 +123,10 @@ export interface JobMissed { policy: 'latest_only' | 'skip'; expiresAfterMinutes
  * §1). One kind today, a time of day in the company's time (the same `JobTimeTrigger` a scheduled job holds); the events
  * (minutes read, a mail from the counterpart, an outside signal) are added beside it as their own kinds, never by changing it.
  */
-export type PluginStepWhen = { kind: 'time'; time: JobTimeTrigger }
+export type PluginStepWhen =
+  | { kind: 'time'; time: JobTimeTrigger }
+  /** 2c: a meeting's minutes first read, about the one open record of the plugin's type `about` it is linked to. */
+  | { kind: 'event'; event: JobStepEvent; about: string }
 
 /**
  * How long a step's time occurrence waits for the responsible person's PC by default (design §4, owner decision 2026-12-22):
@@ -122,6 +140,24 @@ export const STEP_RUNS_PER_DAY_DEFAULT = 20
 /** A trigger of schema 2 / 3 (one watched record's event). */
 export function isRecordTrigger(t: unknown): t is JobRecordTrigger {
   return !!t && typeof t === 'object' && (t as { kind?: unknown }).kind === 'record'
+}
+
+/** A trigger of schema 7 started by an event (`JobStepEventTrigger`). */
+export function isStepEventTrigger(t: unknown): t is JobStepEventTrigger {
+  return !!t && typeof t === 'object' && (t as { kind?: unknown }).kind === 'step_event'
+}
+
+/**
+ * How long a step's event occurrence waits for the responsible person's PC by default (design §14, decided 2026-12-22): a day,
+ * counted from the event. Only the occurrence of that event runs.
+ */
+export const STEP_EVENT_MISSED_DEFAULT: Readonly<JobMissed> = Object.freeze({ policy: 'latest_only', expiresAfterMinutes: 24 * 60 })
+
+export function parseStepEventTrigger(v: Obj, problems: string[]): JobStepEventTrigger | null {
+  if (!keysExactly(v, ['kind', 'event', 'about'], 'trigger', problems)) return null
+  if (!(JOB_STEP_EVENTS as readonly unknown[]).includes(v.event)) { problems.push('trigger.event.BAD'); return null }
+  if (typeof v.about !== 'string' || !ONTOLOGY_NAME_RE.test(v.about)) { problems.push('trigger.about.BAD'); return null }
+  return { kind: 'step_event', event: v.event as JobStepEvent, about: v.about }
 }
 
 /** A trigger of schema 5 (the set watch). */
@@ -281,6 +317,7 @@ export function parseTimeTrigger(v: Obj, problems: string[]): JobTimeTrigger | n
 export function isKnownJobTrigger(t: unknown): t is JobTrigger {
   if (!t || typeof t !== 'object') return false
   if (isSetTrigger(t)) return true
+  if (isStepEventTrigger(t)) return (JOB_STEP_EVENTS as readonly string[]).includes(t.event) && typeof t.about === 'string'
   if (isRecordTrigger(t)) return JOB_EVENT_TYPES.includes(t.type) && t.event === 'state' && typeof t.to === 'string'
   return isTimeTrigger(t)
 }

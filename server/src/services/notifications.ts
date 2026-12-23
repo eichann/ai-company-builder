@@ -279,6 +279,8 @@ const TASK_CODES = new Set(['RECORDS_OFF', 'TASK_NOT_CREATED'])
 export function jobOccurrenceText(kind: string, occ: { name: string; dueSlot: string; outcomeCode: string | null }): string {
   const at = dueText(occ.dueSlot)
   if (kind === 'job_expired') return `自動の仕事「${occ.name}」の${at}の回は、期限までに動かなかったため見送りました`
+  // A meeting not linked to exactly one record of a step's type (2c): said in its own words; every other skip is an absence.
+  if (kind === 'job_skipped' && occ.outcomeCode === 'STEP_ABOUT_UNCLEAR') return `自動の仕事「${occ.name}」の${at}の回：${jobOutcomeWords(occ.outcomeCode)}`
   if (kind === 'job_skipped') return `自動の仕事「${occ.name}」の${at}の回は、責任者が不在のため見送りました（代わりの人は動かしません）`
   // A failure the run reached (RUN_FAILED, TIME_LIMIT, …) is said in its own words; a missing or unknown code keeps the old sentence.
   const reason = occ.outcomeCode && !TASK_CODES.has(occ.outcomeCode) ? jobOutcomeWords(occ.outcomeCode) : null
