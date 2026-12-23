@@ -534,7 +534,15 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
       body: JSON.stringify({ label: 'オーナーの PC' }),
     })
     expect(registered.status).toBe(201)
-    await expectShape('BrowserPc', USERS.admin, 'POST', `${base}/browser-devices/${((await registered.json()) as Loose).data.id as string}/enable`)
+    // The owner's own PC is usable once registered; the admin's ［使えるようにする］ is checked on a member's PC.
+    currentUser.id = USERS.member
+    const memberPc = await app.request(`${base}/browser-devices`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-ACB-Browser-Device': `v1.${'C'.repeat(42)}A` },
+      body: JSON.stringify({ label: 'メンバーの PC' }),
+    })
+    expect(memberPc.status).toBe(201)
+    await expectShape('BrowserPc', USERS.admin, 'POST', `${base}/browser-devices/${((await memberPc.json()) as Loose).data.id as string}/enable`)
     currentUser.id = USERS.owner
     const sent = await app.request(`${base}/browser-recordings`, {
       method: 'POST',

@@ -32,6 +32,7 @@
  *
  * Never logged: subjects, bodies, addresses (only ids and fixed words).
  */
+import { marksLeft } from '../../../shared/core/unfilled-marks'
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
 import { CLOCK_ACTOR } from '../../../shared/core/core-types'
 import { CONTENT_HASH_RE } from '../../../shared/core/fixed-content'
@@ -120,6 +121,8 @@ export const MAIL_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.email.unknown
  * attachments: it echoes the hash but never lists the files). Said so that such an app's card,
  * which shows the server's sentence as is, tells the person what to do.
  */
+/** A mark for something still to be checked is in the text (shared/core/unfilled-marks.ts); whoever wrote it. */
+const unfilledText = (what: string) => `「要確認」の印${what ? `（${what}）` : ''}が残っています。書き直してから送ってください。何も送っていません。`
 export const ATTACHMENTS_NOT_SHOWN_TEXT = 'このメールにはファイル（PDF）が付いていますが、お使いのアプリでは表示できません。アプリを新しくして、付いているファイルを確かめてから送ってください。何も送っていません。'
 /**
  * The daily send limit reached (outbound-mail.md "Daily send limit"): how many sends were started today — every attempt
@@ -339,6 +342,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   const refOf = (scope: string, source: RecipientSource, email: string) => `r${deps.digest(`${scope}\n${source}\n${email}`).slice(0, 24)}`
+  /**
+   * An address at its source: how a draft's recipient is found among the ones offered now. Not its ref: refs carry what
+   * the mail is about, and a draft tied to a まとまり later (`linkReused`) keeps the refs its version was made with.
+   */
+  const atSource = (r: Pick<OutboundRecipientRow, 'source' | 'email'>) => `${r.source}|${r.email}`
   // A reply's 連絡 is part of its context (a draft without one keeps the scope — and the refs — it always had).
   const contextScope = (userId: string, meetingId: string | null, bundleId: string | null, interactionId: string | null = null) =>
     `${userId}|${meetingId ?? ''}|${bundleId ?? ''}${interactionId ? `|${interactionId}` : ''}`
@@ -951,9 +959,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const shown = approveShown(deps.payloads, member.companyId, KIND, d.mail.messageId, body.hash)
     if (!shown.ok || shown.approved.version !== version) return refuse('conflict', '内容が変わりました。もう一度確かめてください。', { code: 'CONTENT_CHANGED' })
     const approved = shown.approved
-    if (d.fields.channel === 'slack') return chatSendStep(member, d, approved, resendReason)
+    if (d.fields.channel === 'slack') return chatSendStep(member, d, approved, resendReason, body.leaveUnfilled === true)
     let content: { from: string; to: string[]; cc: string[]; subject: string; body: string; reply?: MailReplyHeaders; attachments?: MailAttachment[] }
     try { content = JSON.parse(approvedText(approved, member.companyId)) as typeof content } catch { return notFound() }
+    // A place marked as not known yet never goes unless the person said to leave it, for this very content (the hash above).
+    const unfilled = [...marksLeft(content.subject), ...marksLeft(content.body)]
+    if (unfilled.length > 0 && body.leaveUnfilled !== true) return refuse('conflict', unfilledText(unfilled[0].what), { code: 'UNFILLED_LEFT' })
     // Files go only when the person was shown each one: the request names them (an app that knows no
     // attachments echoes the hash, which the server made, but cannot name files it never showed).
     const files = Array.isArray(content.attachments) ? content.attachments : []
@@ -980,8 +991,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const fresh = await collect(member, draftCtx(member.companyId, d.mail), need)
     const contactSources = deps.contactSources?.(member.companyId) ?? []
     if (all.some(r => fresh.unreadable.includes(r.source))) return refuse('conflict', unverifiableText(contactSources), { code: 'RECIPIENTS_UNVERIFIABLE' })
-    const now = new Set(fresh.recipients.map(r => `${r.ref}|${r.email}`))
-    const gone = all.filter(r => !now.has(`${r.ref}|${r.email}`)).map(r => r.ref)
+    const now = new Set(fresh.recipients.map(atSource))
+    const gone = all.filter(r => !now.has(atSource(r))).map(r => r.ref)
     if (gone.length > 0) {
       return refuse('conflict', recipientGoneText(contactSources), { code: 'RECIPIENT_GONE', goneRefs: gone })
     }
@@ -1148,12 +1159,15 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   /** 「確かめて送る」 of a Slack reply: the member's permission to reply, the send row first, one post into the thread. */
-  async function chatSendStep(member: Member, d: NonNullable<ReturnType<typeof ownDraft>>, approved: ApprovedContent, resendReason: string | null): Promise<Outcome<MailSendAnswer>> {
+  async function chatSendStep(member: Member, d: NonNullable<ReturnType<typeof ownDraft>>, approved: ApprovedContent, resendReason: string | null, leaveUnfilled: boolean): Promise<Outcome<MailSendAnswer>> {
     const handle = companyData.forCompany(member.companyId)
     // The reply built by the gate from the approved version alone (its thread and text).
     const built = chatReplyToSend(approved)
     if (!built.ok) return notFound()
     const content = built.content
+    // As for a mail.
+    const unfilled = marksLeft(content.body)
+    if (unfilled.length > 0 && !leaveUnfilled) return refuse('conflict', unfilledText(unfilled[0].what), { code: 'UNFILLED_LEFT' })
     if (!deps.chat) return refuse('unavailable', SLACK_UNAVAILABLE, { code: 'SLACK_UNAVAILABLE', reason: 'no-connector' })
     const account = await deps.chat.replierAccount(member.companyId, member.userId)
     if (!account.ok && account.reason === 'consent-needed') return refuse('conflict', SLACK_CONSENT, { code: 'SLACK_CONSENT_NEEDED', needsSlackConsent: 'reply' })
@@ -1337,6 +1351,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return { folder: ctx.bundle?.folder ?? ctx.meeting?.folder ?? ctx.interaction?.folder ?? ctx.task?.folder ?? null }
   }
 
+  /** Two places are one when these are the same. */
+  const placeKey = (p: { folder?: string | null; personalOwner?: string; members?: readonly string[]; memberSets?: readonly { type: string; id: string }[]; audience?: { id: string } }) => JSON.stringify([
+    p.folder || null, p.personalOwner ?? null, p.members ? [...p.members].sort() : null, (p.memberSets ?? []).map(s => `${s.type}:${s.id}`).sort(), p.audience?.id ?? null,
+  ])
+
   /** The draft's place, or the one refusal when the author is not among the people who see its sources. */
   function draftPlace(member: Member, ctx: Parameters<typeof placeOf>[1]): ServicePlace | Refusal {
     const place = placeOf(member, ctx)
@@ -1398,6 +1417,39 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     })
     if (!made.ok) return writeFailed(made)
     return draftAnswer(member, mail)
+  }
+
+  /**
+   * The member's own mail of a meeting, found again when it is asked for once the meeting belongs to a まとまり: tied to that
+   * まとまり, so its screen shows the mail instead of saying there is none. Only the まとまり the meeting itself is linked to
+   * (a person's choice), never another one the AI names. `now` is what the member reads now (`contextOf`), and the mail
+   * is theirs. Nobody sees the mail who did not before: its place stays, and it is not tied when a new mail about the same
+   * would be placed elsewhere (the まとまり is seen by fewer people), nor to a second まとまり. A
+   * send under way or not known is left alone (its result is written on the record version it started from).
+   * Returns the row as it is afterwards; a tie that cannot be written leaves the mail as it was.
+   */
+  function linkReused(member: Member, actor: ActorInput, mail: OutboundMailRow, now: Parameters<typeof placeOf>[1]): OutboundMailRow {
+    const { bundle } = now
+    if (!bundle || mail.bundleId !== null || mail.authorId !== member.userId) return mail
+    const handle = companyData.forCompany(member.companyId)
+    if (!mail.meetingId || !handle.records.linksFrom([mail.meetingId]).some(l => l.name === 'bundle' && l.targetId === bundle.id)) return mail
+    const own = ownDraft(member, mail.messageId)
+    const row = handle.records.byIds([mail.messageId]).find(r => r.removedAt === null)
+    if (!own || !row || !(own.state === 'sent' || (own.state === 'draft' && acceptedSend(member.companyId, mail.messageId) === null))) return mail
+    // Only one that stands where a new mail about the same would be made now (`draftPlace`, never wider than what it is
+    // about), or that its author alone sees.
+    const place = draftPlace(member, now)
+    if ('ok' in place || (row.personalOwner !== member.userId && placeKey(placeOfRow(row)) !== placeKey(place))) return mail
+    const tied = tryWrite(() => {
+      const r = writer.transition(member.companyId, {
+        recordId: mail.messageId, action: 'edit', expectedVersion: own.recordVersion, to: null, quiet: true,
+        links: { bundle: [bundle.id] }, actor: { id: member.userId, ...actor, source: actor.source ?? null },
+      })
+      if (!r.ok) throw new WriteFailed(r)
+      handle.outbound.setBundle(mail.messageId, bundle.id)
+      return r
+    })
+    return tied.ok ? handle.outbound.mail(mail.messageId) ?? mail : mail
   }
 
   /** A new version of a draft: the content, the record's fields and the recipients, all or nothing. */
@@ -1509,8 +1561,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if ((about.meetingId || about.bundleId || about.interactionId) && 'ok' in contextOf(now, about)) return notFound()
       const sent = sentDomainsFor(now)
       const internal = internalDomains(member.companyId, d.mail.fromEmail)
+      // The ones on the draft keep the ref it names them by: the form's ticks are found by it.
+      const version = handle.outbound.version(d.mail.messageId, Number(still.fields.payload_version ?? 0))
+      const kept = new Map([...(version?.to ?? []), ...(version?.cc ?? [])].map(r => [atSource(r), r.ref]))
       return ok({
-        recipients: got.recipients.map(r => ({ ...r, firstTime: isExternalAddress(r.email, internal) && !sent.has(emailDomain(r.email)) })),
+        recipients: got.recipients.map(r => ({ ...r, ref: kept.get(atSource(r)) ?? r.ref, firstTime: isExternalAddress(r.email, internal) && !sent.has(emailDomain(r.email)) })),
         unreadable: got.unreadable,
       })
     },
@@ -1563,7 +1618,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         const same = findMeetingOutput(handle.records, mine, { type: 'outbound_message', meetingId: ctx.meetingId, title: titleOf(checked.subject) })
         const sameMail = same ? handle.outbound.mail(same.id) : null
         if (sameMail) {
-          const answer = draftAnswer(member, sameMail)
+          const answer = draftAnswer(member, linkReused(member, actor, sameMail, again))
           return answer.ok ? ok({ ...answer.value, reused: true as const, note: MEETING_OUTPUT_REUSED_NOTE }) : answer
         }
       }

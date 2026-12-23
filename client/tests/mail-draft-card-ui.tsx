@@ -91,6 +91,14 @@ const EARLIER = {
   message: 'この会議のお礼メールは佐藤さんが 11/05 15:30 に送りました',
 }
 
+// `?unfilled=1`: a thank-you whose AI could not know two things.
+const unfilled: OutboundMailView = {
+  ...draft, id: 'outbound_message-6f6f6f6f6f6f6f6f', subject: '次回のお打ち合わせ', cc: [], to: [{ ...draft.to[0], firstTime: false }], linkCount: 0, awaitReply: undefined, basis: undefined,
+  body: '鈴木様\n\n本日はありがとうございました。次回は（要確認：日時）に、（要確認：お時間）ほどいただけますでしょうか。\n\n佐藤\n',
+}
+const UNFILLED = new URLSearchParams(location.search).get('unfilled') === '1'
+let unfilledNow = unfilled
+
 const MANUAL = new URLSearchParams(location.search).get('manual') === '1'
 // `?mirrored=1`: the same cards drawn outside their consultation (とまり's 「頼んだこと」, stage 2c): the copy the history kept
 // says 下書き, the server knows better.
@@ -150,7 +158,18 @@ if (new URLSearchParams(location.search).get('long') === '1') Object.assign(draf
 
 let report: (hash: string, awaitReply: string, shown?: string, reason?: string) => void = () => {}
 let opened: (sha256: string) => void = () => {}
-if (MANUAL) installElectronAPI({
+if (UNFILLED) installElectronAPI({
+  getOutboundMail: async () => ({ success: true, draft: unfilledNow }),
+  updateOutboundMail: async (_companyId, _messageId, edit) => {
+    unfilledNow = { ...unfilledNow, subject: edit.subject ?? unfilledNow.subject, body: edit.body ?? unfilledNow.body, version: unfilledNow.version + 1, hash: `sha256:${'e5'.repeat(32)}` }
+    return { success: true, draft: unfilledNow }
+  },
+  sendOutboundMail: async (_companyId, _messageId, hash, _awaitReply, _shown, _why, leaveUnfilled) => {
+    report(hash, 'null', undefined, `${leaveUnfilled === true ? '残したまま' : '印なし'} ${unfilledNow.body}`)
+    return { success: true, outcome: 'sent', draft: { ...unfilledNow, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: 'gm-u' } }
+  },
+})
+else if (MANUAL) installElectronAPI({
   getOutboundMailRecipients: async (_companyId, messageId) => ({ success: true, draft: messageId === mDraft.id ? mDraft : mSecond, recipients: { recipients: manualRecipients, unreadable: [] } }),
   openOutboundMailAttachment: async () => ({ success: true }),
   sendOutboundMail: async (_companyId, messageId, _hash, _awaitReply, _shown, resendReason) => (messageId === mSecond.id && !resendReason
@@ -215,7 +234,7 @@ const storedUnknownCard: MailDraftCard = { ...card, id: 'card-stored-unknown', d
 
 const message: UIMessage = {
   id: 'm', role: 'assistant',
-  parts: [
+  parts: UNFILLED ? [{ type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-u', data: { ...card, id: 'card-u', draft: unfilled } }] as UIMessage['parts'] : [
     { type: 'text', text: 'お礼メールの下書きを作りました。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-1', data: card },
     { type: 'text', text: 'お見積りのメールも用意しました。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-2', data: askingCard },
     { type: 'text', text: '提案書を付けたメールです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-3', data: filesCard },

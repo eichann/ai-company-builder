@@ -53,7 +53,7 @@ export interface BrowserTrailStep {
  */
 export const BROWSER_ANSWER_PROBLEMS = [
   'not-json', 'shape', 'keys', 'notes', 'reason', 'unlisted', 'ref', 'point', 'text', 'option', 'path', 'seconds', 'focus', 'done', 'stop',
-  'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes',
+  'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes', 'plan-label',
 ] as const
 export type BrowserAnswerProblem = typeof BROWSER_ANSWER_PROBLEMS[number]
 export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem, string>> = {
@@ -80,6 +80,7 @@ export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem,
   'plan-values': 'plan の values が一覧でないか、多すぎました（10個まで）',
   'plan-value': 'plan の values の1つが {"label":"…","value":"…"} の形ではありませんでした',
   'plan-writes': 'plan の writes が決まりに合いませんでした',
+  'plan-label': 'plan の values に、ファイルの呼び名（ファイル1 など）か「限られたフォルダ」が入っていました（入れる値は person.values のとおりに書く）',
 }
 /**
  * The same rules in a tool set's own words (agent-browser.md "The operator's tool sets"): the re-ask and the card name the
@@ -143,6 +144,8 @@ export interface BrowserTrailRun {
   unlisted?: string
   /** The tool set the operator answered in (agent-browser.md "The operator's tool sets"): shown on the card; never at the server. */
   toolset?: BrowserOperatorToolset
+  /** The app held back text that carried a file's label (typed, or an address): the card says so (`BROWSER_TRAIL_WORDS.labelHeld`). */
+  labelHeld?: true
 }
 
 export type BrowserOperatorTrail = BrowserTrailRun[]
@@ -162,6 +165,7 @@ export const BROWSER_TRAIL_WORDS = {
   noSteps: '操作はしていません。',
   problem: (words: string) => `アプリが止めました：係の AI の答えの形が決まりに合いませんでした（${words}）。`,
   unlisted: '画面にはあるが押せる部品として拾えなかった（係の AI の言葉）',
+  labelHeld: '係の AI がファイルの呼び名（ファイル1 など）をサイトに入れようとしたので、アプリが止めました。ファイルの名前を入れたいときは、AI への頼みにその名前を書いてください。',
   toolset: '係の道具',
 } as const
 
@@ -193,6 +197,7 @@ export function createOperatorTrail(phase: BrowserTrailPhase, toolset?: BrowserO
   let notes: string | null = null
   let problem: BrowserAnswerProblem | null = null
   let unlisted: string | null = null
+  let labelHeld = false
   return {
     step(log: BrowserRunLogStep, reason: unknown): void {
       if (steps.length >= L.steps) { more++; return }
@@ -206,10 +211,12 @@ export function createOperatorTrail(phase: BrowserTrailPhase, toolset?: BrowserO
     problem(code: BrowserAnswerProblem): void { problem = code },
     /** The operator said something on the screen has no ref (`unlisted`): its last such words are kept. */
     unlisted(v: unknown): void { const line = trailLine(v); if (line !== null) unlisted = line },
+    /** The app held back text carrying a file's label (`carriesFileLabel`). */
+    labelHeld(): void { labelHeld = true },
     view(): BrowserTrailRun {
       return {
         phase, steps: steps.map(s => ({ ...s })), more, end: end ? { ...end } : null, notes, ...(problem ? { problem } : {}),
-        ...(unlisted !== null ? { unlisted } : {}), ...(toolset ? { toolset } : {}),
+        ...(unlisted !== null ? { unlisted } : {}), ...(toolset ? { toolset } : {}), ...(labelHeld ? { labelHeld: true as const } : {}),
       }
     },
   }
@@ -218,7 +225,7 @@ export type OperatorTrailRecorder = ReturnType<typeof createOperatorTrail>
 
 /** The runs that did anything (a step, an end of its own, notes), for a card; none → null (the card shows no memo). */
 export function trailForCard(runs: readonly BrowserTrailRun[]): BrowserOperatorTrail | null {
-  const shown = runs.filter(r => r.steps.length > 0 || r.more > 0 || r.end !== null || r.notes !== null || r.problem !== undefined || r.unlisted !== undefined).slice(0, L.runs)
+  const shown = runs.filter(r => r.steps.length > 0 || r.more > 0 || r.end !== null || r.notes !== null || r.problem !== undefined || r.unlisted !== undefined || r.labelHeld).slice(0, L.runs)
   return shown.length > 0 ? shown : null
 }
 
@@ -250,10 +257,12 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
     if (r.problem !== undefined && !(BROWSER_ANSWER_PROBLEMS as readonly unknown[]).includes(r.problem)) return null
     if (r.unlisted !== undefined && !(typeof r.unlisted === 'string' && lineOrNull(r.unlisted, L.reason))) return null
     if (r.toolset !== undefined && !(BROWSER_OPERATOR_TOOLSETS as readonly unknown[]).includes(r.toolset)) return null
+    if (r.labelHeld !== undefined && r.labelHeld !== true) return null
     runs.push({
       phase: r.phase as BrowserTrailPhase, steps, more: r.more as number, end, notes: r.notes, ...(r.problem !== undefined ? { problem: r.problem as BrowserAnswerProblem } : {}),
       ...(r.unlisted !== undefined ? { unlisted: r.unlisted as string } : {}),
       ...(r.toolset !== undefined ? { toolset: r.toolset as BrowserOperatorToolset } : {}),
+      ...(r.labelHeld === true ? { labelHeld: true as const } : {}),
     })
   }
   return runs

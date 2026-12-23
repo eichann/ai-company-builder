@@ -226,8 +226,10 @@ export interface BrowserActDialog {
  * prompt line explains them; owner 2026-11-27: not more instructions): the same (`value-same`), the start of it — a
  * `maxlength` — (`value-cut`), nothing — a date field that takes no text, a page that refused the input — (`value-empty`),
  * anything else — reformatted, characters dropped — (`value-changed`), or it could not be read (`value-unknown`).
+ * A date field (a real one: it takes no typing) gets the date the words name, in its own form (`dateFieldValue`), and
+ * is judged against that; words that name no whole date are not put in, and say so (`date-not-understood`).
  */
-export const BROWSER_TYPED_RESULTS = ['value-same', 'value-cut', 'value-empty', 'value-changed', 'value-unknown'] as const
+export const BROWSER_TYPED_RESULTS = ['value-same', 'value-cut', 'value-empty', 'value-changed', 'value-unknown', 'date-not-understood'] as const
 export type BrowserTypedResult = typeof BROWSER_TYPED_RESULTS[number]
 
 /** At most this many dialogs are told per action; each text at most this long. */
@@ -310,6 +312,62 @@ export function readBrowserTypedValue(text: unknown): string | null {
 export function browserDialog(kind: unknown, message: unknown): BrowserActDialog | null {
   if (!(BROWSER_DIALOG_KINDS as readonly unknown[]).includes(kind)) return null
   return { kind: kind as BrowserDialogKind, text: oneLine(message, BROWSER_ACT_LIMITS.dialogText) }
+}
+
+/** The date fields a page may hold (an `<input type>` that takes no typing, only a value in its own form). */
+export const BROWSER_DATE_KINDS = ['date', 'month', 'time', 'datetime-local'] as const
+export type BrowserDateKind = typeof BROWSER_DATE_KINDS[number]
+export const isBrowserDateKind = (v: unknown): v is BrowserDateKind => (BROWSER_DATE_KINDS as readonly unknown[]).includes(v)
+
+const pad = (n: number) => String(n).padStart(2, '0')
+/**
+ * The value a date field takes for the words given (2027-01-20, 2027/1/20, 2027年1月20日, 13:05, 13時5分…; full-width
+ * digits too), or null when they do not name one whole date or time of that kind — a year left out is never guessed, and
+ * 2月30日 is not a day. Only the form changes: the day, month, year and time are the ones written.
+ */
+export function dateFieldValue(kind: BrowserDateKind, words: string): string | null {
+  const t = words.normalize('NFKC').trim()
+  const DATE = '(\\d{4})\\s*(?:[-/.]|年)\\s*(\\d{1,2})'
+  const DAY = '\\s*(?:[-/.]|月)\\s*(\\d{1,2})\\s*日?'
+  const TIME = '(\\d{1,2})\\s*(?::|時)\\s*(\\d{1,2})?\\s*分?'
+  const date = (y: string, m: string, d: string) => {
+    const [Y, M, D] = [Number(y), Number(m), Number(d)]
+    const at = new Date(Date.UTC(Y, M - 1, D))
+    return at.getUTCFullYear() === Y && at.getUTCMonth() === M - 1 && at.getUTCDate() === D ? `${Y}-${pad(M)}-${pad(D)}` : null
+  }
+  const time = (h: string, m: string | undefined) => {
+    const [H, Mi] = [Number(h), Number(m ?? '0')]
+    return H <= 23 && Mi <= 59 ? `${pad(H)}:${pad(Mi)}` : null
+  }
+  const match = (re: string) => t.match(new RegExp(`^${re}$`))
+  switch (kind) {
+    case 'date': {
+      const m = match(`${DATE}${DAY}`)
+      return m ? date(m[1], m[2], m[3]) : null
+    }
+    case 'month': {
+      const m = match(`${DATE}\\s*月?`)
+      return m && Number(m[2]) >= 1 && Number(m[2]) <= 12 ? `${m[1]}-${pad(Number(m[2]))}` : null
+    }
+    case 'time': {
+      const m = match(TIME)
+      return m ? time(m[1], m[2]) : null
+    }
+    case 'datetime-local': {
+      const m = match(`${DATE}${DAY}\\s*(?:T|\\s)\\s*${TIME}`)
+      if (!m) return null
+      const d = date(m[1], m[2], m[3])
+      const h = time(m[4], m[5])
+      return d && h ? `${d}T${h}` : null
+    }
+  }
+}
+
+/** The window's answer to `BROWSE_DATE_KIND_SCRIPT`, checked: a date kind, else null. */
+export function readBrowserDateKind(text: unknown): BrowserDateKind | null {
+  let v: unknown
+  try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { return null }
+  return isBrowserDateKind(v) ? v : null
 }
 
 /** What was typed against what the field holds afterwards (`BROWSER_TYPED_RESULTS`). */
@@ -663,7 +721,8 @@ export interface BrowserBrowseHistoryEntry {
    * app did not do while a held write was being sent (`sending`: it could have made a second write).
    */
   outcome: 'ok' | 'failed' | 'refused'
-  why?: BrowserAimRefusal | 'sending'
+  /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
+  why?: BrowserAimRefusal | 'sending' | 'label'
   /**
    * What the action did ("What a press did"), in fixed words that explain themselves (no prompt line for them): the
    * element the click reached and whether its row is still the one shown (`click-unknown` when no click was told — with

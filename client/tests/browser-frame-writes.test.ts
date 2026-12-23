@@ -17,12 +17,14 @@
  * - the after-read card shows both sides and labels who checked each item; bug 4's soft words;
  * - a `{made}` frame takes only an id this run's maker write returned and the server recorded (none read, none written).
  */
+import type { OwnWords } from '../shared/own-words'
+import type { ChoiceQuestion, ChoiceResult } from '../shared/choice-prompt'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
+  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_LABEL_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, workBusinessOf,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
@@ -565,17 +567,23 @@ interface WorkWorld {
   /** The files the request names (the page then shows a file field, ref 5), and main's run files for them. */
   files?: string[]
   attachments?: (companyId: string, companyRoot: string) => RunAttachments
+  /** What the window was told to type, in order. */
+  typed: string[]
   /** The window's attach answers this (after telling the run, as when the page moved its fields meanwhile). */
   attachFails?: 'moved' | 'failed'
   /** Where the site's window is now (absent: the window cannot tell). */
   address?: string
+  /** The person's own words of this turn, and the choice card's answer (absent: no card). */
+  ownWords?: OwnWords | null
+  askPerson?: (questions: ChoiceQuestion[]) => ChoiceResult
+  asked?: ChoiceQuestion[][]
 }
 
 const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
 
 function workWorld(over: Partial<WorkWorld> = {}) {
   const w: WorkWorld = {
-    calls: [], answers: [], site: { requests: [], answer: ok201 }, reads: {}, images: [], materials: [], continues: 0, promises: [], checks: [], toolsets: [],
+    calls: [], typed: [], answers: [], site: { requests: [], answer: ok201 }, reads: {}, images: [], materials: [], continues: 0, promises: [], checks: [], toolsets: [],
     frameStart: body => ({ kind: 'ok', value: started({ needsApproval: true, adhoc: 'plan' in (body as object) }) }),
     runStart: () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }),
     runFinish: async () => ({ kind: 'ok', value: {} }),
@@ -606,6 +614,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     async aim() { return { ok: true, role: 'textbox', logLabel: '名前' } },
     async act(action) {
       w.calls.push(`act ${action.do}`)
+      if (action.do === 'type') w.typed.push(action.text)
       // A press on the name field writes nothing and reaches the field.
       if (action.do === 'click' && 'ref' in action && action.ref === 3) return { outcome: 'ok', pressed: { role: 'textbox', name: '名前' } }
       // 保存 makes the page's write (to the frame), 自動保存 one outside it.
@@ -718,6 +727,8 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       companyId: COMPANY, conversationId: 'conv-1', companyRoot: w.skillSteps || w.files ? '/company' : null, site: input.site, task: input.task, skill: input.skill, items: input.items,
       said: input.said, values: input.values, decision: input.decision, trial: input.trial, files: input.files,
       signal: turn.signal, onCard: id => cards.push(id),
+      ...(w.ownWords !== undefined ? { ownWords: w.ownWords } : {}),
+      ...(w.askPerson ? { askPerson: async (q: ChoiceQuestion[]) => { (w.asked ??= []).push(q); return w.askPerson!(q) } } : {}),
     })
   }, [HOST])
   return { w, wiring, tool, cards, stopAutosave: () => { stopAutosave = true } }
@@ -2436,14 +2447,14 @@ test('事前テスト: a test\'s stopped card goes on only as a test — the AI 
 // ── Files the person sends (design 「ブラウザの添付」 12-23) ───────────────────────────────────────────────────────────
 
 /** main's run files, faked: each path read as a small file (or refused with `refuse[path]`), every keep recorded. */
-function runFiles(refuse: Record<string, AttachRefusal> = {}) {
+function runFiles(refuse: Record<string, AttachRefusal> = {}, privateFolders: Record<string, string[]> = {}) {
   const kept: string[] = []
   let disposed = false
   const make = (): RunAttachments => ({
     async prepare(p) {
       if (refuse[p]) return { ok: false, why: refuse[p] }
       const file: AttachedFile = { name: p.split('/').pop()!, type: 'application/pdf', bytes: new Uint8Array([1]), sha256: 'a'.repeat(64), folder: '', modified: '2026-12-20T00:00:00.000Z' }
-      return { ok: true, prepared: { file, standIn: `/stand-ins/${p.length}/添付.pdf`, privateFolders: [] } satisfies PreparedAttach }
+      return { ok: true, prepared: { file, standIn: `/stand-ins/${p.length}/添付.pdf`, privateFolders: privateFolders[p] ?? [] } satisfies PreparedAttach }
     },
     keep(prepared, field) { kept.push(`${field}=${prepared.file.name}`); return () => { kept.push(`undo ${field}`) } },
     approved: () => new Map(),
@@ -2486,7 +2497,7 @@ test('the work offers its files by number; an attach puts only the stand-in into
   assert.equal(finish.includes('attach'), false)
 })
 
-test('the operator never learns a file\'s name or folder, not even from the request the consultation AI wrote: only its number, type and size (independent review)', async () => {
+test('the operator never learns a file\'s name or folder from the request, the person\'s limits or the headings to read: only its number, type and size (independent review)', async () => {
   const files = runFiles()
   const { w, tool } = workWorld({
     files: ['営業/春の提案書.pdf'], attachments: files.make,
@@ -2495,7 +2506,7 @@ test('the operator never learns a file\'s name or folder, not even from the requ
   })
   await tool.execute({
     site: HOST, task: '営業/春の提案書.pdf を添付して、春の提案書.pdf として送る', said: ['春の提案書.pdf 以外は添付しない'], skill: 'coupons', files: ['営業/春の提案書.pdf'],
-    values: [{ label: '件名', value: '営業/春の提案書.pdf の件' }], items: ['春の提案書.pdf の受付番号'],
+    items: ['春の提案書.pdf の受付番号'],
   })
   assert.ok(w.materials.length > 0)
   const told = JSON.stringify(w.materials)
@@ -2504,15 +2515,220 @@ test('the operator never learns a file\'s name or folder, not even from the requ
   assert.match(told, /ファイル1（\.pdf・1 バイト） を添付して、ファイル1（\.pdf・1 バイト） として送る/)
 })
 
-test('a value that is exactly a file\'s name stays as said: it is to be typed into the page, which then learns that name anyway', async () => {
+test('what reaches the site is always what the person asked: their values go to the operator as said (a name in them too), and a file\'s label is never typed (owner 12-23)', async () => {
   const files = runFiles()
+  const label = 'ファイル1（.pdf・1 バイト）'
   const { w, tool } = workWorld({
-    files: ['営業/春の提案書.pdf'], attachments: files.make,
-    answers: [DONE_PLAIN],
+    files: ['営業/請求書_12月.pdf'], attachments: files.make,
+    answers: [
+      JSON.stringify({ do: 'type', ref: 3, text: `${label} をお送りします` }),
+      JSON.stringify({ do: 'type', ref: 3, text: '請求書_12月.pdf をお送りします' }),
+      DONE_PLAIN,
+    ],
     frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
   })
-  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/春の提案書.pdf'], values: [{ label: 'ファイル名', value: '春の提案書.pdf' }] })
-  assert.match(JSON.stringify(w.materials[0]), /"value":"春の提案書\.pdf"/)
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書_12月.pdf'], values: [{ label: '本文', value: '請求書_12月.pdf をお送りします' }] })
+  // The person's value as said, in what the operator reads.
+  assert.match(JSON.stringify(w.materials[0]), /"value":"請求書_12月\.pdf をお送りします"/)
+  // The label was not typed (told in fixed words); the person's value was.
+  assert.deepEqual(w.typed, ['請求書_12月.pdf をお送りします'])
+  const second = w.materials[1] as { history: Array<{ do: string; outcome: string; result?: string }> }
+  assert.deepEqual(second.history.map(h => [h.do, h.outcome, h.result]), [['type', 'refused', WORK_LABEL_NOT_TYPED]])
+})
+
+test('a person\'s value that itself holds the words a label is made of is typed as said', async () => {
+  const files = runFiles()
+  const value = '限られたフォルダの件はファイル1（.pdf・1 バイト）で'
+  const { w, tool } = workWorld({
+    files: ['営業/請求書_12月.pdf'], attachments: files.make,
+    answers: [JSON.stringify({ do: 'type', ref: 3, text: value }), DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書_12月.pdf'], values: [{ label: '本文', value }] })
+  assert.deepEqual(w.typed, [value])
+})
+
+test('a label is found however it is written — 「ファイル1をお送りします」, a full-width digit, half-width brackets, no space — and in an address the operator goes to (independent review of #1629)', async () => {
+  for (const text of ['ファイル1をお送りします', 'ファイル１', 'ﾌｧｲﾙ 1(.pdf・1 バイト)', 'ファイル 1 を添付']) {
+    const files = runFiles()
+    const { w, tool } = workWorld({
+      files: ['営業/請求書.pdf'], attachments: files.make,
+      answers: [JSON.stringify({ do: 'type', ref: 3, text }), DONE_PLAIN],
+      frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+    })
+    await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書.pdf'], values: [{ label: '本文', value: '請求書をお送りします' }] })
+    assert.deepEqual([text, w.typed], [text, []])
+  }
+  // Not this run's file number (one file): a site's 「ファイル12」 is typed.
+  const other = runFiles()
+  const o = workWorld({
+    files: ['営業/請求書.pdf'], attachments: other.make,
+    answers: [JSON.stringify({ do: 'type', ref: 3, text: 'ファイル12' }), DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await o.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書.pdf'] })
+  assert.deepEqual(o.w.typed, ['ファイル12'])
+  // An address carrying the label, encoded: not gone to.
+  const go = runFiles()
+  const g = workWorld({
+    files: ['営業/請求書.pdf'], attachments: go.make,
+    answers: [JSON.stringify({ do: 'go', path: `/search?q=${encodeURIComponent('ファイル1')}` }), DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await g.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書.pdf'] })
+  assert.equal(g.w.calls.includes('act go'), false, g.w.calls.join('\n'))
+  const second = g.w.materials[1] as { history: Array<{ do: string; outcome: string; result?: string }> }
+  assert.deepEqual(second.history.map(h => [h.do, h.outcome, h.result]), [['go', 'refused', WORK_LABEL_NOT_TYPED]])
+  // The card says why (the trail's fixed line).
+  const card = g.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: { trail: Array<{ labelHeld?: true }> | null } }
+  assert.ok(card.view.trail?.some(r => r.labelHeld === true), JSON.stringify(card.view.trail))
+})
+
+test('text that is part of one of the person\'s values passes, compared without the Mac\'s decomposed letters or extra spaces (independent review of #1629)', async () => {
+  const files = runFiles()
+  // The person's value decomposed (as a Mac may send it); the operator types a part of it, composed and spaced differently.
+  const value = '資料 ガイド：ファイル1 のとおり'.normalize('NFD')
+  const { w, tool } = workWorld({
+    files: ['営業/請求書.pdf'], attachments: files.make,
+    answers: [JSON.stringify({ do: 'type', ref: 3, text: 'ガイド：ファイル1  のとおり' }), DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書.pdf'], values: [{ label: '本文', value }] })
+  assert.deepEqual(w.typed, ['ガイド：ファイル1  のとおり'])
+})
+
+test('「限られたフォルダ」 is not typed when a private folder holding a sent file was hidden, and is when none was', async () => {
+  for (const [privateFolders, typed] of [[['営業/取引先A'], 0], [[], 1]] as const) {
+    const files = runFiles({}, { '営業/取引先A/請求書.pdf': [...privateFolders] })
+    const { w, tool } = workWorld({
+      files: ['営業/取引先A/請求書.pdf'], attachments: files.make,
+      answers: [JSON.stringify({ do: 'type', ref: 3, text: '限られたフォルダの請求書' }), DONE_PLAIN],
+      frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+    })
+    await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/取引先A/請求書.pdf'] })
+    assert.equal(w.typed.length, typed)
+  }
+})
+
+test('the preview never types a label either (its own operator run is given the same check)', async () => {
+  const files = runFiles()
+  const { w, tool } = workWorld({
+    files: ['営業/請求書.pdf'], attachments: files.make,
+    answers: [JSON.stringify({ do: 'type', ref: 3, text: 'ファイル1' }), SKILL_PLAN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }), abortAfterMs: 1500,
+  })
+  const words = tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書.pdf'] })
+  for (let i = 0; i < 100 && !w.calls.includes('step work-preview'); i++) await new Promise(r => setTimeout(r, 5))
+  for (let i = 0; i < 100 && w.materials.length < 2; i++) await new Promise(r => setTimeout(r, 5))
+  assert.deepEqual(w.typed, [])
+  const second = w.materials[1] as { history: Array<{ do: string; outcome: string; result?: string }> }
+  assert.deepEqual(second.history.map(h => [h.do, h.outcome, h.result]), [['type', 'refused', WORK_LABEL_NOT_TYPED]])
+  await words.catch(() => undefined)
+})
+
+test('a preview plan whose values carry a label is asked again once, then the run stops naming it (independent review of #1629)', async () => {
+  const files = runFiles()
+  const labelled = JSON.stringify({ do: 'plan', summary: 'ファイル1 を添付して送ります', affects: '', values: [{ label: '件名', value: 'ファイル1 の件' }], unread: [] })
+  const { w, tool } = workWorld({
+    files: ['営業/請求書.pdf'], attachments: files.make,
+    answers: [labelled, labelled],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }), abortAfterMs: 3000,
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書.pdf'] })
+  assert.equal(w.materials.length, 2)
+  assert.match(JSON.stringify(w.materials[1]), /ファイルの呼び名/)
+  assert.equal(w.calls.some(c => c.startsWith('frameApprove') || c.startsWith('framePermit')), false)
+})
+
+test('a plan\'s own words name the files on the person\'s card, not the operator\'s numbers', async () => {
+  const files = runFiles()
+  const plan = JSON.stringify({ do: 'plan', summary: 'ファイル1（.pdf・1 バイト）を添付して送ります', affects: '', values: [], unread: [] })
+  const { w, wiring, tool, cards } = workWorld({
+    files: ['営業/請求書.pdf'], attachments: files.make,
+    answers: [plan],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }), abortAfterMs: 1500,
+  })
+  const words = tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書.pdf'] })
+  for (let i = 0; i < 100 && cards.length === 0; i++) await new Promise(r => setTimeout(r, 5))
+  const card = wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: { sentences: string[] } }
+  assert.ok(card.view.sentences.some(t => t.includes('ファイル1（請求書.pdf）を添付して送ります')), JSON.stringify(card.view.sentences))
+  assert.equal(card.view.sentences.some(t => t.includes('.pdf・1 バイト')), false)
+  void w
+  await words.catch(() => undefined)
+})
+
+test('a value holding a sent file\'s folder and name is refused before anything opens; its name alone goes (independent review of #1629)', async () => {
+  for (const value of ['営業/請求書.pdf', 'ご確認ください：./営業\\請求書.pdf']) {
+    const files = runFiles()
+    const { w, tool } = workWorld({ files: ['営業/請求書.pdf'], attachments: files.make, answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+    const said = await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書.pdf'], values: [{ label: '件名', value: 'ok' }, { label: '本文', value }] })
+    assert.equal(said, W.valueHasPath(2))
+    assert.equal(w.calls.some(c => c.startsWith('frameStart') || c === 'enter'), false)
+  }
+  const files = runFiles()
+  const { w, tool } = workWorld({ files: ['営業/請求書.pdf'], attachments: files.make, answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書.pdf'], values: [{ label: '本文', value: '請求書.pdf を送ります' }] })
+  assert.ok(w.calls.includes('enter'))
+})
+
+test('a value naming a private folder goes when the person\'s own words this turn name it; otherwise they are asked once on the choice card first (independent review of #1629)', async () => {
+  const at = '営業/取引先A/請求書.pdf'
+  const value = [{ label: '会社名', value: '取引先A' }]
+  const world = (o: Partial<WorkWorld>) => {
+    const files = runFiles({}, { [at]: ['営業/取引先A'] })
+    return workWorld({ files: [at], attachments: files.make, answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }), ...o })
+  }
+  // A value's label is told to the operator with the folder hidden (it names a field; never typed).
+  const label = world({ ownWords: { kind: 'own-words', texts: ['取引先A'] } })
+  await label.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '取引先Aの件名', value: '請求書' }] })
+  assert.equal(JSON.stringify(label.w.materials).includes('取引先A'), false, JSON.stringify(label.w.materials[0]))
+  // Their own words hold the name: no question.
+  const own = world({ ownWords: { kind: 'own-words', texts: ['取引先A に請求書を送って'] }, askPerson: () => ({ cancelled: 'cancelled' }) })
+  await own.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: value })
+  assert.equal(own.w.asked, undefined)
+  assert.ok(own.w.calls.includes('enter'))
+  // Not in their words (the AI's word does not count): asked with the exact value; ［やめる］ → nothing opens.
+  const no = world({ ownWords: { kind: 'own-words', texts: ['請求書を送って'] }, askPerson: () => ({ answers: [{ selected: ['やめる'] }] }) })
+  assert.equal(await no.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: value }), W.valueNotAllowed)
+  assert.match(no.w.asked?.[0][0].question ?? '', /・会社名：取引先A/)
+  assert.equal(no.w.calls.some(c => c.startsWith('frameStart') || c === 'enter'), false)
+  // 「その他」 typed instead of the press: not a yes.
+  const other = world({ askPerson: () => ({ answers: [{ selected: ['入力する'], other: 'はい' }] }) })
+  assert.equal(await other.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: value }), W.valueNotAllowed)
+  // ［入力する］ → it goes as said.
+  const yes = world({ askPerson: () => ({ answers: [{ selected: ['入力する'] }] }) })
+  await yes.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: value })
+  assert.ok(yes.w.calls.includes('enter'))
+  // No card to ask on: refused in fixed words.
+  const none = world({})
+  assert.equal(await none.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: value }), W.valueNeedsPerson)
+})
+
+test('a hidden name in the person\'s own words that also say to leave something out is asked about; a value the question cannot show is refused; line breaks are shown (second review of #1629)', async () => {
+  const at = '営業/取引先A/請求書.pdf'
+  const world = (o: Partial<WorkWorld>) => {
+    const files = runFiles({}, { [at]: ['営業/取引先A'] })
+    return workWorld({ files: [at], attachments: files.make, answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }), ...o })
+  }
+  const withhold = world({ ownWords: { kind: 'own-words', texts: ['取引先A の請求書を送って。社名は本文に入れないで'] }, askPerson: () => ({ answers: [{ selected: ['やめる'] }] }) })
+  assert.equal(await withhold.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A 様\n請求書です' }] }), W.valueNotAllowed)
+  assert.match(withhold.w.asked?.[0][0].question ?? '', /・本文：取引先A 様↵請求書です/)
+  const hidden = world({ askPerson: () => ({ answers: [{ selected: ['入力する'] }] }) })
+  assert.equal(await hidden.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '本文', value: '取引先A\u202e様' }] }), W.valueNotShowable)
+  assert.equal(hidden.w.asked, undefined)
+})
+
+test('the promise keeps a value\'s heading as said even when the operator is told it with a hidden name (a Skill\'s field binds by it)', async () => {
+  const at = '営業/取引先A/請求書.pdf'
+  const files = runFiles({}, { [at]: ['営業/取引先A'] })
+  const { w, tool } = workWorld({
+    files: [at], attachments: files.make, promise: true, answers: [CLICK_SAVE, DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: BOUND({ bind: { title: '取引先Aの件名' } }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '取引先Aの件名', value: '冬のクーポン' }] })
+  assert.equal(JSON.stringify(w.materials).includes('取引先A'), false)
+  const promise = w.promises[0] as { binds: Array<{ frame: number; field: string }> }
+  assert.deepEqual(promise.binds.map(b => [b.frame, b.field]), [[1, 'title']])
 })
 
 test('a file the window did not keep in its field is let go again, so no write is asked for it (independent review)', async () => {

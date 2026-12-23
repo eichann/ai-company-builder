@@ -2,7 +2,7 @@
 // recipient shows where its address came from; the card shows the whole mail, so ［この内容で送る］ on it is the one press,
 // and the send carries exactly the hash of the version shown.
 import { test, expect } from '@playwright/test'
-import { expectNoPageErrors, openPreview } from './helpers'
+import { expectNoPageErrors, openPreview, pressMailSend } from './helpers'
 
 const SHOWN_HASH = `sha256:${'a1'.repeat(32)}`
 
@@ -18,7 +18,7 @@ test('each recipient shows its source; everything that goes is on the card, and 
   await expect(card).toContainText('この宛先に送るのは初めてです')
   await expect(card).toContainText('本文にリンクが 1 つあります')
   // The link itself is named above the send button, not only counted.
-  await expect(card.getByRole('list', { name: '本文のリンク' })).toHaveText('https://example.com/doc')
+  await expect(card.getByRole('list', { name: 'リンク' })).toHaveText('https://example.com/doc')
   await expect(card.getByLabel('本文')).toContainText('資料: https://example.com/doc')
   // No jargon on the card.
   await expect(card).not.toContainText('ハッシュ')
@@ -27,7 +27,7 @@ test('each recipient shows its source; everything that goes is on the card, and 
   await expect(card).toContainText('中身が変わっていないことを確かめて送ります。送ったメールは取り消せません。')
   // A draft without the AI's mark (made before it existed): 「返事を待つ」 offered, unticked; nothing waits.
   await expect(card.getByRole('checkbox', { name: /返事を待つ/ })).not.toBeChecked()
-  await card.getByRole('button', { name: 'この内容で送る' }).click()
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
   await expect(page.getByLabel('受け取った返事待ち')).toHaveText('null')
   await expect(card).toHaveAttribute('data-state', 'sent')
@@ -52,7 +52,7 @@ test('「返事を待つ」: pre-ticked when the AI marked the mail, the day can
   await box.uncheck()
   await expect(day).toHaveCount(0)
   await box.check()
-  await card.getByRole('button', { name: 'この内容で送る' }).click()
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await expect(page.getByLabel('受け取った返事待ち')).toHaveText('{"until":"2099-01-09"}')
   await expect(card).toContainText('相手の返事を待っています（来なければ 1月9日')
   expectNoPageErrors(state)
@@ -61,7 +61,7 @@ test('「返事を待つ」: pre-ticked when the AI marked the mail, the day can
 test('a mail on the same meeting already sent: the card shows who and when, and sends only with the reason written (「それでも送る」)', async ({ page }) => {
   const state = await openPreview(page, 'mail-draft-card')
   const card = page.getByRole('group', { name: 'メール：商談のお礼（2通目）' })
-  await card.getByRole('button', { name: 'この内容で送る' }).click()
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   // The server said someone sent one: nothing went, the card shows it with a reason box.
   const earlier = card.getByRole('group', { name: '先に送られたメール' })
   await expect(earlier).toContainText('この会議のお礼メールは佐藤さんが 11/05 15:30 に送りました')
@@ -71,7 +71,7 @@ test('a mail on the same meeting already sent: the card shows who and when, and 
   // 送らない: back to the draft; the next press is told again.
   await card.getByRole('button', { name: '送らない' }).click()
   await expect(earlier).toHaveCount(0)
-  await card.getByRole('button', { name: 'この内容で送る' }).click()
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await earlier.getByLabel('それでも送る理由').fill('先方の別の担当者にも送るため')
   await anyway.click()
   await expect(page.getByLabel('受け取った理由')).toHaveText('先方の別の担当者にも送るため')
@@ -96,7 +96,7 @@ test('attached PDFs: each shown with its size, opened as stored, one taken off; 
   await expect(card.getByRole('status')).toContainText('外しました')
   await expect(card).toContainText('付いているファイルも、このまま送ります')
   await expect(page.getByLabel('受け取ったファイル')).toHaveCount(0)
-  await card.getByRole('button', { name: 'この内容で送る' }).click()
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await expect(page.getByLabel('受け取った印')).toHaveText(`sha256:${'f1'.repeat(32)}`)
   await expect(page.getByLabel('受け取ったファイル')).toHaveText(JSON.stringify(['c'.repeat(64)]))
   await expect(card).toHaveAttribute('data-state', 'sent')
@@ -112,19 +112,19 @@ test('a file whose copy the server removed (a draft unchanged for 90 days): the 
   await expect(files).toContainText('下書きが90日変わらなかったためサーバーから消しました。送るときは、もう一度付けてください。')
   await expect(card.getByRole('button', { name: '古い提案書.pdfを開いて確かめる' })).toHaveCount(0)
   await expect(card.getByRole('button', { name: '古い提案書.pdfを外す' })).toBeEnabled()
-  await expect(card.getByRole('button', { name: 'この内容で送る' })).toBeDisabled()
+  await expect(card.getByRole('button', { name: 'この内容で送る' })).toHaveAttribute('disabled', '')
   // A card drawn before the copy was removed: the send is refused (nothing sent) and the card reads the draft again.
   const stale = page.getByRole('group', { name: 'メール：以前の資料のお送り（開いたまま）' })
-  await stale.getByRole('button', { name: 'この内容で送る' }).click()
+  await pressMailSend(stale.getByRole('button', { name: 'この内容で送る' }))
   await expect(stale.getByRole('list', { name: '付いているファイル' })).toContainText('下書きが90日変わらなかった')
   await expect(stale.getByRole('button', { name: '古い提案書.pdfを開いて確かめる' })).toHaveCount(0)
-  await expect(stale.getByRole('button', { name: 'この内容で送る' })).toBeDisabled()
+  await expect(stale.getByRole('button', { name: 'この内容で送る' })).toHaveAttribute('disabled', '')
   // And one whose 「開いて確かめる」 finds the copy gone: told why, read again, no send offered.
   const openedStale = page.getByRole('group', { name: 'メール：以前の資料のお送り（開こうとした）' })
   await openedStale.getByRole('button', { name: '古い提案書.pdfを開いて確かめる' }).click()
   await expect(openedStale.getByRole('status')).toContainText('下書きが90日変わらなかった')
   await expect(openedStale.getByRole('button', { name: '古い提案書.pdfを開いて確かめる' })).toHaveCount(0)
-  await expect(openedStale.getByRole('button', { name: 'この内容で送る' })).toBeDisabled()
+  await expect(openedStale.getByRole('button', { name: 'この内容で送る' })).toHaveAttribute('disabled', '')
   expectNoPageErrors(state)
 })
 
@@ -142,7 +142,7 @@ test('drawn outside its consultation (とまり\'s 「頼んだこと」): the d
   await expect(here).toHaveCount(0)
   // Read as a draft, sent elsewhere before this press arrived: the server refuses, the card reads it again — 送りました.
   const raced = list.getByRole('group', { name: 'メール：本日はありがとうございました' })
-  await raced.getByRole('button', { name: 'この内容で送る' }).click()
+  await pressMailSend(raced.getByRole('button', { name: 'この内容で送る' }))
   await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
   await expect(raced).toHaveAttribute('data-state', 'sent')
   await expect(raced.getByRole('button', { name: 'この内容で送る' })).toHaveCount(0)
@@ -189,8 +189,41 @@ test('調べたことはカードに一行で出る（開くと同じ数の一�
   // Nothing of it is in the mail.
   await expect(card.getByLabel('本文')).not.toContainText('値引き')
   // One press sends it, as for a card without the line.
-  await card.getByRole('button', { name: 'この内容で送る' }).click()
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+  expectNoPageErrors(state)
+})
+
+test('「（要確認：…）」 left by the AI: a box where it stands; filled in there, the send carries that text', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { unfilled: '1' })
+  const card = page.getByRole('group', { name: 'メール：次回のお打ち合わせ' })
+  await expect(card).toContainText('「要確認」の印が 2 つ残っています（日時、お時間）')
+  await card.getByLabel('要確認の所：日時').fill('1月9日 14時')
+  await expect(card).toContainText('1 つ残っています（お時間）')
+  await card.getByLabel('要確認の所：お時間').fill('30分')
+  await expect(card).not.toContainText('の印が')
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(page.getByLabel('受け取った理由')).toHaveText(/^印なし .*次回は1月9日 14時に、30分ほどいただけますでしょうか。/s)
+  await expect(page.getByLabel('受け取った印')).toHaveText(`sha256:${'e5'.repeat(32)}`)
+  await expect(card).toHaveAttribute('data-state', 'sent')
+  expectNoPageErrors(state)
+})
+
+test('「（要確認：…）」 still there: the send press asks once more and sends nothing; only 「残したまま送る」 sends it', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { unfilled: '1' })
+  const card = page.getByRole('group', { name: 'メール：次回のお打ち合わせ' })
+  // A double click never gets past the question.
+  await card.getByRole('button', { name: 'この内容で送る' }).dblclick()
+  await expect(page.getByLabel('受け取った印')).toHaveCount(0)
+  await expect(card).toHaveAttribute('data-state', 'draft')
+  await expect(card.getByRole('alert')).toContainText('も相手に届きます')
+  await card.getByRole('button', { name: '欄に入れる' }).click()
+  await expect(card.getByLabel('要確認の所：日時')).toBeFocused()
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(card.getByRole('alert')).toContainText('も相手に届きます')
+  await pressMailSend(card.getByRole('button', { name: '印を残したまま送る' }))
+  await expect(page.getByLabel('受け取った理由')).toHaveText(/^残したまま .*（要確認：日時）/s)
+  await expect(card).toHaveAttribute('data-state', 'sent')
   expectNoPageErrors(state)
 })
 
@@ -210,7 +243,7 @@ test('a double click never sends a text that has just replaced the one read: the
   await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
   await expect(card.getByRole('status')).toContainText('まだ送っていません。')
   await expect(card).toHaveAttribute('data-state', 'draft')
-  await send.click()
+  await pressMailSend(send)
   await expect(page.getByLabel('受け取った印')).toHaveText(`sha256:${'d9'.repeat(32)}`)
   await expect(card).toHaveAttribute('data-state', 'sent')
   expectNoPageErrors(state)

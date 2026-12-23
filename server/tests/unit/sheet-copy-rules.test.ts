@@ -105,6 +105,14 @@ describe('a plugin\'s sheets declaration', () => {
     expect(sheetCell(null)).toEqual({ text: '' })
     expect(sheetCell(Number.NaN)).toEqual({ text: '' })
   })
+  it('a choice is written in the word people see (the company\'s own tables look it up by it), one without a word as it is', () => {
+    const field = { optionLabels: { high: '高', plus: '=1+1' } }
+    expect(sheetCell('high', field)).toEqual({ text: '高' })
+    expect(sheetCell('low', field)).toEqual({ text: 'low' })
+    expect(sheetCell('constructor', field)).toEqual({ text: 'constructor' })
+    expect(sheetCell('plus', field)).toEqual({ text: '=1+1' })
+    expect(sheetCell(null, field)).toEqual({ text: '' })
+  })
 })
 
 describe('the Google cells', () => {
@@ -234,11 +242,14 @@ describe('the Google cells', () => {
   it('reads the tab by its own id; a tab that is gone reads as null', async () => {
     const { sent, cells } = world([
       { ok: true, status: 200, json: { valueRanges: [{ valueRange: { values: [['ACB の番号', '名前'], ['r1', 'x', 5]] } }] }, text: null },
-      { ok: true, status: 200, json: { valueRanges: [] }, text: null },
+      { ok: false, kind: 'refused', reason: 'refused', status: 400, googleReason: 'INVALID_ARGUMENT' },
+      { ok: false, kind: 'refused', reason: 'refused', status: 400, googleReason: 'FAILED_PRECONDITION' },
     ])
     expect(await cells.readCells(who, FILE, 9, 4)).toEqual({ ok: true, rows: [['ACB の番号', '名前'], ['r1', 'x', 5]] })
     expect((sent[0].body as { dataFilters: unknown[] }).dataFilters).toEqual([{ gridRange: { sheetId: 9, startRowIndex: 0, startColumnIndex: 0, endColumnIndex: 4 } }])
+    // Google refuses a tab id the file does not hold (400「No grid with id」); a file that is not a spreadsheet is no missing tab.
     expect(await cells.readCells(who, FILE, 9, 4)).toEqual({ ok: true, rows: null })
+    expect((await cells.readCells(who, FILE, 9, 4)).ok).toBe(false)
   })
 
   it('the admin\'s stop of the relay (company or this member), the company\'s スプレッドシート off, or the day\'s cap stop a copy, a person\'s too', async () => {

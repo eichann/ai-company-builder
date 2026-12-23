@@ -79,7 +79,7 @@ export function createPluginService(deps: PluginServiceDeps) {
   /** The company's retired types for the type plan (`PluginServiceDeps.retiredType`). */
   const retiredIn = (companyId: string) => (type: string) => deps.retiredType?.(companyId, type) ?? false
   const evaluation = createPluginEvaluation(deps)
-  const { parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
+  const { withCompanyWords, parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
   const { listItem, detail } = createPluginViews({ ...deps, evaluation })
   const relayScope = createPluginRelayScope(deps)
   const aiTools = createPluginAiTools({ ...deps, evaluation })
@@ -561,9 +561,11 @@ export function createPluginService(deps: PluginServiceDeps) {
 
     /**
      * The sheets (`sheets`, plugin-sheets-declaration.ts) declared for records of `type` by the business plugin that
-     * owns it, while that plugin is on and its package is the one the company chose; [] otherwise.
+     * owns it, while that plugin is on and its package is the one the company chose; [] otherwise. `def` is the
+     * package's type (the sheet's shape, which an approval is bound to); `words` the same with the company's own
+     * choices and their words (what a cell says).
      */
-    sheetsFor(companyId: string, type: string): Array<{ pluginId: string; name: string; sheet: PluginSheet; def: TypeDefinition }> {
+    sheetsFor(companyId: string, type: string): Array<{ pluginId: string; name: string; sheet: PluginSheet; def: TypeDefinition; words: TypeDefinition }> {
       const install = companyData.forCompany(companyId).plugins.installs().find(i => {
         const manifest = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
         return manifest?.role === 'business' && manifest.types.includes(type)
@@ -573,8 +575,10 @@ export function createPluginService(deps: PluginServiceDeps) {
       if (!found || found.fingerprint !== install.fingerprint) return []
       const def = found.pkg.types[type]
       if (!def) return []
-      return Object.entries(found.pkg.manifest.sheets ?? {}).filter(([, sheet]) => sheet.type === type)
-        .map(([name, sheet]) => ({ pluginId: install.pluginId, name, sheet, def }))
+      const sheets = Object.entries(found.pkg.manifest.sheets ?? {}).filter(([, sheet]) => sheet.type === type)
+      if (sheets.length === 0) return []
+      const words = withCompanyWords(companyId, { [type]: def })[type]
+      return sheets.map(([name, sheet]) => ({ pluginId: install.pluginId, name, sheet, def, words }))
     },
 
     outsideLabel,

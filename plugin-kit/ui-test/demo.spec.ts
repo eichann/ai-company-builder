@@ -111,6 +111,8 @@ test('光っているボタンを見る人が自分で押しても、台本ど�
       // (outside the screen) or among the side consult's questions.
       if (step.press && 'sheet' in step.press) {
         // The core's own confirmation, as a member presses it: ［この内容で送る］.
+        // It counts a press only once it has been in view a moment.
+        await sheetButton(page, 'この内容で送る').scrollIntoViewIfNeeded()
         await expect(sheetButton(page, 'この内容で送る')).toBeEnabled({ timeout: settleMs })
         if (step.press.sheet === 'やめる') await page.locator(SHEET).getByRole('button', { name: '閉じる' }).click()
         else if (step.press.sheet === 'この下書きを捨てる') await sheetButton(page, '捨てる').click()
@@ -186,6 +188,8 @@ test('AI の実行: 見る人が台本より先に窓で送っても、次の窓
   // Still on the step before: the viewer presses its own button, the run goes on to the send and the sheet opens by
   // itself — and the viewer presses the sheet's button ahead of the script.
   await page.frameLocator(FRAME).locator('[data-acb-demo-target]').click()
+  // It counts a press only once it has been in view a moment.
+  await sheetButton(page, 'この内容で送る').scrollIntoViewIfNeeded()
   await expect(sheetButton(page, 'この内容で送る')).toBeEnabled({ timeout: settleMs })
   await sheetButton(page, 'この内容で送る').click()
   for (let i = at - 1; i < steps; i++) {

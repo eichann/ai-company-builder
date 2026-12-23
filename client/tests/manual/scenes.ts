@@ -1874,6 +1874,8 @@ export const scenes: Scene[] = [
     about: 'A second thank-you for the same meeting: who sent the first and when, 「それでも送る理由」, ［それでも送る］［送らない］.',
     ...MAIL,
     steps: [
+      // It counts a press only once it has been in view a moment.
+      { run: "document.querySelector('[role=group][aria-label=\"メール：打ち合わせのお礼（山田より）\"] [data-mail-send]').scrollIntoView({ block: 'nearest' })" },
       { click: `${SECOND_MAIL} >> role=button[name="この内容で送る"]` },
       { waitFor: 'role=group[name="先に送られたメール"]' },
     ],

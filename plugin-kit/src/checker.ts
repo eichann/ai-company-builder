@@ -35,6 +35,8 @@
  * - `open-create`       a field only a role (or a manager) may set by an action, which anyone may give when making the
  *                       record, and a state only they may move it to, in `create_states`: `who` guards changes, not
  *                       creates (warning).
+ * - `sheet-words`       a choice copied into a company spreadsheet whose word on screen is another option's word or code:
+ *                       the sheet's formulas cannot tell the two apart (warning).
  * - `type-rule`         a rule of a type asking for a field no action sets (warning).
  * - `left-out-choice`   an option or state added since the version beside it, which a 業務の関数 or a table names the
  *                       others of but not this one (left-out-choices.ts): a table certain to send it to `otherwise`
@@ -42,7 +44,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  APP_UI_VERSION, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, validatePluginPackage, reaches,
+  APP_UI_VERSION, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
@@ -56,7 +58,7 @@ import { writtenBackFindings } from './written-back'
 
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'sample-data' | 'open-create'
-  | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
+  | 'sheet-words' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -128,6 +130,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...procedureFindings(manifest, types, pkg.steps))
   findings.push(...writtenBackFindings(manifest, types, pkg.mapping))
   findings.push(...createFindings(types))
+  findings.push(...sheetWordFindings(manifest, types))
   findings.push(...ruleFindings(manifest, types))
   findings.push(...roleFindings(manifest, types, data))
   findings.push(...settingFindings(manifest, pkg))
@@ -258,6 +261,22 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
 
 /** A `who` entry that names people the company chose: a business role, a department's manager, an admin (`system`: nobody). */
 const isChosen = (w: string): boolean => roleOfWho(w) !== null || w === 'dept_manager' || w === 'admin' || w === 'system'
+
+/** A copied choice's cell says its word on screen (`sheetCell`): two options that read the same are one in the sheet. */
+export function sheetWordFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>): Finding[] {
+  const out: Finding[] = []
+  const copied = new Set(Object.values(manifest.sheets ?? {}).flatMap(s => s.fields.map(f => `${s.type}\n${f}`)))
+  for (const key of copied) {
+    const [type, name] = key.split('\n')
+    const field = types[type]?.fields[name]
+    if (field?.kind !== 'choice') continue
+    const options = field.options ?? []
+    const word = (o: string) => { const cell = sheetCell(o, field); return 'text' in cell ? cell.text : o }
+    const alike = options.flatMap((o, i) => options.slice(i + 1).filter(p => word(o) === word(p) || word(o) === p || word(p) === o).map(p => `「${o}」と「${p}」`))
+    if (alike.length > 0) out.push({ rule: 'sheet-words', severity: 'warning', where: `types/${type}.md: fields.${name}`, message: `欄「${field.label}」の選択肢 ${alike.join('・')} は、画面での言葉（option_labels）が同じか、相手の値と同じです。会社の表にはこの言葉が写るので、表の式で見分けられません。違う言葉にしてください` })
+  }
+  return out
+}
 
 /** What only chosen people may set or reach by an action, but anyone who makes a record may give at once. */
 export function createFindings(types: Record<string, TypeDefinition>): Finding[] {

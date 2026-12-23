@@ -28,6 +28,7 @@ import recordsUndo from './records-undo'
 import recordsHistory from './records-history'
 import recordsTrail from './records-trail'
 import changesSince from './changes-since'
+import outsidePage from './outside-page'
 import runsStart from './runs-start'
 import runsList from './runs-list'
 import recordsRequestOk from './records-request_ok'
@@ -37,4 +38,4 @@ import mailMessages from './mail-messages'
 import mailThread from './mail-thread'
 import recordsMails from './records-mails'
 
-export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, recordsLinked, mePerson, approvalsStatus, recordsCorrect, recordsUndo, recordsHistory, recordsTrail, changesSince, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread, runsStart, runsList, recordsMadeFiles, recordsOkNeeded, recordsRequestOk, recordsOkStatus, recordsMails]
+export const OPERATIONS: readonly AnyOperation[] = [recordsQuery, recordsGet, recordsAct, approvalsRequest, recordsCount, recordsSum, peopleNames, meRoles, recordsCreate, computeRun, recordsLinked, mePerson, approvalsStatus, recordsCorrect, recordsUndo, recordsHistory, recordsTrail, changesSince, worksList, worksRequest, worksConfirm, worksDrop, worksStop, worksContinue, mailMessages, mailThread, runsStart, runsList, recordsMadeFiles, recordsOkNeeded, recordsRequestOk, recordsOkStatus, recordsMails, outsidePage]

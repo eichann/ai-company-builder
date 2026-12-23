@@ -63,6 +63,20 @@ export const MAIL_WORDS = {
   /** The one press that sends: on the card, which shows everything that goes; the reply box's confirm step has it too. */
   confirmSend: 'この内容で送る',
   firstTime: 'この宛先に送るのは初めてです',
+  /**
+   * A place marked 「要確認」, by the AI or by the member (shared/core/unfilled-marks.ts). `how`: the text is the reply box;
+   * a box stands at each mark; or a mark written another way, with no box.
+   */
+  unfilledPlaceholder: (what: string) => what || '要確認',
+  unfilledBox: (what: string) => `要確認の所${what ? `：${what}` : ''}`,
+  unfilledNote: (whats: readonly string[], how: 'reply' | 'boxes' | 'edit') => {
+    const named = whats.filter(Boolean).join('、')
+    return `「要確認」の印が ${whats.length} つ残っています${named ? `（${named}）` : ''}。${
+      how === 'boxes' ? '色のついた欄に入れると、その言葉で送ります。' : how === 'reply' ? '印の所を書き直してください。' : '［直す］で、印の所を書き直してください。'}`
+  },
+  unfilledAsk: 'このまま送ると、「要確認」の印も相手に届きます。',
+  unfilledFill: '欄に入れる',
+  unfilledSend: '印を残したまま送る',
   links: (n: number) => `本文にリンクが ${n} つあります`,
   bodyMore: '本文にはまだ続きがあります。枠の中を下へ動かすと読めます。',
   bodyEnd: '本文はここまでです。',

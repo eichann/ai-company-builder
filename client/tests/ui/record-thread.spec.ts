@@ -4,7 +4,7 @@
 // is a body only — no recipients or subject to choose — and its 「この内容で送る」
 // sends exactly the hash shown; a record whose 連絡 the member cannot see shows nothing at all.
 import { test, expect, type Page } from '@playwright/test'
-import { expectNoPageErrors, openPreview } from './helpers'
+import { expectNoPageErrors, openPreview, pressMailSend } from './helpers'
 
 const SHOWN_HASH = `sha256:${'b2'.repeat(32)}`
 
@@ -34,7 +34,7 @@ test('the Slack thread and its reply: body only, confirmed, sent with the hash s
   await expect(page.getByRole('list', { name: 'メインが受け取ったもの' })).toContainText('edit {"expectedVersion":1,"body":"承知しました。本日中にお送りします。"}')
 
   await expect(page.getByRole('list', { name: 'メインが受け取ったもの' })).not.toContainText('send')
-  await card.getByRole('button', { name: 'この内容で送る' }).click()
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
   await expect(page.getByRole('list', { name: 'メインが受け取ったもの' })).toContainText(`send ${SHOWN_HASH}`)
   await expect(card.getByRole('status')).toHaveText('Slack に返事を送りました。')
 
@@ -64,7 +64,7 @@ for (const record of ['interaction', 'reply'] as const) {
     const send = box.getByRole('button', { name: '送る', exact: true })
     await expect(send).toBeDisabled()
     await box.getByRole('textbox', { name: '返事の本文' }).fill('確認して、今日中に返します。')
-    await send.click()
+    await pressMailSend(send)
     // The contact card's path: the member's own draft with exactly the typed text, then that draft's hash — nothing else.
     await expect(page.getByRole('list', { name: 'メインが受け取ったもの' }).getByRole('listitem'))
       .toHaveText(['create {"interactionId":"interaction-0123456789ab","body":"確認して、今日中に返します。"}', `send ${MINE_HASH}`, 'sent'])

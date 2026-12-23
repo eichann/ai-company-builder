@@ -31,7 +31,7 @@ const status = () => createSheetCopyService({
   ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID() },
   actorReads: () => true,
   runNow: () => null,
-  sheetsFor: (_co, type) => (type === 'deal' ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF }] : []),
+  sheetsFor: (_co, type) => (type === 'deal' ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF, words: DEF }] : []),
   everyoneReads: () => everyone,
   recordNow: () => (version === null ? null : { type: 'deal', title: '架空商事', version, fields: {} }),
 }).statusOf(CO, 'sales', 'rec-1')
@@ -42,11 +42,13 @@ function approve() {
     shape: sheetShape(SHEET, DEF), audience: '{"groups":[]}', approvedBy: 'u-admin', approvedAt: TS,
   })).toBe(true)
 }
-function copied(state: SheetCopyState, recordVersion: number | null, reason: string | null = null) {
+/** The row `recordNow` makes, as a copy keeps it. */
+const CELLS = JSON.stringify([{ text: 'rec-1' }, { text: '架空商事' }, { text: '' }])
+function copied(state: SheetCopyState, recordVersion: number | null, reason: string | null = null, written: string | null = CELLS) {
   n++
   const row: SheetCopyRow = {
     id: `c-${n}`, destinationId: 'dest-1', recordId: 'rec-1', recordVersion, state, reason, cause: 'correct', actorKind: 'human', actorId: 'u-sato',
-    runId: null, rowNumber: 1, written: null, createdAt: `2026-12-23T00:00:${String(n).padStart(2, '0')}.000Z`, settledAt: TS,
+    runId: null, rowNumber: 1, written, createdAt: `2026-12-23T00:00:${String(n).padStart(2, '0')}.000Z`, settledAt: TS,
   }
   expect(source.forCompany(CO).sheetCopies.insertCopy(row)).toBe(true)
 }
@@ -79,6 +81,23 @@ describe('where a record\'s copy stands in its plugin\'s spreadsheet', () => {
     expect(status()).toEqual([{ label: '係数表', status: 'copied' }])
     // The record changed again without a copy (an import): behind once more.
     version = 4
+    expect(status()).toEqual([{ label: '係数表', status: 'behind' }])
+  })
+
+  it('a copy that kept no cells (made before they were kept) says nothing of what the row reads: the newest one with cells does, else behind', () => {
+    approve()
+    copied('unchanged', 3, null, null)
+    expect(status()).toEqual([{ label: '係数表', status: 'behind' }])
+    // The row was written in the code; an edit of another field then found it "already right".
+    version = 5
+    copied('applied', 4, null, JSON.stringify([{ text: 'rec-1' }, { text: '架空商事' }, { text: 'high' }]))
+    copied('unchanged', 5, null, null)
+    expect(status()).toEqual([{ label: '係数表', status: 'behind' }])
+    copied('applied', 4)
+    copied('unchanged', 5, null, null)
+    expect(status()).toEqual([{ label: '係数表', status: 'copied' }])
+    copied('unchanged', 5, 'cleared', null)
+    copied('unchanged', 5, null, null)
     expect(status()).toEqual([{ label: '係数表', status: 'behind' }])
   })
 

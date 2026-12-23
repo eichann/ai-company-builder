@@ -5,7 +5,7 @@
 // kinds and 「その他」, the card beside the list, the next one after its press with ［取り消す］, ↑ ↓ Enter Esc; tests/inbox-ui.html). The panel in the real screen (⌘J, the
 // wide tab spanning the left side) is in skill-layout-state.spec.ts.
 import { test, expect, type Page } from '@playwright/test'
-import { expectNoPageErrors, openPreview } from './helpers'
+import { expectNoPageErrors, openPreview, pressMailSend } from './helpers'
 
 const SHOTS = process.env.INBOX_SHOTS
 const rows = (page: Page, section: string) => page.getByRole('region', { name: section }).locator('[data-inbox-row]')
@@ -383,12 +383,12 @@ test('two mails in a row: a click that lands on the next one as it comes up send
   await page.locator('[data-inbox-row="record:outbound_message-mail0001"]').getByRole('button', { name: '確かめて送る…' }).click()
   const card = beside(page, '送るメールの下書き')
   const send = card.getByRole('button', { name: 'この内容で送る' })
-  await send.click()
+  await pressMailSend(send)
   await expect(card.getByRole('group', { name: 'メール：お礼 2' })).toBeVisible()
   await send.dispatchEvent('click', { detail: 1 })
   await expect(card.getByRole('status')).toContainText('いま出たばかりの内容なので、まだ送っていません。')
   await expect(page.locator('#acted')).toHaveText('send outbound_message-mail0001 true')
-  await send.click()
+  await pressMailSend(send)
   await expect(page.locator('#acted')).toHaveText('send outbound_message-mail0001 true|send outbound_message-mail0002 true')
 })
 
@@ -401,6 +401,6 @@ test('a card a plugin brings up under a click sends nothing on that click', asyn
   await send.dispatchEvent('click', { detail: 1 })
   await expect(card.getByRole('status')).toContainText('まだ送っていません。')
   await expect(page.locator('#acted')).toHaveText('')
-  await send.click()
+  await pressMailSend(send)
   await expect(page.locator('#acted')).toHaveText('send outbound_message-mail0002 true')
 })

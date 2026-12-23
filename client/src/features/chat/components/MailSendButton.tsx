@@ -12,7 +12,7 @@ const SETTLE_MS = 1000
  * double click and a key held down never count. A press too early is answered (`onEarly`), not swallowed; the look stays the
  * same (no countdown), and assistive tools hear that it is not ready.
  */
-export function MailSendButton({ disabled, onSend, onEarly, children }: { disabled: boolean; onSend: () => void; onEarly: () => void; children: ReactNode }) {
+export function MailSendButton({ disabled, quiet = false, onSend, onEarly, children }: { disabled: boolean; /** Not the row's main button. */ quiet?: boolean; onSend: () => void; onEarly: () => void; children: ReactNode }) {
   const [settled, setSettled] = useState(false)
   const timer = useRef<number>()
   const inView = useInView<HTMLButtonElement>(shown => {
@@ -22,7 +22,7 @@ export function MailSendButton({ disabled, onSend, onEarly, children }: { disabl
   })
   return (
     <button ref={inView} type="button" data-mail-send disabled={disabled} aria-disabled={!settled || undefined}
-      className={`rounded-control px-3 py-1.5 text-small font-medium ${PRIMARY_ACTION}`}
+      className={quiet ? 'rounded-control border border-border-control px-3 py-1.5 text-small text-text hover:bg-surface-sunken disabled:opacity-50' : `rounded-control px-3 py-1.5 text-small font-medium ${PRIMARY_ACTION}`}
       onKeyDown={e => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault() }}
       onClick={e => {
         if (e.detail > 1) return

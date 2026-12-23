@@ -594,6 +594,7 @@ async function pressSheet(label: string): Promise<boolean> {
   // The real button counts a press only once its mail has been on screen a moment (MailSendButton.tsx).
   for (let i = 0; i < 30; i++) {
     const send = button('この内容で送る')
+    if (i === 0) send?.scrollIntoView({ block: 'nearest' })
     if (send && send.getAttribute('aria-disabled') !== 'true') { send.click(); return true }
     await sleep(100)
   }
