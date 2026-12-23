@@ -390,7 +390,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     outsideWrites.push({ recordId, at: row.updatedAt, fields: { ...asked as Record<string, LedgerValue> } })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
   }
-  /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, and its last. */
+  /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, while its fields did not move on. */
   async function undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean }): Promise<Outcome<unknown>> {
     const op = operations.get(operationId)
     const use = op ? own(manifest.uses?.operations, op.operation) : undefined
@@ -399,7 +399,11 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     }
     if (op.undone) return refuse('conflict', 'この変更はもう書き戻してあるか、書き戻しそのものです', 'NOT_UNDOABLE')
     const row = rows.get(op.recordId)!
-    if (row.version !== op.recordVersion) return refuse('conflict', 'このあとに変わったため、元に戻せません。今の値を見て直してください', 'CHANGED_SINCE')
+    // Only what the undo writes back (plugin-operation-undo.ts `fieldsMovedOn`): a later change of one of its fields or of the
+    // state; another field changed since is no reason (here a write that changed nothing keeps no entry).
+    const fields = new Set([...op.fields, ...Object.keys(op.previous)])
+    const movedOn = (ledger.get(op.recordId) ?? []).some(e => e.version > op.recordVersion && (e.fromState !== e.toState || e.changes.some(c => c.field === 'state' || fields.has(c.field))))
+    if (movedOn) return refuse('conflict', 'このあとに変わったため、元に戻せません。今の値を見て直してください', 'CHANGED_SINCE')
     const back = Object.entries(op.previous).filter(([f, v]) => (row.rec.fields?.[f] ?? null) !== v).map(([field, after]) => ({ field, before: (row.rec.fields?.[field] ?? null) as LedgerEntry['changes'][number]['before'], after: after as LedgerEntry['changes'][number]['after'] }))
     row.rec = { ...row.rec, fields: { ...row.rec.fields, ...op.previous as Record<string, string | number | boolean | null> } }
     row.version++

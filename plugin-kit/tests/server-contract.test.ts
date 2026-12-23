@@ -278,6 +278,8 @@ test('bridge 4: 「その場で直す」 and ［元に戻す］ answer as the se
   assert.deepEqual(made, { ok: true, value: { status: 200, value: { operation: { id: 'op-00000001', state: 'applied', undoable: true }, record: { id: 'deal-000001', version: 2 } } } })
   assert.equal(((await kit('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { amount: 7 } })) as { body: { code: string } }).body.code, 'APPROVAL_REQUIRED')
   await kit('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { confidence: 'a' } })
+  await kit('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 3, fields: { next_step: 'もう一度' } })
+  // Its own field changed since: refused. Only another field changed since (next_step after confidence): written back.
   assert.equal(((await kit('records.undo', { recordId: 'deal-000001', operationId: 'op-00000001' })) as { body: { code: string } }).body.code, 'CHANGED_SINCE')
   assert.equal((await kit('records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' })).ok, true)
   // The 経緯 names them as the engine does (plugin-operations.ts `<plugin>.<operation>`, plugin-operation-undo.ts
@@ -286,7 +288,7 @@ test('bridge 4: 「その場で直す」 and ［元に戻す］ answer as the se
   assert.ok(told.ok)
   const id = loadPlugin(SAMPLE_DIR, SAMPLE_DATA, NOW).world.manifest.id
   assert.deepEqual((told.value.value as { entries: Array<{ action: string; note: string | null }> }).entries.map(e => [e.action, e.note]), [
-    [`${id}.undo`, '変更前の値を書き戻す（op-00000002）'], [`${id}.update_deal`, ''], [`${id}.update_deal`, ''],
+    [`${id}.undo`, '変更前の値を書き戻す（op-00000002）'], [`${id}.update_deal`, ''], [`${id}.update_deal`, ''], [`${id}.update_deal`, ''],
   ])
 })
 

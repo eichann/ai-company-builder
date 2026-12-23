@@ -1,6 +1,7 @@
 /**
  * `records.undo`: ［元に戻す］ on a plugin's screen — an applied change the screen made with `records.correct` (its
- * operation id), written back to the values before, only while it is the record's last change (else `CHANGED_SINCE`)
+ * operation id), written back to the values before, only while none of its fields (nor the record's state) changed since (else
+ * `CHANGED_SINCE`; another field changed since is no reason)
  * and the outside still holds what ACB wrote (else `CHANGED_OUTSIDE`). The core's undo: a new write, checked as one.
  */
 import { z } from 'zod'
