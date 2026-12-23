@@ -137,7 +137,8 @@ describe('records.history: where each write went, when, and how it ended', () =>
     const r = await bridge(member, 'records.history', { recordId: id })
     expect(r.ok, JSON.stringify(r)).toBe(true)
     const [entry] = r.value.value.entries
-    expect(entry).toMatchObject({ id: run.value.operation.id, operation: 'update_deal', by: 'person', fields: ['next_step'], undoable: true,
+    // Made in ACB outside this screen: the screen's ［元に戻す］ cannot take it back, so none is drawn (the undo's own rule).
+    expect(entry).toMatchObject({ id: run.value.operation.id, operation: 'update_deal', by: 'person', fields: ['next_step'], undoable: false,
       targets: [{ place: 'outside', label: expect.any(String), result: 'done' }, { place: 'acb', result: 'done' }] })
     expect(entry.targets[0].label.length).toBeGreaterThan(0)
     expect(entry.changes).toEqual([{ field: 'next_step', before: was, after: '見積もりを送る' }])

@@ -188,6 +188,8 @@ function world() {
       if (operationId === 'op-not-here') return { ok: false, kind: 'not-found', body: { error: 'その操作はありません', code: 'OPERATION_RECORD_NOT_FOUND' } } as never
       return { ok: true, value: { operation: { id: 'op-00000002', state: 'applied', undoable: false, changes: [] }, record: { id: last.recordId, version: 9 } } } as never
     },
+    // The core's undo rule (plugin-operation-undo.ts `undoableHere`) stands in as its plain part here: the answer's shape is what is pinned.
+    undoableHere: (m, _pluginId, o) => o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null && o.actorId === m.userId,
     operationsOn: (m, pluginId, recordId) => {
       fresh('operations')
       if (!readable(m, recordId)) return { ok: false, kind: 'not-found', body: { error: 'ない', code: 'OPERATION_RECORD_NOT_FOUND' } } as never

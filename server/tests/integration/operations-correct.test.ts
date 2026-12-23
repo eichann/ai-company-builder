@@ -306,6 +306,31 @@ describe('records.undo: ［元に戻す］ while its own fields did not move on'
     expect(entries[entries.length - 1]).toMatchObject({ actorKind: 'human', via: { plugin: 'sample-sales' } })
   })
 
+  it('the AI\'s change the one pressing approved themselves (a prepared change they OK\'d) goes back from the screen; one another approved, not, and no button is drawn for it', async () => {
+    const id = recordOf('1000000002')
+    const shown = async (m: Json, opId: string) => ((await bridge(m, 'records.history', { recordId: id })).value.value.entries as Json[]).find(e => e.id === opId)?.undoable
+    const prepared = async (text: string, approvedBy: string) => {
+      const r = await services.pluginOperations.run(member, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { next_step: text }, note: '商談のあとの準備' })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      db.prepare('UPDATE plugin_operations SET approved_by = ? WHERE company_id = ? AND id = ?').run(approvedBy, CO, r.value.operation.id)
+      return r.value.operation.id as string
+    }
+    // Approved by someone else (the owner): not from the screen, for the AI's owner nor for another; no button.
+    const byOwner = await prepared('所有者が承認', 'oc-owner')
+    const before = writes()
+    expect(await shown(member, byOwner)).toBe(false)
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: byOwner })).toEqual(REFUSED)
+    expect(writes()).toBe(before)
+    // Approved by another member: not drawn for the AI's owner either.
+    const byOther = await prepared('別の人が承認', 'oc-other')
+    expect(await shown(member, byOther)).toBe(false)
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: byOther })).toEqual(REFUSED)
+    // Approved by the one pressing: the button is drawn, and it goes back.
+    const own = await prepared('自分で承認', 'oc-member')
+    expect(await shown(member, own)).toBe(true)
+    expect((await bridge(member, 'records.undo', { recordId: id, operationId: own })).ok).toBe(true)
+  })
+
   it('only a change made through the plugin\'s screens, of fields the screen is handed', async () => {
     const id = recordOf('1000000001')
     // The same operation from ACB's own screen (no plugin screen): not the screen's to undo.

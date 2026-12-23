@@ -13,7 +13,6 @@ import { countRows, sumRows } from '../../../shared/core/record-aggregates'
 import { offeringOnly, shownRulesOnly } from '../../../shared/core/type-rules'
 import { shownUniqueOnly } from '../../../shared/core/type-create'
 import { newRecordId } from '../../../shared/core/records'
-import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { storedWriteOutcome, unsettledWrite } from '../../../shared/core/send-outcome'
 import { sha256Hex } from '../../lib/content-hash'
 import type { LedgerCause, LedgerChange, LedgerEntry } from '../../../shared/core/record-ledger'
@@ -118,6 +117,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   memberNow: (companyId: string, userId: string) => Member | null
   /** `held`: checked right before the action's write and kept right after it, in its own transaction (ports/transactions.ts). */
   act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<{ record: RecordSummary; entry: LedgerEntry | null }>>
+  /** Whether the screen's ［元に戻す］ is drawn for this change: the core's undo rule itself (plugin-operation-undo.ts `undoableHere`). */
+  undoableHere(member: Member, pluginId: string, op: PluginOperationRow, call: Call): boolean
   /** A plugin's writes to the outside system on a record the member reads now, and the outside's name (plugin-operations.ts `operationsOn`). */
   operationsOn(member: Member, pluginId: string, recordId: string): Outcome<{ operations: PluginOperationRow[]; outside: string }>
   /**
@@ -394,8 +395,8 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
             // A source record only when this screen may open it too (its types, read now).
             from: entry ? entry.from.filter(r => recordOf(r) !== null) : [],
             targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],
-            // Whether the caller may ask for it to be written back (the core's undo decides the rest): their own, or an admin's.
-            undoable: o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null && (o.actorId === caller.member.userId || FULL_ACCESS_ROLES.has(caller.member.role)),
+            // Whether the caller may ask for it to be written back: the undo's own rule (changed since and the rest is asked when pressed).
+            undoable: deps.undoableHere(caller.member, plugin.id, o, callOf(caller.actor)),
           }
         }),
         // A record the caller reads now (checked above): its sheets' labels and where each copy stands, nothing else.

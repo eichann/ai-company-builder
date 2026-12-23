@@ -81,6 +81,35 @@ export function createOperationUndo(
     const chosen = names.map(n => mapped[n]?.from)
     return chosen.every((p): p is string => p !== undefined && wrote.includes(p)) ? chosen : null
   }
+  /**
+   * Whether a plugin's screen reaches this change for ［元に戻す］ (`call` the screen's): one made through this plugin's
+   * screens (its ledger entry's `via`; never another entrance's change), or the AI's change of this plugin's fields that a
+   * person presses for — automatic (nobody approved it; 「AI が変えました」) or approved by the one pressing (a prepared
+   * change they OK'd with their own press, #1662). One another person approved is theirs to answer for: not from here.
+   */
+  function screenReaches(member: Member, pluginId: string, op: PluginOperationRow, call: Call): boolean {
+    if (op.recordId === null || op.recordVersion === null) return false
+    const entry = companyData.forCompany(member.companyId).records.ledger(op.recordId).find(e => e.version === op.recordVersion)
+    if (entry?.via?.plugin === pluginId) return true
+    return call.by === 'person' && op.actorKind === 'ai' && entry?.actorKind === 'ai' && (op.approvedBy === null || op.approvedBy === member.userId)
+  }
+  /**
+   * Who may write the change back: its actor (their own, or their own AI's — a change they prepared with their AI and
+   * approved), an owner or admin, or the record's assignee for the AI's automatic change (told of it: 「AI が変えました」).
+   */
+  function mayUndo(member: Member, op: PluginOperationRow): boolean {
+    if (op.actorId === member.userId || FULL_ACCESS_ROLES.has(member.role)) return true
+    return op.actorKind === 'ai' && op.approvedBy === null && op.recordId !== null
+      && checks.valuesOf(member.companyId, op.recordId).fields.assignee === member.userId
+  }
+  /**
+   * The screen's ［元に戻す］ button (records.history's `undoable`): the same rule the undo itself applies — reachable from
+   * the screen, by this member, applied and not written back (nor a write-back itself). The rest (changed since, the
+   * outside value, approval rules) is asked when pressed.
+   */
+  function undoableHere(member: Member, pluginId: string, op: PluginOperationRow, call: Call): boolean {
+    return op.operation !== 'undo' && op.state === 'applied' && op.undoneBy === null && screenReaches(member, pluginId, op, call) && mayUndo(member, op)
+  }
   /** The member-facing sentences naming the outside system the plugin reaches (outside-words.ts). */
   const words = (companyId: string, pluginId: string) => plugins.outsideWordsFor(companyId, pluginId)
 
@@ -110,18 +139,11 @@ export function createOperationUndo(
       if (!d || d.kind !== 'update' || !reaches(d, last.call)) return opNotFound()
       // Every field it wrote is one the screen is handed (else its answers — the value there now — would tell).
       if (!Object.keys(JSON.parse(op.fields) as Record<string, unknown>).every(f => last.handed(f))) return opNotFound()
-      // Made through this plugin's screens: its ledger entry says so (never another entrance's change). Or the AI's
-      // automatic change of this plugin's fields (nobody approved it; 「AI が変えました」), which a person's press undoes.
-      const entry = op.recordVersion === null ? undefined : companyData.forCompany(member.companyId).records.ledger(last.recordId).find(e => e.version === op.recordVersion)
-      const aiAutomatic = last.call.by === 'person' && op.actorKind === 'ai' && !op.approvedBy && entry?.actorKind === 'ai'
-      if (entry?.via?.plugin !== pluginId && !aiAutomatic) return opNotFound()
+      if (!screenReaches(member, pluginId, op, last.call)) return opNotFound()
     }
     const changedSince = () => last !== undefined && op.recordId !== null && fieldsMovedOn(member.companyId, op, new Set(names))
     if (changedSince()) return conflict(CHANGED_SINCE.error, CHANGED_SINCE.code)
-    // An AI's automatic change (nobody approved it) may also be undone by the record's assignee, who is told of it (知らせ「AI が変えました」).
-    const assigneeOfAiChange = op.actorKind === 'ai' && !op.approvedBy && op.recordId !== null
-      && checks.valuesOf(member.companyId, op.recordId).fields.assignee === member.userId
-    if (op.actorId !== member.userId && !assigneeOfAiChange && !FULL_ACCESS_ROLES.has(member.role)) {
+    if (!mayUndo(member, op)) {
       return refuse('forbidden', '自分の（自分の AI の）変更か、担当する記録を AI が変えたものか、管理者だけが書き戻せます', { code: 'NOT_ALLOWED' })
     }
     if (op.operation === 'undo' || op.undoneBy !== null) return conflict('この変更はもう書き戻してあるか、書き戻しそのものです', 'NOT_UNDOABLE')
@@ -248,5 +270,5 @@ export function createOperationUndo(
     }))
   }
 
-  return { undo }
+  return { undo, undoableHere }
 }
