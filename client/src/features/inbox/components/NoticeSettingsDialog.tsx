@@ -3,6 +3,7 @@ import { NOTIFICATION_KIND_LABELS, NOTIFICATION_KINDS } from '../../../../../sha
 import { noticeKindsShown, type CompanyFeatures } from '../../../../../shared/core/features'
 import { Dialog, DialogCloseButton, DialogTitle } from '../../../shared/ui/Dialog'
 import { noticeKindsForRole } from '../model'
+import { Button } from '../../../shared/ui/primitives'
 
 interface Props {
   /** The member's switches as the server keeps them (shared by their PCs); null while they are read. */
@@ -14,10 +15,12 @@ interface Props {
   fullAccess?: boolean | null
   onSwitch: (kind: string, on: boolean) => void
   onClose: () => void
+  /** 「OK を省いている決まり」: always reachable from here (also before any digest or stop notice came). */
+  onOkWaivers?: () => void
 }
 
 /** 「知らせの設定」 (one switch per kind, as the bell had it), opened from the inbox's heading since I2. */
-export function NoticeSettingsDialog({ kinds, error, features, fullAccess = null, onSwitch, onClose }: Props) {
+export function NoticeSettingsDialog({ kinds, error, features, fullAccess = null, onSwitch, onClose, onOkWaivers }: Props) {
   const titleId = useId()
   const noteId = useId()
   return (
@@ -39,6 +42,9 @@ export function NoticeSettingsDialog({ kinds, error, features, fullAccess = null
           </label>
         ))}
       </div>
+      {onOkWaivers && <div className="flex-shrink-0 border-t border-[color:var(--color-border)] px-dialog py-2">
+        <Button size="sm" variant="ghost" onClick={onOkWaivers}>OK を省いている決まりを見る</Button>
+      </div>}
     </Dialog>
   )
 }

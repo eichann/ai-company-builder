@@ -57,6 +57,8 @@ interface InboxSlotInput {
    * after a press (several may wait), the member closes it.
    */
   renderJobAccept: (readKey: string) => ReactNode
+  /** 「OK を省いている決まり」 (a digest's or a stop's row opens it); absent: the row opens nothing. */
+  renderOkWaivers?: (onClose: () => void) => ReactNode
   renderMailDraft: (messageId: string, onDone: () => void) => ReactNode
   /**
    * 「連絡」1枚's top and its reply box (small-fix memo 51), composed by AppShell: the message that came, read now and never
@@ -182,7 +184,7 @@ const NOTICE_FILTERS: readonly InboxFilter[] = ['new', 'seen']
  * has no notices (no place, no button, ⌘J declined: never an empty frame). The chosen chip lives here, so moving between
  * the places keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, onOpenRecord, onOpenPluginScreen, onOpenTasks, onOpenJobs, renderApprovalCard, renderJobAccept, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, onOpenRecord, onOpenPluginScreen, onOpenTasks, onOpenJobs, renderApprovalCard, renderJobAccept, renderOkWaivers, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
   InboxSlot | undefined {
   // Which of the inbox's places is on screen (none: another destination), and whether its list shows.
   const available = !!companyId && notices.available
@@ -209,6 +211,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [settings, setSettings] = useState<NoticeSettingsState | null>(null)
+  const [okWaiversOpen, setOkWaiversOpen] = useState(false)
   const [wasShown, setWasShown] = useState(shown)
   const [wasPlace, setWasPlace] = useState(place)
   // The plans are read again when the inbox is shown and when a card closes (approved or run there, or elsewhere).
@@ -317,6 +320,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
       case 'openPluginScreen': if (!onOpenPluginScreen?.(a.pluginId, a.recordId)) onOpenRecord(a.recordId); break
       case 'openTasks': onOpenTasks(); break
       case 'openJobs': onOpenJobs(); break
+      case 'openOkWaivers': setOkWaiversOpen(true); break
       // Beside the list (`besideCardOf`): only the card's own buttons act.
       case 'openApprovalCard': case 'openMailDraft': case 'openBrowserPlan': case 'openContact': case 'openJobAccept': break
       case 'none': break
@@ -412,7 +416,8 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
     </section>
   )
 
-  const dialog = settings && <NoticeSettingsDialog kinds={settings.kinds} error={settings.error} features={features} fullAccess={settings.fullAccess ?? null} onSwitch={(k, on) => { void switchKind(k, on) }} onClose={() => setSettings(null)} />
+  const dialog = okWaiversOpen && renderOkWaivers ? renderOkWaivers(() => setOkWaiversOpen(false)) : settings && <NoticeSettingsDialog kinds={settings.kinds} error={settings.error} features={features} fullAccess={settings.fullAccess ?? null} onSwitch={(k, on) => { void switchKind(k, on) }} onClose={() => setSettings(null)}
+    {...(renderOkWaivers ? { onOkWaivers: () => { setSettings(null); setOkWaiversOpen(true) } } : {})} />
   const heading = noticesOnly
     // No 「すべて確認した」 (memo 58): what is shown is seen, so there is nothing to clear by hand.
     ? <InboxChips filter={lookFilter} seenCount={view.counts.seen} onFilter={chooseFilter} onSettings={() => { void openSettings() }} only={NOTICE_FILTERS} />

@@ -311,7 +311,7 @@ test('open-create: a field or a first state only a role may give later, which an
   assert.deepEqual(at(variant({ 'types/deal.md': [role, ['initial: open\n', 'initial: open\ncreate_who: [role:sales_manager]\n']] })), [])
   assert.deepEqual(at(variant({ 'types/deal.md': [role, ['initial: open\n', 'initial: open\ncreate_who: [anyone]\n']] })), ['types/deal.md: fields'])
   // A state only the manager moves it to, offered as a first state.
-  const won = variant({ 'types/deal.md': [['initial: open\n', 'initial: open\ncreate_states: [after_meeting]\n'], ["to: after_meeting, who: [assignee]", 'to: after_meeting, who: [role:sales_manager]']] })
+  const won = variant({ 'types/deal.md': [['initial: open\n', 'initial: open\ncreate_states: [after_meeting]\n'], ["to: after_meeting, who: [assignee, ai]", 'to: after_meeting, who: [role:sales_manager]']] })
   assert.ok(at(won).includes('types/deal.md: create_states'), JSON.stringify(won.findings))
 })
 

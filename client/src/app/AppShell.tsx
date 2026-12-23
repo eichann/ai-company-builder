@@ -106,6 +106,7 @@ import { ContactReply } from '../features/chat/components/ContactReply'
 import { ContactMessage } from '../features/threads/components/ContactMessage'
 import { VoiceInputControl } from '../features/chat/components/VoiceInputControl'
 import { ApprovalCard } from '../features/chat/components/ApprovalCard'
+import { OkWaiversDialog } from '../features/chat/components/OkWaiversDialog'
 import { BrowserPlanCard } from '../features/browser-plans/components/BrowserPlanCard'
 import { BrowserInspectionCard } from '../features/browser-plans/components/BrowserInspectionCard'
 import { BrowserWaitingStrip } from '../features/browser-plans/components/BrowserWaitingStrip'
@@ -831,6 +832,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     onOpenJobs: () => { if (!showSettings) setSettingsFocus({ tab: 'jobs', at: Date.now() }); setShowSettings(true) },
     renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),
     renderJobAccept: readKey => currentCompany ? <Suspense fallback={null}><JobAcceptCard key={readKey} companyId={currentCompany.id} /></Suspense> : null,
+    renderOkWaivers: onClose => currentCompany ? <OkWaiversDialog companyId={currentCompany.id} onClose={onClose} /> : null,
     renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
     // 「連絡」1枚 (small-fix memo 51): the message that came at its top, read now with the member's own connection and
     // never kept, and the reply box under it (`renderContactReply`, above).

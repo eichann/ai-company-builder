@@ -178,6 +178,7 @@ import { BUILTIN_CONNECTORS } from '../shared/core/builtin-connectors'
 import { createFixedPayloads } from './services/fixed-payloads'
 import { googleRelayOffered } from './services/google-relay'
 import { createApprovalService } from './services/approvals'
+import { createOkWaiverService } from './services/ok-waivers'
 import { createApprovalBatches } from './services/approval-batches'
 import { concernedReadingOf, createApprovalAccess } from './services/approval-access'
 import { createSourceSlots } from './services/source-slots'
@@ -685,6 +686,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared,
     concerned,
     jobNoticeOf: (member, jobId) => jobs.noticeJob(member, jobId),
+    // 「OK を省く」's digest and stop (services/ok-waivers.ts); bound late: built below.
+    okWaiverNoticeOf: (member, dedupeKey) => okWaivers.noticeText(member, dedupeKey),
     // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a refused 「外部の読み込み先」, a PC or a
     // site's shape.
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
@@ -970,6 +973,21 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       const install = shared.companyData.forCompany(companyId).plugins.install(pluginId)
       return install ? pluginShelf.find(companyId, pluginId, install.version)?.pkg.manifest.label ?? null : null
     },
+  })
+
+  // 「OK を省く」 (design 「承認から自動へ」 12/23): given on the card after an OK or in its list (a session only), counted from
+  // the approvals of type rules, judged at every write by the engine (`okWaiverFor`); the clock ends lapsed ones and tells.
+  const okWaivers = createOkWaiverService({
+    ...shared,
+    givesOkOn: (member, recordId, by) => recordEngine.givesOkOn(member, recordId, by),
+    okRowOf: (member, recordId, fields) => recordEngine.okRowOf(member, recordId, fields),
+    typeOwner: (companyId, type) => plugins.typeOwner(companyId, type),
+    pluginLabel: (companyId, pluginId) => {
+      const install = shared.companyData.forCompany(companyId).plugins.install(pluginId)
+      return install ? pluginShelf.find(companyId, pluginId, install.version)?.pkg.manifest.label ?? null : null
+    },
+    roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
+    timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
   })
 
   // 「<the outside system> に聞いて確かめる」 (P8): the outside property list, read through the connector.
@@ -1405,6 +1423,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     pluginMappingCheck,
     approvals,
     approvalBatches,
+    okWaivers,
     pluginMoneyBatches,
     // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
     sheetCopies,
@@ -1456,6 +1475,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         return made
       },
       startJobRunner: () => { void jobRunner.runOnce() },
+      // 「OK を省く」: lapsed waivers end, their givers and the previous day's digests are told (services/ok-waivers.ts).
+      okWaiverSweep: companyId => {
+        const told = okWaivers.sweep(companyId)
+        if (told.length > 0) push.notify(companyId, told, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) })
+        return told.length
+      },
       ...shared,
       companyIds: () => repos.companies.allIds(),
       writer: serviceRecords,
