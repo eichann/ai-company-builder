@@ -78,6 +78,9 @@ import type {
   BrowserFrameConfirmAnswer, BrowserFrameDoubt, BrowserFramePermit, BrowserFramePressed, BrowserFramePressRegistered, BrowserFrameReportAnswer, BrowserFrameRunStart, BrowserFrameRunView, BrowserFrameWriteResult,
 } from '../../shared/types/browser-frames'
 import type { TokenDigest } from '../ports/key-broker'
+import { BROWSER_REQUEST_MAX_PAGES } from '../../shared/core/browser-request'
+import { createBrowserRequests } from './browser-requests'
+import type { BrowserRequestPress, BrowserRequestPressRegistered, BrowserRequestView } from '../../shared/types/browser-requests'
 import type { BrowserFrameRepository, FramePressRow, FrameRunRow, FrameWriteRow } from '../ports/browser-frames'
 import { BROWSER_TRIAL_STOPS, browserTrialStopOutcome, type BrowserTrialResult, type BrowserTrialStop } from '../../shared/core/browser-trial'
 import type { Clock, IdGenerator, MonotonicClock } from '../ports/clock'
@@ -223,6 +226,14 @@ function requestOf(v: unknown): BrowserFrameRequest | null {
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 const keysWithin = (o: Record<string, unknown>, allowed: readonly string[]) => Object.keys(o).every(k => allowed.includes(k))
+/** A permit's `application: { id, page, part }` (an application's page and the part held now), or null when malformed. */
+const applicationRefOf = (v: unknown): { id: string; page: number; part: string } | null => {
+  if (!isMap(v) || !keysWithin(v, ['id', 'page', 'part'])) return null
+  if (typeof v.id !== 'string' || !/^br_[0-9a-f]{32}$/.test(v.id) || !Number.isSafeInteger(v.page) || (v.page as number) < 1 || (v.page as number) > BROWSER_REQUEST_MAX_PAGES) return null
+  if (typeof v.part !== 'string' || !/^hmac:[0-9a-f]{64}$/.test(v.part)) return null
+  return { id: v.id, page: v.page as number, part: v.part }
+}
+
 /** A permit's `press: { seq, fingerprint }`, or null when malformed. */
 const pressRefOf = (v: unknown): { seq: number; fingerprint: string } | null => {
   if (!isMap(v) || !keysWithin(v, ['seq', 'fingerprint']) || !Number.isSafeInteger(v.seq) || (v.seq as number) < 1) return null
@@ -316,6 +327,12 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
   const repo = (companyId: string): BrowserFrameRepository => companyData.forCompany(companyId).browserFrames
   const bad = (): Refusal => refuse('bad-request', W.badRequest, { code: 'BROWSER_FRAME_BAD_REQUEST' })
   const missing = (): Refusal => refuse('not-found', W.notFound, { code: 'BROWSER_FRAME_RUN_NOT_FOUND' })
+  // 申請の1回 (services/browser-requests.ts): its admission and page permits share this service's gate and transactions.
+  const requests = createBrowserRequests({
+    repo, clock, monotonic, ids, tokenDigest,
+    gate: (member, host, deviceKey) => gate(member, host, deviceKey, null),
+    pc: (member, deviceKey) => deps.devices.check(member, deviceKey, null),
+  })
 
   /** Permit + 5 s + 30 s on both clocks, from this write's permit (a restart counts from the start). */
   function pastWindow(w: FrameWriteRow, now: number): boolean {
@@ -338,6 +355,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     if (r.isTrial(run.id) && !r.trialResult(run.id)) keepTrialResult(companyId, run, { outcome, code: TRIAL_CODE_RE.test(reason) ? reason : 'ended', frame: null, card: null }, now)
     // `RunEnds` (PressLife.tla): a confirmation not used yet is gone with its run.
     for (const p of r.presses(run.id)) if (p.state === 'waiting' || p.state === 'pressed') r.setPressState(run.id, p.seq, p.state, 'gone')
+    requests.runEnded(companyId, run.id)
   }
 
   /** A run under test's one result, from the run's own row (who, which PC, which Skill version): never from the request. */
@@ -389,6 +407,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     const inFlight = r.writes(found.id).find(w => w.state === 'permitted')
     if (inFlight && pastWindow(inFlight, now) && r.setWriteState(found.id, inFlight.seq, 'permitted', 'unknown', { settledAt: iso(now), reason: 'no-answer' })) {
       r.setRunState(found.id, 'open', 'locked', {})
+      requests.pageReported(companyId, found.id, inFlight.seq, 'unknown')
     }
     const run = r.run(found.id) as FrameRunRow
     // A run of a source this build does not know (fail closed: design memo 「記録からSkillの下書き」 §6)
@@ -756,7 +775,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     async permit(member: Member, runId: string, body: unknown, deviceKey?: string): Promise<Outcome<BrowserFramePermit>> {
       const found = ownRun(member, runId)
       if (!found) return missing()
-      if (!isMap(body) || !keysWithin(body, ['frame', 'request', 'check', 'press']) || !own(body, 'request') || !Number.isSafeInteger(body.frame) || (body.frame as number) < 1) return bad()
+      if (!isMap(body) || !keysWithin(body, ['frame', 'request', 'check', 'press', 'application']) || !own(body, 'request') || !Number.isSafeInteger(body.frame) || (body.frame as number) < 1) return bad()
+      // An application's page (services/browser-requests.ts): which one, which page, and the part the app holds now.
+      const application = own(body, 'application') ? applicationRefOf(body.application) : null
+      if (own(body, 'application') && !application) return bad()
       const frameIdx = body.frame as number
       // The person's press (`confirm: person`): its number and the fingerprint the app made just now from the write it holds.
       const press = own(body, 'press') ? pressRefOf(body.press) : null
@@ -825,12 +847,17 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           endRun(member.companyId, run, String(refused.body.code ?? 'refused'), now)
           return refused
         }
+        // `MayPermit(k)` of an application (RequestLife.tla): in order, once, the pressed part, the final page after a matching
+        // read-back; a run sending an application permits nothing else. Nothing is taken when refused.
+        const pageRefused = requests.pagePermitRefusal(member.companyId, run, application)
+        if (pageRefused) return pageRefused
         if (!r.takeUnit(run.id, frameIdx)) return refuse('conflict', W.usedUp, { code: 'BROWSER_FRAME_USED_UP' })
         const seq = writes.length + 1
         r.insertWrite(run.id, { seq, frameIdx, state: 'permitted', permittedAt: iso(now), permittedMonoMs: monotonic.monoMs(), permittedBoot: monotonic.bootId })
         r.insertLedger({ runId: run.id, seq, userId: run.userId, host: run.host, account: ledgerAccountOf(run.userId), target }, iso(now))
         // `Grant`: the press is used up by this permit, in the same transaction (one press, one write).
         if (press && !r.setPressState(run.id, press.seq, 'pressed', 'used', { usedWrite: seq })) throw new Error('a press moved during its permit')
+        if (application) requests.pagePermitted(member.companyId, run.id, seq, application)
         return ok({ write: seq, frame: frameIdx, permittedAt: iso(now), validMs: BROWSER_FRAME_TIMES.permit })
       })
     },
@@ -963,6 +990,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           // `unknown`: nothing more is sent in this run (the run locks; an ended run stays ended). `refused` (the site said
           // no): the run goes on; the unit stays used, and trying again is a new write with its own permit.
           if (result === 'unknown') r.setRunState(run.id, 'open', 'locked', {})
+          requests.pageReported(member.companyId, run.id, seq, result)
+          if ((r.run(run.id) as FrameRunRow).state === 'ended') requests.runEnded(member.companyId, run.id)
           return answer('applied')
         }
         if (w.state === result || (w.state === 'verified' && result === 'done')) {
@@ -1112,6 +1141,61 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       })
     },
 
+    // ── 申請の1回 (services/browser-requests.ts): the member's session only, never in AI_ROUTES ──
+
+    /** POST /browser-requests: the app's snapshot of one application, as digests (a new version when it changed). */
+    requestDraft(member: Member, body: unknown): Outcome<BrowserRequestView> {
+      return transactions.run(() => requests.draft(member, body))
+    },
+    /** GET /browser-requests/:id */
+    requestGet(member: Member, id: string): Outcome<BrowserRequestView> {
+      return transactions.run(() => requests.get(member, id))
+    },
+    /** POST /browser-request-presses: one card for 1 to 5 applications of one origin; its one-time value answered only here. */
+    requestRegisterPress(member: Member, body: unknown, deviceKey?: string): Outcome<BrowserRequestPressRegistered> {
+      return transactions.run(() => requests.registerPress(member, body, deviceKey))
+    },
+    /** POST /browser-request-presses/press: the person's ［申請する］ for all of the card's applications at once, or none. */
+    requestPress(member: Member, body: unknown, deviceKey?: string): Outcome<BrowserRequestPress> {
+      return transactions.run(() => requests.press(member, body, deviceKey))
+    },
+    /** POST /browser-requests/:id/settle: the person's answer about an application whose result is not known. */
+    requestSettle(member: Member, id: string, body: unknown, deviceKey?: string): Outcome<BrowserRequestView> {
+      return transactions.run(() => requests.settle(member, id, body, deviceKey))
+    },
+
+    /**
+     * `Admit` — POST /browser-frame-runs/:runId/requests/:id/admit with this PC's key: this open run (its own PC, gate and
+     * Skill still allowing writing) is admitted to send the application, within 10 minutes of its press, once. A closed
+     * gate ends the run, as at a permit.
+     */
+    async requestAdmit(member: Member, runId: string, id: string, deviceKey?: string): Promise<Outcome<BrowserRequestView>> {
+      const found = ownRun(member, runId)
+      if (!found) return missing()
+      const skillNow = found.source === 'skill' ? await deps.skills.approvedFrames(member, found.skill as string) : null
+      return transactions.run((): Outcome<BrowserRequestView> => {
+        const now = clock.nowMs()
+        const run = settle(member.companyId, found, now)
+        if (run.state === 'waiting') return refuse('conflict', W.notApproved, { code: 'BROWSER_RUN_NOT_APPROVED' })
+        if (run.state === 'locked') return refuse('conflict', W.afterUnknown, { code: 'BROWSER_RUN_AFTER_UNKNOWN' })
+        if (run.state === 'ended') return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
+        const passed = gate(member, run.host, deviceKey, run)
+        const refused: Refusal | null = !passed.ok ? passed : skillNow ? sameSkill(member, run, skillNow) : null
+        if (refused) { endRun(member.companyId, run, String(refused.body.code ?? 'refused'), now); return refused }
+        return requests.admit(member, run, id, true)
+      })
+    },
+
+    /** `ReadBack` — POST /browser-frame-runs/:runId/requests/:id/read-back { result }: this PC only, the run's own application. */
+    requestReadBack(member: Member, runId: string, id: string, body: unknown, deviceKey?: string): Outcome<BrowserRequestView> {
+      const found = ownRun(member, runId)
+      if (!found) return missing()
+      const pc = deps.devices.check(member, deviceKey, null)
+      if (!pc.ok) return pc
+      if (pc.value.deviceId !== found.deviceId) return refuse('conflict', BROWSER_DEVICE_WORDS.refusals.BROWSER_DEVICE_ELSEWHERE, { code: 'BROWSER_DEVICE_ELSEWHERE' })
+      return transactions.run(() => requests.readBack(member, settle(member.companyId, found, clock.nowMs()), id, body))
+    },
+
     /**
      * 事前テスト — POST /browser-frame-runs/:runId/trial-check { frame, request, check? } with the PC's key header: the
      * first write of a run under test that fits one of its frames, judged **exactly as a permit would** — the run open, the
@@ -1203,7 +1287,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       // Ended runs too, while a write of theirs is still permitted (ended by the member, then they left: Codex review).
       for (const run of r.unsettledRunsOf(userId)) {
         for (const w of r.writes(run.id)) {
-          if (w.state === 'permitted') r.setWriteState(run.id, w.seq, 'permitted', 'unknown', { settledAt: iso(now), reason: 'context-changed' })
+          if (w.state === 'permitted' && r.setWriteState(run.id, w.seq, 'permitted', 'unknown', { settledAt: iso(now), reason: 'context-changed' })) requests.pageReported(companyId, run.id, w.seq, 'unknown')
         }
         if (run.state !== 'ended') endRun(companyId, r.run(run.id) as FrameRunRow, 'left', now)
       }

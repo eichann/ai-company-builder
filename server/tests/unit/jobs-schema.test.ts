@@ -116,6 +116,8 @@ const LATER_TABLES = [
   'browser_frame_presses',
   // 申請の1回の土台 (shared/core/browser-request.ts): one application as one operation.
   'browser_requests',
+  'browser_request_writes',
+  'browser_request_cards',
   // private-folders.md "Access removed: holding tickets": who stopped reading which private folder.
   'holding_tickets',
   // private-folders.md "Holding: the member's upload": what members handed over with their tickets.
