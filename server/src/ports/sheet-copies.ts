@@ -64,7 +64,10 @@ export interface SheetCopyRepository {
   tabHeld(spreadsheetId: string, tabId: number): boolean
   /** Wanted copies (`pending`) written before `before` and never made (a stop cut them off), oldest first, at most `limit`. */
   stalePending(before: string, limit: number): SheetCopyRow[]
-  /** Copies whose answer was lost (`unknown`) written before `before`, oldest first, at most `limit`. */
+  /**
+   * Copies whose cells may have left without an answer, oldest first, at most `limit`: `unknown` since before `before`
+   * (when the answer was lost), and `sending` begun before `before` (a stop cut them off mid-send).
+   */
   staleUnknown(before: string, limit: number): SheetCopyRow[]
   /**
    * The records of a destination whose values may be in its tab now: their latest copy that wrote or may have written

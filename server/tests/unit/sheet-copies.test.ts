@@ -59,6 +59,8 @@ let depsNow: SheetCopyDeps
 let pluginOn: boolean
 let audienceAnswer: { ok: false; kind: 'refused'; reason: string } | null
 let seenGroups: Array<readonly string[]>
+/** The groups the file is shared with (what `audience` reads). */
+let fileGroups: string[]
 let service: SheetCopyService
 
 const value = (c: SheetCell): SheetValue => ('number' in c ? c.number : c.text)
@@ -68,7 +70,7 @@ function fakeCells(): SheetCells {
     async audience(c, _id, approvedGroups) {
       calls.audience++; callers.push({ userId: c.userId, ai: c.ai }); seenGroups.push(approvedGroups)
       duringAudience?.()
-      return audienceAnswer ?? { ok: true, verdict, groups: [] }
+      return audienceAnswer ?? { ok: true, verdict, groups: fileGroups }
     },
     async readCells(c, _id, tabId) {
       calls.read++; io.push({ userId: c.userId, ai: c.ai })
@@ -130,6 +132,7 @@ beforeEach(() => {
   duringAudience = null
   runHolds = true
   keeper = true
+  fileGroups = []
   otherAdmins = new Set()
   added = new Map()
   addAnswer = { ok: true }
@@ -653,6 +656,60 @@ describe('a copy whose answer was lost is settled by reading its tab back, witho
     expect(service.statusOf(CO, 'sales', 'rec-1')).toEqual([{ label: expect.any(String), status: 'behind' }])
   })
 
+  it('the wait counts from when the answer was lost, not from when the copy was written down', async () => {
+    approve()
+    const d = source.forCompany(CO).sheetCopies.liveDestination('sales', 'forecast')!
+    source.forCompany(CO).sheetCopies.insertCopy({ id: 'late', destinationId: d.id, recordId: 'rec-1', recordVersion: 3, state: 'unknown', reason: 'http-500', cause: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, rowNumber: 1, written: '[]', createdAt: TS, settledAt: new Date(clockMs + 30 * 60_000).toISOString() })
+    clockMs += 31 * 60_000
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ id: 'late', state: 'unknown' })
+    clockMs += 10 * 60_000
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ id: 'late', state: 'failed', reason: 'not-landed' })
+  })
+
+  it('a send a stop cut off joins the lost answers, then is settled; a tab that is gone settles as not landed', async () => {
+    approve()
+    const d = source.forCompany(CO).sheetCopies.liveDestination('sales', 'forecast')!
+    source.forCompany(CO).sheetCopies.insertCopy({ id: 'cut', destinationId: d.id, recordId: 'rec-1', recordVersion: 3, state: 'sending', reason: null, cause: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, rowNumber: 1, written: '[]', createdAt: TS, settledAt: null })
+    clockMs += 11 * 60_000
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ id: 'cut', state: 'unknown', reason: 'interrupted' })
+    tab = null
+    clockMs += 61 * 60_000
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ id: 'cut', state: 'failed', reason: 'not-landed' })
+  })
+
+  it('one that cannot be settled waits an hour and does not hold up the others, nor read the tab every run', async () => {
+    await lost()
+    clockMs += 11 * 60_000
+    tab!.rows[0] = ['x']
+    await service.sweep(CO)
+    calls = { audience: 0, read: 0, write: 0 }
+    await service.sweep(CO)
+    expect(calls.read).toBe(0)
+    tab!.rows[0] = [...HEADER]
+    clockMs += 60 * 60_000
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ state: 'failed', reason: 'not-landed' })
+  })
+
+  it('a lost emptying that landed keeps its emptied mark', async () => {
+    approve()
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    everyone = false
+    writeAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ state: 'unknown', cause: 'sweep' })
+    writeAnswer = { ok: true }
+    tab!.rows[1] = ['rec-1', '', '', '']
+    everyone = true
+    clockMs += 11 * 60_000
+    await service.sweep(CO)
+    expect(copies().find(c => c.cause === 'sweep')).toMatchObject({ state: 'checked', reason: 'cleared' })
+  })
+
   it('a tab someone changed, or an approver no longer an admin: left for the next sweep', async () => {
     await lost()
     clockMs += 11 * 60_000
@@ -910,7 +967,9 @@ describe('the admin chooses where a sheet is copied, and empties what is left', 
   })
 
   it('choosing it adds ACB\'s tab with its header as the admin, keeps the choice, and copies go there', async () => {
-    const r = await choose(['sales@div.example'])
+    fileGroups = ['sales@div.example']
+    // A group the request names that is not on the file is not kept (its later adding still stops the copies).
+    const r = await choose(['sales@div.example', 'legal@div.example'])
     expect(r.ok).toBe(true)
     const d = repo().liveDestination('sales', 'forecast')!
     expect(d).toMatchObject({ spreadsheetId: FILE, approvedBy: 'u-admin', shape: sheetShape(SHEET, DEF) })
@@ -918,8 +977,10 @@ describe('the admin chooses where a sheet is copied, and empties what is left', 
     expect(added.get(d.tabId)).toEqual({ title: 'ACB：係数表', rows: [HEADER] })
     expect(d.tabId).toBeGreaterThan(0)
     expect(io.every(c => c.userId === 'u-admin' && !c.ai)).toBe(true)
-    expect(seenGroups).toEqual([['sales@div.example']])
+    expect(seenGroups).toEqual([['sales@div.example', 'legal@div.example']])
     expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    // The copies ask with the groups kept: only those on the file when it was chosen.
+    expect(seenGroups.at(-1)).toEqual(['sales@div.example'])
     expect(added.get(d.tabId)!.rows[1]).toEqual(['rec-1', '架空商事の研修', 'B', 1200000])
     // Already chosen: a second choice is refused.
     expect(await choose()).toMatchObject({ ok: false, kind: 'conflict' })

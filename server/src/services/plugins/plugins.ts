@@ -546,10 +546,6 @@ export function createPluginService(deps: PluginServiceDeps) {
       })?.pluginId ?? null
     },
 
-    /**
-     * The sheets (`sheets`, plugin-sheets-declaration.ts) declared for records of `type` by the business plugin that
-     * owns it, while that plugin is on and its package is the one the company chose; [] otherwise.
-     */
     /** A business plugin installed in the company (the version in force): its declared sheets with their types, and whether it is on. */
     sheetsOf(companyId: string, pluginId: string): { enabled: boolean; sheets: Array<{ pluginId: string; name: string; sheet: PluginSheet; def: TypeDefinition }> } | null {
       const install = companyData.forCompany(companyId).plugins.install(pluginId)
@@ -563,6 +559,10 @@ export function createPluginService(deps: PluginServiceDeps) {
       return { enabled: install.enabled && found.fingerprint === install.fingerprint, sheets }
     },
 
+    /**
+     * The sheets (`sheets`, plugin-sheets-declaration.ts) declared for records of `type` by the business plugin that
+     * owns it, while that plugin is on and its package is the one the company chose; [] otherwise.
+     */
     sheetsFor(companyId: string, type: string): Array<{ pluginId: string; name: string; sheet: PluginSheet; def: TypeDefinition }> {
       const install = companyData.forCompany(companyId).plugins.installs().find(i => {
         const manifest = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
