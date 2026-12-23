@@ -180,9 +180,9 @@ describe('the second authorization review\'s path kinds (2026-12-13)', () => {
     expect(Object.keys(RIGHTS_ASKED_LATER).filter(f => !using.includes(f))).toEqual([])
   })
 
-  it('the operations door asks the bridge grant again after every write it awaits, and after the build of an outside page', () => {
+  it('the operations door asks the bridge grant again after every write it awaits, and after the build of an outside page or a document', () => {
     const bridge = text('services/operations/records-tools.ts')
-    const awaited = [...bridge.matchAll(/await deps\.(act|requestApproval|checkPlace|runUpdate|undoLast|requestActionApproval|planAction|outsidePage)\(/g)].length
+    const awaited = [...bridge.matchAll(/await (?:deps\.(act|requestApproval|checkPlace|runUpdate|undoLast|requestActionApproval|planAction|outsidePage)|compute\.now)\(/g)].length
     expect(awaited).toBeGreaterThan(0)
     expect([...bridge.matchAll(/await stillNow\(/g)].length, 'each awaited write (or page) is followed by stillNow').toBe(awaited)
     // A 業務の関数's run in the sandbox is awaited too: the grant and the membership asked again right after it.
