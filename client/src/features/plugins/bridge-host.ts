@@ -17,8 +17,9 @@
  *   (`onMissing`), so the person reads that an update is needed.
  * - At most `maxInFlight` calls at once (`BUSY` beyond).
  */
-import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, OUTSIDE_NOT_HERE_TEXT, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
+import { consultOpenWith } from '../../../shared/document-paragraphs'
 
 /** What the host needs of the frame's window: only `postMessage`. */
 export interface FrameTarget {
@@ -31,7 +32,9 @@ export interface BridgeHostDeps {
   /** A server operation, sent through main (`plugins:bridge`). */
   call: (op: string, args: unknown) => Promise<PluginBridgeAnswer>
   /** `ui.open`: the core app opens it, only what the person may open. */
-  open: (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+  open: (target: BridgeUiOpenInApp) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
+  /** `ui.open { target: 'outside' }`: main asks for the record's outside page and opens it (`plugins:openOutside`). */
+  openOutside?: (recordId: string) => Promise<PluginBridgeAnswer>
   /**
    * `ui.open_mail`: ACB's own window for one of the member's mails, where only their press sends. Without it the screen is
    * told the op is not here. The answer never says what the window found (the screen reads `records.mails` again).
@@ -72,25 +75,12 @@ export const standInNames = (s: DemoStandIns | undefined): string[] =>
 export const CONSULT_EVENTS_RETRY_MS = 2000
 
 /** The most of a paragraph quoted in the composer (the rest is cut, said with 「…」). */
-export const CONSULT_QUOTE_MAX = 2000
-const DOCUMENT_CHANGED: PluginBridgeAnswer = { ok: false, error: { code: 'DOCUMENT_CHANGED', message: '文書が変わりました。読み直してから、もう一度お試しください。' } }
-
 /**
- * `consult.open`: the document read again through main (`documents.read`: every check of that read again, and its one
- * refusal as it is), the paragraph taken as it is now — only when the version is the one the screen showed — and the
- * consultation about the record opened with it quoted. The screen's words never reach the composer.
+ * `consult.open`: the document read again through main, the paragraph taken as it is now, only for the version the screen
+ * showed (client/shared/document-paragraphs.ts `consultOpenWith`, the one rule the plugin kit answers with too).
  */
-export async function consultOpen(args: BridgeConsultOpenArgs, deps: Pick<BridgeHostDeps, 'call' | 'open'>): Promise<PluginBridgeAnswer> {
-  const read = await deps.call('documents.read', { recordId: args.recordId, path: args.path })
-  if (!read.ok) return read
-  const doc = read.data as { version?: unknown; paragraphs?: unknown } | null
-  if (doc?.version !== args.version || !Array.isArray(doc.paragraphs)) return DOCUMENT_CHANGED
-  const paragraph = (doc.paragraphs as Array<{ id?: unknown; text?: unknown }>).find(p => p?.id === args.paragraphId)
-  if (!paragraph || typeof paragraph.text !== 'string') return DOCUMENT_CHANGED
-  const text = paragraph.text.length > CONSULT_QUOTE_MAX ? `${paragraph.text.slice(0, CONSULT_QUOTE_MAX)}…` : paragraph.text
-  const source = args.path.split('/').pop() ?? args.path
-  return deps.open({ target: 'consultation', recordId: args.recordId, quote: { source, text } })
-}
+export const consultOpen = (args: BridgeConsultOpenArgs, deps: Pick<BridgeHostDeps, 'call' | 'open'>): Promise<PluginBridgeAnswer> => consultOpenWith(args, deps)
+export { CONSULT_QUOTE_MAX } from '../../../shared/document-paragraphs'
 
 /** One `consult.open` per frame within this time: a screen calling it over and over does not keep taking the person's tab. */
 export const CONSULT_OPEN_GAP_MS = 3000
@@ -119,6 +109,11 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
     }
     deps.screenContext(context)
     return { ok: true, data: { accepted: true } }
+  }
+
+  function openOn(target: BridgeUiOpenArgs): PluginBridgeAnswer | Promise<PluginBridgeAnswer> {
+    if (target.target !== 'outside') return deps.open(target)
+    return deps.openOutside ? deps.openOutside(target.recordId) : { ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: OUTSIDE_NOT_HERE_TEXT } }
   }
 
   function openMail(target: BridgeOpenMailArgs): PluginBridgeAnswer {
@@ -156,7 +151,7 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
       const { call } = envelope
       // A server op and a run (`runs.*`, held by main) go to main; the app's own ops are answered here.
       const answer = call.to !== 'app' ? await deps.call(call.op, call.args)
-        : call.op === 'ui.open' ? await deps.open(call.args)
+        : call.op === 'ui.open' ? await openOn(call.args)
           : call.op === 'ui.open_mail' ? openMail(call.args)
             : call.op === 'screen.context' ? screenContext(call.args)
               : call.op === 'consult.open' ? await (now() - lastConsultOpen < CONSULT_OPEN_GAP_MS ? CONSULT_OPEN_BUSY : (lastConsultOpen = now(), consultOpen(call.args, deps)))

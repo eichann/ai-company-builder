@@ -690,6 +690,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     jobNoticeOf: (member, jobId) => jobs.noticeJob(member, jobId),
     // 「OK を省く」's digest and stop (services/ok-waivers.ts); bound late: built below.
     okWaiverNoticeOf: (member, dedupeKey) => okWaivers.noticeText(member, dedupeKey),
+    browserPcReadyNoticeOf: (member, dedupeKey) => browserDevices.readyNoticeText(member, dedupeKey),
     // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a refused 「外部の読み込み先」, a PC or a
     // site's shape.
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
@@ -1208,6 +1209,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // without it); a test run without one gets a key of its own.
       cursors: createTextSealer(process.env.AUTH_SECRET || randomBytes(32).toString('base64'), 'changes.since cursor'),
       records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), changesAfter: (m, type, afterSeq, want) => records.changesAfter(m, type, afterSeq, want), typeOf: (m, t) => records.typeOf(m, t) },
+      // A record's page on the outside service (plugin-pages.ts), from its link to the plugin's connection.
+      outsidePage: (companyId, pluginId, recordId) => pluginImport.outsidePage(companyId, pluginId, recordId),
       names: (m, ids) => peopleNames.namesIn(m, ids),
       // Lane C's steps (built below; called only after construction): what a plugin's step made for a record (係 C3).
       madeFiles: (m, recordId, pluginId) => pluginsLane.pluginSteps.madeFiles(m, recordId, pluginId),

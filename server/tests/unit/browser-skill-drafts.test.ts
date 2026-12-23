@@ -97,7 +97,8 @@ function pcOf(m: Member): string {
   if (known) return known
   const key = `v1.${randomBytes(32).toString('base64url')}`
   const asked = value(dev.register(m, key, { label: 'PC' }))
-  value(dev.enable(m.companyId === CO ? owner : otherOwner, (asked.device as BrowserDeviceView).id))
+  // An owner / admin's own registration is usable at once; a member's waits for the owner.
+  if (asked.device.state === 'pending') value(dev.enable(m.companyId === CO ? owner : otherOwner, (asked.device as BrowserDeviceView).id))
   pcs.set(k, key)
   return key
 }

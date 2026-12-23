@@ -3,6 +3,7 @@
  * reaches the frame in the app's shape, and every call is logged for the screen tests.
  */
 import { strict as assert } from 'node:assert'
+import { createHash } from 'node:crypto'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -137,4 +138,116 @@ test('決まりが OK を求める変更は、画面からお願いでき（#151
     assert.equal((await deal()).fields.confidence, 'c')
     assert.deepEqual((await call('records.ok_status', { approvalId: lateId }) as { data: unknown }).data, { state: 'stale' })
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('records.history tells each write the screen made, newest first, in the server\'s shape: a screen reading another shape sees nothing', async () => {
+  // The answer is built to shared/types/plugin-bridge-answers.ts (the one copy the server answers with): before → after
+  // live in `changes`, the reason in `note`, the sources in `from` — a screen reading `e.before` or `e.sourceId` gets
+  // nothing here, as in the app (corporate-sales 0.8.0's ops.js did, and its tests on the old empty answer passed).
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world, { outsideLabel: '練習の CRM' })
+  const history = async () => {
+    const r = await b.call('records.history', { recordId: 'deal-000001' })
+    assert.ok(r.ok)
+    return r.value.value as { entries: Array<Record<string, unknown>>; sheets: unknown[] }
+  }
+  assert.deepEqual(await history(), { entries: [], sheets: [] })
+  assert.ok((await b.call('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 1, fields: { next_step: 'デモの日を決める' } })).ok)
+  assert.ok((await b.call('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { confidence: 'a' } })).ok)
+  assert.ok((await b.call('records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' })).ok)
+  const { entries, sheets } = await history()
+  assert.deepEqual(sheets, [])
+  const me = world.names(world.memberOf('u-tamura')!, ['u-tamura'])['u-tamura']
+  const done = [{ place: 'outside', label: '練習の CRM', result: 'done' }, { place: 'acb', result: 'done' }]
+  assert.deepEqual(entries.map(({ at, ...e }) => { assert.equal(typeof at, 'string'); return e }), [
+    { id: 'op-00000003', operation: 'undo', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'a', after: 'b' }], note: '変更前の値を書き戻す（op-00000002）', from: [], targets: done, undoable: false },
+    { id: 'op-00000002', operation: 'update_deal', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'b', after: 'a' }], note: '', from: [], targets: done, undoable: false },
+    { id: 'op-00000001', operation: 'update_deal', by: 'person', byName: me, fields: ['next_step'], changes: [{ field: 'next_step', before: '見積もりを送る', after: 'デモの日を決める' }], note: '', from: [], targets: done, undoable: true },
+  ])
+  // What 0.8.0 read at the entry's top level is not there.
+  for (const e of entries) for (const k of ['before', 'after', 'reason', 'quote', 'sourceId']) assert.equal(k in e, false, k)
+})
+
+test('records.history: a field the plugin does not hand its screen is neither named nor shown, and a write of only such fields is left out', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world)
+  assert.ok((await b.call('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 1, fields: { confidence: 'a' } })).ok)
+  assert.ok((await b.call('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { next_step: 'x' } })).ok)
+  // The same company, read by a screen of a version that hands only some of the deal's fields.
+  world.manifest.hands = { bridge: { deal: { fields: ['next_step', 'assignee', 'amount'], create: null } } }
+  const r = await createFakeBridge(world).call('records.history', { recordId: 'deal-000001' })
+  assert.ok(r.ok)
+  const entries = (r.value.value as { entries: Array<{ id: string; fields: string[]; targets: Array<{ label?: string }> }> }).entries
+  assert.deepEqual(entries.map(e => [e.id, e.fields]), [['op-00000002', ['next_step']]])
+  // No connector named in the practice company: the server's own fallback word.
+  assert.equal(entries[0].targets[0].label, 'つなぎ先')
+})
+
+test('records.history names a step\'s AI write as the AI\'s (by: ai), the way a screen tells the AI\'s changes from a person\'s', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world)
+  // What the screen test fixture's kit.aiWrote does: the operation run as the person's AI.
+  assert.ok((await world.runUpdate(world.memberOf('u-tamura')!, { kind: 'ai' }, world.manifest.id, 'deal-000001', 'update_deal', { expectedVersion: 1, fields: { next_step: 'AI が書いた' } })).ok)
+  const r = await b.call('records.history', { recordId: 'deal-000001' })
+  assert.ok(r.ok)
+  const [e] = (r.value.value as { entries: Array<{ by: string; changes: unknown[] }> }).entries
+  assert.equal(e.by, 'ai')
+  assert.deepEqual(e.changes, [{ field: 'next_step', before: '見積もりを送る', after: 'AI が書いた' }])
+})
+
+// What a step made on the person's PC (records.made_files + documents.read, 係 C3), as the app answers it.
+const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
+const MADE = '.personal/提案書/2027-01-12_たたき台.md'
+const DOC = '# 提案書\n\n先方の状況と課題\n\n\n進め方の日程\r\n\r\n先方の状況と課題\n'
+
+test('records.made_files lists only the viewer\'s own made files of a record they read; documents.read answers in the app\'s own split', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world, { sha256 })
+  b.madeFile('deal-000001', MADE, DOC)
+  b.madeFile('deal-000001', '.personal/提案書/森さんの.md', '森さんの', 'u-mori')
+  const listed = await b.call('records.made_files', { recordId: 'deal-000001' })
+  assert.ok(listed.ok)
+  assert.deepEqual(listed.value.value, { files: [{ path: MADE }] })
+  assert.equal((await b.call('records.made_files', { recordId: 'deal-zzzzzz' })).ok, false)
+  const read = await b.onFrameMessage({ id: 1, op: 'documents.read', args: { recordId: 'deal-000001', path: MADE } })
+  // The app's own answer for the same text (client/electron/features/plugins/documents.ts): ids, paragraphs and version.
+  const { paragraphsOf, documentVersion } = await import('../../client/electron/features/plugins/documents')
+  assert.deepEqual(read, { id: 1, ok: true, data: { path: MADE, version: documentVersion(DOC), paragraphs: paragraphsOf(DOC) } })
+  assert.equal((read as { data: { paragraphs: Array<{ id: string }> } }).data.paragraphs.length, 4)
+})
+
+test('documents.read refuses, in the app\'s one answer, a path not listed for the record, another person\'s file, and any read with no hash (the page\'s demo)', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world, { sha256 })
+  b.madeFile('deal-000001', '.personal/森さんの.md', '森さんの', 'u-mori')
+  const notRead = (id: number) => ({ id, ok: false, error: { code: 'NOT_AVAILABLE', message: 'この文書は、いまは読めません。' } })
+  assert.deepEqual(await b.onFrameMessage({ id: 1, op: 'documents.read', args: { recordId: 'deal-000001', path: '.personal/森さんの.md' } }), notRead(1))
+  b.madeFile('deal-000001', MADE, DOC)
+  assert.deepEqual(await b.onFrameMessage({ id: 2, op: 'documents.read', args: { recordId: 'deal-000002', path: MADE } }), notRead(2))
+  const demo = createFakeBridge(world)
+  demo.madeFile('deal-000001', MADE, DOC)
+  assert.deepEqual(await demo.onFrameMessage({ id: 3, op: 'documents.read', args: { recordId: 'deal-000001', path: MADE } }), notRead(3))
+  // A made file outside `.personal/`, or not a text kind, is the test's mistake.
+  assert.throws(() => b.madeFile('deal-000001', '営業部/提案書.md', 'x'), /\.personal/)
+  assert.throws(() => b.madeFile('deal-000001', '.personal/提案書.pdf', 'x'), /\.personal/)
+})
+
+test('consult.open quotes the paragraph as it is now, only for the version the screen read; a rewritten file is DOCUMENT_CHANGED', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world, { sha256 })
+  b.madeFile('deal-000001', MADE, DOC)
+  const read = await b.onFrameMessage({ id: 1, op: 'documents.read', args: { recordId: 'deal-000001', path: MADE } }) as { data: { version: string; paragraphs: Array<{ id: string; text: string }> } }
+  const p = read.data.paragraphs[1]
+  const open = (id: number) => b.onFrameMessage({ id, op: 'consult.open', args: { recordId: 'deal-000001', path: MADE, version: read.data.version, paragraphId: p.id } })
+  assert.deepEqual(await open(2), { id: 2, ok: true, data: null })
+  assert.deepEqual(b.log.at(-1)?.opened, { target: 'consultation', recordId: 'deal-000001', quote: { source: '2027-01-12_たたき台.md', text: '先方の状況と課題' } })
+  // The consultation rewrote the file: the screen's version is not the file's any more.
+  b.madeFile('deal-000001', MADE, DOC.replace('進め方の日程', '進め方の日程（2月から）'))
+  assert.equal((await open(3) as { error?: { code: string } }).error?.code, 'DOCUMENT_CHANGED')
 })

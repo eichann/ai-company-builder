@@ -277,6 +277,16 @@ export function migrateDrivePutUpdates(conn: Database.Database): void {
 }
 
 /**
+ * Whether a put's file came from a private folder (1) or not (0); NULL for every earlier receipt (not known). A copy for a
+ * browser write says so on the member's card (design 「ブラウザの添付」 D2). Additive: an older build ignores it. Runs after
+ * the other put columns, so an upgraded and a new database list the columns in one order. Every startup, idempotent.
+ */
+export function migrateDrivePutPrivateSource(conn: Database.Database): void {
+  const cols = new Set((conn.prepare('PRAGMA table_info(google_drive_puts)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('private_source')) conn.exec('ALTER TABLE google_drive_puts ADD COLUMN private_source INTEGER')
+}
+
+/**
  * A Google document's baseline (google-drive.md "A Google document's own changes"): right after ACB's put, the sha256 of
  * its exported text, its newest revision's id and `modifiedTime`, and the upload's `modifiedTime` — what an overwrite compares with (a
  * document's `version` moves without an edit). NULL for every earlier receipt, so their documents are never

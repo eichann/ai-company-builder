@@ -22,6 +22,16 @@ export function isExternalUrlAllowed(url: unknown): boolean {
 }
 
 /**
+ * Hands `url` to the OS opener only when `isExternalUrlAllowed` takes it: the one way the app opens an outside link
+ * (shell:openExternal, a plugin screen's ［外で開く］).
+ */
+export async function openAllowedLink(open: (url: string) => Promise<void>, url: unknown): Promise<{ success: true } | { success: false; error: string }> {
+  if (!isExternalUrlAllowed(url)) return { success: false, error: EXTERNAL_LINK_REFUSED }
+  await open(url as string)
+  return { success: true }
+}
+
+/**
  * A link the page tried to open in a new window (`target="_blank"`, window.open)
  * or to navigate the window to: the URL to hand the member's browser, or null to
  * only refuse it. Web pages only — never `file:`, `javascript:`, `mailto:` or a

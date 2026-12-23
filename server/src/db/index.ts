@@ -38,7 +38,7 @@ import { slackSchema } from './schema/slack'
 import { migrateSheetCopies, sheetCopySchema } from './schema/sheet-copies'
 import { migrateOkWaivers, okWaiverSchema } from './schema/ok-waivers'
 import { webhookSchema } from './schema/webhooks'
-import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
+import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutPrivateSource, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
 // lane A ▲
 // lane B ▼
 import { identitySchema, migrateIdentityMemberMarked, migrateIdentityProposalMembersSeen } from './schema/identities'
@@ -311,6 +311,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // Drive puts that updated a file ACB made (google-drive.md "Overwriting").
   migrateDrivePutUpdates(conn)
   migrateDrivePutDocFingerprints(conn)
+  migrateDrivePutPrivateSource(conn)
   // A files pick for linking offers every file type (google-drive.md "Linking any file").
   migrateDrivePickTicketPurpose(conn)
   // A put waiting for the member's press also for a new file of any kind (google-drive.md "Asking before a put").

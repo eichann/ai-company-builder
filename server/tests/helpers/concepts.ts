@@ -50,7 +50,7 @@ export const CONCEPTS: readonly Concept[] = [
   },
   // ── 記録 ──
   {
-    id: 'records', label: '記録', area: 'records', ops: ['records', 'changes'],
+    id: 'records', label: '記録', area: 'records', ops: ['records', 'changes', 'outside'],
     definition: '会社の型に沿った1件（案件・やること・承認のお願い…）。書くのは record-engine。',
     tables: ['records', 'record_state', 'record_links', 'record_ledger', 'record_ledger_seq', 'record_settings', 'record_types',
       'record_viewers', 'record_viewer_sets', 'record_audiences', 'record_audience_subjects', 'record_index_heads',

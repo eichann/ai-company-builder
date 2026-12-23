@@ -7,7 +7,7 @@
  * The question and the answer (`consult_asked`, `consult_answered`) are kept here for the core's panel and never go to
  * the screen. The demo host (client/tests/plugin-demo, the real chat with a scripted turn) writes into it; the fake bridge answers the screen from it.
  */
-import { parseRunEvent, runEventForScreen, type RunEvent } from './contract'
+import { MARKS_SHAPE, parseRunEvent, readMarkInput, runEventForScreen, type RunEvent } from './contract'
 
 export interface ScreenContext { recordId?: string; fields?: string[]; selected?: string[] }
 
@@ -30,6 +30,11 @@ export function createConsultChannel(host: { now(): number }) {
     emit(e: { kind: string } & Record<string, unknown>, by: string): RunEvent {
       const parsed = parseRunEvent({ ...e, seq: events.length + 1, at: new Date(host.now()).toISOString() })
       if (!parsed.ok) throw new Error(`consult channel: ${parsed.notYet ? `not yet: ${parsed.kind}` : parsed.problem}`)
+      // The app hands a screen only its own marks on fields (client/shared/screen-events.ts `readScreenEvent`): any
+      // other shape never reaches a screen there, so it is not made here either.
+      if (parsed.event.kind === 'consult_show' && (parsed.event.shape !== MARKS_SHAPE || readMarkInput(parsed.event.data) === null)) {
+        throw new Error(`consult channel: a consult_show is ${MARKS_SHAPE} with { recordId, fields, mark } only`)
+      }
       events.push(parsed.event)
       owners.push(by)
       return parsed.event

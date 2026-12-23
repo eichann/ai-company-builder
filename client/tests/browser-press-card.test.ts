@@ -235,7 +235,7 @@ test('a file goes with the person\'s press: the card shows it, the press and the
   // The card: the person's value, then the file under the target's heading (name, size, folder, date).
   assert.deepEqual(asked[0].items, [
     { label: '件名', value: '山田商事', byAi: false },
-    { label: '契約書', value: '契約書_山田商事.pdf（8 バイト・「法務/契約」から・2026年12月20日に更新）', byAi: false },
+    { label: '契約書', value: '契約書_山田商事.pdf\n8 バイト・「法務/契約」から・2026年12月20日に更新', byAi: false },
   ])
   // What left: the copy's bytes under the app's name and type — never the page's zeros or its file name.
   assert.equal(sent.length, 1)
@@ -255,7 +255,7 @@ test('a file from a folder only some people can read: the card says so in one pl
     const { writer, asked } = fileWorld({ approved: new Map([['contract', { ...COPY, readers }]]) })
     assert.equal((await writer.hold(heldParts(sent))).kind, 'fulfill')
     assert.equal(asked.length, 1)
-    assert.equal(asked[0].items[1].value.split('\n')[1], line)
+    assert.equal(asked[0].items[1].value.split('\n').at(-1), line)
     assert.equal(sent.length, 1)
   }
 })

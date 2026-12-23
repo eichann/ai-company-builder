@@ -150,12 +150,16 @@ const formFields = (text: string): Map<string, string[]> => {
   return out
 }
 
-/** A JSON body's top-level fields as text; not an object → no field (its `_method` cannot ride in it either). */
+/**
+ * A JSON body's top-level fields as text, or null when it is not one object: a list (`[{"title":…}]`), a string, a number
+ * or `null` carries what it sends without any field name, so no frame, promise or card could say what goes — it was read
+ * as "no field" before and passed every field check (review of #1652). Refused as unreadable, never sent.
+ */
 function jsonFields(text: string): Map<string, string[]> | null {
   let v: unknown
   try { v = JSON.parse(text) } catch { return null }
   const out = new Map<string, string[]>()
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return out
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
     out.set(k, [typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : x === null ? '' : '\u0000'])
   }
@@ -990,11 +994,21 @@ const WORK_ATTACH_REFUSED = {
   moved: '読んでいる間にファイルが変わりました。もう一度頼んでください。',
   offline: 'サーバーにつながらず、誰が見られるファイルかを確かめられませんでした。少し待ってから、もう一度頼んでください。',
   'not-listed': '誰が見られるファイルかを確かめられませんでした（このフォルダを見られなくなったのかもしれません）。ユーザーに同期してもらってから、頼み直してください。',
+  'not-picked': 'ユーザーが選んだファイルの中にありません。つなぎ先の道具で、添付する用に（どの種類のファイルでも選べる形で）選んでもらってから、頼み直してください。',
+  busy: '別のファイルを用意している途中です。少し待ってから、もう一度頼んでください。',
+  'not-attachable': 'この種類のファイルは添付できません。ユーザーにそう伝えてください。',
+  gone: '見つからないか、ユーザーが開けないファイルです（消された、共有が外れた、ダウンロードが止められているなど）。ユーザーに確かめてもらってください。',
+  'not-supported': 'いまの会社のサーバーは、つなぎ先のファイルの添付にまだ対応していません。ユーザーにそう伝えてください（会社のフォルダに置いたファイルなら添付できます）。',
+  stopped: 'AI を止める設定になっているため、ファイルを用意できません。ユーザーにそう伝えてください。',
+  unavailable: 'いまはこのつなぎ先からファイルを用意できません（つなぐ許可がないか、会社で止められています）。ユーザーにそう伝えてください。',
+  failed: 'ファイルを用意できませんでした。少し待ってから、もう一度頼んでください。',
+  'copy-offline': 'つなぎ先のファイルを用意できませんでした（サーバーにつながらないか、時間内に終わりませんでした。大きいファイルは時間がかかります）。少し待ってから、もう一度頼んでください。',
+  cancelled: '止められたので、ファイルを用意する前にやめました。',
 } as const
 
 export const BROWSER_WORK_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
-  badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。{"label","value"} を16個まで、label 40字・value 200字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス。8個まで）を入れて、もう一度呼んでください。',
+  badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。{"label","value"} を16個まで、label 40字・value 200字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス）、picked（つなぎ先のファイルの ID。files と合わせて8個まで）を入れて、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいま書き込みに使えません。ユーザーにそう伝えてください。',
   notGranted: 'ユーザーには、このサイトを AI に変えてもらう許可（変えてよい）がありません。管理者に頼むようユーザーに伝えてください。',
   stopped: 'AI の動きが止められているため、サイトに触れませんでした。ユーザーにそう伝えてください。',
@@ -1019,6 +1033,8 @@ export const BROWSER_WORK_WORDS = {
   valueNotAllowed: 'ユーザーが、限られた人だけが見られるフォルダの名前を含む値をサイトに入れることを選びませんでした。サイトには何も書いていません。その値を外すか、ユーザーに確かめてから頼み直してください。',
   /** One of `files` cannot go (its number, why): nothing opened, nothing written. */
   attachRefused: (n: number, why: keyof typeof WORK_ATTACH_REFUSED) => `files の ${n} 番目のファイルは添付できません：${WORK_ATTACH_REFUSED[why]}サイトには何も書いていません。`,
+  /** One of `picked` cannot go (its place in `picked`, why): nothing opened, nothing written. */
+  attachPickedRefused: (n: number, why: keyof typeof WORK_ATTACH_REFUSED) => `picked の ${n} 番目のファイルは添付できません：${WORK_ATTACH_REFUSED[why]}サイトには何も書いていません。`,
   skill: 'その Skill は、いまブラウザ操作に使えません（承認されていない・直されて承認待ち・見つからないなど）。ユーザーに管理者へ確かめてもらってください。',
   /** The Skill's site is not one of the company's browser sites yet (trial 12/23: the Skill was put in before the site). */
   skillSiteNotRegistered: 'その Skill のサイトが、会社のブラウザ操作にまだ登録されていないため、この Skill はまだ使えません。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」でこのサイトを登録してもらい、そのあと「Skill の承認」で Skill を承認してもらうよう伝えてください（登録だけでは使えるようになりません）。',

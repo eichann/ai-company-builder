@@ -84,10 +84,10 @@ function value<T>(r: { ok: true; value: T } | Refusal): T {
 }
 const refusal = (r: { ok: boolean; kind?: string; body?: { code?: unknown } }) => (r.ok ? 'ok' : `${r.kind}:${r.body?.code ?? ''}`)
 
-/** A PC registered and enabled for this member (by the owner). */
+/** A PC registered and enabled for this member (by the owner; an owner / admin's own is usable once registered). */
 function enabledPc(m: Member): string {
   const key = newKey()
-  value(dev.register(m, key, { label: 'PC' }))
+  if (value(dev.register(m, key, { label: 'PC' })).device.state === 'enabled') return key
   const list = value(dev.list({ ...owner, companyId: m.companyId, userId: m.companyId === CO ? owner.userId : otherOwner.userId }))
   const id = list.items.find(d => d.userId === m.userId && d.state === 'pending')!.id
   value(dev.enable({ ...owner, companyId: m.companyId, userId: m.companyId === CO ? owner.userId : otherOwner.userId }, id))

@@ -239,6 +239,25 @@ describe('まとめて承認', () => {
     expect(await cards()).toEqual([])
   })
 
+  it('型の決まりの OK も要るお願い（承認する人の押しがその OK になる）は、小さい変更でもカードに入らない', async () => {
+    await clearPending()
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    const text = readFileSync(join(shelfDir, `sample-sales@${SAMPLE_SALES.version}`, 'types', 'deal.md'), 'utf8')
+      .replace('states: [open', 'rules:\n  amount_ok: { when: { amount: { gte: 1 } }, ok_by: dept_manager, say: 金額には部署の管理役の OK が要ります }\nstates: [open')
+    const parsed = parseTypeFile('deal', text, { rules: true })
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    try {
+      store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+      const a = await aiAsksAmount('1000000002', 870000)
+      expect(JSON.stringify(await cards())).not.toContain(a.id)
+    } finally {
+      store(row.definition)
+      await clearPending()
+    }
+  })
+
   it('しきい値を超える変更は1件ずつ（カードに入らず、まとめての承認では送らない）', async () => {
     await clearPending()
     const small = await aiAsksAmount('1000000002', 900000)
