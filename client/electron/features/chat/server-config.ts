@@ -101,6 +101,11 @@ export interface ChatServerConfigDeps {
   agentPolicy: AgentPolicyStore
   /** The emergency stop (services/agent-stop.ts); absent = nothing is stopped. */
   agentStop?: Pick<AgentStop, 'prepareTurn' | 'oneShotAiAllowed'>
+  /**
+   * Before a turn decides its tools: this PC's registration asked again when it may have become usable
+   * (features/browser/ai-switch.ts `createFreshBeforeTurn`), so the browser tools reach the next turn without a restart.
+   */
+  browserFreshBeforeTurn?: (companyId: string) => Promise<void>
   /** The server's URL (its host is always reachable from the sandbox). */
   serverUrl: () => string
   /** The key broker's tokens (services/broker-token-store.ts). */
@@ -364,7 +369,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       deps.toolApprovals.cancel(appSessionId)
       deps.cancelChoicePrompts(appSessionId)
     },
-    prepareAgentStop: deps.agentStop ? companyId => deps.agentStop!.prepareTurn(companyId) : undefined,
+    // The stop's refresh and this PC's registration are asked side by side, both before the turn decides its tools.
+    prepareAgentStop: deps.agentStop || deps.browserFreshBeforeTurn ? async companyId => {
+      const [stop] = await Promise.all([deps.agentStop?.prepareTurn(companyId), deps.browserFreshBeforeTurn?.(companyId).catch(() => undefined)])
+      return stop ?? { toolStopped: () => null }
+    } : undefined,
     oneShotAiAllowed: deps.agentStop ? () => deps.agentStop!.oneShotAiAllowed() : undefined,
     onToolEvent: event => deps.agentEvents.record(event),
     toolEventPaths: () => deps.agentEvents.paths(),
