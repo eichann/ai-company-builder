@@ -225,7 +225,7 @@ test('tool: a stopped turn rethrows instead of answering', async () => {
 test('Claude reader: only the two web tools, no settings, no MCP, no session, the reader prompt', () => {
   const args = claudeWebReaderArgs(AGENTS['claude-code'].tasks.webReader!)
   const value = (flag: string) => args[args.indexOf(flag) + 1]
-  assert.equal(value('--model'), AGENTS['claude-code'].tasks.chat)
+  assert.equal(value('--model'), AGENTS['claude-code'].tasks.webReader)
   assert.equal(value('--max-turns'), '25')
   assert.equal(value('--tools'), 'WebFetch,WebSearch')
   assert.equal(value('--allowedTools'), 'WebFetch,WebSearch')

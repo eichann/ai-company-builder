@@ -13,6 +13,7 @@ import { createAnthropic } from '@ai-sdk/anthropic'
 import { AGENTS, type AgentCapabilities, type AgentId, type AgentTaskModels } from '../../shared/agents/registry'
 import type { AgentConnection } from './connection'
 import { createClaudeConnection, type ClaudeConnectionConfig } from './claude'
+import { withModelUnavailableWords } from './claude-model-unavailable'
 import { createCodexConnection } from './codex'
 import { createApiConnection } from './anthropic-api'
 import { generateCodexText, type CodexTextRequest } from './codex-text'
@@ -118,7 +119,7 @@ const model = (id: AgentId, request: OneShotTextRequest) => request.model ?? AGE
 
 export const AGENT_FACTORIES: { readonly [K in AgentId]: AgentFactories } = {
   'claude-code': {
-    createConnection: host => createClaudeConnection(host),
+    createConnection: host => withModelUnavailableWords(createClaudeConnection(host)),
     oneShotText: request => runClaudeOneShot({
       cli: request.host.getCli(), cwd: request.host.cwd, model: model('claude-code', request)!,
       systemPrompt: request.system, input: request.input, signal: request.signal, env: request.host.env,
