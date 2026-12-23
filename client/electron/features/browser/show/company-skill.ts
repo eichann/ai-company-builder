@@ -106,13 +106,17 @@ export function createCompanySkill(deps: CompanySkillDeps) {
         call<BrowserSkillRequestsView>(companyId, 'GET', '/browser-skill-requests'),
         call<{ results?: unknown }>(companyId, 'GET', `/browser-trials?draft=${draftId}`),
       ])
-      const latest = t.kind === 'ok' && Array.isArray(t.value.results) ? t.value.results[0] : undefined
-      const read = latest === undefined ? null : readCompanySkillTrial(latest)
-      // Only this draft's (a server answering another draft's result is not believed).
-      const trial: CompanySkillTrial | null = read && read.draftId === draftId ? read : null
-      if (a.kind !== 'ok' || !Array.isArray(a.value.requests)) return { kind: 'none', trial }
+      // null only when read and there is none; a result not read, malformed or another draft's says nothing (left out): the
+      // card never says 「まだ試していません」 when it cannot tell.
+      const results = t.kind === 'ok' && Array.isArray(t.value.results) ? t.value.results : undefined
+      const read = results === undefined || results.length === 0 ? null : readCompanySkillTrial(results[0])
+      const trial: CompanySkillTrial | null | undefined = results === undefined ? undefined
+        : results.length === 0 ? null
+          : read && read.draftId === draftId ? read : undefined
+      const withTrial = trial === undefined ? {} : { trial }
+      if (a.kind !== 'ok' || !Array.isArray(a.value.requests)) return { kind: 'none', ...withTrial }
       const mine = a.value.requests.filter(r => r.mine && r.draftId === draftId).sort((x, y) => (x.requestedAt < y.requestedAt ? 1 : -1))[0]
-      return mine ? { kind: 'state', state: mine.state, mine: true, trial } : { kind: 'none', trial }
+      return mine ? { kind: 'state', state: mine.state, mine: true, ...withTrial } : { kind: 'none', ...withTrial }
     },
   }
 }

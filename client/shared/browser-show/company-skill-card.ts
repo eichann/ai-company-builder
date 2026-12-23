@@ -77,7 +77,7 @@ export type CompanySkillTrial = Pick<BrowserDraftTrialResult, 'draftId' | 'draft
 
 /**
  * The request's state when the card is drawn again (main → renderer); `none`: not asked yet. `trial`: the latest 送らない試し
- * of this draft (null: none, or it could not be read; absent from a main before 12-23).
+ * of this draft (null: read, and there is none; absent: it could not be read or believed, or a main before 12-23).
  */
 export type CompanySkillState = ({ kind: 'none' } | { kind: 'state'; state: BrowserSkillRequestView['state']; mine: boolean }) & { trial?: CompanySkillTrial | null }
 
