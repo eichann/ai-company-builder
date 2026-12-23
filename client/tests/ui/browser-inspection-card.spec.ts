@@ -169,7 +169,7 @@ test('a stop without a question: its fixed words first, only the next step\'s bu
 })
 
 // ログインで止まったら続きから (design memo 12-23, choice A): ［開いてログインする］, then coming back to ACB sends the fixed
-// words and the card's id once — the member's own act; nothing before they left and came back.
+// plain words (the site's name, no card id or tool word) once — the member's own act; nothing before they left and came back.
 test('a login stop of a run that wrote nothing: ［開いてログインする］, and coming back to ACB sends the continuation once', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'resume' }))
   const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
@@ -181,7 +181,7 @@ test('a login stop of a run that wrote nothing: ［開いてログインする�
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(card.getByRole('status').filter({ hasText: '続きから再開しています。' })).toBeVisible()
   const id = `bo_${'5d'.repeat(16)}`
-  expect(await said(page)).toEqual([`ブラウザ操作のカード（${id}）の［開いてログインする］から ACB に戻りました。そのカードの番号を decision に入れて、同じ頼みをもう一度してください。`])
+  expect(await said(page)).toEqual(['shop.example.test のログインの画面から ACB に戻りました。さっきの頼みを、続きから進めてください。'])
   // Once: leaving and coming back again sends nothing more.
   await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')) })
   expect(await said(page)).toHaveLength(1)

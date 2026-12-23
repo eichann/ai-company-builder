@@ -1194,6 +1194,17 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     o.onDeadline?.(deadline)
     const log = o.log ?? []
     const writer = o.writer
+    // While the person answers a card (a press, 「書いてよい」) the operator takes no step, so nothing renews the run's lease:
+    // kept here (`{ wait: true }`, no step) so a card shown for its ten minutes is still pressable then (whole-picture check 4,
+    // item 4). An older server takes a step for it; a refusal changes nothing here (the run's next step or permit says so).
+    const leaseMs = typeof (answered as { leaseMs?: unknown } | null)?.leaseMs === 'number' && Number.isFinite((answered as { leaseMs: number }).leaseMs) && (answered as { leaseMs: number }).leaseMs > 0
+      ? (answered as { leaseMs: number }).leaseMs : BROWSER_RUN_LIMITS.leaseMs
+    let keeping = false
+    const keepLease = writer ? setInterval(() => {
+      if (keeping || writer.asking() === 0) return
+      keeping = true
+      void deps.api.runContinue(o.companyId, browseRunId, { wait: true }).catch(() => {}).finally(() => { keeping = false })
+    }, Math.max(1, Math.floor(leaseMs / 3))) : null
     let outcome: BrowserRunOutcome = 'failed'
     let reason: BrowserRunEndReason | undefined
     let entered = false
@@ -1236,6 +1247,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       return got
     } finally {
+      if (keepLease) clearInterval(keepLease)
       // Nothing more is held; a write on its way finishes (its result recorded) before the window is given back — unless
       // the run already gave its writes up (a wait during the work ran out: they are kept unknown, never waited for twice).
       if (writer) {

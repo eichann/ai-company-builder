@@ -534,6 +534,8 @@ interface WorkWorld {
   materials: unknown[]
   /** How often the server was asked before a step (`continue`). */
   continues: number
+  /** How often the app kept the run's lease while the person answered a card (`continue { wait: true }`). */
+  waits?: number
   /** The server takes the run's promise (agent-browser.md "The run's promise"); absent: an older server (no route). */
   promise?: boolean
   /** The bodies sent to the promise routes and each permit's check, in order. */
@@ -628,7 +630,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
   }
   const api = {
     async runStart(_c: string, body: { host: string; write?: true; frameRunId?: string }) { w.calls.push(`runStart ${body.write ? 'write' : ''} ${body.frameRunId ?? ''}`.trim()); return w.runStart(body) },
-    async runContinue() { w.continues++; return { kind: 'ok', value: {} } as BrowserLinesAnswer },
+    async runContinue(_c: string, _r: string, opts?: { wait: true }) { if (opts?.wait) w.waits = (w.waits ?? 0) + 1; else w.continues++; return { kind: 'ok', value: {} } as BrowserLinesAnswer },
     async runFinish(_c: string, _r: string, body: unknown) { const a = await w.runFinish(); w.calls.push(`runFinish ${JSON.stringify(body)}`); return a },
     async frameStart(_c: string, body: unknown) { w.calls.push(`frameStart ${JSON.stringify(body)}`); return w.frameStart(body) },
     async frameApprove(_c: string, _r: string, body: { planHash: string; approvalToken: string }) { w.calls.push(`frameApprove ${body.approvalToken === TOKEN}`); return w.frameApprove() },
@@ -2066,6 +2068,31 @@ test('a write the person sends from ACB: the start says it knows the press only 
   for (const [where, value] of [['words', said], ['card', wiring.card(COMPANY, FRAME_RUN)], ['pressed view', pressed]] as const) {
     assert.ok(!JSON.stringify(value).includes(PRESS_TOKEN), `no one-time value in the ${where}`)
   }
+})
+
+test('a card waiting for the person\'s press keeps the run\'s lease (no step) for as long as it waits, so the press is still taken past the lease; nothing keeps it once pressed (whole-picture check 4)', async () => {
+  const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {} }
+  const { w, wiring, tool } = workWorld({
+    promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN],
+    // The server's lease, short here: the card waits several leases long.
+    runStart: () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 30 } }),
+    frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: BOUND(PERSON_FRAME as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
+  })
+  const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  let view: BrowserWriteView | undefined
+  for (let i = 0; i < 400 && !view?.press; i++) { view = viewOf(wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
+  assert.ok(view?.press)
+  const stepsBefore = w.continues
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.ok((w.waits ?? 0) >= 3, `the lease kept while the card waits (${w.waits ?? 0})`)
+  assert.equal(w.continues, stepsBefore, 'the wait takes no step')
+  const pressed = await wiring.press(COMPANY, FRAME_RUN, 3, true)
+  assert.equal(pressed?.ok, true)
+  await words
+  assert.ok(w.calls.includes('framePermit press=true'))
+  const after = w.waits ?? 0
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(w.waits ?? 0, after, 'nothing keeps the lease once the run is over')
 })
 
 test('a Skill\'s account marker: a write is sent only while the site has the account the work began with', async () => {

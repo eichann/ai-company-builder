@@ -248,6 +248,34 @@ describe('a run\'s budget of steps (shared/core/browser-run-budget.ts)', () => {
     expect(start(bob).ok).toBe(true)
   })
 
+  it('waiting for the person on a card ({ wait: true }) keeps the lease past two minutes without taking a step, behind the same gate, never past the run\'s limit', () => {
+    const r = value(start(alice))
+    // Ten minutes of a card's wait, renewed every minute: the run still runs and no step was taken.
+    for (let i = 0; i < 4; i++) {
+      now += BROWSER_RUN_LIMITS.leaseMs / 2
+      value(runs.continue(alice, r.runId, keys[alice.userId], { wait: true }))
+    }
+    expect(runRow(r.runId).state).toBe('running')
+    expect(refusal(start(bob))).toBe('conflict:BROWSER_RUN_BUSY')
+    expect((conn.prepare('SELECT steps FROM browser_runs WHERE id = ?').get(r.runId) as { steps: number }).steps).toBe(0)
+    // Any other body is an ordinary step.
+    value(runs.continue(alice, r.runId, keys[alice.userId], { wait: true, more: 1 }))
+    expect((conn.prepare('SELECT steps FROM browser_runs WHERE id = ?').get(r.runId) as { steps: number }).steps).toBe(1)
+    // The same gate: another PC's key ends the run.
+    expect(refusal(runs.continue(alice, r.runId, 'wrong-key', { wait: true }))).toMatch(/^(conflict|forbidden|unauthorized)/)
+    expect(runRow(r.runId).state).toBe('refused')
+    // Never past the run's hard end.
+    const other = value(start(bob))
+    const otherAt = now
+    let ended = false
+    for (let i = 0; i < 20 && !ended; i++) {
+      now += BROWSER_RUN_LIMITS.leaseMs / 2
+      ended = !runs.continue(bob, other.runId, keys[bob.userId], { wait: true }).ok
+    }
+    expect(ended).toBe(true)
+    expect(now - otherAt).toBeLessThanOrEqual(BROWSER_RUN_BUDGETS.standard.runMs + BROWSER_RUN_LIMITS.leaseMs / 2)
+  })
+
   it('a database from before the budget: its running row reads as standard, and the trigger now keeps the budget', () => {
     const before = new Database(':memory:')
     // browser_runs as the build before this one made it (origin/main 7f6dcfc2), with a running row.
