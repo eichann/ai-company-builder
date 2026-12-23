@@ -205,3 +205,69 @@ test('consult.events stays in the app: the frame\'s own marks after `after`, wit
     host.close()
   }
 })
+
+test('a screen that reads four things of each of its records gets every answer (12/23: the calls past eight were refused); far too many are told so in words', async () => {
+  const open: Array<() => void> = []
+  const host = createBridgeHost({
+    call: (op, args) => (op === 'records.act' ? Promise.resolve({ ok: true, data: 'acted' }) : new Promise(r => { open.push(() => { r({ ok: true, data: args }) }) })),
+    open: () => ({ ok: true, data: null }),
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  const got: Array<{ id: number; ok: boolean; error?: { code: string; message: string } }> = []
+  port.onmessage = (event: MessageEvent) => { got.push(event.data) }
+  const until = async (n: number) => { for (let i = 0; got.length < n && i < 200; i++) { open.splice(0).forEach(done => { done() }); await new Promise(r => setTimeout(r, 1)) } }
+  try {
+    for (let id = 0; id < 16; id++) port.postMessage({ id, op: 'records.trail', args: { recordId: REC } })
+    await until(16)
+    assert.deepEqual(got.map(a => [a.id, a.ok]), Array.from({ length: 16 }, (_, id) => [id, true]))
+
+    got.length = 0
+    for (let id = 0; id < 73; id++) port.postMessage({ id, op: 'records.trail', args: { recordId: REC } })
+    port.postMessage({ id: 100, op: 'records.act', args: {} })
+    for (let i = 0; got.length < 2 && i < 200; i++) await new Promise(r => setTimeout(r, 1))
+    // With every read still open: the one too many is told so, the press is answered.
+    assert.deepEqual(got.map(a => [a.id, a.error?.code ?? a.ok, a.error?.message]), [[72, 'BUSY', '少し待ってから、もう一度お試しください。'], [100, true, undefined]])
+  } finally {
+    port.close()
+    host.close()
+  }
+})
+
+test('［外で開く］ asks whether it was pressed as the call arrives: a press while it waits opens nothing, a press before it still does', async () => {
+  let pressed = false
+  const opened: string[] = []
+  const acts: Array<() => void> = []
+  const host = createBridgeHost({
+    call: () => new Promise(r => { acts.push(() => { r({ ok: true, data: null }) }) }),
+    open: () => ({ ok: true, data: null }),
+    openOutside: { pressed: () => pressed, open: async id => { opened.push(id); return { ok: true, data: null } } },
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  const got: Array<{ id: number; ok: boolean; error?: { code: string } }> = []
+  port.onmessage = (event: MessageEvent) => { got.push(event.data) }
+  const until = async (done: () => boolean) => { for (let i = 0; !done() && i < 200; i++) await new Promise(r => setTimeout(r, 1)) }
+  const outside = (id: number) => { port.postMessage({ id, op: 'ui.open', args: { target: 'outside', recordId: REC } }) }
+  try {
+    // Every place for a press is taken, so an accepted ［外で開く］ waits.
+    for (let id = 0; id < 8; id++) port.postMessage({ id, op: 'records.act', args: {} })
+    await until(() => acts.length === 8)
+    outside(20)
+    await until(() => got.length === 1)
+    assert.deepEqual([got[0].id, got[0].error?.code], [20, 'NOT_PRESSED'])
+    pressed = true
+    outside(21)
+    port.postMessage({ id: 22, op: 'consult.events', args: { after: 0, version: 2 } })
+    await until(() => got.length === 2)
+    pressed = false
+    acts.forEach(done => { done() })
+    await until(() => got.some(a => a.id === 21))
+    assert.deepEqual([got.find(a => a.id === 21)?.ok, opened], [true, [REC]])
+  } finally {
+    port.close()
+    host.close()
+  }
+})

@@ -124,19 +124,22 @@ test('AI の出力（記録）は、どこで記録したかと、見本にあ�
   assert.match(unknown.join('\n'), /記録「deal-999999」は見本データにありません/)
 })
 
-test('デモの画面が、ACB に無い操作を呼ぶと（「知らない操作」の答え）、デモのページに伝わる（書き出しの試しが止める）', async () => {
+test('デモの画面が、ACB に無い操作を呼ぶか、一度に多く呼びすぎて断られると、デモのページに伝わる（書き出しの試しが止める）', async () => {
   const { FRAME_HELPER } = await import('../src/demo/export')
   const told: unknown[] = []
   const window: Record<string, unknown> = { addEventListener: () => {} }
   const vm = await import('node:vm')
   vm.runInNewContext(FRAME_HELPER, { window, parent: { postMessage: (m: unknown) => told.push(m) }, document: { addEventListener: () => {} }, Object, String, Promise })
   // The bridge script sets window.acb as it does in the screen; its answers are the app's.
-  window.acb = { call: async (op: string) => (op === 'records.get' ? { ok: true, data: {} } : { ok: false, error: { code: op === 'records.act' ? 'PLUGIN_BRIDGE_REFUSED' : 'UNKNOWN_OP', message: '' } }) }
+  window.acb = { call: async (op: string) => (op === 'records.get' ? { ok: true, data: {} } : { ok: false, error: { code: op === 'records.act' ? 'PLUGIN_BRIDGE_REFUSED' : op === 'records.trail' || op === 'consult.open' ? 'BUSY' : 'UNKNOWN_OP', message: '' } }) }
   const acb = window.acb as { call: (op: string, args?: unknown) => Promise<unknown> }
   await acb.call('records.get')
   await acb.call('records.act')
   await acb.call('records.history', { recordId: 'x' })
-  assert.deepEqual(JSON.parse(JSON.stringify(told)), [{ type: 'acb-demo-frame', kind: 'unknown-op', op: 'records.history' }])
+  // Read more at once than the app holds in turn; `consult.open` pressed twice in a row is the person's, not the screen's.
+  await acb.call('records.trail')
+  await acb.call('consult.open')
+  assert.deepEqual(JSON.parse(JSON.stringify(told)), [{ type: 'acb-demo-frame', kind: 'unknown-op', op: 'records.history' }, { type: 'acb-demo-frame', kind: 'busy' }])
 })
 
 test('台本の形の版（script:）が、このキットの読めない版なら、読み替えずに断る', async () => {

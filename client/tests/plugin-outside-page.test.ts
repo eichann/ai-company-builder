@@ -137,7 +137,7 @@ test('the frame\'s ui.open { target: \'outside\' } goes to main\'s opener with t
   const host = createBridgeHost({
     call: async () => { throw new Error('no server call from the frame here') },
     open: target => { opened.push(target); return { ok: true, data: null } },
-    openOutside: async recordId => { asked.push(recordId); return { ok: true, data: null } },
+    openOutside: { pressed: () => true, open: async recordId => { asked.push(recordId); return { ok: true, data: null } } },
   })
   let port: MessagePort | null = null
   assert.equal(host.handOver({ postMessage: (_m, _o, transfer) => { port = transfer[0] as MessagePort } }), true)
