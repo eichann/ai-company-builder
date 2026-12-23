@@ -30,3 +30,17 @@
 .demo-bar-ai { max-width: 900px; margin: 4px 0; padding: 4px 10px; border-left: 3px solid #a78bfa; font-size: 12px; color: #e3e8ee; }
 .demo-bar-ai .badge { margin-right: 8px; }
 .demo-bar-link { margin-left: 8px; padding: 0; border: 0; background: transparent; color: #93c5fd; font-size: 12px; text-decoration: underline; cursor: pointer; white-space: nowrap; }
+/* 「外のサービスでの見え方」: a small window beside the app, plain on purpose (no service's look is copied). */
+.demo-outside { position: fixed; left: 96px; bottom: 16px; width: 320px; max-height: 60vh; overflow-y: auto; border-radius: 12px; border: 1px dashed #64748b; box-shadow: 0 12px 40px rgb(0 0 0 / .22); background: #f8fafc; color: #1b2430; padding: 10px 12px; font-size: 12px; }
+.demo-outside-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+.demo-outside-fold { padding: 0; border: 0; background: transparent; color: #2563eb; font-size: 12px; text-decoration: underline; cursor: pointer; }
+.demo-outside-title { margin: 6px 0 4px; font-size: 13px; font-weight: 700; }
+.demo-outside-rows { display: grid; gap: 2px; margin: 0; }
+.demo-outside-row { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 8px; padding: 3px 6px; border-radius: 6px; }
+.demo-outside-row dt { color: #64748b; }
+.demo-outside-row dd { margin: 0; overflow-wrap: anywhere; }
+.demo-outside-row[data-wrote="true"] { background: #fef3c7; }
+.demo-outside-row[data-waiting="true"] dd { color: #64748b; }
+.demo-outside-when { display: block; font-size: 11px; color: #92400e; }
+.demo-outside-row[data-waiting="true"] .demo-outside-when { color: #64748b; }
+.demo-outside-note { margin-top: 6px; font-size: 11px; color: #64748b; }

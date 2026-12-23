@@ -42,6 +42,7 @@ import { createRunPlayer, type SheetRequest } from '../../../plugin-kit/src/run-
 import { pageFunctions } from '../../../plugin-kit/src/demo/page-functions'
 import { clockBandText } from '../../../plugin-kit/src/demo/clock-band'
 import { aiBandBrief, aiBandFull, aiBandSource } from '../../../plugin-kit/src/demo/ai-band'
+import { OUTSIDE_NOTE, OUTSIDE_WAITING, outsideRows, outsideTitle } from '../../../plugin-kit/src/demo/outside-look'
 import { createConsultChannel } from '../../../plugin-kit/src/demo-consult'
 import { RUN_OPS } from '../../../plugin-kit/src/contract'
 import type { DemoData } from '../../../plugin-kit/src/demo/data'
@@ -805,6 +806,7 @@ function Guide() {
         {skip}
         <button type="button" id="next" disabled={busy || done} className="demo-bar-next" onClick={() => void next()}>{index === data.steps.length - 1 ? 'おしまい' : '次へ'}</button>
       </div>
+      {!done && step.outside && <OutsideLook key={step.outside} recordId={step.outside} />}
       {more && (
         <div className="demo-more">
           <section className="rounded-card border border-border bg-surface-raised p-3">
@@ -814,6 +816,44 @@ function Guide() {
           {feedback}
           <p className="text-caption text-text-muted">どこにもつながりません。この帯と、「デモ」と書いた窓のほかは、本物の ACB の画面です。人・会社・金額は、すべて作りものです。</p>
         </div>
+      )}
+    </aside>
+  )
+}
+
+/**
+ * 「外のサービスでの見え方」 (outside-look.ts): one sample record as the connected service would list it, beside the app,
+ * the fields this demo wrote there marked. Read again a few times a second (a press in the screen writes outside).
+ */
+function OutsideLook({ recordId }: { recordId: string }) {
+  const [, tick] = useState(0)
+  const [open, setOpen] = useState(true)
+  useEffect(() => { const t = setInterval(() => tick(n => n + 1), 400); return () => clearInterval(t) }, [])
+  const imported = data.sample.records.find(r => r.id === recordId)
+  const look = imported && data.outside.find(l => l.type === imported.type)
+  if (!imported || !look) return null
+  const nameOf = (id: string) => data.sample.people.find(p => p.id === id)?.name ?? null
+  const rows = outsideRows(look, imported, world.outsideWritesOf(recordId), world.waitingOutside(recordId), world.types.get(look.type), nameOf)
+  const time = (at: string) => new RealDate(at).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' })
+  return (
+    <aside id="outside-look" aria-label={outsideTitle(look.service)} className="demo-outside">
+      <div className="demo-outside-head">
+        <b>{outsideTitle(look.service)}</b>
+        <button type="button" id="outside-open" aria-expanded={open} className="demo-outside-fold" onClick={() => setOpen(!open)}>{open ? 'たたむ' : '開く'}</button>
+      </div>
+      {open && (
+        <>
+          <p className="demo-outside-title">{imported.title}</p>
+          <dl className="demo-outside-rows">
+            {rows.map(r => (
+              <div key={r.field} data-wrote={r.wroteAt ? 'true' : 'false'} data-waiting={r.waiting ? 'true' : 'false'} className="demo-outside-row">
+                <dt>{r.heading}</dt>
+                <dd>{r.value}{r.wroteAt && <span className="demo-outside-when">{time(r.wroteAt)} に ACB から</span>}{r.waiting && <span className="demo-outside-when">{OUTSIDE_WAITING}</span>}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="demo-outside-note">{OUTSIDE_NOTE}</p>
+        </>
       )}
     </aside>
   )

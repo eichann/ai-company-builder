@@ -14,7 +14,7 @@
 import { sampleNow } from './sample-clock'
 import {
   RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, okNeededBy, rulesUnmetBy, setsRecordTitle, CREATE_NOT_ALLOWED, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
-  type ActionDef, type LedgerEntry, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
+  type ActionDef, type LedgerEntry, type LedgerValue, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
 } from './contract'
 import { settingValue, type SampleData, withHeld, type SampleRecord } from './sample-data'
 
@@ -326,6 +326,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
    * 「その場で直す」 (plugin-operations.ts `run`, updates only): who and the version as for a request, then every field must be
    * automatic (`field_policy_defaults: auto`, never money) — else `APPROVAL_REQUIRED` — and the values are written.
    */
+  /** What went to the outside service in this practice company (a change written there, or written back), in order. */
+  const outsideWrites: Array<{ recordId: string; at: string; fields: Record<string, LedgerValue> }> = []
   async function runUpdate(member: Member, actor: Actor, _pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>> {
     const use = own(manifest.uses?.operations, operation)
     if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
@@ -347,6 +349,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     row.touched = ++touches
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
     operations.set(id, { recordId, operation, previous, recordVersion: row.version, undone: false })
+    outsideWrites.push({ recordId, at: row.updatedAt, fields: { ...asked as Record<string, LedgerValue> } })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
   }
   /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, and its last. */
@@ -364,6 +367,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     row.updatedAt = now()
     row.touched = ++touches
     op.undone = true
+    // Written back outside too (plugin-operation-undo.ts): the outside service shows the values before again.
+    outsideWrites.push({ recordId: op.recordId, at: row.updatedAt, fields: { ...op.previous as Record<string, LedgerValue> } })
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
     operations.set(id, { recordId: op.recordId, operation: 'undo', previous: {}, recordVersion: row.version, undone: true })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: false }, record: { id: op.recordId, version: row.version } } }
@@ -468,6 +473,12 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   return {
     manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard, create, runUpdate, undoLast, requestOk, okStatus, approveOk,
     okRequests: () => [...okRequests.values()],
+    /** The writes to the outside service of one record (the demo's 「外のサービスでの見え方」 marks only these). */
+    outsideWritesOf: (recordId: string) => outsideWrites.filter(w => w.recordId === recordId).map(w => ({ ...w, fields: { ...w.fields } })),
+    /** The fields of one record whose outside write waits for someone's approval (nothing written outside yet). */
+    waitingOutside: (recordId: string): Set<string> => new Set([...approvals.values()]
+      .filter(a => a.recordId === recordId)
+      .flatMap(a => (typeof a.input.fields === 'object' && a.input.fields !== null && !Array.isArray(a.input.fields) ? Object.keys(a.input.fields) : []))),
     /** The id of the record a screen's create makes for this request key (one per key, never one already taken). */
     madeFor: (key: string, type: string): string => {
       const known = madeIds.get(key)
