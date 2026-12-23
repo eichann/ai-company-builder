@@ -281,7 +281,8 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       || (latest !== null && latest.revokedAt === null && approvedFilesOf(latest) === content.previousFiles)
       ? 'approved'
       : r.textEditor(path, content.previousFiles)?.textOf ?? 'mixed'
-    r.noteTextEditor(path, content.files, { userId: by.userId, byAdmin: hasFullAccess(by.role), at: deps.clock.now(), textOf: textOfAfter(prior, by.userId, hasFullAccess(by.role)) })
+    const textOf = textOfAfter(prior, by.userId, hasFullAccess(by.role))
+    r.noteTextEditor(path, content.files, { userId: by.userId, byAdmin: hasFullAccess(by.role), at: deps.clock.now(), textOf })
     if (latest && latest.declarationHash === j.hash) {
       // The declaration is the approved one (or the revoked one): only the other files may have moved.
       if (latest.revokedAt === null) noticeTextChanged(companyId, j, by.userId)
@@ -309,7 +310,13 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
         skillPath: path, declarationHash: j.hash, mode: latest?.mode ?? 'per_run', how: 'edited',
         // Not counted as seen: the first run of a declaration changed this way shows the card once, also when pre-approved
         // (the change may have been written by the admin's AI; independent review).
-        approvedBy: by.userId, approvedAt: deps.clock.now(), filesSeen: null, approvedFiles: content.files, steps,
+        approvedBy: by.userId, approvedAt: deps.clock.now(), filesSeen: null,
+        // The admin approves the declaration they changed, never somebody else's step text in the same version (independent
+        // review of #1653): unless the text is owners / admins' alone, the files and steps the approval saw stay those of the
+        // approval before it, so the text still counts as changed and each member gets the card once.
+        ...(textOf === 'admins' || latest === null
+          ? { approvedFiles: content.files, steps }
+          : { approvedFiles: approvedFilesOf(latest), steps: r.approvedSteps(latest.seq) }),
       })
       return
     }

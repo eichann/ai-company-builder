@@ -429,6 +429,24 @@ describe('only the steps\' text changed', () => {
     expect(value(await svc.approvedFrames(editor, SKILL)).needsRunCard).toBe(true)
   })
 
+  it('an admin\'s change of the declaration alone does not approve a member\'s text in the same version (review of #1653)', async () => {
+    join(CO, bob.userId, 'member')
+    put(CO, SKILL, yaml())
+    await preApprove()
+    // A member changes the address in the text (v2); an admin then changes only the count (v3, a new declaration).
+    await land(editor, yaml(), 'v2')
+    await land(admin, yaml(2), 'v3')
+    const forAdmin = value(await svc.approvedFrames(admin, SKILL))
+    expect(forAdmin).toMatchObject({ textChanged: true, needsRunCard: true })
+    expect(svc.runCardShown(admin, SKILL, forAdmin.declarationHash, forAdmin.files)).toBe(true)
+    expect(value(await svc.approvedFrames(admin, SKILL)).needsRunCard).toBe(false)
+    expect(value(await svc.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
+    // The admin's change on text that was all approved approves it, as before.
+    await preApprove()
+    await land(admin, yaml(3), 'v4')
+    expect(value(await svc.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: false, needsRunCard: false })
+  })
+
   it('a text changed before the first run is told too (the files at the approval itself, apart from the first run\'s card)', async () => {
     await land(admin, yaml(2))
     expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: false, needsRunCard: true })
