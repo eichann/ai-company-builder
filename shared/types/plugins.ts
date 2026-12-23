@@ -552,3 +552,51 @@ export interface StepJobView {
   state: JobState | null
 }
 export interface PluginStepJobsView { steps: StepJobView[] }
+
+/**
+ * Who can open a company spreadsheet, as the admin is shown it before choosing it for a plugin's sheet (server
+ * services/sheet-copies.ts): company — only people of the company (and approved groups); new-group — groups not chosen
+ * yet (`groups` lists them: choosing it approves them); link — anyone with the link; outside — someone outside the
+ * company; unknown — it could not be told (a shared drive's group whose members are not known, or no answer).
+ */
+export type SheetAudienceVerdict = 'company' | 'new-group' | 'link' | 'outside' | 'unknown'
+
+/** One place a plugin's sheet was (or is) copied into, for the admin. Never a value, a record or a file's name. */
+export interface SheetDestinationView {
+  id: string
+  /** Opens the file at ACB's tab. */
+  link: string
+  approvedBy: string
+  approvedAt: string
+  /** The groups the admin saw who can open the file. */
+  groups: string[]
+  endedAt: string | null
+  /** Why it ended (a code: `admin`, `audience-outside`, `tab-changed` …), null while approved. */
+  endReason: string | null
+  /** Records whose rows must be emptied (gone, or no longer read by everyone), at most `SHEET_LEFT_COUNTED`. */
+  toEmpty: number
+  /** Of those, the ones the last try did not empty, and why (a code: `keeper-gone`, `tab-changed`, `failed` …). */
+  notEmptied: number
+  notEmptiedReason: string | null
+}
+
+/** The most records counted in `toEmpty` (more reads as "this many or more"). */
+export const SHEET_LEFT_COUNTED = 2000
+
+export interface PluginSheetsView {
+  pluginId: string
+  sheets: Array<{
+    /** The declaration's name. */
+    name: string
+    /** Its label (「係数表」). */
+    label: string
+    /** The record type's label (「案件」); '' when the plugin no longer declares the sheet. */
+    typeLabel: string
+    /** The plugin declares it now (else only its places are shown: to stop and to empty, not to choose). */
+    declared: boolean
+    /** The approved destination, or null. */
+    current: SheetDestinationView | null
+    /** Ended destinations whose tab still holds rows to empty. */
+    left: SheetDestinationView[]
+  }>
+}
