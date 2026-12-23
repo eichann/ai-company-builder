@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { linkMeetingBundle } from '../features/tasks/api'
 import { BundleField } from '../features/tasks/components/BundleField'
+import { useMeetingLinkConfirm } from './useMeetingLinkConfirm'
 import { useMeetingQuestion } from './useMeetingQuestion'
 
 export function MeetingQuestion({ companyId, meetingId, word, onAnswered }: {
@@ -11,18 +12,21 @@ export function MeetingQuestion({ companyId, meetingId, word, onAnswered }: {
   onAnswered: (title: string | null) => void
 }) {
   const [linked, setLinked] = useState<string | null>(null)
+  const confirm = useMeetingLinkConfirm(companyId)
   const done = (b: { title: string }) => { setLinked(b.title); onAnswered(b.title) }
   const question = useMeetingQuestion({ companyId, meetingId, word, onLinked: done, onDeclined: () => onAnswered(null) })
   if (linked !== null) return <p role="status" className="text-small text-success-text">「{linked}」につなぎました</p>
   if (!question) return null
-  return (
+  return <>
     <BundleField companyId={companyId} bundle={null} word={word} canSet busy={false} question={question}
       onSet={async b => {
+        if (!await confirm.agreed(b, word)) return null
         const r = await linkMeetingBundle(companyId, meetingId, b.id, { onlyWhileUnlinked: true })
         if (!r.success) return r.error
         done(b)
         return null
       }}
       onRemove={async () => null} />
-  )
+    {confirm.dialog}
+  </>
 }
