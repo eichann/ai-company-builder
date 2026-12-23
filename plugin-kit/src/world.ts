@@ -366,7 +366,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const use = own(manifest.uses?.operations, operation)
     if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
     // Where it may be called from (the core's run checks `via`: plugin-operation-checks.ts); a read operation is not told apart here.
-    if (!reaches(use, callOf(actor))) return refuse('forbidden', 'この操作はここからはできません。本体の画面から行ってください', 'NOT_VIA')
+    // An AI not of the consultation is a step's run here, as in `act` (the sample has no run ids of its own).
+    if (!reaches(use, callOf({ ...actor, runId: actor.kind === 'ai' && !actor.consult ? 'kit-run' : null }))) return refuse('forbidden', 'この操作はここからはできません。本体の画面から行ってください', 'NOT_VIA')
     const row = rows.get(recordId)
     if (!row) return refuse('not-found', '記録が見つかりません', 'RECORD_NOT_FOUND')
     if (!use.who.some(w => holdersOf(w, row.rec, data).includes(member.userId))) return refuse('forbidden', 'この操作をする権限がありません', 'NOT_ALLOWED')
