@@ -635,6 +635,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
     // 「自動の仕事」's 準備の答え (PR 4): the business plugins' triggered steps; bound late (built below).
     automationSteps: companyId => pluginsLane.pluginSteps.stepJobs.automationSteps(companyId),
+    // …and the AI's emergency stop of the person each job runs as (the run's claim asks the same: ai-runs.ts).
+    aiStops: member => agentStops.policyFor(member),
   })
   const works = createWorkService({
     ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,

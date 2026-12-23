@@ -131,6 +131,7 @@ export const REFERENCE_MEANINGS = {
     need: 'その時に要る欄と値。入っていればよいなら { filled: true }',
     say: '断られた人が読む文。どうすればよいかを書く',
     ok_by: 'when に入れる書き込みに、だれの OK が要るか。role:<このプラグインの役割>・dept_manager・admin。書いたら need は省ける',
+    skippable: 'OK を省いてよい一番外の範囲（ok_by と一緒に）。up_to に数・日付の欄は { lte: 値 }、選ぶ欄は { in: [...] }、per_day に1日の最多。OK を出す人がこの中で範囲を決めた時だけ省ける。up_to の欄を変える書き込みにも OK が要る',
   },
   field: {
     label: '画面に出す名前',

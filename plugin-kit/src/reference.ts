@@ -76,7 +76,7 @@ export const EXAMPLE_TYPE: Doc = {
     bundle: { label: 'まとまり', interface: 'bundle', cardinality: 'one' },
     files: { label: '資料', target: 'file', cardinality: 'many' },
   },
-  rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本', ok_by: 'admin' } },
+  rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本', ok_by: 'admin', skippable: { up_to: { counterpart_kind: { in: ['company'] } }, per_day: 5 } } },
   create_who: ['admin', 'ai'],
   unique: { one_domain: { fields: ['counterpart_kind', 'domain'], say: '見本' } },
   states: ['open', 'drafting', 'done'], state_labels: { open: '受けた' }, initial: 'open', final: ['done'],
