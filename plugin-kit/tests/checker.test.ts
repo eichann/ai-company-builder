@@ -312,6 +312,19 @@ test('procedure-tool and waiting-states: a version folder is checked for them to
   assert.equal(warnings(r.findings, 'prior-on-action').length, 1, JSON.stringify(r.findings))
 })
 
+test('sheet-words: a choice copied into a company spreadsheet whose word is another option\'s word or value', () => {
+  const sheet: [RegExp, string] = [/$/, '\nsheets:\n  forecast: { label: 係数表, type: deal, fields: [confidence] }\n']
+  const of = (labels: string, withSheet = true) => variant({ ...(withSheet ? { 'plugin.yaml': [sheet] } : {}), 'types/deal.md': [[/(confidence: \{[^\n]*option_labels: \{)[^}]*/, `$1 ${labels} `]] })
+  assert.deepEqual(warnings(of('a: 高, b: 中, c: 低').findings, 'sheet-words'), [])
+  const twice = of('a: 高, b: 高, c: 低')
+  assert.deepEqual(warnings(twice.findings, 'sheet-words').map(f => f.where), ['types/deal.md: fields.confidence'])
+  assert.match(warnings(twice.findings, 'sheet-words')[0].message, /「a」と「b」/)
+  assert.deepEqual(errors(twice.findings, 'package'), [])
+  assert.match(warnings(of('a: b, b: 中, c: 低').findings, 'sheet-words')[0].message, /「a」と「b」/)
+  // Not copied into a sheet: nothing to tell apart.
+  assert.deepEqual(warnings(of('a: 高, b: 高, c: 低', false).findings, 'sheet-words'), [])
+})
+
 test('open-create: a field or a first state only a role may give later, which anyone may give when making the record', () => {
   const role: [string, string] = ['who: [assignee], args: { confidence: choice }', 'who: [role:sales_manager, dept_manager], args: { confidence: choice }']
   const at = (r: { findings: Finding[] }) => warnings(r.findings, 'open-create').map(f => f.where)

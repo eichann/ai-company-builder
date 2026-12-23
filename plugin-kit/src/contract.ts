@@ -30,6 +30,7 @@ export { computeInputOf, computeInputProblem, computeAnswerProblem, runTable, CO
 export type { PluginCompute, ComputeInput, ComputeRows, ComputeRow } from '../../shared/core/plugin-compute-declaration'
 export { runCompute, functionExpression, COMPUTE_ENGINE_LIMITS } from '../../shared/core/plugin-compute-run'
 export type { ComputeEngine, ComputeEngineResult, ComputeRun } from '../../shared/core/plugin-compute-run'
+export { sheetCell } from '../../shared/core/plugin-sheets-declaration'
 export { compareTypeDefinitions } from '../../shared/core/record-types'
 export type { TypeDefinition, ActionDef, ActionVia, FieldDef, FieldKind } from '../../shared/core/record-types'
 export { loosenedRules, offeringOnly, okByLabel, okNeededBy, ruleRefusal, rulesBrokenBy, rulesUnmetBy, shownRulesOnly, unmetRules } from '../../shared/core/type-rules'

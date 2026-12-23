@@ -78,11 +78,18 @@ export function sheetCopyActorOf(entry: Pick<LedgerEntry, 'actorKind' | 'actorId
   }
 }
 
-export interface DeclaredSheet {
+/** A sheet as a plugin's package declares it. */
+export interface PackageSheet {
   pluginId: string
   name: string
   sheet: PluginSheet
+  /** The package's type: the sheet's shape and headings, which an approval is bound to. */
   def: TypeDefinition
+}
+/** One records are copied for now, in the company's words. */
+export interface DeclaredSheet extends PackageSheet {
+  /** The same type with the company's own choices and their words in force now: what a cell says. */
+  words: TypeDefinition
 }
 
 export interface SheetCopyDeps {
@@ -103,7 +110,7 @@ export interface SheetCopyDeps {
   /** The member keeps the company's destinations now (owner or admin): whose permission the sweep empties rows with. */
   keepsSheets(companyId: string, userId: string): boolean
   /** A business plugin installed in the company: its declared sheets and whether it is on; null when it is not installed. */
-  pluginSheets(companyId: string, pluginId: string): { enabled: boolean; sheets: DeclaredSheet[] } | null
+  pluginSheets(companyId: string, pluginId: string): { enabled: boolean; sheets: PackageSheet[] } | null
 }
 
 /** Records looked at per destination and sweep (from where the last sweep stopped), and rows emptied at most (the rest the next time). */
@@ -237,10 +244,10 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     return next
   }
 
-  /** The record's row now: its version and cells (key, title, declared fields), or null when it is gone. */
-  function rowOf(companyId: string, recordId: string, sheet: PluginSheet): { version: number; cells: SheetCell[] } | null {
+  /** The record's row now: its version and cells (key, title, declared fields in the words in force), or null when it is gone. */
+  function rowOf(companyId: string, recordId: string, d: Pick<DeclaredSheet, 'sheet' | 'words'>): { version: number; cells: SheetCell[] } | null {
     const r = deps.recordNow(companyId, recordId)
-    return r ? { version: r.version, cells: [{ text: recordId }, { text: r.title }, ...sheet.fields.map(f => sheetCell(r.fields[f]))] } : null
+    return r ? { version: r.version, cells: [{ text: recordId }, { text: r.title }, ...d.sheet.fields.map(f => sheetCell(r.fields[f], d.words.fields[f]))] } : null
   }
 
   async function copyInto(companyId: string, recordId: string, actor: SheetCopyActor, cause: string, d: DeclaredSheet, version: number | null): Promise<SheetCopyResult | null> {
@@ -271,9 +278,13 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       if (!repo.insertCopy(copy)) return out('refused', 'waiting-check')
     }
     const id = copy.id
-    /** The record's row is still what was read (its version and every cell, the title included: it changes apart). */
+    /** The declaration as it is now: a copy waits in line and for the outside, and the company's words may change meanwhile. */
+    const declaredNow = () => deps.sheetsFor(companyId, d.sheet.type).find(x => x.pluginId === d.pluginId && x.name === d.name)
+    /** The record's row as it is now, in the words in force now. */
+    const rowNow = () => { const x = declaredNow(); return x ? rowOf(companyId, recordId, x) : null }
+    /** The record's row is still what was read (its version and every cell: the title and a choice's word change apart). */
     const sameAsNow = (want: { version: number; cells: SheetCell[] }) => {
-      const fresh = rowOf(companyId, recordId, d.sheet)
+      const fresh = rowNow()
       return !!fresh && fresh.version === want.version && JSON.stringify(fresh.cells) === JSON.stringify(want.cells)
     }
     const refuse = (reason: SheetCopyReason): SheetCopyResult => {
@@ -293,7 +304,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     /** What must hold for this copy, asked before reading outside and again right before the write leaves. */
     const holds = (): SheetCopyReason | null => {
       // The plugin is still on with this declaration (turned off or changed while the copy waited outside: not sent).
-      const now = deps.sheetsFor(companyId, d.sheet.type).find(x => x.pluginId === d.pluginId && x.name === d.name)
+      const now = declaredNow()
       if (!now) return 'plugin-off'
       if (sheetShape(now.sheet, now.def) !== destination.shape || sheetShape(d.sheet, d.def) !== destination.shape) return 'shape-changed'
       if (!deps.everyoneReads(companyId, recordId)) return 'narrow-record'
@@ -340,7 +351,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (at.length > 1) return refuse('two-rows')
     if (clearing) return clearRow(at[0] ?? null)
 
-    const want = rowOf(companyId, recordId, d.sheet)
+    const want = rowNow()
     if (!want) return refuse('not-readable')
     // Only the change it follows: a later one (someone else's, or one seen outside) is not sent with this actor's permission.
     if (version !== null && want.version !== version) return refuse('superseded')
@@ -355,7 +366,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (again) return refuse(again)
     if (!sameAsNow(want)) return refuse('changed-before-send')
     if (at.length === 1 && sameRow(rows[at[0]], want.cells)) {
-      repo.moveCopy(id, 'pending', { state: 'unchanged', recordVersion: want.version, rowNumber: at[0], settledAt: now() })
+      repo.moveCopy(id, 'pending', { state: 'unchanged', recordVersion: want.version, rowNumber: at[0], written: JSON.stringify(want.cells), settledAt: now() })
       return out('unchanged', null)
     }
     // The row is addressed by its place as read above: the spreadsheet has no conditional write. Someone sorting ACB's
@@ -451,8 +462,10 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   /**
    * Where the record's newest version stands in each of the plugin's approved spreadsheets, read from the control records
    * alone (no call leaves): for the screen's 「係数表に未反映」 (owner decision 12/23 ①: an import's change is not copied;
-   * the next change a person or their AI makes copies it). Nothing is said of a record not every member reads (never
-   * copied, by design), and no value, row or copier is told.
+   * the next change a person or their AI makes copies it). A row whose cells would read otherwise now (a choice's word
+   * changed by a new version of the plugin or by the company, a title seen outside), or whose cells are not known, is
+   * behind too: the next copy rewrites it. Nothing is said of a record not every member reads (never copied, by design),
+   * and no value, row or copier is told.
    */
   function statusOf(companyId: string, pluginId: string, recordId: string): Array<{ label: string; status: SheetCopyStatus }> {
     const record = deps.recordNow(companyId, recordId)
@@ -467,8 +480,13 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       // The open copy is read for this sheet itself (at most one per record): never lost among other sheets' copies.
       const open = repo.openCopy(destination.id, recordId)
       const mine = copies.filter(c => c.destinationId === destination.id)
-      const status: SheetCopyStatus = (open && STILL_OPEN[open.state]) ?? (mine.some(c => (c.state === 'applied' || c.state === 'unchanged' || c.state === 'checked')
-        && c.reason !== 'cleared' && (c.recordVersion ?? -1) >= record.version) ? 'copied' : 'behind')
+      const cellsNow = JSON.stringify(rowOf(companyId, recordId, d)?.cells)
+      // Newest first. The version is the last settled copy's; what the row says is known from the newest one that kept its
+      // cells (one that found the row already right did not, before 12/23), or that emptied it.
+      const settled = mine.filter(c => c.state === 'applied' || c.state === 'unchanged' || c.state === 'checked')
+      const says = settled.find(c => c.written !== null || c.reason === 'cleared')
+      const upToDate = !!says && says.reason !== 'cleared' && says.written === cellsNow && (settled[0].recordVersion ?? -1) >= record.version
+      const status: SheetCopyStatus = (open && STILL_OPEN[open.state]) ?? (upToDate ? 'copied' : 'behind')
       return [{ label: d.sheet.label, status }]
     })
   }
@@ -737,7 +755,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   const adminNow = (member: SheetAdmin) => deps.keepsSheets(member.companyId, member.userId)
 
   /** The installed business plugin's declared sheet, for an admin; a refusal otherwise (choosing and checking a file only). */
-  function adminSheet(member: SheetAdmin, pluginId: string, sheet: string | null): Outcome<{ enabled: boolean; sheets: DeclaredSheet[]; d: DeclaredSheet | null }> {
+  function adminSheet(member: SheetAdmin, pluginId: string, sheet: string | null): Outcome<{ enabled: boolean; sheets: PackageSheet[]; d: PackageSheet | null }> {
     // An owner or an admin as the company holds them now (not as the session said when it began).
     if (!deps.keepsSheets(member.companyId, member.userId)) return refuse('forbidden', SHEETS_FORBIDDEN)
     const found = typeof pluginId === 'string' && pluginId.length <= 40 ? deps.pluginSheets(member.companyId, pluginId) : null

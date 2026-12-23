@@ -29,6 +29,10 @@ const DEF = {
   },
 } as unknown as TypeDefinition
 const HEADER = sheetColumns(SHEET, DEF)
+/** The type with words for its choices. */
+const worded = (optionLabels: Record<string, string>) => ({ ...DEF, fields: { ...DEF.fields, confidence: { ...DEF.fields.confidence, optionLabels } } }) as TypeDefinition
+/** The company's words in force; the package's type (DEF, the approval's shape) stays. */
+let words: TypeDefinition
 
 let conn: Database.Database
 let source: CompanyDataSource
@@ -123,6 +127,7 @@ beforeEach(() => {
   initDatabase(conn)
   conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'u-admin', TS, TS)
   source = sqliteCompanyData(conn)
+  words = DEF
   tab = { rows: [] }
   verdict = 'company'
   calls = { audience: 0, read: 0, write: 0 }
@@ -152,7 +157,7 @@ beforeEach(() => {
     cells: fakeCells(),
     clock: { now: () => new Date(clockMs).toISOString(), nowMs: () => clockMs },
     ids: { newId: () => crypto.randomUUID(), newToken: () => crypto.randomUUID() },
-    sheetsFor: (_co, type) => (type === 'deal' && pluginOn ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF }] : []),
+    sheetsFor: (_co, type) => (type === 'deal' && pluginOn ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF, words }] : []),
     recordNow: () => (record ? { ...record, fields: { ...record.fields } } : null),
     everyoneReads: () => everyone,
     actorReads: () => actorReads,
@@ -198,6 +203,46 @@ describe('copying a record into ACB\'s own tab', () => {
     record!.fields = { confidence: 'B' }
     await copy()
     expect(tab!.rows[1]).toEqual(['rec-1', '架空商事の研修', 'B', ''])
+  })
+
+  it('a choice is copied in its shown word; a row copied before in the code, or in a word changed since, is rewritten by the next copy in the same place', async () => {
+    approve()
+    tab!.rows = [HEADER, ['rec-9', '他の案件', 'A', 5], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    words = worded({ B: '中' })
+    expect((await copy())[0].state).toBe('applied')
+    expect(tab!.rows).toEqual([HEADER, ['rec-9', '他の案件', 'A', 5], ['rec-1', '架空商事の研修', '中', 1200000]])
+    // The word changes (a new version of the plugin, or the company's own): the approval stays (the same choice, said otherwise).
+    words = worded({ B: '五分' })
+    expect(service.statusOf(CO, 'sales', 'rec-1')).toEqual([{ label: '係数表', status: 'behind' }])
+    expect((await copy())[0].state).toBe('applied')
+    expect(tab!.rows[2]).toEqual(['rec-1', '架空商事の研修', '五分', 1200000])
+    expect(service.statusOf(CO, 'sales', 'rec-1')).toEqual([{ label: '係数表', status: 'copied' }])
+    // Also when the last copy found the row already right (nothing was written).
+    expect((await copy())[0].state).toBe('unchanged')
+    words = worded({ B: '中' })
+    expect(service.statusOf(CO, 'sales', 'rec-1')).toEqual([{ label: '係数表', status: 'behind' }])
+  })
+
+  it('a word changed while the copy waited outside is not sent as it was: refused, and the record shows as behind', async () => {
+    approve()
+    words = worded({ B: '中' })
+    duringAudience = () => { words = worded({ B: '五分' }) }
+    expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'changed-before-send' })
+    expect(calls.write).toBe(0)
+    expect(service.statusOf(CO, 'sales', 'rec-1')).toEqual([{ label: '係数表', status: 'behind' }])
+  })
+
+  it('a word changed while the copy waited in line is written in the word now', async () => {
+    approve()
+    words = worded({ B: '中' })
+    let first = true
+    duringAudience = () => { if (first) { first = false; record!.version = 4 } }
+    const ahead = copy()
+    const waiting = copy()
+    words = worded({ B: '五分' })
+    await ahead
+    expect((await waiting)[0].state).toBe('applied')
+    expect(tab!.rows[1]).toEqual(['rec-1', '架空商事の研修', '五分', 1200000])
   })
 
   it('the same values are not written again (unchanged)', async () => {

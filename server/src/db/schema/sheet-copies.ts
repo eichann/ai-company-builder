@@ -34,7 +34,7 @@ export const sheetCopySchema = `
     -- keeps it pending: the values are read when it is sent); sending = written before the call leaves;
     -- unknown = the answer was lost (never re-sent until a person checks); refused = stopped before anything
     -- left (reason is a code, never a value); checked = an unknown copy a person looked at and settled.
-    -- written holds the cells sent — only here, never in a log (a screen showing it asks the record's read check).
+    -- written holds the cells sent, or found there already (unchanged) — only here, never in a log (a screen showing it asks the record's read check).
     -- At most one open copy (pending, sending, unknown) per destination and record.
     CREATE TABLE IF NOT EXISTS sheet_copies (
       id TEXT PRIMARY KEY,
