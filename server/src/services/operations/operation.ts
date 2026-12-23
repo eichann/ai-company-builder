@@ -145,7 +145,15 @@ export interface RecordHistoryEntry {
   targets: [{ place: 'outside'; label: string; result: WriteResult }, { place: 'acb'; result: WriteResult }]
   undoable: boolean
 }
-export interface RecordHistoryAnswer { entries: RecordHistoryEntry[] }
+/** Where the record's newest version stands in one of the plugin's company spreadsheets (services/sheet-copies.ts `statusOf`). */
+export interface RecordSheetStatus {
+  /** The sheet's own label (係数表). */
+  label: string
+  /** copied: its newest version is there; behind: not yet (an import, or a copy that did not go); on-its-way; unsure: a copy's answer was lost. */
+  status: 'copied' | 'behind' | 'on-its-way' | 'unsure'
+}
+/** `sheets` came after released apps read this answer: optional, so they read it as before (operations contract). */
+export interface RecordHistoryAnswer { entries: RecordHistoryEntry[]; sheets?: RecordSheetStatus[] }
 export interface ChangesAnswer {
   changed: Array<{ id: string; type: string; version: number }>
   /** Where the next call starts (opaque: pass it back as given); the same when nothing changed. */

@@ -1195,6 +1195,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       undoLast: (m, pluginId, operationId, last) => pluginOperations.undo(m, pluginId, operationId, {}, last),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
+      sheetStatus: (companyId, pluginId, recordId) => sheetCopies.statusOf(companyId, pluginId, recordId),
       shownEntries: (m, recordId) => {
         const h = recordEngine.history(m, recordId)
         return h.ok ? new Map(h.value.entries.map(e => [e.version, {
