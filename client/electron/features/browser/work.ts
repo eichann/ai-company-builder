@@ -909,7 +909,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (earlier) return stoppedBefore(earlier)
       }
       if (decision) decision.used = true
-      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: input.values ?? [], ...(decided ? { decided: [decided] } : {}) }
+      // A value's label names a field, it is never typed: told to the operator with the files hidden like the request (Codex
+      // review of #1629). The promise keeps the labels as said (a Skill's field binds by its label).
+      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ label: hide(v.label), value: v.value })), ...(decided ? { decided: [decided] } : {}) }
       // The consultation AI's request is withheld only when the Skill's steps are what the operator works from: a Skill with
       // no steps here (none in it, or a company without the company folder) keeps the request, as before (Codex review).
       const skillRun = steps !== null
@@ -982,7 +984,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const digest = (v: string) => `hmac:${createHmac('sha256', runKey).update(v.normalize('NFC'), 'utf8').digest('hex')}`
       const built = buildBrowserRunPromise({
         // A plan exists only from a preview, which runs only for a run with a card: a pre-approved run promises nothing read.
-        frames: workFrames(run.frames), person: person.values, preview: plan ? plan.values : null, decisions: decided ? ['proceed'] : [], digest,
+        frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? plan.values : null, decisions: decided ? ['proceed'] : [], digest,
       })
       let promised: BrowserRunPromiseInput | null = null
       /** When the work's operator run stops operating (its deadline, set once it started). */

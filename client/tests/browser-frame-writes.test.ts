@@ -2676,6 +2676,10 @@ test('a value naming a private folder goes when the person\'s own words this tur
     const files = runFiles({}, { [at]: ['営業/取引先A'] })
     return workWorld({ files: [at], attachments: files.make, answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }), ...o })
   }
+  // A value's label is told to the operator with the folder hidden (it names a field; never typed).
+  const label = world({ ownWords: { kind: 'own-words', texts: ['取引先A'] } })
+  await label.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: [{ label: '取引先Aの件名', value: '請求書' }] })
+  assert.equal(JSON.stringify(label.w.materials).includes('取引先A'), false, JSON.stringify(label.w.materials[0]))
   // Their own words hold the name: no question.
   const own = world({ ownWords: { kind: 'own-words', texts: ['取引先A に請求書を送って'] }, askPerson: () => ({ cancelled: 'cancelled' }) })
   await own.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: [at], values: value })
