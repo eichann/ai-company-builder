@@ -144,6 +144,7 @@ export function createBrowserFlowService(deps: BrowserFlowDeps) {
       const wiring = f.parsed && now.every(n => n?.child) ? browserFlowChildProblem(f.parsed, now.map(n => n!.child!)) : null
       const problem = f.problem ?? (now.some(n => n === null) ? W.stepNotApproved : wiring ? BROWSER_FLOW_CHILD_PROBLEM_WORDS[wiring] : null)
       const approved = latest !== null && latest.revokedAt === null && latest.flowHash === f.hash && await pinsNow(member, latest.children)
+        && stillInForce(member, latest.flowPath, latest.seq)
       return ok({ flow: f.path, flowHash: f.hash, steps, problem, approved, approvedAt: approved ? latest.approvedAt : null })
     },
 

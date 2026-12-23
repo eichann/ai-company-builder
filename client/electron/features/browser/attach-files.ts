@@ -54,8 +54,19 @@ export async function isStandIn(file: string, root: string): Promise<string | nu
   }
 }
 
+/** Whether `dir` is a private folder's own copy (its `.git` config names a private folder repository as a remote). */
+export function isPrivateCopy(dir: string): boolean {
+  try {
+    const config = fs.readFileSync(path.join(dir, '.git', 'config'), 'utf8')
+    return config.split('\n').some(line => /^\s*url\s*=\s*\S*\/scopes\/[^/\s]+\.git\s*$/.test(line))
+  } catch {
+    return false
+  }
+}
+
 /** A file read for the run, with the stand-in the window puts into the page. */
-export interface PreparedAttach { file: AttachedFile; standIn: string }
+/** `privateFolders`: the private folders holding it (company paths), whose names the operator is not told either. */
+export interface PreparedAttach { file: AttachedFile; standIn: string; privateFolders: readonly string[] }
 
 export interface RunAttachments {
   /** Reads `companyPath` (a company path, `/`-separated) once and makes its stand-in; counts toward the run's limit. */
@@ -117,21 +128,30 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
       const k = pathKey(p.path)
       if ((key === k || key.startsWith(`${k}/`)) && (!best || k.length > pathKey(best.path).length)) best = p
     }
-    const clone = deepestOwnCopy(folder)
-    if (clone !== null && !privates.some(p => pathKey(p.path) === pathKey(clone))) return 'not-listed'
+    const copy = deepestPrivateCopy(folder)
+    if (copy !== null && !privates.some(p => pathKey(p.path) === pathKey(copy))) return 'not-listed'
     if (!best) return undefined
     return typeof best.viewerCount === 'number' && Number.isSafeInteger(best.viewerCount) && best.viewerCount > 0 ? best.viewerCount : 'some'
   }
 
-  /** The deepest folder on the way to `folder` (itself included) that is a private folder's own copy (has its own `.git`). */
-  function deepestOwnCopy(folder: string): string | null {
+  /**
+   * The deepest folder on the way to `folder` (itself included) that is a private folder's own copy: its own `.git` whose
+   * origin is one of the server's private folder repositories (`…/scopes/<id>.git`, server services/private-folders.ts).
+   * A folder with a `.git` of something else (a member's own project) is not one.
+   */
+  function deepestPrivateCopy(folder: string): string | null {
     if (folder === '') return null
     const segs = folder.split('/')
     for (let i = segs.length; i > 0; i--) {
-      const at = segs.slice(0, i).join('/')
-      if (fs.existsSync(path.join(deps.companyRoot, ...segs.slice(0, i), '.git'))) return at
+      if (isPrivateCopy(path.join(deps.companyRoot, ...segs.slice(0, i)))) return segs.slice(0, i).join('/')
     }
     return null
+  }
+
+  /** The private folders holding `folder` (company paths, as the server listed them). */
+  function privateFoldersOf(folder: string): string[] {
+    const key = pathKey(folder)
+    return (privates ?? []).filter(p => key === pathKey(p.path) || key.startsWith(`${pathKey(p.path)}/`)).map(p => p.path)
   }
 
   async function prepareNow(companyPath: string): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }> {
@@ -149,7 +169,7 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
     const standIn = path.join(own, standInName(file.name))
     const handle = await fs.promises.open(standIn, 'wx', 0o600)
     try { await handle.truncate(file.bytes.length) } finally { await handle.close() }
-    return { ok: true, prepared: { file, standIn } }
+    return { ok: true, prepared: { file, standIn, privateFolders: privateFoldersOf(read1.folder) } }
   }
 
   /** One preparation at a time (the run's count and its one folder are this object's only state; Codex review). */

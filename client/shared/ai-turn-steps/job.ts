@@ -11,7 +11,7 @@
 import type { OUTSIDE_WORK_RUN_STEP } from '../../../shared/core/ai-runs'
 import { JOB_START_LINE } from '../automatic-start'
 import {
-  JOB_PC_STEP, JOB_SET_CHECK_KIND, JOB_STEP_CHECK_KIND, jobStepRouteAllowed, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, OCCURRENCE_ID_RE, jobDeliveryFileId, jobDeliveryHowTo, jobDeliveryTools, jobDeliveryUpdateHowTo, jobRunRouteAllowed, parseJobAcceptedPlace, parseJobDefinition,
+  JOB_PC_STEP, JOB_SET_CHECK_KIND, JOB_STEP_CHECK_KIND, JOB_STEP_EVENT_LOCK, jobStepRouteAllowed, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, OCCURRENCE_ID_RE, jobDeliveryFileId, jobDeliveryHowTo, jobDeliveryTools, jobDeliveryUpdateHowTo, jobRunRouteAllowed, parseJobAcceptedPlace, parseJobDefinition,
   type JobCheck, type JobDeliveryPlace, type JobGrant, type JobProcedure, type JobStepRun,
 } from '../../../shared/core/jobs'
 import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
@@ -86,10 +86,26 @@ export type QueuedJobStep = JobStepRun & { version: string; file: string }
 /** A plugin step's frame (schema 7): only the check, the run and the grant come from the server (the one parser's pairing). */
 const STEP_FRAME = { schema: 7, trigger: { every: 'day', at: '09:00', businessDaysOnly: false } } as const
 
-/** A timed plugin step's turn, checked by the one parser (schema 7); null: not one this app runs. */
-function parseStepTurn(t: Record<string, unknown>): Pick<QueuedJobTurn, 'check' | 'step' | 'grant'> | null {
-  // Nothing of another kind of turn rides on a step's (an event, a set watch, a place outside, meetings, the cloud).
-  if ((t.kind !== undefined && t.kind !== 'time') || (t.source !== undefined && t.source !== null) || t.procedure !== undefined) return null
+/**
+ * What this app names beside a plugin step's turn (the list's `?checks=` and the claim's `checks`) when it runs them: the step's
+ * check, and the lock of a step started by a meeting's minutes (`JOB_STEP_EVENT_LOCK`) — this app reads that turn (its meeting and
+ * record, `parseStepTurn`) and says both in its first message. One list for the list and the claim.
+ */
+export const JOB_STEP_APP_CHECKS: readonly string[] = [JOB_STEP_CHECK_KIND, JOB_STEP_EVENT_LOCK]
+
+/**
+ * A plugin step's turn, checked by the one parser (schema 7); null: not one this app runs. A timed one carries no source; one
+ * started by a meeting's minutes (2c, `kind: 'event'`) names both the record it is about and the meeting (the one meeting whose
+ * minutes its run may read: the server checks it at every call) — never one without the other.
+ */
+function parseStepTurn(t: Record<string, unknown>): Pick<QueuedJobTurn, 'check' | 'step' | 'grant' | 'kind' | 'source'> | null {
+  // Nothing of another kind of turn rides on a step's (a set watch, a Skill's procedure, a place outside, meetings, the cloud).
+  if ((t.kind !== undefined && t.kind !== 'time' && t.kind !== 'event') || t.procedure !== undefined) return null
+  const event = t.kind === 'event'
+  const source = (typeof t.source === 'object' && t.source !== null ? t.source : null) as Record<string, unknown> | null
+  if (!event && t.source !== undefined && t.source !== null) return null
+  if (event && (!source || !str(source.recordId, 80) || !RECORD_ID.test(source.recordId)
+    || !str(source.meetingId, 80) || !RECORD_ID.test(source.meetingId) || source.meetingId === source.recordId)) return null
   if (t.deliverTo !== undefined || t.meetings !== undefined || t.cloudContinue !== undefined || t.madeBefore !== undefined) return null
   const s = (typeof t.step === 'object' && t.step !== null ? t.step : null) as Record<string, unknown> | null
   if (!s || typeof s.version !== 'string' || !PLUGIN_VERSION_RE.test(s.version) || typeof s.file !== 'string' || !STEP_FILE_RE.test(s.file)) return null
@@ -99,7 +115,10 @@ function parseStepTurn(t: Record<string, unknown>): Pick<QueuedJobTurn, 'check' 
     missed: { policy: 'latest_only', expiresAfterMinutes: 60 }, grant: t.grant,
   })
   if (!parsed.ok || parsed.definition.run.kind !== 'plugin_step' || parsed.definition.run.procedure.source !== 'plugin') return null
-  return { check: parsed.definition.check, step: { ...parsed.definition.run, version, file }, grant: parsed.definition.grant }
+  return {
+    check: parsed.definition.check, step: { ...parsed.definition.run, version, file }, grant: parsed.definition.grant,
+    ...(event && source ? { kind: 'event' as const, source: { recordId: source.recordId as string, meetingId: source.meetingId as string } } : {}),
+  }
 }
 
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
@@ -298,8 +317,10 @@ const JOB_STEP_RECORD_TOOLS: ReadonlyArray<{ name: string; route: string }> = [
  * `actions` (`<type>__<action>`), a decision when it creates one. No plugin operation, no file or web tool (no place to
  * write, nothing outside), and `job_report` to end it.
  */
-export function jobStepToolAccess(step: Pick<JobStepRun, 'tools' | 'actions' | 'creates'>): JobToolAccess {
+export function jobStepToolAccess(step: Pick<JobStepRun, 'tools' | 'actions' | 'creates'>, source?: QueuedJobTurn['source']): JobToolAccess {
   const routed = new Set(JOB_STEP_RECORD_TOOLS.filter(t => jobStepRouteAllowed(step, t.route)).map(t => t.name))
+  // A step started by a meeting's minutes: that one meeting's minutes too (the server lets only that meeting through, §15-5).
+  if (source?.meetingId) routed.add('minutes_read')
   const createTypes = step.creates.filter(t => !SERVICE_OWNED_TYPES.includes(t) && stepRunMayWrite(step, { kind: 'create', type: t }))
   if (jobStepRouteAllowed(step, 'POST /item') && createTypes.length > 0) routed.add('records_create')
   if (jobStepRouteAllowed(step, 'POST /decisions') && stepRunMayWrite(step, { kind: 'create', type: 'decision' })) routed.add('decisions_record')
@@ -421,13 +442,22 @@ export function jobFirstMessage(input: { name: string; found: JobFound; procedur
  * what it may write, and how it ends — `job_report` closes the occurrence; it makes no やること of its own (what the step makes
  * is made through its tools, within what it declares).
  */
-export function jobStepFirstMessage(input: { name: string; procedure: string; step: Pick<JobStepRun, 'tools' | 'creates' | 'actions'>; deadline: string }): string {
-  const { step } = input
+export function jobStepFirstMessage(input: { name: string; procedure: string; step: Pick<JobStepRun, 'tools' | 'creates' | 'actions'>; deadline: string; source?: QueuedJobTurn['source'] }): string {
+  const { step, source } = input
+  // A step started by a meeting's minutes (2c): the meeting and the one record it is about — what the lock promises to say.
+  const trigger = source?.meetingId ? [
+    `きっかけ：会議（${source.meetingId}）の議事録ができました。この会議の記録（${source.recordId}）について進めてください。`,
+    'この会議の議事録は minutes_read で読めます（読めるのはこの会議の議事録だけです）。',
+    ...(jobStepRouteAllowed(step, 'GET /item/:recordId') ? ['その記録の中身は records_get で読めます。'] : []),
+    '途中でその記録が閉じられたり、会議につながる記録が変わったりしたときは、この仕事は止められます。',
+    '',
+  ] : []
   return [
     JOB_START_LINE,
     '',
     `自動の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
     '',
+    ...trigger,
     '手順書（業務プラグインの手順）:',
     '-----',
     input.procedure.trim(),

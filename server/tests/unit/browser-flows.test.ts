@@ -181,6 +181,10 @@ describe('a flow\'s approval: over exactly its steps\' Skill approvals (B2a)', (
     value(await approveFlow())
     duringRead = () => { duringRead = null; value(flows.revoke(owner, { flow: FLOW })) }
     expect(code(await flows.inForce(alice, FLOW))).toBe('BROWSER_FLOW_NOT_APPROVED')
+    // The page too: never 「承認済み」 for an approval revoked while it was read.
+    value(await approveFlow())
+    duringRead = () => { duringRead = null; value(flows.revoke(owner, { flow: FLOW })) }
+    expect(value(await flows.view(owner, FLOW)).approved).toBe(false)
   })
 
   it('a flow file over 4 KB as text is refused plainly (never a failed write)', async () => {

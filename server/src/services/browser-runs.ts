@@ -67,7 +67,7 @@ export interface BrowserRunDeps {
    * ended run's write may still be on its
    * way, or null. Absent: no frames service (tests of ④).
    */
-  frameRunOn?: (companyId: string, host: string) => { runId: string; userId: string; source: string; state: string; endsAt: number } | 'busy' | null
+  frameRunOn?: (companyId: string, host: string) => { runId: string; userId: string; source: string; draft?: boolean; state: string; endsAt: number } | 'busy' | null
 }
 
 export const BROWSER_OPERATOR_RUN_WORDS = {

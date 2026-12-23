@@ -449,7 +449,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const browserBlockedHosts = agentBrowser.blockedHosts
   // Writes within frames (agent-browser.md "Writes within frames"): the frames from an approved Skill or the card's plan.
   const browserFrames = createBrowserFrameService({
-    ...shared, monotonic: systemMonotonicClock, tokenDigest: sha256TokenDigest, skills: browserSkills, devices: browserDevices.gate, siteGrants: browserSiteGrants,
+    ...shared, monotonic: systemMonotonicClock, tokenDigest: sha256TokenDigest, skills: browserSkills, drafts: browserSkillDrafts, devices: browserDevices.gate, siteGrants: browserSiteGrants,
     browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
     // One lock per company × domain across both kinds of run (step ⑤b); called only after construction.
     operatorRunOn: (companyId, host) => browserRuns.runningOn(companyId, host),

@@ -347,7 +347,8 @@ export function migrateBrowserFrameWriteRefused(conn: Database.Database): boolea
       'DROP TRIGGER IF EXISTS browser_write_ledger_beside_write', 'DROP TRIGGER IF EXISTS browser_frame_refusal_checks_beside',
       'DROP TRIGGER IF EXISTS browser_frame_promises_before_writes',
       // 事前テスト's triggers name this table (migrateBrowserFrameTrials makes them again after this, on every start).
-      'DROP TRIGGER IF EXISTS browser_frame_writes_not_in_trial', 'DROP TRIGGER IF EXISTS browser_frame_trials_at_start'],
+      'DROP TRIGGER IF EXISTS browser_frame_writes_not_in_trial', 'DROP TRIGGER IF EXISTS browser_frame_trials_at_start',
+      'DROP TRIGGER IF EXISTS browser_frame_writes_not_from_draft', 'DROP TRIGGER IF EXISTS browser_frame_run_drafts_at_start'],
     columns: ['company_id', 'run_id', 'seq', 'frame_idx', 'state', 'reason', 'permitted_at', 'permitted_mono_ms', 'permitted_boot', 'settled_at'],
   })
 }
@@ -584,6 +585,18 @@ export function migrateBrowserRequests(conn: Database.Database): void {
  * - `browser_frame_trial_results`: one result per run under test, kept as given (never changed; removed only with its
  *   company). It holds codes, numbers and the card's headings: never a value of the page.
  *
+ * 送らない試し of a Skill **draft** (design 「送らない試しと何サイトもまたぐ」 12-23 §2): the same run under test, its frames
+ * built by the server from the member's own draft (never a company Skill's, never the app's word).
+ *
+ * - `browser_frame_run_drafts`: which draft (and the version read) a run's frames came from — made only at the run's start
+ *   (an `adhoc` run, not ended, no write, no press), before it is put under test, never changed, never removed while its
+ *   run exists. A run from a draft is never anything but under test: it has no write row and no press either way (the
+ *   triggers below), and `browser_frame_trials_at_start` takes an `adhoc` run only when it came from a draft.
+ * - `browser_draft_trial_results`: one result per such run, of exactly the draft version it read, kept as given.
+ *
+ * `browser_frame_trials_at_start`'s body changed with drafts: it is dropped and made again on every start (an older body
+ * would refuse a draft's run under test).
+ *
  * Names `browser_frame_runs`, `browser_frame_writes` and `browser_frame_presses` inside its triggers: called after their
  * migrations. A rebuild of any of those tables (`rebuildTableFor`) must list in its `drop` the triggers here that name it —
  * `browser_frame_trials_at_start` names all three — else SQLite points them at the renamed old table and every later
@@ -598,8 +611,46 @@ export function migrateBrowserFrameTrials(conn: Database.Database): void {
       PRIMARY KEY (company_id, run_id),
       FOREIGN KEY (company_id, run_id) REFERENCES browser_frame_runs(company_id, id) ON DELETE CASCADE
     );
-    CREATE TRIGGER IF NOT EXISTS browser_frame_trials_at_start BEFORE INSERT ON browser_frame_trials
-      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = NEW.company_id AND id = NEW.run_id AND source = 'skill' AND state IN ('waiting', 'open'))
+    CREATE TABLE IF NOT EXISTS browser_frame_run_drafts (
+      company_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      draft_id TEXT NOT NULL CHECK (draft_id GLOB 'bd_*'),
+      draft_version TEXT NOT NULL CHECK (draft_version GLOB 'sha256:*'),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, run_id),
+      FOREIGN KEY (company_id, run_id) REFERENCES browser_frame_runs(company_id, id) ON DELETE CASCADE
+    );
+    CREATE TRIGGER IF NOT EXISTS browser_frame_run_drafts_at_start BEFORE INSERT ON browser_frame_run_drafts
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = NEW.company_id AND id = NEW.run_id AND source = 'adhoc' AND state = 'open')
+        OR EXISTS (SELECT 1 FROM browser_frame_writes WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+        OR EXISTS (SELECT 1 FROM browser_frame_presses WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+        OR EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run comes from a draft only from its start');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_run_drafts_no_update BEFORE UPDATE ON browser_frame_run_drafts
+    BEGIN
+      SELECT RAISE(ABORT, 'a run keeps the draft it came from');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_run_drafts_no_delete BEFORE DELETE ON browser_frame_run_drafts
+      WHEN EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = OLD.company_id AND id = OLD.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run keeps the draft it came from');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_writes_not_from_draft BEFORE INSERT ON browser_frame_writes
+      WHEN EXISTS (SELECT 1 FROM browser_frame_run_drafts WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run from a draft writes nothing');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_frame_presses_not_from_draft BEFORE INSERT ON browser_frame_presses
+      WHEN EXISTS (SELECT 1 FROM browser_frame_run_drafts WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a run from a draft has no press');
+    END;
+    DROP TRIGGER IF EXISTS browser_frame_trials_at_start;
+    CREATE TRIGGER browser_frame_trials_at_start BEFORE INSERT ON browser_frame_trials
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_runs WHERE company_id = NEW.company_id AND id = NEW.run_id AND state IN ('waiting', 'open')
+          AND (source = 'skill' OR (source = 'adhoc' AND EXISTS (SELECT 1 FROM browser_frame_run_drafts WHERE company_id = NEW.company_id AND run_id = NEW.run_id))))
         OR EXISTS (SELECT 1 FROM browser_frame_writes WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
         OR EXISTS (SELECT 1 FROM browser_frame_presses WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
     BEGIN
@@ -652,6 +703,38 @@ export function migrateBrowserFrameTrials(conn: Database.Database): void {
       SELECT RAISE(ABORT, 'a test''s result is kept as given');
     END;
     CREATE TRIGGER IF NOT EXISTS browser_frame_trial_results_no_delete BEFORE DELETE ON browser_frame_trial_results
+      WHEN EXISTS (SELECT 1 FROM companies WHERE id = OLD.company_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'a test''s result is kept as given');
+    END;
+    CREATE TABLE IF NOT EXISTS browser_draft_trial_results (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      device_id TEXT,
+      draft_id TEXT NOT NULL,
+      draft_version TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('would_permit', 'would_ask', 'refused', 'stopped', 'unknown')),
+      code TEXT CHECK (code IS NULL OR (length(code) <= 64 AND code NOT GLOB '*[^A-Za-z0-9_-]*')),
+      frame_idx INTEGER CHECK (frame_idx IS NULL OR frame_idx >= 1),
+      card TEXT,
+      at TEXT NOT NULL,
+      PRIMARY KEY (company_id, run_id),
+      CHECK ((outcome = 'would_permit') = (code IS NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_browser_draft_trial_results_draft ON browser_draft_trial_results(company_id, draft_id, at);
+    CREATE TRIGGER IF NOT EXISTS browser_draft_trial_results_of_trial BEFORE INSERT ON browser_draft_trial_results
+      WHEN NOT EXISTS (SELECT 1 FROM browser_frame_trials WHERE company_id = NEW.company_id AND run_id = NEW.run_id)
+        OR NOT EXISTS (SELECT 1 FROM browser_frame_run_drafts WHERE company_id = NEW.company_id AND run_id = NEW.run_id
+          AND draft_id = NEW.draft_id AND draft_version = NEW.draft_version)
+    BEGIN
+      SELECT RAISE(ABORT, 'a draft''s result is kept only for its run under test, of the version it read');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_draft_trial_results_no_update BEFORE UPDATE ON browser_draft_trial_results
+    BEGIN
+      SELECT RAISE(ABORT, 'a test''s result is kept as given');
+    END;
+    CREATE TRIGGER IF NOT EXISTS browser_draft_trial_results_no_delete BEFORE DELETE ON browser_draft_trial_results
       WHEN EXISTS (SELECT 1 FROM companies WHERE id = OLD.company_id)
     BEGIN
       SELECT RAISE(ABORT, 'a test''s result is kept as given');

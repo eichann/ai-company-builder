@@ -3,7 +3,7 @@
  * company handle (`CompanyData`) — every method limited to that company. The rules (which move is allowed when) are
  * services/browser-frames.ts alone; the table's CHECKs and triggers (db/schema/browser-frames.ts) are the second layer.
  */
-import type { BrowserTrialResult } from '../../shared/core/browser-trial'
+import type { BrowserDraftTrialResult, BrowserTrialResult } from '../../shared/core/browser-trial'
 import type { BrowserRequestPageState, BrowserRequestState } from '../../shared/core/browser-request'
 
 export type FrameRunState = 'waiting' | 'open' | 'locked' | 'ended'
@@ -125,6 +125,7 @@ export interface FramePressRow {
 
 /** A run under test's result as kept (shared/core/browser-trial.ts). */
 export type FrameTrialResultRow = BrowserTrialResult
+export type FrameDraftTrialResultRow = BrowserDraftTrialResult
 
 
 /** One application as one operation (shared/core/browser-request.ts): digests only, never a value. */
@@ -171,6 +172,16 @@ export interface BrowserFrameRepository {
   insertTrialResult(row: FrameTrialResultRow): boolean
   /** The latest results for a Skill (by its path), newest first; `userId`: only that member's. */
   trialResults(skill: string, userId: string | null, limit: number): FrameTrialResultRow[]
+  /** Which draft (and version) a run's frames came from — only at its start, before it is put under test (the trigger). */
+  insertRunDraft(runId: string, draftId: string, draftVersion: string, createdAt: string): void
+  /** The draft a run's frames came from, or null (a Skill's or an ad-hoc plan's run). */
+  runDraft(runId: string): { draftId: string; draftVersion: string } | null
+  /** A draft's run under test: its result, or null while it has none. */
+  draftTrialResult(runId: string): FrameDraftTrialResultRow | null
+  /** Keep a draft's run result (once: false when one is there already). */
+  insertDraftTrialResult(row: FrameDraftTrialResultRow): boolean
+  /** The latest results for one author's draft, newest first. */
+  draftTrialResults(draftId: string, userId: string, limit: number): FrameDraftTrialResultRow[]
   request(id: string): BrowserRequestRow | null
   requestAt(origin: string, capability: string, item: string): BrowserRequestRow | null
   requestsOfOrigin(origin: string): BrowserRequestRow[]

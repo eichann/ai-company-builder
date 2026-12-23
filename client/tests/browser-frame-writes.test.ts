@@ -2406,7 +2406,7 @@ function runFiles(refuse: Record<string, AttachRefusal> = {}) {
     async prepare(p) {
       if (refuse[p]) return { ok: false, why: refuse[p] }
       const file: AttachedFile = { name: p.split('/').pop()!, type: 'application/pdf', bytes: new Uint8Array([1]), sha256: 'a'.repeat(64), folder: '', modified: '2026-12-20T00:00:00.000Z' }
-      return { ok: true, prepared: { file, standIn: `/stand-ins/${p.length}/添付.pdf` } satisfies PreparedAttach }
+      return { ok: true, prepared: { file, standIn: `/stand-ins/${p.length}/添付.pdf`, privateFolders: [] } satisfies PreparedAttach }
     },
     keep(prepared, field) { kept.push(`${field}=${prepared.file.name}`); return () => { kept.push(`undo ${field}`) } },
     approved: () => new Map(),
@@ -2456,12 +2456,26 @@ test('the operator never learns a file\'s name or folder, not even from the requ
     answers: ['{"do":"attach","ref":5,"file":1}', DONE_PLAIN],
     frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
   })
-  await tool.execute({ site: HOST, task: '営業/春の提案書.pdf を添付して、春の提案書.pdf として送る', said: ['春の提案書.pdf 以外は添付しない'], skill: 'coupons', files: ['営業/春の提案書.pdf'] })
+  await tool.execute({
+    site: HOST, task: '営業/春の提案書.pdf を添付して、春の提案書.pdf として送る', said: ['春の提案書.pdf 以外は添付しない'], skill: 'coupons', files: ['営業/春の提案書.pdf'],
+    values: [{ label: '件名', value: '営業/春の提案書.pdf の件' }], items: ['春の提案書.pdf の受付番号'],
+  })
   assert.ok(w.materials.length > 0)
   const told = JSON.stringify(w.materials)
   assert.equal(told.includes('春の提案書'), false, told)
   assert.equal(told.includes('営業/'), false, told)
   assert.match(told, /ファイル1（\.pdf・1 バイト） を添付して、ファイル1（\.pdf・1 バイト） として送る/)
+})
+
+test('a value that is exactly a file\'s name stays as said: it is to be typed into the page, which then learns that name anyway', async () => {
+  const files = runFiles()
+  const { w, tool } = workWorld({
+    files: ['営業/春の提案書.pdf'], attachments: files.make,
+    answers: [DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/春の提案書.pdf'], values: [{ label: 'ファイル名', value: '春の提案書.pdf' }] })
+  assert.match(JSON.stringify(w.materials[0]), /"value":"春の提案書\.pdf"/)
 })
 
 test('a file the window did not keep in its field is let go again, so no write is asked for it (independent review)', async () => {
