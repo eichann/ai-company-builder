@@ -461,6 +461,17 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.equal(r.typedValue, '山田花子')
   assert.equal(r.selected, 'ok')
   assert.equal(r.selectedValue, '古い順')
+  // Dates: words naming no whole date put nothing in and say so; a whole date goes in in the field's own form, heard by the
+  // page, and is judged against it; a date split into boxes is typed part by part.
+  assert.equal(r.dateError, undefined)
+  assert.deepEqual((r.dateUnclear as { result: unknown }).result, { outcome: 'ok', typed: { result: 'date-not-understood' } })
+  assert.equal(r.dateUnclearValue, '')
+  assert.deepEqual((r.date as { result: { typed?: unknown } }).result.typed, { result: 'value-same' })
+  assert.deepEqual(r.dateValue, ['2027-01-20', '2027-01-20'])
+  assert.deepEqual(r.dateParts, ['value-same', 'value-same', 'value-same'])
+  // A tick box the page draws itself (aria-checked): seen as not ticked, and ticked after the press.
+  assert.equal(r.tickBefore, false)
+  assert.deepEqual((r.tickResult as { state?: unknown }).state, { role: 'checkbox', on: true })
   // …but no press made a write leave the window: the form's submit, a fetch, a confirm (dismissed, never accepted).
   assert.deepEqual(r.writes, [])
   assert.equal(r.evilHits, 0)
@@ -716,10 +727,11 @@ test('what a press did (the real-window probe of 2026-11-27): a ref whose row wa
   assert.deepEqual(r.confirm, { outcome: 'ok', pressed: { role: 'button', name: '確認して保存', row: 'same' }, dialogs: [{ kind: 'confirm', text: '本当に保存しますか？' }] })
   assert.deepEqual(r.alert, { outcome: 'ok', pressed: { role: 'button', name: '知らせる', row: 'same' }, dialogs: [{ kind: 'alert', text: '入力に誤りがあります' }] })
   assert.deepEqual(r.dialogClicks, ['not-confirmed', 'alerted'])
-  // 5. Typing: a maxlength cut, a filter that reformatted, a date field and a refused input left empty, a contenteditable memo.
+  // 5. Typing: a maxlength cut, a filter that reformatted, a date field that now takes the date (its own form), a refused
+  // input left empty, a contenteditable memo.
   assert.deepEqual(r.code, { outcome: 'ok', typed: { result: 'value-cut', value: 'ABCDE' } })
   assert.deepEqual(r.tel, { outcome: 'ok', typed: { result: 'value-changed', value: '0312345678' } })
-  assert.deepEqual(r.day, { outcome: 'ok', typed: { result: 'value-empty' } })
+  assert.deepEqual(r.day, { outcome: 'ok', typed: { result: 'value-same' } })
   assert.deepEqual(r.amount, { outcome: 'ok', typed: { result: 'value-empty' } })
   assert.equal(r.memoListed, 'textbox')
   assert.deepEqual(r.memo, { outcome: 'ok', typed: { result: 'value-same' } })

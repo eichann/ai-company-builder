@@ -44,10 +44,12 @@ import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, ty
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { PreparedAttach, RunAttachments } from './attach-files'
-import { attachOperatorLabel, withFileLabels } from '../../../shared/browser-attach'
+import { attachOperatorLabel, carriesFileLabel, ownWordsWithhold, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
+import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
+import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
 import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
-import type { PressCardItem } from '../../../shared/browser-frame-writes'
+import { pressValueShowable, WORK_VALUE_ASK, workValueQuestion, type PressCardItem } from '../../../shared/browser-frame-writes'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { browserPromiseState, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
@@ -119,6 +121,13 @@ export interface BrowserWorkInput {
   /** What the person said: their prohibitions and limits, and values (the operator's first source; absent = none). */
   said?: readonly string[]
   values?: ReadonlyArray<{ label: string; value: string }>
+  /**
+   * The person's own words of this turn (main's marks, redeemed by the chat server; never the AI's): a value holding a
+   * private folder's name goes without asking when these hold that name. Absent / null: none.
+   */
+  ownWords?: OwnWords | null
+  /** The consultation's choice card (the person's press, never the AI's): asks once before a value goes that needs it. */
+  askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult>
   /**
    * The stopped card this request continues (its `bo_` / `bf_` id), which the member answered ［そのまま進める］ here
    * (agent-browser.md "The stopped card's answer"); absent / null: none.
@@ -257,6 +266,11 @@ function signInPlace(address: string | null, host: string): string | null {
 }
 
 /** A request's task as a card keeps it: spaces folded (the same request asked again matches). */
+/**
+ * An address the operator goes to as text: each run of `%XX` read as letters where it decodes (one bad run does not keep
+ * the others encoded), `+` as a space.
+ */
+const decodedPath = (path: string) => path.replace(/\+/g, ' ').replace(/(?:%[0-9A-Fa-f]{2})+/g, run => { try { return decodeURIComponent(run) } catch { return run } })
 const sameTask = (task: string) => task.normalize('NFC').replace(/\s+/g, ' ').trim()
 
 /** A server refusal → the consultation AI's fixed words (busy: with roughly when the domain frees up, when the server said). */
@@ -423,6 +437,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     frames: () => WorkFrame[] | null
     writes: () => WorkWriteSeen[]
     locked: () => boolean
+    /**
+     * Whether `text` the operator would put into the site — typed, an address it goes to, a value of its plan — carries one
+     * of the work's file labels or 「限られたフォルダ」 (`carriesFileLabel`): never done; absent: no files.
+     */
+    typesLabel?: (text: string) => boolean
     /** The work's files by number (`attachOperatorLabel`: never a name) and how one goes into a file field; absent: none. */
     attach?: { labels: readonly string[]; put(ref: number, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }> }
     /** How many held writes are being sent now (0 in the preview). */
@@ -457,6 +476,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     let notes = ''
     // The app's one re-ask after an answer out of its form (fixed words), or null: one per slip, within the run's steps.
     let retry: string | null = null
+    /** The plan carried a label once already (`plan-label`): a second one ends the run. */
+    let planLabelAsked = false
     const stopped = (why: WorkStopReason) => ({ kind: 'stopped' as const, why })
     // Whether the last thing done was an action that may make the page write (a press, typing, a choice, back).
     let acted = false
@@ -516,6 +537,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       o.trail.notes(parsed.notes)
       o.trail.unlisted(parsed.unlisted)
       const answer = parsed.answer
+      // A plan whose values carry a file's label would promise the person text the run never types (independent review of
+      // #1629): asked again once like an answer out of form, then the run ends naming it.
+      if (answer.do === 'plan' && o.typesLabel && answer.values.some(v => o.typesLabel?.(v.value))) {
+        if (!planLabelAsked && round < o.budget.steps) { planLabelAsked = true; retry = workRetrySentence('plan-label', o.toolset); continue }
+        o.trail.problem('plan-label')
+        return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
+      }
       if (answer.do === 'plan' || answer.do === 'done' || answer.do === 'stop') {
         o.trail.end(answer.do, parsed.reason)
         // The screen this answer was given on: what a stopped card shows the member (memory only); a login stop, where.
@@ -538,6 +566,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         continue
       }
       const action: BrowserBrowseAction = answer
+      // A file's label is never typed into the site, nor sent in an address it goes to (the person asked for their values,
+      // not the app's words for a file); the card says the app held it back.
+      if (o.typesLabel && ((action.do === 'type' && o.typesLabel(action.text)) || (action.do === 'go' && o.typesLabel(decodedPath(action.path))))) {
+        history.push({ do: action.do, ...('ref' in action ? { ref: action.ref } : {}), outcome: 'refused', why: 'label' })
+        o.trail.labelHeld()
+        continue
+      }
       const mayWrite = action.do !== 'wait' && action.do !== 'go'
       // After the held writes: while one is being sent, nothing that could make another write is done (a press queued
       // behind it would be sent as a second write: seen on a real window); a press after one that has made no write yet
@@ -751,11 +786,35 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         }
       }
       // What the operator is told never names a file the person sends, only its label (independent review of #1617).
-      // Everything the consultation AI wrote for it: the request, the person's limits, values and the headings to read. A
-      // value that is exactly a file's name stays: it is said to be typed into the page, which then learns that name anyway.
+      // What the consultation AI wrote for it: the request, the person's limits and the headings to read. Never the person's
+      // values: they are what reaches the site, exactly as asked (the person sees them on the card and presses that write);
+      // and the operator never types a label (`typesLabel`), so a label is never a value either.
       const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file), privateFolders: p.privateFolders }))
       const hide = (t: string) => (labelled.length > 0 ? withFileLabels(t, labelled) : t)
-      const isName = (t: string) => labelled.some(l => l.name.normalize('NFC') === t.normalize('NFC').trim())
+      const personValues = (input.values ?? []).map(v => v.value)
+      const labelCheck = { files: labelled.length, hidFolder: labelled.some(l => l.privateFolders.length > 0), values: personValues }
+      const typesLabel = labelled.length === 0 ? undefined : (text: string) => carriesFileLabel(text, labelCheck)
+      // The person's values go as said, but not a sent file's folder and name together (refused: the consultation AI calls
+      // again with the name only), and a private folder's name only when the person's own words of this turn hold it or
+      // they press for it once here, before anything opens (independent review of #1629).
+      const withPath = valueWithFilePath(personValues, labelled)
+      if (withPath >= 0) return said(W.valueHasPath(withPath + 1))
+      // Their own words count only when they do not also say to leave something out (then they are asked).
+      const ownSaid = (name: string) => isOwnWordsFragment(name, input.ownWords) && !ownWordsWithhold(input.ownWords?.texts ?? [])
+      const toAsk = (input.values ?? []).flatMap(v => (privateNamesIn(v.value, labelled).some(n => !ownSaid(n)) ? [v] : []))
+      if (toAsk.length > 0) {
+        if (!input.askPerson) return said(W.valueNeedsPerson)
+        // The question shows each value exactly: one with an invisible or text-turning character cannot be, so it is refused.
+        if (!toAsk.every(v => pressValueShowable(v.label) && pressValueShowable(v.value))) return said(W.valueNotShowable)
+        const answer = await input.askPerson([{
+          question: workValueQuestion(toAsk), header: WORK_VALUE_ASK.header, multiSelect: false,
+          options: [{ label: WORK_VALUE_ASK.yes, description: WORK_VALUE_ASK.yesAbout }, { label: WORK_VALUE_ASK.no, description: WORK_VALUE_ASK.noAbout }],
+        }], cut.signal).catch((): ChoiceResult => ({ cancelled: 'unavailable' }))
+        const yes = 'answers' in answer && answer.answers.length === 1 && answer.answers[0].selected.length === 1 && answer.answers[0].selected[0] === WORK_VALUE_ASK.yes && !answer.answers[0].other
+        if (!yes) return said(W.valueNotAllowed)
+      }
+      /** The operator's words for the person's card: each file's label shown with its name (`withFileNames`). */
+      const forCard = (t: string) => withFileNames(t, labelled, personValues)
       const operatorTask = hide(input.task)
       const operatorItems = (input.items ?? []).map(hide)
       // This member's own leftover ends on this company (a lost `end` / `finish`) go first, so the lock they hold is let go.
@@ -851,7 +910,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (earlier) return stoppedBefore(earlier)
       }
       if (decision) decision.used = true
-      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ ...v, label: hide(v.label), value: isName(v.value) ? v.value : hide(v.value) })), ...(decided ? { decided: [decided] } : {}) }
+      // A value's label names a field, it is never typed: told to the operator with the files hidden like the request (Codex
+      // review of #1629). The promise keeps the labels as said (a Skill's field binds by its label).
+      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ label: hide(v.label), value: v.value })), ...(decided ? { decided: [decided] } : {}) }
       // The consultation AI's request is withheld only when the Skill's steps are what the operator works from: a Skill with
       // no steps here (none in it, or a company without the company folder) keeps the request, as before (Codex review).
       const skillRun = steps !== null
@@ -867,7 +928,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewFinished = { ok: false }
         const previewRan: { runId: string | null } = { runId: null }
         const previewed = await runOperator({
-          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps,
+          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
         })
@@ -902,14 +963,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           if (started.kind !== 'ok') return said(refusedWords(started, now()))
           frameRun = frameStartOf(started.value)
           if (!frameRun || frameRun.host !== host || !frameRun.needsApproval) return said(W.failed)
-          const earlier = await askEarlier(frameRun, plan.summary)
+          const earlier = await askEarlier(frameRun, forCard(plan.summary))
           if (earlier) return stoppedBefore(earlier)
         }
       }
       const run = frameRun as BrowserFrameRunStart
       entry = {
         userId, companyId, runId: run.runId, host, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [],
-        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan?.summary ?? input.task, affects: plan?.affects ?? '', frames: workFrames(run.frames) })],
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : input.task, affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) })],
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
         inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null,
       }
@@ -924,7 +985,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const digest = (v: string) => `hmac:${createHmac('sha256', runKey).update(v.normalize('NFC'), 'utf8').digest('hex')}`
       const built = buildBrowserRunPromise({
         // A plan exists only from a preview, which runs only for a run with a card: a pre-approved run promises nothing read.
-        frames: workFrames(run.frames), person: person.values, preview: plan ? plan.values : null, decisions: decided ? ['proceed'] : [], digest,
+        frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? plan.values : null, decisions: decided ? ['proceed'] : [], digest,
       })
       let promised: BrowserRunPromiseInput | null = null
       /** When the work's operator run stops operating (its deadline, set once it started). */
@@ -1132,6 +1193,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
+        ...(typesLabel ? { typesLabel } : {}),
         // Read once the entered page has settled (a page still loading reads as none, and none sends nothing in this run).
         ...(marker ? { onEntered: async () => { await win.settled?.(cut.signal).catch(() => {}); if (account.first === undefined) account.first = await readAccount() } } : {}),
       })
@@ -1294,6 +1356,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     writer: FrameWriter | null
     /** The work's files (operate's `attach`); absent: none. */
     attach?: Parameters<typeof operate>[0]['attach']
+    typesLabel?: Parameters<typeof operate>[0]['typesLabel']
     log?: BrowserRunLogStep[]
     actions?: { n: number }
     trail: OperatorTrailRecorder
@@ -1357,7 +1420,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         phase: o.phase, companyId: o.companyId, browseRunId, host: o.host, win: o.win, operator: o.operator, toolset: o.toolset, cli: o.cli, parentEnv: deps.parentEnv(),
         task: o.task, person: o.person, skill: o.skill, plan: o.plan, items: o.items, steps: o.steps, adhoc: o.adhoc,
         frames: () => (typeof o.frames === 'function' ? o.frames() : o.frames),
-        writes: () => writer?.seen() ?? [], locked: () => writer?.locked() ?? false, ...(o.actions ? { actions: o.actions } : {}), ...(o.attach ? { attach: o.attach } : {}),
+        writes: () => writer?.seen() ?? [], locked: () => writer?.locked() ?? false, ...(o.actions ? { actions: o.actions } : {}), ...(o.attach ? { attach: o.attach } : {}), ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}),
         ...(writer ? {
           sending: () => writer.sending(), heldCount: () => writer.heldCount(),
           writeCameLate: (since: number, at: number) => writeCameLate(writer, since, at, o.cut.signal),

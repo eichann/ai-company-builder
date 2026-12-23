@@ -388,6 +388,10 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
   out.typedValue = await page.executeJavaScript(`document.getElementById('q').value`, true)
   out.selected = await act({ do: 'select', ref: first('並び順'), option: '古い順' }, signal)
   out.selectedValue = await page.executeJavaScript(`document.getElementById('order').value`, true)
+  // A tick box the page draws itself: its state is read again after the press.
+  out.tickBefore = (await win.browse.snapshot())?.elements.find(e => e.name === 'お知らせを受け取る')?.checked
+  out.tick = await act({ do: 'click', ref: first('お知らせを受け取る') }, signal)
+  out.tickResult = last
   // The form's submit: its POST is refused by the gate, and the page is left on its error page.
   out.submit = await act({ do: 'click', ref: first('保存して送信') }, signal)
   await act({ do: 'go', path: '/browse' }, signal)
@@ -473,6 +477,23 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
   await win.browse.leave()
   await wait(500)
   out.treeWrites = sites.hits.filter(h => h.method !== 'GET' && h.method !== 'HEAD').slice(treeWritesBefore).map(h => `${h.method} ${h.host}${h.path}`)
+  // Dates: a real date field gets the date the person's words name, in its own form (the page hears the change); words that
+  // name no whole date put nothing in and say so; a date split into boxes is typed part by part as usual.
+  try {
+    await win.browse.enter(() => false)
+    await act({ do: 'go', path: '/browse-date' }, signal)
+    const dates = await snapshot()
+    out.dateUnclear = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '1月20日' }, signal), result: last }
+    out.dateUnclearValue = await page.executeJavaScript(`document.getElementById('day').value`, true)
+    out.date = { outcome: await act({ do: 'type', ref: dates('希望日'), text: '2027年1月20日' }, signal), result: last }
+    out.dateValue = await page.executeJavaScript(`[document.getElementById('day').value, window.__heard]`, true)
+    out.dateParts = []
+    for (const [name, text] of [['年', '2027'], ['月', '01'], ['日', '20']]) {
+      await act({ do: 'type', ref: dates(name), text }, signal)
+      ;(out.dateParts as unknown[]).push(last?.typed?.result)
+    }
+    await win.browse.leave()
+  } catch (error) { out.dateError = String(error) }
   // A long list whose row menu is appended last (production 2026-11-27): the elements are ordered before the cap — the
   // open menu first, then what is on the screen —, so the menu's choices get refs and a press on one reaches the page.
   // Its own failure is its own (never the whole harness's): the assertions name what is missing.
