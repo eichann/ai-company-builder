@@ -18,7 +18,7 @@ import type { BrowserDevicesList, BrowserSiteGrantsView } from './api'
 export const PCS_TITLE = 'ブラウザ操作に使う PC'
 
 export const PCS_INTRO =
-  'メンバーがアプリで「この PC を登録する」を押すと、ここに「確認待ち」で出ます。本人の PC だと確かめてから［使えるようにする］を押してください。AI のブラウザ操作は、使えるようにした PC からしか動きません。'
+  'メンバーがアプリで「この PC を登録する」を押すと、ここに「確認待ち」で出ます。本人の PC だと確かめてから［使えるようにする］を押してください。オーナーと管理者が自分の PC を登録したときは、押さなくても「使える」になります（ほかの人が止めた PC を登録し直したときは「確認待ち」です）。AI のブラウザ操作は、使える PC からしか動きません。'
 
 export const PC_STATE_LABELS: Record<BrowserDeviceState, string> = BROWSER_DEVICE_WORDS.states
 
@@ -50,7 +50,7 @@ export const PC_STOP_EFFECTS = [
   'この PC からの新しい頼みは、すぐに断られます。',
   'ちょうど送ろうとしていた1回は送られることがあります。',
   '途中の作業は、次の書き込みの前で止まります。',
-  'もう一度使うには、本人がアプリで登録し直し、管理者がもう一度使えるようにします。',
+  'もう一度使うには、本人がアプリで登録し直し、管理者がもう一度使えるようにします。本人がオーナーや管理者でも、止めたのがほかの人なら、登録し直した PC は「確認待ち」になります。',
 ] as const
 
 export function pcStopTitle(person: string, label: string): string {

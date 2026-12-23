@@ -197,11 +197,11 @@ describe('this PC on the old path (agent-browser.md "This PC\'s registration")',
       expect([refused.status, refused.json.code]).toEqual([403, 'BROWSER_DEVICE_NOT_REGISTERED'])
       expect(refused.json.error).toContain('PC')
     }
-    // The owner registers this PC and the admin enables it.
+    // The owner registers this PC: usable at once (an owner / admin's own).
     const key = newKey()
     const withPc = { [DEVICE_HEADER]: key }
     const asked = await call('bp-owner', 'POST', `${BASE}/browser-devices`, { label: 'オーナーの Mac' }, withPc)
-    expect((await call('bp-admin', 'POST', `${BASE}/browser-devices/${asked.json.data.id}/enable`)).status).toBe(200)
+    expect([asked.status, asked.json.data.state]).toEqual([201, 'enabled'])
     // Every later gated step without the header is refused too, even for a plan the owner's registered PC made.
     const made = await call('bp-owner', 'POST', `${BASE}/browser-plans`, candidate('21'), withPc)
     expect(made.status).toBe(201)
