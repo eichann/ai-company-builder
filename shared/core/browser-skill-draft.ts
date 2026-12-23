@@ -29,7 +29,8 @@
  *   the same query or one whose open values (`{n}` / `{x}`) are written out as values the base's query takes (all of them:
  *   a run of a draft refuses a query value still open, so the person's value is written into the draft and shown), a path the same or narrower at every segment, a `{made}` still made by a write within the base's own maker
  *   (or, for a base `{n}` / `{x}`, within a plain create of the base), every fixed field of the base kept —, the uses of the draft
- *   writes a base write covers together at most 20 (one target split into many literal ones keeps one budget), never a
+ *   writes a base write covers together at most its recorded count (one target split into many literal ones keeps one
+ *   budget), its recorded `body` kept (fewer fields only), its `confirm: person` kept, never a
  *   delete, never a path beginning with a placeholder, the same domain. Reads (`never_read`, `after_read`) and the account
  *   marker may be added: they only narrow.
  */
@@ -290,7 +291,7 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
 
 // ── A change of a draft: never wider than what the recordings gave ─────────────
 
-export type BrowserSkillDraftChangeProblem = 'domain' | 'deletes' | 'wide-path' | 'not-covered' | 'too-many-uses'
+export type BrowserSkillDraftChangeProblem = 'domain' | 'deletes' | 'wide-path' | 'not-covered' | 'too-many-uses' | 'body' | 'confirm'
 
 /** Both declarations, so a `{made:<n>}` segment can be followed to the write that makes it. */
 interface Within { draft: BrowserSkillDeclaration; base: BrowserSkillDeclaration }
@@ -339,6 +340,21 @@ function writeWithin(ctx: Within, draft: BrowserSkillWrite, base: BrowserSkillWr
 }
 
 /**
+ * The marks each write of `draft` carries (for the person's card): those of every base write that covers it (`notes`: the
+ * base's own marks, by its 1-based write number). A write no base write covers has none (it could not be saved).
+ */
+export function browserSkillDraftWriteMarks(draft: BrowserSkillDeclaration, base: BrowserSkillDeclaration, notes: ReadonlyArray<{ write: number; marks: readonly BrowserSkillDraftMark[] }>): BrowserSkillDraftMark[][] {
+  return draft.writes.map((w) => {
+    const marks = new Set<BrowserSkillDraftMark>()
+    base.writes.forEach((b, j) => {
+      if (!writeWithin({ draft, base }, w, b)) return
+      for (const m of notes.find(n => n.write === j + 1)?.marks ?? []) marks.add(m)
+    })
+    return [...marks]
+  })
+}
+
+/**
  * Null when `draft` (a parsed declaration) is no wider than `base` (what `browserSkillDraftFrom` made), else the first
  * problem and the draft write it is about (1-based; null for the domain).
  */
@@ -354,9 +370,17 @@ export function browserSkillDraftCoveredProblem(draft: BrowserSkillDeclaration, 
     const covering = base.writes.flatMap((b, j) => (writeWithin({ draft, base }, w, b) ? [j] : []))
     if (covering.length === 0) return { problem: 'not-covered', write }
     // One target split into many narrower ones keeps one budget: every base write that covers it counts its uses.
+    // The recorded body (the fields the write carried) stays: required, and only fewer fields; a person's send stays theirs.
+    for (const j of covering) {
+      const b = base.writes[j]
+      if (b.body !== undefined && (w.body === undefined || !w.body.every(f => (b.body as readonly string[]).includes(f)))) return { problem: 'body', write }
+      if (b.confirm === 'person' && w.confirm !== 'person') return { problem: 'confirm', write }
+    }
+    // One target split into many narrower ones keeps one budget: every base write that covers it counts its uses, never past
+    // the recorded count (more uses come only with the run's own count, shown on its card).
     for (const j of covering) {
       uses[j] += w.max
-      if (uses[j] > BROWSER_SKILL_LIMITS.max) return { problem: 'too-many-uses', write }
+      if (uses[j] > Math.min(base.writes[j].max, BROWSER_SKILL_LIMITS.max)) return { problem: 'too-many-uses', write }
     }
   }
   return null

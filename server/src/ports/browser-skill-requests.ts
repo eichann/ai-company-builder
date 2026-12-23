@@ -27,6 +27,8 @@ export interface BrowserSkillRequestRepository {
   byId(id: string): BrowserSkillRequestRow | null
   /** The open ones (pending, writing) first, then the rest; newest first within each; at most `limit`; only `userId`'s when given. */
   list(limit: number, userId?: string): BrowserSkillRequestRow[]
+  /** The newest request made from this draft (any version, any state), or null. */
+  latestOfDraft(userId: string, draftId: string): BrowserSkillRequestRow | null
   /** The sender's open request (pending or writing) of this name. */
   openOf(userId: string, name: string): BrowserSkillRequestRow | null
   /** How many open requests the sender has. */

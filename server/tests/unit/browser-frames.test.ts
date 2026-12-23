@@ -2224,6 +2224,18 @@ describe('事前テスト: a run under test writes nothing, and its first fittin
   const ledgerRows = () => conn.prepare('SELECT COUNT(*) AS n FROM browser_write_ledger').get() as { n: number }
   const trialCheck = (runId: string, frame = 1, request: BrowserFramePermitRequest = FITS[frame], m: Member = alice) => frames.trialCheck(m, runId, { frame, request }, PC)
 
+  it('a run under test never takes an application the member pressed: it stays pressed for a real run (independent review)', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const H = (c: string) => `hmac:${c.repeat(64)}`
+    const a = value(frames.requestDraft(alice, { origin: 'step-1', capability: 'order', item: 'line-1', host: DOMAIN, pages: 1, payload: H('a'), parts: [H('b')] }))
+    const card = value(frames.requestRegisterPress(alice, { requests: [{ id: a.id, version: a.version }] }, PC))
+    value(frames.requestPress(alice, { pressToken: card.pressToken, requests: [{ id: a.id, version: a.version }] }, PC))
+    const run = await startTrial()
+    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_RUN_TRIAL')
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('approved')
+  })
+
   it('is under test from its start only, is never given a permit, and its tables refuse a write row', async () => {
     put(yaml)
     await approveSkill('pre_approved')

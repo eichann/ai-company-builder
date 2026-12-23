@@ -35,6 +35,7 @@ import { browserNeverReadFits, browserWriteAnswerKind } from '../../shared/core/
 import { browserRunWritesProblem } from '../../shared/core/browser-run-log'
 import { browserSkillDeclarationFrom } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
+import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { createFrameWriter, type FrameWritesApi } from '../electron/features/browser/frame-writes'
@@ -535,6 +536,8 @@ interface WorkWorld {
   skillSteps?: (skill: string) => string | null
   /** The member's own draft's steps as the server holds them (by its id); absent: main reads no draft. */
   draftSteps?: (draftId: string) => string | null
+  /** The draft's text and the server's notes beside its steps (absent: none, so no marks on the card). */
+  draftTexts?: { declaration: string; baseDeclaration: string; notes: { writes: Array<{ write: number; marks: Array<'updates-existing' | 'id-in-body' | 'may-delete' | 'query-value-open'>; idFields: string[] }>; leftOut: [] } }
   /** The window starts closed; the controller's `windowForRun` opens it (true) or has nothing to open (false). */
   reopens?: boolean
   /** The screen image each operator step got (decoded), in order. */
@@ -721,7 +724,10 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
     ...(w.attachments ? { attachments: w.attachments } : {}),
     ...(w.skillSteps ? { skillSteps: async (_root: string, skill: string) => { const t = w.skillSteps?.(skill) ?? null; return t === null ? { kind: 'none' as const } : { kind: 'text' as const, text: t } } } : {}),
-    ...(w.draftSteps ? { draftSteps: async (_companyId: string, draftId: string) => w.draftSteps?.(draftId) ?? null } : {}),
+    ...(w.draftSteps ? { draftRead: async (_companyId: string, draftId: string) => {
+      const steps = w.draftSteps?.(draftId) ?? null
+      return steps === null ? null : { version: `sha256:${'5'.repeat(64)}`, steps, ...(w.draftTexts ?? { declaration: '', baseDeclaration: '', notes: { writes: [], leftOut: [] } }) }
+    } } : {}),
   })
   const cards: string[] = []
   const tool = createBrowserWorkTool(input => {
@@ -1570,10 +1576,18 @@ test('a draft run that stops where the draft can be mended offers 「AI に手�
   for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
   await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   await words
-  assert.deepEqual(viewNow(t)?.fixDraft, { wrote: false })
+  assert.equal(viewNow(t)?.fixDraft, true)
   // The press's words: fixed, no card number, no tool word.
-  assert.equal(draftFixMessage(false).includes('bf_'), false)
-  assert.ok(draftFixMessage(true).includes('二重にならない'))
+  assert.equal(draftFixMessage().includes('bf_'), false)
+  // After a write reached the site: no press (a second send must not be one press away); the card says what was done.
+  const wrote = workWorld({ answers: [SKILL_PLAN, CLICK_SAVE], frameStart: () => draftStarted(), draftSteps: () => DRAFT_STEPS })
+  const wroteWords = wrote.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
+  for (let i = 0; i < 200 && wrote.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await wrote.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  await wroteWords
+  assert.equal(wrote.w.site.requests.length, 1)
+  assert.equal(viewNow(wrote)?.fixDraft, undefined)
+  assert.ok((viewNow(wrote)?.result?.done.length ?? 0) > 0)
   const skill = workWorld({ answers: [SKILL_PLAN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
   const said = skill.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
   for (let i = 0; i < 200 && skill.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
@@ -1581,7 +1595,26 @@ test('a draft run that stops where the draft can be mended offers 「AI に手�
   await said
   assert.equal(viewNow(skill)?.fixDraft, undefined)
   // Off its shape, the reader leaves it off (the card then offers no press).
-  for (const v of [{ wrote: 'no' }, { wrote: true, extra: 1 }, true]) assert.equal(readFixDraft(v), null)
+  for (const v of [{ wrote: false }, 'true', 1, null]) assert.equal(readFixDraft(v), null)
+})
+
+test('a draft run\'s card says which writes may delete or change what exists (the draft\'s own marks), and only those', async () => {
+  const yaml = 'domain: shop.example.test\nwrites:\n  - { method: POST, path: /coupons, max: 1 }\nsafe_pattern: none\n'
+  const t = workWorld({
+    answers: [SKILL_PLAN], frameStart: () => draftStarted({ afterRead: ['/coupons/{n}', '/coupons'] }), draftSteps: () => DRAFT_STEPS,
+    draftTexts: { declaration: yaml, baseDeclaration: yaml, notes: { writes: [{ write: 1, marks: ['may-delete', 'updates-existing', 'id-in-body'], idFields: [] }], leftOut: [] } },
+  })
+  const words = t.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
+  for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  const sentences = (t.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view.sentences
+  const marked = sentences.filter(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.marks['may-delete']))
+  assert.equal(marked.length, 1)
+  assert.ok(marked[0].includes(BROWSER_SKILL_DRAFT_WORDS.marks['updates-existing']))
+  assert.equal(sentences.some(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.marks['id-in-body'])), false)
+  // Where it reads after writing, in one line.
+  assert.deepEqual(sentences.filter(x => x.startsWith('書いたあと確かめに読むところ')), [CW.afterRead(['/coupons/{n}', '/coupons'])])
+  t.wiring.cancel(COMPANY, FRAME_RUN)
+  await words
 })
 
 test('a draft goes only by its id and version, never beside a Skill or a 事前テスト', async () => {

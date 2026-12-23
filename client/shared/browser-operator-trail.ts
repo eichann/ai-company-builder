@@ -352,8 +352,10 @@ export const BROWSER_STOP_WORDS = {
  * and that run takes the answer into its promise and the question to its operator. To stop, fixed words only.
  */
 /**
- * A run of the member's own draft that stopped where the draft itself can be mended (its steps or its writes): the card's
- * one press hands that to the AI in this consultation, as the 送らない試し's ［AI に直してもらう］ did (owner 2026-12-23).
+ * A run of the member's own draft that stopped where the draft itself can be mended (its steps or its writes) **before
+ * anything reached the site**: the card's one press hands that to the AI in this consultation, as the 送らない試し's
+ * ［AI に直してもらう］ did (owner 2026-12-23). A run that already wrote offers no press: its card says what was done and
+ * what is left, and the member decides (a second send must never be one press away; independent review of #1652).
  * Fixed words only — no card number, no tool word, nothing the page showed.
  */
 export const DRAFT_FIX_WORDS = {
@@ -362,17 +364,11 @@ export const DRAFT_FIX_WORDS = {
   asked: '相談で AI に頼みました。',
   askHere: 'この相談で、AI に「手順を直して、もう一度」と頼んでください。',
 } as const
-/** `fixDraft` only in its exact shape (else left off: the card then offers no press). */
-export function readFixDraft(v: unknown): { wrote: boolean } | null {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
-  const o = v as Record<string, unknown>
-  return Object.keys(o).length === 1 && typeof o.wrote === 'boolean' ? { wrote: o.wrote } : null
-}
+/** `fixDraft` only as `true` (else left off: the card then offers no press). */
+export const readFixDraft = (v: unknown): true | null => (v === true ? true : null)
 
-export function draftFixMessage(wrote: boolean): string {
-  return '手順の下書きで動かした作業が止まりました。止まったわけに合わせて手順の下書きを直してから、もう一度頼んでください。' +
-    (wrote ? 'サイトにはもう送った書き込みがあります。二重にならないよう、済んだことを確かめてから進めてください。' : '')
-}
+export const draftFixMessage = (): string =>
+  '手順の下書きで動かした作業が止まりました（サイトにはまだ何も送っていません）。止まったわけに合わせて手順の下書きを直してから、もう一度頼んでください。'
 
 export function stopAnswerMessage(answer: 'proceed' | 'cancel'): string {
   if (answer === 'cancel') return 'ブラウザ操作の係の AI が止まった作業は、ここでやめます。続けないでください。'

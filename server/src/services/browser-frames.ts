@@ -196,9 +196,9 @@ export const BROWSER_FRAME_WORDS = {
   trial: '事前テストでは、書き込みを送りません',
   notTrial: 'この実行は事前テストではありません',
   trialPlan: '事前テストは、承認された会社の Skill か、自分の手順の下書きでだけできます',
-  draftNoTrial: '手順の下書きは、送らない試しでは動かせません。trial を入れずに頼むと、送る前にユーザーがカードで確かめてから動きます',
+  draftNoTrial: '手順の下書きに送らない試しはありません。trial を入れずに draft だけで頼むと、送る前にユーザーがカードで［任せる］を押してから動きます',
   draftChanged: '手順の下書きが直されたか、消されました。今の下書きで、もう一度頼んでください',
-  draftQueryOpen: '手順の下書きに、送り先のアドレスの ? のあと（query）の値が決まっていない書き込みがあります。その値をユーザーに聞いて、下書きに書いて save してから頼んでください',
+  draftQueryOpen: '手順の下書きに、送り先のアドレスの ? のあと（query）の値が {x} や {n} のままの書き込みがあります。その値をユーザーに聞いて、下書きの browser.yaml に書いて save してから頼んでください',
   draftTrialsGone: '手順の下書きの送らない試しは、もうありません',
 } as const
 const W = BROWSER_FRAME_WORDS

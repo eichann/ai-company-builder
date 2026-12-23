@@ -28,7 +28,9 @@ import {
   type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason, type WorkWriteSeen,
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
-import { browserSkillRef } from '../../../../shared/core/browser-skill'
+import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
+import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteMarks } from '../../../../shared/core/browser-skill-draft'
+import type { BrowserSkillDraftDetail } from '../../../../shared/types/browser-skill-drafts'
 import { browserSkillStepsCheck, browserSkillStepsText, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
 import { browserFrameApproveMs, browserRunBudget, type BrowserRunBudget } from '../../../../shared/core/browser-run-budget'
@@ -82,10 +84,10 @@ export interface BrowserWorkDeps {
    */
   skillSteps?(companyRoot: string, skill: string): Promise<BrowserSkillStepsText | null>
   /**
-   * The member's own Skill draft's steps (its `SKILL.md` text) as the server holds them, by its id; null when it cannot be
-   * read. Checked against the server's seal before use, as a Skill's. Absent: no draft runs.
+   * The member's own Skill draft as the server holds it, by its id (null when it cannot be read): its steps (checked
+   * against the run's seal before use, as a Skill's) and what the card says of its writes. Absent: no draft runs.
    */
-  draftSteps?(companyId: string, draftId: string): Promise<string | null>
+  draftRead?(companyId: string, draftId: string): Promise<Pick<BrowserSkillDraftDetail, 'version' | 'steps' | 'declaration' | 'baseDeclaration' | 'notes'> | null>
   busyWindows?: Set<string>
   now?: () => number
   monoMs?: () => number
@@ -209,7 +211,7 @@ interface Entry {
   /** The screen the operator last looked at when it stopped to ask (beside `next` only; memory only). */
   screen: BrowserStopScreen | null
   /** A run of the member's own draft that stopped where the draft can be mended: the card offers the AI's fix. */
-  fixDraft?: { wrote: boolean } | null
+  fixDraft?: true | null
   /** A write outside the run's promise the card asks about now (its line and items; the person's card only), or null. */
   ask?: { line: string; items: string[] } | null
   /** The card's ［書いてよい］／［書かない］, waited for by the writer (set while `ask` is up). */
@@ -300,6 +302,7 @@ function refusedWords(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>, now: numbe
   if (code === 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED') return W.skillSiteNotRegistered
   if (code === 'BROWSER_SKILL_NOT_APPROVED') return W.skillNotApproved
   if (code === 'BROWSER_DRAFT_QUERY_OPEN') return W.draftQueryOpen
+  if (code === 'BROWSER_SKILL_DRAFT_DECLINED') return W.draftDeclined
   if (code.startsWith('BROWSER_SKILL_DRAFT_')) return W.draftChanged
   if (code.startsWith('BROWSER_SKILL_')) return W.skill
   return W.failed
@@ -314,6 +317,20 @@ const frameStartOf = (v: unknown): BrowserFrameRunStart | null => {
   return r && typeof r.runId === 'string' && /^bf_[0-9a-f]{32}$/.test(r.runId) && Array.isArray(r.frames) && typeof r.planHash === 'string' ? r : null
 }
 const workFrames = (frames: readonly BrowserFrameView[]): WorkFrame[] => frames.map(workFrameOf)
+/**
+ * The card's lines for a draft's writes that may delete or change what exists (the draft's own marks, the same words as its
+ * 「手順ができました」 card): one per such frame, its line first. The frames are the draft's writes in order.
+ */
+function draftMarkSentences(d: Pick<BrowserSkillDraftDetail, 'declaration' | 'baseDeclaration' | 'notes'>, frames: readonly BrowserFrameView[]): string[] {
+  const now = parseBrowserSkillDeclaration(d.declaration)
+  const base = parseBrowserSkillDeclaration(d.baseDeclaration)
+  if (!now.ok || !base.ok) return []
+  const marks = browserSkillDraftWriteMarks(now.declaration, base.declaration, d.notes.writes)
+  return frames.flatMap((f, i) => {
+    const shown = (marks[i] ?? []).filter(m => m === 'may-delete' || m === 'updates-existing')
+    return shown.length === 0 ? [] : [`${workWriteLine(f.method, f.path, f.query ?? null)}：${shown.map(m => BROWSER_SKILL_DRAFT_WORDS.marks[m]).join('')}`]
+  })
+}
 /**
  * How a run under test ended before any write fit a frame (the end's `stop`): the window lost its hold on the page (a held
  * write may have left on its own) or closed → `window-lost` (unknown, never green); the login; the run's time or steps;
@@ -355,7 +372,7 @@ const previewStoppedView = (host: string, end: WorkEnd, at: number, trail: Brows
   card: workPreviewStoppedCard(end), readAt: new Date(at).toISOString(), siteLabel: host, ...(trailForCard([trail]) ? { trail: [trail] } : {}),
   ...(next ? { next, ...(screen ? { screen } : {}) } : {}),
   // A draft's preview that stopped where the draft can be mended, asking nothing else: the AI's fix is one press.
-  ...(fromDraft && next === null && draftCanMend(end) ? { fixDraft: { wrote: false } } : {}),
+  ...(fromDraft && next === null && draftCanMend(end) ? { fixDraft: true as const } : {}),
 })
 
 /**
@@ -400,7 +417,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       title: CW.title, siteLabel: e.host, phase: e.phase, values: e.values.map((v, i) => ({ name: `v${i + 1}`, label: v.label, value: v.value, needsConfirm: false, confirmed: false })),
       sentences: [...e.sentences], card: e.card, readAt: e.readAt, contentHash: e.phase === 'ready' ? e.planHash : null, message: e.message,
       result, ...(e.phase === 'ready' ? { cancellable: true } : {}), ...trailOf(e.trails), ...(e.next ? { next: e.next, ...(e.screen ? { screen: e.screen } : {}) } : {}),
-      ...(e.ask ? { ask: { line: e.ask.line, items: [...e.ask.items] } } : {}), ...(e.fixDraft ? { fixDraft: { ...e.fixDraft } } : {}),
+      ...(e.ask ? { ask: { line: e.ask.line, items: [...e.ask.items] } } : {}), ...(e.fixDraft ? { fixDraft: true as const } : {}),
       ...(e.press ? { press: { seq: e.press.seq, line: e.press.line, verb: e.press.verb, items: e.press.items.map(i => ({ ...i })) } } : {}),
     }
   }
@@ -720,7 +737,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const trial = input.trial === true
     if (trial && input.skill === null) return said(TW.needsSkill)
     const draft = input.draft ?? null
-    if (draft !== null && (input.skill !== null || trial || !deps.draftSteps)) return said(W.badInput)
+    if (draft !== null && (input.skill !== null || trial || !deps.draftRead)) return said(W.badInput)
     // What the run follows, as a stopped card keeps it: the Skill as named, or the member's own draft by its id.
     const follows = input.skill ?? (draft ? `draft:${draft.id}` : null)
     const { companyId } = input
@@ -920,10 +937,15 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // the server sealed for that folder version: steps that differ, are missing or would be cut start nothing (agent-browser.md
       // "The operator works from the approved steps"). A company without the company folder has no copy here: no steps, as before.
       let steps: string | null = null
+      // What the card says of a draft's writes (may delete, changes what exists), from the draft's own marks.
+      let draftMarks: string[] = []
       const localSteps = async (run: BrowserFrameRunStart): Promise<BrowserSkillStepsText | null | 'none'> => {
-        if (draft !== null && deps.draftSteps) {
-          const text = await deps.draftSteps(companyId, draft.id).catch(() => null)
-          return text === null ? null : browserSkillStepsText(text.length > 0 ? [{ name: 'SKILL.md', text }] : [])
+        if (draft !== null && deps.draftRead) {
+          const d = await deps.draftRead(companyId, draft.id).catch(() => null)
+          // Another version than the run's: its steps are not the ones sealed (the check below then stops it).
+          if (!d || d.version !== draft.version) return null
+          draftMarks = draftMarkSentences(d, run.frames)
+          return browserSkillStepsText(d.steps.length > 0 ? [{ name: 'SKILL.md', text: d.steps }] : [])
         }
         if (run.skill && input.companyRoot && deps.skillSteps) return deps.skillSteps(input.companyRoot, run.skill).catch(() => null)
         return 'none'
@@ -1011,7 +1033,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const run = frameRun as BrowserFrameRunStart
       entry = {
         userId, companyId, runId: run.runId, host, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [],
-        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : input.task, affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) })],
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : input.task, affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...draftMarks,
+          ...(draft !== null && (run.afterRead ?? []).length > 0 ? [CW.afterRead(run.afterRead ?? [])] : [])],
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
         inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null,
       }
@@ -1320,8 +1343,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (e.next?.kind === 'login' && e.next.resume) keepDecidable(userId, companyId, run.runId, { host, skill: follows, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task), signInAt: worked.kind === 'answer' ? worked.signInAt : null })
       // The screen it stopped on goes beside what the card asks (memory only, this member's card).
       e.screen = e.next && worked.kind === 'answer' ? stopScreen(worked.screen) : null
-      // A draft's run that stopped where the draft can be mended, asking nothing else: the AI's fix is one press on this card.
-      e.fixDraft = draft !== null && e.next === null && draftCanMend(end) ? { wrote: records.length > 0 } : null
+      // A draft's run that stopped where the draft can be mended, asking nothing else and with nothing written (done, in doubt
+      // or answered by the site): the AI's fix is one press on this card. After a write, none: the card says what was done.
+      const wrote = records.some(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused')
+      e.fixDraft = draft !== null && e.next === null && !wrote && draftCanMend(end) ? true : null
       // The write in doubt the server knows (it had a permit): the person may answer about it on the card, past its window —
       // an unknown one, else a refused one nobody found unchanged (agent-browser.md "Sent is not done").
       const doubt = records.find(r => r.outcome === 'unknown' && typeof r.write === 'number') ?? openRefusals(records).find(r => typeof r.write === 'number')

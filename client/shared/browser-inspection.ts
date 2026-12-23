@@ -75,7 +75,7 @@ export interface BrowserInspectionView {
   /** The screen when it stopped to ask (beside `next` only; memory only: agent-browser.md "The stopped card shows the screen"). */
   screen?: BrowserStopScreen
   /** A draft run's preview that stopped where the draft can be mended (nothing was sent: `wrote` false). */
-  fixDraft?: { wrote: boolean }
+  fixDraft?: true
 }
 
 export type BrowserInspectionGetResult = { ok: true; view: BrowserInspectionView } | { ok: false; message: string }

@@ -322,8 +322,8 @@ export interface BrowserWriteView {
   next?: BrowserStopNext
   /** The screen when it stopped to ask (beside `next` only; memory only: agent-browser.md "The stopped card shows the screen"). */
   screen?: BrowserStopScreen
-  /** A run of the member's own draft that stopped where the draft can be mended (`wrote`: something was already sent). */
-  fixDraft?: { wrote: boolean }
+  /** A run of the member's own draft that stopped where the draft can be mended, nothing written: the AI's fix is one press. */
+  fixDraft?: true
   /**
    * A write outside the run's promise waiting for the person's ［書いてよい］／［書かない］ (agent-browser.md "The run's promise"):
    * its line and what is outside the promise, in plain words (the person's card only); absent: none waiting.

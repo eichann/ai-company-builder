@@ -718,7 +718,7 @@ const WORK_STOP_LINE = '{"do":"stop","why":"need-login|need-person|not-found|blo
  * the preview's card; an ad-hoc task's request. The consultation AI's own additions are not in the material at all when a
  * Skill is used (`workMaterial`), so no line has to rank them.
  */
-const WORK_SOURCE_LINE = (work: boolean) => `することと入れる値は person（本人の言葉）・steps（会社の Skill の手順）・${work ? 'plan（承認された下見の計画。null は下見なし）・' : ''}request（頼み）のとおりに、記号もそのまま。person.said の禁止・制約は steps より先に守る。`
+const WORK_SOURCE_LINE = (work: boolean) => `することと入れる値は person（本人の言葉）・steps（使う手順：会社の Skill か、本人が見本から作った手順の下書き）・${work ? 'plan（承認された下見の計画。null は下見なし）・' : ''}request（頼み）のとおりに、記号もそのまま。person.said の禁止・制約は steps より先に守る。`
 /** When the operator may stop: these only (incident 2026-11-27: four stops, half of them on words the prompt itself gave). */
 const WORK_STOP_WHEN = (work: boolean) => `stop は、ログインが要る（need-login）、頼まれたものがない（not-found）、${work ? 'writes に「分からない」（blocked）、' : ''}どこにも答えのない分かれ道（need-person。question は「はい」で進められる問い）のときだけ。person.said と steps がぶつかるときは、書く前に一度だけ need-person で聞く。ほかは手順に沿って進める。`
 const commonLines = (screen: readonly string[]) => [OPERATOR_OUTSIDE_LINE, ...screen, OPERATOR_REASON_LINE]
@@ -1026,8 +1026,10 @@ export const BROWSER_WORK_WORDS = {
   skillNotApproved: 'その Skill は、まだ管理者に承認されていないため使えません（直した版も、承認されるまで使えません）。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」の「Skill の承認」で承認してもらうよう伝えてください。',
   /** A draft run's start refused: the member's own draft changed, gone or past its days (the AI reads it again). */
   draftChanged: '手順の下書きが直されたか、なくなっていました。何もしていません。browser_skill_draft の show で今の下書きを読み、その version で頼み直してください。下書きがなければ、ユーザーにもう一度やって見せてもらってください。',
+  /** A draft an admin declined: it runs no more until an admin approves it (owner decision 2026-12-23). */
+  draftDeclined: 'この手順の下書きは、管理者が会社で使うのを見送ったので、動かせません。何もしていません。手順を直したら［会社で使えるようにする］でもう一度頼めます。急ぐときは、オーナーか管理者に相談するようユーザーに伝えてください。',
   /** A draft write whose address value is still open: the person's value goes into the draft first (the card then shows it). */
-  draftQueryOpen: '手順の下書きに、送り先のアドレスの値が決まっていない書き込みがあります。何もしていません。その値をユーザーに聞き、browser_skill_draft の save で下書きの query の（何かの値）をその値に書き換えてから、新しい version で頼み直してください。',
+  draftQueryOpen: '手順の下書きに、送り先のアドレスの値が決まっていない書き込みがあります。何もしていません。その値をユーザーに聞き、browser_skill_draft の save で下書きの browser.yaml の query にある {x} や {n} をその値に書き換えてから、新しい version で頼み直してください。',
   skillAmbiguous: 'その名前の Skill が、全社と部署（または複数の部署）にあります。どれのことか決められないので、何もしていません。skill に Skill のパス（全社のものは .claude/skills/<名前>、部署のものは <部署のフォルダ>/.claude/skills/<名前>）を入れて頼み直してください。どれか分からなければユーザーに聞いてください。',
   tooMany: 'この返事の中で頼める書く作業は1回までです。ユーザーに結果のカードを見てもらってから、次の返事でまた頼んでください。',
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。したことと読み直した結果はカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見るよう伝えて、次の作業に進んでください。',
@@ -1073,7 +1075,7 @@ export const BROWSER_WORK_WORDS = {
   badDecision: 'decision のカードの番号は、ユーザーが［そのまま進める］を押した、または［開いてログインする］から戻ったカードのものではありません（もう使った、別のサイトや Skill のもの、時間が過ぎたなど）。何もしていません。ユーザーにカードで答えてもらうか、新しく頼み直してください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
   /** A receipt the app read from the site's answer by the approved Skill's shape: the one site value the AI is told. */
-  receipt: (r: WorkReceipt) => `サイトが答えた「${r.label}」：${r.value}（承認された Skill の形に合うものだけを、ACB がサイトの答えから読みました。この値は記録に入れてかまいません。手順で記録に残すことになっていれば、本人に聞かずに入れてください）`,
+  receipt: (r: WorkReceipt) => `サイトが答えた「${r.label}」：${r.value}（手順の書き込みの形に合うものだけを、ACB がサイトの答えから読みました。この値は記録に入れてかまいません。手順で記録に残すことになっていれば、本人に聞かずに入れてください）`,
 } as const
 const WW = BROWSER_WORK_WORDS
 
@@ -1109,6 +1111,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   plan: 'これからすること（AI が下見して書いたものです）',
   affects: (s: string) => `ほかに影響する人・もの：${s}`,
   frame: (f: WorkFrame) => `書く先：${browserSkillWriteLine(frameWrite(f))}`,
+  /** Where the run reads after it writes, to check what it wrote (the declaration's after_read), in one line. */
+  afterRead: (addresses: readonly string[]) => `書いたあと確かめに読むところ：${addresses.join('、')}`,
   resultTitle: 'AI がサイトで書いたこと',
   writes: '書いたこと',
   writeOutcome: {

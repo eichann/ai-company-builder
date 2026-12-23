@@ -439,6 +439,37 @@ describe('read for a run of a draft (forRun, owner decision 2026-12-23): the aut
     expect(code(drafts.forRun(alice, 'bd_x', saved.version))).toBe('BROWSER_SKILL_DRAFT_BAD')
   })
 
+  it('never wider than the recordings at the run either: more uses than recorded are refused at save, and a stored wider text at the run (independent review of #1652)', () => {
+    const d = draftOf(alice)
+    const raised = d.declaration.replace('max: 1', 'max: 5')
+    expect(raised).not.toBe(d.declaration)
+    expect(drafts.save(alice, d.id, { expectedVersion: d.version, declaration: raised })).toMatchObject({ ok: false, body: { code: 'BROWSER_SKILL_DRAFT_WIDER', problem: 'too-many-uses' } })
+    // A text stored wider (before the rule narrowed): the run's read refuses it.
+    conn.prepare('UPDATE browser_skill_drafts SET declaration = ? WHERE id = ?').run(raised, d.id)
+    expect(code(drafts.forRun(alice, d.id, d.version))).toBe('BROWSER_SKILL_DRAFT_WIDER')
+  })
+
+  it('a draft an admin declined runs no more, in any version, until an admin approves a request of it (owner decision 2026-12-23)', () => {
+    const d = draftOf(alice)
+    const requests = sqliteCompanyData(conn).forCompany(CO).browserSkillRequests
+    const ask = (id: string, at: number) => requests.insert({
+      id, userId: alice.userId, draftId: d.id, name: 'order-note', domain: DOMAIN, declaration: d.declaration, steps: '', version: d.version,
+      state: 'pending', requestedAt: iso(at), writingAt: null, decidedBy: null, decidedAt: null, mode: null, closedAt: null,
+    })
+    ask('r1', now)
+    expect(value(drafts.forRun(alice, d.id, d.version)).id).toBe(d.id)
+    expect(requests.decline('r1', admin.userId, iso(now))).toBe(true)
+    expect(code(drafts.forRun(alice, d.id, d.version))).toBe('BROWSER_SKILL_DRAFT_DECLINED')
+    // Another version: still declined.
+    const saved = value(drafts.save(alice, d.id, { expectedVersion: d.version, steps: '# 手順' }))
+    expect(code(drafts.forRun(alice, d.id, saved.version))).toBe('BROWSER_SKILL_DRAFT_DECLINED')
+    // A newer request approved by an admin: it runs again.
+    ask('r2', now + 1000)
+    expect(requests.claim('r2', iso(now + 1000), iso(now))).toBe(true)
+    expect(requests.approve('r2', iso(now + 1000), admin.userId, iso(now + 1000), 'per_run')).toBe(true)
+    expect(value(drafts.forRun(alice, d.id, saved.version)).id).toBe(d.id)
+  })
+
   it('a member who left reads nothing of their draft', () => {
     const d = draftOf(alice)
     leave(CO, alice.userId)

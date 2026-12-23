@@ -72,6 +72,7 @@ export const BROWSER_SKILL_DRAFT_SERVER_WORDS = Object.freeze({
   stepsTooLarge: '手順書（SKILL.md）が長すぎます。AI が会社の手順としてそのまま読める長さ（約2万字）までにしてください。',
   badDeclaration: 'browser.yaml の形が決まりに合っていません。',
   wider: 'browser.yaml は、記録から作った範囲より広げられません（狭める直しだけができます）。',
+  declined: 'この手順は、管理者が会社で使うのを見送りました。管理者がもう一度確かめて会社で使えるようにするまで、この手順では動かせません。管理者（オーナー・管理者）に相談するよう、ユーザーに伝えてください。',
   nothing: '直すもの（name・declaration・steps のどれか）がありません。',
   noDraft: (refusal: BrowserSkillDraftRefusal) => `下書きは作りませんでした（${BROWSER_SKILL_DRAFT_WORDS.refusals[refusal]}）`,
   made: 'Skill の下書きができました。相談に戻って、AI に「記録を送った」と伝えてください。',
@@ -304,8 +305,17 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
       const row = drafts(member.companyId).byId(member.userId, draftId, now(), since)
       if (!row) return missing()
       if (row.version !== version) return refuse('conflict', W.changed, { code: 'BROWSER_SKILL_DRAFT_CHANGED', version: row.version })
+      // An admin declined it (owner decision 2026-12-23): it runs no more, in any version, until an admin approves a request.
+      if (deps.companyData.forCompany(member.companyId).browserSkillRequests.latestOfDraft(member.userId, row.id)?.state === 'declined') {
+        return refuse('conflict', W.declined, { code: 'BROWSER_SKILL_DRAFT_DECLINED' })
+      }
       const parsed = parseBrowserSkillDeclaration(row.declaration)
       if (!parsed.ok) return refuse('conflict', W.badDeclaration, { code: 'BROWSER_SKILL_DRAFT_BAD_DECLARATION', problem: parsed.problem })
+      // Asked again here, not only at save (a draft stored before the rule narrowed, or a rule that moved since): what runs is
+      // never wider than what the author's own recordings gave — the recorded count, body and person's send included.
+      const base = parseBrowserSkillDeclaration(row.baseDeclaration)
+      const wider = base.ok ? browserSkillDraftCoveredProblem(parsed.declaration, base.declaration) : { problem: 'not-covered' as const, write: null }
+      if (wider) return refuse('conflict', W.wider, { code: 'BROWSER_SKILL_DRAFT_WIDER', problem: wider.problem, write: wider.write })
       return ok({ id: row.id, version: row.version, declaration: parsed.declaration, steps: row.steps })
     },
 
