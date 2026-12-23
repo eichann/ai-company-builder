@@ -112,7 +112,7 @@ beforeEach(() => {
   const clock = { now: () => iso(now), nowMs: () => now }
   const transactions = sqliteTransactions(conn)
   dev = createBrowserDeviceService({ companyData: data, transactions, clock, ids, tokenDigest: sha256TokenDigest, accounts: { byIds: list => new Map(list.map(id => [id, { name: id, email: `${id}@example.com` }])) } })
-  grants = createBrowserSiteGrants({ companyData: data, clock, memberships: sqliteMembershipRepository(conn), browserPolicy: m => policies[m.companyId] })
+  grants = createBrowserSiteGrants({ companyData: data, transactions: sqliteTransactions(conn), clock, memberships: sqliteMembershipRepository(conn), browserPolicy: m => policies[m.companyId] })
   runs = createBrowserRunService({
     companyData: data, transactions, clock, ids, browserPolicy: m => policies[m.companyId],
     aiStops: m => stops[m.companyId] ?? { all: false, tools: [] }, devices: dev.gate, siteGrants: grants,

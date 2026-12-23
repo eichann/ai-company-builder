@@ -171,6 +171,23 @@ export const browserLineSchema = `
       PRIMARY KEY (company_id, user_id, host)
     );
 
+    -- Who changed whose level on which site, and from what (design memo 12-23 PR 11 「まとめて整える」, Codex review):
+    -- append-only, one row per change actually made (a press that changes nothing leaves none). before_level is the
+    -- person's level as it counted then (the default when no row counted); run_id names the 「まとめて整える」 run that
+    -- made it (null: the 使える人 screen). Never a site's page or a key. Additive only.
+    CREATE TABLE IF NOT EXISTS browser_site_grant_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL,
+      host TEXT NOT NULL,
+      before_level TEXT NOT NULL CHECK (before_level IN ('none', 'read', 'write')),
+      after_level TEXT NOT NULL CHECK (after_level IN ('none', 'read', 'write')),
+      actor_id TEXT NOT NULL,
+      at TEXT NOT NULL,
+      run_id TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_browser_site_grant_history_company ON browser_site_grant_history (company_id, id);
+
     -- The strict read's notice to owners / admins (§16-1): one row per company × site × map version × thing, the latest
     -- count of each kind — never a key name, a value or page text.
     CREATE TABLE IF NOT EXISTS browser_shape_notices (

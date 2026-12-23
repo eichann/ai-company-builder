@@ -9,6 +9,7 @@ import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
+import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { createBrowserSiteGrants, type BrowserSiteGrants } from '../../src/services/browser-site-grants'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { Member } from '../../src/services/access'
@@ -56,7 +57,7 @@ beforeEach(() => {
   }
   data = sqliteCompanyData(conn)
   svc = createBrowserSiteGrants({
-    companyData: data, clock: { now: () => iso(now), nowMs: () => now }, memberships: sqliteMembershipRepository(conn),
+    companyData: data, clock: { now: () => iso(now), nowMs: () => now }, memberships: sqliteMembershipRepository(conn), transactions: sqliteTransactions(conn),
     browserPolicy: m => policies[m.companyId],
   })
 })
@@ -151,5 +152,43 @@ describe('the admin\'s view and changes', () => {
     for (const body of [null, 'x', [], { host: HOST }, { host: HOST, level: 'delete' }, { host: HOST, level: 'read', extra: 1 }, { host: 1, level: 'read' }]) {
       expect(refusal(svc.set(owner, alice.userId, body)), JSON.stringify(body)).toBe('bad-request:BROWSER_BAD_SITE_GRANT')
     }
+  })
+})
+
+describe('every change is written down, and a caller that read first changes only what it read', () => {
+  const history = (co = CO) => data.forCompany(co).browserLines.siteGrantHistory(50)
+
+  it('one line per change made, before → after with who and when, in this company only; nothing for a change to the same level', () => {
+    let announced = 0
+    svc = createBrowserSiteGrants({
+      companyData: data, transactions: sqliteTransactions(conn), clock: { now: () => iso(now), nowMs: () => now }, memberships: sqliteMembershipRepository(conn),
+      browserPolicy: m => policies[m.companyId], onChange: () => { announced += 1 },
+    })
+    value(svc.set(owner, alice.userId, { host: HOST, level: 'write' }))
+    now += 1000
+    value(svc.set(admin, alice.userId, { host: HOST, level: 'none' }))
+    expect(history()).toEqual([
+      { userId: alice.userId, host: HOST, beforeLevel: 'write', afterLevel: 'none', actorId: admin.userId, at: iso(T0 + 1000), runId: null },
+      { userId: alice.userId, host: HOST, beforeLevel: 'read', afterLevel: 'write', actorId: owner.userId, at: iso(T0), runId: null },
+    ])
+    expect(announced).toBe(2)
+    // The same level again: no row, no announcement; the default (見るだけ) set explicitly is the same level too.
+    value(svc.set(owner, alice.userId, { host: HOST, level: 'none' }))
+    value(svc.set(owner, admin.userId, { host: HOST, level: 'read' }))
+    expect(history()).toHaveLength(2)
+    expect(announced).toBe(2)
+    expect(history(OTHER_CO)).toEqual([])
+  })
+
+  it('expected: what was read and shown must still count, else refused and nothing written; the run is named on its line', () => {
+    expect(refusal(svc.set(owner, alice.userId, { host: HOST, level: 'write' }, { expected: 'none' }))).toBe('conflict:BROWSER_SITE_GRANT_CHANGED')
+    expect(svc.allows(alice, HOST, 'write')).toBe(false)
+    expect(history()).toEqual([])
+    value(svc.set(owner, alice.userId, { host: HOST, level: 'write' }, { expected: 'read', runId: 'run-1' }))
+    expect(history()[0]).toMatchObject({ beforeLevel: 'read', afterLevel: 'write', runId: 'run-1' })
+    // Someone set 使わない meanwhile: a run that read 見るだけ never overwrites it.
+    value(svc.set(admin, alice.userId, { host: HOST, level: 'none' }))
+    expect(refusal(svc.set(owner, alice.userId, { host: HOST, level: 'write' }, { expected: 'write', runId: 'run-2' }))).toBe('conflict:BROWSER_SITE_GRANT_CHANGED')
+    expect(svc.allows(alice, HOST, 'read')).toBe(false)
   })
 })

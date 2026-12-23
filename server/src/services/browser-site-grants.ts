@@ -10,7 +10,11 @@
  * - the company's level for the host is the ceiling (`browserPersonAllows`), and the company's mode with the member's own
  *   override must be on (the setting's rule, as before);
  * - owners and admins follow the same table (no implicit 変えてよい);
- * - only owners / admins read or change the table; a change names a member and a registered host exactly.
+ * - only owners / admins read or change the table; a change names a member and a registered host exactly;
+ * - every change actually made leaves one history line (who, whom, site, before → after, and the 「まとめて整える」 run that
+ *   made it), in the same transaction as the change; a change to what is already the level writes nothing;
+ * - a caller that read the level first (「まとめて整える」) passes what it read (`expected`): changed since → refused, nothing
+ *   written (compare-and-set in the write's own transaction).
  * The rule itself is `shared/core/browser-operation.ts` (`browserPersonAllows`), so the admin console shows the same cap.
  */
 import {
@@ -22,6 +26,7 @@ import type { BrowserSiteGrantRepository } from '../ports/browser-lines'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
+import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 
@@ -29,6 +34,7 @@ export interface BrowserSiteGrantDeps {
   companyData: CompanyDataSource
   clock: Clock
   memberships: Pick<MembershipRepository, 'roleOf' | 'joinedAt'>
+  transactions: Transactions
   /** The member's browser setting now (the company's with their own mode). */
   browserPolicy: (member: Pick<Member, 'companyId' | 'userId'>) => BrowserOperationSettings
   /**
@@ -44,6 +50,7 @@ export const BROWSER_SITE_GRANT_WORDS = {
   badChange: '変更の形が正しくありません',
   notRegistered: 'このサイトは、会社のブラウザ操作に登録されていません',
   aboveSite: 'このサイトは会社の設定が「見るだけ」なので、「変えてよい」にはできません',
+  changed: 'ほかの人がこの人の使い方を変えました。画面を開き直してください',
 } as const
 const W = BROWSER_SITE_GRANT_WORDS
 
@@ -90,8 +97,11 @@ export function createBrowserSiteGrants(deps: BrowserSiteGrantDeps) {
       return ok(view(member))
     },
 
-    /** PUT /browser-site-grants/:userId { host, level } (owner/admin): one member × one registered host. */
-    set(member: Member, userId: string, body: unknown): Outcome<BrowserSiteGrantsView> {
+    /**
+     * PUT /browser-site-grants/:userId { host, level } (owner/admin): one member × one registered host. `opts` is for a
+     * caller inside the server only (「まとめて整える」): `expected` the level it read and showed, `runId` its run.
+     */
+    set(member: Member, userId: string, body: unknown, opts: { expected?: BrowserPersonLevel; runId?: string } = {}): Outcome<BrowserSiteGrantsView> {
       if (!hasFullAccess(member.role)) return refuse('forbidden', W.manageForbidden)
       if (deps.memberships.roleOf(member.companyId, userId) === null) return refuse('not-found', W.memberNotFound)
       const b = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
@@ -102,8 +112,19 @@ export function createBrowserSiteGrants(deps: BrowserSiteGrantDeps) {
       const site = host === undefined ? undefined : deps.browserPolicy(member).sites.find(s => s.host === host)
       if (!host || !site || host !== b.host) return refuse('bad-request', W.notRegistered, { code: 'BROWSER_SITE_NOT_REGISTERED' })
       if (b.level === 'write' && !levelAllows(site.level, 'write')) return refuse('conflict', W.aboveSite, { code: 'BROWSER_SITE_LEVEL_ABOVE_SITE' })
-      repo(member.companyId).saveSiteGrant({ userId, host, level: b.level, grantedBy: member.userId, updatedAt: deps.clock.now() })
-      deps.onChange?.(member.companyId)
+      const level = b.level
+      const changed = deps.transactions.run((): Outcome<boolean> => {
+        const before = personLevel(member.companyId, userId, host)
+        if (opts.expected !== undefined && before !== opts.expected) return refuse('conflict', W.changed, { code: 'BROWSER_SITE_GRANT_CHANGED' })
+        if (before === level) return ok(false)
+        const at = deps.clock.now()
+        const r = repo(member.companyId)
+        r.saveSiteGrant({ userId, host, level, grantedBy: member.userId, updatedAt: at })
+        r.appendSiteGrantHistory({ userId, host, beforeLevel: before, afterLevel: level, actorId: member.userId, at, runId: opts.runId ?? null })
+        return ok(true)
+      })
+      if (!changed.ok) return changed
+      if (changed.value) deps.onChange?.(member.companyId)
       return ok(view(member))
     },
 
