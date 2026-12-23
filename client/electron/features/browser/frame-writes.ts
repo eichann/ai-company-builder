@@ -35,6 +35,7 @@ import { browserPathSegments, browserPromiseVerdict, type BrowserPermitCheck, ty
 import { browserMadeFrom } from '../../../../shared/core/browser-skill'
 import type { BrowserRunWriteOutcome, BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
 import { browserWriteAnswerKind } from '../../../../shared/core/browser-frame-match'
+import { BROWSER_PLAN_TIMES } from '../../../../shared/core/browser-plans'
 import type { BrowserFramePermit, BrowserFramePermitRequest } from '../../../../shared/types/browser-frames'
 import type { BrowserLinesAnswer } from './lines-api'
 import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
@@ -129,6 +130,11 @@ export interface FrameWriteRecord {
   refusal?: 'unchanged' | 'unconfirmed'
   /** What the run promised for its bound fields, as the write sent them (the card's read-back compares with it). */
   promised?: Record<string, string> | null
+  /**
+   * A write sent by a page load and answered with a page: what the page after it showed (browser-after-send.ts) — `taken`
+   * (it says the site took it) or `accepted` (the site took the request; the page proves nothing more).
+   */
+  page?: 'taken' | 'accepted'
 }
 
 export interface FrameWriterDeps {
@@ -178,14 +184,30 @@ export interface FrameWriterDeps {
   monoMs?: () => number
   /**
    * "Sent" rests on what the site shows (browser-after-send.ts): the page's probe, and its settling after the site's
-   * answer reached it. With these, a write the site answered with a page (2xx HTML) is reported only once that page is
-   * judged — the page gets its answer first — and as `unknown` (`page-unclear`) when it still shows the form as entered
-   * or an error. Absent: the answer's number alone decides, as before.
+   * answer reached it. With these, a write sent by a page load (a form's own send) that the site answered with a page
+   * (2xx HTML, or a redirect within the site) is reported only once that page is judged — the page gets its answer first —
+   * as `unknown` (`page-unclear` / `page-unread`) on evidence against, else done with what the page showed (`page`).
+   * Absent, or a write sent by the page's script: the answer's number alone decides, as before.
    */
-  afterSend?: { probe(): Promise<unknown>; settled(): Promise<void> }
+  afterSend?: {
+    probe(): Promise<unknown>
+    settled(): Promise<void>
+    /** The page's dialogs so far (their text, each dismissed): those after the send count as what the page said. */
+    dialogs?(): readonly string[]
+    /** Whether the page now asks to sign in (`browserPageAsksSignIn`). */
+    signIn?(): Promise<boolean>
+  }
 }
 
 const PERMIT_MAX_MS = 5000
+/**
+ * The judgment of a page answer ends this long after the permit was asked, whatever the page does: its report then still
+ * reaches the server before the server's own time makes the write unknown (permit + grace), with room for its tries.
+ */
+const JUDGE_BY_MS = BROWSER_PLAN_TIMES.permit + BROWSER_PLAN_TIMES.grace - 8_000
+/** A page drawn late (by its script after loading): read again this often until two reads agree, at most this many times. */
+const STABLE_MS = 400
+const STABLE_READS = 5
 /** Whether the held write itself carried this value (any body field's value, a segment of its path or a word of its query). */
 const sentCarries = (shape: HeldWriteShape, value: string): boolean =>
   shape.path.split('/').includes(value) || (shape.query !== null && shape.query.split(/[&=]/).includes(value))
@@ -231,7 +253,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
   /** One held write from the moment it is held until its outcome is kept (once: `abandon` may keep it first). */
   /** `write` / `permittedAt`: its permit once given, so a write given up as unknown can still be answered about on the card. */
   /** `judged`: a page answer's judgment, still running after the page got the answer (the next write waits for it). */
-  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; asking: boolean; judged?: Promise<void> }
+  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; asking: boolean; judged?: Promise<void>; onAbandon?: () => void }
   type Kept = Omit<FrameWriteRecord, 'frame' | 'afterAction' | 'why'> & { why?: WorkWriteWhy }
   const pending = new Set<Held>()
   /** Every write held in this run (a write that came and went between two looks still counts). */
@@ -418,7 +440,11 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     if (deps.readBefore) await deps.readBefore(shape.path).catch(() => {})
     if (await otherAccount()) return fail
     // The page as it stands before the send (its fields, as digests): what the page after it is compared with.
-    const pageBefore = deps.afterSend ? readAfterSendProbe(await deps.afterSend.probe().catch(() => null)) : null
+    // Only a write the page sends by loading (a form's own send) is judged: after one sent by its script, the page goes on
+    // drawing by its own script at its own time, and nothing tells when to look (independent review of #1644, H4).
+    const afterSend = deps.afterSend && held.document === true ? deps.afterSend : undefined
+    const pageBefore = afterSend ? readAfterSendProbe(await afterSend.probe().catch(() => null)) : null
+    const dialogsBefore = afterSend?.dialogs?.().length ?? 0
     let permit: BrowserFramePermit | null = null
     let askedMono = 0
     let askedWall = 0
@@ -496,7 +522,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // minted for this run — never reported (independent review).
     // The page gets the site's answer (its Set-Cookie never: the window drops it too), so its flow goes on.
     const toPage: HeldPageWriteAnswer = { kind: 'fulfill', status: answer.status, headers: (answer.headers ?? []).filter(([k]) => !/^set-cookie2?$/i.test(k)), body: answer.bytes ?? new TextEncoder().encode(answer.body) }
-    const settleAnswer = async (): Promise<void> => {
+    const settleAnswer = async (page?: 'taken' | 'accepted'): Promise<void> => {
       const named = kind === 'done' && (makers.has(frame.frame) || promise) ? createdIdOf(answer.body) : null
       const createdNow = named !== null && !sentCarries(shape, named) ? named : undefined
       // The site's error proves nothing was saved only when the write's own address, read right before it, reads the same now.
@@ -516,24 +542,55 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       keep({
         line, outcome: kept, status: kind === 'done' ? null : answer.status, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path,
         answerText: kind === 'done' ? answer.body : null, ...ids, ...(kept === 'site-refused' && refusal ? { refusal } : {}), ...(promised ? { promised } : {}),
+        ...(page && kept === 'done' ? { page } : {}),
       }, kept)
     }
     // A page answer (2xx HTML, or a redirect within the site the page then follows: post, then redirect): "sent" rests on
     // what that page shows (browser-after-send.ts). The page gets the answer
     // now; the result is reported once the page settled and was judged — an error or the same form still holding what
     // was entered is `unknown` (never 「送りました」), the run sends nothing more, and nothing is sent again.
-    const afterSend = deps.afterSend
     const pageAnswer = (answer.status >= 200 && answer.status < 300 && isPageAnswer(answer.headers, answer.body)) || (answer.status >= 300 && answer.status < 400)
     if (kind === 'done' && afterSend && pageAnswer) {
+      const by = askedMono + JUDGE_BY_MS
+      let hurry = () => {}
+      const hurried = new Promise<void>(resolve => { hurry = resolve })
+      const until = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, Math.max(0, ms)))
+      let over = false
+      const stopped = hurried.then(() => { over = true })
+      // Until the page settled, a stop, or the limit — the clock read again each half second (it is the one that counts).
+      const settledOrLimit = async () => {
+        let settled = false
+        void afterSend.settled().catch(() => {}).then(() => { settled = true })
+        while (!settled && !over && monoMs() < by) await Promise.race([until(Math.min(500, by - monoMs())), stopped])
+      }
+      // Stopped while judging (`abandon`): the site's answer is known, so it is kept as accepted — never made unknown —
+      // and told to the server without waiting (independent review of #1644, M5).
+      h.onAbandon = () => {
+        keep({ line, outcome: 'done', status: null, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path, answerText: answer.body, ...ids, page: 'accepted', ...(promised ? { promised } : {}) }, 'done')
+        void report(write, 'done')
+        hurry()
+      }
       h.judged = (async () => {
-        await afterSend.settled().catch(() => {})
-        const verdict = judgeAfterSend(pageBefore, readAfterSendProbe(await afterSend.probe().catch(() => null)))
-        // Given up meanwhile (`abandon`: kept as unknown, the server's time decides): nothing more is told.
+        await settledOrLimit()
+        // A page drawn late by its script: read again until two reads agree on a page that shows something to judge by
+        // (a field, a notice, an error); a page showing nothing yet (a loading view) is read again (bounded, inside the limit).
+        let text = await afterSend.probe().catch(() => null)
+        for (let i = 1; i < STABLE_READS && !h.recorded && !over && monoMs() + STABLE_MS < by; i++) {
+          await Promise.race([until(STABLE_MS), stopped])
+          const again = await afterSend.probe().catch(() => null)
+          const seen = readAfterSendProbe(again)
+          if (again === text && seen && (seen.fields.length > 0 || seen.taken > 0 || seen.errors > 0 || seen.invalid > 0)) break
+          text = again
+        }
         if (h.recorded) return
-        if (verdict === 'sent') return settleAnswer()
+        const signIn = await afterSend.signIn?.().catch(() => false) ?? false
+        const verdict = judgeAfterSend(pageBefore, readAfterSendProbe(text), { dialogs: afterSend.dialogs?.().slice(dialogsBefore) ?? [], signIn })
+        if (h.recorded) return
+        if (verdict.kind !== 'unclear') return settleAnswer(verdict.kind)
         locked = true
-        await report(write, 'unknown', 'page-unclear')
-        keep({ line, outcome: 'unknown', status: answer.status, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path, answerText: null, ...ids, why: 'page-unclear', ...(promised ? { promised } : {}) }, 'unknown')
+        const why = verdict.why === 'unread' ? 'page-unread' as const : 'page-unclear' as const
+        keep({ line, outcome: 'unknown', status: null, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path, answerText: null, ...ids, why, ...(promised ? { promised } : {}) }, 'unknown')
+        await report(write, 'unknown', why)
       })()
       return toPage
     }
@@ -577,7 +634,9 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       // A write still waiting for the person's answer on the card has asked for no permit: it was never sent (unless the
       // page's original may have gone out on its own).
       for (const h of [...pending]) {
-        if (h.asking && !originalMayHaveGone) keepRecord(h, { line: h.line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
+        // Its answer known, its page being judged: kept as the site's answer, never made unknown.
+        if (h.onAbandon && !originalMayHaveGone) h.onAbandon()
+        else if (h.asking && !originalMayHaveGone) keepRecord(h, { line: h.line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
         else keepRecord(h, { line: h.line, outcome: 'unknown', status: null, sent: null, path: null, answerText: null, write: h.write, permittedAt: h.permittedAt }, 'unknown')
       }
     },

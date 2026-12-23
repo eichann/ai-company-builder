@@ -1104,7 +1104,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         promise: () => writerPromise,
         press: () => writerPress,
         // "Sent" rests on what the site shows (browser-after-send.ts): a page answer is judged once the page settled.
-        ...(win?.afterSendProbe && win.settled ? { afterSend: { probe: () => win.afterSendProbe!(), settled: () => win.settled!(cut.signal) } } : {}),
+        ...(win?.afterSendProbe && win.settled ? {
+          afterSend: {
+            probe: () => win.afterSendProbe!(), settled: () => win.settled!(cut.signal), dialogs: () => win.dialogTexts?.() ?? [],
+            signIn: async () => { const shown = await win.snapshot().catch(() => null); return shown !== null && browserPageAsksSignIn(shown) },
+          },
+        } : {}),
         // The files this run put into the page, by field: a write carrying one is built from these copies.
         ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
         // 事前テスト: the first fitting write goes to the server's judgment instead of a permit; the work ends with it.
@@ -1192,20 +1197,24 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // None of the run's writes reached the site (the operator ended before the send): said as it is (trial 12/23).
       const business = workBusinessOf(doneRecords.length, reads, records.filter(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused').length)
       // A held write refused as outside the frames is why the operator then stopped: said first (incident 2026-11-27).
-      const end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown')
-        ? (records.some(r => r.outcome === 'unknown' && r.why === 'page-unclear') ? { kind: 'unknown', page: true } : { kind: 'unknown' })
+      let end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown')
+        ? (records.some(r => r.outcome === 'unknown' && (r.why === 'page-unclear' || r.why === 'page-unread')) ? { kind: 'unknown', page: true } : { kind: 'unknown' })
         : worked.kind === 'refused' ? { kind: 'stopped', why: worked.why }
           // The work stopped at the lost answer; the read-back found that write landed.
           : landed && worked.kind === 'end' && worked.end.kind === 'unknown' ? { kind: 'stopped', why: 'read-back' }
           : workEndAfterRefusals(worked.kind === 'end' ? worked.end
             : worked.answer.do === 'done' ? { kind: 'done', business } : { kind: 'stopped', why: worked.answer.do === 'stop' ? worked.answer.why : 'blocked' }, records.map(r => r.outcome))
+      // What the pages after the sends showed (browser-after-send.ts): one that proves nothing speaks for the whole run.
+      const pageSaid = records.some(r => r.outcome === 'done' && r.page === 'accepted') ? 'accepted' as const
+        : records.some(r => r.outcome === 'done' && r.page === 'taken') ? 'taken' as const : undefined
+      if (end.kind === 'done' && pageSaid) end = { ...end, page: pageSaid }
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
       const receipts = workReceipts(records, workFrames(run.frames))
       e.card = workResultCard({
         end, summary: answer?.do === 'done' ? answer.result : null,
-        writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}) })),
+        writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}), ...(r.page ? { page: r.page } : {}), ...(r.why === 'page-unclear' || r.why === 'page-unread' ? { pageWhy: r.why } : {}) })),
         afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts,
       })
       // Said once on the card, so the person knows the app (not the site's answer) found it done.

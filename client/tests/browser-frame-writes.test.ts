@@ -569,7 +569,13 @@ interface WorkWorld {
   attachFails?: 'moved' | 'failed'
   /** Where the site's window is now (absent: the window cannot tell). */
   address?: string
+  /** The page after the send, as the window's probe reads it (browser-after-send.ts); set: 保存 is a page load, judged. */
+  pageAfter?: string
 }
+
+/** The coupon form as the probe reads it before the send: its title typed by the run. */
+const PROBE_BEFORE = JSON.stringify({ fields: [{ key: '0:title', held: 'a1b2c3', entered: true }], hiddenForms: 0, invalid: 0, errors: 0, taken: 0 })
+const probeAfter = (o: { kept?: boolean; taken?: number; errors?: number }) => JSON.stringify({ fields: o.kept ? [{ key: '0:title', held: 'a1b2c3', entered: false }] : [], hiddenForms: 0, invalid: 0, errors: o.errors ?? 0, taken: o.taken ?? 0 })
 
 const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
 
@@ -610,8 +616,8 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       if (action.do === 'click' && 'ref' in action && action.ref === 3) return { outcome: 'ok', pressed: { role: 'textbox', name: '名前' } }
       // 保存 makes the page's write (to the frame), 自動保存 one outside it.
       if (action.do === 'click' && hooks) {
-        const page = held(w.site, 'POST', action.ref === 1 ? '/coupons' : '/autosave', JSON_TYPE, w.saveBody ?? '{"title":"冬のクーポン","_token":"csrf-9"}',
-          w.sendHangs ? () => new Promise<void>(() => {}) : w.siteDelayMs ? () => new Promise<void>(r => setTimeout(r, w.siteDelayMs)) : undefined)
+        const page = { ...held(w.site, 'POST', action.ref === 1 ? '/coupons' : '/autosave', JSON_TYPE, w.saveBody ?? '{"title":"冬のクーポン","_token":"csrf-9"}',
+          w.sendHangs ? () => new Promise<void>(() => {}) : w.siteDelayMs ? () => new Promise<void>(r => setTimeout(r, w.siteDelayMs)) : undefined), ...(w.pageAfter !== undefined ? { document: true } : {}) }
         const pageHooks = hooks
         if (w.autosaveEveryMs !== undefined) {
           const timer = setInterval(() => { if (stopAutosave) clearInterval(timer); else void pageHooks.holdWrite(held(w.site, 'POST', '/autosave', JSON_TYPE, '{}')) }, w.autosaveEveryMs)
@@ -629,6 +635,10 @@ function workWorld(over: Partial<WorkWorld> = {}) {
       return { outcome: 'ok' }
     },
     async settled() { w.calls.push('settled') },
+    ...(w.pageAfter !== undefined ? {
+      async afterSendProbe() { return w.site.requests.length > 0 ? w.pageAfter : PROBE_BEFORE },
+      dialogTexts: () => [],
+    } : {}),
     async attach(ref, standIn, _signal, hold) {
       w.calls.push(`attach ${ref} ${standIn}`)
       const undo = hold('contract')
@@ -1083,6 +1093,26 @@ test('a pre-approved Skill runs without the card or a preview; one whose text ch
   assert.equal(changed.w.calls.some(c => c.startsWith('framePermit')), false)
   await changed.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   assert.equal((await words).startsWith(W.doneUnconfirmed), true)
+})
+
+test('a form\'s send answered with a page: the words and the card say what that page showed, never the site\'s number (work.ts wiring)', async () => {
+  const site = (): Site => ({ requests: [], answer: () => ({ status: 200, body: '<html>coupon</html>', headers: [['content-type', 'text/html']] }) })
+  const run = (pageAfter: string) => workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], site: site(), pageAfter, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  // The same form back as entered: unknown, the AI never hears 「送りました」, the card says what was seen.
+  const back = run(probeAfter({ kept: true }))
+  const saidBack = await back.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  assert.equal(saidBack.startsWith(W.unknownPage), true)
+  const card = JSON.stringify(back.wiring.card(COMPANY, FRAME_RUN))
+  assert.ok(card.includes(CW.writePage['page-unclear']))
+  assert.equal(card.includes('「200」'), false)
+  assert.equal(back.w.site.requests.length, 1)
+  // A page that proves nothing: the run goes on, the words claim only that the site accepted it.
+  const plain = run(probeAfter({}))
+  assert.equal((await plain.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })).startsWith(W.doneAccepted), true)
+  assert.ok(JSON.stringify(plain.wiring.card(COMPANY, FRAME_RUN)).includes(CW.doneAccepted))
+  // A page that says it took it: 「送れました」.
+  const thanks = run(probeAfter({ taken: 1 }))
+  assert.equal((await thanks.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })).startsWith(W.doneTaken), true)
 })
 
 test('the operator says done without sending anything (trial 12/23: it stopped before the send a person presses): nobody is told it was sent', async () => {

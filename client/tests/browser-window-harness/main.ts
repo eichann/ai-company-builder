@@ -795,14 +795,16 @@ async function workScenarios(win: BrowserShellWindow, sites: Sites) {
 
 /**
  * "Sent" rests on what the site shows (browser-after-send.ts) on the real window: a form of each usual kind is filled and
- * sent through the real frame writer with the window's probe — a redirect to a thank-you page, the same page cleared with a
- * message and a single-page app's fetch are told done; the form returned with its values and an error is told unknown.
+ * sent through the real frame writer with the window's probe — a redirect to a thank-you page and the same page cleared
+ * with a message are taken, a plain page only accepted; a single-page app's fetch and a fetch that follows the site's
+ * redirect to a slow page are not judged (sent by the page's script); the form returned with its values and an error is
+ * unknown.
  */
 async function sentScenarios(win: BrowserShellWindow) {
   const out: Record<string, unknown> = {}
   const page = win.webContents
   const js = (code: string) => page.executeJavaScript(code, true)
-  for (const kind of ['redirect', 'message', 'spa', 'error']) {
+  for (const kind of ['redirect', 'message', 'plain', 'spa', 'turbo', 'error']) {
     const reports: string[] = []
     const cut = new AbortController()
     const writer = createFrameWriter({
@@ -812,7 +814,7 @@ async function sentScenarios(win: BrowserShellWindow) {
         async framePermit(_c, _r, body) { return { kind: 'ok', value: { write: 1, frame: (body as { frame: number }).frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
         async frameReport(_c, _r, body) { const b = body as { result: string; reason?: string }; reports.push(`${b.result}${b.reason ? ` ${b.reason}` : ''}`); return { kind: 'ok', value: {} } },
       },
-      afterSend: { probe: () => win.browse.afterSendProbe!(), settled: () => win.browse.settled!(cut.signal) },
+      afterSend: { probe: () => win.browse.afterSendProbe!(), settled: () => win.browse.settled!(cut.signal), dialogs: () => win.browse.dialogTexts?.() ?? [] },
     })
     await page.loadURL(`https://op.test/sent/${kind}`)
     await wait(200)
@@ -820,7 +822,9 @@ async function sentScenarios(win: BrowserShellWindow) {
     await js(`document.getElementById('name').value = '架空 太郎'; document.getElementById('note').value = '見積りの件'; document.getElementById('f').requestSubmit(); 1`)
     await wait(500)
     await Promise.race([writer.idle(), wait(15000)])
-    out[kind] = { reports, outcome: writer.records().map(r => r.outcome), locked: writer.locked() }
+    // The slow page a fetch draws comes after its own wait: the run's record is read once it is there.
+    if (kind === 'turbo') await wait(2500)
+    out[kind] = { reports, outcome: writer.records().map(r => r.outcome), page: writer.records().map(r => r.page ?? null), locked: writer.locked() }
     await win.browse.leave()
   }
   await page.loadURL('https://op.test/').catch(() => {})

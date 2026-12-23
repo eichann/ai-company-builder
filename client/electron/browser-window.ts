@@ -483,7 +483,7 @@ export function createBrowserWindowShell(options: {
     const jsonAnswers = new Set<string>()
     let mainFrameId: string | null = null
     /** The page's writes parked (pointed at `PARKED_WRITE_URL`), until their failure pauses again and they are held. */
-    const parked = new Map<string, { request: PausedRequest; hold: NonNullable<BrowserAiGate['hold']> }>()
+    const parked = new Map<string, { request: PausedRequest; hold: NonNullable<BrowserAiGate['hold']>; document: boolean }>()
     /** Parked writes whose `Fetch.continueRequest` Chromium has not answered yet (a detach now may let the original go). */
     const parking = new Set<string>()
     /** A parking Chromium refused since the connection was made (the connection may be going: its original may have gone). */
@@ -587,7 +587,7 @@ export function createBrowserWindowShell(options: {
         const original = parked.get(requestId)
         parked.delete(requestId)
         // Decided by the run it was parked for, only while that run's gate still holds the window.
-        if (original && state.site && state.mode === 'ai' && gate?.hold === original.hold) await holdPageWrite(requestId, original.request, original.hold)
+        if (original && state.site && state.mode === 'ai' && gate?.hold === original.hold) await holdPageWrite(requestId, original.request, original.hold, original.document)
         else { try { await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) } catch { /* gone */ } }
         return
       }
@@ -601,7 +601,7 @@ export function createBrowserWindowShell(options: {
         // DevTools connection goes from here on (a detach, the gate let go), Chromium lets go of a request that can no
         // longer reach the site — the page gets a failure, the site never the original (agent-browser.md "Writes within
         // frames, in the app": the original never goes once parked). The page's answer is the copy's, given at that pause.
-        parked.set(requestId, { request, hold })
+        parked.set(requestId, { request, hold, document: String(params.resourceType ?? '') === 'Document' })
         parking.add(requestId)
         try {
           await contents.debugger.sendCommand('Fetch.continueRequest', { requestId, url: PARKED_WRITE_URL, interceptResponse: true })
@@ -646,6 +646,8 @@ export function createBrowserWindowShell(options: {
       requestId: string,
       request: PausedRequest,
       hold: NonNullable<BrowserAiGate['hold']>,
+      /** Sent by a page load (its resource type is the document), not by the page's script. */
+      document: boolean,
     ) {
       heldIds.add(requestId)
       const fail = async () => { try { await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }) } catch { /* gone */ } }
@@ -691,7 +693,7 @@ export function createBrowserWindowShell(options: {
         }
         let answer: HeldPageWriteAnswer
         try {
-          answer = await hold.hooks.holdWrite({ method: request.method, url: request.url, contentType, body, send })
+          answer = await hold.hooks.holdWrite({ method: request.method, url: request.url, contentType, body, send, document })
         } catch {
           answer = { kind: 'fail' }
         }
@@ -1396,6 +1398,8 @@ export function createBrowserWindowShell(options: {
         async afterSendProbe() {
           return browseReady() ? inWorld(BROWSER_AFTER_SEND_SCRIPT) : null
         },
+        // The page's dialogs not yet told with an action's result (each dismissed), as their text.
+        dialogTexts: () => dialogsSeen.map(d => d.text),
         pageClean,
         signingIn,
         closed,

@@ -256,8 +256,9 @@ export const BROWSER_REPORT_REASONS = [
   'no-answer', 'reread-failed', 'account-after', 'target-after', 'checker-problem', 'other-state',
   // A write in doubt the app read back and found landed (agent-browser.md "The write ledger across requests").
   'read-back',
-  // A write whose answer was a page that still showed the same form with what was entered, or an error (browser-after-send.ts).
-  'page-unclear',
+  // A write whose answer was a page that showed evidence against it (the same form as entered, an error), or a page the app
+  // could not read (browser-after-send.ts).
+  'page-unclear', 'page-unread',
 ] as const
 export type BrowserReportReason = typeof BROWSER_REPORT_REASONS[number]
 

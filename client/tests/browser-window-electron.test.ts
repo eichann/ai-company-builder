@@ -625,12 +625,14 @@ for (const toolset of BROWSER_OPERATOR_TOOLSETS) test(`the completion regression
   }
 })
 
-test('"sent" rests on what the site shows: a thank-you redirect, a cleared page with a message and an SPA are done; the form returned with an error is unknown and the run sends nothing more', { skip }, () => {
-  const r = result.sent as Record<string, { reports: string[]; outcome: string[]; locked: boolean }>
-  assert.deepEqual(r.redirect, { reports: ['done'], outcome: ['done'], locked: false })
-  assert.deepEqual(r.message, { reports: ['done'], outcome: ['done'], locked: false })
-  assert.deepEqual(r.spa, { reports: ['done'], outcome: ['done'], locked: false })
-  assert.deepEqual(r.error, { reports: ['unknown page-unclear'], outcome: ['unknown'], locked: true })
+test('"sent" rests on what the site shows: a thank-you redirect and a cleared page with a message are taken, a plain page only accepted, a script\'s sends (SPA, a fetch following a redirect to a slow page) are not judged; the form returned with an error is unknown', { skip }, () => {
+  const r = result.sent as Record<string, { reports: string[]; outcome: string[]; page: Array<string | null>; locked: boolean }>
+  assert.deepEqual(r.redirect, { reports: ['done'], outcome: ['done'], page: ['taken'], locked: false })
+  assert.deepEqual(r.message, { reports: ['done'], outcome: ['done'], page: ['taken'], locked: false })
+  assert.deepEqual(r.plain, { reports: ['done'], outcome: ['done'], page: ['accepted'], locked: false })
+  assert.deepEqual(r.spa, { reports: ['done'], outcome: ['done'], page: [null], locked: false })
+  assert.deepEqual(r.turbo, { reports: ['done'], outcome: ['done'], page: [null], locked: false })
+  assert.deepEqual(r.error, { reports: ['unknown page-unclear'], outcome: ['unknown'], page: [null], locked: true })
 })
 
 test('a write run sends each page write once within the plan: the page\'s own cookie and CSRF, its answer without Set-Cookie, one at a time; outside the plan, a file, past the max, after a stop and after a lost answer nothing is sent', { skip }, () => {

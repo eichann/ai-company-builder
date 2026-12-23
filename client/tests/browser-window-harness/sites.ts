@@ -185,7 +185,9 @@ const SENT_FORM = (kind: string, name: string, note: string) => `<form id="f" me
   <label for="note">ご相談の内容</label><textarea id="note" name="note">${note}</textarea>
   <button>送信</button></form>${kind === 'spa' ? `<p role="status" id="said"></p><script>
   document.getElementById('f').addEventListener('submit', e => { e.preventDefault(); fetch('/sent/spa', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(new FormData(e.target)).toString() })
-    .then(r => r.json()).then(() => { e.target.reset(); document.getElementById('said').textContent = '送信しました' }) })</script>` : ''}`
+    .then(r => r.json()).then(() => { e.target.reset(); document.getElementById('said').textContent = '送信しました' }) })</script>` : kind === 'turbo' ? `<script>
+  document.getElementById('f').addEventListener('submit', e => { e.preventDefault(); fetch('/sent/turbo', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(new FormData(e.target)).toString() })
+    .then(r => r.text()).then(t => { document.body.innerHTML = t }) })</script>` : ''}`
 
 const WORK_PAGE = `<!doctype html><meta charset="utf-8"><title>work</title><p>work</p>
 <script>
@@ -462,6 +464,8 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
         const kind = url.slice('/sent/'.length).split(/[/?]/)[0]
         const html = (b: string) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(`<!doctype html><html><body>${b}</body></html>`) }
         if (req.method === 'GET' && url === `/sent/${kind}/thanks`) return html('<h1>受け付けました</h1>')
+        // A page drawn by a fetch that follows the site's redirect (Turbo, Inertia): the next page comes slowly, with an error.
+        if (req.method === 'GET' && url === '/sent/turbo/next') { setTimeout(() => html('<div role="alert">メールアドレスは必須です</div>' + SENT_FORM('turbo', '架空 太郎', '見積りの件')), 1500); return }
         if (req.method === 'GET') return html(SENT_FORM(kind, '', ''))
         const form = new URLSearchParams(body)
         const name = form.get('name') ?? ''
@@ -470,6 +474,8 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
         if (kind === 'message') return html('<p role="status">送信しました</p>' + SENT_FORM(kind, '', ''))
         if (kind === 'error') return html('<div role="alert">メールアドレスは必須です</div>' + SENT_FORM(kind, name, note))
         if (kind === 'spa') { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); return }
+        if (kind === 'plain') return html('<h1>お問い合わせ</h1><p>担当者からご連絡します</p>')
+        if (kind === 'turbo') { res.writeHead(303, { location: '/sent/turbo/next' }); res.end(); return }
         res.writeHead(404); res.end(); return
       }
       if (host === 'op.test' && url === '/flow') {

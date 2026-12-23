@@ -99,6 +99,8 @@ export interface HeldPageWrite {
   url: string
   contentType: string
   body: HeldBody
+  /** Sent by a page load (a form's own send: the request's resource type is the document), not by the page's script. */
+  document?: boolean
   /**
    * `body`: only for a `parts` write — the bytes the run built (browser-attach.ts) sent in place of what the page held; the
    * window sends nothing for any other write given one.
@@ -795,7 +797,8 @@ export const WORK_WRITE_WHY_WORDS = {
   'not-pressed': '人が ACB で押して送る書き込みを、本人が［やめる］を押したか、押す時間が過ぎました（送っていません）',
   'other-account': 'サイトに入っている人を確かめられないか、作業を始めたときと違いました（送っていません）',
   trial: '事前テストなので、送る直前で止めました（送っていません）。作業はここで終わりです',
-  'page-unclear': '送りましたが、サイトの画面には同じ入力のフォームが残っているか、エラーの表示がありました。送れたか分かりません。もう送りません',
+  'page-unclear': '送ったあとのサイトの画面に、入れたままのフォームか、エラーの表示が出ていました。届いたか分かりません。もう送りません',
+  'page-unread': '送ったあとのサイトの画面を読めませんでした。届いたか分かりません。もう送りません',
 } as const
 export type WorkWriteWhy = keyof typeof WORK_WRITE_WHY_WORDS
 
@@ -949,8 +952,9 @@ export type WorkStopReason = typeof WORK_STOP_REASONS[number]
 export type WorkBusiness = 'matched' | 'differs' | 'unconfirmed' | 'nothing-sent'
 
 export type WorkEnd =
-  | { kind: 'done'; business?: WorkBusiness }
-  /** `page`: the site answered with a page that still showed the form as entered, or an error (browser-after-send.ts). */
+  /** `page`: what the page after a send showed (browser-after-send.ts) — `accepted` when one proved nothing more. */
+  | { kind: 'done'; business?: WorkBusiness; page?: 'taken' | 'accepted' }
+  /** `page`: a send whose page after it showed evidence against it, or could not be read (browser-after-send.ts). */
   | { kind: 'unknown'; page?: true }
   | { kind: 'stopped'; why: WorkStopReason }
 
@@ -996,8 +1000,12 @@ export const BROWSER_WORK_WORDS = {
   doneUnconfirmed: '書き込みは送り、サイトは受け付けました。ただ、読み直して約束どおりになったかは確かめられませんでした（止まってはいません）。したことはカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   doneDiffers: '書き込みは送り、サイトは受け付けましたが、読み直すと、約束した値や送った値と違う項目がありました。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   unknown: '分からない書き込みがあります（送ったあと、サイトから答えが来ませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
-  /** The site answered with a page that still showed the form as entered, or an error: 「送りました」 is never said. */
-  unknownPage: '送れたか分かりません。送ったあとのサイトの画面に、同じ入力のフォームが残っているか、エラーの表示がありました。もう一度は送りません。送りました・済みましたと伝えず、ユーザーに、カードでサイトの画面を見て［済んでいた］か［されていなかった］を押してもらってください。',
+  /** The page after a send showed evidence against it, or could not be read: 「送りました」 is never said. */
+  unknownPage: '届いたか分かりません。送ったあとのサイトの画面に、入れたままのフォームかエラーの表示が出ていたか、画面を読めませんでした。もう一度は送りません。送れた・済んだと伝えず、ユーザーに、カードでサイトの画面を見て［済んでいた］か［されていなかった］を押してもらってください。',
+  /** The site took the request and the page after it proved nothing more (no re-read either): only that is said. */
+  doneAccepted: 'サイトは送った内容を受け付けましたが、届いたかは確かめられていません（送ったあとの画面にも、受け付けた知らせは出ませんでした。止まってはいません）。届いた・済んだと伝えず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。サイトの内容はカードにだけ出ていて、あなたには見えません。',
+  /** The page after a send said the site took it (no re-read). */
+  doneTaken: '送れました（送ったあとのサイトの画面に、受け付けた知らせが出ました）。読み直しては確かめていません。したことはカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見るよう伝えてください。',
   doneNothingSent: 'ブラウザ操作の係の AI は終わったと答えましたが、この作業ではサイトに何も送っていません（送った書き込みは0件です）。サイトに入れる・申請するなどの作業なら、まだ済んでいません。済んだ・送ったと伝えず、ユーザーにそのまま伝えて、カードとサイトの画面を見てもらってください。',
   stoppedBy: {
     'not-found': '止まりました：頼まれたものがサイトで見つかりませんでした。',
@@ -1048,7 +1056,8 @@ const WW = BROWSER_WORK_WORDS
  */
 export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = []): string {
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
-  const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'nothing-sent' ? WW.doneNothingSent : WW.doneUnconfirmed) : ''
+  const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'nothing-sent' ? WW.doneNothingSent
+    : end.page === 'accepted' ? WW.doneAccepted : end.page === 'taken' ? WW.doneTaken : WW.doneUnconfirmed) : ''
   const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [end.page ? WW.unknownPage : WW.unknown] : [WW.stoppedBy[end.why], asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
   if (headings.length > 0) lines.push(WW.unread(headings))
   // Only a run that sent something: a receipt is the site's answer to a write it took.
@@ -1082,6 +1091,16 @@ export const BROWSER_WORK_CARD_WORDS = {
     refused: '計画の枠に合わないので止めました（送っていません）',
     'site-refused': 'サイトがエラーを返しました（保存されたかは確かめていません）',
   } satisfies Record<BrowserRunWriteOutcome, string>,
+  /** What the page after a send showed (browser-after-send.ts), said instead of the site's number. */
+  writePage: {
+    taken: `送れました（送ったあとの画面に、受け付けた知らせが出ました。${BROWSER_CARD_CHECKED_BY_WORDS.machine}）`,
+    accepted: `サイトが受け付けました（届いたかは、送ったあとの画面からは分かりません。${BROWSER_CARD_CHECKED_BY_WORDS.none}）`,
+    'page-unclear': `届いたか分かりません（送ったあとの画面に、入れたままのフォームかエラーの表示が出ていました。${BROWSER_CARD_CHECKED_BY_WORDS.none}）`,
+    'page-unread': `届いたか分かりません（送ったあとの画面を読めませんでした。${BROWSER_CARD_CHECKED_BY_WORDS.none}）`,
+  },
+  /** The run's headline when the pages after its sends proved nothing more, or said it was taken (no re-read). */
+  doneAccepted: 'サイトが受け付けました。届いたかは、送ったあとの画面からは確かめられませんでした。サイトの画面で確かめてください。',
+  doneTaken: '送れました（送ったあとの画面に、受け付けた知らせが出ました）。読み直しては確かめていません。',
   /**
    * A refused write: the site's error alone (`unconfirmed`), or read again and found unchanged (`unchanged`: only then "not
    * saved"; agent-browser.md "Sent is not done").
@@ -1259,7 +1278,7 @@ export function afterReadSection(r: AfterReadResult): { section: BrowserCardSect
 export interface WorkCardInput {
   end: WorkEnd
   summary: string | null
-  writes: ReadonlyArray<{ line: string; outcome: BrowserRunWriteOutcome; status: number | null; refusal?: 'unchanged' | 'unconfirmed' }>
+  writes: ReadonlyArray<{ line: string; outcome: BrowserRunWriteOutcome; status: number | null; refusal?: 'unchanged' | 'unconfirmed'; page?: 'taken' | 'accepted'; pageWhy?: 'page-unclear' | 'page-unread' }>
   afterReads: readonly AfterReadResult[]
   checks: readonly WorkCheck[]
   comparedName: string | null
@@ -1284,7 +1303,8 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
       heading: CW.writes,
       rows: input.writes.map((w, i) => ({
         label: `${i + 1}. ${w.line}`,
-        value: read(w.status === null ? CW.writeOutcome[w.outcome]
+        value: read(w.pageWhy && w.outcome === 'unknown' ? CW.writePage[w.pageWhy] : w.page && w.outcome === 'done' ? CW.writePage[w.page]
+          : w.status === null ? CW.writeOutcome[w.outcome]
           : w.outcome === 'unknown' ? CW.failedStatus(w.status) : w.outcome === 'site-refused' ? CW.siteRefusedStatus(w.status, w.refusal) : CW.writeOutcome[w.outcome]),
       })),
     })
@@ -1323,7 +1343,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
     state,
     // A stop: its fixed reason once, then whether anything was sent at all (no write held: nothing reached the site).
     headline: input.end.kind === 'done' ? (business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? CW.doneNothingSent
-      : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
+      : input.receipts?.length ? CW.doneReceipt(input.receipts) : input.end.page === 'accepted' ? CW.doneAccepted : input.end.page === 'taken' ? CW.doneTaken : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
       : `${WW.stoppedBy[input.end.why]}${input.writes.length === 0 ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
     checks,

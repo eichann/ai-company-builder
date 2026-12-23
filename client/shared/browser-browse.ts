@@ -362,6 +362,8 @@ export interface BrowserBrowseSurface {
   settled?(signal: AbortSignal): Promise<void>
   /** The page's fields and error / taken notices (browser-after-send.ts `BROWSER_AFTER_SEND_SCRIPT`), as its JSON; null when not read. */
   afterSendProbe?(): Promise<unknown>
+  /** The page's dialogs not yet told with an action's result (each dismissed), as their text. */
+  dialogTexts?(): readonly string[]
   /**
    * Which account the site has signed in, as the content of the page's `<meta name="<meta>">` (a Skill's `account_marker`):
    * a digest of it, never the value itself; null when the page has none or cannot be read. Optional: a surface without it
