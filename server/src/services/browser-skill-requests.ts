@@ -44,8 +44,11 @@ export interface BrowserSkillRequestDeps {
   accounts: Pick<AccountDirectory, 'byIds'>
   /** The author's own draft (its own 404 for anyone else's). */
   drafts: Pick<BrowserSkillDraftService, 'get'>
-  /** Approve exactly this `browser.yaml` of the Skill as the server reads it now (services/browser-skills.ts). */
-  approveWritten(approver: Member, skillPath: string, declaration: string, mode: BrowserSkillApprovalMode): Promise<Outcome<unknown>>
+  /**
+   * Judge the Skill as the server reads it now against exactly this `browser.yaml` (services/browser-skills.ts
+   * `approvalOfWritten`): the approval's insert, for the caller to run inside its own transaction, or why not.
+   */
+  approvalOfWritten(approver: Member, skillPath: string, declaration: string): Promise<Outcome<(mode: BrowserSkillApprovalMode) => void>>
   writer: BrowserSkillWriter
   /** The domains the company registered for 「ブラウザ操作」 now. */
   registeredHosts(companyId: string): string[]
@@ -58,8 +61,14 @@ export const BROWSER_SKILL_REQUEST_LIMITS = Object.freeze({
   openPerMember: 10,
   /** Requests a list answers: every open one first (each member has at most `openPerMember`), then the latest decided. */
   listed: 500,
-  /** A `writing` request older than this was left behind by a press that stopped: another press may take it. */
-  staleWritingMs: 5 * 60 * 1000,
+  /**
+   * A `writing` request older than this was left behind by a press that stopped: another press may take it. Well past the
+   * worst write (the company lock's wait, then up to 5 push attempts of 5 minutes each); a holder taken over can no longer
+   * approve anyway (its compare-and-set on `writing_at` fails inside the approval's transaction).
+   */
+  staleWritingMs: 60 * 60 * 1000,
+  /** A declined or replaced request's copied texts are emptied this many days after it closed (the drafts' own 30). */
+  textDays: 30,
 })
 const L = BROWSER_SKILL_REQUEST_LIMITS
 
@@ -67,6 +76,8 @@ const L = BROWSER_SKILL_REQUEST_LIMITS
 export const BROWSER_SKILL_REQUEST_NOTICE_KIND = 'browser_shape_changed'
 export const BROWSER_SKILL_REQUEST_NOTICE_PREFIX = 'browser_skill_request:'
 const NOTICE_RE = /^browser_skill_request:(bq_[0-9a-f]{32})$/
+/** The sender's notice once an owner / admin decided (`approved` / `declined`): the same kind, shown to the sender only. */
+const DONE_RE = /^browser_skill_request:done:(bq_[0-9a-f]{32})$/
 
 export const BROWSER_SKILL_REQUEST_WORDS = Object.freeze({
   notFound: 'このお願いは見つかりません。',
@@ -83,6 +94,8 @@ export const BROWSER_SKILL_REQUEST_WORDS = Object.freeze({
   writeFailed: '会社の Skill の置き場に書き込めませんでした。何も変えていません。少し待ってから、もう一度押してください。',
   approveFailed: '手順は会社の置き場に置きましたが、承認を記録できませんでした。「Skill の承認」で、この Skill を承認してください。',
   badBody: '頼み方の形が正しくありません。',
+  approvedNotice: (name: string) => `ブラウザ操作：手順「${name}」が会社で使えるようになりました。次からは相談で頼むと、AI がこの手順で進めます`,
+  declinedNotice: (name: string, who: string) => `ブラウザ操作：手順「${name}」は、${who}さんが見送りました。何を直せばよいか${who}さんに聞いてから、相談で AI に直してもらって、もう一度［会社で使えるようにする］を押してください`,
   notice: (who: string, name: string, domain: string) =>
     `ブラウザ操作：${who}さんが、手順「${name}」（サイト「${domain}」）を会社で使えるようにしたいと頼んでいます。管理画面の「Skill の承認」で中身を確かめて、［会社で使えるようにする］を押してください`,
 })
@@ -109,12 +122,16 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
   }
 
   function view(member: Member, r: BrowserSkillRequestRow, person: (id: string) => BrowserSkillRequestPerson): BrowserSkillRequestView {
-    const parsed = parseBrowserSkillDeclaration(r.declaration)
+    const open = r.state === 'pending' || r.state === 'writing'
+    const parsed = open ? parseBrowserSkillDeclaration(r.declaration) : null
+    const d = parsed?.ok ? parsed.declaration : null
     return {
       id: r.id, draftId: r.draftId, name: r.name, domain: r.domain, skillPath: browserSkillPathOf(null, r.name), state: r.state,
       requestedBy: person(r.userId), requestedAt: r.requestedAt,
-      writes: parsed.ok ? parsed.declaration.writes.map(browserSkillWriteLine) : [],
-      declaration: r.declaration, steps: r.steps,
+      // What it asks to write, as 「Skill の承認」 shows a declaration — only while it waits for a decision.
+      writes: d ? d.writes.map(browserSkillWriteLine) : [], neverRead: d ? [...d.neverRead] : [], afterRead: d ? [...d.afterRead] : [],
+      accountMarker: d?.accountMarker?.meta ?? null,
+      declaration: open ? r.declaration : '', steps: open ? r.steps : '',
       domainRegistered: browserSkillDomainProblem({ domain: r.domain }, deps.registeredHosts(member.companyId)) === null,
       decidedBy: r.decidedBy ? person(r.decidedBy) : null, decidedAt: r.decidedAt, mode: r.mode, mine: r.userId === member.userId,
     }
@@ -145,16 +162,33 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
     }
   }
 
+  /** The sender, told once that an owner / admin decided (not when they decided it themselves). */
+  function tellSender(companyId: string, row: BrowserSkillRequestRow, by: string): void {
+    if (row.userId === by) return
+    try {
+      const written = deps.companyData.forCompany(companyId).notifications.insert([{
+        id: deps.ids.newId(), userId: row.userId, kind: BROWSER_SKILL_REQUEST_NOTICE_KIND, recordId: '', recordVersion: 0, action: '', actorId: by, actorKind: null,
+        dedupeKey: `${BROWSER_SKILL_REQUEST_NOTICE_PREFIX}done:${row.id}`, createdAt: deps.clock.now(), readAt: null,
+      }])
+      if (written.length > 0) deps.noticesChanged?.(companyId, [row.userId])
+    } catch (err) {
+      logError('browser-skill-requests', 'Telling the sender failed', err, { company: logId(companyId) })
+    }
+  }
+
   /**
    * The write and the approval of a request this approver holds (`writing` since `writingAt`): written (or already exactly
-   * so), approved, `approved`. Anything else puts it back to pending and says what happened.
+   * so), judged, then — in one transaction, the approver read again first — the compare-and-set to `approved` and the
+   * approval's insert together: a holder taken over meanwhile adds nothing. Anything else puts it back to pending.
    */
-  async function writeAndApprove(approver: Member, row: BrowserSkillRequestRow, writingAt: string, mode: BrowserSkillApprovalMode): Promise<Outcome<BrowserSkillRequestView>> {
+  async function writeAndApprove(approver: Member, row: BrowserSkillRequestRow, writingAt: string, mode: BrowserSkillApprovalMode, standsNow: () => boolean): Promise<Outcome<BrowserSkillRequestView>> {
     const r = repo(approver.companyId)
     const back = (refusal: Refusal): Refusal => { r.release(row.id, writingAt); return refusal }
     if (browserSkillDomainProblem({ domain: row.domain }, deps.registeredHosts(approver.companyId)) !== null) {
       return back(refuse('conflict', W.notRegistered(row.domain), { code: 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED' }))
     }
+    // Read again after the awaits that brought us here, before anything is pushed.
+    if (!standsNow()) return back(forbidden())
     let written: Awaited<ReturnType<BrowserSkillWriter['writeCompanySkill']>>
     try {
       written = await deps.writer.writeCompanySkill(approver.companyId, approver, { name: row.name, steps: row.steps, declaration: row.declaration })
@@ -163,13 +197,21 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
       return back(refuse('unavailable', W.writeFailed, { code: 'BROWSER_SKILL_REQUEST_WRITE_FAILED' }))
     }
     if (written === 'taken') return back(refuse('conflict', W.taken(row.name), { code: 'BROWSER_SKILL_REQUEST_TAKEN' }))
-    const approved = await deps.approveWritten(approver, browserSkillPathOf(null, row.name), row.declaration, mode)
-    if (!approved.ok) {
-      // The Skill stands (written or already so) but is not approved: 「Skill の承認」 shows it waiting; the request stays open.
-      return back(refuse('conflict', W.approveFailed, { code: 'BROWSER_SKILL_REQUEST_APPROVE_FAILED' }))
+    const approval = await deps.approvalOfWritten(approver, browserSkillPathOf(null, row.name), row.declaration)
+    // The Skill stands (written or already so) but cannot be approved as asked: 「Skill の承認」 shows it waiting.
+    if (!approval.ok) return back(refuse('conflict', W.approveFailed, { code: 'BROWSER_SKILL_REQUEST_APPROVE_FAILED' }))
+    const done = deps.transactions.run((): Outcome<true> => {
+      if (!standsNow()) return forbidden()
+      if (!r.approve(row.id, writingAt, approver.userId, deps.clock.now(), mode)) return refuse('conflict', W.busy, { code: 'BROWSER_SKILL_REQUEST_BUSY' })
+      approval.value(mode)
+      return ok(true)
+    })
+    if (!done.ok) {
+      // Taken over: the newer holder answers. Otherwise it waits again, as before the press.
+      if (done.body.code !== 'BROWSER_SKILL_REQUEST_BUSY') r.release(row.id, writingAt)
+      return done
     }
-    const at = deps.clock.now()
-    if (!r.approve(row.id, writingAt, approver.userId, at, mode)) return refuse('conflict', W.busy, { code: 'BROWSER_SKILL_REQUEST_BUSY' })
+    tellSender(approver.companyId, row, approver.userId)
     return ok(viewOne(approver, r.byId(row.id) as BrowserSkillRequestRow))
   }
 
@@ -178,7 +220,7 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
      * POST /browser-skill-drafts/:draftId/company { expectedVersion }: the person's press of ［会社で使えるようにする］ on
      * their own draft. An owner / admin: written and approved now. Anyone else: one request to the owners and admins.
      */
-    async ask(member: Member, draftId: string, body: unknown): Promise<Outcome<BrowserSkillRequestView>> {
+    async ask(member: Member, draftId: string, body: unknown, standsNow: () => boolean): Promise<Outcome<BrowserSkillRequestView>> {
       if (!DRAFT_ID_RE.test(draftId)) return missing()
       if (!isMap(body) || !exactKeys(body, ['expectedVersion']) || typeof body.expectedVersion !== 'string' || !HASH_RE.test(body.expectedVersion)) return bad()
       const got = deps.drafts.get(member, draftId)
@@ -197,13 +239,13 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
         const r = repo(member.companyId)
         const open = r.openOf(member.userId, draft.name)
         if (open && open.state === 'writing') return refuse('conflict', W.busy, { code: 'BROWSER_SKILL_REQUEST_BUSY' })
-        if (open) r.replace(open.id)
+        if (open) r.replace(open.id, at)
         else if (r.openCount(member.userId) >= L.openPerMember) return refuse('conflict', W.tooMany, { code: 'BROWSER_SKILL_REQUEST_LIMIT' })
         const row: BrowserSkillRequestRow = {
           id, userId: member.userId, draftId: draft.id, name: draft.name, domain: draft.domain, declaration: draft.declaration,
           steps: draft.steps, version: draft.version, requestedAt: at,
           // An owner / admin's own press holds it for their write right away (no one else is told).
-          state: self ? 'writing' : 'pending', writingAt: self ? at : null, decidedBy: null, decidedAt: null, mode: null,
+          state: self ? 'writing' : 'pending', writingAt: self ? at : null, decidedBy: null, decidedAt: null, mode: null, closedAt: null,
         }
         r.insert(row)
         return ok(row)
@@ -213,7 +255,7 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
         tellAdmins(member.companyId, id, member.userId)
         return ok(viewOne(member, inserted.value))
       }
-      return writeAndApprove(member, inserted.value, at, 'pre_approved')
+      return writeAndApprove(member, inserted.value, at, 'pre_approved', standsNow)
     },
 
     /** GET /browser-skill-requests: owners / admins every request (newest first); anyone else their own. */
@@ -230,7 +272,7 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
     },
 
     /** POST /browser-skill-requests/:requestId/approve { mode } (owner / admin): write the Skill and approve it. */
-    async approve(member: Member, requestId: string, body: unknown): Promise<Outcome<BrowserSkillRequestView>> {
+    async approve(member: Member, requestId: string, body: unknown, standsNow: () => boolean): Promise<Outcome<BrowserSkillRequestView>> {
       if (!hasFullAccess(member.role)) return visible(member, requestId) ? forbidden() : missing()
       const row = visible(member, requestId)
       if (!row) return missing()
@@ -241,7 +283,7 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
       if (!repo(member.companyId).claim(row.id, at, new Date(atMs - L.staleWritingMs).toISOString())) {
         return refuse('conflict', W.busy, { code: 'BROWSER_SKILL_REQUEST_BUSY' })
       }
-      return writeAndApprove(member, row, at, body.mode as BrowserSkillApprovalMode)
+      return writeAndApprove(member, row, at, body.mode as BrowserSkillApprovalMode, standsNow)
     },
 
     /** POST /browser-skill-requests/:requestId/decline (owner / admin): nothing is written. */
@@ -252,12 +294,31 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
       if (!repo(member.companyId).decline(row.id, member.userId, deps.clock.now())) {
         return refuse('conflict', row.state === 'writing' ? W.busy : W.decided, { code: row.state === 'writing' ? 'BROWSER_SKILL_REQUEST_BUSY' : 'BROWSER_SKILL_REQUEST_DECIDED' })
       }
+      tellSender(member.companyId, row, member.userId)
       return ok(viewOne(member, repo(member.companyId).byId(row.id) as BrowserSkillRequestRow))
     },
 
-    /** The inbox's text of a request's notice, built when read: owners / admins, while it is still open; else not shown. */
+    /** The server clock: a declined or replaced request's copied texts, 30 days after it closed, are emptied; how many. */
+    clearClosed(companyId: string): number {
+      return repo(companyId).clearClosedTexts(new Date(deps.clock.nowMs() - L.textDays * 86_400_000).toISOString())
+    },
+
+    /**
+     * The inbox's text of a request's notice, built when read: the admins' (owners / admins, while it is still open), or the
+     * sender's own once decided (`done:`; the sender alone). Else not shown.
+     */
     noticeText(member: Member, dedupeKey: string | null): string | null {
-      if (!hasFullAccess(member.role) || !dedupeKey) return null
+      if (!dedupeKey) return null
+      const done = DONE_RE.exec(dedupeKey)
+      if (done) {
+        // The sender's own notice: theirs alone, while the decision stands.
+        const row = repo(member.companyId).byId(done[1])
+        if (!row || row.userId !== member.userId) return null
+        if (row.state === 'approved') return W.approvedNotice(row.name)
+        if (row.state === 'declined') return W.declinedNotice(row.name, people(member.companyId, [row.decidedBy as string])(row.decidedBy as string).name ?? '管理者')
+        return null
+      }
+      if (!hasFullAccess(member.role)) return null
       const m = NOTICE_RE.exec(dedupeKey)
       if (!m) return null
       const row = repo(member.companyId).byId(m[1])

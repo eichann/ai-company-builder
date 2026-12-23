@@ -19,6 +19,7 @@ export interface BrowserSkillRequestRow {
   decidedBy: string | null
   decidedAt: string | null
   mode: 'per_run' | 'pre_approved' | null
+  closedAt: string | null
 }
 
 export interface BrowserSkillRequestRepository {
@@ -30,8 +31,8 @@ export interface BrowserSkillRequestRepository {
   openOf(userId: string, name: string): BrowserSkillRequestRow | null
   /** How many open requests the sender has. */
   openCount(userId: string): number
-  /** pending → replaced; true when it was pending. */
-  replace(id: string): boolean
+  /** pending → replaced at `at`; true when it was pending. */
+  replace(id: string, at: string): boolean
   /**
    * pending → writing at `at` (or writing since before `staleBefore` → writing at `at`: a write left behind); true for the
    * one caller that moved it.
@@ -43,6 +44,8 @@ export interface BrowserSkillRequestRepository {
   approve(id: string, writingAt: string, by: string, at: string, mode: 'per_run' | 'pre_approved'): boolean
   /** pending → declined. */
   decline(id: string, by: string, at: string): boolean
+  /** Declined or replaced before `closedBefore` with texts still there: emptied; how many. */
+  clearClosedTexts(closedBefore: string): number
 }
 
 /** The two files of a company Skill made from a draft, exactly as the request holds them. */

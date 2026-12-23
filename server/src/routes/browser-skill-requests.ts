@@ -13,13 +13,13 @@
 import { Hono } from 'hono'
 import { services } from '../composition'
 import { refusal } from './respond'
-import { companyMember, serviceBody } from './guards'
+import { companyMember, serviceBody, stillStanding } from './guards'
 
 export const browserSkillRequestsRoute = new Hono()
 const { browserSkillRequests } = services
 
 browserSkillRequestsRoute.post('/browser-skill-drafts/:draftId/company', companyMember, serviceBody, async (c) => {
-  const r = await browserSkillRequests.ask(c.var.member, c.req.param('draftId'), c.var.body)
+  const r = await browserSkillRequests.ask(c.var.member, c.req.param('draftId'), c.var.body, () => stillStanding(c))
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 
@@ -38,7 +38,7 @@ browserSkillRequestsRoute.get('/browser-skill-requests/:requestId', companyMembe
 })
 
 browserSkillRequestsRoute.post('/browser-skill-requests/:requestId/approve', companyMember, serviceBody, async (c) => {
-  const r = await browserSkillRequests.approve(c.var.member, c.req.param('requestId'), c.var.body)
+  const r = await browserSkillRequests.approve(c.var.member, c.req.param('requestId'), c.var.body, () => stillStanding(c))
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 

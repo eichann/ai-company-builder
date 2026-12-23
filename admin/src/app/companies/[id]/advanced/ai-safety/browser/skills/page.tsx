@@ -30,6 +30,7 @@ import {
 } from '@/lib/agent-browser-skills'
 import { browserSkillsApi, type BrowserSkillApprovalMode, type BrowserSkillView } from '@/lib/api'
 import { useCompany } from '@/lib/company-context'
+import { DeclarationReads } from '@/components/browser-skills/declaration-reads'
 import { describeError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/format'
 import { useQuery } from '@/lib/use-query'
@@ -128,13 +129,7 @@ export default function BrowserSkillsPage() {
                             </ul>
                           </div>
                         )}
-                        {s.neverRead.length > 0 && (
-                          <p className="break-all text-small text-muted-foreground">{`読んではいけないアドレス：${s.neverRead.join('、')}`}</p>
-                        )}
-                        {s.afterRead.length > 0 && (
-                          <p className="break-all text-small text-muted-foreground">{`書いたあとに読み直すアドレス：${s.afterRead.join('、')}`}</p>
-                        )}
-                        {s.accountMarker && <p className="text-small text-muted-foreground">{`アカウントの目印：${s.accountMarker}`}</p>}
+                        <DeclarationReads neverRead={s.neverRead} afterRead={s.afterRead} accountMarker={s.accountMarker} />
                         {s.approval && (
                           <p className="text-small text-muted-foreground">
                             {`${howWords(s.approval.how)}：${s.approval.approvedByName ?? '（いまはメンバーでない人）'}・${formatDateTime(s.approval.approvedAt)}`}

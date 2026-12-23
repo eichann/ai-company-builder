@@ -153,7 +153,8 @@ describe('会社で使えるようにしてほしい手順', () => {
   const request = {
     id: RID, draftId: `bd_${'3'.repeat(32)}`, name: 'order-entry', domain: 'shop.example.test', skillPath: '.claude/skills/order-entry', state: 'pending',
     requestedBy: { userId: 'u_sakura', name: '佐倉 みどり' }, requestedAt: '2026-12-23T01:00:00.000Z',
-    writes: ['/api/orders に送る（作る・保存する）：1回まで'], declaration: 'domain: shop.example.test\n', steps: '# 注文の登録\n1. 注文の画面を開く\n',
+    writes: ['/api/orders に送る（作る・保存する）：1回まで'], neverRead: ['/api/cards/{n}'], afterRead: ['/api/orders/{created}'], accountMarker: '店舗A',
+    declaration: 'domain: shop.example.test\n', steps: '# 注文の登録\n1. 注文の画面を開く\n',
     domainRegistered: true, decidedBy: null, decidedAt: null, mode: null, mine: false,
   }
   const reqRoutes = (r: typeof request) => ({
@@ -171,6 +172,10 @@ describe('会社で使えるようにしてほしい手順', () => {
     expect(within(li).getByText(/佐倉 みどり/)).toBeInTheDocument()
     expect(within(li).getByText('/api/orders に送る（作る・保存する）：1回まで')).toBeInTheDocument()
     expect(within(li).getByText(/注文の画面を開く/)).toBeInTheDocument()
+    // What it may read, as 「Skill の承認」 shows an approved one.
+    expect(within(li).getByText(/読んではいけないアドレス：\/api\/cards\/\{n\}/)).toBeInTheDocument()
+    expect(within(li).getByText(/書いたあとに読み直すアドレス：\/api\/orders\/\{created\}/)).toBeInTheDocument()
+    expect(within(li).getByText(/アカウントの目印：店舗A/)).toBeInTheDocument()
     await userEvent.click(within(li).getByRole('button', { name: '会社で使えるようにする' }))
     await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.url.endsWith('/approve'))?.body).toEqual({ mode: 'pre_approved' }))
   })

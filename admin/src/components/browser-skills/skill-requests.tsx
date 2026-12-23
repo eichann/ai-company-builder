@@ -1,5 +1,6 @@
 'use client'
 
+import { DeclarationReads } from './declaration-reads'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { HandPointing } from '@phosphor-icons/react'
@@ -85,6 +86,7 @@ export function SkillRequests({ companyId, onDecided }: { companyId: string; onD
                   </ul>
                 </div>
               )}
+              <DeclarationReads neverRead={r.neverRead} afterRead={r.afterRead} accountMarker={r.accountMarker} />
               <details className="rounded-control border px-4 py-3 text-body">
                 <summary className="cursor-pointer">{REQUEST_STEPS_SUMMARY}</summary>
                 <pre className="mt-2 whitespace-pre-wrap break-words text-small">{r.steps}</pre>

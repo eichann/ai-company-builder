@@ -646,7 +646,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const shelfSkillWriter = shelfBrowserSkillWriter({ companyData: shared.companyData, publish: (member, body) => skillShelf.publish(member, body) })
   const browserSkillRequests = createBrowserSkillRequestService({
     ...shared, memberships: repos.memberships, drafts: browserSkillDrafts,
-    approveWritten: (member, path, declaration, mode) => browserSkills.approveWritten(member, path, declaration, mode),
+    approvalOfWritten: (member, path, declaration) => browserSkills.approvalOfWritten(member, path, declaration),
     writer: {
       writeCompanySkill: (companyId, approver, files) => (companyFolders.has(companyId)
         ? gitSkillWriter.writeCompanySkill(companyId, files) : shelfSkillWriter.writeCompanySkill(companyId, approver, files)),
@@ -1494,6 +1494,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // 「ブラウザ操作」 recordings past their 30 days (agent-browser.md "Recording"): every company.
       expireBrowserRecordings: companyId => browserRecordings.expire(companyId),
       expireBrowserSkillDrafts: companyId => browserSkillDrafts.expire(companyId),
+      clearBrowserSkillRequests: companyId => browserSkillRequests.clearClosed(companyId),
       // Received webhook events past their 30 days (webhooks.md), whether new ones arrive or not: every company.
       expireWebhookEvents: companyId => connectorsLane.webhooks.expire(companyId),
       // Received events of a kind of work's `start_on` become works for its responsible member (outside-works.md): no AI.

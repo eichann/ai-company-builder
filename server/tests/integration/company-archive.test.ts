@@ -143,7 +143,7 @@ describe('per-company export and restore', () => {
     expect(manifest.heldContents).toEqual([join(holdingDir, co.A, 'item-a')])
     const source = companyRows(db, co.A)
     for (const [table, rows] of Object.entries(source)) {
-      if (table === 'broker_tokens' || table === 'ai_work_conversations' || table === 'ai_cloud_member_runners' || table === 'ai_cloud_member_disconnects' || table === 'browser_recordings' || table === 'browser_skill_drafts') continue
+      if (table === 'broker_tokens' || table === 'ai_work_conversations' || table === 'ai_cloud_member_runners' || table === 'ai_cloud_member_disconnects' || table === 'browser_recordings' || table === 'browser_skill_drafts' || table === 'browser_skill_requests') continue
       expect(manifest.counts[table], table).toBe(rows.length)
     }
     expect(manifest.counts.scope_rules).toBeGreaterThan(0)

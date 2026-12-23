@@ -41,8 +41,15 @@ export interface BrowserSkillRequestView {
   state: BrowserSkillRequestState
   requestedBy: BrowserSkillRequestPerson
   requestedAt: string
-  /** What it writes, one plain line per write (the core's `browserSkillWriteLine`), in the order of `browser.yaml`. */
+  /**
+   * What it asks to write, as 「Skill の承認」 shows a declaration: one plain line per write (the core's
+   * `browserSkillWriteLine`), the addresses it never reads, those read again after a write, the account's marker. These
+   * and the texts below only while it waits for a decision (empty once decided).
+   */
   writes: string[]
+  neverRead: string[]
+  afterRead: string[]
+  accountMarker: string | null
   /** `browser.yaml` and `SKILL.md` exactly as they will be written. */
   declaration: string
   steps: string
