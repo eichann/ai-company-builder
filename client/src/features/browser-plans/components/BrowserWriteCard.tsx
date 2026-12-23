@@ -13,6 +13,7 @@ import { putWrite } from '../writeStore'
 import { writeCardRefreshMs } from '../model'
 import { OperatorTrail } from './OperatorTrail'
 import { StopAsk } from './StopAsk'
+import { FixDraftAsk } from './FixDraftAsk'
 
 
 // Confirming and awaiting ［任せる］ are amber (the member's turn), a run in doubt is amber too (they check the site),
@@ -139,6 +140,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
       {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
       {result && <p role="status" className="mt-1 text-body font-strong text-text">{result.headline}</p>}
       {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
+      {result && view.fixDraft && <FixDraftAsk say={say} />}
 
       {view.phase === 'confirming' && (
         <div className="mt-2">

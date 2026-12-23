@@ -1334,6 +1334,11 @@ const browserWorks = wireBrowserWork({
   parentEnv: () => shellEnv.env(),
   // A Skill's steps from the member's own company folder (the name is a valid Skill name; every path through the allowed roots).
   skillSteps: (companyRoot, skill) => readBrowserSkillSteps(companyRoot, skill, p => allowedRoots.validate(p)),
+  // The member's own draft's steps as the server holds them (checked against the start's seal, as a Skill's).
+  draftRead: async (companyId, draftId) => {
+    const a = await browserSkillDraftsHttp.get(companyId, draftId)
+    return a.kind === 'ok' ? a.value : null
+  },
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
@@ -1620,7 +1625,7 @@ registerReplyPagesIpc(ipc, {
 const savePage = createPageSaver({ paths: allowedRoots, writeRefusal: absPath => privateFolderGuards.writeRefusal(absPath) })
 registerPluginBridgeIpc(ipc, {
   ...pluginBridgeDeps,
-  runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args),
+  runs: (companyId, plugin, op, args, pressed) => pluginRuns.handle(companyId, plugin, op, args, pressed),
   documents: (companyId, plugin, args) => pluginDocuments.read(companyId, plugin, args),
   // A screen's documents.make: kept where a kept reply goes, by the same rules.
   savePage: (rootPath, todayFolder, title, html) => savePage(rootPath, todayFolder, () => title, html),

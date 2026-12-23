@@ -21,11 +21,11 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import { sha256TokenDigest } from '../../src/adapters/system'
 import { createBrowserSkillService, type BrowserSkillService } from '../../src/services/browser-skills'
-import { BROWSER_FRAME_TIMES, WORK_ENDED, createBrowserFrameService, type BrowserFrameService } from '../../src/services/browser-frames'
+import { BROWSER_FRAME_TIMES, BROWSER_FRAME_WORDS, WORK_ENDED, createBrowserFrameService, type BrowserFrameService } from '../../src/services/browser-frames'
 import { BROWSER_RUN_LIMITS } from '../../../shared/core/browser-run-log'
 import { BROWSER_PRESS_FINGERPRINT_RE, BROWSER_PRESS_HOLD_MS, browserHeldWriteFingerprint } from '../../../shared/core/browser-press'
 import { createBrowserRunService, type BrowserRunService } from '../../src/services/browser-runs'
-import { BROWSER_RUN_BUDGETS, BROWSER_RUN_MIN_OPERATE_MS } from '../../../shared/core/browser-run-budget'
+import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS, BROWSER_RUN_MIN_OPERATE_MS } from '../../../shared/core/browser-run-budget'
 import type { BrowserSkillContent, BrowserSkillSource } from '../../src/ports/browser-skills'
 import { browserTrialVerified } from '../../../shared/core/browser-trial'
 import { parseBrowserSkillDeclaration } from '../../../shared/core/browser-skill'
@@ -2249,6 +2249,18 @@ describe('事前テスト: a run under test writes nothing, and its first fittin
   const ledgerRows = () => conn.prepare('SELECT COUNT(*) AS n FROM browser_write_ledger').get() as { n: number }
   const trialCheck = (runId: string, frame = 1, request: BrowserFramePermitRequest = FITS[frame], m: Member = alice) => frames.trialCheck(m, runId, { frame, request }, PC)
 
+  it('a run under test never takes an application the member pressed: it stays pressed for a real run (independent review)', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const H = (c: string) => `hmac:${c.repeat(64)}`
+    const a = value(frames.requestDraft(alice, { origin: 'step-1', capability: 'order', item: 'line-1', host: DOMAIN, pages: 1, payload: H('a'), parts: [H('b')] }))
+    const card = value(frames.requestRegisterPress(alice, { requests: [{ id: a.id, version: a.version }] }, PC))
+    value(frames.requestPress(alice, { pressToken: card.pressToken, requests: [{ id: a.id, version: a.version }] }, PC))
+    const run = await startTrial()
+    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_RUN_TRIAL')
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('approved')
+  })
+
   it('is under test from its start only, is never given a permit, and its tables refuse a write row', async () => {
     put(yaml)
     await approveSkill('pre_approved')
@@ -2415,35 +2427,45 @@ describe('事前テスト: a run under test writes nothing, and its first fittin
   })
 })
 
-describe('送らない試し of a draft (design 12-23 §2): the author tries their own draft under test, and it sends nothing', () => {
+describe('a run of the member\'s own draft, for real (owner decision 2026-12-23): the preview, one ［任せる］ on the card, then the work', () => {
   const DRAFT = `bd_${'a'.repeat(32)}`
   const V1 = `sha256:${'1'.repeat(64)}`
   const V2 = `sha256:${'2'.repeat(64)}`
   /** The drafts as the drafts' service answers (its own rules are its tests'): alice's draft at `version`; anyone else's is none. */
   let draftVersion: string | null
-  const readDraft: NonNullable<Parameters<typeof createBrowserFrameService>[0]['drafts']>['forTrial'] = (m, id, version) => {
+  let declaration: string
+  /** Per write: the recordings named none of its fields (the drafts' service's answer). */
+  let fieldsUnknown: boolean[] | null
+  const readDraft: NonNullable<Parameters<typeof createBrowserFrameService>[0]['drafts']>['forRun'] = (m, id, version) => {
     if (m.userId !== alice.userId || id !== DRAFT || draftVersion === null) return refuse('not-found', 'none', { code: 'BROWSER_SKILL_DRAFT_NOT_FOUND' })
     if (version !== draftVersion) return refuse('conflict', 'changed', { code: 'BROWSER_SKILL_DRAFT_CHANGED' })
-    const parsed = parseBrowserSkillDeclaration(yaml)
+    const parsed = parseBrowserSkillDeclaration(declaration)
     if (!parsed.ok) throw new Error('declaration')
-    return { ok: true, value: { id: DRAFT, version, declaration: parsed.declaration, steps: '# 手順\n注文を登録する', pages: ['/orders/new'] } }
+    return { ok: true, value: { id: DRAFT, version, declaration: parsed.declaration, steps: '# 手順\n注文を登録する', fieldsUnknown: fieldsUnknown ?? parsed.declaration.writes.map(() => false) } }
   }
   beforeEach(() => {
     draftVersion = V1
-    frames = makeFrames({ drafts: { forTrial: readDraft } })
+    declaration = yaml
+    fieldsUnknown = null
+    frames = makeFrames({ drafts: { forRun: readDraft } })
   })
-  const startDraft = async (m: Member = alice, version = V1) => frames.start(m, { draft: { id: DRAFT, version }, trial: 1 }, PC)
+  const startDraft = async (m: Member = alice, version = V1, extra: Record<string, unknown> = {}) => frames.start(m, { draft: { id: DRAFT, version }, ...extra }, PC)
   const count = (table: string) => (conn.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
 
-  it('starts open at once under test (no card), with the draft named, its steps sealed and its pages; a draft never runs for real', async () => {
+  it('waits for the card, never pre-approved and never under test, with the draft named and its steps sealed', async () => {
     const run = value(await startDraft())
-    expect(run).toMatchObject({ state: 'open', trial: true, source: 'adhoc', skill: null, needsApproval: false, draft: { id: DRAFT, version: V1 }, pages: ['/orders/new'] })
+    expect(run).toMatchObject({ state: 'waiting', needsApproval: true, approval: null, source: 'adhoc', skill: null, draft: { id: DRAFT, version: V1 } })
+    expect(run.trial).toBeUndefined()
+    expect(run.approvalToken).toMatch(/^[0-9a-f]{64}$/)
     // Sealed exactly as the app hands the operator the text (the same rule as a company Skill's steps).
     const text = browserSkillStepsText([{ name: 'SKILL.md', text: '# 手順\n注文を登録する' }])
     expect(run.steps).toEqual({ state: 'sealed', hash: `sha256:${sha((text as { text: string }).text)}` })
     expect(run.frames).toHaveLength(2)
-    expect(code(await frames.start(alice, { draft: { id: DRAFT, version: V1 } }, PC))).toBe('BROWSER_FRAME_BAD_PLAN')
-    expect(code(await frames.start(alice, { draft: { id: DRAFT, version: V1 }, skill: SKILL, trial: 1 }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    // Nothing is permitted before the card: the person's ［任せる］ comes first.
+    expect(code(await permit(run.runId, 1))).toBe('BROWSER_RUN_NOT_APPROVED')
+    // A draft is never put under test any more, and never beside a Skill.
+    expect(code(await startDraft(alice, V1, { trial: 1 }))).toBe('BROWSER_FRAME_BAD_PLAN')
+    expect(code(await startDraft(alice, V1, { skill: SKILL }))).toBe('BROWSER_FRAME_BAD_REQUEST')
   })
 
   it('only the author\'s own draft at the version they read: anyone else\'s is none, a changed one is refused, and nothing is started', async () => {
@@ -2453,83 +2475,106 @@ describe('送らない試し of a draft (design 12-23 §2): the author tries the
     expect(count('browser_frame_runs')).toBe(0)
   })
 
-  it('its first fitting write is judged and kept as the draft\'s result, never permitted; writes and presses are refused by the tables too', async () => {
-    const run = value(await startDraft())
-    expect(code(await permit(run.runId, 1))).toBe('BROWSER_RUN_TRIAL')
-    expect(() => conn.prepare(`INSERT INTO browser_frame_writes (company_id, run_id, seq, frame_idx, state, permitted_at) VALUES (?, ?, 1, 1, 'permitted', ?)`).run(CO, run.runId, iso(now))).toThrow()
-    expect(() => conn.prepare('DELETE FROM browser_frame_run_drafts WHERE run_id = ?').run(run.runId)).toThrow()
-    const result = value(await frames.trialCheck(alice, run.runId, { frame: 1, request: FITS[1] }, PC))
-    expect(result).toMatchObject({ outcome: 'would_permit', code: null, frame: 1, draftId: DRAFT, draftVersion: V1, userId: alice.userId, deviceId: `bd_${PC}` })
-    expect(count('browser_frame_writes')).toBe(0)
-    expect(count('browser_frame_trial_results')).toBe(0)
-    expect(value(frames.get(alice, run.runId))).toMatchObject({ state: 'ended', endReason: 'trial-checked' })
-    // Asked again: the result kept, as given; the author reads it, anyone else reads an empty list (as for a draft never tried).
-    expect(value(await frames.trialCheck(alice, run.runId, { frame: 2, request: FITS[2] }, PC))).toEqual(result)
-    expect(value(await frames.trialResults(alice, undefined, DRAFT)).results).toEqual([result])
-    expect(value(await frames.trialResults(bob, undefined, DRAFT)).results).toEqual([])
-    expect(code(await frames.trialResults(alice, SKILL, DRAFT))).toBe('BROWSER_FRAME_BAD_REQUEST')
-    expect(() => conn.prepare('UPDATE browser_draft_trial_results SET at = ?').run(iso(now + 1))).toThrow(/kept as given/)
+  it('after ［任せる］ its writes go within the draft\'s frames only, and the gate is every run\'s', async () => {
+    const run = value(await approve(alice, value(await startDraft())))
+    expect(run).toMatchObject({ state: 'open', approval: 'card', draft: { id: DRAFT, version: V1 } })
+    expect(code(await permit(run.runId, 1))).toBe('ok')
+    expect(code(await permit(run.runId, 1, alice, { method: 'POST', path: '/api/other', fields: {} }))).not.toBe('ok')
+    expect(count('browser_frame_writes')).toBe(1)
+    // The site's answer came: nothing in flight holds the domain once the run ends.
+    expect(code(report(run.runId, 1, 'done'))).toBe('ok')
+    value(frames.end(alice, run.runId))
+    // The site's setting moved to read only for this member: refused and the run ends, as any run's.
+    const fresh = value(await approve(alice, value(await startDraft())))
+    level[alice.userId] = 'read'
+    expect(code(await permit(fresh.runId, 2))).toBe('BROWSER_TYPE_NOT_GRANTED')
+    expect(value(frames.get(alice, fresh.runId)).state).toBe('ended')
   })
 
-  it('a draft changed or gone mid-test is the result, not a pass', async () => {
-    const run = value(await startDraft())
+  it('a draft changed or gone since the card was shown: the approval and every permit are refused, and the run ends', async () => {
+    const waiting = value(await startDraft())
     draftVersion = V2
-    expect(value(await frames.trialCheck(alice, run.runId, { frame: 1, request: FITS[1] }, PC))).toMatchObject({ outcome: 'refused', code: 'BROWSER_SKILL_DRAFT_CHANGED' })
+    expect(code(await approve(alice, waiting))).toBe('BROWSER_SKILL_DRAFT_CHANGED')
+    expect(value(frames.get(alice, waiting.runId)).state).toBe('ended')
     draftVersion = V1
-    const gone = value(await startDraft())
+    const run = value(await approve(alice, value(await startDraft())))
     draftVersion = null
-    expect(value(await frames.trialCheck(alice, gone.runId, { frame: 1, request: FITS[1] }, PC))).toMatchObject({ outcome: 'refused', code: 'BROWSER_SKILL_DRAFT_CHANGED' })
+    expect(code(await permit(run.runId, 1))).toBe('BROWSER_SKILL_DRAFT_CHANGED')
+    expect(value(frames.get(alice, run.runId))).toMatchObject({ state: 'ended', endReason: 'BROWSER_SKILL_DRAFT_CHANGED' })
+    expect(count('browser_frame_writes')).toBe(0)
   })
 
-  it('a run that stops before any write keeps how it stopped, in the draft\'s results', async () => {
-    const run = value(await startDraft())
-    value(frames.end(alice, run.runId, { stop: 'need-login' }))
-    expect(value(await frames.trialResults(alice, undefined, DRAFT)).results).toMatchObject([{ outcome: 'stopped', code: 'need-login', draftId: DRAFT }])
+  it('a write whose query value is open is refused at the start with the reason (the AI asks, the draft says it); a {made} write starts', async () => {
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, query: "return={x}", max: 1 }\n`
+    expect(code(await startDraft())).toBe('BROWSER_DRAFT_QUERY_OPEN')
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, query: "return=list", max: 1 }\n`
+    value(frames.end(alice, value(await startDraft()).runId))
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - id: new-plan\n    method: POST\n    path: /api/plans\n    max: 1\n  - method: POST\n    path: "/api/plans/{made:new-plan}/items"\n    max: 1\n`
+    const made = value(await startDraft())
+    expect(made.frames.map(f => f.path)).toEqual(['/api/plans', '/api/plans/{made:1}/items'])
+    expect(count('browser_frame_runs')).toBe(2)
   })
 
-  it('the draft link goes only on an ad-hoc run at its start, before it is put under test; a Skill run or an ended one takes none', async () => {
+  it('a write whose fields the recordings never named promises none: its frame carries `body: []`, so each field is asked of the person (review of #1652)', async () => {
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 2, body: [title], bind: { title: 名前 } }\n  - { method: POST, path: "/api/orders/{n}/note", max: 1 }\n`
+    fieldsUnknown = [true, false]
+    // Whatever body or bound field the draft wrote, nothing recorded backs it (a bound field would go unasked); the other
+    // write keeps its own (none declared here).
+    const first = value(await startDraft())
+    expect(first.frames.map(f => f.body ?? null)).toEqual([[], null])
+    expect(first.frames.map(f => f.bind ?? null)).toEqual([null, null])
+    frames = makeFrames({ drafts: { forRun: readDraft } })
+    fieldsUnknown = []
+    const missing = value(await startDraft())
+    expect(missing.frames.map(f => f.body ?? null)).toEqual([[], []])
+    value(frames.end(alice, missing.runId))
+    // A person's own send keeps its body (every field is shown before they press).
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], bind: { title: 名前 }, confirm: person }\n`
+    fieldsUnknown = [true]
+    expect(value(await startDraft(alice, V1, { press: 1 })).frames[0].body).toEqual(['title'])
+  })
+
+  it('an admin\'s decision while the run waits says its own reason, not "changed" (review of #1652)', async () => {
+    for (const c of ['BROWSER_SKILL_DRAFT_DECLINED', 'BROWSER_SKILL_DRAFT_REVOKED']) {
+      frames = makeFrames({ drafts: { forRun: readDraft } })
+      const waiting = value(await startDraft())
+      // Decided between the start and the person's press.
+      frames = makeFrames({ drafts: { forRun: () => refuse('conflict', 'decided', { code: c }) } })
+      const r = await approve(alice, waiting)
+      expect(code(r), c).toBe(c)
+      expect(String((r as Refusal).body.error), c).not.toBe(BROWSER_FRAME_WORDS.draftChanged)
+      expect(value(frames.get(alice, waiting.runId)).state).toBe('ended')
+    }
+  })
+
+  it('a write the person sends from ACB starts only from an app that knows the press', async () => {
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], bind: { title: 名前 }, confirm: person }\n`
+    expect(code(await startDraft())).toBe('BROWSER_SKILL_PERSON_PRESS_NOT_YET')
+    expect(value(await startDraft(alice, V1, { press: 1 }))).toMatchObject({ state: 'waiting', needsApproval: true })
+  })
+
+  it('the table itself: a run names its draft only at its start while it waits for the card, keeps it, and is never put under test', async () => {
+    const link = (runId: string) => conn.prepare('INSERT INTO browser_frame_draft_runs (company_id, run_id, draft_id, draft_version, created_at) VALUES (?, ?, ?, ?, ?)').run(CO, runId, DRAFT, V1, iso(now))
+    // An approved (open) ad-hoc run takes none, nor a Skill's run.
+    const open = await openAdhoc()
+    expect(() => link(open.runId)).toThrow(/only from its start/)
+    value(frames.end(alice, open.runId))
     put(yaml)
     await approveSkill('pre_approved')
-    const link = (runId: string) => conn.prepare('INSERT INTO browser_frame_run_drafts (company_id, run_id, draft_id, draft_version, created_at) VALUES (?, ?, ?, ?, ?)').run(CO, runId, DRAFT, V1, iso(now))
     const sk = value(await frames.start(alice, { skill: SKILL }, PC))
-    expect(() => link(sk.runId)).toThrow()
+    expect(() => link(sk.runId)).toThrow(/only from its start/)
     value(frames.end(alice, sk.runId))
-    const ad = value(await frames.start(alice, { plan: adhoc }, PC))
-    value(frames.end(alice, ad.runId))
-    expect(() => link(ad.runId)).toThrow()
-    // An ad-hoc run with no draft is never put under test (only a Skill's or a draft's run is).
-    const ad2 = value(await frames.start(alice, { plan: adhoc }, PC))
-    expect(() => conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(CO, ad2.runId, iso(now))).toThrow(/only at its start/)
-  })
-
-  it('a run under test never takes an application the member pressed: it stays pressed for a real run (independent review)', async () => {
-    const H = (c: string) => `hmac:${c.repeat(64)}`
-    const a = value(frames.requestDraft(alice, { origin: 'step-1', capability: 'order', item: 'line-1', host: DOMAIN, pages: 1, payload: H('a'), parts: [H('b')] }))
-    const card = value(frames.requestRegisterPress(alice, { requests: [{ id: a.id, version: a.version }] }, PC))
-    value(frames.requestPress(alice, { pressToken: card.pressToken, requests: [{ id: a.id, version: a.version }] }, PC))
     const run = value(await startDraft())
-    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_RUN_TRIAL')
-    expect(value(frames.requestGet(alice, a.id)).state).toBe('approved')
+    expect(() => conn.prepare('UPDATE browser_frame_draft_runs SET draft_version = ? WHERE run_id = ?').run(V2, run.runId)).toThrow(/keeps the draft/)
+    expect(() => conn.prepare('DELETE FROM browser_frame_draft_runs WHERE run_id = ?').run(run.runId)).toThrow(/keeps the draft/)
+    expect(() => conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(CO, run.runId, iso(now))).toThrow()
+    // Its writes are a run's like any other (the trial's link forbade them; this one does not).
+    const approved = value(await approve(alice, run))
+    value(await permit(approved.runId, 1))
+    expect(count('browser_frame_writes')).toBe(1)
   })
 
-  it('the tables themselves: a run from a draft takes no write or press, keeps its draft, and its result is of its own trial and version, kept as given', async () => {
-    const run = await openAdhoc()
-    const link = () => conn.prepare('INSERT INTO browser_frame_run_drafts (company_id, run_id, draft_id, draft_version, created_at) VALUES (?, ?, ?, ?, ?)').run(CO, run.runId, DRAFT, V1, iso(now))
-    link()
-    // Even before (or without) its trial mark: no write row and no press row for a run that came from a draft.
-    expect(() => conn.prepare(`INSERT INTO browser_frame_writes (company_id, run_id, seq, frame_idx, state, permitted_at) VALUES (?, ?, 1, 1, 'permitted', ?)`).run(CO, run.runId, iso(now))).toThrow(/from a draft writes nothing/)
-    expect(() => conn.prepare(`INSERT INTO browser_frame_presses (company_id, run_id, seq, frame_idx, fingerprint, press_token_hash, state, registered_at, expires_at, registered_mono_ms, registered_boot) VALUES (?, ?, 1, 1, ?, 'h', 'waiting', ?, ?, 0, 'b')`).run(CO, run.runId, 'a'.repeat(64), iso(now), iso(now + 1000))).toThrow(/from a draft has no press/)
-    expect(() => conn.prepare('UPDATE browser_frame_run_drafts SET draft_version = ? WHERE run_id = ?').run(V2, run.runId)).toThrow(/keeps the draft/)
-    const result = (version: string) => conn.prepare(`INSERT INTO browser_draft_trial_results (company_id, run_id, user_id, device_id, draft_id, draft_version, outcome, code, frame_idx, card, at) VALUES (?, ?, ?, NULL, ?, ?, 'stopped', 'ended', NULL, NULL, ?)`).run(CO, run.runId, alice.userId, DRAFT, version, iso(now))
-    // Not under test: no result. Under test: only of the version it read.
-    expect(() => result(V1)).toThrow(/only for its run under test/)
-    conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(CO, run.runId, iso(now))
-    expect(() => result(V2)).toThrow(/only for its run under test/)
-    result(V1)
-    expect(() => conn.prepare('DELETE FROM browser_draft_trial_results WHERE run_id = ?').run(run.runId)).toThrow(/kept as given/)
-  })
-
-  it('a draft\'s trial gets a Skill run\'s time for its one work run, as the Skill\'s trial does; a plain ad-hoc run does not', async () => {
+  it('a draft\'s run gets a Skill run\'s budgets: the preview while it waits, the work once approved; a plain ad-hoc run does not', async () => {
     const runs = createBrowserRunService({
       companyData: sqliteCompanyData(conn), transactions: sqliteTransactions(conn), clock: { now: () => iso(now), nowMs: () => now },
       ids: { newId: () => randomBytes(8).toString('hex'), newToken: () => randomBytes(32).toString('hex') },
@@ -2539,12 +2584,35 @@ describe('送らない試し of a draft (design 12-23 §2): the author tries the
       frameRunOn: (companyId, host) => frames.holderOn(companyId, host),
     })
     const run = value(await startDraft())
+    const preview = value(runs.start(alice, { host: DOMAIN, frameRunId: run.runId, write: true }, PC))
+    expect(preview.budget).toBe('skill_preview')
+    value(runs.finish(alice, preview.runId, { outcome: 'stopped', steps: [] }))
+    value(await approve(alice, run))
     const worked = value(runs.start(alice, { host: DOMAIN, frameRunId: run.runId, write: true }, PC))
     expect(worked.budget).toBe('skill')
-    expect(code(runs.start(alice, { host: DOMAIN, frameRunId: run.runId, write: true }, PC))).not.toBe('ok')
     value(runs.finish(alice, worked.runId, { outcome: 'stopped', steps: [] }))
     value(frames.end(alice, run.runId))
     const plain = await openAdhoc()
     expect(value(runs.start(alice, { host: DOMAIN, frameRunId: plain.runId, write: true }, PC)).budget).toBe('standard')
+  })
+
+  it('a waiting draft run keeps its card as long as a Skill\'s (it is made before its preview); a plain ad-hoc one does not', async () => {
+    const run = value(await startDraft())
+    now += BROWSER_FRAME_RUN_TIMES.approve + 1000
+    expect(value(frames.get(alice, run.runId)).state).toBe('waiting')
+    now += BROWSER_FRAME_RUN_TIMES.approveSkill - BROWSER_FRAME_RUN_TIMES.approve
+    expect(value(frames.get(alice, run.runId))).toMatchObject({ state: 'ended', endReason: 'expired' })
+  })
+
+  it('a released app (0.9.x) still reads the stored 送らない試し results of its draft as before; none is added', async () => {
+    const run = await openAdhoc()
+    conn.prepare('INSERT INTO browser_frame_run_drafts (company_id, run_id, draft_id, draft_version, created_at) VALUES (?, ?, ?, ?, ?)').run(CO, run.runId, DRAFT, V1, iso(now))
+    expect(value(await frames.trialResults(alice, undefined, DRAFT)).results).toEqual([])
+    expect(value(await frames.trialResults(bob, undefined, DRAFT)).results).toEqual([])
+    expect(code(await frames.trialResults(alice, SKILL, DRAFT))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    // A run that came from the trial's link (made before this server) is never checked as a trial and keeps no result.
+    expect(code(await frames.trialCheck(alice, run.runId, { frame: 1, request: FITS[1] }, PC))).toBe('BROWSER_RUN_ENDED')
+    value(frames.end(alice, run.runId))
+    expect(count('browser_draft_trial_results')).toBe(0)
   })
 })

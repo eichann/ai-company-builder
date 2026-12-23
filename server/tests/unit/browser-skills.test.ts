@@ -447,6 +447,16 @@ describe('only the steps\' text changed', () => {
     expect(value(await svc.approvedFrames(bob, SKILL)).textChanged).toBe(false)
   })
 
+  it('an approval kept before the approved files were (an older server): an admin\'s declaration change still leaves a member\'s text to be told (review of #1652)', async () => {
+    join(CO, bob.userId, 'member')
+    put(CO, SKILL, yaml())
+    // As an older server kept it: neither the files at the approval nor the steps.
+    sqliteCompanyData(conn).forCompany(CO).browserSkills.insert({ skillPath: P, declarationHash: await hashOf(owner), mode: 'pre_approved', how: 'approved', approvedBy: owner.userId, approvedAt: new Date(now).toISOString(), filesSeen: null, approvedFiles: null, steps: null })
+    await land(editor, yaml(), 'v2')
+    await land(admin, yaml(2), 'v3')
+    expect(value(await svc.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
+  })
+
   it('a text changed before the first run is told too (the files at the approval itself, apart from the first run\'s card)', async () => {
     await land(admin, yaml(2))
     expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: false, needsRunCard: true })

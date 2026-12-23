@@ -18,6 +18,7 @@ import {
 } from '../shared/browser-skill-drafts'
 import { OUTSIDE_TEXT_FOOTER, OUTSIDE_TEXT_HEADER } from '../../shared/core/outside-text'
 import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
+import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft'
 import type { BrowserSkillDraftDetail } from '../../shared/types/browser-skill-drafts'
 
 const CO = 'co-1'
@@ -30,7 +31,7 @@ const detail = (over: Partial<BrowserSkillDraftDetail> = {}): BrowserSkillDraftD
   createdAt: '2026-11-27T00:00:00.000Z', updatedAt: '2026-11-27T00:00:00.000Z', deleteAt: '2026-12-27T00:00:00.000Z',
   baseDeclaration: 'domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/orders", max: 1 }\nsafe_pattern: none\n',
   declaration: 'domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/orders", max: 1 }\nsafe_pattern: none\n',
-  notes: { writes: [{ write: 1, marks: ['id-in-body'], idFields: ['aid'] }], leftOut: [{ recording: 0, step: 4, reason: 'deletes' }] },
+  notes: { writes: [{ write: 1, marks: ['id-in-body'], idFields: ['aid'] }, { write: 2, marks: [], body: 'many', idFields: [] }], leftOut: [{ recording: 0, step: 4, reason: 'deletes' }] },
   steps: '# 名前は【試験用】で始める\n',
   sources: [{
     id: REC, createdAt: '2026-11-27T00:00:00.000Z',
@@ -115,6 +116,8 @@ test('the recordings\' lines reach the AI as one block of outside text; SKILL.md
   assert.ok(words.slice(0, start).includes('# 名前は【試験用】で始める'))
   assert.ok(words.includes('送る中身に番号らしい欄があります') && words.includes('（欄：aid）'))
   assert.ok(words.includes('記録1の手順4：消す書き込みは、下書きには入れていません。'))
+  // Why a write has no body, in its own words (a write with no mark but that note is listed too).
+  assert.ok(words.includes(`- 2番目：${BROWSER_SKILL_DRAFT_WORDS.body.many}`))
   assert.ok(words.includes(`版（version）：${VERSION}`))
   // No recording left: said, no block.
   const gone = draftDetailWords(detail({ sources: [] }))

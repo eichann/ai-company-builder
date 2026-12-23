@@ -12,7 +12,7 @@ import { appCardKind } from './app-card'
 import { BROWSER_CARD_MARK_WORDS, type BrowserCard, type BrowserCardCheckedBy, type BrowserCardMark, type BrowserCardRow, type BrowserCardValue } from '../../shared/core/browser-card'
 import { BROWSER_REQUEST_SERVER, BROWSER_COMPANY_ID_RE } from './browser-plans'
 import { BROWSER_RUN_ID_RE } from '../../shared/core/browser-run-log'
-import { readBrowserOperatorTrail, readBrowserStopNext, readBrowserStopScreen, type BrowserOperatorTrail, type BrowserStopNext, type BrowserStopScreen } from './browser-operator-trail'
+import { readBrowserOperatorTrail, readBrowserStopNext, readBrowserStopScreen, readFixDraft, type BrowserOperatorTrail, type BrowserStopNext, type BrowserStopScreen } from './browser-operator-trail'
 
 /** The consultation AI's inspection tool (`mcp__acb_browser__browser_inspect`; electron/browser-request/inspect-tool.ts). */
 export const BROWSER_INSPECT_TOOL = 'browser_inspect'
@@ -74,6 +74,8 @@ export interface BrowserInspectionView {
   next?: BrowserStopNext
   /** The screen when it stopped to ask (beside `next` only; memory only: agent-browser.md "The stopped card shows the screen"). */
   screen?: BrowserStopScreen
+  /** A draft run's preview that stopped where the draft can be mended (nothing was sent: `wrote` false). */
+  fixDraft?: true
 }
 
 export type BrowserInspectionGetResult = { ok: true; view: BrowserInspectionView } | { ok: false; message: string }
@@ -179,7 +181,8 @@ export function readBrowserInspectionView(v: unknown): BrowserInspectionView | n
   const next = v.next === undefined ? null : readBrowserStopNext(v.next)
   // The stop screen only beside what the card asks, and only in its exact shape (else left off; the card still shows).
   const screen = next && v.screen !== undefined ? readBrowserStopScreen(v.screen) : null
-  return { card, readAt: v.readAt, siteLabel: v.siteLabel, ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}) }
+  const fixDraft = readFixDraft(v.fixDraft)
+  return { card, readAt: v.readAt, siteLabel: v.siteLabel, ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}), ...(fixDraft ? { fixDraft } : {}) }
 }
 
 /**

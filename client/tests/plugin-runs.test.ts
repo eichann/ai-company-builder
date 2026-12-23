@@ -28,6 +28,7 @@ function world(opts: { roles?: string[]; bind?: boolean | (() => Promise<boolean
   let account: RunAccount | null = { userId: 'u1', generation: 1 }
   const owners: HiddenStartOwner[] = []
   const doorCalls: string[] = []
+  const doorMarks: Array<[string, boolean]> = []
   let listed: Array<{ conversationId: string; step: string }> = []
   let doorSees = true
   const stopped: string[] = []
@@ -36,8 +37,9 @@ function world(opts: { roles?: string[]; bind?: boolean | (() => Promise<boolean
   // The chat's open choice prompt: the person's answer (here, or on its card) closes it.
   let open: { resolve: (r: AgentInteractionResponse) => void } | null = null
   const deps: PluginRunsDeps = {
-    door: async (_co, _plugin, op, args): Promise<PluginBridgeAnswer> => {
+    door: async (_co, _plugin, op, args, how): Promise<PluginBridgeAnswer> => {
       doorCalls.push(op)
+      doorMarks.push([op, how?.pressed === true])
       if (op === 'runs.start') await opts.door?.()
       if (!doorSees) return REFUSED as PluginBridgeAnswer
       if (op === 'runs.list') return { ok: true, data: { runs: listed } }
@@ -67,7 +69,7 @@ function world(opts: { roles?: string[]; bind?: boolean | (() => Promise<boolean
   const runs = createPluginRuns(deps)
   const call = (op: string, args: unknown, plugin = PLUGIN, co = CO) => runs.handle(co, plugin, op, args)!
   return {
-    runs, call, owners, doorCalls, stopped, cancelled, later, mails, mailReads,
+    runs, call, owners, doorCalls, doorMarks, stopped, cancelled, later, mails, mailReads,
     holdMail: (p: Promise<void> | null) => { mailHold = p },
     runLater: () => { for (const fn of later.splice(0)) fn() },
     signIn: (a: RunAccount | null) => { account = a },
@@ -633,4 +635,13 @@ test('［答える］ (runs.open): the person\'s own run names its consultation 
   const r = await w.call('runs.start', { recordId: 'deal-00000002', step: 'prepare_proposal', requestId: 'req-00000002' })
   const second = (r as { data: { runId: string } }).data.runId
   assert.deepEqual(await w.call('runs.open', { runId: second }), { ok: true, data: { opened: false } })
+})
+
+test('a run\'s start takes the person\'s press to the server\'s door (it decides, ui.app 3 on); the app\'s own checks never claim one', async () => {
+  const w = world()
+  const r = await w.runs.handle(CO, PLUGIN, 'runs.start', { recordId: DEAL, step: 'prepare_proposal', requestId: 'req-00000001' }, true)!
+  assert.equal(r.ok, true, JSON.stringify(r))
+  await w.runs.handle(CO, PLUGIN, 'runs.start', { recordId: 'deal-00000002', step: 'prepare_proposal', requestId: 'req-00000002' })!
+  await w.call('runs.list', { recordId: DEAL })
+  assert.deepEqual(w.doorMarks, [['runs.start', true], ['runs.start', false], ['runs.list', false]])
 })

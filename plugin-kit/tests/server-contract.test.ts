@@ -385,6 +385,18 @@ test('bridge 4: a document of a record is the same page, and the same refusals, 
   assert.equal(gap.ok ? null : gap.body.code, 'DOCUMENT_EMPTY')
 })
 
+test('documents.make in the preview: on a press, the screen is told the file\'s name and the page is kept to look at', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA, NOW)
+  Object.assign(world.manifest, { compute: COMPUTE, documents: DOCUMENTS })
+  world.manifest.ui!.bridge = 4
+  const bridge = createFakeBridge(world, { runFunction: packageFunctions(FUNCTIONS), pages: PAGES })
+  const message = { id: 1, op: 'documents.make', args: { recordId: 'deal-000001', document: 'memo' } }
+  const unpressed = await bridge.onFrameMessage(message)
+  assert.deepEqual([unpressed!.ok ? null : unpressed!.error.code, bridge.madePage], ['NOT_PRESSED', null])
+  assert.deepEqual(await bridge.onFrameMessage(message, true), { id: 1, ok: true, data: { name: '確認書_みほん商事 新規導入.html' } })
+  assert.match(bridge.madePage ?? '', /1,200,000/)
+})
+
 test('bridge 4: outside.page is refused for the sample\'s records, as the server gate refuses a record with no page', async () => {
   const real = realGate(undefined, 4)
   const kit = kitGate(undefined, 4)
