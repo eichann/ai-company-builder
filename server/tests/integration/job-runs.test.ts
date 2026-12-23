@@ -50,6 +50,7 @@ import { sqliteMembershipRepository } from '../../src/adapters/sqlite/membership
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
 import { occurrenceTaskId } from '../../../shared/core/jobs'
+import { inJobRun } from '../../src/lib/job-run-context'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -300,6 +301,25 @@ describe('what refuses a claim', () => {
 })
 
 describe('the grant at every call', () => {
+  it('a job run\'s requests are marked as a job\'s run (no connected service is reached, D3); a consultation\'s are not', async () => {
+    const { occ } = await runnable()
+    const run = (await claim(occ)).body.data.run
+    const seen: boolean[] = []
+    const types = services.records.types
+    const spy = vi.spyOn(services.records, 'types').mockImplementation((...a: Parameters<typeof types>) => { seen.push(inJobRun()); return types(...a) })
+    try {
+      expect((await ai(await tokenFor(run), 'GET', '/types')).status).toBe(200)
+      const plain = await as('jr-alice', 'POST', '/me/record-tokens', { conversationId: 'conv-plain', agent: 'claude-code', scope: 'read' })
+      expect((await ai(plain.body.data.token, 'GET', '/types')).status).toBe(200)
+      // A record's run (an AI step of a record, a person's business step among them) is not a job's run.
+      const t = await as('jr-alice', 'POST', '/records/item', { type: 'task', title: '準備', state: 'preparing', fields: { assignee: 'jr-alice' } })
+      const recordRun = (await as('jr-alice', 'POST', '/ai-run-claims', { recordId: t.body.data.record.id, step: 'task-prep', deviceId: 'device-rec-2', conversationId: 'c-rec-2' })).body.data.run
+      const bound = await as('jr-alice', 'POST', '/me/record-tokens', { conversationId: 'c-rec-2', agent: 'claude-code', scope: 'read', run: { id: recordRun.id, generation: recordRun.generation } })
+      expect((await ai(bound.body.data.token, 'GET', '/types')).status).toBe(200)
+    } finally { spy.mockRestore() }
+    expect(seen).toEqual([true, false, false])
+  })
+
   it('only the routes the grant names within the ceiling — never a create — whatever build calls', async () => {
     const { occ } = await runnable()
     const run = (await claim(occ)).body.data.run

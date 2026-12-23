@@ -250,6 +250,27 @@ describe('outbound mail', () => {
     expect(again.body.data.recipients.map((x: Json) => x.ref)).toEqual(recipients.map((x: Json) => x.ref))
   })
 
+  it('a job\'s run (nobody there) reaches no connected service: no request to HubSpot, its contacts unreadable; the person\'s own ask still reads them', async () => {
+    const { asJobRun } = await import('../../src/lib/job-run-context')
+    const sato = { companyId: CO, userId: 'm-sato', role: 'member' as const }
+    const seen = hub.requests.length
+    const r = await asJobRun(() => services.outboundMail.recipients(sato, { meetingId }))
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    const value = (r as Json).value
+    expect(hub.requests.length).toBe(seen)
+    expect(value.recipients.filter((x: Json) => x.source === 'hubspot')).toEqual([])
+    expect(value.unreadable).toContain('hubspot')
+    // A draft to the meeting's attendees is still made, and reaches HubSpot no more than the list did.
+    const to = value.recipients.filter((x: Json) => x.source === 'calendar').map((x: Json) => x.ref)
+    expect(to.length).toBeGreaterThan(0)
+    const made = await asJobRun(() => services.outboundMail.create(sato, { kind: 'ai', source: 'claude', conversationId: 'conv-job', runId: null }, { meetingId, toRefs: to, subject: 'お礼', body: '本日はありがとうございました。' }))
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    expect(hub.requests.length).toBe(seen)
+    const again = await services.outboundMail.recipients(sato, { meetingId })
+    expect(again.ok && (again as Json).value.recipients.some((x: Json) => x.source === 'hubspot')).toBe(true)
+    expect(hub.requests.length).toBeGreaterThan(seen)
+  })
+
   it('the meeting stops being theirs while the calendar is read: no calendar address is handed out (authorization review follow-up)', async () => {
     const seen = google.requests.length
     google.faults.delayMs = 300

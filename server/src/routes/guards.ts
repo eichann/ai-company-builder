@@ -41,6 +41,7 @@ import { services } from '../composition'
 import { hasFullAccess, NOT_MEMBER_ERROR, roleLowered, type Member } from '../services/access'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { tagged } from './guard-tags'
+import { asJobRun } from '../lib/job-run-context'
 import { holderAgain, recordTokenNow, stepRunRefusal } from './record-ai-auth'
 
 export { guardKind, ownCredential, publicRoute } from './guard-tags'
@@ -263,7 +264,9 @@ function recordToken(needs: 'read' | 'act') {
       door = now.member.role
       return null
     })
-    await next()
+    // A job's run (nobody there): everything this request does runs marked, so no connected service is reached (D3).
+    if (holder.run && services.aiRuns.isJobRun(holder.member, holder.run.id)) await asJobRun(() => next())
+    else await next()
     // The answer gate for the token, with no await; lost → the token's own refusal (401, a stopped run's 403). A
     // refusal is gated too (it may name what it refused).
     await answerGate(c, () => { const now = tokenNow(); return now instanceof Response ? now : null })

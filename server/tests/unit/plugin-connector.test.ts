@@ -28,9 +28,10 @@ const plugin: ActivePlugin = {
 
 type Scripted = { status: number; headers?: Array<[string, string]>; body?: string } | { fail: 'timeout' | 'connect' | 'dns' }
 
-function world(script: Scripted[]) {
+function world(script: Scripted[], jobRun = false) {
   const sent: UpstreamRequest[] = []
   const waits: number[] = []
+  const revealed: number[] = []
   let clock = 1_000_000
   const upstream: UpstreamClient = {
     async send(req) {
@@ -43,12 +44,12 @@ function world(script: Scripted[]) {
   }
   const connector = createPluginConnector({
     upstream,
-    reveal: async () => testSecret(KEY),
+    reveal: async () => { revealed.push(1); return testSecret(KEY) },
     credential: () => ({ header: 'authorization', format: 'Bearer {key}' }),
     sleep: async ms => { waits.push(ms); clock += ms },
-    nowMs: () => clock,
+    nowMs: () => clock, inJobRun: () => jobRun,
   })
-  return { connector, sent, waits }
+  return { connector, sent, waits, revealed }
 }
 
 const go = async () => null
@@ -72,6 +73,15 @@ describe('the connector', () => {
     expect(sent).toHaveLength(1)
   })
 
+  it('a job\'s run (nobody there) sends nothing and opens no key, a read or a write alike (D3)', async () => {
+    const { connector, sent, revealed } = world([], true)
+    const read = await connector.call('co', plugin, { endpoint: 'get', object: 'deal', id: '1000000001', query: { properties: ['dealname'] } }, go)
+    const write = await connector.call('co', plugin, { endpoint: 'update', object: 'deal', id: '1000000001', body: { properties: { dealname: 'x' } } }, go)
+    for (const r of [read, write]) expect(r).toEqual({ ok: false, kind: 'not-sent', reason: 'job-run' })
+    expect(sent).toEqual([])
+    expect(revealed).toEqual([])
+  })
+
   it('the caller\'s check is the last await before the send: access taken away while the key is read stops it (Codex round 1)', async () => {
     const sent: UpstreamRequest[] = []
     let allowed = true
@@ -79,7 +89,7 @@ describe('the connector', () => {
       upstream: { async send(req) { sent.push(req); return { ok: false, reason: 'refused' } } },
       reveal: async () => { await Promise.resolve(); allowed = false; return testSecret(KEY) },
       credential: () => ({ header: 'authorization', format: 'Bearer {key}' }),
-      sleep: async () => {}, nowMs: () => 1,
+      sleep: async () => {}, nowMs: () => 1, inJobRun: () => false,
     })
     const r = await connector.call('co', plugin, { endpoint: 'get', object: 'deal', id: '1000000001', query: {} }, async () => (allowed ? null : 'not-allowed'))
     expect(r).toEqual({ ok: false, kind: 'not-sent', reason: 'not-allowed' })
@@ -101,7 +111,7 @@ describe('the connector', () => {
       },
       reveal: async () => testSecret(KEY),
       credential: () => ({ header: 'authorization', format: 'Bearer {key}' }),
-      sleep: async () => {}, nowMs: () => 1,
+      sleep: async () => {}, nowMs: () => 1, inJobRun: () => false,
     })
     const r = await connector.call('co', plugin, { endpoint: 'update', object: 'deal', id: '1000000001', body: { properties: {} } }, withNow(async () => null, () => (allowed ? null : 'not-allowed')))
     expect(r.ok).toBe(false)
@@ -165,7 +175,7 @@ describe('the connector', () => {
         return { ok: true, response: { status: 200, headers: [], body: (async function* () { yield new TextEncoder().encode('{}') })(), viaPrivateAddress: false } }
       },
     }
-    const connector = createPluginConnector({ upstream, reveal: async () => testSecret(KEY), credential: () => null, sleep: async () => {}, nowMs: () => 1 })
+    const connector = createPluginConnector({ upstream, reveal: async () => testSecret(KEY), credential: () => null, sleep: async () => {}, nowMs: () => 1, inJobRun: () => false })
     const call = { method: 'GET' as const, path: '/threads/{id}', id: 'T-1', actor: { member: 'acb_member_u1', email: null } }
     expect(await connector.callDeclared('co', inbox, { ...call, lastCheck: () => (moved ? 'work-moved' : null) }, go)).toEqual({ ok: false, kind: 'not-sent', reason: 'stopped' })
     expect(sent).toHaveLength(0)

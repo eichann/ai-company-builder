@@ -556,7 +556,7 @@ describe('the connector\'s own checks, whatever its caller did', () => {
     let now = 1_000_000
     const connector = createPluginConnector({
       upstream: { send: async (r: Json) => { sent.push(r); return { ok: true, response: { status: 200, headers: [], viaPrivateAddress: false, body: (async function* () { yield new TextEncoder().encode('{}') })() } } } } as Json,
-      reveal: async () => testSecret(KEY), credential: () => null, sleep: async (ms: number) => { now += ms }, nowMs: () => now,
+      reveal: async () => testSecret(KEY), credential: () => null, sleep: async (ms: number) => { now += ms }, nowMs: () => now, inJobRun: () => false,
     })
     return { connector, sent }
   }

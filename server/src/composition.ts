@@ -161,6 +161,7 @@ import { createPluginCalls } from './services/plugins'
 import { createOutsideWorks } from './services/outside-works'
 import { createOutsidePolls } from './services/outside-polls'
 import { createOutsideWorkCounts } from './services/outside-work-counts'
+import { inJobRun } from './lib/job-run-context'
 import { createPluginConnector } from './services/plugins'
 import { hubspotWire } from './adapters/crm-hubspot'
 import { createPluginAudienceService } from './services/plugins'
@@ -870,6 +871,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     nowMs: () => shared.clock.nowMs(),
+    inJobRun,
   })
   const externalRecords = createExternalRecordWriter({
     ...shared,

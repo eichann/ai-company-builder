@@ -422,6 +422,11 @@ export function createAiRunService(deps: AiRunDeps) {
   }
 
   return {
+    /** Whether the run is a job's (its subject an occurrence: nobody is there for it) — the record token's guard marks its requests. */
+    isJobRun(member: Member, runId: string): boolean {
+      return repo(member.companyId).byId(runId)?.subject.kind === 'occurrence'
+    },
+
     /**
      * POST …/ai-run-claims — one app instance wins; a re-claim raises the generation.
      * Whether the step is the member's 「AI の番」 and what it is pinned to is the subject's

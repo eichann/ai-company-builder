@@ -148,7 +148,15 @@ export interface PluginConnectorDeps {
   credential: (companyId: string, service: string) => PluginCredential | null
   sleep: (ms: number) => Promise<void>
   nowMs: () => number
+  /**
+   * Whether the request this call is made for is a job's run (lib/job-run-context.ts): then nothing is sent and no key is
+   * opened (owner decision D3: a run with nobody there uses no connected service's key, whatever road led here).
+   */
+  inJobRun: () => boolean
 }
+
+/** The not-sent reason of a call made for a job's run (a fixed word: logs and the caller's answer). */
+export const JOB_RUN_NOT_SENT = 'job-run'
 
 const READ_ENDPOINTS: readonly ConnectorEndpoint[] = ['get', 'search', 'properties_list', 'stages_list', 'account_info']
 const MAX_ANSWER_BYTES = 5 * 1024 * 1024
@@ -241,6 +249,8 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
     lastCheck?: () => string | null
   }, precheck: () => Promise<string | null>): Promise<ConnectorResult> {
     const { method, path, isRead, credential } = r
+    // Before the pace, the key and the caller's check: a job's run sends nothing (D3).
+    if (deps.inJobRun()) return { ok: false, kind: 'not-sent', reason: JOB_RUN_NOT_SENT }
     const body = r.body === undefined ? null : new TextEncoder().encode(JSON.stringify(r.body))
     let waitedInAll = 0
     for (let attempt = 0; ; attempt++) {
