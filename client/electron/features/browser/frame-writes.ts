@@ -377,7 +377,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       const fields = pressCardItems(frame, shape)
       // Each file under the target's heading for its field: its name, size, folder and date (and who may read it, when
       // only some may). A name the card cannot show as it is (a character that hides or turns text) is refused.
-      const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) ? attachCardItem((frame.files as Record<string, string>)[f.field], f.file) : null))
+      const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) && pressValueShowable(f.file.folder) ? attachCardItem((frame.files as Record<string, string>)[f.field], f.file) : null))
       const items = fields === null || fileRows.some(r => r === null) ? null : [...fields, ...(fileRows as PressCardItem[])]
       // Without the run's promise nothing checked that every field is explained (the card would leave some out): refused,
       // as is a value the card cannot show as it is sent.

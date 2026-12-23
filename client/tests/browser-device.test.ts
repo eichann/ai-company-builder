@@ -407,3 +407,15 @@ test('a site\'s next thing: this app\'s own words for what the server named; ［
     assert.equal(server.seen.at(-1)?.body, JSON.stringify({ host: 'forms.example.test' }))
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('a permit carrying files sends them as they are to the server, which checks each field is declared; one without sends none', async () => {
+  const server = fakeServer()
+  const http = createBrowserLinesHttp({ baseUrl: () => SERVER, cookies: () => ['s=1'], deviceKey: () => KEY, fetch: server.fetch })
+  const run = `bf_${'a'.repeat(32)}`
+  const request = { method: 'POST', path: '/apply', fields: {} }
+  const files = { contract: `sha256:${'b'.repeat(64)}` }
+  await http.framePermit(CO, run, { frame: 1, request, press: { seq: 1, fingerprint: `sha256:${'c'.repeat(64)}` }, files })
+  await http.framePermit(CO, run, { frame: 1, request })
+  assert.deepEqual(JSON.parse(server.seen[0].body ?? '{}').files, files)
+  assert.equal('files' in JSON.parse(server.seen[1].body ?? '{}'), false)
+})

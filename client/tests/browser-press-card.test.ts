@@ -260,7 +260,7 @@ test('a file from a folder only some people can read: the card says so in one pl
   }
 })
 
-test('a file is never sent without the person seeing it on the card: another target\'s field, no copy for the field, a target without the press, an app without attachments, a name the card cannot show', async () => {
+test('a file is never sent without the person seeing it on the card: another target\'s field, no copy for the field, a target without the press, an app without attachments, a name or folder the card cannot show, a content type that is not one', async () => {
   const cases: Array<[string, ReturnType<typeof fileWorld>, HeldPageWrite, Uint8Array[]]> = []
   const add = (name: string, w: ReturnType<typeof fileWorld>, h: (sent: Uint8Array[]) => HeldPageWrite) => { const sent: Uint8Array[] = []; cases.push([name, w, h(sent), sent]) }
   // `receipt` is declared, but by the other target: not this write's.
@@ -269,6 +269,8 @@ test('a file is never sent without the person seeing it on the card: another tar
   add('no press for the target', fileWorld({ frames: [{ ...CONTRACT, confirm: undefined }] }), s => heldParts(s))
   add('no attachments', fileWorld({ approved: null }), s => heldParts(s))
   add('a name that turns text', fileWorld({ approved: new Map([['contract', { ...COPY, name: 'fdp.\u202eexe.pdf' }]]) }), s => heldParts(s))
+  add('a folder that turns text', fileWorld({ approved: new Map([['contract', { ...COPY, folder: '法務/\u202e約契' }]]) }), s => heldParts(s))
+  add('a content type that would add a header', fileWorld({ approved: new Map([['contract', { ...COPY, type: 'application/pdf\r\nX-Evil: 1' }]]) }), s => heldParts(s))
   for (const [name, w, h, sent] of cases) {
     assert.equal((await w.writer.hold(h)).kind, 'fail', name)
     assert.deepEqual([w.asked.length, w.permits.length, sent.length], [0, 0, 0], name)

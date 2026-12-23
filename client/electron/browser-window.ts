@@ -51,7 +51,7 @@ import {
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
 import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer } from '../shared/browser-frame-writes'
-import { BROWSER_ATTACH_LIMITS, type HeldPart } from '../shared/browser-attach'
+import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
 import { appLog } from './app-log'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
@@ -86,8 +86,6 @@ const heldHeaders = (headers: Record<string, string>): Array<[string, string]> =
   Object.entries(headers).filter(([k]) => { const n = k.toLowerCase(); return !HELD_DROPPED_HEADERS.has(n) && !n.startsWith('proxy-') && !n.startsWith('sec-') })
 /** A held write's body read at most (larger: not readable, refused); for a write carrying a file, its text parts together. */
 const HELD_BODY_MAX = 1024 * 1024
-/** A held multipart write carrying a file: at most this many parts as Chromium hands them over (more: not readable). */
-const HELD_PARTS_MAX = 256
 /**
  * A redirect's `Location` made absolute against the address the page sent its write to. The page's request is answered at
  * its parked pause, so Chromium would resolve a relative one against `PARKED_WRITE_URL` (a form's 303 to `/next` would
@@ -659,9 +657,9 @@ export function createBrowserWindowShell(options: {
         if (request.postDataEntries && request.postDataEntries.length > 0) {
           const entries = request.postDataEntries
           if (entries.every(e => typeof e.bytes === 'string')) bytes = Buffer.concat(entries.map(e => Buffer.from(e.bytes as string, 'base64')))
-          else if (/^multipart\/form-data;/i.test(contentType) && entries.length <= HELD_PARTS_MAX) {
-            parts = entries.map((e): HeldPart => (typeof e.bytes === 'string' ? { kind: 'bytes', bytes: new Uint8Array(Buffer.from(e.bytes, 'base64')) } : { kind: 'file' }))
-            if (parts.reduce((n, p) => n + (p.kind === 'bytes' ? p.bytes.length : 0), 0) > HELD_BODY_MAX) { parts = null; readable = false }
+          else if (/^multipart\/form-data;/i.test(contentType)) {
+            parts = heldPartsOf(entries.map(e => (typeof e.bytes === 'string' ? new Uint8Array(Buffer.from(e.bytes, 'base64')) : null)))
+            if (!parts) readable = false
           } else readable = false
         } else if (typeof request.postData === 'string') bytes = Buffer.from(request.postData, 'utf8')
         else if (request.hasPostData === true) readable = false
@@ -678,7 +676,7 @@ export function createBrowserWindowShell(options: {
          */
         const send = (steps: BrowserWriteSteps, built?: Uint8Array): Promise<BrowserWriteOutcome> => {
           if (!parts) return built === undefined ? hold.send(copy, steps) : notSent()
-          if (!(built instanceof Uint8Array) || built.length === 0 || built.length > BROWSER_ATTACH_LIMITS.bodyBytes) return notSent()
+          if (!builtBodySendable(built)) return notSent()
           return hold.send({ ...copy, body: built }, steps)
         }
         let answer: HeldPageWriteAnswer

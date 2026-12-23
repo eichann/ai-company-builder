@@ -91,7 +91,9 @@ const refusedLocally: BrowserLinesAnswer = { kind: 'refused', code: null }
 export interface BrowserFramesApi {
   frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1; trial?: 1 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string }): Promise<BrowserLinesAnswer>
   frameApprove(companyId: string, runId: string, body: { planHash: string; approvalToken: string }): Promise<BrowserLinesAnswer>
-  framePermit(companyId: string, runId: string, body: { frame: number; request: { method: string; path: string; fields: Record<string, string> }; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string } }): Promise<BrowserLinesAnswer>
+  framePermit(companyId: string, runId: string, body: { frame: number; request: { method: string; path: string; fields: Record<string, string> }; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string }
+    /** A write carrying files: the sha256 of each, by field (the server checks the frame declares each field). */
+    files?: Record<string, string> }): Promise<BrowserLinesAnswer>
   /**
    * A held write of a `confirm: person` frame, registered for the person's press; this PC's key. Its answer's one-time
    * `pressToken` stays in the work wiring's memory for the card (never an AI tool's answer or a log).
@@ -176,7 +178,7 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
     frameApprove: async (companyId, runId, body) => frameOk(companyId, runId) && HASH_RE.test(body.planHash) && APPROVAL_TOKEN_RE.test(body.approvalToken)
       ? post(`${company(companyId)}/browser-frame-runs/${runId}/approve`, { planHash: body.planHash, approvalToken: body.approvalToken }, { device: true }) : refusedLocally,
     framePermit: async (companyId, runId, body) => frameOk(companyId, runId) && Number.isSafeInteger(body.frame) && body.frame >= 1
-      ? post(`${company(companyId)}/browser-frame-runs/${runId}/permit`, { frame: body.frame, request: body.request, ...(body.check ? { check: body.check } : {}), ...(body.press ? { press: { seq: body.press.seq, fingerprint: body.press.fingerprint } } : {}) }, { device: true }) : refusedLocally,
+      ? post(`${company(companyId)}/browser-frame-runs/${runId}/permit`, { frame: body.frame, request: body.request, ...(body.check ? { check: body.check } : {}), ...(body.press ? { press: { seq: body.press.seq, fingerprint: body.press.fingerprint } } : {}), ...(body.files ? { files: { ...body.files } } : {}) }, { device: true }) : refusedLocally,
     framePressRegister: async (companyId, runId, body) => frameOk(companyId, runId) && Number.isSafeInteger(body.frame) && body.frame >= 1 && BROWSER_PRESS_FINGERPRINT_RE.test(body.fingerprint)
       ? post(`${company(companyId)}/browser-frame-runs/${runId}/presses`, { frame: body.frame, fingerprint: body.fingerprint }, { device: true }) : refusedLocally,
     framePress: async (companyId, runId, press, body) => frameOk(companyId, runId) && Number.isSafeInteger(press) && press >= 1 && PRESS_TOKEN_RE.test(body.pressToken) && BROWSER_PRESS_FINGERPRINT_RE.test(body.fingerprint)
