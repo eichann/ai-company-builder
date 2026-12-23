@@ -42,14 +42,14 @@ test("Claude Code: a step's consultation loads no MCP server but the app's, and 
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } }
 
-async function turn(opts: { area: string | null; pluginStep?: boolean }) {
+async function turn(opts: { area: string | null | Error; pluginStep?: boolean }) {
   const { startChatServer } = await import('../electron/chat-server')
   let request: { appMcpOnly?: boolean } | undefined
   let system = ''
   const server = await startChatServer({ chatPlace: trustingChatPlace,
     getAuthMode: () => 'claude-code', getApiKey: () => undefined, buildSystemPrompt: () => '', getShellEnv: () => ({}),
     getPermissionMode: () => 'default', isClaudeCodeAuthenticated: () => true, getClaudeCodeCliPath: () => '/test/claude', listenPort: 0,
-    stepWriteArea: async () => opts.area,
+    stepWriteArea: async () => { if (opts.area instanceof Error) throw opts.area; return opts.area },
     bindPluginStep: async () => true,
     createConnection: () => ({
       id: 'claude-code', ownsConversation: true, authenticationError: () => undefined, readMetadata: () => ({}),
@@ -88,6 +88,8 @@ test("the chat server: a step's consultation (its first turn, and later ones) ru
   // Its first turn, bound from the request.
   const first = await turn({ area: null, pluginStep: true })
   assert.equal(first.appMcpOnly, true)
+  // Not known whether it is a step's (the lookup failed): held as one.
+  assert.equal((await turn({ area: new Error('offline') })).appMcpOnly, true)
   // An ordinary consultation: as before.
   const ordinary = await turn({ area: null })
   assert.equal(ordinary.appMcpOnly, undefined)

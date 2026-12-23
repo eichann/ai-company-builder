@@ -791,8 +791,9 @@ export async function startChatServer(config: ChatServerConfig) {
     const stepArea = writeGuard && 'area' in stepLookup ? stepLookup.area : null
     // A person's consultation of a business plugin step (its first turn binds it; later ones the server lists): only the
     // app's MCP servers (agents/connection.ts `appMcpOnly`), so a site is reached through ACB's browser operation or not at
-    // all, and the AI is told which (trial 12/23, hole 18). An unattended step is held tighter already.
-    const stepConsultation = !aiTurnStep && (!!requestedPluginStep || ('area' in stepLookup && stepLookup.area !== null))
+    // all, and the AI is told which (trial 12/23, hole 18). An unattended step is held tighter already. A lookup that
+    // failed counts as a step's (fails closed, as for the job proposal tools below).
+    const stepConsultation = !aiTurnStep && (!!requestedPluginStep || !('area' in stepLookup) || stepLookup.area !== null)
     if (stepConsultation) turnPrompt += pluginStepSiteInstruction(!!browserInspect?.work)
     if (writeGuard && stepArea) {
       writeGuard = typeof stepArea === 'string' ? { ...writeGuard, writeArea: { folder: stepArea } }
