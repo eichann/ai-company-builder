@@ -1,7 +1,7 @@
 // 「やって見せてください」 (client/shared/browser-show/example-card.ts), from main:
 //   - `offer`: the consultation AI's ask (`browser_skill_draft` action `ask_example`). The site must be one of the member's
-//     current sites; main reads what is still missing for that site (`GET /browser-readiness?host=`, the member's session
-//     and this PC's key, as the write gate reads them) and draws the card. Then the AI's call **waits** for the member: it
+//     current sites; main reads what is still missing for that site (`GET /browser-readiness?host=`, read by the PC module
+//     with the member's session and this PC's key) and draws the card. Then the AI's call **waits** for the member: it
 //     is answered when the example was sent (with the member's own draft the server made from it), dropped, or after
 //     `waitMs` — so the AI goes straight on to the draft, and nobody has to say 「送りました」.
 //   - `browserShow:example`: the card's presses, from the window showing that consultation (or the main window) only.
@@ -10,11 +10,9 @@
 //     it (`startedBy`); stopping or closing the consultation ends its wait (the turn's signal).
 // The AI has no path to the presses: its tool only draws the card and waits.
 // Part of the browser show/ module (ブラウザの「初回の見本から2周目の自動まで」): the one place this flow lives in main.
-import { BROWSER_DEVICE_HEADER } from '../../../../../shared/core/browser-device'
 import type { BrowserReadinessView } from '../../../../../shared/types/browser-readiness'
 import type { IpcInvokeEvent, IpcMessageEvent, IpcRegistrar } from '../../../ipc/registrar'
 import { appCardPart, type AppCardSink } from '../../../../shared/app-card'
-import { BROWSER_COMPANY_ID_RE } from '../../../../shared/browser-plans'
 import type { BrowserRecordingResult } from '../../../../shared/browser-recorder'
 import {
   SHOW_EXAMPLE_CARD, SHOW_EXAMPLE_WORDS as W, readShowExampleCall, type ShowExampleCardRef, type ShowExampleLine, type ShowExampleTest,
@@ -31,24 +29,19 @@ export const SHOW_EXAMPLE_AI_WORDS = Object.freeze({
   waiting: 'カードを出しました。ユーザーはまだ見せている途中です。終わったと言われたら、list で新しい下書きを読んでください。',
 })
 
-type Answer<T> = { kind: 'ok'; value: T } | { kind: 'no-answer' }
-
 export interface ShowExampleDeps {
-  baseUrl: () => string
-  cookies: () => string[]
-  deviceKey: () => string | null
+  /** The server's 準備の1枚 for the site, as it answered (the PC module's read: features/browser/device.ts); null = no answer. */
+  readiness: (companyId: string, host: string) => Promise<BrowserReadinessView | null>
   /** The member's current sites (hosts) in the company. */
   sites: (companyId: string) => string[]
   recordings: Pick<BrowserRecordings, 'view' | 'start' | 'stop' | 'edit' | 'send' | 'discard'>
   newId: () => string
   now: () => string
-  fetch?: typeof fetch
   /** How long the AI's call waits for the member (default 10 minutes, as a login the work waits for). */
   waitMs?: number
 }
 
 export function createShowExample(deps: ShowExampleDeps) {
-  const doFetch = deps.fetch ?? fetch
   const waitMs = deps.waitMs ?? 10 * 60_000
   /** The AI's call waiting per company (one at a time: a second ask while one waits is refused). */
   const waiting = new Map<string, { cardId: string; done: (o: BrowserRecordingSettled) => void }>()
@@ -56,24 +49,6 @@ export function createShowExample(deps: ShowExampleDeps) {
   const sentCount = new Map<string, number>()
   /** Which card started the company's recording now under way (a start from Settings: none). Its end answers that card's ask only. */
   const startedBy = new Map<string, string>()
-
-  async function readiness(companyId: string, host: string): Promise<Answer<BrowserReadinessView>> {
-    const base = deps.baseUrl().replace(/\/+$/, '')
-    const cookies = deps.cookies()
-    if (!base || cookies.length === 0 || !BROWSER_COMPANY_ID_RE.test(companyId)) return { kind: 'no-answer' }
-    const headers: Record<string, string> = { Cookie: cookies.join('; ') }
-    const key = deps.deviceKey()
-    if (key) headers[BROWSER_DEVICE_HEADER] = key
-    try {
-      const res = await doFetch(`${base}/api/companies/${companyId}/browser-readiness?host=${encodeURIComponent(host)}`, {
-        method: 'GET', redirect: 'error', cache: 'no-store', headers, signal: AbortSignal.timeout(30_000),
-      })
-      const json = await res.json().catch(() => null) as { data?: BrowserReadinessView } | null
-      return res.ok && json?.data && typeof json.data.ready === 'boolean' ? { kind: 'ok', value: json.data } : { kind: 'no-answer' }
-    } catch {
-      return { kind: 'no-answer' }
-    }
-  }
 
   return {
     /** The AI's `ask_example`: the card, then the wait for the member. */
@@ -99,9 +74,9 @@ export function createShowExample(deps: ShowExampleDeps) {
         timer = setTimeout(() => done(null), waitMs)
         waiting.set(input.companyId, { cardId, done })
       })
-      const r = await readiness(input.companyId, host)
+      const r = await deps.readiness(input.companyId, host).catch(() => null)
       // Not known (no answer): the card says nothing is missing rather than guess; the start itself checks again.
-      const lines: ShowExampleLine[] = r.kind === 'ok' && !r.value.ready ? [{ who: r.value.next.who, words: r.value.next.words }] : []
+      const lines: ShowExampleLine[] = r && !r.ready ? [{ who: r.next.who, words: r.next.words }] : []
       const card: ShowExampleCardRef = { id: cardId, companyId: input.companyId, conversationId: input.conversationId, host, test: input.test, lines, at: deps.now() }
       input.onAppCard(appCardPart(SHOW_EXAMPLE_CARD, card))
       const o = await settled

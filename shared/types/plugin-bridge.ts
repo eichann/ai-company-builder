@@ -40,7 +40,8 @@ export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
  * Bridge 4's new ops (app 0.9.0 brings them together; another op of that release is one more name here): a person's
  * step as a run the screen starts and follows (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`);
  * what is linked to a record (headings), who is looking, how a record's approval requests stand (server ops the app
- * relays unread); the plugin's writes on a record (`records.history`, server-answered).
+ * relays unread); the plugin's writes on a record (`records.history`, server-answered); and the member's own mails
+ * about a record (`records.mails`, v3 段15; ACB's window opens one: the app's `ui.open_mail`).
  */
 /** Bridge 4: what a screen reads around a record — linked headings, who is looking, how its approvals stand. */
 const BRIDGE_4_AROUND = ['records.linked', 'me.person', 'approvals.status'] as const
@@ -59,6 +60,8 @@ const BRIDGE_4_CHANGES = ['changes.since'] as const
 const BRIDGE_4_MADE = ['records.made_files'] as const
 /** Bridge 4: an OK for an action (上の人の OK), what it needs, and the request's state. */
 const BRIDGE_4_OK = ['records.ok_needed', 'records.request_ok', 'records.ok_status'] as const
+/** Bridge 4: the member's own mails about a record (v3 段15; sending is ACB's window, never the screen). */
+const BRIDGE_4_MAILS = ['records.mails'] as const
 /** Each topic of the release is its own list above and one line here, in the order the registry lists them (operations-contract.test.ts). */
 export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_AROUND,
@@ -68,6 +71,7 @@ export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_RUNS,
   ...BRIDGE_4_MADE,
   ...BRIDGE_4_OK,
+  ...BRIDGE_4_MAILS,
 ] as const
 /**
  * The app's own part (`ui.app`) a screen needs to call `runs.*`: an app of that part holds the run and answers the screen

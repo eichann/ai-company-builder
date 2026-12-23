@@ -743,3 +743,13 @@ test('every tool set refuses typing into a password field (the parsers\' own ref
     assert.ok('problem' in parsed, set)
   }
 })
+
+test('a window on a company account screen (「ログインの時に移る先」): the AI never starts, and the words ask for the login first', async () => {
+  const { w, run } = world()
+  const base = w.window!
+  w.window = { ...base, async enter() { return false }, signingIn: () => true }
+  assert.deepEqual(await run(), { kind: 'refused', words: BROWSER_WORDS.signingIn })
+  // Refused for another reason: the words as before.
+  w.window = { ...base, async enter() { return false }, signingIn: () => false }
+  assert.deepEqual(await run(), { kind: 'refused', words: W.failed })
+})

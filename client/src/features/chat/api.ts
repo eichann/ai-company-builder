@@ -2,6 +2,7 @@
 // (src/shared/ipc/electron-api.ts), one per capability. Every function takes
 // its port as the last parameter, defaulting to window.electronAPI.
 import type { ElectronAPI, ElectronPort } from '../../shared/ipc/electron-api'
+import type { OkWaiverGrantInput } from '../../../shared/approvals'
 import type { ChatAttentionReport } from '../../../shared/chat-attention'
 import type { ShareProposalCardRef } from '../../../shared/share-proposals'
 import type { BundleChoicesResult } from '../../../shared/tasks'
@@ -437,6 +438,21 @@ export function sendBackApproval(companyId: string, approvalId: string, reason: 
 export function withdrawApproval(companyId: string, approvalId: string, outbound: ApprovalOutbound = window.electronAPI) {
   return outbound.withdrawApproval(companyId, approvalId)
 }
+
+/**
+ * 「OK を省く」 (design 「承認から自動へ」 12/23): the card after an OK and the list 「OK を省いている決まり」, the person's own
+ * presses with their session; ［元に戻す］ of a write that skipped their OK is the record's own undo.
+ */
+export type OkWaiverOutbound = ElectronPort<'getOkWaivers' | 'grantOkWaiver' | 'declineOkWaiver' | 'endOkWaiver' | 'stopAllOkWaivers' | 'undoTaskAction'>
+
+export const getOkWaivers = (companyId: string, outbound: OkWaiverOutbound = window.electronAPI) => outbound.getOkWaivers(companyId)
+export const grantOkWaiver = (companyId: string, input: OkWaiverGrantInput, outbound: OkWaiverOutbound = window.electronAPI) => outbound.grantOkWaiver(companyId, input)
+export const declineOkWaiver = (companyId: string, type: string, rule: string, outbound: OkWaiverOutbound = window.electronAPI) => outbound.declineOkWaiver(companyId, type, rule)
+export const endOkWaiver = (companyId: string, waiverId: string, outbound: OkWaiverOutbound = window.electronAPI) => outbound.endOkWaiver(companyId, waiverId)
+export const stopAllOkWaivers = (companyId: string, outbound: OkWaiverOutbound = window.electronAPI) => outbound.stopAllOkWaivers(companyId)
+/** ［元に戻す］ of a write that skipped the person's OK: the record's own undo of that version (refused when changed since). */
+export const undoWaivedWrite = (companyId: string, recordId: string, version: number, versionNow: number, outbound: OkWaiverOutbound = window.electronAPI) =>
+  outbound.undoTaskAction(companyId, recordId, version, versionNow)
 
 /** 「承認して置く」 (approvals.md "Skills asked to be shared"): main fetches the fixed files, checks them against the hash shown, approves, then places them in the company folder. */
 export type SkillPlaceOutbound = ElectronPort<'placeAskedSkill'>

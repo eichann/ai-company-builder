@@ -466,6 +466,11 @@ export interface BrowserRunSurface {
    */
   pageClean(): boolean
   /**
+   * The window is on a company account screen (「ログインの時に移る先」) or still moving there: a run then stops for the
+   * person's login (`enterAi` refuses). Optional: a surface without sign-in providers never is.
+   */
+  signingIn?(): boolean
+  /**
    * A read (GET) with the window's login, never through the page nor the window's session: through
    * the window's page-less read session (one request at a time, agent-browser.md "The operator and
    * the preview"); rejects = no answer. Not for writes (refused).

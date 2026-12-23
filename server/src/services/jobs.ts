@@ -20,7 +20,7 @@
  */
 import { aiStopCovers, type AiStopPolicyLike } from '../../shared/core/agent-stop'
 import {
-  JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PLUGIN_STEP_SCHEMA, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
+  JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PLUGIN_STEP_SCHEMA, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isStepEventTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
   parseJobDecisionFile, parseJobDefinition, type JobDefinition, type JobDeliveryPlace, type JobPauseReason,
 } from '../../shared/core/jobs'
 import type { JobList, JobOccurrenceView, JobState, JobVersionView, JobView, JobWaiting } from '../../shared/types/jobs'
@@ -309,8 +309,11 @@ export function createJobService(deps: JobServiceDeps) {
     // A set watch's (4b-4 PR2): only while the viewer is also one of its meeting's people and reads that meeting (§2-5) — left
     // out here, before the limit, as the rest.
     const meetings = [...new Set(records.flatMap(r => (r.meetingId && readable.has(r.recordId) ? [r.meetingId] : [])))]
+    // A plugin step's (schema 7, started by a meeting's minutes): whoever reads the meeting, as `eventShown` (independent review L3).
+    const job = handle.jobs.find(jobId)
+    const stepJob = !!job && handle.jobs.version(jobId, job.latestVersion)?.schema === JOB_PLUGIN_STEP_SCHEMA
     const attended = new Set(meetings.length === 0 ? [] : handle.records.byIds(meetings)
-      .filter(m => m.removedAt === null && m.type === 'meeting' && reader.record(m) && isMeetingPerson(m, fieldsNow(handle, m.id).fields, member.userId)).map(m => m.id))
+      .filter(m => m.removedAt === null && m.type === 'meeting' && reader.record(m) && (stepJob || isMeetingPerson(m, fieldsNow(handle, m.id).fields, member.userId))).map(m => m.id))
     const shown = records.filter(r => readable.has(r.recordId) && (r.meetingId === null || attended.has(r.meetingId))).map(r => r.recordId)
     return handle.jobs.occurrencesOf(jobId, shown, limit)
   }
@@ -956,7 +959,9 @@ export function createJobService(deps: JobServiceDeps) {
         if (isRecordTrigger(definition.trigger) && !again) handle.jobs.startEventCursor(jobId, definition.trigger.startRecord, at)
         // A set watch (4b-4 PR2): its cursor at now and its boundary there — only a meeting first read and a record made after
         // this acceptance of a new consent is ever its (the switch boundary, §2-3 / §3 ①).
-        if (isSetTrigger(definition.trigger) && !again) handle.jobs.startSetCursor(jobId, at)
+        // A step started by a meeting's minutes (2c, §15-2): the same cursor and boundary — only a meeting first read after this
+        // acceptance is ever its.
+        if ((isSetTrigger(definition.trigger) || isStepEventTrigger(definition.trigger)) && !again) handle.jobs.startSetCursor(jobId, at)
         return ok(undefined)
       })
       if (!result.ok) return result
@@ -1188,7 +1193,8 @@ export function createJobService(deps: JobServiceDeps) {
       const found = visibleJob(member, jobId)
       if (!found || found.job.approvedVersion === null) return null
       const approved = found.handle.jobs.version(jobId, found.job.approvedVersion)
-      if (!approved || approved.actingUserId !== member.userId || !isSetTrigger(definitionOf(approved)?.trigger)) return null
+      const trigger = approved ? definitionOf(approved)?.trigger : undefined
+      if (!approved || approved.actingUserId !== member.userId || !(isSetTrigger(trigger) || isStepEventTrigger(trigger))) return null
       return { name: nameFor(member, found.handle, found.job) }
     },
 

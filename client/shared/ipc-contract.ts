@@ -45,7 +45,7 @@ import type { CreatePrivateFolderRequest, CreatePrivateFolderResult, MyPrivateFo
 import type { OwnKeyMoveResult, OwnKeysResult } from './broker-keys'
 import type { GoogleConnectResult, GoogleFeature, GoogleStatusResult } from './google'
 import type { PluginOperationResult } from './plugin-operations'
-import type { ApprovalResult } from './approvals'
+import type { ApprovalResult, OkWaiverActResult, OkWaiverGrantInput, OkWaiverListResult } from './approvals'
 import type { AbsenceAddInput, AbsenceAddResult, AbsenceRemoveResult, AbsencesResult } from './absences'
 import type { JobActionResult, JobFeedbackResult, MyJobOccurrencesResult, MyJobsResult, MyOutsideWorksResult, WatchChoicesResult } from './jobs'
 import type { JobCandidateDiscardResult, JobCandidateResult, JobCandidateReviseResult, JobProposalResult, MyJobProposalsResult, SetWatchCandidateResult, SetWatchChoice, SetWatchSkillsResult } from './job-proposals'
@@ -110,7 +110,7 @@ import type { BrowserConfirmResult, BrowserPlanActAnswer, BrowserPlanGetResult, 
 import type { BrowserInspectionGetResult } from './browser-inspection'
 import type { BrowserWriteGetResult } from './browser-line-writes'
 import type { BrowserWaitingListResult } from './browser-waiting-cards'
-import type { BrowserPcResult } from './browser-device'
+import type { BrowserAskResult, BrowserPcResult, BrowserSiteReadinessView } from './browser-device'
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
 import type { CompanySkillPressResult, CompanySkillState } from './browser-show/company-skill-card'
 import type { ShowExampleCall } from './browser-show/example-card'
@@ -657,6 +657,12 @@ export interface IpcInvokeChannels {
   'approvals:withdraw': { args: [companyId: string, approvalId: string]; result: ApprovalResult }
   /** 「これと同じ…です（作らない）」: a create is the same as this existing record (and, when asked, the meeting belongs to it). */
   'approvals:sameAs': { args: [companyId: string, approvalId: string, recordId: string, linkMeeting: boolean]; result: ApprovalResult }
+  // 「OK を省く」: the card after an OK and the list 「OK を省いている決まり」, with the session (never the AI's).
+  'okWaivers:list': { args: [companyId: string]; result: OkWaiverListResult }
+  'okWaivers:grant': { args: [companyId: string, input: OkWaiverGrantInput]; result: OkWaiverActResult }
+  'okWaivers:decline': { args: [companyId: string, type: string, rule: string]; result: OkWaiverActResult }
+  'okWaivers:end': { args: [companyId: string, waiverId: string]; result: OkWaiverActResult }
+  'okWaivers:stopAll': { args: [companyId: string]; result: OkWaiverActResult }
   // Settings → 「不在と代わりの人」: the member's own absences, read and changed with their session.
   /** The member's view (absences, whom they cover today) and the company's members for the picker. */
   'absences:get': { args: [companyId: string]; result: AbsencesResult }
@@ -1169,6 +1175,8 @@ export interface IpcInvokeChannels {
   'browserDevice:register': { args: [companyId: string, label: string]; result: BrowserPcResult }
   /** 「取り下げる」 / 「この PC での利用をやめる」. */
   'browserDevice:withdraw': { args: [companyId: string]; result: BrowserPcResult }
+  'browserDevice:readiness': { args: [companyId: string, host: string]; result: BrowserSiteReadinessView }
+  'browserDevice:ask': { args: [companyId: string, host: string]; result: BrowserAskResult }
   /** Settings › 「記録する」: the member's recording in this company — lines in their kept form, never a value (main window only; agent-browser.md "Recording"). */
   'browserRecording:get': { args: [companyId: string]; result: BrowserRecordingResult }
   /** 「記録する」 on a site of the current policy: its window opens and is observed. */
@@ -1489,6 +1497,12 @@ export interface ElectronAPI {
   sendBackApproval: Invoke<'approvals:sendBack'>
   withdrawApproval: Invoke<'approvals:withdraw'>
   sameAsApproval: Invoke<'approvals:sameAs'>
+  // 「OK を省く」: the person's own presses (never the AI's).
+  getOkWaivers: Invoke<'okWaivers:list'>
+  grantOkWaiver: Invoke<'okWaivers:grant'>
+  declineOkWaiver: Invoke<'okWaivers:decline'>
+  endOkWaiver: Invoke<'okWaivers:end'>
+  stopAllOkWaivers: Invoke<'okWaivers:stopAll'>
   // Settings → 「不在と代わりの人」.
   getAbsences: Invoke<'absences:get'>
   addAbsence: Invoke<'absences:add'>
@@ -1794,6 +1808,8 @@ export interface ElectronAPI {
   getBrowserPc: Invoke<'browserDevice:get'>
   registerBrowserPc: Invoke<'browserDevice:register'>
   withdrawBrowserPc: Invoke<'browserDevice:withdraw'>
+  getBrowserSiteReadiness: Invoke<'browserDevice:readiness'>
+  askAdminsForBrowserSite: Invoke<'browserDevice:ask'>
   getBrowserRecording: Invoke<'browserRecording:get'>
   startBrowserRecording: Invoke<'browserRecording:start'>
   stopBrowserRecording: Invoke<'browserRecording:stop'>

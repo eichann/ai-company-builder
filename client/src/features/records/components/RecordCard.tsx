@@ -14,6 +14,10 @@ import { SeenBy } from '../../../shared/ui/ThingIcon'
 import { Chip, FieldsFold, HistoryFold, RecordPage, SMALL_BUTTON } from '../../../shared/ui/RecordPage'
 import { Callout } from '../../../shared/ui/primitives'
 import { ProjectParticipants } from './ProjectParticipants'
+import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
+
+/** The server's 「この変更をすると、あなたはこの記録を見られなくなります」 (record-engine refusals `WOULD_LOSE_SIGHT`). */
+const LOSE_SIGHT_CODE = 'WOULD_LOSE_SIGHT'
 import { actOnRecord, shareRecord, undoRecordChange, unlinkRecord } from '../api'
 import { ShareWider } from '../../../shared/ui/ShareWider'
 import { ownOnlyLinked, shareWithLinked, type ShareFolder, type ShareTarget } from '../../../../shared/share-wider'
@@ -130,6 +134,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   const [notice, setNotice] = useState<{ text: string; undo: { recordId: string; version: number } | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [losingSight, setLosingSight] = useState<{ message: string; go: () => Promise<void> } | null>(null)
   // A file, folder, record or consultation dropped on 「つながっているもの」 is linked (owner decision 2026-11-03).
   const linkDrop = useLinkDrop({ companyId, rootPath, targetWord: result?.success ? result.card.record.typeLabel : '記録', onChanged: reload })
   // A 案件・プロジェクト with a file link: ［Google Drive のファイルをつなぐ］ as on the task card (owner decision 2026-11-13).
@@ -184,6 +189,18 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
     setBusy(true)
     const r = await actOnRecord(companyId, card.record.id, a.action, card.version, input)
     setBusy(false)
+    // A change after which the member no longer sees it: the server asks once, in its words; ［やめる］ changes nothing.
+    if (!r.success && r.code === LOSE_SIGHT_CODE) {
+      const version = card.version
+      setLosingSight({ message: r.error, go: async () => {
+        setLosingSight(null)
+        const again = await actOnRecord(companyId, card.record.id, a.action, version, { ...input, loseSight: true })
+        if (!again.success) { setError(again.error); reload(); return }
+        // Gone from what the member sees: its tab ends like any record they no longer read.
+        onEnded?.(card.record.id)
+      } })
+      return null
+    }
     // The refusal is said where it was pressed (its window, or beside the buttons); the card reads again.
     if (!r.success) { reload(); return r.error }
     changed(bundleDoneWords(a, card.record.type), { recordId: card.record.id, version: card.version + 1 })
@@ -319,7 +336,12 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
       onDrop: e => { if (linkDrop.accepts(e) || !driveExtra) linkDrop.drop(card.record.id, e); else linkDriveText(droppedText(e.dataTransfer)) },
       notice: <LinkDropNotice notice={linkDrop.notice} busy={linkDrop.busy} /> }} onUnlink={(link, label) => void unlink(link, label)}
     consult={consultationLinks(consultations, onConsult && (press => onConsult({ id: card.record.id, title: card.record.title }, press)))} />
-  if (!workable) return <>{makePrivateDialog}{cardBody}</>
+  const dialogs = <>
+    {makePrivateDialog}
+    <ConfirmDialog isOpen={losingSight !== null} title="この記録が見られなくなります" message={losingSight?.message ?? ''}
+      confirmText="変える" cancelText="やめる" danger onConfirm={() => { void losingSight?.go() }} onCancel={() => setLosingSight(null)} />
+  </>
+  if (!workable) return <>{dialogs}{cardBody}</>
   // The やること finished beside it: the next one takes its place (or, the last, the side closes); the 案件 reads again.
   const peekEnded = (taskId: string, undo?: () => Promise<string | null>) => {
     const title = detail.groups.flatMap(g => g.tasks).find(t => t.id === taskId)?.title ?? 'やること'
@@ -334,7 +356,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   }
   return (
     <>
-      {makePrivateDialog}
+      {dialogs}
       {/* One shape with or without the side, so showing it never redraws the 案件 (the row keeps the focus). */}
       <div className="flex h-full min-h-0">
         <div className="min-w-0 flex-1 overflow-y-auto">{cardBody}</div>

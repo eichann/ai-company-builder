@@ -15,7 +15,7 @@ export type SetupState = 'done' | 'todo' | 'waiting' | 'na' | 'recommended'
 
 /** Where the row is filled in: a tab of the business's page, or one of its connector's page. */
 export type SetupPlace =
-  | { page: 'business'; tab: 'settings' | 'people' | 'mapping' | 'roles' | 'work' }
+  | { page: 'business'; tab: 'settings' | 'people' | 'mapping' | 'roles' | 'work' | 'steps' }
   | { page: 'connector'; tab: 'key' | 'readers' | 'events' }
 
 export interface SetupRow {
@@ -41,6 +41,8 @@ export interface SetupFacts {
   roles: PluginRolesView['roles'] | null
   /** Whether 「見られる人」 of its records was chosen; null while not known, or when it keeps no records. */
   audienceChosen: boolean | null
+  /** Its steps that start at a time and who runs each (`GET /plugins/:id/step-jobs`); null while not known or not installed. */
+  stepJobs: ReadonlyArray<{ step: string; label: string; responsible: string | null }> | null
   /** This business's routes (`GET /outside-work-routes`, filtered). */
   routes: OutsideWorkRouteView[]
   /** The connector's endpoints. */
@@ -140,6 +142,17 @@ export function setupPath(f: SetupFacts): SetupRow[] {
       id: 'roles', label: '役割を決める（おすすめ）', place: { page: 'business', tab: 'roles' },
       state: !bInstall ? 'waiting' : empty.length === 0 ? 'done' : 'recommended',
       note: empty.length > 0 ? `まだ：${empty.map((r) => r.label).join('・')}` : f.roles.map((r) => `${r.label}：${r.userIds.length}人`).join('・'),
+    })
+  }
+
+  // Each step that starts at a time runs only once someone is chosen to run it (the 「手順」 tab), who then accepts it in ACB.
+  for (const s of f.stepJobs ?? []) {
+    const chosen = s.responsible !== null
+    const ready = !!bInstall?.enabled
+    rows.push({
+      id: `step:${s.step}`, label: `自動の仕事「${s.label}」：動かす人を決める`, place: { page: 'business', tab: 'steps' },
+      state: chosen ? 'done' : ready ? 'todo' : 'waiting', ...(!chosen && !ready ? { note: '業務がオンになってから' } : {}),
+      hint: '「手順」で動かす人を選びます。選ばれた人が ACB で引き受けると動きます。',
     })
   }
 

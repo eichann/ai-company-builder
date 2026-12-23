@@ -46,6 +46,10 @@ export interface RunAccount { userId: string; generation: number }
 /** Fixed words a screen reads (never the AI's or a tool's content). */
 export const RUN_WORDS = {
   done: '終わりました。くわしくは相談の画面で見られます',
+  /** The end of a run whose consultation has a name: where the person reads the AI's last words (a question too). */
+  doneIn: (title: string) => `終わりました。AI の返事は「AIへの相談」の「${title}」で読めます`,
+  /** The AI waits on the person in its consultation (a permission, a review, a question the screen cannot show). */
+  waitsInChat: (title: string) => `AI があなたを待っています。「AIへの相談」の「${title}」で答えてください`,
   failed: 'うまくいきませんでした。相談の画面で、何が起きたか見られます',
   notStarted: '相談を始められませんでした。少し待ってから、もう一度ためしてください',
   closed: '相談が閉じられたので、止まりました',
@@ -108,6 +112,13 @@ interface Run {
   mailCheckedAt: number
   mailReading: Promise<void> | null
   sheetAskedAt: number
+  /** The consultation's name in 「AIへの相談」 (null until the door answered the step). */
+  title: string | null
+  /** The consultation says the AI waits on the person there (not a question the screen holds: `wait`). */
+  chatWait: boolean
+  /** The consultation's last status, and whether it was ever seen working (an idle tab before its first turn is no end). */
+  said: 'needs-you' | 'working' | 'unseen' | 'failed' | 'idle' | null
+  worked: boolean
 }
 
 export interface PluginRunsDeps {
@@ -187,6 +198,45 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     write(run, { kind, text })
   }
 
+  /** The end's words: where the person reads the AI's last words. */
+  const doneText = (run: Run) => (run.title ? RUN_WORDS.doneIn(run.title) : RUN_WORDS.done)
+  /** Still going on its turn: running, or waiting on the person in the consultation only (nothing the screen holds). */
+  const onTurn = (run: Run) => run.state === 'running' || (run.state === 'waiting' && run.chatWait && !run.wait)
+  /** Waiting on a confirm of this turn's draft: done once it closes (`end` keeps it for then). */
+  const onConfirm = (run: Run) => run.state === 'waiting' && !run.wait && run.confirms.length > 0
+
+  /**
+   * The consultation's own status (its tab, or its window): a second way the run learns where its AI is, so the screen
+   * never stays on 「操作しています」 (12/23 run-through, gap 22). The AI waits on the person there (a permission, a
+   * review, a question the screen does not hold): the run waits, and says where to answer. It works again: running.
+   * It is over (read or not), and the turn's end was not heard: done, as a turn's end makes it. It failed: failed.
+   */
+  function consultationSaid(run: Run, state: 'needs-you' | 'working' | 'unseen' | 'failed' | 'idle'): void {
+    if (run.conversationId === null || run.state === 'ended' || run.state === 'stopped') return
+    run.said = state
+    if (state === 'working' || state === 'needs-you') run.worked = true
+    if (state === 'failed') { end(run, 'run_failed', RUN_WORDS.failed); return }
+    if (state === 'needs-you') {
+      if (run.wait || run.confirms.some(c => c.waitId !== null) || run.chatWait) return
+      run.chatWait = true
+      if (run.state === 'running') run.state = 'waiting'
+      write(run, { kind: 'activity', text: RUN_WORDS.waitsInChat(run.title ?? 'この手順').slice(0, 200) })
+      return
+    }
+    const waited = run.chatWait
+    run.chatWait = false
+    if (state === 'working') {
+      if (waited && run.state === 'waiting' && !run.wait && run.confirms.length === 0) run.state = 'running'
+      return
+    }
+    // unseen / idle: no turn runs there (once one ran). Ended after the same grace as a turn's end, unless the
+    // consultation went on meanwhile (a failure said just after wins).
+    if (!run.worked) return
+    if (run.state === 'waiting' && waited && !run.wait && run.confirms.length === 0) run.state = 'running'
+    if (run.state !== 'running' && !onConfirm(run)) return
+    later(DONE_GRACE_MS, () => { if ((run.state === 'running' || onConfirm(run)) && (run.said === 'idle' || run.said === 'unseen')) end(run, 'run_done', doneText(run)) })
+  }
+
   /** Open the next draft's confirm, when none is open and the AI is not waiting on the person for something else. */
   function openNextConfirm(run: Run): void {
     const next = run.confirms[0]
@@ -219,7 +269,11 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     run.endAfter = null
     if (after) end(run, after.kind, after.text)
     // The AI's turn goes on (it had not ended): the run is running again.
-    else if (run.state === 'waiting' && !run.wait) run.state = 'running'
+    else if (run.state === 'waiting' && !run.wait && !run.chatWait) {
+      run.state = 'running'
+      // The consultation said meanwhile that the AI waits on the person there (said once, on its change): now it counts.
+      if (run.said === 'needs-you') consultationSaid(run, 'needs-you')
+    }
   }
 
   /** Read the open confirm's mail again (at most every CONFIRM_RECHECK_MS unless forced; one read at a time). */
@@ -278,6 +332,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
       runId: newId(), companyId, account, plugin, recordId, step, requestId, sealed: true, startId: null, conversationId: null,
       state: 'running', events: [], wait: null, checkedAt: now(),
       confirms: [], confirmed: new Set(), endAfter: null, mailCheckedAt: 0, mailReading: null, sheetAskedAt: 0,
+      title: null, chatWait: false, said: null, worked: false,
     }
     runs.set(run.runId, run)
     const forget = (r: PluginBridgeAnswer) => { runs.delete(run.runId); return r }
@@ -297,10 +352,11 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     run.sealed = readsMail(s.connectorRoles)
     const message = pluginStepPersonMessage({ label, recordId, procedure: text, source: pin.source, deliverableFolder: stepDeliverableFolder({ step, label, deliverableFolder: s.deliverableFolder }) })
     write(run, { kind: 'run_started', record: { id: recordId }, step: { name: step, label: label.slice(0, 60) } })
+    run.title = pluginStepConsultationTitle(label)
 
     run.startId = deps.hidden.start({
       companyId,
-      title: pluginStepConsultationTitle(label),
+      title: run.title,
       topicRecordId: recordId,
       claim: async conversationId => {
         if (runs.get(run.runId) !== run || run.state !== 'running' || run.conversationId !== null) return null
@@ -316,7 +372,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
         run.checkedAt = now()
         return message
       },
-      status: status => { if (status.state === 'failed' && run.conversationId !== null) end(run, 'run_failed', RUN_WORDS.failed) },
+      status: status => consultationSaid(run, status.state),
       closed: () => { if (going(run)) end(run, 'run_failed', run.conversationId === null ? RUN_WORDS.notStarted : RUN_WORDS.closed) },
     })
     if (run.startId === null) end(run, 'run_failed', RUN_WORDS.notStarted)
@@ -516,10 +572,8 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     /** A turn of a consultation ended: a run still going there is done (unless its tab says it failed just after). */
     turnEnded(conversationId: string): void {
       const run = byConversation(conversationId)
-      // Waiting on a confirm of this turn's draft: done once it closes (end keeps it for then).
-      const onConfirm = (r: Run) => r.state === 'waiting' && !r.wait && r.confirms.length > 0
-      if (!run || (run.state !== 'running' && !onConfirm(run))) return
-      later(DONE_GRACE_MS, () => { if (run.state === 'running' || onConfirm(run)) end(run, 'run_done', RUN_WORDS.done) })
+      if (!run || (!onTurn(run) && !onConfirm(run))) return
+      later(DONE_GRACE_MS, () => { if (onTurn(run) || onConfirm(run)) end(run, 'run_done', doneText(run)) })
     },
   }
 }

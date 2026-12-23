@@ -28,13 +28,14 @@ import { ONTOLOGY_NAME_RE } from './record-types'
 import { RECORD_ID_RE } from './records'
 import { isInt, isObj, keysExactly, uniqueStrings, type Obj } from './strict-shape'
 import {
-  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isTimeTrigger, parseRecordTrigger, parseSetTrigger, parseTimeTrigger,
+  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isStepEventTrigger, isTimeTrigger, parseRecordTrigger, parseSetTrigger, parseStepEventTrigger, parseTimeTrigger,
   type JobMissed, type JobTrigger,
 } from './triggers'
 
 // The trigger parts moved to triggers.ts; every caller of jobs.ts keeps reading them here.
 export {
-  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isTimeTrigger, JOB_EVENT_STATES, JOB_EVENT_TYPES, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_WORDS,
+  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isStepEventTrigger, isTimeTrigger, JOB_EVENT_STATES, JOB_EVENT_TYPES, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_WORDS,
+  JOB_STEP_EVENTS, STEP_EVENT_MISSED_DEFAULT, type JobStepEvent, type JobStepEventTrigger,
   JOB_WEEKDAYS, jobSetWatchLine, jobSetWatchOpened, ledgerRowIsEvent, triggerMatches,
   type JobMissed, type JobRecordTrigger, type JobSetTrigger, type JobSetWatchLine, type JobTimeTrigger, type JobTrigger, type JobWeekday, type LedgerEventRow,
 } from './triggers'
@@ -182,6 +183,12 @@ export const JOB_SET_CHECK_KIND = 'matched_record'
  * what triggered the run. A released app of PR5 names only `matched_record`: it is never listed or handed such a turn.
  */
 export const JOB_SET_FIRST_READ_LOCK = 'set_first_read'
+/**
+ * The app's lock for a business plugin's step started by a meeting's minutes (2c, design memo 「when 2b」 §8-5): an app names it
+ * beside `plugin_step` only when it reads that kind of turn (the meeting and the record in its first message). An app that names
+ * only `plugin_step` (the timed steps of 0.9.0) is never listed or handed such a turn.
+ */
+export const JOB_STEP_EVENT_LOCK = 'plugin_step_event'
 /**
  * How long an event occurrence run by the PC waits for the responsible person's app by default (owner memo D6: one day;
  * `missed.expiresAfterMinutes`). The admin form's default (stage 4b-3); the parser keeps the range of every job.
@@ -479,6 +486,8 @@ function parseTrigger(v: unknown, schema: unknown, problems: string[]): JobTrigg
     if (v.kind !== 'record') { problems.push('trigger.kind.BAD'); return null }
     return parseRecordTrigger(v, problems)
   }
+  // Schema 7 (a business plugin's step): a time of day, or since 2c an event (`JobStepEventTrigger`) — that only schema 7 may hold.
+  if (schema === JOB_PLUGIN_STEP_SCHEMA && v.kind === 'step_event') return parseStepEventTrigger(v, problems)
   return parseTimeTrigger(v, problems)
 }
 
@@ -828,7 +837,7 @@ export function parseJobDefinition(input: unknown): JobDefinitionResult {
   const stepJob = input.schema === JOB_PLUGIN_STEP_SCHEMA
   if (stepJob !== (run.kind === 'plugin_step')) problems.push(stepJob ? 'run.STEP_SCHEMA_RUNS_A_STEP' : 'run.PLUGIN_STEP_STEP_SCHEMA_ONLY')
   if (stepJob !== (check.kind === JOB_STEP_CHECK_KIND)) problems.push(stepJob ? 'check.STEP_SCHEMA_NEEDS_PLUGIN_STEP' : 'check.PLUGIN_STEP_STEP_SCHEMA_ONLY')
-  if (stepJob && !isTimeTrigger(trigger)) problems.push('trigger.STEP_TIME_ONLY')
+  if (stepJob && !isTimeTrigger(trigger) && !isStepEventTrigger(trigger)) problems.push('trigger.STEP_TIME_ONLY')
   if (run.kind === 'plugin_step' && placement !== 'a') problems.push('placement.STEP_RUNS_ON_PC')
   if (stepJob && !grantIsEmpty(grant)) problems.push('grant.STEP_GRANTS_NOTHING')
   if (problems.length > 0) return { ok: false, problems }
@@ -1112,6 +1121,9 @@ export const JOB_OUTCOME_CODES = [
   // 「使う記録」 (owner decision 2026-12-17, F20): skipped, not told — the responsible person turned やること off and the
   // company did not mark the job as required (record-switches.ts `automaticWorkAnswer`).
   'RECORD_SWITCH_OFF',
+  // 2c, a business plugin's step started by a meeting's minutes (schema 7 `step_event`): skipped at once and told to the
+  // responsible person — the meeting was not linked to exactly one open record of the step's type, so whose it is was unclear.
+  'STEP_ABOUT_UNCLEAR',
 ] as const
 export type JobOutcomeCode = typeof JOB_OUTCOME_CODES[number]
 

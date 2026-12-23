@@ -71,6 +71,11 @@ export interface BrowserFrameView {
    * fields only, the sha256 of the one file the app assembled into the write (`files` of the permit). Absent: no file.
    */
   files?: Record<string, string>
+  /**
+   * The number the site answers for what this write made, as the approved declaration shapes it (`receipt`): the app hands
+   * only a value of that shape, under the label, to the consultation AI and the card. Absent: none (an older server too).
+   */
+  receipt?: { label: string; number: string }
 }
 
 export interface BrowserFrameWriteView {

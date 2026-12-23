@@ -15,13 +15,14 @@ import { browserRecordingProblem } from '../../shared/core/browser-recording'
 const CO = 'co-1'
 const HOST = 'shop.example.test'
 
-function world(opts: { startOk?: boolean; mayRecord?: boolean; sites?: string[] } = {}) {
+function world(opts: { startOk?: boolean; mayRecord?: boolean; sites?: string[]; signingIn?: boolean } = {}) {
   let observer: BrowserRecordingObserver | null = null
   let stopped = 0
   const surface: BrowserRecordSurface = {
     async start(o) { if (opts.startOk === false) return false; observer = o; return true },
     async stop() { stopped++; observer = null },
     active: () => observer !== null,
+    signingIn: () => opts.signingIn === true,
   }
   const sent: Array<{ companyId: string; body: unknown }> = []
   let answer: 'ok' | 'refused' | 'none' = 'ok'
@@ -48,7 +49,7 @@ function world(opts: { startOk?: boolean; mayRecord?: boolean; sites?: string[] 
   const typed = (value: string) => observe({ kind: 'action', payload: JSON.stringify({ type: 'change', inputType: 'text', label: '受付終了日', name: 'end_date', value }) })
   return {
     recordings, sent, changed, observe, typed,
-    end: (reason: 'closed' | 'lost') => observer?.ended(reason),
+    end: (reason: 'closed' | 'lost' | 'sign-in') => observer?.ended(reason),
     answer: (a: typeof answer) => { answer = a },
     okWith: (a: BrowserRecordingSendAnswer) => { okAnswer = a },
     signOut: () => { user = null },
@@ -207,4 +208,17 @@ test('the review screen says names may appear and how to hide them; a word is hi
   const sent = JSON.stringify(w.sent[0].body)
   assert.equal(sent.includes('tanaka'), false)
   assert.equal(sent.includes('example-assets'), false)
+})
+
+test('a company account screen (「ログインの時に移る先」): no recording starts there, and one reaching it is discarded with words that say why', async () => {
+  const on = world({ signingIn: true })
+  assert.deepEqual(await on.recordings.start(CO, HOST), { ok: false, message: W.signingIn })
+  assert.equal(on.recordings.view(CO).state, 'none')
+  const w = world()
+  assert.equal((await w.recordings.start(CO, HOST)).ok, true)
+  w.typed('2026-12-03')
+  w.end('sign-in')
+  assert.deepEqual(w.recordings.view(CO), { state: 'none', message: W.signIn, notes: [W.recordNote] })
+  await w.recordings.send(CO)
+  assert.deepEqual(w.sent, [])
 })

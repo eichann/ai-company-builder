@@ -9,6 +9,7 @@
  * the window showing that consultation; the AI's ask needs the test-category answer.
  */
 import test from 'node:test'
+import type { BrowserReadinessView } from '../../shared/types/browser-readiness'
 import assert from 'node:assert/strict'
 import { createBrowserRecordings, type BrowserRecordingSendAnswer } from '../electron/features/browser/recording'
 import { createShowExample, registerShowExampleIpc, SHOW_EXAMPLE_AI_WORDS as AI } from '../electron/features/browser/show/example'
@@ -18,7 +19,6 @@ import { BROWSER_SKILL_DRAFT_AI_WORDS, browserSkillDraftInput } from '../shared/
 import { SHOW_EXAMPLE_PART_TYPE, SHOW_EXAMPLE_WORDS as W, readShowExampleCard } from '../shared/browser-show/example-card'
 import type { BrowserRecordingObserver, BrowserRecordSurface } from '../shared/browser-recorder'
 import type { IpcInvokeEvent, IpcRegistrar } from '../electron/ipc/registrar'
-import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
 
 const CO = 'co-1'
 const HOST = 'shop.example.test'
@@ -41,15 +41,11 @@ function world(opts: { readiness?: unknown; waitMs?: number; sendAnswer?: Browse
     settled: (companyId, outcome) => show?.settled(companyId, outcome),
   })
   let cards_n = 0
-  const seen: Request[] = []
+  const seen: Array<[string, string]> = []
   const cards: Array<{ type: string; data: unknown }> = []
   show = createShowExample({
-    baseUrl: () => 'https://acb.example.test', cookies: () => ['s=1'], deviceKey: () => 'pc-key',
+    readiness: async (companyId, host) => { seen.push([companyId, host]); return (opts.readiness ?? { ready: true, checkedAt: 'x' }) as BrowserReadinessView },
     sites: () => [HOST], recordings, newId: () => `card-${++cards_n}`, now: () => '2026-12-23T01:00:00.000Z', waitMs: opts.waitMs ?? 60_000,
-    fetch: (async (url: string, init: RequestInit) => {
-      seen.push(new Request(url, init))
-      return new Response(JSON.stringify({ success: true, data: opts.readiness ?? { ready: true, checkedAt: 'x' } }), { status: 200 })
-    }) as typeof fetch,
   })
   const ask = (host = HOST, test: 'yes' | 'none' = 'none', signal?: AbortSignal) => show!.offer({ companyId: CO, conversationId: 'conv-1', host, test, onAppCard: p => cards.push(p as never), ...(signal ? { signal } : {}) })
   const typed = () => observer?.observe({ kind: 'action', payload: JSON.stringify({ type: 'change', inputType: 'text', label: '件名', name: 'title', value: '試験' }) })
@@ -62,16 +58,14 @@ test('the AI\'s call waits for the member and is answered with the draft made fr
   const w = world({ readiness: { ready: false, next: { condition: 'person-read-only', who: 'admin', words: '管理者に付けてもらってください。' }, checkedAt: 'x' } })
   const answer = w.ask()
   await tick()
-  // The card: the site, the test answer, what is still missing — read with the session and this PC's key.
+  // The card: the site, the test answer, what is still missing (the PC module's read of the server's answer).
   assert.equal(w.cards.length, 1)
   assert.equal(w.cards[0].type, SHOW_EXAMPLE_PART_TYPE)
   assert.deepEqual(readShowExampleCard(w.cards[0].data), {
     id: 'card-1', companyId: CO, conversationId: 'conv-1', host: HOST, test: 'none',
     lines: [{ who: 'admin', words: '管理者に付けてもらってください。' }], at: '2026-12-23T01:00:00.000Z',
   })
-  assert.equal(new URL(w.seen[0].url).pathname + new URL(w.seen[0].url).search, `/api/companies/${CO}/browser-readiness?host=${HOST}`)
-  assert.equal(w.seen[0].headers.get('cookie'), 's=1')
-  assert.equal(w.seen[0].headers.get(BROWSER_DEVICE_HEADER), 'pc-key')
+  assert.deepEqual(w.seen, [[CO, HOST]])
   // The member shows the work from the card and sends it: the AI goes on with the draft.
   assert.equal((await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1' })).ok, true)
   w.typed()

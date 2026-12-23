@@ -67,6 +67,7 @@ const TABLE: Record<PluginBridgeOp, { required: string[]; good: Record<string, u
   'records.ok_needed': { required: ['recordId', 'action', 'input'], good: { recordId: ID, action: 'set_discount', input: { args: { discount: 20 } } }, bad: { recordId: [...NOT_IDS, null], action: NOT_NAMES, input: [null, 'x', []] } },
   'records.request_ok': { required: ['recordId', 'action', 'input'], good: { recordId: ID, action: 'set_discount', input: { expectedVersion: 1 } }, bad: { recordId: [...NOT_IDS, null], action: NOT_NAMES, input: [null, 'x', []] } },
   'records.ok_status': { required: ['approvalId'], good: { approvalId: ID }, bad: { approvalId: [...NOT_IDS, null] } },
+  'records.mails': { required: ['recordId'], good: { recordId: ID }, bad: { recordId: [...NOT_IDS, null] } },
 }
 
 function untouched() {

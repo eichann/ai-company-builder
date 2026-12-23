@@ -49,6 +49,7 @@ import { companyNow } from './notifications'
 import type { ServiceCreateInput, ServiceRecordWriter } from './record-engine'
 import { aiTurnState, createJobEvents, eventShown, type AiStepStates, type JobEventDeps } from './job-events'
 import { isSetWatchOccurrence, setWatchCondition, type MinutesReviewId } from './job-set-watch'
+import { isStepEventDefinition, stepEventCondition } from './job-step-events'
 import { madeBefore } from './job-retry'
 import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
 import type { Role } from '../../shared/core/roles'
@@ -162,6 +163,8 @@ export function endPcRun(handle: CompanyData, runId: string | null, code: string
  */
 export function isEventPcOccurrence(occ: Pick<JobOccurrenceRow, 'eventRecordId' | 'eventMeetingId'>, definition: JobDefinition | null): definition is JobDefinition {
   if (!occ.eventRecordId || definition === null || definition.placement !== 'a') return false
+  // 2c: a business plugin's step started by a meeting's minutes (its record and meeting pinned — job-step-events.ts).
+  if (isStepEventDefinition(definition)) return !!occ.eventMeetingId
   return definition.check.kind === 'source_record' || isSetWatchOccurrence(occ, definition)
 }
 
@@ -185,7 +188,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
   const { companyData, transactions, clock, ids } = deps
   const log = deps.log ?? logInfo
   // Event-triggered jobs (stage 4a, services/job-events.ts): the scan the clock runs, the checks before acting.
-  const events = createJobEvents({ transactions, clock, ids, roleOf: deps.roleOf, timeZoneOf: deps.timeZoneOf, aiStepStates: deps.aiStepStates, minutesReviewId: deps.minutesReviewId, meetingsRunFor: deps.meetingsRunFor, log })
+  const events = createJobEvents({ transactions, clock, ids, roleOf: deps.roleOf, timeZoneOf: deps.timeZoneOf, aiStepStates: deps.aiStepStates, minutesReviewId: deps.minutesReviewId, meetingsRunFor: deps.meetingsRunFor, timedSteps: deps.timedSteps, log })
 
   /** Write an occurrence notice for the responsible person and the job's creator (if owner / admin now), in the caller's transaction. */
   function notice(companyId: string, handle: CompanyData, kind: NotificationKind, occ: JobOccurrenceRow, job: JobRow | null, actingUserId: string | null, told: Set<string>) {
@@ -667,7 +670,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     const version = job ? handle.jobs.version(occ.jobId, occ.jobVersion) : null
     const definition = version ? definitionOf(version) : null
     const setWatch = isSetWatchOccurrence(occ, definition)
-    if (!job || !version || !isEventPcOccurrence(occ, definition) || (!setWatch && !isRecordTrigger(definition.trigger))) return 'JOB_VERSION_CHANGED'
+    const stepEvent = isStepEventDefinition(definition)
+    if (!job || !version || !isEventPcOccurrence(occ, definition) || (!setWatch && !stepEvent && !isRecordTrigger(definition.trigger))) return 'JOB_VERSION_CHANGED'
     if (handle.jobs.stopped()) return 'COMPANY_STOPPED'
     if (job.state !== 'active') return 'JOB_PAUSED'
     if (job.approvedVersion !== occ.jobVersion) return 'JOB_VERSION_CHANGED'
@@ -679,8 +683,10 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     // A set watch's occurrence (4b-4 PR2): its combination still opened, the record and its pinned meeting still the responsible
     // person's (read, one of the meeting's people), the meeting still the record's, the record still done and theirs — in place of
     // C3–C9 (it watches no one record, so no watch generation or done mark applies).
-    if (setWatch) {
-      const why = setWatchCondition(handle, definition, responsible, occ)
+    // A step started by a meeting's minutes (2c, §15-1): the meeting and its one record still the responsible person's, the
+    // meeting still linked to exactly that record — in place of C3–C9, as a set watch's.
+    if (setWatch || stepEvent) {
+      const why = stepEvent ? stepEventCondition(handle, definition, responsible, occ) : setWatchCondition(handle, definition, responsible, occ)
       if (why) return why
       if (absentToo) {
         if (deps.tasksStopFor?.(handle.companyId, definition.actingUser, job.id)) return 'RECORD_SWITCH_OFF'

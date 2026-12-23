@@ -59,7 +59,7 @@ test('この PC, not registered: the sentence, the usable combinations, and 「�
   await pc.getByLabel('PC の名前').fill('営業の MacBook')
   await pc.getByRole('button', { name: 'この PC を登録する' }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { pcRegistered?: string }).pcRegistered)).toBe('営業の MacBook')
-  await expect(pc.locator('[data-pc-sentence]')).toHaveText(/管理者に「登録しました」と伝えて、使えるようにしてもらってください。/)
+  await expect(pc.locator('[data-pc-sentence]')).toHaveText(/管理画面の「ブラウザ操作に使う PC」に、この PC が出ています。/)
   await expect(pc.getByText('確認待ち')).toBeVisible()
   await expect(pc.getByRole('button', { name: '取り下げる' })).toBeVisible()
   expect(errors).toEqual([])
@@ -156,4 +156,32 @@ test('記録する: start, stop, delete a line, send — only the lines left are
   await expect(rec.getByRole('status')).toHaveText('記録を送りました。管理者に「記録を送りました」と伝えてください。')
   expect(await page.evaluate(() => (window as unknown as { recordingSent?: number[] }).recordingSent)).toEqual([1, 3, 4])
   expect(errors).toEqual([])
+})
+
+test('a site whose next thing is the admins\' part: the one missing thing in plain words, and ［管理者に頼む］ asks them in one press', async ({ page }) => {
+  const { errors } = await openPreview(page, 'download-folders', { tab: 'mine', browser: '1', readiness: 'ask' })
+  await nav(page).getByRole('button', { name: 'ブラウザ操作' }).click()
+  const row = page.locator('[data-site-readiness]')
+  await expect(row).toContainText('（変えてよい）が、まだありません')
+  await row.getByRole('button', { name: '管理者に頼む' }).click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { askedFor?: string }).askedFor)).toBe('manager.example.net')
+  await expect(row.getByRole('status')).toHaveText('管理者にお願いしました。使えるようになったら、もう一度頼んでください。')
+  await expect(row.getByRole('button', { name: '管理者に頼む' })).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('a site with nothing to say shows no readiness line', async ({ page }) => {
+  await openPreview(page, 'download-folders', { tab: 'mine', browser: '1' })
+  await nav(page).getByRole('button', { name: 'ブラウザ操作' }).click()
+  await expect(page.getByText('manager.example.net', { exact: true })).toBeVisible()
+  await expect(page.locator('[data-site-readiness]')).toHaveCount(0)
+})
+
+test('an ask the server did not keep says so, and ［管理者に頼む］ stays to try again', async ({ page }) => {
+  await openPreview(page, 'download-folders', { tab: 'mine', browser: '1', readiness: 'askFails' })
+  await nav(page).getByRole('button', { name: 'ブラウザ操作' }).click()
+  const row = page.locator('[data-site-readiness]')
+  await row.getByRole('button', { name: '管理者に頼む' }).click()
+  await expect(row.getByRole('status')).toHaveText('管理者へのお願いを残せませんでした。少し待ってから、もう一度押してください。')
+  await expect(row.getByRole('button', { name: '管理者に頼む' })).toBeEnabled()
 })

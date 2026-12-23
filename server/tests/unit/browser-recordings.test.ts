@@ -205,9 +205,10 @@ describe('sending', () => {
     expect(code(send(alice, key))).toBe('BROWSER_NOT_ALLOWED')
     // Registered now: the domain's own recording goes.
     expect(status(send(alice, key, recording('other.example.test'), 'other.example.test'))).toBe('ok')
-    // The owner's transition exception, as for every plan step.
+    // No owner exception (D5): the owner needs this PC's enabled registration too, as for every plan step.
     policy = { mode: 'on', sites: [{ host: DOMAIN, level: 'read', assetHosts: [] }] }
-    expect(status(send(owner, undefined))).toBe('ok')
+    expect(code(send(owner, undefined))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
+    expect(status(send(owner, enabledPc(owner)))).toBe('ok')
     expect(conn.prepare('SELECT COUNT(*) AS n FROM browser_recordings').get()).toEqual({ n: 2 })
   })
 
@@ -219,7 +220,7 @@ describe('sending', () => {
     expect(status(send(alice, key))).toBe('ok')
     // Owners and admins follow the same table.
     value(grants.set(owner, owner.userId, { host: DOMAIN, level: 'none' }))
-    expect(code(send(owner, undefined))).toBe('BROWSER_NOT_ALLOWED')
+    expect(code(send(owner, enabledPc(owner)))).toBe('BROWSER_NOT_ALLOWED')
   })
 
   it('one member keeps at most 20 recordings in a company at once (each goes after 30 days or when deleted)', () => {

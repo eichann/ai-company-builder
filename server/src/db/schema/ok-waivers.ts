@@ -49,6 +49,7 @@ export const okWaiverSchema = `
     );
     CREATE INDEX IF NOT EXISTS idx_ok_waiver_uses_day ON ok_waiver_uses(company_id, type, rule, granted_by, day);
     CREATE INDEX IF NOT EXISTS idx_ok_waiver_uses_waiver ON ok_waiver_uses(company_id, waiver_id, at);
+    CREATE INDEX IF NOT EXISTS idx_ok_waiver_uses_on ON ok_waiver_uses(company_id, day);
 
     -- 「今のままにする」: per person, so another giver may still be asked. count is how many OKs the card showed.
     CREATE TABLE IF NOT EXISTS ok_waiver_declines (

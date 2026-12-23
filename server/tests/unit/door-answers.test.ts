@@ -44,6 +44,16 @@ const RULES_BROKEN = {
 const TASK: TypeDefinition = { label: 'やること', stateLabels: { open: '進行中' }, fields: { note: { label: 'メモ', kind: 'text', source: 'server' } }, links: { deal: { label: '案件', target: 'deal', cardinality: 'one' } }, placeFollows: 'deal' } as unknown as TypeDefinition
 const MEMO: TypeDefinition = { label: 'メモ書き', fields: { body: { label: '本文', kind: 'text', source: 'server' } }, links: {} } as unknown as TypeDefinition
 
+/** A mail as outbound mail views it for its author: the from, the addresses and the content's hash are what sending needs. */
+const MAIL_VIEW = {
+  id: 'outbound_message-000001', state: 'draft', version: 2, hash: 'sha256:abc', channel: 'email', interactionId: null,
+  from: 'me@co.example', byMe: true, to: [{ ref: 'r1', email: 'taro@client.example', name: '田中 太郎', source: 'hubspot', firstTime: false }],
+  cc: [{ ref: 'r2', email: 'boss@co.example', name: null, source: 'member', firstTime: false }], subject: 'お礼', body: '本日はありがとうございました',
+  bodyDeleted: false, linkCount: 0, meetingId: 'meeting-000001', bundleId: 'deal-000001', sentAt: null, providerMessageId: 'gm-1',
+  lastChangedBy: 'ai', updatedAt: '2026-12-22T00:00:00.000Z', attachments: [{ name: 'a.pdf', size: 10, sha256: 'f'.repeat(64), bytesDeleted: false, bytesDeletedText: null }],
+  basis: { sources: [{ kind: 'record', ref: 'deal-000001' }] }, schedule: null, awaitReply: null,
+} as never
+
 function world() {
   const log: string[] = []
   const state = { listed: true, member: true, shelved: true, stale: false, endGrantAfterCheck: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false }
@@ -64,6 +74,10 @@ function world() {
     : version === '1.1.0' ? { ...current, ui: { bridge: 4 } }
       : version === '1.2.0' ? { ...current, ui: { bridge: 4 }, types: ['deal', 'task'], hands: undefined }
         : { role: 'business', ui: { bridge: 1 }, types: ['deal'], roles: {}, uses: { operations: { 'svc_update': { via: ['plugin'] } } } }
+  // Bridge 4 (records.mails): 2.0.0 has a step that drafts mail, 2.1.0 only one that does not.
+  const manifestOf = (version: string) => version.startsWith('2.')
+    ? { ...manifest('1.0.0'), ui: { bridge: 4 }, steps: { thank: { tools: version === '2.0.0' ? ['records', 'outbound_draft'] : ['records'] } } }
+    : manifest(version)
   const me: Member = { companyId: 'co', userId: 'u-me', role: 'member' } as Member
   // A read of the membership turns stale at the next await: a read past it (on what the membership allowed) is logged.
   const fresh = (what: string) => { if (state.stale) log.push(`${what} read after an await since the membership was read`) }
@@ -71,7 +85,8 @@ function world() {
   const writeDone = () => { if (state.revokeOnWrite) state.listed = false; if (state.demoteOnWrite) state.member = false; if (state.unshelveOnWrite) state.shelved = false }
   const deps: OperationsDoorDeps = {
     listed: async () => (state.listed ? [{ id: 'p', version: '1.0.0', fingerprint: 'f1', use: 'current' }, { id: 'p', version: '0.9.0', fingerprint: 'f0', use: 'pinned' },
-      { id: 'p', version: '1.1.0', fingerprint: 'f11', use: 'pinned' }, { id: 'p', version: '1.2.0', fingerprint: 'f12', use: 'pinned' }] : []),
+      { id: 'p', version: '1.1.0', fingerprint: 'f11', use: 'pinned' }, { id: 'p', version: '1.2.0', fingerprint: 'f12', use: 'pinned' },
+      { id: 'p', version: '2.0.0', fingerprint: 'f2', use: 'pinned' }, { id: 'p', version: '2.1.0', fingerprint: 'f3', use: 'pinned' }] : []),
     // The grant can end right after a check of it (before the next await resolves): only a check with no await
     // between it and the read sees that.
     listedNow: () => { const now = state.listed; if (state.endGrantAfterCheck) queueMicrotask(() => { state.listed = false }); return now },
@@ -80,7 +95,7 @@ function world() {
       seal: (plain, context) => `${plain}@${context.split('\n').join('/')}`,
       open: (sealed, context) => (sealed.endsWith(`@${context.split('\n').join('/')}`) ? sealed.slice(0, sealed.lastIndexOf('@')) : null),
     },
-    shelf: { find: (_c: string, _p: string, v: string) => (state.shelved ? { pkg: { manifest: manifest(v) } } : null) } as never,
+    shelf: { find: (_c: string, _p: string, v: string) => (state.shelved ? { pkg: { manifest: manifestOf(v) } } : null) } as never,
     records: {
       query: (_m, body) => {
         fresh('query')
@@ -142,6 +157,12 @@ function world() {
       return { ok: true, value: { outcome: 'approval-requested', approval: { id: 'ap1', before: 'stale card' }, existing: false } }
     },
     approvalCard: async () => ({ ok: true, value: { approval: { id: 'ap1', card: 'as seen now' } } }),
+    // The member's own mails about a record, as outbound mail views them (with what sending needs, which a screen never gets).
+    mailsAbout: (m, recordId) => {
+      fresh('mails')
+      log.push(`mailsAbout ${m.userId} ${recordId}`)
+      return [MAIL_VIEW]
+    },
     // The core's typed operation (plugin-operations.ts `run`, updates only) and its undo: the full view, trimmed by the door.
     runUpdate: async (_m, actor, pluginId, recordId, operation, body) => {
       log.push(`runUpdate ${JSON.stringify({ actor, pluginId, recordId, operation, body })}`)
@@ -361,3 +382,33 @@ describe('決まりの断りは、画面に渡した欄の決まりだけを言�
   })
 })
 
+describe('画面が読むのは、本人のメールの見せる欄だけ（v3 段15 records.mails）', () => {
+  const mails = async (args: Record<string, unknown>, version = '2.0.0', before?: (s: ReturnType<typeof world>['state']) => void) => {
+    const w = world()
+    before?.(w.state)
+    return { answer: await w.door.bridge(w.me, { pluginId: 'p', version, op: 'records.mails', args }), log: w.log }
+  }
+  it('メールの下書きを作る手順のあるプラグインの画面には、見せる欄だけを渡す（宛先は名前だけ・送る時の印なし）', async () => {
+    const { answer } = await mails({ recordId: 'deal-000001' })
+    expect(answer).toEqual({ ok: true, value: { status: 200, value: { mails: [{
+      id: 'outbound_message-000001', state: 'draft', channel: 'email', subject: 'お礼', body: '本日はありがとうございました',
+      to: [{ name: '田中 太郎' }], ccCount: 1, attachments: [{ name: 'a.pdf', size: 10, bytesDeleted: false }],
+      sentAt: null, updatedAt: '2026-12-22T00:00:00.000Z', lastChangedBy: 'ai',
+    }] } } })
+    for (const leak of ['@', 'sha256', 'gm-1', 'meeting-000001', 'hubspot', 'sources']) expect(JSON.stringify(answer)).not.toContain(leak)
+  })
+  it('メールを作る手順のないプラグイン・読めない記録・渡していない型・本人でなくなった時は、同じ断りで何も読まない', async () => {
+    for (const [args, version, before] of [
+      [{ recordId: 'deal-000001' }, '2.1.0', undefined],
+      [{ recordId: 'deal-000001' }, '1.0.0', undefined],
+      [{ recordId: 'deal-000009' }, '2.0.0', undefined],
+      [{ recordId: 'memo-000001' }, '2.0.0', undefined],
+      [{ recordId: 'deal-000001' }, '2.0.0', (s: ReturnType<typeof world>['state']) => { s.member = false }],
+      [{ recordId: 'deal-000001' }, '2.0.0', (s: ReturnType<typeof world>['state']) => { s.listed = false }],
+    ] as const) {
+      const { answer, log } = await mails(args, version, before)
+      expect(answer, JSON.stringify(args) + version).toEqual({ ok: false, kind: 'forbidden', body: { error: 'この画面からはできない操作です', code: 'PLUGIN_BRIDGE_REFUSED' } })
+      expect(log).toEqual([])
+    }
+  })
+})

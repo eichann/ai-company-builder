@@ -106,6 +106,7 @@ import { ContactReply } from '../features/chat/components/ContactReply'
 import { ContactMessage } from '../features/threads/components/ContactMessage'
 import { VoiceInputControl } from '../features/chat/components/VoiceInputControl'
 import { ApprovalCard } from '../features/chat/components/ApprovalCard'
+import { OkWaiversDialog } from '../features/chat/components/OkWaiversDialog'
 import { BrowserPlanCard } from '../features/browser-plans/components/BrowserPlanCard'
 import { BrowserInspectionCard } from '../features/browser-plans/components/BrowserInspectionCard'
 import { BrowserWaitingStrip } from '../features/browser-plans/components/BrowserWaitingStrip'
@@ -831,12 +832,13 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     onOpenJobs: () => { if (!showSettings) setSettingsFocus({ tab: 'jobs', at: Date.now() }); setShowSettings(true) },
     renderApprovalCard: (id, onDone) => approvalCard(id, '', onDone),
     renderJobAccept: readKey => currentCompany ? <Suspense fallback={null}><JobAcceptCard key={readKey} companyId={currentCompany.id} /></Suspense> : null,
+    renderOkWaivers: onClose => currentCompany ? <OkWaiversDialog companyId={currentCompany.id} onClose={onClose} /> : null,
     renderMailDraft: (id, onDone) => currentCompany ? <PreparedMailCard key={id} companyId={currentCompany.id} messageId={id} onDone={onDone} /> : null,
     // 「連絡」1枚 (small-fix memo 51): the message that came at its top, read now with the member's own connection and
     // never kept, and the reply box under it (`renderContactReply`, above).
     renderContactMessage: id => currentCompany ? <ContactMessage key={id} companyId={currentCompany.id} interactionId={id} /> : null,
     renderContactReply,
-    // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's opt-in"); switched off,
+    // 「ブラウザ操作」's plans: main decides (the switch is per PC, agent-browser.md "This PC's registration"); switched off,
     // `browserPlans:list` answers empty and asks the server nothing, so there is no row.
     // A write run's card waiting for a press (`bf_…`) is the consultation's own card, opened here as it is there.
     browserPlans: currentCompany ? {

@@ -206,15 +206,15 @@ function clockOf(s: Record<string, unknown>, loaded: Loaded, where: string, out:
     return undefined
   }
   const at = s.clock
-  const timed = Object.entries(loaded.world.manifest.steps ?? {}).flatMap(([name, step]) => (isTriggeredStep(step) ? [{ name, step }] : []))
-  const list = timed.map(t => `${t.name}（${t.step.when.time.at}）`).join('・') || 'ありません'
+  const timed = Object.entries(loaded.world.manifest.steps ?? {}).flatMap(([name, step]) => (isTriggeredStep(step) && step.when.kind === 'time' ? [{ name, step, time: step.when.time }] : []))
+  const list = timed.map(t => `${t.name}（${t.time.at}）`).join('・') || 'ありません'
   if (s.run !== undefined) {
     const named = timed.find(t => t.name === s.run)
     if (!named) { out.push(`${where}: run「${String(s.run)}」は自動の仕事にありません（自動の仕事：${list}）`); return undefined }
-    if (named.step.when.time.at !== at) { out.push(`${where}: 手順「${named.name}」が動くのは ${named.step.when.time.at} です（clock は ${at}）`); return undefined }
+    if (named.time.at !== at) { out.push(`${where}: 手順「${named.name}」が動くのは ${named.time.at} です（clock は ${at}）`); return undefined }
     return { at, step: named.name, label: named.step.label || named.name }
   }
-  const due = timed.filter(t => t.step.when.time.at === at)
+  const due = timed.filter(t => t.time.at === at)
   if (due.length === 0) { out.push(`${where}: ${at} に動く手順がありません（自動の仕事：${list}）`); return undefined }
   if (due.length > 1) { out.push(`${where}: ${at} に動く手順が ${due.length} つあります。run でどれかを書いてください（${due.map(t => t.name).join('・')}）`); return undefined }
   return { at, step: due[0].name, label: due[0].step.label || due[0].name }

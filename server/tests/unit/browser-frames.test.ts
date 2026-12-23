@@ -31,7 +31,7 @@ import { browserTrialVerified } from '../../../shared/core/browser-trial'
 import type { BrowserOperationSettings } from '../../../shared/core/browser-operation'
 import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameRunView } from '../../../shared/types/browser-frames'
 import type { Member } from '../../src/services/access'
-import type { Outcome, Refusal } from '../../src/services/outcome'
+import { refuse, type Outcome, type Refusal } from '../../src/services/outcome'
 
 const T0 = Date.parse('2026-11-25T00:00:00.000Z')
 const CO = 'co-1'
@@ -134,8 +134,12 @@ function makeFrames(extra: Partial<Parameters<typeof createBrowserFrameService>[
     monotonic: { bootId: 'boot-1', monoMs: () => now - monoBase },
     browserPolicy: () => policy,
     aiStops: () => ({ all: stopped, tools: [] }),
-    // This PC: the key names the registration (absent = the owner transition, here for anyone: no registration).
-    devices: { check: (_m, key) => ({ ok: true, value: { deviceId: key === undefined ? null : `bd_${key}` } }) },
+    // This PC: the key names the registration; no key is refused for everyone, as the real gate does since D5.
+    devices: {
+      check: (_m, key) => key === undefined
+        ? refuse('forbidden', 'no PC', { code: 'BROWSER_DEVICE_NOT_REGISTERED' })
+        : { ok: true, value: { deviceId: `bd_${key}` } },
+    },
     siteGrants: { allows: (m, host, effect) => host === DOMAIN && (effect === 'read' ? level[m.userId] !== 'none' : level[m.userId] === 'write') },
     skills: {
       resolve: (m, s) => skills.resolve(m, s),
@@ -238,7 +242,7 @@ describe('frames: a run of free operation', () => {
     const run = await openAdhoc()
     value(await permit(run.runId, 1))
     expect(code(report(run.runId, 1, 'not_sent', alice, 'pc-2'))).toBe('BROWSER_DEVICE_ELSEWHERE')
-    expect(code(frames.report(alice, run.runId, { write: 1, result: 'done' }, undefined))).toBe('BROWSER_DEVICE_ELSEWHERE')
+    expect(code(frames.report(alice, run.runId, { write: 1, result: 'done' }, undefined))).toBe('BROWSER_DEVICE_NOT_REGISTERED')
     expect(value(frames.get(alice, run.runId)).writes[0].state).toBe('permitted')
     expect(value(report(run.runId, 1, 'unknown', alice, 'pc-2')).run.state).toBe('locked')
   })
@@ -1797,6 +1801,16 @@ describe('a Skill whose write the person sends from ACB (confirm: person, browse
     // The Skill changed afterwards: this run's card still says what it started with (read from the run's rows).
     put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title, price, note], bind: { title: 名前 }, show: { price: 価格, note: 備考 }, button: 送る, confirm: person }\n`)
     expect(value(frames.get(alice, run.runId)).frames[0]).toMatchObject({ show: { price: '単価', note: '備考' }, button: '注文する', money: ['price'] })
+  })
+
+  it('a receipt (the number the site answers) is kept with the run\'s own frames and handed to the app; an older row has none', async () => {
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], bind: { title: 名前 }, confirm: person, receipt: { label: 受付番号, number: "R-{n}" } }\n  - { method: POST, path: "/api/orders/{n}/note", max: 1 }\n`)
+    await approveSkill('per_run')
+    const run = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    expect(run.frames.map(f => f.receipt ?? null)).toEqual([{ label: '受付番号', number: 'R-{n}' }, null])
+    // Changed afterwards: the run keeps the shape it started with.
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], bind: { title: 名前 }, confirm: person, receipt: { label: 番号, number: "{x}" } }\n`)
+    expect(value(frames.get(alice, run.runId)).frames[0].receipt).toEqual({ label: '受付番号', number: 'R-{n}' })
   })
 
   it('a field the card cannot explain is refused on a confirm: person target (the server applies the app\'s rule), never asked', async () => {
