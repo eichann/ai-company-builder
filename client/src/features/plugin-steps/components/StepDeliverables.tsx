@@ -6,6 +6,8 @@ import { useStepDeliverables } from '../hooks/useStepDeliverables'
 
 interface Props {
   companyId: string
+  /** The company folder on this PC. */
+  rootPath: string
   recordId: string
   /** A mail draft (the consultation's own card: the person checks the attached files and sends) or an approval request. */
   renderPrepared: (record: RecordViewSummary) => ReactNode
@@ -19,8 +21,8 @@ interface Props {
  * check, the files and the cover-mail draft, from the やること the step handed over. Nothing shows
  * while there is none.
  */
-export function StepDeliverables({ companyId, recordId, renderPrepared, renderFile }: Props) {
-  const view = useStepDeliverables(companyId, recordId)
+export function StepDeliverables({ companyId, rootPath, recordId, renderPrepared, renderFile }: Props) {
+  const view = useStepDeliverables(companyId, rootPath, recordId)
   if (!view) return null
   return (
     <section aria-label="AI が用意したもの" className="mx-5 mt-5 rounded-control border border-ai-border bg-ai-bg px-4 py-3 text-small">
