@@ -127,6 +127,11 @@ export interface BrowserWorkHooks {
    * nothing this run holds can reach the site whatever decides it.
    */
   trial?: true
+  /**
+   * A draft's 送らない試し only: the pages (address patterns) its author opened while showing it — the window's page goes to
+   * no other while the run has it (`aiPageAllowed`). Absent: no such limit.
+   */
+  pages?: readonly string[]
 }
 
 /** Why a held write is refused before any frame is asked (fixed words). */

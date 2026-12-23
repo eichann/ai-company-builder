@@ -29,7 +29,8 @@ import {
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef } from '../../../../shared/core/browser-skill'
-import { browserSkillStepsCheck, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
+import { browserSkillStepsCheck, browserSkillStepsText, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
+import { BROWSER_DRAFT_TRIAL_AI_WORDS as DTW, DRAFT_ID_RE, DRAFT_TRIAL_STARTS_MAX } from '../../../shared/browser-skill-drafts'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
 import { browserFrameApproveMs, browserRunBudget, type BrowserRunBudget } from '../../../../shared/core/browser-run-budget'
 import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameView } from '../../../../shared/types/browser-frames'
@@ -79,6 +80,8 @@ export interface BrowserWorkDeps {
    * folder, by the Skill's path; null when the path is no Skill place. Checked against the server's seal before use.
    */
   skillSteps?(companyRoot: string, skill: string): Promise<BrowserSkillStepsText | null>
+  /** The member's own Skill draft as the server has it now (its version and SKILL.md), for its 送らない試し. */
+  draft?(companyId: string, draftId: string): Promise<{ kind: 'ok'; value: { version: string; steps: string } } | { kind: 'refused'; error: string | null } | { kind: 'no-answer' }>
   busyWindows?: Set<string>
   now?: () => number
   monoMs?: () => number
@@ -136,6 +139,11 @@ export interface BrowserWorkInput {
    * nothing — the server judges that write as a permit would and keeps the result. Only with a Skill.
    */
   trial?: boolean
+  /**
+   * 送らない試し of the member's own Skill draft (`bd_…`; design 12-23 §2): a 事前テスト of the draft as it is on the server now
+   * — its frames, its steps (sealed) and only the pages its author showed. Never with `skill`; always a test.
+   */
+  draft?: string | null
   signal: AbortSignal
   /** Puts the card's reference (the frames run's id) into the reply. */
   onCard(runId: string): void
@@ -339,6 +347,10 @@ const operatorQuestion = (answer: { question: string | null }, trail: OperatorTr
 export function wireBrowserWork(deps: BrowserWorkDeps) {
   const now = deps.now ?? Date.now
   const busyWindows = deps.busyWindows ?? new Set<string>()
+  // A draft's 送らない試し: the pages its author showed, by the frames run (the window's page goes to no other), and how often
+  // each version was started in this app run (user, company, draft, version → starts).
+  const draftPages = new Map<string, readonly string[]>()
+  const draftStarts = new Map<string, number>()
   const entries = new Map<string, Entry>()
   const key = (userId: string, companyId: string, runId: string) => `${userId}|${companyId}|${runId}`
   const keep = (e: Entry) => {
@@ -666,8 +678,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const userId = deps.userId()
     if (!userId || !BROWSER_COMPANY_ID_RE.test(input.companyId)) return said(W.failed)
     if (input.skill !== null && browserSkillRef(input.skill) !== input.skill) return said(W.badInput)
-    const trial = input.trial === true
-    if (trial && input.skill === null) return said(TW.needsSkill)
+    const draftId = input.draft ?? null
+    if (draftId !== null && !DRAFT_ID_RE.test(draftId)) return said(W.badInput)
+    if (draftId !== null && input.skill !== null) return said(DTW.withSkill)
+    if (draftId !== null && !deps.draft) return said(DTW.unavailable)
+    // A draft is only ever tried (the server refuses a draft run that is not under test as well).
+    const trial = input.trial === true || draftId !== null
+    if (trial && input.skill === null && draftId === null) return said(TW.needsSkill)
     const { companyId } = input
     const host = input.site
     if (!deps.registered(companyId, host)) return said(W.notAllowed)
@@ -823,13 +840,34 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // A test only on a run the server marked under test (it permits nothing there); never the other way round either.
         if (trial !== (frameRun.trial === true)) return said(W.failed)
       }
+      // [a draft] its version and steps as the server has them now; the server builds the frames from the draft's own
+      // declaration and seals its steps, and names the pages its author showed (the only ones the window goes to).
+      let draftLocal: BrowserSkillStepsText | null = null
+      if (draftId !== null && deps.draft) {
+        const got = await deps.draft(companyId, draftId)
+        if (got.kind !== 'ok') return said(got.kind === 'refused' && got.error ? DTW.refused(got.error) : W.failed)
+        if (got.value.steps.trim() === '') return said(DTW.noSteps)
+        const triedKey = `${userId}\0${companyId}\0${draftId}\0${got.value.version}`
+        const tries = draftStarts.get(triedKey) ?? 0
+        if (tries >= DRAFT_TRIAL_STARTS_MAX) return said(DTW.tooMany(tries))
+        draftStarts.set(triedKey, tries + 1)
+        const started = await deps.api.frameStart(companyId, { draft: { id: draftId, version: got.value.version }, ...conversation, trial: 1 })
+        if (started.kind !== 'ok') return said(refusedWords(started, now()))
+        frameRun = frameStartOf(started.value)
+        // Only exactly what was asked: a run under test of this draft at this version, on this site, with its pages.
+        const pages = frameRun?.pages
+        if (!frameRun || frameRun.host !== host || frameRun.trial !== true || frameRun.draft?.id !== draftId || frameRun.draft.version !== got.value.version
+          || !Array.isArray(pages) || pages.length === 0 || !pages.every(p => typeof p === 'string' && p.startsWith('/'))) return said(W.failed)
+        draftPages.set(frameRun.runId, [...pages])
+        draftLocal = browserSkillStepsText([{ name: 'SKILL.md', text: got.value.steps }])
+      }
       // Checked before anything is asked of the member (an earlier write in doubt), so nobody answers for a run that cannot start.
       // The steps of exactly the Skill the server's frames come from (never the name the AI typed), and only exactly the text
       // the server sealed for that folder version: steps that differ, are missing or would be cut start nothing (agent-browser.md
       // "The operator works from the approved steps"). A company without the company folder has no copy here: no steps, as before.
       let steps: string | null = null
-      if (frameRun?.skill && input.companyRoot && deps.skillSteps) {
-        const local = await deps.skillSteps(input.companyRoot, frameRun.skill).catch(() => null)
+      if (frameRun && (draftLocal !== null || (frameRun.skill && input.companyRoot && deps.skillSteps))) {
+        const local = draftLocal ?? await deps.skillSteps!(input.companyRoot!, frameRun.skill!).catch(() => null)
         const checked = browserSkillStepsCheck(frameRun.steps, local, sha256)
         if (!checked.ok) {
           const failed = frameRun
@@ -1238,6 +1276,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // An end lost to the network is kept and sent again until the run's own hour (agent-browser.md "Letting a domain go").
       if (frameRun) {
         const ending = frameRun
+        draftPages.delete(ending.runId)
         const until = Date.parse(ending.expiresAt)
         const stopped = trialStop
         void sendEnd(deps.pendingEnds, { runId: ending.runId, userId, companyId, until: Number.isFinite(until) ? until : now() }, () => deps.api.frameEnd(companyId, ending.runId, stopped ? { stop: stopped } : undefined))
@@ -1341,6 +1380,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const hooks = {
         holdWrite: writer ? (held: Parameters<FrameWriter['hold']>[0]) => writer.hold(held) : async () => ({ kind: 'fail' as const }),
         neverRead: o.neverReadFits,
+        // A draft's 送らない試し: the window's page goes only to the pages its author showed (preview and work alike).
+        ...((p) => (p ? { pages: p } : {}))(o.frameRunId ? draftPages.get(o.frameRunId) : undefined),
         // The window's DevTools connection went while a write was held: nothing more is sent. Unknown only when a page's
         // original may have gone out on its own (not parked yet); otherwise a held write not sent is not sent, one on its
         // way keeps its own result (agent-browser.md "Writes within frames, in the app").

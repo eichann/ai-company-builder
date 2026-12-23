@@ -34,7 +34,7 @@ import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
   BROWSER_WORDS, blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideAiRead, decideAiWrite, decideWindowRequest,
-  foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, windowNavigationAllowed,
+  aiPageAllowed, aiStartPage, foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, windowNavigationAllowed,
   type BrowserReadDecider, type BrowserWindowMode, type BrowserWindowState, type BrowserWriteAttempt, type BrowserWriteDecider,
 } from '../shared/browser-operation'
 import type { BrowserGateDecision, BrowserPreviewSurface, BrowserRunSurface, BrowserSessionRequest } from '../shared/browser-runner'
@@ -774,6 +774,7 @@ export function createBrowserWindowShell(options: {
       }
       state.mode = 'human'
       state.aiGateReady = false
+      state.aiPages = null
       gate = null
       pendingAttach = false
       // A recording's connection is the recording's: `human` mode never takes it away.
@@ -1154,6 +1155,8 @@ export function createBrowserWindowShell(options: {
           // presses, so it is kept as a shown one while the operator has it (restored when it is given back).
           contents.setBackgroundThrottling(false)
           if (!win.isDestroyed() && !win.isVisible()) win.showInactive()
+          // A draft's 送らない試し: only the pages its author showed (set before the mode, so no navigation slips between).
+          state.aiPages = work?.pages ? [...work.pages] : null
           await setMode('ai', {
             decide: () => false, stopped, dismissDialogs: true,
             onDialog: (kind, message) => { const d = browserDialog(kind, message); if (d && dialogsSeen.length < BROWSER_ACT_LIMITS.dialogs) dialogsSeen.push(d) },
@@ -1173,7 +1176,10 @@ export function createBrowserWindowShell(options: {
           // through it. A GET of the address it shows (else the site's start page); a load that does not end refuses the run.
           const host = state.site.host
           const shown = contents.getURL()
-          browsing = await navigate(() => contents.loadURL(sameDomainPath(shown, host) !== null ? shown : `https://${host}/`), new AbortController().signal)
+          // Under a draft's page list: the page shown if listed, else the first listed plain address, else no start.
+          const first = state.aiPages ? aiStartPage(state, shown) : sameDomainPath(shown, host) !== null ? shown : `https://${host}/`
+          if (first === null) { browsing = false; return false }
+          browsing = await navigate(() => contents.loadURL(first), new AbortController().signal)
           browsing &&= browseReady()
           return browsing
         },
@@ -1324,11 +1330,15 @@ export function createBrowserWindowShell(options: {
               const host = state.site?.host
               const url = host ? `https://${host}${action.path}` : ''
               if (!host || sameDomainPath(url, host) === null) return failed()
+              // A draft's 送らない試し: only a page its author showed (the window's own load is no navigation event).
+              if (!aiPageAllowed(state, url)) return failed()
               if (!(await navigate(() => contents.loadURL(url), signal))) return failed()
               break
             }
             case 'back':
               if (!contents.navigationHistory.canGoBack()) return failed()
+              // The page before may be one the member opened before the run: under a draft's list it must be listed too.
+              if (state.aiPages && !aiPageAllowed(state, contents.navigationHistory.getEntryAtIndex(contents.navigationHistory.getActiveIndex() - 1)?.url ?? '')) return failed()
               contents.navigationHistory.goBack()
               break
             case 'wait':

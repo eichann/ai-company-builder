@@ -47,6 +47,8 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { BROWSER_STOP_WORDS } from '../shared/browser-operator-trail'
 import type { AttachRefusal, PreparedAttach, RunAttachments } from '../electron/features/browser/attach-files'
 import type { AttachedFile } from '../shared/browser-attach'
+import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
+import { BROWSER_DRAFT_TRIAL_AI_WORDS as DTW, DRAFT_TRIAL_STARTS_MAX } from '../shared/browser-skill-drafts'
 
 const HOST = 'shop.example.test'
 const COMPANY = 'company-1'
@@ -486,6 +488,8 @@ function snapshot(extra = '', signIn = false, file = false): BrowserPageSnapshot
 }
 
 interface WorkWorld {
+  /** The member's own draft as the server has it (its version and SKILL.md); absent: main reads no drafts. */
+  draft?: () => { kind: 'ok'; value: { version: string; steps: string } } | { kind: 'refused'; error: string | null } | { kind: 'no-answer' }
   /** Told when a card of the company began or stopped waiting for the person. */
   onWaiting?: (companyId: string) => void
   calls: string[]
@@ -708,6 +712,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     ...(w.toolset ? { toolset: () => w.toolset! } : {}),
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
     ...(w.attachments ? { attachments: w.attachments } : {}),
+    ...(w.draft ? { draft: async () => w.draft!() } : {}),
     ...(w.skillSteps ? { skillSteps: async (_root: string, skill: string) => { const t = w.skillSteps?.(skill) ?? null; return t === null ? { kind: 'none' as const } : { kind: 'text' as const, text: t } } } : {}),
   })
   const cards: string[] = []
@@ -716,7 +721,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     if (w.abortAfterMs !== undefined) setTimeout(() => turn.abort(), w.abortAfterMs)
     return wiring.work({
       companyId: COMPANY, conversationId: 'conv-1', companyRoot: w.skillSteps || w.files ? '/company' : null, site: input.site, task: input.task, skill: input.skill, items: input.items,
-      said: input.said, values: input.values, decision: input.decision, trial: input.trial, files: input.files,
+      said: input.said, values: input.values, decision: input.decision, trial: input.trial, files: input.files, draft: input.draft ?? null,
       signal: turn.signal, onCard: id => cards.push(id),
     })
   }, [HOST])
@@ -2552,4 +2557,70 @@ test('an attach right after a press waits for the write that press may still sta
   const third = w.materials[2] as { history: Array<{ do: string; outcome: string }> }
   assert.deepEqual(third.history.map(h => [h.do, h.outcome]), [['click', 'ok'], ['attach', 'refused']])
   assert.deepEqual(files.kept, [])
+})
+
+// ---------------------------------------------------------------------------
+// 送らない試し of the member's own draft (design 「送らない試しと何サイトもまたぐ」 12-23 §2)
+// ---------------------------------------------------------------------------
+
+const DRAFT = `bd_${'d'.repeat(32)}`
+const DRAFT_V = `sha256:${'7'.repeat(64)}`
+const DRAFT_STEPS = '# 注文の登録\n1. 注文の画面で件名を入れ、保存を押す。'
+const DRAFT_PAGES = ['/coupons/new', '/coupons']
+const draftSeal = (text: string) => {
+  const t = browserSkillStepsText([{ name: 'SKILL.md', text }])
+  return t.kind === 'text' ? { state: 'sealed', hash: `sha256:${createHash('sha256').update(t.text, 'utf8').digest('hex')}` } : { state: 'none' }
+}
+const draftStarted = (o: { id?: string; version?: string; pages?: unknown; steps?: string } = {}) => ({
+  kind: 'ok' as const,
+  value: { ...started({ needsApproval: false, adhoc: true }), trial: true, draft: { id: o.id ?? DRAFT, version: o.version ?? DRAFT_V }, ...(o.pages === undefined ? { pages: DRAFT_PAGES } : o.pages === null ? {} : { pages: o.pages }), steps: draftSeal(o.steps ?? DRAFT_STEPS) },
+})
+const draftWorld = (over: Partial<WorkWorld> = {}) => workWorld({
+  answers: [CLICK_SAVE, DONE_PLAIN], draft: () => ({ kind: 'ok', value: { version: DRAFT_V, steps: DRAFT_STEPS } }), frameStart: () => draftStarted(), ...over,
+})
+
+test('送らない試し of a draft: the AI starts it with no press — the server\'s draft at its current version, under test, its pages handed to the window; nothing is sent', async () => {
+  let pages: unknown = null
+  const t = draftWorld({ onTrialCheck: hooks => { pages = hooks?.pages } })
+  assert.equal(await t.tool.execute({ site: HOST, task: '下書きを試す', draft: DRAFT }), TW.forAi.would_permit)
+  assert.ok(t.w.calls.includes(`frameStart ${JSON.stringify({ draft: { id: DRAFT, version: DRAFT_V }, conversationId: 'conv-1', trial: 1 })}`))
+  assert.ok(t.w.calls.includes('enter trial'))
+  assert.deepEqual(pages, DRAFT_PAGES)
+  assert.deepEqual(t.w.calls.filter(c => c.startsWith('frameTrialCheck')), ['frameTrialCheck 1 /coupons'])
+  assert.equal(t.w.calls.some(c => c.startsWith('framePermit') || c.startsWith('frameApprove')), false)
+  assert.deepEqual(t.w.site.requests, [])
+  // The operator works from exactly the draft's steps.
+  assert.ok(JSON.stringify(t.w.materials).includes('件名を入れ、保存を押す'))
+})
+
+test('送らない試し of a draft: steps that differ from what the server sealed start nothing (no window, no look)', async () => {
+  const t = draftWorld({ frameStart: () => draftStarted({ steps: '# 注文の登録\n1. 消すボタンを押す。' }) })
+  await t.tool.execute({ site: HOST, task: '下書きを試す', draft: DRAFT })
+  assert.equal(t.w.calls.some(c => c.startsWith('enter') || c.startsWith('step ')), false)
+  assert.ok(t.w.calls.includes('frameEnd'))
+})
+
+test('送らない試し of a draft: only exactly the run asked for — another draft or version, not under test, or no pages — starts nothing', async () => {
+  for (const answer of [draftStarted({ id: `bd_${'e'.repeat(32)}` }), draftStarted({ version: `sha256:${'8'.repeat(64)}` }), draftStarted({ pages: null }), draftStarted({ pages: [] }), draftStarted({ pages: ['https://evil.example.org/x'] }),
+    { kind: 'ok' as const, value: { ...draftStarted().value, trial: undefined } }]) {
+    const t = draftWorld({ frameStart: () => answer })
+    assert.equal(await t.tool.execute({ site: HOST, task: '下書きを試す', draft: DRAFT }), W.failed)
+    assert.equal(t.w.calls.some(c => c.startsWith('enter') || c.startsWith('step ')), false, JSON.stringify(answer.value).slice(0, 80))
+  }
+})
+
+test('送らない試し of a draft: never with a skill, never without steps, and one version at most three times in an app run', async () => {
+  const both = draftWorld()
+  assert.equal(await both.tool.execute({ site: HOST, task: '試す', draft: DRAFT, skill: 'coupons' }), DTW.withSkill)
+  assert.equal(both.w.calls.some(c => c.startsWith('frameStart')), false)
+  const empty = draftWorld({ draft: () => ({ kind: 'ok', value: { version: DRAFT_V, steps: '  ' } }) })
+  assert.equal(await empty.tool.execute({ site: HOST, task: '試す', draft: DRAFT }), DTW.noSteps)
+  assert.equal(empty.w.calls.some(c => c.startsWith('frameStart')), false)
+  // One request per turn: each a turn of its own here.
+  const again = draftWorld({ answers: Array(8).fill(DONE_PLAIN) })
+  const turn = () => again.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '試す', skill: null, said: [], values: [], items: [], draft: DRAFT, signal: new AbortController().signal, onCard: () => {} })
+  for (let i = 0; i < DRAFT_TRIAL_STARTS_MAX; i++) await turn()
+  assert.equal(again.w.calls.filter(c => c.startsWith('frameStart')).length, DRAFT_TRIAL_STARTS_MAX)
+  assert.equal((await turn()).words, DTW.tooMany(DRAFT_TRIAL_STARTS_MAX))
+  assert.equal(again.w.calls.filter(c => c.startsWith('frameStart')).length, DRAFT_TRIAL_STARTS_MAX)
 })

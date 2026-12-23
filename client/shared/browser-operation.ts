@@ -12,6 +12,7 @@ import { METHOD_OVERRIDE_HEADERS, type BrowserLoginHelper } from '../../shared/c
 import { exactBrowserHost, type BrowserSiteParts } from '../../shared/core/browser-site-parts'
 import { BROWSER_BLOCKED_LIMITS, type BrowserBlockedKind, type BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
 import { browserSignInPathOk, type BrowserSignInProvider, type BrowserSignIns } from '../../shared/core/browser-sign-ins'
+import { browserAddressPattern } from '../../shared/core/browser-recording'
 import type { BrowserPageReadAttempt } from './browser-runner'
 
 // ---------------------------------------------------------------------------
@@ -100,6 +101,12 @@ export interface BrowserWindowState {
    * reachable in `human` mode only, under their paths; none = none.
    */
   signIns?: readonly BrowserSignInProvider[]
+  /**
+   * `ai` mode of a draft's 送らない試し only: the pages (address patterns, `browserAddressPattern`) the author opened while
+   * showing it — the window's page goes to no other (design 「送らない試し」 12-23 §2: the AI's just-written steps never reach a
+   * page nobody showed it, such as a delete screen). Null / absent: no such limit.
+   */
+  aiPages?: readonly string[] | null
 }
 
 export interface BrowserWindowRequest extends BrowserRequest {
@@ -259,6 +266,7 @@ export function decideLoginHelper(
  */
 export function windowNavigationAllowed(state: BrowserWindowState, url: string, mainFrame: boolean): boolean {
   if (!state.site) return false
+  if (mainFrame && !aiPageAllowed(state, url)) return false
   if (navigationAllowed(state.site, url, mainFrame)) return true
   if (state.mode !== 'human') return false
   const signIn = signInOf(state.signIns ?? [], url)
@@ -266,6 +274,29 @@ export function windowNavigationAllowed(state: BrowserWindowState, url: string, 
   if (mainFrame) return false
   const helper = loginHelperOf(state.helpers, url)
   return !!helper && helper.frame && helper.inPrefix
+}
+
+/**
+ * The window's page may be at `url` now: always, except in `ai` mode under a draft's page list (`aiPages`), where only an
+ * address of the site whose pattern is on the list. The window's own loads (the run's first page, the operator's ［go］ and
+ * ［back］) ask this too, since a load the window starts itself is not a navigation the page asks for.
+ */
+export function aiPageAllowed(state: Pick<BrowserWindowState, 'site' | 'mode' | 'aiPages'>, url: string): boolean {
+  if (state.mode !== 'ai' || !state.aiPages) return true
+  if (!state.site) return false
+  const pattern = browserAddressPattern(url, state.site.host)
+  return pattern !== null && state.aiPages.includes(pattern)
+}
+
+/**
+ * The page a draft's 送らない試し starts on: the page the window shows if it is on the list, else the first listed page that
+ * is an address as it stands (no `{n}` / `{x}` / `{mail}` and no query names), else none (the trial does not start).
+ */
+export function aiStartPage(state: Pick<BrowserWindowState, 'site' | 'mode' | 'aiPages'>, shown: string): string | null {
+  if (!state.site || !state.aiPages) return null
+  if (aiPageAllowed(state, shown)) return shown
+  const plain = state.aiPages.find(p => p.startsWith('/') && !/[{}?]/.test(p))
+  return plain === undefined ? null : `https://${state.site.host}${plain}`
 }
 
 /**
