@@ -1236,6 +1236,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
     stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
+    membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
   })
   // lanes ▲
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
