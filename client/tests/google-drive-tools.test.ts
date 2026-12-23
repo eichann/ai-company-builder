@@ -574,4 +574,31 @@ test('a copy to attach comes with the member\'s session, its bytes decoded; the 
   // An answer without its bytes: not a copy.
   answers.push([200, { data: { name: '見積.pdf' } }])
   assert.deepEqual(await p.attachCopy('co', DOC), { ok: false, why: 'failed' })
+  // The origin and the listed names are passed on as given (an older server sends neither).
+  answers.push([200, { data: { name: '見積.pdf', mimeType: 'application/pdf', modifiedTime: null, sha256: 'a'.repeat(64), bytesBase64: PDF.toString('base64'), from: 'Google Drive', origin: 'private', knownNames: ['2026/12 見積'] } }])
+  const withOrigin = await p.attachCopy('co', DOC)
+  assert.ok(withOrigin.ok && withOrigin.copy.origin === 'private' && withOrigin.copy.knownNames[0] === '2026/12 見積')
+})
+
+test('a copy to attach has its own time limit (not a short request\'s), and a stop is told as a stop', async () => {
+  const hang = (async (_url: string, init: RequestInit) => new Promise((_, reject) => {
+    init.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+  })) as unknown as typeof globalThis.fetch
+  const { p } = picking({ fetch: hang, seen: [] } as never, { fetch: hang, requestTimeoutMs: 5, attachCopyTimeoutMs: 60 })
+  const began = Date.now()
+  assert.deepEqual(await p.attachCopy('co', DOC), { ok: false, why: 'copy-offline' })
+  assert.ok(Date.now() - began >= 50, 'not cut at the short request limit')
+  const stop = new AbortController()
+  setTimeout(() => stop.abort(), 5)
+  assert.deepEqual(await p.attachCopy('co', DOC, stop.signal), { ok: false, why: 'cancelled' })
+})
+
+test('files picked to attach to a browser write may be any type: the picker is asked for the link purpose', async () => {
+  const asked: unknown[] = []
+  const pick = picking(fakeServer('act'))
+  pick.p.pick = (async (_c: string, _m: string, _s: unknown, o: unknown) => { asked.push(o); return { ok: false, reason: 'cancelled' } }) as never
+  const { t } = await tools('act', null, {}, pick)
+  await t.execute('drive_pick_files', { forAttach: true })
+  await t.execute('drive_pick_files', {})
+  assert.deepEqual(asked, [{ purpose: 'link' }, {}])
 })

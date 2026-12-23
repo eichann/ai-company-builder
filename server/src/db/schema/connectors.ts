@@ -274,6 +274,9 @@ export function migrateGooglePicker(conn: Database.Database): void {
 export function migrateDrivePutUpdates(conn: Database.Database): void {
   const cols = new Set((conn.prepare('PRAGMA table_info(google_drive_puts)').all() as Array<{ name: string }>).map(c => c.name))
   if (!cols.has('updated_file_id')) conn.exec('ALTER TABLE google_drive_puts ADD COLUMN updated_file_id TEXT')
+  // Whether the put's file came from a private folder (1), or not (0); NULL for every earlier receipt (not known). A copy for
+  // a browser write says so on the member's card (design 「ブラウザの添付」 D2). Additive: an older build ignores it.
+  if (!cols.has('private_source')) conn.exec('ALTER TABLE google_drive_puts ADD COLUMN private_source INTEGER')
 }
 
 /**

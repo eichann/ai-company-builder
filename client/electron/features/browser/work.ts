@@ -793,7 +793,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         }
         for (const [i, id] of picked.entries()) {
           const p = await runFiles.preparePicked(id, cut.signal)
-          if (!p.ok) return said(W.attachRefused(files.length + i + 1, p.why))
+          if (!p.ok) return said(W.attachPickedRefused(i + 1, p.why))
           prepared.push(p.prepared)
         }
       }
@@ -801,7 +801,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // What the consultation AI wrote for it: the request, the person's limits and the headings to read. Never the person's
       // values: they are what reaches the site, exactly as asked (the person sees them on the card and presses that write);
       // and the operator never types a label (`typesLabel`), so a label is never a value either.
-      const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file), privateFolders: p.privateFolders, ...(p.alsoWords ? { alsoWords: p.alsoWords } : {}) }))
+      const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file), privateFolders: p.privateFolders, ...(p.alsoWords ? { alsoWords: p.alsoWords } : {}), ...(p.alsoTitles ? { alsoTitles: p.alsoTitles } : {}) }))
       const hide = (t: string) => (labelled.length > 0 ? withFileLabels(t, labelled) : t)
       const personValues = (input.values ?? []).map(v => v.value)
       const labelCheck = { files: labelled.length, hidFolder: labelled.some(l => l.privateFolders.length > 0), values: personValues }

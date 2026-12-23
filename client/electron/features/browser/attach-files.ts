@@ -13,7 +13,6 @@ import path from 'node:path'
 import { normalizeRepoPath, lookalikeKey, pathKey } from '../../../../shared/core/paths'
 import { isAttachFileName } from '../../../../shared/core/attach-limits'
 import { attachContentType, BROWSER_ATTACH_LIMITS, type AttachedFile } from '../../../shared/browser-attach'
-import { pressValueShowable } from '../../../shared/browser-frame-writes'
 import { linkOnTheWay } from '../../file-guards'
 import { notDownloadedFolderFor } from '../../sync/not-downloaded'
 import { withVerifiedFile } from '../../verified-files'
@@ -28,7 +27,7 @@ export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large
  * cannot be sent, gone or no longer theirs to read, the AI is stopped, the service cannot be used now (not allowed, off, or
  * not set up), the server does not make such copies yet, or the copy could not be made.
  */
-export type PickedRefusal = 'not-picked' | 'busy' | 'not-attachable' | 'gone' | 'stopped' | 'unavailable' | 'not-supported' | 'failed'
+export type PickedRefusal = 'not-picked' | 'busy' | 'not-attachable' | 'gone' | 'stopped' | 'unavailable' | 'not-supported' | 'failed' | 'copy-offline' | 'cancelled'
 
 /** A copy of a picked file, as the service's wiring got it from the server with the person's own permission. */
 export interface PickedCopyAnswer {
@@ -40,13 +39,21 @@ export interface PickedCopyAnswer {
   modifiedTime: string | null
   /** The service's display name (the card's 「…から」). */
   from: string
+  /** Other names the person's lists gave it (before a rename, a document's title): hidden from the operator too. */
+  knownNames?: readonly string[]
+  /** The person's own put made it from a private folder (`private`), or an earlier put that did not keep it (`unknown`). */
+  origin?: 'private' | 'unknown'
 }
 
 /** The service's wiring: one picked file's copy by its id in that service. */
-export type PickedCopy = (id: string, signal?: AbortSignal) => Promise<{ ok: true; copy: PickedCopyAnswer } | { ok: false; why: PickedRefusal | 'too-large' | 'moved' | 'offline' }>
+export type PickedCopy = (id: string, signal?: AbortSignal) => Promise<{ ok: true; copy: PickedCopyAnswer } | { ok: false; why: PickedRefusal | 'too-large' | 'moved' }>
 
-/** Content types the app passes on as the server gave them (`type/subtype` only: a line break would add a header). */
-const PLAIN_TYPE_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/
+/**
+ * A service's display name the card may show: one short line of letters — no invisible or text-turning character, no run of
+ * spaces (it could push other words out of sight).
+ */
+// eslint-disable-next-line no-control-regex -- the point is to find control characters
+const SOURCE_NAME_BAD_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0]|\s{2,}/u
 
 /**
  * The private folders this member reads, with how many people can read each (owners and admins included; the server's
@@ -96,9 +103,9 @@ export function isPrivateCopy(dir: string): boolean {
 /** A file read for the run, with the stand-in the window puts into the page. */
 /**
  * `privateFolders`: the private folders holding it (company paths), whose names the operator is not told either;
- * `alsoWords`: a picked file's id and its title without the extension the app gave it, not told either.
+ * `alsoWords`: a picked file's id; `alsoTitles`: its other names (`withFileLabels`). Not told either.
  */
-export interface PreparedAttach { file: AttachedFile; standIn: string; privateFolders: readonly string[]; alsoWords?: readonly string[] }
+export interface PreparedAttach { file: AttachedFile; standIn: string; privateFolders: readonly string[]; alsoWords?: readonly string[]; alsoTitles?: readonly string[] }
 
 export interface RunAttachments {
   /** Reads `companyPath` (a company path, `/`-separated) once and makes its stand-in; counts toward the run's limit. */
@@ -220,17 +227,22 @@ export function createRunAttachments(deps: { companyRoot: string | null; tempRoo
   async function preparePickedNow(id: string, signal?: AbortSignal): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }> {
     if (prepared >= BROWSER_ATTACH_LIMITS.perRun) return { ok: false, why: 'too-many' }
     if (!deps.picked) return { ok: false, why: 'not-picked' }
-    const got = await deps.picked(id, signal).catch(() => ({ ok: false as const, why: 'offline' as const }))
+    const got = await deps.picked(id, signal).catch(() => ({ ok: false as const, why: signal?.aborted ? 'cancelled' as const : 'copy-offline' as const }))
     if (!got.ok) return got
     const c = got.copy
     // What the server sent is checked again here: one plain name, within the size, the bytes its sha256 names.
-    if (!isAttachFileName(c.name) || c.from.trim() === '' || c.from.length > 100 || !pressValueShowable(c.from) || /[\r\n]/.test(c.from)) return { ok: false, why: 'failed' }
+    if (!isAttachFileName(c.name) || c.from.trim() === '' || c.from.length > 100 || SOURCE_NAME_BAD_RE.test(c.from)) return { ok: false, why: 'failed' }
     if (c.bytes.length > BROWSER_ATTACH_LIMITS.fileBytes) return { ok: false, why: 'too-large' }
     if (createHash('sha256').update(c.bytes).digest('hex') !== c.sha256) return { ok: false, why: 'moved' }
-    const type = PLAIN_TYPE_RE.test(c.mimeType) ? c.mimeType : attachContentType(c.name)
-    const file: AttachedFile = { name: c.name, type, bytes: c.bytes, sha256: c.sha256, folder: '', modified: c.modifiedTime ?? '', from: c.from }
+    // The type the name's extension says, as for a company file: what the card shows is what the site is told.
+    const file: AttachedFile = {
+      name: c.name, type: attachContentType(c.name), bytes: c.bytes, sha256: c.sha256, folder: '', modified: c.modifiedTime ?? '', from: c.from,
+      ...(c.origin === 'private' ? { readers: 'some' as const } : c.origin === 'unknown' ? { originUnknown: true as const } : {}),
+    }
+    // Its id always; its other names (a pick's, a put's, the title before the added extension) as a title (`alsoTitles`).
     const title = c.name.replace(/\.[A-Za-z0-9]{1,10}$/, '')
-    return { ok: true, prepared: { file, standIn: await standInFor(file), privateFolders: [], alsoWords: [id, ...(title !== c.name ? [title] : [])] } }
+    const titles = [...new Set([...(title !== c.name ? [title] : []), ...(c.knownNames ?? [])])].filter(t => t !== c.name)
+    return { ok: true, prepared: { file, standIn: await standInFor(file), privateFolders: [], alsoWords: [id], ...(titles.length > 0 ? { alsoTitles: titles } : {}) } }
   }
 
   /** One preparation at a time (the run's count and its one folder are this object's only state; Codex review). */

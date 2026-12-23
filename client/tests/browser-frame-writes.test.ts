@@ -2459,7 +2459,7 @@ function runFiles(refuse: Record<string, AttachRefusal> = {}, privateFolders: Re
     async preparePicked(id) {
       if (refuse[`picked:${id}`]) return { ok: false, why: refuse[`picked:${id}`] }
       const file: AttachedFile = { name: '給与一覧.pdf', type: 'application/pdf', bytes: new Uint8Array([1]), sha256: 'a'.repeat(64), folder: '', modified: '', from: 'つなぎ先' }
-      return { ok: true, prepared: { file, standIn: `/stand-ins/picked/添付.pdf`, privateFolders: [], alsoWords: [id, '給与一覧'] } satisfies PreparedAttach }
+      return { ok: true, prepared: { file, standIn: `/stand-ins/picked/添付.pdf`, privateFolders: [], alsoWords: [id], alsoTitles: ['給与一覧'] } satisfies PreparedAttach }
     },
     keep(prepared, field) { kept.push(`${field}=${prepared.file.name}`); return () => { kept.push(`undo ${field}`) } },
     approved: () => new Map(),
@@ -2739,13 +2739,13 @@ test('the promise keeps a value\'s heading as said even when the operator is tol
 test('a file picked in a connected service goes after the company files, numbered after them; the operator learns neither its id nor its title (D2)', async () => {
   const files = runFiles({ 'picked:1BadFile_xyz': 'not-attachable' })
   const ok = workWorld({ files: ['営業/契約書.pdf'], attachments: files.make, answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
-  await ok.tool.execute({ site: HOST, task: '1AbCdEf_ghi（給与一覧）を送る', skill: 'coupons', files: ['営業/契約書.pdf'], picked: ['1AbCdEf_ghi'] })
+  await ok.tool.execute({ site: HOST, task: '1AbCdEf_ghi（「給与一覧」）を送る', skill: 'coupons', files: ['営業/契約書.pdf'], picked: ['1AbCdEf_ghi'] })
   const told = JSON.stringify(ok.w.materials)
   assert.equal(told.includes('1AbCdEf_ghi') || told.includes('給与一覧'), false, told)
   assert.match(told, /ファイル2（\.pdf・1 バイト）/)
   // One that cannot go refuses the request before anything opens, by its number after the company files.
   const no = workWorld({ files: ['営業/契約書.pdf'], attachments: files.make, answers: [DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
-  assert.equal(await no.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/契約書.pdf'], picked: ['1BadFile_xyz'] }), W.attachRefused(2, 'not-attachable'))
+  assert.equal(await no.tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/契約書.pdf'], picked: ['1BadFile_xyz'] }), W.attachPickedRefused(1, 'not-attachable'))
   assert.equal(no.w.calls.some(c => c.startsWith('frameStart') || c === 'enter'), false)
   // Only an id's shape, and no more files than the limit together.
   const bad = () => workWorld({ attachments: files.make, answers: [DONE_PLAIN] }).tool
