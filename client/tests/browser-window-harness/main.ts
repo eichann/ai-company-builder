@@ -492,6 +492,12 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
       await act({ do: 'type', ref: dates(name), text }, signal)
       ;(out.dateParts as unknown[]).push(last?.typed?.result)
     }
+    // Long text with line breaks (a person's value typed whole): a text area keeps them; a one-line field says it dropped them.
+    const long = `一行目\n${'見積りの件です。'.repeat(150)}\n最後の行`
+    await act({ do: 'type', ref: dates('本文'), text: long }, signal)
+    out.longArea = { typed: last?.typed?.result, same: await page.executeJavaScript(`document.getElementById('body').value`, true) === long }
+    await act({ do: 'type', ref: dates('件名'), text: '一行目\n二行目' }, signal)
+    out.longLine = last?.typed?.result
     await win.browse.leave()
   } catch (error) { out.dateError = String(error) }
   // A long list whose row menu is appended last (production 2026-11-27): the elements are ordered before the cap — the

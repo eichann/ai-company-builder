@@ -49,9 +49,9 @@ import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
 import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
-import { pressValueShowable, WORK_VALUE_ASK, workValueQuestion, type PressCardItem } from '../../../shared/browser-frame-writes'
+import { pressValueShowable, WORK_VALUE_ASK, workValueNamed, workValueQuestion, type PressCardItem } from '../../../shared/browser-frame-writes'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
-import { browserPromiseState, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
+import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
@@ -565,7 +565,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         history.push({ do: 'attach', ref: answer.ref, ...(put.ok ? { outcome: 'ok' as const } : put.why === 'moved' ? { outcome: 'refused' as const, why: 'moved' as const } : { outcome: 'failed' as const }) })
         continue
       }
-      const action: BrowserBrowseAction = answer
+      // The person's value by its number (`<<値N>>`): typed exactly as they gave it — any length, its line breaks too.
+      const typed = answer.do === 'type' ? workValueNamed(answer.text, o.person.values) : undefined
+      if (typed === null) {
+        history.push({ do: 'type', ...('ref' in answer ? { ref: answer.ref } : {}), outcome: 'refused', why: 'no-value' })
+        continue
+      }
+      const action: BrowserBrowseAction = answer.do === 'type' && typed !== undefined ? { ...answer, text: typed } : answer
       // A file's label is never typed into the site, nor sent in an address it goes to (the person asked for their values,
       // not the app's words for a file); the card says the app held it back.
       if (o.typesLabel && ((action.do === 'type' && o.typesLabel(action.text)) || (action.do === 'go' && o.typesLabel(decodedPath(action.path))))) {
@@ -982,7 +988,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // preview's values this card shows them (only when there is a card: a pre-approved Skill's run has no preview, so
       // nothing read from the screen is promised), a stopped card's answer it continues. Digests under this run's own key.
       const runKey = randomBytes(32)
-      const digest = (v: string) => `hmac:${createHmac('sha256', runKey).update(v.normalize('NFC'), 'utf8').digest('hex')}`
+      const digest = (v: string) => `hmac:${createHmac('sha256', runKey).update(browserPromiseValueKey(v), 'utf8').digest('hex')}`
       const built = buildBrowserRunPromise({
         // A plan exists only from a preview, which runs only for a run with a card: a pre-approved run promises nothing read.
         frames: workFrames(run.frames), person: input.values ?? [], preview: plan ? plan.values : null, decisions: decided ? ['proceed'] : [], digest,

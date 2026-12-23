@@ -18,7 +18,7 @@ import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
 import { browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { isSensitiveFieldName } from '../../shared/core/browser-recording'
-import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
+import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserValueText, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
 import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardCheck, type BrowserCardRow, type BrowserCardSection, type BrowserCardValue } from '../../shared/core/browser-card'
 import type { BrowserFrameView } from '../../shared/types/browser-frames'
@@ -62,7 +62,10 @@ export const BROWSER_WORK_LIMITS = Object.freeze({
   saidChars: 300,
   personValues: 16,
   personLabel: 40,
-  personValue: 200,
+  /** One value may be long and hold line breaks (a form's text area); the operator types it by number (`<<値N>>`). */
+  personValue: 5000,
+  /** All the person's values together (each step's material carries them). */
+  personValuesChars: 10_000,
   /**
    * After the operator's press, typing or choice: how long main still watches for a write the page's script makes a
    * moment later, before the next look at the page (one value for every site; then every held write is waited for).
@@ -314,9 +317,11 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
     if (PRESS_VALUE_BAD_RE.test(seg)) return null
     items.push({ label: BROWSER_WORK_CARD_WORDS.pressTarget, value: seg, byAi: true })
   }
-  for (const [k, values] of shape.fields) {
+  for (const [k, sent] of shape.fields) {
     const bound = own(frame.bind, k)
     if (!bound && !own(frame.show, k)) continue
+    // A text area's line breaks, as a form sends them (`\r\n`), shown as the line breaks they are.
+    const values = sent.map(browserValueText)
     const label = bound ? (frame.bind as Record<string, string>)[k] : (frame.show as Record<string, string>)[k]
     if (values.some(v => PRESS_VALUE_BAD_RE.test(v))) return null
     const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
@@ -496,7 +501,8 @@ export function readBackLanded(sent: Readonly<Record<string, string>> | null, be
     const x = o[k]
     return typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : null
   }
-  return fields.every(([k, v]) => plain(now, k) === v) && fields.some(([k, v]) => { const b = plain(was, k); return b !== null && b !== v })
+  const same = (x: string | null, v: string) => x !== null && browserValueText(x) === browserValueText(v)
+  return fields.every(([k, v]) => same(plain(now, k), v)) && fields.some(([k, v]) => { const b = plain(was, k); return b !== null && !same(b, v) })
 }
 /**
  * "Sent is not done": a refused write is known **not saved** only when its own address, read right before it and again
@@ -718,7 +724,22 @@ const WORK_STOP_LINE = '{"do":"stop","why":"need-login|need-person|not-found|blo
  * the preview's card; an ad-hoc task's request. The consultation AI's own additions are not in the material at all when a
  * Skill is used (`workMaterial`), so no line has to rank them.
  */
-const WORK_SOURCE_LINE = (work: boolean) => `することと入れる値は person（本人の言葉）・steps（会社の Skill の手順）・${work ? 'plan（承認された下見の計画。null は下見なし）・' : ''}request（頼み）のとおりに、記号もそのまま。person.said の禁止・制約は steps より先に守る。`
+const WORK_SOURCE_LINE = (work: boolean) => `することと入れる値は person（本人の言葉）・steps（会社の Skill の手順）・${work ? 'plan（承認された下見の計画。null は下見なし）・' : ''}request（頼み）のとおりに、記号もそのまま。person.said の禁止・制約は steps より先に守る。${WORK_VALUE_LINE}`
+/** How a person's value goes in whole (`workValueNamed`): any length, its line breaks too. */
+const WORK_VALUE_LINE = 'person.values の値を入力するときは、入れる文字を "<<値N>>"（N はその number）とだけ書くと、その値がそのまま入る。長い値・改行のある値はかならずこの書き方で。'
+
+/** `<<値N>>`: the whole text names the person's value N. */
+const WORK_VALUE_MARK_RE = /^<<値(\d{1,2})>>$/
+/**
+ * The text to type for an operator's `type`: the person's value N exactly as they gave it when the whole text is
+ * `<<値N>>` (any length, its line breaks too: it never passes through the operator's own words), null when there is no
+ * value N, else the text as written.
+ */
+export function workValueNamed(text: string, values: ReadonlyArray<{ value: string }>): string | null {
+  const m = WORK_VALUE_MARK_RE.exec(text.normalize('NFKC'))
+  if (!m) return text
+  return values[Number(m[1]) - 1]?.value ?? null
+}
 /** When the operator may stop: these only (incident 2026-11-27: four stops, half of them on words the prompt itself gave). */
 const WORK_STOP_WHEN = (work: boolean) => `stop は、ログインが要る（need-login）、頼まれたものがない（not-found）、${work ? 'writes に「分からない」（blocked）、' : ''}どこにも答えのない分かれ道（need-person。question は「はい」で進められる問い）のときだけ。person.said と steps がぶつかるときは、書く前に一度だけ need-person で聞く。ほかは手順に沿って進める。`
 const commonLines = (screen: readonly string[]) => [OPERATOR_OUTSIDE_LINE, ...screen, OPERATOR_REASON_LINE]
@@ -881,7 +902,7 @@ export function workMaterial(input: {
   return {
     phase: input.phase,
     person: {
-      said: [...input.person.said], values: input.person.values.map(v => ({ label: v.label, value: v.value })),
+      said: [...input.person.said], values: input.person.values.map((v, i) => ({ number: i + 1, label: v.label, value: v.value })),
       ...(input.person.decided && input.person.decided.length > 0 ? { decided: input.person.decided.map(d => ({ question: o(d.question), answer: DECIDED_WORDS[d.answer] })) } : {}),
     },
     steps: input.steps === null || input.steps === '' ? null : input.steps,
@@ -987,7 +1008,7 @@ const WORK_ATTACH_REFUSED = {
 
 export const BROWSER_WORK_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
-  badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。{"label","value"} を16個まで、label 40字・value 200字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス。8個まで）を入れて、もう一度呼んでください。',
+  badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。改行もそのまま。{"label","value"} を16個まで、label 40字・value 5000字まで、合わせて10000字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス。8個まで）を入れて、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいま書き込みに使えません。ユーザーにそう伝えてください。',
   notGranted: 'ユーザーには、このサイトを AI に変えてもらう許可（変えてよい）がありません。管理者に頼むようユーザーに伝えてください。',
   stopped: 'AI の動きが止められているため、サイトに触れませんでした。ユーザーにそう伝えてください。',
@@ -1270,7 +1291,7 @@ export function afterReadSection(r: AfterReadResult): { section: BrowserCardSect
     const want = has(r.promised, k) ? r.promised[k] : has(r.sent, k) ? r.sent[k] : null
     if (want !== null) {
       compared++
-      const ok = want === now
+      const ok = browserValueText(want) === browserValueText(now)
       if (!ok) { differs.push(k); if (has(r.promised, k)) promisedDiffers.push(k) }
       return { label: k, before: was, after: read(now), compared: read(want), by: 'machine', mark: ok ? 'ok' : 'ng' }
     }

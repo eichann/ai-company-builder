@@ -228,8 +228,9 @@ export interface BrowserActDialog {
  * anything else — reformatted, characters dropped — (`value-changed`), or it could not be read (`value-unknown`).
  * A date field (a real one: it takes no typing) gets the date the words name, in its own form (`dateFieldValue`), and
  * is judged against that; words that name no whole date are not put in, and say so (`date-not-understood`).
+ * A one-line field holds what was typed but without its line breaks (`line-breaks-dropped`): the field takes one line only.
  */
-export const BROWSER_TYPED_RESULTS = ['value-same', 'value-cut', 'value-empty', 'value-changed', 'value-unknown', 'date-not-understood'] as const
+export const BROWSER_TYPED_RESULTS = ['value-same', 'value-cut', 'value-empty', 'value-changed', 'value-unknown', 'date-not-understood', 'line-breaks-dropped'] as const
 export type BrowserTypedResult = typeof BROWSER_TYPED_RESULTS[number]
 
 /** At most this many dialogs are told per action; each text at most this long. */
@@ -379,6 +380,7 @@ export function typedResult(text: string, value: string | null): { result: Brows
   const got = norm(value)
   if (got === want) return { result: 'value-same' }
   if (got === '') return { result: 'value-empty' }
+  if (want.includes('\n') && (got === want.replace(/\n/g, '') || got === want.replace(/\n/g, ' '))) return { result: 'line-breaks-dropped' }
   return { result: want.startsWith(got) ? 'value-cut' : 'value-changed', value: oneLine(got, L.typeText) }
 }
 
@@ -722,7 +724,8 @@ export interface BrowserBrowseHistoryEntry {
    */
   outcome: 'ok' | 'failed' | 'refused'
   /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
-  why?: BrowserAimRefusal | 'sending' | 'label'
+  /** `no-value`: a write run's `<<値N>>` named no value of the person's (nothing typed). */
+  why?: BrowserAimRefusal | 'sending' | 'label' | 'no-value'
   /**
    * What the action did ("What a press did"), in fixed words that explain themselves (no prompt line for them): the
    * element the click reached and whether its row is still the one shown (`click-unknown` when no click was told — with

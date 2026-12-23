@@ -469,6 +469,9 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.deepEqual((r.date as { result: { typed?: unknown } }).result.typed, { result: 'value-same' })
   assert.deepEqual(r.dateValue, ['2027-01-20', '2027-01-20'])
   assert.deepEqual(r.dateParts, ['value-same', 'value-same', 'value-same'])
+  // Long text with line breaks: whole in a text area; a one-line field says the line breaks were dropped.
+  assert.deepEqual(r.longArea, { typed: 'value-same', same: true })
+  assert.equal(r.longLine, 'line-breaks-dropped')
   // A tick box the page draws itself (aria-checked): seen as not ticked, and ticked after the press.
   assert.equal(r.tickBefore, false)
   assert.deepEqual((r.tickResult as { state?: unknown }).state, { role: 'checkbox', on: true })
