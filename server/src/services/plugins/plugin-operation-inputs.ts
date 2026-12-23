@@ -63,11 +63,11 @@ export function recordInput(plugin: ActivePlugin, op: PluginOperation, b: Record
 }
 
 /** A record an operation would make, as its type's rules are asked about it (`unmetRules`). */
-export function newRecordWrite(plugin: ActivePlugin, op: PluginOperation, input: { fields: Record<string, AcbValue>; properties: Record<string, string> }, by: { kind: string }): OperationWrite {
+export function newRecordWrite(plugin: ActivePlugin, op: PluginOperation, input: { fields: Record<string, AcbValue>; properties: Record<string, string> }, by: { kind: string }, okAtApproval = false): OperationWrite {
   const mapped = plugin.mapping.objects[op.object]?.fields ?? {}
   const type = plugin.types[plugin.manifest.objects[op.object]?.recordType ?? '']
   return {
-    object: op.object, recordId: null, asked: input.fields, written: input.properties, by,
+    object: op.object, recordId: null, asked: input.fields, written: input.properties, by, ...(okAtApproval ? { okAtApproval: true as const } : {}),
     gives: f => Object.prototype.hasOwnProperty.call(mapped, f) && mapped[f].write && !type?.fields[f]?.onCreate,
   }
 }

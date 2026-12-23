@@ -334,7 +334,7 @@ test('a reply needed is always drafted before it is handed over: a near deadline
   ]) {
     assert.match(m, /必ず下書きを作ってから渡す/)
     assert.match(m, /期限が近いときこそ下書きを作る/)
-    assert.match(m, /分からないところは「〇〇はご確認ください」や（要確認：〇〇）/)
+    assert.match(m, /分からないところは（要確認：〇〇）の形で残す/)
     // The only ways to hand over without a draft: the thread unreadable, the draft refused.
     const withoutDraft = m.split('\n').filter(l => l.includes('下書きなしで渡してよい'))
     assert.ok(withoutDraft.length > 0, m)

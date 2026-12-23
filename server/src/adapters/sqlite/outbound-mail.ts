@@ -94,6 +94,9 @@ export function sqliteOutboundMailRepository(conn: Database.Database, companyId:
     setFinished(messageId, at) {
       conn.prepare('UPDATE outbound_mails SET finished_at = ? WHERE company_id = ? AND message_id = ?').run(at, companyId, messageId)
     },
+    setBundle(messageId, bundleId) {
+      conn.prepare('UPDATE outbound_mails SET deal_id = ? WHERE company_id = ? AND message_id = ? AND deal_id IS NULL').run(bundleId, companyId, messageId)
+    },
     finishedBefore(before, limit) {
       return (conn.prepare(`SELECT ${MAIL_COLUMNS} FROM outbound_mails
         WHERE company_id = ? AND finished_at IS NOT NULL AND finished_at < ? AND body_deleted_at IS NULL

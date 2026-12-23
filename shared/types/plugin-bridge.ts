@@ -41,7 +41,8 @@ export const PLUGIN_BRIDGE_V3_OPS = ['compute.run'] as const
  * step as a run the screen starts and follows (shared/core/run-events.ts `RUN_OPS`; the app answers the rest of `runs.*`);
  * what is linked to a record (headings), who is looking, how a record's approval requests stand (server ops the app
  * relays unread); the plugin's writes on a record (`records.history`, server-answered); and the member's own mails
- * about a record (`records.mails`, v3 段15; ACB's window opens one: the app's `ui.open_mail`).
+ * about a record (`records.mails`, v3 段15; ACB's window opens one: the app's `ui.open_mail`); the outside service's own
+ * page of a record (`outside.page`: the server builds the URL, an app of `ui.app` 3 opens it itself — `OUTSIDE_PAGE_NEEDS_UI_APP`).
  */
 /** Bridge 4: what a screen reads around a record — linked headings, who is looking, how its approvals stand. */
 const BRIDGE_4_AROUND = ['records.linked', 'me.person', 'approvals.status'] as const
@@ -62,6 +63,8 @@ const BRIDGE_4_MADE = ['records.made_files'] as const
 const BRIDGE_4_OK = ['records.ok_needed', 'records.request_ok', 'records.ok_status'] as const
 /** Bridge 4: the member's own mails about a record (v3 段15; sending is ACB's window, never the screen). */
 const BRIDGE_4_MAILS = ['records.mails'] as const
+/** Bridge 4: the outside service's own page of a record (the server builds the URL, the app opens it). */
+const BRIDGE_4_OUTSIDE = ['outside.page'] as const
 /** Each topic of the release is its own list above and one line here, in the order the registry lists them (operations-contract.test.ts). */
 export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_AROUND,
@@ -72,12 +75,23 @@ export const PLUGIN_BRIDGE_V4_OPS = [
   ...BRIDGE_4_MADE,
   ...BRIDGE_4_OK,
   ...BRIDGE_4_MAILS,
+  ...BRIDGE_4_OUTSIDE,
 ] as const
 /**
  * The app's own part (`ui.app`) a screen needs to call `runs.*`: an app of that part holds the run and answers the screen
  * itself; an older one would pass the server's answer to the screen as it is (the door refuses runs to such a screen).
  */
 export const RUNS_NEED_UI_APP = 2
+/**
+ * The app's own part a screen needs for `outside.page`: the app of that part takes the screen's ［外で開く］
+ * (`ui.open { target: 'outside' }`), asks the server itself and opens the page, and never relays `outside.page` from a
+ * screen — the URL holds the outside id and account, which no screen is handed. An older app would pass the server's
+ * answer to the screen as it is, so the door refuses the op to a screen written for one. Part 3, the one after runs
+ * (`RUNS_NEED_UI_APP` = 2): app 0.9.0 is part 2 and relays a server op it does not know unread, so it must never be
+ * answered a URL; the app release that brings ［外で開く］ says 3. The op is listed in bridge 4 (a server op, like
+ * runs.*); this part is the check that keeps it from an app that would hand the URL over.
+ */
+export const OUTSIDE_PAGE_NEEDS_UI_APP = 3
 export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS, ...PLUGIN_BRIDGE_V3_OPS, ...PLUGIN_BRIDGE_V4_OPS] as const
 export type PluginBridgeOp = typeof PLUGIN_BRIDGE_OPS[number]
 const OPS_BY_VERSION: readonly (readonly string[])[] = [PLUGIN_BRIDGE_V1_OPS, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, PLUGIN_BRIDGE_V4_OPS]

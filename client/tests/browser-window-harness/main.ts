@@ -40,6 +40,9 @@ import type { PreviewOperator } from '../../electron/features/browser/preview'
 import type { BrowserLinesAnswer } from '../../electron/features/browser/lines-api'
 import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../../shared/browser-operator-toolsets'
 
+// A window wholly behind another one draws no frame on macOS, and this one opens on a machine somebody is using.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+
 const dir = process.env.BROWSER_TEST_DIR!
 const [port, evilPort, udpPort] = (process.env.BROWSER_TEST_PORTS ?? '').split(',').map(Number)
 const TRUSTED = ['op.test', 'assets.test', 'evil.test', 'helper.test', 'helper-parts.test', 'idp.test']

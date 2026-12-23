@@ -1235,6 +1235,19 @@ describe('a write outside that breaks a rule of the record\'s type (shared/core/
     expect(sent()).toBe(n + 1)
   })
 
+  it('a rule that needs someone\'s OK (ok_by): the one it names writes it themselves on ACB\'s screen, others are told whose OK', async () => {
+    fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' })
+    await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+    rule('{ when: { confidence: a }, ok_by: role:sales_manager, say: 確度 A には責任者の OK が要ります }')
+    const n = sent()
+    const refused = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))
+    expect(refused).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET', unmet: [{ rule: 'first', ok: { by: 'role:sales_manager' } }] } })
+    expect(await ai(await tokenFor('op-owner'), 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET' } })
+    expect(sent()).toBe(n)
+    expect((await person('op-owner', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))).status).toBe(200)
+    expect(sent()).toBe(n + 1)
+  })
+
   it('writing back the previous value, when what stands on it would no longer meet the rule', async () => {
     fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' })
     await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
@@ -1291,6 +1304,49 @@ describe('a write outside that breaks a rule of the record\'s type (shared/core/
     expect(await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', NEW)).toMatchObject({ ok: false, body: unmet(true) })
     expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確かめた')).toMatchObject({ ok: false, body: unmet(false) })
     expect(sent()).toBe(n)
+  })
+
+  it('a record made outside whose type needs an OK (ok_by): asked for without it; the approver\'s press is the OK only when it names them', async () => {
+    const NEW = { title: '見本の OK の要る案件', fields: { stage: 'final' }, folder: '営業部' }
+    rule('{ when: { stage: final }, ok_by: dept_manager, say: 決着には部署の責任者の OK が要ります }')
+    const n = sent()
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', NEW)
+    expect(prepared).toMatchObject({ ok: true })
+    // An owner's own press is the OK (as on ACB's own writes): it is made outside.
+    const made = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確かめた')
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    expect(sent()).toBe(n + 1)
+    // The approver no longer has the role they pressed with by the time it would leave: not their OK, nothing sent.
+    const again = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', { ...NEW, title: '送る前に OK が消えた案件' })
+    expect(again).toMatchObject({ ok: true })
+    const ownerRole = (r: string) => db.prepare("UPDATE memberships SET role = ? WHERE company_id = ? AND user_id = 'op-owner'").run(r, CO)
+    arrival.on = () => { arrival.on = null; ownerRole('member') }
+    try {
+      const r = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, again.value.payload, '確かめた')
+      expect(r.ok).toBe(false)
+    } finally {
+      arrival.on = null
+      ownerRole('owner')
+    }
+    expect(sent()).toBe(n + 1)
+    // A change approved the same way: the approver's role is asked again right before the change leaves too.
+    fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium' })
+    await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+    const change = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { stage: 'final' } })
+    expect(change).toMatchObject({ ok: true })
+    // The approver loses the role after the change was judged and while it waits to leave (it is on its way: pending).
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+      if (db.prepare("SELECT 1 FROM plugin_operations WHERE company_id = ? AND record_id = ? AND state = 'pending'").get(CO, id)) ownerRole('member')
+      return (real as Json)(...args)
+    })
+    try {
+      expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, change.value.payload, '確かめた')).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+    } finally {
+      spy.mockRestore()
+      ownerRole('owner')
+    }
+    expect(fake.deal('1000000010')!.properties.juchu_kakudo).toBe('medium')
   })
 
   it('the record changed while the write waited to leave: asked once more, nothing sent, an approved request stays', async () => {

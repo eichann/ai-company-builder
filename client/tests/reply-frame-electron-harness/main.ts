@@ -9,6 +9,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { keepAppPageInWindow } from '../../electron/electron-adapter'
 
+// A window wholly behind another one draws no frame on macOS, and this one opens on a machine somebody is using.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+
 const dir = process.env.REPLY_FRAME_TEST_DIR!
 const target = process.env.REPLY_FRAME_TARGET!
 app.setPath('userData', path.join(dir, 'userData'))

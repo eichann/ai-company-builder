@@ -4,7 +4,8 @@
  * this one copy.
  *
  * - A PC is registered per company × member × PC: the member asks (`pending`), an owner / admin presses once
- *   (`enabled`), an owner / admin, the member or leaving the company stops it (`revoked`, final). Registering again is a
+ *   (`enabled`); an owner / admin's own registration is `enabled` at once unless someone else stopped that PC's last one
+ *   (server browser-devices.ts `register`). An owner / admin, the member or leaving the company stops it (`revoked`, final). Registering again is a
  *   new registration (a new id); a plan made on the old one never moves again.
  * - **The PC's key**: 32 random bytes the app keeps on the PC; it sends `X-ACB-Browser-Device: v1.<base64url>`. The
  *   server keeps only a hash of it. The key never reaches the AI, the screen, a log or the company folder.
@@ -80,6 +81,8 @@ export const BROWSER_DEVICE_WORDS = {
   manageForbidden: 'ブラウザ操作に使う PC を確かめられるのは、オーナーと管理者だけです',
   /** An owner / admin's inbox, while a registration waits (services/browser-devices.ts `noticeText`). */
   waitingNotice: (name: string, label: string) => `ブラウザ操作：${name}さんが、PC「${label}」をブラウザ操作に使う PC として登録しました。管理画面の「ブラウザ操作に使う PC」で確かめて、使えるようにしてください`,
+  /** The member's inbox, once an owner / admin made their PC usable (services/browser-devices.ts `readyNoticeText`). */
+  readyNotice: (label: string) => `ブラウザ操作：PC「${label}」を、管理者がブラウザ操作に使えるようにしました`,
   /** A member whose account has no name (the notice's who). */
   someone: 'メンバー',
 } as const

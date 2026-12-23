@@ -347,6 +347,7 @@ export function combineUse(business: PluginPackage, connector: PluginManifest): 
         ...(Object.keys(calls).length > 0 ? { calls } : {}),
         ...(Object.keys(works).length > 0 ? { works } : {}),
         ...(Object.keys(events).length > 0 ? { events, ...(connector.polls ? { polls: connector.polls } : {}) } : {}),
+        ...(connector.pages ? { pages: { host: connector.pages.host, objects: Object.fromEntries(Object.entries(connector.pages.objects).filter(([o]) => o in objects)) } } : {}),
       },
     },
   }
