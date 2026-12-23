@@ -288,6 +288,24 @@ describe('分からない is never sent again', () => {
     expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['unknown', 'held'])
     expect(w.calls).not.toContain('send:mail-1')
   })
+
+  it('pressed again after a stop that left the request pending with its write started: 分からない, never 送れていない', async () => {
+    // What approve answers then (#1680): the operation this request already started, the request used as not known to
+    // have arrived — and nothing sent again. Read back on the next view the same way.
+    const w = world({
+      sends: [AMOUNT, { ...MAIL, restsOn: ['amount'] }], approvals: [approval('apr-1')], drafts: [draft('mail-1')],
+      approve: async id => {
+        const a = { ...approval(id), state: 'failed' as const, outcome: decidedByMe }
+        w.approvals.set(id, a)
+        return ok({ approval: a, operation: { state: 'pending' } as never })
+      },
+    })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['unknown', 'held'])
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.slots.find(x => x.slot === 'amount')!.state).toBe('unknown')
+    expect(w.calls).not.toContain('send:mail-1')
+  })
 })
 
 describe('one claim per set, and the crash points', () => {
