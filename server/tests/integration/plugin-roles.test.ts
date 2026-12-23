@@ -325,22 +325,12 @@ describe('a plugin write\'s ok_by, on an approval: the approver\'s own press is 
       rule('role:sales_manager')
       // The holder approves: their press is the OK, and it is sent.
       const a = await aiAsksAmount('1000000001', 1310000)
-      // The card says the rule in its own words (the approver's press is its OK), and keeps every change in sight;
-      // as an OK request it is never put into a batch approval (approval-batches.ts keyOf).
+      // The card says the rule in its own words (the approver's press is its OK), and keeps every change in sight
+      // (a batch approval leaves such a request out: approval-batches.test.ts).
       const card = await services.approvals.get({ companyId: CO, userId: 'ro-lead', role: 'member' }, a.id)
       expect(card.ok, JSON.stringify(card)).toBe(true)
       expect(card.value.approval.glance).toMatchObject({ reasons: ['金額には OK が要ります'], fold: false })
       expect(card.value.approval.okRequest).toEqual({ says: ['金額には OK が要ります'] })
-      // With a batch setting that would take this small amount change, the request is still not in any card.
-      const batch = (body: unknown) => call({ user: 'ro-owner', method: 'PUT', path: `/api/companies/${CO}/plugins/sample-sales/money-batches/amount`, body })
-      expect((await batch({ thresholdYen: 100000000, window: 'day' })).status).toBe(200)
-      try {
-        const cards = await services.approvalBatches.cards({ companyId: CO, userId: 'ro-lead', role: 'member' })
-        expect(cards.ok).toBe(true)
-        expect(JSON.stringify(cards.value.cards)).not.toContain(a.id)
-      } finally {
-        expect((await batch({ setting: null })).status).toBe(200)
-      }
       expect((await approve('ro-lead', a)).status).toBe(200)
       expect(amountOf('1000000001')).toBe('1310000')
       // A rule naming someone the approver is not (the department's manager): the press is not that OK; nothing sent.
@@ -400,9 +390,9 @@ describe('a department manager\'s own plugin write is the dept_manager OK only w
       expect(kakudo('1000000010')).toBe(kept)
       // An approver who does not read the deal's place (the role's only holder): cannot approve; nothing sent.
       expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-blind'] } })).status).toBe(200)
-      const a = await aiAsksAmount('1000000004', 1810000)
+      const a = await aiAsksAmount('1000000007', 4810000)
       expect((await approve('ro-blind', a)).status).toBe(404)
-      expect(fake.deal('1000000004')!.properties.amount).not.toBe('1810000')
+      expect(fake.deal('1000000007')!.properties.amount).not.toBe('4810000')
     } finally {
       store(row.definition)
       expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
@@ -423,20 +413,26 @@ describe('a create of a record whose type needs a role\'s OK: the press of one h
     if (!parsed.ok) throw new Error(parsed.errors.join())
     const made = () => (db.prepare("SELECT COUNT(*) AS n FROM plugin_operations WHERE company_id = ? AND operation = 'create_deal' AND state IN ('applied', 'external-ok')").get(CO) as Json).n as number
     const asker = { userId: 'ro-member', actorKind: 'human' as const, conversationId: null }
+    // A new deal needs its stage outside: the mapping writes it for this test only.
+    const withStage = MAPPING.replace('    amount:     { from: amount, write: true }\n', '    amount:     { from: amount, write: true }\n    stage:      { from: dealstage, write: true, values: { appointmentscheduled: first_meeting, qualifiedtobuy: proposal, presentationscheduled: quote, decisionmakerboughtin: final } }\n')
+    expect(withStage).not.toBe(MAPPING)
+    const mapped = await services.plugins.saveMapping(owner, 'sample-sales', { text: withStage, acknowledgeAuto: ACK })
+    expect(mapped.ok, JSON.stringify(mapped)).toBe(true)
     try {
       store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
       const n = made()
-      const other = await services.pluginOperations.prepareApproval(m('ro-member'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '見本の新しい取引（ほかの人）', fields: { confidence: 'a' }, folder: '営業部' })
+      const other = await services.pluginOperations.prepareApproval(m('ro-member'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '見本の新しい取引（ほかの人）', fields: { confidence: 'a', stage: 'proposal' }, folder: '営業部' })
       expect(other.ok, JSON.stringify(other)).toBe(true)
       expect(await services.pluginOperations.executeApproved(m('ro-boss'), asker, other.value.payload, '確かめた')).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
       expect(made()).toBe(n)
-      const own = await services.pluginOperations.prepareApproval(m('ro-member'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '見本の新しい取引（責任者）', fields: { confidence: 'a' }, folder: '営業部' })
+      const own = await services.pluginOperations.prepareApproval(m('ro-member'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '見本の新しい取引（責任者）', fields: { confidence: 'a', stage: 'proposal' }, folder: '営業部' })
       expect(own.ok, JSON.stringify(own)).toBe(true)
       const r = await services.pluginOperations.executeApproved(m('ro-lead'), asker, own.value.payload, '確かめた')
       expect(r.ok, JSON.stringify(r)).toBe(true)
       expect(made()).toBe(n + 1)
     } finally {
       store(row.definition)
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
     }
   })
 })
