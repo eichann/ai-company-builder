@@ -206,6 +206,29 @@ export function createPluginImportService(deps: PluginImportDeps) {
     return precheck.now?.() ?? null
   }
 
+  /**
+   * One outside object not in ACB yet, brought in as the import would (similar records before a create: a deal the
+   * person is about to make again). Read whole, with its links; only as the object asked for; only in a pipeline the
+   * import takes (another pipeline is another business). Not its `updated_within_days`: an old deal is still the one the
+   * person would duplicate. The caller decides that the member may read where it lands. Null: not brought in.
+   */
+  async function bringIn(companyId: string, plugin: ActivePlugin, accountId: string, object: string, externalId: string, precheck: Precheck): Promise<string | null> {
+    const rule = plugin.mapping.objects[object]
+    if (!rule || !plugin.manifest.objects[object]?.endpoints.get || !EXTERNAL_ID_RE.test(externalId)) return null
+    const pipelines = rule.import.pipelines
+    const associations = Object.values(rule.links).map(l => l.fromAssociation)
+    const properties = [...new Set([...propertiesOf(plugin, object), ...(pipelines.length > 0 ? [wire.pipeline] : [])])]
+    const got = await connector.call(companyId, plugin, {
+      endpoint: 'get', object, id: externalId, query: wire.getQuery({ properties, ...(associations.length > 0 ? { associations } : {}) }),
+    }, precheck)
+    const full = got.ok ? objectOf(got.body) : null
+    if (!full || full.id !== externalId) return null
+    if (pipelines.length > 0 && !pipelines.includes(String(full.properties[wire.pipeline] ?? ''))) return null
+    const links = associations.length > 0 ? await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, new Map()) : {}
+    if (stillWrites(precheck)) return null
+    return applyOne(companyId, plugin, accountId, object, full, links, null)?.recordId ?? null
+  }
+
   /** Records for the associated objects of `item` (their own get, mapped like any object), by link name. */
   async function linkedRecords(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string, associations: Record<string, string[]>,
@@ -472,6 +495,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
     applyOne,
     isOlder,
     propertiesOf,
+    bringIn,
   }
 }
 

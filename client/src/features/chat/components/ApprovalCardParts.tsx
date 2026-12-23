@@ -122,6 +122,9 @@ function matchedText(x: SimilarRecord, systemLabel: string): string {
   return '名前が似ています'
 }
 
+/** Under the similar records, always: what the person cannot read is not listed. */
+export const SIMILAR_UNREADABLE_LEFT_OUT = 'あなたが見られない記録は、ここには出ません。'
+
 /**
  * ② A new record with similar ones listed: before 「承認する」, the person says whether it is one of them (「同じ」 makes
  * nothing) or a new one. `chosen`: 「別の…として作る」 was chosen for the content shown now.
@@ -142,7 +145,11 @@ export function DuplicateCheck({ view, names, chosen, actable, locked, linkMeeti
   const similar = view.similar
   if (!similar) return null
   const items = similar.items
-  const outsideNote = similar.outside === 'unavailable' && <p className="mt-1 text-caption text-text-muted">{view.systemLabel} にはいま聞けませんでした（ACB にあるものだけを出しています）</p>
+  // Always said, whatever was found: records the person cannot read are left out of this list (and of its count).
+  const outsideNote = <>
+    {similar.outside === 'unavailable' && <p className="mt-1 text-caption text-text-muted">{view.systemLabel} にはいま聞けませんでした（ACB にあるものだけを出しています）</p>}
+    <p className="mt-1 text-caption text-text-muted">{SIMILAR_UNREADABLE_LEFT_OUT}</p>
+  </>
   if (items.length === 0) return <div className="mt-2 text-small text-text-muted"><p>似ているもの（すでにある{similar.typeLabel}）：見つかりませんでした</p>{outsideNote}</div>
   const list = (
     <ul aria-label="似ているもの" className="mt-1.5 space-y-1.5">{items.map(x => (

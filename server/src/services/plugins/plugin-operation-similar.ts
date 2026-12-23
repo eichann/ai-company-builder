@@ -11,8 +11,9 @@
  * - `name`: records of that type whose title holds one of the title's words;
  * - the connector's declared search (`search`), read only: by the 相手's
  *   outside id (the search's `counterpart` filter) and by the title's words.
- *   Only outside items already imported through the current connection as a
- *   record of this plugin come back.
+ *   Outside items imported through the current connection as a record of this
+ *   plugin come back; one not imported yet is brought in first (as the import
+ *   would: `bringIn`) when its record would land where the member may read.
  * Every candidate is a live record **the member may read**; an unreadable one
  * is left out as if it did not exist (counts included). At most SIMILAR_MAX.
  * A search that cannot be asked now leaves ACB's own records (`unavailable`).
@@ -156,11 +157,21 @@ export function createOperationSimilar(
           if (items) {
             outside = 'checked'
             const ids: string[] = []
+            // One not in ACB yet is brought in (as the import would), only of the create's own object: it lands where the
+            // record the member is about to make would (`c.place`, which newRecordChecks found they read), and the
+            // precheck asks exactly that place again before each request and before it is written. Otherwise nothing of
+            // it is said (plugins.md "Similar records").
+            const landsReadable = search.object === op.object
+            let brought = 0
             for (const x of items) {
               const id = wire.idOf(x)
               if (id === null || !EXTERNAL_ID_RE.test(id)) continue
               const link = handle.plugins.link(plugin.connectionId, account.accountId, search.object, id)
-              if (link && link.pluginId === pluginId) ids.push(link.recordId)
+              if (link) { if (link.pluginId === pluginId) ids.push(link.recordId); continue }
+              if (!landsReadable || brought >= SIMILAR_MAX) continue
+              brought++
+              const made = await importer.bringIn(member.companyId, plugin, account.accountId, search.object, id, precheck).catch(() => null)
+              if (made) ids.push(made)
             }
             add(handle.records.byIds(ids), 'outside')
           }
