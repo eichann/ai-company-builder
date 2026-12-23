@@ -64,6 +64,8 @@ export interface BrowserDeviceGate {
 }
 
 const W = BROWSER_DEVICE_WORDS
+/** A PC of a 「まとめて使えるようにする」 changed between the read and its write: the whole press is undone. */
+class BatchMoved extends Error {}
 const DEVICE_ID_RE = /^bd_[0-9a-f]{32}$/
 /** Registrations listed for owners / admins (newest first; `more` says older ones exist). */
 export const BROWSER_DEVICE_LIST_LIMIT = 500
@@ -230,6 +232,39 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
         history(member.companyId, found, member.userId, 'enable', at)
         return ok(view(r.byId(found.id) as BrowserDeviceRow))
       })
+    },
+
+    /**
+     * POST /browser-devices-enable { deviceIds } (owner/admin): 「まとめて使えるようにする」 — the PCs the screen listed, all
+     * or none: each must still be waiting (`pending`) when pressed, else nothing changes and the screen reads the list again
+     * (a PC stopped or withdrawn meanwhile is never made usable by a list read before). Each is its own `enable` in the
+     * history, as one press per PC would leave it.
+     */
+    enableMany(member: Member, body: unknown): Outcome<{ devices: BrowserDeviceView[] }> {
+      if (!hasFullAccess(member.role)) return forbidden()
+      const raw = isMap(body) && Object.keys(body).length === 1 ? body.deviceIds : null
+      const deviceIds = Array.isArray(raw) ? [...new Set(raw)] : null
+      if (!deviceIds || deviceIds.length === 0 || deviceIds.length > BROWSER_DEVICE_LIMITS.enableAtOnce || deviceIds.length !== (raw as unknown[]).length
+        || !deviceIds.every(id => typeof id === 'string' && DEVICE_ID_RE.test(id))) {
+        return refuse('bad-request', W.badBatch, { code: 'BROWSER_DEVICE_BAD_BATCH' })
+      }
+      try {
+        return transactions.run((): Outcome<{ devices: BrowserDeviceView[] }> => {
+          const r = repo(member.companyId)
+          const found = (deviceIds as string[]).map(id => r.byId(id))
+          if (found.some(d => d === null || d.state !== 'pending')) return refuse('conflict', W.stateChanged, { code: 'BROWSER_DEVICE_STATE_CHANGED' })
+          const at = iso(clock.nowMs())
+          for (const d of found as BrowserDeviceRow[]) {
+            // Read just above in this transaction: a write that does not take means another changed it; undo all of them.
+            if (!r.enable(d.id, member.userId, at)) throw new BatchMoved()
+            history(member.companyId, d, member.userId, 'enable', at)
+          }
+          return ok({ devices: (found as BrowserDeviceRow[]).map(d => view(r.byId(d.id) as BrowserDeviceRow)) })
+        })
+      } catch (e) {
+        if (e instanceof BatchMoved) return refuse('conflict', W.stateChanged, { code: 'BROWSER_DEVICE_STATE_CHANGED' })
+        throw e
+      }
     },
 
     /** POST /browser-devices/:deviceId/revoke (owner/admin): 止める. A stopped one stays as it is. */

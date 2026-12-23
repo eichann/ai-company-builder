@@ -37,6 +37,14 @@ export function pcEnableSentence(person: string, label: string): string {
   return `${person}さんの「${label}」を使えるようにします。`
 }
 
+/**
+ * 「まとめて使えるようにする」's line (screen words 12-23 §6 「PC のまとめ」): who registered, and that each did so signed in as
+ * themselves (a registration needs the member's own session and this PC's key: nobody registers a PC for someone else).
+ */
+export function pcsBatchSentence(people: readonly string[], count: number): string {
+  return `${people.map((p) => `${p}さん`).join('・')}が、使う PC を登録しました（${count}台とも、ご本人のログインで登録されています）。`
+}
+
 /** What 止める does, said plainly before it is pressed (design memo §7-2). */
 export const PC_STOP_EFFECTS = [
   'この PC からの新しい頼みは、すぐに断られます。',
