@@ -100,6 +100,7 @@ contract.invoke browserRecording:send
 contract.invoke browserRecording:start
 contract.invoke browserRecording:stop
 contract.invoke browserShow:companySkillState
+contract.invoke browserShow:example
 contract.invoke browserShow:makeCompanySkill
 contract.invoke calendar:today
 contract.invoke chat-server:getInfo
@@ -905,6 +906,7 @@ contract.type ElectronAPI.settleRelay = settleRelay: Invoke<'relay:settle'>
 contract.type ElectronAPI.shareTask = shareTask: Invoke<'tasks:share'>
 contract.type ElectronAPI.shareTaskToBundle = shareTaskToBundle: Invoke<'tasks:shareToBundle'>
 contract.type ElectronAPI.shareTaskToCompany = shareTaskToCompany: Invoke<'tasks:shareCompany'>
+contract.type ElectronAPI.showExample = showExample: Invoke<'browserShow:example'>
 contract.type ElectronAPI.signIn = signIn: Invoke<'auth:signIn'>
 contract.type ElectronAPI.signOut = signOut: Invoke<'auth:signOut'>
 contract.type ElectronAPI.signUp = signUp: Invoke<'auth:signUp'>
@@ -1154,8 +1156,9 @@ contract.type IpcInvokeChannels.'browserRecording:get' = 'browserRecording:get':
 contract.type IpcInvokeChannels.'browserRecording:send' = 'browserRecording:send': { args: [companyId: string]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'browserRecording:start' = 'browserRecording:start': { args: [companyId: string, host: string]; result: BrowserRecordingResult }
 contract.type IpcInvokeChannels.'browserRecording:stop' = 'browserRecording:stop': { args: [companyId: string]; result: BrowserRecordingResult }
-contract.type IpcInvokeChannels.'browserShow:companySkillState' = 'browserShow:companySkillState': { args: [companyId: string, draftId: string]; result: CompanySkillState }
-contract.type IpcInvokeChannels.'browserShow:makeCompanySkill' = 'browserShow:makeCompanySkill': { args: [companyId: string, draftId: string, version: string]; result: CompanySkillPressResult }
+contract.type IpcInvokeChannels.'browserShow:companySkillState' = 'browserShow:companySkillState': { args: [companyId: string, draftId: string, conversationId?: string | null]; result: CompanySkillState }
+contract.type IpcInvokeChannels.'browserShow:example' = 'browserShow:example': { args: [companyId: string, conversationId: string | null, call: ShowExampleCall]; result: BrowserRecordingResult }
+contract.type IpcInvokeChannels.'browserShow:makeCompanySkill' = 'browserShow:makeCompanySkill': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillPressResult }
 contract.type IpcInvokeChannels.'calendar:today' = 'calendar:today': { args: [companyId: string, options?: CalendarTodayOptions]; result: CalendarTodayResult }
 contract.type IpcInvokeChannels.'chat-server:getInfo' = 'chat-server:getInfo': { args: []; result: ChatServerInfo | null }
 contract.type IpcInvokeChannels.'chat:hiddenClaim' = 'chat:hiddenClaim': { args: [startId: string, conversationId: string]; result: { message: string; topicRecordId?: string } | null }
@@ -1619,8 +1622,9 @@ main.handle browserRecording:get @ features/browser/recording-ipc.ts (companyId)
 main.handle browserRecording:send @ features/browser/recording-ipc.ts (companyId)
 main.handle browserRecording:start @ features/browser/recording-ipc.ts (companyId, host)
 main.handle browserRecording:stop @ features/browser/recording-ipc.ts (companyId)
-main.handle browserShow:companySkillState @ features/browser/show/company-skill.ts (companyId, draftId)
-main.handle browserShow:makeCompanySkill @ features/browser/show/company-skill.ts (companyId, draftId, version)
+main.handle browserShow:companySkillState @ features/browser/show/company-skill.ts (companyId, draftId, conversationId)
+main.handle browserShow:example @ features/browser/show/example.ts (companyId, conversationId, call)
+main.handle browserShow:makeCompanySkill @ features/browser/show/company-skill.ts (companyId, draftId, version, conversationId)
 main.handle calendar:today @ features/calendar/ipc.ts (companyId: string, options?: CalendarTodayOptions)
 main.handle chat-server:getInfo @ main.ts ()
 main.handle chat:hiddenClaim @ features/chat/hidden-starts.ts (startId: unknown, conversationId: unknown)
@@ -2046,8 +2050,8 @@ preload closeDocView -> invoke docView:close($0, $1)
 preload closeDocView : (viewId: number, keepPlace?: boolean | undefined) => Promise<void>
 preload closeOutsideWork -> invoke jobs:closeOutsideWork($0, $1)
 preload closeOutsideWork : (companyId: string, workId: string) => Promise<JobActionResult>
-preload companySkillState -> invoke browserShow:companySkillState($0, $1)
-preload companySkillState : (companyId: string, draftId: string) => Promise<CompanySkillState>
+preload companySkillState -> invoke browserShow:companySkillState($0, $1, $2)
+preload companySkillState : (companyId: string, draftId: string, conversationId?: string | null | undefined) => Promise<CompanySkillState>
 preload completeHandoffTurn -> invoke handoff:complete($0, $1, $2)
 preload completeHandoffTurn : (company: string, id: string, receipt: HandoffCompletion) => Promise<void>
 preload confirmBrowserExecution -> invoke browserPlans:confirm($0, $1, $2)
@@ -2420,8 +2424,8 @@ preload makeBundlePrivate -> invoke tasks:makeBundlePrivate($0, $1, $2, $3)
 preload makeBundlePrivate : (companyId: string, recordId: string, folder: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload makeBundlePrivatePlan -> invoke tasks:makeBundlePrivatePlan($0, $1)
 preload makeBundlePrivatePlan : (companyId: string, recordId: string) => Promise<MakePrivatePlanResult>
-preload makeCompanySkill -> invoke browserShow:makeCompanySkill($0, $1, $2)
-preload makeCompanySkill : (companyId: string, draftId: string, version: string) => Promise<CompanySkillPressResult>
+preload makeCompanySkill -> invoke browserShow:makeCompanySkill($0, $1, $2, $3)
+preload makeCompanySkill : (companyId: string, draftId: string, version: string, conversationId?: string | null | undefined) => Promise<CompanySkillPressResult>
 preload makeSkillPrivate -> invoke skills:makePrivate($0, $1)
 preload makeSkillPrivate : (rootPath: string, skillRelativePath: string) => Promise<SimpleResult & { code?: "already_shared" | undefined; }>
 preload markGoogleSeen -> invoke google:markSeen($0)
@@ -2742,6 +2746,8 @@ preload shareTaskToBundle -> invoke tasks:shareToBundle($0, $1, $2)
 preload shareTaskToBundle : (companyId: string, recordId: string, expectedVersion: number) => Promise<TaskWriteResult>
 preload shareTaskToCompany -> invoke tasks:shareCompany($0, $1, $2)
 preload shareTaskToCompany : (companyId: string, recordId: string, expectedVersion: number) => Promise<TaskWriteResult>
+preload showExample -> invoke browserShow:example($0, $1, $2)
+preload showExample : (companyId: string, conversationId: string | null, call: ShowExampleCall) => Promise<BrowserRecordingResult>
 preload signIn -> invoke auth:signIn($0, $1, $2)
 preload signIn : (email: string, password: string, server: string) => Promise<AuthResult>
 preload signOut -> invoke auth:signOut()

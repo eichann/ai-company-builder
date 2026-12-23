@@ -143,16 +143,16 @@ test('the send\'s answer says whether a Skill draft was made (agent-browser.md "
     baseUrl: () => 'https://acb.example.test', cookies: () => ['s=1'], deviceKey: () => 'v1.key',
     fetch: (async () => new Response(JSON.stringify({ success: true, data }), { status: 201 })) as typeof fetch,
   }).send(CO, { domain: HOST, content })
-  assert.deepEqual(await answerOf({ id: 'br_1', draftId: `bd_${'a'.repeat(32)}`, draftNote: 'できました' }), { kind: 'ok', draft: { made: true, note: 'できました' } })
-  assert.deepEqual(await answerOf({ id: 'br_1', draftId: null, draftNote: 'なし' }), { kind: 'ok', draft: { made: false, note: 'なし' } })
-  assert.deepEqual(await answerOf({ id: 'br_1', draftId: null, draftNote: 'x'.repeat(201) }), { kind: 'ok', draft: { made: false, note: null } })
+  assert.deepEqual(await answerOf({ id: 'br_1', draftId: `bd_${'a'.repeat(32)}`, draftNote: 'できました' }), { kind: 'ok', draft: { made: true, note: 'できました', draftId: `bd_${'a'.repeat(32)}` } })
+  assert.deepEqual(await answerOf({ id: 'br_1', draftId: null, draftNote: 'なし' }), { kind: 'ok', draft: { made: false, note: 'なし', draftId: null } })
+  assert.deepEqual(await answerOf({ id: 'br_1', draftId: null, draftNote: 'x'.repeat(201) }), { kind: 'ok', draft: { made: false, note: null, draftId: null } })
   assert.deepEqual(await answerOf({ id: 'br_1' }), { kind: 'ok', draft: null })
 
   const cases: Array<[BrowserRecordingSendAnswer, string]> = [
-    [{ kind: 'ok', draft: { made: true, note: 'x' } }, W.sentWithDraft],
+    [{ kind: 'ok', draft: { made: true, note: 'x', draftId: `bd_${'a'.repeat(32)}` } }, W.sentWithDraft],
     // No draft: the admins' path is still said, then why (review of #889).
-    [{ kind: 'ok', draft: { made: false, note: '下書きは作りませんでした（…）' } }, '記録を送りました。管理者に「記録を送りました」と伝えてください。下書きは作りませんでした（…）'],
-    [{ kind: 'ok', draft: { made: false, note: null } }, W.sent],
+    [{ kind: 'ok', draft: { made: false, note: '下書きは作りませんでした（…）', draftId: null } }, '記録を送りました。管理者に「記録を送りました」と伝えてください。下書きは作りませんでした（…）'],
+    [{ kind: 'ok', draft: { made: false, note: null, draftId: null } }, W.sent],
     [{ kind: 'ok', draft: null }, W.sent],
   ]
   for (const [answer, said] of cases) {

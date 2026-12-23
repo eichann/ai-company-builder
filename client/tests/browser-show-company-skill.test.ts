@@ -145,7 +145,8 @@ test('the press and the state answer only a window showing a consultation of tha
       press: async (...a: unknown[]) => { pressed.push(a); return { kind: 'approved', name: 'order-entry' } },
       state: async () => ({ kind: 'state', state: 'pending', mine: true }),
     },
-    showsCompany: (event, companyId) => event === shown && companyId === CO,
+    // chat-windows' one rule: this consultation's window (or the main window for none); another consultation's is refused.
+    showsConsultation: (event, companyId, conversationId) => event === shown && companyId === CO && (conversationId === null || conversationId === 'conv-1'),
   })
   const press = handlers.get('browserShow:makeCompanySkill')!
   const state = handlers.get('browserShow:companySkillState')!
@@ -153,6 +154,10 @@ test('the press and the state answer only a window showing a consultation of tha
   assert.deepEqual(await press(shown, 'co-2', DRAFT, VERSION), { kind: 'refused', text: W.failed })
   assert.deepEqual(await state(other, CO, DRAFT), { kind: 'none' })
   assert.equal(pressed.length, 0)
+  assert.deepEqual(await press(shown, CO, DRAFT, VERSION, 'conv-2'), { kind: 'refused', text: W.failed })
+  assert.equal(pressed.length, 0)
+  assert.deepEqual(await press(shown, CO, DRAFT, VERSION, 'conv-1'), { kind: 'approved', name: 'order-entry' })
+  pressed.length = 0
   assert.deepEqual(await press(shown, CO, DRAFT, VERSION), { kind: 'approved', name: 'order-entry' })
   assert.deepEqual(pressed, [[CO, DRAFT, VERSION]])
   assert.deepEqual(await state(shown, CO, DRAFT), { kind: 'state', state: 'pending', mine: true })

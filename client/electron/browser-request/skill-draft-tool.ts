@@ -17,7 +17,9 @@ import type { AppCardSink } from '../../shared/app-card'
 export { BROWSER_SKILL_DRAFT_TOOL }
 
 export const browserSkillDraftSchema = z.object({
-  action: z.enum(BROWSER_SKILL_DRAFT_ACTIONS).describe('list（一覧）／ show（中身を読む）／ save（直す）／ remake（記録から作り直す）／ delete（消す）／ offer（会社で使えるようにするカードを出す）'),
+  action: z.enum(BROWSER_SKILL_DRAFT_ACTIONS).describe('list（一覧）／ show（中身を読む）／ save（直す）／ remake（記録から作り直す）／ delete（消す）／ offer（会社で使えるようにするカードを出す）／ ask_example（やって見せてもらうカードを出して待つ）'),
+  host: z.string().optional().describe('ask_example のとき：見せてもらうサイト（例：shop.example.com）。'),
+  test: z.enum(['yes', 'none']).optional().describe('ask_example のとき：そのサイトに試験用の区分があるか（先にユーザーに聞く）。'),
   draft: z.string().optional().describe('下書きの id（bd_ で始まる）。show・save・delete で使う。remake では置き換える下書き。'),
   version: z.string().optional().describe('save と offer のとき：show で読んだ版（sha256: で始まる）。'),
   name: z.string().optional().describe('Skill の名前（半角の小文字・数字・-・_、64字まで）。save と remake で使える。'),
@@ -42,6 +44,11 @@ export interface BrowserSkillDraftPlans {
    * from the server's answer into this turn's reply; the words back to the AI. Absent: no card (the action says so).
    */
   offer?(input: { companyId: string; conversationId: string | null; draftId: string; version: string; onAppCard: AppCardSink }): Promise<string>
+  /**
+   * 「やって見せてください」 (features/browser/show/example.ts): the card into this turn's reply, then the wait for the member;
+   * the words back to the AI (the draft made from what was sent). Absent: no card (the action says so).
+   */
+  askExample?(input: { companyId: string; conversationId: string | null; host: string; test: 'yes' | 'none'; onAppCard: AppCardSink }): Promise<string>
 }
 
 function refusedWords(a: Exclude<Answer<unknown>, { kind: 'ok' }>): string {
@@ -89,6 +96,10 @@ export function createBrowserSkillDraftTool(plans: BrowserSkillDraftPlans, compa
           case 'offer': {
             if (!plans.offer || !turn.onAppCard) return W.noOffer
             return await plans.offer({ companyId, conversationId: turn.conversationId, draftId: input.draft, version: input.version, onAppCard: turn.onAppCard })
+          }
+          case 'ask_example': {
+            if (!plans.askExample || !turn.onAppCard) return W.noExample
+            return await plans.askExample({ companyId, conversationId: turn.conversationId, host: input.host, test: input.test, onAppCard: turn.onAppCard })
           }
           case 'delete': {
             const a = await plans.remove(companyId, input.draft)

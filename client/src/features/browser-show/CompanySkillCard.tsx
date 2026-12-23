@@ -35,7 +35,7 @@ export const CompanySkillCard = memo(function CompanySkillCard({ card, port }: {
   const visibleRef = useWhenVisible<HTMLDivElement>(() => {
     if (asked.current) return
     asked.current = true
-    companySkillState(card.companyId, card.draftId, port)
+    companySkillState(card.companyId, card.draftId, card.conversationId, port)
       .then(s => setOutcome(o => o ?? stateOutcome(s, card.name)))
       .catch(() => { /* drawn with its buttons: the press says what happened */ })
   })
@@ -44,7 +44,7 @@ export const CompanySkillCard = memo(function CompanySkillCard({ card, port }: {
     if (busy) return
     setBusy(true)
     try {
-      const r = await makeCompanySkill(card.companyId, card.draftId, card.version, port)
+      const r = await makeCompanySkill(card.companyId, card.draftId, card.version, card.conversationId, port)
       if (r.kind === 'approved') setOutcome({ tone: 'ok', text: W.approved(r.name), final: true })
       else if (r.kind === 'asked') setOutcome({ tone: 'info', text: W.asked(r.name), final: true })
       else setOutcome({ tone: 'error', text: r.text, final: false })

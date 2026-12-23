@@ -20,6 +20,7 @@ import { HAND_PROPOSAL_CARD, type HandProposalCardRef } from '../../../shared/ha
 import { PARAGRAPH_PROPOSAL_CARD, type ParagraphProposalCardRef } from '../../../shared/paragraph-proposals'
 import { WORK_PROPOSAL_CARD, type WorkProposalCardRef } from '../../../shared/work-proposals'
 import { COMPANY_SKILL_CARD, type CompanySkillCardRef } from '../../../shared/browser-show/company-skill-card'
+import { SHOW_EXAMPLE_CARD, type ShowExampleCardRef } from '../../../shared/browser-show/example-card'
 import { PluginOperationCard } from './components/PluginOperationCard'
 import { ShareProposalCard } from './components/ShareProposalCard'
 import { RelayCard } from './components/RelayCard'
@@ -57,6 +58,7 @@ const HandProposalCard = lazyCard<HandProposalCardRef>(() => import('./component
 const ParagraphProposalCard = lazyCard<ParagraphProposalCardRef>(() => import('./components/ParagraphProposalCard').then(m => m.ParagraphProposalCard))
 const WorkProposalCard = lazyCard<WorkProposalCardRef>(() => import('./components/WorkProposalCard').then(m => m.WorkProposalCard))
 const SettleProposalCard = lazyCard<SettleProposalCardRef>(() => import('./components/SettleProposalCard').then(m => m.SettleProposalCard))
+const ShowExampleCard = lazyCard<ShowExampleCardRef>(() => import('../browser-show/ShowExampleCard').then(m => m.ShowExampleCard))
 const CompanySkillCard = lazyCard<CompanySkillCardRef>(() => import('../browser-show/CompanySkillCard').then(m => m.CompanySkillCard))
 const MinutesBundleChoiceCard = lazyCard<MinutesBundleChoiceCardRef>(() => import('./components/MinutesBundleChoiceCard').then(m => m.MinutesBundleChoiceCard))
 
@@ -87,6 +89,7 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(WORK_PROPOSAL_CARD, WorkProposalCard),
   view(PARAGRAPH_PROPOSAL_CARD, ParagraphProposalCard),
   view(COMPANY_SKILL_CARD, CompanySkillCard),
+  view(SHOW_EXAMPLE_CARD, ShowExampleCard),
 ]
 
 const byPartType: ReadonlyMap<string, AppCardView> = new Map(APP_CARD_VIEWS.map(v => [v.kind.partType, v]))

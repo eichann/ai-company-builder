@@ -113,6 +113,7 @@ import type { BrowserWaitingListResult } from './browser-waiting-cards'
 import type { BrowserPcResult } from './browser-device'
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
 import type { CompanySkillPressResult, CompanySkillState } from './browser-show/company-skill-card'
+import type { ShowExampleCall } from './browser-show/example-card'
 import type { SkillShelfMark, SkillShelfRequestInfo, SkillShelfRestoreResult, SkillShelfSendResult } from './skill-shelf'
 import type { SkillAskResult, SkillAskState, SkillPlaceResult } from './skill-asks'
 import type { PluginStepButton, PluginStepContinuation, PluginStepContinueResult, PluginStepStartResult, QueuedPluginStep } from './ai-turn-steps/plugin'
@@ -1181,9 +1182,11 @@ export interface IpcInvokeChannels {
   /** ［捨てる］. */
   'browserRecording:discard': { args: [companyId: string]; result: BrowserRecordingResult }
   /** 「手順ができました」's ［会社で使えるようにする］: the person's press on their own draft at that version (features/browser/show). */
-  'browserShow:makeCompanySkill': { args: [companyId: string, draftId: string, version: string]; result: CompanySkillPressResult }
+  'browserShow:makeCompanySkill': { args: [companyId: string, draftId: string, version: string, conversationId?: string | null]; result: CompanySkillPressResult }
   /** The card drawn again: its request's state (the member's own requests only). */
-  'browserShow:companySkillState': { args: [companyId: string, draftId: string]; result: CompanySkillState }
+  'browserShow:companySkillState': { args: [companyId: string, draftId: string, conversationId?: string | null]; result: CompanySkillState }
+  /** 「やって見せてください」's presses: the member's recording in this company, from the window showing that consultation. */
+  'browserShow:example': { args: [companyId: string, conversationId: string | null, call: ShowExampleCall]; result: BrowserRecordingResult }
   /** The member's records at a business plugin's ai_turn step (C5, plugin-steps.md); main remembers them for the claim. */
   'aiTurns:pluginTurns': { args: [companyId: string]; result: QueuedPluginStep[] }
   /** The `start: person` steps at a record's state (its card's buttons). */
@@ -1799,6 +1802,7 @@ export interface ElectronAPI {
   discardBrowserRecording: Invoke<'browserRecording:discard'>
   makeCompanySkill: Invoke<'browserShow:makeCompanySkill'>
   companySkillState: Invoke<'browserShow:companySkillState'>
+  showExample: Invoke<'browserShow:example'>
   listPluginStepTurns: Invoke<'aiTurns:pluginTurns'>
   listPersonSteps: Invoke<'pluginSteps:onRecord'>
   startPersonStep: Invoke<'pluginSteps:start'>

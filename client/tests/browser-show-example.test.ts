@@ -1,0 +1,158 @@
+/**
+ * 「やってみせてください」 in the consultation (browser show/ module: shared/browser-show/example-card.ts,
+ * electron/features/browser/show/example.ts, the recorder's `settled`, the `ask_example` action of `browser_skill_draft`).
+ * The site is fictional.
+ *
+ * Guards (each mutation-checked): the card is drawn only for one of the member's own sites, with what the server says is
+ * still missing; the AI's call waits for the member and is answered with the member's own draft once the example was
+ * sent — dropped, or not yet after the wait, it says so; one wait per company at a time; the presses are taken only from
+ * the window showing that consultation; the AI's ask needs the test-category answer.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createBrowserRecordings, type BrowserRecordingSendAnswer } from '../electron/features/browser/recording'
+import { createShowExample, registerShowExampleIpc, SHOW_EXAMPLE_AI_WORDS as AI } from '../electron/features/browser/show/example'
+import { createBrowserSkillDraftTool, type BrowserSkillDraftPlans } from '../electron/browser-request/skill-draft-tool'
+import { BROWSER_SKILL_DRAFT_AI_WORDS, browserSkillDraftInput } from '../shared/browser-skill-drafts'
+import { SHOW_EXAMPLE_PART_TYPE, SHOW_EXAMPLE_WORDS as W, readShowExampleCard } from '../shared/browser-show/example-card'
+import type { BrowserRecordingObserver, BrowserRecordSurface } from '../shared/browser-recorder'
+import type { IpcInvokeEvent, IpcRegistrar } from '../electron/ipc/registrar'
+import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
+
+const CO = 'co-1'
+const HOST = 'shop.example.test'
+const DRAFT = `bd_${'a'.repeat(32)}`
+
+function world(opts: { readiness?: unknown; waitMs?: number; sendAnswer?: BrowserRecordingSendAnswer } = {}) {
+  let observer: BrowserRecordingObserver | null = null
+  const surface: BrowserRecordSurface = {
+    async start(o) { observer = o; return true },
+    async stop() { observer = null },
+    active: () => observer !== null,
+  }
+  let show: ReturnType<typeof createShowExample> | null = null
+  const recordings = createBrowserRecordings({
+    windows: { open: () => ({ ok: true }), recordWindow: (_c, host) => (host === HOST ? surface : null) },
+    userId: () => 'u-1',
+    mayRecord: () => true,
+    api: { send: async () => opts.sendAnswer ?? { kind: 'ok', draft: { made: true, note: null, draftId: DRAFT } } },
+    changed: () => {},
+    settled: (companyId, outcome) => show?.settled(companyId, outcome),
+  })
+  const seen: Request[] = []
+  const cards: Array<{ type: string; data: unknown }> = []
+  show = createShowExample({
+    baseUrl: () => 'https://acb.example.test', cookies: () => ['s=1'], deviceKey: () => 'pc-key',
+    sites: () => [HOST], recordings, newId: () => 'card-1', now: () => '2026-12-23T01:00:00.000Z', waitMs: opts.waitMs ?? 60_000,
+    fetch: (async (url: string, init: RequestInit) => {
+      seen.push(new Request(url, init))
+      return new Response(JSON.stringify({ success: true, data: opts.readiness ?? { ready: true, checkedAt: 'x' } }), { status: 200 })
+    }) as typeof fetch,
+  })
+  const ask = (host = HOST, test: 'yes' | 'none' = 'none') => show!.offer({ companyId: CO, conversationId: 'conv-1', host, test, onAppCard: p => cards.push(p as never) })
+  const typed = () => observer?.observe({ kind: 'action', payload: JSON.stringify({ type: 'change', inputType: 'text', label: '件名', name: 'title', value: '試験' }) })
+  return { show, recordings, ask, cards, seen, typed, close: () => observer?.ended('closed') }
+}
+
+const tick = () => new Promise(res => setTimeout(res, 5))
+
+test('the AI\'s call waits for the member and is answered with the draft made from what they sent', async () => {
+  const w = world({ readiness: { ready: false, next: { condition: 'person-read-only', who: 'admin', words: '管理者に付けてもらってください。' }, checkedAt: 'x' } })
+  const answer = w.ask()
+  await tick()
+  // The card: the site, the test answer, what is still missing — read with the session and this PC's key.
+  assert.equal(w.cards.length, 1)
+  assert.equal(w.cards[0].type, SHOW_EXAMPLE_PART_TYPE)
+  assert.deepEqual(readShowExampleCard(w.cards[0].data), {
+    id: 'card-1', companyId: CO, conversationId: 'conv-1', host: HOST, test: 'none',
+    lines: [{ who: 'admin', words: '管理者に付けてもらってください。' }], at: '2026-12-23T01:00:00.000Z',
+  })
+  assert.equal(new URL(w.seen[0].url).pathname + new URL(w.seen[0].url).search, `/api/companies/${CO}/browser-readiness?host=${HOST}`)
+  assert.equal(w.seen[0].headers.get('cookie'), 's=1')
+  assert.equal(w.seen[0].headers.get(BROWSER_DEVICE_HEADER), 'pc-key')
+  // The member shows the work from the card and sends it: the AI goes on with the draft.
+  assert.equal((await w.show.press(CO, { kind: 'start', host: HOST })).ok, true)
+  w.typed()
+  assert.equal((await w.show.press(CO, { kind: 'stop' })).ok, true)
+  assert.equal((await w.show.press(CO, { kind: 'send' })).ok, true)
+  assert.equal(await answer, AI.sent(DRAFT))
+})
+
+test('dropped (the window closed), or not yet after the wait: the AI is told so; one wait at a time', async () => {
+  const w = world()
+  const answer = w.ask()
+  await tick()
+  assert.equal(await w.ask(), AI.busy)
+  await w.show.press(CO, { kind: 'start', host: HOST })
+  w.close()
+  assert.equal(await answer, AI.dropped)
+  // ［やめる］ before showing: answered at once.
+  const no = world()
+  const noAnswer = no.ask()
+  await tick()
+  await no.show.press(CO, { kind: 'decline' })
+  assert.equal(await noAnswer, AI.dropped)
+  // A send without a draft says so.
+  const nod = world({ sendAnswer: { kind: 'ok', draft: { made: false, note: '短すぎます', draftId: null } } })
+  const nodAnswer = nod.ask()
+  await tick()
+  await nod.show.press(CO, { kind: 'start', host: HOST }); nod.typed()
+  await nod.show.press(CO, { kind: 'stop' }); await nod.show.press(CO, { kind: 'send' })
+  assert.equal(await nodAnswer, AI.sentNoDraft)
+  // Nothing within the wait: the card stays; the next ask is possible again.
+  const slow = world({ waitMs: 10 })
+  assert.equal(await slow.ask(), AI.waiting)
+  const again = slow.ask()
+  await tick()
+  assert.equal(slow.cards.length, 2)
+  void again
+})
+
+test('only one of the member\'s own sites gets a card', async () => {
+  const w = world()
+  assert.equal(await w.ask('other.example.test'), AI.notASite('other.example.test'))
+  assert.equal(w.cards.length, 0)
+  assert.equal(w.seen.length, 0)
+})
+
+test('the presses are taken only from the window showing that consultation (or the main window)', async () => {
+  const handlers = new Map<string, (event: IpcInvokeEvent, ...args: unknown[]) => Promise<unknown>>()
+  const ipc = { handle: (c: string, h: (event: IpcInvokeEvent, ...args: unknown[]) => Promise<unknown>) => { handlers.set(c, h) }, on() {} } as unknown as IpcRegistrar
+  const calls: unknown[] = []
+  const mine = { sender: { id: 1 } } as unknown as IpcInvokeEvent
+  registerShowExampleIpc(ipc, {
+    showExample: { press: async (companyId, call) => { calls.push([companyId, call]); return { ok: true, view: { state: 'none', message: null, notes: [] } } } },
+    showsConsultation: (event, companyId, conversationId) => event === mine && companyId === CO && conversationId === 'conv-1',
+  })
+  const press = handlers.get('browserShow:example')!
+  const refused = { ok: false, message: W.failed }
+  assert.deepEqual(await press({ sender: { id: 2 } } as unknown as IpcInvokeEvent, CO, 'conv-1', { kind: 'start', host: HOST }), refused)
+  assert.deepEqual(await press(mine, CO, 'conv-2', { kind: 'start', host: HOST }), refused)
+  assert.equal(calls.length, 0)
+  assert.equal((await press(mine, CO, 'conv-1', { kind: 'start', host: HOST }) as { ok: boolean }).ok, true)
+  assert.deepEqual(calls, [[CO, { kind: 'start', host: HOST }]])
+  // A malformed call reaches nothing of the recording.
+  const w = world()
+  assert.deepEqual(await w.show.press(CO, { kind: 'start', host: '../x' }), refused)
+  assert.equal(w.recordings.view(CO).state, 'none')
+})
+
+test('the AI\'s ask needs the site and the test-category answer; it goes to main with the turn\'s conversation', async () => {
+  assert.equal(browserSkillDraftInput({ action: 'ask_example', host: HOST }), null)
+  assert.equal(browserSkillDraftInput({ action: 'ask_example', host: HOST, test: 'maybe' }), null)
+  assert.deepEqual(browserSkillDraftInput({ action: 'ask_example', host: HOST, test: 'yes' }), { action: 'ask_example', host: HOST, test: 'yes' })
+  const got: unknown[] = []
+  const sink = () => {}
+  const plans = { available: () => true, askExample: async (input: unknown) => { got.push(input); return 'ok' } } as unknown as BrowserSkillDraftPlans
+  assert.equal(await createBrowserSkillDraftTool(plans, CO, { conversationId: 'conv-1', onAppCard: sink }).execute({ action: 'ask_example', host: HOST, test: 'none' }), 'ok')
+  assert.deepEqual(got, [{ companyId: CO, conversationId: 'conv-1', host: HOST, test: 'none', onAppCard: sink }])
+  assert.equal(await createBrowserSkillDraftTool(plans, CO, { conversationId: 'conv-1' }).execute({ action: 'ask_example', host: HOST, test: 'none' }), BROWSER_SKILL_DRAFT_AI_WORDS.noExample)
+})
+
+test('a stored card is read back only when well-formed', () => {
+  const good = { id: 'c', companyId: CO, conversationId: null, host: HOST, test: 'yes', lines: [], at: 'x' }
+  assert.ok(readShowExampleCard(good))
+  assert.equal(readShowExampleCard({ ...good, test: 'maybe' }), undefined)
+  assert.equal(readShowExampleCard({ ...good, host: 'a/b' }), undefined)
+  assert.equal(readShowExampleCard({ ...good, lines: [{ who: 'ai', words: 'x' }] }), undefined)
+})

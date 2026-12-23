@@ -1,0 +1,96 @@
+import { memo, useRef, useState } from 'react'
+import { HandPointing } from '@phosphor-icons/react'
+import { Button } from '../../shared/ui/primitives'
+import { STATE_BOX } from '../../shared/ui/stateStyles'
+import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
+import { Review } from '../settings/components/BrowserRecordingSection'
+import { showExample, type ShowExamplePort } from './api'
+import type { BrowserRecordingEdit, BrowserRecordingResult, BrowserRecordingView } from '../../../shared/browser-recorder'
+import { SHOW_EXAMPLE_WORDS as W, type ShowExampleCall, type ShowExampleCardRef, type ShowExampleLine } from '../../../shared/browser-show/example-card'
+
+const WHO: Record<ShowExampleLine['who'], string> = { you: W.whoYou, admin: W.whoAdmin, maker: W.whoMaker, person: W.whoPerson }
+
+/**
+ * 「やって見せてください」 (client/shared/browser-show/example-card.ts), drawn by the app — never the AI's text. The member
+ * opens the site's window from here, shows the work once, checks the lines and sends them, all inside the consultation;
+ * the recording is the one Settings shows. Nothing is sent until ［送る］.
+ */
+export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { card: ShowExampleCardRef; port?: ShowExamplePort }) {
+  const [view, setView] = useState<BrowserRecordingView | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [ended, setEnded] = useState<'sent' | 'dropped' | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const run = async (call: ShowExampleCall, after?: (r: Extract<BrowserRecordingResult, { ok: true }>) => void) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const r = await showExample(card.companyId, card.conversationId, call, port)
+      if (r.ok) { setView(r.view); setMessage(null); after?.(r) } else setMessage(r.message)
+    } catch {
+      setMessage(W.failed)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Read once the card is seen: a recording already under way (this card's, or one started in Settings) shows as it is.
+  const asked = useRef(false)
+  const visibleRef = useWhenVisible<HTMLDivElement>(() => {
+    if (asked.current) return
+    asked.current = true
+    showExample(card.companyId, card.conversationId, { kind: 'get' }, port)
+      .then(r => { if (r.ok) setView(v => v ?? r.view) })
+      .catch(() => { /* drawn with its button: the press says what happened */ })
+  })
+
+  const state = view?.state ?? 'none'
+  return (
+    <div ref={visibleRef} role="group" aria-label={W.heading(card.host)} data-browser-show-example className={`my-2 rounded-card border p-3 ${STATE_BOX.plain}`}>
+      <div className="flex items-center gap-1.5 text-body font-strong text-text">
+        <HandPointing size={15} weight="bold" aria-hidden className="text-text-muted" />
+        {W.heading(card.host)}
+      </div>
+      <p className="mt-2 text-small text-text">{W.intro}</p>
+      <p className={`mt-2 rounded-control border px-2 py-1.5 text-small ${card.test === 'none' ? STATE_BOX.warn : STATE_BOX.info}`}>
+        {card.test === 'none' ? W.testNone : W.testYes}
+      </p>
+      {card.lines.length > 0 && (
+        <div className="mt-2">
+          <p className="text-small font-strong text-text">{W.missingTitle}</p>
+          <ul className="text-small text-text">
+            {card.lines.map(l => <li key={l.words}>{`${WHO[l.who]}：${l.words}`}</li>)}
+          </ul>
+        </div>
+      )}
+      {ended && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${ended === 'sent' ? STATE_BOX.ok : STATE_BOX.plain}`}>{ended === 'sent' ? W.sentAi : W.dropped}</div>}
+      {!ended && state === 'none' && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'start', host: card.host })}>{W.start}</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'decline' }, () => setEnded('dropped'))}>{W.discard}</Button>
+        </div>
+      )}
+      {!ended && state === 'recording' && (
+        <div className="mt-2 space-y-2">
+          <p role="status" className="text-small text-text-muted">{W.recording}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'stop' })}>{W.stop}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'discard' }, () => setEnded('dropped'))}>{W.discard}</Button>
+          </div>
+        </div>
+      )}
+      {!ended && view?.state === 'review' && (
+        <div className="mt-2 space-y-2">
+          <Review
+            view={view} busy={busy}
+            onEdit={(change: BrowserRecordingEdit) => void run({ kind: 'edit', change })}
+            // Sent: main answers `none` once the server took it (a refusal keeps it in review with the server's words).
+            onSend={() => void run({ kind: 'send' }, r => { if (r.view.state === 'none') setEnded('sent') })}
+            onDiscard={() => void run({ kind: 'discard' }, () => setEnded('dropped'))}
+          />
+        </div>
+      )}
+      {message && <div role="alert" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.error}`}>{message}</div>}
+    </div>
+  )
+})

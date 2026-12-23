@@ -111,13 +111,21 @@ const id = (v: unknown): v is string => typeof v === 'string' && v.length > 0 &&
 
 export function registerCompanySkillIpc<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E, IpcMessageEvent>, deps: {
   companySkill: Pick<CompanySkill, 'press' | 'state'>
-  /** The event comes from a window showing a consultation of that company (the main window or a chat window). */
-  showsCompany: (event: E, companyId: string) => boolean
+  /**
+   * The event comes from the window showing that consultation of that company, or the main window (chat-windows' one
+   * rule; a card without its conversation: the main window only). An app before 12-23 sent no conversation (undefined).
+   */
+  showsConsultation: (event: E, companyId: string, conversationId: string | null) => boolean
 }): void {
-  ipc.handle('browserShow:makeCompanySkill', async (event, companyId, draftId, version): Promise<CompanySkillPressResult> =>
-    (id(companyId) && id(draftId) && id(version) && deps.showsCompany(event, companyId)
+  const conv = (v: unknown): string | null | false => (v === undefined || v === null ? null : id(v) ? v : false)
+  ipc.handle('browserShow:makeCompanySkill', async (event, companyId, draftId, version, conversationId): Promise<CompanySkillPressResult> => {
+    const c = conv(conversationId)
+    return id(companyId) && id(draftId) && id(version) && c !== false && deps.showsConsultation(event, companyId, c)
       ? deps.companySkill.press(companyId, draftId, version)
-      : { kind: 'refused', text: W.failed }))
-  ipc.handle('browserShow:companySkillState', async (event, companyId, draftId): Promise<CompanySkillState> =>
-    (id(companyId) && id(draftId) && deps.showsCompany(event, companyId) ? deps.companySkill.state(companyId, draftId) : { kind: 'none' }))
+      : { kind: 'refused', text: W.failed }
+  })
+  ipc.handle('browserShow:companySkillState', async (event, companyId, draftId, conversationId): Promise<CompanySkillState> => {
+    const c = conv(conversationId)
+    return id(companyId) && id(draftId) && c !== false && deps.showsConsultation(event, companyId, c) ? deps.companySkill.state(companyId, draftId) : { kind: 'none' }
+  })
 }
