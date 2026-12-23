@@ -74,8 +74,9 @@ export const browserSkillSchema = `
  * - `browser_skill_approvals.approved_files`: the folder's fingerprint at the approval itself (the approver's page, an owner
  *   / admin's own change, a request approved), apart from `files_seen` (which a run's card moves). Null on rows made before
  *   it (then `files_seen` stands in). Fixed once written, by a trigger of its own.
- * - `browser_skill_text_editors`: per Skill path and folder version, who landed it (the pusher or publisher) and whether they
- *   were an owner / admin at that time. The first landing of a version is kept; never changed.
+ * - `browser_skill_text_editors`: per Skill path and folder version, who landed it (the pusher or publisher), whether they
+ *   were an owner / admin at that time, and whose text the version holds (`text_of`, carried from the version before it:
+ *   `admins`, `user:<id>` or `mixed`). The first landing of a version is kept; never changed.
  * - `browser_skill_text_seen`: per Skill path, folder version and member, that the member pressed the run's card for that
  *   version — once per member, never for the company (one person's press does not speak for the others). Never changed.
  * - `browser_skill_approval_steps`: the step files as the approval saw them (JSON, the step files' shapes), for the admin
@@ -99,6 +100,7 @@ export function migrateBrowserSkillTextVersions(conn: Database.Database): void {
       edited_by TEXT NOT NULL,
       by_admin INTEGER NOT NULL CHECK (by_admin IN (0, 1)),
       edited_at TEXT NOT NULL,
+      text_of TEXT NOT NULL CHECK (text_of IN ('admins', 'mixed') OR (text_of GLOB 'user:?*')),
       PRIMARY KEY (company_id, skill_path, files)
     );
     CREATE TRIGGER IF NOT EXISTS browser_skill_text_editors_fixed BEFORE UPDATE ON browser_skill_text_editors

@@ -17,11 +17,11 @@
  *   「手順が直りました」 once per version (`textChanged`: the folder moved since the approval itself, `approved_files`, so a
  *   change before the first run is told too) and see it in the list until someone approves again; the admin page shows
  *   today's steps, who changed them when, and the steps the approval saw (`steps`). A run of a pre-approved Skill shows
- *   its card for the text alone **only** when all of these hold (owner decision 2026-12-23, review of #1653): the text moved
- *   since the approval; the version's editor (kept at the sync, `noteTextEditor`) is neither an owner / admin then nor the
- *   member running it — an unknown editor counts as somebody else; and the declaration leaves a value open to the run
- *   (`browserSkillLeavesValuesOpen`: the steps decide it). Then once **per member** and version (`textSeen`): one person's
- *   press never speaks for the others. Anything else runs with no card. The card still comes once after an approval
+ *   its card for the text alone **only** when the text moved since the approval and the version holds somebody else's
+ *   text (owner decision 2026-12-23, review of #1653): whose text a version holds is kept at the sync and carried from the
+ *   version before it (`textOfAfter`), so a change stays known under a later one; owners / admins' text alone and the
+ *   member's own count as theirs, anything else — an unknown version too — as somebody else's. Then once **per member**
+ *   and version (`textSeen`): one person's press never speaks for the others. Anything else runs with no card. The card still comes once after an approval
  *   nobody has seen run yet (`filesSeen` null), and on every run of a `per_run` Skill.
  * - **The frames** (`approvedFrames`, for step ⑤'s permit): built by the server from the approved declaration it read,
  *   re-checked on every call (a few git reads): the declaration valid, its domain registered by the company now, the
@@ -35,7 +35,7 @@
  */
 import {
   BROWSER_SKILL_PATH_MAX, BROWSER_SKILL_PROBLEM_WORDS, browserSkillDomainProblem, browserSkillFrames, browserSkillPathOf, browserSkillPlaceWords, browserSkillWriteLine,
-  browserConfirmDropped, browserSkillLeavesValuesOpen, parseBrowserSkillDeclaration, parseBrowserSkillPath,
+  browserConfirmDropped, parseBrowserSkillDeclaration, parseBrowserSkillPath,
   type BrowserSkillDeclaration, type BrowserSkillFrames, type BrowserSkillPlace, type BrowserSkillProblem,
 } from '../../shared/core/browser-skill'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
@@ -45,7 +45,7 @@ import {
   BROWSER_SKILL_APPROVAL_MODES, type BrowserSkillApprovalMode, type BrowserSkillStatus, type BrowserSkillStepsView, type BrowserSkillsView, type BrowserSkillView,
 } from '../../shared/types/browser-skills'
 import type { AccountDirectory } from '../ports/accounts'
-import type { BrowserSkillApprovalRepository, BrowserSkillApprovalRow, BrowserSkillContent, BrowserSkillLanded, BrowserSkillSource } from '../ports/browser-skills'
+import type { BrowserSkillApprovalRepository, BrowserSkillApprovalRow, BrowserSkillContent, BrowserSkillLanded, BrowserSkillSource, BrowserSkillTextOf } from '../ports/browser-skills'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
@@ -168,6 +168,17 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
   /** May the member use this Skill? The company's: as before; a department's: only while they read its place. */
   const mayUse = (member: Member, place: BrowserSkillPlace) => place.department === null || deps.readsPath(member, place.path)
 
+  /**
+   * Whose text a version holds after `userId` landed it on top of `prior` (the version before: `approved` when it was the
+   * approved text, or a new Skill): an owner / admin on top of the approved text or of owners / admins' → `admins`; on
+   * top of one member's → still that member's (their change is still in it); a member on top of the approved text,
+   * owners / admins' or their own → theirs; anything else holds several people's → `mixed`.
+   */
+  const textOfAfter = (prior: BrowserSkillTextOf | 'approved', userId: string, byAdmin: boolean): BrowserSkillTextOf => {
+    if (prior === 'mixed') return 'mixed'
+    if (byAdmin) return prior === 'approved' ? 'admins' : prior
+    return prior === 'approved' || prior === 'admins' || prior === `user:${userId}` ? `user:${userId}` : 'mixed'
+  }
   /** The folder version the approval itself saw (a row made before `approved_files`: what `files_seen` kept). */
   const approvedFilesOf = (a: BrowserSkillApprovalRow): string | null => a.approvedFiles ?? a.filesSeen
   /** The folder moved since the approval itself. */
@@ -263,9 +274,14 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     if (!j) return
     const r = repo(companyId)
     const path = j.place.path
-    // Who landed this folder version, with their role then: a run asks it when only the text moved (the first landing kept).
-    r.noteTextEditor(path, content.files, { userId: by.userId, byAdmin: hasFullAccess(by.role), at: deps.clock.now() })
     const latest = r.latest(path)
+    // Who landed this folder version, with their role then, and whose text it holds — carried from the version before it,
+    // so somebody else's change stays known under a later one (review of #1653). The first landing of a version is kept.
+    const prior: BrowserSkillTextOf | 'approved' = content.previousFiles === null
+      || (latest !== null && latest.revokedAt === null && approvedFilesOf(latest) === content.previousFiles)
+      ? 'approved'
+      : r.textEditor(path, content.previousFiles)?.textOf ?? 'mixed'
+    r.noteTextEditor(path, content.files, { userId: by.userId, byAdmin: hasFullAccess(by.role), at: deps.clock.now(), textOf: textOfAfter(prior, by.userId, hasFullAccess(by.role)) })
     if (latest && latest.declarationHash === j.hash) {
       // The declaration is the approved one (or the revoked one): only the other files may have moved.
       if (latest.revokedAt === null) noticeTextChanged(companyId, j, by.userId)
@@ -324,14 +340,13 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
   }
 
   /**
-   * A text-only change shows this member the run's card (owner decision 2026-12-23): its editor is somebody else — not an
-   * owner / admin at that time, not this member; an editor not known counts as somebody else — the declaration leaves a
-   * value open to the run, and this member has not pressed a card for this version yet.
+   * A text-only change shows this member the run's card (owner decision 2026-12-23, review of #1653): the version holds
+   * somebody else's text — anything but owners / admins' alone or this member's own (a version not known counts as
+   * somebody else's) — and this member has not pressed a card for this version yet.
    */
-  function textCardFor(member: Pick<Member, 'userId'>, r: BrowserSkillApprovalRepository, path: string, files: string, declaration: BrowserSkillDeclaration): boolean {
-    const editor = r.textEditor(path, files)
-    const somebodyElse = editor === null || (!editor.byAdmin && editor.userId !== member.userId)
-    return somebodyElse && browserSkillLeavesValuesOpen(declaration) && !r.textSeen(path, files, member.userId)
+  function textCardFor(member: Pick<Member, 'userId'>, r: BrowserSkillApprovalRepository, path: string, files: string): boolean {
+    const textOf = r.textEditor(path, files)?.textOf ?? 'mixed'
+    return textOf !== 'admins' && textOf !== `user:${member.userId}` && !r.textSeen(path, files, member.userId)
   }
 
   const service = {
@@ -471,7 +486,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
         textChanged,
         // `filesSeen` null: an approval no run has shown yet (an owner / admin's own change, a request approved) — the card once.
         needsRunCard: approval.mode === 'per_run' || approval.filesSeen === null
-          || (textChanged && textCardFor(member, r, j.place.path, content.files, j.declaration)),
+          || (textChanged && textCardFor(member, r, j.place.path, content.files)),
       })
     },
 

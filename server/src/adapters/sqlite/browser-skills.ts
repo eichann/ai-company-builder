@@ -4,7 +4,7 @@
  */
 import type Database from 'better-sqlite3'
 import type { BrowserSkillStepFile } from '../../../shared/core/browser-skill-steps'
-import type { BrowserFlowApprovalRepository, BrowserFlowApprovalRow, BrowserFlowPinnedChild, BrowserSkillApprovalRepository, BrowserSkillApprovalRow } from '../../ports/browser-skills'
+import type { BrowserFlowApprovalRepository, BrowserFlowApprovalRow, BrowserFlowPinnedChild, BrowserSkillApprovalRepository, BrowserSkillApprovalRow, BrowserSkillTextOf } from '../../ports/browser-skills'
 
 type DbRow = {
   seq: number; skill_path: string; declaration_hash: string; mode: string; how: string; approved_by: string; approved_at: string
@@ -63,13 +63,13 @@ export function sqliteBrowserSkillApprovalRepository(conn: Database.Database, co
       return r ? JSON.parse(r.steps) as BrowserSkillStepFile[] : null
     },
     noteTextEditor(skillPath, files, editor) {
-      conn.prepare('INSERT OR IGNORE INTO browser_skill_text_editors (company_id, skill_path, files, edited_by, by_admin, edited_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(companyId, skillPath, files, editor.userId, editor.byAdmin ? 1 : 0, editor.at)
+      conn.prepare('INSERT OR IGNORE INTO browser_skill_text_editors (company_id, skill_path, files, edited_by, by_admin, edited_at, text_of) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(companyId, skillPath, files, editor.userId, editor.byAdmin ? 1 : 0, editor.at, editor.textOf)
     },
     textEditor(skillPath, files) {
-      const r = conn.prepare('SELECT edited_by, by_admin, edited_at FROM browser_skill_text_editors WHERE company_id = ? AND skill_path = ? AND files = ?')
-        .get(companyId, skillPath, files) as { edited_by: string; by_admin: number; edited_at: string } | undefined
-      return r ? { userId: r.edited_by, byAdmin: r.by_admin === 1, at: r.edited_at } : null
+      const r = conn.prepare('SELECT edited_by, by_admin, edited_at, text_of FROM browser_skill_text_editors WHERE company_id = ? AND skill_path = ? AND files = ?')
+        .get(companyId, skillPath, files) as { edited_by: string; by_admin: number; edited_at: string; text_of: BrowserSkillTextOf } | undefined
+      return r ? { userId: r.edited_by, byAdmin: r.by_admin === 1, at: r.edited_at, textOf: r.text_of } : null
     },
     markTextSeen(skillPath, files, userId, at) {
       conn.prepare('INSERT OR IGNORE INTO browser_skill_text_seen (company_id, skill_path, files, user_id, seen_at) VALUES (?, ?, ?, ?, ?)')

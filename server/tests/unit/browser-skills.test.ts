@@ -18,7 +18,6 @@ import { initDatabase } from '../../src/db'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteMembershipRepository } from '../../src/adapters/sqlite/memberships'
 import { createBrowserSkillService, type BrowserSkillService } from '../../src/services/browser-skills'
-import { browserSkillLeavesValuesOpen, parseBrowserSkillDeclaration } from '../../../shared/core/browser-skill'
 import type { BrowserSkillContent, BrowserSkillSource } from '../../src/ports/browser-skills'
 import type { Member } from '../../src/services/access'
 import type { Refusal } from '../../src/services/outcome'
@@ -80,8 +79,9 @@ function put(companyId: string, skill: string, declaration: string, text = 'v1')
 async function land(by: Member, declaration: string, text = 'v1', opts: { thenCurrent?: () => void; path?: string; elsewhere?: { paths: string[]; complete: boolean } } = {}) {
   const path = opts.path ?? P
   const before = store[by.companyId]?.[path]?.declaration ?? null
+  const previousFiles = store[by.companyId]?.[path]?.files ?? null
   const content = {
-    ...put(by.companyId, path, declaration, text), declarationChanged: before !== declaration, previousDeclaration: before,
+    ...put(by.companyId, path, declaration, text), declarationChanged: before !== declaration, previousDeclaration: before, previousFiles,
     sameElsewhere: opts.elsewhere ?? { paths: [], complete: true },
   }
   // Another change landing after this one, before it is read (the server reads its copy again: `current`).
@@ -344,8 +344,6 @@ describe('who changed the declaration', () => {
 
 describe('only the steps\' text changed', () => {
   const textNotices = (userId: string) => noticesOf(userId).filter(n => n.k.startsWith('browser_skill:text:'))
-  /** Every value the write sends is bound to a promised value: the steps decide nothing of what goes out. */
-  const closedYaml = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [name], bind: { name: 名前 } }\n`
   const bob: Member = { companyId: CO, userId: 'u-bob', role: 'member' }
   const preApprove = async () => value(await svc.approve(owner, { skill: SKILL, declarationHash: await hashOf(owner), files: store[CO]?.[P]?.files ?? '', mode: 'pre_approved' }))
 
@@ -378,7 +376,7 @@ describe('only the steps\' text changed', () => {
     expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: false, needsRunCard: false })
   })
 
-  it('somebody else changed the text of a Skill that leaves values open: the card once per member and version (owner decision 2026-12-23)', async () => {
+  it('somebody else changed the text: the card once per member and version (owner decision 2026-12-23)', async () => {
     join(CO, bob.userId, 'member')
     put(CO, SKILL, yaml())
     await preApprove()
@@ -400,16 +398,35 @@ describe('only the steps\' text changed', () => {
     expect(value(await svc.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: false, needsRunCard: false })
   })
 
-  it('no card for the text alone otherwise: an owner / admin changed it, or every value sent is bound or fixed', async () => {
+  it('no card for the text alone when owners / admins changed it, or the member running it, alone', async () => {
     join(CO, bob.userId, 'member')
     put(CO, SKILL, yaml())
     await preApprove()
     await land(admin, yaml(), 'v2')
+    await land(owner, yaml(), 'v3')
     expect(value(await svc.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: true, needsRunCard: false })
-    put(CO, SKILL, closedYaml)
+    // The same member twice on top of the approved text: still their own.
     await preApprove()
-    await land(editor, closedYaml, 'v2')
-    expect(value(await svc.approvedFrames(bob, SKILL))).toMatchObject({ textChanged: true, needsRunCard: false })
+    await land(editor, yaml(), 'v4')
+    await land(editor, yaml(), 'v5')
+    expect(value(await svc.approvedFrames(editor, SKILL))).toMatchObject({ textChanged: true, needsRunCard: false })
+    expect(value(await svc.approvedFrames(bob, SKILL)).needsRunCard).toBe(true)
+  })
+
+  it('somebody else\'s text stays known under a later change (review of #1653): an admin\'s fix on top of a member\'s, another member\'s line on top', async () => {
+    join(CO, bob.userId, 'member')
+    put(CO, SKILL, yaml())
+    await preApprove()
+    // A member changes the address in v2; an admin fixes a typo in v3: the member's change is still in it.
+    await land(editor, yaml(), 'v2')
+    await land(admin, yaml(), 'v3')
+    expect(value(await svc.approvedFrames(bob, SKILL)).needsRunCard).toBe(true)
+    expect(value(await svc.approvedFrames(owner, SKILL)).needsRunCard).toBe(true)
+    expect(value(await svc.approvedFrames(editor, SKILL)).needsRunCard).toBe(false)
+    // Bob edits one line on top: the version holds the editor's text too, so Bob gets his card as well.
+    await land(bob, yaml(), 'v4')
+    expect(value(await svc.approvedFrames(bob, SKILL)).needsRunCard).toBe(true)
+    expect(value(await svc.approvedFrames(editor, SKILL)).needsRunCard).toBe(true)
   })
 
   it('a text changed before the first run is told too (the files at the approval itself, apart from the first run\'s card)', async () => {
@@ -436,21 +453,6 @@ describe('only the steps\' text changed', () => {
     put(CO, SKILL, yaml(), 'v2')
     expect(svc.runCardShown(owner, SKILL, `sha256:${'1'.repeat(64)}`, store[CO][P].files)).toBe(false)
     expect(value(await svc.approvedFrames(owner, SKILL))).toMatchObject({ textChanged: true, needsRunCard: true })
-  })
-
-  it('which declarations leave a value open to the run (the steps decide it)', () => {
-    const open = (writes: string) => {
-      const d = parseBrowserSkillDeclaration(`domain: ${DOMAIN}\nwrites:\n${writes}`)
-      if (!d.ok) throw new Error(d.problem)
-      return browserSkillLeavesValuesOpen(d.declaration)
-    }
-    expect(open('  - { method: POST, path: /api/orders/register, max: 1 }\n')).toBe(true)
-    expect(open('  - { method: POST, path: /api/orders/register, query: "item={n}", max: 1, body: [name], bind: { name: 名前 } }\n')).toBe(true)
-    expect(open('  - { method: POST, path: /api/orders/register, max: 1, body: [name, note], bind: { name: 名前 } }\n')).toBe(true)
-    expect(open('  - { method: POST, path: /api/orders/register, max: 1, body: [name], bind: { name: 名前 } }\n')).toBe(false)
-    expect(open('  - { method: POST, path: /api/orders/register, query: "return", max: 1, fields: { kind: a }, body: [name], bind: { name: 名前 } }\n')).toBe(false)
-    // A write the person sends themselves is shown to them whole on its own card.
-    expect(open('  - { method: POST, path: /api/orders/register, max: 1, body: [name], confirm: person, show: { name: 名前 } }\n')).toBe(false)
   })
 })
 

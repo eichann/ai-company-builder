@@ -506,7 +506,7 @@ describe('frames: a run of free operation', () => {
     put(yaml)
     await approveSkill('pre_approved')
     put(yaml, 'v2') // only the steps' text moved, landed by an owner
-    sqliteCompanyData(conn).forCompany(CO).browserSkills.noteTextEditor(SKILL_P, store[CO][SKILL_P].files, { userId: owner.userId, byAdmin: true, at: iso(now) })
+    sqliteCompanyData(conn).forCompany(CO).browserSkills.noteTextEditor(SKILL_P, store[CO][SKILL_P].files, { userId: owner.userId, byAdmin: true, at: iso(now), textOf: 'admins' })
     const run = value(await frames.start(alice, { skill: SKILL }, PC))
     expect(run).toMatchObject({ state: 'open', needsApproval: false })
     // Still told to owners / admins.
