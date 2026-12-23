@@ -418,6 +418,9 @@ describe('records.undo with `fields`: ［元に戻す］ on one field of a chang
     const prior = MAPPING.replace('  log_meeting: auto', '  log_meeting: auto\n  next_step: prior')
     expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: prior, acknowledgeAuto: ['confidence', 'log_meeting'] })).ok).toBe(true)
     try {
+      // The field that needs approval has no button, the change as a whole neither; the other field keeps its own.
+      const entry = ((await bridge(member, 'records.history', { recordId: id })).value.value.entries as Json[]).find(e => e.id === opId)
+      expect(entry).toMatchObject({ undoable: false, undoableFields: ['confidence'] })
       expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId })).toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED' } })
       expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['next_step'] })).toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED' } })
       const r = await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })
@@ -425,6 +428,34 @@ describe('records.undo with `fields`: ［元に戻す］ on one field of a chang
     } finally {
       expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ['confidence', 'next_step', 'log_meeting'] })).ok).toBe(true)
     }
+  })
+
+  it('a deal closed since: an automatic field of the change goes back; the stage (asked first) is refused, and the buttons say so', async () => {
+    const id = recordOf('1000000002')
+    const stageAuto = `${MAPPING.replace('  log_meeting: auto', '  log_meeting: auto\n  stage: auto')}closing_stages: [final]\n`
+    const saved = await services.plugins.saveMapping(owner, 'sample-sales', { text: stageAuto, acknowledgeAuto: ['confidence', 'next_step', 'stage', 'log_meeting'] }); expect(saved.ok, JSON.stringify(saved)).toBe(true)
+    let opId: string
+    try {
+      const made = await correct(member, id, { confidence: 'c', stage: 'quote' })
+      expect(made.ok, JSON.stringify(made)).toBe(true)
+      opId = made.value.value.operation.id
+    } finally {
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ['confidence', 'next_step', 'log_meeting'] })).ok).toBe(true)
+    }
+    // Closed (won) since, as the engine writes a state move: no field changed.
+    const v = versionOf(id)
+    db.prepare(`INSERT INTO record_ledger (company_id, record_id, version, action, from_state, to_state, actor_id, actor_kind, at)
+      VALUES (?, ?, ?, 'win', 'open', 'won', 'oc-owner', 'human', ?)`).run(CO, id, v + 1, ts())
+    db.prepare('UPDATE record_state SET version = ?, state = ? WHERE company_id = ? AND record_id = ?').run(v + 1, 'won', CO, id)
+    try {
+      const entry = ((await bridge(member, 'records.history', { recordId: id })).value.value.entries as Json[]).find(e => e.id === opId)
+      expect(entry).toMatchObject({ undoable: false, undoableFields: ['confidence'] })
+      const before = writes()
+      expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['stage'] })).toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED' } })
+      expect(writes()).toBe(before)
+      const r = await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+    } finally { db.prepare('UPDATE record_state SET state = ? WHERE company_id = ? AND record_id = ?').run('open', CO, id) }
   })
 
   it('a name that is not a field of that change is the one refusal; nothing is sent', async () => {

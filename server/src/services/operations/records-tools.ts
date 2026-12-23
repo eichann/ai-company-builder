@@ -431,9 +431,10 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
             // Free text may speak of any field it changed: only when every field it changed (or asked) is handed.
             note: entry && entry.whole && entry.changes.every(c => valueShown(c.field)) && fields.length === namesOf(o.fields)?.length ? entry.note : null,
             // A source record only when this screen may open it too (its types, read now).
-            from: entry ? entry.from.filter(r => recordOf(r) !== null) : [],
+            from: entry ? entry.from.filter(r => recordOf(r, me) !== null) : [],
             targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],
-            // Whether the caller may ask for it to be written back: the undo's own rule (changed since and the rest is asked when pressed).
+            // The undo's own check, read now (changed since, approval, who, …); only the outside value is left for the press,
+            // where every check runs again.
             undoable: goes.get(o.id)?.undoable ?? false,
             undoableFields: (goes.get(o.id)?.fields ?? []).filter(f => fields.includes(f)),
           }
