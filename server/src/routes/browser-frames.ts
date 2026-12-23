@@ -27,6 +27,7 @@
  *   POST /browser-frame-runs/:runId/trial-check { frame, request, check? }: 事前テスト — the first write of a run under test
  *                                               that fits a frame, judged as a permit would be, never permitted; the run ends
  *   GET  /browser-trials?skill=                 the latest 事前テスト results for a Skill (own; owners and admins: everyone's)
+ *   GET  /browser-trials?draft=                 the latest 送らない試し results of the member's own draft (own only)
  *
  * One application as one operation (services/browser-requests.ts; never in AI_ROUTES):
  *   POST /browser-requests                      { origin, capability, item, host, pages, payload, parts }: its digests
@@ -114,7 +115,7 @@ browserFramesRoute.post('/browser-frame-runs/:runId/trial-check', companyMember,
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 browserFramesRoute.get('/browser-trials', companyMember, async (c) => {
-  const r = await browserFrames.trialResults(c.var.member, c.req.query('skill'))
+  const r = await browserFrames.trialResults(c.var.member, c.req.query('skill'), c.req.query('draft'))
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 

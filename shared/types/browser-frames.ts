@@ -106,6 +106,11 @@ export interface BrowserFrameRunView {
   /** A run under test (事前テスト, shared/core/browser-trial.ts): nothing is ever permitted in it. Absent otherwise. */
   trial?: true
   /**
+   * A run under test whose frames came from the member's own Skill draft (送らない試し, design 12-23 §2): that draft and the
+   * version read (`source` is `adhoc`: no company Skill stands behind it). Absent otherwise.
+   */
+  draft?: { id: string; version: string }
+  /**
    * A Skill run's Skill, by its path (`.claude/skills/<name>` or `<department>/.claude/skills/<name>`): the one the server
    * resolved a name to. A run started before department Skills holds the bare name (the company's).
    */
@@ -158,6 +163,11 @@ export interface BrowserFrameRunStart extends BrowserFrameRunView {
    * server (the app then does not start a Skill's work).
    */
   steps?: BrowserSkillStepsSeal
+  /**
+   * A draft's run under test only: the pages the author opened while showing it (address patterns of their own recordings),
+   * the only pages its window goes to. Absent otherwise.
+   */
+  pages?: string[]
 }
 
 /** An earlier write in doubt, as the start names it: its run and write, the frame it fitted, and from when it may be answered. */

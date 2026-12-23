@@ -20,6 +20,9 @@ describe('which budget a run gets', () => {
     expect(browserRunBudgetFor({ write: true, frameRun: { source: 'skill', state: 'ended' } })).toBe('standard')
     expect(browserRunBudgetFor({ write: true, frameRun: { source: 'adhoc', state: 'open' } })).toBe('standard')
     expect(browserRunBudgetFor({ write: true, frameRun: { source: 'adhoc', state: 'waiting' } })).toBe('standard')
+    // A draft's 送らない試し (an ad-hoc run under test from the author's draft): the work of a Skill run, so the Skill's budget.
+    expect(browserRunBudgetFor({ write: true, frameRun: { source: 'adhoc', draft: true, state: 'open' } })).toBe('skill')
+    expect(browserRunBudgetFor({ write: false, frameRun: { source: 'adhoc', draft: true, state: 'open' } })).toBe('standard')
     expect(browserRunBudgetFor({ write: false, frameRun: { source: 'skill', state: 'open' } })).toBe('standard')
     expect(browserRunBudgetFor({ write: false, frameRun: { source: 'skill', state: 'waiting' } })).toBe('standard')
     expect(browserRunBudgetFor({ write: true, frameRun: null })).toBe('standard')

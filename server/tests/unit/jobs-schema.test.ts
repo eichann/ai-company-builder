@@ -23,6 +23,9 @@ const LATER_TABLES = [
   // 事前テスト (db/schema/browser-frames.ts `migrateBrowserFrameTrials`): a run under test and its one result.
   'browser_frame_trials',
   'browser_frame_trial_results',
+  // 送らない試し of a draft (the same `migrateBrowserFrameTrials`): which draft a run under test came from, and its one result.
+  'browser_frame_run_drafts',
+  'browser_draft_trial_results',
   // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.
   'compute_confirmations',
   // google-drive.md "Picker and its token": the one-time pick tickets.
