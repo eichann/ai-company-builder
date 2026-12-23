@@ -138,7 +138,7 @@ export interface OutsideWriteTools {
    */
   correct(recordId: string, operation: string, body: { expectedVersion: number; fields: Record<string, unknown> }): Promise<Outcome<OutsideWriteAnswer>>
   /** ［元に戻す］: an applied change of `correct` on this record, only while its own fields did not change since (else `CHANGED_SINCE`). */
-  undo(recordId: string, operationId: string): Promise<Outcome<OutsideWriteAnswer>>
+  undo(recordId: string, operationId: string, fields?: readonly string[]): Promise<Outcome<OutsideWriteAnswer>>
 }
 
 export interface ComputeTools {

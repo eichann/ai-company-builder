@@ -28,9 +28,15 @@ import type { ActivePlugin } from './plugins'
  * person's press, the AI's automatic change (nobody approved it) — to this record, of fields the screen is handed, by
  * an operation reachable from `call`, while what it writes back did not move on since (`fieldsMovedOn`).
  */
-export interface LastChangeOnly { recordId: string; call: Call; via: LedgerVia; handed: (field: string) => boolean }
+export interface LastChangeOnly {
+  recordId: string; call: Call; via: LedgerVia; handed: (field: string) => boolean
+  /** Only these fields of the operation (the screen's ［元に戻す］ on one field); absent = all of them. */
+  fields?: readonly string[]
+}
 /** One of the operation's fields, or the record's state, changed after it (in ACB or outside, brought in): not undone over from a screen. */
 export const CHANGED_SINCE = { error: 'このあとに変わったため、元に戻せません。今の値を見て直してください', code: 'CHANGED_SINCE' } as const
+/** A chosen field was written into one outside property together with another field of the operation: both go back, or neither. */
+export const FIELDS_TOGETHER = { error: 'ほかの欄と一緒に書き込んだ欄なので、この欄だけは戻せません。一緒に戻してください', code: 'FIELDS_TOGETHER' } as const
 
 export function createOperationUndo(
   deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer'> & {
@@ -48,16 +54,29 @@ export function createOperationUndo(
    * nothing tells what changed). Another field changed since is no reason: the undo writes only the operation's own
    * fields, and a property two fields share is caught by the outside read (CHANGED_OUTSIDE).
    */
-  function fieldsMovedOn(companyId: string, op: PluginOperationRow): boolean {
+  function fieldsMovedOn(companyId: string, op: PluginOperationRow, fields: ReadonlySet<string>): boolean {
     if (op.recordId === null || op.recordVersion === null) return true
     const from = op.recordVersion
     const now = checks.valuesOf(companyId, op.recordId).version
     if (now === from) return false
-    const fields = new Set(Object.keys(JSON.parse(op.fields) as Record<string, unknown>))
     const later = companyData.forCompany(companyId).records.ledger(op.recordId).filter(e => e.version > from)
     const seen = new Set(later.map(e => e.version))
     for (let v = from + 1; v <= now; v++) if (!seen.has(v)) return true
     return later.some(e => e.fromState !== e.toState || e.changes.some(c => c.field === 'state' || fields.has(c.field)))
+  }
+  /**
+   * The outside properties an undo of `names` writes back: every property the operation wrote when it is all of its
+   * fields; else each chosen field's property by the mapping now, which must be one the operation wrote (else null), and
+   * none shared with a field of the operation left out ('together').
+   */
+  function propsOf(plugin: ActivePlugin, op: PluginOperationRow, names: readonly string[], opFields: readonly string[]): string[] | 'together' | null {
+    const wrote = Object.keys(JSON.parse(op.written) as Record<string, string>)
+    if (names.length === opFields.length) return wrote
+    const mapped = plugin.mapping.objects[op.object]?.fields ?? {}
+    const chosen = names.map(n => mapped[n]?.from)
+    if (chosen.some(p => p === undefined || !wrote.includes(p))) return null
+    const others = opFields.filter(f => !names.includes(f)).map(f => mapped[f]?.from)
+    return chosen.some(p => others.includes(p)) ? 'together' : chosen as string[]
   }
   /** The member-facing sentences naming the outside system the plugin reaches (outside-words.ts). */
   const words = (companyId: string, pluginId: string) => plugins.outsideWordsFor(companyId, pluginId)
@@ -77,6 +96,11 @@ export function createOperationUndo(
   ): Promise<Outcome<RunAnswer>> {
     const op = await checks.opFor(member, pluginId, operationId)
     if (!op || (last && op.recordId !== last.recordId)) return opNotFound()
+    const opFields = Object.keys(JSON.parse(op.fields) as Record<string, unknown>)
+    // The fields written back: the ones the screen chose, each a field of this operation (else the one refusal), or all.
+    const names = last?.fields ? [...new Set(last.fields)] : opFields
+    if (names.length === 0 || names.some(n => !opFields.includes(n))) return opNotFound()
+    const partial = names.length < opFields.length
     // A plugin's screen: an operation its `via` lets it reach, and only while its own fields did not move on since.
     if (last) {
       const declaredNow = (await plugins.active(member.companyId, pluginId))
@@ -90,7 +114,7 @@ export function createOperationUndo(
       const aiAutomatic = last.call.by === 'person' && op.actorKind === 'ai' && !op.approvedBy && entry?.actorKind === 'ai'
       if (entry?.via?.plugin !== pluginId && !aiAutomatic) return opNotFound()
     }
-    const changedSince = () => last !== undefined && op.recordId !== null && fieldsMovedOn(member.companyId, op)
+    const changedSince = () => last !== undefined && op.recordId !== null && fieldsMovedOn(member.companyId, op, new Set(names))
     if (changedSince()) return conflict(CHANGED_SINCE.error, CHANGED_SINCE.code)
     // An AI's automatic change (nobody approved it) may also be undone by the record's assignee, who is told of it (知らせ「AI が変えました」).
     const assigneeOfAiChange = op.actorKind === 'ai' && !op.approvedBy && op.recordId !== null
@@ -118,10 +142,14 @@ export function createOperationUndo(
     const row = readable(member, recordId)!
     const place = placeOf(row)
     if (!mayRun(member, human, declared.who, recordId, place, plugin.pluginId)) return refuse('forbidden', 'この操作をする権限がありません', { code: 'NOT_ALLOWED' })
-    const asked = JSON.parse(op.fields) as Record<string, AcbValue>
-    const names = Object.keys(asked)
+    // The outside properties written back: those of the chosen fields (all of them for the whole operation). A property
+    // shared with a field left out would take that field back too: refused (FIELDS_TOGETHER).
+    const props = propsOf(plugin, op, names, opFields)
+    if (props === 'together') return conflict(FIELDS_TOGETHER.error, FIELDS_TOGETHER.code)
+    if (props === null) return conflict('この欄は書き戻せません', 'NOT_UNDOABLE')
+    const only = (raw: Record<string, string>) => Object.fromEntries(Object.entries(raw).filter(([k]) => props.includes(k)))
     // Writing back the previous values is a move too: to or from a closing stage it is not automatic.
-    const writeValues = () => ({ raw: JSON.parse(op.previous) as Record<string, unknown>, current: checks.valuesOf(member.companyId, recordId).fields })
+    const writeValues = () => ({ raw: only(JSON.parse(op.previous) as Record<string, string>), current: checks.valuesOf(member.companyId, recordId).fields })
     const policy = notAuto(plugin, op.operation, names, writeValues())
     if (policy.prior.length + policy.off.length > 0) return conflict('いまは自動で書き戻せない欄が含まれています', 'APPROVAL_REQUIRED', { fields: [...policy.prior, ...policy.off] })
     const auto = fieldsAuto(op.operation, names, writeValues)
@@ -134,9 +162,8 @@ export function createOperationUndo(
       const account = await importer.verifyAccount(member.companyId, plugin, precheck)
       if (!account.ok) { const held = open(); if (held) return held }
       if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, pluginId).changeOfOtherAccountNoUndo, 'ACCOUNT_CHANGED')
-      const written = JSON.parse(op.written) as Record<string, string>
-      const previous = JSON.parse(op.previous) as Record<string, string>
-      const props = Object.keys(written)
+      const written = only(JSON.parse(op.written) as Record<string, string>)
+      const previous = only(JSON.parse(op.previous) as Record<string, string>)
       const outside = await sending.readBeforeWrite(member.companyId, plugin, op.accountId, op.object, externalId, props, precheck)
       if (!outside) return open() ?? refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
       outside.settle()
@@ -162,7 +189,9 @@ export function createOperationUndo(
       if (!repo.insertOpenOperation(undoRow)) return open()!
       const settled = await sending.sendAndSettle(member, human, plugin, undoRow, JSON.parse(undoRow.fields) as Record<string, AcbValue>, precheck, unmet,
         { action: `${pluginId}.undo`, note: `${UNDO_LABEL}（${op.id}）`, decision: false })
-      if (settled.state === 'applied') repo.updateOperation(op.id, { undoneBy: settled.id }, clock.now())
+      // Written back as a whole once every property it wrote is (a field at a time: the undos of it together).
+      const taken = () => new Set(repo.operationsOn(pluginId, recordId, 500).filter(o => o.undoOf === op.id && o.state === 'applied').flatMap(o => Object.keys(JSON.parse(o.written) as object)))
+      if (settled.state === 'applied' && (!partial || Object.keys(JSON.parse(op.written) as object).every(k => taken().has(k)))) repo.updateOperation(op.id, { undoneBy: settled.id }, clock.now())
       return refusedByRules(settled, unmet) ?? records.answerFor(member, settled)
     }))
   }
