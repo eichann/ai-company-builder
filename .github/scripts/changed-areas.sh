@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Decide which CI jobs a change needs. Writes `<area>=true|false` lines to
 # $GITHUB_OUTPUT (stdout when unset) for: sync, client, clientmac, ui, perf,
-# universal, server, admin, model, kit.
+# universal, server, admin, model, kit; and `draft=true|false` (a draft pull
+# request: the Merge gate fails so it cannot be merged on a run that checked nothing).
 #
 # Owner decision 2026-12-23 (macOS runners and the PR queue were the bottleneck):
 # - Pull requests are filtered by path, and run no macOS job except the sync
@@ -216,6 +217,8 @@ emit() {
   if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1=$2" >> "$GITHUB_OUTPUT"; fi
 }
 
+if [ "$event" != "pull_request" ] || [ "${PR_DRAFT:-false}" != "true" ]; then emit draft false; fi
+
 if [ "$event" != "pull_request" ]; then
   echo "Event $event: running every Linux job (the macOS ones are ci-mac.yml's)."
   for a in "${areas[@]}"; do
@@ -229,6 +232,7 @@ fi
 
 if [ "${PR_DRAFT:-false}" = "true" ]; then
   echo "Draft pull request: no jobs (they run once it is marked ready for review)."
+  emit draft true
   for a in "${areas[@]}"; do emit "$a" false; done
   exit 0
 fi
