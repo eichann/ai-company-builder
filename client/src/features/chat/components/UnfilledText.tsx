@@ -4,7 +4,7 @@ import { unfilledMarks } from '../../../../../shared/core/unfilled-marks'
 import { MAIL_WORDS } from '../../../../shared/outbound-mail'
 
 /**
- * A draft's text with each 「（要確認：…）」 its AI left (shared/core/unfilled-marks.ts) drawn as a box where it stands: what is
+ * A draft's text with each 「（要確認：…）」 (shared/core/unfilled-marks.ts) drawn as a box where it stands: what is
  * typed takes the mark's place. Without `onFill` (nobody edits it here) the mark is only coloured.
  */
 export function UnfilledText({ text, values, onFill, disabled }: {
@@ -30,11 +30,11 @@ export function UnfilledText({ text, values, onFill, disabled }: {
 }
 
 /** How many places are left to fill in, and which: said beside the text, as a long one scrolls. */
-export function UnfilledNote({ whats, box }: { whats: readonly string[]; box: boolean }) {
-  if (whats.length === 0) return null
+export function UnfilledNote({ left, reply }: { left: ReadonlyArray<{ what: string; box: boolean }>; reply: boolean }) {
+  if (left.length === 0) return null
   return (
     <p data-unfilled-note className="mt-1 flex items-start gap-1 text-small text-warning-text">
-      <Warning size={13} weight="bold" aria-hidden className="mt-0.5 shrink-0 text-warning-icon" />{MAIL_WORDS.unfilledNote(whats, box)}
+      <Warning size={13} weight="bold" aria-hidden className="mt-0.5 shrink-0 text-warning-icon" />{MAIL_WORDS.unfilledNote(left.map(m => m.what), reply ? 'reply' : left.every(m => m.box) ? 'boxes' : 'edit')}
     </p>
   )
 }

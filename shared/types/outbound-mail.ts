@@ -190,8 +190,8 @@ export interface MailSendInput {
    */
   resendReason?: string
   /**
-   * The person's second yes: send although the text still holds a place the AI marked as not known (「（要確認：…）」,
-   * shared/core/unfilled-marks.ts). Without it such a text is refused (409 `UNFILLED_LEFT`), from every app version.
+   * The person's second yes: send although the text still holds a place marked as not known yet (「（要確認：…）」 and
+   * forms near it: `marksLeft`, shared/core/unfilled-marks.ts). Without it such a text is refused (409 `UNFILLED_LEFT`), from every app version.
    */
   leaveUnfilled?: true
 }

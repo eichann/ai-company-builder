@@ -63,16 +63,20 @@ export const MAIL_WORDS = {
   confirmTitle: '送る前に、もう一度確かめてください',
   confirmSend: 'この内容で送る',
   firstTime: 'この宛先に送るのは初めてです',
-  /** A place the AI could not fill in (shared/core/unfilled-marks.ts). `box`: the text is the reply box, else a box stands there. */
+  /**
+   * A place marked 「要確認」, by the AI or by the member (shared/core/unfilled-marks.ts). `how`: the text is the reply box;
+   * a box stands at each mark; or a mark written another way, with no box.
+   */
   unfilledPlaceholder: (what: string) => what || '要確認',
-  unfilledBox: (what: string) => `AI が確かめられなかった所${what ? `：${what}` : ''}`,
-  unfilledNote: (whats: readonly string[], box: boolean) => {
+  unfilledBox: (what: string) => `要確認の所${what ? `：${what}` : ''}`,
+  unfilledNote: (whats: readonly string[], how: 'reply' | 'boxes' | 'edit') => {
     const named = whats.filter(Boolean).join('、')
-    return `AI が確かめられなかった所が ${whats.length} つあります${named ? `（${named}）` : ''}。${box ? '（要確認…）の所を書き直してください。' : '色のついた欄に入れると、その言葉で送ります。'}`
+    return `「要確認」の印が ${whats.length} つ残っています${named ? `（${named}）` : ''}。${
+      how === 'boxes' ? '色のついた欄に入れると、その言葉で送ります。' : how === 'reply' ? '印の所を書き直してください。' : '［直す］で、印の所を書き直してください。'}`
   },
-  unfilledAsk: 'このまま送ると、「（要確認…）」の文字も相手に届きます。',
+  unfilledAsk: 'このまま送ると、「要確認」の印も相手に届きます。',
   unfilledFill: '欄に入れる',
-  unfilledSend: '（要確認）を残したまま送る',
+  unfilledSend: '印を残したまま送る',
   links: (n: number) => `本文にリンクが ${n} つあります`,
   /** A reply carrying the time its AI chose (inbox.md "A meeting time the AI chose for a reply"). */
   /**

@@ -1898,14 +1898,14 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       const before = sent.length
       for (const leaveUnfilled of [undefined, 'yes']) {
         const r = await service.send(sato, d.id, { hash: d.hash, leaveUnfilled })
-        expect([r.ok, r.body?.code, r.body?.error]).toEqual([false, 'UNFILLED_LEFT', '「（要確認：日程）」が残っています。書き直してから送ってください。何も送っていません。'])
+        expect([r.ok, r.body?.code, r.body?.error]).toEqual([false, 'UNFILLED_LEFT', '「要確認」の印（日程）が残っています。書き直してから送ってください。何も送っていません。'])
       }
       expect([sent.length, sendsOf(d.id), stateOf(d.id).state]).toEqual([before, [], 'draft'])
       expect((await service.send(sato, d.id, { hash: d.hash, leaveUnfilled: true })).ok).toBe(true)
       expect(sent.length).toBe(before + 1)
 
       const e = await draft('本文に残った印')
-      const marked = (await service.update(sato, human, e.id, { expectedVersion: e.version, body: '（要確認：お時間）ほどいただけますか' })).value.draft
+      const marked = (await service.update(sato, human, e.id, { expectedVersion: e.version, body: '【お時間：要確認】ほどいただけますか' })).value.draft
       expect((await service.send(sato, e.id, { hash: marked.hash })).body.code).toBe('UNFILLED_LEFT')
       const filled = (await service.update(sato, human, e.id, { expectedVersion: marked.version, body: '30分ほどいただけますか' })).value.draft
       expect((await service.send(sato, e.id, { hash: filled.hash })).ok).toBe(true)
