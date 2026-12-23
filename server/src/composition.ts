@@ -984,6 +984,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null, memberOf: (co, u) => access.memberOf(co, u) }),
     runNow: (companyId, runId) => shared.companyData.forCompany(companyId).aiRuns.byId(runId) ?? null,
     keepsSheets: (companyId, userId) => FULL_ACCESS_ROLES.has(access.memberOf(companyId, userId)?.role ?? ''),
+    pluginSheets: (companyId, pluginId) => plugins.sheetsOf(companyId, pluginId),
   })
   followSheets = (companyId, entry) => sheetCopies.follow(companyId, entry)
   sweepSheets = companyId => sheetCopies.sweep(companyId)
@@ -1238,6 +1239,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
     stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
+    membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
   })
   // lanes ▲
   // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
@@ -1391,6 +1393,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     approvals,
     approvalBatches,
     pluginMoneyBatches,
+    // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
+    sheetCopies,
     stepJobs,
     fixedPayloads,
     companies: createCompanyService({ ...repos, ...shared, repoStore, trackReaderChange,

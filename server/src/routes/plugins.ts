@@ -38,6 +38,14 @@
  *   GET  /plugins/:pluginId/money-batches                      each money field and its batch setting (none = one by one)
  *   PUT  /plugins/:pluginId/money-batches/:field               { thresholdYen, window: day | week } or { setting: null }
  *
+ * The company spreadsheets a plugin's sheets are copied into (services/sheet-copies.ts; owner / admin, each with their own
+ * Google permission only):
+ *   GET  /plugins/:pluginId/sheets                                  each declared sheet: where it is copied, ended places with rows to empty
+ *   POST /plugins/:pluginId/sheets/:sheet/check                     { link } who can open the file (nothing written)
+ *   POST /plugins/:pluginId/sheets/:sheet/approve                   { link, groups } add ACB's tab and copy into it
+ *   POST /plugins/:pluginId/sheets/:sheet/end                       stop copying (rows written stay until emptied)
+ *   POST /plugins/:pluginId/sheet-places/:destinationId/empty       「残った内容を消す」 with the pressing admin's permission
+ *
  * Typed operations (P6; any member — the record, the operation's `who` and the
  * field policies decide; the member's AI uses routes/records-ai.ts):
  *   POST /plugins/:pluginId/records/:recordId/operations/:operation   { expectedVersion, fields, note?, basis?, conversationId?, proposedBy? } / {}
@@ -62,7 +70,7 @@ import { answerNoStore, refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const pluginsRoute = new Hono()
-const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences, pluginUse, pluginUsers, pluginMoneyBatches, stepJobs } = services
+const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences, pluginUse, pluginUsers, pluginMoneyBatches, stepJobs, sheetCopies } = services
 /**
  * The jobs of a plugin's steps started by `when:` follow what is installed now (services/jobs/step-jobs.ts). Asked after the
  * change it follows was saved: a failure here never fails that change (logged; the next change or choice syncs them again).
@@ -136,6 +144,23 @@ pluginsRoute.get('/plugins/:pluginId/money-batches', companyMember, async (c) =>
 pluginsRoute.put('/plugins/:pluginId/money-batches/:field', companyMember, serviceBody, async (c) => {
   return answerNoStore(c, pluginMoneyBatches.update(c.var.member, c.req.param('pluginId'), c.req.param('field'), c.var.body))
 })
+
+pluginsRoute.get('/plugins/:pluginId/sheets', companyMember, async (c) =>
+  answerNoStore(c, await sheetCopies.sheetsView(c.var.member, c.req.param('pluginId'))))
+
+pluginsRoute.post('/plugins/:pluginId/sheets/:sheet/check', companyMember, serviceBody, async (c) =>
+  answerNoStore(c, await sheetCopies.checkFile(c.var.member, c.req.param('pluginId'), c.req.param('sheet'), (c.var.body as { link?: unknown } | null)?.link)))
+
+pluginsRoute.post('/plugins/:pluginId/sheets/:sheet/approve', companyMember, serviceBody, async (c) => {
+  const body = c.var.body as { link?: unknown; groups?: unknown } | null
+  return answerNoStore(c, await sheetCopies.approve(c.var.member, c.req.param('pluginId'), c.req.param('sheet'), body?.link, body?.groups ?? []))
+})
+
+pluginsRoute.post('/plugins/:pluginId/sheets/:sheet/end', companyMember, async (c) =>
+  answerNoStore(c, await sheetCopies.end(c.var.member, c.req.param('pluginId'), c.req.param('sheet'))))
+
+pluginsRoute.post('/plugins/:pluginId/sheet-places/:destinationId/empty', companyMember, async (c) =>
+  answerNoStore(c, await sheetCopies.emptyNow(c.var.member, c.req.param('pluginId'), c.req.param('destinationId'))))
 
 // Any member: their company's signed plugin trust documents (P2; another company's never — the company is the member's).
 pluginsRoute.get('/plugin-trust', companyMember, async (c) => answerNoStore(c, await pluginTrust.documentsFor(c.var.member)))

@@ -309,7 +309,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     manifest, manifestText: Buffer.from(loaded.check.pkg.files.find(f => f.path === 'plugin.yaml')!.bytes).toString('utf8'),
     packageFiles: loaded.check.pkg.files.map(f => f.path),
     types: [...loaded.world.types], sample: loaded.data, frames, steps: script.steps,
-    runs: script.runs, consult: script.consult,
+    runs: script.runs, consult: script.consult, outside: script.outside,
     // AI runs play between a press and what it shows (a few seconds each): the checks wait for them.
     checkWaitMs: script.runs.length > 0 ? 30_000 : 8000,
   }

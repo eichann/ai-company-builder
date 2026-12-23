@@ -12,6 +12,20 @@ const job = (over: Partial<MyJob>): MyJob => ({
   nextSlot: null, toAccept: null, controls: true, deliverTo: null, chainStopped: null, approvedVersion: 1, ...over,
 })
 
+test('a job that starts on this PC, accepted while 「AI が自動で進める」 is off: says it does not run, and how it will', () => {
+  const sw = (on: boolean, allowed: boolean) => ({ on, allowed, companyDefault: true, chosen: on ? null : false })
+  for (const placement of ['a', 'auto'] as const) {
+    assert.match(acceptedText(job({ placement }), sw(false, true)), /切れているため動きません。［自動で進めるを入れる］/)
+    assert.match(acceptedText(job({ placement }), sw(false, false)), /会社の設定で.*止まっているため.*管理者に相談/)
+  }
+  // On, not read, or a job that does not start on this PC: as before (the condition said, never judged off).
+  assert.match(acceptedText(job({ placement: 'a' }), sw(true, true)), /アプリが開いていて/)
+  assert.match(acceptedText(job({ placement: 'a' }), null), /アプリが開いていて/)
+  assert.equal(acceptedText(job({ placement: 'e' }), sw(false, true)), '受け取りました。次の回から動きます。')
+  // Paused or stopped says that first.
+  assert.match(acceptedText(job({ placement: 'a', waiting: 'PAUSED', pausedReason: 'ADMIN' }), sw(false, true)), /管理者が止めました/)
+})
+
 test('「次の回から動きます」 only when the job now runs', () => {
   assert.equal(acceptedText(job({})), '受け取りました。次の回から動きます。')
   assert.equal(acceptedText(job({ state: 'paused', waiting: 'PAUSED', pausedReason: 'ADMIN' })), '受け取りました。いまは「管理者が止めました」です。')

@@ -89,7 +89,7 @@ export const browserWorkSchema = z.object({
   said: z.array(z.string()).optional().describe('ユーザー本人がはっきり言った禁止・制約だけ、本人の言葉のまま（例：既存のものは変えない、登録の前で止めて）。10個まで、各300字まで。あなたの考えた手順や止まる条件は書かない。The prohibitions and limits the user said, in their words; never your own steps or stop conditions.'),
   values: z.array(z.object({ label: z.string(), value: z.string() })).optional().describe('ユーザー本人が言った値（名前・日付・番号など）。16個まで、label 40字・value 200字まで。The values the user gave.'),
   items: z.array(z.string()).optional().describe('読み取ってほしいものの見出し（10個まで、各40字まで）。読めなかったものは見出しで返る。'),
-  decision: z.string().optional().describe('ユーザーが止まったカードで［そのまま進める］を押したときだけ、そのカードの番号（bo_… / bf_…、ユーザーの返事にある）。同じ頼みの続きになる。The stopped card the user answered, to continue it.'),
+  decision: z.string().optional().describe('ふつうは入れない（同じ相談でユーザーが［そのまま進める］を押したカードは、アプリが見つけて続きにする）。カードの番号（bo_… / bf_…）が分かっているときだけ入れてよい。The stopped card the user answered; usually left out: the app finds the card pressed in this consultation.'),
   trial: z.boolean().optional().describe('事前テストのときだけ true（skill が必要）。本物のサイトで送る直前まで通して止め、サイトには何も送らない。Skill を作った・直したあと、本番の前に確かめたいとき。A dry run up to the first write, nothing sent; only with a skill.'),
 })
 
