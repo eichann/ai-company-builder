@@ -24,7 +24,7 @@ let everyone: boolean
 let n = 0
 // No call may leave for a status: every call of the cells fails the test.
 const noCalls = new Proxy({}, { get: (_t, name) => () => { throw new Error(`a status made a call: ${String(name)}`) } }) as SheetCells
-const status = () => createSheetCopyService({
+const service = () => createSheetCopyService({
   companyData: source,
   cells: noCalls,
   clock: { now: () => TS, nowMs: () => Date.parse(TS) },
@@ -34,7 +34,10 @@ const status = () => createSheetCopyService({
   sheetsFor: (_co, type) => (type === 'deal' ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF, words: DEF }] : []),
   everyoneReads: () => everyone,
   recordNow: () => (version === null ? null : { type: 'deal', title: '架空商事', version, fields: {} }),
-}).statusOf(CO, 'sales', 'rec-1')
+})
+const status = () => service().statusOf(CO, 'sales', 'rec-1')
+/** The sheets 「Nか所直しました」 names for the notice of `at` (services/sheet-copies.ts `writtenAt`). */
+const named = (at: number) => service().writtenAt(CO, 'sales', 'rec-1', at)
 
 function approve() {
   expect(source.forCompany(CO).sheetCopies.insertDestination({
@@ -116,5 +119,39 @@ describe('where a record\'s copy stands in its plugin\'s spreadsheet', () => {
     expect(status()).toEqual([{ label: '係数表', status: 'on-its-way' }])
     source.forCompany(CO).sheetCopies.moveCopy(`c-${n}`, 'pending', { state: 'unknown' })
     expect(status()).toEqual([{ label: '係数表', status: 'unsure' }])
+  })
+})
+
+describe('which spreadsheets an AI change\'s notice names (「3か所直しました（顧客の台帳・係数表）」)', () => {
+  it('a sheet whose copy of this version is still being made, was lost, refused or emptied the row is not named', () => {
+    approve()
+    expect(named(3)).toEqual([])
+    copied('pending', null)
+    expect(named(3)).toEqual([])
+    source.forCompany(CO).sheetCopies.moveCopy(`c-${n}`, 'pending', { state: 'unknown' })
+    expect(named(3)).toEqual([])
+    copied('refused', 3, 'audience-outside')
+    expect(named(3)).toEqual([])
+    copied('applied', 3, 'cleared')
+    expect(named(3)).toEqual([])
+  })
+
+  it('a copy of an older version does not name the sheet for a newer change; this version or a later one does', () => {
+    approve()
+    copied('applied', 2)
+    expect(named(3)).toEqual([])
+    copied('unchanged', 4)
+    expect(named(3)).toEqual(['係数表'])
+    expect(named(5)).toEqual([])
+  })
+
+  it('nothing is named of a record not every member reads, or one removed', () => {
+    approve()
+    copied('applied', 3)
+    expect(named(3)).toEqual(['係数表'])
+    everyone = false
+    expect(named(3)).toEqual([])
+    everyone = true; version = null
+    expect(named(3)).toEqual([])
   })
 })

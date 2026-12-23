@@ -270,7 +270,8 @@ export function aiChangesSummary(unreadNewestFirst: readonly NotificationItem[])
   const fields = new Set(changes.flatMap(n => n.aiChange?.changed ?? []))
   if (fields.size === 0) return null
   // In the order it wrote (oldest first).
-  const places = [...new Set([...changes].reverse().flatMap(n => (n.aiChange?.place ? [n.aiChange.place] : [])))]
+  // `places` from a server that names the spreadsheets too; `place` alone from one before it.
+  const places = [...new Set([...changes].reverse().flatMap(n => n.aiChange?.places ?? (n.aiChange?.place ? [n.aiChange.place] : [])))]
   return { line: `${fields.size}か所直しました${places.length > 0 ? `（${places.join('・')}）` : ''}`, pluginId: newest.aiChange.pluginId }
 }
 

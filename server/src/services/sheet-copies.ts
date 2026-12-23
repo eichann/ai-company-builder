@@ -491,6 +491,28 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     })
   }
 
+  /**
+   * The labels of the plugin's approved spreadsheets that hold the record's `version` or a later one: a settled copy
+   * (written, or found already right) at that version or after, not one that emptied the row. For 「3か所直しました
+   * （顧客の台帳・係数表）」: a sheet whose copy is still on its way, failed, or behind is not named (only what is true).
+   * Nothing for a record not every member reads (never copied, by design).
+   */
+  function writtenAt(companyId: string, pluginId: string, recordId: string, version: number): string[] {
+    const record = deps.recordNow(companyId, recordId)
+    if (!record) return []
+    const sheets = deps.sheetsFor(companyId, record.type).filter(d => d.pluginId === pluginId)
+    if (sheets.length === 0 || !deps.everyoneReads(companyId, recordId)) return []
+    const repo = companyData.forCompany(companyId).sheetCopies
+    const copies = repo.copiesOf(recordId, STATUS_COPIES_READ)
+    return sheets.flatMap(d => {
+      const destination = repo.liveDestination(d.pluginId, d.name)
+      if (!destination) return []
+      const held = copies.some(c => c.destinationId === destination.id && (c.state === 'applied' || c.state === 'unchanged' || c.state === 'checked')
+        && c.reason !== 'cleared' && (c.recordVersion ?? -1) >= version)
+      return held ? [d.sheet.label] : []
+    })
+  }
+
   /** A record that must not be in the tab: gone, or not read by every member now. */
   const mustLeave = (companyId: string, recordId: string) => !deps.recordNow(companyId, recordId) || !deps.everyoneReads(companyId, recordId)
 
@@ -906,7 +928,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     return ok({ emptied, left, reason })
   }
 
-  return { copyRecord, follow, sweep, statusOf, sheetsView, checkFile, approve, end, emptyNow }
+  return { copyRecord, follow, sweep, statusOf, writtenAt, sheetsView, checkFile, approve, end, emptyNow }
 }
 
 /** Who asks on the admin's screen (services/access.ts `Member`'s shape: whether they keep the sheets is asked again now). */

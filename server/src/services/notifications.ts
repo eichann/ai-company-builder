@@ -137,6 +137,11 @@ export interface NotificationServiceDeps {
    * `outsideName`), or null: `ai_changed` says where the AI wrote (「顧客の台帳」). Absent → not said.
    */
   outsideLabelOf?: (companyId: string, pluginId: string) => string | null
+  /**
+   * The labels of a business plugin's company spreadsheets that already hold this version of the record
+   * (services/sheet-copies.ts `writtenAt`): `ai_changed` names them after the outside system. Absent → none named.
+   */
+  sheetsWrittenOf?: (companyId: string, pluginId: string, recordId: string, version: number) => string[]
   /** The limits on receiving a push in force (lib/config.ts `pushLimits`): `push_refused` says them. Absent → no numbers. */
   pushLimits?: () => PushLimitSettings
   /**
@@ -1314,7 +1319,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
             const changed = (ledgerOf(rec.id).find(e => e.version === r.recordVersion)?.changes ?? [])
               .filter(c => c.field !== 'state').map(c => def?.fields[c.field]?.label ?? c.field)
             const place = placeOf(op.pluginId)
-            aiChange = { pluginId: op.pluginId, operationId: op.id, undone: op.undoneBy !== null, changed, ...(place ? { place } : {}) }
+            // Every place it wrote, the outside system first (`place` stays for apps before `places`).
+            const places = [...(place ? [place] : []), ...(deps.sheetsWrittenOf?.(member.companyId, op.pluginId, rec.id, r.recordVersion) ?? [])]
+            aiChange = { pluginId: op.pluginId, operationId: op.id, undone: op.undoneBy !== null, changed, ...(place ? { place } : {}), ...(places.length > 0 ? { places } : {}) }
             if (aiChange.undone) text = `${text}（元に戻しました）`
           }
         }
