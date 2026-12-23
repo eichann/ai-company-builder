@@ -1,7 +1,7 @@
 // The chat's mail card (milestone 4 G8, outbound-mail.md): the person's own
 // actions on a draft, sent with the member's session — never the AI's record
 // token — so the server records them as the person's. Sending exists only here.
-//   outboundMail:get            the draft now
+//   outboundMail:get            the draft now; a PDF made from a document that changed since is made again first (made-pdfs.ts)
 //   outboundMail:recipients     its verified recipients (sources, typed ones included)
 //   outboundMail:update         a new version (the person's edit)
 //   outboundMail:addRecipient   「あなたが入力」 an address
@@ -24,12 +24,13 @@ import os from 'os'
 import path from 'path'
 import { MAIL_LIMITS, looksLikePdf, sanitizeAttachmentName } from '../../../../shared/core/mail'
 import {
-  INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, readAlreadySent,
+  DOCUMENT_CHANGED, DOCUMENT_CHANGED_TEXT, INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, readAlreadySent,
   type MailAttachmentOpenResult, type MailAwaitReply, type MailDraftEdit, type MailReplyInput, type OutboundMailResult,
 } from '../../../shared/outbound-mail'
 import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '../../../../shared/types/outbound-mail'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
+import type { MadePdfs } from './made-pdfs'
 import { safeLog, logCode, type SafeLog, logAnswerCode } from '../../app-log'
 
 export interface OutboundMailDeps {
@@ -44,6 +45,8 @@ export interface OutboundMailDeps {
   /** Where opened files are saved (default: `<os temp>/acb-mail-files`); older ones are cleared. */
   filesDir?: () => string
   now?: () => number
+  /** The PDFs this app made from documents (made-pdfs.ts). */
+  madePdfs?: Pick<MadePdfs, 'mark' | 'refresh' | 'moved'>
 }
 
 /** Opened files older than this are removed the next time a file is opened. */
@@ -60,6 +63,7 @@ type Data = { draft?: OutboundMailView; outcome?: 'sent' | 'unknown'; message?: 
 export function createOutboundMailApi(deps: OutboundMailDeps) {
   const doFetch = deps.fetch ?? fetch
   const log = deps.log ?? safeLog
+  const marked = (companyId: string, draft: OutboundMailView) => deps.madePdfs?.mark(companyId, draft) ?? draft
 
   /**
    * 「開いて確かめる」: the bytes the server will send, fetched with the session, checked (a PDF whose
@@ -149,7 +153,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
     const data = json?.data
     if (res.ok && data && (data.draft || !needsDraft)) {
       return {
-        success: true, draft: data.draft as OutboundMailView,
+        success: true, draft: data.draft ? marked(companyId, data.draft) : data.draft as unknown as OutboundMailView,
         ...(data.outcome ? { outcome: data.outcome } : {}), ...(data.message ? { message: data.message } : {}),
         ...(data.recipient ? { recipient: data.recipient } : {}),
         ...(Array.isArray(data.recipients) ? { recipients: { recipients: data.recipients, unreadable: data.unreadable ?? [] } } : {}),
@@ -161,7 +165,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       success: false, offline: res.status >= 500 && !SAID_BY_SERVER.has(code ?? ''), code,
       error: typeof json?.error === 'string' && (res.status < 500 || SAID_BY_SERVER.has(code ?? '')) ? json.error : `サーバーでエラーが起きました（HTTP ${res.status}）。`,
       ...(json?.needsGoogleConsent === 'mail' ? { needsGoogleConsent: 'mail' as const } : {}),
-      ...(json?.draft ? { draft: json.draft } : {}),
+      ...(json?.draft ? { draft: marked(companyId, json.draft) } : {}),
       ...(code === 'ALREADY_SENT_FOR_SOURCE' ? { alreadySent: readAlreadySent(json?.alreadySent) ?? undefined } : {}),
     }
   }
@@ -169,7 +173,16 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
   const refs = (v: unknown) => v === undefined || (Array.isArray(v) && v.length <= 20 && v.every(r => typeof r === 'string' && REF.test(r)))
 
   return {
-    get: (companyId: string, messageId: string) => request(companyId, messageId, 'GET', ''),
+    async get(companyId: string, messageId: string): Promise<OutboundMailResult> {
+      const read = () => request(companyId, messageId, 'GET', '')
+      const now = await read()
+      if (!now.success || !deps.madePdfs) return now
+      const draft = await deps.madePdfs.refresh(companyId, now.draft, {
+        read, attach: input => request(companyId, messageId, 'POST', '/attachments', input),
+        remove: (sha256, version) => this.removeAttachment(companyId, messageId, sha256, version),
+      })
+      return { ...now, draft: marked(companyId, draft) }
+    },
     recipients: (companyId: string, messageId: string) => request(companyId, messageId, 'GET', '/recipients', undefined, false),
     update(companyId: string, messageId: string, edit: MailDraftEdit, conversationId?: string) {
       if (!edit || typeof edit !== 'object' || !Number.isInteger(edit.expectedVersion) || !refs(edit.toRefs) || !refs(edit.ccRefs)) return Promise.resolve(BAD)
@@ -185,7 +198,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       if (typeof email !== 'string' || email.length > 254 || (name !== undefined && (typeof name !== 'string' || name.length > 100))) return Promise.resolve(BAD)
       return request(companyId, messageId, 'POST', '/recipients', { email, ...(name ? { name } : {}) })
     },
-    send(companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean) {
+    async send(companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null): Promise<OutboundMailResult> {
       if (!isContentHash(hash)) return Promise.resolve(BAD)
       // 「返事を待つ」: a day only (the server checks it is today … 180 days ahead); anything else never leaves.
       if (awaitReply !== undefined && awaitReply !== null && !isAwaitReply(awaitReply)) return Promise.resolve(BAD)
@@ -193,6 +206,10 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       if (attachmentsShown !== undefined && attachmentsShown !== null && !isShownAttachments(attachmentsShown)) return Promise.resolve(BAD)
       // 「それでも送る」: one line of the person's own words (the server checks it again).
       if (resendReason !== undefined && resendReason !== null && !isResendReason(resendReason)) return Promise.resolve(BAD)
+      // Nothing is made here: the card reads the draft again (`get`), which makes the new PDF, and shows it before another press.
+      // `asOfShown`: the files this very card says are as of their time (another card may not have said so).
+      if (asOfShown !== undefined && asOfShown !== null && !isShownAttachments(asOfShown)) return BAD
+      if (attachmentsShown && await deps.madePdfs?.moved(companyId, attachmentsShown, asOfShown ?? [])) return { success: false, offline: false, code: DOCUMENT_CHANGED, error: DOCUMENT_CHANGED_TEXT }
       return request(companyId, messageId, 'POST', '/send', {
         hash, ...(awaitReply ? { awaitReply: { until: awaitReply.until } } : {}), ...(attachmentsShown && attachmentsShown.length > 0 ? { attachmentsShown: [...attachmentsShown] } : {}),
         ...(resendReason ? { resendReason } : {}),
@@ -245,7 +262,7 @@ export function registerOutboundMailIpc(ipc: IpcRegistrar, deps: OutboundMailDep
   ipc.handle('outboundMail:recipients', (_event, companyId, messageId) => api.recipients(companyId, messageId))
   ipc.handle('outboundMail:update', (_event, companyId, messageId, edit, conversationId) => api.update(companyId, messageId, edit, conversationId))
   ipc.handle('outboundMail:addRecipient', (_event, companyId, messageId, email, name) => api.addRecipient(companyId, messageId, email, name))
-  ipc.handle('outboundMail:send', (_event, companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled) => api.send(companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled))
+  ipc.handle('outboundMail:send', (_event, companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown) => api.send(companyId, messageId, hash, awaitReply, attachmentsShown, resendReason, leaveUnfilled, asOfShown))
 
   ipc.handle('outboundMail:openAttachment', (_event, companyId, messageId, sha256) => api.openAttachment(companyId, messageId, sha256))
   ipc.handle('outboundMail:removeAttachment', (_event, companyId, messageId, sha256, expectedVersion) => api.removeAttachment(companyId, messageId, sha256, expectedVersion))

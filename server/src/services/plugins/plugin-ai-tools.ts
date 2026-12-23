@@ -9,7 +9,6 @@ import { effectiveFieldPolicy, effectiveOperationPolicy } from '../../../shared/
 import type { PluginCall, PluginCallRequest, PluginManifest, PluginStep } from '../../../shared/core/plugins'
 import type { PluginAiCall, PluginAiField, PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
 import { RECORD_ID_RE } from '../../../shared/core/records'
-import { claimedAt } from '../../../shared/core/ai-run-machine'
 import { readableRows } from '../readable-row'
 import { recordReader } from '../record-access'
 import type { Member } from '../access'
@@ -17,7 +16,7 @@ import { stepRunMayWrite, type StepRunWrite } from '../../../shared/core/plugin-
 import { notInStep } from '../not-in-step'
 import { ok, type Outcome, type Refusal } from '../outcome'
 import type { PluginEvaluation } from './plugin-evaluation'
-import { boundStepOf, inRunConversation, parsePluginRunStep, stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation, stepOf, type RunStepOf } from '../plugin-operation-checks'
+import { boundStepOf, parsePluginRunStep, runClaimedIn, stepAllowsCall, stepAllowsConnectorRole, stepAllowsOperation, stepOf, type RunStepOf } from '../plugin-operation-checks'
 import type { Clock } from '../../ports/clock'
 import type { PluginServiceDeps } from './plugin-service-common'
 import type { PluginShelf } from './plugin-shelf'
@@ -93,8 +92,7 @@ export function createPluginRunGate(deps: Pick<PluginServiceDeps, 'companyData'>
      * and passes. Asked for every act route (`routes/guards.ts`).
      */
     async runWriteRefusal(member: Member, token: { runId: string | null; conversationId: string }, write: StepRunWrite): Promise<Refusal | null> {
-      const runId = token.runId ?? companyData.forCompany(member.companyId).aiRuns.openOf(member.userId)
-        .find(r => r.conversationId === token.conversationId && claimedAt(r, clock.nowMs()))?.id ?? null
+      const runId = token.runId ?? runClaimedIn(companyData.forCompany(member.companyId), member.userId, token.conversationId, clock.nowMs())
       if (runId === null) return null
       const step = await stepNow(member, { runId, conversationId: null })
       if (step === null) return null
@@ -134,7 +132,7 @@ function aiCallsOf(manifest: Pick<PluginManifest, 'calls'>, step: PluginStep | n
 /** Whether this member's AI passes a call's `who`. Until bound, no call is listed. */
 export type AiCallAccess = (member: Member, pluginId: string, who: string[]) => boolean
 
-export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' | 'usesPlugin'> & { evaluation: Pick<PluginEvaluation, 'evaluate'> }) {
+export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' | 'usesPlugin' | 'clock'> & { evaluation: Pick<PluginEvaluation, 'evaluate'> }) {
   const { companyData, evaluation } = deps
   let callAccess: AiCallAccess = () => false
 
@@ -166,6 +164,7 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
       if (run) bound = parsePluginRunStep(run.step)
       // A core step's run lists a business plugin's reads only (the gate refuses the rest).
       const coreStep = run !== null && bound === null
+      const nobodyThere = !!runId || runClaimedIn(handle, member.userId, conversationId, deps.clock.nowMs()) !== null
       for (const install of handle.plugins.installs()) {
         if (bound && install.pluginId !== bound.pluginId) continue
         const evaluated = await evaluation.evaluate(member.companyId, install)
@@ -175,13 +174,16 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
         if (bound && !step) continue
         // Not theirs to use: nothing that writes is put before their AI unasked. Work handed to them (a run) keeps its own.
         const used = run !== null || (deps.usesPlugin?.(member, install.pluginId) ?? true)
+        // Nobody there (as the write will judge it, `writeWhen`): what is automatic for a person is said as asked for
+        // (prepared) unless the company chose otherwise. A person's consultation of a step is not; a run's turn is.
+        const when = { unattended: nobodyThere }
         const operations: PluginAiOperation[] = []
         for (const [name, op] of Object.entries(manifest.operations)) {
           if (!op.who.includes('ai')) continue
           if (step && !stepAllowsOperation(step, manifest, name)) continue
           if (op.kind !== 'read' && (scope !== 'act' || coreStep || !used)) continue
           if (op.kind === 'create') {
-            const policy = effectiveOperationPolicy(manifest, name, mapping)
+            const policy = effectiveOperationPolicy(manifest, name, mapping, when)
             if (policy !== 'auto' && policy !== 'prior') continue
             const recordType = manifest.objects[op.attachTo ?? op.object]?.recordType
             const def = recordType ? types[recordType] : undefined
@@ -208,7 +210,7 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
             for (const [field, rule] of Object.entries(mapping.objects[op.object]?.fields ?? {})) {
               const f = def.fields[field]
               if (!rule.write || !f) continue
-              const policy = effectiveFieldPolicy({ manifest, types }, mapping, name, field)
+              const policy = effectiveFieldPolicy({ manifest, types }, mapping, name, field, when)
               if (policy !== 'auto' && policy !== 'prior') continue
               fields.push({ name: field, label: f.label, kind: f.kind, ...(f.options ? { options: [...f.options] } : {}), ...(f.optionLabels ? { optionLabels: { ...f.optionLabels } } : {}), policy })
             }
@@ -217,7 +219,7 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
           operations.push({ name, label: op.label, kind: op.kind, recordType, decision: op.decision, fields })
         }
         // An execution run is automatic: no person is there, so no call is listed (the gate refuses them too).
-        const calls = runId || inRunConversation(handle, member.userId, conversationId) ? [] : aiCallsOf(manifest, step, who => callAccess(member, install.pluginId, who))
+        const calls = nobodyThere ? [] : aiCallsOf(manifest, step, who => callAccess(member, install.pluginId, who))
         if (operations.length > 0 || calls.length > 0) out.push({ id: install.pluginId, label: manifest.label, operations, ...(calls.length > 0 ? { calls } : {}) })
       }
       return ok({ plugins: out })

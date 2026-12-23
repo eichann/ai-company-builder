@@ -5,11 +5,12 @@
  * is linked through the current connection, `who`; the policy gates; and the
  * precheck repeated right before every send. Nothing is sent or written here.
  */
+import { claimedAt } from '../../shared/core/ai-run-machine'
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import {
   PLUGIN_ID_RE, asksFirst, effectiveOperationPolicy, notAuto, writeViews,
-  type AcbValue, type FieldPolicy, type WriteValues, type PluginManifest, type PluginOperation, type PluginStep,
+  type AcbValue, type FieldPolicy, type WriteValues, type WriteWhen, type PluginManifest, type PluginOperation, type PluginStep,
 } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { ONTOLOGY_NAME_RE, callOf, reaches } from '../../shared/core/record-types'
@@ -55,14 +56,16 @@ export interface OperationWrite {
  * A create's policy now. A create of a record is never `auto` whatever the
  * declaration or mapping say (checked here too, not only by the parser).
  */
-export function createPolicy(plugin: ActivePlugin, operation: string, op: PluginOperation): FieldPolicy {
-  const p = effectiveOperationPolicy(plugin.manifest, operation, plugin.mapping)
+export function createPolicy(plugin: ActivePlugin, operation: string, op: PluginOperation, when: WriteWhen = {}): FieldPolicy {
+  const p = effectiveOperationPolicy(plugin.manifest, operation, plugin.mapping, when)
   return op.createsRecord && p === 'auto' ? 'prior' : p
 }
 
+
 /** Every field still `auto` under the plugin's mapping now (the precheck before a send); `values()` read at that moment. */
-export const fieldsAuto = (operation: string, fields: string[], values?: () => WriteValues) => (p: ActivePlugin) => {
-  const n = notAuto(p, operation, fields, values?.())
+export const fieldsAuto = (operation: string, fields: string[], values?: () => WriteValues, when: () => WriteWhen = () => ({})) => (p: ActivePlugin) => {
+  // Who writes is judged here, right before the write (a run may have started or ended since the request came in).
+  const n = notAuto(p, operation, fields, values?.(), when())
   return n.prior.length + n.off.length === 0
 }
 
@@ -114,11 +117,14 @@ export function stepAllowsCall(step: Pick<PluginStep, 'tools' | 'start'>, manife
 }
 
 /**
- * The conversation an open execution run of this member works in (`ai_runs.conversation_id`): a token issued
- * for it without `run` is still that run's turn, with no person there. The calls' gate and tool list ask this.
+ * The run claimed now in this conversation (`ai_runs.conversation_id`), or null: a token issued for it without `run` is
+ * still that run's turn, with no person there. A run waiting for a person is not: the person talking in it is there.
+ * The one judgement of "nobody there" from a conversation — the calls' gate and tool list, the field policies
+ * (`writeWhen`) and the records' write gate (`runWriteRefusal`) all ask this.
  */
-export function inRunConversation(handle: Pick<CompanyData, 'aiRuns'>, userId: string, conversationId: string | null | undefined): boolean {
-  return !!conversationId && handle.aiRuns.openOf(userId).some(r => r.conversationId === conversationId)
+export function runClaimedIn(handle: Pick<CompanyData, 'aiRuns'>, userId: string, conversationId: string | null | undefined, nowMs: number): string | null {
+  if (!conversationId) return null
+  return handle.aiRuns.openOf(userId).find(r => r.conversationId === conversationId && claimedAt(r, nowMs))?.id ?? null
 }
 
 /** May a step use a connector role (`mail.send`): declared as is, or the bare role (`mail`) for all its operations. */
@@ -165,8 +171,9 @@ export function boundStepOf(
   return { step, procedure: pin ? JSON.stringify({ step, app: null, plugins: [], pin }) : null }
 }
 
-export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'roleOf' | 'managedFolders' | 'aiStops' | 'writer'>) {
+export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'roleOf' | 'managedFolders' | 'aiStops' | 'writer' | 'clock'>) {
   const { companyData, plugins } = deps
+  const inRun = (member: Member, conversationId: string | null | undefined) => runClaimedIn(companyData.forCompany(member.companyId), member.userId, conversationId, deps.clock.nowMs()) !== null
   let roleHolds: OperationRoleHolds | null = null
   const useRoles = (r: OperationRoleHolds) => { roleHolds = r }
   let runStepOf: RunStepOf | null = null
@@ -307,7 +314,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
    */
   async function callStepRefusal(member: Member, actor: Pick<OperationActor, 'kind' | 'runId' | 'conversationId'>, pluginId: string, call: string) {
     if (actor.kind !== 'ai') return null
-    if (actor.runId || inRunConversation(companyData.forCompany(member.companyId), member.userId, actor.conversationId)) return notInStep()
+    if (actor.runId || inRun(member, actor.conversationId)) return notInStep()
     const bound = await boundStep(member, actor, pluginId)
     if (bound === null) return null
     return bound && stepAllowsCall(bound.step, bound.manifest, call) ? null : notInStep()
@@ -432,7 +439,16 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return judge(asked) ?? judge(readBack)
   }
 
-  return { readable, basisOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
+  /**
+   * Who writes, for the field policies (design 「確かめて1回押す」 §6): an AI with nobody there — its token bound to a run
+   * (`runId`), or a consultation whose conversation is a live run's (the same server-side judgement as the step gate's,
+   * `callStepRefusal`). A person, and the AI of a person's consultation, are there.
+   */
+  function writeWhen(member: Member, actor: Pick<OperationActor, 'kind' | 'runId' | 'conversationId'>): WriteWhen {
+    return { unattended: actor.kind === 'ai' && (!!actor.runId || inRun(member, actor.conversationId)) }
+  }
+
+  return { writeWhen, readable, basisOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
 }
 
 export type OperationChecks = ReturnType<typeof createOperationChecks>

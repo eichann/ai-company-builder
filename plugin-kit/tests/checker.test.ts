@@ -105,6 +105,24 @@ test('step-name: a step whose run name the app would silently skip (over 40 char
   assert.match(long[0].message, /41 文字/)
 })
 
+test('outside-no-approvals: a step the AI runs by itself without approvals is told what it cannot use; a step that uses no operation, nothing', () => {
+  const said = (tools: string, edits: Array<[string | RegExp, string]> = []) =>
+    variant({ 'plugin.yaml': [['    tools: [records]\n', `    tools: ${tools}\n`], ...edits] }).findings.filter(f => f.rule === 'outside-no-approvals')
+  // What else asks depends on the connector and the company: info, never a warning (`check --strict` passes).
+  assert.deepEqual(said('[records, plugin_operations]').map(f => [f.severity, f.where]), [['info', 'plugin.yaml: steps.reflect_meeting']])
+  // An operation that moves money always asks: a warning naming it.
+  const money = said('[records, plugin_operations]', [['    decision: true\n', '    decision: true\n    moves_money: true\n']])
+  assert.deepEqual(money.map(f => f.severity), ['warning'])
+  assert.match(money[0]!.message, /update_deal/)
+  assert.deepEqual(said('[records, plugin_operations, approvals]'), [])
+  // A step that uses no operation (records only), and a person's step: nothing to say.
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'outside-no-approvals'), [])
+  // A step that only reads (the portal care's automatic look-up: calls, no operation): nothing.
+  const care = checkFolder(join(import.meta.dirname, '../../server/tests/fixtures/plugins/sample-portal-care'))
+  assert.ok(care.manifest?.steps.auto_look_up)
+  assert.deepEqual(care.findings.filter(f => f.rule === 'outside-no-approvals'), [])
+})
+
 test('step-records: a step that uses records says what it may do when it runs by itself', () => {
   const say = (step: string) => variant({ 'plugin.yaml': [['    tools: [records]\n', `    tools: [records]\n    ${step}\n`]] }).findings.filter(f => f.rule === 'step-records' && f.where.endsWith('reflect_meeting'))
   // Not said: told, never stopped (a plugin in use says nothing).
@@ -158,6 +176,10 @@ test('ui-app: up to the app\'s own number is told (an older app shows no screen 
   // 1 is the unwritten default: the way out is to leave it out.
   assert.match(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app')[0].message, /消してください/)
   assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${APP_UI_VERSION + 1}`]] }).findings, 'ui-app').length, 1)
+  // From app 3 the maker is told that changing calls come only on a press (a save on blur or a timer is refused).
+  const note = (n: number) => warnings(variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${n}`]] }).findings, 'ui-app')[0].message
+  assert.match(note(3), /押したその場で呼んだ時だけ/)
+  assert.doesNotMatch(note(2), /押したその場/)
 })
 
 /** The sample as a screen of bridge 1 (its 業務の関数 needs bridge 3, so it goes too). */

@@ -14,6 +14,9 @@
  *                       back (no `plugin_operations`, or a `when:` step): ACB and the outside service then disagree (info;
  *                       written-back.ts).
  * - `step-name`         a step whose run name (`<plugin id>__<step>`) is too long (shared/core `stepRunNameProblems`): ACB refuses the version.
+ * - `outside-no-approvals` a step the AI runs by itself, without `approvals`, whose AI may use an operation of the
+ *                       connector: one that moves money always asks, and the run cannot use it (warning); what else
+ *                       asks depends on the connector and the company's mapping (info). A step that uses none: nothing.
  * - `step-records`      a step that uses records but does not say what it may do to them when it runs by itself
  *                       (a notice only); an action it says that the AI of such a run cannot take.
  * - `role-unassigned`   a role the flow uses that nobody in the sample company holds (approvals and turns
@@ -44,7 +47,7 @@
  * - `sample-data`       the sample company itself (unknown people, roles, settings, states).
  */
 import {
-  APP_UI_VERSION, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches,
+  APP_UI_VERSION, PRESS_NEEDS_UI_APP, BRIDGE_OPS, RUN_OPS, TYPE_LAYER_WORDS, carriesPluginId, stepRunNameProblems, aiTurnStates, bridgeVersionOf, roleOfWho, sheetCell, validatePluginPackage, reaches,
   type ActionDef, type PluginManifest, type TypeDefinition,
 } from './contract'
 import { basename, posix } from 'node:path'
@@ -59,6 +62,7 @@ import { writtenBackFindings } from './written-back'
 export type Severity = 'error' | 'warning' | 'info'
 export type RuleId = 'package' | 'dead-end' | 'step-records' | 'not-written-back' | 'ai-turn-no-human' | 'role-unassigned' | 'setting-unread' | 'ui-app' | 'ui-op' | 'ui-network' | 'ui-silent' | 'ui-chat' | 'sample-data' | 'open-create'
   | 'sheet-words' | 'procedure-tool' | 'ui-build' | 'ui-file' | 'step-name' | 'waits-unannounced' | 'prior-on-action' | 'type-rule' | 'unique' | 'left-out-choice'
+  | 'outside-no-approvals'
   /** A problem of the plugin repository's waiver file (waivers.ts). */
   | 'waiver'
 
@@ -237,6 +241,18 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
     // The core's one rule: the server refuses such a version at install, and the app would skip the step.
     for (const said of stepRunNameProblems({ id: manifest.id, steps: { [sname]: null } })) {
       out.push({ rule: 'step-name', severity: 'error', where, message: `${said}。ACB はこの版を入れられません。手順の名前（steps の見出し）を短くしてください` })
+    }
+    // A run with nobody there, without `approvals`: a write automatic for a person is prepared for that person to
+    // check; what always asks is not its to use. The plugin alone knows only money for sure (the rest is the connector's
+    // and the company's mapping's).
+    if (step.start === 'ai_turn' && step.tools.includes('plugin_operations') && !step.tools.includes('approvals')) {
+      const used = Object.entries(manifest.uses?.operations ?? {}).filter(([, u]) => u.who.includes('ai'))
+      const money = used.filter(([, u]) => u.movesMoney).map(([n]) => n)
+      if (money.length > 0) {
+        out.push({ rule: 'outside-no-approvals', severity: 'warning', where, message: `手順「${step.label}」は人がいない回に進みますが、tools に approvals がないので、お金の動く操作（${money.join('、')}）を使えません。使うなら tools に approvals を足してください` })
+      } else if (used.length > 0) {
+        out.push({ rule: 'outside-no-approvals', severity: 'info', where, message: `手順「${step.label}」が人がいない回に書き込むものは、人が確かめて押すまでの準備になります。いつも承認が要る操作（新しく作る・社外の人に届くなど）と、会社の設定で承認が要る欄は、tools に approvals がないこの手順では使えません` })
+      }
     }
     const unsaid = step.tools.includes('records') ? (['actions', 'creates'] as const).filter(k => step[k] === undefined) : []
     if (unsaid.length > 0) {
@@ -505,6 +521,9 @@ export function withoutComments(text: string): string {
     .replace(/(^|[^:'"`\\])\/\/[^\n]*/gm, (m, pre: string) => pre + ' '.repeat(m.length - pre.length))
 }
 
+/** What a screen of `PRESS_NEEDS_UI_APP` on must do, told with its ui-app note (README 「変える操作は、人が押したときだけ」). */
+const PRESS_NOTE = '。また、この画面では、記録を変える操作と開く操作は、人が画面のボタンを押したその場で呼んだ時だけ通ります。開いた時・タイマーで保存する書き方は断られます（NOT_PRESSED）。入力欄を離れた時・ドラッグや選択を変えた時の保存は、通る時と断られる時があるので頼らないでください'
+
 export function uiFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>, pkg: PackageFiles): Finding[] {
   const out: Finding[] = []
   const pluginActionsViaPlugin = new Map<string, boolean>()
@@ -523,7 +542,7 @@ export function uiFindings(manifest: PluginManifest, types: Record<string, TypeD
       : app === 1
         // 1 is what an unwritten app means, but an app from before `ui.app` shows no screen that writes it.
         ? { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: 'ui の app: 1 は書かないのと同じです。書くと、古いアプリの人には画面が出ません。消してください' }
-        : { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: `ui の app: ${app} の画面は、その版を持つ新しいアプリにだけ出ます。古いアプリの人には画面が出ません。使う人全員のアプリが新しくなったことを確かめてください` })
+        : { rule: 'ui-app', severity: 'warning', where: 'plugin.yaml: ui.app', message: `ui の app: ${app} の画面は、その版を持つ新しいアプリにだけ出ます。古いアプリの人には画面が出ません。使う人全員のアプリが新しくなったことを確かめてください${app >= PRESS_NEEDS_UI_APP ? PRESS_NOTE : ''}` })
   }
   const scripts = pkg.files.filter(f => /^ui\/.*\.m?js$/.test(f.path)).map(f => ({ path: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
   const ownNames = new Set(SILENT_PATTERNS.flatMap(p => (p.name && scripts.some(s => !isLibrary(s.path, s.text) && definedForAll(withoutComments(s.text), p.name!)) ? [p.name] : [])))

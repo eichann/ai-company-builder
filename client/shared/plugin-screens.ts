@@ -15,6 +15,8 @@ export interface PluginScreens {
   plugin: PluginPackageRef
   /** The plugin's own name (its declaration's `label`). */
   label: string
+  /** The app part its declaration asks (`ui.app`, 1 when not said), read from the verified package (never from the frame). */
+  uiApp: number
   tab: Shown<NonNullable<PluginUi['tab']>> | null
   peek: PluginUi['peek']
   recordSections: Array<Shown<PluginUi['recordSections'][number]>>

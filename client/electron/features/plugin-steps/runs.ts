@@ -125,7 +125,7 @@ interface Run {
 
 export interface PluginRunsDeps {
   /** One call to the server's door for the screen's plugin (the bridge's relay, with the session). */
-  door: (companyId: string, plugin: Plugin, op: 'runs.start' | 'runs.list', args: Record<string, unknown>) => Promise<PluginBridgeAnswer>
+  door: (companyId: string, plugin: Plugin, op: 'runs.start' | 'runs.list', args: Record<string, unknown>, how?: { pressed?: boolean }) => Promise<PluginBridgeAnswer>
   /** The pinned procedure's text on this PC (features/ai-turns/procedures.ts), or null. */
   readProcedure: (companyId: string, pin: PluginStepProcedurePin, file: string) => Promise<string | null>
   /** Bind the consultation to the step for good (`POST /me/plugin-steps/consultations`), before its first turn. */
@@ -319,7 +319,8 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     return ownRun(companyId, plugin, runId) === run ? run : null
   }
 
-  async function start(companyId: string, plugin: Plugin, a: Record<string, unknown>): Promise<PluginBridgeAnswer> {
+  /** `pressed`: the screen's call came with the person's press; the door asks it of a changing op (`ui.app` 3 on). */
+  async function start(companyId: string, plugin: Plugin, a: Record<string, unknown>, pressed: boolean): Promise<PluginBridgeAnswer> {
     const account = deps.account()
     if (!account) return refused()
     const recordId = a.recordId as string
@@ -339,7 +340,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     runs.set(run.runId, run)
     const forget = (r: PluginBridgeAnswer) => { runs.delete(run.runId); return r }
 
-    const started = await deps.door(companyId, plugin, 'runs.start', { recordId, step, requestId })
+    const started = await deps.door(companyId, plugin, 'runs.start', { recordId, step, requestId }, { pressed })
     if (!started.ok) return forget(started)
     const data = started.data as { step?: { name?: unknown; label?: unknown; procedure?: unknown; connectorRoles?: unknown; deliverableFolder?: unknown }; pin?: unknown } | null
     const pin = parseProcedurePin(data?.pin)
@@ -499,12 +500,12 @@ export function createPluginRuns(deps: PluginRunsDeps) {
 
   return {
     /** A screen's run call (the bridge's run handlers); null for an op that is not one. Its arguments read as the contract says. */
-    handle(companyId: string, plugin: Plugin, op: string, args: unknown): Promise<PluginBridgeAnswer> | null {
+    handle(companyId: string, plugin: Plugin, op: string, args: unknown, pressed = false): Promise<PluginBridgeAnswer> | null {
       if (!isRunOp(op)) return null
       const a = parseRunOpArgs(op, args)
       if (!a) return Promise.resolve(fail(BRIDGE_ERROR.badRequest, 'args'))
       switch (op) {
-        case 'runs.start': return start(companyId, plugin, a)
+        case 'runs.start': return start(companyId, plugin, a, pressed)
         case 'runs.list': return list(companyId, plugin, a)
         case 'runs.events': return events(companyId, plugin, a)
         case 'runs.answer': return answerAsk(companyId, plugin, a)

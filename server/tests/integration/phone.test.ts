@@ -262,6 +262,17 @@ describe('承認は、本人がスマホのページで押す人の操作で、�
     }
   })
 
+  it('対象の記録を読めないお願いは、空のカードにせず、わけと差し戻せることを言う（記録が消えた時はそう言う）', async () => {
+    for (const [gone, why] of [[{}, '対象の記録を今は読めないため、中身を出していません。'], [{ recordGone: true }, '対象の記録が消されたため、中身を出していません。']] as const) {
+      const hidden = { ...APPROVAL, changes: [], contentHidden: true, ...gone }
+      const { ids } = await runPage(path => (path.endsWith('/approvals/ap-1') ? { approval: hidden } : answers(path)))
+      const card = ids.approvals.children[0]
+      await card.all().find(e => e.tag === 'button' && e.textContent === '中身を見て決める')!.click()
+      expect(card.text()).toContain(`${why}差し戻しはできます。`)
+      expect(card.all().some(e => e.tag === 'button' && e.textContent === '差し戻す')).toBe(true)
+    }
+  })
+
   it('OK の理由を見せていないので、OK が要るお願いは断られ、PC の ACB アプリで承認するよう言う（アプリを新しくする話はしない）', async () => {
     const refused = { refused: { error: 'このお願いは、OK が要る理由を確かめてから押すものです。アプリを新しくしてから承認してください。', code: 'OK_NEEDS_APP' } }
     const { ids } = await runPage(path => (path.endsWith('/approve') ? refused : answers(path)))

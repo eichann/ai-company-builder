@@ -8,7 +8,7 @@
 import { z } from 'zod'
 import {
   BROWSER_SKILL_DRAFT_ACTIONS, BROWSER_SKILL_DRAFT_AI_WORDS as W, BROWSER_SKILL_DRAFT_DESCRIPTION, BROWSER_SKILL_DRAFT_TOOL,
-  BROWSER_SKILL_DRAFT_TOOL_LIMITS, browserSkillDraftInput, draftDetailWords, draftsListWords,
+  BROWSER_SKILL_DRAFT_TOOL_LIMITS, browserSkillDraftInput, draftDetailWords, draftsListWords, lastSendProblem,
 } from '../../shared/browser-skill-drafts'
 import type { BrowserSkillDraftDetail, BrowserSkillDraftsList } from '../../../shared/types/browser-skill-drafts'
 import type { DraftsAnswer } from '../features/browser/skill-drafts'
@@ -25,6 +25,7 @@ export const browserSkillDraftSchema = z.object({
   name: z.string().optional().describe('Skill の名前（半角の小文字・数字・-・_、64字まで）。save と remake で使える。'),
   steps: z.string().optional().describe('save のとき：SKILL.md の全文。'),
   declaration: z.string().optional().describe('save のとき：browser.yaml の全文（狭める直しだけ）。'),
+  last_send: z.enum(['person', 'ai']).optional().describe('save で SKILL.md か browser.yaml を直すとき（必須）：最後の送るボタン（［申請する］など）を押す人。ユーザーに聞いた答え："person"＝毎回ご本人、"ai"＝AI も押してよい。答えが無ければ "person"。'),
   recordings: z.array(z.string()).optional().describe('remake のとき：本人の記録の id（br_ で始まる、5つまで、作った順）。'),
 })
 
@@ -83,6 +84,17 @@ export function createBrowserSkillDraftTool(plans: BrowserSkillDraftPlans, compa
               ...(input.name !== undefined ? { name: input.name } : {}),
               ...(input.steps !== undefined ? { steps: input.steps } : {}),
               ...(input.declaration !== undefined ? { declaration: input.declaration } : {}),
+            }
+            // Who presses the last send: asked once among the questions, never assumed (no answer = the person).
+            if (input.steps !== undefined || input.declaration !== undefined) {
+              let declaration = input.declaration
+              if (declaration === undefined && input.lastSend === 'person') {
+                const now = await plans.get(companyId, input.draft)
+                if (now.kind !== 'ok') return refusedWords(now)
+                declaration = now.value.declaration
+              }
+              const problem = lastSendProblem(input.lastSend, declaration ?? '')
+              if (problem) return problem === 'missing' ? W.lastSendMissing : W.lastSendNotPerson
             }
             const a = await plans.save(companyId, input.draft, { expectedVersion: input.version, ...change })
             return a.kind === 'ok' ? `${W.saved(a.value.version)}\n\n${draftDetailWords(a.value)}` : refusedWords(a)

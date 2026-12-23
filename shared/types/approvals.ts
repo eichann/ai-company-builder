@@ -74,7 +74,14 @@ export interface ApprovalView {
   recordId: string | null
   recordTitle: string | null
   changes: ApprovalFieldView[]
-  /** A create: what would be made. */
+  /**
+   * The request's content is left out because the viewer does not read its record now (the card says so; approving is
+   * refused). `recordGone`: because the record is gone. Absent
+   * otherwise and from an older server.
+   */
+  contentHidden?: true
+  recordGone?: true
+  /** A create: what would be made (null too when it is added to a record the viewer does not read now, as `changes` is empty). */
   create: { title: string; fields: Array<{ label: string; shown: string }> } | null
   /** A create of a record, while pending: similar records already in ACB that the viewer may read (design §6-3, plugins.md "Similar records"), so a duplicate is noticed before approving; null otherwise. */
   similar: SimilarRecords | null

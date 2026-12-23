@@ -618,6 +618,107 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
       db.prepare('UPDATE records SET folder = ? WHERE company_id = ? AND id = ?').run(before, CO, deal)
     }
   })
+
+  describe('a request to add something to a record (a 商談の記録): its title, quote and draft reason are shown only to who reads that record now', () => {
+    const TITLE = '架空商事との値引きの相談'
+    const QUOTE = '三月までに決めたいとのこと'
+    const DRAFT = '相談で決まったため'
+    const ask = async (externalId: string) => {
+      const deal = recordOf(externalId)
+      const r = await services.approvals.request({ companyId: CO, userId: 'ap-member', role: 'member' }, { kind: 'human' }, 'sample-sales', deal, 'log_meeting',
+        { title: TITLE, body: '打ち合わせの中身', at: '2026-12-01T10:00:00+09:00', basis: { meetingId: null, quote: QUOTE }, note: DRAFT })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      return { deal, approval: r.value.approval as Json }
+    }
+    /** Every road a member (their app, the phone page: the same routes) and their AI read a request by, as one text; plus the list line. */
+    const roads = async (user: string, id: string) => {
+      const token = await tokenFor(user)
+      const lists = await Promise.all(['to-me', 'mine'].flatMap(scope => [
+        person(user, 'GET', `?scope=${scope}`), call({ token, method: 'GET', path: `/api/records-ai/approvals?scope=${scope}` }),
+      ]))
+      const cards = [await person(user, 'GET', `/${id}`), await call({ token, method: 'GET', path: `/api/records-ai/approvals/${id}` })]
+      for (const r of [...lists, ...cards]) expect(r.status).toBe(200)
+      const others = [
+        await call({ user, method: 'GET', path: `/api/companies/${CO}/records/item/${id}` }),
+        await call({ token, method: 'GET', path: `/api/records-ai/item/${id}/history` }),
+        await call({ user, method: 'GET', path: `/api/companies/${CO}/approval-batches` }),
+      ]
+      const lines = lists.flatMap(r => r.body.data.approvals as Json[]).filter(x => x.id === id)
+      return { card: cards[0].body.data.approval as Json, lines, text: JSON.stringify([lines, cards, others]) }
+    }
+    const seesAll = async (user: string, id: string) => {
+      const { card, lines } = await roads(user, id)
+      expect([card.create?.title, card.basis.quote, card.proposedReason, card.contentHidden], user).toEqual([TITLE, QUOTE, DRAFT, undefined])
+      expect(lines.length, user).toBeGreaterThan(0)
+      for (const l of lines) expect(l.summary, user).toContain(TITLE)
+    }
+    const seesNone = async (user: string, id: string) => {
+      const { card, lines, text } = await roads(user, id)
+      expect(card, user).toMatchObject({ recordId: null, recordTitle: null, changes: [], create: null, basis: { quote: null }, proposedReason: null, contentHidden: true, viewerMayApprove: true })
+      expect(card.recordGone, user).toBeUndefined()
+      // Still in their list — it can be sent back — with what kind of request it is, and no more.
+      expect(lines.length, user).toBeGreaterThan(0)
+      for (const l of lines) expect(l, user).toMatchObject({ operationLabel: '商談の記録を残す', recordTitle: null, summary: '商談の記録を残す：' })
+      for (const words of [TITLE, QUOTE]) expect(text, user).not.toContain(words)
+    }
+
+    const narrowed: Array<{ name: string; blind: string[]; sees: string[]; narrow: (deal: string) => void }> = [
+      { name: 'an owner-only record', blind: ['ap-boss', 'ap-owner', 'ap-admin'], sees: ['ap-member'],
+        narrow: deal => { db.prepare("UPDATE records SET personal_owner = 'ap-member' WHERE company_id = ? AND id = ?").run(CO, deal) } },
+      { name: 'a members-only record', blind: ['ap-boss', 'ap-owner', 'ap-admin'], sees: ['ap-member'],
+        narrow: deal => {
+          db.prepare("UPDATE records SET personal_owner = '@members' WHERE company_id = ? AND id = ?").run(CO, deal)
+          db.prepare("INSERT INTO record_viewers (company_id, record_id, user_id, added_at, added_by) VALUES (?, ?, 'ap-member', ?, 'ap-member')").run(CO, deal, ts())
+        } },
+      { name: 'a record in a folder the department manager does not read', blind: ['ap-boss'], sees: ['ap-member', 'ap-owner'],
+        narrow: deal => {
+          db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('ap-s-attach', ?, '営業部/別', 'folder', ?)`).run(CO, ts())
+          for (const [id, user, read] of [['ap-r-at1', 'ap-boss', 0], ['ap-r-at2', 'ap-member', 1]] as const) {
+            db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, ?, 'ap-s-attach', 'user', ?, ?, ?, ?)`).run(CO, id, user, read, read, ts())
+          }
+          db.prepare("UPDATE records SET folder = '営業部/別' WHERE company_id = ? AND id = ?").run(CO, deal)
+        } },
+    ]
+    for (const c of narrowed) {
+      it(`${c.name}: the card, the list, the AI's tools and the other roads show neither to those who do not read it; approving stays refused, sending back open`, async () => {
+        const { deal, approval } = await ask('1000000002')
+        const was = db.prepare('SELECT folder, personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, deal) as Json
+        try {
+          // While they read the record, whoever may approve sees what would be added.
+          for (const u of [...c.blind, ...c.sees]) await seesAll(u, approval.id)
+          c.narrow(deal)
+          for (const u of c.sees) await seesAll(u, approval.id)
+          for (const u of c.blind) await seesNone(u, approval.id)
+          const refused = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+          expect(refused).toMatchObject({ status: 403, body: { code: 'TARGET_UNREADABLE' } })
+          expect(stateOf(approval.id)).toMatchObject({ state: 'pending' })
+          const back = await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: '中身を確かめられません' })
+          expect(back.status).toBe(200)
+          expect(JSON.stringify(back.body)).not.toContain(TITLE)
+        } finally {
+          db.prepare('UPDATE records SET folder = ?, personal_owner = ? WHERE company_id = ? AND id = ?').run(was.folder, was.personal_owner, CO, deal)
+          db.prepare('DELETE FROM record_viewers WHERE company_id = ? AND record_id = ?').run(CO, deal)
+          await person('ap-member', 'POST', `/${approval.id}/withdraw`)
+        }
+      })
+    }
+
+    it('a record that is gone: its request shows none of its words and says the record is gone, naming nothing of it', async () => {
+      const { deal, approval } = await ask('1000000002')
+      const remove = (at: string | null) => db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(at, CO, deal)
+      const card = async (user: string) => (await person(user, 'GET', `/${approval.id}`)).body.data.approval as Json
+      try {
+        remove(ts())
+        for (const u of ['ap-boss', 'ap-member', 'ap-owner']) {
+          expect(await card(u), u).toMatchObject({ recordId: null, recordTitle: null, changes: [], create: null, basis: { quote: null }, proposedReason: null, contentHidden: true, recordGone: true })
+        }
+        expect((await person('ap-boss', 'GET', '?scope=to-me')).body.data.approvals.find((x: Json) => x.id === approval.id).summary).toBe('商談の記録を残す：')
+      } finally {
+        remove(null)
+        await person('ap-member', 'POST', `/${approval.id}/withdraw`)
+      }
+    })
+  })
 })
 
 describe('the approver loses the record while it is sent (authorization review follow-up)', () => {

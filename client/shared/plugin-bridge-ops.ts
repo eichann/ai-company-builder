@@ -9,6 +9,8 @@
  */
 import { MAX_BRIDGE_ARGS_CHARS, isCompanyPath, isObj, isRecordId } from '../../shared/types/plugin-bridge-args'
 import { ONTOLOGY_NAME_RE } from '../../shared/core/record-types'
+import type { RUN_OPS } from '../../shared/core/run-events'
+import { NOT_PRESSED, PRESS_NEEDS_UI_APP } from '../../shared/types/plugin-bridge'
 import { readConsultEventsArgs } from './screen-events'
 
 /**
@@ -127,11 +129,40 @@ export const BRIDGE_ERROR = {
   offline: 'OFFLINE',
   failed: 'FAILED',
   /** Something only a person starts was asked with nobody pressing, or from a screen not seen (pressed.ts `pressedAndSeen`). */
-  notPressed: 'NOT_PRESSED',
+  notPressed: NOT_PRESSED.code,
 } as const
 
 /** The fixed words of `NOT_PRESSED`: the screen may show them as they are (nothing of the screen's rides on them). */
-export const NOT_PRESSED_TEXT = 'ボタンを押したときだけできます。もう一度押してください。'
+export const NOT_PRESSED_TEXT = NOT_PRESSED.error
+/**
+ * From `PRESS_NEEDS_UI_APP` on, what changes something or takes the person somewhere happens only on their press: the
+ * app marks a call that arrives with a press on the screen they see (`pressed: true`), the server's door refuses a
+ * changing op without it, and the app refuses its own such ops (`appOpNeedsPress`). Older screens work as they did.
+ */
+export { PRESS_NEEDS_UI_APP }
+
+/**
+ * The ops the app answers itself (its own, and a run's held by main) and whether each needs the person's press from
+ * `PRESS_NEEDS_UI_APP` on. Every one is listed (the type asks for each): a new app op is decided here. `runs.start` is
+ * not: the server's door decides it with its other ops, from the op's kind, and the app only carries the mark.
+ * Stopping is never held back: a person can always stop what runs.
+ */
+export const APP_OP_NEEDS_PRESS: Readonly<Record<BridgeLocalOp | Exclude<keyof typeof RUN_OPS, 'runs.start'>, boolean>> = {
+  'ui.open': true,
+  'ui.open_mail': true,
+  'consult.open': true,
+  'ui.confirm': true,
+  'runs.answer': true,
+  'runs.open': true,
+  'runs.stop': false,
+  'runs.list': false,
+  'runs.events': false,
+  'screen.context': false,
+  'consult.events': false,
+  'documents.read': false,
+}
+export const appOpNeedsPress = (op: string): boolean => Object.prototype.hasOwnProperty.call(APP_OP_NEEDS_PRESS, op) && APP_OP_NEEDS_PRESS[op as keyof typeof APP_OP_NEEDS_PRESS]
+
 /** The fixed words where this app (or the demo page) cannot open a record's outside page. */
 export const OUTSIDE_NOT_HERE_TEXT = 'この画面からは、つなぎ先の画面を開けません。'
 

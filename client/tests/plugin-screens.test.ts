@@ -40,7 +40,7 @@ const ALL_FILES = new Set(FILES.map(f => f.path))
 test('a package\'s declaration gives the four slots; anything this app cannot show gives none', () => {
   const s = screensOfPackage(REF, MANIFEST, ALL_FILES)
   assert.deepEqual(s, {
-    plugin: REF, label: '見本の番組企画',
+    plugin: REF, label: '見本の番組企画', uiApp: 1,
     tab: { label: '番組', icon: 'FilmSlate', entry: 'ui/index.html' },
     peek: { implements: 'work', stateGroup: 'mine' },
     recordSections: [{ type: 'program_plan', label: '構成', entry: 'ui/plan.html' }, { type: 'task', label: '番組のメモ', entry: 'ui/plan.html' }],
@@ -48,6 +48,8 @@ test('a package\'s declaration gives the four slots; anything this app cannot sh
   })
   // Contract 3 keeps contract 2's screens.
   assert.deepEqual(screensOfPackage(REF, MANIFEST.replace('contract: 2', 'contract: 3'), ALL_FILES), s)
+  // The part it asks of the app, from the verified declaration: what decides whether its changes need a press.
+  assert.equal(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 4\n  app: 3'), ALL_FILES)?.uiApp, 3)
   // Another package's name or version than the folder it was kept as.
   assert.equal(screensOfPackage({ ...REF, version: '0.2.0' }, MANIFEST, ALL_FILES), null)
   assert.equal(screensOfPackage({ ...REF, id: 'other' }, MANIFEST, ALL_FILES), null)
@@ -75,7 +77,7 @@ test('a place this app cannot show stays, without a frame: a later ui.app, a pla
   const s = screensOfPackage(REF, MANIFEST, ALL_FILES)!
   const without = <P extends { entry: string | null }>(p: P) => ({ ...p, entry: null })
   assert.deepEqual(screensOfPackage(REF, MANIFEST.replace('bridge: 1', `bridge: 1\n  app: ${APP_UI_VERSION + 1}`), ALL_FILES), {
-    ...s, tab: without(s.tab!), recordSections: s.recordSections.map(without), fileActions: s.fileActions.map(without),
+    ...s, uiApp: APP_UI_VERSION + 1, tab: without(s.tab!), recordSections: s.recordSections.map(without), fileActions: s.fileActions.map(without),
   })
   // Only the place that cannot be read is without its frame.
   const outside = screensOfPackage(REF, MANIFEST.replace('entry: ui/index.html', 'entry: steps/x.md'), ALL_FILES)!

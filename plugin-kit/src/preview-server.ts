@@ -97,11 +97,13 @@ const HOST_JS = `(() => {
     const mine = turns = acbTurns.createBridgeTurns()
     port.onmessage = e => {
       const data = e.data
+      // The person's press, asked as the call arrives (the app's pressed.ts): pressed now, in the frame they see.
+      const pressed = navigator.userActivation?.isActive === true && document.activeElement === frame && frame.isConnected && frame.checkVisibility({ visibilityProperty: true, opacityProperty: true })
       // No arguments, written out: the app reads it as none.
       if (data && typeof data === 'object' && data.args === undefined) delete data.args
       // A value with a loop, or too much: answered as the app answers, never left waiting.
       mine.take(data?.op, async () => {
-        const reply = await post('/__kit/bridge', { data }).catch(() => ({ id: data?.id, ok: false, error: { code: 'BAD_REQUEST', message: 'args must be JSON' } }))
+        const reply = await post('/__kit/bridge', { data, pressed }).catch(() => ({ id: data?.id, ok: false, error: { code: 'BAD_REQUEST', message: 'args must be JSON' } }))
         if (reply) ch.port1.postMessage(reply)
         refreshLog()
       }, () => { ch.port1.postMessage({ id: data?.id, ...acbTurns.BRIDGE_BUSY }); post('/__kit/busy', { op: String(data?.op) }).then(refreshLog) })
@@ -195,8 +197,8 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
       }
       if (req.method === 'GET' && url.pathname === '/__kit/log') return json(res, bridge.log)
       if (req.method === 'POST' && url.pathname === '/__kit/bridge') {
-        const b = (await body(req)) as { data?: unknown } | null
-        return json(res, await bridge.onFrameMessage(b?.data))
+        const b = (await body(req)) as { data?: unknown; pressed?: unknown } | null
+        return json(res, await bridge.onFrameMessage(b?.data, b?.pressed === true))
       }
       if (req.method === 'POST' && url.pathname === '/__kit/viewer') {
         const b = (await body(req)) as { userId?: unknown } | null
