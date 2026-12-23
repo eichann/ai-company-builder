@@ -252,6 +252,30 @@ describe('the answer read is the object asked about, read whole', () => {
   })
 })
 
+describe('an answer about another object during the import', () => {
+  const customerOf = (recordId: string) => (db.prepare("SELECT target_id FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer'").all(CO, recordId) as Json[]).map(l => l.target_id)
+
+  it('an object whose own read answers another object is not applied from that answer; the report counts it', async () => {
+    const id = recordOf('1000000007')
+    const before = db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id)
+    fake.faults.answerGetWithOther('deals', '1000000007', '1000000008')
+    const r = await services.pluginImport.run(owner, 'sample-sales')
+    expect(r.value.objects.deal.problems[NOT_READ_WHOLE]).toBe(1)
+    expect(db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id)).toEqual(before)
+  })
+
+  it('a linked object whose read answers another one is not linked as that one', async () => {
+    const deal = recordOf('1000000006')
+    const other = recordOf('1000000001')
+    const sampleCustomer = customerOf(other)[0]
+    expect(sampleCustomer).toBeTruthy()
+    expect(customerOf(deal)).not.toContain(sampleCustomer)
+    fake.faults.answerGetWithOther('companies', '2000000004', '2000000001')
+    await services.pluginImport.run(owner, 'sample-sales')
+    expect(customerOf(deal)).not.toContain(sampleCustomer)
+  })
+})
+
 describe('runs, stops and connections', () => {
   it('one run per company at a time', async () => {
     // The first run is caught at its first request outside (it holds the company's run by then), however

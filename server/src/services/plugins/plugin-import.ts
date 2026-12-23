@@ -228,8 +228,9 @@ export function createPluginImportService(deps: PluginImportDeps) {
         if (!cache.has(key)) {
           const r = await connector.call(companyId, plugin, { endpoint: 'get', object: targetObject, id: externalId, query: wire.getQuery({ properties: propertiesOf(plugin, targetObject) }) }, precheck)
           const item = r.ok ? objectOf(r.body) : null
-          // Written only while the run may still write, asked after the answer's await (`stillWrites`).
-          cache.set(key, item && stillWrites(precheck) === null ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null)?.recordId ?? null : null)
+          // Written only while the run may still write, asked after the answer's await (`stillWrites`), and only as the
+          // object asked for: another one's answer (merged into it) would link this record to that one.
+          cache.set(key, item && item.id === externalId && stillWrites(precheck) === null ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null)?.recordId ?? null : null)
         }
         const recordId = cache.get(key)
         if (recordId) ids.push(recordId)
