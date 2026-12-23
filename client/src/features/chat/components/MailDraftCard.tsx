@@ -45,8 +45,8 @@ function RecipientList({ label, list }: { label: string; list: MailRecipientView
  * The PDFs that go with the mail: each one's name and size, 「開いて確かめる」 (the very bytes that
  * will be sent, opened in the computer's viewer) and, on a draft, 「外す」 (a new version).
  */
-function AttachmentList({ files, busy, onOpen, onRemove }: {
-  files: readonly MailAttachmentView[]; busy: boolean; onOpen: (f: MailAttachmentView) => void; onRemove: ((f: MailAttachmentView) => void) | null
+function AttachmentList({ files, open, busy, onOpen, onRemove }: {
+  files: readonly MailAttachmentView[]; /** Still a draft. */ open: boolean; busy: boolean; onOpen: (f: MailAttachmentView) => void; onRemove: ((f: MailAttachmentView) => void) | null
 }) {
   if (files.length === 0) return null
   return (
@@ -62,6 +62,7 @@ function AttachmentList({ files, busy, onOpen, onRemove }: {
             : <button type="button" className={BUTTON} disabled={busy} aria-label={`${f.name}を${MAIL_WORDS.openAttachment}`} onClick={() => onOpen(f)}>{MAIL_WORDS.openAttachment}</button>}
           {onRemove && <button type="button" className={BUTTON} disabled={busy} aria-label={`${f.name}を${MAIL_WORDS.removeAttachment}`} onClick={() => onRemove(f)}>{MAIL_WORDS.removeAttachment}</button>}
           {f.made && <p className={`w-full text-caption ${f.made.asOf ? 'text-warning-text' : 'text-text-muted'}`}>{MAIL_WORDS.attachmentMade(f.made)}</p>}
+          {open && f.record && <p className={`w-full text-caption ${f.record.changed ? 'text-warning-text' : 'text-text-muted'}`}>{f.record.changed ? MAIL_WORDS.attachmentRecordChanged : MAIL_WORDS.attachmentOfRecord}</p>}
           {f.origin && <p className="w-full text-caption text-text-muted">{MAIL_WORDS.attachmentOrigin[f.origin]}</p>}
         </li>)}
       </ul>
@@ -491,7 +492,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
             </label>
             : undefined} />
           {draft.state === 'draft' && <UnfilledNote left={boxShown ? [...marksLeft(draft.subject), ...marksLeft(body)] : left} reply={boxShown} />}
-          <AttachmentList files={files} busy={busy} onOpen={f => void openFile(f)} onRemove={draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} />
+          <AttachmentList files={files} open={draft.state === 'draft'} busy={busy} onOpen={f => void openFile(f)} onRemove={draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} />
           {step === 'confirm' && files.length > 0 && <p className="mt-1 text-caption font-normal text-gray-600 dark:text-zinc-400">{MAIL_WORDS.attachmentsConfirm}</p>}
         </>
       )}

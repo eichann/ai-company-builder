@@ -13,6 +13,7 @@
  *   GET  /outbound/:messageId/recipients    the draft's candidates (typed ones included)
  *   POST /outbound/:messageId/recipients    「あなたが入力」 an address
  *   POST /outbound/:messageId/attachments   a PDF attached (JSON, the bytes as base64) → a new version
+ *                                           { ask }: a record's document as it is now, to print and attach
  *   DELETE /outbound/:messageId/attachments/:sha256?expectedVersion=N   a file taken off → a new version
  *   GET  /outbound/:messageId/attachments/:sha256   the file's bytes (the person opens what will be sent)
  *   POST /outbound/:messageId/send          「確かめて送る」 { hash, awaitReply?, attachmentsShown?, resendReason?, leaveUnfilled? }
@@ -28,7 +29,7 @@ import { services } from '../composition'
 import { selfReportedProvenance } from '../services/record-engine'
 import { answer } from './respond'
 import { companyMember, serviceBody } from './guards'
-import { attachmentAnswer, attachmentBodyLimit } from './mail-attachments'
+import { attachmentAnswer, attachmentBodyLimit, documentAsk } from './mail-attachments'
 
 export const outboundMailRoute = new Hono()
 const { outboundMail } = services
@@ -72,6 +73,8 @@ outboundMailRoute.post('/outbound/:messageId/recipients', companyMember, service
 outboundMailRoute.post('/outbound/:messageId/attachments', companyMember, attachmentBodyLimit, serviceBody, async (c) => {
   const m = c.var.member
   const body = c.var.body
+  const ask = documentAsk(body)
+  if (ask !== undefined) return answer(c, await outboundMail.askDocument(m, c.req.param('messageId'), ask))
   return answer(c, outboundMail.attach(m, humanWith(body), c.req.param('messageId'), body))
 })
 

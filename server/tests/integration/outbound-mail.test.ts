@@ -981,6 +981,16 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     expect((await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.attachments[0].origin).toBe('private')
   })
 
+  it('a record\'s document is asked for on the same route, by the person or their AI: none there → said so, and the draft is as it was', async () => {
+    const d = await draft()
+    for (const ask of [person('m-sato', 'POST', `/outbound/${d.id}/attachments`, { ask: { recordId: bundleId } }), ai(token, 'POST', `/outbound/${d.id}/attachments`, { ask: { recordId: bundleId } })]) {
+      const r = await ask
+      expect([r.status, r.body.code]).toEqual([404, 'DOCUMENT_NOT_FOUND'])
+    }
+    expect((await person('m-tanaka', 'POST', `/outbound/${d.id}/attachments`, { ask: { recordId: bundleId } })).body.code).toBe('MAIL_NOT_FOUND')
+    expect(versions(d.id)).toBe(1)
+  })
+
   it('a file put in the place of another is one new version, the others and the order as they were — also when the draft is full', async () => {
     const d = await draft()
     const [a, b, c, a2] = ['a', 'b', 'c', 'a2'].map(seed => pdf(1000, seed))

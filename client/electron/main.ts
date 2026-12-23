@@ -123,7 +123,7 @@ import { createAiWriteKeeper } from './features/backups/ai-write-keeper'
 import { createOutboundMailApi, registerOutboundMailIpc } from './features/outbound-mail/ipc'
 import { originOfFile } from './private-origin'
 import { createMadePdfs } from './features/outbound-mail/made-pdfs'
-import { createDocPdf, createDocUnchanged } from './features/doc-frames/pdf'
+import { createDocPdf, createDocUnchanged, createPagePdf } from './features/doc-frames/pdf'
 import type { AppLifecycle } from './features/ports'
 import { createAppGit } from './services/app-git'
 import { createWorkingFolders, withoutWorkingFolders } from './services/working-folders'
@@ -1659,6 +1659,8 @@ const docFrames = createDocFrames({ paths: allowedRoots, notDownloaded: root => 
 const docViewShell = createDocViewShell({ serve: request => docFrames.serve(request) })
 // 「この資料を PDF に」, and a mail draft's PDFs made that way: opening the draft makes a changed document's again.
 const docPdf = createDocPdf({ frames: docFrames, shell: docViewShell })
+// A record's document for a mail: a page the server filled, printed here.
+const pagePdf = createPagePdf({ frames: docFrames, shell: docViewShell, tempDir: () => app.getPath('temp') })
 const madePdfs = createMadePdfs({
   file: () => path.join(userDataDir(), 'made-pdfs.json'),
   docPdf,
@@ -1671,7 +1673,7 @@ const madePdfs = createMadePdfs({
   },
 })
 // The chat's mail card: drafts edited and sent by the person, with the session.
-registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs })
+registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf })
 // Views open in the main window only (the IPC's sender check), so their events go to it.
 const docViews = createDocViews({
   frames: docFrames,
@@ -1737,6 +1739,7 @@ app.whenReady().then(async () => {
       memberId: session.userId,
       docPdf,
       madePdfs,
+      pagePdf,
       skillUses,
       jobRepeatAsks,
       toolApprovals,

@@ -1,7 +1,8 @@
 // The chat's mail card (milestone 4 G8, outbound-mail.md): the person's own
 // actions on a draft, sent with the member's session — never the AI's record
 // token — so the server records them as the person's. Sending exists only here.
-//   outboundMail:get            the draft now; a PDF made from a document that changed since is made again first (made-pdfs.ts)
+//   outboundMail:get            the draft now; a PDF made from a document, or from a record, that changed since is made
+//                               again first (made-pdfs.ts, record-pdfs.ts)
 //   outboundMail:recipients     its verified recipients (sources, typed ones included)
 //   outboundMail:update         a new version (the person's edit)
 //   outboundMail:addRecipient   「あなたが入力」 an address
@@ -30,7 +31,9 @@ import {
 import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '../../../../shared/types/outbound-mail'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
-import type { MadePdfs } from './made-pdfs'
+import type { PdfOfPage } from '../../records/mail-attachments'
+import type { DraftFiles, MadePdfs } from './made-pdfs'
+import { withRecordPdfsNow } from './record-pdfs'
 import { safeLog, logCode, type SafeLog, logAnswerCode } from '../../app-log'
 
 export interface OutboundMailDeps {
@@ -47,6 +50,8 @@ export interface OutboundMailDeps {
   now?: () => number
   /** The PDFs this app made from documents (made-pdfs.ts). */
   madePdfs?: Pick<MadePdfs, 'mark' | 'refresh' | 'moved'>
+  /** The PDF of a record's document (record-pdfs.ts); absent: none is made again here. */
+  pagePdf?: PdfOfPage
 }
 
 /** Opened files older than this are removed the next time a file is opened. */
@@ -58,7 +63,7 @@ const REF = /^r[0-9a-f]{24}$/
 const SAID_BY_SERVER = new Set(['GOOGLE_UNAVAILABLE', 'SLACK_UNAVAILABLE'])
 const BAD: OutboundMailResult = { success: false, offline: false, code: 'BAD_REQUEST', error: '入力が正しくありません。' }
 
-type Data = { draft?: OutboundMailView; outcome?: 'sent' | 'unknown'; message?: string; recipient?: MailRecipientView } & Partial<MailRecipientsView>
+type Data = { draft?: OutboundMailView; outcome?: 'sent' | 'unknown'; message?: string; recipient?: MailRecipientView; page?: unknown } & Partial<MailRecipientsView>
 
 export function createOutboundMailApi(deps: OutboundMailDeps) {
   const doFetch = deps.fetch ?? fetch
@@ -131,8 +136,8 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
     return call(companyId, `/outbound/${messageId}${suffix}`, method, suffix || 'draft', body, needsDraft)
   }
 
-  /** `path` below the company, built here from checked ids only; `label` names it in the log (no id, no content). */
-  async function call(companyId: string, path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', label: string, body?: unknown, needsDraft = true): Promise<OutboundMailResult> {
+  /** `path` below the company, built here from checked ids only; `label` names it in the log (no id, no content). `take`: main's own look at the answer, for what never goes to the renderer. */
+  async function call(companyId: string, path: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', label: string, body?: unknown, needsDraft = true, take?: (data: Data) => void): Promise<OutboundMailResult> {
     if (!COMPANY.test(companyId)) return BAD
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
@@ -152,6 +157,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
     const json = (await res.json().catch(() => null)) as { data?: Data; error?: unknown; code?: unknown; needsGoogleConsent?: unknown; draft?: OutboundMailView; alreadySent?: unknown } | null
     const data = json?.data
     if (res.ok && data && (data.draft || !needsDraft)) {
+      take?.(data)
       return {
         success: true, draft: data.draft ? marked(companyId, data.draft) : data.draft as unknown as OutboundMailView,
         ...(data.outcome ? { outcome: data.outcome } : {}), ...(data.message ? { message: data.message } : {}),
@@ -170,17 +176,26 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
     }
   }
 
+  /** A record's document now (record-pdfs.ts); null when the server gave none. */
+  async function recordDocument(companyId: string, messageId: string, ask: { recordId: string; plugin: string; document: string }): Promise<unknown> {
+    let page: unknown = null
+    await call(companyId, `/outbound/${messageId}/attachments`, 'POST', 'record document', { ask }, true, data => { page = data.page })
+    return page
+  }
+
   const refs = (v: unknown) => v === undefined || (Array.isArray(v) && v.length <= 20 && v.every(r => typeof r === 'string' && REF.test(r)))
 
   return {
     async get(companyId: string, messageId: string): Promise<OutboundMailResult> {
       const read = () => request(companyId, messageId, 'GET', '')
       const now = await read()
-      if (!now.success || !deps.madePdfs) return now
-      const draft = await deps.madePdfs.refresh(companyId, now.draft, {
+      if (!now.success) return now
+      const files: DraftFiles = {
         read, attach: input => request(companyId, messageId, 'POST', '/attachments', input),
         remove: (sha256, version) => this.removeAttachment(companyId, messageId, sha256, version),
-      })
+      }
+      let draft = await deps.madePdfs?.refresh(companyId, now.draft, files) ?? now.draft
+      if (deps.pagePdf) draft = await withRecordPdfsNow(draft, { files, pagePdf: deps.pagePdf, documentNow: ask => recordDocument(companyId, messageId, ask) })
       return { ...now, draft: marked(companyId, draft) }
     },
     recipients: (companyId: string, messageId: string) => request(companyId, messageId, 'GET', '/recipients', undefined, false),

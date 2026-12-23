@@ -45,3 +45,16 @@ test('a document that cannot be made again: the card says from when its PDF is, 
   await expect(page.getByLabel('送った版')).toHaveText(`sha256:${'2'.repeat(64)}`)
   expectNoPageErrors(state)
 })
+
+test('a PDF of a record that changed after the mail was written: the card says so, and sending takes no press more', async ({ page }) => {
+  const state = await openPreview(page, 'mail-made-pdf', { record: '1' })
+  const card = page.getByRole('group', { name: 'メール：提案書のご送付' })
+  await expect(card).toContainText('記録から作った PDF です')
+  await page.evaluate(() => (window as unknown as { answer: () => void }).answer())
+  await expect(card).toContainText('この下書きを書いたあとに記録が変わり、PDF を作り直しました。本文は前に書いたままです。')
+  await send(card)
+  await expect(page.getByLabel('送った版')).toHaveText(`sha256:${'2'.repeat(64)}`)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(card).not.toContainText('記録が変わり')
+  expectNoPageErrors(state)
+})

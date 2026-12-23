@@ -55,8 +55,8 @@ import { SETTLE_PROPOSAL_CARD } from '../../shared/settle-proposals'
 import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import { proposeSettle, SETTLE_PROPOSAL_DESCRIPTOR, SETTLE_PROPOSAL_INSTRUCTIONS, SETTLE_PROPOSAL_SCHEMA } from './settle-proposal-tool'
 import { onceMore, RecordsApiError, type RecordTurnAccess } from './api'
-import { carefulOrigin, type AttachmentOrigin } from '../../../shared/core/mail'
-import type { MailAttachmentRead } from './mail-attachments'
+import { carefulOrigin, sameRecordDocument, type AttachmentOrigin, type AttachmentRecord } from '../../../shared/core/mail'
+import { attachmentOfPage, readRecordDocument, type MailAttachmentRead, type PdfOfPage } from './mail-attachments'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { JOB_PROPOSAL_INSTRUCTIONS, JOB_PROPOSAL_PLACES_TOOL, jobCandidateSummaryForAi, jobProposalRefusalForAi, jobProposalToolSpecs } from './job-proposal-tools'
 import { isJobCandidateId } from '../../../shared/core/job-proposals'
@@ -500,9 +500,14 @@ const mailBasis = z.object({
 const mailId = z.string().regex(/^outbound_message-[0-9a-z]{6,32}$/)
 /** PDFs, and HTML documents as PDFs, on this PC to attach (outbound-mail.md "Attachments"): main reads them, the AI names the paths. */
 const mailAttachments = z.array(z.object({
-  path: z.string().min(1).max(500).describe('会社フォルダの中の PDF か HTML の資料のパス（例「営業部/.personal/提案書/2026-11-06_A社/提案書.html」） / a PDF or HTML document path in the company folder'),
+  path: z.string().min(1).max(500).optional().describe('会社フォルダの中の PDF か HTML の資料のパス（例「営業部/.personal/提案書/2026-11-06_A社/提案書.html」） / a PDF or HTML document path in the company folder'),
+  record: z.string().regex(RECORD_ID_RE).optional().describe('記録から作る資料（見積書など）を付けるとき：もとの記録の id（path の代わり） / the record a document (a quote…) is made from, in place of path'),
+  document: z.string().min(1).max(40).optional().describe('record と一緒に：資料の名前（例「見積書」）。1つしかなければ省ける / with record: which document; leave out when the record has only one'),
 }).strict()).max(3)
-const ATTACHMENTS_SAY = 'attachments は PDF か HTML の資料だけ（3 つまで・合わせて 10 MB まで）。会社フォルダの中のパスで渡す（.personal/ の中も可。Skill が作った提案書など）。HTML はアプリが PDF にして付ける（PDF を作るスクリプトは要らない）。印刷したときの見た目になるので、1枚ずつ切り替えるスライドは、印刷のとき（@media print）全部が順に並ぶページにしておく。あとで HTML が直されたら、メンバーがカードを開いたときに PDF も作り直される。付けても送られない：メンバーがカードで中身を開いて確かめてから送る。'
+/** A record's document that could not be printed: said with the draft, like a refusal of the server. */
+class DocumentNotMade extends Error {}
+type MailAttachmentAsk = z.infer<typeof mailAttachments>[number]
+const ATTACHMENTS_SAY = 'attachments は PDF か HTML の資料だけ（3 つまで・合わせて 10 MB まで）。会社フォルダの中のパスで渡す（.personal/ の中も可。Skill が作った提案書など）。HTML はアプリが PDF にして付ける（PDF を作るスクリプトは要らない）。印刷したときの見た目になるので、1枚ずつ切り替えるスライドは、印刷のとき（@media print）全部が順に並ぶページにしておく。あとで HTML が直されたら、メンバーがカードを開いたときに PDF も作り直される。会社の記録から作る資料（見積書など）は path でなく { record, document } で渡す：金額はサーバーがいまの記録から計算し、アプリが PDF にする（自分で見積書を作ったり金額を書き写したりしない）。記録が変われば PDF も新しくなるが、本文は変わらないので、金額を本文に書いたら合っているか確かめて mail_draft_update で直す。付けても送られない：メンバーがカードで中身を開いて確かめてから送る。'
 
 /**
  * Show an existing draft again, unchanged: a new card with its current state at this point of the
@@ -1244,6 +1249,8 @@ export interface RecordToolsOptions {
    * absent = no company folder, no files can be attached.
    */
   readMailAttachment?: (path: string) => Promise<MailAttachmentRead & { origin?: AttachmentOrigin }>
+  /** Prints a record's document for a mail draft; absent = this app cannot. */
+  pagePdf?: PdfOfPage
   /** Card ids (default: random). */
   newId?: () => string
   now?: () => Date
@@ -1474,17 +1481,30 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     })
   }
 
+  /** A record's document for the draft: filled by the server from the record as it is now, printed here. */
+  async function documentOf(draftId: string, recordId: string, document?: string) {
+    const answer = await access.call('POST', `/outbound/${enc(draftId)}/attachments`, { ask: { recordId, ...(document === undefined ? {} : { document }) } }, signal) as { page?: unknown } | undefined
+    const page = readRecordDocument(answer?.page)
+    if (!page || !options.pagePdf) throw new DocumentNotMade('サーバーの答えを読めませんでした。')
+    const file = await attachmentOfPage(page, options.pagePdf, signal)
+    if ('error' in file) throw new DocumentNotMade(file.error)
+    return file
+  }
+
   /**
    * mail_draft_create / mail_draft_update with `attachments` (outbound-mail.md "Attachments"):
    * every file is read and checked here first (nothing is made when one cannot be attached), then
    * the draft is made or changed, files no longer listed are taken off and new ones uploaded, each
-   * a new version. Nothing is sent; the card shows the files for the member to open.
+   * a new version. A record's document is asked for once there is a draft to put it on. Nothing is sent; the card shows the files for the member to open.
    */
   async function mailWithFiles(spec: RecordToolSpec, input: Record<string, unknown>): Promise<string> {
-    const { attachments, ...rest } = input as { attachments: Array<{ path: string }> } & Record<string, unknown>
-    if (!options.readMailAttachment) return JSON.stringify({ error: 'この相談には会社フォルダがないため、ファイルを付けられません。' })
-    const files: Array<{ name: string; bytes: Uint8Array; sha256: string; origin?: AttachmentOrigin }> = []
+    const { attachments, ...rest } = input as { attachments: MailAttachmentAsk[] } & Record<string, unknown>
+    const files: Array<{ name: string; bytes: Uint8Array; sha256: string; origin?: AttachmentOrigin; record?: AttachmentRecord }> = []
+    if (attachments.some(a => (a.path === undefined) === (a.record === undefined))) return JSON.stringify({ error: 'attachments の1つごとに、path か record の、どちらか1つを渡してください。何も変えていません。' })
+    if (attachments.some(a => a.record !== undefined) && !options.pagePdf) return JSON.stringify({ error: 'ここでは、記録から資料を作れません。何も変えていません。' })
     for (const a of attachments) {
+      if (a.path === undefined) continue
+      if (!options.readMailAttachment) return JSON.stringify({ error: 'この相談には会社フォルダがないため、ファイルを付けられません。' })
       const read = await options.readMailAttachment(a.path)
       if ('error' in read) return JSON.stringify({ error: `${read.error}（${a.path}）何も変えていません。` })
       const twice = files.find(f => f.sha256 === read.sha256)
@@ -1514,7 +1534,10 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     changed()
     let problem: string | null = null
     try {
-      const wanted = new Set(files.map(f => f.sha256))
+      for (const a of attachments) if (a.record !== undefined) files.push(await documentOf(draft.id, a.record, a.document))
+      // A record's document already on the draft: the same one stays, another one takes its place (never both).
+      const madeOf = ({ record }: { record?: AttachmentRecord }) => (record ? (draft?.attachments ?? []).find(a => a.record && sameRecordDocument(a.record, record)) : undefined)
+      const wanted = new Set(files.map(f => madeOf(f)?.sha256 ?? f.sha256))
       if (isUpdate) {
         for (const a of draft.attachments ?? []) {
           if (wanted.has(a.sha256) || !draft) continue
@@ -1524,14 +1547,17 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       }
       for (const f of files) {
         // Already on the draft: skipped — unless retention removed its copy (sent again, the server keeps it again).
+        const old = madeOf(f)
+        if (old && !old.bytesDeleted && old.record?.digest === f.record?.digest) continue
         if (!draft || (draft.attachments ?? []).some(a => a.sha256 === f.sha256 && !a.bytesDeleted && carefulOrigin(a.origin, f.origin) === a.origin)) continue
         const on = await access.call('POST', `/outbound/${enc(draft.id)}/attachments`, {
           expectedVersion: draft.version, name: f.name, contentBase64: Buffer.from(f.bytes).toString('base64'), ...(f.origin ? { origin: f.origin } : {}),
+          ...(f.record ? { record: f.record } : {}), ...(old ? { replaces: old.sha256 } : {}),
         }, signal, { timeoutMs: 120_000 })
         draft = readMailDraft((on as { draft?: unknown } | undefined)?.draft) ?? draft
       }
     } catch (error) {
-      if (!(error instanceof RecordsApiError)) throw error
+      if (!(error instanceof RecordsApiError || error instanceof DocumentNotMade)) throw error
       problem = error.message
     }
     if (!draft) return JSON.stringify({ error: 'サーバーの答えを読めませんでした。' })

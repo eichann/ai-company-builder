@@ -10,9 +10,11 @@
  * No Electron here: the shell prints (`DocPrintPort`).
  */
 import { createHash } from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { blockedWebHost } from '../../../shared/doc-frame'
 import { safeLog, type SafeLog } from '../../app-log'
-import type { DocFrames } from './protocol'
+import type { DocFrames, OpenableDocument } from './protocol'
 
 /** One document at most this long, from opening it to its PDF. */
 export const DOC_PRINT_LIMIT_MS = 30_000
@@ -149,12 +151,41 @@ export function createDocUnchanged(frames: Pick<DocFrames, 'check' | 'readPart'>
   }
 }
 
-export function createDocPdf(deps: { frames: Pick<DocFrames, 'check' | 'grant' | 'revoke'>; shell: DocPrintPort; log?: Pick<SafeLog, 'warn'> }) {
-  const log = deps.log ?? safeLog
+export interface DocPrintDeps { frames: Pick<DocFrames, 'grant' | 'revoke'>; shell: DocPrintPort; log?: Pick<SafeLog, 'warn'> }
+
+export function createDocPdf(deps: DocPrintDeps & { frames: Pick<DocFrames, 'check'> }) {
+  const print = printerOf(deps)
   /** The PDF of the document at `filePath` (absolute, in a company folder), named after it, or why there is none. */
   return async function docPdf(filePath: string, signal?: AbortSignal): Promise<DocPdf> {
     const checked = await deps.frames.check(filePath)
-    if (!checked.ok) return { ok: false, message: checked.message }
+    return checked.ok ? print(checked.doc, signal) : { ok: false, message: checked.message }
+  }
+}
+
+/**
+ * The PDF of a page that is no file of a company folder (a document filled from a record): written alone into a folder of
+ * its own under `tempDir` while it is printed, and taken away after. Printed as any document, with no script.
+ */
+export function createPagePdf(deps: DocPrintDeps & { tempDir: () => string }) {
+  const print = printerOf(deps)
+  return async function pagePdf(html: string, signal?: AbortSignal): Promise<DocPdf> {
+    let folder: string | null = null
+    try {
+      folder = await fs.realpath(await fs.mkdtemp(path.join(deps.tempDir(), 'acb-page-')))
+      await fs.writeFile(path.join(folder, 'page.html'), html, { mode: 0o600 })
+      return await print({ root: folder, folder, realFolder: folder, name: 'page.html', noScripts: true }, signal)
+    } catch {
+      return { ok: false, message: WHY_WORDS.failed }
+    } finally {
+      if (folder) await fs.rm(folder, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+}
+export type PagePdf = ReturnType<typeof createPagePdf>
+
+function printerOf(deps: DocPrintDeps) {
+  const log = deps.log ?? safeLog
+  return async (doc: OpenableDocument, signal?: AbortSignal): Promise<DocPdf> => {
     let ownerId: number | null = null
     let printed: DocPrintOutcome
     const parts = new Map<string, string>()
@@ -166,7 +197,7 @@ export function createDocPdf(deps: { frames: Pick<DocFrames, 'check' | 'grant' |
     try {
       printed = await deps.shell.print(id => {
         ownerId = id
-        return deps.frames.grant({ ...checked.doc, onServed }, id)
+        return deps.frames.grant({ ...doc, onServed }, id)
       }, DOC_PRINT_LIMIT_MS, signal)
     } catch {
       printed = { ok: false, why: 'failed' }
@@ -179,6 +210,6 @@ export function createDocPdf(deps: { frames: Pick<DocFrames, 'check' | 'grant' |
     }
     const lacks = lacking(printed)
     if (lacks) return { ok: false, message: lacks }
-    return { ok: true, name: checked.doc.name.replace(/\.html?$/i, '.pdf'), bytes: printed.bytes, parts: Object.fromEntries(parts) }
+    return { ok: true, name: doc.name.replace(/\.html?$/i, '.pdf'), bytes: printed.bytes, parts: Object.fromEntries(parts) }
   }
 }
