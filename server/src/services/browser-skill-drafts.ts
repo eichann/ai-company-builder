@@ -25,6 +25,7 @@
 import type { BrowserRecordingContent } from '../../shared/core/browser-recording'
 import { browserSkillDraftCoveredProblem, browserSkillDraftFrom, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
 import { parseBrowserSkillDeclaration } from '../../shared/core/browser-skill'
+import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { isValidSkillName } from '../../shared/core/names'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import type {
@@ -68,7 +69,7 @@ export const BROWSER_SKILL_DRAFT_SERVER_WORDS = Object.freeze({
   changed: '下書きが、ほかの所で直されました。読み直してから、もう一度直してください。',
   badName: `名前は、半角の小文字・数字・「-」「_」で、${L.name}字までにしてください（先頭は小文字か数字）。`,
   nameTaken: '同じ名前の下書きが、もうあります。別の名前にしてください。',
-  stepsTooLarge: '手順書（SKILL.md）が長すぎます（32KB まで）。',
+  stepsTooLarge: '手順書（SKILL.md）が長すぎます。AI が会社の手順としてそのまま読める長さ（約2万字）までにしてください。',
   badDeclaration: 'browser.yaml の形が決まりに合っていません。',
   wider: 'browser.yaml は、記録から作った範囲より広げられません（狭める直しだけができます）。',
   nothing: '直すもの（name・declaration・steps のどれか）がありません。',
@@ -84,6 +85,14 @@ const HASH_RE = /^sha256:[0-9a-f]{64}$/
 const iso = (ms: number) => new Date(ms).toISOString()
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length
+
+/**
+ * Steps too large to be a company Skill's: over the stored limit, or longer than the operator is ever handed — the one rule of
+ * `browserSkillStepsText` (shared/core/browser-skill-steps.ts), read over `SKILL.md` alone as the company Skill made from a
+ * draft holds it. A draft that could be saved but never run (its steps refused whole at every start) is refused here instead.
+ */
+const stepsTooLarge = (steps: string): boolean =>
+  utf8Bytes(steps) > L.stepsBytes || browserSkillStepsText([{ name: 'SKILL.md', text: steps }]).kind === 'too-large'
 
 /** A draft's name: the Skill name rule, short. */
 export const isDraftName = (v: unknown): v is string => typeof v === 'string' && v.length <= L.name && isValidSkillName(v)
@@ -242,7 +251,7 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
       if (body.name === undefined && body.declaration === undefined && body.steps === undefined) return refuse('bad-request', W.nothing, { code: 'BROWSER_SKILL_DRAFT_BAD' })
       if (body.name !== undefined && !isDraftName(body.name)) return refuse('bad-request', W.badName, { code: 'BROWSER_SKILL_DRAFT_BAD_NAME' })
       if (body.steps !== undefined && typeof body.steps !== 'string') return bad()
-      if (typeof body.steps === 'string' && utf8Bytes(body.steps) > L.stepsBytes) return refuse('bad-request', W.stepsTooLarge, { code: 'BROWSER_SKILL_DRAFT_TOO_LARGE' })
+      if (typeof body.steps === 'string' && stepsTooLarge(body.steps)) return refuse('bad-request', W.stepsTooLarge, { code: 'BROWSER_SKILL_DRAFT_TOO_LARGE' })
       if (body.declaration !== undefined) {
         if (typeof body.declaration !== 'string') return bad()
         const parsed = parseBrowserSkillDeclaration(body.declaration)

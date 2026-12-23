@@ -14,6 +14,7 @@
  * compare-and-set on the version; 10 drafts per person; 30 days after the last change.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
+import { BROWSER_SKILL_STEPS_LIMITS } from '../../../shared/core/browser-skill-steps'
 import Database from 'better-sqlite3'
 import { randomBytes } from 'crypto'
 import { initDatabase } from '../../src/db'
@@ -368,7 +369,10 @@ describe('changes: the version, the name, the size', () => {
       expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, name })), name).toBe('BROWSER_SKILL_DRAFT_BAD_NAME')
     }
     expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, steps: 'あ'.repeat(11_000) }))).toBe('BROWSER_SKILL_DRAFT_TOO_LARGE')
-    expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, steps: 'x'.repeat(32 * 1024) }))).toBe('ok')
+    // Never longer than the operator is handed (browserSkillStepsText): a draft that could never run is refused when saved.
+    const most = BROWSER_SKILL_STEPS_LIMITS.chars - '# SKILL.md\n'.length
+    expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, steps: 'x'.repeat(most + 1) }))).toBe('BROWSER_SKILL_DRAFT_TOO_LARGE')
+    expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, steps: 'x'.repeat(most) }))).toBe('ok')
     expect(code(drafts.save(alice, e.id, { expectedVersion: 'sha256:x' }))).toBe('BROWSER_SKILL_DRAFT_BAD')
     expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, other: 1 }))).toBe('BROWSER_SKILL_DRAFT_BAD')
     expect(code(drafts.save(alice, e.id, { expectedVersion: value(drafts.get(alice, e.id)).version }))).toBe('BROWSER_SKILL_DRAFT_BAD')
