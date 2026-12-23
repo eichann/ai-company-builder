@@ -355,6 +355,17 @@ describe('a change never widens (I2, I6)', () => {
     expect(code(drafts.save(alice, d.id, { expectedVersion: saved.version, steps: '# 手順' }))).toBe('ok')
   })
 
+  it('添付: a form sent with a file is drafted with that field in its body; the save that waits for the person\'s press and moves it to `files` is taken', () => {
+    const d = draftOf(alice, recording([
+      { id: 1, kind: 'page', address: '/apply' },
+      send(2, 'POST', '/api/apply', { status: 201, fields: [{ name: 'title', value: '値1', from: null }, { name: 'contract', value: 'file', from: null }] }),
+    ]))
+    expect(d.declaration).toContain('body: ["contract", "title"]')
+    const asked = d.declaration.replace('body: ["contract", "title"] }', 'body: ["title"], show: { title: 件名 }, files: { contract: 契約書 }, confirm: person }')
+    expect(asked).not.toBe(d.declaration)
+    expect(value(drafts.save(alice, d.id, { expectedVersion: d.version, declaration: asked })).declaration).toBe(asked)
+  })
+
   it('the base never changes (trigger), nor the author, domain or recordings', () => {
     const d = draftOf(alice)
     for (const set of ["base_declaration = 'x'", "base_notes = '{}'", "user_id = 'u-bob'", "domain = 'x.test'", "recording_ids = '[]'"]) {
