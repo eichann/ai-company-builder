@@ -47,6 +47,9 @@ export async function playDemo(html: string): Promise<string[]> {
       if (next.ended) {
         // A screen called an op on none of the lists (the app and the server would refuse it): not a demo to show.
         const unknown = await page.evaluate(() => document.documentElement.dataset.acbDemoUnknownOps ?? '')
+        // It read far more at once than the app holds in turn: there, part of the screen would stay empty.
+        const busy = await page.evaluate(() => document.documentElement.dataset.acbDemoBusy === 'true')
+        if (!unknown && busy) return ['画面が、一度に多く読みすぎて、一部を断られています。見えている分だけを読むように直してください（一覧は records.query の1回で、1件ごとの読みは開いた時に）']
         return unknown ? [`画面が、ACB に無い操作を呼んでいます（${unknown.split(' ').join('・')}）。使えるのは acb-kit reference screen の一覧の操作だけです。無い操作が要るなら、本体への提案（proposals/）を書きます`] : []
       }
       if (next.state === 'ng' && next.count === open.count) return wrong(next)

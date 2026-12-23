@@ -237,6 +237,11 @@ export const BROWSER_WRITE_CARD_WORDS = {
   readHeading: 'アプリがサイトから読み取った情報（相談の AI には渡していません）',
   /** A write run's card: values the operator AI read on the page during its preview — read by an AI, never machine-checked. */
   previewValues: '下見で読んだ大事な値（ブラウザ操作の係の AI がページから読んだ値です。相談の AI には渡していません。機械で確かめた値ではありません）',
+  /** A write run's card: the member's own values the work may type (as they gave them, whole). */
+  ownValues: 'あなたが渡した値',
+  /** A preview value the operator gave as one of the member's own values (by its number): which one, never the number. */
+  ownValueRef: (label: string) => `あなたが渡した値「${label}」`,
+  ownValueLength: (chars: number) => `${chars.toLocaleString('ja-JP')} 字・押すと全文`,
   entrust: '任せる',
   cancel: 'やめる',
   entrusting: '書いています…',
@@ -325,6 +330,11 @@ export interface BrowserWriteView {
   /** A run of the member's own draft that stopped where the draft can be mended, nothing written: the AI's fix is one press. */
   fixDraft?: true
   /**
+   * A write run's own values the member gave (each label and the value whole, line breaks kept; the person's card only):
+   * the card lists each with its length and opens to the full text (review of #1651). Absent: none given.
+   */
+  mine?: Array<{ label: string; value: string }>
+  /**
    * A write outside the run's promise waiting for the person's ［書いてよい］／［書かない］ (agent-browser.md "The run's promise"):
    * its line and what is outside the promise, in plain words (the person's card only); absent: none waiting.
    */
@@ -381,7 +391,11 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const screen = next && x.screen !== undefined ? readBrowserStopScreen(x.screen) : null
   // A question about the promise only in its exact shape (else left off: the write then waits until the card's time).
   const a = x.ask as Record<string, unknown> | undefined
-  const ask = a && typeof a === 'object' && Object.keys(a).length === 2 && isStrMax(a.line, 300) && strList(a.items, 50) ? { line: a.line, items: [...a.items] } : null
+  // Each item may hold a value as long as the held body allows (a text area's long text): never cut, never dropped for its length.
+  const askItems = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 50 && v.every(i => isStrMax(i, 1024 * 1024))
+  const ask = a && typeof a === 'object' && Object.keys(a).length === 2 && isStrMax(a.line, 300) && askItems(a.items) ? { line: a.line, items: [...a.items] } : null
+  // The member's own values only in their exact shape (else left off; the card still shows).
+  const mine = readMine(x.mine)
   // The person's press (a write sent from ACB) only in its exact shape (else left off: nothing can be pressed, the write
   // waits until the card's time and is not sent). Without this the card never shows its ［申請する］.
   const press = readPress(x.press)
@@ -390,10 +404,21 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
     title: x.title, siteLabel: x.siteLabel, phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
-    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}),
+    ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}),
   }
 }
 
+/** The member's own values as main sends them: at most 16, a label ≤ 200 and a value ≤ 10,000 characters each. */
+function readMine(v: unknown): NonNullable<BrowserWriteView['mine']> | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > 16) return null
+  const out: Array<{ label: string; value: string }> = []
+  for (const raw of v) {
+    const i = raw as Record<string, unknown>
+    if (!i || typeof i !== 'object' || !isStrMax(i.label, 200) || !isStrMax(i.value, 10_000)) return null
+    out.push({ label: i.label, value: i.value })
+  }
+  return out
+}
 
 /** A write card's press as main sends it: its registration's number, the write's line, the verb and the rows as sent. */
 function readPress(v: unknown): NonNullable<BrowserWriteView['press']> | null {

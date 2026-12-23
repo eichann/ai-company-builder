@@ -169,14 +169,6 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
     }
   }
 
-  /**
-   * Why a draft runs no more, from what an admin decided (review of #1652, owner decision 2026-12-23), judged per recording
-   * of the author's own: for each recording the draft holds, the last of the decisions on any draft that held it — an
-   * approval, a decline, or the take-back of the company Skill an approval made — must not be a decline or a take-back.
-   * So a declined recording stops every draft holding it, mixed with others or not, until a draft holding it is approved;
-   * an approval of a draft without it never frees it. How the draft was made (remade, deleted and made again) plays no
-   * part. A request asked again but not decided yet changes nothing. Recordings nobody decided on: null.
-   */
   /** The draft's declaration (text) is no wider than an approved one; unreadable either way counts as not within. */
   const withinApproved = (draft: string, approved: string | undefined): boolean => {
     const d = parseBrowserSkillDeclaration(draft)
@@ -184,6 +176,15 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
     return d.ok && a !== null && a.ok && browserSkillDraftCoveredProblem(d.declaration, a.declaration) === null
   }
 
+  /**
+   * Why a draft runs no more, from what an admin decided (review of #1652, owner decision 2026-12-23), judged per recording
+   * of the author's own: for each recording the draft holds, the last of the decisions on any draft that held it — an
+   * approval, a decline, or the take-back of the company Skill an approval made — must not be a decline or a take-back.
+   * So a declined recording stops every draft holding it, mixed with others or not, until a draft holding it is approved;
+   * an approval of a draft without it never frees it, and after a decline or take-back an approval frees it only for a
+   * draft within what was approved (`withinApproved`). How the draft was made (remade, deleted and made again) plays no
+   * part. A request asked again but not decided yet changes nothing. Recordings nobody decided on: null.
+   */
   function decidedAgainst(member: Member, r: BrowserSkillDraftRow): Refusal | null {
     const data = deps.companyData.forCompany(member.companyId)
     const mine = JSON.parse(r.recordingIds) as string[]

@@ -4,7 +4,7 @@
  * Contract: shared/types/plugin-bridge.ts; rules: the operations' one door (services/operations/door.ts).
  * An entrance only calls the door (tests/unit/door-paths.test.ts).
  *
- *   POST /plugin-bridge   { pluginId, version, op, args }   any member, with their session
+ *   POST /plugin-bridge   { pluginId, version, op, args, pressed? }   any member, with their session
  *
  * The app's main process calls it for the frame (which has no network). Every
  * call runs as the member; the bridge refuses with one answer (403
@@ -28,6 +28,8 @@ const BridgeCall = z.object({
   // Their shape is the door's to tell (UNKNOWN_OP, BAD_REQUEST).
   op: z.string(),
   args: z.unknown().optional(),
+  // The app saw a person press inside the screen (shared/types/plugin-bridge.ts `PluginBridgeRequest.pressed`).
+  pressed: z.literal(true).optional(),
 }).strict()
 
 const callLimit = bodyLimit({ maxSize: MAX_BRIDGE_REQUEST_BYTES, onError: c => c.json(bridgeArgsRefusal({ kind: 'size' }).body, 413) })
