@@ -15,6 +15,8 @@ describe('a receipt in a Skill declaration', () => {
       { label: '受付番号', number: '(.*)' },
       { label: '受付番号', number: 'R {n}' },
       { label: '受付番号', number: `R-${'{n}'.repeat(14)}` },
+      { label: '受付番号', number: '{n}{n}' }, // where one ends would be a guess (and slow to find)
+      { label: '受付番号', number: 'R-{n}A' },
       { label: '', number: '{n}' },
       { label: '受付番号', number: '{n}', extra: 1 },
       '受付番号',
@@ -39,6 +41,15 @@ describe('finding the receipt in the site\'s answer', () => {
     expect(browserReceiptIn(R, 'XR-0001 R-0001A R-abc')).toBeNull()
     expect(browserReceiptIn(R, '申請しました')).toBeNull()
     expect(browserReceiptIn(R, `R-${'9'.repeat(13)}`)).toBeNull()
+  })
+  it('a long answer of digits is read in linear time (an allowed shape cannot backtrack)', () => {
+    const many: BrowserSkillReceipt = { label: '番号', number: '{n}-{n}-{n}-{n}-{n}-{n}-{n}' }
+    expect(isBrowserSkillReceipt(many)).toBe(true)
+    const started = Date.now()
+    expect(browserReceiptIn(many, '1'.repeat(200_000))).toBeNull()
+    expect(browserReceiptIn({ label: '番号', number: '{x}' }, 'a'.repeat(200_000))).toBeNull()
+    expect(Date.now() - started).toBeLessThan(1_000)
+    expect(browserReceiptIn({ label: '番号', number: 'R-{n}-{x}' }, '番号 R-12-ab9')).toBe('R-12-ab9')
   })
   it('only a well-formed receipt is ever used to read', () => {
     expect(isBrowserSkillReceipt({ label: '番号', number: '.*' })).toBe(false)

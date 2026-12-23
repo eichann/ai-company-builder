@@ -274,7 +274,7 @@ export const BROWSER_SKILL_PROBLEM_WORDS: Readonly<Record<BrowserSkillProblem, s
   'bad-button': '書き込み先の button（人が押すボタンの言葉）は、confirm: person の書き込み先にだけ、8文字までの1行で書けます（例: 注文する）。',
   'bad-money': '書き込み先の money（金額として「1,200 円」と見せる項目）は、confirm: person の書き込み先にだけ、bind か show にある項目の名前を並べて書けます。',
   'bad-files': '書き込み先の files（添付するファイルの欄）は、confirm: person の書き込み先にだけ、「欄の名前: 見出し（40文字まで）」を 4 個まで書けます。決まった項目・body・bind・show の項目、ログインや合言葉にかかわる名前は書けません。',
-  'bad-receipt': '書き込み先の receipt（サイトが答える受付番号など）は、body を書いた書き込み先にだけ、「label: 見出し（20文字まで）」と「number: 番号の形」を書いてください。番号の形は英数字・_・- と、{n}（数字）か {x}（英数字）を1つ以上つないだもの（40文字まで。例: R-{n}）です。',
+  'bad-receipt': '書き込み先の receipt（サイトが答える受付番号など）は、body を書いた書き込み先にだけ、「label: 見出し（20文字まで）」と「number: 番号の形」を書いてください。番号の形は英数字・_・- と、{n}（数字）か {x}（英数字）を1つ以上つないだもの（40文字まで。例: R-{n}）で、{n}・{x} のすぐ後ろは - か _ か終わりにしてください。',
   'confirm-overlap': 'ACB で人が押してから送る書き込み先（confirm: person）と、押さずに送る書き込み先が、同じところに書ける形になっています。どちらか一方にしてください。',
   'duplicate-write': '同じ書き込み先が2回書かれています。',
   'bad-write-id': '書き込み先の名前（id）は、英小文字で始まる英小文字・数字・ハイフン（32文字まで）で、ほかと重ならないようにしてください。',
@@ -513,6 +513,9 @@ function receiptOf(v: unknown): BrowserSkillReceipt | null {
   if (!isCleanLabel(v.label, BROWSER_SKILL_LIMITS.receiptLabel)) return null
   const n = v.number
   if (typeof n !== 'string' || n.length > BROWSER_SKILL_LIMITS.receiptNumber || !RECEIPT_NUMBER_RE.test(n) || !/\{[nx]\}/.test(n)) return null
+  // A placeholder ends the shape or is followed by - or _ (never a letter, a digit or another placeholder): where each one
+  // ends is then fixed by the next character, so finding it in a long answer takes linear time (Codex review: no backtracking).
+  if (/\{[nx]\}(?![-_]|$)/.test(n)) return null
   return Object.freeze({ label: v.label, number: n })
 }
 
