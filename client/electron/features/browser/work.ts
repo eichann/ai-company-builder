@@ -1103,6 +1103,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         },
         promise: () => writerPromise,
         press: () => writerPress,
+        // "Sent" rests on what the site shows (browser-after-send.ts): a page answer is judged once the page settled.
+        ...(win?.afterSendProbe && win.settled ? { afterSend: { probe: () => win.afterSendProbe!(), settled: () => win.settled!(cut.signal) } } : {}),
         // The files this run put into the page, by field: a write carrying one is built from these copies.
         ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
         // 事前テスト: the first fitting write goes to the server's judgment instead of a permit; the work ends with it.
@@ -1190,7 +1192,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // None of the run's writes reached the site (the operator ended before the send): said as it is (trial 12/23).
       const business = workBusinessOf(doneRecords.length, reads, records.filter(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused').length)
       // A held write refused as outside the frames is why the operator then stopped: said first (incident 2026-11-27).
-      const end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' }
+      const end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown')
+        ? (records.some(r => r.outcome === 'unknown' && r.why === 'page-unclear') ? { kind: 'unknown', page: true } : { kind: 'unknown' })
         : worked.kind === 'refused' ? { kind: 'stopped', why: worked.why }
           // The work stopped at the lost answer; the read-back found that write landed.
           : landed && worked.kind === 'end' && worked.end.kind === 'unknown' ? { kind: 'stopped', why: 'read-back' }

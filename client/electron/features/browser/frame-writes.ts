@@ -26,6 +26,7 @@
 // write that left without an answer is `unknown`, the run sends nothing more (`locked`), and nothing here resends — the
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
+import { isPageAnswer, judgeAfterSend, readAfterSendProbe } from '../../../shared/browser-after-send'
 import {
   BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workRefusedWriteLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
@@ -175,6 +176,13 @@ export interface FrameWriterDeps {
   trial?: (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: 'other-account' }) => Promise<void>
   now?: () => number
   monoMs?: () => number
+  /**
+   * "Sent" rests on what the site shows (browser-after-send.ts): the page's probe, and its settling after the site's
+   * answer reached it. With these, a write the site answered with a page (2xx HTML) is reported only once that page is
+   * judged — the page gets its answer first — and as `unknown` (`page-unclear`) when it still shows the form as entered
+   * or an error. Absent: the answer's number alone decides, as before.
+   */
+  afterSend?: { probe(): Promise<unknown>; settled(): Promise<void> }
 }
 
 const PERMIT_MAX_MS = 5000
@@ -222,7 +230,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
 
   /** One held write from the moment it is held until its outcome is kept (once: `abandon` may keep it first). */
   /** `write` / `permittedAt`: its permit once given, so a write given up as unknown can still be answered about on the card. */
-  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; asking: boolean }
+  /** `judged`: a page answer's judgment, still running after the page got the answer (the next write waits for it). */
+  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; asking: boolean; judged?: Promise<void> }
   type Kept = Omit<FrameWriteRecord, 'frame' | 'afterAction' | 'why'> & { why?: WorkWriteWhy }
   const pending = new Set<Held>()
   /** Every write held in this run (a write that came and went between two looks still counts). */
@@ -408,6 +417,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const promised = promise && frame.bind ? Object.fromEntries(Object.keys(frame.bind).map(k => [k, (shape.fields.get(k) ?? [''])[0]])) : null
     if (deps.readBefore) await deps.readBefore(shape.path).catch(() => {})
     if (await otherAccount()) return fail
+    // The page as it stands before the send (its fields, as digests): what the page after it is compared with.
+    const pageBefore = deps.afterSend ? readAfterSendProbe(await deps.afterSend.probe().catch(() => null)) : null
     let permit: BrowserFramePermit | null = null
     let askedMono = 0
     let askedWall = 0
@@ -483,28 +494,51 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // with the run's promise (a server that keeps ids of every frame), what any done write made: a target this run made. An
     // id the request itself carried (a body value or a path segment: an upsert, an id the caller chose) is not one the site
     // minted for this run — never reported (independent review).
-    const named = kind === 'done' && (makers.has(frame.frame) || promise) ? createdIdOf(answer.body) : null
-    const createdNow = named !== null && !sentCarries(shape, named) ? named : undefined
-    // The site's error proves nothing was saved only when the write's own address, read right before it, reads the same now.
-    const refusal = kind === 'refused'
-      ? ((await deps.readAgain?.(shape.path, sentBodyWhole(shape) ? sentFields(shape) : null).catch(() => null)) === 'unchanged' ? 'unchanged' as const : 'unconfirmed' as const)
-      : undefined
-    const recorded = await report(write, kind, kind === 'unknown' ? 'other-state' : undefined, createdNow, refusal === 'unchanged' && promise ? 'unchanged' : undefined)
-    // A result the server did not record: nothing more is sent in this run (the server's time-out makes it unknown).
-    if (!recorded) locked = true
-    else if (createdNow !== undefined) {
-      madeAll.add(createdNow)
-      if (makers.has(frame.frame)) made.set(frame.frame, (made.get(frame.frame) ?? new Set()).add(createdNow))
-    }
-    // A refusal the server did not record is kept as unknown (an older server does not know `refused`: its run log would
-    // refuse `site-refused` whole; independent review of #859) — the run is locked above anyway.
-    const kept: BrowserRunWriteOutcome = kind === 'refused' ? (recorded ? 'site-refused' : 'unknown') : kind
-    keep({
-      line, outcome: kept, status: kind === 'done' ? null : answer.status, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path,
-      answerText: kind === 'done' ? answer.body : null, ...ids, ...(kept === 'site-refused' && refusal ? { refusal } : {}), ...(promised ? { promised } : {}),
-    }, kept)
     // The page gets the site's answer (its Set-Cookie never: the window drops it too), so its flow goes on.
-    return { kind: 'fulfill', status: answer.status, headers: (answer.headers ?? []).filter(([k]) => !/^set-cookie2?$/i.test(k)), body: answer.bytes ?? new TextEncoder().encode(answer.body) }
+    const toPage: HeldPageWriteAnswer = { kind: 'fulfill', status: answer.status, headers: (answer.headers ?? []).filter(([k]) => !/^set-cookie2?$/i.test(k)), body: answer.bytes ?? new TextEncoder().encode(answer.body) }
+    const settleAnswer = async (): Promise<void> => {
+      const named = kind === 'done' && (makers.has(frame.frame) || promise) ? createdIdOf(answer.body) : null
+      const createdNow = named !== null && !sentCarries(shape, named) ? named : undefined
+      // The site's error proves nothing was saved only when the write's own address, read right before it, reads the same now.
+      const refusal = kind === 'refused'
+        ? ((await deps.readAgain?.(shape.path, sentBodyWhole(shape) ? sentFields(shape) : null).catch(() => null)) === 'unchanged' ? 'unchanged' as const : 'unconfirmed' as const)
+        : undefined
+      const recorded = await report(write, kind, kind === 'unknown' ? 'other-state' : undefined, createdNow, refusal === 'unchanged' && promise ? 'unchanged' : undefined)
+      // A result the server did not record: nothing more is sent in this run (the server's time-out makes it unknown).
+      if (!recorded) locked = true
+      else if (createdNow !== undefined) {
+        madeAll.add(createdNow)
+        if (makers.has(frame.frame)) made.set(frame.frame, (made.get(frame.frame) ?? new Set()).add(createdNow))
+      }
+      // A refusal the server did not record is kept as unknown (an older server does not know `refused`: its run log would
+      // refuse `site-refused` whole; independent review of #859) — the run is locked above anyway.
+      const kept: BrowserRunWriteOutcome = kind === 'refused' ? (recorded ? 'site-refused' : 'unknown') : kind
+      keep({
+        line, outcome: kept, status: kind === 'done' ? null : answer.status, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path,
+        answerText: kind === 'done' ? answer.body : null, ...ids, ...(kept === 'site-refused' && refusal ? { refusal } : {}), ...(promised ? { promised } : {}),
+      }, kept)
+    }
+    // A page answer (2xx HTML, or a redirect within the site the page then follows: post, then redirect): "sent" rests on
+    // what that page shows (browser-after-send.ts). The page gets the answer
+    // now; the result is reported once the page settled and was judged — an error or the same form still holding what
+    // was entered is `unknown` (never 「送りました」), the run sends nothing more, and nothing is sent again.
+    const afterSend = deps.afterSend
+    const pageAnswer = (answer.status >= 200 && answer.status < 300 && isPageAnswer(answer.headers, answer.body)) || (answer.status >= 300 && answer.status < 400)
+    if (kind === 'done' && afterSend && pageAnswer) {
+      h.judged = (async () => {
+        await afterSend.settled().catch(() => {})
+        const verdict = judgeAfterSend(pageBefore, readAfterSendProbe(await afterSend.probe().catch(() => null)))
+        // Given up meanwhile (`abandon`: kept as unknown, the server's time decides): nothing more is told.
+        if (h.recorded) return
+        if (verdict === 'sent') return settleAnswer()
+        locked = true
+        await report(write, 'unknown', 'page-unclear')
+        keep({ line, outcome: 'unknown', status: answer.status, sent: sentFields(shape), sentWhole: sentBodyWhole(shape), path: shape.path, answerText: null, ...ids, why: 'page-unclear', ...(promised ? { promised } : {}) }, 'unknown')
+      })()
+      return toPage
+    }
+    await settleAnswer()
+    return toPage
   }
 
   return {
@@ -516,10 +550,14 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       pending.add(h)
       heldSoFar++
       const next = chain.then(() => decide(held, h), () => decide(held, h))
-      chain = next.catch(() => undefined)
-      return next.catch((): HeldPageWriteAnswer => {
+      // The next write waits until this one's result is kept — a page answer's judgment too (it runs after the page got it).
+      const failed = () => {
         keepRecord(h, { line: h.line, outcome: 'unknown', status: null, sent: null, path: null, answerText: null, write: h.write, permittedAt: h.permittedAt }, 'unknown')
         locked = true
+      }
+      chain = next.then(() => h.judged).catch(failed).catch(() => undefined)
+      return next.catch((): HeldPageWriteAnswer => {
+        failed()
         return { kind: 'fail' }
       })
     },

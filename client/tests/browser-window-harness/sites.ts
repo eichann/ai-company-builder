@@ -179,6 +179,14 @@ document.getElementById('amount').addEventListener('beforeinput', e => { if (e.d
  * header and body field (the answer sets a cookie the page must never get), makes a write whose answer is lost, an
  * autosave outside the plan, an upload with a file, and reads an address the run must not read.
  */
+/** A form of the usual kind (`kind` names how its site answers the send); the SPA one sends by fetch and clears itself. */
+const SENT_FORM = (kind: string, name: string, note: string) => `<form id="f" method="post" action="/sent/${kind}">
+  <label for="name">お名前</label><input id="name" name="name" value="${name}">
+  <label for="note">ご相談の内容</label><textarea id="note" name="note">${note}</textarea>
+  <button>送信</button></form>${kind === 'spa' ? `<p role="status" id="said"></p><script>
+  document.getElementById('f').addEventListener('submit', e => { e.preventDefault(); fetch('/sent/spa', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(new FormData(e.target)).toString() })
+    .then(r => r.json()).then(() => { e.target.reset(); document.getElementById('said').textContent = '送信しました' }) })</script>` : ''}`
+
 const WORK_PAGE = `<!doctype html><meta charset="utf-8"><title>work</title><p>work</p>
 <script>
   window.save = name => fetch('/work/save', { method: 'POST', headers: { 'content-type': 'application/json', 'X-CSRF-Token': 'csrf-777' },
@@ -448,6 +456,21 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
         res.setHeader('content-type', 'text/html; charset=utf-8')
         res.end(WORK_PAGE)
         return
+      }
+      // "Sent" rests on what the site shows: the usual kinds of form, each answering its send in its own way.
+      if (host === 'op.test' && url.startsWith('/sent/')) {
+        const kind = url.slice('/sent/'.length).split(/[/?]/)[0]
+        const html = (b: string) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(`<!doctype html><html><body>${b}</body></html>`) }
+        if (req.method === 'GET' && url === `/sent/${kind}/thanks`) return html('<h1>受け付けました</h1>')
+        if (req.method === 'GET') return html(SENT_FORM(kind, '', ''))
+        const form = new URLSearchParams(body)
+        const name = form.get('name') ?? ''
+        const note = form.get('note') ?? ''
+        if (kind === 'redirect') { res.writeHead(303, { location: '/sent/redirect/thanks' }); res.end(); return }
+        if (kind === 'message') return html('<p role="status">送信しました</p>' + SENT_FORM(kind, '', ''))
+        if (kind === 'error') return html('<div role="alert">メールアドレスは必須です</div>' + SENT_FORM(kind, name, note))
+        if (kind === 'spa') { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); return }
+        res.writeHead(404); res.end(); return
       }
       if (host === 'op.test' && url === '/flow') {
         res.setHeader('content-type', 'text/html; charset=utf-8')

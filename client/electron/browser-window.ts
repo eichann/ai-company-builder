@@ -59,6 +59,7 @@ import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-r
 import { appLog } from './app-log'
 import { isStandIn } from './features/browser/attach-files'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
+import { BROWSER_AFTER_SEND_SCRIPT } from '../shared/browser-after-send'
 
 /** What `ai` mode needs: the approved step's decider (none = no write) and the emergency stop. */
 export interface BrowserAiGate {
@@ -1390,6 +1391,10 @@ export function createBrowserWindowShell(options: {
         async settled(signal) {
           if (!browseReady() || signal.aborted) return
           await settle(signal, false)
+        },
+        // "Sent" rests on what the site shows: the page's own fields and notices, before a send and after it settled.
+        async afterSendProbe() {
+          return browseReady() ? inWorld(BROWSER_AFTER_SEND_SCRIPT) : null
         },
         pageClean,
         signingIn,
