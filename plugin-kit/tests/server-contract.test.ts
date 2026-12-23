@@ -16,7 +16,9 @@ import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
 import { createTextSealer } from '../../server/src/adapters/sealed-text'
 import { createFakeBridge } from '../src/fake-bridge'
 import { packageFunctions, quickJsEngine } from '../src/compute-engine'
+import { inspectCompany } from '../src/inspect'
 import { loadPlugin } from '../src/load'
+import { readPackageFolder } from '../src/package-files'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 import { PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_VERSION, type PluginBridgeOp, type PluginCompute, type PluginHands } from '../src/contract'
 
@@ -383,6 +385,19 @@ test('bridge 4: a document of a record is the same page, and the same refusals, 
   const [made, gap] = await Promise.all(['memo', 'gap'].map(document => gates[0]('compute.document', { recordId: 'deal-000001', document })))
   assert.match(made.ok ? (made.value.value as { html: string }).html : '', /<b>部長<\/b>/)
   assert.equal(gap.ok ? null : gap.body.code, 'DOCUMENT_EMPTY')
+})
+
+test('inspect reads a package with documents as the shelf does: its template is found', async () => {
+  const yaml = '\ndocuments:\n  memo: { label: 確認書, type: deal, template: ui/memo.html, compute: discount_approval, input: { discount_rate: amount, amount: amount } }\n'
+  const files = [...readPackageFolder(SAMPLE_DIR).files, { path: 'ui/memo.html', bytes: Buffer.from(PAGES['ui/memo.html']) }].map(f => ({
+    path: f.path, base64: Buffer.from(f.path === 'plugin.yaml' ? Buffer.from(f.bytes).toString('utf8').replace('  bridge: 3\n', '  bridge: 4\n') + yaml : f.bytes).toString('base64'),
+  }))
+  const report = await inspectCompany((async (_method: string, path: string) => {
+    if (path.endsWith('/agent-policy')) return { status: 200, data: { plugins: [{ id: 'sample-corporate-sales', version: '0.1.0', fingerprint: 'x', use: 'current' }] } }
+    if (path.includes('/package/')) return { status: 200, data: { files } }
+    return { status: path === '/api/companies/c1' ? 200 : 403, data: {} }
+  }) as never, 'c1')
+  assert.deepEqual(report.plugins.map(p => [p.id, p.problems]), [['sample-corporate-sales', undefined]])
 })
 
 test('documents.make in the preview: on a press, the screen is told the file\'s name and the page is kept to look at', async () => {

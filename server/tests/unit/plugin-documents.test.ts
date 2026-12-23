@@ -66,7 +66,14 @@ describe('資料の宣言：入れられるのは記録の欄と関数の答え�
     ['プログラム', QUOTE, PAGE.replace('</body>', '<script>1</script></body>'), '<script は使えません'],
     ['head が無い', QUOTE, PAGE.replace('<head>', '').replace('</head>', ''), '<head> で始めて'],
     ['コメントの中の <head>（守りの行が効かない）', QUOTE, PAGE.replace('<html><head>', '<!-- <head> --><html><HEAD>'), '<head> で始めて'],
+    ['外の画像', QUOTE, PAGE.replace('</body>', '<img src="https://example.com/logo.png"></body>'), '外のアドレスを読み込めません'],
+    ['包みの別のファイル', QUOTE, PAGE.replace('</body>', '<img src="./logo.png"></body>'), '外のアドレスを読み込めません'],
+    ['外のフォント', QUOTE, PAGE.replace('</style>', '@font-face { src: url("https://example.com/a.woff2") }</style>'), '外のアドレスを読み込めません'],
   ])('%s', (_name, yaml, page, said) => { expect(errorsOf(yaml, page)).toContain(said) })
+  it('data: の画像・フォントと、押して開くリンクは使える', () => {
+    expect(errorsOf(QUOTE, PAGE.replace('</style>', '@font-face { src: url("data:font/woff2;base64,AAAA") }</style>')
+      .replace('</body>', '<img src="data:image/png;base64,AAAA"><a href="https://example.com/">会社のページ</a></body>'))).toBe('')
+  })
   it('画面に渡していない欄は使えない', () => {
     const hands = '\nhands:\n  bridge:\n    deal: { fields: [stage, amount, close_date, confidence] }\n'
     expect(errorsOf(QUOTE + hands)).toContain('「next_step」は、画面に渡していない欄です')
@@ -86,7 +93,7 @@ describe('資料を作る：値は文字として入り、空のままでは作�
     expect(r.html).toContain('<tr><td>基本</td><td class="n">1,000,000</td></tr><tr><td>追加</td><td class="n">234,000</td></tr>')
     expect(r.html).toContain('<b>1,234,000</b>')
     expect(r.html).not.toContain('data-acb-')
-    expect(r.html).toContain(`<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'">`)
+    expect(r.html).toContain(`<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`)
   })
   it('値の中のタグや印は、ただの文字になる', () => {
     const evil = '<img src=x onerror=alert(1)>"\'&$&<b data-acb-value="answer.total"></b>'
@@ -96,7 +103,7 @@ describe('資料を作る：値は文字として入り、空のままでは作�
     expect(r.html.split('&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;$&amp;&lt;b data-acb-value=&quot;answer.total&quot;&gt;&lt;/b&gt;').length).toBe(3)
   })
   it('空の欄・空の明細は作らず、名前を言う', () => {
-    expect(fill({ ...fields, next_step: '' })).toEqual({ empty: ['次のアクション'] })
+    for (const blank of ['', ' ', '\u3000\n']) expect(fill({ ...fields, next_step: blank })).toEqual({ empty: ['次のアクション'] })
     expect(fill(fields, { ...answer, lines: [] })).toEqual({ empty: ['lines'] })
   })
   it('金額のもとの欄が空なら、計算に渡さない', () => {

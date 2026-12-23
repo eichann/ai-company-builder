@@ -30,7 +30,7 @@ compute:
 documents:
   quote: { label: 見積書, type: deal, template: ui/quote.html, compute: quote_total, input: { seats: seats } }
 `
-const FN = 'function compute(input) {\n  return { total: input.seats * 1000, lines: [{ name: "基本", price: input.seats * 1000 }] }\n}\n'
+const FN = 'function compute(input) {\n  return { total: input.seats === 999 ? null : input.seats * 1000, lines: [{ name: "基本", price: input.seats * 1000 }] }\n}\n'
 const PAGE = '<!doctype html><html><head><title>見積書</title></head><body><p data-acb-value="field.next_step"></p><template data-acb-each="answer.lines"><p data-acb-value="item.name"></p></template><b data-acb-value="answer.total"></b></body></html>'
 
 let services: Json
@@ -116,6 +116,10 @@ describe('compute.document：記録から資料を1つ作る', () => {
     const r = await ask({ recordId: make(member, '席数なし', { next_step: 'x' }), document: 'quote' })
     expect(r).toMatchObject({ ok: false, body: { code: 'DOCUMENT_EMPTY' } })
     expect(r.body.error).toContain('「席数」')
+  })
+  it('関数が答えられない時（当たる行が無くて null）は、作らない', async () => {
+    const r = await ask({ recordId: make(member, '単価なし', { seats: 999, next_step: 'x' }), document: 'quote' })
+    expect(r).toMatchObject({ ok: false, body: { code: 'DOCUMENT_EMPTY' } })
   })
   it('計算している間に記録が変わったら、古い金額の資料を渡さない', async () => {
     const id = make(member, '途中で変わる', { seats: 1, next_step: 'x' })

@@ -19,7 +19,7 @@
  *   of a list of the answer.
  *
  * Nothing else can be put in: a caller names the record and the document, never a value (door: `compute.document`).
- * Values go in as text only, no script of the page runs, and a document with an empty place is not made.
+ * Values go in as text only, no script of the page runs, nothing is loaded from outside, and a document with an empty place is not made.
  */
 import type { PluginCompute } from './plugin-compute-declaration'
 import { isStr, unknownKeys } from './plugin-declaration-rules'
@@ -76,8 +76,10 @@ const NOT_ALLOWED_RE = /<(script|iframe|object|embed|base|link|form|textarea|nos
 const NO_MARKS_RE = /<!--[\s\S]*?-->|<(style|title)\b[\s\S]*?<\/\1\s*>/gi
 /** How a page starts, exactly: so the line below lands in its real head, before anything the page holds. */
 const START_RE = /^<!doctype html>\s*<html(?: lang="[A-Za-z-]+")?>\s*<head>/i
-/** Put at the start of the page's head: whatever the page or a value holds, nothing in it runs. */
-const NO_SCRIPTS = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'">`
+/** Put at the start of the page's head: whatever the page or a value holds, nothing in it runs and nothing is loaded from outside, wherever the file is opened. */
+const PAGE_RULES = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`
+/** What a page would load from elsewhere (left out by the line above): a picture, a style or a font that is not `data:`. A link to press is none. */
+const LOADS_RE = /(?<![\w-])(?:src|srcset|poster|background)\s*=(?!["'\s]*data:)|url\((?!["'\s]*(?:data:|#))|@import\b/i
 
 /** The field kinds a page can show as the words a person reads. */
 const SHOWN_FIELD_KINDS: readonly FieldKind[] = ['text', 'long_text', 'number', 'date', 'choice']
@@ -104,6 +106,7 @@ function documentProblems(where: string, d: PluginDocument, def: TypeDefinition,
   if (!START_RE.test(page)) errors.push(`${where}の ${d.template} は、<!doctype html><html lang="ja"><head> で始めてください（その前に何も書けません）`)
   const bad = NOT_ALLOWED_RE.exec(page)
   if (bad) errors.push(`${where}の ${d.template} に ${bad[0]} は使えません（プログラムやほかのページは入れられません）`)
+  if (LOADS_RE.test(page)) errors.push(`${where}の ${d.template} は、ほかのファイルや外のアドレスを読み込めません（画像とフォントは data: で中に入れ、見た目は <style> に書いてください）`)
   const marks = (text: string, item: Readonly<Record<string, string>> | null): string => text.replace(VALUE_RE, (_all, _tag, _attrs, from: string, name: string) => {
     if (from === 'field') field(name, SHOWN_FIELD_KINDS, '欄')
     else {
@@ -157,7 +160,7 @@ function words(v: unknown, kind: string, field?: FieldDef): string {
   return own(field?.optionLabels ?? {}, text) ?? text
 }
 
-const isEmpty = (v: unknown) => v === null || v === undefined || v === ''
+const isEmpty = (v: unknown) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '')
 /** The refusal's words: what the person fills in, by the names they see. */
 export const documentEmptyText = (label: string, names: readonly string[]): string => `${names.map(n => `「${n}」`).join('')}が空なので、${label}を作れません。入れてから、もう一度押してください。`
 
@@ -189,5 +192,5 @@ export function fillDocument(page: string, def: TypeDefinition, c: PluginCompute
     if (spec?.kind !== 'list' || !Array.isArray(items) || items.length === 0) { empty.add(list); return '' }
     return items.map(item => put(part, item as Record<string, unknown>, spec.of)).join('')
   }).join('')
-  return empty.size > 0 ? { empty: [...empty] } : { html: html.replace(START_RE, start => start + NO_SCRIPTS) }
+  return empty.size > 0 ? { empty: [...empty] } : { html: html.replace(START_RE, start => start + PAGE_RULES) }
 }
