@@ -51,7 +51,7 @@ admin/src/components/folders/skill-editors-card.tsx opacity-scale=1 type-scale=7
 admin/src/components/groups/groups-page.tsx arbitrary-value=1 type-scale=6
 admin/src/components/jobs/job-dialogs.tsx arbitrary-value=1 radius-scale=1 type-scale=16
 admin/src/components/jobs/job-occurrences.tsx color-opacity=1 radius-scale=1 type-scale=8
-admin/src/components/jobs/jobs-page.tsx type-scale=8
+admin/src/components/jobs/jobs-page.tsx type-scale=7
 admin/src/components/jobs/pc-job-fields.tsx radius-scale=2 type-scale=6
 admin/src/components/key-broker/google-relay.tsx type-scale=33
 admin/src/components/key-broker/key-form.tsx radius-scale=3 type-scale=20

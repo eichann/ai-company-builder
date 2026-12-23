@@ -641,8 +641,10 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     const at = new Date().toISOString()
     const msg = isObj(data) ? data : null
     const said = (answer: PluginBridgeAnswer, op: string) => { log.push({ at, op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code }) }); return answer }
-    // The run's own ops of the core that this app does not read itself (ui.confirm): answered by an attached player or channel, as the app will once it has them; else unknown, as the app does.
-    if (msg && isRunOp(msg.op) && RUN_OPS[msg.op].where === 'core' && opListOf(msg.op) === 'run' && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
+    // The run's own ops of the core (ui.confirm, the app's own since #1519): answered by an attached player or channel, as
+    // the app answers them; with none attached, unknown (the preview has no run to open a sheet for). The consult's ops the
+    // app reads itself (screen.context, consult.events) go through its envelope below, which checks their shape first.
+    if (msg && isRunOp(msg.op) && RUN_OPS[msg.op].where === 'core' && (opListOf(msg.op) === 'run' || (opListOf(msg.op) === 'app' && !CONSULT_OPS.includes(msg.op))) && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
       const op = msg.op
       const args = msg.args === undefined ? {} : msg.args
       const consultOp = CONSULT_OPS.includes(op)

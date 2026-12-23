@@ -21,6 +21,9 @@ import { base, companyRoutes, renderInCompany } from './company-harness'
 import { members as memberFixtures, ok } from './fixtures'
 import { mockApi } from './mock-api'
 
+/** The 「今あなたがすること」 row about the job named `name` (the jobs list's own row is named by the bare name). */
+const toDo = (name: string) => screen.findByRole('listitem', { name: new RegExp(`「${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}」`) })
+
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
   usePathname: () => '/companies/co_123/jobs',
@@ -132,7 +135,7 @@ describe('届いた案', () => {
     const job = jobView({ latestVersion: 2 })
     mockApi(routes(job, [version(2, proposalDef({ name: '議事録まとめ（改）' })), version(1, proposalDef())]))
     renderInCompany(<JobsRoute />)
-    await userEvent.click(within(await screen.findByRole('listitem', { name: NAME })).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(NAME)).getByRole('button', { name: '承認する' }))
     expect(await within(await screen.findByRole('dialog')).findByLabelText('版の出どころ'))
       .toHaveTextContent('第2版：管理者が直した版（田中 太郎さんが出したのは第1版です）')
   })
@@ -202,7 +205,7 @@ describe('a withdrawn or returned proposal’s job', () => {
     })
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: NAME })
-    await userEvent.click(within(row).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(NAME)).getByRole('button', { name: '承認する' }))
     let dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText(PROPOSAL_CLOSED_TEXT)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: '承認する' })).toBeDisabled()
@@ -383,14 +386,13 @@ describe('a set watch a member proposed from the app (schema 5, 4b-4 PR6b)', () 
 })
 
 describe('the proposer’s 受け取る is in the app', () => {
-  it('an owner / admin who proposed it is not offered 「責任者として受け取る」 here; the row and the approval say to accept in the app', async () => {
+  it('an owner / admin who proposed it is not offered 「責任者として受け取る」 here; 「今あなたがすること」 and the approval say to accept in the app', async () => {
     const mine = jobView({ actingUserId: 'u_owner', approvedVersion: 1, state: 'active', waiting: 'NOT_ACCEPTED', proposal: summary({ proposerId: 'u_owner', state: 'approved' }),
       you: { named: true, controls: true, mustAccept: true } })
     mockApi(routes(mine, [version(1, proposalDef({ actingUser: 'u_owner' }))], []))
     renderInCompany(<JobsRoute />)
-    const row = await screen.findByRole('listitem', { name: NAME })
-    expect(within(row).getByRole('status')).toHaveTextContent('あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で受け取るまで動きません')
-    expect(within(row).queryByRole('button', { name: '責任者として受け取る' })).not.toBeInTheDocument()
+    expect(await toDo(NAME)).toHaveTextContent('あなたが出した案です。あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で受け取ると動きます')
+    expect(screen.queryByRole('button', { name: '責任者として受け取る' })).not.toBeInTheDocument()
   })
 
   it('the approval of one’s own proposal says the acceptance is in the app, and approves only', async () => {
@@ -399,7 +401,7 @@ describe('the proposer’s 受け取る is in the app', () => {
       [`POST ${base}/jobs/${JOB_ID}/approve`]: { body: ok({ ...mine, approvedVersion: 1, state: 'active', waiting: 'NOT_ACCEPTED' }) },
     }))
     renderInCompany(<JobsRoute />)
-    await userEvent.click(within(await screen.findByRole('listitem', { name: NAME })).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(NAME)).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByRole('note')).toHaveTextContent('あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で受け取ってください')
     await userEvent.click(within(dialog).getByRole('button', { name: '承認する' }))
@@ -440,7 +442,7 @@ describe('the card follows what happened elsewhere (review L1 / Codex P2)', () =
     renderInCompany(<JobsRoute />)
     const card = await screen.findByLabelText('届いた案')
     await within(card).findByRole('listitem', { name: '田中 太郎さんからの案' })
-    await userEvent.click(within(screen.getByRole('listitem', { name: NAME })).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(NAME)).getByRole('button', { name: '承認する' }))
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '承認する' }))
     await waitFor(() => expect(within(card).queryByRole('listitem', { name: '田中 太郎さんからの案' })).not.toBeInTheDocument())
   })
@@ -520,7 +522,7 @@ describe('a version line with nothing to say (review L3)', () => {
     const job = jobView({ proposal: summary({ submittedVersion: 2 }) })
     mockApi(routes(job, [version(1, proposalDef())], []))
     renderInCompany(<JobsRoute />)
-    await userEvent.click(within(await screen.findByRole('listitem', { name: NAME })).getByRole('button', { name: '承認する' }))
+    await userEvent.click(within(await toDo(NAME)).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
     await within(dialog).findByText('毎週月曜 09:00')
     expect(within(dialog).queryByLabelText('版の出どころ')).not.toBeInTheDocument()

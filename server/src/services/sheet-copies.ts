@@ -32,7 +32,8 @@ import type { TypeDefinition } from '../../shared/core/record-types'
 import { SHEET_KEY_HEADER, SHEET_TEXT_MAX, SHEET_TITLE_HEADER, sheetCell, sheetColumns, sheetShape, type PluginSheet, type SheetCell } from '../../shared/core/plugin-sheets-declaration'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
-import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/spreadsheet-cells'
+import { MAX_SHEET_TAB_ID, type SheetCallFailure, type SheetCaller, type SheetCells, type SheetValue } from '../ports/spreadsheet-cells'
+import { SHEET_LEFT_COUNTED, type PluginSheetsView, type SheetAudienceVerdict, type SheetDestinationView } from '../../shared/types/plugins'
 import type { SheetCopyRepository, SheetCopyRow, SheetCopyState, SheetDestinationRow } from '../ports/sheet-copies'
 import { logCode, logId, logInfo, logWarn } from '../lib/error-log'
 import type { MembershipRepository } from '../ports/memberships'
@@ -101,15 +102,27 @@ export interface SheetCopyDeps {
   runNow(companyId: string, runId: string): { userId: string; generation: number; state: string; claimExpiresAt: string | null } | null
   /** The member keeps the company's destinations now (owner or admin): whose permission the sweep empties rows with. */
   keepsSheets(companyId: string, userId: string): boolean
+  /** A business plugin installed in the company: its declared sheets and whether it is on; null when it is not installed. */
+  pluginSheets(companyId: string, pluginId: string): { enabled: boolean; sheets: DeclaredSheet[] } | null
 }
 
 /** Records looked at per destination and sweep (from where the last sweep stopped), and rows emptied at most (the rest the next time). */
 export const SHEET_SWEEP_LIMITS = { looked: 2000, page: 200, emptied: 50 } as const
-/** How long the sweep waits before trying again a row it could not empty. */
+/** How long the sweep waits before trying again a row it could not empty (an admin's press always tries). */
 export const SHEET_SWEEP_RETRY_MS = 60 * 60_000
+/** Rows an admin's press empties at most (the rest are said as left: press again). */
+export const SHEET_PRESS_EMPTIES = 200
 /** A wanted copy older than this that is still not made was cut off by a stop: the sweep makes it. */
 export const SHEET_RESUME_AFTER_MS = 2 * 60_000
-/** Open copies whose cells may have reached the file (a lost answer, or cut off mid-send): left for a person to settle. */
+/** A copy whose answer was lost is settled by reading its tab back this long after it left (it has landed or not by then). */
+export const SHEET_SETTLE_AFTER_MS = 10 * 60_000
+/** Lost answers read per sweep to find those due (the ones waiting an hour after a try are passed over). */
+const SHEET_SETTLE_LOOKED = 500
+/** The causes of a control record that only empties a row (the sweep's, an admin's press): never a copy of values. */
+const EMPTYING: ReadonlySet<string> = new Set(['sweep', 'admin-empty'])
+/** Open copies whose cells may have reached the file (a lost answer, or cut off mid-send): settled by reading back, not overwritten. */
+/** A copy whose answer was lost: settled by reading its tab back. */
+const LOST: ReadonlySet<SheetCopyState> = new Set<SheetCopyState>(['unknown'])
 const MAY_HAVE_LANDED: ReadonlySet<SheetCopyState> = new Set<SheetCopyState>(['unknown', 'sending'])
 /** How long a copy that left without a sure answer keeps its record looked at after its row was emptied (it may land late). */
 export const SHEET_UNCERTAIN_WATCH_MS = 24 * 60 * 60_000
@@ -130,6 +143,8 @@ export const SHEET_COPY_REASONS = [
   'tab-gone', 'tab-changed', 'two-rows', 'changed-before-send', 'approval-ended',
   // The sweep's: the approving admin no longer keeps the destination; the record reads to everyone again.
   'keeper-gone', 'reads-again',
+  // A lost answer settled by reading the tab back: the cells were there, or were not.
+  'landed', 'not-landed',
 ] as const
 export type SheetCopyReason = typeof SHEET_COPY_REASONS[number]
 /**
@@ -461,43 +476,48 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   /** A record that must not be in the tab: gone, or not read by every member now. */
   const mustLeave = (companyId: string, recordId: string) => !deps.recordNow(companyId, recordId) || !deps.everyoneReads(companyId, recordId)
 
-  /** The destination is still stored (approved or ended: its rows stay in the file either way, so it is still looked after). */
+  /** When each lost answer was last tried to be settled (copy id), in this process. */
+  const settleTried = new Map<string, number>()
   /** When the sweep last tried a row around a copy waiting for a person (destination + record), in this process. */
   const heldTried = new Map<string, number>()
+  /** The destination is still stored (approved or ended: its rows stay in the file either way, so it is still looked after). */
   const stillSwept = (repo: SheetCopyRepository, destination: SheetDestinationRow) => repo.destination(destination.id) !== null
 
   /**
-   * Empty every row of a record in a destination's tab (its id kept), as the admin who approved the destination: for
-   * a record that went away or narrowed without a change of its own (a folder's readers, a role, a removal), in an
-   * approved place or one whose approval ended (its rows stay in the file). Nothing of the record is sent, so no audience
-   * is asked; the header is the approved shape's, whatever the plugin says now. A copy that may have reached the file
-   * (its answer lost, or cut off mid-send) is left as it is for a person to settle: the row is emptied around it.
+   * Empty every row of a record in a destination's tab (its id kept): for a record that went away or narrowed without a
+   * change of its own (a folder's readers, a role, a removal), in an approved place or one whose approval ended (its rows
+   * stay in the file). By the sweep as the admin who approved the destination (`as` null), or by an admin's press with
+   * their own permission (never anyone else's). Nothing of the record is sent, so no audience is asked; the header is the
+   * approved shape's, whatever the plugin says now. A copy that may have reached the file (its answer lost, or cut off
+   * mid-send) is left as it is for a person to settle: the row is emptied around it.
    */
-  async function emptyRows(companyId: string, destination: SheetDestinationRow, recordId: string): Promise<SheetCopyState | null> {
+  async function emptyRows(companyId: string, destination: SheetDestinationRow, recordId: string, as: string | null): Promise<{ state: SheetCopyState; reason: string | null } | null> {
     const repo = companyData.forCompany(companyId).sheetCopies
-    const keeper = destination.approvedBy
+    const user = as ?? destination.approvedBy
     if (!stillSwept(repo, destination) || !mustLeave(companyId, recordId)) return null
     const now = () => clock.now()
-    // Not tried again what is sure to fail the same way, so the control records do not grow every run: the approver is
-    // still not an admin (until they are), or the last try failed less than an hour ago.
-    const last = repo.lastCopy(destination.id, recordId)
-    if (last && last.cause === 'sweep' && (last.state === 'refused' || last.state === 'failed')) {
-      if (last.reason === 'keeper-gone') {
-        if (!deps.keepsSheets(companyId, keeper)) return 'refused'
-      } else if (last.reason !== 'reads-again' && clock.nowMs() - Date.parse(last.createdAt) < SHEET_SWEEP_RETRY_MS) {
-        return last.state
+    if (as === null) {
+      // The sweep does not try again what is sure to fail the same way, so the control records do not grow every run:
+      // the approver is still not an admin, or the last sweep's try failed less than an hour ago (an admin's press always tries).
+      const last = repo.lastCopy(destination.id, recordId)
+      if (last && last.cause === 'sweep' && (last.state === 'refused' || last.state === 'failed')) {
+        if (last.reason === 'keeper-gone') {
+          if (!deps.keepsSheets(companyId, user)) return { state: 'refused', reason: 'keeper-gone' }
+        } else if (last.reason !== 'reads-again' && clock.nowMs() - Date.parse(last.createdAt) < SHEET_SWEEP_RETRY_MS) {
+          return { state: last.state, reason: last.reason }
+        }
       }
     }
     const open = repo.openCopy(destination.id, recordId)
-    // A sweep's own emptying whose answer was lost is safe to send again: settled, not held.
-    const held = open && open.cause !== 'sweep' && MAY_HAVE_LANDED.has(open.state) ? open : null
+    // An emptying's own lost answer is safe to send again: settled, not held.
+    const held = open && !EMPTYING.has(open.cause) && MAY_HAVE_LANDED.has(open.state) ? open : null
     const heldKey = `${destination.id}\n${recordId}`
     if (held) {
       // One a stopped process left mid-send is brought to a person, as a copy does (`interrupted`).
       if (held.state === 'sending') repo.moveCopy(held.id, 'sending', { state: 'unknown', reason: 'interrupted', settledAt: now() })
-      // No control record is written around it, so the hourly wait is kept here.
+      // No control record is written around it, so the sweep's hourly wait is kept here.
       const tried = heldTried.get(heldKey)
-      if (tried !== undefined && clock.nowMs() - tried < SHEET_SWEEP_RETRY_MS) return null
+      if (as === null && tried !== undefined && clock.nowMs() - tried < SHEET_SWEEP_RETRY_MS) return null
     }
     // A copy not sent yet is settled (nothing of it left); one that may have landed stays as it is.
     if (open && !held) repo.moveCopy(open.id, open.state, { state: 'refused', reason: 'superseded', settledAt: now() })
@@ -505,21 +525,21 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (!held) {
       const copy: SheetCopyRow = {
         id, destinationId: destination.id, recordId, recordVersion: deps.recordNow(companyId, recordId)?.version ?? null, state: 'pending',
-        reason: null, cause: 'sweep', actorKind: 'human', actorId: keeper, runId: null, rowNumber: null, written: null, createdAt: now(), settledAt: null,
+        reason: null, cause: as === null ? 'sweep' : 'admin-empty', actorKind: 'human', actorId: user, runId: null, rowNumber: null, written: null, createdAt: now(), settledAt: null,
       }
       if (!repo.insertCopy(copy)) return null
     }
-    const settle = (state: SheetCopyState, reason: string | null, from: SheetCopyState = 'pending'): SheetCopyState => {
+    const settle = (state: SheetCopyState, reason: string | null, from: SheetCopyState = 'pending') => {
       if (!held) repo.moveCopy(id, from, { state, reason, settledAt: now() })
       else if (state === 'applied') heldTried.delete(heldKey)
       else heldTried.set(heldKey, clock.nowMs())
       if (state !== 'applied' && !(state === 'unchanged' && reason === 'cleared')) logWarn('sheet-copy', 'a row to empty was not emptied', { company: logId(companyId), destination: logId(destination.id), reason: logCode(reason) })
-      return state
+      return { state, reason }
     }
-    if (!deps.keepsSheets(companyId, keeper)) return settle('refused', 'keeper-gone')
+    if (!deps.keepsSheets(companyId, user)) return settle('refused', 'keeper-gone')
     const header = headerOfShape(destination.shape)
     if (!header) return settle('refused', 'shape-changed')
-    const caller: SheetCaller = { companyId, userId: keeper, ai: false }
+    const caller: SheetCaller = { companyId, userId: user, ai: false }
     const tab = await cells.readCells(caller, destination.spreadsheetId, destination.tabId, header.length)
     if (!tab.ok) return settle(tab.kind === 'not-sent' ? 'refused' : 'failed', tab.reason.slice(0, 60))
     if (tab.rows === null) return settle('refused', 'tab-gone')
@@ -532,7 +552,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (!held && !repo.moveCopy(id, 'pending', { state: 'sending', rowNumber: at[0], written: JSON.stringify(empty) })) return null
     let lastCheck: SheetCopyReason | null = null
     const sent = await cells.writeCells(caller, destination.spreadsheetId, destination.tabId, at.map(i => ({ at: i, cells: empty })), () => {
-      lastCheck = !stillSwept(repo, destination) ? 'approval-ended' : !deps.keepsSheets(companyId, keeper) ? 'keeper-gone' : !mustLeave(companyId, recordId) ? 'reads-again' : null
+      lastCheck = !stillSwept(repo, destination) ? 'approval-ended' : !deps.keepsSheets(companyId, user) ? 'keeper-gone' : !mustLeave(companyId, recordId) ? 'reads-again' : null
       return lastCheck === null
     })
     if (!sent.ok) {
@@ -541,6 +561,28 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     }
     return settle('applied', 'cleared', 'sending')
   }
+
+  /**
+   * The records of a destination's tab that must leave, from `after`: up to `wanted` found, looking at most at `looked`
+   * (the sweep's share per run; the admin's screen and press look through the whole tab).
+   */
+  async function leavingOf(companyId: string, destination: SheetDestinationRow, after: string, wanted: number, lookAt: number = SHEET_SWEEP_LIMITS.looked): Promise<{ leaving: string[]; next: string }> {
+    const repo = companyData.forCompany(companyId).sheetCopies
+    const uncertainSince = new Date(clock.nowMs() - SHEET_UNCERTAIN_WATCH_MS).toISOString()
+    let looked = 0
+    const leaving: string[] = []
+    while (looked < lookAt && leaving.length < wanted) {
+      const page = repo.recordsInTab(destination.id, after, SHEET_SWEEP_LIMITS.page, uncertainSince)
+      for (const r of page) if (mustLeave(companyId, r)) leaving.push(r)
+      looked += page.length
+      if (page.length < SHEET_SWEEP_LIMITS.page) return { leaving, next: '' }
+      after = page[page.length - 1]!
+      await new Promise<void>(resolve => setImmediate(resolve))
+    }
+    return { leaving, next: after }
+  }
+
+  const sheetKey = (companyId: string, pluginId: string, sheet: string) => `${companyId}\n${pluginId}\n${sheet}`
 
   /**
    * Copies a stopped process never made (a change saved right before a stop: its `pending` control record stays): made
@@ -561,7 +603,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
           const p = repo.openCopy(stale.destinationId, stale.recordId)
           if (!p || p.id !== stale.id || p.state !== 'pending') return null
           const drop = (reason: SheetCopyReason) => { repo.moveCopy(p.id, 'pending', { state: 'refused', reason, settledAt: clock.now() }); return null }
-          if (p.cause === 'sweep' || p.actorKind !== 'human') return drop(p.cause === 'sweep' ? 'superseded' : 'run-ended')
+          if (EMPTYING.has(p.cause) || p.actorKind !== 'human') return drop(EMPTYING.has(p.cause) ? 'superseded' : 'run-ended')
           const row = deps.recordNow(companyId, p.recordId)
           // A record changed since is refused by `copyInto` (it copies only while the record is still at the version).
           if (!row || p.recordVersion === null) return drop('superseded')
@@ -580,6 +622,61 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   }
 
   /**
+   * Copies whose answer was lost, settled without anyone's press: the place's tab is read back as the admin who approved
+   * it (nothing is sent) once the write has surely landed or not. Its row as written → `checked` / `landed`; otherwise
+   * `failed` / `not-landed` (the record shows as not yet in the sheet, and its next change copies it). Its row stays
+   * looked at by the sweep either way. A place whose approver is no longer an admin, a tab that changed or a read that
+   * failed waits for the next sweep.
+   */
+  async function settleUnknown(companyId: string): Promise<number> {
+    const repo = companyData.forCompany(companyId).sheetCopies
+    const before = new Date(clock.nowMs() - SHEET_SETTLE_AFTER_MS).toISOString()
+    let settled = 0
+    // One that could not be settled (a changed tab, a failed read, an approver no longer an admin) waits an hour, so the
+    // ones after it are reached and the approver's Google is not asked again every run.
+    const due = repo.staleUnknown(before, SHEET_SETTLE_LOOKED).filter(c => {
+      const tried = settleTried.get(c.id)
+      return tried === undefined || clock.nowMs() - tried >= SHEET_SWEEP_RETRY_MS
+    }).slice(0, SHEET_SWEEP_LIMITS.emptied)
+    for (const lost of due) {
+      settleTried.set(lost.id, clock.nowMs())
+      const destination = repo.destination(lost.destinationId)
+      if (!destination) continue
+      const header = headerOfShape(destination.shape)
+      try {
+        const done = await serialised(sheetKey(companyId, destination.pluginId, destination.sheet), async () => {
+          const open = repo.openCopy(lost.destinationId, lost.recordId)
+          if (open?.id !== lost.id) return false
+          // A send a stop cut off (in this line nothing else is sending): it joins the lost answers, settled from now on.
+          if (open.state === 'sending') {
+            repo.moveCopy(lost.id, 'sending', { state: 'unknown', reason: 'interrupted', settledAt: clock.now() })
+            return false
+          }
+          if (!LOST.has(open.state) || !header || !deps.keepsSheets(companyId, destination.approvedBy)) return false
+          const tab = await cells.readCells({ companyId, userId: destination.approvedBy, ai: false }, destination.spreadsheetId, destination.tabId, header.length)
+          if (!tab.ok) return false
+          // The tab is gone: nothing of the copy can be in it.
+          if (tab.rows === null) return repo.moveCopy(lost.id, 'unknown', { state: 'failed', reason: 'not-landed', settledAt: clock.now() })
+          // A blank tab (the header never landed either) or ACB's header; anything else someone changed is left alone.
+          if (!(blankRow(tab.rows[0]) && tab.rows.length <= 1) && !sameRow(tab.rows[0], header.map(text => ({ text })))) return false
+          const written = lost.written === null ? null : JSON.parse(lost.written) as SheetCell[]
+          const rows = tab.rows.flatMap((r, i) => (i > 0 && r[0] === lost.recordId ? [r] : []))
+          const landed = written !== null && rows.length > 0 && rows.every(r => sameRow(r, written))
+          // A lost emptying that landed keeps the emptied mark: its row holds nothing of the record.
+          const emptied = written !== null && written.slice(1).every(c => 'text' in c && c.text === '')
+          return repo.moveCopy(lost.id, 'unknown', landed
+            ? { state: 'checked', reason: emptied ? 'cleared' : 'landed', settledAt: clock.now() }
+            : { state: 'failed', reason: 'not-landed', settledAt: clock.now() })
+        })
+        if (done) { settled++; settleTried.delete(lost.id) }
+      } catch (error) {
+        logWarn('sheet-copy', 'a copy whose answer was lost could not be settled', { company: logId(companyId), error: logCode(error instanceof Error ? error.name : 'error') })
+      }
+    }
+    return settled
+  }
+
+  /**
    * Look at every destination of the company, approved or ended (its rows stay in the file after an approval ends), and
    * empty the rows of records that must not be there (gone, or not read by every member); first make the copies a
    * stopped process left. Run by the server clock and right after a change of who reads what. Answers how many rows
@@ -594,26 +691,18 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     try { await resumePending(companyId) } catch (error) {
       logWarn('sheet-copy', 'copies left by a stop could not be made', { company: logId(companyId), error: logCode(error instanceof Error ? error.name : 'error') })
     }
+    try { await settleUnknown(companyId) } catch (error) {
+      logWarn('sheet-copy', 'copies whose answer was lost could not be settled', { company: logId(companyId), error: logCode(error instanceof Error ? error.name : 'error') })
+    }
     let emptied = 0
-    const uncertainSince = new Date(clock.nowMs() - SHEET_UNCERTAIN_WATCH_MS).toISOString()
     for (const destination of repo.allDestinations()) {
       try {
-        let after = sweptTo.get(destination.id) ?? ''
-        let looked = 0
-        const leaving: string[] = []
-        while (looked < SHEET_SWEEP_LIMITS.looked && leaving.length < SHEET_SWEEP_LIMITS.emptied) {
-          const page = repo.recordsInTab(destination.id, after, SHEET_SWEEP_LIMITS.page, uncertainSince)
-          for (const r of page) if (mustLeave(companyId, r)) leaving.push(r)
-          looked += page.length
-          if (page.length < SHEET_SWEEP_LIMITS.page) { after = ''; break }
-          after = page[page.length - 1]!
-          await new Promise<void>(resolve => setImmediate(resolve))
-        }
-        sweptTo.set(destination.id, after)
+        const { leaving, next } = await leavingOf(companyId, destination, sweptTo.get(destination.id) ?? '', SHEET_SWEEP_LIMITS.emptied)
+        sweptTo.set(destination.id, next)
         // Every one found is emptied (the last page may take it a little past `emptied`): none is skipped past the stop.
         for (const recordId of leaving) {
-          const r = await serialised(`${companyId}\n${destination.pluginId}\n${destination.sheet}`, () => emptyRows(companyId, destination, recordId))
-          if (r === 'applied') emptied++
+          const r = await serialised(sheetKey(companyId, destination.pluginId, destination.sheet), () => emptyRows(companyId, destination, recordId, null))
+          if (r?.state === 'applied') emptied++
         }
       } catch (error) {
         // One destination's failure never holds up the others; the next sweep tries again.
@@ -623,8 +712,229 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     return emptied
   }
 
-  return { copyRecord, follow, sweep, statusOf }
+  // ---- The admin's choice of where a plugin's sheet is copied (管理画面 「業務」 → the plugin) ----
+
+  /** The admin's own view of a destination: never a value, a record or the file's name. */
+  async function destinationView(companyId: string, d: SheetDestinationRow): Promise<SheetDestinationView> {
+    const repo = companyData.forCompany(companyId).sheetCopies
+    const { leaving } = await leavingOf(companyId, d, '', SHEET_LEFT_COUNTED, Infinity)
+    let notEmptied = 0
+    let notEmptiedReason: string | null = null
+    for (const recordId of leaving) {
+      const last = repo.copiesOf(recordId, 20).find(c => c.destinationId === d.id)
+      if (last && (last.cause === 'sweep' || last.cause === 'admin-empty') && last.state !== 'applied' && last.state !== 'unchanged') {
+        notEmptied++
+        notEmptiedReason ??= shownReason(last.state, last.reason)
+      }
+    }
+    return {
+      id: d.id, link: cells.linkOf(d.spreadsheetId, d.tabId), approvedBy: d.approvedBy, approvedAt: d.approvedAt, groups: approvedGroupsOf(d),
+      endedAt: d.endedAt, endReason: d.endReason, toEmpty: Math.min(leaving.length, SHEET_LEFT_COUNTED), notEmptied, notEmptiedReason,
+    }
+  }
+
+  /** An owner or an admin as the company holds them now (not as the session said when it began). */
+  const adminNow = (member: SheetAdmin) => deps.keepsSheets(member.companyId, member.userId)
+
+  /** The installed business plugin's declared sheet, for an admin; a refusal otherwise (choosing and checking a file only). */
+  function adminSheet(member: SheetAdmin, pluginId: string, sheet: string | null): Outcome<{ enabled: boolean; sheets: DeclaredSheet[]; d: DeclaredSheet | null }> {
+    // An owner or an admin as the company holds them now (not as the session said when it began).
+    if (!deps.keepsSheets(member.companyId, member.userId)) return refuse('forbidden', SHEETS_FORBIDDEN)
+    const found = typeof pluginId === 'string' && pluginId.length <= 40 ? deps.pluginSheets(member.companyId, pluginId) : null
+    if (!found) return refuse('not-found', SHEET_PLUGIN_NOT_FOUND.error, { code: SHEET_PLUGIN_NOT_FOUND.code })
+    if (sheet === null) return ok({ ...found, d: null })
+    const d = found.sheets.find(x => x.name === sheet) ?? null
+    if (!d) return refuse('not-found', SHEET_NOT_DECLARED.error, { code: SHEET_NOT_DECLARED.code })
+    return ok({ ...found, d })
+  }
+
+  /**
+   * Every declared sheet of the plugin and every sheet it was ever copied for (a plugin that dropped a sheet, or is no
+   * longer installed, still shows the places whose rows must be emptied): where it is copied now, and the ended places
+   * that still hold rows to empty.
+   */
+  async function sheetsView(member: SheetAdmin, pluginId: string): Promise<Outcome<PluginSheetsView>> {
+    if (!adminNow(member)) return refuse('forbidden', SHEETS_FORBIDDEN)
+    if (typeof pluginId !== 'string' || pluginId.length > 40) return refuse('not-found', SHEET_PLUGIN_NOT_FOUND.error, { code: SHEET_PLUGIN_NOT_FOUND.code })
+    const declared = deps.pluginSheets(member.companyId, pluginId)
+    const repo = companyData.forCompany(member.companyId).sheetCopies
+    const all = repo.destinationsOf(pluginId)
+    if (!declared && all.length === 0) return refuse('not-found', SHEET_PLUGIN_NOT_FOUND.error, { code: SHEET_PLUGIN_NOT_FOUND.code })
+    const names = [...new Set([...(declared?.sheets ?? []).map(d => d.name), ...all.map(x => x.sheet)])]
+    const sheets: PluginSheetsView['sheets'] = []
+    for (const name of names) {
+      const d = declared?.sheets.find(x => x.name === name) ?? null
+      const mine = all.filter(x => x.sheet === name)
+      const live = mine.find(x => x.endedAt === null) ?? null
+      const left: SheetDestinationView[] = []
+      for (const ended of mine.filter(x => x.endedAt !== null)) {
+        const v = await destinationView(member.companyId, ended)
+        if (v.toEmpty > 0) left.push(v)
+      }
+      sheets.push({ name, label: d?.sheet.label ?? name, typeLabel: d?.def.label ?? '', declared: d !== null, headings: d ? sheetColumns(d.sheet, d.def) : [], current: live ? await destinationView(member.companyId, live) : null, left })
+    }
+    return ok({ pluginId, sheets })
+  }
+
+  /** Who can open the file the admin pasted, read with their own permission (nothing is written). */
+  async function checkFile(member: SheetAdmin, pluginId: string, sheet: string, link: unknown): Promise<Outcome<{ verdict: SheetAudienceVerdict; groups: string[] }>> {
+    const a = adminSheet(member, pluginId, sheet)
+    if (!a.ok) return a
+    const fileId = typeof link === 'string' && link.length <= 2000 ? cells.fileOf(link) : null
+    if (!fileId) return refuse('bad-request', SHEET_BAD_LINK.error, { code: SHEET_BAD_LINK.code })
+    const r = await cells.audience({ companyId: member.companyId, userId: member.userId, ai: false }, fileId, [])
+    if (!r.ok) return refuse(r.kind === 'refused' || r.kind === 'not-sent' ? 'forbidden' : 'unavailable', SHEET_UNREADABLE.error, { code: SHEET_UNREADABLE.code })
+    return ok({ verdict: r.verdict, groups: r.groups })
+  }
+
+  /**
+   * Choose the file for the plugin's sheet: who can open it is read again (only the company and the groups the admin
+   * saw pass), ACB's own tab is added (a warning on it, not a lock) with the header, and the choice is kept. A tab id
+   * fixed by the company, plugin, sheet, file and how many choices came before, so a retry after a lost answer finds the
+   * same tab instead of adding a second one. With the admin's own permission only.
+   */
+  async function approve(member: SheetAdmin, pluginId: string, sheet: string, link: unknown, groups: unknown): Promise<Outcome<PluginSheetsView>> {
+    const a = adminSheet(member, pluginId, sheet)
+    if (!a.ok) return a
+    const d = a.value.d!
+    if (!a.value.enabled) return refuse('conflict', SHEET_PLUGIN_OFF.error, { code: SHEET_PLUGIN_OFF.code })
+    const fileId = typeof link === 'string' && link.length <= 2000 ? cells.fileOf(link) : null
+    if (!fileId) return refuse('bad-request', SHEET_BAD_LINK.error, { code: SHEET_BAD_LINK.code })
+    const seen = Array.isArray(groups) && groups.length <= 50 && groups.every(g => typeof g === 'string' && g.length <= 320) ? groups as string[] : null
+    if (!seen) return refuse('bad-request', SHEET_BAD_GROUPS.error, { code: SHEET_BAD_GROUPS.code })
+    const companyId = member.companyId
+    return serialised(sheetKey(companyId, pluginId, sheet), async (): Promise<Outcome<PluginSheetsView>> => {
+      const repo = companyData.forCompany(companyId).sheetCopies
+      if (repo.liveDestination(pluginId, sheet)) return refuse('conflict', SHEET_ALREADY.error, { code: SHEET_ALREADY.code })
+      const caller: SheetCaller = { companyId, userId: member.userId, ai: false }
+      const heard = await cells.audience(caller, fileId, seen)
+      if (!heard.ok) return refuse('forbidden', SHEET_UNREADABLE.error, { code: SHEET_UNREADABLE.code })
+      if (heard.verdict !== 'company') return refuse('conflict', SHEET_AUDIENCE_CHANGED.error, { code: SHEET_AUDIENCE_CHANGED.code, verdict: heard.verdict, groups: heard.groups })
+      const before = repo.destinationsOf(pluginId).filter(x => x.sheet === sheet && x.spreadsheetId === fileId).length
+      const tabId = tabIdFor(companyId, pluginId, sheet, fileId, before)
+      if (repo.tabHeld(fileId, tabId)) return refuse('conflict', SHEET_TAB_TAKEN.error, { code: SHEET_TAB_TAKEN.code })
+      const header = sheetColumns(d.sheet, d.def)
+      const headerCells: SheetCell[] = header.map(text => ({ text }))
+      const stillMine = () => deps.keepsSheets(companyId, member.userId) && !repo.liveDestination(pluginId, sheet) && !repo.tabHeld(fileId, tabId)
+      // The tab may be there already (a try whose answer was lost): read it first, add it only when it is not.
+      let tab = await cells.readCells(caller, fileId, tabId, header.length)
+      if (!tab.ok) return refuse('unavailable', SHEET_UNREADABLE.error, { code: SHEET_UNREADABLE.code })
+      if (tab.rows === null) {
+        const title = before === 0 ? `ACB：${d.sheet.label}` : `ACB：${d.sheet.label}（${before + 1}）`
+        const added = await cells.addTab(caller, fileId, tabId, title.slice(0, 100), stillMine)
+        if (!added.ok && !mayHaveLeft(sendOutcomeOf(added))) {
+          return refuse(added.kind === 'refused' ? 'conflict' : 'unavailable', SHEET_TAB_NOT_ADDED.error, { code: SHEET_TAB_NOT_ADDED.code })
+        }
+        tab = await cells.readCells(caller, fileId, tabId, header.length)
+        if (!tab.ok || tab.rows === null) return refuse('unavailable', SHEET_TAB_NOT_ADDED.error, { code: SHEET_TAB_NOT_ADDED.code })
+      }
+      const rows = tab.rows
+      const fresh = blankRow(rows[0]) && rows.length <= 1
+      // Only a blank tab or ACB's header alone (a try whose answer was lost): a tab with rows was never this choice's.
+      const ours = rows.length <= 1 || rows.slice(1).every(r => blankRow(r))
+      if (!fresh && !(sameRow(rows[0], headerCells) && ours)) return refuse('conflict', SHEET_TAB_TAKEN.error, { code: SHEET_TAB_TAKEN.code })
+      if (fresh) {
+        const wrote = await cells.writeCells(caller, fileId, tabId, [{ at: 0, cells: headerCells }], stillMine)
+        if (!wrote.ok) return refuse('unavailable', SHEET_TAB_NOT_ADDED.error, { code: SHEET_TAB_NOT_ADDED.code })
+      }
+      if (!stillMine()) return refuse('conflict', SHEET_ALREADY.error, { code: SHEET_ALREADY.code })
+      const kept = repo.insertDestination({
+        id: ids.newId(), pluginId, sheet, spreadsheetId: fileId, tabId, shape: sheetShape(d.sheet, d.def),
+        // The groups on the file as read now (all of them among those the admin saw), not every group the request named.
+        audience: JSON.stringify({ groups: [...new Set(heard.groups)].sort() }), approvedBy: member.userId, approvedAt: clock.now(),
+      })
+      if (!kept) return refuse('conflict', SHEET_ALREADY.error, { code: SHEET_ALREADY.code })
+      logInfo('sheet-copy', 'a destination was approved', { company: logId(companyId), plugin: logCode(pluginId) })
+      return sheetsView(member, pluginId)
+    })
+  }
+
+  /** Stop copying the plugin's sheet: the rows already written stay until emptied (the sweep goes on looking after them). */
+  async function end(member: SheetAdmin, pluginId: string, sheet: string): Promise<Outcome<PluginSheetsView>> {
+    if (!adminNow(member)) return refuse('forbidden', SHEETS_FORBIDDEN)
+    if (typeof pluginId !== 'string' || typeof sheet !== 'string') return refuse('not-found', SHEET_PLACE_NOT_FOUND.error, { code: SHEET_PLACE_NOT_FOUND.code })
+    // In the same line as a choice of the sheet: a stop pressed while a choice is being made ends what that choice keeps.
+    await serialised(sheetKey(member.companyId, pluginId, sheet), async () => {
+      const repo = companyData.forCompany(member.companyId).sheetCopies
+      const live = repo.liveDestination(pluginId, sheet)
+      if (live) repo.endDestination(live.id, member.userId, 'admin', clock.now())
+    })
+    return sheetsView(member, pluginId)
+  }
+
+  /**
+   * 「残った内容を消す」: empty the rows of a destination's tab that must leave, with the pressing admin's own permission
+   * (never anyone else's). How many were emptied, how many were not, and why (a code) for those.
+   */
+  async function emptyNow(member: SheetAdmin, pluginId: string, destinationId: string): Promise<Outcome<{ emptied: number; left: number; reason: string | null }>> {
+    if (!adminNow(member)) return refuse('forbidden', SHEETS_FORBIDDEN)
+    const repo = companyData.forCompany(member.companyId).sheetCopies
+    const d = typeof destinationId === 'string' ? repo.destination(destinationId) : null
+    if (!d || d.pluginId !== pluginId) return refuse('not-found', SHEET_PLACE_NOT_FOUND.error, { code: SHEET_PLACE_NOT_FOUND.code })
+    // The whole tab is looked through; at most `SHEET_PRESS_EMPTIES` are emptied per press (the rest are said as left).
+    const { leaving } = await leavingOf(member.companyId, d, '', SHEET_PRESS_EMPTIES, Infinity)
+    let emptied = 0
+    let reason: string | null = null
+    for (const recordId of leaving) {
+      const r = await serialised(sheetKey(member.companyId, d.pluginId, d.sheet), () => emptyRows(member.companyId, d, recordId, member.userId))
+      if (r?.state === 'applied') { emptied++; continue }
+      if (r === null || (r.state === 'unchanged' && r.reason === 'cleared')) continue
+      reason ??= shownReason(r.state, r.reason)
+    }
+    const left = (await leavingOf(member.companyId, d, '', SHEET_LEFT_COUNTED, Infinity)).leaving.filter(r => {
+      const last = repo.copiesOf(r, 20).find(c => c.destinationId === d.id)
+      return !(last && last.state === 'unchanged' && last.reason === 'cleared')
+    }).length
+    return ok({ emptied, left, reason })
+  }
+
+  return { copyRecord, follow, sweep, statusOf, sheetsView, checkFile, approve, end, emptyNow }
 }
+
+/** Who asks on the admin's screen (services/access.ts `Member`'s shape: whether they keep the sheets is asked again now). */
+export interface SheetAdmin { userId: string; companyId: string }
+/** An answer to the admin's screen (the shape of services/outcome.ts `Outcome`, which routes/respond.ts answers). */
+type SheetAnswer<T> = { ok: true; value: T } | { ok: false; kind: 'bad-request' | 'forbidden' | 'not-found' | 'conflict' | 'unavailable'; body: { error: string } & Record<string, unknown> }
+type Outcome<T> = SheetAnswer<T>
+const ok = <T>(value: T): SheetAnswer<T> => ({ ok: true, value })
+const refuse = (kind: Exclude<SheetAnswer<never>, { ok: true }>['kind'], error: string, extra: Record<string, unknown> = {}): SheetAnswer<never> => ({ ok: false, kind, body: { error, ...extra } })
+
+/** States said as they are (their reason is the outside's). */
+const SAID_AS_STATE: ReadonlySet<SheetCopyState> = new Set<SheetCopyState>(['failed', 'unknown'])
+
+/** Why a row was not emptied, as the admin's screen may say it: one of ACB's own codes, never the outside's words. */
+function shownReason(state: SheetCopyState, reason: string | null): string {
+  if (SAID_AS_STATE.has(state)) return state
+  return SHEET_COPY_REASONS.includes(reason as SheetCopyReason) ? reason! : 'failed'
+}
+
+/**
+ * The tab id of a choice (0 … `MAX_SHEET_TAB_ID`): fixed by the company, plugin, sheet, file and how many choices came
+ * before for that file, so a retry asks for the same tab and a new choice for a new one (FNV-1a, 31 bits).
+ */
+function tabIdFor(companyId: string, pluginId: string, sheet: string, fileId: string, before: number): number {
+  let h = 0x811c9dc5
+  for (const ch of `${companyId}\n${pluginId}\n${sheet}\n${fileId}\n${before}`) {
+    h ^= ch.codePointAt(0)!
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  // Tab 0 is the first tab of every file: never ACB's.
+  return (h % MAX_SHEET_TAB_ID) + 1
+}
+
+/** The admin's refusals (shown on 「業務」 as they are: plain words, no file or record named). */
+export const SHEETS_FORBIDDEN = '写し先の表を決められるのは、オーナーと管理者だけです'
+export const SHEET_PLUGIN_NOT_FOUND = { error: 'この業務はありません', code: 'PLUGIN_NOT_FOUND' } as const
+export const SHEET_NOT_DECLARED = { error: 'この業務に、その表はありません', code: 'SHEET_NOT_DECLARED' } as const
+export const SHEET_PLUGIN_OFF = { error: 'この業務が止まっています。業務を使う設定にしてから決めてください', code: 'SHEET_PLUGIN_OFF' } as const
+export const SHEET_BAD_GROUPS = { error: '開ける人の確かめをやり直してください', code: 'SHEET_BAD_GROUPS' } as const
+export const SHEET_BAD_LINK = { error: 'スプレッドシートのリンクを貼ってください', code: 'SHEET_BAD_LINK' } as const
+export const SHEET_UNREADABLE = { error: 'この表を開ける人を確かめられませんでした。あなたの Google のアカウントでこの表を開けるか確かめて、もう一度ためしてください', code: 'SHEET_UNREADABLE' } as const
+export const SHEET_AUDIENCE_CHANGED = { error: 'この表を開ける人が、確かめたときと変わっています。もう一度確かめてください', code: 'SHEET_AUDIENCE_CHANGED' } as const
+export const SHEET_ALREADY = { error: 'この表の写し先は、もう決まっています', code: 'SHEET_ALREADY' } as const
+export const SHEET_TAB_TAKEN = { error: 'この表には、ACB のタブと同じ場所に別のタブがあります。別の表を選ぶか、管理者に相談してください', code: 'SHEET_TAB_TAKEN' } as const
+export const SHEET_TAB_NOT_ADDED = { error: 'ACB のタブを足せませんでした。あなたの Google のアカウントでこの表を直せるか確かめて、もう一度ためしてください', code: 'SHEET_TAB_NOT_ADDED' } as const
+export const SHEET_PLACE_NOT_FOUND = { error: 'その写し先はありません', code: 'SHEET_PLACE_NOT_FOUND' } as const
 
 /** copied: the newest version is there; behind: an older one or none; on-its-way: a copy is being made; unsure: a copy's answer was lost and waits for a person. */
 export type SheetCopyStatus = 'copied' | 'behind' | 'on-its-way' | 'unsure'
