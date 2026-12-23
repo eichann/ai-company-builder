@@ -1032,7 +1032,8 @@ describe("「確かめて1回押す」 is the run's own person's: someone else o
     expect(other.body).toEqual(missing.body)
     expect(await services.preparedPress.press(owner, runId, { hash: 'sha256:x', slots: [] })).toMatchObject({ ok: false, kind: 'not-found' })
     expect(companyData.forCompany(CO).aiRuns.press(runId)).toBeNull()
-    // The run's own person reaches it.
-    expect((await services.preparedPress.view(member, runId)).ok).toBe(true)
+    // The run's own person reaches the run (this step prepares nothing to press: said as such, not as a missing run).
+    const own = await services.preparedPress.view(member, runId)
+    expect(own.ok ? null : own.body.code).not.toBe(missing.body.code)
   })
 })
