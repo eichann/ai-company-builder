@@ -2,7 +2,7 @@
 // slots"): ① left tabs with ② their peek, ③ record card sections, ④ file menu items. The plugins
 // feature draws the frames; the workspace, records, tasks and files features only offer a slot.
 import { Suspense, type ReactNode } from 'react'
-import type { BridgeUiOpenInApp, PluginBridgeAnswer } from '../../shared/plugin-bridge-ops'
+import type { BridgeFrameOpen, PluginBridgeAnswer } from '../../shared/plugin-bridge-ops'
 import type { TaskListItem } from '../../shared/tasks'
 import { runCommand } from '../shared/commands/commands'
 import type { Destination } from '../shared/frame/destinations'
@@ -15,6 +15,7 @@ import type { DemoStandIns } from '../features/plugins/bridge-host'
 import { LazyPluginPeek as PluginPeek, LazyPluginRecordSections as PluginRecordSections, LazyPluginTabPanel as PluginTabPanel } from '../features/plugins/components/LazyPluginSlots'
 import { companyPathOf } from '../features/tasks/model'
 import { consultationCommand } from '../features/plugins/consultationCommand'
+import { makePluginDocument } from '../features/plugins/api'
 
 /** A file action the member chose: shown in a dialog with the plugin's frame. */
 export interface FileActionOpen {
@@ -26,6 +27,8 @@ export interface FileActionOpen {
 interface Args {
   companyId: string | undefined
   rootPath: string | null | undefined
+  /** The member's 今日のフォルダ, where a document a screen makes is kept; null: no department on this PC to hold it. */
+  todayFolder: () => string | null
   plugins: PluginScreensState
   /** The member's task list (the peek lists from it). */
   taskItems: readonly TaskListItem[]
@@ -46,9 +49,18 @@ export interface PluginTabAt { companyId: string; pluginId: string; recordId: st
 const OK: PluginBridgeAnswer = { ok: true, data: null }
 const refuse = (message: string): PluginBridgeAnswer => ({ ok: false, error: { code: 'NOT_AVAILABLE', message } })
 
-export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAction, frameUrl, demoStandIns, at, above }: Args) {
+export function pluginSlots({ companyId, rootPath, todayFolder, plugins, taskItems, onFileAction, frameUrl, demoStandIns, at, above }: Args) {
   // `ui.open` from a frame: the core opens it where it would open it anyway, with the member's own rights.
-  const openFromPlugin = (target: BridgeUiOpenInApp): PluginBridgeAnswer => {
+  const makeDocument = async ({ plugin, recordId, document }: Extract<BridgeFrameOpen, { target: 'new_document' }>): Promise<PluginBridgeAnswer> => {
+    const folder = todayFolder()
+    if (!companyId || !rootPath || !folder) return refuse('このPCにダウンロードしている部署がないため、資料を置けません。設定でダウンロードしてください。')
+    const made = await makePluginDocument(companyId, plugin, { recordId, document }, rootPath, folder)
+    if (!made.ok) return made
+    void runCommand('file.open', { path: made.data.path }).catch(() => {})
+    return { ok: true, data: { name: made.data.name } }
+  }
+  const openFromPlugin = (target: BridgeFrameOpen): PluginBridgeAnswer | Promise<PluginBridgeAnswer> => {
+    if (target.target === 'new_document') return makeDocument(target)
     if (target.target === 'record') {
       void runCommand('record.open', { recordId: target.recordId }).catch(() => {})
       return OK

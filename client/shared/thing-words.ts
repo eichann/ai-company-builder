@@ -243,7 +243,19 @@ export const CALM = {
   changedFirst: (who?: string) => `${who ? `${who}さんが` : 'ほかの人が'}先に変えました。最新を読み込みました。もう一度押してください`,
   aiWorking: 'AI が反映しています…（あと少し）',
   aiDone: (what: string) => `AI が反映しました：${what}`,
+  /** The AI wrote nothing yet: what it prepared waits for a person (an unattended run asks first). */
+  aiPrepared: 'AI が変更を準備しました',
+  /** Who checks what the AI prepared (「あなた」 or 「〇〇さん」, several joined with ・). */
+  aiWaitsFor: (who: string) => `${who}の確かめを待っています`,
+  /** The AI wrote some and prepared the rest. */
+  aiOthersWaitFor: (who: string) => `ほかの変更は、${who}の確かめを待っています`,
 } as const
+
+/**
+ * A linked file of the member's own PC (`.personal/`) that was looked for here and not found: true whether it was made on
+ * another PC, moved or deleted. (A shared file the server says is gone keeps 「つながりが切れています」.)
+ */
+export const NOT_FOUND_ON_THIS_PC = 'この PC には見つかりません（ほかの PC にあるか、移した・消したファイルです）'
 
 /**
  * The watch AI's character, as members read it (owner 2026-11-28: its own name is not decided yet).

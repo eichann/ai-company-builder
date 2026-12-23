@@ -60,6 +60,9 @@ const PAGES: Record<string, string> = {
   'spinning.html': page('<p>x</p><script>addEventListener("load", () => setTimeout(() => { for (;;) {} }, 50))</script>'),
   // Tries to become another page of its folder (three pages long) before it is printed.
   'goes-away.html': page('<p>1</p><script>addEventListener("load", () => { location.href = "three.html" })</script>'),
+  // One slide at a time on screen: the first prints that one only, the second all of them.
+  'deck-one.html': page('<div class="slide">1</div><div class="slide off">2</div><div class="slide off">3</div>', '<style>.off { display: none }</style>'),
+  'deck-print.html': page('<div class="slide">1</div><div class="slide off">2</div>', '<style>.off { display: none } @media print { .off { display: block } }</style>'),
   'three.html': page('<p>1</p><p style="break-before: page">2</p><p style="break-before: page">3</p>'),
 }
 
@@ -79,7 +82,7 @@ async function run() {
     let owner = -1
     const outcome: DocPrintOutcome = await shell.print(id => { owner = id; return frames.grant(checked.doc, id) }, limitMs)
     frames.revoke(owner)
-    return outcome.ok ? { ok: true, pdf: Buffer.from(outcome.bytes).toString('latin1'), blocked: outcome.blocked, missed: outcome.missed, broken: outcome.broken } : outcome
+    return outcome.ok ? { ok: true, pdf: Buffer.from(outcome.bytes).toString('latin1'), blocked: outcome.blocked, missed: outcome.missed, broken: outcome.broken, hiddenSlides: outcome.hiddenSlides } : outcome
   }
   const result: Record<string, unknown> = {}
   for (const name of Object.keys(PAGES)) {
@@ -91,6 +94,14 @@ async function run() {
   // Two at a time: each has its own window, grant and report.
   const [first, second] = await Promise.all([print('missing-image.html'), print('a4.html')])
   result.together = [first, second]
+  // Stopped while it prints: answered at once, its window gone.
+  const stop = new AbortController()
+  const moving = await frames.check(path.join(folder, 'moving.html'))
+  if (!moving.ok) throw new Error('moving.html')
+  const from = Date.now()
+  let seen = false
+  setTimeout(() => { seen = BrowserWindow.getAllWindows().some(win => win.isFocusable()); stop.abort() }, 300)
+  result.stopped = { ...await shell.print(id => frames.grant(moving.doc, id), 30_000, stop.signal), quick: Date.now() - from < 3000, countsAsOpen: seen }
   result.windowsLeft = BrowserWindow.getAllWindows().length
   write(result)
   app.exit(0)

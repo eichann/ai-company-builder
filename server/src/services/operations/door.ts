@@ -148,7 +148,7 @@ export function createOperationsDoor(deps: OperationsDoorDeps, operations: reado
     const creates = new Map<string, HandedCreate>([...handed].flatMap(([t, h]) => (h.create ? [[t, h.create] as [string, HandedCreate]] : [])))
     const bridge = m.ui.bridge
     return {
-      id: pluginId, version, manifest: m, functions: found.pkg.functions ?? {}, types: new Set(handed.keys()), fields, creates, narrowed: m.hands?.bridge !== undefined, fingerprint: listed.fingerprint,
+      id: pluginId, version, manifest: m, functions: found.pkg.functions ?? {}, templates: found.pkg.templates ?? {}, types: new Set(handed.keys()), fields, creates, narrowed: m.hands?.bridge !== undefined, fingerprint: listed.fingerprint,
       speaks: (op: AnyOperation) => bridgeSpeaks(bridge, op.name),
     }
   }

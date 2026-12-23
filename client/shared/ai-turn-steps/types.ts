@@ -43,6 +43,11 @@ export interface AiTurnCandidate {
    */
   asked?: true
   /**
+   * The member's own press put it at its step (the server says so from the record's ledger, never the AI or the plugin):
+   * it starts without waiting for the pass cap of automatic turns (`AI_TURN_PASS_CAP`), and counts toward it.
+   */
+  pressed?: true
+  /**
    * Its due is not what the AI's turn is racing (`AiTurnStepDefinition.dueIsTheAisTurn`): it is
    * never handed to the person early for being due soon (the runner's `handUrgent`).
    */

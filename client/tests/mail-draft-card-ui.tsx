@@ -35,7 +35,7 @@ const draft: OutboundMailView = {
   lastChangedBy: 'ai', updatedAt: '2026-11-05T06:50:00Z',
   // A draft made before the AI marked drafts: 「返事を待つ」 is offered, unticked.
   awaitReply: { expected: false, defaultUntil: '2099-01-07', chosenUntil: null },
-  // What the AI looked up before writing it (「返事の下調べ」): the card's one line.
+  // What the AI looked up before writing it (「返事の下調べ」): the card's one line. `?guessed=1`: three things not confirmed.
   basis: {
     lookedUp: true,
     sources: [
@@ -43,7 +43,7 @@ const draft: OutboundMailView = {
       { id: 'task-0b0b0b0b', kind: 'task', title: '資料を送る' },
       { id: 'task-0c0c0c0c', kind: 'task', title: '見積書を作る' },
     ],
-    unconfirmed: ['次回の日程（まだ決まっていない）'],
+    unconfirmed: new URLSearchParams(location.search).get('guessed') === '1' ? ['次回の日程（まだ決まっていない）', '先方の部署名（「人事部」は推測）', '資料の版が最新か'] : ['次回の日程（まだ決まっていない）'],
     leftOut: ['値引きの上限（社内の決まり）'],
   },
 }
@@ -81,6 +81,7 @@ const staleFiles: OutboundMailView = {
 const staleFilesCard: MailDraftCard = { ...card, id: 'card-6', draft: staleFiles }
 // Another such card: 「開いて確かめる」 finds the copy gone and the card reads the draft again.
 const staleOpen: OutboundMailView = { ...staleFiles, id: 'outbound_message-7c7c7c7c7c7c7c7c', subject: '以前の資料のお送り（開こうとした）' }
+const openedOnce = new Set<string>()
 const staleOpenCard: MailDraftCard = { ...card, id: 'card-7', draft: staleOpen }
 const afterRemoval: OutboundMailView = { ...withFiles, version: 4, hash: `sha256:${'f1'.repeat(32)}`, attachments: [withFiles.attachments![0]] }
 // A colleague already sent this meeting's thank-you (outbound-mail.md "One send per source").
@@ -150,6 +151,13 @@ const manualMessage: UIMessage = {
 }
 const manualRecipients = [TAMURA, mDraft.cc[0], { ref: r('7'), email: 'suzuki@a-sha.example', name: '鈴木 様', source: 'calendar' as const, firstTime: false }]
 
+// `?changed=1`: the AI rewrote the first draft after the card was drawn — the send of the old text is refused with the new one.
+// `?changed=to`: and it goes to someone else too. `?long=1`: its text is longer than the box.
+const CHANGED = new URLSearchParams(location.search).get('changed')
+const rewritten: OutboundMailView = { ...draft, version: draft.version + 1, hash: `sha256:${'d9'.repeat(32)}`, body: '鈴木様\n\nAI が書き直した本文です。\n\n佐藤\n', linkCount: 0,
+  ...(CHANGED === 'to' ? { to: [{ ref: `r${'8'.repeat(24)}`, email: 'inoue@other.example', name: '井上 健', source: 'thread' as const, firstTime: true }], cc: [] } : {}) }
+if (new URLSearchParams(location.search).get('long') === '1') Object.assign(draft, { linkCount: 0, body: `${Array.from({ length: 60 }, (_, i) => `${i + 1}行目です。`).join('\n')}\n最後の行です。` })
+
 let report: (hash: string, awaitReply: string, shown?: string, reason?: string) => void = () => {}
 let opened: (sha256: string) => void = () => {}
 if (UNFILLED) installElectronAPI({
@@ -185,7 +193,10 @@ else if (MIRRORED) installElectronAPI({
   },
 })
 else installElectronAPI({
-  getOutboundMail: async (_companyId, messageId) => (messageId === staleFiles.id || messageId === staleOpen.id
+  // The card reads a draft with files as it opens: still there then, removed after.
+  getOutboundMail: async (_companyId, messageId) => (!openedOnce.has(messageId) && openedOnce.add(messageId) && (messageId === staleFiles.id || messageId === staleOpen.id)
+    ? { success: true, draft: messageId === staleOpen.id ? staleOpen : staleFiles }
+    : messageId === staleFiles.id || messageId === staleOpen.id
     ? { success: true, draft: { ...(messageId === staleOpen.id ? staleOpen : staleFiles), attachments: idleFiles.attachments } }
     : { success: false, offline: false, code: 'MAIL_NOT_FOUND', error: 'メールの下書きが見つかりません' }),
   openOutboundMailAttachment: async (_companyId, messageId, sha256) => {
@@ -199,6 +210,7 @@ else installElectronAPI({
       : { success: false, offline: false, code: 'VERSION_CONFLICT', error: 'ほかの変更が先にありました。' }),
   sendOutboundMail: async (_companyId, messageId, hash, awaitReply, attachmentsShown, resendReason) => {
     report(hash, JSON.stringify(awaitReply ?? null), JSON.stringify(attachmentsShown ?? null), resendReason ?? undefined)
+    if (CHANGED && messageId === draft.id && hash === draft.hash) return { success: false, offline: false, code: 'CONTENT_CHANGED', error: '内容が変わりました。もう一度確かめてください。', draft: rewritten }
     if (messageId === second.id && !resendReason) {
       return { success: false, offline: false, code: 'ALREADY_SENT_FOR_SOURCE', error: `${EARLIER.message}。それでも送るときは、アプリを新しくしてから…`, alreadySent: EARLIER }
     }

@@ -212,12 +212,5 @@ export function fileNameFromTitle(title: string): string {
   return `${base || 'メモ'}.md`
 }
 
-/**
- * A linked file inside a `.personal/` folder, on a link row (owner decision 2026-11-03). Only the
- * member who linked it ever gets the row (the server leaves it out for everyone else), so
- * `elsewhere` is that member on another Mac of theirs.
- */
-export const PERSONAL_FILE_WORDS = {
-  here: 'あなたの Mac だけにあるファイル',
-  elsewhere: 'ほかの Mac で作ったファイルです（この Mac にはありません）',
-} as const
+/** A linked file inside a `.personal/` folder that is on this computer, on a link row (owner decision 2026-11-03). */
+export const PERSONAL_FILE_HERE = 'あなたの Mac だけにあるファイル'

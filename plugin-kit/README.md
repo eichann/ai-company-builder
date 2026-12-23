@@ -368,6 +368,34 @@ compute:
   「確かめてください」と言います（関数は1つのファイルに1行）。見本の記録を1件その値にして、答えを確かめてください。
   画面（`ui/*.js`）は見ません。表示のために状態を名指しする画面が多く、知らせが増えすぎるためです。
 
+## 資料を作る（documents）
+
+記録から見積書のような1枚を作ります。`plugin.yaml` に書き、画面のボタンから `acb.call('documents.make', { recordId, document: 'quote' })` で呼びます
+（`ui.bridge: 4`。あいさつの `appOps` に `documents.make` があるアプリだけ。人が押した時だけ動きます）。
+中身を埋めるのはサーバーで（`compute.document`。アプリだけが頼む操作で、画面からは呼べません）、アプリが本人の今日のフォルダに HTML で置き、開きます。PDF にするのは、開いた画面のボタンです。答えは `{ name }`（ファイルの名前）です。
+
+```yaml
+documents:
+  quote:
+    label: 見積書
+    type: deal                              # 元の記録の型
+    template: ui/quote.html                 # ひな形
+    compute: quote_total                    # 金額を出す業務の関数
+    input: { plan: plan, seats: seats }     # 関数の input: 記録の欄
+```
+
+- 呼ぶ時に渡せるのは、記録と資料の名前だけです。金額や宛名は渡せません。宛名・期限・条件は記録の欄に、自社の名前や住所はひな形に書きます。
+- ひな形の入れる場所には、**中身のない要素の最後**に印を書きます。
+  記録の欄は `<p class="to" data-acb-value="field.customer_name"></p>`、関数の答えは `<td data-acb-value="answer.total"></td>`、
+  明細は `<template data-acb-each="answer.lines"><tr><td data-acb-value="item.name"></td></tr></template>`（答えの並びの1つごと）。
+  欄は画面に渡している物で、文字・数・日付・選択だけです。数は `1,234,000`、日付は `2027年1月9日`、選択は `option_labels` の言葉になります。
+- ひな形は `<!doctype html><html lang="ja"><head>` で始めます。
+- 値は文字としてだけ入ります。ひな形にプログラムやほかのページは入れられません。見た目は `<style>` に書きます（別のファイルの css は読めません）。画像は `data:` で入れます。
+- 宛名は、元の記録の文字の欄に置きます（つながり先の記録の名前は、直接は入れられません）。
+- 関数がほかの記録（単価の表など）を読む時は、当たる行が無ければ答えを `null` で返します。資料は作られず（`DOCUMENT_EMPTY`）、違う金額の資料は出ません。0 や仮の値を返さないでください。
+- 入れる値が空（空白だけも同じ）なら作らず、どの欄かを言います（`DOCUMENT_EMPTY`）。
+- 下見（preview）では、作ったページを `/__kit/document` で見られます。1ファイルのデモでは作れません。
+
 ## 橋の4版（ui.bridge: 4）: つながっている物・見ている人・承認の様子・その場で直す
 
 `ui` に `bridge: 4` と書いた画面だけが使えます。アプリは中身を見ずにサーバーへ渡すので、サーバーが答えれば使えます。
@@ -378,7 +406,7 @@ compute:
 | `me.person` | `{}` | `{ id, name }`。見ている本人 |
 | `approvals.status` | `{ recordId }` | `{ approvals: [{ id, operation, state, input, waitingFor: [名前], askedAt, byName?, at?, note? }], approvers: { 役割: [名前] } }`（お願いは新しい順）。本人が ACB で見られるお願いだけ。`approvers` は、宣言した役割ごとに、その記録を読める役割の人 |
 | `records.correct` | `{ recordId, operation, expectedVersion, fields }` | `{ operation: { id, state, undoable } \| null, record: { id, version } }`。その場で直す。`uses.operations` の更新の操作（`via` に `plugin`）で、渡している欄を、見た版に対して。全部の欄が自動（`field_policy_defaults: auto`、お金の欄でない）のときだけすぐ書きます |
-| `records.undo` | `{ recordId, operationId }` | 同じ形。［元に戻す］。`records.correct` の変更と、AI がひとりでに変えた自動の欄（だれも承認していないもの。知らせ「AI が変えました」）を、その記録の最後の変更のときだけ前の値に戻します。戻すのは、画面を押した人です |
+| `records.undo` | `{ recordId, operationId, fields? }` | 同じ形。［元に戻す］。`fields`（欄の名前、1〜50個）を渡すと、その変更のうちその欄だけを戻します（1つの欄の［元に戻す］）。その変更のあとに読み替え表が変わっていれば、欄だけでは戻せません（`NOT_UNDOABLE`）。一部の欄を戻したあとで変更をまるごと戻そうとしたときも断られます（`NOT_UNDOABLE`）。この2つの断りと承認が要る欄の断りは、キットの試しの世界では出ません（本物の ACB だけ）。渡さなければ変更をまるごと戻します。`records.correct` の変更と、AI がひとりでに変えた自動の欄（だれも承認していないもの。知らせ「AI が変えました」）を前の値に戻します。戻せないのは、その欄がそのあとに変わったとき（ほかの欄が変わっただけなら戻せます）と、記録の状態が変わったときです。戻すのは、画面を押した人です |
 
 - `approvals.status` の `input` は `{ fields: { 欄: 頼んだ値 } }` です。`hands.bridge` を書いた画面には `null`（中身と承認した人の言葉 `note` は ACB の画面で見ます）。
 - `waitingFor` は、今それを承認できる人（役割を持ち、その場所を読める人。頼んだ本人は入りません）の名前です。
@@ -868,7 +896,7 @@ steps:
     consult: この3案で、いちばん弱いところは？   # 本物の「AIへの相談」に送って答えを待つ手順（then も書けます）
   # …（ここに「案1で行く」「見本 一郎さんに頼む」を押す手順。全体は sample-show/demo/script.yaml）
   - title: 依頼メールを送る
-    press: { sheet: 送る }                       # 本体の送る前の確かめ（本物のメールのカード）。送る＝［確かめて送る］→［この内容で送る］、この下書きを捨てる、やめる（閉じるだけで、実行は待ったまま）
+    press: { sheet: 送る }                       # 本体の送る前の確かめ（本物のメールのカード）。送る＝［この内容で送る］、この下書きを捨てる、やめる（閉じるだけで、実行は待ったまま）
 ```
 
 実行の台本（`runs/topic.yaml`）は、出来事を上から順に書きます。各行に `pause:`（その前に待つミリ秒）を書けます。

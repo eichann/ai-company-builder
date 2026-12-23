@@ -101,3 +101,10 @@ export interface OutsideWriteAnswer {
   operation: { id: string; state: string; undoable: boolean } | null
   record: { id: string; version: number } | null
 }
+
+/** A document filled from a record (`compute.document`): the page, the name it is kept under, and what it was made from. */
+export interface FilledDocument {
+  html: string
+  name: string
+  from: { recordId: string; version: number; pluginVersion: string; compute: string }
+}

@@ -32,7 +32,7 @@ function world(listed: string[] = [DOC], viaLink = false) {
   let onAside: (() => void) | null = null
   const rewrites = createParagraphRewrites({
     madeFiles: async (companyId, recordId) => (companyId === 'c1' && recordId === REC ? files : null),
-    rootOf: companyId => (companyId === 'c1' ? root : null),
+    rootOf: async companyId => (companyId === 'c1' ? root : null),
     paths: { validate: (p: string) => { if (!p.startsWith(real)) throw new Error('outside'); return p }, add: () => {}, rootOf: () => root },
     memberId: () => member,
     onMovedAside: () => onAside?.(),

@@ -187,6 +187,16 @@ export interface RecordEntryActorRow {
   runId: string | null
 }
 
+/** `arrivals`: the ledger row that brought a record to its state now — who wrote it and through which screen. */
+export interface RecordArrivalRow {
+  recordId: string
+  version: number
+  actorId: string
+  actorKind: LedgerEntry['actorKind']
+  /** The plugin screen it came through (the bridge), or null (the core's screens, an AI, a run, the server). */
+  via: { plugin: string; version: string } | null
+}
+
 /** The columns read access is decided from. */
 export interface RecordAccessRow {
   id: string
@@ -445,6 +455,8 @@ export interface RecordRepository {
   turnEntries(ids: string[], perRecord: number, fields: readonly string[]): RecordTurnEntryRow[]
   /** Each record's newest ledger row whose action is one of `actions`: who wrote it (no note, no content). */
   newestEntries(ids: string[], actions: readonly string[]): RecordEntryActorRow[]
+  /** Each record's newest ledger row that moved its state (its create included): who wrote it, through which screen. */
+  arrivals(ids: string[]): RecordArrivalRow[]
   /** Full rows of live records, any order. */
   byIds(ids: string[]): RecordRow[]
   /**

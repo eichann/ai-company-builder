@@ -82,6 +82,8 @@ export interface KitOperation {
   recordVersion: number
   /** Written back since (or a write-back itself). */
   undone: boolean
+  /** The fields written back so far, a field at a time (plugin-operation-undo.ts with `fields`); all of them = `undone`. */
+  undoneFields?: string[]
   actorId: string
   actorKind: 'person' | 'ai'
   at: string
@@ -390,28 +392,38 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     outsideWrites.push({ recordId, at: row.updatedAt, fields: { ...asked as Record<string, LedgerValue> } })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
   }
-  /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, and its last. */
-  async function undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean }): Promise<Outcome<unknown>> {
+  /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, while its fields did not move on. */
+  async function undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean; fields?: readonly string[] }): Promise<Outcome<unknown>> {
     const op = operations.get(operationId)
+    // Only the chosen fields of it, each a field it wrote (else the one refusal); absent = all. No mapping here, so the
+    // server's refusal after a mapping change never comes (its own test guards it).
+    const names = op ? (last.fields ? [...new Set(last.fields)] : Object.keys(op.previous)) : []
+    if (op && (names.length === 0 || names.some(n => !(n in op.previous)))) return refuse('not-found', 'その操作はありません', 'OPERATION_RECORD_NOT_FOUND')
     const use = op ? own(manifest.uses?.operations, op.operation) : undefined
     if (!op || op.recordId !== last.recordId || !use || !reaches(use, last.call as never) || !Object.keys(op.previous).every(f => last.handed(f))) {
       return refuse('not-found', 'その操作はありません', 'OPERATION_RECORD_NOT_FOUND')
     }
     if (op.undone) return refuse('conflict', 'この変更はもう書き戻してあるか、書き戻しそのものです', 'NOT_UNDOABLE')
     const row = rows.get(op.recordId)!
-    if (row.version !== op.recordVersion) return refuse('conflict', 'このあとに変わったため、元に戻せません。今の値を見て直してください', 'CHANGED_SINCE')
-    const back = Object.entries(op.previous).filter(([f, v]) => (row.rec.fields?.[f] ?? null) !== v).map(([field, after]) => ({ field, before: (row.rec.fields?.[field] ?? null) as LedgerEntry['changes'][number]['before'], after: after as LedgerEntry['changes'][number]['after'] }))
-    row.rec = { ...row.rec, fields: { ...row.rec.fields, ...op.previous as Record<string, string | number | boolean | null> } }
+    // Only what the undo writes back (plugin-operation-undo.ts `fieldsMovedOn`): a later change of one of its fields or of the
+    // state; another field changed since is no reason (here a write that changed nothing keeps no entry).
+    const fields = new Set(names)
+    const movedOn = (ledger.get(op.recordId) ?? []).some(e => e.version > op.recordVersion && (e.fromState !== e.toState || e.changes.some(c => c.field === 'state' || fields.has(c.field))))
+    if (movedOn) return refuse('conflict', 'このあとに変わったため、元に戻せません。今の値を見て直してください', 'CHANGED_SINCE')
+    const previous = Object.fromEntries(Object.entries(op.previous).filter(([f]) => names.includes(f)))
+    const back = Object.entries(previous).filter(([f, v]) => (row.rec.fields?.[f] ?? null) !== v).map(([field, after]) => ({ field, before: (row.rec.fields?.[field] ?? null) as LedgerEntry['changes'][number]['before'], after: after as LedgerEntry['changes'][number]['after'] }))
+    row.rec = { ...row.rec, fields: { ...row.rec.fields, ...previous as Record<string, string | number | boolean | null> } }
     row.version++
     row.updatedAt = now()
     row.touched = ++touches
     // As plugin-operation-undo.ts writes it: `<plugin>.undo`, its note naming the operation taken back (UNDO_LABEL).
     if (back.length > 0) keep(entryOf(row, { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }, member, `${pluginId}.undo`, back, `変更前の値を書き戻す（${operationId}）`))
-    op.undone = true
+    op.undoneFields = [...new Set([...(op.undoneFields ?? []), ...names])]
+    op.undone = Object.keys(op.previous).every(f => op.undoneFields!.includes(f))
     // Written back outside too (plugin-operation-undo.ts): the outside service shows the values before again.
-    outsideWrites.push({ recordId: op.recordId, at: row.updatedAt, fields: { ...op.previous as Record<string, LedgerValue> } })
+    outsideWrites.push({ recordId: op.recordId, at: row.updatedAt, fields: { ...previous as Record<string, LedgerValue> } })
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
-    operations.set(id, { id, recordId: op.recordId, operation: 'undo', previous: {}, fields: Object.keys(op.previous), recordVersion: row.version, undone: true, actorId: member.userId, actorKind: 'person', at: row.updatedAt })
+    operations.set(id, { id, recordId: op.recordId, operation: 'undo', previous: {}, fields: names, recordVersion: row.version, undone: true, actorId: member.userId, actorKind: 'person', at: row.updatedAt })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: false }, record: { id: op.recordId, version: row.version } } }
   }
   function mayCreate(who: string[], member: Member, actor: Actor): boolean {

@@ -29,6 +29,7 @@ import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS, BROWSER_RUN_MIN_OPERATE_M
 import type { BrowserSkillContent, BrowserSkillSource } from '../../src/ports/browser-skills'
 import { browserTrialVerified } from '../../../shared/core/browser-trial'
 import { parseBrowserSkillDeclaration } from '../../../shared/core/browser-skill'
+import { browserSkillDraftCoveredProblem, browserSkillDraftFrom } from '../../../shared/core/browser-skill-draft'
 import { browserSkillStepsText } from '../../../shared/core/browser-skill-steps'
 import type { BrowserOperationSettings } from '../../../shared/core/browser-operation'
 import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameRunView } from '../../../shared/types/browser-frames'
@@ -2489,6 +2490,40 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
     level[alice.userId] = 'read'
     expect(code(await permit(fresh.runId, 2))).toBe('BROWSER_TYPE_NOT_GRANTED')
     expect(value(frames.get(alice, fresh.runId)).state).toBe('ended')
+  })
+
+  it('添付 from the example to the second run: a form sent with a file is drafted; the AI adds the person\'s press and `files`; each run sends one file, another each time, only after the press', async () => {
+    // The example as the app records a multipart form (the file part kept by its name only: `file`, no content).
+    const made = browserSkillDraftFrom([{ format: 2, domain: DOMAIN, hosts: [], steps: [
+      { id: 1, kind: 'page', address: '/apply' },
+      { id: 2, kind: 'send', method: 'POST', override: null, address: '/api/orders/register', fields: [{ name: 'title', value: '値1', from: null }, { name: 'contract', value: 'file', from: null }], status: 201, answerKeys: null, after: null, count: 1, bareQuery: false },
+    ] } as never])
+    if (!made.ok) throw new Error(made.refusal)
+    expect(made.draft.declaration.writes[0].body).toEqual(['contract', 'title'])
+    // The AI's save (the person presses the last send; the file field moves from `body` to `files`): within what the
+    // example gave, as the drafts' service checks.
+    declaration = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], bind: { title: 名前 }, files: { contract: 契約書 }, confirm: person }\n`
+    const parsed = parseBrowserSkillDeclaration(declaration)
+    if (!parsed.ok) throw new Error(parsed.problem)
+    expect(browserSkillDraftCoveredProblem(parsed.declaration, made.draft.declaration)).toBeNull()
+    const FP = (n: number) => sha(`held-write-${n}`)
+    const D = (v: string) => `hmac:${sha(`key\0${v}`)}`
+    for (const [n, file] of [[1, 'ab'], [2, 'cd']] as const) {
+      const started = value(await startDraft(alice, V1, { press: 1 }))
+      expect(started.frames[0]).toMatchObject({ confirm: 'person', files: { contract: '契約書' } })
+      value(frames.promise(alice, started.runId, { values: [{ digest: D(`申請${n}`), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D(`申請${n}`) }], decisions: [] }, PC))
+      const run = value(await approve(alice, started))
+      const withFile = (seq: number) => frames.permit(alice, run.runId, {
+        frame: 1, request: FITS[1], press: { seq, fingerprint: FP(n) }, check: { fields: { title: D(`申請${n}`) }, segments: [null, null, null] }, files: { contract: `sha256:${file.repeat(32)}` },
+      }, PC)
+      const reg = value(await frames.registerPress(alice, run.runId, { frame: 1, fingerprint: FP(n) }, PC))
+      // Not before the person's ［申請する］.
+      expect(code(await withFile(reg.press))).toBe('BROWSER_PRESS_REQUIRED')
+      value(await frames.press(alice, run.runId, String(reg.press), { pressToken: reg.pressToken, fingerprint: FP(n) }, PC))
+      expect(value(await withFile(reg.press)).write).toBe(1)
+      value(report(run.runId, 1, 'done'))
+      value(frames.end(alice, run.runId))
+    }
   })
 
   it('a draft changed or gone since the card was shown: the approval and every permit are refused, and the run ends', async () => {

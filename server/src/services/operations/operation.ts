@@ -27,7 +27,7 @@ import type { ConnectorRole } from '../../../shared/core/connector-roles'
 import type { DoorMailMessages, DoorMailThread } from '../../../shared/types/door-mail'
 import type { ScreenMails } from '../../../shared/types/screen-mails'
 export type { ApprovalStatusLine, ChangesAnswer, LinkedHeading, OutsideWriteAnswer, RecordHistoryAnswer, RecordHistoryEntry, RecordSheetStatus, RecordTrailAnswer, RecordTrailEntry, WriteResult } from '../../../shared/types/plugin-bridge-answers'
-import type { ApprovalStatusLine, ChangesAnswer, LinkedHeading, OutsideWriteAnswer, RecordHistoryAnswer, RecordTrailAnswer } from '../../../shared/types/plugin-bridge-answers'
+import type { ApprovalStatusLine, ChangesAnswer, FilledDocument, LinkedHeading, OutsideWriteAnswer, RecordHistoryAnswer, RecordTrailAnswer } from '../../../shared/types/plugin-bridge-answers'
 
 /**
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
@@ -137,8 +137,8 @@ export interface OutsideWriteTools {
    * written outside first, then in ACB (the core's typed operation, every check of a person's run).
    */
   correct(recordId: string, operation: string, body: { expectedVersion: number; fields: Record<string, unknown> }): Promise<Outcome<OutsideWriteAnswer>>
-  /** ［元に戻す］: an applied change of `correct` on this record, only while it is the record's last change (else `CHANGED_SINCE`). */
-  undo(recordId: string, operationId: string): Promise<Outcome<OutsideWriteAnswer>>
+  /** ［元に戻す］: an applied change of `correct` on this record, only while its own fields did not change since (else `CHANGED_SINCE`). */
+  undo(recordId: string, operationId: string, fields?: readonly string[]): Promise<Outcome<OutsideWriteAnswer>>
 }
 
 export interface ComputeTools {
@@ -147,6 +147,8 @@ export interface ComputeTools {
    * function, the records of its `reads` the caller reads now as handed to this entrance — nothing else goes in.
    */
   run(body: { name: string; input?: Record<string, unknown> }): Promise<Outcome<{ answer: Record<string, unknown> }>>
+  /** One of the plugin's `documents` filled from a record of the scope, as it is now: the page, its name and what it was made from. */
+  document(body: { recordId: string; document: string }): Promise<Outcome<FilledDocument>>
 }
 
 // 任せた仕事 (services/works, through its own rules: who sees what, the moves at the version shown): the caller's own

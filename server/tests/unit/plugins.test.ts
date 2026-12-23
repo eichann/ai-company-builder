@@ -182,6 +182,28 @@ describe('operations that reach people outside the company are never automatic',
     expect(effectiveOperationPolicy(manifest, 'add_note')).toBe('prior')
   })
 
+  it('an unattended run only prepares: an automatic field asks first unless the company chose unattended: auto_fields', () => {
+    const p = crm()
+    // A person's turn: as before. An unattended run: the automatic field asks first; a prior one stays prior.
+    expect(effectiveFieldPolicy(p, p.mapping, 'update_deal', 'next_step')).toBe('auto')
+    expect(effectiveFieldPolicy(p, p.mapping, 'update_deal', 'next_step', { unattended: true })).toBe('prior')
+    expect(effectiveFieldPolicy(p, p.mapping, 'update_deal', 'amount', { unattended: true })).toBe('prior')
+    expect(effectiveFieldPolicy(p, p.mapping, 'update_deal', 'closed', { unattended: true })).toBe('off')
+    // The company's choice: the automatic fields are written by an unattended run too — never wider than policy.
+    const chose = parsePluginMapping(`${CRM_SALES.mapping}\nunattended: auto_fields\n`, p)
+    if (!chose.ok) throw new Error(chose.errors.join('\n'))
+    expect(effectiveFieldPolicy(p, chose.value, 'update_deal', 'next_step', { unattended: true })).toBe('auto')
+    expect(effectiveFieldPolicy(p, chose.value, 'update_deal', 'amount', { unattended: true })).toBe('prior')
+    // An automatic attached create (a meeting log) is the same: prepared by a run, unless the company chose otherwise.
+    expect(effectiveOperationPolicy(p.manifest, 'log_meeting', p.mapping)).toBe('auto')
+    expect(effectiveOperationPolicy(p.manifest, 'log_meeting', p.mapping, { unattended: true })).toBe('prior')
+    expect(effectiveOperationPolicy(p.manifest, 'log_meeting', chose.value, { unattended: true })).toBe('auto')
+    const said = parsePluginMapping(`${CRM_SALES.mapping}\nunattended: prepare\n`, p)
+    expect(said.ok && said.value.unattended).toBe(undefined)
+    const bad = parsePluginMapping(`${CRM_SALES.mapping}\nunattended: always\n`, p)
+    expect(bad.ok ? [] : bad.errors.join()).toContain('unattended')
+  })
+
   it('a write is judged as asked and as read back: a field read from a property written changes too (the card and the send read this one copy)', () => {
     const p = crm()
     const fields = p.mapping.objects.deal.fields
@@ -687,6 +709,19 @@ describe('who approves (design 節目4 §3-4, §9 q2/q3)', () => {
     expect(approverFor(p.manifest, m, 'update_deal', { amount: 1500000 })).toBe('dept_manager')
     expect(approverFor(p.manifest, m, 'update_deal', { confidence: 'a', amount: 1500000 })).toBe('dept_manager')
     expect(approverFor(p.manifest, m, 'create_deal', {})).toBe('self')
+  })
+
+  it('what asks only because nobody is there (prepared) is checked by the person themself unless the company named someone; what asked before keeps its approver', () => {
+    const p = crm()
+    const m = p.mapping
+    expect(approverFor(p.manifest, m, 'update_deal', { next_step: '見積' }, [], ['next_step'])).toBe('self')
+    expect(approverFor(p.manifest, m, 'update_deal', { next_step: '見積' })).toBe('dept_manager')
+    // An amount that asked anyway, with a prepared field: the amount's approver stays.
+    expect(approverFor(p.manifest, m, 'update_deal', { next_step: '見積', amount: 1500000 }, [], ['next_step'])).toBe('dept_manager')
+    const named = { ...m, approvalBy: { ...m.approvalBy, next_step: 'dept_manager' as const } }
+    expect(approverFor(p.manifest, named, 'update_deal', { next_step: '見積' }, [], ['next_step'])).toBe('dept_manager')
+    // A prepared closing move is still at least a department manager.
+    expect(approverFor(p.manifest, m, 'update_deal', { stage: 'proposal' }, ['stage'], ['stage'])).toBe('dept_manager')
   })
 
   it('moving the stage to a closing stage needs at least a department manager, whatever the mapping says', () => {

@@ -385,6 +385,50 @@ describe("a person's start", () => {
   })
 })
 
+describe('a turn the member\'s own press put there (`pressed`): read from the ledger row that brought the record to its state', () => {
+  const currentVersion = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
+  /** One more ledger row (as the engine writes it), the record's version moved on to it. */
+  const entry = (id: string, row: { from: string; to: string; actorId: string; actorKind: string; via?: Json }) => {
+    const v = currentVersion(id) + 1
+    db.prepare(`INSERT INTO record_ledger (company_id, record_id, version, action, from_state, to_state, actor_id, actor_kind, at, via)
+      VALUES (?, ?, ?, 'move', ?, ?, ?, ?, ?, ?)`).run(CO, id, v, row.from, row.to, row.actorId, row.actorKind, ts(), row.via ? JSON.stringify(row.via) : null)
+    db.prepare('UPDATE record_state SET version = ? WHERE company_id = ? AND record_id = ?').run(v, CO, id)
+  }
+  const pressedOf = (id: string) => (services.pluginSteps.turns(member).value.turns as Json[]).find(t => t.recordId === id && t.step === 'work')?.pressed
+  const back = (id: string, actorId: string, actorKind: string, via?: Json) => entry(id, { from: 'after_meeting', to: 'open', actorId, actorKind, via })
+
+  it('the member\'s own action in ACB\'s screens counts; the AI, another member, an outside system, the server never do', () => {
+    const d = recordOf('1000000002')
+    back(d, 'ps-member', 'human')
+    expect(pressedOf(d)).toBe(true)
+    back(d, 'ps-member', 'ai')
+    expect(pressedOf(d)).toBeUndefined()
+    back(d, 'ps-owner', 'human')
+    expect(pressedOf(d)).toBeUndefined()
+    back(d, 'hubspot', 'external')
+    expect(pressedOf(d)).toBeUndefined()
+    back(d, 'acb:rules', 'external')
+    expect(pressedOf(d)).toBeUndefined()
+  })
+
+  it('only the row that moved the state counts: the member\'s later field change on what the AI brought there does not', () => {
+    const d = recordOf('1000000002')
+    back(d, 'ps-member', 'ai')
+    entry(d, { from: 'open', to: 'open', actorId: 'ps-member', actorKind: 'human' })
+    expect(pressedOf(d)).toBeUndefined()
+  })
+
+  it('through a plugin screen: only one whose writes the door lets through on a press alone (an older screen may write without one)', () => {
+    const d = recordOf('1000000002')
+    // sample-sales 0.1.0's screen is written for an app before the press mark: it never counts.
+    back(d, 'ps-member', 'human', { plugin: 'sample-sales', version: '0.1.0' })
+    expect(pressedOf(d)).toBeUndefined()
+    // A version not on the shelf (cannot be told): not counted either.
+    back(d, 'ps-member', 'human', { plugin: 'sample-sales', version: '9.9.9' })
+    expect(pressedOf(d)).toBeUndefined()
+  })
+})
+
 describe('「使う記録」 (F20, record-switch-work.test.ts): a step run by itself stops with the member’s やること, unless required', () => {
   it('off: no ai_turn step listed or claimed for them; required: listed again', async () => {
     const a = recordOf('1000000001')
@@ -756,6 +800,44 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     // Someone else who reads the deal and the task: the task, never the member's own file.
     expect(await linked(owner)).toContain(id)
     expect(await files(owner)).toEqual([])
+  })
+
+  it('what the person\'s own start from the plugin\'s screen made (a consultation bound to the step) is listed for that screen too; an unbound consultation\'s is not', async () => {
+    const deal = recordOf('1000000001')
+    const file = '営業部/.personal/提案書/画面から/提案書.md'
+    const makeIn = async (conversationId: string) => {
+      const made = await services.recordEngine.createByAi(member, { kind: 'ai' as const, source: 'claude-code', conversationId, runId: null }, {
+        type: 'task', title: '提案を用意する：画面から', folder: '営業部', fields: { assignee: member.userId, prep_summary: '・金額を確かめてください' }, links: { bundle: deal, files: [file] },
+      })
+      expect(made, JSON.stringify(made)).toMatchObject({ ok: true })
+      return made.value.record.id as string
+    }
+    await makeIn('conv-screen-unbound')
+    // Bound to the step for another deal: not this deal's.
+    companyData.forCompany(CO).pluginSteps.bindConsultation({ userId: member.userId, conversationId: 'conv-screen-elsewhere', recordId: recordOf('1000000002'), pluginId: 'sample-sales', step: 'propose', at: ts() })
+    await makeIn('conv-screen-elsewhere')
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toBeNull()
+    expect((await services.pluginSteps.startPerson(member, deal, 'sample-sales', 'propose')).ok).toBe(true)
+    expect(services.pluginSteps.bindConsultation(member, { conversationId: 'conv-screen-start', recordId: deal, pluginId: 'sample-sales', step: 'propose' })).toMatchObject({ ok: true })
+    const taskId = await makeIn('conv-screen-start')
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toEqual({ taskId, files: [{ path: file }] })
+    expect(services.pluginSteps.madeFiles(member, deal, null)).toEqual({ taskId, files: [{ path: file }] })
+    expect(services.pluginSteps.madeFiles(owner, deal, 'sample-sales')).toBeNull()
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-flow')).toBeNull()
+    // Marked done, the document is still what the step made: the screen keeps it and starts nothing again.
+    const version = async (id: string) => (await services.records.get(member, id)).value.record.version as number
+    expect(await services.recordEngine.act(member, { kind: 'human' as const, source: 'app', conversationId: null, runId: null }, taskId, 'complete', { expectedVersion: await version(taskId) })).toMatchObject({ ok: true })
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toEqual({ taskId, files: [{ path: file }] })
+    expect(services.pluginSteps.madeFiles(owner, deal, 'sample-sales')).toBeNull()
+    // The newest made counts, though the older one was changed after it; a removed one does not.
+    db.prepare("UPDATE record_ledger SET at = '2026-01-01T00:00:00.000Z' WHERE company_id = ? AND record_id = ? AND version = 1").run(CO, taskId)
+    const newer = await makeIn('conv-screen-start')
+    db.prepare("UPDATE records SET updated_at = '2099-01-01T00:00:00.000Z' WHERE company_id = ? AND id = ?").run(CO, taskId)
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')?.taskId).toBe(newer)
+    setState(newer, 'dismissed')
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')?.taskId).toBe(taskId)
+    setState(taskId, 'cancelled')
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toBeNull()
   })
 
   it('「続きをする」 only where an automatic run prepared something: on the deal and on its やること, never for a consultation\'s', async () => {

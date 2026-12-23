@@ -25,8 +25,8 @@ name: CI
 # re-runs such a run's failed jobs (at most twice, newest run of a branch only).
 on:
   pull_request:
-    # ready_for_review: a draft runs no job (job `changes`, PR_DRAFT; typecheck and lint by their
-    # own `if`), so marking it ready is what runs its checks.
+    # ready_for_review: a draft runs no job (job `changes` asks GitHub for the PR's draft state now; every job
+    # follows its `draft` answer), so marking it ready is what runs its checks. A draft's Merge gate is red.
     types: [opened, synchronize, reopened, ready_for_review]
     # next/** are integration branches (e.g. next/sales-meeting): their PRs get the same checks.
     branches: [main, 'next/**']
@@ -62,7 +62,12 @@ jobs:
     # a failure here runs everything instead of skipping a check.
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # pull-requests: read for the PR's draft state now (below).
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
+      draft: ${{ steps.areas.outputs.draft }}
       sync: ${{ steps.areas.outputs.sync }}
       client: ${{ steps.areas.outputs.client }}
       ui: ${{ steps.areas.outputs.ui }}
@@ -79,6 +84,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+      # The pull request's draft state now, not the event's: when a push and "ready for review" come together one
+      # run survives (concurrency), and its event may still say draft. Unknown (the API failed): not a draft, so the
+      # checks run.
+      - id: draft
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: echo "draft=$(gh api "repos/$REPO/pulls/$PR" --jq .draft 2>/dev/null || echo false)" >> "$GITHUB_OUTPUT"
       - id: areas
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -86,13 +101,14 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           THIS_REPO: ${{ github.repository }}
           # A draft pull request: every area false (its checks run when it is marked ready).
-          PR_DRAFT: ${{ github.event.pull_request.draft == true }}
+          PR_DRAFT: ${{ steps.draft.outputs.draft == 'true' }}
         run: .github/scripts/changed-areas.sh "$EVENT_NAME" "$BASE_REF"
 
   typecheck:
     name: Typecheck (all packages)
-    # Not on a draft pull request (it runs when the PR is marked ready for review).
-    if: ${{ github.event.pull_request.draft != true }}
+    # Not on a draft pull request (it runs when the PR is marked ready for review); runs when `changes` failed.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -223,7 +239,7 @@ jobs:
     # manual runs get the full soak in ci-mac.yml (area sync is false outside pull requests here).
     # The aggregate check is the `sync-harness` job below; Merge gate (Linux) counts it.
     needs: changes
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.changes.outputs.sync != 'false' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.sync != 'false' }}
     uses: ./.github/workflows/sync-harness.yml
     with:
       runner: ${{ needs.changes.outputs.mac-runner || 'macos-latest' }}
@@ -414,7 +430,8 @@ jobs:
     # Typecheck and Lint). Always runs, on ubuntu. Red when job `changes` did not succeed or left an area
     # unanswered (a broken path filter must not pass as "nothing to test"), and for every job whose area
     # was asked for that did not succeed. A job whose area was not asked for may be skipped (or pass).
-    # On a draft pull request every area is false, so this is green; the checks run when it is ready.
+    # On a draft pull request it is red (nothing was checked): a PR must not merge on a draft's run. Its checks run,
+    # and this answers again, when it is marked ready.
     # The macOS jobs of main are ci-mac.yml's "Mac gate (macOS)", not this check: main's Linux answer
     # must not wait for the Mac.
     needs: [changes, test-client-linux, ui-client, bundle-size, sync-harness-shard,
@@ -431,6 +448,7 @@ jobs:
           const changes = needs.changes
           const fail = msg => { console.log(`::error::${msg}`); process.exitCode = 1 }
           if (changes.result !== 'success') fail(`Changed paths: ${changes.result}`)
+          if (changes.outputs?.draft === 'true') fail('a draft pull request: no checks ran. Mark it ready for review to run them')
           const area = {
             'test-client-linux': 'client', 'ui-client': 'ui', 'bundle-size': 'ui',
             'sync-harness-shard': 'sync',
@@ -450,8 +468,9 @@ jobs:
 
   lint-changed:
     name: Lint (changed files)
-    # Not on a draft pull request (it runs when the PR is marked ready for review).
-    if: ${{ github.event.pull_request.draft != true }}
+    # Not on a draft pull request (it runs when the PR is marked ready for review); runs when `changes` failed.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

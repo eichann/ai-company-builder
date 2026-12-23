@@ -26,7 +26,7 @@ const BRIDGE_STOP_OP = 'runs.stop'
 export const BRIDGE_READ_OPS: ReadonlySet<string> = new Set([
   'records.query', 'records.get', 'records.count', 'records.sum', 'records.linked', 'records.history', 'records.trail',
   'records.made_files', 'records.ok_needed', 'records.ok_status', 'records.mails', 'changes.since', 'approvals.status',
-  'people.names', 'me.roles', 'me.person', 'outside.page', 'compute.run', 'runs.list',
+  'people.names', 'me.roles', 'me.person', 'outside.page', 'compute.run', 'compute.document', 'runs.list',
   // Answered by the app itself.
   'runs.events', 'consult.events', 'documents.read',
 ])

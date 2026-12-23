@@ -86,7 +86,7 @@ import type { DriveOverwriteDecisionResult, DriveTrustedFoldersResult, DriveUntr
 import type { SlackConnectResult, SlackFeature, SlackStatusResult } from './slack'
 import type { CloudRunnerConnectResult, CloudRunnerDisconnectResult, CloudRunnerStatusResult } from './cloud-runner'
 import type { RecordThreadResult } from './threads'
-import type { PluginBridgeAnswer } from './plugin-bridge-ops'
+import type { BridgeDocumentsMakeArgs, PluginBridgeAnswer, PluginDocumentMade } from './plugin-bridge-ops'
 import type { PluginPackageRef } from './plugin-bridge'
 import type { PluginScreensResult } from './plugin-screens'
 import type { WritingStyleResult } from './writing-style'
@@ -865,7 +865,7 @@ export interface IpcInvokeChannels {
   'outboundMail:recipients': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
   'outboundMail:update': { args: [companyId: string, messageId: string, edit: MailDraftEdit, conversationId?: string]; result: OutboundMailResult }
   'outboundMail:addRecipient': { args: [companyId: string, messageId: string, email: string, name?: string]; result: OutboundMailResult }
-  'outboundMail:send': { args: [companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean]; result: OutboundMailResult }
+  'outboundMail:send': { args: [companyId: string, messageId: string, hash: string, awaitReply?: MailAwaitReply | null, attachmentsShown?: string[] | null, resendReason?: string | null, leaveUnfilled?: boolean, asOfShown?: string[] | null]; result: OutboundMailResult }
 
   'outboundMail:openAttachment': { args: [companyId: string, messageId: string, sha256: string]; result: MailAttachmentOpenResult }
   'outboundMail:removeAttachment': { args: [companyId: string, messageId: string, sha256: string, expectedVersion: number]; result: OutboundMailResult }
@@ -1058,6 +1058,8 @@ export interface IpcInvokeChannels {
   'plugins:bridge': { args: [companyId: string, plugin: PluginPackageRef, op: string, args: unknown, pressed?: true]; result: PluginBridgeAnswer }
   // A screen's ui.open { target: 'outside' }: main asks the server for the record's outside page and opens it (no URL comes back).
   'plugins:openOutside': { args: [companyId: string, plugin: PluginPackageRef, recordId: string]; result: PluginBridgeAnswer }
+  // A screen's documents.make: main asks the server for the filled page and keeps it in the member's 今日のフォルダ (`path` on this PC).
+  'plugins:makeDocument': { args: [companyId: string, plugin: PluginPackageRef, args: BridgeDocumentsMakeArgs, rootPath: string, todayFolder: string]; result: PluginDocumentMade }
   /** The screens of the plugins the company lists now and this app keeps, verified (A6, plugin-frame.md). */
   'plugins:screens': { args: [companyId: string]; result: PluginScreensResult }
   // The card's ［やめる］ while Google's chooser is open for 「Google Drive のファイルをつなぐ」 (google-drive.md): stops waiting, closes the ticket.
@@ -1720,6 +1722,7 @@ export interface ElectronAPI {
   getRecordThread: Invoke<'threads:get'>
   callPluginBridge: Invoke<'plugins:bridge'>
   openPluginOutside: Invoke<'plugins:openOutside'>
+  makePluginDocument: Invoke<'plugins:makeDocument'>
   getPluginScreens: Invoke<'plugins:screens'>
   onPluginsChanged: Subscribe<'plugins:changed'>
   publishSkillToCompany: Invoke<'skillShelf:publish'>

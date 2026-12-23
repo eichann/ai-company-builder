@@ -46,7 +46,8 @@ import { isGate, isSameOrAncestorPath } from '../../../shared/core/permissions'
 import type { PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
 import type { Clock } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
-import type { RecordRow } from '../../ports/records'
+import type { RecordArrivalRow, RecordRow } from '../../ports/records'
+import { PRESS_NEEDS_UI_APP } from '../../../shared/types/plugin-bridge'
 import type { ActorInput } from '../record-engine/types'
 import { requireFullAccess, type Member } from '../access'
 import type { AiTurnCheck } from '../run-subjects'
@@ -73,8 +74,21 @@ const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効に
 const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' } as const
 /** Work listed per call (a member's 「AI の番」 of plugin steps). */
 const TURNS_SHOWN = 500
+
+/**
+ * Whether the member's own press brought the record to its state (`PluginStepTurn.pressed`): the ledger row of that
+ * move is this member's own action — ACB's own screens, or a plugin screen whose writes the door lets through only on
+ * a press (`PRESS_NEEDS_UI_APP` and up: an older screen may write without one, so it never counts). The AI, another
+ * member, an outside system, a sync or the server's own rules never count.
+ */
+export function pressedBy(member: Member, arrival: RecordArrivalRow | undefined, uiAppOf: (pluginId: string, version: string) => number | null | undefined): boolean {
+  if (!arrival || arrival.actorKind !== 'human' || arrival.actorId !== member.userId) return false
+  return arrival.via === null || (uiAppOf(arrival.via.plugin, arrival.via.version) ?? 1) >= PRESS_NEEDS_UI_APP
+}
+/** A やること put away: what it carried is not shown as made. */
+const REMOVED_TASK_STATES: readonly string[] = ['cancelled', 'dismissed']
 /** A やること in these states waits for nobody: no 「続きをする」. */
-const CLOSED_TASK_STATES: readonly string[] = ['done', 'cancelled', 'dismissed']
+const CLOSED_TASK_STATES: readonly string[] = ['done', ...REMOVED_TASK_STATES]
 
 export interface PluginStepDeps {
   companyData: CompanyDataSource
@@ -330,8 +344,10 @@ export function createPluginStepService(deps: PluginStepDeps) {
 
     /**
      * What a business plugin's step made for a record, for that plugin's screen (係 C3, `records.made_files`): the files
-     * linked from the newest open やること carrying a preparation that **the member's run of this plugin's step on this
-     * record** made (the task's first ledger entry's run, as `continuationOf` reads it) — only links into `.personal/` that the
+     * linked from the newest made やること — open or done (still there once checked), not one put away — carrying a
+     * preparation that **the member's run of this plugin's step on this
+     * record** made — an automatic run, or their own consultation bound to the step (a start from the plugin's screen, which has
+     * no run); the task's first ledger entry says which — only links into `.personal/` that the
      * member made (their own, on their PC). Another plugin's, another member's, or a link outside `.personal/`: never.
      * `pluginId` null: any business plugin's step (the member's own consultation asks, not a plugin's screen).
      */
@@ -342,15 +358,18 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const found: Array<{ taskId: string; at: string }> = []
       for (const taskId of taskIds) {
         const task = readable(member, taskId)
-        if (!task || task.row.type !== 'task' || CLOSED_TASK_STATES.includes(task.state)) continue
+        if (!task || task.row.type !== 'task' || REMOVED_TASK_STATES.includes(task.state)) continue
         const prep = task.fields.prep_summary
         if (typeof prep !== 'string' || prep.trim() === '') continue
         // The member's own run only: a colleague's newer preparation does not hide the member's (review).
         const first = handle.records.ledger(taskId)[0]
         const run = first?.runId && first.actorId === member.userId ? handle.aiRuns.byId(first.runId) : null
-        const bound = run ? parsePluginRunStep(run.step) : null
-        if (!run || !bound || (pluginId !== null && bound.pluginId !== pluginId) || run.subject.kind !== 'record' || run.subject.id !== recordId) continue
-        found.push({ taskId, at: task.row.updatedAt })
+        const ofRun = run?.subject.kind === 'record' ? { recordId: run.subject.id, pluginId: parsePluginRunStep(run.step)?.pluginId } : null
+        const ofConsultation = first && !first.runId && first.conversationId && first.actorId === member.userId
+          ? handle.pluginSteps.consultationStep(member.userId, first.conversationId) : null
+        const bound = ofRun ?? ofConsultation
+        if (!bound?.pluginId || bound.recordId !== recordId || (pluginId !== null && bound.pluginId !== pluginId)) continue
+        found.push({ taskId, at: first.at })
       }
       found.sort((a, b) => b.at.localeCompare(a.at))
       const newest = found[0]
@@ -548,12 +567,14 @@ export function createPluginStepService(deps: PluginStepDeps) {
         .flatMap(field => handle.records.candidates({ types, states: statesWanted, fields: [{ name: field, values: ids }] }, TURNS_SHOWN))
         .filter(r => !seen.has(r.id) && (seen.add(r.id), true) && reader.record(r))
       const states = new Map(handle.records.states(rows.map(r => r.id)).map(s => [s.recordId, s]))
+      const arrived = new Map(handle.records.arrivals(rows.map(r => r.id)).map(a => [a.recordId, a]))
       const turns: PluginStepTurn[] = []
       for (const row of rows) {
         const s = states.get(row.id)
         for (const st of steps) {
           if (row.type !== st.step.for.type || (s?.state ?? '') !== st.step.for.state || takenBy(member.companyId, row.id, st.pluginId, st.name, taken)) continue
-          turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step) })
+          const pressed = pressedBy(member, arrived.get(row.id), (pluginId, version) => shelf.find(member.companyId, pluginId, version)?.pkg.manifest.ui?.app)
+          turns.push({ recordId: row.id, version: s?.version ?? 0, ...stepView(member.companyId, st.pluginId, st.name, st.step), ...(pressed ? { pressed: true as const } : {}) })
         }
       }
       return ok({ turns: [...turns, ...asked].slice(0, TURNS_SHOWN) })

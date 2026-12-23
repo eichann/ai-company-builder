@@ -103,7 +103,7 @@
  *
  * We send first (owner decision 2026-11-03 「①」, outbound-mail.md "Waiting for their answer"):
  * `outbound_message` v5 adds `expects_reply` (the drafting AI's mark: pre-ticks 「返事を待つ」),
- * `reply_wait_until` (the day the member picked at 確かめて送る) and the link `task` (the やること the
+ * `reply_wait_until` (the day the member picked at この内容で送る) and the link `task` (the やること the
  * mail was drafted for); `reply_request` v4 adds the origin link `task`, and the service writer
  * may create a 返事のお願い straight in 返事待ち (`SERVICE_TRANSITIONS`). Both additive.
  * `reply_request` v5 (owner report 2026-11-05: a request sat in 確かめ中 after the member's reply with
@@ -636,6 +636,8 @@ export const SERVICE_TRANSITIONS: Readonly<Record<string, ReadonlyArray<{ from: 
     // 「確かめる」 of a 任せた仕事 that moved on (stopped, asked for more) before its checker finished: nothing is left to check.
     // The works service asks it of the やること it made only.
     { from: ['todo', 'in_progress', 'waiting', 'review', 'declined', 'preparing'], to: 'dismissed' },
+    // A proposal (案) whose prepared mail its own person sent (outbound-mail.ts `putProposalsAway`, which allows only that).
+    { from: ['proposed'], to: 'dismissed' },
   ],
 }
 
@@ -756,6 +758,8 @@ export const MINUTES_REVIEW_KEY = 'minutes-review'
 /** The minutes intake as a ledger actor (kind `external`, an `acb:` id → cause `system`). */
 /** The ledger's actor of the 「確かめる」 a finished 任せた仕事 asks its checker (services/works, 概念の棚卸し 12-21 2-8). */
 export const WORK_CHECK_ACTOR = Object.freeze({ id: 'acb:works', kind: 'external' as const, source: '任せた仕事' })
+/** The app putting away a proposal whose prepared mail its own person sent. */
+export const MAIL_SENT_ACTOR = Object.freeze({ id: 'acb:mail-sent', kind: 'external' as const, source: 'ACB のメール' })
 export const MINUTES_ACTOR = Object.freeze({ id: 'acb:minutes', kind: 'external' as const, source: 'ACB の議事録の受付' })
 
 /** The acceptance rule of a type, or undefined. */

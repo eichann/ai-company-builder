@@ -799,6 +799,22 @@ describe('creates (milestone 4): log_meeting on a deal', () => {
     expect(meetingPosts()).toBe(n)
   })
 
+  it('a meeting asked for, then the deal moves on (a step ends, the outside changed): the approved meeting is still sent — judged by its content and its deal, not the deal\'s version', async () => {
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    const id = recordOf('1000000001')
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'ai', source: 'claude-code', conversationId: 'conv-op' }, 'sample-sales', id, 'log_meeting', meeting('動いたあとで送る'))
+    expect(prepared.ok, JSON.stringify(prepared)).toBe(true)
+    const version = versionOf(id)
+    fake.changeDealOutside('1000000001', { hs_next_step: '先に進んだ' })
+    expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
+    expect(versionOf(id)).toBeGreaterThan(version)
+    const n = meetingPosts()
+    const done = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'ai', conversationId: 'conv-op', source: 'claude-code' }, prepared.value.payload, '中身を確かめた')
+    expect(done, JSON.stringify(done)).toMatchObject({ ok: true, value: { kind: 'create', state: 'applied' } })
+    expect(meetingPosts()).toBe(n + 1)
+    expect(fake.meeting(fake.withOperationId(done.value.id)[0].id)).toMatchObject({ dealIds: ['1000000001'], properties: { hs_meeting_title: '動いたあとで送る' } })
+  })
+
   it('auto needs the acknowledgement: refused on save, and a mapping that has none stops the plugin', async () => {
     const save = await services.plugins.saveMapping(owner, 'sample-sales', { text: autoMeetings, acknowledgeAuto: ACK })
     expect(save).toMatchObject({ ok: false, body: { code: 'AUTO_NEEDS_ACKNOWLEDGEMENT', fields: ['log_meeting'] } })
@@ -1018,6 +1034,33 @@ describe('creates (milestone 4): create_deal only through an approval', () => {
       spy.mockRestore()
     }
     expect(dealPosts()).toBe(n)
+  })
+
+  it('opened by a person: shown at once, read again outside without waiting; the AI waits for the read and is told when it was', async () => {
+    const id = recordOf('1000000010')
+    const stale = () => db.prepare('UPDATE plugin_external_links SET seen_at = ? WHERE company_id = ? AND record_id = ?').run('2026-01-01T00:00:00.000Z', CO, id)
+    const amount = () => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields).amount
+    stale()
+    fake.changeDealOutside('1000000010', { amount: '4440000' })
+    const release = fake.faults.holdRequests()
+    let opened
+    try {
+      opened = await call({ user: 'op-member', method: 'GET', path: `/api/companies/${CO}/records/item/${id}` })
+    } finally {
+      release()
+    }
+    expect(opened.status).toBe(200)
+    for (let i = 0; i < 50 && amount() !== 4440000; i++) await new Promise(r => setTimeout(r, 20))
+    expect(amount()).toBe(4440000)
+    // The AI, on another deal (this one was just read: fresh for both).
+    const other = recordOf('1000000007')
+    db.prepare('UPDATE plugin_external_links SET seen_at = ? WHERE company_id = ? AND record_id = ?').run('2026-01-01T00:00:00.000Z', CO, other)
+    fake.changeDealOutside('1000000007', { amount: '5550000' })
+    const read = await call({ token: await tokenFor('op-member'), method: 'GET', path: `/api/records-ai/item/${other}` })
+    expect(read.status).toBe(200)
+    // Answered after the read: the record already holds it.
+    expect(JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, other) as Json).fields).amount).toBe(5550000)
+    expect(Date.now() - Date.parse(read.body.data.outsideReadAt)).toBeLessThan(60_000)
   })
 
   it('similar deals: only records already imported that the member may read', async () => {

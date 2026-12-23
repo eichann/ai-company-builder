@@ -1,7 +1,10 @@
 /**
  * `records.undo`: ［元に戻す］ on a plugin's screen — an applied change the screen made with `records.correct` (its
- * operation id), written back to the values before, only while it is the record's last change (else `CHANGED_SINCE`)
+ * operation id), written back to the values before, only while none of its fields (nor the record's state) changed since (else
+ * `CHANGED_SINCE`; another field changed since is no reason)
  * and the outside still holds what ACB wrote (else `CHANGED_OUTSIDE`). The core's undo: a new write, checked as one.
+ * `fields`: only these fields of it (the screen's ［元に戻す］ on one field), each judged by itself; refused
+ * (`NOT_UNDOABLE`) when the mapping changed since so that a field may no longer stand for the property it wrote. Absent: all.
  */
 import { z } from 'zod'
 import { operation } from './operation'
@@ -11,7 +14,7 @@ export default operation({
   source: 'records',
   kind: 'outside-write',
   surfaces: ['bridge'],
-  input: z.object({ recordId: z.string(), operationId: z.string() }).strict(),
+  input: z.object({ recordId: z.string(), operationId: z.string(), fields: z.array(z.string()).min(1).max(50).optional() }).strict(),
   output: { status: 200, shape: '{ operation: { id, state, undoable } | null, record: { id, version } }' },
-  run: (tools, { recordId, operationId }) => tools.undo(recordId, operationId),
+  run: (tools, { recordId, operationId, fields }) => tools.undo(recordId, operationId, fields),
 })

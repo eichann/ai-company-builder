@@ -1,6 +1,6 @@
 /**
  * What ACB itself sent as a member (writing-style.md "ACB's own sends"): a reply or a mail the member confirmed with
- * 「確かめて送る」 went out from their own account, so it sits among their sent messages — but its words are the AI's
+ * 「この内容で送る」 went out from their own account, so it sits among their sent messages — but its words are the AI's
  * draft, and taking it as a sample would make AI text "the member's style" (a loop). The writing readers
  * (google-writing.ts, slack-writing.ts) leave these out with `sentByAcb`, from pointers only:
  *

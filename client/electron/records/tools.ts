@@ -498,11 +498,11 @@ const mailBasis = z.object({
 }).strict().optional().describe('調べたこと：reply_context で見たもののうち使ったもの・確かめられなかったこと・書かなかったこと。本文にも送るメールにも入らず、下書きのカードに一行で出る / what you looked up: kept with the draft for the member\'s card; never part of the mail')
 
 const mailId = z.string().regex(/^outbound_message-[0-9a-z]{6,32}$/)
-/** PDFs on this PC to attach (outbound-mail.md "Attachments"): main reads them, the AI names the paths. */
+/** PDFs, and HTML documents as PDFs, on this PC to attach (outbound-mail.md "Attachments"): main reads them, the AI names the paths. */
 const mailAttachments = z.array(z.object({
-  path: z.string().min(1).max(500).describe('会社フォルダの中の PDF のパス（例「営業部/.personal/提案書/2026-11-06_A社/提案書.pdf」） / a PDF path in the company folder'),
+  path: z.string().min(1).max(500).describe('会社フォルダの中の PDF か HTML の資料のパス（例「営業部/.personal/提案書/2026-11-06_A社/提案書.html」） / a PDF or HTML document path in the company folder'),
 }).strict()).max(3)
-const ATTACHMENTS_SAY = 'attachments は PDF だけ（3 つまで・合わせて 10 MB まで）。会社フォルダの中のパスで渡す（.personal/ の中も可。Skill が作った提案書など）。付けても送られない：メンバーがカードで中身を開いて確かめてから送る。'
+const ATTACHMENTS_SAY = 'attachments は PDF か HTML の資料だけ（3 つまで・合わせて 10 MB まで）。会社フォルダの中のパスで渡す（.personal/ の中も可。Skill が作った提案書など）。HTML はアプリが PDF にして付ける（PDF を作るスクリプトは要らない）。印刷したときの見た目になるので、1枚ずつ切り替えるスライドは、印刷のとき（@media print）全部が順に並ぶページにしておく。あとで HTML が直されたら、メンバーがカードを開いたときに PDF も作り直される。付けても送られない：メンバーがカードで中身を開いて確かめてから送る。'
 
 /**
  * Show an existing draft again, unchanged: a new card with its current state at this point of the
@@ -544,12 +544,12 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       schedule: mailSchedule,
       basis: mailBasis,
     }).strict(),
-    description: 'メールの下書きを作る（送らない）。来た連絡への返事は interactionId を渡す：メールなら同じスレッドへの返信（宛先は mail_recipients のスレッドの相手から）、Slack ならそのスレッドへの返事（本文だけ）。相談の中にカードとして出て、送るのはメンバー本人が画面で「確かめて送る」を押したときだけ。AI は送れないので、「送りました」とは決して言わない。' +
+    description: 'メールの下書きを作る（送らない）。来た連絡への返事は interactionId を渡す：メールなら同じスレッドへの返信（宛先は mail_recipients のスレッドの相手から）、Slack ならそのスレッドへの返事（本文だけ）。相談の中にカードとして出て、送るのはメンバー本人が画面で「この内容で送る」を押したときだけ。AI は送れないので、「送りました」とは決して言わない。' +
       '分からないこと・決まっていないことは、本文に（要確認：〇〇）の形で残す（ほかの書き方にしない。送る前にメンバーが入れる欄になる）。' +
       '新しく送るメールが相手の返事を必要とするなら expectsReply: true（メンバーが送るときに「返事を待つ」を選べ、返事が来なければ催促を用意する流れになる）。\n' +
       'Create a mail draft (NOT sent). To answer an incoming message pass interactionId: a mail replies in its thread (recipients from mail_recipients\' thread), a Slack message gets a reply in its thread (body only). It appears as a card; only the member sends it from the card. Never say it was sent. ' +
       'For a new mail that needs their answer set expectsReply: true (the member may then choose 「返事を待つ」 when sending; silence leads to a follow-up draft). ' +
-      `${ATTACHMENTS_SAY} / attachments: PDFs only (≤ 3, 10 MB together), paths in the company folder (.personal/ is fine: a proposal a Skill wrote); attaching sends nothing — the member opens each file on the card and sends.`,
+      `${ATTACHMENTS_SAY} / attachments: PDFs or HTML documents (≤ 3, 10 MB together; the app attaches an HTML document as its PDF, made as printed), paths in the company folder (.personal/ is fine: a proposal a Skill wrote); attaching sends nothing — the member opens each file on the card and sends.`,
     request: input => ({ method: 'POST', path: '/outbound', body: input }),
   },
   {
@@ -1133,8 +1133,9 @@ const RECORDS_INSTRUCTIONS_BASE = `\n\n【会社の記録】${'`'}mcp__${RECORDS
   `記録の答えの people は、答えに出てくる人の id と名前の対応です（会社のメンバーだけ）。メンバーへの返事では人を名前で呼び（「佐藤さんの番です」）、id は見せないでください。people に無い id は、名前の分からない人です（会社のメンバーではないなど）。名前を推測せず、そう伝えてください。道具に人を渡すときは id を使います。` +
   `メンバーへの返事では、記録を件名と見分けのつく情報（担当・金額・取り込んだ日・更新した日など）で呼び、内部の id（deal-… などの記録の id、HubSpot などの外の番号、操作の id）は、聞かれない限り見せないでください。道具を呼ぶときは、これまでどおり id を使います。` +
   `fromOldConnection: true の記録は「${OLD_CONNECTION_LABEL}」です。使わず、話に出すときはそう添えてください。` +
-  `メール（mail_* の道具）は下書きまでです。宛先は mail_recipients の ref で選び、アドレスを自分で書かないでください。送るのはメンバー本人がカードの「確かめて送る」から行います。AI からは送れないので、「送りました」とは言わないでください。前に出した下書きをもう一度見てもらいたいときは mail_draft_show でカードを出し直し、出し直すためだけに中身を直さないでください。提案書などの PDF を付けるときは mail_draft_create / mail_draft_update の attachments に会社フォルダの中のパスを渡します（PDF だけ。付けても送られず、メンバーがカードでファイルを開いて確かめてから送ります）。` +
+  `メール（mail_* の道具）は下書きまでです。宛先は mail_recipients の ref で選び、アドレスを自分で書かないでください。送るのはメンバー本人がカードの「この内容で送る」から行います。AI からは送れないので、「送りました」とは言わないでください。前に出した下書きをもう一度見てもらいたいときは mail_draft_show でカードを出し直し、出し直すためだけに中身を直さないでください。提案書などの PDF を付けるときは mail_draft_create / mail_draft_update の attachments に会社フォルダの中のパスを渡します（PDF だけ。付けても送られず、メンバーがカードでファイルを開いて確かめてから送ります）。` +
   `タスクを AI が下ごしらえしてから渡すときは、records_create で state: "preparing" にして作り、確かめたこと・作った下書きを済ませてから task__finish_prep（prep_summary に何を確かめて何を作ったか、links.prepared に作ったメールの下書き・承認のお願いの id）で担当に渡します。期限が近い・うまくいかなかった・情報が足りないときは、抱え込まずに task__hand_over（note に理由、links.prepared にできている分）で早めに渡してください。「受けられない」は本人だけができます（AI はできません）。完了・引き受ける・アーカイブを AI がするのは、本人がこの会話ではっきり頼み、その道具があるときだけです。ほかの部署の人に頼んだタスクは「引き受け待ち」になり、担当が引き受けると担当の番になります。` +
+  `HTML の資料をメールに付けるときは、そのまま attachments に渡してください。アプリが PDF にして付けます（自分で PDF を作らなくてよい）。` +
   FILE_MOVES_INSTRUCTIONS + screenOnlyInstructions() + RECORD_MENTION_INSTRUCTIONS +
   ''
 

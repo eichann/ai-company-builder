@@ -104,6 +104,21 @@ const recordOf = (externalId: string) => (db.prepare("SELECT record_id FROM plug
 const versionOf = (recordId: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, recordId) as Json).version as number
 const stateOf = (recordId: string) => db.prepare('SELECT state, version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, recordId) as Json
 const patches = () => fake.requests.filter(r => r.method === 'PATCH').length
+/**
+ * The approval's settle fails after its operation was stored (another change moved the request's version meanwhile),
+ * so the request stays pending; its operation is then left in `state` (pending: the outside took it, the result was
+ * never stored). The way a crash after the send leaves it.
+ */
+function settleFailsOnce(approvalId: string, state: string) {
+  const original = services.pluginOperations.executeApproved
+  const spy = vi.spyOn(services.pluginOperations, 'executeApproved').mockImplementationOnce(async (...args: Json[]) => {
+    const r = await original.apply(services.pluginOperations, args)
+    db.prepare('UPDATE record_state SET version = version + 1 WHERE company_id = ? AND record_id = ?').run(CO, approvalId)
+    expect(db.prepare('UPDATE plugin_operations SET state = ? WHERE company_id = ? AND approval_id = ?').run(state, CO, approvalId).changes).toBe(1)
+    return r
+  })
+  return spy
+}
 const fixedRows = (id: string) => db.prepare('SELECT version, hash FROM fixed_payloads WHERE company_id = ? AND owner_kind = ? AND owner_id = ?').all(CO, 'approval', id) as Json[]
 
 /** The member's AI asks to change a deal's amount: an approval request (202). */
@@ -1448,5 +1463,37 @@ describe('how a record\'s requests stand, for a plugin\'s screen (approvals.stat
     // Sent back: how it ended, and nobody waited for.
     expect((await person('ap-boss', 'POST', `/${approval.id}/send-back`, { reason: '根拠の資料を添えてください' })).status).toBe(200)
     expect(on('ap-member', deal)[0]).toEqual(expect.objectContaining({ id: approval.id, state: 'sent_back', waitingFor: [], outcome: { by: 'ap-boss', at: expect.any(String), note: '根拠の資料を添えてください' } }))
+  })
+})
+
+// Last in the file: they approve more of the amount field, which the counts above would see.
+describe('one approval starts at most one outside operation', () => {
+  it('one approval starts at most one outside operation: pressed again, it is answered from the one it started; an unclear one stays unclear', async () => {
+    for (const [left, after] of [['pending', 'failed'], ['sent-unknown', 'failed'], ['applied', 'approved']] as const) {
+      const { approval } = await aiAsksAmount('1000000001', left === 'applied' ? 1510000 : left === 'pending' ? 1520000 : 1530000)
+      const n = patches()
+      const spy = settleFailsOnce(approval.id, left)
+      try { await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' }) } finally { spy.mockRestore() }
+      expect(patches()).toBe(n + 1)
+      expect(stateOf(approval.id).state).toBe('pending')
+      // Pressed again: answered from the operation it started (the outside holds our own value now), nothing more sent.
+      const again = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      expect(patches(), left).toBe(n + 1)
+      expect(stateOf(approval.id).state, `${left}: ${JSON.stringify(again.body)}`).toBe(after)
+    }
+  })
+
+  it('a definite refusal by the outside leaves the approval free to send again', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 1540000)
+    const was = fake.deal('1000000001')!.properties.amount
+    const n = patches()
+    const spy = settleFailsOnce(approval.id, 'failed')
+    try { await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' }) } finally { spy.mockRestore() }
+    expect(stateOf(approval.id).state).toBe('pending')
+    // Refused for certain: the outside kept its value.
+    fake.changeDealOutside('1000000001', { amount: was! })
+    const again = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    expect(patches()).toBe(n + 2)
   })
 })

@@ -15,7 +15,7 @@ import { createHash } from 'crypto'
 import { describe, expect, it } from 'vitest'
 import { approvalPayloadCanonical, approvalReasonProblem, mayApprove, type ApprovalPayload } from '../../../shared/core/approvals'
 import { canonicalJson } from '../../../shared/core/fixed-content'
-import { countLinks, mailContentCanonical, mailContentProblems, normalizeEmail, type MailContent } from '../../../shared/core/mail'
+import { countLinks, linksIn, mailContentCanonical, mailContentProblems, normalizeEmail, type MailContent } from '../../../shared/core/mail'
 import { quoteAppearsIn } from '../../../shared/core/minutes'
 
 const hash = (s: string) => `sha256:${createHash('sha256').update(s, 'utf8').digest('hex')}`
@@ -91,6 +91,9 @@ describe('mail content', () => {
 
   it('links in the body are counted for the card', () => {
     expect(countLinks('資料：https://example.com/a と http://x.example/b?c=1')).toBe(2)
+    // Named as they are, without the sentence that follows; a host in Japanese is still named and counted.
+    expect(linksIn('https://example.com/docをご覧ください。https://b.example/x、https://c.example。次は https://例え.jp/a。'))
+      .toEqual(['https://example.com/doc', 'https://b.example/x', 'https://c.example', 'https://例え.jp/a'])
   })
 })
 
