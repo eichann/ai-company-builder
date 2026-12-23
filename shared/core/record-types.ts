@@ -22,6 +22,7 @@
  */
 import { parseTypeRules, type TypeRule } from './type-rules'
 import { parseCreateWho, parseUniqueKeys, type UniqueKey } from './type-create'
+import { parseWhoList, sameWhoList, whoWordsAsSubjects, type WhoSubject } from './who-subjects'
 import { isYamlMap, parseYamlLite, splitFrontmatter, type YamlValue } from './yaml-lite'
 
 /** Type, field, link, state, action and argument names: English, lower case. */
@@ -381,6 +382,15 @@ export interface TypeDefinition {
   createWho?: string[]
   /** YAML `unique`: combinations of fields no two records hold alike (type-create.ts). Absent = none. */
   unique?: Record<string, UniqueKey>
+  /**
+   * YAML `audience` (owner decision 2026-12-23 案B): who reads a record of the type, in the "who" vocabulary
+   * (who-subjects.ts) — `- field: <person field>` (whoever it holds now) and `- role: <role of the plugin>` (its holders
+   * now). One more condition over every other rule of the record, read in the one read gate
+   * (server/src/services/record-access.ts): it only narrows. Owners and admins pass it (never past 「持ち主だけ」
+   * 「この人たちだけ」); a department manager only when it names them. A field it names may not be changed by `anyone`.
+   * Dropping or changing it is breaking (`compareTypeDefinitions`): what was made would be read wider. Absent = none.
+   */
+  audience?: WhoSubject[]
 }
 
 /**
@@ -833,7 +843,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
   const err = (m: string) => { if (errors.length < 50) errors.push(m) }
   if (!ONTOLOGY_NAME_RE.test(name)) err(`型の名前「${name}」は英小文字・数字・_ で書いてください`)
   if (!isYamlMap(raw)) return { ok: false, errors: ['定義は「項目名: 値」の形で書いてください'] }
-  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'auto_match', 'actions', 'description', ...(opts.rules ? ['rules', 'create_who', 'unique'] : [])])
+  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'auto_match', 'actions', 'description', ...(opts.rules ? ['rules', 'create_who', 'unique', 'audience'] : [])])
   for (const k of Object.keys(raw)) if (!known.has(k)) err(`知らない項目「${k}」があります`)
 
   if (!isStr(raw.label)) err('label（画面に出す名前）を書いてください')
@@ -1176,6 +1186,19 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
   const rules = opts.rules ? parseTypeRules(raw.rules, fields, isDateValue, err) : undefined
   const createWho = opts.rules ? parseCreateWho(raw.create_who, err) : undefined
   const unique = opts.rules ? parseUniqueKeys(raw.unique, fields, err) : undefined
+  const audience = opts.rules ? parseWhoList(raw.audience, ['field', 'role'], 'audience', err) : undefined
+  for (const s of audience ?? []) {
+    const f = s.type === 'field' && Object.prototype.hasOwnProperty.call(fields, s.id) ? fields[s.id] : undefined
+    if (s.type === 'field' && (!f || f.kind !== 'person' || f.source !== 'server')) err(`audience の欄「${s.id}」は、この型の人の欄（kind: person, source: server）です`)
+  }
+  // Whoever may change a field that decides who reads may show the record to anyone: never `anyone` (said in the same words).
+  const feeding = new Set((audience ?? []).filter(s => s.type === 'field').map(s => s.id))
+  for (const [aname, a] of Object.entries(actions)) {
+    const sets = Object.keys(a.args).filter(f => feeding.has(f))
+    if (sets.length > 0 && whoWordsAsSubjects([...a.who, ...(a.whoFallback ?? [])], personFields).some(s => s.type === 'everyone')) {
+      err(`操作「${aname}」は、見られる人を決める欄（${sets.join('・')}）を変えます。who に anyone は書けません（だれでも見られる人を変えられてしまいます）`)
+    }
+  }
 
   if (errors.length > 0) return { ok: false, errors }
   return {
@@ -1200,6 +1223,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeP
       ...(rules ? { rules } : {}),
       ...(createWho ? { createWho } : {}),
       ...(unique ? { unique } : {}),
+      ...(audience ? { audience } : {}),
     },
   }
 }
@@ -1252,6 +1276,11 @@ export function compareTypeDefinitions(prev: TypeDefinition, next: TypeDefinitio
   // pointing it at another link would let what is made next be wider than its parent.
   if (prev.placeFollows && prev.placeFollows !== next.placeFollows) {
     breaking.push(next.placeFollows ? `見える範囲をそろえる相手（place_follows）を「${prev.placeFollows}」から「${next.placeFollows}」に変える` : `見える範囲をそろえる相手（place_follows: ${prev.placeFollows}）をやめる`)
+  }
+
+  // Adding it only narrows; dropping or changing it would let records already made be read by others.
+  if (prev.audience && !(next.audience && sameWhoList(prev.audience, next.audience))) {
+    breaking.push(next.audience ? '見られる人（audience）を変える' : '見られる人（audience）をやめる')
   }
 
   const strip = (d: TypeDefinition) => canonicalTypeJson({ ...d, version: 0 })

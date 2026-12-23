@@ -7,12 +7,12 @@
  * values (never re-translated through the mapping).
  */
 import { approvalReasonProblem, type ApprovalFieldChange, type ApproverSpec, type PluginApprovalPayload } from '../../../shared/core/approvals'
-import { acbToExternal, approverFor, effectiveFieldPolicy, externalToAcb, moneyNotWholeYen, type AcbValue } from '../../../shared/core/plugins'
+import { acbToExternal, approverFor, closingFieldsOf, effectiveFieldPolicy, externalToAcb, moneyNotWholeYen, notAuto, type AcbValue } from '../../../shared/core/plugins'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../../shared/core/agent-stop'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { withNow, type Precheck } from './plugin-connector'
-import { closingFieldsOf, createPolicy, notAuto, placeOf, type OperationChecks } from '../plugin-operation-checks'
+import { createPolicy, placeOf, type OperationChecks } from '../plugin-operation-checks'
 import {
   conflict, isObj, isoOf, notActive, notFound, operationOff, rawOf, stripTitle,
   type OperationActor, type OperationView, type PluginOperationDeps, type Serialised,
@@ -25,7 +25,7 @@ import { RECORDS_DISABLED } from '../records'
 
 export function createOperationApprovals(
   deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStops'> & {
-    checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'newRecordReadable' | 'valuesOf' | 'unmetRules' | 'mayRun' | 'mayRunAt' | 'precheckFor' | 'approvalStepRefusal'>
+    checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'basisOf' | 'newRecordReadable' | 'valuesOf' | 'unmetRules' | 'mayRun' | 'mayRunAt' | 'createWhoHolds' | 'precheckFor' | 'approvalStepRefusal'>
     records: Pick<OperationRecords, 'newRow' | 'view' | 'refusalNow'>
     sending: Pick<OperationSending, 'readBeforeWrite' | 'writeUnsettled' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord'>
     serialised: Serialised
@@ -74,7 +74,7 @@ export function createOperationApprovals(
         if (policy !== 'prior') return conflict('この操作は承認なしで動きます', 'APPROVAL_NOT_NEEDED')
         const unmet = checks.unmetRules(member.companyId, plugin, newRecordWrite(plugin, op, given, actor, true))
         if (unmet) return unmet
-        const precheck = precheckFor(member, actor, plugin, op.who, null, place, () => true, true)
+        const precheck = precheckFor(member, actor, plugin, op.who, null, place, () => true, { creates: op.object })
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
         if (!account.ok) return conflict(words(member.companyId, pluginId).accountUnconfirmable, 'ACCOUNT_CHANGED', { reason: account.reason })
         return ok({
@@ -229,9 +229,10 @@ export function createOperationApprovals(
       if (op.kind === 'create' && op.createsRecord) {
         if (payload.record !== null || !payload.create) return refuse('bad-request', 'payload: a create of a record')
         const place = plugin.mapping.objects[op.object]?.visibleToFolder ?? ''
-        if (!checks.newRecordReadable(member, plugin.pluginId, place) || !checks.mayRunAt(member, actor, op.who, {}, place, { pluginId: plugin.pluginId, recordId: null })) return refuse('forbidden', 'お願いした人には、もうこの操作をする権限がありません', { code: 'NOT_ALLOWED' })
+        if (!checks.newRecordReadable(member, plugin.pluginId, place) || !checks.mayRunAt(member, actor, op.who, {}, place, { pluginId: plugin.pluginId, recordId: null })
+          || !checks.createWhoHolds(member, actor, plugin, op.object, place)) return refuse('forbidden', 'お願いした人には、もうこの操作をする権限がありません', { code: 'NOT_ALLOWED' })
         if (createPolicy(plugin, operation, op) === 'off') return operationOff()
-        const precheck = asApproved(precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off', true))
+        const precheck = asApproved(precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off', { creates: op.object }))
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
         const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId, author: () => approverWrites(place) }, payload.accountId)
         if (sent.ok && sent.value.operation && stoppedForApprover(sent.value.operation)) return approverGone()
@@ -325,7 +326,11 @@ export function createOperationApprovals(
         })
         // An earlier write may still arrive: nothing sent, the request stays pending.
         if (!repo.insertOpenOperation(row0)) return open()!
-        const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true })
+        const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true, restsOn: () => {
+          // The meeting the request named (shown on the card), kept with the decision while the requester may still name it.
+          const id = payload.basis?.meetingId
+          return typeof id === 'string' ? checks.basisOf(member, id) : null
+        } })
         // Stopped before it left because the approver changed: nothing was sent, the request stays pending (not failed).
         if (stoppedForApprover(settled)) return approverGone()
         if (stoppedForAi(settled)) return aiStoppedRefusal()

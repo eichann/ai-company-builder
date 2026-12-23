@@ -19,7 +19,7 @@
  * - every stop acts on the next call; someone who cannot read the record
  *   gets the same 404 as for a missing one; notices carry no content.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -563,6 +563,12 @@ describe('外への書き込みが途中で切れた・重なった時も、外�
     const r = await services.pluginOperations.run({ companyId: CO, userId: 'op-member', role: 'member' }, { kind: 'human' }, 'sample-sales', id, 'update_deal', update(id, { next_step: '割り込まれた' }))
     arrival.on = null
     expect(r).toMatchObject({ ok: false, body: { reason: 'other-value-observed', error: 'HubSpot 側で先に変わっていました。最新の値を見てからもう一度お試しください' }, effect: { state: 'unknown', ref: { kind: 'plugin-operation' } } })
+    // Still unknown, and in the way of the next write until it can no longer arrive.
+    const left = r.ok ? '' : String((r.body.operation as Json).id)
+    expect([stateOf(left), holds(left)]).toEqual([{ state: 'sent-unknown', reason: 'other-value-observed' }, true])
+    ageOut(left)
+    expect((await person('op-member', 'POST', `/operations/${left}/reconcile`)).body.data.operation).toMatchObject({ state: 'sent-unknown' })
+    expect(holds(left)).toBe(false)
   })
 
   it('ACB が持つ内容より古い読み取りでは、書かない・片づけない', async () => {
@@ -624,14 +630,26 @@ describe('外への書き込みが途中で切れた・重なった時も、外�
     ageOut(lost)
   })
 
-  it('外が頼んだ値でも前の値でもなければ「届いていない」と閉じ、次の書き込みはその値から始まる', async () => {
-    const lost = await lostWrite('届かなかった')
+  it('外が頼んだ値でも前の値でもない時も「分からない」のまま次を送らない。後から届いても上書きされず、届く見込みがなくなってから次はその値から始まる', async () => {
+    const lost = await lostWrite('遅れて届くかもしれない')
     fake.changeDealOutside(EXT, { hs_next_step: 'ほかの人が外で書いた' })
     const n = patches()
+    expect(await write('その後の書き込み')).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect([stateOf(lost), holds(lost), patches()]).toEqual([{ state: 'sent-unknown', reason: 'other-value-observed' }, true, n])
+    // The lost write arrives late, over the other value: the later write was never sent, so nothing newer is lost.
+    fake.changeDealOutside(EXT, { hs_next_step: '遅れて届くかもしれない' })
+    expect(await write('その後の書き込み')).toMatchObject({ status: 409 })
+    expect([stateOf(lost).state, patches(), outsideNext()]).toEqual(['observed', n, '遅れて届くかもしれない'])
+    // Another unknown one, the outside changed by someone else, past the time it could still arrive: the next goes from there.
+    const other = await lostWrite('届かなかった')
+    fake.changeDealOutside(EXT, { hs_next_step: 'ほかの人が外で書いた' })
+    ageOut(other)
+    const m = patches()
     expect(await write('その値から')).toMatchObject({ status: 409, body: { code: 'VERSION_CONFLICT' } })
-    expect([stateOf(lost), acbNext(), patches()]).toEqual([{ state: 'failed', reason: 'other-value-observed' }, 'ほかの人が外で書いた', n])
+    expect([acbNext(), patches()]).toEqual(['ほかの人が外で書いた', m])
     const next = (await write('その値から')).body.data.operation
     expect(next).toMatchObject({ state: 'applied', changes: [{ field: 'next_step', before: 'ほかの人が外で書いた', after: 'その値から' }] })
+    expect([stateOf(other), holds(other), patches()]).toEqual([{ state: 'sent-unknown', reason: 'other-value-observed' }, false, m + 1])
   })
 
   it('届いたか分からない書き込みが後から届いていたら、次の書き込みの前に読んで写す', async () => {
@@ -965,6 +983,39 @@ describe('creates (milestone 4): create_deal only through an approval', () => {
       expect(await services.pluginOperations.createRecord({ companyId: CO, userId: 'op-member', role: 'member' }, { kind: 'human' }, 'sample-sales', 'create_deal', NEW_DEAL))
         .toMatchObject({ ok: false, body: { code: 'CREATE_NOT_ALLOWED' } })
     } finally { spy.mockRestore() }
+    expect(dealPosts()).toBe(n)
+  })
+
+  it('the type\'s create_who is asked again when the request is approved, and right before the create is sent', async () => {
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    const role = (r: string) => db.prepare("UPDATE memberships SET role = ? WHERE company_id = ? AND user_id = 'op-member'").run(r, CO)
+    const real = services.plugins.active.bind(services.plugins)
+    let createWho: string[] | null = null
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+      const r = await (real as Json)(...args)
+      if (!r.ok || createWho === null) return r
+      return { ok: true, plugin: { ...r.plugin, types: { ...r.plugin.types, deal: { ...r.plugin.types.deal, createWho } } } }
+    })
+    const n = dealPosts()
+    try {
+      // Asked for while anyone could make a deal; the type says admins only by the time it is approved.
+      const asked = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', { ...NEW_DEAL, title: '作れる人が変わった案件' })
+      expect(asked.ok, JSON.stringify(asked)).toBe(true)
+      createWho = ['admin']
+      expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, asked.value.payload, '確認した'))
+        .toMatchObject({ ok: false, body: { code: 'NOT_ALLOWED' } })
+      // An admin when it is approved, no longer one when it would leave: nothing is sent.
+      role('admin')
+      const again = await services.pluginOperations.prepareApproval({ ...member, role: 'admin' }, { kind: 'human' }, 'sample-sales', null, 'create_deal', { ...NEW_DEAL, title: '送る前に外れた案件' })
+      expect(again.ok, JSON.stringify(again)).toBe(true)
+      arrival.on = () => { arrival.on = null; role('member') }
+      const sent = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, again.value.payload, '確認した')
+      expect(sent).toMatchObject({ ok: false, body: { code: 'WRITE_FAILED', reason: 'not-allowed', operation: { state: 'failed' } } })
+    } finally {
+      arrival.on = null
+      role('member')
+      spy.mockRestore()
+    }
     expect(dealPosts()).toBe(n)
   })
 
@@ -1448,6 +1499,9 @@ describe('the stage moves by itself except to or from a closing stage; the assig
     expect(notice[0]).toMatchObject({ recordId: id, aiChange: { pluginId: 'sample-sales', operationId: r.body.data.operation.id, undone: false } })
     expect(notice[0].text).toContain('段階')
     expect(notice[0].text).toContain('先方が提案からやり直したい')
+    // What it changed and where it wrote, for the inbox's 「1か所直しました（…）」 (by the type's label and the outside's name).
+    expect(notice[0].aiChange.changed).toEqual(['段階'])
+    expect(typeof notice[0].aiChange.place).toBe('string')
     // Not the assignee: nothing, though they read the deal.
     expect(aiChanges(other).some(x => x.recordId === id)).toBe(false)
     // The morning summary lists it until it is 確かめた.
@@ -1746,6 +1800,109 @@ describe('access taken away while the outside system answers (second authorizati
       arrival.on = null
       giveBack()
     }
+  })
+})
+
+describe('the meeting a change rests on (「元の会議」) is kept with the decision', () => {
+  const materialsAt = (id: string) => JSON.parse((db.prepare('SELECT decision FROM record_ledger WHERE company_id = ? AND record_id = ? AND version = ?').get(CO, id, versionOf(id)) as Json).decision).materials
+  // The meeting (as the minutes intake makes it) the member reads; narrowed in a test, put back after each.
+  let meeting = ''
+  let writer: Json
+  const source = () => meeting
+  const narrow = (column: 'personal_owner', value: string | null) => db.prepare(`UPDATE records SET ${column} = ? WHERE company_id = ? AND id = ?`).run(value, CO, source())
+  beforeAll(async () => {
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const { systemClock, randomIds } = await import('../../src/adapters/system')
+    writer = createServiceRecordWriter({
+      companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
+      isMember: () => true, roleOf: () => 'member', notify: () => {},
+    })
+    const made = writer.create(CO, { type: 'meeting', title: '初回の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee: 'op-member' }, actor: { id: 'op-member', kind: 'human', source: null } })
+    if (!made.ok) throw new Error(JSON.stringify(made))
+    meeting = made.record.id
+  })
+  afterEach(() => { narrow('personal_owner', null) })
+  // Earlier tests leave HubSpot changed outside: bring it in first, so each write here starts from the deal as it is.
+  const fresh = async (externalId: string) => {
+    const id = recordOf(externalId)
+    expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
+    return id
+  }
+
+  it('a meeting the actor reads: kept at its version now, for the AI and for a person; another kind of record, not', async () => {
+    const id = await fresh('1000000001')
+    const r = await ai(await tokenFor('op-member'), 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '会議を受けて' }), basis: { meetingId: source(), quote: '来週デモ' } })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([{ kind: 'record', id: source(), version: versionOf(source()) }])
+    const p = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '人が会議を受けて' }), basis: { meetingId: source() } })
+    expect(p.status, JSON.stringify(p.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([{ kind: 'record', id: source(), version: versionOf(source()) }])
+    // A deal the member reads is no meeting.
+    const deal = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '別の案件を受けて' }), basis: { meetingId: recordOf('1000000002') } })
+    expect(deal.status, JSON.stringify(deal.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([])
+  })
+
+  it('one the actor cannot read: the change goes through without it', async () => {
+    const id = await fresh('1000000001')
+    narrow('personal_owner', 'op-owner')
+    const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '見えない会議' }), basis: { meetingId: source() } })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([])
+  })
+
+  it('an owner demoted while it is sent: by the access they hold now', async () => {
+    const id = await fresh('1000000001')
+    // A meeting in a place nobody but owners / admins reads.
+    db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('op-s-board', ?, '営業部/役員', 'folder', ?)`).run(CO, ts())
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'op-r-board', 'op-s-board', 'everyone', NULL, 0, 0, ?)`).run(CO, ts())
+    const made = writer.create(CO, { type: 'meeting', title: '役員の打ち合わせ', folder: '営業部/役員', state: 'received', fields: {}, actor: { id: 'op-owner', kind: 'human', source: null } })
+    if (!made.ok) throw new Error(JSON.stringify(made))
+    const board = made.record.id as string
+    const kept = await person('op-owner', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '役員会を受けて' }), basis: { meetingId: board } })
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([{ kind: 'record', id: board, version: versionOf(board) }])
+    arrival.answered = method => { if (method === 'PATCH') { arrival.answered = null; db.prepare("UPDATE memberships SET role = 'member' WHERE company_id = ? AND user_id = 'op-owner'").run(CO) } }
+    try {
+      const before = versionOf(id)
+      // Sent and written all the same (the answer is for whoever reads the deal now: no longer them).
+      await person('op-owner', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '役員会をもう一度受けて' }), basis: { meetingId: board } })
+      expect(versionOf(id)).toBe(before + 1)
+    } finally {
+      arrival.answered = null
+      db.prepare("UPDATE memberships SET role = 'owner' WHERE company_id = ? AND user_id = 'op-owner'").run(CO)
+    }
+    expect(materialsAt(id)).toEqual([])
+  })
+
+  it('it is asked again when the entry is written (after the send): read no longer, or no member any more, by then — not kept', async () => {
+    // Once it has been sent (the answer on its way back), the meeting becomes the owner's alone.
+    const id = await fresh('1000000002')
+    arrival.answered = method => { if (method === 'PATCH') { arrival.answered = null; narrow('personal_owner', 'op-owner') } }
+    try {
+      const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '送ったあとに' }), basis: { meetingId: source() } })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(r.body.data.operation.state).toBe('applied')
+    } finally { arrival.answered = null }
+    expect(materialsAt(id)).toEqual([])
+    narrow('personal_owner', null)
+    // The member is removed from the company while it is sent.
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'op-member') as Json
+    arrival.answered = method => { if (method === 'PATCH') { arrival.answered = null; db.prepare('DELETE FROM memberships WHERE id = ?').run(row.id) } }
+    try {
+      const before = versionOf(id)
+      await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '外されたあとに' }), basis: { meetingId: source() } })
+      // Written all the same (it was sent), as its own entry.
+      expect(versionOf(id)).toBe(before + 1)
+    } finally {
+      arrival.answered = null
+      db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(row.id, row.user_id, row.company_id, row.role, row.created_at, row.updated_at)
+    }
+    const last = db.prepare('SELECT action, decision FROM record_ledger WHERE company_id = ? AND record_id = ? ORDER BY version DESC LIMIT 1').get(CO, id) as Json
+    expect(last.action).toBe('sample-sales.update_deal')
+    expect(JSON.parse(last.decision).materials).toEqual([])
   })
 })
 

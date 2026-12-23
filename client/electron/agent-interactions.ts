@@ -29,6 +29,19 @@ export class AgentInteractions {
   closeOwner(owner: number) { for (const p of this.pending.values()) if (p.owner === owner) p.finish({ cancelled: true, reason: 'aborted' }) }
   /** Cancel every pending request of one conversation (its turn was stopped). */
   cancelConversation(appSessionId: string) { for (const p of [...this.pending.values()]) if (p.request.appSessionId === appSessionId) p.finish({ cancelled: true, reason: 'aborted' }) }
+  /**
+   * A person's answer to the one choice prompt a conversation has open, given on another of the app's own surfaces (a
+   * business plugin's screen showing the run, features/plugin-steps/runs.ts): checked as the chat card's answer is, and
+   * the first answer closes it. False when there is not exactly one open, or the answer is not one it takes. The AI has
+   * no way here: only the app's surfaces call this, for a person's press.
+   */
+  answerChoices(appSessionId: string, choices: unknown): boolean {
+    const open = [...this.pending.values()].filter(p => p.request.appSessionId === appSessionId && p.request.kind === 'choices')
+    if (open.length !== 1) return false
+    const p = open[0]
+    if (p.request.kind !== 'choices' || !validChoiceAnswers(p.request.questions, choices)) return false
+    p.finish({ choices: normalizeChoiceAnswers(choices) }); return true
+  }
   respond(owner: number, id: string, response: AgentInteractionResponse): boolean {
     const p = this.pending.get(id)
     if (!p || p.owner !== owner || !response || typeof response !== 'object') return false

@@ -13,6 +13,7 @@
  * operation file never sees the member, the plugin or the services — it imports only this file, zod and shared/
  * (tests/unit/door-paths.test.ts).
  */
+import type { LedgerCause, LedgerValue } from '../../../shared/core/record-ledger'
 import type { z } from 'zod'
 import { PLUGIN_BRIDGE_REFUSED } from '../../../shared/types/plugin-bridge'
 import { ok, refuse, type Outcome } from '../outcome'
@@ -25,6 +26,7 @@ import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
 import type { PluginStepProcedurePin } from '../../../shared/core/plugins'
 import type { ConnectorRole } from '../../../shared/core/connector-roles'
 import type { DoorMailMessages, DoorMailThread } from '../../../shared/types/door-mail'
+import type { ScreenMails } from '../../../shared/types/screen-mails'
 
 /**
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
@@ -44,7 +46,7 @@ export type PressSurface = typeof PRESS_SURFACES[number]
  * for the screen, a pure computation, an outside search) is one more name here and its tools in `ToolsOf` — no
  * existing operation or entrance is rewritten, and the door's tool builders fail to compile until they hand it.
  */
-export const OPERATION_KINDS = ['read', 'declared-action', 'approval-request', 'compute'] as const
+export const OPERATION_KINDS = ['read', 'declared-action', 'approval-request', 'compute', 'outside-write'] as const
 export type OperationKind = typeof OPERATION_KINDS[number]
 
 // Each tool keeps to the call's scope itself (the door builds it per caller): a record outside it, one the caller
@@ -64,6 +66,125 @@ export interface ReadTools {
   names(ids: readonly string[]): Outcome<{ people: Record<string, string> }>
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
+  /** The plugin's writes to the outside system on a record of the scope: where each went, when, and how it ended. */
+  history(recordId: string): Outcome<RecordHistoryAnswer>
+  /** A record of the scope's own 経緯, as the reader is shown it: the handed fields' and the state's changes, newest first. */
+  trail(recordId: string): Outcome<RecordTrailAnswer>
+  /** Which records of a handed type the caller reads changed after the cursor: ids and versions only, oldest change first. */
+  changes(body: { type: string; cursor?: string }): Outcome<ChangesAnswer>
+  /** The state of a request the caller made from this plugin's screens, alone. */
+  approvalState(approvalId: string): Promise<Outcome<{ state: ApprovalView['state'] }>>
+  okNeeded(recordId: string, action: string, input: Record<string, unknown>): Promise<Outcome<{ oks: Array<{ rule: string; label: string; say: string }>; more: boolean }>>
+  /** The caller's own mails (drafts and sent) about a record of the scope, as a screen gets them; only to a plugin whose steps draft mail. */
+  mails(recordId: string): Outcome<ScreenMails>
+  /** What this plugin's step made for a record of the scope (the caller's own `.personal/` files; plugin-steps.ts `madeFiles`). */
+  madeFiles(recordId: string): Outcome<{ files: Array<{ path: string }> }>
+  /**
+   * The headings of what is linked to a record of the scope the caller reads now — each a record they read now, as the
+   * core shows it (no files); with `hands.bridge` written, only those of a handed type. Never a field: the content
+   * opens in ACB.
+   */
+  linked(recordId: string): Outcome<{ items: LinkedHeading[]; more: boolean }>
+}
+// The approval requests (services/approvals.ts), reached through the records grant: never an approve or a send.
+export interface ApprovalReadTools {
+  /**
+   * The approval requests of the plugin's operations about a record of the scope, each one the caller may read (the
+   * core's card rule): who it waits for by name, how it ended — and, unless `hands.bridge` is written, the fields and
+   * the values asked (never the values before) and the approver's words. `approvers`: for each role the plugin
+   * declares, the names of its holders (for this record) who read the record now.
+   */
+  onRecord(recordId: string): Outcome<{ approvals: ApprovalStatusLine[]; approvers: Record<string, string[]> }>
+}
+// The company's people (the members): only the caller's own.
+export interface PeopleReadTools {
+  /** Who is calling: their own id and name. */
+  me(): Outcome<{ id: string; name: string }>
+}
+/** One linked record as a heading: what it is, its title, when it last changed, its state. */
+export interface LinkedHeading {
+  id: string
+  /** The record's type, for the screen's own choices; people read `kindLabel`. */
+  kind: string
+  kindLabel: string
+  title: string
+  at: string
+  state: string | null
+  stateLabel: string | null
+}
+/** One approval request about a record, as a plugin's screen is told of it. */
+export interface ApprovalStatusLine {
+  id: string
+  operation: string
+  state: string
+  askedAt: string
+  /** The fields asked and the values asked (null with `hands.bridge` written: the card is the core's to show). */
+  input: { fields: Record<string, string | number | boolean | null> } | null
+  /** While pending: the names of those who may approve it now. */
+  waitingFor: string[]
+  /** Once decided: who decided and when; `note` their words (not with `hands.bridge` written). */
+  byName?: string
+  at?: string
+  note?: string
+}
+/** How one write ended at one place: done, failed, not known, still on its way, or not tried (the one before failed). */
+export type WriteResult = 'done' | 'failed' | 'unknown' | 'waiting' | 'skipped'
+export interface RecordHistoryEntry {
+  id: string
+  at: string
+  /** The plugin's operation (`update_deal`), or `undo`. */
+  operation: string
+  /** A person, or their AI. */
+  by: 'person' | 'ai'
+  /** Their name, only when they read the record now; else null. */
+  byName: string | null
+  /** The handed fields it wrote (names only). */
+  fields: string[]
+  /** ACB's record before → after, of the handed fields only, as the record's 経緯 shows them to this reader (empty: not in ACB yet). */
+  changes: Array<{ field: string; before: LedgerValue; after: LedgerValue }>
+  /** The reason written with the change (its 経緯's note); null when ACB's record has no entry for it. */
+  note: string | null
+  /** The records the change named as its source (its materials), each one this reader reads now. */
+  from: string[]
+  /** The outside system first, then ACB's record. */
+  targets: [{ place: 'outside'; label: string; result: WriteResult }, { place: 'acb'; result: WriteResult }]
+  undoable: boolean
+}
+/** Where the record's newest version stands in one of the plugin's company spreadsheets (services/sheet-copies.ts `statusOf`). */
+export interface RecordSheetStatus {
+  /** The sheet's own label (係数表). */
+  label: string
+  /** copied: its newest version is there; behind: not yet (an import, or a copy that did not go); on-its-way; unsure: a copy's answer was lost. */
+  status: 'copied' | 'behind' | 'on-its-way' | 'unsure'
+}
+/** `sheets` came after released apps read this answer: optional, so they read it as before (operations contract). */
+export interface RecordHistoryAnswer { entries: RecordHistoryEntry[]; sheets?: RecordSheetStatus[] }
+
+/** One change of a record's own 経緯 a screen is told of (`records.trail`). */
+export interface RecordTrailEntry {
+  /** The record's version this change made. */
+  version: number
+  at: string
+  /** The type's action (`set_confidence`) or the core's own (`create`, `undo`). */
+  action: string
+  /** Who caused it (shared/core/record-ledger.ts `ledgerCause`): a person, through a plugin's screen, their AI, a run, the server, outside. */
+  by: LedgerCause
+  /** A person's or an AI's owner's name, only when they read the record now; else null. */
+  byName: string | null
+  /** The handed fields' and the state's values before → after, as the 経緯 shows them to this reader. */
+  changes: Array<{ field: string; before: LedgerValue; after: LedgerValue }>
+  /** The reason written with it; null unless every field it changed is shown here. */
+  note: string | null
+  /** The records it named as its source, each one this screen may open now. */
+  from: string[]
+}
+export interface RecordTrailAnswer { entries: RecordTrailEntry[]; more: boolean }
+export interface ChangesAnswer {
+  changed: Array<{ id: string; type: string; version: number }>
+  /** Where the next call starts (opaque: pass it back as given); the same when nothing changed. */
+  cursor: string
+  /** More changed than one answer holds: call again with `cursor`. */
+  more: boolean
 }
 export interface DeclaredActionTools {
   /** Run a declared action on a record of the scope as the caller; the answer holds only what the caller may still see. */
@@ -74,6 +195,24 @@ export interface DeclaredActionTools {
 export interface ApprovalRequestTools {
   /** Make (never run) an approval request the caller's declaration allows here; the answer is the card as the caller sees it now. */
   request(recordId: string | null, operation: string, input: Record<string, unknown>, computed?: unknown): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>>
+  /** Make (never run) an OK request for an action on a record of the scope whose type's rule needs one; the answer as `request`'s. */
+  requestAction(recordId: string, action: string, input: Record<string, unknown>): Promise<Outcome<Omit<ApprovalRequested, 'approval'> & { approval: ApprovalView | { id: string } }>>
+}
+
+/** A write's answer to a screen: its id and where it stands (never the values before or the card), and the record's version. */
+export interface OutsideWriteAnswer {
+  operation: { id: string; state: string; undoable: boolean } | null
+  record: { id: string; version: number } | null
+}
+export interface OutsideWriteTools {
+  /**
+   * 「その場で直す」: the plugin's update operation (its `via` reaches the screen) on fields the screen is handed, at the
+   * version it saw, run now only when every field is automatic (else `APPROVAL_REQUIRED`: ask with `approvals.request`);
+   * written outside first, then in ACB (the core's typed operation, every check of a person's run).
+   */
+  correct(recordId: string, operation: string, body: { expectedVersion: number; fields: Record<string, unknown> }): Promise<Outcome<OutsideWriteAnswer>>
+  /** ［元に戻す］: an applied change of `correct` on this record, only while it is the record's last change (else `CHANGED_SINCE`). */
+  undo(recordId: string, operationId: string): Promise<Outcome<OutsideWriteAnswer>>
 }
 
 export interface ComputeTools {
@@ -137,9 +276,13 @@ export interface MailReadTools {
  * service) is one more key here and one tool builder in the door.
  */
 export interface ToolsOf {
-  records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools }
+  records: { read: ReadTools; 'declared-action': DeclaredActionTools; 'approval-request': ApprovalRequestTools; 'outside-write': OutsideWriteTools }
   /** The plugin's 業務の関数, the door's own (it computes; it changes nothing of the records it reads). */
   compute: { compute: ComputeTools }
+  /** How a record's approval requests stand, within the records grant. */
+  approvals: { read: ApprovalReadTools }
+  /** The caller as a member of the company. */
+  people: { read: PeopleReadTools }
   works: { read: WorkReadTools; 'declared-action': WorkActionTools }
   /** A business plugin's person steps as runs (runs-tools.ts), on the records grant. */
   runs: { read: RunReadTools; 'declared-action': RunStartTools }

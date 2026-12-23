@@ -21,12 +21,9 @@ const root = mkdtempSync(join(tmpdir(), 'acb-kit-meetings-'))
 const dir = join(root, 'sample-corporate-sales@0.1.0')
 before(() => {
   cpSync(join(dirname(SAMPLE_DIR), 'connectors'), join(root, 'connectors'), { recursive: true })
+  // The sample as `create` copies it: its 打ち合わせをした is also the AI's, so the core moves a 案件 on by itself once a
+  // meeting linked to it is read (the step 打ち合わせの中身を案件に反映する then starts with nobody pressing).
   cpSync(SAMPLE_DIR, dir, { recursive: true })
-  // The AI may move a 案件 on after a meeting, as in a real sales plugin: the core then does so by itself.
-  const deal = readFileSync(join(dir, 'types', 'deal.md'), 'utf8')
-  const moved = deal.replace('to: after_meeting, who: [assignee],', 'to: after_meeting, who: [assignee, ai],')
-  assert.notEqual(moved, deal)
-  writeFileSync(join(dir, 'types', 'deal.md'), moved)
 })
 after(() => rmSync(root, { recursive: true, force: true }))
 
@@ -100,6 +97,43 @@ test('run-step の AI は、案件につながった会議の要約を読める�
   })
   assert.ok(seen.includes(SUMMARY), seen)
   assert.ok(lines.some(l => l.startsWith('設定「approval_amount」は入れていません')), 'what the test company could not be given, or the core changed, is told')
+  assert.equal(good, true)
+})
+
+test('メールの下書きを宣言した手順は、会議に出た社外の人を宛先に下書きまで作れ、送る道具は無く、できた下書きが出る', { timeout: 600_000 }, async () => {
+  const mailDir = join(root, 'with-mail', 'sample-corporate-sales@0.1.0')
+  cpSync(dir, mailDir, { recursive: true })
+  cpSync(join(root, 'connectors'), join(root, 'with-mail', 'connectors'), { recursive: true })
+  const yaml = readFileSync(join(mailDir, 'plugin.yaml'), 'utf8')
+  assert.ok(yaml.includes('    tools: [records]\n'))
+  writeFileSync(join(mailDir, 'plugin.yaml'), yaml.replace('    tools: [records]\n', '    tools: [records, outbound_draft]\n'))
+  const lines: string[] = []
+  const good = await runStep({
+    pluginDir: mailDir, fixturePath: saved('mail', sampleWith(meeting(1))), step: 'reflect_meeting', record: 'deal-000002', minutes: 1, say: (_mark, text) => lines.push(text),
+    ai: async job => {
+      const call = async (name: string, args: object) => {
+        const r = await fetch(job.url, { method: 'POST', headers: { authorization: `Bearer ${job.token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+        const { content, isError } = (await r.json()).result
+        assert.equal(isError, false, `${name}: ${content[0].text}`)
+        return JSON.parse(content[0].text)
+      }
+      assert.deepEqual(job.tools.filter(t => t.startsWith('mail_')).sort(), ['mail_draft_create', 'mail_draft_show', 'mail_draft_update', 'mail_recipients'])
+      const id = /記録 (deal-[0-9a-z]+) について/.exec(job.message)![1]
+      const meetingId = (await call('records_query', { type: 'meeting', link: { name: 'bundle', id } })).records[0].id
+      const { recipients } = await call('mail_recipients', { meetingId })
+      const guests = recipients.filter((r: { source: string }) => r.source === 'calendar')
+      assert.deepEqual(guests.map((r: { email: string }) => r.email).sort(), ['guest-1@example.org', 'guest-2@example.org'])
+      const { draft } = await call('mail_draft_create', { meetingId, bundleId: id, toRefs: [guests[0].ref], subject: 'お打ち合わせのお礼', body: 'ありがとうございました。' })
+      await call('mail_draft_update', { id: draft.id, expectedVersion: draft.version, body: '本日はありがとうございました。\n見積もりは来週お送りします。' })
+      assert.equal((await call('mail_draft_show', { id: draft.id })).draft.state, 'draft')
+      const { version } = (await call('records_get', { id })).record
+      await call('deal__finish_after_meeting', { id, expectedVersion: version, next_step: '見積もりを送る' })
+      return { said: '', model: 'fake', had: [], stopped: null }
+    },
+  })
+  const all = lines.join('\n')
+  assert.match(all, /送っていません[^\n]*\n    宛先: guest-1@example\.org \/ CC: なし\n    件名: お打ち合わせのお礼\n    \| 本日はありがとうございました。\n    \| 見積もりは来週お送りします。/)
+  assert.doesNotMatch(all, /ここでは渡していない道具:[^\n]*mail_/)
   assert.equal(good, true)
 })
 

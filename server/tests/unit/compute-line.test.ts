@@ -1,5 +1,5 @@
 /**
- * The line a 業務の関数 that reads records waits in (services/operations/compute-line.ts, compute-tools.ts):
+ * The line a 業務の関数 that reads records waits in (lib/compute-line.ts, compute-tools.ts):
  * - one company's runs go one at a time while another company's go meanwhile; a free turn goes to the first waiting
  *   run that may go, past one whose company is at its limit;
  * - a run waits its turn at most so long and so many (in all, and of one company); past it, busy, nothing read or run;
@@ -14,7 +14,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { COMPUTE_LIMITS, type PluginCompute } from '../../shared/core/plugin-compute-declaration'
 import type { ComputeSandbox } from '../../src/ports/compute'
-import { createComputeLine, type ComputeLineLimits, type ComputeTurn } from '../../src/services/operations/compute-line'
+import { createComputeLine, type ComputeLineLimits, type ComputeTurn } from '../../src/lib/compute-line'
 import { createComputeTools } from '../../src/services/operations/compute-tools'
 import type { HandedRecord } from '../../src/services/operations/handed'
 

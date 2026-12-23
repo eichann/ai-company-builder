@@ -405,7 +405,7 @@ const FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
   'tasks -> records/components/RecordRows.tsx': 'the task card\'s 「つながっているもの」 follows records and files with the record card\'s own rows (one look, record.open / file.open)',
   'tasks -> records/components/linkRows.tsx': 'the task card\'s 「つながっているもの」 rows are the record card\'s own (a record opens with record.open, a file with file.open; one look)',
   'settings -> absences/components/AbsenceSection.tsx': 'the settings panel shows 「不在と代わりの人」, owned by the absences feature (like the voice settings)',
-  'settings -> jobs/components/JobsSection.tsx': 'the settings panel shows 「定期の仕事」, owned by the jobs feature (like 「不在と代わりの人」)',
+  'settings -> jobs/components/JobsSection.tsx': 'the settings panel shows 「自動の仕事」, owned by the jobs feature (like 「不在と代わりの人」)',
   'tomari -> chat/components/AskProposalCard.tsx': 'the review\'s 「人に見てもらう…」 (とまり design N19, piece U5) draws the same 「頼む案」 card as the chat, carrying the document: one card, one press (records.md "Asking someone else from a card")',
   'chat -> voice/components/VoiceShortcutSettings.tsx': 'the chat\'s agent settings show the voice key with the other input settings',
   'chat -> voice/api.ts': 'the composer\'s microphone button (VoiceInputControl) records and transcribes through the voice ports',
@@ -413,6 +413,9 @@ const FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
   'chat -> voice/voiceAvailability.ts': 'the composer\'s microphone button says whether voice input can be used',
   'chat -> voice/voiceShortcut.ts': 'the composer shows and catches the member\'s voice key (VoiceInputControl, useVoiceShortcut)',
   'chat -> browser-plans/components/BrowserInspectionCard.tsx': 'a reply that ran a 「ブラウザ操作」 inspection shows its card (what main read, held in memory), owned by browser-plans beside the plan card: both are the browser operation\'s cards (agent-browser.md "The inspection in the chat")',
+  'chat -> browser-show/ShowExampleCard.tsx': 'a reply whose AI asked the member to show the work draws 「やって見せてください」, owned by the browser show module (one place for the 見本→手順 flow, deletable as one)',
+  'browser-show -> settings/components/BrowserRecordingSection.tsx': 'the consultation\'s 「やって見せてください」 shows the recording\'s lines for checking before ［送る］ with the same Review Settings uses (one screen for one recording)',
+  'chat -> browser-show/CompanySkillCard.tsx': 'a reply whose AI turned a shown example into a Skill draws 「手順ができました」 with ［会社で使えるようにする］, owned by the browser show module (one place for the 見本→手順 flow, deletable as one)',
   'chat -> browser-plans/components/BrowserPlanCard.tsx':'a reply that made a 「ブラウザ操作」 plan shows its approval card, owned by browser-plans because the inbox opens the same card by plan id (agent-browser.md)',
   'inbox -> notifications/api.ts': 'since I2 the inbox is the only screen of the notices: it marks them seen, undoes them (the two undos with their refusal words) and switches their kinds through the notices port, which stays in notifications beside useNotices (AppShell reads it); folding notifications into inbox is a move-only PR of its own (renderer-structure.md "How to move code")',
 }
@@ -768,6 +771,7 @@ const MAIN_FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
   'agent-control -> plugins/fetch.ts': 'the AI policy the server sends lists the company\'s business plugins; wireAgentControl fetches their packages with each policy answer (plan C2)',
   'agent-control -> plugins/store.ts': 'the AI policy the server sends lists the company\'s business plugins; wireAgentControl keeps their verified packages in step with each policy answer (plan C2)',
   'fs -> backups/keep-current.ts': 'editor:backupBeforeOverwrite keeps the version on disk in .backups/ through the one keep-current helper, owned by backups',
+  'plugins -> backups/keep-current.ts': '［この段落を書き換える］ keeps the made file\'s version in .backups/ first, through the same keep-current helper (paragraph_rewrite)',
   'git-history -> backups/keep-current.ts': 'git:revertFile keeps the current version in .backups/ first, through the same keep-current helper (before_revert)',
   'sync -> git-history/ipc.ts': 'wireSync registers the history views with the same app git and AI commit messages the sync button uses',
 }

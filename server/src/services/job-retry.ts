@@ -1,5 +1,5 @@
 /**
- * 「もう一度」 of a scheduled job's occurrence (定期の仕事, B PR 5b, `.claude/rules/jobs.md` "「もう一度」"). Owner decisions
+ * 「もう一度」 of a scheduled job's occurrence (自動の仕事, B PR 5b, `.claude/rules/jobs.md` "「もう一度」"). Owner decisions
  * 2026-11-12: only an owner / admin presses it, only on an occurrence that ended `needs_person` or `expired`, and only
  * while the job would run it as pinned. The **same occurrence** goes back to `due` with a new deadline, so the
  * server's runner (placement `e`) or the responsible person's app (placement `a`, `GET /me/job-turns` →
@@ -82,11 +82,16 @@ export interface JobRetryDeps {
    * late. Absent → such an occurrence is never sent back (fails closed).
    */
   eventCondition?: (handle: CompanyData, occ: JobOccurrenceRow, absentToo: boolean) => string | null
+  /**
+   * A business plugin's step started by `when:` (schema 7) may run now (plugin-step-jobs.ts `stepNow`: on, not stopped, its
+   * procedure the accepted one), bound late. Absent → such an occurrence is never sent back (fails closed).
+   */
+  stepRunnable?: (companyId: string, definition: JobDefinition) => boolean
   /** The run core's reconciliation for a run the caller does not hold (services/ai-runs.ts `reconcileFor`). */
   reconcileFor: (companyId: string, runId: string, key: string, done: boolean, byUserId: string) => Outcome<{ run: AiRunView }>
 }
 
-const NOT_FOUND = () => refuse('not-found', '定期の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
+const NOT_FOUND = () => refuse('not-found', '自動の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
 const FORBIDDEN = () => refuse('forbidden', JOBS_FORBIDDEN)
 /** How many pages of a person's event records `GET /me/job-occurrences` reads at most (`EVENT_RECORDS_CHECKED` each). */
 export const MINE_PAGES = 5
@@ -97,6 +102,13 @@ const NO_RIGHTS: Rights = { retry: false, reconcile: false }
 /** An event occurrence run by the PC (schema 3, stage 4b-1; a set watch's since 4b-4 PR2): the only kind whose responsible person presses here. */
 const eventPc = (occ: JobOccurrenceRow, definition: JobDefinition | null): boolean =>
   !!occ.eventRecordId && definition !== null && definition.placement === 'a' && (definition.check.kind === 'source_record' || isSetWatchOccurrence(occ, definition))
+/**
+ * ［いま動かす］ (design 「自動化の使い心地を作り直す」 §6-6, UX review 12/23 D2): a time occurrence that ran out with no run ever
+ * made for it — its PC never took it (closed, asleep, not started). Nothing of it ran, so running it now makes nothing twice
+ * and keeps one run per slot (its new deadline ends before the next slot's run may start).
+ */
+const neverRun = (handle: CompanyData, occ: JobOccurrenceRow): boolean =>
+  occ.state === 'expired' && !occ.eventRecordId && !occ.runId && handle.aiRuns.runsOf({ kind: 'occurrence', id: occ.id }).length === 0
 const BLOCKED = (why: JobRetryBlock) => refuse('conflict', jobRetryBlockText(why), { code: why })
 
 /** The stored definition, or null for a shape this build does not know (jobs.md "Shapes this build does not know"): never run. */
@@ -148,15 +160,20 @@ export function createJobRetry(deps: JobRetryDeps) {
    * What the member may do with this occurrence they see (`find`: an event one only while they read its record): an owner
    * / admin everything; for an event occurrence run by the PC, its pinned version's responsible person may reconcile and
    * ask for 「もう一度」, the job's current responsible person may ask for 「もう一度」 (whether it runs is `blockOf`'s:
-   * pinned to its version, so another approved version answers `JOB_VERSION_CHANGED`). Anyone else nothing.
+   * pinned to its version, so another approved version answers `JOB_VERSION_CHANGED`); for a PC time occurrence its PC never
+   * took (［いま動かす］, `neverRun`), its responsible person (of its version and still of the job) may ask for it. Anyone else nothing.
    */
   function rightsOf(member: Member, f: Found): Rights {
     if (hasFullAccess(member.role)) return { retry: true, reconcile: true }
     const definition = f.version ? definitionOf(f.version) : null
-    if (!f.version || !eventPc(f.occ, definition)) return NO_RIGHTS
+    if (!f.version || definition === null) return NO_RIGHTS
     const pinned = f.version.actingUserId === member.userId
     const approved = f.job.approvedVersion === null ? null : f.handle.jobs.version(f.job.id, f.job.approvedVersion)
     const current = approved?.actingUserId === member.userId
+    // ［いま動かす］: a PC time occurrence its PC never took — its responsible person (of its version, still the job's) may run
+    // it now themselves, with nobody else asked (UX review 12/23: what they could not start is theirs to start). Nothing else.
+    if (definition.placement === 'a' && pinned && current && neverRun(f.handle, f.occ)) return { retry: true, reconcile: false }
+    if (!eventPc(f.occ, definition)) return NO_RIGHTS
     return { retry: pinned || current, reconcile: pinned }
   }
 
@@ -188,6 +205,14 @@ export function createJobRetry(deps: JobRetryDeps) {
     const definition = definitionOf(version)
     // A shape this build does not know: never sent back here (nothing could check or run it).
     if (definition === null) return 'JOB_SCHEMA_UNKNOWN'
+    // A business plugin's step started by `when:` (schema 7) writes records while it runs; a second run of the same
+    // occurrence could make them again (no identity of what it made survives a new run): its next slot runs instead, and a
+    // person finishes this one (design memo 「when 2b」 §12, Codex design review 2). Also bounds its runs to one a day.
+    // Only one that never ran (［いま動かす］: nothing it made could be made again), and only while the step may run now.
+    if (definition.run.kind === 'plugin_step') {
+      if (!neverRun(handle, occ)) return 'NOT_RETRYABLE'
+      if (!deps.stepRunnable?.(handle.companyId, definition)) return 'STEP_UNAVAILABLE'
+    }
     // A later slot has arrived even when the clock has not made its occurrence yet (it will, within minutes).
     const latest = deps.slotsOf?.(handle.companyId, definition).latest ?? null
     if (!event && latest !== null && latest > occ.dueSlot) return 'NOT_LATEST'
@@ -229,7 +254,7 @@ export function createJobRetry(deps: JobRetryDeps) {
 
   /**
    * What an occurrence view adds for this member (`JobOccurrenceView`'s 「もう一度」 fields): only what their rights cover
-   * (`rightsOf`) — none for someone who may do nothing (a responsible person of a time job, as before).
+   * (`rightsOf`) — none for someone who may do nothing (a responsible person of a time job, except on one their PC never took: ［いま動かす］).
    */
   function viewFor(member: Member, occ: JobOccurrenceRow): Partial<RetryFields> {
     const handle = companyData.forCompany(member.companyId)

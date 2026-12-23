@@ -115,10 +115,11 @@ for (const stop of ['decide', 'work'] as const) {
     await expect(page.getByRole('group', { name: 'AI がサイトで書いたこと' })).toHaveCount(0)
     if (SCREENSHOTS) await card.screenshot({ path: `${SCREENSHOTS}/stopped-${stop}.png` })
     await card.getByRole('button', { name: 'そのまま進める' }).click()
-    // Fixed words and the card's id only — never the operator's question (agent-browser.md "The stopped card's answer").
     const id = stop === 'work' ? `bf_${'5d'.repeat(16)}` : `bo_${'5d'.repeat(16)}`
+    // Fixed plain words only, in the member's own bubble: no card number, no tool word, never the operator's question
+    // (main finds the card pressed in this consultation).
     await expect(ask).toContainText('相談に返事を送りました。')
-    expect(await said(page)).toEqual([`ブラウザ操作のカード（${id}）で［そのまま進める］を押しました。そのカードの番号を decision に入れて、同じ頼みをもう一度してください。`])
+    expect(await said(page)).toEqual(['［そのまま進める］を押しました。止まったところから、同じ頼みをもう一度進めてください。'])
     expect((await said(page)).join('').includes('見本セミナー参加')).toBe(false)
     await expect(card.getByRole('button', { name: 'そのまま進める' })).toHaveCount(0)
     // The answer is kept in main for that card; no new way to the site: no run, cancel, confirm or window call.
@@ -150,19 +151,64 @@ test('［やめる］ on a stopped preview sends fixed words as the member\'s ow
   expectNoPageErrors(state)
 })
 
-test('a stop without a question: its fixed words first, only the next step\'s button (login: ［開いてログイン］; otherwise none)', async ({ page }) => {
+test('a stop without a question: its fixed words first, only the next step\'s button (login: ［開いてログインする］; otherwise none)', async ({ page }) => {
   let state = await openPreview(page, 'browser-inspection-card', q({ stop: 'login' }))
   let card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
-  await expect(card.locator('[role="status"]')).toContainText('サイトのログインが必要です')
+  await expect(card.locator('[role="status"]').first()).toContainText('サイトのログインが切れていました')
   await expect(card.locator('[data-stop-ask]')).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'そのまま進める' })).toHaveCount(0)
-  await card.getByRole('button', { name: '開いてログイン' }).click()
+  await card.getByRole('button', { name: '開いてログインする' }).click()
   expect(await calls(page)).toEqual(['openBrowserSite shop.example.test'])
   expect(await said(page)).toEqual([])
+  await expect(card.getByText('ログインしてから、相談でもう一度頼んでください。')).toBeVisible()
   expectNoPageErrors(state)
   state = await openPreview(page, 'browser-inspection-card', q({ stop: 'blocked' }))
   card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
   await expect(card.locator('[role="status"]')).toContainText('画面が先に進めませんでした')
-  await expect(card.getByRole('button', { name: /そのまま進める|やめる|開いてログイン/ })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: /そのまま進める|やめる|開いてログインする/ })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+// D-2 (owner 12-23): coming back while the site's window is still on its sign-in page keeps the card waiting with one line
+// and offers ［ログインが済んだので続ける］ (a site may keep its address after sign-in); that press sends the continuation once.
+test('a login card the member came back to too early: the line says the window is still on the sign-in page, and ［ログインが済んだので続ける］ goes on', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'resume', still: '1' }))
+  const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
+  const goOn = card.getByRole('button', { name: 'ログインが済んだので続ける' })
+  await expect(goOn).toHaveCount(0)
+  await card.getByRole('button', { name: '開いてログインする' }).click()
+  await expect.poll(() => calls(page)).toEqual([`decideBrowserStop bo_${'5d'.repeat(16)} login`, 'openBrowserSite shop.example.test'])
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(card.getByText('サイトの窓は、まだログインの画面のままです。ログインを済ませてから、ACB の画面に戻ってください。')).toBeVisible()
+  await expect(goOn).toBeVisible()
+  expect(await said(page)).toEqual([])
+  await card.screenshot({ path: test.info().outputPath(`login-still-${process.env.THEME ?? 'light'}.png`) })
+  await goOn.click()
+  await expect(card.getByRole('status').filter({ hasText: '続きから再開しています。' })).toBeVisible()
+  await expect(goOn).toHaveCount(0)
+  expect(await said(page)).toEqual(['shop.example.test のログインの画面から ACB に戻りました。さっきの頼みを、続きから進めてください。'])
+  const id = `bo_${'5d'.repeat(16)}`
+  expect(await calls(page)).toEqual([`decideBrowserStop ${id} login`, 'openBrowserSite shop.example.test', `decideBrowserStop ${id} returned`, `decideBrowserStop ${id} signedIn`])
+  expectNoPageErrors(state)
+})
+
+// ログインで止まったら続きから (design memo 12-23, choice A): ［開いてログインする］, then coming back to ACB sends the fixed
+// plain words (the site's name, no card id or tool word) once — the member's own act; nothing before they left and came back.
+test('a login stop of a run that wrote nothing: ［開いてログインする］, and coming back to ACB sends the continuation once', async ({ page }) => {
+  const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'resume' }))
+  const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
+  await expect(card.getByText('ログインしたら ACB の画面に戻ってください。続きから再開します。')).toBeVisible()
+  await card.getByRole('button', { name: '開いてログインする' }).click()
+  // The wait is kept in main before the window opens; nothing is sent until the member comes back.
+  await expect.poll(() => calls(page)).toEqual([`decideBrowserStop bo_${'5d'.repeat(16)} login`, 'openBrowserSite shop.example.test'])
+  expect(await said(page)).toEqual([])
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(card.getByRole('status').filter({ hasText: '続きから再開しています。' })).toBeVisible()
+  const id = `bo_${'5d'.repeat(16)}`
+  expect(await said(page)).toEqual(['shop.example.test のログインの画面から ACB に戻りました。さっきの頼みを、続きから進めてください。'])
+  // Once: leaving and coming back again sends nothing more.
+  await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')) })
+  expect(await said(page)).toHaveLength(1)
+  expect(await calls(page)).toEqual([`decideBrowserStop ${id} login`, 'openBrowserSite shop.example.test', `decideBrowserStop ${id} returned`])
   expectNoPageErrors(state)
 })

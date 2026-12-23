@@ -23,6 +23,9 @@
  *   … --wait <seconds>                                how long a test company may take to start (preview --real, test,
  *                                                    upgrade-test, core-test, run-step; default 90, or ACB_KIT_WAIT)
  *   acb-kit cases [--cases dir] [--base ref]          only the cases' form and approvals (no server)
+ *   acb-kit cases approve <version folder> [--cases dir] [--data f]
+ *                                                    a person approves the cases not approved yet, on a local page, after
+ *                                                    they ran on a test company (src/case-approve-command.ts; never in CI)
  *   acb-kit compute <version folder> [--cases dir] [--data f]
  *                                                    the cases' 業務の関数 steps as function tests (no server; src/compute-cases.ts)
  *   acb-kit inspect --as <person> [--home d] [--json]   what the running test company runs, as that person sees it
@@ -34,8 +37,17 @@
  *                                                    the demo's script (demo/script.yaml) runs too, when there is one (not with --no-demo)
  *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
- *   acb-kit reference [plugin|type|case|screen|step|sample]
+ *   acb-kit build-ui <version folder>                  screens written in ui-src/<version folder>/<entry>/page.tsx built into ui/
+ *   acb-kit beside <demo.html> <model.html> [--out dir]   two demos pictured step by step side by side (judges nothing)
+ *   acb-kit browser replica|try <site folder> [--skill f] [--values f] [--out d] [--words-ok] [--press]
+ *                                                    the site sample (見本の画面) of a browser step and one run against it
+ *                                                    with the core's rules, nothing sent outside (src/browser/)
+ *   acb-kit reference [plugin|type|case|screen|step|sample|blocks]
  *                                                    every key that may be written, read from the checks (src/reference.ts)
+ *   acb-kit go-live <version folder> [browser.yaml...]  what is done, and by whom, before the plugin is used for real
+ *                                                    (src/go-live.ts; a list only)
+ *   acb-kit ui add <version folder> <part...>         copy a shadcn part the kit has on ACB's tokens (tabs, dialog, popover,
+ *                                                    command, calendar) into ui-src/<version>/ui/; the copy is yours (src/ui-build.ts)
  *   acb-kit sync-parts <version folder> [part...] [--replace part] [--rest]
  *                                                    renew the kit's screen parts in ui/ and add the named ones (table);
  *                                                    a part you changed is never written over unless named (src/parts.ts)
@@ -46,9 +58,13 @@ import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { browserCommand } from './browser/command'
 import { checkFolder, type Finding } from './checker'
+import { goLiveCommand } from './go-live'
+import { casesApproveCommand } from './case-approve-command'
 import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
+import { demoRunsFor } from './demo/runs-for'
 import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
 import { partNames, syncParts } from './parts'
 import { loadPlugin } from './load'
@@ -81,7 +97,7 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
     if (!a.startsWith('--')) { pos.push(a); continue }
     const key = a.slice(2)
     const next = argv[i + 1]
-    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'specs', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
+    if (next !== undefined && !next.startsWith('--') && ['apps', 'as', 'base', 'before', 'cases', 'company', 'data', 'demo', 'dir', 'home', 'kind', 'label', 'minutes', 'model', 'out', 'plugin', 'port', 'record', 'replace', 'script', 'server', 'shots', 'skill', 'specs', 'values', 'wait', 'waivers'].includes(key)) { flags[key] = next; i++ } else flags[key] = true
   }
   return { pos, flags }
 }
@@ -210,6 +226,8 @@ async function main(): Promise<number> {
       if (!pos[0]) { console.error('使い方: acb-kit check <版のフォルダ> [--data 見本.json]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       const r = checkFolder(pos[0], data)
+      // Screens written with the kit's parts: the source's own rules, and whether ui/ is what it builds into.
+      for (const p of await (await import('./ui-build')).uiBuildFindings(pos[0])) r.findings.push({ rule: 'ui-build', severity: 'error', where: p.where, message: p.message })
       const waiverPath = typeof flags.waivers === 'string' ? flags.waivers : waiversPathFor(pos[0])
       let findings = r.findings
       let waived: Waived[] = []
@@ -233,7 +251,7 @@ async function main(): Promise<number> {
       const loaded = loadPlugin(pos[0], data)
       console.log(renderPreview(loaded.world))
       if (!flags.serve) return 0
-      const s = await startPreviewServer(loaded, { port: typeof flags.port === 'string' ? Number(flags.port) : 4590 })
+      const s = await startPreviewServer(loaded, { port: typeof flags.port === 'string' ? Number(flags.port) : 4590, runs: demoRunsFor(pos[0], loaded) })
       console.log(`\n画面の下見: ${s.url}/  （止めるときは Ctrl+C）`)
       await new Promise<void>(resolve => process.once('SIGINT', () => resolve()))
       await s.close()
@@ -249,6 +267,9 @@ async function main(): Promise<number> {
       if (found && flags['no-demo']) console.log(`デモの台本は動かしません（--no-demo）: ${found}`)
       const demo = flags['no-demo'] ? null : found
       if (demo) console.log(`デモの台本も画面のテストとして動かします: ${demo}`)
+      // A page whose own files are missing never shows: said now, not after each test waits for it to time out.
+      const missing = checkFolder(pos[0], data).findings.filter(f => f.rule === 'ui-file')
+      if (missing.length) { for (const f of missing) console.error(`・ ${f.where}\n    ${f.message}`); return 1 }
       const cli = createRequire(join(KIT, 'package.json')).resolve('@playwright/test/cli')
       const r = spawnSync(process.execPath, [cli, 'test', '--config', join(KIT, 'ui-test', 'playwright.config.ts')], {
         stdio: 'inherit',
@@ -299,10 +320,43 @@ async function main(): Promise<number> {
       console.log(`デモを書き出しました: ${out}\nブラウザで開くだけで動きます（どこにもつながりません）。台本: ${script}`)
       return 0
     }
+    case 'ui': {
+      const { addParts, CATALOG } = await import('./ui-build')
+      if (pos[0] !== 'add' || !pos[1]) { console.error(`使い方: acb-kit ui add <版のフォルダ> <部品（${Object.keys(CATALOG).join(' / ')}）…>`); return 2 }
+      const r = addParts(pos[1], pos.slice(2))
+      if (r.problems.length) { for (const p of r.problems) console.error(`・ ${p.message}`); return 1 }
+      console.log(r.written.length ? `写しました（ここからはあなたの物です。自由に直せます）: ${r.written.join('・')}` : 'どれも、もう写してあります（写した物は上書きしません）')
+      return 0
+    }
+    case 'beside': {
+      if (!pos[0] || !pos[1]) { console.error('使い方: acb-kit beside <新しいデモ.html> <見本のデモ.html> [--out 写真のフォルダ]'); return 2 }
+      for (const f of pos.slice(0, 2)) if (!existsSync(f)) { console.error(`デモのファイル「${f}」がありません`); return 2 }
+      const out = typeof flags.out === 'string' ? flags.out : '.acb-kit/beside'
+      try {
+        const r = await (await import('./demo/beside')).besideDemos(pos[0], pos[1], out)
+        console.log(`手順ごとに並べた写真を ${r.rows.length} 段残しました: ${r.index}\n良し悪しは判定していません。見劣りする所を目で挙げて、直してから人に見せてください`)
+        if (r.problems.length) { console.error(r.problems.join('\n')); return 1 }
+      } catch (err) { console.error((err as Error).message); return 1 }
+      return 0
+    }
+    case 'build-ui': {
+      if (!pos[0]) { console.error('使い方: acb-kit build-ui <版のフォルダ>'); return 2 }
+      const r = await (await import('./ui-build')).writeUi(pos[0])
+      if (r.problems.length) { for (const p of r.problems) console.error(`・ ${p.where}\n    ${p.message}`); return 1 }
+      console.log(`画面を組み立てました: ${r.written.join('・')}\n画面のソース（ui-src）と、組み立てた ui/ の両方を残してください（check が、同じかを確かめます）`)
+      return 0
+    }
     case 'cases': {
+      if (pos[0] === 'approve') {
+        stopOnSignal()
+        if (!pos[1]) { console.error('使い方: acb-kit cases approve <版のフォルダ> [--cases フォルダ] [--data 見本.json]'); return 2 }
+        const data = dataFor(pos[1], flags.data)
+        if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
+        return casesApproveCommand(pos[1], casesDirOf(pos[1], flags.cases), data, loadVersion(pos[1]))
+      }
       const dir = casesDirOf(undefined, flags.cases ?? 'acceptance')
       const { cases, failed } = checkCases(dir, typeof flags.base === 'string' ? flags.base : null)
-      for (const c of cases) console.log(`${c.approval === 'approved' ? '○ 承認済み' : '・ 提案（未承認）'} ${c.file}: ${c.name}${c.approval === 'proposed' ? `\n    承認するときは approved に { by, on, fingerprint: "${c.fingerprint}" } を足す` : ''}`)
+      for (const c of cases) console.log(`${c.approval === 'approved' ? '○ 承認済み' : '・ 提案（未承認）'} ${c.file}: ${c.name}${c.approval === 'proposed' ? '\n    人に認めてもらうときは acb-kit cases approve <版のフォルダ>' : ''}`)
       console.log(`\nケース ${cases.length + failed}: 承認済み ${cases.filter(c => c.approval === 'approved').length} / 提案 ${cases.filter(c => c.approval === 'proposed').length} / 直すところ ${failed}`)
       return failed ? 1 : 0
     }
@@ -419,6 +473,8 @@ async function main(): Promise<number> {
       console.log(parts.map(renderReference).join('\n\n\n'))
       return 0
     }
+    case 'go-live':
+      return goLiveCommand(pos)
     case 'sync-parts': {
       if (!pos[0] || flags.replace === true) { console.error(`使い方: acb-kit sync-parts <版のフォルダ> [足す部品（${partNames().join(' / ')}）] [--replace 部品] [--rest]`); return 2 }
       const r = syncParts(pos[0], { add: pos.slice(1), replace: typeof flags.replace === 'string' ? flags.replace.split(',') : [], rest: flags.rest === true })
@@ -433,8 +489,10 @@ async function main(): Promise<number> {
       if (r.written.length === 0) console.log('もう新しくなっています')
       return 0
     }
+    case 'browser':
+      return browserCommand(pos, flags)
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | reference | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | beside | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }

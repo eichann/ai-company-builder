@@ -21,7 +21,7 @@ import { followLinkName, followWords, linkedParents, placeWithin, WIDER_THAN_BUN
 import { isPlaceOrLinkChange, linkLedgerValue, linkTargetsOf, withLinkTargets } from './links'
 import { linksShown, movesHiddenTarget, scrubLedger } from './personal-links'
 import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, OUTSIDE_CHANGE_NOT_UNDOABLE, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
-import { readsRecord, rulesRefusal, writerOk } from './type-rules'
+import { readsRecord, rulesRefusal, waiverGiverMay, waiverUndone, writerOk } from './type-rules'
 import type { ActorInput } from './types'
 import { NOTE_MAX } from '../../../shared/core/record-values'
 import { provenance } from './values'
@@ -156,7 +156,8 @@ export function undoing(ctx: EngineContext) {
         if (!may) return refuse('forbidden', AI_ASKED_REFUSALS.undoNotAiAction.error, { code: AI_ASKED_REFUSALS.undoNotAiAction.code })
         undoNeedsSetting = may.needsSetting
         if (undoNeedsSetting && ctx.deps.aiAskedOn?.(member.companyId, member.userId) !== true) return refuse('forbidden', AI_ASKED_REFUSALS.off.error, { code: AI_ASKED_REFUSALS.off.code })
-      } else if (target.actorId !== member.userId && !FULL_ACCESS_ROLES.has(member.role) && !assigneeMay) return refuse('forbidden', '自分の変更か、管理者だけが取り消せます', { code: 'NOT_ALLOWED' })
+      } else if (target.actorId !== member.userId && !FULL_ACCESS_ROLES.has(member.role) && !assigneeMay
+        && !waiverGiverMay(ctx, member, records, row, target.version)) return refuse('forbidden', '自分の変更か、管理者だけが取り消せます', { code: 'NOT_ALLOWED' })
       if (b.expectedVersion !== latest) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: latest })
       // `links.<name>` changes (a file linked, the meeting's まとまり) are compared with and restored to
       // the link rows themselves: a rename the indexer followed changed them without an entry.
@@ -251,6 +252,8 @@ export function undoing(ctx: EngineContext) {
           if (nextLinks) records.replaceLinks(row.id, nextLinks)
           if (nextTitle !== null) writeTitle(records, row.id, nextTitle, at)
           records.appendLedger(entry)
+          // A write that skipped an OK (「OK を省く」), taken back: marked, and its waiver stopped when taken back too often.
+          waiverUndone(ctx.companyData.forCompany(member.companyId).okWaivers, row.id, target.version, member.userId, at)
           return true
         },
         finish: () => {

@@ -1,5 +1,5 @@
 /**
- * Scheduled jobs' occurrences (定期の仕事の回, B PR 3b, `.claude/rules/jobs.md` "The clock" / "The runner").
+ * Scheduled jobs' occurrences (自動の仕事の回, B PR 3b, `.claude/rules/jobs.md` "The clock" / "The runner").
  * **No AI runs here** (owner decision D6): the clock only makes occurrences, the runner only does a
  * job's server operation (placement `e`: today a やること for the responsible person).
  *
@@ -32,7 +32,7 @@
  */
 import { addBusinessDays } from '../../shared/core/business-days'
 import {
-  JOB_ACTOR, JOB_ON_TIME_MS, JOB_PLACEMENTS, JOB_SERVER_STEP, isEventOccurrenceSlot, isRecordTrigger, isTimeTrigger, newOccurrenceId, occurrenceTaskId, storedJobDefinition,
+  JOB_ACTOR, JOB_ON_TIME_MS, JOB_PLACEMENTS, JOB_RUN_APP_CAUSES, JOB_SERVER_STEP, isJobStopCause, type JobStopCause, isEventOccurrenceSlot, isRecordTrigger, isTimeTrigger, newOccurrenceId, occurrenceTaskId, storedJobDefinition,
   type JobDefinition, type JobDeliveryPlace, type JobOccurrenceState, type JobOutcomeCode,
 } from '../../shared/core/jobs'
 import { latestJobSlot } from '../../shared/core/job-schedule'
@@ -49,9 +49,13 @@ import { companyNow } from './notifications'
 import type { ServiceCreateInput, ServiceRecordWriter } from './record-engine'
 import { aiTurnState, createJobEvents, eventShown, type AiStepStates, type JobEventDeps } from './job-events'
 import { isSetWatchOccurrence, setWatchCondition, type MinutesReviewId } from './job-set-watch'
+import { isStepEventDefinition, stepEventCondition } from './job-step-events'
 import { madeBefore } from './job-retry'
 import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
 import type { Role } from '../../shared/core/roles'
+
+/** The codes the server writes on a PC run as it ends it (`endPcRun` at expiry, the machine after repeated failures). */
+const SERVER_ENDINGS = new Set(['EXPIRED', 'REPEATED_TEMPORARY'])
 
 /** Per company and run: occurrences the runner takes at most. */
 export const JOB_RUNNER_LIMIT = 50
@@ -71,6 +75,12 @@ export interface JobOccurrenceDeps {
   holidaysOf: (companyId: string) => string[]
   roleOf: (companyId: string, userId: string) => Role | null
   jobs: Pick<JobService, 'runnerRefusal' | 'pauseBySystem'>
+  /** A timed plugin step as it may run now (services/plugins/plugin-step-jobs.ts `stepNow`): null = not now. */
+  timedSteps?: {
+    stepNow(companyId: string, definition: JobDefinition): unknown
+    /** It may not run for a reason the company made (plugin off, step changed): its slot is held and told (`blockedByCompany`). */
+    blockedByCompany?(companyId: string, definition: JobDefinition): boolean
+  }
   writer: Pick<ServiceRecordWriter, 'check' | 'create'>
   /** Tell these members their notices changed (push signal; never fails the change). */
   noticesChanged?: (companyId: string, userIds: string[]) => void
@@ -92,6 +102,11 @@ export interface JobOccurrenceDeps {
    * server makes it and before a PC run starts (`eventCondition` with `absentToo`). Absent → never stopped.
    */
   tasksStopFor?: (companyId: string, userId: string, jobId: string) => boolean
+  /**
+   * When the member's ACB was last heard from in the company (`client_activity.last_seen_at`), or null: whether a PC
+   * occurrence nobody claimed had their ACB running at its time (the notice's cause, UX review 12/23). Absent → no cause.
+   */
+  lastSeenAt?: (companyId: string, userId: string) => string | null
 }
 
 /** Company time `YYYY-MM-DDTHH:MM` in `timeZone` → the UTC instant (ISO). Two passes settle a zone's offset. */
@@ -148,6 +163,8 @@ export function endPcRun(handle: CompanyData, runId: string | null, code: string
  */
 export function isEventPcOccurrence(occ: Pick<JobOccurrenceRow, 'eventRecordId' | 'eventMeetingId'>, definition: JobDefinition | null): definition is JobDefinition {
   if (!occ.eventRecordId || definition === null || definition.placement !== 'a') return false
+  // 2c: a business plugin's step started by a meeting's minutes (its record and meeting pinned — job-step-events.ts).
+  if (isStepEventDefinition(definition)) return !!occ.eventMeetingId
   return definition.check.kind === 'source_record' || isSetWatchOccurrence(occ, definition)
 }
 
@@ -171,7 +188,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
   const { companyData, transactions, clock, ids } = deps
   const log = deps.log ?? logInfo
   // Event-triggered jobs (stage 4a, services/job-events.ts): the scan the clock runs, the checks before acting.
-  const events = createJobEvents({ transactions, clock, ids, roleOf: deps.roleOf, timeZoneOf: deps.timeZoneOf, aiStepStates: deps.aiStepStates, minutesReviewId: deps.minutesReviewId, meetingsRunFor: deps.meetingsRunFor, log })
+  const events = createJobEvents({ transactions, clock, ids, roleOf: deps.roleOf, timeZoneOf: deps.timeZoneOf, aiStepStates: deps.aiStepStates, minutesReviewId: deps.minutesReviewId, meetingsRunFor: deps.meetingsRunFor, timedSteps: deps.timedSteps, log })
 
   /** Write an occurrence notice for the responsible person and the job's creator (if owner / admin now), in the caller's transaction. */
   function notice(companyId: string, handle: CompanyData, kind: NotificationKind, occ: JobOccurrenceRow, job: JobRow | null, actingUserId: string | null, told: Set<string>) {
@@ -187,14 +204,41 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     const at = clock.now()
     // As written now (every caller moved it first, in this transaction): its press count and its reason.
     const now = handle.jobs.occurrence(occ.id) ?? occ
+    const cause = kind === 'job_expired' || kind === 'job_failed' ? stopCause(companyId, handle, now, actingUserId) : null
     handle.notifications.insert([...to].map(userId => ({
       id: ids.newId(), userId, kind, recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: null,
       // Once per occurrence — and once more after each 「もう一度」 (B PR 5b: a second failure is told again); the reason
       // it was written with rides along, so a later press (which clears the occurrence's code) never rewords it. The
       // bell reads the job and the occurrence from the first two parts, an older build too.
-      dedupeKey: `${kind}:${occ.jobId}:${occ.id}:${now.retries ?? 0}:${now.outcomeCode ?? ''}`, createdAt: at, readAt: null,
+      // Its cause (UX review 12/23) rides last: judged now, it would be gone by the time the notice is read.
+      dedupeKey: `${kind}:${occ.jobId}:${occ.id}:${now.retries ?? 0}:${now.outcomeCode ?? ''}${cause ? `:${cause}` : ''}`, createdAt: at, readAt: null,
     })))
     for (const u of to) told.add(u)
+  }
+
+  /**
+   * Why a PC occurrence did not run, as far as anyone knew then (`JOB_STOP_CAUSES`), or null: what the app said when it last
+   * gave its run back; else, when no run was ever claimed, whether the responsible person's ACB was heard from since its time.
+   */
+  function stopCause(companyId: string, handle: CompanyData, occ: JobOccurrenceRow, actingUserId: string | null): JobStopCause | null {
+    const version = handle.jobs.version(occ.jobId, occ.jobVersion)
+    const definition = version ? definitionOf(version) : null
+    if (definition === null || definition.placement !== 'a') return null
+    if (occ.runId) {
+      // The run's last word, past what the server wrote ending it (its expiry, or the third temporary failure in a row): a
+      // hand-back the app said is the cause; anything after it (a new claim, a time limit, another failure) is not.
+      const said = handle.aiRuns.recentEvents(occ.runId, 4).find(e => !SERVER_ENDINGS.has(e.code ?? ''))
+      const code = said?.code ?? null
+      return (JOB_RUN_APP_CAUSES as readonly string[]).includes(code ?? '') && isJobStopCause(code) ? code : null
+    }
+    // Never claimed: only for one that was waiting to be claimed (not made already out of time, while the server was down).
+    if (occ.state !== 'expired' || occ.createdAt >= occ.expiresAt || !actingUserId || !deps.lastSeenAt) return null
+    // Only the newest sign of the app is kept: inside the window it was there to claim; before it, none since; after it (opened
+    // once the time had passed), nothing is known of the window — no cause rather than a guess.
+    const seen = deps.lastSeenAt(companyId, actingUserId)
+    const seenMs = seen === null ? null : Date.parse(seen)
+    if (seenMs === null || seenMs < Date.parse(occ.dueAt)) return 'NO_APP_ACTIVITY'
+    return seenMs <= Date.parse(occ.expiresAt) ? 'APP_NOT_TAKEN' : null
   }
 
   function tell(companyId: string, told: Set<string>) {
@@ -237,6 +281,12 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     // A stored version this build cannot read (fail closed): no occurrence.
     // A cloud job's (schema 6) too: its responsible person's cloud runner claims it (services/jobs/cloud-dispatch.ts).
     if (definition === null || !(JOB_PLACEMENTS as readonly string[]).includes(definition.placement)) return null
+    // A business plugin's step started by `when:` (schema 7) that may not run now. For a reason the company made (its plugin
+    // off, its procedure changed, a company Skill given to it): its slot is made held and told (UX review 12/23: never
+    // unmade and silent). Else (the operator's stop, or a read not done yet): no occurrence yet, so a fresh read makes it in
+    // time. Unwired: none (fail closed).
+    const stepUnavailable = definition.run.kind === 'plugin_step' && !deps.timedSteps?.stepNow(companyId, definition)
+    if (stepUnavailable && !deps.timedSteps?.blockedByCompany?.(companyId, definition)) return null
     // An event-triggered job has no slots: its occurrences come from the ledger (`events.scan`).
     if (!isTimeTrigger(definition.trigger)) return null
     const zone = deps.timeZoneOf(companyId)
@@ -247,7 +297,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     // Never a slot from before the version was approved.
     if (dueMs < Date.parse(version.approvedAt)) return null
     const expiresAt = new Date(dueMs + definition.missed.expiresAfterMinutes * 60_000).toISOString()
-    return { version, definition, slot, zone, dueAt, dueMs, expiresAt }
+    return { version, definition, slot, zone, dueAt, dueMs, expiresAt, stepUnavailable }
   }
 
   const newRow = (job: JobRow, s: NonNullable<ReturnType<typeof latestSlotOf>>, state: JobOccurrenceState, code: JobOutcomeCode | null): JobOccurrenceRow => {
@@ -278,6 +328,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
       if (job.state === 'paused') { state = 'held'; code = 'JOB_PAUSED' }
       else if (stopped) { state = 'held'; code = 'COMPANY_STOPPED' }
       else if (!accepted(job, version)) { state = 'held'; code = 'NOT_ACCEPTED' }
+      else if (latest.stepUnavailable) { state = 'held'; code = 'STEP_UNAVAILABLE' }
       else if (nowMs >= Date.parse(expiresAt)) { state = 'expired'; code = 'EXPIRED' }
       // Its deliverable place is no longer usable (a folder pick's 90 days are over): a person chooses it again
       // (decision for the owner: never renewed by itself). Told now, at the slot, instead of an occurrence nobody claims.
@@ -292,6 +343,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
         // Told once while it stays so: not again for each slot after one that already said the place is not usable.
         const before = handle.jobs.occurrences(job.id, 2).find(o => o.id !== row.id)
         if (state === 'needs_person' && before?.outcomeCode !== 'PLACE_NOT_USABLE') notice(companyId, handle, 'job_failed', row, job, version.actingUserId, told)
+        // The same for a step that may not run now: told at its first slot, not again for each slot while it stays so.
+        if (code === 'STEP_UNAVAILABLE' && before?.outcomeCode !== 'STEP_UNAVAILABLE') notice(companyId, handle, 'job_failed', row, job, version.actingUserId, told)
         // latest_only: an older occurrence still waiting is not run any more.
         for (const older of handle.jobs.occurrences(job.id, 20)) {
           if (older.id !== row.id && older.state === 'due' && older.dueSlot < slot) handle.jobs.moveOccurrence(older.id, ['due'], 'skipped', { outcomeCode: 'SUPERSEDED' }, at)
@@ -384,7 +437,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
       type: 'task', id: occurrenceTaskId(occ.id), title: definition.run.title, personalOwner: definition.actingUser,
       fields: { assignee: definition.actingUser, ...(due ? { due } : {}) },
       actor: { ...JOB_ACTOR, runId },
-      note: '定期の仕事から作りました',
+      note: '自動の仕事から作りました',
       // D9: no notice of its own — the やること in 「あなたの番」 is the notice.
       quiet: true,
     }
@@ -511,7 +564,7 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
    * refused from now on, and resuming or lifting the stop brings neither back. A waiting event occurrence (stage 4a) is
    * held like any other and its chain stops (owner decision ①). Every one, without a limit (stage 4b-0.5).
    */
-  function holdDue(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED'): void {
+  function holdDue(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED' | 'JOB_VERSION_CHANGED'): void {
     const handle = companyData.forCompany(companyId)
     const at = clock.now()
     // Event-triggered jobs (stage 4a, ③): what happens from now until it ends never runs (a gap from this delivery number).
@@ -617,7 +670,8 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     const version = job ? handle.jobs.version(occ.jobId, occ.jobVersion) : null
     const definition = version ? definitionOf(version) : null
     const setWatch = isSetWatchOccurrence(occ, definition)
-    if (!job || !version || !isEventPcOccurrence(occ, definition) || (!setWatch && !isRecordTrigger(definition.trigger))) return 'JOB_VERSION_CHANGED'
+    const stepEvent = isStepEventDefinition(definition)
+    if (!job || !version || !isEventPcOccurrence(occ, definition) || (!setWatch && !stepEvent && !isRecordTrigger(definition.trigger))) return 'JOB_VERSION_CHANGED'
     if (handle.jobs.stopped()) return 'COMPANY_STOPPED'
     if (job.state !== 'active') return 'JOB_PAUSED'
     if (job.approvedVersion !== occ.jobVersion) return 'JOB_VERSION_CHANGED'
@@ -629,8 +683,10 @@ export function createJobOccurrences(deps: JobOccurrenceDeps) {
     // A set watch's occurrence (4b-4 PR2): its combination still opened, the record and its pinned meeting still the responsible
     // person's (read, one of the meeting's people), the meeting still the record's, the record still done and theirs — in place of
     // C3–C9 (it watches no one record, so no watch generation or done mark applies).
-    if (setWatch) {
-      const why = setWatchCondition(handle, definition, responsible, occ)
+    // A step started by a meeting's minutes (2c, §15-1): the meeting and its one record still the responsible person's, the
+    // meeting still linked to exactly that record — in place of C3–C9, as a set watch's.
+    if (setWatch || stepEvent) {
+      const why = stepEvent ? stepEventCondition(handle, definition, responsible, occ) : setWatchCondition(handle, definition, responsible, occ)
       if (why) return why
       if (absentToo) {
         if (deps.tasksStopFor?.(handle.companyId, definition.actingUser, job.id)) return 'RECORD_SWITCH_OFF'

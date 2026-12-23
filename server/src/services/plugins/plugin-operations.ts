@@ -60,20 +60,21 @@
  * and this module runs, reads, reconciles and recreates.
  */
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
-import { acbToExternal, effectiveFieldPolicy, externalToAcb, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
+import { acbToExternal, effectiveFieldPolicy, externalToAcb, notAuto, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
 import { unsettledWrite } from '../../../shared/core/send-outcome'
 import type { SimilarRecords } from '../../../shared/types/approvals'
 import type { PluginOperationRow } from '../../ports/plugins'
+import { OUTSIDE_FALLBACK } from '../../../shared/core/outside-words'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { createOperationApprovals } from './plugin-operation-approvals'
 import { createOperationSimilar } from './plugin-operation-similar'
-import { createOperationChecks, createPolicy, fieldsAuto, notAuto } from '../plugin-operation-checks'
+import { createOperationChecks, createPolicy, fieldsAuto } from '../plugin-operation-checks'
 import {
   approvalRequired, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
-import { attachedInput, noteOf, recordInput } from './plugin-operation-inputs'
+import { attachedInput, basisOf, noteOf, recordInput } from './plugin-operation-inputs'
 import { createOperationRecords, kindOf } from './plugin-operation-records'
 import { createOperationSending, refusedByRules } from './plugin-operation-sending'
 import { createOperationUndo } from './plugin-operation-undo'
@@ -84,6 +85,12 @@ export {
   CREATE_SEARCH_DELAY_MS, CREATE_UNDO_LABEL, UNDO_LABEL,
   type OperationActor, type OperationView, type PluginOperationDeps,
 } from './plugin-operation-common'
+
+/**
+ * How many of a record's operations are read for a reader (the newest): the reader is told of fewer (`records.history`
+ * keeps 50 after leaving out what they may not see, so what is hidden does not take a place).
+ */
+export const OPERATIONS_ON_RECORD_MAX = 1000
 
 export function createPluginOperationService(deps: PluginOperationDeps) {
   const { companyData, clock, plugins, importer } = deps
@@ -132,10 +139,12 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
      * { <ACB field>: value }, note? }; `read` (refresh): {}; a create attached
      * to the record (log_meeting): { title, body?, at, outcome?, note? }.
      */
-    async run(member: Member, actor: OperationActor, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<RunAnswer>> {
+    async run(member: Member, actor: OperationActor, pluginId: string, recordId: string, operation: string, body: unknown, only?: 'update'): Promise<Outcome<RunAnswer>> {
       const c = await recordChecks(member, actor, pluginId, recordId, operation)
       if (c.refusal) return c.refusal
       const { plugin, op, link, place } = c
+      // `only`: a caller that may change values and nothing else (a plugin's screen, 「その場で直す」) — not a refresh, not a create.
+      if (only !== undefined && op.kind !== only) return refuse('not-found', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' })
 
       if (op.kind === 'read') {
         // The operation's own `who` asked too, before the read leaves and after it (its precheck), not only reading the record.
@@ -152,6 +161,9 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       const noted = noteOf(b, op, actor)
       if (!noted.ok) return noted.refusal
       const note = noted.note
+      // The meeting it rests on (「元の会議」): kept with a decision (sending.ts), only while the actor reads it (asked when written).
+      const meetingId = basisOf(b)
+      const restsOn = () => meetingId === null ? null : checks.basisOf(member, meetingId)
       const asked = b.fields as Record<string, AcbValue>
       const names = Object.keys(asked)
       // A move to or from a closing stage (won / lost) asks first even where the field is automatic.
@@ -210,7 +222,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
           fields: JSON.stringify(asked), written: JSON.stringify(translated.properties), previous: JSON.stringify(previous),
         })
         if (!companyData.forCompany(member.companyId).plugins.insertOpenOperation(row0)) return open()!
-        const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${pluginId}.${operation}`, note, decision: op.decision })
+        const settled = await sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${pluginId}.${operation}`, note, decision: op.decision, restsOn })
         return refusedByRules(settled, unmet) ?? answerFor(member, settled)
       }), true)
     },
@@ -235,7 +247,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       if (policy === 'off') return operationOff()
       if (policy !== 'auto') return (await approvalStepRefusal(member, actor, pluginId)) ?? approvalRequired()
       // Not reached while createPolicy holds (a create of a record is never auto); kept as the one send path.
-      const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) === 'auto', true)
+      const precheck = precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) === 'auto', { creates: op.object })
       return sendNewRecord(member, actor, plugin, operation, op, input, precheck, { note: noted.note, approvedBy: null })
     },
 
@@ -252,6 +264,18 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
     async get(member: Member, pluginId: string, operationId: string): Promise<Outcome<{ operation: OperationView }>> {
       const op = await opFor(member, pluginId, operationId)
       return op ? ok({ operation: view(member.companyId, op) }) : opNotFound()
+    },
+
+    /**
+     * The plugin's writes to the outside system on a record the member reads now (newest first, at most
+     * `OPERATIONS_ON_RECORD_MAX`), and the outside system's display name. No await: read and checked at once.
+     */
+    operationsOn(member: Member, pluginId: string, recordId: string): Outcome<{ operations: PluginOperationRow[]; outside: string }> {
+      if (!checks.readable(member, recordId)) return opNotFound()
+      return ok({
+        operations: companyData.forCompany(member.companyId).plugins.operationsOn(pluginId, recordId, OPERATIONS_ON_RECORD_MAX),
+        outside: plugins.outsideLabel(member.companyId, pluginId) ?? OUTSIDE_FALLBACK,
+      })
     },
 
 

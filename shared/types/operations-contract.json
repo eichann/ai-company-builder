@@ -818,8 +818,20 @@
                             { "type": "number" }
                           ]
                         },
+                        "diffShown": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "string" }
+                          ]
+                        },
                         "field": { "type": "string" },
-                        "label": { "type": "string" }
+                        "label": { "type": "string" },
+                        "mark": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "string" }
+                          ]
+                        }
                       },
                       "required": ["after", "afterShown", "before", "beforeShown", "changePercent", "field", "label"]
                     }
@@ -848,6 +860,34 @@
                     ]
                   },
                   "createdAt": { "type": "string" },
+                  "glance": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "reasons": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "rulesChanged": { "type": "boolean" },
+                          "steady": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "field": { "type": "string" },
+                                "label": { "type": "string" },
+                                "shown": { "type": "string" }
+                              },
+                              "required": ["field", "label", "shown"]
+                            }
+                          }
+                        },
+                        "required": ["reasons", "rulesChanged", "steady"]
+                      }
+                    ]
+                  },
                   "hash": { "type": "string" },
                   "id": { "type": "string" },
                   "materials": {
@@ -867,6 +907,21 @@
                       },
                       "required": ["kind", "recordId", "title", "version"]
                     }
+                  },
+                  "okRequest": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "says": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          }
+                        },
+                        "required": ["says"]
+                      }
+                    ]
                   },
                   "operation": { "type": "string" },
                   "operationLabel": { "type": "string" },
@@ -1433,6 +1488,551 @@
           }
         },
         "required": ["answer"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.linked",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ items: LinkedHeading[], more }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": { "type": "string" },
+                "id": { "type": "string" },
+                "kind": { "type": "string" },
+                "kindLabel": { "type": "string" },
+                "state": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "stateLabel": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "title": { "type": "string" }
+              },
+              "required": ["at", "id", "kind", "kindLabel", "state", "stateLabel", "title"]
+            }
+          },
+          "more": { "type": "boolean" }
+        },
+        "required": ["items", "more"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "me.person",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ id, name }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" }
+        },
+        "required": ["id", "name"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "approvals.status",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ approvals: ApprovalStatusLine[], approvers: { [role]: name[] } }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "approvals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "askedAt": { "type": "string" },
+                "at": { "type": "string" },
+                "byName": { "type": "string" },
+                "id": { "type": "string" },
+                "input": {
+                  "anyOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "fields": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "anyOf": [
+                              { "type": "boolean" },
+                              { "type": "null" },
+                              { "type": "number" },
+                              { "type": "string" }
+                            ]
+                          }
+                        }
+                      },
+                      "required": ["fields"]
+                    }
+                  ]
+                },
+                "note": { "type": "string" },
+                "operation": { "type": "string" },
+                "state": { "type": "string" },
+                "waitingFor": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
+              },
+              "required": ["askedAt", "id", "input", "operation", "state", "waitingFor"]
+            }
+          },
+          "approvers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        },
+        "required": ["approvals", "approvers"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.correct",
+      "kind": "outside-write",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" },
+          "operation": { "type": "string" },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "fields": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": {}
+          }
+        },
+        "required": ["recordId", "operation", "expectedVersion", "fields"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ operation: { id, state, undoable } | null, record: { id, version } }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "state": { "type": "string" },
+                  "undoable": { "type": "boolean" }
+                },
+                "required": ["id", "state", "undoable"]
+              }
+            ]
+          },
+          "record": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "version": { "type": "number" }
+                },
+                "required": ["id", "version"]
+              }
+            ]
+          }
+        },
+        "required": ["operation", "record"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.undo",
+      "kind": "outside-write",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" },
+          "operationId": { "type": "string" }
+        },
+        "required": ["recordId", "operationId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ operation: { id, state, undoable } | null, record: { id, version } }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "state": { "type": "string" },
+                  "undoable": { "type": "boolean" }
+                },
+                "required": ["id", "state", "undoable"]
+              }
+            ]
+          },
+          "record": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "version": { "type": "number" }
+                },
+                "required": ["id", "version"]
+              }
+            ]
+          }
+        },
+        "required": ["operation", "record"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.history",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ entries: Array<{ id, at, operation, by, byName: string | null, fields: string[], changes: Array<{ field, before, after }>, note: string | null, from: string[], targets: [outside, acb], undoable }> }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": { "type": "string" },
+                "by": { "type": "string" },
+                "byName": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "after": {
+                        "anyOf": [
+                          { "type": "boolean" },
+                          { "type": "null" },
+                          { "type": "number" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "before": {
+                        "anyOf": [
+                          { "type": "boolean" },
+                          { "type": "null" },
+                          { "type": "number" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "field": { "type": "string" }
+                    },
+                    "required": ["after", "before", "field"]
+                  }
+                },
+                "fields": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "from": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "id": { "type": "string" },
+                "note": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "operation": { "type": "string" },
+                "targets": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "label": { "type": "string" },
+                          "place": { "type": "string" },
+                          "result": { "type": "string" }
+                        },
+                        "required": ["label", "place", "result"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "place": { "type": "string" },
+                          "result": { "type": "string" }
+                        },
+                        "required": ["place", "result"]
+                      }
+                    ]
+                  }
+                },
+                "undoable": { "type": "boolean" }
+              },
+              "required": ["at", "by", "byName", "changes", "fields", "from", "id", "note", "operation", "targets", "undoable"]
+            }
+          },
+          "sheets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": { "type": "string" },
+                "status": { "type": "string" }
+              },
+              "required": ["label", "status"]
+            }
+          }
+        },
+        "required": ["entries"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.trail",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$"
+          }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ entries: Array<{ version, at, action, by: person | plugin | ai | run | system | outside, byName: string | null, changes: Array<{ field, before, after }>, note: string | null, from: string[] }>, more }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": { "type": "string" },
+                "at": { "type": "string" },
+                "by": { "type": "string" },
+                "byName": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "after": {
+                        "anyOf": [
+                          { "type": "boolean" },
+                          { "type": "null" },
+                          { "type": "number" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "before": {
+                        "anyOf": [
+                          { "type": "boolean" },
+                          { "type": "null" },
+                          { "type": "number" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "field": { "type": "string" }
+                    },
+                    "required": ["after", "before", "field"]
+                  }
+                },
+                "from": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "note": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "version": { "type": "number" }
+              },
+              "required": ["action", "at", "by", "byName", "changes", "from", "note", "version"]
+            }
+          },
+          "more": { "type": "boolean" }
+        },
+        "required": ["entries", "more"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "changes.since",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": { "type": "string" },
+          "cursor": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": ["type"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ changed: Array<{ id, type, version }>, cursor: string, more: boolean }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "type": { "type": "string" },
+                "version": { "type": "number" }
+              },
+              "required": ["id", "type", "version"]
+            }
+          },
+          "cursor": { "type": "string" },
+          "more": { "type": "boolean" }
+        },
+        "required": ["changed", "cursor", "more"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
@@ -2675,6 +3275,642 @@
           }
         },
         "required": ["runs"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.made_files",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$"
+          }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ files: [{ path }] }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": { "type": "string" }
+              },
+              "required": ["path"]
+            }
+          }
+        },
+        "required": ["files"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.ok_needed",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" },
+          "action": { "type": "string" },
+          "input": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": {}
+          }
+        },
+        "required": ["recordId", "action", "input"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ oks: [{ rule, label, say }], more }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "more": { "type": "boolean" },
+          "oks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": { "type": "string" },
+                "rule": { "type": "string" },
+                "say": { "type": "string" }
+              },
+              "required": ["label", "rule", "say"]
+            }
+          }
+        },
+        "required": ["more", "oks"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.request_ok",
+      "kind": "approval-request",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" },
+          "action": { "type": "string" },
+          "input": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": {}
+          }
+        },
+        "required": ["recordId", "action", "input"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 202,
+        "shape": "{ outcome: 'approval-requested', approval, existing }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "alreadyRequestedBy": { "type": "string" },
+          "approval": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "approver": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "approverRole": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "approverRule": { "type": "string" },
+                  "approverRuleLabel": { "type": "string" },
+                  "basis": {
+                    "type": "object",
+                    "properties": {
+                      "meetingId": {
+                        "anyOf": [
+                          { "type": "null" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "meetingTitle": {
+                        "anyOf": [
+                          { "type": "null" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "quote": {
+                        "anyOf": [
+                          { "type": "null" },
+                          { "type": "string" }
+                        ]
+                      }
+                    },
+                    "required": ["meetingId", "meetingTitle", "quote"]
+                  },
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "after": {
+                          "anyOf": [
+                            { "type": "boolean" },
+                            { "type": "null" },
+                            { "type": "number" },
+                            { "type": "string" }
+                          ]
+                        },
+                        "afterShown": { "type": "string" },
+                        "before": {
+                          "anyOf": [
+                            { "type": "boolean" },
+                            { "type": "null" },
+                            { "type": "number" },
+                            { "type": "string" }
+                          ]
+                        },
+                        "beforeShown": { "type": "string" },
+                        "changePercent": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "number" }
+                          ]
+                        },
+                        "diffShown": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "string" }
+                          ]
+                        },
+                        "field": { "type": "string" },
+                        "label": { "type": "string" },
+                        "mark": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "string" }
+                          ]
+                        }
+                      },
+                      "required": ["after", "afterShown", "before", "beforeShown", "changePercent", "field", "label"]
+                    }
+                  },
+                  "create": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "fields": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "label": { "type": "string" },
+                                "shown": { "type": "string" }
+                              },
+                              "required": ["label", "shown"]
+                            }
+                          },
+                          "title": { "type": "string" }
+                        },
+                        "required": ["fields", "title"]
+                      }
+                    ]
+                  },
+                  "createdAt": { "type": "string" },
+                  "glance": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "reasons": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "rulesChanged": { "type": "boolean" },
+                          "steady": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "field": { "type": "string" },
+                                "label": { "type": "string" },
+                                "shown": { "type": "string" }
+                              },
+                              "required": ["field", "label", "shown"]
+                            }
+                          }
+                        },
+                        "required": ["reasons", "rulesChanged", "steady"]
+                      }
+                    ]
+                  },
+                  "hash": { "type": "string" },
+                  "id": { "type": "string" },
+                  "materials": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": { "type": "string" },
+                        "recordId": { "type": "string" },
+                        "title": { "type": "string" },
+                        "version": {
+                          "anyOf": [
+                            { "type": "null" },
+                            { "type": "number" }
+                          ]
+                        }
+                      },
+                      "required": ["kind", "recordId", "title", "version"]
+                    }
+                  },
+                  "okRequest": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "says": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          }
+                        },
+                        "required": ["says"]
+                      }
+                    ]
+                  },
+                  "operation": { "type": "string" },
+                  "operationLabel": { "type": "string" },
+                  "outcome": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "at": { "type": "string" },
+                          "by": { "type": "string" },
+                          "note": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "onBehalfOf": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "resultOperationId": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          }
+                        },
+                        "required": ["at", "by", "note", "onBehalfOf", "resultOperationId"]
+                      }
+                    ]
+                  },
+                  "pluginId": { "type": "string" },
+                  "precedents": {
+                    "type": "object",
+                    "properties": {
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "approvalId": { "type": "string" },
+                            "at": { "type": "string" },
+                            "fields": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "afterShown": { "type": "string" },
+                                  "beforeShown": { "type": "string" },
+                                  "label": { "type": "string" }
+                                },
+                                "required": ["afterShown", "beforeShown", "label"]
+                              }
+                            },
+                            "nowShown": {
+                              "anyOf": [
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "label": { "type": "string" },
+                                      "shown": { "type": "string" }
+                                    },
+                                    "required": ["label", "shown"]
+                                  }
+                                },
+                                { "type": "null" }
+                              ]
+                            },
+                            "reason": {
+                              "anyOf": [
+                                { "type": "null" },
+                                { "type": "string" }
+                              ]
+                            },
+                            "state": { "type": "string" }
+                          },
+                          "required": ["approvalId", "at", "fields", "nowShown", "reason", "state"]
+                        }
+                      },
+                      "total": { "type": "number" }
+                    },
+                    "required": ["items", "total"]
+                  },
+                  "proposedReason": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "recordId": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "recordTitle": {
+                    "anyOf": [
+                      { "type": "null" },
+                      { "type": "string" }
+                    ]
+                  },
+                  "recordVersion": { "type": "number" },
+                  "requestedBy": { "type": "string" },
+                  "requestedByAi": { "type": "boolean" },
+                  "similar": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "assignee": {
+                                  "anyOf": [
+                                    { "type": "null" },
+                                    { "type": "string" }
+                                  ]
+                                },
+                                "matchedBy": { "type": "string" },
+                                "recordId": { "type": "string" },
+                                "status": {
+                                  "anyOf": [
+                                    { "type": "null" },
+                                    { "type": "string" }
+                                  ]
+                                },
+                                "title": { "type": "string" },
+                                "updatedAt": { "type": "string" }
+                              },
+                              "required": ["assignee", "matchedBy", "recordId", "status", "title", "updatedAt"]
+                            }
+                          },
+                          "outside": { "type": "string" },
+                          "typeLabel": { "type": "string" }
+                        },
+                        "required": ["items", "outside", "typeLabel"]
+                      }
+                    ]
+                  },
+                  "similarRequests": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "approvalId": { "type": "string" },
+                            "createdAt": { "type": "string" },
+                            "requestedBy": { "type": "string" },
+                            "sameSource": { "type": "boolean" },
+                            "title": { "type": "string" }
+                          },
+                          "required": ["approvalId", "createdAt", "requestedBy", "sameSource", "title"]
+                        }
+                      },
+                      { "type": "null" }
+                    ]
+                  },
+                  "skill": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": { "type": "string" },
+                                "size": { "type": "number" },
+                                "text": { "type": "string" }
+                              },
+                              "required": ["path", "size", "text"]
+                            }
+                          },
+                          "name": { "type": "string" },
+                          "place": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "placed": { "type": "boolean" },
+                          "superseded": { "type": "boolean" },
+                          "version": { "type": "string" },
+                          "viewerMayPlace": { "type": "boolean" }
+                        },
+                        "required": ["files", "name", "place", "placed", "superseded", "version", "viewerMayPlace"]
+                      }
+                    ]
+                  },
+                  "state": { "type": "string" },
+                  "systemLabel": { "type": "string" },
+                  "version": { "type": "number" },
+                  "viewerIsRequester": { "type": "boolean" },
+                  "viewerMayApprove": { "type": "boolean" }
+                },
+                "required": ["approver", "approverRule", "approverRuleLabel", "basis", "changes", "create", "createdAt", "hash", "id", "materials", "operation", "operationLabel", "outcome", "pluginId", "precedents", "proposedReason", "recordId", "recordTitle", "recordVersion", "requestedBy", "requestedByAi", "similar", "state", "systemLabel", "version", "viewerIsRequester", "viewerMayApprove"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" }
+                },
+                "required": ["id"]
+              }
+            ]
+          },
+          "existing": { "type": "boolean" },
+          "note": { "type": "string" },
+          "outcome": { "type": "string" }
+        },
+        "required": ["approval", "existing", "outcome"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.ok_status",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "approvalId": { "type": "string" }
+        },
+        "required": ["approvalId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ state }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "state": { "type": "string" }
+        },
+        "required": ["state"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.mails",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "ScreenMails"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "mails": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attachments": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "bytesDeleted": { "type": "boolean" },
+                      "name": { "type": "string" },
+                      "size": { "type": "number" }
+                    },
+                    "required": ["bytesDeleted", "name", "size"]
+                  }
+                },
+                "body": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "ccCount": { "type": "number" },
+                "channel": { "type": "string" },
+                "id": { "type": "string" },
+                "lastChangedBy": { "type": "string" },
+                "sentAt": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "state": { "type": "string" },
+                "subject": { "type": "string" },
+                "to": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "anyOf": [
+                          { "type": "null" },
+                          { "type": "string" }
+                        ]
+                      }
+                    },
+                    "required": ["name"]
+                  }
+                },
+                "updatedAt": { "type": "string" }
+              },
+              "required": ["attachments", "body", "ccCount", "channel", "id", "lastChangedBy", "sentAt", "state", "subject", "to", "updatedAt"]
+            }
+          }
+        },
+        "required": ["mails"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"

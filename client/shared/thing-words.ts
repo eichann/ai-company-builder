@@ -38,6 +38,19 @@ export const THING_NAMES: Readonly<Record<Exclude<ThingKind, 'bundle' | 'other'>
  */
 export const DECISION_PROPOSAL_NAME = '決めたことの案'
 
+/**
+ * The automation words (inbox 「自動の仕事」画面の言葉の正 2026-12-23 §1): work the AI does on a trigger — a time, an
+ * event, a business's `when:` step — is 「自動の仕事」 on every screen, the app's and the admin console's alike.
+ */
+export const AUTOMATION_NAMES = Object.freeze({
+  job: '自動の仕事',
+  /** Settings: the ones the member is responsible for. */
+  mine: '自分の自動の仕事',
+})
+
+/** The names those replaced, kept off every screen (`thing-words.test.ts` reads the sources). */
+export const RETIRED_AUTOMATION_NAMES: readonly string[] = ['定期の仕事', '時刻で動く手順', 'つなぎ先の手順', '自動（いまはクラウド）', '入力・保存まで']
+
 /** A record as far as its look goes: its type, the type's label and interfaces, its state. */
 export interface ThingRecord {
   type: string

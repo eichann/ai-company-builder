@@ -1,5 +1,5 @@
 /**
- * Scheduled jobs (定期の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): the definition a
+ * Scheduled jobs (自動の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): the definition a
  * job's version holds, one strict parser for it, and the ids of jobs and their occurrences.
  *
  * A definition is data an owner / admin picks from lists — never a cron string, an expression or a
@@ -21,27 +21,30 @@ import { AI_ROUTES, AI_TURN_BASE_ROUTES } from './ai-turn-routes'
 import { BUILTIN_CONNECTORS, isBuiltinConnectorId, type DeliveryPlaceKind } from './builtin-connectors'
 import { canonicalJson } from './fixed-content'
 import { isValidFolderName, isValidSkillName } from './names'
+import { PLUGIN_ID_RE } from './plugin-declaration'
 import { PLUGIN_STEP_TOOLS } from './plugin-flow-declaration'
 import { deliverableFolderProblem } from './plugin-step-runs'
+import { ONTOLOGY_NAME_RE } from './record-types'
 import { RECORD_ID_RE } from './records'
 import { isInt, isObj, keysExactly, uniqueStrings, type Obj } from './strict-shape'
 import {
-  isKnownJobTrigger, isRecordTrigger, isTimeTrigger, parseRecordTrigger, parseSetTrigger, parseTimeTrigger,
-  type JobTrigger,
+  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isStepEventTrigger, isTimeTrigger, parseRecordTrigger, parseSetTrigger, parseStepEventTrigger, parseTimeTrigger,
+  type JobMissed, type JobTrigger,
 } from './triggers'
 
 // The trigger parts moved to triggers.ts; every caller of jobs.ts keeps reading them here.
 export {
-  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isTimeTrigger, JOB_EVENT_STATES, JOB_EVENT_TYPES, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_WORDS,
+  isKnownJobTrigger, isRecordTrigger, isSetTrigger, isStepEventTrigger, isTimeTrigger, JOB_EVENT_STATES, JOB_EVENT_TYPES, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_WORDS,
+  JOB_STEP_EVENTS, STEP_EVENT_MISSED_DEFAULT, type JobStepEvent, type JobStepEventTrigger,
   JOB_WEEKDAYS, jobSetWatchLine, jobSetWatchOpened, ledgerRowIsEvent, triggerMatches,
-  type JobRecordTrigger, type JobSetTrigger, type JobSetWatchLine, type JobTimeTrigger, type JobTrigger, type JobWeekday, type LedgerEventRow,
+  type JobMissed, type JobRecordTrigger, type JobSetTrigger, type JobSetWatchLine, type JobTimeTrigger, type JobTrigger, type JobWeekday, type LedgerEventRow,
 } from './triggers'
 
 /**
  * The definition shapes this build reads: `1` — a time of day (`JobTimeTrigger`); `2` (stage 4a of event-triggered
  * jobs) — a record's event (`JobRecordTrigger`), run by the server's operation; `3` (stage 4b-1, owner memo 「段4b 設計メモ」
  * D2) — a record's event run by the responsible person's PC AI (a procedure, placement `a`, the check
- * `source_record`); `4` (member proposals, owner memo 「AIへの相談から定期の仕事」 第4版 §10-3) — schema 1's content (a time of day,
+ * `source_record`); `4` (member proposals, owner memo 「AIへの相談から自動の仕事」 第4版 §10-3) — schema 1's content (a time of day,
  * a Skill run by the responsible person's PC AI) with the mark `origin: 'member_proposal'`: a job a member proposed from the AI
  * chat. Every version of such a job stays schema 4 and only the proposal entrance makes one (jobs.md "Member proposals"); `5` (4b-4 PR1, owner memo 「4b-4 商談から提案書」 第6版 §2-1) — the set
  * watch 「これから来る、条件に合うもの全部」 (`JobSetTrigger`): a combination of fixed words that must be one of
@@ -49,7 +52,7 @@ export {
  * that announced it reads that schema (`JOB_SCHEMAS_HEADER`): the screens announce what they can show (`ADMIN_JOB_SCHEMAS` /
  * `APP_JOB_SCHEMAS`), never this list.
  */
-export const JOB_SCHEMAS = [1, 2, 3, 4, 5, 6] as const
+export const JOB_SCHEMAS = [1, 2, 3, 4, 5, 6, 7] as const
 export type JobSchema = typeof JOB_SCHEMAS[number]
 /** The schema of a job a member proposed (jobs.md "Member proposals"): schema 1's content plus `origin`. */
 export const JOB_PROPOSAL_SCHEMA = 4
@@ -78,6 +81,16 @@ export type JobCloudSubscription = typeof JOB_CLOUD_SUBSCRIPTIONS[number]
  * always holds one — a shorter wait could expire before the night it would run in.
  */
 export const JOB_CLOUD_EXPIRES_MIN_MINUTES = 24 * 60
+
+/**
+ * The schema of a business plugin's step started by a time of day (`when:`, design memo 「きっかけで動く手順」 §13-7, owner
+ * decision 2026-12-22: on the PC first): the server makes one such job per triggered step of an installed plugin, and the
+ * responsible person accepts it like any job. Its run is the step (`run.kind: 'plugin_step'`, carrying the step's own ceiling
+ * and its procedure pinned by content), its check the server's `plugin_step` (`JOB_STEP_CHECK_KIND`), its grant the empty
+ * one — what the run may do is the step's declaration, in the step's words, never widened into a job's. Kept apart from
+ * every other schema so a released app (which never names the check) is never handed one.
+ */
+export const JOB_PLUGIN_STEP_SCHEMA = 7
 
 /** A job's state: a draft until first approved; paused / retired keep it from running. */
 export type JobState = 'draft' | 'active' | 'paused' | 'retired'
@@ -137,7 +150,7 @@ export type JobSetMarkOutcome = typeof JOB_SET_MARK_OUTCOMES[number]
  * when the grant names `JOB_MINUTES_ROUTE` (part of what the responsible person accepts).
  */
 export type JobCheck = { kind: 'none' } | { kind: 'new_files'; path: string } | { kind: 'new_meetings'; titleWords: string[] }
-  | { kind: 'source_record'; doneMark: JobDoneMark } | { kind: 'matched_record' }
+  | { kind: 'source_record'; doneMark: JobDoneMark } | { kind: 'matched_record' } | { kind: typeof JOB_STEP_CHECK_KIND }
 
 /**
  * The done mark of an event job run by the PC (schema 3, owner memo 「段4b 設計メモ」 D3): what, on the watched record, says
@@ -170,6 +183,12 @@ export const JOB_SET_CHECK_KIND = 'matched_record'
  * what triggered the run. A released app of PR5 names only `matched_record`: it is never listed or handed such a turn.
  */
 export const JOB_SET_FIRST_READ_LOCK = 'set_first_read'
+/**
+ * The app's lock for a business plugin's step started by a meeting's minutes (2c, design memo 「when 2b」 §8-5): an app names it
+ * beside `plugin_step` only when it reads that kind of turn (the meeting and the record in its first message). An app that names
+ * only `plugin_step` (the timed steps of 0.9.0) is never listed or handed such a turn.
+ */
+export const JOB_STEP_EVENT_LOCK = 'plugin_step_event'
 /**
  * How long an event occurrence run by the PC waits for the responsible person's app by default (owner memo D6: one day;
  * `missed.expiresAfterMinutes`). The admin form's default (stage 4b-3); the parser keeps the range of every job.
@@ -214,6 +233,40 @@ export function departmentSkillPath(pin: { place: string; skill: string }): stri
 export type JobRun =
   | { kind: 'operation'; operation: 'create_task'; title: string; dueBusinessDays: number | null }
   | { kind: 'procedure'; procedure: JobProcedure }
+  | JobStepRun
+
+/**
+ * A business plugin's step run by its job (schema 7, `JOB_PLUGIN_STEP_SCHEMA`): which plugin and step, the procedure that
+ * runs pinned by its content (the plugin's own file — `fingerprint` sha256 of its text — or the company Skill used instead,
+ * at its tree id), and the step's ceiling for a run with no person there: `tools` (within `JOB_STEP_RUN_TOOLS`), `actions`
+ * (`<type>.<action>`) and `creates` (types). All of it is part of what the responsible person accepts: a new plugin version
+ * whose step says the same needs no new acceptance, one that says anything else does. The plugin's version is not here — the
+ * server reads the installed one and runs it only while its step still matches this.
+ */
+export interface JobStepRun {
+  kind: 'plugin_step'
+  plugin: string
+  step: string
+  procedure: JobStepProcedure
+  tools: string[]
+  actions: string[]
+  creates: string[]
+}
+export type JobStepProcedure = { source: 'plugin'; fingerprint: string } | { source: 'company_skill'; skill: string; fingerprint: string }
+
+/**
+ * The tools a triggered step's run may be given: a step's tools without those that go outside or use a key (no person is
+ * there and its run gets no pass of the key broker: design §6, D3). The declaration refuses the others where they are written.
+ */
+export const JOB_STEP_RUN_TOOLS: readonly string[] = PLUGIN_STEP_TOOLS.filter(t => t !== 'web_research' && t !== 'plugin_operations')
+
+/**
+ * The check of a triggered step's job (schema 7 only): before the AI and at every call, the server checks that the plugin is
+ * on, its installed step still is the run's (`JobStepRun`), and the responsible person may still run it. Kept out of
+ * `JOB_PC_CHECK_KINDS` and every other check list a released app names on its claim: only an app that runs a plugin step as a
+ * job names it, so no older app is ever listed or handed such a turn.
+ */
+export const JOB_STEP_CHECK_KIND = 'plugin_step'
 
 /**
  * `e`: the server's own core operation. `a`: the responsible person's PC. `cloud` (schema 6 only, `JOB_CLOUD_SCHEMA`): the
@@ -224,8 +277,6 @@ export type JobRun =
 export const JOB_PLACEMENTS = ['e', 'a', 'cloud', 'auto'] as const
 export type JobPlacement = typeof JOB_PLACEMENTS[number]
 
-/** A missed occurrence: only the latest one runs (`latest_only`), or none (`skip`); either expires. */
-export interface JobMissed { policy: 'latest_only' | 'skip'; expiresAfterMinutes: number }
 
 /**
  * The tools a job's grant may name: business plugins' step tools without those that reach outside on
@@ -435,6 +486,8 @@ function parseTrigger(v: unknown, schema: unknown, problems: string[]): JobTrigg
     if (v.kind !== 'record') { problems.push('trigger.kind.BAD'); return null }
     return parseRecordTrigger(v, problems)
   }
+  // Schema 7 (a business plugin's step): a time of day, or since 2c an event (`JobStepEventTrigger`) — that only schema 7 may hold.
+  if (schema === JOB_PLUGIN_STEP_SCHEMA && v.kind === 'step_event') return parseStepEventTrigger(v, problems)
   return parseTimeTrigger(v, problems)
 }
 
@@ -462,6 +515,7 @@ function parseCheck(v: unknown, problems: string[]): JobCheck | null {
     return { kind: 'source_record', doneMark: v.doneMark as JobDoneMark }
   }
   if (v.kind === JOB_SET_CHECK_KIND) return keysExactly(v, ['kind'], 'check', problems) ? { kind: JOB_SET_CHECK_KIND } : null
+  if (v.kind === JOB_STEP_CHECK_KIND) return keysExactly(v, ['kind'], 'check', problems) ? { kind: JOB_STEP_CHECK_KIND } : null
   problems.push('check.kind.BAD')
   return null
 }
@@ -511,8 +565,50 @@ function parseRun(v: unknown, problems: string[]): JobRun | null {
       : { source: 'company_skill', skill: p.skill as string, fingerprint: p.fingerprint as string }
     return { kind: 'procedure', procedure }
   }
+  if (v.kind === 'plugin_step') return parseStepRun(v, problems)
   problems.push('run.kind.BAD')
   return null
+}
+
+const STEP_RUN_ACTION_RE = /^[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,39}$/
+const STEP_RUN_LIST_MAX = 50
+
+/** Schema 7's run (`JobStepRun`): every key, every word from its own list. */
+function parseStepRun(v: Obj, problems: string[]): JobStepRun | null {
+  if (!keysExactly(v, ['kind', 'plugin', 'step', 'procedure', 'tools', 'actions', 'creates'], 'run', problems)) return null
+  const start = problems.length
+  if (typeof v.plugin !== 'string' || !PLUGIN_ID_RE.test(v.plugin) || v.plugin.length > 40) problems.push('run.plugin.BAD')
+  if (typeof v.step !== 'string' || !ONTOLOGY_NAME_RE.test(v.step)) problems.push('run.step.BAD')
+  let procedure: JobStepProcedure | null = null
+  const p = v.procedure
+  if (isObj(p) && p.source === 'plugin') {
+    if (keysExactly(p, ['source', 'fingerprint'], 'run.procedure', problems)) {
+      if (typeof p.fingerprint === 'string' && SHELF_VERSION_RE.test(p.fingerprint)) procedure = { source: 'plugin', fingerprint: p.fingerprint }
+      else problems.push('run.procedure.fingerprint.BAD')
+    }
+  } else if (isObj(p) && p.source === 'company_skill') {
+    if (keysExactly(p, ['source', 'skill', 'fingerprint'], 'run.procedure', problems)) {
+      if (typeof p.skill !== 'string' || !isValidSkillName(p.skill) || p.skill.length > 64) problems.push('run.procedure.skill.BAD')
+      if (typeof p.fingerprint !== 'string' || !FINGERPRINT_RE.test(p.fingerprint)) problems.push('run.procedure.fingerprint.BAD')
+      if (problems.length === start) procedure = { source: 'company_skill', skill: p.skill as string, fingerprint: p.fingerprint as string }
+    }
+  } else problems.push('run.procedure.BAD')
+  const tools = uniqueStrings(v.tools, t => JOB_STEP_RUN_TOOLS.includes(t), JOB_STEP_RUN_TOOLS.length)
+  if (!tools) problems.push('run.tools.BAD')
+  const actions = uniqueStrings(v.actions, a => STEP_RUN_ACTION_RE.test(a), STEP_RUN_LIST_MAX)
+  if (!actions) problems.push('run.actions.BAD')
+  const creates = uniqueStrings(v.creates, c => ONTOLOGY_NAME_RE.test(c), STEP_RUN_LIST_MAX)
+  if (!creates) problems.push('run.creates.BAD')
+  // What it changes and makes goes through its record tools.
+  if (tools && !tools.includes('records') && ((actions?.length ?? 0) > 0 || (creates?.length ?? 0) > 0)) problems.push('run.NEEDS_RECORDS')
+  if (problems.length > start || !procedure || !tools || !actions || !creates) return null
+  return { kind: 'plugin_step', plugin: v.plugin as string, step: v.step as string, procedure, tools, actions, creates }
+}
+
+/** The empty grant: a triggered step's job grants nothing in a job's words (its ceiling is its run's, `JobStepRun`). */
+function grantIsEmpty(grant: JobGrant): boolean {
+  return grant.tools.length === 0 && grant.creates.length === 0 && grant.routes.length === 0 && grant.reads.paths.length === 0
+    && grant.reads.skills === undefined && grant.writes.area === 'none' && grant.outbound === 'none' && grant.deliverTo === undefined
 }
 
 function parseMissed(v: unknown, problems: string[]): JobMissed | null {
@@ -736,6 +832,14 @@ export function parseJobDefinition(input: unknown): JobDefinitionResult {
   if (setWatch && grant.deliverTo) problems.push('grant.deliverTo.SET_WATCH_NONE')
   if (setWatch && grant.outbound !== 'none') problems.push('grant.outbound.SET_WATCH_NONE')
   if (setWatch && (grant.routes.length !== 1 || grant.routes[0] !== JOB_MINUTES_ROUTE)) problems.push('grant.routes.SET_WATCH_MINUTES_ONLY')
+  // Schema 7, a triggered plugin step (design memo 「きっかけで動く手順」 §13-7): a time of day, the step on the responsible
+  // person's PC, the server's step check, the empty grant — and each of those is schema 7's alone.
+  const stepJob = input.schema === JOB_PLUGIN_STEP_SCHEMA
+  if (stepJob !== (run.kind === 'plugin_step')) problems.push(stepJob ? 'run.STEP_SCHEMA_RUNS_A_STEP' : 'run.PLUGIN_STEP_STEP_SCHEMA_ONLY')
+  if (stepJob !== (check.kind === JOB_STEP_CHECK_KIND)) problems.push(stepJob ? 'check.STEP_SCHEMA_NEEDS_PLUGIN_STEP' : 'check.PLUGIN_STEP_STEP_SCHEMA_ONLY')
+  if (stepJob && !isTimeTrigger(trigger) && !isStepEventTrigger(trigger)) problems.push('trigger.STEP_TIME_ONLY')
+  if (run.kind === 'plugin_step' && placement !== 'a') problems.push('placement.STEP_RUNS_ON_PC')
+  if (stepJob && !grantIsEmpty(grant)) problems.push('grant.STEP_GRANTS_NOTHING')
   if (problems.length > 0) return { ok: false, problems }
   return {
     ok: true,
@@ -813,6 +917,14 @@ export function jobConsentCanonical(definition: JobDefinition): string {
       check: definition.check, subscription: definition.subscription ?? null,
     })
   }
+  // A triggered plugin step (schema 7, design §2 / §13-6): when it runs is consented to as well (its run — the step, its
+  // procedure's content, its ceiling — with who, where, the check and the grant). Its name and missed policy are not.
+  if (definition.schema === JOB_PLUGIN_STEP_SCHEMA) {
+    return canonicalJson({
+      actingUser: definition.actingUser, run: definition.run, placement: definition.placement, grant: definition.grant,
+      trigger: definition.trigger, check: definition.check,
+    })
+  }
   // Schema 1: byte for byte what it always was (a time job's name or time change needs no new acceptance).
   if (!isRecordTrigger(definition.trigger)) {
     return canonicalJson({ actingUser: definition.actingUser, run: definition.run, placement: definition.placement, grant: definition.grant })
@@ -876,13 +988,19 @@ export const JOB_ACCEPT_SEPARATELY = '承認はできました。この仕事を
 /** What a screen says where a job's definition is of a shape it cannot show (the admin console, stage 4-0). */
 export const JOB_NEEDS_NEWER_SCREEN = 'この画面では編集できません。画面を新しくしてください'
 /** The same refusal to the desktop app (stage 4a): there the app must be updated, not a screen reloaded. */
-export const JOB_NEEDS_NEWER_APP = 'このアプリでは扱えない定期の仕事です。アプリを新しくしてください'
+export const JOB_NEEDS_NEWER_APP = 'このアプリでは扱えない自動の仕事です。アプリを新しくしてください'
 
-/** A definition as an answer carried it, when this build knows its shape (the admin console); else null. */
+/**
+ * A definition as an answer carried it, when this build knows its shape (the app and the admin console); else null. A set
+ * watch (schema 5) only when it reads whole (`parseJobDefinition`): its words are said only of a combination the core opened.
+ */
 export function knownJobDefinition(d: unknown): JobDefinition | null {
   if (!d || typeof d !== 'object') return null
   if (!(JOB_SCHEMAS as readonly unknown[]).includes((d as { schema?: unknown }).schema)) return null
-  return isKnownJobTrigger((d as { trigger?: unknown }).trigger) ? d as JobDefinition : null
+  const trigger = (d as { trigger?: unknown }).trigger
+  if (!isKnownJobTrigger(trigger)) return null
+  if (isSetTrigger(trigger) && !parseJobDefinition(d).ok) return null
+  return d as JobDefinition
 }
 
 /**
@@ -985,6 +1103,9 @@ export const JOB_OUTCOME_CODES = [
   'JOB_PAUSED', 'COMPANY_STOPPED', 'NOT_ACCEPTED', 'JOB_VERSION_CHANGED', 'OWNER_LEFT', 'OWNER_RIGHTS_CHANGED',
   'OWNER_ABSENT', 'SUPERSEDED', 'MISSED', 'EXPIRED', 'RECORDS_OFF', 'TASK_NOT_CREATED', 'RUN_FAILED', 'TIME_LIMIT', 'RESULT_UNKNOWN',
   'PLACE_NOT_USABLE',
+  // A timed plugin step's slot while its step may not run (its plugin off or stopped by the operator, its procedure changed,
+  // a company Skill given to it): held and told once while it stays so, never left unmade and silent (UX review 12/23).
+  'STEP_UNAVAILABLE',
   // Stage 4a, an event occurrence skipped right before it acted (not told: owner memo §3-7 / §10-1): its record is not
   // there for the responsible person any more (gone, or no longer theirs to read — the occurrence is then hidden from
   // them too), its assignee is someone else now, its state is now the AI's turn (owner decision ⑧), or the job watches
@@ -1000,8 +1121,24 @@ export const JOB_OUTCOME_CODES = [
   // 「使う記録」 (owner decision 2026-12-17, F20): skipped, not told — the responsible person turned やること off and the
   // company did not mark the job as required (record-switches.ts `automaticWorkAnswer`).
   'RECORD_SWITCH_OFF',
+  // 2c, a business plugin's step started by a meeting's minutes (schema 7 `step_event`): skipped at once and told to the
+  // responsible person — the meeting was not linked to exactly one open record of the step's type, so whose it is was unclear.
+  'STEP_ABOUT_UNCLEAR',
 ] as const
 export type JobOutcomeCode = typeof JOB_OUTCOME_CODES[number]
+
+/**
+ * Why a PC occurrence did not run, said beside its notice (UX review 12/23: a reason the server or the app knew at the time is
+ * never lost): judged when the notice is written and kept in its key. `NO_APP_ACTIVITY` / `APP_NOT_TAKEN`: nobody claimed it
+ * before it ran out, and the responsible person's ACB was not heard from since its time / was; the others are what the app
+ * said when it gave the run back (`client/electron/features/ai-turns/job-runs.ts`). Never a judgement said as fact.
+ */
+export const JOB_RUN_APP_CAUSES = ['PROCEDURE_NOT_HERE', 'NOT_SYNCED', 'OFFLINE', 'CLOCK_NOT_TRUSTED'] as const
+export const JOB_STOP_CAUSES = ['NO_APP_ACTIVITY', 'APP_NOT_TAKEN', ...JOB_RUN_APP_CAUSES] as const
+export type JobStopCause = typeof JOB_STOP_CAUSES[number]
+export function isJobStopCause(v: unknown): v is JobStopCause {
+  return typeof v === 'string' && (JOB_STOP_CAUSES as readonly string[]).includes(v)
+}
 
 /**
  * 「もう一度」 (B PR 5b, jobs.md "「もう一度」"): the states an owner / admin may send back to `due` — an occurrence that
@@ -1031,6 +1168,8 @@ export const JOB_RETRY_BLOCKS = [
   'JOB_GRANT_EXCEEDS', 'JOB_SKILL_MISSING', 'JOB_PLACE_NOT_USABLE', 'JOB_RESULT_UNKNOWN', 'RETRY_LIMIT', 'NEXT_SLOT_SOON',
   // Stage 4-0: the version is of a shape this server build does not know (a newer build wrote it).
   'JOB_SCHEMA_UNKNOWN',
+  // ［いま動かす］ of a business plugin's timed step: its plugin off or stopped, or its procedure changed, now.
+  'STEP_UNAVAILABLE',
   // Stage 4b-1, an event occurrence run by the PC (owner memo 「段4b 設計メモ」 §4-2): its source record no longer asks for it
   // (not in the trigger's state, another assignee, unreadable for the responsible person, 「AI の番」, another watch, the
   // done mark) — or the company's records are off (C7).
@@ -1074,7 +1213,7 @@ export const JOB_ON_TIME_MS = 10 * 60_000
  * (`CLOCK_ACTOR`) — kind `external`, an `acb:` id, so the cause is `system` (`ledgerCause`), with the
  * run's id beside it.
  */
-export const JOB_ACTOR = Object.freeze({ id: 'acb:job', kind: 'external' as const, source: '定期の仕事' })
+export const JOB_ACTOR = Object.freeze({ id: 'acb:job', kind: 'external' as const, source: '自動の仕事' })
 
 /** The step name of a job's server run (`ai_runs.step`): the server's own operation (placement `e`). */
 export const JOB_SERVER_STEP = 'job-operation'
@@ -1147,6 +1286,27 @@ export function jobRunRouteAllowed(grant: JobGrant, route: string, meetingFound?
   if (!grant.routes.includes(route) || !JOB_RUN_ROUTE_CEILING.includes(route)) return false
   if (route === JOB_MINUTES_ROUTE) return meetingFound?.() === true
   return !JOB_OUTBOUND_ROUTES.includes(route) || grant.outbound === 'draft_only'
+}
+
+/**
+ * The AI routes a business plugin's step started by `when:` may use (schema 7), by the tools its job's run accepted: the turn
+ * start's reads, and each tool's own routes — a write among them is decided again by the step's gate (C4, the installed step
+ * narrowed by the run: `jobStepCeiling`). Never a plugin's operation or call, a key's route, a connector's read or Drive
+ * (`JOB_STEP_RUN_TOOLS` leaves those out: no person is there), never a minutes text (a minutes trigger opens its own).
+ */
+const JOB_STEP_TOOL_ROUTES: Readonly<Record<string, readonly string[]>> = {
+  records: [
+    'GET /my-turn', 'POST /query', 'GET /item/:recordId', 'GET /item/:recordId/history',
+    'POST /item', 'POST /item/:recordId/actions/:action', 'POST /item/:recordId/file-links', 'POST /item/:recordId/file-links/remove', 'POST /decisions',
+  ],
+  approvals: ['GET /approvals', 'GET /approvals/:approvalId'],
+  outbound_draft: JOB_OUTBOUND_ROUTES,
+}
+
+/** May a run of a schema-7 job (its `run`, a plugin step) use this AI route? */
+export function jobStepRouteAllowed(run: Pick<JobStepRun, 'tools'>, route: string): boolean {
+  if ((AI_TURN_BASE_ROUTES as readonly string[]).includes(route)) return true
+  return run.tools.some(t => Object.prototype.hasOwnProperty.call(JOB_STEP_TOOL_ROUTES, t) && JOB_STEP_TOOL_ROUTES[t].includes(route))
 }
 
 /**

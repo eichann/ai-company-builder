@@ -41,6 +41,7 @@ import { recordLinking } from './record-engine/record-links'
 import { ledgerReading } from './record-engine/history'
 import { sharing } from './record-engine/share'
 import { makingPrivate } from './record-engine/make-private'
+import { okGiving } from './record-engine/type-rules'
 import type { RecordEngineDeps } from './record-engine/types'
 import { undoing } from './record-engine/undo'
 
@@ -78,6 +79,7 @@ export function createRecordEngine(deps: RecordEngineDeps) {
     ...sharing(ctx),
     ...makingPrivate(ctx),
     ...ledgerReading(ctx),
+    ...okGiving(ctx),
     /** Bound once by the plugins lane (composition/plugins.ts): the business roles' holders for `role:<name>`. */
     useRoles: ctx.useRoles,
     /** Bound once by the plugins lane (composition/plugins.ts, plan C5): a reaction after an action. */

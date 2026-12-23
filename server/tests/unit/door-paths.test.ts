@@ -18,7 +18,7 @@ import ts from 'typescript'
 const SRC = resolve(__dirname, '../../src')
 const OPS = join(SRC, 'services/operations')
 /** The door's own files; every other file in the folder is one operation. */
-const DOOR_FILES = ['door.ts', 'operation.ts', 'registry.ts', 'index.ts', 'handed.ts', 'compute-tools.ts', 'compute-line.ts', 'records-tools.ts', 'mail-tools.ts', 'runs-tools.ts']
+const DOOR_FILES = ['door.ts', 'operation.ts', 'registry.ts', 'index.ts', 'handed.ts', 'compute-tools.ts', 'records-tools.ts', 'mail-tools.ts', 'runs-tools.ts']
 /** Each entrance: the route file its calls arrive at, its surface, and whether people (人) or an AI call through it. */
 const ENTRANCES: Record<string, { surface: string; who: '人' | 'AI' }> = {
   'routes/plugin-bridge.ts': { surface: 'bridge', who: '人' },

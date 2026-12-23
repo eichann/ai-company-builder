@@ -34,11 +34,14 @@
  *
  * Steps always run on the member's PC: there is no key that places one on the
  * server, and the keys someone might reach for (`runs_on`, `server`, `cron`…)
- * are refused with that reason. No scripts in 4a (§5-11), no conditions or
+ * are refused with that reason. A step starts by a record's state (`for`) or,
+ * `start: ai_turn` only, by a time of day (`when`, with `missed`; design memo
+ * 「きっかけで動く手順」 — the events are added there as kinds of `when`). No scripts in 4a (§5-11), no conditions or
  * expressions (owner rule §8-1). What depends on the types (a step's type and
  * state, a section's type, the files named) is checked with the package
  * (`plugin-package.ts`).
  */
+import { isWhoSubjectType, type WhoSubject, type WhoSubjectType } from './who-subjects'
 import { isValidSkillName } from './names'
 import {
   PLUGIN_STEP_STARTS, PLUGIN_VERSION_RE, ROLE_WHO_PREFIX,
@@ -47,13 +50,15 @@ import {
 import { isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { PLUGIN_FILE_KINDS } from './plugin-file-kinds'
 import { parseCompute } from './plugin-compute-declaration'
+import { parseSheets } from './plugin-sheets-declaration'
 import { parseHands } from './plugin-hands-declaration'
 import { parseSettings } from './plugin-settings'
 import { interfaceNameProblem, isInterfaceName, ONTOLOGY_NAME_RE } from './record-types'
+import { parseTimeTrigger, STEP_EVENT_MISSED_DEFAULT, STEP_TIME_MISSED_DEFAULT, type JobMissed, type PluginStepWhen } from './triggers'
 import { isYamlMap, type YamlValue } from './yaml-lite'
 
 /** Top-level keys only a contract-2 business plugin may write. */
-export const FLOW_KEYS: readonly string[] = ['roles', 'settings', 'steps', 'ui', 'upgrade', 'hands', 'compute']
+export const FLOW_KEYS: readonly string[] = ['roles', 'settings', 'steps', 'ui', 'upgrade', 'hands', 'compute', 'sheets']
 
 /**
  * What a step may be given (design 節目5 §4-2, 統合版 §5-4: the step's ACB
@@ -89,16 +94,16 @@ export const CONNECTOR_ROLE_NAME_RE = /^[a-z][a-z0-9_]{0,39}(?:\.[a-z][a-z0-9_]{
 const ICON_RE = /^[A-Z][A-Za-z0-9]{0,39}$/
 
 const ON_PC = '手順は必ずメンバーの PC で動きます。サーバーで動かす指定はありません'
-const BY_STATE = 'きっかけは記録の状態（for）だけです。時刻や条件は書けません'
+const BY_WHEN = '時刻のきっかけは when に書きます（例：when: { every: day, at: "08:00" }）。条件は書けません'
 /** Keys refused inside a step, with why (the general list in `plugin-declaration-rules.ts` applies too). */
 const NOT_IN_STEP: Record<string, string> = {
   scripts: 'スクリプトはまだ使えません（隔離して動かす道具ができてから足します）',
   script: 'スクリプトはまだ使えません（隔離して動かす道具ができてから足します）',
   runs_on: ON_PC, run_on: ON_PC, runtime: ON_PC, server: ON_PC, where: ON_PC, location: ON_PC, on_server: ON_PC,
-  schedule: BY_STATE, cron: BY_STATE, trigger: BY_STATE, every: BY_STATE, at: BY_STATE,
+  schedule: BY_WHEN, cron: BY_WHEN, trigger: BY_WHEN, every: BY_WHEN, at: BY_WHEN,
   model: 'AI の種類は会社とメンバーの設定で決まります',
   instructions: '手順書は procedure の default に書きます',
-  skill: '会社のスキルを使うかどうかは会社の設定です。宣言には overridable だけを書きます',
+  skill: '手順書を会社の Skill に置き換えるかどうかは会社の設定です。宣言には procedure の overridable だけを書きます（使うブラウザの手順は browser_skills に書きます）',
 }
 
 /** An action as a step names it: `<type>.<action>`. */
@@ -110,6 +115,122 @@ function parseStatePoint(where: string, v: YamlValue | undefined, err: (m: strin
   if (typeof v.type !== 'string' || !ONTOLOGY_NAME_RE.test(v.type)) { err(`${where}の type は型の名前です`); return null }
   if (typeof v.state !== 'string' || !ONTOLOGY_NAME_RE.test(v.state)) { err(`${where}の state は状態の名前です`); return null }
   return { type: v.type, state: v.state }
+}
+
+/** The event kinds `when:` will take (design §7), refused until each is opened (`minutes_read` opened in 2c). */
+const WHEN_EVENTS_LATER = ['mail_from_counterpart', 'outside']
+/** What each time code of `parseTimeTrigger` means to the FDE writing `when`. */
+const WHEN_TIME_PROBLEMS: Record<string, string> = {
+  'trigger.at.BAD': 'at は 5 分きざみの "時:分" です（例："08:00"）',
+  'trigger.businessDaysOnly.BAD': 'business_days_only は true か false です',
+  'trigger.weekday.BAD': 'weekday は mon / tue / wed / thu / fri / sat / sun です',
+  'trigger.businessDaysBefore.BAD': 'business_days_before は 0〜5 の整数です',
+  'trigger.day.BAD': 'day は 1〜28 の整数か last です',
+  'trigger.ifHoliday.BAD': 'if_holiday は as_is / before / after です',
+}
+
+/**
+ * `when:` of a step (design memo 「きっかけで動く手順」 §1): a time of day in the company's time, in the words of a scheduled
+ * job (`JobTimeTrigger`, read by its own parser): `{ every: day, at: "08:00", business_days_only: true }`,
+ * `{ every: week, weekday: mon, at, business_days_before: 1 }`, `{ every: month, day: 1 | last, at, if_holiday: before }`.
+ * The optional words default to false / 0 / as_is. Since 2c also `{ minutes_read: { about: deal } }`: a meeting's minutes
+ * first read, about the one open record of `about` (one of the plugin's own `types`) the meeting is linked to. The other
+ * events (`mail_from_counterpart`, `outside`) are refused until each is opened.
+ */
+function parseWhen(where: string, v: YamlValue | undefined, types: readonly string[], err: (m: string) => void): PluginStepWhen | null {
+  if (!isYamlMap(v)) { err(`${where}の when は { every: day, at: "08:00" } の形で書いてください`); return null }
+  for (const k of WHEN_EVENTS_LATER) {
+    if (Object.prototype.hasOwnProperty.call(v, k)) { err(`${where}の when「${k}」: このきっかけはまだ使えません。今は時刻（every）と議事録（minutes_read）だけです`); return null }
+  }
+  if (Object.prototype.hasOwnProperty.call(v, 'minutes_read')) {
+    let unknown = false
+    unknownKeys(`${where}の when: `, v, ['minutes_read'], m => { unknown = true; err(m) })
+    const e = v.minutes_read
+    if (unknown || !isYamlMap(e)) { if (!unknown) err(`${where}の when は { minutes_read: { about: 型 } } の形で書いてください`); return null }
+    unknownKeys(`${where}の when の minutes_read: `, e, ['about'], err)
+    if (typeof e.about !== 'string' || !types.includes(e.about)) {
+      err(`${where}の when の minutes_read の about は、このプラグインの型（types）の1つです。議事録がどの記録のことかを、その型で探します`)
+      return null
+    }
+    return { kind: 'event', event: 'minutes_read', about: e.about }
+  }
+  const keys: Record<string, readonly string[]> = {
+    day: ['every', 'at', 'business_days_only'], week: ['every', 'weekday', 'at', 'business_days_before'], month: ['every', 'day', 'at', 'if_holiday'],
+  }
+  const every = v.every
+  if (typeof every !== 'string' || !Object.prototype.hasOwnProperty.call(keys, every)) {
+    err(`${where}の when の every は day / week / month です（毎日／毎週／毎月）`)
+    return null
+  }
+  let unknown = false
+  unknownKeys(`${where}の when: `, v, keys[every], m => { unknown = true; err(m) })
+  if (unknown) return null
+  const shape: Record<string, unknown> = every === 'day'
+    ? { every, at: v.at, businessDaysOnly: v.business_days_only ?? false }
+    : every === 'week'
+      ? { every, weekday: v.weekday, at: v.at, businessDaysBefore: v.business_days_before ?? 0 }
+      : { every, day: v.day, at: v.at, ifHoliday: v.if_holiday ?? 'as_is' }
+  const problems: string[] = []
+  const time = parseTimeTrigger(shape, problems)
+  for (const p of problems) err(`${where}の when の${WHEN_TIME_PROBLEMS[p] ?? '書き方が違います'}`)
+  return time ? { kind: 'time', time } : null
+}
+
+const DURATION_RE = /^([1-9][0-9]{0,4})(m|h|d)$/
+const MISSED_MIN_MINUTES = 5
+const MISSED_MAX_MINUTES = 7 * 24 * 60
+
+/**
+ * `missed:` of a `when` step (design §4): absent — the latest missed occurrence runs within two hours
+ * (`STEP_TIME_MISSED_DEFAULT`); `skip` — a missed one never runs; `{ expires_after: 6h }` — the latest runs within that
+ * (5 分〜7 日, written `90m`, `6h`, `2d`).
+ */
+function parseMissedWords(where: string, v: YamlValue | undefined, err: (m: string) => void, event = false): JobMissed | null {
+  if (v === undefined) return { ...(event ? STEP_EVENT_MISSED_DEFAULT : STEP_TIME_MISSED_DEFAULT) }
+  if (v === 'skip') return { policy: 'skip', expiresAfterMinutes: STEP_TIME_MISSED_DEFAULT.expiresAfterMinutes }
+  const bad = () => { err(`${where}の missed は skip か { expires_after: 6h } の形です（5m〜7d）`); return null }
+  if (!isYamlMap(v)) return bad()
+  unknownKeys(`${where}の missed: `, v, ['expires_after'], err)
+  const m = typeof v.expires_after === 'string' ? DURATION_RE.exec(v.expires_after) : null
+  if (!m) return bad()
+  const minutes = Number(m[1]) * (m[2] === 'd' ? 24 * 60 : m[2] === 'h' ? 60 : 1)
+  if (minutes < MISSED_MIN_MINUTES || minutes > MISSED_MAX_MINUTES) return bad()
+  return { policy: 'latest_only', expiresAfterMinutes: minutes }
+}
+
+/** What a step started by `when` may not be given: no person is there and its run takes no key (design §6, D3). */
+const WHEN_STEP_TOOLS_REFUSED: Record<string, string> = {
+  web_research: '人がいない回は外へ調べに出ません',
+  plugin_operations: '人がいない回はつなぎ先の操作をしません（鍵を使いません）',
+  // The PC's run of a timed step is given no file tool (a schema-7 job's grant has no tools: client/shared/ai-turn-steps/job.ts `jobToolAccess`): declared, it would pass
+  // the check and then silently do nothing.
+  files_read: '人がいない回は会社のフォルダを読みません。記録から読みます',
+  files_write: '人がいない回はファイルを保存しません。記録に残します',
+}
+
+/** Most browser procedures one step may name (a step is one piece of work; more is a sign it is several). */
+export const MAX_STEP_BROWSER_SKILLS = 5
+
+/**
+ * A step's `browser_skills` (design memo 「自動化の使い心地を作り直す」 §4-2, step 13): the company Skills with a browser
+ * declaration (`browser.yaml`) the step uses, by name. The Skill's own declaration says the site and what may be written:
+ * this names it only, so the site is never said twice. A name, never a path: the plugin is the company's, and a department's
+ * folder name has no place in it (two Skills of one name are refused where they are resolved, and the company renames one).
+ * Only on a step a person starts: a run with no person there does not drive the browser yet, so naming one there would
+ * pass the check and then do nothing.
+ *
+ * What it is, so far: the step's list of what it depends on, read where readiness is said (`acb-kit go-live` now; the
+ * server's readiness later). It grants nothing: it neither loads the Skill into the step's consultation nor widens any
+ * tool, and a person's step run by itself (`autoStart`) keeps its automatic ceiling.
+ */
+function parseBrowserSkills(where: string, v: YamlValue | undefined, byPerson: boolean, err: (m: string) => void): string[] | undefined {
+  if (v === undefined) return undefined
+  const list = strList(v)
+  if (!list || list.length === 0 || !list.every(isValidSkillName)) { err(`${where}の browser_skills は、ブラウザの手順（会社の Skill）の名前の並びです（例：[ringi-apply]）。使わないときは書きません`); return undefined }
+  if (new Set(list).size !== list.length) err(`${where}の browser_skills に同じ Skill が2回書かれています`)
+  if (list.length > MAX_STEP_BROWSER_SKILLS) err(`${where}の browser_skills は ${MAX_STEP_BROWSER_SKILLS} つまでです`)
+  if (!byPerson) err(`${where}の browser_skills は、start: person の手順だけに書けます（人がいない回はブラウザを動かしません。申請の中身を作る手順と、人が始めて申請する手順に分けてください）`)
+  return list
 }
 
 function parseRoles(v: YamlValue | undefined, err: (m: string) => void): Record<string, PluginRoleDeclaration> {
@@ -129,17 +250,48 @@ function parseRoles(v: YamlValue | undefined, err: (m: string) => void): Record<
   return roles
 }
 
-function parseSteps(v: YamlValue | undefined, err: (m: string) => void): Record<string, PluginStep> {
+/** The "who" subjects `runs_as` may name in this version: a role of this plugin, or one person (a company's own plugin). */
+const RUNS_AS_TYPES: readonly WhoSubjectType[] = ['role', 'user']
+export const MAX_RUNS_AS = 10
+
+/**
+ * A step's `runs_as` (design memo 12-23 PR 11): who runs or uses the step, in the "who" vocabulary (shared/core/who-subjects.ts)
+ * — `[{ type: role, id: <a role of roles> }]` or `{ type: user, id: <member id> }`. A hint the FDE / AI writes while building:
+ * the admin's choice starts from the people it names, never a grant. Anything else is refused (never read as "nobody").
+ */
+function parseRunsAs(where: string, v: YamlValue | undefined, roles: Record<string, PluginRoleDeclaration>, err: (m: string) => void): WhoSubject[] | undefined {
+  if (v === undefined) return undefined
+  const shape = `${where}の runs_as は、この手順を動かす・使う人の並びです（例：[{ type: role, id: 役割の名前 }]。役割は roles に書いたもの、人は { type: user, id: … }）`
+  if (!Array.isArray(v) || v.length === 0 || v.length > MAX_RUNS_AS) { err(shape); return undefined }
+  const out: WhoSubject[] = []
+  for (const item of v) {
+    if (!isYamlMap(item) || Object.keys(item).some(k => k !== 'type' && k !== 'id') || typeof item.id !== 'string' || item.id.length === 0
+      || !isWhoSubjectType(item.type) || !RUNS_AS_TYPES.includes(item.type)) { err(shape); return undefined }
+    if (item.type === 'role' && !Object.prototype.hasOwnProperty.call(roles, item.id)) { err(`${where}の runs_as の役割「${item.id}」が roles にありません`); return undefined }
+    if (out.some(s => s.type === item.type && s.id === item.id)) { err(`${where}の runs_as に同じものが2回書かれています`); return undefined }
+    out.push({ type: item.type, id: item.id })
+  }
+  return out
+}
+
+function parseSteps(v: YamlValue | undefined, roles: Record<string, PluginRoleDeclaration>, types: readonly string[], err: (m: string) => void): Record<string, PluginStep> {
   const steps: Record<string, PluginStep> = {}
   if (v === undefined) return steps
-  if (!isYamlMap(v)) { err('steps は「手順の名前: { label, for, start, procedure, tools }」の形で書いてください'); return steps }
+  if (!isYamlMap(v)) { err('steps は「手順の名前: { label, for か when, start, procedure, tools }」の形で書いてください'); return steps }
   for (const [name, s] of Object.entries(v)) {
     const where = `手順「${name}」`
     if (!ONTOLOGY_NAME_RE.test(name)) { err(`手順の名前「${name}」は英小文字・数字・_ で書いてください`); continue }
     if (!isYamlMap(s)) { err(`${where}は { label, for, start, procedure, tools } の形で書いてください`); continue }
-    unknownKeys(`${where}: `, s, ['label', 'for', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates'], err, NOT_IN_STEP)
+    unknownKeys(`${where}: `, s, ['label', 'for', 'when', 'missed', 'start', 'procedure', 'tools', 'connector_roles', 'actions', 'creates', 'browser_skills', 'runs_as'], err, NOT_IN_STEP)
     if (!isStr(s.label)) err(`${where}の label（画面に出す名前）を書いてください`)
-    const target = parseStatePoint(`${where}の for `, s.for, err)
+    // `for` (a record's state) or `when` (a time), exactly one.
+    const byWhen = s.when !== undefined
+    if (byWhen && s.for !== undefined) err(`${where}は for と when のどちらか一方だけを書きます（記録の状態がきっかけか、時刻がきっかけか）`)
+    const target = byWhen ? null : parseStatePoint(`${where}の for `, s.for, err)
+    const when = byWhen ? parseWhen(where, s.when, types, err) : null
+    if (!byWhen && s.missed !== undefined) err(`${where}の missed は when を書いた手順だけに書きます`)
+    const missed = byWhen ? parseMissedWords(where, s.missed, err, when?.kind === 'event') : null
+    if (byWhen && s.start !== 'ai_turn') err(`${where}の when は start: ai_turn の手順だけに書けます（人が始める手順のきっかけは、人が押すことです）`)
     if (typeof s.start !== 'string' || !(PLUGIN_STEP_STARTS as readonly string[]).includes(s.start)) err(`${where}の start は ${PLUGIN_STEP_STARTS.join(' / ')} です（AI の番で自動に始める／人が始める）`)
     let procedure: PluginStep['procedure'] | null = null
     if (!isYamlMap(s.procedure)) err(`${where}の procedure は { default: steps/<名前>.md, overridable: true か false } の形で書いてください`)
@@ -171,12 +323,24 @@ function parseSteps(v: YamlValue | undefined, err: (m: string) => void): Record<
     }
     const actions = said('actions', STEP_ACTION_RE, '「型の名前.操作の名前」')
     const creates = said('creates', ONTOLOGY_NAME_RE, '型の名前')
-    if (!target || !procedure) continue
-    steps[name] = {
-      label: typeof s.label === 'string' ? s.label : '', for: target, start: s.start as PluginStepStart, procedure,
-      tools: tools ?? [], connectorRoles: connectorRoles ?? [],
-      ...(actions ? { actions } : {}), ...(creates ? { creates } : {}),
+    if (byWhen) {
+      // No person is there and no key is handed over (design §6): nothing that goes outside, no connector.
+      for (const t of tools ?? []) if (Object.prototype.hasOwnProperty.call(WHEN_STEP_TOOLS_REFUSED, t)) err(`${where}の tools「${t}」: when の手順には書けません（${WHEN_STEP_TOOLS_REFUSED[t]}）`)
+      if ((connectorRoles ?? []).length > 0) err(`${where}の connector_roles: when の手順には書けません（人がいない回は鍵を使いません）`)
+      // It has no record of its own type to fall back on: what it may change and make is said, `[]` for nothing.
+      if (tools?.includes('records') && (s.actions === undefined || s.creates === undefined)) err(`${where}は when の手順なので、AI が押してよい操作（actions）と作ってよい型（creates）を書いてください（無ければ []）`)
     }
+    const browserSkills = parseBrowserSkills(where, s.browser_skills, s.start === 'person', err)
+    const runsAs = parseRunsAs(where, s.runs_as, roles, err)
+    const common = {
+      label: typeof s.label === 'string' ? s.label : '', start: s.start as PluginStepStart, procedure: procedure as PluginStep['procedure'],
+      tools: tools ?? [], connectorRoles: connectorRoles ?? [],
+      ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), ...(browserSkills ? { browserSkills } : {}),
+      ...(runsAs ? { runsAs } : {}),
+    }
+    if (!procedure) continue
+    if (byWhen) { if (when && missed) steps[name] = { ...common, when, missed } }
+    else if (target) steps[name] = { ...common, for: target }
   }
   if (Object.keys(steps).length > 100) err('steps は100個までです')
   return steps
@@ -280,10 +444,12 @@ export function parseFlow(raw: { [k: string]: YamlValue }, err: (m: string) => v
   }
   const hands = parseHands(raw.hands, strList(raw.types) ?? [], err)
   const compute = parseCompute(raw.compute, err)
+  const sheets = parseSheets(raw.sheets, err)
   return {
-    roles, settings: parseSettings(raw.settings, roles, err), steps: parseSteps(raw.steps, err), ui: parseUi(raw.ui, err), upgrade: parseUpgrade(raw.upgrade, raw.version, err),
+    roles, settings: parseSettings(raw.settings, roles, err), steps: parseSteps(raw.steps, roles, strList(raw.types) ?? [], err), ui: parseUi(raw.ui, err), upgrade: parseUpgrade(raw.upgrade, raw.version, err),
     ...(hands !== undefined ? { hands } : {}),
     ...(compute !== undefined ? { compute } : {}),
+    ...(sheets !== undefined ? { sheets } : {}),
   }
 }
 

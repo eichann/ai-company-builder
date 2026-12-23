@@ -342,6 +342,10 @@ export function typedLinkView(viewerId: string, source: { personalOwner: string 
   }
 }
 
+/** Ledger rows read per step of `changesAfter` (≤ 200: one query's ids), and at most per call. */
+const CHANGES_BATCH = 200
+const CHANGES_SCAN = 2000
+
 export function createRecordService(deps: RecordServiceDeps) {
   const { companyData, clock, indexer } = deps
   /** Whom the member covers today (services/absences.ts, the one resolution point); none without it. */
@@ -714,6 +718,32 @@ export function createRecordService(deps: RecordServiceDeps) {
     queryAll(member: Member, body: unknown): Outcome<{ records: RecordSummary[]; complete: boolean }> {
       const r = runQuery(member, body, true)
       return r.ok ? ok({ records: r.value.records, complete: r.value.more !== true }) : r
+    },
+
+    /**
+     * Which records of `type` the member reads now changed after delivery number `afterSeq` (the ledger's own order:
+     * a change written later is never numbered before one already told), newest version each, oldest change first.
+     * Reads at most `CHANGES_SCAN` ledger rows a call; `afterSeq` null: none, only where the next call starts. `cursor`
+     * is where the next call starts; `more` while rows up to the number taken at the start are left.
+     */
+    changesAfter(member: Member, type: string, afterSeq: number | null, want: number): Outcome<{ records: RecordSummary[]; cursor: number; more: boolean }> {
+      const handle = handleOf(member)
+      if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
+      const upTo = handle.ledger.seqNow()
+      if (afterSeq === null) return ok({ records: [], cursor: upTo, more: false })
+      let cursor = Math.min(afterSeq, upTo)
+      const told = new Map<string, RecordSummary>()
+      for (let read = 0; read < CHANGES_SCAN && told.size < want && cursor < upTo; read += CHANGES_BATCH) {
+        const rows = handle.ledger.changedOfType(type, cursor, upTo, CHANGES_BATCH)
+        if (rows.length === 0) { cursor = upTo; break }
+        // As the member reads them now (the query's own read check, at most 200 ids a query).
+        const r = runQuery(member, { type, ids: rows.map(x => x.recordId) }, true)
+        if (!r.ok) return r
+        const now = new Map(r.value.records.map(x => [x.id, x]))
+        for (const x of rows) { const seen = now.get(x.recordId); if (seen) { told.delete(x.recordId); told.set(x.recordId, seen) } }
+        cursor = rows[rows.length - 1].seq
+      }
+      return ok({ records: [...told.values()], cursor, more: cursor < upTo })
     },
 
     /** The current definition of a type in the member's company, or null (its field kinds, which hold money). */

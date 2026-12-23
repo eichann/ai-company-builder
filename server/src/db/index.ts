@@ -21,7 +21,7 @@ import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis
 import { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies, permissionSchema } from './schema/permissions'
 import { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables, pluginSchema } from './schema/plugins'
 import { migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateMeetingFindings } from './schema/meetings'
-import { migrateAiAskedColumns, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
+import { migrateAiAskedColumns, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeAudience, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
 import { migrateMemberAbsenceHistory, migrateMemberWorkSwitches, taskSchema } from './schema/tasks'
 import { migrateSkillUseColumns, skillUseSchema } from './schema/skill-uses'
 import { insightSchema, migrateInsightCheckedEvent } from './schema/insights'
@@ -35,6 +35,8 @@ import { holdingSchema, migrateHoldingErased } from './schema/holding'
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { slackSchema } from './schema/slack'
+import { migrateSheetCopies, sheetCopySchema } from './schema/sheet-copies'
+import { migrateOkWaivers, okWaiverSchema } from './schema/ok-waivers'
 import { webhookSchema } from './schema/webhooks'
 import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
 // lane A ▲
@@ -49,11 +51,13 @@ import { pluginRoleSchema } from './schema/plugin-roles'
 import { browserPlanSchema, migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './schema/browser-plans'
 import { browserLineSchema } from './schema/browser-lines'
 import { browserDeviceSchema } from './schema/browser-devices'
+import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
 import { browserRecordingSchema } from './schema/browser-recordings'
 import { browserSkillDraftSchema } from './schema/browser-skill-drafts'
+import { browserSkillRequestSchema } from './schema/browser-skill-requests'
 import { browserSkillSchema } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
-import { browserFrameSchema, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
+import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
 // lane C ▲
 // The migrations tests run on their own against older databases.
@@ -61,7 +65,7 @@ export { migrateCompanyFolderKind, migrateInvitationClaims } from './schema/comp
 export { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies } from './schema/permissions'
 export { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables } from './schema/plugins'
 export { migrateMeetingAutoRead, migrateMeetingAutoSeries } from './schema/meetings'
-export { migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers } from './schema/records'
+export { migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeAudience, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers } from './schema/records'
 export { migrateConnectorProviders } from './schema/connectors'
 export { migrateFixedPayloads } from './schema/fixed-payloads'
 export { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources } from './schema/outbound-mail'
@@ -73,7 +77,7 @@ export { migrateSecondOpinionSetting } from './schema/agents'
 export { migrateShelfHistoryRequester } from './schema/skill-shelf'
 export { migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './schema/browser-plans'
 export { migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
-export { migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
+export { migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 export { migrateInsightCheckedEvent } from './schema/insights'
 import { logId, logInfo } from '../lib/error-log'
 
@@ -137,6 +141,10 @@ const SCHEMA = [
   workSchema,
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
+  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts): new tables only.
+  sheetCopySchema,
+  // 「OK を省く」 (services/ok-waivers.ts): new tables only.
+  okWaiverSchema,
   // The Slack connection (slack-connector.md).
   slackSchema,
   // Webhooks (webhooks.md).
@@ -161,12 +169,16 @@ const SCHEMA = [
   browserRecordingSchema,
   // Skill drafts from a member's own recordings (agent-browser.md "A Skill's draft from a recording"): a new table only.
   browserSkillDraftSchema,
+  // 「会社で使えるようにする」: a member's draft asked to become a company Skill (services/browser-skill-requests.ts): a new table only.
+  browserSkillRequestSchema,
   // 「Skill の承認」 (agent-browser.md "A Skill's browser declaration and its approval"): a new table only.
   browserSkillSchema,
   // The operator's runs and their log (agent-browser.md "The operator's window tools"): new tables only.
   browserRunSchema,
   // Writes within frames (agent-browser.md "Writes within frames"): new tables only.
   browserFrameSchema,
+  // 「外部の読み込み先」 the members' windows refused, for an owner / admin to decide: a new table only.
+  browserBlockedHostSchema,
   // Outside works: one work about one outside subject, and its writes (outside-works.md).
   outsideWorkSchema,
   // lane C ▲
@@ -272,6 +284,11 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // A frame's exact query (agent-browser.md "A write with an exact query"): a nullable column, old rows = none.
   migrateBrowserFrameQuery(conn)
   migrateBrowserFramePromise(conn)
+  // A write the person sends from ACB (`confirm: person`): its held-write confirmations, a new table.
+  migrateBrowserFramePresses(conn)
+  migrateBrowserRequests(conn)
+  // 事前テスト: a run under test and its result (after the writes' and presses' tables: its triggers name them).
+  migrateBrowserFrameTrials(conn)
   migrateBrowserRunWriteSiteRefused(conn)
   // Before the seeding below: it deletes stale manager rows per company.
   migrateRuleAndManagerCompanies(conn)
@@ -292,6 +309,10 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateDrivePickTicketPurpose(conn)
   // A put waiting for the member's press also for a new file of any kind (google-drive.md "Asking before a put").
   migrateDrivePutConfirmations(conn)
+  // Copies of records into a spreadsheet: an approval is only ended, a copy stays in its company.
+  migrateSheetCopies(conn)
+  // 「OK を省く」: a waiver is only ended, a use stays with its waiver.
+  migrateOkWaivers(conn)
   // lane A ▲
   // lane B ▼
   // The groups as proposed, so an approval after they changed is reviewed again (identity.md "Approving").
@@ -309,6 +330,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateRecordViewerSets(conn)
   // Audiences (records.md "Audiences"); after the groups, departments and memberships tables, whose deletions narrow them.
   migrateRecordAudiences(conn)
+  // A type's own audience (records.md "Audiences"); after the plugin role tables its role subjects read.
+  migrateRecordTypeAudience(conn)
   // A step's request closed by a scheduled job's approval (jobs.md "The set watch (schema 5)").
   migratePluginStepRequestCloser(conn)
   // An event's work and a stopped work's closing (outside-works.md "From an event to a work").

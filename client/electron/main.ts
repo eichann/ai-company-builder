@@ -3,10 +3,10 @@
 import { AgentInteractions } from './agent-interactions'
 import { getCodexStatus } from './agents/codex'
 import { registerVoiceInput } from './voice-input'
-import { app, BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, ipcMain, powerSaveBlocker, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
-import { existsSync } from 'node:fs'
+import fs, { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'url'
 
@@ -118,7 +118,8 @@ import { createDecideWatch } from './features/inbox/decide-watch'
 import { createDecideReads } from './services/decide-reads'
 import { registerNotificationsIpc } from './features/notifications/ipc'
 import { fileShownStore } from './features/notifications/shown-store'
-import { registerOutboundMailIpc } from './features/outbound-mail/ipc'
+import { createAiWriteKeeper } from './features/backups/ai-write-keeper'
+import { createOutboundMailApi, registerOutboundMailIpc } from './features/outbound-mail/ipc'
 import type { AppLifecycle } from './features/ports'
 import { createAppGit } from './services/app-git'
 import { createWorkingFolders, withoutWorkingFolders } from './services/working-folders'
@@ -131,7 +132,11 @@ import type { ChatTurns } from './chat-turns'
 import { registerSlackIpc } from './features/slack/ipc'
 import { registerCloudRunnerIpc } from './features/cloud-runner/ipc'
 import { registerThreadsIpc } from './features/threads/ipc'
-import { registerPluginBridgeIpc } from './features/plugins/bridge-ipc'
+import { createPluginBridgeApi, registerPluginBridgeIpc } from './features/plugins/bridge-ipc'
+import { fieldsOfRecordAnswer } from '../shared/screen-events'
+import { createPluginRuns } from './features/plugin-steps/runs'
+import { createPluginDocuments } from './features/plugins/documents'
+import { createParagraphRewrites, registerParagraphRewritesIpc } from './features/plugins/paragraph-rewrites'
 import { createPluginFileServer } from './features/plugins/protocol'
 import { registerPluginScreensIpc } from './features/plugins/screens'
 import { servePluginFiles } from './electron-adapter'
@@ -187,13 +192,14 @@ import { removeLeftoverBrowserPartitions } from './features/browser/leftovers'
 import { isMainFrameSender, registerBrowserIpc } from './features/browser/ipc'
 import { bundledAssetHosts, bundledLoginHelpers, wireBrowserPlans } from './features/browser/wire'
 import { developerAssetHostsOn } from '../shared/browser-operation'
-import { createRegisteredPcSwitch, createThisPcSwitch } from './features/browser/ai-switch'
+import { createFreshBeforeTurn, createRegisteredPcSwitch } from './features/browser/ai-switch'
 import { createBrowserDevice, createBrowserDeviceKey } from './features/browser/device'
 import { registerBrowserDeviceIpc } from './features/browser/device-ipc'
-import { createBrowserRecordings, createBrowserRecordingsHttp } from './features/browser/recording'
+import { createBrowserRecordings, createBrowserRecordingsHttp, type BrowserRecordingSettled } from './features/browser/recording'
 import { createBrowserSkillDraftsHttp } from './features/browser/skill-drafts'
 import { registerBrowserRecordingIpc } from './features/browser/recording-ipc'
-import { BROWSER_AI_OPT_IN_FILE } from '../shared/browser-ai'
+import { createCompanySkill, registerCompanySkillIpc } from './features/browser/show/company-skill'
+import { createShowExample, registerShowExampleIpc } from './features/browser/show/example'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
 import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
@@ -202,14 +208,17 @@ import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { wireBrowserWork } from './features/browser/work'
+import { createRunAttachments } from './features/browser/attach-files'
+import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
 import { readBrowserSkillSteps } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
+import { createBrowserBlockedHttp } from './features/browser/blocked-api'
 import { createBrowserRunRecords } from './features/browser/run-records'
 import { browserOperatorOf } from './agents/registry'
 import { browserAiStopped } from '../../shared/core/browser-operation'
 import { createProcedureReader } from './features/ai-turns/procedures'
-import { createPersonStepBinder, registerPluginStepsIpc } from './features/plugin-steps/ipc'
+import { createMadeFilesReader, createPersonStepBinder, registerPluginStepsIpc } from './features/plugin-steps/ipc'
 import { createStepWriteAreas } from './features/plugin-steps/write-areas'
 import { registerAppCommandsIpc } from './features/app-commands/ipc'
 import { createStartupTimeline } from './services/startup-timeline'
@@ -695,7 +704,7 @@ registerWorksIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // 「毎週同じ時間にやりましょうか？」 (features/jobs/repeat-asks): this PC's count of the Skills a member's AI used, never sent anywhere.
 const jobRepeatAsks = createJobRepeatAsks({ file: () => path.join(userDataDir(), 'job-repeat-asks.json'), userId: session.userId, home: os.homedir(), log: safeLog })
 registerJobRepeatAsksIpc(ipc, jobRepeatAsks)
-// Settings → 「定期の仕事」 (features/jobs): the jobs the member is responsible for, with the session.
+// Settings → 「自動の仕事」 (features/jobs): the jobs the member is responsible for, with the session.
 registerJobsIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,
   // A job's deliverable place outside (jobs.md): Google's kind is a Drive folder the member picks in Google Picker.
@@ -781,9 +790,14 @@ const aiTurnClaims = createAiTurnClaims({
   // Another PC (or a person) moved the record on: read the notices again rather than in 10 minutes.
   recordMovedOn: companyId => minutes.recheck(companyId),
   readProcedure: readPluginProcedure,
-  // 定期の仕事 on this PC (jobs.md "The app's runner"): a shelf Skill's pinned version, checked; new files of a
+  // 自動の仕事 on this PC (jobs.md "The app's runner"): a shelf Skill's pinned version, checked; new files of a
   // place (a working folder by time, the shared folder by git's history); its AI stopped before the time runs out.
   jobs: {
+    // A held run keeps the PC from sleeping (the display may still sleep); its release is the runner's, once.
+    keepAwake: () => {
+      const id = powerSaveBlocker.start('prevent-app-suspension')
+      return () => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id) }
+    },
     readShelfSkill: async (companyId, item, skill, version) => {
       const got = await shelfClient.content(companyId, { id: item, kind: 'skill', name: skill, department: null, version })
       const file = got.ok ? got.files.find(f => f.path === 'SKILL.md') : undefined
@@ -862,10 +876,6 @@ registerThreadsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // A plugin's screen (plugin-frame.md): acb-plugin:// from the verified packages only, and its bridge.
 const pluginFiles = createPluginFileServer({ packages: { keptPackage: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) } })
 servePluginFiles(pluginFiles, appSessionExitsClosed)
-registerPluginBridgeIpc(ipc, {
-  baseUrl: getServerApiUrl, cookies: session.cookies, isMainWindow: senderId => mainWindowHost.isWindow(senderId),
-  keeps: (id, version, companyId) => agentControl.pluginPackages.keptPackage(id, version, companyId) !== null,
-})
 // The four slots' screens (A6): only verified packages the company lists now.
 registerPluginScreensIpc(ipc, {
   listed: async companyId => (agentControl.policy.get(companyId) ?? await agentControl.policy.refresh(companyId, { timeoutMs: 5_000 }))?.plugins ?? null,
@@ -1128,13 +1138,70 @@ registerPluginStepsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies
 // Where a step's run or consultation may write: its deliverable folder (plugin-steps.md).
 const stepWriteAreas = createStepWriteAreas({ baseUrl: getServerApiUrl, cookies: session.cookies, automatic: conversationId => aiTurnClaims.pluginStepWriteArea(conversationId) })
 const bindPersonStep = createPersonStepBinder({ baseUrl: getServerApiUrl, cookies: session.cookies })
+// A plugin screen's bridge (features/plugins/bridge-ipc.ts), and its runs (features/plugin-steps/runs.ts): the person's
+// step, started from the screen as their own consultation behind the shown one; the screen follows its AI and answers it.
+const pluginBridgeDeps = {
+  baseUrl: getServerApiUrl, cookies: session.cookies, isMainWindow: (senderId: number) => mainWindowHost.isWindow(senderId),
+  keeps: (id: string, version: string, companyId: string) => agentControl.pluginPackages.keptPackage(id, version, companyId) !== null,
+}
+const runMails = createOutboundMailApi({ baseUrl: getServerApiUrl, cookies: session.cookies, timeoutMs: 15_000 })
+const pluginRuns = createPluginRuns({
+  door: createPluginBridgeApi(pluginBridgeDeps).relay,
+  // A package's procedure (a company Skill's needs the company folder, which a screen does not hand: not found).
+  readProcedure: (companyId, pin, file) => readPluginProcedure(companyId, pin, file, null),
+  bind: async (companyId, conversationId, step) => {
+    const bound = await bindPersonStep(companyId, conversationId, step)
+    stepWriteAreas.forget(companyId, conversationId)
+    return bound
+  },
+  hidden: hiddenStarts,
+  stopTurn: conversationId => { chatTurns?.abort(info => info.appSessionId === conversationId, 'run-stopped') },
+  answerChoices: (conversationId, answers) => agentInteractions.answerChoices(conversationId, answers),
+  account: () => { const userId = session.userId(); return userId ? { userId, generation: session.generation() } : null },
+  // A run's mail draft, read with the person's session as the inbox's card reads it: its state closes the run's confirm.
+  mailState: async (companyId, draftId) => {
+    const r = await runMails.get(companyId, draftId)
+    if (r.success) return r.draft ? r.draft.state : null
+    // Not the person's to read any more (deleted, or out of their reach): the confirm closes as stale. Offline: unknown.
+    return r.code === 'MAIL_NOT_FOUND' ? 'gone' : null
+  },
+})
+// A screen's `documents.read` (係 C3): the company's own checkout on this PC — the one registered folder whose private
+// scopes' record names the company (exactly one; none, or a working folder without that record: not read).
+const companyRootOf = (companyId: string): string | null => {
+  const roots = [...allowedRoots].filter(r => readPrivateScopesCache(r)?.companyId === companyId)
+  return roots.length === 1 ? roots[0] : null
+}
+const pluginDocuments = createPluginDocuments({
+  door: createPluginBridgeApi(pluginBridgeDeps).relay,
+  rootOf: companyRootOf,
+})
+// 「段落の書き換え案」: the consultation's AI proposes a paragraph of what a step made; the member's press on the card rewrites it.
+const paragraphRewrites = createParagraphRewrites({
+  madeFiles: createMadeFilesReader({ baseUrl: getServerApiUrl, cookies: session.cookies }),
+  rootOf: companyRootOf,
+  paths: allowedRoots,
+  memberId: () => session.userId(),
+})
+registerParagraphRewritesIpc(ipc, paragraphRewrites)
+registerPluginBridgeIpc(ipc, {
+  ...pluginBridgeDeps,
+  runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args),
+  documents: (companyId, plugin, args) => pluginDocuments.read(companyId, plugin, args),
+})
+// The same bridge, for main's own question about a plugin screen's reads (the chat server's screen marks).
+const screenPluginBridge = createPluginBridgeApi({ ...pluginBridgeDeps, timeoutMs: 5_000 })
 // 「ブラウザ操作」 (agent-browser.md "The app's window"): the member opens a site the company allowed in a
 // window of its own and logs in there; the AI is not connected yet. Only a valid policy answer opens anything.
 // Its login lives in memory, or is kept on this PC only next to enclosed AI turns (agent-browser.md "Keeping a login on
 // disk"): any other browser session an earlier build kept on disk goes first; kept ones are judged from the policy.
 removeLeftoverBrowserPartitions(userDataDir())
 const lstep = lstepConnector()
-const browserShell = createBrowserWindowShell()
+// A write run's stand-ins (design 「ブラウザの添付」 12-23): main's own folder, emptied at start (a run cut by a crash
+// leaves none behind); the window puts nothing but a stand-in from here into a page.
+const browserStandInRoot = () => path.join(userDataDir(), 'browser-attach')
+try { fs.rmSync(browserStandInRoot(), { recursive: true, force: true }) } catch { /* emptied at the next start */ }
+const browserShell = createBrowserWindowShell({ standInRoot: browserStandInRoot })
 const browserPartitionsDir = () => path.join(userDataDir(), 'Partitions')
 const keptLogins = createKeptLogins({
   partitionsDir: browserPartitionsDir,
@@ -1156,6 +1223,8 @@ const browser = createBrowserController({
   developerAssetHosts: developerAssetHostsOn({ packaged: app.isPackaged }, process.env),
   userId: session.userId,
   onChanged: companyId => appWindow.send('browser:changed', { companyId }),
+  // What a window refused that the company's 「詳しい設定」 could add, for an owner / admin to decide (never added by itself).
+  reportBlocked: createBrowserBlockedHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }),
 })
 agentControl.policy.onPolicy((companyId, policy) => browser.policyAnswered(companyId, policy))
 agentControl.policy.onRefreshFailed((companyId, detail) => browser.policyFailed(companyId, detail))
@@ -1174,22 +1243,40 @@ const browserDeviceKey = createBrowserDeviceKey({ box: secretBox, dir: userDataD
 const browserDevice = createBrowserDevice({ key: browserDeviceKey, baseUrl: getServerApiUrl, cookies: session.cookies, userId: session.userId, computerName: () => os.hostname() })
 registerBrowserDeviceIpc(ipc, { device: browserDevice, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 agentControl.policy.onPolicy(companyId => browserDevice.refresh(companyId))
-// On when this PC is registered and enabled — or, during the transition (D5 removes it), this PC's hand-placed opt-in.
-const browserAiSwitch = createRegisteredPcSwitch({
-  optIn: createThisPcSwitch({ file: () => path.join(userDataDir(), BROWSER_AI_OPT_IN_FILE), server: getServerApiUrl, userId: session.userId }),
-  registered: () => browserDevice.enabledHere(),
-})
+// On only while this PC is registered and enabled for the signed-in member (D5: nothing on this PC turns it on by itself).
+const browserAiSwitch = createRegisteredPcSwitch({ registered: () => browserDevice.enabledHere() })
 // 「記録する」 (agent-browser.md "Recording"): the member records the work once in the site's window and sends it to the
 // company. In main's memory only; it needs this PC allowed (the switch above) and the site in the policy; this PC's key
 // goes only on the send.
+// Where a recording's end goes: the consultation's waiting 「やって見せてください」, bound once it is built (just below).
+let recordingSettled: (companyId: string, outcome: BrowserRecordingSettled) => void = () => {}
 const browserRecordings = createBrowserRecordings({
   windows: browser,
   userId: session.userId,
   mayRecord: browserAiSwitch,
   api: createBrowserRecordingsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
   changed: companyId => appWindow.send('browser:changed', { companyId }),
+  settled: (companyId, outcome) => recordingSettled(companyId, outcome),
 })
 registerBrowserRecordingIpc(ipc, { recordings: browserRecordings, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
+// 「手順ができました」 → ［会社で使えるようにする］ (features/browser/show): the AI draws the card, the person presses it from any
+// window showing a consultation of that company; the member's session only.
+const browserSkillDraftsHttp = createBrowserSkillDraftsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies })
+const companySkill = createCompanySkill({
+  baseUrl: getServerApiUrl, cookies: session.cookies, draft: (companyId, draftId) => browserSkillDraftsHttp.get(companyId, draftId),
+  newId: () => randomUUID(), now: () => new Date().toISOString(),
+})
+registerCompanySkillIpc(ipc, { companySkill, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) })
+// 「やって見せてください」 (features/browser/show): the AI draws the card and waits; the person shows the work in the site's
+// window and sends it from the card; the recording is the one Settings shows (one per member and company).
+const showExample = createShowExample({
+  readiness: (companyId, host) => browserDevice.readinessAnswer(companyId, host),
+  askAdmins: (companyId, host) => browserDevice.askAdmins(companyId, host),
+  sites: companyId => browser.sites(companyId).sites.map(s => s.host), recordings: browserRecordings,
+  newId: () => randomUUID(), now: () => new Date().toISOString(),
+})
+recordingSettled = (companyId, outcome) => showExample.settled(companyId, outcome)
+registerShowExampleIpc(ipc, { showExample, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) })
 const browserPlans = wireBrowserPlans(ipc, {
   aiSwitch: browserAiSwitch,
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
@@ -1235,6 +1322,7 @@ const browserBrowses = wireBrowserBrowse({
 // Its write task on a registered domain (agent-browser.md "Writes within frames, in the app", step ⑤b): the chat's
 // `browser_work`, the server's frames run (a company Skill's approved declaration, or the plan the member approves on the
 // card), the operator in the member's window with every page write held and sent once. The card through the write card's IPC.
+const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
 const browserWorks = wireBrowserWork({
   aiSwitch: browserAiSwitch,
   userId: session.userId,
@@ -1253,6 +1341,19 @@ const browserWorks = wireBrowserWork({
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
+  // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
+  onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
+  // The files a write run sends: read from the company folder, how many may read a private folder's file from the server.
+  attachments: (companyId, companyRoot) => {
+    fs.mkdirSync(browserStandInRoot(), { recursive: true, mode: 0o700 })
+    return createRunAttachments({
+      companyRoot, tempRoot: browserStandInRoot(),
+      readers: async () => {
+        const mine = await browserPrivateFolders.mine(companyId)
+        return mine.success ? mine.folders.map(f => ({ path: f.path, viewerCount: f.viewerCount })) : null
+      },
+    })
+  },
 })
 // Its read-only inspection (agent-browser.md "The inspection in the chat"): the chat's `browser_inspect`, the read runner
 // over the member's own window and the card's IPC — the same switch and context as the plans; the site's map and lines are
@@ -1303,7 +1404,9 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     cancel: (companyId, runId) => browserWorks.cancel(companyId, runId),
     confirm: (companyId, runId, answer) => browserWorks.confirm(companyId, runId, answer),
     allow: (companyId, runId, allow) => browserWorks.allow(companyId, runId, allow),
+    press: (companyId, runId, seq, pressed) => browserWorks.press(companyId, runId, seq, pressed),
     placeOf: (companyId, runId) => browserWorks.placeOf(companyId, runId),
+    waiting: companyId => browserWorks.waiting(companyId),
   },
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.
   stopCards: {
@@ -1579,7 +1682,10 @@ app.whenReady().then(async () => {
       // Which consultation made a file (③), and — for a consultation とまり handed on — its 「作ったもの」 (stage 2b).
       madeFiles: { note: (companyId, conversationId, companyPath) => { madeFiles.note(companyId, conversationId, companyPath); tomariMade.fileMade(companyId, conversationId, companyPath) } },
       driveMade: (companyId, conversationId, put) => tomariMade.cloudMade(companyId, conversationId, put),
+      paragraphRewrites,
       recordMade: (companyId, conversationId, recordId) => tomariMade.recordMade(companyId, conversationId, recordId),
+      cardShown: (conversationId, part) => pluginRuns.cardShown(conversationId, part),
+      aiWriteKeeper: createAiWriteKeeper({ paths: allowedRoots }),
       apiKey: apiKey.read,
       claudeCli,
       // A turn Anthropic refused for its login makes the sign-in card ask to sign in again (and 「AI の番」 wait).
@@ -1599,7 +1705,13 @@ app.whenReady().then(async () => {
       jobRepeatAsks,
       toolApprovals,
       cancelChoicePrompts: appSessionId => agentInteractions.cancelConversation(appSessionId),
-      agentEvents: agentControl.events,
+      // A run's AI's tool calls reach its plugin's screen as fixed words too (features/plugin-steps/runs.ts).
+      agentEvents: {
+        record: event => { agentControl.events.record(event); pluginRuns.toolEvent(event) },
+        turnEnded: () => agentControl.events.turnEnded(),
+        recent: () => agentControl.events.recent(),
+        paths: () => agentControl.events.paths(),
+      },
       agentPolicy: agentControl.policy,
       browserPlans,
       browserInspections,
@@ -1611,9 +1723,11 @@ app.whenReady().then(async () => {
       browserWorks: { available: browserWorks.available, work: input => browserWorks.work(input) },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):
       // the session only, beside `browser_work`.
-      browserSkillDrafts: { available: browserWorks.available, ...createBrowserSkillDraftsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies }) },
+      browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input), askExample: input => showExample.offer(input) },
       browserWrites,
       agentStop: agentControl.stop,
+      // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).
+      browserFreshBeforeTurn: createFreshBeforeTurn({ on: browserAiSwitch, hasKey: () => browserDeviceKey.header() !== null, ask: companyId => browserDevice.view(companyId) }),
       serverUrl: getServerApiUrl,
       brokerTokens,
       drivePicking,
@@ -1622,8 +1736,9 @@ app.whenReady().then(async () => {
       // Where each turn works: a registered root that is this account's folder of the company (features/chat/place.ts).
       companyFolderRefusal: (companyId, folder) => companyRootRefusal(companyRoots, companyId, folder),
       generation: () => session.generation(),
-      requestInteraction: (request, appSessionId, signal) =>
-        requestFromOwner(agentInteractions, webContentsForSession(appSessionId), request, appSessionId, signal),
+      // A run's question is shown on its plugin's screen too (features/plugin-steps/runs.ts); the chat's card is the same one.
+      requestInteraction: (request, appSessionId, signal) => pluginRuns.interaction(request, appSessionId, signal,
+        s => requestFromOwner(agentInteractions, webContentsForSession(appSessionId), request, appSessionId, s)),
       runAppCommand: appCommands.run,
       // A scheduled job's run reports its one やること here (jobs.md).
       jobReport: conversationId => aiTurnClaims.jobReporter(conversationId),
@@ -1646,6 +1761,11 @@ app.whenReady().then(async () => {
     // A business plugin's step run: only its step's tools (plugin-steps.md), from the claim main holds.
     const result = await startChatServer({
       ...serverConfig,
+      // The screen's marks (screen-events.ts): what the screen's plugin reads of a record, asked of the server as that plugin.
+      pluginRecordRead: async (companyId, plugin, recordId) => {
+        const answer = await screenPluginBridge.call(companyId, { id: plugin.pluginId, version: plugin.version }, 'records.get', { recordId })
+        return answer.ok ? fieldsOfRecordAnswer(answer.data, recordId) : null
+      },
       // 「本人の頼み」: a turn's own words only through a mark main issued at the person's press, used once.
       redeemOwnWords: (markIds, target) => ownWordsMarks.redeem(markIds, target),
       pluginStepTools: (conversationId, step) => aiTurnClaims.pluginStepTools(conversationId, step) ?? aiTurnClaims.jobTools(conversationId, step)
@@ -1664,6 +1784,7 @@ app.whenReady().then(async () => {
       },
       // A turn of とまり ended: its groups' 「全部終わった」 lines that are due now go in (stage 1).
       turnEnded: conversationId => {
+        pluginRuns.turnEnded(conversationId)
         const companyId = tomariSession.companyOf(conversationId)
         const handle = companyId ? tomariStore.forSignedIn(companyId) : null
         if (handle) tomariHandoffs.groupsDue(handle)

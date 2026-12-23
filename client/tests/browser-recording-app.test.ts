@@ -15,13 +15,14 @@ import { browserRecordingProblem } from '../../shared/core/browser-recording'
 const CO = 'co-1'
 const HOST = 'shop.example.test'
 
-function world(opts: { startOk?: boolean; mayRecord?: boolean; sites?: string[] } = {}) {
+function world(opts: { startOk?: boolean; mayRecord?: boolean; sites?: string[]; signingIn?: boolean } = {}) {
   let observer: BrowserRecordingObserver | null = null
   let stopped = 0
   const surface: BrowserRecordSurface = {
     async start(o) { if (opts.startOk === false) return false; observer = o; return true },
     async stop() { stopped++; observer = null },
     active: () => observer !== null,
+    signingIn: () => opts.signingIn === true,
   }
   const sent: Array<{ companyId: string; body: unknown }> = []
   let answer: 'ok' | 'refused' | 'none' = 'ok'
@@ -48,7 +49,7 @@ function world(opts: { startOk?: boolean; mayRecord?: boolean; sites?: string[] 
   const typed = (value: string) => observe({ kind: 'action', payload: JSON.stringify({ type: 'change', inputType: 'text', label: '受付終了日', name: 'end_date', value }) })
   return {
     recordings, sent, changed, observe, typed,
-    end: (reason: 'closed' | 'lost') => observer?.ended(reason),
+    end: (reason: 'closed' | 'lost' | 'sign-in') => observer?.ended(reason),
     answer: (a: typeof answer) => { answer = a },
     okWith: (a: BrowserRecordingSendAnswer) => { okAnswer = a },
     signOut: () => { user = null },
@@ -143,16 +144,16 @@ test('the send\'s answer says whether a Skill draft was made (agent-browser.md "
     baseUrl: () => 'https://acb.example.test', cookies: () => ['s=1'], deviceKey: () => 'v1.key',
     fetch: (async () => new Response(JSON.stringify({ success: true, data }), { status: 201 })) as typeof fetch,
   }).send(CO, { domain: HOST, content })
-  assert.deepEqual(await answerOf({ id: 'br_1', draftId: `bd_${'a'.repeat(32)}`, draftNote: 'できました' }), { kind: 'ok', draft: { made: true, note: 'できました' } })
-  assert.deepEqual(await answerOf({ id: 'br_1', draftId: null, draftNote: 'なし' }), { kind: 'ok', draft: { made: false, note: 'なし' } })
-  assert.deepEqual(await answerOf({ id: 'br_1', draftId: null, draftNote: 'x'.repeat(201) }), { kind: 'ok', draft: { made: false, note: null } })
+  assert.deepEqual(await answerOf({ id: 'br_1', draftId: `bd_${'a'.repeat(32)}`, draftNote: 'できました' }), { kind: 'ok', draft: { made: true, note: 'できました', draftId: `bd_${'a'.repeat(32)}` } })
+  assert.deepEqual(await answerOf({ id: 'br_1', draftId: null, draftNote: 'なし' }), { kind: 'ok', draft: { made: false, note: 'なし', draftId: null } })
+  assert.deepEqual(await answerOf({ id: 'br_1', draftId: null, draftNote: 'x'.repeat(201) }), { kind: 'ok', draft: { made: false, note: null, draftId: null } })
   assert.deepEqual(await answerOf({ id: 'br_1' }), { kind: 'ok', draft: null })
 
   const cases: Array<[BrowserRecordingSendAnswer, string]> = [
-    [{ kind: 'ok', draft: { made: true, note: 'x' } }, W.sentWithDraft],
+    [{ kind: 'ok', draft: { made: true, note: 'x', draftId: `bd_${'a'.repeat(32)}` } }, W.sentWithDraft],
     // No draft: the admins' path is still said, then why (review of #889).
-    [{ kind: 'ok', draft: { made: false, note: '下書きは作りませんでした（…）' } }, '記録を送りました。管理者に「記録を送りました」と伝えてください。下書きは作りませんでした（…）'],
-    [{ kind: 'ok', draft: { made: false, note: null } }, W.sent],
+    [{ kind: 'ok', draft: { made: false, note: '下書きは作りませんでした（…）', draftId: null } }, '記録を送りました。管理者に「記録を送りました」と伝えてください。下書きは作りませんでした（…）'],
+    [{ kind: 'ok', draft: { made: false, note: null, draftId: null } }, W.sent],
     [{ kind: 'ok', draft: null }, W.sent],
   ]
   for (const [answer, said] of cases) {
@@ -207,4 +208,17 @@ test('the review screen says names may appear and how to hide them; a word is hi
   const sent = JSON.stringify(w.sent[0].body)
   assert.equal(sent.includes('tanaka'), false)
   assert.equal(sent.includes('example-assets'), false)
+})
+
+test('a company account screen (「ログインの時に移る先」): no recording starts there, and one reaching it is discarded with words that say why', async () => {
+  const on = world({ signingIn: true })
+  assert.deepEqual(await on.recordings.start(CO, HOST), { ok: false, message: W.signingIn })
+  assert.equal(on.recordings.view(CO).state, 'none')
+  const w = world()
+  assert.equal((await w.recordings.start(CO, HOST)).ok, true)
+  w.typed('2026-12-03')
+  w.end('sign-in')
+  assert.deepEqual(w.recordings.view(CO), { state: 'none', message: W.signIn, notes: [W.recordNote] })
+  await w.recordings.send(CO)
+  assert.deepEqual(w.sent, [])
 })

@@ -1,4 +1,4 @@
-// Settings → 「定期の仕事」 → 「外から届いた仕事」 (server outside-works.md "The responsible member's PC"): the works an outside
+// Settings → 「自動の仕事」 → 「外から届いた仕事」 (server outside-works.md "The responsible member's PC"): the works an outside
 // event started for the member, with the server's words for each state. One that stopped or waits for a person offers
 // 「片付け」 after the member looked at the outside side. Loaded only when the section opens (lazy: the startup bundle).
 // Also under the new 受け箱's 決めること (`inMotionOnly`, usability memo 67): only the works still moving or waiting for

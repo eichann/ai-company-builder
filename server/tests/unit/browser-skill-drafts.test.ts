@@ -14,6 +14,7 @@
  * compare-and-set on the version; 10 drafts per person; 30 days after the last change.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
+import { BROWSER_SKILL_STEPS_LIMITS } from '../../../shared/core/browser-skill-steps'
 import Database from 'better-sqlite3'
 import { randomBytes } from 'crypto'
 import { initDatabase } from '../../src/db'
@@ -115,7 +116,7 @@ function build(makeOnSend?: BrowserSkillDraftService['makeOnSend']) {
   const memberships = sqliteMembershipRepository(conn)
   const transactions = sqliteTransactions(conn)
   dev = createBrowserDeviceService({ companyData: data, transactions, clock, ids, tokenDigest: sha256TokenDigest, accounts: { byIds: () => new Map() } })
-  const grants = createBrowserSiteGrants({ companyData: data, clock, memberships, browserPolicy: () => policy })
+  const grants = createBrowserSiteGrants({ companyData: data, transactions: sqliteTransactions(conn), clock, memberships, browserPolicy: () => policy })
   drafts = createBrowserSkillDraftService({ companyData: data, clock, ids, memberships, transactions })
   recordings = createBrowserRecordingService({
     companyData: data, clock, ids, memberships, accounts: { byIds: () => new Map() }, siteGrants: grants, devices: dev.gate, transactions,
@@ -368,7 +369,10 @@ describe('changes: the version, the name, the size', () => {
       expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, name })), name).toBe('BROWSER_SKILL_DRAFT_BAD_NAME')
     }
     expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, steps: 'あ'.repeat(11_000) }))).toBe('BROWSER_SKILL_DRAFT_TOO_LARGE')
-    expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, steps: 'x'.repeat(32 * 1024) }))).toBe('ok')
+    // Never longer than the operator is handed (browserSkillStepsText): a draft that could never run is refused when saved.
+    const most = BROWSER_SKILL_STEPS_LIMITS.chars - '# SKILL.md\n'.length
+    expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, steps: 'x'.repeat(most + 1) }))).toBe('BROWSER_SKILL_DRAFT_TOO_LARGE')
+    expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, steps: 'x'.repeat(most) }))).toBe('ok')
     expect(code(drafts.save(alice, e.id, { expectedVersion: 'sha256:x' }))).toBe('BROWSER_SKILL_DRAFT_BAD')
     expect(code(drafts.save(alice, e.id, { expectedVersion: e.version, other: 1 }))).toBe('BROWSER_SKILL_DRAFT_BAD')
     expect(code(drafts.save(alice, e.id, { expectedVersion: value(drafts.get(alice, e.id)).version }))).toBe('BROWSER_SKILL_DRAFT_BAD')
@@ -415,5 +419,29 @@ describe('30 days after the last change (D5)', () => {
     expect(value(drafts.remove(alice, d.id))).toEqual({ deleted: true })
     expect(code(drafts.get(alice, d.id))).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
     expect(conn.prepare('SELECT COUNT(*) AS n FROM browser_skill_drafts').get()).toEqual({ n: 0 })
+  })
+})
+
+describe('read for a 送らない試し (forTrial, design 12-23 §2): the author\'s own draft at exactly the version tried', () => {
+  it('the author reads its declaration, steps and the pages they opened; anyone else, a changed version or a gone draft is refused', () => {
+    const d = draftOf(alice)
+    const read = value(drafts.forTrial(alice, d.id, d.version))
+    expect(read).toMatchObject({ id: d.id, version: d.version, steps: d.steps, pages: ['/orders/new'] })
+    expect(read.declaration.domain).toBe(DOMAIN)
+    // Nobody else's draft is ever tried: the same not-found as none, for another member, an owner, an admin, another company.
+    for (const m of [bob, owner, admin, otherOwner]) expect(code(drafts.forTrial(m, d.id, d.version)), m.userId).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
+    // A trial is of one version: after a change the old version is refused (the run would try what is no longer there).
+    const saved = value(drafts.save(alice, d.id, { expectedVersion: d.version, steps: '# 手順' }))
+    expect(code(drafts.forTrial(alice, d.id, d.version))).toBe('BROWSER_SKILL_DRAFT_CHANGED')
+    expect(value(drafts.forTrial(alice, d.id, saved.version)).steps).toBe('# 手順')
+    value(drafts.remove(alice, d.id))
+    expect(code(drafts.forTrial(alice, d.id, saved.version))).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
+    expect(code(drafts.forTrial(alice, 'bd_x', saved.version))).toBe('BROWSER_SKILL_DRAFT_BAD')
+  })
+
+  it('a member who left reads nothing of their draft', () => {
+    const d = draftOf(alice)
+    leave(CO, alice.userId)
+    expect(code(drafts.forTrial(alice, d.id, d.version))).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
   })
 })

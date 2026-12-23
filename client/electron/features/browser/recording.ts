@@ -9,7 +9,7 @@
 //   becomes a symbol through a keyed hash whose key is made fresh for this recording (`newDigest`), so symbols of two
 //   recordings have nothing to do with each other and no value is held.
 // - Starting needs what the server will ask when it is sent: the site in the member's current policy (the controller) and
-//   this PC allowed to use 「ブラウザ操作」 (`mayRecord`: an enabled registration, or the owner's opt-in) — the server
+//   this PC allowed to use 「ブラウザ操作」 (`mayRecord`: this PC's enabled registration) — the server
 //   decides again on ［送る］. A recording and the AI's operation never run together: the window's debugger owner refuses
 //   to start one while the other holds it (browser-window.ts).
 // - This PC's key goes only on the send (`X-ACB-Browser-Device`, the server's gate), never on the other calls.
@@ -45,6 +45,10 @@ export const BROWSER_RECORDING_MAIN_WORDS = {
   discarded: '記録を捨てました。',
   closed: 'サイトの窓を閉じたので、記録を捨てました。',
   lost: 'サイトの窓とのつながりが切れたので、記録を捨てました。',
+  /** The window moved to a company account screen while recording (「ログインの時に移る先」). */
+  signIn: 'ログインの画面へ移ったので、記録を捨てました。ログインを済ませてから、もう一度記録してください。',
+  /** Not started: the window is on a company account screen. */
+  signingIn: 'サイトの窓がログインの途中です。ログインを済ませてから、もう一度記録してください。',
   cannotStart: '記録を始められませんでした。AI がこの窓を使っているときは記録できません。もう一度お試しください。',
   empty: '記録する行がなかったので、記録を捨てました。',
   noPc: '記録するには、この PC を使えるようにしてもらう必要があります（下の「この PC」）。',
@@ -58,7 +62,7 @@ const W = BROWSER_RECORDING_MAIN_WORDS
 
 /** The server's answer to a send. */
 export type BrowserRecordingSendAnswer =
-  | { kind: 'ok'; draft: { made: boolean; note: string | null } | null }
+  | { kind: 'ok'; draft: { made: boolean; note: string | null; draftId: string | null } | null }
   | { kind: 'refused'; message: string | null }
   | { kind: 'no-answer' }
 
@@ -93,7 +97,8 @@ export function createBrowserRecordingsHttp(deps: BrowserRecordingsHttpDeps) {
           const data = json?.data as Record<string, unknown> | undefined
           if (!data || !('draftId' in data)) return { kind: 'ok', draft: null }
           const note = typeof data.draftNote === 'string' && data.draftNote.length <= 200 ? data.draftNote : null
-          return { kind: 'ok', draft: { made: typeof data.draftId === 'string', note } }
+          const draftId = typeof data.draftId === 'string' && /^bd_[0-9a-f]{32}$/.test(data.draftId) ? data.draftId : null
+          return { kind: 'ok', draft: { made: draftId !== null, note, draftId } }
         }
         // The server's sentence is plain Japanese for the member; anything else is not shown.
         if (res.status >= 400 && res.status < 500) return { kind: 'refused', message: typeof json?.error === 'string' && json.error.length <= 200 ? json.error : null }
@@ -113,7 +118,7 @@ export interface BrowserRecordingsDeps {
     recordWindow(companyId: string, host: string): BrowserRecordSurface | null
   }
   userId: () => string | null
-  /** This PC may use 「ブラウザ操作」 (an enabled registration, or the owner's opt-in): main composes the switch. */
+  /** This PC may use 「ブラウザ操作」 (this PC's enabled registration): main composes the switch. */
   mayRecord: () => boolean
   api: Pick<BrowserRecordingsHttp, 'send'>
   /** A keyed hash with a fresh random key (one per recording). */
@@ -121,7 +126,15 @@ export interface BrowserRecordingsDeps {
   now?: () => number
   /** The member's recording in this company changed by itself (the window closed): the screen asks again. */
   changed: (companyId: string) => void
+  /**
+   * A recording ended, once: sent (with the member's own draft the server made from it, or null), or dropped without
+   * sending (discarded, the window closed, signed out). The consultation's 「やって見せてください」 waits on it
+   * (features/browser/show/example.ts).
+   */
+  settled?: (companyId: string, outcome: BrowserRecordingSettled) => void
 }
+
+export type BrowserRecordingSettled = { kind: 'sent'; draftId: string | null } | { kind: 'dropped' }
 
 interface Session {
   userId: string
@@ -133,6 +146,8 @@ interface Session {
   content: BrowserRecordingContent | null
   message: string | null
   sending: boolean
+  /** Ended while its send was in flight: settled with what the server answered, once the send returns. */
+  settleAfterSend?: boolean
 }
 
 /** HMAC-SHA256 under 32 random bytes made now: only this recording's symbols come from it. */
@@ -152,8 +167,13 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
     const user = deps.userId()
     return user ? sessions.get(keyOf(user, companyId)) ?? null : null
   }
-  const discard = (s: Session, note: string | null) => {
-    if (sessions.get(keyOf(s.userId, s.companyId)) === s) sessions.delete(keyOf(s.userId, s.companyId))
+  const discard = (s: Session, note: string | null, outcome: BrowserRecordingSettled = { kind: 'dropped' }) => {
+    if (sessions.get(keyOf(s.userId, s.companyId)) === s) {
+      sessions.delete(keyOf(s.userId, s.companyId))
+      // Mid-send the server may already have taken it: the send's return says which (never 「捨てた」 for a sent one).
+      if (s.sending) s.settleAfterSend = true
+      else deps.settled?.(s.companyId, outcome)
+    }
     if (note) notes.set(keyOf(s.userId, s.companyId), note)
     void s.surface?.stop().catch(() => {})
   }
@@ -193,6 +213,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       if (!opened.ok) return { ok: false, message: opened.message }
       const surface = deps.windows.recordWindow(companyId, host)
       if (!surface) return { ok: false, message: W.notAllowed }
+      if (surface.signingIn?.()) return { ok: false, message: W.signingIn }
       notes.delete(keyOf(user, companyId))
       const s: Session = {
         userId: user, companyId, host, phase: 'starting', surface, content: null, message: null, sending: false,
@@ -206,7 +227,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
           ended: reason => {
             // The window closed or the connection was lost while recording: nothing is kept.
             if (s.phase === 'review') return
-            discard(s, reason === 'closed' ? W.closed : W.lost)
+            discard(s, reason === 'closed' ? W.closed : reason === 'sign-in' ? W.signIn : W.lost)
             deps.changed(companyId)
           },
         })
@@ -260,10 +281,17 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       s.sending = true
       s.message = null
       let result: BrowserRecordingSendAnswer
-      try { result = await deps.api.send(companyId, { domain: s.host, content: s.content }) } finally { s.sending = false }
-      if (current(companyId) !== s) return answer(companyId)
+      try { result = await deps.api.send(companyId, { domain: s.host, content: s.content }) } catch { result = { kind: 'no-answer' } } finally { s.sending = false }
+      if (current(companyId) !== s) {
+        if (s.settleAfterSend) {
+          s.settleAfterSend = false
+          deps.settled?.(s.companyId, result.kind === 'ok' ? { kind: 'sent', draftId: result.draft?.draftId ?? null } : { kind: 'dropped' })
+        }
+        return answer(companyId)
+      }
       if (result.kind === 'ok') {
-        discard(s, !result.draft ? W.sent : result.draft.made ? W.sentWithDraft : result.draft.note ? W.sentWithoutDraft(result.draft.note) : W.sent)
+        discard(s, !result.draft ? W.sent : result.draft.made ? W.sentWithDraft : result.draft.note ? W.sentWithoutDraft(result.draft.note) : W.sent,
+          { kind: 'sent', draftId: result.draft?.draftId ?? null })
         return answer(companyId)
       }
       s.message = result.kind === 'refused' && result.message ? W.refused(result.message) : W.sendFailed

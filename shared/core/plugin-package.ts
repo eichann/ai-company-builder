@@ -10,6 +10,7 @@ import {
   type SimilarRule,
 } from './plugin-declaration'
 import { computeProblems } from './plugin-compute-declaration'
+import { sheetsProblems } from './plugin-sheets-declaration'
 import { handedTypes, handsProblems } from './plugin-hands-declaration'
 import { parsePluginManifest } from './plugin-manifest'
 import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
@@ -90,6 +91,9 @@ export function validatePluginPackage(input: {
       for (const w of t.createWho ?? []) {
         if (roleOfWho(w) !== null && !declaredRole(manifest, w)) errors.push(`型「${tname}」の create_who「${w}」は、このプラグインの roles にない役割です`)
       }
+      for (const a of t.audience ?? []) {
+        if (a.type === 'role' && !declaredRole(manifest, `role:${a.id}`)) errors.push(`型「${tname}」の audience の役割「${a.id}」は、このプラグインの roles にない役割です`)
+      }
       for (const [rname, r] of Object.entries(t.rules ?? {})) {
         if (r.okBy?.startsWith('role:') && !declaredRole(manifest, r.okBy)) errors.push(`型「${tname}」の決まり「${rname}」の ok_by「${r.okBy}」は、このプラグインの roles にない役割です`)
       }
@@ -98,6 +102,7 @@ export function validatePluginPackage(input: {
     // The types a 業務の関数 reads are those handed to the screens (every type of the plugin when `hands.bridge` is not written).
     const bridgeTypes = manifest.hands?.bridge !== undefined ? new Set(handedTypes(manifest, 'bridge').keys()) : null
     errors.push(...computeProblems(manifest.compute, manifest.ui?.bridge ?? null, manifest.types, bridgeTypes, input.functions ?? {}))
+    errors.push(...sheetsProblems(manifest.sheets, owned))
     if (input.mapping != null) errors.push(...mappingMoneyProblems(manifest, owned, input.mapping))
   }
   return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned, ...(Object.keys(input.functions ?? {}).length > 0 ? { functions: { ...input.functions } } : {}) } }
@@ -168,7 +173,7 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
   }
   const named = new Set<string>()
   for (const [name, step] of Object.entries(manifest.steps)) {
-    point(`手順「${name}」`, step.for)
+    if (step.for) point(`手順「${name}」`, step.for)
     for (const a of step.actions ?? []) {
       const [type, action] = a.split('.')
       const t = typeOf(type)

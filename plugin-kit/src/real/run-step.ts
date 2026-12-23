@@ -96,7 +96,8 @@ export async function runStep(o: RunStepOptions): Promise<boolean> {
   const notSeen = meetingsNotSeen(loadFixture(o.fixturePath).data, o.record)
   if (notSeen.length) throw new Error(notSeen.join('\n'))
 
-  const w = await startRealWorld({ pluginDir: o.pluginDir, fixturePath: o.fixturePath })
+  // The practice Google stays: a mail's recipients are the meeting's guests, read from the calendar when they are asked for.
+  const w = await startRealWorld({ pluginDir: o.pluginDir, fixturePath: o.fixturePath, keepGoogle: true })
   try {
     if (!w.recordIds[o.record]) throw new Error(`記録「${o.record}」は見本にありません。ある記録: ${Object.keys(w.recordIds).join('、')}`)
     const api = `/api/companies/${w.companyId}`
@@ -142,6 +143,7 @@ export async function runStep(o: RunStepOptions): Promise<boolean> {
     const before = await factsOf(w, types, [])
     const writes = await writesOut(w)
     const calls: string[] = []
+    const drafts = new Set<string>()
     const door = await openToolDoor(tools, async (name, input) => {
       const t = tools.find(x => x.name === name)
       const refused = t ? inputProblem(t, input) : 'この道具はこの手順にはありません'
@@ -150,6 +152,8 @@ export async function runStep(o: RunStepOptions): Promise<boolean> {
       const { method, path, body } = t.request(input as Record<string, unknown>)
       const r = await send(method, path, body)
       const failed = r.status >= 400
+      const drafted = (r.data as { draft?: { id?: unknown } } | null)?.draft?.id
+      if (!failed && method !== 'GET' && typeof drafted === 'string') drafts.add(drafted)
       calls.push(`${failed ? '✗' : '○'} ${asked}${failed ? `\n        → HTTP ${r.status} ${r.code ?? ''} ${r.error ?? ''}` : ''}`)
       return { text: failed ? `${r.error ?? '断られました'}${r.code ? `（${r.code}）` : ''}` : cut(JSON.stringify(r.data), MAX_ANSWER), failed }
     })
@@ -169,6 +173,11 @@ export async function runStep(o: RunStepOptions): Promise<boolean> {
     say('note', [`使った道具 ${calls.length} 回（○ 通った / ✗ 断られた）`, ...calls.map(c => `    ${c}`)].join('\n'))
     const changed = changedRecords(before, await factsOf(w, types, []))
     say('note', [`変わった記録${changed.length ? '' : ': なし'}`, ...changed.map(c => `    ${cut(c, 500)}`)].join('\n'))
+    for (const id of drafts) {
+      const { draft } = must(await me('GET', `${api}/outbound/${id}`), 'メールの下書き') as { draft: { to: Array<{ email: string }>; cc: Array<{ email: string }>; subject: string; body: string | null } }
+      const to = (list: Array<{ email: string }>) => list.map(r => r.email).join('、') || 'なし'
+      say('note', ['AI が用意したメールの下書き（送っていません。よし悪しは人が読んで決めます）', `    宛先: ${to(draft.to)} / CC: ${to(draft.cc)}`, `    件名: ${draft.subject}`, ...(draft.body ?? '').split('\n').map(l => `    | ${l}`)].join('\n'))
+    }
     if (answer.said) say('note', ['AI の最後の答え（よし悪しは人が読んで決めます）', ...answer.said.split('\n').map(l => `    | ${l}`)].join('\n'))
 
     say('head', '機械で見られる事実')

@@ -11,12 +11,12 @@
  * plugin's operations the step declares, and the connector roles it declares).
  */
 import { AI_TURN_START_LINE } from '../automatic-start'
-import { PLUGIN_ID_RE } from '../../../shared/core/plugin-declaration'
 import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
 import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
 import { ONTOLOGY_NAME_RE as STEP_NAME_RE } from '../../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { automaticStepCeiling, stepRunMayWrite, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
+import { pluginRunStepName } from '../../../shared/core/plugin-run-step-name'
 import { parseProcedurePin } from '../../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../../shared/core/plugin-declaration'
 import type { PluginStepOnRecord } from '../../../shared/types/plugins'
@@ -25,12 +25,11 @@ import type { AiTurnCandidate } from './types'
 export { parseProcedurePin }
 export type { PluginStepOnRecord, PluginStepProcedurePin }
 
-/** `<pluginId>__<step>`: a plugin id has no `_`, a step name no `-`; at most 40 characters (the server's run step). */
+/** `<pluginId>__<step>`: a plugin id has no `_`, a step name no `-`; at most `AI_RUN_STEP_MAX` characters (`pluginRunStepName`, the core's one copy). */
 export type PluginRunStep = `${string}__${string}`
 
 export function pluginRunStep(pluginId: string, step: string): PluginRunStep | null {
-  const name = `${pluginId}__${step}`
-  return PLUGIN_ID_RE.test(pluginId) && STEP_NAME_RE.test(step) && name.length <= 40 ? name as PluginRunStep : null
+  return pluginRunStepName(pluginId, step) as PluginRunStep | null
 }
 
 export function isPluginRunStep(value: unknown): value is PluginRunStep {
@@ -312,4 +311,15 @@ export function pluginStepPersonMessage(input: { label: string; recordId: string
     input.procedure.trim(),
     '-----',
   ].join('\n')
+}
+
+/**
+ * What a business plugin step's consultation is told about sites, every turn (trial 12/23, hole 18). The guard is the
+ * agent's launch (only the app's MCP servers, `appMcpOnly`); this says what to do instead, so the AI stops with the
+ * person's next action rather than looking for another way in.
+ */
+export function pluginStepSiteInstruction(acbBrowser: boolean): string {
+  return acbBrowser
+    ? '\n\nこの手順でサイトを開いたり入力したりするときは、ACB のブラウザ操作の道具（acb_browser）だけを使ってください。ほかの方法（コマンドでブラウザを動かす、など）でサイトを開かないでください。'
+    : '\n\nこの相談では、ACB のブラウザ操作の道具が使えません（この PC がブラウザ操作に使えるようになっていない、など）。手順の中でサイトを開いたり入力したりする所まで来たら、ほかの方法（コマンドでブラウザを動かす、など）でサイトを開かず、そこで止めてください。そして「設定の「ブラウザ操作」の「この PC」を確かめてください。使えるようになったら、もう一度この手順を始めてください」とユーザーに伝えてください。サイトを使わない所は、そのまま進めてかまいません。'
 }

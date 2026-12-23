@@ -118,7 +118,8 @@ test('A3: the list and the claim name the kind `event` and the check `source_rec
   const server = fakeServer()
   const { claims } = claimsFor(server)
   const turns = await claims.jobTurns(COMPANY)
-  assert.equal(server.calls.find(c => c.path === '/me/job-turns')?.query, '?kinds=time,event')
+  // A timed plugin step's check too (this app reads its text from the packages it keeps).
+  assert.equal(server.calls.find(c => c.path === '/me/job-turns')?.query, '?kinds=time,event&checks=plugin_step,plugin_step_event')
   assert.deepEqual(turns.map(t => [t.occurrenceId, t.kind, t.source?.recordId]), [[OCC, 'event', SOURCE]])
   const r = await claims.claim(COMPANY, OCC, 1, 'conv-event-0001')
   assert.ok(r.claimed)

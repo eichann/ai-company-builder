@@ -68,6 +68,8 @@ function company(id: string) {
 
 /** The meetings' poll the clock runs (minutes.md), when a test sets one. */
 let meetingsPoll: ((companyId: string) => Promise<number>) | null = null
+/** The companies whose spreadsheet copies the clock swept (services/sheet-copies.ts), when a test sets it. */
+let sheetsSwept: string[] | null = null
 
 function wire(limits?: { moves: number; notices: number }) {
   const shared = {
@@ -107,6 +109,7 @@ function wire(limits?: { moves: number; notices: number }) {
     log: () => {},
     ...(limits ? { limits } : {}),
     ...(meetingsPoll ? { pollMeetings: meetingsPoll } : {}),
+    ...(sheetsSwept ? { sheetSweep: (co: string) => { sheetsSwept!.push(co) } } : {}),
   })
 }
 
@@ -133,6 +136,18 @@ beforeEach(() => {
   wire()
   company('a')
   company('b')
+})
+
+describe('the server clock: the company spreadsheets', () => {
+  it('sweeps every company\'s copies, records on or off (a row left in a tab must not wait for records to be on)', async () => {
+    sheetsSwept = []
+    try {
+      source.forCompany('b').records.setEnabled(false, 'u-owner', TS)
+      wire()
+      await clock.runOnce()
+      expect(sheetsSwept).toEqual(['a', 'b'])
+    } finally { sheetsSwept = null }
+  })
 })
 
 describe('the server clock: a wait that is over', () => {

@@ -79,6 +79,12 @@ export interface ServerClockDeps {
   securitySweep?: (companyId: string) => Promise<number>
   /** Google Drive's retention (google-drive.md): expired overwrite contents and old reads removed. Runs whether records are on or not. */
   driveSweep?: (companyId: string) => void
+  /**
+   * The company spreadsheets' copies (services/sheet-copies.ts `sweep`): rows of records that went away or no longer go
+   * to every member are emptied. Started, not awaited (its outside calls never hold the clock up); runs whether records
+   * are on or not.
+   */
+  sheetSweep?: (companyId: string) => void
   /** Sends a stopped process left `sending` → `unknown` (outbound-mail.md "A send left half-done"): the number settled. */
   interruptedSends?: (companyId: string) => number
   /**
@@ -97,6 +103,8 @@ export interface ServerClockDeps {
   expireBrowserRecordings?: (companyId: string) => number
   /** Skill drafts past their 30 days (agent-browser.md "A Skill's draft from a recording"). */
   expireBrowserSkillDrafts?: (companyId: string) => number
+  /** Declined / replaced 「会社で使えるようにする」 requests 30 days after: their copied texts emptied (services/browser-skill-requests.ts). */
+  clearBrowserSkillRequests?: (companyId: string) => number
   /** Received webhook events past their retention (webhooks.md): the number removed. Every company. */
   expireWebhookEvents?: (companyId: string) => number
   /** The declared polls that are due (outside-works.md "Reading the events list"), before the routing: the polls run. Every company. */
@@ -105,6 +113,8 @@ export interface ServerClockDeps {
   routeOutsideEvents?: (companyId: string) => Promise<number>
   /** The holding place's retention (private-folders.md "Holding: the member's upload"): items expired or removed. Every company. */
   sweepHolding?: (companyId: string) => Promise<number>
+  /** 「OK を省く」 (services/ok-waivers.ts `sweep`): lapsed waivers end, their givers and the day's digests are told. Every company. */
+  okWaiverSweep?: (companyId: string) => number
   /** Start the jobs' runner (services/job-occurrences.ts `createJobRunner`): never awaited by the clock. */
   startJobRunner?: () => void
   /** Let the event loop serve requests between companies. */
@@ -193,11 +203,14 @@ export function createServerClock(deps: ServerClockDeps) {
     if (deps.sweepHolding) run.holdingSwept += await deps.sweepHolding(companyId)
     if (deps.expireBrowserRecordings) run.recordingsDeleted += deps.expireBrowserRecordings(companyId)
     if (deps.expireBrowserSkillDrafts) run.draftsDeleted += deps.expireBrowserSkillDrafts(companyId)
+    if (deps.clearBrowserSkillRequests) run.draftsDeleted += deps.clearBrowserSkillRequests(companyId)
     if (deps.expireWebhookEvents) deps.expireWebhookEvents(companyId)
     if (deps.pollOutsideEvents) await deps.pollOutsideEvents(companyId)
     if (deps.routeOutsideEvents) await deps.routeOutsideEvents(companyId)
     if (deps.securitySweep) run.alerts += await deps.securitySweep(companyId)
     deps.driveSweep?.(companyId)
+    deps.sheetSweep?.(companyId)
+    deps.okWaiverSweep?.(companyId)
     const handle = deps.companyData.forCompany(companyId)
     if (!handle.records.settings().enabled) return
     if (deps.interruptedSends) run.interrupted += deps.interruptedSends(companyId)

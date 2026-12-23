@@ -8,16 +8,17 @@
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import {
-  PLUGIN_ID_RE, asksFirst, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb,
-  type AcbValue, type FieldPolicy, type PluginManifest, type PluginOperation, type PluginStep,
+  PLUGIN_ID_RE, asksFirst, effectiveOperationPolicy, externalToAcb, notAuto,
+  type AcbValue, type FieldPolicy, type WriteValues, type PluginManifest, type PluginOperation, type PluginStep,
 } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { ONTOLOGY_NAME_RE, callOf, reaches } from '../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
-import type { Member } from './access'
+import { memberNow, type Member } from './access'
 import { refuse, type Refusal } from './outcome'
 import { conflict, engineWho, notActive, notFound, type OperationActor, type PluginOperationDeps } from './plugins/plugin-operation-common'
 import { installsAsPrepared, withNow } from './plugins/plugin-connector'
@@ -28,13 +29,6 @@ import { actorGone, mayAct, NOT_VIA } from './record-engine'
 import { CREATE_NOT_ALLOWED } from '../../shared/core/type-create'
 import { notInStep } from './not-in-step'
 import { RECORDS_DISABLED } from './records'
-
-/**
- * What a write would move, for the one value-dependent rule (a move to or from a closing stage asks
- * first, owner decision 2026-11-06): the ACB values asked (`asked`) or the raw outside values to
- * write (`raw`, an undo's stored previous values), and the record's values now.
- */
-export type WriteValues = { asked: Record<string, AcbValue>; current: Record<string, unknown> } | { raw: Record<string, unknown>; current: Record<string, unknown> }
 
 /** An operation's write as its type's rules are asked about it: the values asked, and the raw ones the outside would hold. */
 export interface OperationWrite {
@@ -55,33 +49,6 @@ export interface OperationWrite {
    * 2026-12-22), asked when it is approved (`author`: the approver) — not refused when the request is made.
    */
   okAtApproval?: true
-}
-
-/** The fields of this write that move to or from a closing stage, under the plugin's mapping now. */
-export function closingFieldsOf(plugin: ActivePlugin, operation: string, fields: string[], values: WriteValues): string[] {
-  if ('asked' in values) return closingMoveFields(plugin, plugin.mapping, operation, values.asked, values.current)
-  const op = plugin.manifest.operations[operation]
-  if (!op || op.kind !== 'update') return []
-  const rules = plugin.mapping.objects[op.object]?.fields ?? {}
-  const props = closingMoveProperties(plugin.mapping, op.object, values.raw, values.current)
-  return fields.filter(f => rules[f] && props.includes(rules[f].from))
-}
-
-/**
- * Fields that are not `auto` now (prior / off), for this operation and mapping. With the write's
- * values, an `auto` field whose write moves to or from a closing stage is `prior` (at least a
- * department manager approves: `approverFor`).
- */
-export function notAuto(plugin: ActivePlugin, operation: string, fields: string[], values?: WriteValues) {
-  const prior: string[] = []
-  const off: string[] = []
-  const closing = values ? closingFieldsOf(plugin, operation, fields, values) : []
-  for (const f of fields) {
-    const p = effectiveFieldPolicy(plugin, plugin.mapping, operation, f)
-    if (p === 'prior' || (p === 'auto' && closing.includes(f))) prior.push(f)
-    else if (p !== 'auto') off.push(f)
-  }
-  return { prior, off }
 }
 
 /**
@@ -106,7 +73,6 @@ export const fieldsAuto = (operation: string, fields: string[], values?: () => W
  * C5 claims runs under this name). null = not a plugin step (a core step such
  * as minutes reading keeps what it had).
  */
-export const PLUGIN_RUN_STEP_SEPARATOR = '__'
 export function parsePluginRunStep(runStep: string): { pluginId: string; step: string } | null {
   const at = runStep.indexOf(PLUGIN_RUN_STEP_SEPARATOR)
   if (at < 0) return null
@@ -214,10 +180,20 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return row
   }
 
+  /**
+   * The meeting a change rests on (「元の会議」, `basis.meetingId` as an approval request names it), with the member as
+   * their membership says now (removed or demoted while the write was awaited: by what they hold now); null: no longer
+   * a member. Whether they may name it is the writer's (record-engine/evidence.ts `meetingMaterial`), right before it writes.
+   */
+  function basisOf(member: Member, meetingId: string): { actor: Member; meetingId: string } | null {
+    const actor = memberNow(deps.roleOf, member.companyId, member.userId)
+    return actor === null ? null : { actor, meetingId }
+  }
+
   /** Would the member see a record the plugin made in `folder` now? Its folder **and** the plugin's audience. */
   function newRecordReadable(member: Member, pluginId: string, folder: string): boolean {
     const handle = companyData.forCompany(member.companyId)
-    return recordReader(member, handle.scopes.listWithRules()).record({ id: '', type: '', scopeId: null, path: null, folder, personalOwner: null, members: null, audience: pluginAudience(handle, pluginId) })
+    return recordReader(member, handle.scopes.listWithRules()).record({ id: '', type: '', scopeId: null, path: null, folder, personalOwner: null, members: null, audience: pluginAudience(handle, pluginId), typeAudience: null })
   }
 
   function valuesOf(companyId: string, recordId: string): { version: number; fields: Record<string, LedgerValue> } {
@@ -246,15 +222,25 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
   }
 
   /**
+   * A record a create makes (of `object`'s type) is held to its type's `create_who` too (type-create.ts), as ACB's own
+   * create holds it: when it is asked for, when it is approved and right before it is sent.
+   */
+  function createWhoHolds(member: Member, actor: Pick<OperationActor, 'kind' | 'source'>, plugin: ActivePlugin, object: string, place: string): boolean {
+    const createWho = plugin.types[plugin.manifest.objects[object]?.recordType ?? '']?.createWho
+    return !createWho || mayRunAt(member, actor, createWho, {}, place, { pluginId: plugin.pluginId, recordId: null })
+  }
+
+  /**
    * The checks right before a send (the connector repeats them after any
    * wait): the plugin still runs on the same connection, the records switch,
    * the member still belongs (and may still do it), the AI is not stopped,
    * the policy still allows it (`policyOk`), and they still see the record
-   * — or would see the one this makes (`makesRecord`).
+   * — or would see the one this makes (`makesRecord`; `{ creates }`: a create of that outside object, whose type's
+   * `create_who` holds too).
    */
   function precheckFor(
     member: Member, actor: Pick<OperationActor, 'kind' | 'source' | 'held'>, plugin: ActivePlugin, who: string[], recordId: string | null, place: string,
-    policyOk: (now: ActivePlugin) => boolean, makesRecord = false,
+    policyOk: (now: ActivePlugin) => boolean, makesRecord: boolean | { creates: string } = false,
   ) {
     // The plugin as last read (the awaited part); everything else is read again synchronously by `now`, which the
     // connector asks once more right before the request leaves (plugin-connector.ts `Precheck`).
@@ -269,7 +255,8 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
       const values = recordId ? valuesOf(member.companyId, recordId).fields : {}
       if (!mayRunAt({ ...member, role }, actor, who, values, place, { pluginId: plugin.pluginId, recordId })) return 'not-allowed'
       const asNow = { ...member, role }
-      if (recordId !== null ? !readable(asNow, recordId) : makesRecord && !newRecordReadable(asNow, plugin.pluginId, place)) return 'not-allowed'
+      if (recordId !== null ? !readable(asNow, recordId) : makesRecord !== false && !newRecordReadable(asNow, plugin.pluginId, place)) return 'not-allowed'
+      if (recordId === null && typeof makesRecord === 'object' && !createWhoHolds(asNow, actor, plugin, makesRecord.creates, place)) return 'not-allowed'
       // The installs read again (no await): the business plugin or its connector turned off or moved to another version,
       // or another mapping (field policies live in the packages and the mapping) since `seen` → not sent (Codex
       // follow-up round 1).
@@ -404,9 +391,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     if (!newRecordReadable(member, pluginId, place) || !mayRunAt(member, actor, op.who, {}, place, { pluginId, recordId: null })) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' && !op.who.includes('ai') ? 'この操作は AI からはできません' : 'この操作をする権限がありません', { code: 'NOT_ALLOWED' }) } as const
     }
-    // The record it makes is held to its type's `create_who` too (type-create.ts), as ACB's own create holds it.
-    const createWho = plugin.types[plugin.manifest.objects[op.object]?.recordType ?? '']?.createWho
-    if (createWho && !mayRunAt(member, actor, createWho, {}, place, { pluginId, recordId: null })) {
+    if (!createWhoHolds(member, actor, plugin, op.object, place)) {
       return { refusal: refuse('forbidden', actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, { code: CREATE_NOT_ALLOWED.code }) } as const
     }
     return { refusal: null, plugin, op, place } as const
@@ -448,7 +433,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return judge(w.asked) ?? judge({ ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...w.asked })
   }
 
-  return { readable, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
+  return { readable, basisOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
 }
 
 export type OperationChecks = ReturnType<typeof createOperationChecks>

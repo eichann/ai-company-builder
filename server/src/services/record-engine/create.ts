@@ -39,7 +39,7 @@ import { followLinkMisses, followLinkName, followLinkRefusal, followWords, linke
 import { notInStep } from '../not-in-step'
 
 export function creating(ctx: EngineContext) {
-  const { deps, companyData, transactions, clock, open, canRead, placeFolder, changed, tell, summaryOf } = ctx
+  const { deps, companyData, transactions, clock, open, canRead, placeFolder, quietly, tell, summaryOf } = ctx
   /**
    * What the member's AI makes, placed as the member would expect (records.md "Where the AI puts
    * a request", owner decision 2026-11-03): a request about the member alone → owner-only with
@@ -516,7 +516,7 @@ export function creating(ctx: EngineContext) {
           inheritedPlace = true
         } else if (bundle) {
           const scopes = companyData.forCompany(member.companyId).scopes.listWithRules()
-          const task = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience: ruled }
+          const task = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience: ruled, typeAudience: null }
           if (!placeWithin(member.companyId, scopes, id => deps.roleOf(member.companyId, id), task, bundle)) {
             const r = followWords(def.name, WIDER_THAN_BUNDLE)
             return bad(r.error, r.code)
@@ -560,7 +560,7 @@ export function creating(ctx: EngineContext) {
       }
       // Owner-only in the end (the AI's default, an owner-only meeting): its owner's alone, outside any audience.
       const audience = personalOwner === null ? ruled : null
-      const place = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience }
+      const place = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience, typeAudience: null }
       // A business plugin's record, wherever its folder came from (given, its parent's, a message's): never a private one.
       if (isPluginType && folder !== null && findPrivateScope(companyData.forCompany(member.companyId).scopes.listWithRules(), folder)) {
         return bad(PRIVATE_NOT_FOR_TYPE.error, PRIVATE_NOT_FOR_TYPE.code)
@@ -645,7 +645,7 @@ export function creating(ctx: EngineContext) {
             writerOks: writerOk(ctx, member, actor, null, { type: def.name, id: null, place: folder ?? '' }), recordId: null, readable: readsRecord(records, reader) })
         if (refusal) return refusal
         records.upsert({
-          id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members, audience,
+          id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members, audience, typeAudience: null,
           title: b.title as string, summary: typeof b.summary === 'string' ? b.summary : '', createdAt: at, updatedAt: at, removedAt: null,
         })
         if (members !== null) records.addMembers(id, members, member.userId, at)
@@ -659,7 +659,7 @@ export function creating(ctx: EngineContext) {
       if (fenced) return fenced
       // While it is the AI's turn nobody is told: the person hears when the AI hands it over. A proposal (案) tells nobody either.
       if (initial === null || !noTurnStates(def).has(initial)) tell(member, [fields.next_actor, fields.assignee], { type: def.name, entry, fields })
-      else changed(member.companyId, id)
+      else quietly(member.companyId, { type: def.name, entry, fields })
       return ok({
         record: summaryOf(records, id, reader), entry, placed: { personal: personalOwner !== null, folder, ...(members !== null ? { membersOnly: true as const } : {}) },
         ...(similar ? { similar, ...(slotNote ? { note: slotNote } : {}) } : {}),

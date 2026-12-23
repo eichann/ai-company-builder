@@ -11,8 +11,11 @@
  * Not read this way: a value the check does not refuse, contract 3's keys (`calls`, `events`, `works`), a connector's
  * own declaration, and the demo's script (its sample is `sample/demo/sample-corporate-sales/script.yaml`).
  */
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
-  ACTION_ACTORS, ACTION_VIA, BRIDGE_LOCAL_OPS, FIELD_KINDS, PLUGIN_BRIDGE_OPS, PLUGIN_STEP_TOOLS, bridgeArgKeys, bridgeVersionOf, interfaceDef, interfaceNames, parsePluginManifest, validateTypeDefinition,
+  RUN_OPS, ACTION_ACTORS, ACTION_VIA, BRIDGE_LOCAL_OPS, FIELD_KINDS, PLUGIN_BRIDGE_OPS, PLUGIN_STEP_TOOLS, bridgeArgKeys, bridgeVersionOf, interfaceDef, interfaceNames, parsePluginManifest, validateTypeDefinition,
 } from './contract'
 import { EXPECT_KEYS, STEP_ACTIONS, STEP_KEYS, parseCase } from './real/cases'
 import { FIELD_KIND_MEANINGS, REFERENCE_MEANINGS, SAMPLE_MEANINGS, STEP_TOOL_MEANINGS, VIA_MEANINGS, WHO_MEANINGS, type PlaceId } from './reference-meanings'
@@ -37,7 +40,7 @@ export const EXAMPLE_PLUGIN: Doc = {
     tone: { label: '文面', kind: 'choice', options: ['formal', 'casual'], option_labels: { formal: '丁寧' }, default: 'formal' },
     mail: { label: 'メール', kind: 'connector', connector_role: 'mail.send' },
   },
-  steps: { draft: { label: '下書き', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md', overridable: true }, tools: ['records'], connector_roles: ['mail.send'], actions: ['task.set_due'], creates: ['task'] } },
+  steps: { draft: { label: '下書き', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md', overridable: true }, tools: ['records'], connector_roles: ['mail.send'], actions: ['task.set_due'], creates: ['task'] }, morning: { label: '朝の見直し', when: { every: 'day', at: '08:00', business_days_only: true }, missed: 'skip', start: 'ai_turn', procedure: { default: 'steps/draft.md' }, tools: ['records'], actions: [], creates: ['task'], runs_as: [{ type: 'role', id: 'approver' }] }, apply: { label: '申請', for: { type: 'order', state: 'drafting' }, start: 'person', procedure: { default: 'steps/draft.md', overridable: false }, tools: ['records'], browser_skills: ['ringi-apply'] } },
   hands: { bridge: { order: { fields: ['note'], create: { fields: ['note'], links: ['customer'], state: 'open', place: 'company' } } } },
   compute: {
     by_table: { label: '表', description: '見本', input: { rate: { kind: 'number', label: '率' } }, output: { ok: { kind: 'boolean', label: '可否' } }, table: { rows: [{ when: { rate: { gt: 1 } }, then: { ok: true }, note: '見本' }], otherwise: { ok: false } } },
@@ -48,6 +51,7 @@ export const EXAMPLE_PLUGIN: Doc = {
     record_sections: [{ type: 'order', label: '中身', entry: 'ui/order.html' }], file_actions: [{ label: '資料にする', entry: 'ui/file.html', kinds: ['pdf'] }],
   },
   upgrade: { from: '0.1.0', at: [{ type: 'order', state: 'drafting' }] },
+  sheets: { ledger: { label: '台帳', type: 'order', fields: ['amount', 'domain'] } },
 }
 
 /** A type file's frontmatter that uses every key once. */
@@ -72,8 +76,9 @@ export const EXAMPLE_TYPE: Doc = {
     bundle: { label: 'まとまり', interface: 'bundle', cardinality: 'one' },
     files: { label: '資料', target: 'file', cardinality: 'many' },
   },
-  rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本', ok_by: 'admin' } },
+  rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本', ok_by: 'admin', skippable: { up_to: { counterpart_kind: { in: ['company'] } }, per_day: 5 } } },
   create_who: ['admin', 'ai'],
+  audience: [{ field: 'assignee' }],
   unique: { one_domain: { fields: ['counterpart_kind', 'domain'], say: '見本' } },
   states: ['open', 'drafting', 'done'], state_labels: { open: '受けた' }, initial: 'open', final: ['done'],
   create_states: ['drafting'], proposal_states: ['drafting'], place_follows: 'customer', auto_match: false,
@@ -121,7 +126,7 @@ export const PLACES: readonly Place[] = [
   { id: 'ui_section', file: 'plugin', title: 'ui.record_sections[]', at: [['ui', 'record_sections', 0]] },
   { id: 'ui_file_action', file: 'plugin', title: 'ui.file_actions[]', at: [['ui', 'file_actions', 0]] },
   { id: 'ui_peek', file: 'plugin', title: 'ui.peek', at: [['ui', 'peek']] },
-  { id: 'step', file: 'plugin', title: 'steps.<手順>', at: [['steps', 'draft']] },
+  { id: 'step', file: 'plugin', title: 'steps.<手順>', at: [['steps', 'draft'], ['steps', 'morning'], ['steps', 'apply']] },
   { id: 'step_procedure', file: 'plugin', title: 'steps.<手順>.procedure', at: [['steps', 'draft', 'procedure']] },
   { id: 'state_point', file: 'plugin', title: 'steps.<手順>.for と upgrade.at[]', at: [['steps', 'draft', 'for'], ['upgrade', 'at', 0]] },
   { id: 'compute', file: 'plugin', title: 'compute.<関数>', at: [['compute', 'by_table'], ['compute', 'by_function']] },
@@ -130,6 +135,7 @@ export const PLACES: readonly Place[] = [
   { id: 'compute_table', file: 'plugin', title: 'compute.<関数>.table', at: [['compute', 'by_table', 'table']] },
   { id: 'compute_row', file: 'plugin', title: 'compute.<関数>.table.rows[]', at: [['compute', 'by_table', 'table', 'rows', 0]] },
   { id: 'compute_when', file: 'plugin', title: 'compute.<関数>.table.rows[].when.<名前>', at: [['compute', 'by_table', 'table', 'rows', 0, 'when', 'rate']] },
+  { id: 'sheet', file: 'plugin', title: 'sheets.<表>', at: [['sheets', 'ledger']] },
   { id: 'object', file: 'plugin', title: 'objects.<つなぎ先の対象>（つなぎ先があるとき）', at: [['objects', 'deal']] },
   { id: 'operation', file: 'plugin', title: 'operations.<つなぎ先の操作>（つなぎ先があるとき）', at: [['operations', 'create_deal']] },
   { id: 'operation_similar', file: 'plugin', title: 'operations.<つなぎ先の操作>.similar', at: [['operations', 'create_deal', 'similar']] },
@@ -239,8 +245,11 @@ export const caseExpects = (): Array<{ key: string; means: string }> => {
 
 const row = (name: string, text: string, rule: string | null = null) => `  ${name}: ${text}${rule ? `\n      書き方: ${rule}` : ''}`
 
+/** A run op's one line (the contract's own `about`). */
+const RUN_OPS_ABOUT = (op: string): string => (Object.prototype.hasOwnProperty.call(RUN_OPS, op) ? RUN_OPS[op as keyof typeof RUN_OPS].about : '')
+
 /** The parts of the list, by the word given to `acb-kit reference <part>`. */
-export const PARTS = { plugin: 'plugin.yaml', type: '型（types/<型>.md）', case: '受け入れのケース', screen: '画面から呼べる操作（橋）', step: '手順の AI の道具', sample: '見本の会社（<id>.sample.json）' } as const
+export const PARTS = { plugin: 'plugin.yaml', type: '型（types/<型>.md）', case: '受け入れのケース', screen: '画面から呼べる操作（橋）', step: '手順の AI の道具', sample: '見本の会社（<id>.sample.json）', blocks: '画面の部品と意味の塊（build-ui で組み立てる画面）' } as const
 export type Part = keyof typeof PARTS
 
 function placesText(file: FileKind): string[] {
@@ -264,14 +273,29 @@ export function renderReference(part: Part): string {
       ['■ steps[].expect', ...caseExpects().map(e => row(e.key, e.means))].join('\n'),
     ].join('\n\n')
     case 'screen': return [
-      head, '使い方と答えの形は plugin-kit/README.md',
-      ...PLUGIN_BRIDGE_OPS.map(op => { const { keys, required } = bridgeArgKeys(op); return row(`${op}（ui.bridge: ${bridgeVersionOf(op)} から）`, `${keys.map(k => (required.includes(k) ? k : `${k}?`)).join('、') || 'なし'}`) }),
-      ...BRIDGE_LOCAL_OPS.map(op => row(op, 'アプリの画面で開く（サーバーには行かない）')),
+      head, '使い方と答えの形は plugin-kit/README.md。ここに無い操作は、check でも、下見とデモでも断られます（無い操作が要る時は、本体への提案を書きます）',
+      ['■ サーバーの操作（口の約束で、画面から呼べる物）', ...PLUGIN_BRIDGE_OPS.map(op => { const { keys, required } = bridgeArgKeys(op); return row(`${op}（ui.bridge: ${bridgeVersionOf(op)} から）`, `${keys.map(k => (required.includes(k) ? k : `${k}?`)).join('、') || 'なし'}`) })].join('\n'),
+      ['■ アプリの操作（サーバーには行かない）', ...BRIDGE_LOCAL_OPS.map(op => row(op, op === 'ui.open' ? 'アプリの画面で開く' : RUN_OPS_ABOUT(op)))].join('\n'),
+      ['■ 回の操作（AI の実行と横の相談。アプリ・サーバーにまだ無い物は、下見とデモでだけ動きます）', ...Object.keys(RUN_OPS).filter(op => !(BRIDGE_LOCAL_OPS as readonly string[]).includes(op)).map(op => row(op, RUN_OPS_ABOUT(op)))].join('\n'),
     ].join('\n\n')
     case 'step': return [
       head, 'plugin.yaml の steps.<手順>.tools に書く名前と、手順の AI が本当に持つ道具',
       ...PLUGIN_STEP_TOOLS.map(t => row(t, `${STEP_TOOL_MEANINGS[t].means}${STEP_TOOL_MEANINGS[t].tools.length ? `\n      道具: ${STEP_TOOL_MEANINGS[t].tools.join('、')}` : ''}`)),
     ].join('\n\n')
+    case 'blocks': return [
+      head, '画面のソース ui-src/<版のフォルダ>/<画面>/page.tsx から import する（直さない・写さない）。組み立ては acb-kit build-ui。見本は雛形の examples/',
+      ['■ @acb/blocks（意味の塊。試し：2つの画面で同じ形と分かるまで、名前と受け取る値は変わることがある）', ...uiKitExports('blocks/index.tsx').map(([n, m]) => row(n, m))].join('\n'),
+      ['■ @acb/ui（shadcn の形をトークンで）', ...uiKitExports('ui/index.ts').map(([n]) => row(n, ''))].join('\n'),
+    ].join('\n\n')
     case 'sample': return [head, ...Object.entries(SAMPLE_MEANINGS).map(([at, keys]) => [`■ ${at}`, ...Object.entries(keys).map(([k, m]) => row(k, m))].join('\n'))].join('\n\n')
   }
+}
+
+/** What a kit file of ui-kit/ exports, with the comment above each (a block's promise to the screen that uses it). */
+export function uiKitExports(file: string): Array<[string, string]> {
+  const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'ui-kit', file), 'utf8')
+  const out: Array<[string, string]> = []
+  for (const m of text.matchAll(/(?:\/\*\* ((?:(?!\*\/)[\s\S])*?) \*\/\n)?export (?:function|const) ([A-Z]\w*)/g)) out.push([m[2], (m[1] ?? '').replace(/\s+/g, ' ')])
+  for (const m of text.matchAll(/export \{([^}]+)\} from/g)) for (const n of m[1].split(',').map(x => x.trim())) if (/^[A-Z]/.test(n)) out.push([n, ''])
+  return out
 }

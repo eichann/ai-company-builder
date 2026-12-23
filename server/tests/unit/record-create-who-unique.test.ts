@@ -52,7 +52,7 @@ const admin: Member = { companyId: CO, userId: 'u-admin', role: 'admin' }
 const PERSON = { kind: 'human' as const }
 const AI = { kind: 'ai' as const, source: 'claude' }
 const records = () => source.forCompany(CO).records
-const store = (def: TypeDefinition) => storeBusinessTypes(source, CO, { forecast: def }, TS)
+const store = (def: TypeDefinition) => storeBusinessTypes(source, CO, 'plugin-test', { forecast: def }, TS)
 const make = (fields: Record<string, unknown>, who: Member = alice, by: typeof PERSON | typeof AI = PERSON) =>
   engine.create(who, by, { type: 'forecast', title: '見本の見込み', fields, ...(by.kind === 'ai' ? { folder: '営業部' } : {}) })
 const made = (fields: Record<string, unknown>): string => {
@@ -187,6 +187,17 @@ describe('unique: one record per deal and month', () => {
     const at = version(id)
     expect(() => sqliteTransactions(conn).run(() => records().writeState({ recordId: id, state: 'open', fields: JSON.stringify({ deal: 'A', month: '2027-01' }), version: at + 1, updatedAt: TS }, at))).toThrow()
     expect(records().states([id])[0].version).toBe(at)
+  })
+})
+
+describe('unique is never on a field shown only to who reads where it came from (as a rule is not)', () => {
+  it('basis, similar_to and source_key are refused when the type is read', () => {
+    for (const [field, kind] of [['basis', 'text'], ['similar_to', 'text'], ['source_key', 'text']]) {
+      const text = TYPE(1, `unique:\n  by_source: { fields: [deal, ${field}] }`).replace('  amount:', `  ${field}: { label: 元, kind: ${kind}, source: server }\n  amount:`)
+      const r = parseTypeFile('forecast', text, { rules: true })
+      expect(r.ok, field).toBe(false)
+      expect(r.ok ? [] : r.errors.join('\n'), field).toContain('元の記録を読める人にだけ見せる欄です')
+    }
   })
 })
 

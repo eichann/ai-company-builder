@@ -9,8 +9,8 @@
  * - **The gate** (`check`, asked first by the plan services' own gate at every step they gate: making a plan, approving,
  *   claiming, every permit, on the old path and on the opened lines): an `enabled` registration of this member for the
  *   key in this company, and for a plan, the registration that made it (`BROWSER_DEVICE_ELSEWHERE` otherwise: another PC
- *   can only 「やめる」, which is not gated). The transition exception (`BROWSER_DEVICE_OWNER_TRANSITION`): no header at all
- *   → an owner passes with no registration. The rule itself is the core's `browserDeviceDecision`.
+ *   can only 「やめる」, which is not gated). No header → refused for every role, an owner included (the owner's transition
+ *   exception ended with D5). The rule itself is the core's `browserDeviceDecision`.
  * - Clean-up never asks it (reports, confirms, cancels, the lists): a stopped PC never keeps a plan from settling.
  */
 import {
@@ -22,10 +22,12 @@ import type { AccountDirectory } from '../ports/accounts'
 import type { BrowserDeviceRepository, BrowserDeviceRow, BrowserPlanPath } from '../ports/browser-devices'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
+import type { MembershipRepository } from '../ports/memberships'
 import type { TokenDigest } from '../ports/key-broker'
 import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { logError, logId } from '../lib/error-log'
 
 export interface BrowserDeviceDeps {
   companyData: CompanyDataSource
@@ -34,20 +36,36 @@ export interface BrowserDeviceDeps {
   ids: IdGenerator
   tokenDigest: TokenDigest
   accounts: Pick<AccountDirectory, 'byIds'>
+  /** The company's owners / admins (who are told a PC waits for them). Absent: nobody is told (tests of the gate). */
+  memberships?: Pick<MembershipRepository, 'listByCompany'>
+  /** Tell these members' apps to read their notices again (the push channel). */
+  noticesChanged?(companyId: string, userIds: string[]): void
 }
+
+/**
+ * The notice an owner / admin gets when a member registers a PC (UX check 12-23: the member was told 「管理者に伝えて」 and
+ * nobody else was). It rides the admin-only browser kind (`browser_shape_changed`, as 「Skill の承認」's notices do), keyed
+ * by the registration, its text built when read — and only while that registration still waits: once anyone enabled or
+ * stopped it, the notice is gone from every admin's inbox.
+ */
+export const BROWSER_PC_NOTICE_KIND = 'browser_shape_changed'
+export const BROWSER_PC_NOTICE_PREFIX = 'browser_pc:'
+const PC_NOTICE_RE = /^browser_pc:(bd_[0-9a-f]{32})$/
 
 /** The plan services' view of the gate (injected; they never see a key's hash or a registration row). */
 export interface BrowserDeviceGate {
   /**
    * The device check of one gated step: `plan` null when the step makes the plan, else the plan whose registration must
-   * be the one the request comes from. Answers the registration (null under the transition exception) or the refusal.
+   * be the one the request comes from. Answers the enabled registration or the refusal.
    */
-  check(member: Member, deviceKey: string | undefined, plan: { path: BrowserPlanPath; planId: string } | null): Outcome<{ deviceId: string | null }>
-  /** Bind a plan just made to the registration that made it (inside the caller's transaction; nothing for none). */
-  bind(member: Member, path: BrowserPlanPath, planId: string, deviceId: string | null): void
+  check(member: Member, deviceKey: string | undefined, plan: { path: BrowserPlanPath; planId: string } | null): Outcome<{ deviceId: string }>
+  /** Bind a plan just made to the registration that made it (inside the caller's transaction). */
+  bind(member: Member, path: BrowserPlanPath, planId: string, deviceId: string): void
 }
 
 const W = BROWSER_DEVICE_WORDS
+/** A PC of a 「まとめて使えるようにする」 changed between the read and its write: the whole press is undone. */
+class BatchMoved extends Error {}
 const DEVICE_ID_RE = /^bd_[0-9a-f]{32}$/
 /** Registrations listed for owners / admins (newest first; `more` says older ones exist). */
 export const BROWSER_DEVICE_LIST_LIMIT = 500
@@ -89,23 +107,50 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
       const decision = browserDeviceDecision({
         key: deviceKey === undefined ? 'absent' : key ? 'present' : 'malformed',
         registration,
-        role: member.role,
         plan: plan ? { boundTo: r.planDevice(plan.path, plan.planId) } : null,
       })
       if (!decision.ok) return refuse(STATUS[decision.code], W.refusals[decision.code], { code: decision.code })
-      if (decision.deviceId) {
-        const now = clock.nowMs()
-        r.touch(decision.deviceId, iso(now), iso(now - DAY_MS))
-      }
+      const now = clock.nowMs()
+      r.touch(decision.deviceId, iso(now), iso(now - DAY_MS))
       return ok({ deviceId: decision.deviceId })
     },
     bind(member, path, planId, deviceId) {
-      if (deviceId) repo(member.companyId).bindPlan(path, planId, deviceId, iso(clock.nowMs()))
+      repo(member.companyId).bindPlan(path, planId, deviceId, iso(clock.nowMs()))
     },
+  }
+
+  /** Inside the registration's transaction: one notice per owner / admin (not the member themself), once per registration. */
+  function tellAdmins(companyId: string, deviceId: string, by: string, at: string): void {
+    if (!deps.memberships) return
+    try {
+      const admins = deps.memberships.listByCompany(companyId).filter(m => hasFullAccess(m.role) && m.user_id !== by).map(m => m.user_id)
+      if (admins.length === 0) return
+      const written = companyData.forCompany(companyId).notifications.insert(admins.map(userId => ({
+        id: ids.newId(), userId, kind: BROWSER_PC_NOTICE_KIND, recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: null,
+        dedupeKey: `${BROWSER_PC_NOTICE_PREFIX}${deviceId}`, createdAt: at, readAt: null,
+      })))
+      if (written.length > 0) deps.noticesChanged?.(companyId, admins)
+    } catch (err) {
+      // A notice never undoes the registration: the PCs page still lists it.
+      logError('browser-devices', 'Telling owners and admins of a PC failed', err, { company: logId(companyId) })
+    }
   }
 
   return {
     gate,
+
+    /**
+     * The inbox's text of a `browser_pc:` notice, built when read: an owner / admin only, and only while that registration
+     * still waits (enabled or stopped since: null, not shown). Who and the PC's name as the PCs page shows them.
+     */
+    noticeText(member: Member, dedupeKey: string | null): string | null {
+      if (!hasFullAccess(member.role) || !dedupeKey) return null
+      const m = PC_NOTICE_RE.exec(dedupeKey)
+      const row = m ? repo(member.companyId).byId(m[1]) : null
+      if (!row || row.state !== 'pending') return null
+      const name = deps.accounts.byIds([row.userId]).get(row.userId)?.name?.trim() || W.someone
+      return W.waitingNotice(name, row.label)
+    },
 
     /**
      * POST /browser-devices { label } with the PC's key header: this member registers this PC (`pending`). A second ask
@@ -128,6 +173,7 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
         }
         r.insert(row)
         history(member.companyId, row, member.userId, 'request', at)
+        tellAdmins(member.companyId, row.id, member.userId, at)
         return ok({ created: true, device: view(row) })
       })
     },
@@ -183,6 +229,39 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
         history(member.companyId, found, member.userId, 'enable', at)
         return ok(view(r.byId(found.id) as BrowserDeviceRow))
       })
+    },
+
+    /**
+     * POST /browser-devices-enable { deviceIds } (owner/admin): 「まとめて使えるようにする」 — the PCs the screen listed, all
+     * or none: each must still be waiting (`pending`) when pressed, else nothing changes and the screen reads the list again
+     * (a PC stopped or withdrawn meanwhile is never made usable by a list read before). Each is its own `enable` in the
+     * history, as one press per PC would leave it.
+     */
+    enableMany(member: Member, body: unknown): Outcome<{ devices: BrowserDeviceView[] }> {
+      if (!hasFullAccess(member.role)) return forbidden()
+      const raw = isMap(body) && Object.keys(body).length === 1 ? body.deviceIds : null
+      const deviceIds = Array.isArray(raw) ? [...new Set(raw)] : null
+      if (!deviceIds || deviceIds.length === 0 || deviceIds.length > BROWSER_DEVICE_LIMITS.enableAtOnce || deviceIds.length !== (raw as unknown[]).length
+        || !deviceIds.every(id => typeof id === 'string' && DEVICE_ID_RE.test(id))) {
+        return refuse('bad-request', W.badBatch, { code: 'BROWSER_DEVICE_BAD_BATCH' })
+      }
+      try {
+        return transactions.run((): Outcome<{ devices: BrowserDeviceView[] }> => {
+          const r = repo(member.companyId)
+          const found = (deviceIds as string[]).map(id => r.byId(id))
+          if (found.some(d => d === null || d.state !== 'pending')) return refuse('conflict', W.stateChanged, { code: 'BROWSER_DEVICE_STATE_CHANGED' })
+          const at = iso(clock.nowMs())
+          for (const d of found as BrowserDeviceRow[]) {
+            // Read just above in this transaction: a write that does not take means another changed it; undo all of them.
+            if (!r.enable(d.id, member.userId, at)) throw new BatchMoved()
+            history(member.companyId, d, member.userId, 'enable', at)
+          }
+          return ok({ devices: (found as BrowserDeviceRow[]).map(d => view(r.byId(d.id) as BrowserDeviceRow)) })
+        })
+      } catch (e) {
+        if (e instanceof BatchMoved) return refuse('conflict', W.stateChanged, { code: 'BROWSER_DEVICE_STATE_CHANGED' })
+        throw e
+      }
     },
 
     /** POST /browser-devices/:deviceId/revoke (owner/admin): 止める. A stopped one stays as it is. */

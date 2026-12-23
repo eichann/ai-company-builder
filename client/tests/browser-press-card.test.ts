@@ -1,0 +1,278 @@
+// A write the person sends from ACB (`confirm: person`; browser design 12-22 §2, PressLife.tla) as the app sends it: the
+// held write registered for the person's press, the card's rows, nothing permitted before the server took the press, the
+// permit naming the press with the fingerprint made again from the write held now, and the run stopped when a pressed
+// write's permit answer is lost.
+import { test } from 'node:test'
+import { createHash } from 'node:crypto'
+import assert from 'node:assert/strict'
+import { BROWSER_WORK_CARD_WORDS as CW, pressCardItems, pressMoneyText, readHeldWrite, type HeldBody, type HeldPageWrite, type WorkFrame } from '../shared/browser-frame-writes'
+import { browserHeldWriteFingerprint } from '../../shared/core/browser-press'
+import { browserPromiseState } from '../../shared/core/browser-run-promise'
+import { createFrameWriter, type FrameWritesApi, type PressAsk, type WriterPress } from '../electron/features/browser/frame-writes'
+import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
+import type { BrowserWriteSteps } from '../shared/browser-runner'
+import { readBrowserWriteView, type BrowserWriteView } from '../shared/browser-line-writes'
+import { readBrowserCard } from '../shared/browser-inspection'
+
+const HOST = 'kounyu.example.test'
+const FORM = 'application/x-www-form-urlencoded'
+const sha = (d: Uint8Array) => createHash('sha256').update(d).digest('hex')
+const digest = (v: string) => `hmac:${createHash('sha256').update(`k\0${v}`).digest('hex')}`
+const text = (t: string): HeldBody => ({ kind: 'text', text: t })
+
+/** The order target: 品名 bound to the person's value, 単価 and 備考 shown (AI-entered), 単価 an amount in yen. */
+const ORDER: WorkFrame = {
+  frame: 1, method: 'POST', path: '/orders/submit', query: null, fields: {}, max: 2, left: 2,
+  body: ['item', 'price', 'note'], bind: { item: '品名' }, confirm: 'person', show: { price: '単価', note: '備考' }, money: ['price'], button: '注文する',
+}
+
+function held(sent: string[], body: string, onReady?: () => void): HeldPageWrite & { body: HeldBody } {
+  const h: HeldPageWrite & { body: HeldBody } = {
+    method: 'POST', url: `https://${HOST}/orders/submit`, contentType: FORM, body: text(body),
+    async send(steps: BrowserWriteSteps) {
+      onReady?.()
+      if (!(await steps.ready())) return { sent: false, stage: 'ready' }
+      if (!steps.beforeSend()) return { sent: false, stage: 'before-send' }
+      sent.push(h.body.kind === 'text' ? h.body.text : '')
+      return { sent: true, answer: { status: 201, body: '{"id":"P-1"}', headers: [], bytes: new TextEncoder().encode('{"id":"P-1"}') } }
+    },
+  }
+  return h
+}
+
+function world(o: { press?: WriterPress | null; permit?: () => BrowserLinesAnswer; frames?: WorkFrame[]; noPromise?: boolean } = {}) {
+  const permits: Array<{ press?: { seq: number; fingerprint: string } }> = []
+  const api: FrameWritesApi = {
+    async framePermit(_c, _r, body) {
+      permits.push(body)
+      return o.permit ? o.permit() : { kind: 'ok', value: { write: permits.length, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } }
+    },
+    async frameReport() { return { kind: 'ok', value: {} } },
+  }
+  const writer = createFrameWriter({
+    companyId: 'company-1', runId: `bf_${'b'.repeat(32)}`, host: HOST, frames: (o.frames ?? [ORDER]).map(f => ({ ...f })), api, going: () => true, stepsSoFar: () => 0,
+    promise: () => (o.noPromise ? null : {
+      state: () => browserPromiseState({ values: [{ digest: digest('コピー用紙'), source: 'person' }], binds: [{ frame: 1, field: 'item', digest: digest('コピー用紙') }], decisions: [] }, []),
+      digest, ask: async () => 'denied',
+    }),
+    ...(o.press !== undefined ? { press: () => o.press ?? null } : {}),
+  })
+  return { writer, permits }
+}
+
+const BODY = 'item=%E3%82%B3%E3%83%94%E3%83%BC%E7%94%A8%E7%B4%99&price=12000&note=&_token=csrf'
+
+test('the card shows each row as the page holds it: the person\'s value, the AI-entered ones marked, an amount in yen grouped (the value sent unchanged)', () => {
+  const shape = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders/submit`, host: HOST, contentType: FORM, body: text(BODY) })
+  if (!shape.ok) throw new Error(shape.problem)
+  // What changes first: the amount, then the values the person did not give, then the person's own.
+  assert.deepEqual(pressCardItems(ORDER, shape.shape), [
+    { label: '単価', value: '12,000 円', byAi: true },
+    { label: '備考', value: CW.pressEmpty, byAi: true },
+    { label: '品名', value: 'コピー用紙', byAi: false },
+  ])
+  // Grouped as digits, never through a float; anything not a whole number as sent.
+  assert.equal(pressMoneyText('123456789012345678'), '123,456,789,012,345,678 円')
+  assert.equal(pressMoneyText('0012'), '12 円')
+  assert.equal(pressMoneyText('12.5'), '12.5')
+  assert.equal(pressMoneyText('1,200'), '1,200')
+})
+
+test('no permit before the person\'s press: ［やめる］ sends nothing and asks no permit; the card has the target\'s own button words', async () => {
+  const asked: PressAsk[] = []
+  const sent: string[] = []
+  const { writer, permits } = world({ press: { sha256Hex: sha, ask: async (q) => { asked.push(q); return { kind: 'denied' } } } })
+  assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
+  assert.equal(asked.length, 1)
+  assert.equal(asked[0].verb, '注文する')
+  assert.deepEqual([permits.length, sent.length], [0, 0])
+  assert.deepEqual(writer.records().map(r => [r.outcome, r.why]), [['refused', 'not-pressed']])
+})
+
+test('an app without the press refuses the write (never sends it unpressed)', async () => {
+  const sent: string[] = []
+  const { writer, permits } = world({ press: null })
+  assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
+  assert.deepEqual([permits.length, sent.length], [0, 0])
+  assert.deepEqual(writer.records().map(r => r.why), ['no-permit'])
+})
+
+test('without the run\'s promise (nothing checked that every field is explained) the write is refused before any card', async () => {
+  let asks = 0
+  const sent: string[] = []
+  const { writer, permits } = world({ noPromise: true, press: { sha256Hex: sha, ask: async () => { asks++; return { kind: 'pressed', seq: 1 } } } })
+  assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
+  assert.deepEqual([asks, permits.length, sent.length], [0, 0, 0])
+})
+
+test('a value the card cannot show as sent (nested JSON, a character that hides or turns text) is refused, never pressed; an open address part is shown', async () => {
+  const shapeOf = (body: string, type = FORM, path = '/orders/submit') => {
+    const r = readHeldWrite({ method: 'POST', url: `https://${HOST}${path}`, host: HOST, contentType: type, body: text(body) })
+    if (!r.ok) throw new Error(r.problem)
+    return r.shape
+  }
+  assert.equal(pressCardItems(ORDER, shapeOf('{"item":"コピー用紙","price":{"amount":1}}', 'application/json')), null)
+  assert.equal(pressCardItems(ORDER, shapeOf(`item=x&price=${encodeURIComponent('\u202e0021')}`)), null)
+  assert.equal(pressCardItems(ORDER, shapeOf(`item=x&note=${encodeURIComponent('a\u200bb')}`)), null)
+  assert.deepEqual(pressCardItems(ORDER, shapeOf(`item=x&note=${encodeURIComponent('1行目\n2行目')}`))?.[0], { label: '備考', value: '1行目\n2行目', byAi: true })
+  const open = { ...ORDER, path: '/orders/{n}/submit' }
+  assert.deepEqual(pressCardItems(open, shapeOf('item=x', FORM, '/orders/42/submit'))?.[0], { label: CW.pressTarget, value: '42', byAi: true })
+  let asks = 0
+  const sent: string[] = []
+  const { writer } = world({ press: { sha256Hex: sha, ask: async () => { asks++; return { kind: 'pressed', seq: 1 } } } })
+  assert.equal((await writer.hold(held(sent, `${BODY.replace('price=12000', `price=${encodeURIComponent('\u202e0021')}`)}`))).kind, 'fail')
+  assert.deepEqual([asks, sent.length], [0, 0])
+})
+
+test('pressed: the permit names the press and the fingerprint of the very write held — made again, never reused', async () => {
+  const asked: PressAsk[] = []
+  const sent: string[] = []
+  const { writer, permits } = world({ press: { sha256Hex: sha, ask: async (q) => { asked.push(q); return { kind: 'pressed', seq: 7 } } } })
+  assert.equal((await writer.hold(held(sent, BODY))).kind, 'fulfill')
+  const fp = browserHeldWriteFingerprint({ method: 'POST', address: '/orders/submit', contentType: FORM, body: new TextEncoder().encode(BODY) }, sha)
+  assert.equal(asked[0].fingerprint, fp)
+  assert.deepEqual(permits.map(p => p.press), [{ seq: 7, fingerprint: fp }])
+  assert.deepEqual(sent, [BODY])
+
+  // The held write changed after the card was made: its fingerprint no longer matches, so no permit is asked, nothing sent.
+  const sent2: string[] = []
+  const w2 = world({ press: { sha256Hex: sha, ask: async () => ({ kind: 'pressed', seq: 8 }) } })
+  const h = held(sent2, BODY, () => { h.body = text(BODY.replace('12000', '99000')) })
+  assert.equal((await w2.writer.hold(h)).kind, 'fail')
+  assert.deepEqual([w2.permits.length, sent2.length], [0, 0])
+})
+
+test('a pressed write whose permit answer was lost stops the run: nothing more is sent, never a second press', async () => {
+  let asks = 0
+  const sent: string[] = []
+  const { writer, permits } = world({ press: { sha256Hex: sha, ask: async () => { asks++; return { kind: 'pressed', seq: asks } } }, permit: () => ({ kind: 'no-answer' }) })
+  assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
+  assert.equal(writer.locked(), true)
+  assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
+  assert.deepEqual([asks, permits.length, sent.length], [1, 1, 0])
+})
+
+test('a field the card cannot explain is refused before any card (an older server\'s frame without show: every shown field is unexplained)', async () => {
+  let asks = 0
+  const sent: string[] = []
+  const press: WriterPress = { sha256Hex: sha, ask: async () => { asks++; return { kind: 'pressed', seq: 1 } } }
+  const old = { ...ORDER }
+  delete old.show
+  delete old.money
+  const { writer, permits } = world({ press, frames: [old] })
+  assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
+  assert.deepEqual([asks, permits.length, sent.length], [0, 0, 0])
+  assert.deepEqual(writer.records().map(r => r.why), ['outside-promise'])
+})
+
+test('the renderer keeps the press main sends (else the card never shows ［申請する］); a press off its shape is left off', () => {
+  const press = { seq: 7, line: 'POST /orders/submit', verb: '注文する', items: [{ label: '単価', value: '12,000 円', byAi: true }] }
+  const view: BrowserWriteView = { title: 't', siteLabel: HOST, phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null, press }
+  assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(view)), readBrowserCard)?.press, press)
+  // What main makes is kept as it is: a write with every part fixed (no rows), a long reason the AI entered (never cut).
+  for (const good of [{ ...press, items: [] }, { ...press, items: [{ label: '理由', value: 'あ'.repeat(5000), byAi: true }] }]) {
+    assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: good })), readBrowserCard)?.press, good)
+  }
+  for (const bad of [{ ...press, seq: 0 }, { ...press, verb: '' }, { ...press, items: 'x' }, { ...press, items: [{ label: 'x', value: 1, byAi: true }] }]) {
+    const got = readBrowserWriteView(JSON.parse(JSON.stringify({ ...view, press: bad })), readBrowserCard)
+    assert.ok(got, 'the card itself still shows')
+    assert.equal(got.press, undefined)
+  }
+})
+
+// ── A write carrying a file (design 「ブラウザの添付」 12-23): built from the copy the run read, only with the person's press ──
+
+const MB = 'WebKitFormBoundaryQ7'
+const MCT = `multipart/form-data; boundary=${MB}`
+const CONTRACT: WorkFrame = {
+  frame: 1, method: 'POST', path: '/apply', query: null, fields: {}, max: 1, left: 1,
+  body: ['title'], bind: { title: '件名' }, confirm: 'person', files: { contract: '契約書' }, button: '申請する',
+}
+const OTHER: WorkFrame = { ...CONTRACT, frame: 2, path: '/apply-other', files: { receipt: '領収書' } }
+const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x0d, 0x0a])
+const COPY = { name: '契約書_山田商事.pdf', type: 'application/pdf', bytes: PDF, sha256: sha(PDF), folder: '法務/契約', modified: '2026-12-20T03:00:00.000Z' }
+const fileParts = (field = 'contract'): Array<{ kind: 'bytes'; bytes: Uint8Array } | { kind: 'file' }> => [
+  { kind: 'bytes', bytes: new TextEncoder().encode(`--${MB}\r\nContent-Disposition: form-data; name="title"\r\n\r\n山田商事\r\n--${MB}\r\nContent-Disposition: form-data; name="${field}"; filename="zeros.pdf"\r\nContent-Type: application/pdf\r\n\r\n`) },
+  { kind: 'file' },
+  { kind: 'bytes', bytes: new TextEncoder().encode(`\r\n--${MB}--\r\n`) },
+]
+
+function heldParts(sent: Uint8Array[], path = '/apply', field = 'contract'): HeldPageWrite {
+  return {
+    method: 'POST', url: `https://${HOST}${path}`, contentType: MCT, body: { kind: 'parts', parts: fileParts(field) },
+    async send(steps: BrowserWriteSteps, built?: Uint8Array) {
+      if (!(await steps.ready())) return { sent: false, stage: 'ready' }
+      if (!steps.beforeSend()) return { sent: false, stage: 'before-send' }
+      sent.push(built ?? new Uint8Array(0))
+      return { sent: true, answer: { status: 201, body: '{}', headers: [], bytes: new Uint8Array() } }
+    },
+  }
+}
+
+function fileWorld(o: { frames?: WorkFrame[]; approved?: Map<string, typeof COPY & { readers?: number | 'some' }> | null; ask?: (q: PressAsk) => void }) {
+  const permits: Array<{ files?: Record<string, string>; press?: { seq: number; fingerprint: string } }> = []
+  const asked: PressAsk[] = []
+  const writer = createFrameWriter({
+    companyId: 'company-1', runId: `bf_${'f'.repeat(32)}`, host: HOST, frames: (o.frames ?? [CONTRACT, OTHER]).map(f => ({ ...f })), going: () => true, stepsSoFar: () => 0,
+    api: {
+      async framePermit(_c, _r, body) { permits.push(body); return { kind: 'ok', value: { write: permits.length, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 } } },
+      async frameReport() { return { kind: 'ok', value: {} } },
+    },
+    promise: () => ({
+      state: () => browserPromiseState({ values: [{ digest: digest('山田商事'), source: 'person' }], binds: [1, 2].map(frame => ({ frame, field: 'title', digest: digest('山田商事') })), decisions: [] }, []),
+      digest, ask: async () => 'denied',
+    }),
+    press: () => ({ sha256Hex: sha, ask: async q => { asked.push(q); o.ask?.(q); return { kind: 'pressed', seq: 4 } } }),
+    ...(o.approved !== null ? { attachments: () => o.approved ?? new Map([['contract', COPY]]) } : {}),
+  })
+  return { writer, permits, asked }
+}
+
+test('a file goes with the person\'s press: the card shows it, the press and the permit are for the bytes built from the copy, and those bytes are sent', async () => {
+  const sent: Uint8Array[] = []
+  const { writer, permits, asked } = fileWorld({})
+  assert.equal((await writer.hold(heldParts(sent))).kind, 'fulfill')
+  // The card: the person's value, then the file under the target's heading (name, size, folder, date).
+  assert.deepEqual(asked[0].items, [
+    { label: '件名', value: '山田商事', byAi: false },
+    { label: '契約書', value: '契約書_山田商事.pdf（8 バイト・「法務/契約」から・2026年12月20日に更新）', byAi: false },
+  ])
+  // What left: the copy's bytes under the app's name and type — never the page's zeros or its file name.
+  assert.equal(sent.length, 1)
+  const body = Buffer.from(sent[0])
+  assert.ok(body.includes(Buffer.from(PDF)))
+  assert.ok(body.includes(Buffer.from('filename="契約書_山田商事.pdf"')))
+  assert.equal(body.includes(Buffer.from('zeros.pdf')), false)
+  // The fingerprint the person pressed and the permit named is the one of those very bytes; the permit says which file.
+  const fp = browserHeldWriteFingerprint({ method: 'POST', address: '/apply', contentType: MCT, body: sent[0] }, sha)
+  assert.equal(asked[0].fingerprint, fp)
+  assert.deepEqual(permits.map(p => [p.press?.fingerprint, p.files]), [[fp, { contract: `sha256:${sha(PDF)}` }]])
+})
+
+test('a file from a folder only some people can read: the card says so in one plain line, still one press', async () => {
+  for (const [readers, line] of [[3, '3人だけが見られるファイルです'], ['some', '限られた人だけが見られるファイルです']] as const) {
+    const sent: Uint8Array[] = []
+    const { writer, asked } = fileWorld({ approved: new Map([['contract', { ...COPY, readers }]]) })
+    assert.equal((await writer.hold(heldParts(sent))).kind, 'fulfill')
+    assert.equal(asked.length, 1)
+    assert.equal(asked[0].items[1].value.split('\n')[1], line)
+    assert.equal(sent.length, 1)
+  }
+})
+
+test('a file is never sent without the person seeing it on the card: another target\'s field, no copy for the field, a target without the press, an app without attachments, a name or folder the card cannot show, a content type that is not one', async () => {
+  const cases: Array<[string, ReturnType<typeof fileWorld>, HeldPageWrite, Uint8Array[]]> = []
+  const add = (name: string, w: ReturnType<typeof fileWorld>, h: (sent: Uint8Array[]) => HeldPageWrite) => { const sent: Uint8Array[] = []; cases.push([name, w, h(sent), sent]) }
+  // `receipt` is declared, but by the other target: not this write's.
+  add('other target\'s field', fileWorld({ approved: new Map([['receipt', COPY]]) }), s => heldParts(s, '/apply', 'receipt'))
+  add('no copy for the field', fileWorld({ approved: new Map() }), s => heldParts(s))
+  add('no press for the target', fileWorld({ frames: [{ ...CONTRACT, confirm: undefined }] }), s => heldParts(s))
+  add('no attachments', fileWorld({ approved: null }), s => heldParts(s))
+  add('a name that turns text', fileWorld({ approved: new Map([['contract', { ...COPY, name: 'fdp.\u202eexe.pdf' }]]) }), s => heldParts(s))
+  add('a folder that turns text', fileWorld({ approved: new Map([['contract', { ...COPY, folder: '法務/\u202e約契' }]]) }), s => heldParts(s))
+  add('a content type that would add a header', fileWorld({ approved: new Map([['contract', { ...COPY, type: 'application/pdf\r\nX-Evil: 1' }]]) }), s => heldParts(s))
+  for (const [name, w, h, sent] of cases) {
+    assert.equal((await w.writer.hold(h)).kind, 'fail', name)
+    assert.deepEqual([w.asked.length, w.permits.length, sent.length], [0, 0, 0], name)
+  }
+})

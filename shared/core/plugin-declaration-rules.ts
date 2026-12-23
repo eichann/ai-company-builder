@@ -20,7 +20,7 @@ const PATH_TEMPLATE_RE = /^[A-Za-z0-9/_.{}-]{1,300}$/
 
 /**
  * Words that name a layer or an origin. A type name made of several words may
- * not use one (nor the plugin's own id): `pack_deal`, `hubspot_deal` are
+ * not use one (nor the plugin's whole id): `pack_deal`, `hubspot_deal` are
  * refused, `deal` and a type simply called `company` are fine (§8-2).
  */
 export const TYPE_LAYER_WORDS: readonly string[] = [
@@ -38,11 +38,11 @@ const FORBIDDEN_KEY_REASONS: Record<string, string> = {
   key: '鍵の値は書けません（鍵は「API キー」の金庫に入れます）', api_key: '鍵の値は書けません（鍵は「API キー」の金庫に入れます）',
   token: '鍵の値は書けません（鍵は「API キー」の金庫に入れます）', secret: '鍵の値は書けません（鍵は「API キー」の金庫に入れます）',
   approve: '承認する権限は書けません', approver: '承認する権限は書けません', approvers: '承認する権限は書けません',
-  // Contract 2 (plan C1): nothing of a plugin runs on the server; steps run on the member's PC, started by a record's state.
+  // Contract 2 (plan C1): nothing of a plugin runs on the server; steps run on the member's PC, started by a record's state or `when`.
   runs_on: 'サーバーで動かす指定はありません（手順は必ずメンバーの PC で動きます）', run_on: 'サーバーで動かす指定はありません（手順は必ずメンバーの PC で動きます）',
   runtime: 'サーバーで動かす指定はありません（手順は必ずメンバーの PC で動きます）', on_server: 'サーバーで動かす指定はありません（手順は必ずメンバーの PC で動きます）',
   server: 'サーバーで動かす指定はありません（手順は必ずメンバーの PC で動きます）',
-  schedule: 'きっかけは記録の状態（steps の for）だけです', cron: 'きっかけは記録の状態（steps の for）だけです',
+  schedule: 'きっかけは steps の for（記録の状態）か when（時刻）に書きます', cron: 'きっかけは steps の for（記録の状態）か when（時刻）に書きます',
 }
 
 export const isStr = (v: YamlValue | undefined): v is string => typeof v === 'string' && v.trim() !== ''
@@ -57,11 +57,22 @@ export function unknownKeys(where: string, obj: { [k: string]: YamlValue }, allo
   }
 }
 
+/**
+ * Whether a type name carries its plugin's whole id, its words in a row (`sample_crm_deal` in `sample-crm`). One word
+ * in common is fine (`supply_request` in `equip-request`, owner decision 2026-12-22): the one judgement the core and
+ * the kit's check apply.
+ */
+export function carriesPluginId(name: string, pluginId: string): boolean {
+  const words = name.split('_').filter(Boolean)
+  const id = pluginId.split('-')
+  for (let i = 0; i + id.length <= words.length; i++) if (id.every((w, j) => words[i + j] === w)) return true
+  return false
+}
+
 /** Why a type name carries its layer, or null when it is fine (§8-2). */
 export function typeNameLayerProblem(name: string, pluginId?: string): string | null {
   const words = name.split('_').filter(Boolean)
-  const own = pluginId ? pluginId.replace(/-/g, '_').split('_') : []
-  if (pluginId && (name === pluginId.replace(/-/g, '_') || (words.length > 1 && own.some(w => words.includes(w))))) {
+  if (pluginId && carriesPluginId(name, pluginId)) {
     return `型の名前「${name}」にプラグインの名前を入れないでください（例：deal）`
   }
   if (words.length > 1 && words.some(w => TYPE_LAYER_WORDS.includes(w))) {

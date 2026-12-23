@@ -43,6 +43,15 @@
 // 2026-12-17: 3.5 → 3.52 MiB (3,690,988 bytes; asked of the owner in PR #1256). main stood at 3,668,547 (1.5 KB under);
 // the chat UI of 2026-12-16 (items 1–7) adds ~7 KB at start after its chips and ⌘F bar went lazy
 // (what is left is drawn with every reply or tab: the folded work line, the long line, the sending keys, the report).
+// 2026-12-23: 3.52 → 3.53 MiB (3,701,473 bytes; asked of the owner in PR #1510). main stood at 3,689,750 (1.2 KB under);
+// the inbox's AI-turn row (「始めました」→「Nか所直しました」, opening the plugin's screen at the record) adds ~1.7 KB at
+// start: it is drawn with the inbox's rows, which load at start.
+// Within the same 3.53 MiB: the consultation's marks on a plugin screen (係 C2, +2.1 KB at start: the chat's reading of a
+// mark and the per-frame store; asked in PR #1473). Loading the reading lazily did not help: the same module is already
+// at start through the bridge's argument check (shared/plugin-bridge-ops.ts). The 50 KB growth guard stays.
+// 2026-12-23: main stood at 3,717,750 bytes (~16 KB over) after the 12-22/23 merges (approval cards, browser waiting
+// strip, job acceptance). Settings and the two Skill dialogs (new, copy) now load when opened (src/app/AppDialogs.tsx):
+// 3,537,717 bytes at start (settings is a ~157 KB lazy chunk). Budget unchanged.
 //
 // Usage: node scripts/check-bundle-size.mjs [distDir] [--budget-mib N] [--base baseDistDir] [--max-growth-kb N]
 import fs from 'node:fs'
@@ -55,7 +64,7 @@ for (let i = 0; i < args.length; i++) {
   if (args[i].startsWith('--')) options.set(args[i], args[++i])
   else positional.push(args[i])
 }
-const budgetMiB = options.has('--budget-mib') ? Number(options.get('--budget-mib')) : 3.52
+const budgetMiB = options.has('--budget-mib') ? Number(options.get('--budget-mib')) : 3.53
 const maxGrowthKb = options.has('--max-growth-kb') ? Number(options.get('--max-growth-kb')) : 50
 // One lazily loaded chunk (a screen loaded on first use). Looser than the startup budget: it costs only whoever opens
 // that screen, but a chunk this big is a new dependency, which goes to the owner (as dist/vendor/ below).

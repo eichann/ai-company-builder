@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { checkFolder, uiCalls, type Finding, type RuleId } from '../src/checker'
+import { APP_UI_VERSION } from '../src/contract'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 
 const roots: string[] = []
@@ -94,6 +95,16 @@ test('ai-turn-no-human: an ai_turn step on a type with no assignee or next actor
   assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('reflect_meeting')))
 })
 
+test('step-name: a step whose run name the app would silently skip (over 40 characters with the plugin id) is stopped', () => {
+  const named = (step: string) => variant({ 'plugin.yaml': [['  reflect_meeting:\n', `  ${step}:\n`]] }).findings.filter(f => f.rule === 'step-name')
+  // `sample-corporate-sales__reflect_meeting` is 39: it runs.
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'step-name'), [])
+  assert.deepEqual(named('reflect_meeting1'), [])
+  const long = named('reflect_meeting12')
+  assert.deepEqual(long.map(f => [f.severity, f.where]), [['error', 'plugin.yaml: steps.reflect_meeting12']])
+  assert.match(long[0].message, /41 文字/)
+})
+
 test('step-records: a step that uses records says what it may do when it runs by itself', () => {
   const say = (step: string) => variant({ 'plugin.yaml': [['    tools: [records]\n', `    tools: [records]\n    ${step}\n`]] }).findings.filter(f => f.rule === 'step-records' && f.where.endsWith('reflect_meeting'))
   // Not said: told, never stopped (a plugin in use says nothing).
@@ -103,6 +114,21 @@ test('step-records: a step that uses records says what it may do when it runs by
   assert.deepEqual(say('actions: [deal.reopen]\n    creates: []').map(f => f.severity), ['error'])
   const noRun = variant({ 'plugin.yaml': [['    tools: [records]\n', '    tools: [records]\n    actions: [deal.set_next]\n']], 'types/deal.md': [['args: { next_step: text }, via: [screen, plugin, run] }', 'args: { next_step: text }, via: [screen, plugin] }']] })
   assert.ok(errors(noRun.findings, 'step-records').some(f => f.message.includes('deal.set_next')))
+})
+
+test('not-written-back: a field the AI changes by an action, written back by the mapping, with no way to write it back', () => {
+  const said = (r: ReturnType<typeof variant>) => r.findings.filter(f => f.rule === 'not-written-back')
+  // The sample's state step changes 次のアクション by actions only: ACB changes, the outside deal does not.
+  const sample = said(variant({}))
+  assert.ok(sample.length > 0 && sample.every(f => f.severity === 'info' && f.where.endsWith('reflect_meeting') && /次のアクション/.test(f.message) && /plugin_operations/.test(f.message)))
+  // With the operation tool, it can write back: nothing said.
+  assert.deepEqual(said(variant({ 'plugin.yaml': [['    tools: [records]\n', '    tools: [records, plugin_operations]\n']] })), [])
+  // A field ACB alone keeps (not written back): nothing said.
+  assert.deepEqual(said(variant({ 'mapping.yaml': [['next_step:  { from: hs_next_step, write: true }', 'next_step:  { from: hs_next_step, write: false }']] })), [])
+  // A step started by a meeting's minutes never has the operation tool: said with its own reason.
+  const when = said(variant({ 'plugin.yaml': [[/  reflect_meeting:\n[\s\S]*?tools: \[records\]\n/, '  reflect_meeting:\n    label: 打ち合わせの中身を案件に反映する\n    when: { minutes_read: { about: deal } }\n    start: ai_turn\n    procedure: { default: steps/reflect-meeting.md, overridable: false }\n    tools: [records]\n    actions: [deal.set_next]\n    creates: []\n']] }))
+  assert.equal(when.length, 1)
+  assert.match(when[0].message, /きっかけで動く手順は、つなぎ先の操作を使えません/)
 })
 
 test('role-unassigned: a role the flow uses that nobody in the sample holds', () => {
@@ -122,11 +148,16 @@ test('ui-op: a screen calling an op the bridge does not have', () => {
   assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('records.delete')))
 })
 
-test('ui-app: a number of the app itself is not written yet (an app in use shows no screen of it)', () => {
+test('ui-app: up to the app\'s own number is told (an older app shows no screen of it), a later one is an error', () => {
   assert.deepEqual(variant({}).findings.filter(f => f.rule === 'ui-app'), [])
-  assert.equal(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app').length, 1)
-  // No app has a later number yet.
-  assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 2']] }).findings, 'ui-app').length, 1)
+  for (let n = 1; n <= APP_UI_VERSION; n++) {
+    const r = variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${n}`]] }).findings
+    assert.equal(errors(r, 'ui-app').length, 0, `app: ${n}`)
+    assert.equal(warnings(r, 'ui-app').length, 1, `app: ${n}`)
+  }
+  // 1 is the unwritten default: the way out is to leave it out.
+  assert.match(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app')[0].message, /消してください/)
+  assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${APP_UI_VERSION + 1}`]] }).findings, 'ui-app').length, 1)
 })
 
 /** The sample as a screen of bridge 1 (its 業務の関数 needs bridge 3, so it goes too). */
@@ -145,6 +176,13 @@ test('ui-op: a bridge-2 op through an optional call, or in a second ops comment,
   assert.ok(errors(optional.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(optional.findings))
   const twice = variant({ 'ui/index.js': [["window.acb.call('records.query'", "// acb-kit ops: records.query\n// acb-kit ops: me.roles\nwindow.acb.call(OPS[0], {}); window.acb.call('records.query'"]], 'plugin.yaml': BRIDGE_1 })
   assert.ok(errors(twice.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(twice.findings))
+})
+
+test('ui-op: an op with _ in its name (records.made_files, records.request_ok) is read whole from an ops comment', () => {
+  const r = variant({ 'ui/index.js': [["window.acb.call('records.query'", "// acb-kit ops: records.query, records.request_ok\nwindow.acb.call(OPS[0], {}); window.acb.call('records.query'"]], 'plugin.yaml': BRIDGE_1 })
+  const ui = errors(r.findings, 'ui-op')
+  assert.ok(ui.some(f => f.message.includes('「records.request_ok」')), JSON.stringify(ui))
+  assert.ok(!ui.some(f => f.message.includes('「records.request」')), JSON.stringify(ui))
 })
 
 test('ui-op: a screen running an action that is not via plugin', () => {
@@ -274,6 +312,19 @@ test('procedure-tool and waiting-states: a version folder is checked for them to
   assert.equal(warnings(r.findings, 'prior-on-action').length, 1, JSON.stringify(r.findings))
 })
 
+test('sheet-words: a choice copied into a company spreadsheet whose word is another option\'s word or value', () => {
+  const sheet: [RegExp, string] = [/$/, '\nsheets:\n  forecast: { label: 係数表, type: deal, fields: [confidence] }\n']
+  const of = (labels: string, withSheet = true) => variant({ ...(withSheet ? { 'plugin.yaml': [sheet] } : {}), 'types/deal.md': [[/(confidence: \{[^\n]*option_labels: \{)[^}]*/, `$1 ${labels} `]] })
+  assert.deepEqual(warnings(of('a: 高, b: 中, c: 低').findings, 'sheet-words'), [])
+  const twice = of('a: 高, b: 高, c: 低')
+  assert.deepEqual(warnings(twice.findings, 'sheet-words').map(f => f.where), ['types/deal.md: fields.confidence'])
+  assert.match(warnings(twice.findings, 'sheet-words')[0].message, /「a」と「b」/)
+  assert.deepEqual(errors(twice.findings, 'package'), [])
+  assert.match(warnings(of('a: b, b: 中, c: 低').findings, 'sheet-words')[0].message, /「a」と「b」/)
+  // Not copied into a sheet: nothing to tell apart.
+  assert.deepEqual(warnings(of('a: 高, b: 高, c: 低', false).findings, 'sheet-words'), [])
+})
+
 test('open-create: a field or a first state only a role may give later, which anyone may give when making the record', () => {
   const role: [string, string] = ['who: [assignee], args: { confidence: choice }', 'who: [role:sales_manager, dept_manager], args: { confidence: choice }']
   const at = (r: { findings: Finding[] }) => warnings(r.findings, 'open-create').map(f => f.where)
@@ -284,8 +335,11 @@ test('open-create: a field or a first state only a role may give later, which an
   assert.deepEqual(at(variant({ 'types/deal.md': [role, [/(confidence: *\{[^\n]*source: server)/, '$1, on_create: refuse']] })), [])
   assert.deepEqual(at(variant({ 'types/deal.md': [[role[0], role[1].replace('dept_manager', 'assignee')]] })), [])
   assert.deepEqual(at(variant({ 'types/deal.md': [[role[0], `${role[1]}, ok_from: [assignee]`]] })), [])
+  // Only the people who may give it later may make the record (`create_who`): nothing to say; anyone else among the makers: said.
+  assert.deepEqual(at(variant({ 'types/deal.md': [role, ['initial: open\n', 'initial: open\ncreate_who: [role:sales_manager]\n']] })), [])
+  assert.deepEqual(at(variant({ 'types/deal.md': [role, ['initial: open\n', 'initial: open\ncreate_who: [anyone]\n']] })), ['types/deal.md: fields'])
   // A state only the manager moves it to, offered as a first state.
-  const won = variant({ 'types/deal.md': [['initial: open\n', 'initial: open\ncreate_states: [after_meeting]\n'], ["to: after_meeting, who: [assignee]", 'to: after_meeting, who: [role:sales_manager]']] })
+  const won = variant({ 'types/deal.md': [['initial: open\n', 'initial: open\ncreate_states: [after_meeting]\n'], ["to: after_meeting, who: [assignee, ai]", 'to: after_meeting, who: [role:sales_manager]']] })
   assert.ok(at(won).includes('types/deal.md: create_states'), JSON.stringify(won.findings))
 })
 

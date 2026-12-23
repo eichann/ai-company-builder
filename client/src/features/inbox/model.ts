@@ -10,6 +10,7 @@ import type { MeetingNews, NoticesState, TurnItem } from '../../../shared/notifi
 import { jobNoticeTarget } from '../../../shared/jobs'
 import { CONTACT_NAME, thingKindOf, thingName, type ThingKind } from '../../../shared/thing-words'
 import type { BrowserInboxPlans } from '../../../shared/browser-plans'
+import { BROWSER_WAITING_WORDS, browserWaitingText } from '../../../shared/browser-waiting-cards'
 import type { ContactView } from '../../../shared/contact-card'
 import { contactLook, contactPlace } from './contactModel'
 
@@ -30,8 +31,20 @@ export type InboxAction =
   | { kind: 'openBrowserPlan'; planId: string }
   /** 「連絡」1枚 (a 来た連絡 with its 返事のお願い, inbox.md "One contact"): ［返した］ / ［済んだ］ are the card's own buttons. */
   | { kind: 'openContact'; contactId: string }
+  /**
+   * The screen of the business plugin whose operation changed the record, at that record (a plugin's tab, its frame told
+   * the record): where the AI's changes are shown as that plugin shows them. No tab for it in this app: the record's card.
+   */
+  | { kind: 'openPluginScreen'; pluginId: string; recordId: string; title: string }
   | { kind: 'openTasks' }
   | { kind: 'openJobs' }
+  /**
+   * 「受け取ってください」 (UX check 12-23 ★4): the card beside the list with the member's jobs waiting for them, each with its
+   * line and ［引き受ける］ — never the settings screen. Only the card's own button accepts.
+   */
+  | { kind: 'openJobAccept' }
+  /** 「OK を省く」's digest or stop (`ok_waiver`): the list 「OK を省いている決まり」, where each can be taken back. */
+  | { kind: 'openOkWaivers' }
   /** A notice about nothing that can be opened: its text says it all. */
   | { kind: 'none' }
 
@@ -122,6 +135,7 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   due_changed: { tone: 'neutral', word: '変わりました' },
   others: { tone: 'neutral', word: '変わりました' },
   ai_changed: { tone: 'ai', word: 'AI が変えました' },
+  ai_started: { tone: 'ai', word: 'AI が始めました' },
   asked: { tone: 'info', word: '頼まれました' },
   from_message: { tone: 'info', word: 'やることができました' },
   overdue: { tone: 'neutral', word: '期限を過ぎました' },
@@ -135,10 +149,13 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   job_accept_needed: { tone: 'neutral', word: '受け取ってください' },
   job_proposal_returned: { tone: 'neutral', word: '差し戻されました' },
   job_proposal: { tone: 'info', word: '案が届きました' },
-  // A set watch's 見送る (4b-4 PR6): opens 「定期の仕事」, where its ［作ってもらう］ is.
+  // A set watch's 見送る (4b-4 PR6): opens 「自動の仕事」, where its ［作ってもらう］ is.
   job_set_declined: { tone: 'neutral', word: 'AI は作りませんでした' },
 }
 const NEWS_DEFAULT = { tone: 'neutral' as const, word: 'お知らせ' }
+
+/** 「AI が…を始めました」 whose turn ended with nothing changed (the server sends it read, `aiTurnOver`). */
+const AI_TURN_OVER_WORDS = { tone: 'neutral' as const, word: '読みました' }
 
 /** An unread notice the server marks settled (`shared/core/notification-settle.ts`): news that its matter is over. */
 const SETTLED_WORDS = { tone: 'success' as const, word: '片付きました' }
@@ -182,6 +199,13 @@ function browserRows(b: BrowserInboxPlans): InboxItem[] {
       ? { ...base(e.planId, e.label, e.permittedAt), section: 'waiting', rank: RANK.unsure, line: 'サイトで確かめて、済んでいたかどうかをカードで押してください', badge: { tone: 'needsAction', word: '届いたか分かりません' }, actionLabel: '確かめる…' }
       : { ...base(e.planId, e.label, e.permittedAt), section: 'moving', rank: RANK.other, line: 'しばらくすると、届いたかどうかをカードで確かめられます', badge: { tone: 'neutral', word: '結果を待っています' }, actionLabel: '開く…' })
   }
+  // A write run's card on this PC that waits for the member's press now (automation redesign 12-23 §3-2): あなた待ち until
+  // its time, then gone; the row only opens the card, which alone sends.
+  for (const c of b.cards ?? []) {
+    const t = browserWaitingText(c)
+    rows.set(c.cardId, { ...base(c.cardId, t.title, c.since), source: BROWSER_WAITING_WORDS.source, section: 'waiting', rank: RANK.unsure, line: t.line,
+      badge: { tone: 'awaitingApproval', word: BROWSER_WAITING_WORDS.badge }, actionLabel: BROWSER_WAITING_WORDS.open })
+  }
   return [...rows.values()]
 }
 
@@ -223,6 +247,8 @@ function meetingRow(m: MeetingNews): InboxItem {
 
 function noticeAction(n: NotificationItem): InboxAction {
   if (n.recordId === '') {
+    if (n.kind === 'job_accept_needed') return { kind: 'openJobAccept' }
+    if (n.kind === 'ok_waiver') return { kind: 'openOkWaivers' }
     const job = jobNoticeTarget(n.kind)
     if (job === 'jobs') return { kind: 'openJobs' }
     if (job === 'none') return { kind: 'none' }
@@ -230,6 +256,22 @@ function noticeAction(n: NotificationItem): InboxAction {
   }
   if (n.recordType === 'approval') return { kind: 'openApprovalCard', approvalId: n.recordId }
   return { kind: 'openRecord', recordId: n.recordId, title: n.recordTitle }
+}
+
+/**
+ * 「Nか所直しました（顧客の台帳・係数表）」: a record's unread notices (newest first) whose newest is an AI's change not written
+ * back — N the fields its changes named (each once), then the places it wrote — and the plugin whose screen shows them.
+ * Null when the newest is something else, or a server before `changed` said nothing of the fields (the notice's own text stays).
+ */
+export function aiChangesSummary(unreadNewestFirst: readonly NotificationItem[]): { line: string; pluginId: string } | null {
+  const newest = unreadNewestFirst[0]
+  if (newest?.kind !== 'ai_changed' || !newest.aiChange || newest.aiChange.undone || !newest.aiChange.changed) return null
+  const changes = unreadNewestFirst.filter(n => n.kind === 'ai_changed' && n.aiChange && !n.aiChange.undone)
+  const fields = new Set(changes.flatMap(n => n.aiChange?.changed ?? []))
+  if (fields.size === 0) return null
+  // In the order it wrote (oldest first).
+  const places = [...new Set([...changes].reverse().flatMap(n => (n.aiChange?.place ? [n.aiChange.place] : [])))]
+  return { line: `${fields.size}か所直しました${places.length > 0 ? `（${places.join('・')}）` : ''}`, pluginId: newest.aiChange.pluginId }
 }
 
 /** ［元に戻す］ of a notice that offers it (UNDOABLE_NOTIFICATION_KINDS, an `ai_changed` not yet written back). */
@@ -244,9 +286,9 @@ function noticeRow(n: NotificationItem, section: InboxSection, badge: InboxItem[
   return {
     key: n.recordId ? `record:${n.recordId}` : `notice:${n.id}`, section, rank: section === 'waiting' ? RANK.stopped : RANK.other,
     thing: n.recordId ? thingKindOf({ type: n.recordType }) : 'notice',
-    title: n.recordTitle || (n.kind.startsWith('job_') ? '定期の仕事' : '知らせ'),
+    title: n.recordTitle || (n.kind.startsWith('job_') ? '自動の仕事' : n.kind === 'ok_waiver' ? 'OK を省いている決まり' : '知らせ'),
     line: n.text, badge, source: '知らせ', due: null, at: n.createdAt, unreadNoticeIds: n.read ? [] : [n.id],
-    action, actionLabel: action.kind === 'none' ? '確認した' : '開く',
+    action, actionLabel: action.kind === 'none' ? '確認した' : action.kind === 'openJobAccept' ? '引き受ける…' : '開く',
     ...(undo ? { undo } : {}),
   }
 }
@@ -377,7 +419,7 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
       continue
     }
     if (stop) { rows.set(key, asContact({ ...noticeRow(n, 'waiting', { tone: stop, word: STOP_LOOK[stop].word }), stop: true }, contact)); continue }
-    const badge = n.settled === true && !n.read ? SETTLED_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
+    const badge = n.settled === true && !n.read ? SETTLED_WORDS : n.aiTurnOver === true ? AI_TURN_OVER_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
     rows.set(key, asContact(noticeRow(n, !n.read && fresh(n.createdAt) ? 'new' : 'seen', badge), contact))
   }
   // A contact's one row says where it stands (the card's words); its reply over with a やること left → 確認したもの.
@@ -388,6 +430,22 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
     const look = contactLook(view)
     row.badge = { tone: look.status.tone, word: look.status.word }
     if (contactPlace(view) === 'seen') row.section = 'seen'
+  }
+
+  // The AI's changes on one record, summed up on its row (the row that said 「AI が…を始めました」 moves on to
+  // 「3か所直しました（顧客の台帳・係数表）」) while its newest unread notice is one of them. Never a row of あなた待ち.
+  // ［元に戻す］ would write back only the newest of several changes: the summed-up row opens the screen instead, where
+  // each change is written back on its own.
+  for (const row of rows.values()) {
+    if (!row.key.startsWith('record:') || row.stop || row.meetingId || row.section === 'waiting') continue
+    const id = row.key.slice('record:'.length)
+    const unread = notices.filter(n => !n.read && n.recordId === id)
+    const summary = aiChangesSummary(unread)
+    if (!summary) continue
+    row.line = summary.line
+    row.action = { kind: 'openPluginScreen', pluginId: summary.pluginId, recordId: id, title: row.title }
+    row.actionLabel = '開く'
+    delete row.undo
   }
 
   // A meeting's place: its unread notice since the first day, or a finished reading not yet looked at here, is 新着; the AI

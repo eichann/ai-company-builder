@@ -73,7 +73,11 @@ export const BROWSER_BROWSE_LIMITS = Object.freeze({
 const L = BROWSER_BROWSE_LIMITS
 
 /** `item`: an element that acts as a control without being one (a click handler, a pointer cursor, a tree's row). */
-export const BROWSER_ELEMENT_ROLES = ['link', 'button', 'textbox', 'password', 'select', 'checkbox', 'radio', 'tab', 'option', 'item', 'other'] as const
+/**
+ * `file`: a file field (design 「ブラウザの添付」 12-23) — listed so a write run can put a file the person sends into it
+ * (`attach`); it is never pressed or typed into (no file chooser of this computer ever opens).
+ */
+export const BROWSER_ELEMENT_ROLES = ['link', 'button', 'textbox', 'password', 'select', 'checkbox', 'radio', 'tab', 'option', 'item', 'file', 'other'] as const
 export type BrowserElementRole = typeof BROWSER_ELEMENT_ROLES[number]
 
 /** One element the operator may use, as the window's isolated world saw it. A password field's value is never read. */
@@ -86,7 +90,10 @@ export interface BrowserBrowseElement {
   /** A text field's current value (never a password's). */
   value?: string
   options?: string[]
+  /** A tick box or radio: ticked or not, as the page says (a field the page draws itself: its aria-checked); absent: not said. */
   checked?: boolean
+  /** An option (a list the page draws itself, a dropdown's): chosen or not, as the page says; absent: not said. */
+  selected?: boolean
   /** Where it is on the screen now (CSS pixels of the viewport: left, top, width, height), when any of it is on screen. */
   box?: [number, number, number, number]
   /**
@@ -107,6 +114,19 @@ export interface BrowserOperatorImage {
 }
 
 /** The page as the operator sees it: its address, title, visible text (bounded) and usable elements. */
+/**
+ * Does the page ask for a sign-in? True when it has a password field among its elements, or the page script found a
+ * password or one-time-code field anywhere (`signIn`: beyond the elements' cap, hidden, in an open shadow root or a
+ * same-origin frame; a code field marked `one-time-code`, or a numeric or short field named or labelled as a code). The
+ * app then stops the operator **before** the page's screen is taken (`need-login`), and the person signs in themselves in
+ * the window. An e-mail-first step with neither still relies on the operator's own `need-login`.
+ */
+export const browserPageAsksSignIn = (page: Pick<BrowserPageSnapshot, 'elements' | 'signIn'>): boolean =>
+  page.signIn === true || page.elements.some(e => e.role === 'password')
+
+/** Every item number (1-based): what a stop before reading anything leaves unread. */
+export const browserAllUnread = (items: number): number[] => Array.from({ length: items }, (_, i) => i + 1)
+
 export interface BrowserPageSnapshot {
   address: string
   title: string
@@ -117,6 +137,11 @@ export interface BrowserPageSnapshot {
   viewport?: [number, number]
   /** How many usable elements the page had beyond `elements` (the cap, after the priority order); absent when none. */
   omitted?: number
+  /**
+   * The page has a password or one-time-code field somewhere, beyond the elements' cap too (hidden, in an open shadow root
+   * or a same-origin frame): a sign-in page (`browserPageAsksSignIn`). Absent: none found.
+   */
+  signIn?: true
   /**
    * The size (pixels) of the screen image the operator was sent with this page, when one was (`pageWithScreen`): a press
    * by position is given in its pixels and mapped onto `viewport`. Set by main, never by the page.
@@ -148,6 +173,13 @@ export type BrowserBrowseAction =
   | { do: 'go'; path: string }
   | { do: 'back' }
   | { do: 'wait'; seconds: number }
+
+/**
+ * A write run only (design 「ブラウザの添付」 12-23): the run's file number `file` (1-based, the files the person sends that
+ * the run read at its start) into the file field `ref`. The window gets only the stand-in (`BrowserBrowseSurface.attach`);
+ * a read run never parses it.
+ */
+export type BrowserAttachAction = { do: 'attach'; ref: number; file: number }
 
 /**
  * Why a press by position or a typing without a ref is refused: a point off the viewport (`outside`); a frame there
@@ -194,8 +226,10 @@ export interface BrowserActDialog {
  * prompt line explains them; owner 2026-11-27: not more instructions): the same (`value-same`), the start of it — a
  * `maxlength` — (`value-cut`), nothing — a date field that takes no text, a page that refused the input — (`value-empty`),
  * anything else — reformatted, characters dropped — (`value-changed`), or it could not be read (`value-unknown`).
+ * A date field (a real one: it takes no typing) gets the date the words name, in its own form (`dateFieldValue`), and
+ * is judged against that; words that name no whole date are not put in, and say so (`date-not-understood`).
  */
-export const BROWSER_TYPED_RESULTS = ['value-same', 'value-cut', 'value-empty', 'value-changed', 'value-unknown'] as const
+export const BROWSER_TYPED_RESULTS = ['value-same', 'value-cut', 'value-empty', 'value-changed', 'value-unknown', 'date-not-understood'] as const
 export type BrowserTypedResult = typeof BROWSER_TYPED_RESULTS[number]
 
 /** At most this many dialogs are told per action; each text at most this long. */
@@ -217,7 +251,22 @@ export interface BrowserActResult {
   dialogs?: BrowserActDialog[]
   /** Typing: what the field holds against what was typed (the field's value when not the same: page text, the operator's only). */
   typed?: { result: BrowserTypedResult; value?: string }
+  /** A press on a tick box, radio or option: its state read again once the page settled (absent: gone or not said). */
+  state?: { role: 'checkbox' | 'radio' | 'option'; on: boolean }
 }
+
+/** A pressed element's state now (`browseStateScript`), checked; anything else: not told. */
+export function readBrowserState(text: unknown): BrowserActResult['state'] {
+  let v: unknown
+  try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { return undefined }
+  if (!isMap(v) || typeof v.on !== 'boolean' || (v.role !== 'checkbox' && v.role !== 'radio' && v.role !== 'option')) return undefined
+  return { role: v.role, on: v.on }
+}
+
+/** The history's words for a pressed element's state now: they explain themselves (no prompt line for them). */
+export type BrowserStateWord = 'now-ticked' | 'now-not-ticked' | 'now-chosen' | 'now-not-chosen'
+const stateWord = (s: NonNullable<BrowserActResult['state']>): BrowserStateWord =>
+  s.role === 'option' ? (s.on ? 'now-chosen' : 'now-not-chosen') : (s.on ? 'now-ticked' : 'now-not-ticked')
 
 /** What the window's last check before a press by ref answered (JSON from the isolated world): the point to press, or why not. */
 export function readBrowserPressPoint(text: unknown): { ok: true; x: number; y: number } | { ok: false; why: BrowserAimRefusal } | null {
@@ -226,6 +275,18 @@ export function readBrowserPressPoint(text: unknown): { ok: true; x: number; y: 
   if (!isMap(v)) return null
   if (v.ok === true) return Number.isFinite(v.x) && Number.isFinite(v.y) ? { ok: true, x: v.x as number, y: v.y as number } : null
   return { ok: false, why: (BROWSER_AIM_REFUSALS as readonly unknown[]).includes(v.why) ? v.why as BrowserAimRefusal : 'nothing' }
+}
+
+/** A write run's file field as the isolated world checked it (`browseFileFieldScript`); anything else: not a file field. */
+export function readBrowserFileField(text: unknown): { ok: true; field: string; index: number; count: number } | { ok: false; why: 'moved' | 'not-file' } {
+  let v: unknown
+  try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { v = null }
+  if (!isMap(v)) return { ok: false, why: 'not-file' }
+  if (v.ok !== true) return { ok: false, why: v.why === 'moved' ? 'moved' : 'not-file' }
+  if (typeof v.field !== 'string' || v.field === '' || v.field.length > 200 || !Number.isSafeInteger(v.index) || !Number.isSafeInteger(v.count)) return { ok: false, why: 'not-file' }
+  const index = v.index as number
+  const count = v.count as number
+  return index >= 0 && index < count ? { ok: true, field: v.field, index, count } : { ok: false, why: 'not-file' }
 }
 
 /** The element a press's click reached (JSON from the isolated world): its role and name, `none`, or undefined when not told. */
@@ -251,6 +312,62 @@ export function readBrowserTypedValue(text: unknown): string | null {
 export function browserDialog(kind: unknown, message: unknown): BrowserActDialog | null {
   if (!(BROWSER_DIALOG_KINDS as readonly unknown[]).includes(kind)) return null
   return { kind: kind as BrowserDialogKind, text: oneLine(message, BROWSER_ACT_LIMITS.dialogText) }
+}
+
+/** The date fields a page may hold (an `<input type>` that takes no typing, only a value in its own form). */
+export const BROWSER_DATE_KINDS = ['date', 'month', 'time', 'datetime-local'] as const
+export type BrowserDateKind = typeof BROWSER_DATE_KINDS[number]
+export const isBrowserDateKind = (v: unknown): v is BrowserDateKind => (BROWSER_DATE_KINDS as readonly unknown[]).includes(v)
+
+const pad = (n: number) => String(n).padStart(2, '0')
+/**
+ * The value a date field takes for the words given (2027-01-20, 2027/1/20, 2027年1月20日, 13:05, 13時5分…; full-width
+ * digits too), or null when they do not name one whole date or time of that kind — a year left out is never guessed, and
+ * 2月30日 is not a day. Only the form changes: the day, month, year and time are the ones written.
+ */
+export function dateFieldValue(kind: BrowserDateKind, words: string): string | null {
+  const t = words.normalize('NFKC').trim()
+  const DATE = '(\\d{4})\\s*(?:[-/.]|年)\\s*(\\d{1,2})'
+  const DAY = '\\s*(?:[-/.]|月)\\s*(\\d{1,2})\\s*日?'
+  const TIME = '(\\d{1,2})\\s*(?::|時)\\s*(\\d{1,2})?\\s*分?'
+  const date = (y: string, m: string, d: string) => {
+    const [Y, M, D] = [Number(y), Number(m), Number(d)]
+    const at = new Date(Date.UTC(Y, M - 1, D))
+    return at.getUTCFullYear() === Y && at.getUTCMonth() === M - 1 && at.getUTCDate() === D ? `${Y}-${pad(M)}-${pad(D)}` : null
+  }
+  const time = (h: string, m: string | undefined) => {
+    const [H, Mi] = [Number(h), Number(m ?? '0')]
+    return H <= 23 && Mi <= 59 ? `${pad(H)}:${pad(Mi)}` : null
+  }
+  const match = (re: string) => t.match(new RegExp(`^${re}$`))
+  switch (kind) {
+    case 'date': {
+      const m = match(`${DATE}${DAY}`)
+      return m ? date(m[1], m[2], m[3]) : null
+    }
+    case 'month': {
+      const m = match(`${DATE}\\s*月?`)
+      return m && Number(m[2]) >= 1 && Number(m[2]) <= 12 ? `${m[1]}-${pad(Number(m[2]))}` : null
+    }
+    case 'time': {
+      const m = match(TIME)
+      return m ? time(m[1], m[2]) : null
+    }
+    case 'datetime-local': {
+      const m = match(`${DATE}${DAY}\\s*(?:T|\\s)\\s*${TIME}`)
+      if (!m) return null
+      const d = date(m[1], m[2], m[3])
+      const h = time(m[4], m[5])
+      return d && h ? `${d}T${h}` : null
+    }
+  }
+}
+
+/** The window's answer to `BROWSE_DATE_KIND_SCRIPT`, checked: a date kind, else null. */
+export function readBrowserDateKind(text: unknown): BrowserDateKind | null {
+  let v: unknown
+  try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { return null }
+  return isBrowserDateKind(v) ? v : null
 }
 
 /** What was typed against what the field holds afterwards (`BROWSER_TYPED_RESULTS`). */
@@ -303,10 +420,32 @@ export interface BrowserBrowseSurface {
    * or something else lies over it (agent-browser.md "What a press did").
    */
   act(action: BrowserBrowseAction, signal: AbortSignal): Promise<BrowserActResult>
+  /**
+   * A write run's file into the file field `ref` (design 「ブラウザの添付」 12-23): only a stand-in the app made (a file of
+   * zeros inside the app's own folder for them, `standIn`), only into a file field still as the snapshot showed it, with a
+   * name. `hold(field)` is told the field's name right before the file goes in (the run then knows which file that field
+   * carries, also for a page that sends it at once); it answers how to undo that, called when the file did not stay in (the
+   * field then carries what it carried before, so no write asks for a file the operator was told is not attached). `moved`: not the field the snapshot showed; `not-file`: no file field
+   * with a name; `failed`: not done. Optional: a surface without it attaches nothing.
+   */
+  attach?(ref: number, standIn: string, signal: AbortSignal, hold: (field: string) => () => void): Promise<{ ok: true; field: string } | { ok: false; why: 'moved' | 'not-file' | 'failed' }>
+  /**
+   * The address the window shows now, in any mode (the person's own sign-in too), or null when it has none: only where it
+   * is (a login card waits until the window has left the sign-in page it stopped on; D-2). Never the page's content.
+   */
+  address?(): string | null
   /** The page settles again (the same rule as after an action: a moment, then until it stops loading, ≤ `settleMs`). */
   settled?(signal: AbortSignal): Promise<void>
+  /**
+   * Which account the site has signed in, as the content of the page's `<meta name="<meta>">` (a Skill's `account_marker`):
+   * a digest of it, never the value itself; null when the page has none or cannot be read. Optional: a surface without it
+   * cannot tell, and a run whose Skill declares a marker then sends nothing.
+   */
+  accountMarker?(meta: string): Promise<string | null>
   /** No frame the write gate does not see (as a run's `pageClean`). */
   pageClean(): boolean
+  /** On a company account screen or moving there (as a run's `signingIn`): `enter` then refuses. */
+  signingIn?(): boolean
   closed(): boolean
 }
 
@@ -349,6 +488,7 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     if (role !== 'password' && typeof e.value === 'string' && e.value !== '') el.value = oneLine(e.value, L.name)
     if (role === 'select' && Array.isArray(e.options)) el.options = e.options.slice(0, L.options).map(o => oneLine(o, L.name))
     if ((role === 'checkbox' || role === 'radio') && typeof e.checked === 'boolean') el.checked = e.checked
+    if (role === 'option' && typeof e.selected === 'boolean') el.selected = e.selected
     const box = screenBox(e.box)
     if (box) el.box = box
     elements.push(el)
@@ -362,6 +502,7 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     truncated: v.truncated === true || (typeof v.text === 'string' && v.text.length > L.pageText), elements,
     ...(viewport ? { viewport } : {}),
     ...(omitted > 0 ? { omitted } : {}),
+    ...(v.signIn === true ? { signIn: true } : {}),
   }
 }
 
@@ -375,6 +516,7 @@ function screenBox(v: unknown): [number, number, number, number] | null {
 // ── The operator's answer ───────────────────────────────────────────────────────────────────────────────────────────
 
 /** Each answer's keys: those it must carry, and those it may (a press by `ref` or by `x`/`y`; typing with or without a ref). */
+/** A read run's answers (a write run's `attach` is its own: never here). */
 const KEYS: Record<BrowserBrowseAnswer['do'], readonly string[]> = {
   click: ['do'], type: ['do', 'text'], select: ['do', 'ref', 'option'], go: ['do', 'path'], back: ['do'],
   wait: ['do', 'seconds'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
@@ -410,7 +552,7 @@ export function parseBrowseAnswer(text: string, ctx: { snapshot: BrowserPageSnap
   let v: unknown
   try { v = JSON.parse(text.trim()) } catch { return { problem: 'not-json' } }
   if (!isMap(v) || typeof v.do !== 'string' || !Object.prototype.hasOwnProperty.call(KEYS, v.do)) return { problem: 'shape' }
-  const kind = v.do as BrowserBrowseAnswer['do']
+  const kind = v.do as keyof typeof KEYS
   const keys = KEYS[kind]
   const may = MAY[kind] ?? []
   if (!keys.every(k => Object.prototype.hasOwnProperty.call(v, k)) || !Object.keys(v).every(k => keys.includes(k) || may.includes(k) || OPERATOR_MEMO_KEYS.includes(k))) return { problem: 'keys' }
@@ -447,7 +589,7 @@ export function operatorReason(v: unknown): string | undefined | false {
   return trailLine(v) ?? undefined
 }
 
-function parseAnswerBody(v: Record<string, unknown>, kind: BrowserBrowseAnswer['do'], ctx: { snapshot: BrowserPageSnapshot | null; items: number }): { answer: BrowserBrowseAnswer } | { problem: string } {
+function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ctx: { snapshot: BrowserPageSnapshot | null; items: number }): { answer: BrowserBrowseAnswer } | { problem: string } {
   const element = (ref: unknown) => (Number.isSafeInteger(ref) ? ctx.snapshot?.elements.find(e => e.ref === ref) ?? null : null)
   switch (kind) {
     case 'click': {
@@ -459,7 +601,8 @@ function parseAnswerBody(v: Record<string, unknown>, kind: BrowserBrowseAnswer['
         return at ? { answer: { do: 'click', x: at[0], y: at[1] } } : { problem: 'point' }
       }
       const e = element(v.ref)
-      return e ? { answer: { do: 'click', ref: e.ref } } : { problem: 'ref' }
+      // A file field is never pressed (no file chooser of this computer opens; a write run attaches instead).
+      return e && e.role !== 'file' ? { answer: { do: 'click', ref: e.ref } } : { problem: 'ref' }
     }
     case 'type': {
       if (typeof v.text !== 'string' || v.text.length > L.typeText || ANY_CONTROL_RE.test(v.text)) return { problem: 'text' }
@@ -571,14 +714,15 @@ export type BrowserOperatorHistoryEntry = Omit<BrowserBrowseHistoryEntry, 'do' |
 }
 
 export interface BrowserBrowseHistoryEntry {
-  do: BrowserBrowseAction['do']
+  do: BrowserBrowseAction['do'] | BrowserAttachAction['do']
   ref?: number
   /**
    * `refused`: an action the window's check before acting refused (`why`), nothing done; or, in a write run, an action the
    * app did not do while a held write was being sent (`sending`: it could have made a second write).
    */
   outcome: 'ok' | 'failed' | 'refused'
-  why?: BrowserAimRefusal | 'sending'
+  /** `label`: typing that held a file's label (`attachOperatorLabel`): what reaches the site is only what the person asked. */
+  why?: BrowserAimRefusal | 'sending' | 'label'
   /**
    * What the action did ("What a press did"), in fixed words that explain themselves (no prompt line for them): the
    * element the click reached and whether its row is still the one shown (`click-unknown` when no click was told — with
@@ -590,6 +734,8 @@ export interface BrowserBrowseHistoryEntry {
   dialogs?: Array<{ said: BrowserDialogWord; text: OutsideValue }>
   typed?: BrowserTypedResult
   value?: OutsideValue
+  /** A press on a tick box, radio or option: what it is now (so a second press never un-ticks what was meant). */
+  state?: BrowserStateWord
 }
 
 /** A dialog in the history: its kind and what the app did — never yes. */
@@ -610,6 +756,7 @@ export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActRes
   }
   if (r.pageWrite !== undefined) entry.pageWrite = r.pageWrite ? 'page-wrote' : 'no-page-write'
   if (r.dialogs && r.dialogs.length > 0) entry.dialogs = r.dialogs.slice(0, BROWSER_ACT_LIMITS.dialogs).map(d => ({ said: DIALOG_WORDS[d.kind], text: o(d.text) }))
+  if (r.state) entry.state = stateWord(r.state)
   if (r.typed) {
     entry.typed = r.typed.result
     if (r.typed.value !== undefined) entry.value = o(r.typed.value)
@@ -643,6 +790,7 @@ export function browseMaterial(input: {
         ...(e.value !== undefined ? { value: o(e.value) } : {}),
         ...(e.options ? { options: e.options.map(o) } : {}),
         ...(e.checked !== undefined ? { checked: e.checked } : {}),
+        ...(e.selected !== undefined ? { selected: e.selected } : {}),
       })),
       ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
       ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
@@ -757,3 +905,10 @@ export function browseCard(input: {
     notes: [C.note],
   }
 }
+
+/**
+ * The isolated-world script that reads a Skill's account marker: the content of the first `<meta name="<meta>">` in the
+ * page (the name is the approved declaration's, already a plain name), as a string; null when none, empty or too long.
+ */
+export const browserAccountMarkerScript = (meta: string): string =>
+  `(() => { for (const e of document.querySelectorAll('meta[name]')) { if (e.getAttribute('name') !== ${JSON.stringify(meta)}) continue; const c = e.getAttribute('content'); return typeof c === 'string' && c !== '' && c.length <= 512 ? c : null } return null })()`

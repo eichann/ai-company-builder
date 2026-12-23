@@ -249,6 +249,22 @@ describe('who changed the declaration', () => {
     expect(noticesOf(owner.userId)).toEqual([])
   })
 
+  it('an owner / admin\'s change that stops asking the person before a write (confirm: person removed) waits for 「Skill の承認」', async () => {
+    const person = (confirm: boolean, max = 1) => `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: ${max}, body: [title], bind: { title: 名前 }${confirm ? ', confirm: person' : ''} }\n`
+    await land(owner, person(true))
+    expect(code(await svc.approvedFrames(owner, SKILL))).toBe('ok')
+    // Keeping it (another change beside): approved by the push as before.
+    await land(admin, person(true, 2))
+    expect(value(await svc.approvedFrames(owner, SKILL)).frames.writes[0].max).toBe(2)
+    // Dropping it: not approved by the push, whoever pushed it.
+    await land(admin, person(false, 2))
+    expect(code(await svc.approvedFrames(owner, SKILL))).toBe('BROWSER_SKILL_NOT_APPROVED')
+    expect(value(await svc.list(owner)).items[0].status).toBe('waiting')
+    // Every owner / admin is told it waits, the one who pushed it too.
+    expect(noticesOf(owner.userId).map(n => n.k)).toEqual([expect.stringMatching(/^browser_skill:waiting:order-copy:/)])
+    expect(noticesOf(admin.userId).map(n => n.k)).toEqual([expect.stringMatching(/^browser_skill:waiting:order-copy:/)])
+  })
+
   it('a skill editor\'s change waits for an owner / admin, who are told (not the editor)', async () => {
     await land(owner, yaml(1))
     expect(code(await svc.approvedFrames(owner, SKILL))).toBe('ok')

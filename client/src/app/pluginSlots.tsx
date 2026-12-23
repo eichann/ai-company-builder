@@ -11,8 +11,10 @@ import type { FileMenuExtraItem } from '../features/files/contextMenuItems'
 import type { PluginScreensState } from '../features/plugins/hooks/usePluginScreens'
 import { fileActionsFor, peekItems, pluginTabId, pluginTabs, recordSectionsFor, type FileActionSlot } from '../features/plugins/model'
 import { pluginIcon } from '../features/plugins/pluginIcons'
+import type { DemoStandIns } from '../features/plugins/bridge-host'
 import { LazyPluginPeek as PluginPeek, LazyPluginRecordSections as PluginRecordSections, LazyPluginTabPanel as PluginTabPanel } from '../features/plugins/components/LazyPluginSlots'
 import { companyPathOf } from '../features/tasks/model'
+import { consultationCommand } from '../features/plugins/consultationCommand'
 
 /** A file action the member chose: shown in a dialog with the plugin's frame. */
 export interface FileActionOpen {
@@ -30,12 +32,21 @@ interface Args {
   onFileAction: (open: FileActionOpen) => void
   /** Preview pages only: where `acb-plugin://` is served (Chromium there cannot load the scheme). */
   frameUrl?: (src: string) => string
+  /** Preview pages only: ops the app does not have yet, answered by the page (bridge-host.ts `demoStandIns`). */
+  demoStandIns?: DemoStandIns
+  /** The plugin tab last opened at a record, told to its frame — only in the company it was opened in. */
+  at?: PluginTabAt | null
+  /** What the core draws above every plugin's screen (the 「ブラウザ操作」 cards waiting for the member); absent: nothing. */
+  above?: () => ReactNode
 }
+
+/** A plugin's tab opened at a record (an inbox row of the AI's changes); `visit` is one per opening. */
+export interface PluginTabAt { companyId: string; pluginId: string; recordId: string; visit: number }
 
 const OK: PluginBridgeAnswer = { ok: true, data: null }
 const refuse = (message: string): PluginBridgeAnswer => ({ ok: false, error: { code: 'NOT_AVAILABLE', message } })
 
-export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAction, frameUrl }: Args) {
+export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAction, frameUrl, demoStandIns, at, above }: Args) {
   // `ui.open` from a frame: the core opens it where it would open it anyway, with the member's own rights.
   const openFromPlugin = (target: BridgeUiOpenArgs): PluginBridgeAnswer => {
     if (target.target === 'record') {
@@ -43,10 +54,8 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
       return OK
     }
     if (target.target === 'consultation') {
-      const title = taskItems.find(i => i.id === target.recordId)?.title
-      void (title
-        ? runCommand('chat.consultAbout', { recordId: target.recordId, title })
-        : runCommand('record.open', { recordId: target.recordId })).catch(() => {})
+      const command = consultationCommand(target, taskItems.find(i => i.id === target.recordId)?.title)
+      void runCommand(command.id, command.args).catch(() => {})
       return OK
     }
     if (!rootPath) return refuse('いまは開けません。')
@@ -61,7 +70,8 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
     return leftPanel(destination, {
       className: 'flex',
       badgeCount: peeked && screen.peek?.stateGroup === 'mine' ? peeked.length : null,
-      render: () => <Suspense fallback={null}><PluginTabPanel companyId={companyId} screen={screen} failed={plugins.failed} onOpen={openFromPlugin} frameUrl={frameUrl} /></Suspense>,
+      render: () => <Suspense fallback={null}><PluginTabPanel companyId={companyId} screen={screen} failed={plugins.failed} onOpen={openFromPlugin} frameUrl={frameUrl} demoStandIns={demoStandIns}
+        at={at?.companyId === companyId && at.pluginId === screen.plugin.id ? { recordId: at.recordId, visit: at.visit } : undefined} above={above?.()} /></Suspense>,
       peek: peeked ? () => <Suspense fallback={null}><PluginPeek screen={screen} items={peeked} onOpenRecord={recordId => { void runCommand('record.open', { recordId }).catch(() => {}) }} /></Suspense> : undefined,
     })
   })
@@ -69,7 +79,7 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
   const renderSections = (record: { id: string; type: string }): ReactNode => {
     if (!companyId) return null
     const sections = recordSectionsFor(plugins.screens, record.type)
-    return sections.length > 0 ? <Suspense fallback={null}><PluginRecordSections companyId={companyId} recordId={record.id} sections={sections} onOpen={openFromPlugin} frameUrl={frameUrl} /></Suspense> : null
+    return sections.length > 0 ? <Suspense fallback={null}><PluginRecordSections companyId={companyId} recordId={record.id} sections={sections} onOpen={openFromPlugin} frameUrl={frameUrl} demoStandIns={demoStandIns} /></Suspense> : null
   }
 
   const fileMenuItems = (entry: { path: string; isDirectory: boolean; notDownloaded?: boolean }): FileMenuExtraItem[] => {
@@ -79,5 +89,11 @@ export function pluginSlots({ companyId, rootPath, plugins, taskItems, onFileAct
       .map(action => ({ label: action.label, run: () => onFileAction({ action, companyPath, isFolder: entry.isDirectory }) }))
   }
 
-  return { tabs, renderSections, fileMenuItems, openFromPlugin }
+  /** The left tab of a plugin's screen, or null when this app shows none for it. */
+  const tabIdOf = (pluginId: string): string | null => {
+    const screen = companyId ? pluginTabs(plugins.screens).find(s => s.plugin.id === pluginId) : undefined
+    return screen ? pluginTabId(screen.plugin) : null
+  }
+
+  return { tabs, renderSections, fileMenuItems, openFromPlugin, tabIdOf }
 }

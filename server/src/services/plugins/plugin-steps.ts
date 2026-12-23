@@ -32,15 +32,16 @@
  * Read by the server, never taken from the app. Pins of open work keep their
  * versions listed for the apps (`pinnedVersions` → C2's distribution).
  */
+import { createStepJobs, type StepJobDeps } from './plugin-step-jobs'
 import { isValidSkillName } from '../../../shared/core/names'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import {
-  PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions,
-  type PluginManifest, type PluginStep, type PluginStepProcedurePin,
+  PLUGIN_CONTRACT_V2, companySkillOverrideProblem, comparePluginVersions, isStateStep,
+  type PluginManifest, type PluginStep, type PluginStepProcedurePin, type StateStep,
 } from '../../../shared/core/plugins'
 import { MEETING_BUNDLE_LINKED_ACTION } from '../../../shared/core/minutes'
 import { automaticStepCeiling, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
-import { RECORD_ID_RE } from '../../../shared/core/records'
+import { RECORD_ID_RE, isPersonalPath } from '../../../shared/core/records'
 import { isGate, isSameOrAncestorPath } from '../../../shared/core/permissions'
 import type { PluginStepContinuationView, PluginStepOnRecord, PluginStepSkillsView, PluginStepStartView, PluginStepTurn, PluginStepView } from '../../../shared/types/plugins'
 import type { Clock } from '../../ports/clock'
@@ -65,7 +66,7 @@ export const STEP_SKILL_MISSING = {
 } as const
 /** 4b-4 §3 ④: a set watch runs this Skill, so no business plugin step is set to run it (only one of them makes the proposal). */
 export const STEP_SKILL_TAKEN_BY_JOB = {
-  error: 'この Skill は定期の仕事が受け持っています。手順にこの Skill を使うには、その定期の仕事をやめてからにしてください', code: 'STEP_SKILL_TAKEN_BY_JOB',
+  error: 'この Skill は自動の仕事が受け持っています。手順にこの Skill を使うには、その自動の仕事をやめてからにしてください', code: 'STEP_SKILL_TAKEN_BY_JOB',
 } as const
 const NOT_AI_TURN = { error: 'この記録はいま AI の番ではありません', code: 'NOT_AI_TURN' } as const
 const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' } as const
@@ -77,8 +78,12 @@ const CLOSED_TASK_STATES: readonly string[] = ['done', 'cancelled', 'dismissed']
 
 export interface PluginStepDeps {
   companyData: CompanyDataSource
+  /** The jobs' writes of a step started by `when:` (services/jobs.ts): the steps' jobs (`plugin-step-jobs.ts`) are kept here. */
+  stepJobWrites: StepJobDeps['jobs']
+  /** The company's members now (plugin-step-jobs.ts: who may be chosen, a step's `runs_as` suggestion). */
+  membersOf?: StepJobDeps['membersOf']
   clock: Clock
-  shelf: Pick<PluginShelf, 'find' | 'isStopped'>
+  shelf: Pick<PluginShelf, 'find' | 'isStopped' | 'stoppedNow' | 'refreshStops'>
   /** The tree id of the company Skill `name` on the shared branch (lib/skill-trees.ts), or null. */
   skillTree: (companyId: string, name: string) => Promise<string | null>
   /** Absentees a member stands in for today (services/absences.ts). */
@@ -117,7 +122,7 @@ interface InstalledStep {
 function narrowed(installed: PluginStep, pinned: PluginStep | null): PluginStep {
   if (!pinned) return installed
   // What both allow; a version that does not say allows its own type's actions and any create (`stepRunMayWrite`).
-  const both = (a: string[], b: PluginStep) => a.filter(n => (b.actions ? b.actions.includes(n) : n.startsWith(`${b.for.type}.`)))
+  const both = (a: string[], b: PluginStep) => a.filter(n => (b.actions ? b.actions.includes(n) : b.for !== undefined && n.startsWith(`${b.for.type}.`)))
   const actions = installed.actions ? both(installed.actions, pinned) : pinned.actions ? both(pinned.actions, installed) : undefined
   const creates = installed.creates && pinned.creates ? installed.creates.filter(t => pinned.creates?.includes(t)) : installed.creates ?? pinned.creates
   return {
@@ -134,6 +139,8 @@ const parseFields = (raw: string | undefined): Record<string, unknown> => {
 
 export function createPluginStepService(deps: PluginStepDeps) {
   const { companyData, clock, shelf } = deps
+  /** A step started by `when:` as its one scheduled job: its person, its sync with what is installed (plugin-step-jobs.ts). */
+  const stepJobs = createStepJobs({ companyData, shelf, jobs: deps.stepJobWrites, membersOf: deps.membersOf })
   const repo = (companyId: string) => companyData.forCompany(companyId).pluginSteps
 
   /** The installed, switched-on contract-2 business plugin's step, or null. */
@@ -215,7 +222,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
     return skill === null ? null : taken.get(skill) ?? null
   }
 
-  const atStep = (rec: { row: RecordRow; state: string }, step: PluginStep) => rec.row.type === step.for.type && rec.state === step.for.state
+  const atStep = (rec: { row: RecordRow; state: string }, step: PluginStep) => step.for !== undefined && rec.row.type === step.for.type && rec.state === step.for.state
   const turnPeople = (member: Member) => [member.userId, ...deps.actsFor(member.companyId, member.userId)]
   const isMine = (member: Member, fields: Record<string, unknown>) => {
     const ids = turnPeople(member)
@@ -319,6 +326,42 @@ export function createPluginStepService(deps: PluginStepDeps) {
 
   return {
     stepSkills,
+    stepJobs,
+
+    /**
+     * What a business plugin's step made for a record, for that plugin's screen (係 C3, `records.made_files`): the files
+     * linked from the newest open やること carrying a preparation that **the member's run of this plugin's step on this
+     * record** made (the task's first ledger entry's run, as `continuationOf` reads it) — only links into `.personal/` that the
+     * member made (their own, on their PC). Another plugin's, another member's, or a link outside `.personal/`: never.
+     * `pluginId` null: any business plugin's step (the member's own consultation asks, not a plugin's screen).
+     */
+    madeFiles(member: Member, recordId: string, pluginId: string | null): { taskId: string; files: Array<{ path: string }> } | null {
+      if (!RECORD_ID_RE.test(recordId) || !readable(member, recordId)) return null
+      const handle = companyData.forCompany(member.companyId)
+      const taskIds = [...new Set(handle.records.linksTo([recordId]).filter(l => l.name === 'bundle').map(l => l.sourceId))].slice(0, 200)
+      const found: Array<{ taskId: string; at: string }> = []
+      for (const taskId of taskIds) {
+        const task = readable(member, taskId)
+        if (!task || task.row.type !== 'task' || CLOSED_TASK_STATES.includes(task.state)) continue
+        const prep = task.fields.prep_summary
+        if (typeof prep !== 'string' || prep.trim() === '') continue
+        // The member's own run only: a colleague's newer preparation does not hide the member's (review).
+        const first = handle.records.ledger(taskId)[0]
+        const run = first?.runId && first.actorId === member.userId ? handle.aiRuns.byId(first.runId) : null
+        const bound = run ? parsePluginRunStep(run.step) : null
+        if (!run || !bound || (pluginId !== null && bound.pluginId !== pluginId) || run.subject.kind !== 'record' || run.subject.id !== recordId) continue
+        found.push({ taskId, at: task.row.updatedAt })
+      }
+      found.sort((a, b) => b.at.localeCompare(a.at))
+      const newest = found[0]
+      if (!newest) return null
+      // The folder read now too (records.ts's detail does the same): a link made before the member lost the folder stays out.
+      const reader = recordReader(member, handle.scopes.listWithRules())
+      const files = handle.records.linksFrom([newest.taskId])
+        .filter(l => l.targetPath !== null && isPersonalPath(l.targetPath) && l.createdBy === member.userId && reader.file(l.targetPath))
+        .map(l => ({ path: l.targetPath as string }))
+      return { taskId: newest.taskId, files }
+    },
 
     /**
      * The states of `type` where a business plugin's step runs as 「AI の番」 now — an `ai_turn` step, or a `start: person`
@@ -332,6 +375,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         const m = shelf.find(companyId, i.pluginId, i.version)?.pkg.manifest
         if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) continue
         for (const [name, step] of Object.entries(m.steps)) {
+          if (!isStateStep(step)) continue
           if (step.for.type === type && (step.start === 'ai_turn' || startsByItself(companyId, i.pluginId, name, step))) states.add(step.for.state)
         }
       }
@@ -361,7 +405,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         const m = shelf.find(member.companyId, i.pluginId, i.version)?.pkg.manifest
         if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) continue
         for (const [name, step] of Object.entries(m.steps)) {
-          if (step.for.type !== bundle.row.type || !startsByItself(member.companyId, i.pluginId, name, step)) continue
+          if (!isStateStep(step) || step.for.type !== bundle.row.type || !startsByItself(member.companyId, i.pluginId, name, step)) continue
           const row = { recordId: bundleId, pluginId: i.pluginId, step: name, at: clock.now(), meetingId: done.recordId }
           // Its Skill taken over by a set watch: asked, but closed by that job at once — nobody's turn (§3 ④).
           const job = takenBy(member.companyId, bundleId, i.pluginId, name)
@@ -374,7 +418,7 @@ export function createPluginStepService(deps: PluginStepDeps) {
         if (!i.enabled) continue
         const m = shelf.find(member.companyId, i.pluginId, i.version)?.pkg.manifest
         if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2 || await shelf.isStopped(i.pluginId, i.version)) continue
-        for (const step of Object.values(m.steps)) if (step.start === 'ai_turn' && step.for.type === bundle.row.type) states.add(step.for.state)
+        for (const step of Object.values(m.steps)) if (isStateStep(step) && step.start === 'ai_turn' && step.for.type === bundle.row.type) states.add(step.for.state)
       }
       if (states.size === 0 || states.has(bundle.state)) return
       const def = currentTypes(handle.records).get(bundle.row.type)?.definition
@@ -467,13 +511,15 @@ export function createPluginStepService(deps: PluginStepDeps) {
     turns(member: Member): Outcome<{ turns: PluginStepTurn[] }> {
       const handle = companyData.forCompany(member.companyId)
       if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const steps: Array<{ pluginId: string; name: string; step: PluginStep }> = []
-      const byItself: Array<{ pluginId: string; name: string; step: PluginStep }> = []
+      // A step started by `when` is never a record's turn: its occurrences are a job's (schema 7).
+      const steps: Array<{ pluginId: string; name: string; step: StateStep }> = []
+      const byItself: Array<{ pluginId: string; name: string; step: StateStep }> = []
       for (const i of handle.plugins.installs()) {
         if (!i.enabled) continue
         const m = shelf.find(member.companyId, i.pluginId, i.version)?.pkg.manifest
         if (!m || m.role !== 'business' || m.contract < PLUGIN_CONTRACT_V2) continue
         for (const [name, step] of Object.entries(m.steps)) {
+          if (!isStateStep(step)) continue
           if (step.start === 'ai_turn') steps.push({ pluginId: i.pluginId, name, step })
           else if (startsByItself(member.companyId, i.pluginId, name, step)) byItself.push({ pluginId: i.pluginId, name, step })
         }

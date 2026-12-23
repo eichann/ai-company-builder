@@ -75,6 +75,8 @@ describe('watch generations are additive', () => {
       record_ledger: [', asked_by TEXT'],
       // records.md "Audiences".
       records: [', audience_id TEXT'],
+      // records.md "Audiences": a type's own audience and the plugin that stored it.
+      record_types: [', plugin_id TEXT', ', audience TEXT'],
       // identity.md "Approving": the two groups as proposed.
       identity_proposals: [', members_seen TEXT'],
       // identity.md "The mark": whether a member joined carrying the mark.
@@ -94,8 +96,8 @@ describe('watch generations are additive', () => {
     // (Member proposals' own tables, jobs.md "Member proposals", came later than the fixture: theirs, not this migration's.)
     // (The set watch's mark, 4b-4 PR2, came later too, with its own columns on the two tables: taken out before comparing;
     // and its judgement and corrections, 4b-4 PR3.)
-    // (And クラウド実行 Level 2–3's confirmed steps of a run.)
-    const later = /^(ai_job_candidates|ai_job_proposals|ai_job_meeting_reviews|ai_job_set_reports|ai_job_set_feedback|ai_job_run_steps)$/
+    // (And クラウド実行 Level 2–3's confirmed steps of a run, and a timed plugin step's one job.)
+    const later = /^(ai_job_candidates|ai_job_proposals|ai_job_meeting_reviews|ai_job_set_reports|ai_job_set_feedback|ai_job_run_steps|ai_job_plugin_steps)$/
     expect(once.filter(o => !before.some(b => b.name === o.name) && /ai_job/.test(o.name) && !later.test(o.tbl_name))).toEqual([])
     const SET_WATCH_COLUMNS = [', event_meeting_id TEXT', ', set_boundary_seq INTEGER']
     for (const o of changed) {

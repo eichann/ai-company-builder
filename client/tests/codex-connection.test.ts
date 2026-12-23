@@ -169,6 +169,27 @@ test('a title runs with the shell and every other tool off (it runs without the 
   assert.deepEqual(seen[1], [], 'the chat\'s own process is unchanged')
 })
 
+test("a business plugin step's consultation runs with the app's MCP servers only: the member's own are off (trial 12/23, a browser tool of theirs)", async () => {
+  const rpc = new FakeRpc()
+  const request = rpc.request.bind(rpc)
+  rpc.request = async <T>(method: string, params?: Record<string, unknown>) =>
+    (method === 'config/read' ? { config: { mcp_servers: { playwright: { command: 'browser-server' } } } } as T : request<T>(method, params))
+  const connection = createCodexConnection({ getShellEnv: () => ({}) }, () => rpc)
+  const step = (connection.createChatModel({ modelId: 'test-model', appMcpOnly: true }) as Model).doGenerate({ prompt })
+  await tick(); await tick()
+  rpc.complete()
+  await step
+  const started = rpc.calls.filter(c => c.method === 'thread/start').map(c => (c.params as { config?: { mcp_servers?: Record<string, unknown> } }).config?.mcp_servers)
+  assert.deepEqual(started[0], { playwright: { enabled: false } })
+  // An ordinary consultation keeps them (nothing disabled).
+  const ordinary = (connection.createChatModel({ modelId: 'test-model' }) as Model).doGenerate({ prompt })
+  await tick(); await tick()
+  rpc.complete()
+  await ordinary
+  const again = rpc.calls.filter(c => c.method === 'thread/start').map(c => (c.params as { config?: { mcp_servers?: Record<string, unknown> } }).config?.mcp_servers)
+  assert.equal(again[1]?.playwright, undefined)
+})
+
 test('Windows reports unsupported without starting Codex', async () => {
   const status = await getCodexStatus({}, 'win32')
   assert.equal(status.unsupported, true)

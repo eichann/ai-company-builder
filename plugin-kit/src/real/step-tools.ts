@@ -20,11 +20,11 @@ export interface StepTool {
   inputSchema: { type: 'object'; properties: Record<string, Schema>; required: string[]; additionalProperties: false }
   /** The type's action is shown to the AI, but only a person can run it (the app shows it so too). */
   personOnly?: boolean
-  request(input: Input): { method: 'GET' | 'POST'; path: string; body?: unknown }
+  request(input: Input): { method: 'GET' | 'POST' | 'PUT'; path: string; body?: unknown }
 }
 
-/** Tools the app gives a step that declares them, and this command does not (each reaches files, mail or the web). */
-export const NOT_HANDED = ['records_link_file', 'records_unlink_file', 'mail_recipients', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show'] as const
+/** Tools the app gives a step that declares them, and this command does not (each reaches files; the web ones are Claude Code's own). */
+export const NOT_HANDED = ['records_link_file', 'records_unlink_file'] as const
 
 const enc = encodeURIComponent
 const text: Schema = { type: 'string' }
@@ -64,6 +64,29 @@ function lookups(): StepTool[] {
       folder: { type: 'string', description: '置く部署のフォルダ' }, title: text, why: text, source: { type: 'string', description: '元になった記録や議事録' },
       links: { type: 'object', description: '{ bundle, meeting, approval }' }, key: { type: 'string', description: '同じものを2回残さないための目印' },
     }, ['title', 'why', 'source'], i => ({ method: 'POST', path: '/decisions', body: i })),
+  ]
+}
+
+/**
+ * The drafting of a mail, as far as a person's ［確かめて送る］: there is no tool that sends, as in the app. Without the
+ * app's `attachments` (PDFs of the member's company folder: a test company has none) and what only answers a 来た連絡.
+ */
+function mailTools(): StepTool[] {
+  const refs = (description: string): Schema => ({ type: 'array', items: text, description })
+  const about = { meetingId: { type: 'string', description: '会議の id' }, bundleId: { type: 'string', description: 'まとまり（案件など）の id' } }
+  const content = {
+    ccRefs: refs('CC にする人の ref'), subject: { type: 'string', description: '件名' }, body: { type: 'string', description: '本文（テキストだけ）' },
+    expectsReply: { type: 'boolean', description: '相手の返事が要るメールなら true' },
+  }
+  return [
+    tool('mail_recipients', 'メールの宛先の候補（会議の社外の参加者、案件の外の道具の連絡先、メンバー）を ref つきで読む。宛先はこの ref でしか選べない。', about, [],
+      i => ({ method: 'POST', path: '/outbound-recipients', body: i })),
+    tool('mail_draft_show', 'メールの下書きを1件、いまの中身と状態で読む。', { id: { type: 'string', description: '下書きの id' } }, ['id'],
+      i => ({ method: 'GET', path: `/outbound/${enc(String(i.id))}` })),
+    tool('mail_draft_create', 'メールの下書きを作る（送らない）。送るのは本人だけなので、「送りました」とは言わない。', { ...about, toRefs: refs('mail_recipients の ref'), ...content }, ['toRefs', 'subject', 'body'],
+      i => ({ method: 'POST', path: '/outbound', body: i })),
+    tool('mail_draft_update', 'メールの下書きを直す（送らない）。変える欄だけ渡す。', { id: { type: 'string', description: '下書きの id' }, expectedVersion: { type: 'integer', description: '下書きの version' }, toRefs: refs('mail_recipients の ref'), ...content }, ['id', 'expectedVersion'],
+      i => ({ method: 'PUT', path: `/outbound/${enc(String(i.id))}`, body: without(i, 'id') })),
   ]
 }
 
@@ -124,6 +147,7 @@ export function stepTools(typesAnswer: { types: Array<{ definition: TypeDefiniti
       personal: { type: 'boolean', description: 'true = 本人だけが見る' }, folder: { type: 'string', description: '置く部署のフォルダ' }, state: { type: 'string', description: '始める状態。ふつうは省く' },
     }, ['type', 'title'], i => ({ method: 'POST', path: '/item', body: i }))] : []),
     ...live.filter(t => !SERVICE_STATE_TYPES.includes(t.name)).flatMap(actionTools),
+    ...(live.some(t => t.name === 'outbound_message') ? mailTools() : []),
     ...plugins.plugins.flatMap(p => p.operations.map(op => operationTool(p.id, p.label, op))),
   ].filter(t => access.allowsRecordTool(t.name) && toolAllowed(t.name, features))
 }

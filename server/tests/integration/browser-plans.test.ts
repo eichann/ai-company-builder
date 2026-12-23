@@ -57,7 +57,7 @@ const SECRET_HEADER = 'X-ACB-Browser-Execution'
 const DEVICE_HEADER = 'X-ACB-Browser-Device'
 const ts = (ms = Date.now()) => new Date(ms).toISOString()
 const newKey = () => `v1.${randomBytes(32).toString('base64url')}`
-/** Each member's PC (registered and enabled in beforeAll; agent-browser.md "This PC's registration"). The owner has none: the transition exception. */
+/** Each member's PC (registered and enabled in beforeAll; agent-browser.md "This PC's registration"). The owner and the admin have none here. */
 const PC: Record<string, string> = { 'bp-alice': newKey(), 'bp-bob': newKey() }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -190,13 +190,35 @@ describe('「ブラウザ操作」 plans over HTTP', () => {
 describe('this PC on the old path (agent-browser.md "This PC\'s registration")', () => {
   const grant = { connector: 'lstep', operation: OP, declarationHash: APPROVED.declarationHash, allowed: true }
 
-  it('an admin without a registered PC is refused at every gated step; the owner without the header passes (the transition exception)', async () => {
+  it('no role passes a gated step without this PC\'s enabled registration, an owner included (D5); with one the owner goes through', async () => {
     for (const u of ['bp-admin', 'bp-owner']) expect((await call('bp-owner', 'PUT', `${BASE}/browser-type-grants/${u}`, grant)).status).toBe(200)
-    const refused = await call('bp-admin', 'POST', `${BASE}/browser-plans`, candidate('20'))
-    expect([refused.status, refused.json.code]).toEqual([403, 'BROWSER_DEVICE_NOT_REGISTERED'])
-    expect(refused.json.error).toContain('PC')
-    const { claim } = await plan('bp-owner', '21')
-    const permit = await call('bp-owner', 'POST', `${BASE}/browser-executions/${claim.executionId}/send-permit`, undefined, { [SECRET_HEADER]: claim.secret })
+    for (const u of ['bp-admin', 'bp-owner']) {
+      const refused = await call(u, 'POST', `${BASE}/browser-plans`, candidate('20'))
+      expect([refused.status, refused.json.code]).toEqual([403, 'BROWSER_DEVICE_NOT_REGISTERED'])
+      expect(refused.json.error).toContain('PC')
+    }
+    // The owner registers this PC and the admin enables it.
+    const key = newKey()
+    const withPc = { [DEVICE_HEADER]: key }
+    const asked = await call('bp-owner', 'POST', `${BASE}/browser-devices`, { label: 'オーナーの Mac' }, withPc)
+    expect((await call('bp-admin', 'POST', `${BASE}/browser-devices/${asked.json.data.id}/enable`)).status).toBe(200)
+    // Every later gated step without the header is refused too, even for a plan the owner's registered PC made.
+    const made = await call('bp-owner', 'POST', `${BASE}/browser-plans`, candidate('21'), withPc)
+    expect(made.status).toBe(201)
+    const id = made.json.data.id
+    const body = { contentHash: made.json.data.contentHash }
+    expect((await call('bp-owner', 'POST', `${BASE}/browser-plans/${id}/approve`, body)).json.code).toBe('BROWSER_DEVICE_NOT_REGISTERED')
+    expect((await call('bp-owner', 'POST', `${BASE}/browser-plans/${id}/approve`, body, withPc)).status).toBe(200)
+    expect((await call('bp-owner', 'POST', `${BASE}/browser-plans/${id}/claim`)).json.code).toBe('BROWSER_DEVICE_NOT_REGISTERED')
+    const claim = (await call('bp-owner', 'POST', `${BASE}/browser-plans/${id}/claim`, undefined, withPc)).json.data
+    const bare = await call('bp-owner', 'POST', `${BASE}/browser-executions/${claim.executionId}/send-permit`, undefined, { [SECRET_HEADER]: claim.secret })
+    expect([bare.status, bare.json.code]).toEqual([403, 'BROWSER_DEVICE_NOT_REGISTERED'])
+    expect(db.prepare('SELECT state, void_reason FROM browser_executions WHERE id = ?').get(claim.executionId)).toEqual({ state: 'void', void_reason: 'device' })
+    // The whole way on the owner's registered PC: the permit is given.
+    const next = await call('bp-owner', 'POST', `${BASE}/browser-plans`, candidate('22'), withPc)
+    expect((await call('bp-owner', 'POST', `${BASE}/browser-plans/${next.json.data.id}/approve`, { contentHash: next.json.data.contentHash }, withPc)).status).toBe(200)
+    const c2 = (await call('bp-owner', 'POST', `${BASE}/browser-plans/${next.json.data.id}/claim`, undefined, withPc)).json.data
+    const permit = await call('bp-owner', 'POST', `${BASE}/browser-executions/${c2.executionId}/send-permit`, undefined, { [SECRET_HEADER]: c2.secret, ...withPc })
     expect(permit.status).toBe(200)
   })
 

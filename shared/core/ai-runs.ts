@@ -166,7 +166,9 @@ export function parseAiRunProcedure(raw: string | null | undefined): AiRunProced
   }
 }
 
-export const AI_RUN_STEP_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/
+/** A run's step name is at most this many characters (the plugin steps' `<pluginId>__<step>` included). */
+export const AI_RUN_STEP_MAX = 40
+export const AI_RUN_STEP_RE = new RegExp(`^[a-z0-9][a-z0-9_-]{0,${AI_RUN_STEP_MAX - 1}}$`)
 
 /** What a person sees for each state (plain Japanese, no machinery). */
 export const AI_RUN_STATE_LABELS: Record<AiRunState, string> = {

@@ -243,6 +243,29 @@ describe('the approver is the role\'s holder', () => {
   })
 })
 
+describe('how a deal\'s requests stand, for a plugin\'s screen (approvals.status)', () => {
+  it('a role\'s request waits for its holders who read its place now, never the requester; decided, it waits for nobody', async () => {
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-ro-outside', 'ro-outside', CO, 'member', ts(), ts())
+    expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead', 'ro-lead2', 'ro-member', 'ro-outside'] } })).status).toBe(200)
+    try {
+      const deal = recordOf('1000000002')
+      const a = await aiAsksAmount('1000000002', 990000)
+      const lineOf = () => services.approvals.onRecord(m('ro-member'), 'sample-sales', ['update_deal'], deal).find((l: Json) => l.id === a.id)
+      // ro-outside holds the role but does not read 営業部; ro-member asked.
+      expect(lineOf()).toMatchObject({ state: 'pending', asked: [{ field: 'amount', after: 990000 }], waitingFor: ['ro-lead', 'ro-lead2'], outcome: null })
+      expect((await approve('ro-lead2', a, '金額を確かめました')).status).toBe(200)
+      // Nobody holding the role: the owner / admin asked instead is the one waited for (never "nobody").
+      expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: [] } })).status).toBe(200)
+      const b = await aiAsksAmount('1000000002', 991000)
+      const waiting = services.approvals.onRecord(m('ro-member'), 'sample-sales', ['update_deal'], deal).find((l: Json) => l.id === b.id).waitingFor
+      expect([b.approver, waiting]).toEqual(['ro-admin', ['ro-admin']])
+      expect(lineOf()).toMatchObject({ state: 'approved', waitingFor: [], outcome: { by: 'ro-lead2', note: '金額を確かめました', at: expect.any(String) } })
+    } finally {
+      expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
+    }
+  })
+})
+
 describe('the engine\'s who: role:<name>', () => {
   it('a type\'s action for the role is done by its holder only (not the department manager, not the assignee alone)', async () => {
     const deal = recordOf('1000000002')

@@ -9,7 +9,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { GATES, GUARDED_TYPES } from './gates.mjs'
 import guardrails from './eslint-rule.mjs'
-import { findUnguarded, countsOf, serverProgram, consoleUsesIn } from './unguarded-calls.mjs'
+import { findUnguarded, countsOf, serverProgram, consoleUsesIn, countsByBaseScript } from './unguarded-calls.mjs'
 import { compareToBaseline } from '../design-tokens/design-lint.mjs'
 import { findExceptions, noteProblem } from './rule-map.mjs'
 
@@ -258,4 +258,17 @@ test('a count that grows fails; one that only moves between files does not (the 
   const moved = compareToBaseline(countsOf([{ file: 'a.ts', kind: 'console' }, { file: 'b.ts', kind: 'console' }]), base)
   assert.equal(moved.grown.length, 0)
   assert.equal(moved.moved.length, 1)
+})
+
+test('when the counting changes, the base commit\'s own counting is run on this tree, from a copy that is removed after (4原則の点検 2回目 #9)', async () => {
+  // A stand-in for the base's script: its rules found two console calls in one file.
+  const base = `export const findUnguarded = () => [{ file: 'a.ts', kind: 'console' }, { file: 'a.ts', kind: 'console' }]
+export const serverProgram = () => null
+export const countsOf = found => { const c = {}; for (const x of found) { c[x.file] ??= {}; c[x.file][x.kind] = (c[x.file][x.kind] ?? 0) + 1 } return c }
+`
+  const counts = await countsByBaseScript(base)
+  assert.deepEqual(counts, { 'a.ts': { console: 2 } })
+  // Against the base's baseline of one, that is growth the new counting cannot excuse.
+  assert.deepEqual(compareToBaseline(counts, { 'a.ts': { console: 1 } }).grown.map(g => `${g.file} ${g.rule} ${g.before}→${g.now}`), ['a.ts console 1→2'])
+  assert.deepEqual(fs.readdirSync(DIR).filter(f => f.startsWith('.unguarded-calls-base-')), [])
 })

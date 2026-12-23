@@ -597,12 +597,12 @@ describe('a task the member\'s reply finished (owner FB #19)', () => {
 describe('a job_failed notice says why the run came back', () => {
   const occ = (outcomeCode: string | null) => ({ name: '週の報告', dueSlot: '2026-11-16T09:00', outcomeCode })
   it('names the reason the run reached; the task refusals and an unknown code keep today’s sentence', () => {
-    expect(jobOccurrenceText('job_failed', occ('RUN_FAILED'))).toBe('定期の仕事「週の報告」の11月16日 09:00の回：AI がこの回を終えられなかったため、人が確かめる必要があります')
+    expect(jobOccurrenceText('job_failed', occ('RUN_FAILED'))).toBe('自動の仕事「週の報告」の11月16日 09:00の回：AI がこの回を終えられなかったため、人が確かめる必要があります')
     expect(jobOccurrenceText('job_failed', occ('TIME_LIMIT'))).toContain('承認された時間を過ぎたため AI を止めました')
     expect(jobOccurrenceText('job_failed', occ('PLACE_NOT_USABLE'))).toContain('置き先が使えなくなっていました')
-    expect(jobOccurrenceText('job_failed', occ('RECORDS_OFF'))).toBe('定期の仕事「週の報告」の11月16日 09:00の回：記録の機能がオフのため、やることを作れませんでした。管理者に確かめてください')
+    expect(jobOccurrenceText('job_failed', occ('RECORDS_OFF'))).toBe('自動の仕事「週の報告」の11月16日 09:00の回：記録の機能がオフのため、やることを作れませんでした。管理者に確かめてください')
     for (const code of ['TASK_NOT_CREATED', 'SOMETHING_LATER', 'toString', null]) {
-      expect(jobOccurrenceText('job_failed', occ(code))).toBe('定期の仕事「週の報告」の11月16日 09:00の回：やることを作れませんでした。管理者に確かめてください')
+      expect(jobOccurrenceText('job_failed', occ(code))).toBe('自動の仕事「週の報告」の11月16日 09:00の回：やることを作れませんでした。管理者に確かめてください')
     }
   })
 })
@@ -758,5 +758,104 @@ describe('a colleague’s nudge', () => {
     const t = await startedTask()
     expect(refusal(nudge('u-alice', t.id, 'u-bob', 'a', service))).toMatchObject({ kind: 'conflict', code: 'FEATURE_OFF' })
     expect(nudgeRows()).toEqual({ n: 0 })
+  })
+})
+
+// The assignee sees one row move on from 「AI が読み始めました」 to what the AI changed.
+describe('an AI starting its own turn on a record tells its assignee (ai_started)', () => {
+  const AI_ACTOR = { kind: 'ai' as const, source: 'claude-code' }
+  const DEAL = `---
+label: 案件
+version: 1
+storage: server
+fields:
+  assignee: { label: 担当, kind: person, source: server }
+states: [open, after_meeting]
+initial: open
+actions:
+  meeting_held: { label: 商談のあとを反映する, from: [open], to: after_meeting, who: [assignee, ai] }
+  finish: { label: 反映を終える, from: [after_meeting], to: open, who: [ai] }
+---
+`
+  function dealType() {
+    const parsed = parseTypeFile('deal', DEAL)
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    source.forCompany('a').records.insertTypeVersion({ name: 'deal', version: 1, definition: canonicalTypeJson(parsed.definition), source: 'plugin', commitSha: null, createdAt: TS })
+  }
+
+  it('her own AI moving her deal into the AI’s turn tells her once, in the action’s words; her own press and its leaving do not', async () => {
+    dealType()
+    const d = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: 'みなと商事', fields: { assignee: 'u-alice' } })).record
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 1 }))
+    expect(ofKind('u-alice', 'ai_started')).toMatchObject([{ recordId: d.id, text: 'AI が「みなと商事」の「商談のあとを反映する」を始めました' }])
+    // Leaving the AI's turn is no start; nobody else (not the assignee) hears of it.
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 2 }))
+    expect(ofKind('u-alice', 'ai_started')).toHaveLength(1)
+    for (const u of ['u-bob', 'u-owner']) expect(ofKind(u, 'ai_started')).toEqual([])
+    // She pressed it herself: she knows.
+    ok(await engine.act(m('u-alice'), HUMAN, d.id, 'meeting_held', { expectedVersion: 3 }))
+    expect(ofKind('u-alice', 'ai_started')).toHaveLength(1)
+    // A member switches it off like any other kind.
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 4 }))
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 5 }))
+    expect(ofKind('u-alice', 'ai_started')).toHaveLength(2)
+    ok(notices.setSettings(m('u-alice'), { kinds: { ai_started: false } }))
+    expect(ofKind('u-alice', 'ai_started')).toEqual([])
+  })
+})
+
+describe('ai_started is a company type’s, not a core type’s', () => {
+  it('a task the AI moves into its preparation tells nobody of a start (its own notices do)', async () => {
+    const { startsAiTurn, CORE_TYPE_FILES } = await import('../../../shared/core/core-types')
+    const task = parseTypeFile('task', CORE_TYPE_FILES.task)
+    if (!task.ok) throw new Error(task.errors.join())
+    expect(startsAiTurn(task.definition, 'todo', 'preparing')).toBe(false)
+  })
+})
+
+describe('an AI turn that ended with nothing changed (ai_started)', () => {
+  const AI_ACTOR = { kind: 'ai' as const, source: 'claude-code' }
+  const DEAL = `---
+label: 案件
+version: 1
+storage: server
+fields:
+  assignee: { label: 担当, kind: person, source: server }
+  amount:   { label: 金額, kind: number, source: server }
+states: [open, after_meeting]
+initial: open
+actions:
+  meeting_held: { label: 商談のあとを反映する, from: [open], to: after_meeting, who: [assignee, ai] }
+  finish: { label: 反映を終える, from: [after_meeting], to: open, who: [ai] }
+  set_amount: { label: 金額を直す, from: [after_meeting], who: [ai], args: { amount: number } }
+---
+`
+  it('reads 「読みました。直す所はありませんでした」 once the turn is over, sent as read and not counted; while it runs it is the start', async () => {
+    const parsed = parseTypeFile('deal', DEAL)
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    source.forCompany('a').records.insertTypeVersion({ name: 'deal', version: 1, definition: canonicalTypeJson(parsed.definition), source: 'plugin', commitSha: null, createdAt: TS })
+    const d = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: 'みなと商事', fields: { assignee: 'u-alice' } })).record
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 1 }))
+    expect(ofKind('u-alice', 'ai_started')).toMatchObject([{ read: false, text: 'AI が「みなと商事」の「商談のあとを反映する」を始めました' }])
+    const unreadBefore = list('u-alice').unread
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 2 }))
+    const [over] = ofKind('u-alice', 'ai_started')
+    expect(over).toMatchObject({ read: true, aiTurnOver: true, text: 'AI が「みなと商事」を読みました。直す所はありませんでした' })
+    expect(list('u-alice').unread).toBe(unreadBefore - 1)
+    // A turn in which the AI changed the record keeps its start (the changes carry the row).
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 3 }))
+    const second = ofKind('u-alice', 'ai_started').find(n => n.version === 4)!
+    conn.prepare("INSERT INTO notifications (company_id, id, user_id, kind, record_id, record_version, action, dedupe_key, created_at) VALUES ('a', 'n-change', 'u-alice', 'ai_changed', ?, 5, 'update_deal', 'ai_changed:op-x', ?)").run(d.id, TS)
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 4 }))
+    // That turn is over too: settled (its changes have their own rows), not 「直す所はありませんでした」.
+    expect(ofKind('u-alice', 'ai_started').find(n => n.id === second.id)).toMatchObject({ read: false, settled: true, text: 'AI が「みなと商事」の「商談のあとを反映する」を始めました' })
+    // A turn in which the AI changed a field without writing outside (no ai_changed): settled, never 「直す所はありませんでした」.
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 5 }))
+    const third = ofKind('u-alice', 'ai_started').find(n => n.version === 6)!
+    expect(third).toMatchObject({ read: false })
+    expect(third.settled).toBeUndefined()
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'set_amount', { expectedVersion: 6, args: { amount: 1800000 } }))
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 7 }))
+    expect(ofKind('u-alice', 'ai_started').find(n => n.id === third.id)).toMatchObject({ read: false, settled: true })
   })
 })

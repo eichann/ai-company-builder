@@ -263,6 +263,8 @@ export function readToolsetAnswer(set: BrowserOperatorToolset, text: string, ctx
     return own(v, set === 'openai' ? 'type' : 'action') ? readComputerUse(set, v, ctx.history) : { problem: 'shape' }
   }
   if (typeof v.do !== 'string') return { text }
+  // The app's own word in every set (a write run's file into a file field): read by the one parser as it is.
+  if (v.do === 'attach') return { text }
   if (!DO_WORDS[set].includes(v.do)) return { problem: 'shape' }
   if (set === 'compact') return readCompact(v, ctx.page)
   if (set === 'playwright') return readPlaywright(v, ctx)
@@ -278,6 +280,8 @@ function shown(set: BrowserOperatorToolset, h: BrowserBrowseHistoryEntry): Brows
   const { do: word, ref: r, ...rest } = h
   const byRef = r !== undefined
   const at = byRef ? { ref: r } : {}
+  // The app's own word in every set, as the operator wrote it.
+  if (word === 'attach') return { do: word, ...at, ...rest }
   switch (set) {
     case 'current': return h
     case 'compact':

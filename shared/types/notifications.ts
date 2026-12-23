@@ -67,6 +67,10 @@ export const NOTIFICATION_KINDS = [
   // with `auto` fields, nobody approved it; owner decision 2026-11-06): what changed, the AI's reason
   // and ［元に戻す］. Told although their own AI was the actor. An app released before it shows the text.
   'ai_changed',
+  // An AI started its own turn on a record the member is the assignee of (moved it into a state only the AI acts in, such
+  // as a deal's 「商談のあと」 after its minutes were read): 「AI が「…」の「商談のあとを反映する」を始めました」. Told although
+  // their own AI was the actor; its `ai_changed` notices follow on the same row. An app released before it shows the text.
+  'ai_started',
   // A scheduled job paused by the server because its responsible person left the company or lost the
   // rights it needs (jobs.md): to owners / admins only, about no record. An app released before it
   // drops a notice with no record (its parser wants a record id) and only counts it as unread.
@@ -124,6 +128,11 @@ export const NOTIFICATION_KINDS = [
   // read. An app built before it drops it (its watcher keeps a notice about no record only for the kinds it knows):
   // owners / admins see it once their app is updated; the refusal itself does not depend on it.
   'push_refused',
+  // 「OK を省く」 (design 「承認から自動へ」 12/23, services/ok-waivers.ts): to the person who let a rule's OK be skipped, about
+  // no record — the previous company day's writes that skipped it (key `ok_waiver:digest:<day>`, once per day) or the
+  // waiver stopping by itself (`ok_waiver:stopped:<waiver>`: taken back too often, the plugin's rule changed). Built when
+  // read; a digest counts only records the reader reads now. An app built before it drops a recordless kind it does not know.
+  'ok_waiver',
   'others',
 ] as const
 export type NotificationKind = typeof NOTIFICATION_KINDS[number]
@@ -163,20 +172,22 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   // ── lane C ▲
   minutes_arrived: '出た会議の議事録が届いた',
   ai_changed: '担当している記録を AI が自動で変えた（元に戻せます）',
-  job_paused: '定期の仕事が止まった（責任者が会社を離れた・権限が変わった。管理者だけ）',
-  job_expired: '定期の仕事の回が、期限までに動かなかった',
-  job_skipped: '定期の仕事の回を、責任者の不在で見送った',
-  job_failed: '定期の仕事の回が、うまくできなかった',
-  job_chain_stopped: '出来事で動く定期の仕事が止まり、見張るやることの選び直しが要る',
-  job_day_limit: '定期の仕事が1日の上限を超え、今日は動かなかった分がある',
-  job_set_declined: '定期の仕事の AI が、会議のあとのたたき台を今は作らないと判断した',
-  job_accept_needed: 'あなたが責任者の定期の仕事が承認され、受け取りが要る',
-  job_proposal: '社員から定期の仕事の案が届いた（管理者だけ）',
-  job_proposal_returned: '出した定期の仕事の案が差し戻された',
+  ai_started: '担当している記録で、AI が自分の番の仕事を始めた（議事録を読んで反映するなど）',
+  job_paused: '自動の仕事が止まった（責任者が会社を離れた・権限が変わった。管理者だけ）',
+  job_expired: '自動の仕事の回が、期限までに動かなかった',
+  job_skipped: '自動の仕事の回を、責任者の不在で見送った',
+  job_failed: '自動の仕事の回が、うまくできなかった',
+  job_chain_stopped: '出来事で動く自動の仕事が止まり、見張るやることの選び直しが要る',
+  job_day_limit: '自動の仕事が1日の上限を超え、今日は動かなかった分がある',
+  job_set_declined: '自動の仕事の AI が、会議のあとのたたき台を今は作らないと判断した',
+  job_accept_needed: 'あなたが責任者の自動の仕事が承認され、受け取りが要る',
+  job_proposal: '社員から自動の仕事の案が届いた（管理者だけ）',
+  job_proposal_returned: '出した自動の仕事の案が差し戻された',
   company_restored: '会社のデータをバックアップから戻したため、自動の仕事を止めた（管理者だけ）',
   browser_shape_changed: 'ブラウザ操作で管理者の確かめが要る（サイトの形・Skill。管理者だけ）',
   nudged: '担当していることについて、社内の人から催促が届いた',
   push_refused: 'サーバーが同期を受け取れなかった（空き容量・一度に送れる量。管理者だけ）',
+  ok_waiver: 'OK を省いて決まったもの（1日1回）と、OK を省くのをやめたとき',
   others: 'そのほかの動き（担当になった・差し戻された・中止されたなど）',
 }
 
@@ -212,6 +223,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   // ── lane C ▲
   minutes_arrived: true,
   ai_changed: true,
+  ai_started: true,
   job_paused: true,
   job_expired: true,
   job_skipped: true,
@@ -226,6 +238,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   browser_shape_changed: true,
   nudged: true,
   push_refused: true,
+  ok_waiver: true,
   others: false,
 }
 
@@ -242,7 +255,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
  */
 export const UNDOABLE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['replied_done', 'mail_left_inbox', 'mail_archived', 'calendar_added']
 
-export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused']
+export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused', 'ok_waiver']
 
 /** A scheduled job's occurrence notices (jobs.md "Notices"): key `<kind>:<job id>:<occurrence id>`. */
 export const JOB_OCCURRENCE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['job_expired', 'job_skipped', 'job_failed']
@@ -276,7 +289,18 @@ export interface NotificationItem {
    * `ai_changed` only: the plugin operation the AI ran, for ［元に戻す］ (the operation's undo through the
    * member's session; the server re-checks everything). `undone`: it was written back already.
    */
-  aiChange?: { pluginId: string; operationId: string; undone: boolean }
+  /**
+   * `ai_started` only: the AI's turn is over and it changed nothing (「読みました。直す所はありませんでした」); sent as read.
+   * An app released before it shows the text.
+   */
+  aiTurnOver?: true
+  aiChange?: {
+    pluginId: string; operationId: string; undone: boolean
+    /** What it changed, by the type's field labels (state left out). Absent from a server before it. */
+    changed?: string[]
+    /** Where it wrote outside, by the outside system's display name (「顧客の台帳」); absent when unknown. */
+    place?: string
+  }
   /**
    * An unread notice whose matter is settled now (`shared/core/notification-settle.ts`: the meeting was taken up
    * (read, being read or set aside), the occurrence ran afterwards, the job runs again): judged when read, never stored, not marked read. The

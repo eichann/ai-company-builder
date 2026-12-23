@@ -26,6 +26,13 @@ import { BROWSER_BROWSE_LIMITS as L } from './browser-browse'
 /** The isolated world the window's scripts run in (one number, never the page's own world 0). */
 export const BROWSER_BROWSE_WORLD = 1207
 
+/**
+ * The words of a one-time-code field (a sign-in's second step) in its name, label or placeholder: the snapshot stops the
+ * operator on a page with a visible numeric field named so (`browserPageAsksSignIn`). Not a card's security code
+ * (セキュリティコード), an order's confirmation code without digits only, or an id that happens to contain 2fa.
+ */
+export const BROWSER_ONE_TIME_CODE_WORDS = /認証コード|確認コード|検証コード|ワンタイム|one[-_ ]?time[-_ ]?(?:code|pass)|(?<![a-z])otp(?![a-z])|verification[-_ ]?code|(?<![a-z0-9])(?:2fa|mfa|totp)(?![a-z0-9])/i
+
 export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const MAX_TEXT = ${L.pageText + 1}, MAX_EL = ${L.elements}, MAX_NAME = ${L.name}, MAX_OPTIONS = ${L.options}
   const MAX_CLICKABLE = ${L.clickables}, MAX_SCAN = ${L.clickableScan}, MAX_POOL = ${L.elementPool}, SCAN_TAIL = ${L.scanTail}
@@ -60,14 +67,27 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       if (t === 'checkbox') return 'checkbox'
       if (t === 'radio') return 'radio'
       if (['submit', 'button', 'reset', 'image'].includes(t)) return 'button'
-      if (['file', 'hidden', 'range', 'color'].includes(t)) return 'other'
+      if (t === 'file') return 'file'
+      if (['hidden', 'range', 'color'].includes(t)) return 'other'
       return 'textbox'
     }
+    // A tick box, radio or switch drawn on a button is one (its state is what the operator needs before pressing it).
+    if (aria === 'switch') return 'checkbox'
+    if (aria === 'checkbox' || aria === 'radio') return aria
     if (tag === 'button' || tag === 'summary') return 'button'
-    if (['link', 'button', 'tab', 'checkbox', 'radio', 'option'].includes(aria)) return aria
+    if (['link', 'button', 'tab', 'option'].includes(aria)) return aria
     if (aria === 'menuitem') return 'button'
     if (el.isContentEditable) return 'textbox'
     return 'other'
+  }
+  // Ticked or chosen, as the page says it (a native field's own state, else its aria-checked / aria-selected — the forms
+  // most sites draw themselves, Google Forms among them): true / false, or undefined when the page does not say.
+  const stateOf = el => {
+    const tag = el.tagName.toLowerCase()
+    if (tag === 'input') return !!el.checked
+    if (tag === 'option') return !!el.selected
+    const said = (el.getAttribute(roleOf(el) === 'option' ? 'aria-selected' : 'aria-checked') || '').toLowerCase()
+    return said === 'true' ? true : said === 'false' ? false : undefined
   }
   const labelOf = el => {
     const aria = el.getAttribute('aria-label')
@@ -80,7 +100,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const nameOf = (el, role) => {
     const label = labelOf(el)
     if (label) return clean(label)
-    if (role === 'textbox' || role === 'password' || role === 'select' || role === 'checkbox' || role === 'radio') {
+    if (role === 'textbox' || role === 'password' || role === 'select' || role === 'checkbox' || role === 'radio' || role === 'file') {
       return clean(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || '')
     }
     if (el.tagName.toLowerCase() === 'input') return clean(role === 'button' ? (el.value || el.getAttribute('alt') || el.getAttribute('title') || '') : (el.getAttribute('alt') || el.getAttribute('title') || ''))
@@ -103,7 +123,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   }
   const logLabelOf = (el, role) => {
     if (role === 'link' || role === 'option') return ''
-    if (['textbox', 'password', 'select', 'checkbox', 'radio'].includes(role) && !el.isContentEditable) return fieldLabel(el)
+    if (['textbox', 'password', 'select', 'checkbox', 'radio', 'file'].includes(role) && !el.isContentEditable) return fieldLabel(el)
     return controlLabel(el)
   }
 
@@ -157,14 +177,19 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     for (let i = Math.max(MAX_SCAN, n - SCAN_TAIL); i < n; i++) yield list[i]
   }
 
-  const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only]'
+  const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=switch],[role=radio],[role=option],[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only]'
   const controls = []
   const listed = new Set()
+  // A file field (role \`file\`): listed even when the page hides it behind its own button (most do), only with a name
+  // (what the write carries it under). It is never pressed or typed into (no file chooser of this computer ever opens): a
+  // write run puts the person's file into it (browseFileFieldScript and the window's \`attach\`).
+  const fileInput = el => el.tagName.toLowerCase() === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'file'
   const takeControl = el => {
     if (listed.has(el) || controls.length >= MAX_POOL) return
-    if (el.disabled || !visible(el)) return
-    // Never a hidden input, and never a file chooser (the operator must not open a dialog of this computer).
-    if (el.tagName.toLowerCase() === 'input' && ['hidden', 'file'].includes((el.getAttribute('type') || '').toLowerCase())) return
+    if (el.disabled) return
+    if (fileInput(el) ? !el.getAttribute('name') : !visible(el)) return
+    // Never a hidden input.
+    if (el.tagName.toLowerCase() === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'hidden') return
     listed.add(el)
     controls.push(el)
   }
@@ -287,7 +312,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       if (role === 'link') item.href = el.href
       if (role === 'textbox') item.value = clean(el.isContentEditable ? el.innerText : el.value)
       if (role === 'select') item.options = Array.from(el.options).slice(0, MAX_OPTIONS).map(o => clean(o.text))
-      if (role === 'checkbox' || role === 'radio') item.checked = !!el.checked
+      if (role === 'checkbox' || role === 'radio') { const on = stateOf(el); if (on !== undefined) item.checked = on }
+      if (role === 'option') { const on = stateOf(el); if (on !== undefined) item.selected = on }
     }
     const box = shownBox(c)
     if (box) item.box = box
@@ -491,6 +517,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
   const pressRef = ref => {
     const el = refs[ref]
     if (!el || !sameAsSeen(el)) return no('moved')
+    if (fileField(el)) return no('file')
     for (const [x, y] of pointsOf(el)) if (takesPress(el, x, y)) { arm(); return { ok: true, x, y } }
     return no('covered')
   }
@@ -513,9 +540,78 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (!el || !el.isConnected || roleOf(el) === 'password') return null
     return { value: String(el.isContentEditable ? el.innerText : el.value) }
   }
-  window.__acbAim = { at: aimAt, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue }
+  // A listed tick box, radio or option's state now (after a press): its role and state, null when gone or the page does not say.
+  const stateNow = ref => {
+    const el = refs[ref]
+    if (!el || !el.isConnected) return null
+    const role = roleOf(el)
+    if (role !== 'checkbox' && role !== 'radio' && role !== 'option') return null
+    const on = stateOf(el)
+    return on === undefined ? null : { role, on }
+  }
+  // A date field (date, month, time, datetime-local) takes no typing, only a value in its own form: which kind the field
+  // being typed into is (null: not one), and the value put in as a person's choice is (the native setter, then input and
+  // change, so a page that keeps its own copy of the value hears it).
+  const DATE_KINDS = ['date', 'month', 'time', 'datetime-local']
+  const dateKind = () => {
+    const el = typing
+    // A field the page made unchangeable (read-only, disabled) is never set: as typing would not change it (Codex review).
+    if (!el || !el.isConnected || el.tagName.toLowerCase() !== 'input' || el.readOnly || el.disabled) return null
+    const t = (el.getAttribute('type') || '').toLowerCase()
+    return DATE_KINDS.includes(t) && el.type === t ? t : null
+  }
+  const putDate = value => {
+    const el = typing
+    if (!dateKind()) return false
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    set.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+    return true
+  }
+  window.__acbAim = { at: aimAt, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue, stateNow, dateKind, putDate }
   const text = document.body ? String(document.body.innerText || '') : ''
-  return JSON.stringify({ address: location.href, title: document.title, text: text.slice(0, MAX_TEXT), truncated: text.length >= MAX_TEXT, elements, omitted: pool.length - chosen.length, viewport: [vw, vh] })
+  // A sign-in page: any password field at all — uncapped, hidden or not, in an open shadow root or a same-origin frame (the
+  // operator is stopped before the screen is taken: browserPageAsksSignIn). Bounded walk; a frame that cannot be read is skipped.
+  // A one-time-code field (a sign-in's second step): marked as one, or a short numeric field named or labelled as a code.
+  const OTP_WORD = ${BROWSER_ONE_TIME_CODE_WORDS}
+  const oneTimeCode = root => {
+    for (const el of root.querySelectorAll('input')) {
+      // Visible only (a sign-in dialog kept hidden in every page is not a sign-in page).
+      if (el.getClientRects().length === 0) continue
+      if (/(^|\\s)one-time-code(\\s|$)/i.test(el.getAttribute('autocomplete') || '')) return true
+      const type = (el.getAttribute('type') || 'text').toLowerCase()
+      if (!['text', 'tel', 'number'].includes(type)) continue
+      const max = Number(el.getAttribute('maxlength') || '0')
+      const digits = /\\d|0-9/.test(el.getAttribute('pattern') || '')
+      const numeric = (el.getAttribute('inputmode') || '').toLowerCase() === 'numeric' || type === 'number' || type === 'tel' || (digits && max >= 4 && max <= 8)
+      // Its name, label and placeholder only (never a generated id).
+      const words = [el.getAttribute('name'), el.getAttribute('aria-label'), el.getAttribute('placeholder'), ...(el.labels ? Array.from(el.labels, l => l.textContent) : [])].filter(Boolean).join(' ')
+      if (numeric && OTP_WORD.test(words)) return true
+    }
+    return false
+  }
+  const signIn = (() => {
+    const seen = new Set()
+    const roots = [document]
+    let looked = 0
+    while (roots.length > 0 && looked < 50000) {
+      const root = roots.pop()
+      if (!root || seen.has(root)) continue
+      seen.add(root)
+      try { if (root.querySelector('input[type=password i]') || oneTimeCode(root)) return true } catch (e) { /* a root that cannot be read */ }
+      let all = []
+      try { all = root.querySelectorAll('*') } catch (e) { all = [] }
+      for (const el of all) {
+        if (++looked >= 50000) break
+        if (el.shadowRoot) roots.push(el.shadowRoot)
+        const tag = el.tagName.toLowerCase()
+        if (tag === 'iframe' || tag === 'frame') { try { if (el.contentDocument) roots.push(el.contentDocument) } catch (e) { /* another origin */ } }
+      }
+    }
+    return false
+  })()
+  return JSON.stringify({ address: location.href, title: document.title, text: text.slice(0, MAX_TEXT), truncated: text.length >= MAX_TEXT, elements, omitted: pool.length - chosen.length, viewport: [vw, vh], signIn })
 })()`
 
 /**
@@ -592,11 +688,61 @@ export function browseSelectScript(ref: number, option: string): string {
 })()`
 }
 
+/**
+ * A write run's file field, checked right before the person's file goes in (design 「ブラウザの添付」 12-23): still what the
+ * snapshot showed, a file field that is not disabled, with a name — `{ ok, field, index, count }` as JSON (`index` among the
+ * document's file fields, `count` of them: how the window finds the same element through DevTools), else
+ * `{ ok: false, why: 'moved' | 'not-file' }`.
+ */
+export function browseFileFieldScript(ref: number): string {
+  return `(() => {
+  const el = ${element(ref)}
+  const a = window.__acbAim
+  if (!el || !a || !a.same(${JSON.stringify(ref)})) return JSON.stringify({ ok: false, why: 'moved' })
+  if (!(el instanceof HTMLInputElement) || el.type !== 'file' || el.disabled || !el.getAttribute('name')) return JSON.stringify({ ok: false, why: 'not-file' })
+  const all = Array.from(document.querySelectorAll('input[type=file i]'))
+  return JSON.stringify({ ok: true, field: el.getAttribute('name'), index: all.indexOf(el), count: all.length })
+})()`
+}
+
+/** Whether the file field `ref` now holds exactly one file of this name and size (the stand-in went where it was meant to). */
+export function browseFileHeldScript(ref: number, name: string, size: number): string {
+  return `(() => {
+  const el = ${element(ref)}
+  if (!el || !(el instanceof HTMLInputElement) || !el.files) return false
+  return el.files.length === 1 && el.files[0].name === ${JSON.stringify(name)} && el.files[0].size === ${JSON.stringify(size)}
+})()`
+}
+
 /** What a press's click reached (`{ el: { role, name } }` or `{ none: true }` as JSON); null when the page went away. */
 export const BROWSE_CLICKED_SCRIPT = `(() => {
   const a = window.__acbAim
   return a ? JSON.stringify(a.clicked()) : null
 })()`
+
+/** The kind of date field being typed into (`"date"` … as JSON), or null when it is not one. */
+export const BROWSE_DATE_KIND_SCRIPT = `(() => {
+  const a = window.__acbAim
+  const k = a && a.dateKind ? a.dateKind() : null
+  return k ? JSON.stringify(k) : null
+})()`
+
+/** Puts a date field's value (in its own form, from `dateFieldValue`): true when it went in. */
+export function browsePutDateScript(value: string): string {
+  return `(() => {
+  const a = window.__acbAim
+  return !!(a && a.putDate && a.putDate(${JSON.stringify(value)}))
+})()`
+}
+
+/** A pressed tick box, radio or option's state now (`{ role, on }` as JSON), or null (gone, not one, the page does not say). */
+export function browseStateScript(ref: number): string {
+  return `(() => {
+  const a = window.__acbAim
+  const s = a && a.stateNow ? a.stateNow(${JSON.stringify(ref)}) : null
+  return s ? JSON.stringify(s) : null
+})()`
+}
 
 /** The value of the field just typed into (`{ value }` as JSON); null when it is gone (or a password field: never read). */
 export const BROWSE_TYPED_VALUE_SCRIPT = `(() => {

@@ -3,6 +3,9 @@
  * company handle (`CompanyData`) — every method limited to that company. The rules (which move is allowed when) are
  * services/browser-frames.ts alone; the table's CHECKs and triggers (db/schema/browser-frames.ts) are the second layer.
  */
+import type { BrowserDraftTrialResult, BrowserTrialResult } from '../../shared/core/browser-trial'
+import type { BrowserRequestPageState, BrowserRequestState } from '../../shared/core/browser-request'
+
 export type FrameRunState = 'waiting' | 'open' | 'locked' | 'ended'
 export type FrameWriteState = 'permitted' | 'done' | 'verified' | 'not_sent' | 'unknown' | 'refused'
 
@@ -46,6 +49,9 @@ export interface FrameRow {
    * run's promise"); null when none were declared (an ad-hoc plan; a row made before the column).
    */
   promise: string | null
+  /** `person`: a write the person sends from ACB (`confirm: person`): a permit needs their press. Null: none (a row made
+   *  before the column; an ad-hoc plan). */
+  confirm: 'person' | null
 }
 
 export interface FrameWriteRow {
@@ -97,10 +103,100 @@ export interface WriteDoubtRow {
   state: 'permitted' | 'unknown' | 'refused'
   permittedAt: string
   /** The frame the write fitted (the reviewed declaration's or the card's words, never the page's). */
-  frame: Omit<FrameRow, 'used' | 'max' | 'idx' | 'promise'>
+  frame: Omit<FrameRow, 'used' | 'max' | 'idx' | 'promise' | 'confirm'>
 }
 
+export type FramePressState = 'waiting' | 'pressed' | 'used' | 'gone'
+/** A held write registered for the person's press (`confirm: person`; PressLife.tla): digests only, never a value. */
+export interface FramePressRow {
+  seq: number
+  frameIdx: number
+  fingerprint: string
+  pressTokenHash: string
+  state: FramePressState
+  registeredAt: string
+  expiresAt: string
+  registeredMonoMs: number
+  registeredBoot: string
+  pressedBy: string | null
+  pressedAt: string | null
+  usedWrite: number | null
+}
+
+/** A run under test's result as kept (shared/core/browser-trial.ts). */
+export type FrameTrialResultRow = BrowserTrialResult
+export type FrameDraftTrialResultRow = BrowserDraftTrialResult
+
+
+/** One application as one operation (shared/core/browser-request.ts): digests only, never a value. */
+export interface BrowserRequestRow {
+  id: string
+  userId: string
+  origin: string
+  capability: string
+  item: string
+  host: string
+  pages: number
+  version: number
+  payloadDigest: string
+  parts: string[]
+  state: BrowserRequestState
+  pressTokenHash: string | null
+  pressedVersion: number | null
+  pressedBy: string | null
+  pressedAt: string | null
+  pressedMonoMs: number | null
+  pressedBoot: string | null
+  pressBatch: string | null
+  sendingRunId: string | null
+  admittedAt: string | null
+  pageStates: BrowserRequestPageState[]
+  readBack: 'none' | 'same' | 'differ'
+  endReason: string | null
+  createdAt: string
+  endedAt: string | null
+}
+
+/** The columns an application's move may change (compare-and-set on its state and version). */
+export type BrowserRequestChange = Partial<Pick<BrowserRequestRow, 'state' | 'version' | 'payloadDigest' | 'parts' | 'pressTokenHash' | 'pressedVersion'
+  | 'pressedBy' | 'pressedAt' | 'pressedMonoMs' | 'pressedBoot' | 'pressBatch' | 'sendingRunId' | 'admittedAt' | 'pageStates' | 'readBack' | 'endReason' | 'endedAt'>>
+
 export interface BrowserFrameRepository {
+  /** Put a run under test (only in its start's transaction: the trigger). */
+  insertTrial(runId: string, createdAt: string): void
+  /** Whether the run is under test. */
+  isTrial(runId: string): boolean
+  /** The run under test's result, or null while it has none. */
+  trialResult(runId: string): FrameTrialResultRow | null
+  /** Keep its result (once: false when one is there already). */
+  insertTrialResult(row: FrameTrialResultRow): boolean
+  /** The latest results for a Skill (by its path), newest first; `userId`: only that member's. */
+  trialResults(skill: string, userId: string | null, limit: number): FrameTrialResultRow[]
+  /** Which draft (and version) a run's frames came from — only at its start, before it is put under test (the trigger). */
+  insertRunDraft(runId: string, draftId: string, draftVersion: string, createdAt: string): void
+  /** The draft a run's frames came from, or null (a Skill's or an ad-hoc plan's run). */
+  runDraft(runId: string): { draftId: string; draftVersion: string } | null
+  /** A draft's run under test: its result, or null while it has none. */
+  draftTrialResult(runId: string): FrameDraftTrialResultRow | null
+  /** Keep a draft's run result (once: false when one is there already). */
+  insertDraftTrialResult(row: FrameDraftTrialResultRow): boolean
+  /** The latest results for one author's draft, newest first. */
+  draftTrialResults(draftId: string, userId: string, limit: number): FrameDraftTrialResultRow[]
+  request(id: string): BrowserRequestRow | null
+  requestAt(origin: string, capability: string, item: string): BrowserRequestRow | null
+  requestsOfOrigin(origin: string): BrowserRequestRow[]
+  /** The applications a frames run was admitted to send. */
+  requestsSentBy(runId: string): BrowserRequestRow[]
+  insertRequest(row: Pick<BrowserRequestRow, 'id' | 'userId' | 'origin' | 'capability' | 'item' | 'host' | 'pages' | 'payloadDigest' | 'parts' | 'createdAt'>): void
+  /** Compare-and-set: changes the row only while it is still in `from` state at `fromVersion`; false otherwise. */
+  updateRequest(id: string, from: BrowserRequestState, fromVersion: number, change: BrowserRequestChange): boolean
+  /** Which application's page a frames write is (none: not an application's write). */
+  requestWrite(runId: string, seq: number): { requestId: string; page: number } | null
+  insertRequestWrite(runId: string, seq: number, requestId: string, page: number): void
+  /** A press card's registration (its one-time value's digest, when and in which process it was made). */
+  requestCard(tokenHash: string): { userId: string; registeredMonoMs: number; registeredBoot: string } | null
+  insertRequestCard(card: { tokenHash: string; userId: string; registeredMonoMs: number; registeredBoot: string; createdAt: string }): void
+
   run(runId: string): FrameRunRow | null
   /** The run not ended on this domain, if any (at most one: a unique index). */
   liveRunOn(host: string): FrameRunRow | null
@@ -147,4 +243,9 @@ export interface BrowserFrameRepository {
   ledgerDoubts(host: string, account: string, target?: string, exceptRun?: string): WriteDoubtRow[]
   /** Compare-and-set of a write's state; false when it was not `from`. */
   setWriteState(runId: string, seq: number, from: FrameWriteState, to: FrameWriteState, change: { settledAt: string; reason?: string | null }): boolean
+  /** The run's press confirmations, by seq. */
+  presses(runId: string): FramePressRow[]
+  insertPress(runId: string, row: FramePressRow): void
+  /** Compare-and-set of a confirmation's state (with who pressed, or the write its permit made); false when it moved. */
+  setPressState(runId: string, seq: number, from: FramePressState, to: FramePressState, change?: { pressedBy?: string; pressedAt?: string; usedWrite?: number }): boolean
 }

@@ -8,6 +8,8 @@ model PlanLife
 model StepsLife
 model FramesLife
 model LedgerLife
+model PressLife
+model RequestLife
 # rule <model> <a rule the real model must check> (must equal the INVARIANT line plus the "\* REACH" line
 # of <model>.cfg)
 rule PlanLife TypeOK
@@ -50,11 +52,34 @@ rule LedgerLife R18_DoneMeansLanded
 rule LedgerLife R5_NotDoneStaysTrue
 rule LedgerLife R20_NotSavedMeansNotLanded
 rule LedgerLife R7_EverythingSettles
+rule PressLife TypeOK
+rule PressLife P1_NoPermitWithoutPress
+rule PressLife P2_OnePermitPerPress
+rule PressLife P3_NoPermitAfterTenMinutes
+rule PressLife P4_TheWritePressed
+rule PressLife P5_OnlyThePersonPresses
+rule PressLife P6_NothingAfterStop
+rule PressLife P8_OnlyTheCurrentCard
+rule PressLife P9_SentIsPermitted
+rule PressLife R7_EverythingSettles
 # states <model> <distinct states of the real model (<model>.cfg)>
 states PlanLife 57618
 states StepsLife 28320
 states FramesLife 264492
 states LedgerLife 214447
+states PressLife 3620
+rule RequestLife TypeOK
+rule RequestLife Q1_NothingBeforePress
+rule RequestLife Q2_SentIsPressed
+rule RequestLife Q3_EachPageOnce
+rule RequestLife Q4_WithinTenMinutes
+rule RequestLife Q5_NothingAfterStop
+rule RequestLife Q6_FinalOnTheDraftPressed
+rule RequestLife Q7_NothingWhileInDoubt
+rule RequestLife Q8_OnlyTheLatestCard
+rule RequestLife Q9_PagesInOrder
+rule RequestLife R7_EverythingSettles
+states RequestLife 10738
 # broken <variant in broken/> <the rule it must break> (one guard removed; a guard added = a variant added)
 broken BrokenRetryAfterUnknown R1_AtMostOneSendPerPlan
 broken BrokenNoCheckBeforeSend R2_NoSendWithoutApprovalAndLivePermit
@@ -96,9 +121,28 @@ broken BrokenLedgerDoubtExpires R17_NoBlindDuplicate
 broken BrokenLedgerReadBackGuess R18_DoneMeansLanded
 broken BrokenLedgerRefusedTrusted R17_NoBlindDuplicate
 broken BrokenLedgerUnchangedGuess R20_NotSavedMeansNotLanded
+broken BrokenPressNoPressCheck P1_NoPermitWithoutPress
+broken BrokenPressNotUsedUp P2_OnePermitPerPress
+broken BrokenPressNoExpiry P3_NoPermitAfterTenMinutes
+broken BrokenPressNoFingerprint P4_TheWritePressed
+broken BrokenPressByAi P5_OnlyThePersonPresses
+broken BrokenPressAfterStop P6_NothingAfterStop
+broken BrokenPressReplacedCard P8_OnlyTheCurrentCard
+broken BrokenRequestNoPressCheck Q1_NothingBeforePress
+broken BrokenRequestNoPartCheck Q2_SentIsPressed
+broken BrokenRequestNotOnce Q3_EachPageOnce
+broken BrokenRequestNoDeadline Q4_WithinTenMinutes
+broken BrokenRequestAfterStop Q5_NothingAfterStop
+broken BrokenRequestNoReadBack Q6_FinalOnTheDraftPressed
+broken BrokenRequestRetryInDoubt Q7_NothingWhileInDoubt
+broken BrokenRequestStaleCard Q8_OnlyTheLatestCard
+broken BrokenRequestNoOrder Q9_PagesInOrder
 # limit <variant in limits/> <the rule it breaks> (an accepted limit the rule file states; kept failing so
 # it neither disappears nor grows unnoticed)
 limit LimitFrozenAfterCheck R2_NoSendWithoutApprovalAndLivePermit
+limit LimitPressAppSendsOther P9_SentIsPermitted
+limit LimitRequestAppSendsOther Q2_SentIsPressed
+limit LimitRequestDraftEditedAfterReadBack Q6_FinalOnTheDraftPressed
 # hole <variant in holes/> <the rule it breaks> (a hole in TODAY's code, to be fixed: the fixing PR moves
 # its proposal into PlanLife.tla and deletes both this line and the proposal line) — none open
 # proposal <variant in proposals/> <distinct states> (a fix: must keep every rule, R7 included) — none

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { LockSimple, Plus, X } from '@phosphor-icons/react'
 import type { RecordCardView } from '../../../../shared/record-views'
 import type { PrivateFolderMemberOption } from '../../../../shared/private-folder-ui'
+import { CALM } from '../../../../shared/thing-words'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import { SMALL_BUTTON } from '../../../shared/ui/RecordPage'
 import { participantPorts } from '../api'
@@ -31,14 +32,14 @@ export function ProjectParticipants({ companyId, card, onChanged }: {
     setError(null)
     const r = await participantPorts().setMembers(companyId, privateFolder.scopeId, participantsAfter(members, change)).catch(() => null)
     setBusy(false)
-    if (!r?.success) { setError(r?.error ?? 'できませんでした。'); return }
+    if (!r?.success) { setError(r?.error ?? CALM.failed); return }
     setChoices(null)
     onChanged()
   }
   const openAdd = async () => {
     setError(null)
     const r = await participantPorts().companyMembers(companyId, privateFolder.path).catch(() => null)
-    if (!r?.success) { setError(r?.error ?? '読み込めませんでした。'); return }
+    if (!r?.success) { setError(r?.error ?? CALM.failed); return }
     const taken = new Set((members ?? []).map(m => m.userId))
     setChoices(r.context.members.filter(m => !taken.has(m.userId) && m.role !== 'owner' && m.role !== 'admin'))
   }

@@ -5,11 +5,14 @@
  * reads (contract, actors, the fixed endpoints, `available_to`). Parsing is in
  * `plugin-manifest.ts`; the overview and owner rules are in `plugins.ts`.
  */
+import type { WhoSubject } from './who-subjects'
 import { AI_RUN_FAILURE_CLASSES, type AiRunFailureClass } from './ai-runs'
 import { isMoneyField, type ActionVia, type NoteRule, type TypeDefinition } from './record-types'
 import type { PluginBrowser } from './plugin-browser-declaration'
 import type { PluginHands } from './plugin-hands-declaration'
 import type { PluginCompute } from './plugin-compute-declaration'
+import type { PluginSheet } from './plugin-sheets-declaration'
+import type { JobMissed, PluginStepWhen } from './triggers'
 
 /**
  * Who may run a plugin operation, besides the record type's person fields
@@ -581,9 +584,29 @@ export type PluginStepProcedurePin =
  * no conditions or expressions. The procedure is pinned per work at its first
  * run (`PluginStepProcedurePin`).
  */
-export interface PluginStep {
+export type PluginStep = PluginStepCommon & (
+  /** Started by a record's state (`for`). */
+  | { for: PluginStatePoint; when?: undefined; missed?: undefined }
+  /**
+   * Started by a time of day (`when`, design memo 「きっかけで動く手順」): `start: ai_turn` only, run for the step's one
+   * responsible person, an occurrence missed by `missed` at most (its default `STEP_TIME_MISSED_DEFAULT`, filled in when read).
+   */
+  | { for?: undefined; when: PluginStepWhen; missed: JobMissed }
+)
+
+/** A step started by a record's state (`for`): every state-driven part of the core (the AI's turn, a person's step) reads only these. */
+export type StateStep = PluginStep & { for: PluginStatePoint }
+export function isStateStep(step: PluginStep): step is StateStep {
+  return step.for !== undefined
+}
+
+/** Whether a step starts by a time or an event (`when`) rather than by a record's state. */
+export function isTriggeredStep(step: PluginStep): step is PluginStep & { when: PluginStepWhen; missed: JobMissed } {
+  return step.when !== undefined
+}
+
+export interface PluginStepCommon {
   label: string
-  for: PluginStatePoint
   start: PluginStepStart
   procedure: PluginStepProcedure
   /** Names from `PLUGIN_STEP_TOOLS`: the most the step gets, also when a company Skill is its procedure. */
@@ -597,6 +620,17 @@ export interface PluginStep {
    */
   actions?: string[]
   creates?: string[]
+  /**
+   * The company Skills with a browser declaration the step uses (`browser_skills`, by name; `start: person` steps only). The
+   * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
+   */
+  browserSkills?: string[]
+  /**
+   * `runs_as`: who runs or uses the step, in the "who" vocabulary (shared/core/who-subjects.ts; `role` of the plugin's
+   * `roles`, or `user`) — a hint the FDE / AI writes while building. The admin's choice is pre-filled from the people it
+   * names (a `when:` step's 動かす人, a browser step's 使える人), never granted by it. Absent = no suggestion (the admin picks).
+   */
+  runsAs?: WhoSubject[]
 }
 
 /**
@@ -728,6 +762,8 @@ export interface PluginManifest {
   hands?: PluginHands
   /** Contract 2, business plugins: its 業務の関数 by name (plugin-compute-declaration.ts). Absent: not written. */
   compute?: Record<string, PluginCompute>
+  /** Contract 2, business plugins: the sheets the core copies records into (plugin-sheets-declaration.ts). Absent: not written. */
+  sheets?: Record<string, PluginSheet>
 }
 
 export type PluginParsed<T> = { ok: true; value: T } | { ok: false; errors: string[] }

@@ -1,0 +1,22 @@
+{
+  "viewer": "u-hoshino",
+  "people": [
+    { "id": "u-hoshino", "name": "星野（ディレクター）", "role": "member" },
+    { "id": "u-kawai", "name": "川井（プロデューサー・管理者）", "role": "admin", "deptManager": true }
+  ],
+  "roles": {},
+  "settings": {},
+  "records": [
+    {
+      "id": "episode-000001", "type": "episode", "title": "第12回（12月第4週）", "state": "topic",
+      "fields": { "producer": "u-hoshino" }
+    },
+    {
+      "id": "episode-000002", "type": "episode", "title": "第11回（12月第3週）", "state": "ready",
+      "fields": {
+        "producer": "u-hoshino", "topic": "町の本屋は生き残れるか", "angle": "売り場の数字から見る",
+        "guest": "見本 千夏", "guest_title": "かくう書店組合 事務局長", "record_date": "2026-12-18", "studio": "第1スタジオ"
+      }
+    }
+  ]
+}

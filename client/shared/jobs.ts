@@ -1,14 +1,14 @@
-import { JOB_SET_WATCH_SCHEMA, isSetTrigger, parseJobDefinition, jobSetFeedbackFits, knownJobDefinition, occurrenceTaskId, type JobDefinition, type JobOccurrenceState, type JobSetFeedbackKind, type JobPauseReason, type JobPlacement, type JobRetryBlock, type JobState, type JobTrigger } from '../../shared/core/jobs'
+import { JOB_SET_WATCH_SCHEMA, isSetTrigger, jobSetFeedbackFits, knownJobDefinition, occurrenceTaskId, type JobDefinition, type JobOccurrenceState, type JobSetFeedbackKind, type JobPauseReason, type JobPlacement, type JobRetryBlock, type JobState, type JobTrigger } from '../../shared/core/jobs'
 import type { JobSetReportView, JobWaiting } from '../../shared/types/jobs'
 
 /**
- * Settings → 「定期の仕事」 (jobs.md "The screens", PR 4): the scheduled jobs the member is the responsible
+ * Settings → 「自動の仕事」 (jobs.md "The screens", PR 4): the scheduled jobs the member is the responsible
  * person of, read with their session in main (IPC `jobs:*`) — what waits for their 「受け取る」 and their
  * own pause / resume. The server decides every rule (who accepts, which pause is theirs to lift).
  */
 
 /**
- * The definition shapes **this app** shows and accepts in 「定期の仕事」 (stage 4b-0.5, owner memo 「段4b 設計メモ」 §5-1): what
+ * The definition shapes **this app** shows and accepts in 「自動の仕事」 (stage 4b-0.5, owner memo 「段4b 設計メモ」 §5-1): what
  * every job request announces (`X-ACB-Job-Schemas`, `electron/features/jobs/ipc.ts`), never the shared parser's
  * `JOB_SCHEMAS` — a later core may read a shape (4b-1's `schema: 3`) before this app can show it, and the server must
  * then neither hand it its definition nor take its 受け取る. Each one's words are checked by
@@ -18,18 +18,18 @@ import type { JobSetReportView, JobWaiting } from '../../shared/types/jobs'
  * "Member proposals" "The app (PR C)"). `5` since 4b-4 PR6b (a set watch: this build runs it — PR5's runner, which names
  * `matched_record` —, shows its 受け取る words — PR6 — and lets the member propose one, jobs.md "A set watch from the app"). `6`
  * since クラウド実行 Level 1 (a job allowed to run in the cloud: this app only shows its 受け取る words, `jobCloudLines` — its runs
- * are its responsible person's cloud runner's, never this app's: the server never lists them among this app's turns).
+ * are its responsible person's cloud runner's, never this app's: the server never lists them among this app's turns). `7`
+ * since the app runs a business plugin's step started by `when:` (its claim names `plugin_step`; the step's text is read from
+ * the package this PC keeps and checked against the fingerprint the person accepted, job-runs.ts).
  */
-export const APP_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6]
+export const APP_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6, 7]
 
 /**
- * A definition this app shows: a shape the core knows and this app announces; anything else is shown as hidden. A set watch
- * (schema 5, 4b-4 PR6) is read by its trigger's kind — the core's `knownJobDefinition` answers time and record triggers only
- * — and only once this app announces 5: its 受け取る words are here since PR6, the announcement is made in the build that
- * runs it (PR5's runner; until then the server answers such a version without its definition, `needsUpdate`).
+ * A definition this app shows: a shape the core knows (`knownJobDefinition`, a set watch's too) and this app announces;
+ * anything else is shown as hidden.
  */
 export function appReadsJobDefinition(d: unknown, schemas: readonly number[] = APP_JOB_SCHEMAS): JobDefinition | null {
-  const known = knownJobDefinition(d) ?? (isSetWatchDefinition(d) && parseJobDefinition(d).ok ? d : null)
+  const known = knownJobDefinition(d)
   return known !== null && schemas.includes(known.schema) ? known : null
 }
 
@@ -39,14 +39,14 @@ export function isSetWatchDefinition(d: unknown): d is JobDefinition {
 }
 
 /** The server answers jobs without who the member is to them (a build before PR 4): nothing can be shown honestly. */
-export const JOBS_SERVER_TOO_OLD_TEXT = 'サーバーの更新が必要です。会社のサーバーが新しくなると、ここに定期の仕事が出ます。'
+export const JOBS_SERVER_TOO_OLD_TEXT = 'サーバーの更新が必要です。会社のサーバーが新しくなると、ここに自動の仕事が出ます。'
 
-export const JOBS_OFFLINE_TEXT = 'サーバーに接続できないため、いまは定期の仕事を読み込めません（オフラインの可能性があります）。'
+export const JOBS_OFFLINE_TEXT = 'サーバーに接続できないため、いまは自動の仕事を読み込めません（オフラインの可能性があります）。'
 
 /** One job the member is responsible for, as the app shows it. */
 export interface MyJob {
   id: string
-  /** The approved version's name (else the newest's); 「定期の仕事」 when a place it names is not the member's to read (the server's rule). */
+  /** The approved version's name (else the newest's); 「自動の仕事」 when a place it names is not the member's to read (the server's rule). */
   name: string
   state: JobState
   waiting: JobWaiting
@@ -61,7 +61,11 @@ export interface MyJob {
    * yet; `place` — accepted, but the deliverable place they chose can no longer be used (a Drive folder pick
    * past its 90 days): 「受け取る」 again chooses it anew.
    */
-  toAccept: { version: number; fingerprint: string | null; definition: JobDefinition | null; why: 'accept' | 'place' } | null
+  /**
+   * What waits for 「受け取る」. `needsUpdate`: its definition is hidden because this app cannot read its shape (say 「ACB を新しく」,
+   * never a place's reason).
+   */
+  toAccept: { version: number; fingerprint: string | null; definition: JobDefinition | null; why: 'accept' | 'place'; needsUpdate?: boolean } | null
   /**
    * The deliverable place outside (the server's `deliverTo`): its kind's words, whether one was chosen and is
    * usable now; its name and when the pick ends (only the responsible person's own). null: none.
@@ -97,7 +101,7 @@ export type JobActionResult = { success: true } | JobsFailure
 export function jobNoticeTarget(kind: string): 'jobs' | 'none' | null {
   // A stopped chain (stage 4a): the responsible person chooses the next watched やること there.
   if (kind === 'job_accept_needed' || kind === 'job_chain_stopped') return 'jobs'
-  // A set watch's 見送る (4b-4 PR6): its ［作ってもらう］ is in 「定期の仕事」's 「会議のあとの AI の判断」 (no やること was made).
+  // A set watch's 見送る (4b-4 PR6): its ［作ってもらう］ is in 「自動の仕事」's 「会議のあとの AI の判断」 (no やること was made).
   if (kind === 'job_set_declined') return 'jobs'
   // A member's proposal returned (member proposals): the proposer sees its state in their list of proposals there.
   if (kind === 'job_proposal_returned') return 'jobs'
@@ -116,7 +120,7 @@ export function jobNoticeTarget(kind: string): 'jobs' | 'none' | null {
  * One occurrence of an event job this PC's AI ran for the member (stage 4b-2, owner memo 「段4b 設計メモ」 §4-3 / D11; `GET
  * /me/job-occurrences`, the server's `MyJobOccurrenceView`): what the server returns and nothing derived — `retry` and
  * `unknownOperations` only where the member's rights cover them (the server leaves them out otherwise). `name` is the
- * name of the version they ran (「定期の仕事」 when it names a place they cannot read now).
+ * name of the version they ran (「自動の仕事」 when it names a place they cannot read now).
  */
 export interface MyJobOccurrence {
   id: string

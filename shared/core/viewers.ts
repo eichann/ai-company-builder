@@ -14,12 +14,14 @@
  *   anyone else; the server answers nothing at all about an unreadable one);
  * - 「〇〇部のみんな」 — exactly the people who belong to the department that holds it (owners and
  *   admins, who see everything, left out of the comparison);
+ * - 「担当の営業・法務が見られます」 — a record whose type says who reads it (its person fields, its roles: `named`), in
+ *   their own words, with the people's names for a hover (`people`);
  * - 「N人が見られます」 — anything else.
  *
  * Never 「公開」「権限」「スコープ」. Pure: imports nothing outside shared/core.
  */
 
-export type ViewersKind = 'only-you' | 'you-and-one' | 'company' | 'private-folder' | 'department' | 'people'
+export type ViewersKind = 'only-you' | 'you-and-one' | 'company' | 'private-folder' | 'department' | 'people' | 'named'
 
 export interface ViewersLabel {
   kind: ViewersKind
@@ -27,6 +29,8 @@ export interface ViewersLabel {
   text: string
   /** How many people can see it (owners and admins included; 1 for 「あなただけ」). */
   count: number
+  /** `named`: who they are now, by name (for a hover or a tap; only ever to someone who reads the record). */
+  people?: string[]
 }
 
 export interface ViewersInput {
@@ -48,6 +52,8 @@ export interface ViewersInput {
   fullAccess: ReadonlySet<string>
   /** A member's display name (「阿部」). */
   nameOf(userId: string): string
+  /** The type says who reads it: their words (「担当の営業」「法務」), in its order. */
+  named?: readonly string[]
 }
 
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every(x => b.has(x))
@@ -60,6 +66,9 @@ export function viewersLabel(input: ViewersInput): ViewersLabel {
     return { kind: 'private-folder', text: `『${input.privateProject}』の参加者（${readers.size}人）`, count: readers.size }
   }
   if (input.ownerOnly || readers.size === 1) return { kind: 'only-you', text: 'あなただけ', count: 1 }
+  if (input.named && input.named.length > 0) {
+    return { kind: 'named', text: `${input.named.join('・')}が見られます`, count: readers.size, people: [...readers].map(input.nameOf) }
+  }
   if (readers.size === 2) {
     const other = [...readers].find(id => id !== input.viewerId)!
     return { kind: 'you-and-one', text: `あなたと${input.nameOf(other)}さん`, count: 2 }

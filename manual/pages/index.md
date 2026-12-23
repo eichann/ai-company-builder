@@ -40,7 +40,7 @@ AI Company Builder（ACB）の使い方をまとめたページです。アプ�
 23. [承認のお願い](23-shounin.md)
 24. [会議のあと：議事録・決めたこと](24-kaigi-no-ato.md)
 25. [受け箱と知らせ](25-ukebako.md)
-26. [定期の仕事：「次から自動にしますか？」](26-teiki-no-shigoto.md)
+26. [自動の仕事：「次から自動にしますか？」](26-teiki-no-shigoto.md)
 27. [2日目のまとめ](27-matome.md)
 
 ### つなぐと広がる

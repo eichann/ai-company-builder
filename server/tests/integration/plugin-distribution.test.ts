@@ -21,6 +21,7 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { join } from 'path'
 import { pluginFingerprintV2 } from '../../../shared/core/plugin-fingerprint'
+import { sheetCell, sheetShape } from '../../../shared/core/plugin-sheets-declaration'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
@@ -35,6 +36,8 @@ const OTHER = 'pd-other'
 const EXT = 'pd-ext'
 const UPG = 'pd-upg'
 const RET = 'pd-ret'
+const LONG = 'pd-long'
+const WORDS = 'pd-words'
 const ts = () => new Date().toISOString()
 const FIXTURES = join(__dirname, '../fixtures/plugins')
 const sha256Hex = (d: Uint8Array | string) => createHash('sha256').update(d).digest('hex')
@@ -51,6 +54,8 @@ const otherMember = { companyId: OTHER, userId: 'pd-other-member', role: 'member
 const extOwner = { companyId: EXT, userId: 'pd-ext-owner', role: 'owner' }
 const upgOwner = { companyId: UPG, userId: 'pd-upg-owner', role: 'owner' }
 const retOwner = { companyId: RET, userId: 'pd-ret-owner', role: 'owner' }
+const wordsOwner = { companyId: WORDS, userId: 'pd-words-owner', role: 'owner' }
+const longOwner = { companyId: LONG, userId: 'pd-long-owner', role: 'owner' }
 
 /** sample-flow under another version (no upgrade point: nothing older to move from). */
 function putFlow(version: string, edit: (yaml: string) => string = y => y): void {
@@ -81,14 +86,21 @@ beforeAll(async () => {
   putFlow('0.5.0')
   const deal5 = join(shelfDir, 'sample-flow@0.5.0', 'types', 'deal.md')
   writeFileSync(deal5, readFileSync(deal5, 'utf8').replace('version: 2', 'version: 4'))
+  // A version that copies 確度 into a company spreadsheet (WORDS).
+  putFlow('0.6.0', y => `${y.trimEnd()}\nsheets:\n  forecast: { label: 係数表, type: deal, fields: [confidence] }\n`)
+  // A plugin whose step name, joined to the plugin's (`long-flow__…`), would not fit a run's name (40 characters).
+  const longDir = join(shelfDir, 'long-flow@0.1.0')
+  cpSync(join(FIXTURES, 'sample-flow'), longDir, { recursive: true })
+  writeFileSync(join(longDir, 'plugin.yaml'), readFileSync(join(longDir, 'plugin.yaml'), 'utf8').replace('id: sample-flow', 'id: long-flow').replace('version: 0.2.0', 'version: 0.1.0')
+    .replace(/\nupgrade:[\s\S]*$/, '\n').replace('  prepare_proposal:', '  prepare_proposal_for_the_new_customer:') + `available_to: [${LONG}]\n`)
   cpSync(join(FIXTURES, 'sample-sales'), join(shelfDir, 'sample-sales@0.1.0'), { recursive: true })
   cpSync(join(FIXTURES, 'sample-hub'), join(shelfDir, 'sample-hub@0.1.0'), { recursive: true })
 
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
   db = dbModule.db
-  for (const co of [CO, OTHER, EXT, UPG, RET]) db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, 'x', ts(), ts())
-  for (const m of [owner, member, otherOwner, otherMember, extOwner, upgOwner, retOwner]) {
+  for (const co of [CO, OTHER, EXT, UPG, RET, LONG, WORDS]) db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, 'x', ts(), ts())
+  for (const m of [owner, member, otherOwner, otherMember, extOwner, upgOwner, retOwner, longOwner, wordsOwner]) {
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, m.companyId, m.role, ts(), ts())
   }
   const { createServices } = await import('../../src/composition')
@@ -244,6 +256,32 @@ describe('a company\'s extension of a plugin type survives a newer plugin versio
   })
 })
 
+describe('a sheet of a plugin says a choice in the company\'s own words (.acb/types), and its approval stays bound to the package\'s shape', () => {
+  it('an option the company added or relabelled is in the words a cell uses, not in the shape the approval is bound to', async () => {
+    expect(await services.plugins.install(wordsOwner, 'sample-flow', { version: '0.6.0', keyId: null })).toMatchObject({ ok: true })
+    expect((await services.plugins.setEnabled(wordsOwner, 'sample-flow', { enabled: true })).ok).toBe(true)
+    const [before] = services.plugins.sheetsFor(WORDS, 'deal') as Json[]
+    const packaged = before.def.fields.confidence
+    expect(before.words).toEqual(before.def)
+    const [known] = packaged.options as string[]
+
+    const base = readFileSync(join(FIXTURES, 'sample-flow', 'types', 'deal.md'), 'utf8')
+    const extended = parseTypeFile('deal', base.replace('version: 2', 'version: 3'))
+    if (!extended.ok) throw new Error(extended.errors.join(' / '))
+    const c = extended.definition.fields.confidence
+    c.options = [...(c.options ?? []), 'hot']
+    c.optionLabels = { ...c.optionLabels, [known]: '会社の言い方', hot: '至急' }
+    c.label = '見込みの強さ'
+    db.prepare('INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(WORDS, 'deal', 3, canonicalTypeJson(extended.definition), 'file', 'abc', ts())
+
+    const [now] = services.plugins.sheetsFor(WORDS, 'deal') as Json[]
+    expect([known, 'hot'].map(v => sheetCell(v, now.words.fields.confidence))).toEqual([{ text: '会社の言い方' }, { text: '至急' }])
+    expect(now.def).toEqual(before.def)
+    expect(sheetShape(now.sheet, now.def)).toBe(sheetShape(before.sheet, before.def))
+  })
+})
+
 describe('a newer plugin version is checked like a company\'s own type change (2026-12-12)', () => {
   const typeRows = () => db.prepare("SELECT version, source FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version").all(UPG)
   const installed = () => db.prepare("SELECT version FROM plugin_installs WHERE company_id = ? AND plugin_id = 'sample-flow'").get(UPG).version
@@ -279,7 +317,7 @@ describe('a newer plugin version is checked like a company\'s own type change (2
     const { storeBusinessTypes } = await import('../../src/services/plugins/plugin-service-common')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const pkg = services.pluginShelf.find(UPG, 'sample-flow', '0.4.0').pkg
-    expect(storeBusinessTypes(sqliteCompanyData(db), UPG, pkg.types, ts()).length).toBeGreaterThan(0)
+    expect(storeBusinessTypes(sqliteCompanyData(db), UPG, 'plugin-test', pkg.types, ts()).length).toBeGreaterThan(0)
     expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }, { version: 4, source: 'plugin' }])
   })
 })
@@ -307,5 +345,16 @@ describe('a type a migration retired takes no plugin version (records.md "Retire
     book.setRunState('mig.ret', 'done', 'rolled_back', ts())
     expect((await services.plugins.setEnabled(retOwner, 'sample-flow', { enabled: true })).ok).toBe(true)
     expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }, { version: 4, source: 'plugin' }])
+  })
+})
+
+describe('a step whose run name would not fit is refused when the version is installed, by name', () => {
+  it('installing it says which step is too long and how long, and writes nothing', async () => {
+    expect(services.pluginShelf.find(LONG, 'long-flow', '0.1.0')).not.toBeNull()
+    const refused = await services.plugins.install(longOwner, 'long-flow', { version: '0.1.0', keyId: null })
+    expect(refused).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'STEP_NAME_TOO_LONG' } })
+    expect(refused.body.error).toContain('手順「prepare_proposal_for_the_new_customer」の名前が長すぎます（プラグインの名前と合わせて 48 文字。40 文字までです）')
+    expect(refused.body.error).not.toContain('read_minutes')
+    expect(db.prepare('SELECT COUNT(*) AS n FROM plugin_installs WHERE company_id = ?').get(LONG)).toEqual({ n: 0 })
   })
 })
