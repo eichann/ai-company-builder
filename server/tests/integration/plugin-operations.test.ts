@@ -1779,6 +1779,28 @@ describe('access taken away while the outside system answers (second authorizati
     }
   })
 
+  it('similar deals: one brought in comes without its links (their records are not written for the person), and costs one read', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const res = await fake.app.request('https://api.hubapi.com/crm/v3/objects/deals', {
+      method: 'POST', headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ properties: { dealname: 'ゼミ研修 港の架空大学', pipeline: 'default', dealstage: 'appointmentscheduled' }, associations: [{ to: { id: '2000000003' }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 5 }] }] }),
+    })
+    expect(res.status).toBe(201)
+    const outsideId = (await res.json() as Json).id as string
+    const asIs = await fake.app.request(`https://api.hubapi.com/crm/v3/objects/deals/${outsideId}?associations=companies`, { headers: { authorization: `Bearer ${KEY}` } })
+    expect((await asIs.json() as Json).associations.companies.results).toHaveLength(1)
+    const companyGets = () => fake.requests.filter(q => q.method === 'GET' && q.path.includes('/companies/')).length
+    const dealGetsNow = () => fake.requests.filter(q => q.method === 'GET' && q.path.endsWith(`/deals/${outsideId}`)).length
+    const before = companyGets()
+    const dealsBefore = dealGetsNow()
+    const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（港の架空大学）', meetingId: null })
+    const id = linked(outsideId)?.record_id
+    expect(r.value.items.map((x: Json) => x.recordId)).toContain(id)
+    expect(companyGets()).toBe(before)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM record_links WHERE company_id = ? AND source_id = ?').get(CO, id)).toEqual({ n: 0 })
+    expect(dealGetsNow() - dealsBefore).toBe(1)
+  })
+
   it('similar deals: at most as many outside deals are brought in as can be shown', async () => {
     const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
     const ids: string[] = []

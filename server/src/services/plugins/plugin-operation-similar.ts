@@ -147,7 +147,8 @@ export function createOperationSimilar(
       if (titleFrom) for (const w of words) groups.push([{ property: titleFrom, is: 'has-word', word: w }])
       if (groups.length > 0) {
         outside = 'unavailable'
-        const precheck = checks.precheckFor(member, { kind: 'human' }, plugin, ['viewer'], null, c.place, () => true, true)
+        // `creates`: a record may be written (brought in below), so the right to make one there is asked again too.
+        const precheck = checks.precheckFor(member, { kind: 'human' }, plugin, ['viewer'], null, c.place, () => true, { creates: op.object })
         const account = await importer.verifyAccount(member.companyId, plugin, precheck).catch(() => null)
         if (account?.ok) {
           const r = await connector.call(member.companyId, plugin, {
