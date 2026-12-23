@@ -348,6 +348,24 @@ test('a プロジェクト: its 責任者 ends it with ［終える］ (the scre
   expectNoPageErrors(state)
 })
 
+// A change after which the member no longer sees the record (records.md "Audiences": a type read by its 担当): the
+// server asks once; ［やめる］ (where the focus starts) sends nothing more, ［変える］ sends it again with the yes and ends it.
+test('a change that takes the member out: asked once in the server\'s words; ［やめる］ keeps it, ［変える］ goes through', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'project', losesight: '1' })
+  const card = page.getByTestId('record-card')
+  const opened = page.locator('#opened')
+  await card.getByRole('button', { name: '終える', exact: true }).click()
+  const ask = page.getByRole('alertdialog', { name: 'この記録が見られなくなります' })
+  await expect(ask).toContainText('「担当の営業」を変えると、あなたはこの記録を見られなくなります。')
+  await expect(ask.getByRole('button', { name: 'やめる' })).toBeFocused()
+  await ask.getByRole('button', { name: 'やめる' }).click()
+  await expect(opened).toHaveText('act project-0000p1 finish@3')
+  await card.getByRole('button', { name: '終える', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '変える' }).click()
+  await expect(opened).toHaveText('act project-0000p1 finish@3\nact project-0000p1 finish@3\nact project-0000p1 finish@3 loseSight\nended project-0000p1')
+  expectNoPageErrors(state)
+})
+
 // An action asking for a choice used to vanish from the card without a word (trial 2026-12-21).
 test('a 案件\'s own actions: a choice and a number are asked for, what is left as it was is not sent; what has no input here says so', async ({ page }) => {
   const state = await openPreview(page, 'record-card', { record: 'project', asks: '1' })

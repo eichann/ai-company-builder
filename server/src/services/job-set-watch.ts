@@ -84,8 +84,13 @@ export function fieldsNow(handle: CompanyData, recordId: string): { state: strin
   return { state: s?.state ?? null, fields }
 }
 
+/** A record type's final states in the company now (none known: empty). */
+export function finalStatesOf(handle: CompanyData, type: string): ReadonlySet<string> {
+  return new Set(currentTypes(handle.records).get(type)?.definition.final ?? [])
+}
+
 /** The record, live and readable by `member` now; else null. */
-function readable(handle: CompanyData, member: Member, recordId: string): RecordRow | null {
+export function readable(handle: CompanyData, member: Member, recordId: string): RecordRow | null {
   const row = handle.records.byIds([recordId])[0]
   if (!row || row.removedAt !== null) return null
   return recordReader(member, handle.scopes.listWithRules()).record(row) ? row : null

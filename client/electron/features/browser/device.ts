@@ -17,7 +17,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { BROWSER_DEVICE_HEADER, BROWSER_DEVICE_STATES, normalizeBrowserDeviceLabel, parseBrowserDeviceKey, BROWSER_DEVICE_WORDS, type BrowserDeviceState } from '../../../../shared/core/browser-device'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
-import { BROWSER_PC_WORDS, type BrowserPcResult, type BrowserPcView } from '../../../shared/browser-device'
+import { BROWSER_PC_WORDS, type BrowserAskResult, type BrowserPcResult, type BrowserPcView, type BrowserSiteReadinessView } from '../../../shared/browser-device'
+import { BROWSER_READINESS_CONDITIONS, BROWSER_READINESS_WORDS, type BrowserReadinessCondition } from '../../../../shared/core/browser-readiness'
 import type { SecretBox } from '../../services/api-key-store'
 import type { SafeLog } from '../../app-log'
 
@@ -131,6 +132,9 @@ export function createBrowserDeviceKey(deps: { box: SecretBox; dir: () => string
 type Answer = { kind: 'ok'; value: unknown } | { kind: 'refused'; code: string | null; error: string | null } | { kind: 'no-answer' }
 
 const CODE_RE = /^[A-Z][A-Z0-9_]{0,63}$/
+/** A site's name as the company registers it (only such a name is ever put in an address). */
+const HOST_RE = /^[a-z0-9.-]{1,253}$/
+const isBrowserDomain = (h: string) => HOST_RE.test(h)
 const REFRESH_EVERY_MS = 60_000
 
 export interface BrowserDeviceDeps {
@@ -150,6 +154,10 @@ export interface BrowserDevice {
   view(companyId: string): Promise<BrowserPcView>
   register(companyId: string, label: unknown): Promise<BrowserPcResult>
   withdraw(companyId: string): Promise<BrowserPcResult>
+  /** One site's 準備の1枚 for AI writes from this PC (`GET /browser-readiness?host=`), as Settings shows it. */
+  readiness(companyId: string, host: string): Promise<BrowserSiteReadinessView>
+  /** ［管理者に頼む］ for that site (`POST /browser-readiness/ask`): the server decides what is asked and of whom. */
+  askAdmins(companyId: string, host: string): Promise<BrowserAskResult>
   /** Ask the server again (the policy answered); at most once a minute per company, and only once this PC has a key. */
   refresh(companyId: string): void
   /** Synchronous: this PC is `enabled` for the signed-in member on this server, in some company. */
@@ -259,8 +267,38 @@ export function createBrowserDevice(deps: BrowserDeviceDeps): BrowserDevice {
     return BROWSER_PC_WORDS.failed
   }
 
+  /** The next thing the server named, in this app's own words (a condition it does not know: nothing said). */
+  function readinessOf(value: unknown): BrowserSiteReadinessView {
+    if (!value || typeof value !== 'object') return { kind: 'quiet' }
+    const v = value as { ready?: unknown; next?: { condition?: unknown; canAct?: unknown } }
+    if (v.ready === true) return { kind: 'ready' }
+    const condition = v.next?.condition
+    if (!(BROWSER_READINESS_CONDITIONS as readonly unknown[]).includes(condition)) return { kind: 'quiet' }
+    const c = condition as BrowserReadinessCondition
+    // This PC's part is said by 「この PC」 right below (never twice on one screen).
+    if (c === 'pc-not-registered' || c === 'pc-stopped' || c === 'pc-waiting') return { kind: 'quiet' }
+    const w = BROWSER_READINESS_WORDS[c]
+    return { kind: 'next', words: w.words, ask: w.who === 'admin' && v.next?.canAct !== true }
+  }
+
   return {
     view,
+    async readiness(companyId, host) {
+      if (!isBrowserDomain(host)) return { kind: 'quiet' }
+      const key = deps.key.header()
+      const r = await call('GET', companyId, `/browser-readiness?host=${encodeURIComponent(host)}`, key ? { key } : {})
+      return r.kind === 'ok' ? readinessOf(r.value) : { kind: 'quiet' }
+    },
+    async askAdmins(companyId, host) {
+      if (!isBrowserDomain(host)) return { ok: false, message: BROWSER_PC_WORDS.askFailed }
+      const key = deps.key.header()
+      const r = await call('POST', companyId, '/browser-readiness/ask', { ...(key ? { key } : {}), body: { host } })
+      if (r.kind === 'ok') {
+        const words = (r.value as { words?: unknown } | null)?.words
+        return { ok: true, message: typeof words === 'string' && words.length <= 300 ? words : BROWSER_PC_WORDS.askFailed }
+      }
+      return { ok: false, message: r.kind === 'refused' && r.error ? r.error : BROWSER_PC_WORDS.askFailed }
+    },
     async register(companyId, label) {
       const name = normalizeBrowserDeviceLabel(label)
       if (!name) return { ok: false, message: BROWSER_DEVICE_WORDS.badLabel }

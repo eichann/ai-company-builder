@@ -21,12 +21,9 @@ const root = mkdtempSync(join(tmpdir(), 'acb-kit-meetings-'))
 const dir = join(root, 'sample-corporate-sales@0.1.0')
 before(() => {
   cpSync(join(dirname(SAMPLE_DIR), 'connectors'), join(root, 'connectors'), { recursive: true })
+  // The sample as `create` copies it: its 打ち合わせをした is also the AI's, so the core moves a 案件 on by itself once a
+  // meeting linked to it is read (the step 打ち合わせの中身を案件に反映する then starts with nobody pressing).
   cpSync(SAMPLE_DIR, dir, { recursive: true })
-  // The AI may move a 案件 on after a meeting, as in a real sales plugin: the core then does so by itself.
-  const deal = readFileSync(join(dir, 'types', 'deal.md'), 'utf8')
-  const moved = deal.replace('to: after_meeting, who: [assignee],', 'to: after_meeting, who: [assignee, ai],')
-  assert.notEqual(moved, deal)
-  writeFileSync(join(dir, 'types', 'deal.md'), moved)
 })
 after(() => rmSync(root, { recursive: true, force: true }))
 

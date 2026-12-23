@@ -224,6 +224,24 @@ export const DRIVE_READ_AS: Record<string, { how: 'export'; mime: string } | { h
   'application/json': { how: 'download', kind: 'text' },
 }
 
+/**
+ * A picked file the person sends with a browser write (design 「ブラウザの添付」 12-23): Google's own documents go as a PDF
+ * (`drive.files.export`); any other Google type (a form, a drawing, a site, a shortcut, a folder) is not a file to send.
+ * Any ordinary file goes as it is. Separate from `DRIVE_READ_AS`: what the AI may read is not widened by this.
+ */
+export const DRIVE_ATTACH_EXPORT: Readonly<Record<string, 'application/pdf'>> = Object.freeze({
+  'application/vnd.google-apps.document': 'application/pdf',
+  'application/vnd.google-apps.spreadsheet': 'application/pdf',
+  'application/vnd.google-apps.presentation': 'application/pdf',
+})
+
+/** How a picked file of this type is sent with a browser write: exported as a PDF, downloaded as it is, or not at all. */
+export function driveAttachHow(mimeType: string): 'export-pdf' | 'download' | null {
+  if (Object.prototype.hasOwnProperty.call(DRIVE_ATTACH_EXPORT, mimeType)) return 'export-pdf'
+  if (mimeType === '' || mimeType.startsWith('application/vnd.google-apps.')) return null
+  return 'download'
+}
+
 /** The MIME types the file Picker offers for the AI to read (the same list `DRIVE_READ_AS` reads). */
 export const DRIVE_PICKABLE_MIMES: readonly string[] = Object.keys(DRIVE_READ_AS)
 

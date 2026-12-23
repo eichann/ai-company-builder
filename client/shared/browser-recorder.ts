@@ -259,10 +259,13 @@ export const BROWSER_RECORDING_APP_WORDS = {
 /** What the window's title adds while it records (the shell's). */
 export const BROWSER_RECORDING_WINDOW_TITLE = '（記録中）'
 
-/** Who hears a recording's observations; `ended`: the window closed or the connection was lost (the recording is discarded). */
+/**
+ * Who hears a recording's observations; `ended`: the window closed, the connection was lost, or the window moved to a
+ * company account screen (`sign-in`: what is typed there is never observed) — the recording is discarded.
+ */
 export interface BrowserRecordingObserver {
   observe(o: BrowserRecordingObservation): void
-  ended(reason: 'closed' | 'lost'): void
+  ended(reason: 'closed' | 'lost' | 'sign-in'): void
 }
 
 /** What a window offers a recording (the shell's window: its debugger owner attaches, never the recording). */
@@ -272,6 +275,8 @@ export interface BrowserRecordSurface {
   /** Stops observing (nothing more is heard); safe to call twice. */
   stop(): Promise<void>
   active(): boolean
+  /** On a company account screen or moving there: a recording does not start (what is typed there is never observed). */
+  signingIn?(): boolean
 }
 
 /** The binding the recording's script calls (only in its isolated world: the page's own world never has it). */

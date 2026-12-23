@@ -114,6 +114,8 @@ interface World {
     sharedDrive: string
     /** An approval request of the other company. */
     approval: string
+    /** A waiver of a rule's OK (「OK を省く」) of the other company. */
+    okWaiver: string
     /** A mail draft of the other company's member (outbound-mail.md). */
     outboundMail: string
     /** An absence of the other company's member (代わりの人). */
@@ -646,6 +648,13 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/approval-batches', w => ({ path: `${C(w)}/approval-batches` }), [200, 200, 200, 200, 404, 401]),
   r('POST /api/companies/:companyId/approval-batches/:key/approve', w => ({ path: `${C(w)}/approval-batches/day:2026-12-21/approve`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/approval-batches/:key/send-back', w => ({ path: `${C(w)}/approval-batches/day:2026-12-21/send-back`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  // 「OK を省く」 (ok-waivers.test.ts): a person's own on ACB's screen; an unknown type / rule / waiver is 404 (a grant missing its range 400); ending every one
+  // of the company is an owner's / admin's.
+  r('GET /api/companies/:companyId/ok-waivers', w => ({ path: `${C(w)}/ok-waivers` }), [200, 200, 200, 200, 404, 401]),
+  r('POST /api/companies/:companyId/ok-waivers', w => ({ path: `${C(w)}/ok-waivers`, body: { type: 'nosuch', rule: 'nosuch' } }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/ok-waivers/decline', w => ({ path: `${C(w)}/ok-waivers/decline`, body: { type: 'nosuch', rule: 'nosuch' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/ok-waivers/stop-all', w => ({ path: `${C(w)}/ok-waivers/stop-all` }), [200, 200, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/ok-waiver-ends/:waiverId', w => ({ path: `${C(w)}/ok-waiver-ends/okw_nosuch0001` }), [404, 404, 404, 404, 404, 401]),
   // 「管理する人に頼む」 (approvals.md "Skills asked to be shared"): any member asks and reads their own; the files only for whoever may approve.
   r('GET /api/companies/:companyId/skill-asks', w => ({ path: `${C(w)}/skill-asks` }), [200, 200, 200, 200, 404, 401]),
   r('POST /api/companies/:companyId/skill-asks', w => ({ path: `${C(w)}/skill-asks`, body: {} }), [400, 400, 400, 400, 404, 401]),
@@ -738,6 +747,7 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/me/google/drive/pick-tickets/:ticketId', w => ({ path: `${C(w)}/me/google/drive/pick-tickets/ticket-nosuch` }), [404, 404, 404, 404, 404, 401], 'the member\'s own ticket only'),
   r('DELETE /api/companies/:companyId/me/google/drive/pick-tickets/:ticketId', w => ({ path: `${C(w)}/me/google/drive/pick-tickets/ticket-nosuch` }), [404, 404, 404, 404, 404, 401], 'the member\'s own ticket only'),
   r('POST /api/companies/:companyId/me/google/drive/picks', w => ({ path: `${C(w)}/me/google/drive/picks`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/me/google/drive/attach-copy', w => ({ path: `${C(w)}/me/google/drive/attach-copy`, body: { fileId: 'file-nosuch' } }), [403, 403, 403, 403, 404, 401], 'only a file the caller picked or put, refused before Google (google-drive.test.ts)'),
   r('GET /api/companies/:companyId/me/google/drive/files', w => ({ path: `${C(w)}/me/google/drive/files` }), MEMBERS, 'only the caller\'s own picks and puts (google-drive.test.ts)'),
   r('POST /api/companies/:companyId/me/google/drive/overwrite-confirmations/:confirmationId', w => ({ path: `${C(w)}/me/google/drive/overwrite-confirmations/drive-confirm-nosuch`, body: { action: 'confirm' } }), [404, 404, 404, 404, 404, 401], 'the member\'s own confirmation only (google-drive-continue.test.ts)'),
   r('GET /api/companies/:companyId/me/google/drive/trusted-folders', w => ({ path: `${C(w)}/me/google/drive/trusted-folders` }), MEMBERS, 'only the caller\'s own trusted folders (google-drive-audience.test.ts)'),
@@ -1138,6 +1148,7 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/approvals/:approvalId/send-back', (w, id) => ({ path: `${C(w)}/approvals/${id}/send-back`, body: { reason: '乗っ取り' } }), w => w.other.approval, 'approval-nosuch001'),
   x('POST /api/companies/:companyId/approvals/:approvalId/withdraw', (w, id) => ({ path: `${C(w)}/approvals/${id}/withdraw`, body: {} }), w => w.other.approval, 'approval-nosuch001'),
   x('POST /api/companies/:companyId/approvals/:approvalId/same-as', (w, id) => ({ path: `${C(w)}/approvals/${id}/same-as`, body: { recordId: id } }), w => w.other.approval, 'approval-nosuch001'),
+  x('POST /api/companies/:companyId/ok-waiver-ends/:waiverId', (w, id) => ({ path: `${C(w)}/ok-waiver-ends/${id}` }), w => w.other.okWaiver, 'okw_nosuch0001'),
   x('GET /api/companies/:companyId/outbound/:messageId', (w, id) => ({ path: `${C(w)}/outbound/${id}` }), w => w.other.outboundMail, 'outbound_message-nosuch0000000001'),
   x('PUT /api/companies/:companyId/outbound/:messageId', (w, id) => ({ path: `${C(w)}/outbound/${id}`, body: { expectedVersion: 1, body: '乗っ取り' } }), w => w.other.outboundMail, 'outbound_message-nosuch0000000001'),
   x('GET /api/companies/:companyId/outbound/:messageId/recipients', (w, id) => ({ path: `${C(w)}/outbound/${id}/recipients` }), w => w.other.outboundMail, 'outbound_message-nosuch0000000001'),
@@ -1561,6 +1572,9 @@ async function seed(): Promise<World> {
   db.prepare("INSERT INTO records (company_id, id, type, title, created_at, updated_at) VALUES (?, 'approval-other001', 'approval', '金額の変更', ?, ?)").run(other, expires, expires)
   db.prepare("INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, 'approval-other001', 'pending', ?, 1, ?)")
     .run(other, JSON.stringify({ requested_by: USER.outsider, assignee: USER.outsider, next_actor: USER.outsider, approver_rule: 'self' }), expires)
+  // A waiver of a rule's OK in the other company, in force.
+  db.prepare(`INSERT INTO ok_waivers (id, company_id, type, rule, rule_hash, bounds, per_day, shown, granted_by, granted_at, granted_how)
+    VALUES ('okw_other0001', ?, 'deal', 'amount', 'h', '{}', 5, '{}', ?, ?, 'card')`).run(other, USER.outsider, expires)
 
   // A Google permission of the other company's member (a row as the callback writes it, token cleared).
   db.prepare(`INSERT INTO connector_grants (company_id, user_id, provider, grant_id, account_email, scopes, refresh_token_sealed, status, status_reason, created_at, updated_at)
@@ -1717,6 +1731,7 @@ async function seed(): Promise<World> {
       googleGrant: otherMember,
       sharedDrive: '0AotherDrive0000001',
       approval: 'approval-other001',
+      okWaiver: 'okw_other0001',
       outboundMail: 'outbound_message-other00000001',
       absence: 'absence-other-1',
       group: 'group-other-1',

@@ -24,6 +24,8 @@ export type OkRange = RuleWhen[]
 
 /** When to ask (owner decision 2026-12-23): at least this many OKs, over at least this many days, each watched this long. */
 export const WAIVER_ASK = { minOks: 8, minSpanDays: 14, watchDays: 7 } as const
+/** A waiver stops by itself when this many of its writes were taken back within this many days (owner decision 2026-12-23). */
+export const WAIVER_STOP = { undos: 2, days: 7 } as const
 /** After 「今のままにする」, not asked again for this long (or until the count has doubled). */
 export const WAIVER_DECLINE_DAYS = 30
 
@@ -142,3 +144,18 @@ export function waiverCandidate(samples: readonly WaiverSample[], now: string, r
   const perDay = Math.min(Math.max(...perDayCount.values()), rule.skippable.perDay)
   return { count: oks.length, firstAt, lastAt, requesters: new Set(oks.map(s => s.requestedBy)).size, range, perDay }
 }
+
+/** A field a range bounds, as the words need it (shared/types/ok-waivers.ts `OkRangeField`). */
+export interface RangeFieldWords { field: string; label: string; money: boolean; options?: ReadonlyArray<{ value: string; label: string }> }
+
+/** One bound in people's words: 「割引 18 まで」「合計 2,400,000円まで」「種類 会社・個人」. */
+export function boundWords(b: RuleWhen, f: RangeFieldWords | undefined): string {
+  const label = f?.label ?? b.field
+  if (b.op === 'in' && Array.isArray(b.value)) return `${label} ${b.value.map(v => f?.options?.find(o => o.value === v)?.label ?? String(v)).join('・')}`
+  const v = Array.isArray(b.value) ? '' : typeof b.value === 'number' ? (f?.money ? `${b.value.toLocaleString('ja-JP')}円` : String(b.value)) : String(b.value ?? '')
+  return `${label} ${v}${b.op === 'lt' ? '未満' : 'まで'}`
+}
+
+/** A range in people's words, bounds joined with 「・」. */
+export const rangeWords = (range: OkRange, fields: readonly RangeFieldWords[]): string =>
+  range.map(b => boundWords(b, fields.find(f => f.field === b.field))).join('・')

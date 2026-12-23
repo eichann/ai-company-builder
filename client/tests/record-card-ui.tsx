@@ -172,7 +172,11 @@ installElectronAPI({
     return { success: true, members: participantRules }
   },
   actOnTask: async (_c, recordId, input) => {
-    say(`act ${recordId} ${input.action}@${input.expectedVersion}${input.args ? ` ${JSON.stringify(input.args)}` : ''}${input.note ? ` note=${input.note}` : ''}`)
+    say(`act ${recordId} ${input.action}@${input.expectedVersion}${input.args ? ` ${JSON.stringify(input.args)}` : ''}${input.note ? ` note=${input.note}` : ''}${input.loseSight ? ' loseSight' : ''}`)
+    // `?losesight=1`: the server asks first, as when the change takes the member out of who sees it.
+    if (recordId === project.id && params.get('losesight') === '1' && !input.loseSight) {
+      return { success: false, offline: false, code: 'WOULD_LOSE_SIGHT', error: '「担当の営業」を変えると、あなたはこの記録を見られなくなります。' }
+    }
     if (recordId === project.id) {
       projectBefore.push(project)
       const to = projectDef.actions[input.action].to

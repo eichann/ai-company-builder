@@ -91,7 +91,7 @@ describe('a step started by when: (the time)', () => {
     expect(errorsOf(swap(when, 'when: { every: week, weekday: someday, at: "08:00" }'))).toMatch(/weekday は mon/)
     expect(errorsOf(swap(when, 'when: { every: day, at: "08:00", weekday: mon }'))).toMatch(/知らない項目「weekday」/)
     expect(errorsOf(swap(when, 'when: "0 8 * * *"'))).toMatch(/when は \{ every: day/)
-    expect(errorsOf(swap(when, 'when: { minutes_read: { about: deal } }'))).toMatch(/出来事のきっかけはまだ使えません/)
+    expect(errorsOf(swap(when, 'when: { mail_from_counterpart: {} }'))).toMatch(/このきっかけはまだ使えません/)
     expect(errorsOf(`${MORNING}\nfor: { type: deal, state: open }`)).toMatch(/for と when のどちらか一方/)
     expect(errorsOf(swap('start: ai_turn', 'start: person'))).toMatch(/when は start: ai_turn の手順だけ/)
   })
@@ -116,6 +116,24 @@ describe('a step started by when: (the time)', () => {
     expect(stepRunMayWrite(step, { kind: 'action', type: 'deal', action: 'close' })).toBe(false)
     expect(stepRunMayWrite(step, { kind: 'create', type: 'task' })).toBe(true)
     expect(stepRunMayWrite(step, { kind: 'create', type: 'deal' })).toBe(false)
+  })
+})
+
+describe('a step started by a meeting\'s minutes (when: { minutes_read: { about } }, 2c)', () => {
+  const when = 'when: { every: day, at: "08:00", business_days_only: true }'
+  it('takes one of the plugin\'s own types, defaults to 24 hours, and becomes a step_event job', () => {
+    const step = stepOf(swap(when, 'when: { minutes_read: { about: deal } }'))
+    expect(step.when).toEqual({ kind: 'event', event: 'minutes_read', about: 'deal' })
+    expect(step.missed).toEqual({ policy: 'latest_only', expiresAfterMinutes: 1440 })
+    const r = triggeredStepJob({ pluginId: 'sample-flow', stepName: 'morning_follow_up', step, procedure: { source: 'plugin', fingerprint: 'b'.repeat(64) }, actingUser: 'u-sales' })
+    expect(r.ok && r.definition.trigger).toEqual({ kind: 'step_event', event: 'minutes_read', about: 'deal' })
+  })
+  it('refuses a type not the plugin\'s, another key, or the event beside a time', () => {
+    // A core type (or a typo) would make every meeting "unclear": only the plugin's own types.
+    expect(errorsOf(swap(when, 'when: { minutes_read: { about: project } }'))).toMatch(/about は、このプラグインの型（types）の1つ/)
+    expect(errorsOf(swap(when, 'when: { minutes_read: { about: deal, state: open } }'))).toMatch(/知らない項目「state」/)
+    expect(errorsOf(swap(when, 'when: { minutes_read: { about: deal }, every: day }'))).toMatch(/知らない項目「every」/)
+    expect(errorsOf(swap(when, 'when: { minutes_read: deal }'))).toMatch(/minutes_read: \{ about: 型 \}/)
   })
 })
 

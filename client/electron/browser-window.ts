@@ -18,17 +18,21 @@
 // operator and the preview"); in `ai` mode the window's session refuses every request from outside
 // its page. A site's declared login helpers (a CAPTCHA) work only in `human` mode: entering `ai` mode
 // shuts them (the request rule, the frames' navigation and the proxy) and refuses to start while a
-// frame of another origin is still in the page (agent-browser.md "Login helpers").
+// frame of another origin is still in the page (agent-browser.md "Login helpers"). A site's sign-in providers (「ログインの
+// 時に移る先」: the company account screens its login moves to) likewise only in `human` mode, the main page included: a
+// recording is discarded before the window reaches one (what is typed there is never observed), an AI run does not start
+// while the window is on one or moving there, and a move the window refuses from one is told to the person.
 // The window's DevTools connection has one holder at a time (`createPageDebugger`): the `ai`-mode gate, or a recording
 // the person makes (agent-browser.md "Recording": observe only, the person's requests go out as in `human` mode).
 import { createHash } from 'node:crypto'
 import net from 'node:net'
-import { BrowserWindow, nativeImage, net as electronNet, session, type Session, type WebContents, type WebFrameMain } from 'electron'
-import type { BrowserSiteSetting } from '../../shared/core/browser-operation'
+import { BrowserWindow, dialog, nativeImage, net as electronNet, session, type Session, type WebContents, type WebFrameMain } from 'electron'
+import { normalizeBrowserHost, type BrowserSiteSetting } from '../../shared/core/browser-operation'
+import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
   BROWSER_WORDS, blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideAiRead, decideAiWrite, decideWindowRequest,
-  foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, proxyHelperHosts, windowNavigationAllowed,
+  foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, windowNavigationAllowed,
   type BrowserReadDecider, type BrowserWindowMode, type BrowserWindowState, type BrowserWriteAttempt, type BrowserWriteDecider,
 } from '../shared/browser-operation'
 import type { BrowserGateDecision, BrowserPreviewSurface, BrowserRunSurface, BrowserSessionRequest } from '../shared/browser-runner'
@@ -205,6 +209,29 @@ interface SessionState extends BrowserWindowState {
 }
 
 const REFUSAL_LOG_MS = 10_000
+/** A refused move is told to the person at most once in this long (a page retrying does not pile up notices). */
+const SIGN_IN_NOTICE_MS = 10_000
+
+/** An https page of a host other than the window's site (an error page or an empty document is not). */
+function offSite(state: Pick<BrowserWindowState, 'site'>, url: string): boolean {
+  if (!state.site) return false
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' && normalizeBrowserHost(u.hostname) !== state.site.host
+  } catch {
+    return false
+  }
+}
+
+/** What the window's guards tell about sign-in pages (set by `open`, which owns the recording and the notices). */
+interface SignInHooks {
+  /** The main frame is going to a sign-in page (allowed): a recording is discarded now. */
+  reached(): void
+  /** A move of the main frame was refused while the person operates: tell them (words of `BROWSER_WORDS`). */
+  refused(words: string): void
+  /** Where the main frame was last allowed to go (a move in progress). */
+  mainTarget: string | null
+}
 
 /**
  * Did this request come from a frame of the window's page that the page's write gate sees (the operated
@@ -249,6 +276,8 @@ export function createBrowserWindowShell(options: {
   // A domain's login helpers come with its site (the controller composes them: the company's 「詳しい設定」, else the
   // bundled fallback; agent-browser.md "A domain's parts and login helpers"); `loginHelpers` only for a site without.
   const helpersOf = (site: BrowserSiteSetting & { loginHelpers?: readonly BrowserLoginHelper[] }) => site.loginHelpers ?? options.loginHelpers?.(site.host) ?? []
+  // A domain's sign-in providers come with its site too (the controller composes them from the company's setting).
+  const signInsOf = (site: BrowserSiteSetting & { signIns?: readonly BrowserSignInProvider[] }) => site.signIns ?? []
   const states = new Map<string, SessionState>()
   let refusingProxy: Promise<number> | null = null
   /** One lane per page-less session name, for the whole app run (a reopened window's too). */
@@ -286,7 +315,7 @@ export function createBrowserWindowShell(options: {
     let state = states.get(partition)
     if (state) return { ses, state }
     const created: SessionState = {
-      site: null, mode: 'human', aiGateReady: false, helpers: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
+      site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
       blocked: createBlockedCollector(), onBlocked: null,
     }
     states.set(partition, created)
@@ -369,9 +398,15 @@ export function createBrowserWindowShell(options: {
     }
   }
 
-  function guardContents(contents: WebContents, state: SessionState) {
-    // The mode at the moment of the navigation: a login helper's frame only in `human` mode.
-    const allowed = (url: string, mainFrame: boolean) => windowNavigationAllowed(state, url, mainFrame)
+  function guardContents(contents: WebContents, state: SessionState, signIn: SignInHooks) {
+    // The mode at the moment of the navigation: a login helper's frame and a sign-in page only in `human` mode.
+    const allowed = (url: string, mainFrame: boolean) => {
+      const ok = windowNavigationAllowed(state, url, mainFrame)
+      if (ok && mainFrame) signIn.mainTarget = url
+      // Before the request leaves: a recording never observes a sign-in page (what is typed there).
+      if (ok && onSignInHost(state.signIns, url)) signIn.reached()
+      return ok
+    }
     // WebRTC never sends UDP itself; its TCP goes through the session's proxy (refused off the site).
     contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
     contents.setWindowOpenHandler(({ url }) => {
@@ -383,11 +418,17 @@ export function createBrowserWindowShell(options: {
       if (allowed(event.url, event.isMainFrame)) return
       event.preventDefault()
       refuse(state, hostForLog(event.url), event.isMainFrame ? 'navigation' : 'frame-navigation')
+      // Refused while the person logs in on a sign-in page: they are told, rather than left on a page that does nothing.
+      if (event.isMainFrame && state.mode === 'human' && onSignInHost(state.signIns, contents.getURL())) signIn.refused(BROWSER_WORDS.signInOff)
     })
     contents.on('will-redirect', event => {
       if (allowed(event.url, event.isMainFrame)) return
       event.preventDefault()
       refuse(state, hostForLog(event.url), 'redirect')
+      // The site (or a sign-in page) sent the window elsewhere — often a login screen not written yet: said, not a blank page.
+      if (event.isMainFrame && state.mode === 'human') {
+        signIn.refused(onSignInHost(state.signIns, contents.getURL()) ? BROWSER_WORDS.signInOff : BROWSER_WORDS.redirectOff)
+      }
     })
     // No bypass of a certificate the system does not trust.
     contents.on('certificate-error', (event, url, _error, _certificate, callback) => {
@@ -413,7 +454,7 @@ export function createBrowserWindowShell(options: {
    * Network, Page and an isolated world's binding, observe only) — never both. Only this function attaches and detaches;
    * the recording only receives what it observes.
    */
-  function createPageDebugger(contents: WebContents, state: SessionState) {
+  function createPageDebugger(contents: WebContents, state: SessionState, onRecordingEnded: () => void = () => {}) {
     const owner = createPageDebuggerOwner()
     let gate: BrowserAiGate | null = null
     let loaded = false
@@ -436,7 +477,7 @@ export function createBrowserWindowShell(options: {
     const parking = new Set<string>()
     /** A parking Chromium refused since the connection was made (the connection may be going: its original may have gone). */
     let parkingFailed = false
-    const endRecording = (reason: 'closed' | 'lost') => {
+    const endRecording = (reason: 'closed' | 'lost' | 'sign-in') => {
       const r = recorder
       if (!r) return
       recorder = null
@@ -448,6 +489,11 @@ export function createBrowserWindowShell(options: {
     const onRecording = (method: string, params: Record<string, unknown>) => {
       const r = recorder
       if (!r) return
+      // A sign-in page's request or page (what is typed there): never observed — the recording is discarded instead.
+      const seen = method === 'Network.requestWillBeSent' ? (params.request as { url?: unknown } | undefined)?.url
+        : method === 'Page.frameNavigated' ? (params.frame as { url?: unknown } | undefined)?.url
+          : method === 'Page.navigatedWithinDocument' ? params.url : undefined
+      if (typeof seen === 'string' && onSignInHost(state.signIns, seen)) { endForSignIn(); return }
       const observe = (o: BrowserRecordingObservation) => { try { r.observe(o) } catch { /* left out */ } }
       switch (method) {
         case 'Runtime.executionContextCreated': {
@@ -717,10 +763,18 @@ export function createBrowserWindowShell(options: {
       owner.release('recording')
       disconnect()
     }
+    /** The window reached a sign-in page while recording: the connection is let go, the recording discarded. */
+    function endForSignIn() {
+      const r = recorder
+      if (!r) return
+      letGo()
+      try { r.ended('sign-in') } catch { /* the listener's own failure */ }
+      try { onRecordingEnded() } catch { /* the title only */ }
+    }
     const record: BrowserRecordSurface = {
       async start(observer) {
         // Never while the AI operates the window (or is about to): the AI's gate holds the connection.
-        if (contents.isDestroyed() || !state.site || state.mode === 'ai' || recorder || !owner.claim('recording')) return false
+        if (contents.isDestroyed() || !state.site || state.mode === 'ai' || recorder || offSite(state, contents.getURL()) || !owner.claim('recording')) return false
         try {
           if (!loaded) {
             const ok = await new Promise<boolean>(resolve => {
@@ -779,7 +833,7 @@ export function createBrowserWindowShell(options: {
       contents.once('destroyed', onAbort)
       firstLoad.push(() => done(true))
     })
-    return { setMode, record, command, commandAnswer, firstLoaded, windowClosed: () => endRecording('closed') }
+    return { setMode, record, command, commandAnswer, firstLoaded, windowClosed: () => endRecording('closed'), endForSignIn }
   }
 
   return {
@@ -787,6 +841,7 @@ export function createBrowserWindowShell(options: {
       const { ses, state } = guarded(spec.partition)
       state.site = spec.site
       state.helpers = helpersOf(spec.site)
+      state.signIns = signInsOf(spec.site)
       state.blocked.drain()
       state.onBlocked = spec.onBlocked ?? null
       state.mode = 'human'
@@ -818,8 +873,21 @@ export function createBrowserWindowShell(options: {
       const contents = win.webContents
       const contentsId = contents.id
       state.contentsId = contentsId
-      guardContents(contents, state)
-      const pageDebugger = createPageDebugger(contents, state)
+      let lastNotice = 0
+      const signIn: SignInHooks = {
+        mainTarget: null,
+        // Set once the page's debugger exists (just below): a navigation cannot come before.
+        reached: () => {},
+        refused: words => {
+          const now = Date.now()
+          if (win.isDestroyed() || now - lastNotice < SIGN_IN_NOTICE_MS) return
+          lastNotice = now
+          void dialog.showMessageBox(win, { type: 'info', message: words, buttons: [BROWSER_WORDS.closeNotice] }).catch(() => { /* closed */ })
+        },
+      }
+      guardContents(contents, state, signIn)
+      const pageDebugger = createPageDebugger(contents, state, () => { if (!win.isDestroyed()) win.setTitle(`${BROWSER_WORDS.section} — ${spec.site.host}`) })
+      signIn.reached = () => pageDebugger.endForSignIn()
       /**
        * The mode, and the proxy to match: entering `ai` the request rule and the frames' navigation
        * refuse the login helpers at once (`state.mode` is set before any await), then the proxy drops
@@ -858,16 +926,50 @@ export function createBrowserWindowShell(options: {
           return false
         }
       }
+      /**
+       * Off the site: the main page on (or moving to) an https page of another host — a sign-in page, also one the admin
+       * has since removed —, or a frame of the page on a sign-in page. Never the AI's nor a recording's to see.
+       */
+      const signingIn = (): boolean => {
+        if (closed() || contents.isDestroyed()) return false
+        if (offSite(state, contents.getURL())) return true
+        if (contents.isLoading() && signIn.mainTarget !== null && offSite(state, signIn.mainTarget)) return true
+        try {
+          const main = contents.mainFrame
+          return main.framesInSubtree.some(f => f !== main && onSignInHost(state.signIns, f.url))
+        } catch {
+          return true
+        }
+      }
+      /**
+       * Before the AI gets the window: a move off the site in progress settles first (at most `settleMs`), then the window
+       * must not be off the site. The mode is set right after, with no wait between: a move the person starts then is the
+       * `ai` rule's (refused).
+       */
+      const offSignIn = async (): Promise<boolean> => {
+        const until = Date.now() + BROWSER_BROWSE_LIMITS.settleMs
+        while (!closed() && signingIn() && contents.isLoading() && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 100))
+        return !closed() && !signingIn()
+      }
+      /** Entered `ai` mode but a move that was already on its way reached a sign-in page: back to the person. */
+      const leftForSignIn = async (): Promise<boolean> => {
+        if (!signingIn()) return false
+        await setMode('human')
+        return true
+      }
       const run: BrowserRunSurface = {
         async enterAi(hooks) {
           if (closed()) return false
+          if (!(await offSignIn())) return false
           // The run's gate on its own requests (through the read and write sessions), then the page's gate.
           runGate = hooks.sessionRequest
           await setMode('ai', { decide: () => false, decideRead: hooks.pageRead, stopped: hooks.stopped })
+          if (await leftForSignIn()) { runGate = null; return false }
           // Frames the gate does not see are the runner's to ask (`pageClean`, at every check up to the send).
           return !closed() && state.mode === 'ai' && state.aiGateReady
         },
         pageClean,
+        signingIn,
         async leaveAi() {
           runGate = null
           if (state.contentsId === contentsId) await setMode('human')
@@ -1020,6 +1122,7 @@ export function createBrowserWindowShell(options: {
       const browse: BrowserBrowseSurface = {
         async enter(stopped, work) {
           if (closed() || pageDebugger.record.active()) return false
+          if (!(await offSignIn())) return false
           // The operator works in a window the member may have behind others or minimized: a hidden page takes no
           // presses, so it is kept as a shown one while the operator has it (restored when it is given back).
           contents.setBackgroundThrottling(false)
@@ -1036,6 +1139,7 @@ export function createBrowserWindowShell(options: {
             } : {}),
           })
           browsing = !closed() && state.mode === 'ai' && state.aiGateReady
+          if (browsing && signingIn()) { browsing = false; await setMode('human'); return false }
           if (!browsing || !state.site) return false
           // The page is loaded afresh under the gate before the operator sees it (independent review): what the page held
           // open from the member's time — a WebSocket, a stream, a timer — is gone, so no press of the operator's can write
@@ -1223,6 +1327,7 @@ export function createBrowserWindowShell(options: {
           await settle(signal, false)
         },
         pageClean,
+        signingIn,
         closed,
       }
       const title = `${BROWSER_WORDS.section} — ${spec.site.host}`
@@ -1239,6 +1344,7 @@ export function createBrowserWindowShell(options: {
           if (!win.isDestroyed()) win.setTitle(title)
         },
         active: () => pageDebugger.record.active(),
+        signingIn,
       }
       return {
         webContents: contents,
@@ -1258,6 +1364,12 @@ export function createBrowserWindowShell(options: {
           if (state.contentsId !== contentsId) return
           state.site = site
           state.helpers = helpersOf(site)
+          state.signIns = signInsOf(site)
+          // A sign-in page the admin has just removed: no recording goes on there, and the window goes back to the site.
+          if (!contents.isDestroyed() && offSite(state, contents.getURL()) && !onSignInHost(state.signIns, contents.getURL())) {
+            pageDebugger.endForSignIn()
+            void contents.loadURL(`https://${site.host}/`).catch(() => { /* refused or offline: the window says so */ })
+          }
           void routeOnly(ses, site, state).catch(() => {
             log.warn('[browser] the window\'s connections could not be limited to the changed site; closed')
             revoke()
