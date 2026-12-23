@@ -430,6 +430,16 @@ test('an AI turn that ended with nothing changed is a looked-at row saying so, n
   assert.equal(v.counts.news, 0)
 })
 
+test('an AI turn whose prepared changes wait for a person says so as a new row, never 「AI が始めました」', () => {
+  const waits = notice('ai_started', 'deal-4', AFTER, false, { aiWaiting: true, text: 'AI が「deal-4」の変更を準備しました。柏木さんの確かめを待っています' })
+  const v = inboxView(state([], [waits]))
+  assert.deepEqual(v.news.map(r => [r.key, r.badge.word, r.line]), [['record:deal-4', '準備しました', waits.text]])
+  // Wrote some too: the row keeps saying what waits, not only 「N か所直しました」.
+  const mixed = notice('ai_started', 'deal-6', AFTER, false, { aiWaiting: true, text: 'AI が「deal-6」に反映しました。ほかの変更は、あなたの確かめを待っています' })
+  const wrote = notice('ai_changed', 'deal-6', '2026-11-26T01:04:00Z', false, { aiChange: { pluginId: 'corporate-sales', operationId: 'op-61', undone: false, changed: ['確度'], place: '顧客の台帳', places: ['顧客の台帳'] } })
+  assert.equal(inboxView(state([], [mixed, wrote])).news.find(r => r.key === 'record:deal-6')?.line, mixed.text)
+})
+
 test('「受け取ってください」 opens the acceptance card beside the list, never the settings screen (UX check 12-23 ★4)', () => {
   const n = notice('job_accept_needed', '', AFTER, false, { text: '定期の仕事「朝の確かめ」の責任者になりました。' })
   const row = inboxView(state([], [n])).news.find(i => i.key === `notice:${n.id}`)

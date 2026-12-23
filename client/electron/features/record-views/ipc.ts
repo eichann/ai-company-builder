@@ -20,7 +20,7 @@ import { recordTypeViewOnly, retirementOf, typeRetirementsFrom, type TypeRetirem
 import type { TypeDefinition } from '../../../../shared/core/record-types'
 import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import { fileLinkPath, RECORD_ID_RE } from '../../../../shared/core/records'
-import { MAX_RECORD_TOPIC_IDS, type RecordDetail, type RecordFindHome, type RecordFindResult, type RecordQueryResult, type RecordTopic, type RecordTypeView } from '../../../../shared/types/records'
+import { MAX_RECORD_TOPIC_IDS, type RecordDetail, type RecordFindHome, type RecordFindResult, type RecordQueryResult, type RecordSummary, type RecordTopic, type RecordTypeView } from '../../../../shared/types/records'
 import {
   cardFields, findHitView, historyEntries, historyLines, linkedPathOf, linkedPaths, makePrivateOfferOf, participantsOf, RECORD_VIEWS_OFFLINE_TEXT, removableOf, summaryView,
   type FindHomeResult, type FindResult, type RecordCardLink, type RecordCardResult, type RecordCardView, type RecordListResult,
@@ -320,7 +320,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
           links,
           ...(driveFiles.length > 0 ? { driveFiles } : {}),
           ...(driveLink ? { driveLink: true as const } : {}),
-          ai: aiOnRecord(recordId, runList, entries, def, members),
+          ai: aiOnRecord(recordId, runList, entries, def, members, detail.links.flatMap(l => (l.record ? [l.record] : [])), me),
           ...viewersOf(viewers, recordId),
           ...(own ? { privateFolder: own, participants: await participantsFor(companyId, own.scopeId) } : {}),
           ...(makePrivate ? { makePrivate } : {}),
@@ -387,15 +387,32 @@ function viewersOf(a: Answer, recordId: string): { viewers?: ViewersLabel } {
 /**
  * The AI on a record (plan I.4): a run of it the AI holds or may pick up now is 「反映しています」;
  * otherwise, when the newest change is the AI's, what it did. Nothing about the run's contents.
+ * The 承認のお願い about it (`linked`) made since the AI's latest changes began and still pending are what it prepared
+ * but did not write: `waitsFor` names who checks them, and `prepared` says nothing of its own was written — the
+ * band never says 「反映しました」 for what waits.
  */
-export function aiOnRecord(recordId: string, runs: AiRunView[], entries: LedgerEntry[], def: TypeDefinition | undefined, people: Record<string, string>): RecordCardView['ai'] {
+export function aiOnRecord(
+  recordId: string, runs: AiRunView[], entries: LedgerEntry[], def: TypeDefinition | undefined, people: Record<string, string>,
+  linked: readonly RecordSummary[] = [], me: string | null = null,
+): RecordCardView['ai'] {
   const working = runs.some(r => r.recordId === recordId && (r.state === 'running' || r.state === 'open'))
   // The newest change 経緯 shows (a tag change is not one).
-  const newest = historyEntries(entries, def)[0]
-  const done = !working && newest?.actorKind === 'ai'
-    ? { at: newest.at, text: historyLines([newest], def, people)[0].text.replace(/^AI：/, '') }
-    : null
-  return { working, done }
+  const shown = historyEntries(entries, def)
+  const newest = shown[0]
+  if (working || newest?.actorKind !== 'ai') return { working, done: null }
+  const done: NonNullable<NonNullable<RecordCardView['ai']>['done']> = { at: newest.at, text: historyLines([newest], def, people)[0].text.replace(/^AI：/, '') }
+  // The AI's latest changes: the newest ones in a row that are the AI's.
+  const turn = shown.slice(0, (i => (i < 0 ? shown.length : i))(shown.findIndex(e => e.actorKind !== 'ai')))
+  const since = turn[turn.length - 1].at
+  const approvers: string[] = []
+  for (const a of linked) {
+    const by = typeof a.fields.assignee === 'string' ? a.fields.assignee : ''
+    if (a.type === 'approval' && a.state === 'pending' && a.updatedAt >= since && by && !approvers.includes(by)) approvers.push(by)
+  }
+  if (approvers.length === 0) return { working, done }
+  const wrote = turn.some(e => e.changes.some(c => c.field !== 'state' && !c.field.startsWith('links.')))
+  const who = approvers.map(id => (id === me ? 'あなた' : people[id] ? `${people[id]}さん` : 'メンバー')).join('・')
+  return { working, done: { ...done, waitsFor: who, ...(wrote ? {} : { prepared: true as const }) } }
 }
 
 export function registerRecordViewsIpc(ipc: IpcRegistrar, deps: RecordViewsDeps): void {

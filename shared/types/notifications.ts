@@ -301,6 +301,11 @@ export interface NotificationItem {
    * An app released before it shows the text.
    */
   aiTurnOver?: true
+  /**
+   * `ai_started` only: what the AI prepared waits for a person (an approval still pending); the text says what waits and
+   * for whom. An app released before it shows the text.
+   */
+  aiWaiting?: true
   aiChange?: {
     pluginId: string; operationId: string; undone: boolean
     /** What it changed, by the type's field labels (state left out). Absent from a server before it. */

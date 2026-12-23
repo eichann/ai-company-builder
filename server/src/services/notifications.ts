@@ -455,25 +455,53 @@ export function aiStartedOf(userId: string, change: RecordChange, def: TypeDefin
 }
 
 /**
- * The member's unread `ai_started` notices whose AI turn is over (a later entry of the record left that state — the
- * turn's end): `nothing` when no entry in that turn changed a field and no `ai_changed` of it came for them (read as
- * 「読みました。直す所はありませんでした」), else `ended` (settled: what it changed has its own rows or was not told).
- * Reads each record's ledger once, through `ledgerOf` (shared by one list).
+ * Where the AI's turn of each of the member's unread `ai_started` notices stands: `over` once a later entry of the record
+ * left that state (the turn's end); `changed` when an entry of the turn changed a field or an `ai_changed` of it came;
+ * `waitingOn` — who is to approve (ids, once each) the 承認のお願い about this record made since the start and still
+ * pending: what the AI prepared but has not written (an unattended run's writes wait for a person). Over with nothing
+ * changed and nothing waiting reads 「読みました。直す所はありませんでした」; something waiting says what waits and for whom.
+ * Only notices whose turn is over or that have something waiting are listed. Reads each record's ledger once, through
+ * `ledgerOf` (shared by one list).
  */
-export function aiStartsOver(rows: readonly NotificationRow[], ledgerOf: (recordId: string) => LedgerEntry[]): Map<string, 'nothing' | 'ended'> {
-  const over = new Map<string, 'nothing' | 'ended'>()
+export interface AiTurnSoFar {
+  over: boolean
+  changed: boolean
+  /** A value of the record was written (a field, not only its state or links) or an `ai_changed` of it came. */
+  wrote: boolean
+  waitingOn: string[]
+}
+
+export function aiTurnsOf(
+  rows: readonly NotificationRow[], ledgerOf: (recordId: string) => LedgerEntry[], waitingOf: (recordId: string, since: string) => string[],
+): Map<string, AiTurnSoFar> {
+  const turns = new Map<string, AiTurnSoFar>()
   for (const r of rows) {
     if (r.kind !== 'ai_started' || r.readAt !== null) continue
     const ledger = ledgerOf(r.recordId)
     const start = ledger.find(e => e.version === r.recordVersion)
     if (!start || start.toState === null) continue
     const end = ledger.find(e => e.version > r.recordVersion && e.fromState === start.toState && e.toState !== start.toState)
-    if (!end) continue
-    const fieldsChanged = ledger.some(e => e.version > r.recordVersion && e.version <= end.version && e.changes.some(c => c.field !== 'state'))
-    const told = rows.some(c => c.kind === 'ai_changed' && c.recordId === r.recordId && c.recordVersion > r.recordVersion && c.recordVersion <= end.version)
-    over.set(r.id, fieldsChanged || told ? 'ended' : 'nothing')
+    const last = end?.version ?? Infinity
+    const waitingOn = waitingOf(r.recordId, start.at)
+    if (!end && waitingOn.length === 0) continue
+    const turn = ledger.filter(e => e.version > r.recordVersion && e.version <= last)
+    const fieldsChanged = turn.some(e => e.changes.some(c => c.field !== 'state'))
+    const valuesChanged = turn.some(e => e.changes.some(c => c.field !== 'state' && !c.field.startsWith('links.')))
+    const told = rows.some(c => c.kind === 'ai_changed' && c.recordId === r.recordId && c.recordVersion > r.recordVersion && c.recordVersion <= last)
+    turns.set(r.id, { over: end !== undefined, changed: fieldsChanged || told, wrote: valuesChanged || told, waitingOn })
   }
-  return over
+  return turns
+}
+
+/**
+ * An AI turn's line once something it prepared waits for a person (`aiTurnsOf`): nothing written yet says only that it
+ * prepared; a turn that also changed something says both — never 「反映しました」 for what is not written.
+ */
+export function aiTurnWaitingText(title: string, turn: AiTurnSoFar, who: (userId: string) => string): string {
+  const waiting = `${turn.waitingOn.map(who).join('・')}の確かめを待っています`
+  return turn.wrote
+    ? `AI が「${title}」に反映しました。ほかの変更は、${waiting}`
+    : `AI が「${title}」の変更を準備しました。${waiting}`
 }
 
 /** A value as the member reads it in a notice: a choice by its label, cut short. */
@@ -1159,7 +1187,24 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const ledgerOf = (recordId: string) => { let l = ledgers.get(recordId); if (!l) { l = handle.records.ledger(recordId); ledgers.set(recordId, l) } return l }
       const places = new Map<string, string | null>()
       const placeOf = (pluginId: string) => { if (!places.has(pluginId)) places.set(pluginId, deps.outsideLabelOf?.(member.companyId, pluginId) ?? null); return places.get(pluginId) ?? null }
-      const turnsOver = aiStartsOver(rows, ledgerOf)
+      // The 承認のお願い about a record made since `since` and still pending, that this member may read: their approvers.
+      const waitingOf = (recordId: string, since: string): string[] => {
+        const ids = handle.records.linksTo([recordId]).filter(l => l.name === 'bundle').map(l => l.sourceId)
+        if (ids.length === 0) return []
+        const pending = new Map(handle.records.states(ids).filter(st => st.state === 'pending').map(st => [st.recordId, st]))
+        const out: string[] = []
+        for (const a of handle.records.byIds([...pending.keys()])) {
+          if (a.type !== 'approval' || a.removedAt !== null || a.createdAt < since || !reader.record(a)) continue
+          let approver: string | null
+          try { approver = str((JSON.parse(pending.get(a.id)!.fields) as Record<string, LedgerValue>).assignee) } catch { approver = null }
+          if (approver && !out.includes(approver)) out.push(approver)
+        }
+        return out
+      }
+      const turns = aiTurnsOf(rows, ledgerOf, waitingOf)
+      const turnNothing = (id: string) => { const t = turns.get(id); return t !== undefined && t.over && !t.changed && t.waitingOn.length === 0 }
+      // Settled only once nothing it prepared still waits for a person.
+      const turnOverAndDone = (id: string) => { const t = turns.get(id); return t !== undefined && t.over && t.waitingOn.length === 0 }
       const sheetReads = new Map<string, boolean>()
       const visible = rows.filter(r => {
         if (r.kind === 'job_set_declined') return r.recordId === '' && setDeclined(r) !== null
@@ -1184,7 +1229,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const shown = visible.slice(0, NOTIFICATION_LIST_MAX)
       const types = currentTypes(handle.records)
       const names = deps.accounts.byIds([...new Set(shown.flatMap(r => [
-        ...(r.actorId && r.actorKind !== 'external' ? [r.actorId] : []), ...(r.forUserId ? [r.forUserId] : []),
+        ...(r.actorId && r.actorKind !== 'external' ? [r.actorId] : []), ...(r.forUserId ? [r.forUserId] : []), ...(turns.get(r.id)?.waitingOn ?? []),
       ]))])
       // The company's clock decides what is still fresh enough for a Mac notification (`desktop`).
       const zone = zoneOf(member.companyId)
@@ -1316,12 +1361,16 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           }
         }
         // The AI's automatic change: the operation for ［元に戻す］, and whether it was written back already.
-        if (r.kind === 'ai_started' && turnsOver.get(r.id) === 'nothing') {
+        if (r.kind === 'ai_started' && turnNothing(r.id)) {
           return {
             id: r.id, kind: r.kind, recordId: rec.id, recordType: rec.type, recordTitle: rec.title, version: r.recordVersion,
             text: `AI が「${rec.title}」を読みました。直す所はありませんでした`, createdAt: r.createdAt, read: true, aiTurnOver: true,
           }
         }
+        // What the AI prepared waits for a person: the row moves on to what waits and for whom.
+        const turn = r.kind === 'ai_started' ? turns.get(r.id) : undefined
+        const aiWaiting = turn !== undefined && turn.waitingOn.length > 0
+        if (aiWaiting) text = aiTurnWaitingText(rec.title, turn, id => (id === member.userId ? 'あなた' : personText(id, names)))
         let aiChange: NotificationItem['aiChange']
         if (r.kind === 'ai_changed') {
           const op = handle.plugins.operation(r.dedupeKey?.slice('ai_changed:'.length) ?? '')
@@ -1339,10 +1388,10 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return {
           id: r.id, kind: r.kind as NotificationKind, recordId: rec.id, recordType: rec.type, recordTitle: rec.title,
           version: r.recordVersion, text, createdAt: r.createdAt, read, ...(r.forUserId ? { forUserId: r.forUserId } : {}), ...(desktop ? { desktop } : {}),
-          ...(aiChange ? { aiChange } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final), aiTurnEnded: r.kind === 'ai_started' ? turnsOver.has(r.id) : null }),
+          ...(aiChange ? { aiChange } : {}), ...(aiWaiting ? { aiWaiting: true as const } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final), aiTurnEnded: r.kind === 'ai_started' ? turnOverAndDone(r.id) : null }),
         }
       })
-      return ok({ available: true, unread: visible.filter(r => r.readAt === null && turnsOver.get(r.id) !== 'nothing').length, items })
+      return ok({ available: true, unread: visible.filter(r => r.readAt === null && !turnNothing(r.id)).length, items })
     },
 
     /**

@@ -143,9 +143,10 @@ test('a 案件: what for, who and how far, the approval request as its card, eve
   await expect(everyone.getByRole('region', { name: 'あなたの番' })).toContainText('見積書を作り直すあなたの番・11/7 17:00')
   await expect(everyone.getByRole('region', { name: 'ほかの人の番・返事待ち' })).toContainText('スケジュール案を出す阿部さんの番')
   await expect(everyone.getByRole('region', { name: '終わったこと' })).toContainText('お礼メールを送る')
-  // One line in fixed words; what it did (and the AI's step names) only in 経緯, opened from the band.
+  // One line in fixed words; what it did (and the AI's step names) only in 経緯, opened from the band. It only prepared
+  // (the approval waits): never 「反映しました」, and who checks it.
   const band = card.getByRole('status')
-  await expect(band).toHaveText(/^AI が反映しました（11\/5 15:38）経緯で見る$/)
+  await expect(band).toHaveText(/^AI が変更を準備しました（11\/5 15:38）。柏木さんの確かめを待っています経緯で見る$/)
   await band.getByRole('button', { name: '経緯で見る' }).click()
   await expect(card.getByRole('region', { name: '経緯' })).toContainText('承認のお願い 1件を作りました')
   // The right column starts with the 案件's own やること, each saying whose turn it is.
@@ -157,6 +158,12 @@ test('a 案件: what for, who and how far, the approval request as its card, eve
   const working = await openPreview(page, 'record-card', { record: 'bundle', ai: 'working' })
   await expect(page.getByTestId('record-card').getByRole('status')).toHaveText('AI が反映しています…（あと少し）')
   expectNoPageErrors(working)
+})
+
+test('a 案件 the AI wrote to and left the rest for a check: the band says both', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'bundle', ai: 'wrote' })
+  await expect(page.getByTestId('record-card').getByRole('status')).toHaveText(/^AI が反映しました（11\/5 15:38）。ほかの変更は、柏木さんの確かめを待っています経緯で見る$/)
+  expectNoPageErrors(state)
 })
 
 // Owner 2026-11-02: with a consultation already, its row opens it, so 「相談する」 would only repeat

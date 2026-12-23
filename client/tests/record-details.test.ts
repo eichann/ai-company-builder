@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
 import type { AiRunView } from '../../shared/types/ai-runs'
+import type { RecordSummary } from '../../shared/types/records'
 import { aiOnRecord } from '../electron/features/record-views/ipc'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import { parseTypeFile } from '../../shared/core/record-types'
@@ -95,6 +96,28 @@ test('the AI on a record: working while its run is held or open; 「反映しま
   assert.equal(aiOnRecord('deal-1', [run('done')], [entry(1, 'human'), entry(2, 'ai')], undefined, {})?.done?.text, '作りました')
   assert.equal(aiOnRecord('deal-1', [run('waiting_person')], [entry(2, 'ai'), entry(3, 'human')], undefined, {})?.done, null)
   assert.equal(aiOnRecord('deal-1', [run('running', 'deal-2')], [], undefined, {})?.working, false)
+})
+
+test('the AI band never says 「反映しました」 for what only waits: a pending 承認のお願い made since its changes names who checks it', () => {
+  const run = (state: string) => ({ recordId: 'deal-1', state }) as unknown as AiRunView
+  const entry = (version: number, actorKind: string, at: string, fields: string[] = []) =>
+    ({ version, action: 'x', actorId: 'x', actorKind, at, note: '', changes: fields.map(field => ({ field, before: null, after: 1 })) }) as unknown as LedgerEntry
+  const approval = (id: string, assignee: string, updatedAt: string, state = 'pending') =>
+    ({ id, type: 'approval', state, updatedAt, fields: { assignee }, title: '', summary: '', path: null, version: 1, typeVersion: null }) as unknown as RecordSummary
+  const people = { 'u-kashiwagi': '柏木', 'u-abe': '阿部' }
+  const human = entry(1, 'human', '2026-12-24T01:00:00Z')
+  const moved = entry(2, 'ai', '2026-12-24T02:00:00Z', ['state', 'links.meeting'])
+  // Only prepared: nothing of its own written, someone else checks.
+  const only = aiOnRecord('deal-1', [run('done')], [human, moved], undefined, people, [approval('ap-1', 'u-kashiwagi', '2026-12-24T02:00:00Z')], 'u-abe')?.done
+  assert.deepEqual([only?.prepared, only?.waitsFor], [true, '柏木さん'])
+  // Wrote a value and prepared the rest, the member's own check: both.
+  const both = aiOnRecord('deal-1', [run('done')], [human, moved, entry(3, 'ai', '2026-12-24T02:01:00Z', ['amount'])], undefined, people, [approval('ap-1', 'u-abe', '2026-12-24T02:00:00Z')], 'u-abe')?.done
+  assert.deepEqual([both?.prepared, both?.waitsFor], [undefined, 'あなた'])
+  // An approval from before the AI's changes, or one already decided, is not what it prepared.
+  for (const a of [approval('ap-0', 'u-kashiwagi', '2026-12-24T00:30:00Z'), approval('ap-2', 'u-kashiwagi', '2026-12-24T02:00:00Z', 'approved')]) {
+    const d = aiOnRecord('deal-1', [run('done')], [human, moved], undefined, people, [a], 'u-abe')?.done
+    assert.deepEqual([d?.prepared, d?.waitsFor], [undefined, undefined])
+  }
 })
 
 // Owner FB #30: a プロジェクト can be ended in the app. Guards: only what the type's `who` gives the member

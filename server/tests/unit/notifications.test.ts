@@ -858,4 +858,41 @@ actions:
     ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 7 }))
     expect(ofKind('u-alice', 'ai_started').find(n => n.id === third.id)).toMatchObject({ read: false, settled: true })
   })
+
+  it('a turn that only prepared says what waits and for whom, never 「直す所はありませんでした」 nor settled; one that also changed says both', async () => {
+    const parsed = parseTypeFile('deal', DEAL.replace('storage: server', 'storage: server\nimplements: [bundle]').replace('fields:\n', 'fields:\n  owner: { label: 持ち主, kind: person, source: server }\n  purpose: { label: 目的, kind: text, source: server }\n').replace('states: [open, after_meeting]', 'states: [open, after_meeting, closed]').replace('initial: open', 'initial: open\nfinal: [closed]'))
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    source.forCompany('a').records.insertTypeVersion({ name: 'deal', version: 1, definition: canonicalTypeJson(parsed.definition), source: 'plugin', commitSha: null, createdAt: TS })
+    const d = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: 'みなと商事', fields: { assignee: 'u-alice' } })).record
+    const ask = (assignee: string) => {
+      const a = writer.create('a', {
+        type: 'approval', title: '取引の更新', folder: null, links: { bundle: [d.id] },
+        fields: { requested_by: 'u-alice', assignee, operation: 'sample.update_deal', payload_hash: 'sha256:aa', payload_version: 1 },
+        actor: { id: 'u-alice', kind: 'ai', source: 'claude-code' },
+      })
+      if (!a.ok) throw new Error(a.reason)
+      return a.record
+    }
+    // A request made before the AI's turn is not what it prepared.
+    ask('u-carol')
+    nowMs += 60_000
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 1 }))
+    // Prepared for another person: said with their name while the AI still holds the turn, and after it.
+    const first = ask('u-bob')
+    expect(ofKind('u-alice', 'ai_started')).toMatchObject([{ text: 'AI が「みなと商事」の変更を準備しました。Bobさんの確かめを待っています' }])
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 2 }))
+    const [prepared] = ofKind('u-alice', 'ai_started')
+    expect(prepared).toMatchObject({ read: false, aiWaiting: true, text: 'AI が「みなと商事」の変更を準備しました。Bobさんの確かめを待っています' })
+    expect(prepared.settled).toBeUndefined()
+    expect(prepared.aiTurnOver).toBeUndefined()
+    // Once approved, nothing waits: the turn is settled like any other.
+    expect(writer.transition('a', { recordId: first.id, action: 'approve', expectedVersion: 1, to: 'approved', actor: { id: 'u-bob', kind: 'human', source: null }, notify: [] }).ok).toBe(true)
+    expect(ofKind('u-alice', 'ai_started')[0]).not.toMatchObject({ text: expect.stringContaining('待っています') })
+    // A turn that changed a field and left a change for her own check: both, her own as あなた.
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 3 }))
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'set_amount', { expectedVersion: 4, args: { amount: 1800000 } }))
+    ask('u-alice')
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 5 }))
+    expect(ofKind('u-alice', 'ai_started').find(n => n.version === 4)).toMatchObject({ text: 'AI が「みなと商事」に反映しました。ほかの変更は、あなたの確かめを待っています' })
+  })
 })
