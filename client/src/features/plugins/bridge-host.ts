@@ -78,7 +78,8 @@ export interface BridgeHostDeps {
 /** The demo page's answerer for app ops this app does not have yet (see `demoStandIns`). */
 export interface DemoStandIns {
   names: readonly string[]
-  call: (op: string, args: unknown) => Promise<PluginBridgeAnswer>
+  /** `pressed` as the host's `call` is given it. */
+  call: (op: string, args: unknown, pressed: boolean) => Promise<PluginBridgeAnswer>
 }
 
 /** The stand-in's names this app does not answer itself: the app's own reading always wins. */
@@ -140,13 +141,18 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
     return { ok: true, data: { events: deps.consultEvents(after), retryAfterMs: CONSULT_EVENTS_RETRY_MS } }
   }
 
+  const refuseUnpressed = (id: BridgeCallId) => { reply(id, { ok: false, error: { code: BRIDGE_ERROR.notPressed, message: NOT_PRESSED_TEXT } }) }
+
   function onMessage(data: unknown): void {
+    const pressed = deps.pressed?.() === true
+    const marked = deps.pressFirst === true && pressed
     const m = data as { id?: unknown; op?: unknown; args?: unknown } | null
     if (deps.demoStandIns && m && typeof m === 'object' && typeof m.op === 'string' && standIns.includes(m.op) && (typeof m.id === 'string' || typeof m.id === 'number')) {
       const id = m.id
       const { op, args } = m as { op: string; args?: unknown }
       const { demoStandIns } = deps
-      inTurn(id, op, () => demoStandIns.call(op, args ?? {}))
+      if (deps.pressFirst === true && appOpNeedsPress(op) && !pressed) return refuseUnpressed(id)
+      inTurn(id, op, () => demoStandIns.call(op, args ?? {}, marked))
       return
     }
     const envelope = parseBridgeMessage(data)
@@ -156,13 +162,8 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
       return
     }
     const { id, call } = envelope
-    const pressed = deps.pressed?.() === true
     const needsPress = (call.op === 'ui.open' && call.args.target === 'outside' && deps.openOutside) || (deps.pressFirst === true && appOpNeedsPress(call.op))
-    if (needsPress && !pressed) {
-      reply(id, { ok: false, error: { code: BRIDGE_ERROR.notPressed, message: NOT_PRESSED_TEXT } })
-      return
-    }
-    const marked = deps.pressFirst === true && pressed
+    if (needsPress && !pressed) return refuseUnpressed(id)
     inTurn(id, call.op, async () => {
       // A server op and a run (`runs.*`, held by main) go to main; the app's own ops are answered here.
       const answer = call.to !== 'app' ? await deps.call(call.op, call.args, marked)

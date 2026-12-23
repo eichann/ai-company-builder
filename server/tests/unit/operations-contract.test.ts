@@ -5,7 +5,8 @@
  * released readers ignore.
  */
 import { describe, expect, it } from 'vitest'
-import { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_VERSION, bridgeSpeaks } from '../../shared/types/plugin-bridge'
+import { BRIDGE_OPS_NEEDING_PRESS, PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_VERSION, bridgeSpeaks } from '../../shared/types/plugin-bridge'
+import { needsPress } from '../../src/services/operations/operation'
 import { OPERATIONS } from '../../src/services/operations/registry'
 import { committedText, contractNow, contractText } from '../helpers/operations-contract'
 // @ts-expect-error -- a plain .mjs module (no types): the same check CI runs against the base commit
@@ -25,6 +26,11 @@ describe('出したアプリが読む操作の契約は、操作の一覧と同�
   it('橋から呼べる操作は、出したアプリが確かめる名前の一覧（PLUGIN_BRIDGE_OPS）と同じ', () => {
     // The app learns an op first (design 2-8: it ships first); once the server answers it, the two lists are one.
     expect(OPERATIONS.filter(o => o.surfaces.includes('bridge')).map(o => o.name)).toEqual([...PLUGIN_BRIDGE_OPS])
+  })
+
+  it('押したときだけの操作の写し（プラグインの練習用の会社が読む）は、操作の種類から決まる物と同じ', () => {
+    const fromKinds = OPERATIONS.filter(o => o.surfaces.includes('bridge') && needsPress(o.kind)).map(o => o.name).sort()
+    expect([...BRIDGE_OPS_NEEDING_PRESS].sort()).toEqual(fromKinds)
   })
 
   it('画面は、自分の橋の版までの操作だけを呼べる。どの版の一覧にも無い操作は、いちばん新しい版の画面でも呼べない', () => {

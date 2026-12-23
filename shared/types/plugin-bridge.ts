@@ -93,6 +93,12 @@ export const RUNS_NEED_UI_APP = 2
  * runs.*); this part is the check that keeps it from an app that would hand the URL over.
  */
 export const OUTSIDE_PAGE_NEEDS_UI_APP = 3
+/**
+ * The bridge ops that change something, so need the person's press from `PRESS_NEEDS_UI_APP` on: a copy for the plugin
+ * kit's practice company, which answers as the door does. The server's kinds decide (operation.ts `needsPress`), and
+ * operations-contract.test.ts holds this list equal to them.
+ */
+export const BRIDGE_OPS_NEEDING_PRESS = ['records.act', 'records.create', 'approvals.request', 'records.correct', 'records.undo', 'runs.start', 'records.request_ok'] as const
 export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS, ...PLUGIN_BRIDGE_V3_OPS, ...PLUGIN_BRIDGE_V4_OPS] as const
 export type PluginBridgeOp = typeof PLUGIN_BRIDGE_OPS[number]
 const OPS_BY_VERSION: readonly (readonly string[])[] = [PLUGIN_BRIDGE_V1_OPS, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, PLUGIN_BRIDGE_V4_OPS]

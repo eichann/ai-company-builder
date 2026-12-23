@@ -10,6 +10,7 @@
 import { MAX_BRIDGE_ARGS_CHARS, isCompanyPath, isObj, isRecordId } from '../../shared/types/plugin-bridge-args'
 import { ONTOLOGY_NAME_RE } from '../../shared/core/record-types'
 import type { RUN_OPS } from '../../shared/core/run-events'
+import { NOT_PRESSED, PRESS_NEEDS_UI_APP } from '../../shared/types/plugin-bridge'
 import { readConsultEventsArgs } from './screen-events'
 
 /**
@@ -128,17 +129,17 @@ export const BRIDGE_ERROR = {
   offline: 'OFFLINE',
   failed: 'FAILED',
   /** Something only a person starts was asked with nobody pressing, or from a screen not seen (pressed.ts `pressedAndSeen`). */
-  notPressed: 'NOT_PRESSED',
+  notPressed: NOT_PRESSED.code,
 } as const
 
 /** The fixed words of `NOT_PRESSED`: the screen may show them as they are (nothing of the screen's rides on them). */
-export const NOT_PRESSED_TEXT = 'ボタンを押したときだけできます。もう一度押してください。'
+export const NOT_PRESSED_TEXT = NOT_PRESSED.error
 /**
- * From this `ui.app` on, what changes something or takes the person somewhere happens only on their press: the app
- * marks a call that arrives with a press on the screen they see (`pressed: true`), the server's door refuses a changing
- * op without it, and the app refuses its own such ops (`appOpNeedsPress`). Older screens keep working as they did.
+ * From `PRESS_NEEDS_UI_APP` on, what changes something or takes the person somewhere happens only on their press: the
+ * app marks a call that arrives with a press on the screen they see (`pressed: true`), the server's door refuses a
+ * changing op without it, and the app refuses its own such ops (`appOpNeedsPress`). Older screens work as they did.
  */
-export const PRESS_NEEDS_UI_APP = 3
+export { PRESS_NEEDS_UI_APP }
 
 /**
  * The ops the app answers itself (its own, and a run's held by main) and whether each needs the person's press from

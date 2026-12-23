@@ -13,8 +13,8 @@ try { localStorage.setItem('acb-secret', 'app-only') } catch { /* storage may be
 
 let report: (line: string) => void = () => {}
 installElectronAPI({
-  callPluginBridge: async (companyId, plugin, op, args) => {
-    report(`main ${companyId} ${plugin.id}@${plugin.version} ${op} ${JSON.stringify(args)}`)
+  callPluginBridge: async (companyId, plugin, op, args, pressed) => {
+    report(`main ${companyId} ${plugin.id}@${plugin.version} ${op} ${JSON.stringify(args)}${pressed === true ? ' pressed' : ''}`)
     if (op === 'approvals.approve') return { ok: false, error: { code: 'UNKNOWN_OP', message: 'unknown op' } }
     return { ok: true, data: { total: 0, records: [] } }
   },
@@ -27,6 +27,8 @@ installElectronAPI({
 // ?entry=<file>: another page of the package (the spec serves it).
 const asked = new URLSearchParams(location.search).get('entry') ?? ''
 const entry = /^[a-z]+\.html$/.test(asked) ? asked : 'index.html'
+// ?app=3: a screen of that app part (its changes then need the person's press); else one written for app 0.9.0.
+const uiApp = new URLSearchParams(location.search).get('app') === '3' ? 3 : 2
 
 function Preview() {
   const [lines, setLines] = useState<string[]>([])
@@ -36,7 +38,7 @@ function Preview() {
       <PluginFrameView
         companyId="co-preview"
         plugin={{ id: 'planning', version: '0.1.0' }}
-        uiApp={3}
+        uiApp={uiApp}
         entry={`ui/${entry}`}
         title="番組"
         src={`/__plugin/planning/0.1.0/ui/${entry}`}

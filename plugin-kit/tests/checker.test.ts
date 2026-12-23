@@ -158,6 +158,10 @@ test('ui-app: up to the app\'s own number is told (an older app shows no screen 
   // 1 is the unwritten default: the way out is to leave it out.
   assert.match(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app')[0].message, /消してください/)
   assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${APP_UI_VERSION + 1}`]] }).findings, 'ui-app').length, 1)
+  // From app 3 the maker is told that changing calls come only on a press (a save on blur or a timer is refused).
+  const note = (n: number) => warnings(variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${n}`]] }).findings, 'ui-app')[0].message
+  assert.match(note(3), /押したその場で呼んだ時だけ/)
+  assert.doesNotMatch(note(2), /押したその場/)
 })
 
 /** The sample as a screen of bridge 1 (its 業務の関数 needs bridge 3, so it goes too). */
