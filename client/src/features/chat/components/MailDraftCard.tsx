@@ -13,10 +13,10 @@ import { BASIS_KIND_WORDS, basisLine, basisNeedsCare, type DraftBasisView } from
 import type { MailAlreadySent, MailAttachmentView, MailRecipientView, OutboundMailView } from '../../../../../shared/types/outbound-mail'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
 import { mailOutbound, type MailOutbound } from '../api'
-import { useOnOpen } from '../hooks/useOutboundMail'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { UnfilledNote, UnfilledText } from './UnfilledText'
+import { useOnOpen } from '../hooks/useOutboundMail'
 
 type Step = 'view' | 'edit' | 'confirm'
 // Offline and "the next step is in the browser" are information (grey), not warnings (amber).
@@ -491,11 +491,11 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
             : undefined} />
           {draft.state === 'draft' && <UnfilledNote left={boxShown ? [...marksLeft(draft.subject), ...marksLeft(body)] : left} reply={boxShown} />}
           <AttachmentList files={files} busy={busy} onOpen={f => void openFile(f)} onRemove={draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} />
-          {checking && files.length > 0 && <p role="status" className="mt-1 text-caption text-text-muted">{MAIL_WORDS.attachmentsChecking}</p>}
           {step === 'confirm' && files.length > 0 && <p className="mt-1 text-caption font-normal text-gray-600 dark:text-zinc-400">{MAIL_WORDS.attachmentsConfirm}</p>}
         </>
       )}
 
+      {checking && files.length > 0 && <p role="status" className="mt-1 text-caption text-text-muted">{MAIL_WORDS.attachmentsChecking}</p>}
       {notice && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-xs ${NOTICE_CLASS[notice.tone]}`}>{notice.text}</div>}
       {draft.state === 'sent' && draft.awaitReply?.chosenUntil && <p className="mt-2 text-xs text-gray-600 dark:text-zinc-400">{MAIL_WORDS.waitingReply(awaitDayLabel(draft.awaitReply.chosenUntil))}</p>}
       {draft.state === 'unknown' && !notice && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{unknownText(draft.channel, draft.byMe !== false)}</p>}
