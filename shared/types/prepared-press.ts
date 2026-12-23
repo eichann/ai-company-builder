@@ -2,6 +2,7 @@
  * 「確かめて1回押す」: what an AI run prepared, and its one press (server/src/services/prepared-press.ts, rules
  * shared/core/prepared-press.ts). The run's own person only, with their session (an AI's token reaches no such route).
  *
+ *   GET  /prepared-sets?record=<id>       → { runId: string | null } (the member's own latest run there that prepares a set)
  *   GET  /ai-runs/:runId/prepared         → { prepared: PreparedSetView }
  *   POST /ai-runs/:runId/prepared/press   { hash, slots: [{ slot, hash }], attachmentsShown?, awaitReply? } → { press: PressAnswer }
  *

@@ -25,6 +25,7 @@
  */
 import { pressOutcome, PRESSED_REASON, slotGate, type SlotState } from '../../shared/core/prepared-press'
 import { canonicalJson } from '../../shared/core/fixed-content'
+import { RECORD_ID_RE } from '../../shared/core/records'
 import { MAX_STEP_SENDS } from '../../shared/core/plugin-flow-declaration'
 import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
 import type { PluginStepSend } from '../../shared/core/plugin-declaration'
@@ -268,6 +269,24 @@ export function createPreparedPress(deps: PreparedPressDeps) {
   }
 
   return {
+    /**
+     * GET /prepared-sets?record=<id>: the member's own latest run on this record whose step declares `sends:` (newest
+     * first), or null. Only the id: what it holds is read by `view`, with its own checks. Another person's run is never
+     * named, nor whether there is one.
+     */
+    async ofRecord(member: Member, recordId: string): Promise<Outcome<{ runId: string | null }>> {
+      if (!RECORD_ID_RE.test(recordId)) return refuse('bad-request', '記録を示してください', { code: 'BAD_INPUT' })
+      const runs = deps.companyData.forCompany(member.companyId).aiRuns.runsOf({ kind: 'record', id: recordId })
+      for (const run of [...runs].reverse()) {
+        if (run.userId !== member.userId) continue
+        const sep = run.step.indexOf(PLUGIN_RUN_STEP_SEPARATOR)
+        if (sep <= 0) continue
+        const plugin = await deps.plugin(member.companyId, run.step.slice(0, sep))
+        if (plugin?.sends(run.step.slice(sep + PLUGIN_RUN_STEP_SEPARATOR.length))) return ok({ runId: run.id })
+      }
+      return ok({ runId: null })
+    },
+
     /** GET /ai-runs/:runId/prepared: the set as the run's person may press it now. */
     async view(member: Member, runId: string): Promise<Outcome<{ prepared: PreparedSetView }>> {
       const set = await readSet(member, runId)

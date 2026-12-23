@@ -99,6 +99,8 @@ const op = (o: Partial<AiRunOperationRow> & Pick<AiRunOperationRow, 'key' | 'kin
 /** A run that made `approvals` and `drafts` (in that order: the AI's order, never the press's), its step declaring `sends`. */
 function world(o: {
   sends: PluginStepSend[]; approvals: ApprovalView[]; drafts: OutboundMailView[]; unreadable?: string[]; runState?: string
+  /** The record's runs, oldest first (`runsOf`). */
+  runsOf?: Array<{ id: string; userId: string; step: string }>
   approve?: (id: string) => ReturnType<PressApprovals['approve']>
   send?: (id: string) => ReturnType<PressMail['send']>
 }) {
@@ -114,6 +116,7 @@ function world(o: {
   let clock = Date.parse('2026-12-23T10:00:00Z')
   const aiRuns = {
     operations: () => ops,
+    runsOf: () => o.runsOf ?? [],
     byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done' }),
     press: () => press,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
@@ -364,5 +367,20 @@ describe('one claim per set, and the crash points', () => {
     const r = await w.pressNow()
     expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['unknown', 'held'])
     expect(w.calls).not.toContain('send:mail-1')
+  })
+})
+
+describe('the record\'s set is found from the record, for its own person only', () => {
+  it('the newest run of the member whose step declares sends; someone else\'s run, or a step without sends, is never answered', async () => {
+    const w = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [
+      { id: 'run-old', userId: 'u1', step: 'p__after_meeting' },
+      { id: 'run-plain', userId: 'u1', step: 'p__other_step' },
+      { id: 'run-theirs', userId: 'u2', step: 'p__after_meeting' },
+    ] })
+    expect(await w.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: 'run-old' }))
+    const theirs = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [{ id: 'run-theirs', userId: 'u2', step: 'p__after_meeting' }] })
+    expect(await theirs.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
+    const builtIn = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [{ id: 'run-core', userId: 'u1', step: 'after_meeting' }] })
+    expect(await builtIn.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
   })
 })
