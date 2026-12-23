@@ -384,13 +384,25 @@ test('one deal row moves on from 「AI が始めました」 to 「Nか所直し
   assert.equal(waiting[0].action.kind, 'openApprovalCard')
 })
 
+test('a deal row the AI changed opens the plugin’s screen once read too (opened once, pressed again or looked up in 確認したもの)', () => {
+  const read = notice('ai_changed', 'deal-3', AFTER, true, { aiChange: { pluginId: 'corporate-sales', operationId: 'op-31', undone: false, changed: ['確度'] } })
+  const row = inboxView(state([], [read])).seen.find(r => r.key === 'record:deal-3')
+  assert.deepEqual(row?.action, { kind: 'openPluginScreen', pluginId: 'corporate-sales', recordId: 'deal-3', title: row?.title })
+  // A record no plugin changed opens its card as before.
+  const plain = notice('nudged', 'task-9', AFTER, true)
+  assert.equal(inboxView(state([], [plain])).seen.find(r => r.key === 'record:task-9')?.action.kind, 'openRecord')
+})
+
 test('the AI-change summary steps aside: a newer other notice, a change written back, or a server that names no fields keep the notice’s own line', () => {
   const change = (extra: Partial<NonNullable<NotificationItem['aiChange']>>, at = AFTER) =>
     notice('ai_changed', 'deal-2', at, false, { text: '自動で変えました：確度 B → A', aiChange: { pluginId: 'p', operationId: `op-${++n}`, undone: false, changed: ['確度'], ...extra } })
   const newerOther = notice('nudged', 'deal-2', LATER, false, { text: '催促が届きました' })
   assert.equal(inboxView(state([], [change({}), newerOther])).news[0].line, '催促が届きました')
   assert.equal(inboxView(state([], [change({ undone: true })])).news[0].line, '自動で変えました：確度 B → A')
-  assert.equal(inboxView(state([], [change({ changed: undefined })])).news[0].action.kind, 'openRecord')
+  // Its line steps aside; where it opens does not: the plugin's screen, which shows the record.
+  for (const v of [inboxView(state([], [change({}), newerOther])), inboxView(state([], [change({ undone: true })])), inboxView(state([], [change({ changed: undefined })]))]) {
+    assert.deepEqual(v.news[0].action, { kind: 'openPluginScreen', pluginId: 'p', recordId: 'deal-2', title: v.news[0].title })
+  }
   // No place known: the count alone.
   assert.equal(inboxView(state([], [change({})])).news[0].line, '1か所直しました')
 })
