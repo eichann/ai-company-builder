@@ -205,9 +205,8 @@ export function createOperationApprovals(
       const member: Member = { companyId, userId: requestedFor.userId, role }
       /**
        * Start the operation this approval sends: at most one per approval (the database holds it). One already started and
-       * not definitely refused — a crash or a failed settle after it left — is answered from its row and nothing is sent
-       * again (done when the outside took it, else its unknown state, which the approval keeps as not known to have
-       * arrived). A request from before (no id) inserts as before. null: started, go on and send.
+       * not definitely refused is answered from its row and nothing more is sent (done when the outside took it, else
+       * unclear, which the approval keeps as not known to have arrived). Without an id it inserts as before. null: go on.
        */
       const startFor = (row0: PluginOperationRow, open: null | (() => Outcome<OperationView> | null)): Outcome<OperationView> | null => {
         const approvalId = requestedFor.approvalId ?? null

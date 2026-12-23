@@ -104,6 +104,11 @@ const recordOf = (externalId: string) => (db.prepare("SELECT record_id FROM plug
 const versionOf = (recordId: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, recordId) as Json).version as number
 const stateOf = (recordId: string) => db.prepare('SELECT state, version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, recordId) as Json
 const patches = () => fake.requests.filter(r => r.method === 'PATCH').length
+/** The request at pending with its operation row already started, in `state`. */
+const leftAfterSend = (approvalId: string, state: string) => {
+  db.prepare("UPDATE record_state SET state = 'pending' WHERE company_id = ? AND record_id = ?").run(CO, approvalId)
+  expect(db.prepare('UPDATE plugin_operations SET state = ? WHERE company_id = ? AND approval_id = ?').run(state, CO, approvalId).changes).toBe(1)
+}
 const fixedRows = (id: string) => db.prepare('SELECT version, hash FROM fixed_payloads WHERE company_id = ? AND owner_kind = ? AND owner_id = ?').all(CO, 'approval', id) as Json[]
 
 /** The member's AI asks to change a deal's amount: an approval request (202). */
@@ -408,31 +413,22 @@ describe('approving', () => {
     }
   })
 
-  /**
-   * What a crash, a failed settle or an exception after the send leaves: the request back at pending (its settle never
-   * ran) and its operation row in `state` (pending: the outside took it, the result never stored).
-   */
-  const leftAfterSend = (approvalId: string, state: string) => {
-    db.prepare("UPDATE record_state SET state = 'pending' WHERE company_id = ? AND record_id = ?").run(CO, approvalId)
-    expect(db.prepare('UPDATE plugin_operations SET state = ? WHERE company_id = ? AND approval_id = ?').run(state, CO, approvalId).changes).toBe(1)
-  }
-
-  it('an approval sends at most once: pressed again after a crash that left it pending, nothing goes outside a second time', async () => {
+  it('one approval starts at most one outside operation: pressed again, it is answered from the one it started; an unclear one stays unclear', async () => {
     for (const [left, after] of [['pending', 'failed'], ['sent-unknown', 'failed'], ['applied', 'approved']] as const) {
       const { approval } = await aiAsksAmount('1000000001', left === 'applied' ? 1510000 : left === 'pending' ? 1520000 : 1530000)
       const n = patches()
       expect((await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })).status).toBe(200)
       expect(patches()).toBe(n + 1)
       leftAfterSend(approval.id, left)
-      // Pressed again: answered from the operation already started, nothing sent.
+      // Pressed again: answered from the operation it started, nothing more sent.
       const again = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
       expect(patches(), left).toBe(n + 1)
-      // Taken by the outside: approved; not known: the request keeps it as not known to have arrived (never sent again).
+      // Taken by the outside: approved; unclear: kept as not known to have arrived.
       expect(stateOf(approval.id).state, `${left}: ${JSON.stringify(again.body)}`).toBe(after)
     }
   })
 
-  it('a deliberate retry after a definite refusal by the outside: that row is closed as not sent, and the next press sends', async () => {
+  it('a definite refusal by the outside leaves the approval free to send again', async () => {
     const { approval } = await aiAsksAmount('1000000001', 1540000)
     const n = patches()
     expect((await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })).status).toBe(200)
@@ -874,6 +870,17 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     expect(r.status, JSON.stringify(r.body)).toBe(202)
     return r.body.data.approval as Json
   }
+
+  it('one approval makes at most one new deal outside: pressed again, it is answered from the one it started', async () => {
+    const approval = await aiAsksNewDeal(meetingWith(customerOf('2000000001')), '一度だけ作る新規案件')
+    const n = dealPosts()
+    const first = await person(approval.approverRule === 'self' ? 'ap-member' : 'ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+    expect(first.status, JSON.stringify(first.body)).toBe(200)
+    expect(dealPosts()).toBe(n + 1)
+    leftAfterSend(approval.id, 'pending')
+    await person(approval.approverRule === 'self' ? 'ap-member' : 'ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+    expect(dealPosts()).toBe(n + 1)
+  })
 
   it('from a meeting seen by its attendees only: the request lives in the deal\'s department (its approver reads it) and does not link the meeting', async () => {
     const made = writer.create(CO, {
