@@ -1884,9 +1884,108 @@
               },
               "required": ["at", "by", "byName", "changes", "fields", "from", "id", "note", "operation", "targets", "undoable"]
             }
+          },
+          "sheets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": { "type": "string" },
+                "status": { "type": "string" }
+              },
+              "required": ["label", "status"]
+            }
           }
         },
         "required": ["entries"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
+    },
+    {
+      "name": "records.trail",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$"
+          }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "{ entries: Array<{ version, at, action, by: person | plugin | ai | run | system | outside, byName: string | null, changes: Array<{ field, before, after }>, note: string | null, from: string[] }>, more }"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": { "type": "string" },
+                "at": { "type": "string" },
+                "by": { "type": "string" },
+                "byName": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "after": {
+                        "anyOf": [
+                          { "type": "boolean" },
+                          { "type": "null" },
+                          { "type": "number" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "before": {
+                        "anyOf": [
+                          { "type": "boolean" },
+                          { "type": "null" },
+                          { "type": "number" },
+                          { "type": "string" }
+                        ]
+                      },
+                      "field": { "type": "string" }
+                    },
+                    "required": ["after", "before", "field"]
+                  }
+                },
+                "from": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "note": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "version": { "type": "number" }
+              },
+              "required": ["action", "at", "by", "byName", "changes", "from", "note", "version"]
+            }
+          },
+          "more": { "type": "boolean" }
+        },
+        "required": ["entries", "more"]
       },
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"

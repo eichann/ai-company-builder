@@ -114,6 +114,17 @@ export interface BrowserSiteGrantRow {
   updatedAt: string
 }
 
+/** One change of a person's level (append-only; `runId`: the 「まとめて整える」 run, null from the 使える人 screen). */
+export interface BrowserSiteGrantHistoryRow {
+  userId: string
+  host: string
+  beforeLevel: string
+  afterLevel: string
+  actorId: string
+  at: string
+  runId: string | null
+}
+
 export interface BrowserSiteGrantRepository {
   siteGrants(): BrowserSiteGrantRow[]
   siteGrantOf(userId: string, host: string): BrowserSiteGrantRow | null
@@ -121,6 +132,9 @@ export interface BrowserSiteGrantRepository {
   removeSiteGrantsOf(userId: string): void
   /** Every 変えてよい (`write`) row on this host. */
   removeSiteWriteGrants(host: string): void
+  appendSiteGrantHistory(row: BrowserSiteGrantHistoryRow): void
+  /** Newest first, at most `limit`. */
+  siteGrantHistory(limit: number): BrowserSiteGrantHistoryRow[]
 }
 
 export interface BrowserLineRepository extends BrowserSiteGrantRepository {

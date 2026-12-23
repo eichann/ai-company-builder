@@ -534,6 +534,8 @@ interface WorkWorld {
   materials: unknown[]
   /** How often the server was asked before a step (`continue`). */
   continues: number
+  /** How often the app kept the run's lease while the person answered a card (`continue { wait: true }`). */
+  waits?: number
   /** The server takes the run's promise (agent-browser.md "The run's promise"); absent: an older server (no route). */
   promise?: boolean
   /** The bodies sent to the promise routes and each permit's check, in order. */
@@ -628,7 +630,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
   }
   const api = {
     async runStart(_c: string, body: { host: string; write?: true; frameRunId?: string }) { w.calls.push(`runStart ${body.write ? 'write' : ''} ${body.frameRunId ?? ''}`.trim()); return w.runStart(body) },
-    async runContinue() { w.continues++; return { kind: 'ok', value: {} } as BrowserLinesAnswer },
+    async runContinue(_c: string, _r: string, opts?: { wait: true }) { if (opts?.wait) w.waits = (w.waits ?? 0) + 1; else w.continues++; return { kind: 'ok', value: {} } as BrowserLinesAnswer },
     async runFinish(_c: string, _r: string, body: unknown) { const a = await w.runFinish(); w.calls.push(`runFinish ${JSON.stringify(body)}`); return a },
     async frameStart(_c: string, body: unknown) { w.calls.push(`frameStart ${JSON.stringify(body)}`); return w.frameStart(body) },
     async frameApprove(_c: string, _r: string, body: { planHash: string; approvalToken: string }) { w.calls.push(`frameApprove ${body.approvalToken === TOKEN}`); return w.frameApprove() },
@@ -1912,6 +1914,26 @@ test('the stopped card\'s answer: only a ［そのまま進める］ the member 
   assert.equal((await again(PREVIEW_CARD)).words, W.badDecision)
 })
 
+test('a ［そのまま進める］ goes on without the card\'s number: the one card pressed in this consultation, for the same request, once; another consultation or request never takes it', async () => {
+  const world = workWorld({ promise: true, answers: [STOP_ASKS, ...Array(4).fill([SKILL_PLAN, CLICK_SAVE, DONE_PLAIN]).flat()] })
+  await world.tool.execute({ site: HOST, task: 'タグを作って', skill: 'coupons' })
+  const run = async (conversationId: string, task = 'タグを作って') => {
+    const going = world.wiring.work({ companyId: COMPANY, conversationId, companyRoot: null, site: HOST, task, skill: 'coupons', items: [], decision: null, signal: new AbortController().signal, onCard: () => {} })
+    for (let i = 0; i < 100 && viewOf(world.wiring)?.phase !== 'ready'; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+    await going
+    return (world.w.promises.at(-1) as { decisions: string[] }).decisions
+  }
+  assert.deepEqual(world.wiring.decide(COMPANY, PREVIEW_CARD, 'proceed'), { ok: true })
+  assert.deepEqual(await run('conv-2'), [], 'another consultation')
+  assert.deepEqual(await run('conv-1', 'クーポンを消して'), [], 'another request in the same consultation')
+  assert.deepEqual(await run('conv-1', ' タグを作って\n'), ['proceed'])
+  // Used once, without its number too.
+  assert.deepEqual(await run('conv-1'), [])
+  // And naming it now is refused.
+  assert.equal((await world.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'x', skill: 'coupons', items: [], decision: PREVIEW_CARD, signal: new AbortController().signal, onCard: () => {} })).words, W.badDecision)
+})
+
 // ログインで止まったら続きから (design memo 12-23, choice A; Codex review 1, 7, 8).
 const STOP_LOGIN = JSON.stringify({ do: 'stop', why: 'need-login', unread: [], question: null })
 
@@ -2068,6 +2090,31 @@ test('a write the person sends from ACB: the start says it knows the press only 
   }
 })
 
+test('a card waiting for the person\'s press keeps the run\'s lease (no step) for as long as it waits, so the press is still taken past the lease; nothing keeps it once pressed (whole-picture check 4)', async () => {
+  const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {} }
+  const { w, wiring, tool } = workWorld({
+    promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN],
+    // The server's lease, short here: the card waits several leases long.
+    runStart: () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 30 } }),
+    frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: BOUND(PERSON_FRAME as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
+  })
+  const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  let view: BrowserWriteView | undefined
+  for (let i = 0; i < 400 && !view?.press; i++) { view = viewOf(wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
+  assert.ok(view?.press)
+  const stepsBefore = w.continues
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.ok((w.waits ?? 0) >= 3, `the lease kept while the card waits (${w.waits ?? 0})`)
+  assert.equal(w.continues, stepsBefore, 'the wait takes no step')
+  const pressed = await wiring.press(COMPANY, FRAME_RUN, 3, true)
+  assert.equal(pressed?.ok, true)
+  await words
+  assert.ok(w.calls.includes('framePermit press=true'))
+  const after = w.waits ?? 0
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(w.waits ?? 0, after, 'nothing keeps the lease once the run is over')
+})
+
 test('a Skill\'s account marker: a write is sent only while the site has the account the work began with', async () => {
   const run = async (accounts: Array<string | null> | undefined) => {
     const world = workWorld({ answers: [PLAN, CLICK_SAVE, DONE], ...(accounts ? { accounts } : {}), frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: true }), accountMarker: 'acct-id' } }) })
@@ -2176,7 +2223,7 @@ test('事前テスト: a test that ends before any fitting write tells the serve
   }
 })
 
-test('事前テスト: only on a run the server marked under test, only with a Skill, never continuing a stopped card; a real request on a marked run starts nothing', async () => {
+test('事前テスト: only on a run the server marked under test, only with a Skill; a real request on a marked run starts nothing', async () => {
   const older = workWorld({ answers: [CLICK_SAVE], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
   assert.equal(await older.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), W.failed)
   assert.equal(older.w.calls.some(c => c.startsWith('step') || c.startsWith('enter')), false)
@@ -2184,7 +2231,7 @@ test('事前テスト: only on a run the server marked under test, only with a S
   assert.equal(await mixed.tool.execute({ site: HOST, task: '本番', skill: 'coupons' }), W.failed)
   assert.equal(mixed.w.calls.some(c => c.startsWith('step') || c.startsWith('enter')), false)
   const bad = workWorld()
-  for (const args of [{ trial: true }, { trial: true, skill: 'coupons', decision: `bf_${'c'.repeat(32)}` }, { trial: 'yes', skill: 'coupons' }]) {
+  for (const args of [{ trial: true }, { trial: 'yes', skill: 'coupons' }]) {
     assert.equal(await bad.tool.execute({ site: HOST, task: '試す', ...args }), W.badInput, JSON.stringify(args))
   }
   assert.equal(bad.w.calls.length, 0)
@@ -2264,4 +2311,38 @@ test('事前テスト: how a test that reached no write is told — its own stop
   assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'need-login' } }, false), 'need-login')
   assert.equal(trialStopOf({ kind: 'answer', answer: { do: 'stop', why: 'blocked' } }, false), 'no-write')
   assert.ok(workTrialCard({ outcome: 'stopped', code: 'no-answer', card: null }, 'POST /coupons').headline.includes('答えを受け取れませんでした'))
+})
+
+test('事前テスト: a test\'s stopped card goes on only as a test — the AI naming it without trial gets fixed words and nothing starts, so nothing can be written; with trial it goes on as a test', async () => {
+  const ASK = JSON.stringify({ do: 'stop', why: 'need-person', unread: [], question: '既存のクーポンを使ってよいですか？' })
+  const card = `bo_${'a'.repeat(32)}`
+  let tests = 0
+  const t = workWorld({
+    answers: [ASK, SKILL_PLAN, CLICK_SAVE],
+    // The server starts a test only when asked for one (a real request gets a real run).
+    // (The first test is previewed; its continuation is let straight into the work.)
+    frameStart: body => ((body as { trial?: number }).trial === 1 ? trialStarted(++tests === 1) : { kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await t.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true })
+  assert.deepEqual(t.wiring.decide(COMPANY, card, 'proceed'), { ok: true })
+  const starts = () => t.w.calls.filter(c => c.startsWith('frameStart')).length
+  // A later turn's request (the tool takes one per turn): straight to the wiring, as the next turn's tool hands it.
+  const next = (o: { trial?: boolean }) => t.wiring.work({
+    companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '試す', skill: 'coupons', said: [], values: [], items: [],
+    decision: card, ...o, signal: new AbortController().signal, onCard: () => {},
+  }).then(r => r.words)
+  const before = starts()
+  // The same card named by a request that is not a test: refused by the card itself, before any run, window or write.
+  assert.equal(await next({}), TW.decisionTrial)
+  assert.equal(starts(), before)
+  // Not named either (the member's plain bubble): a real request of the same task is stopped once with the trial words.
+  assert.equal(await next({ decision: null }), TW.decisionTrialPressed)
+  assert.equal(starts(), before)
+  assert.equal(t.w.calls.some(c => c.startsWith('framePermit')), false)
+  assert.deepEqual(t.w.site.requests, [])
+  // Named as a test, it goes on as one (the card's answer still unused).
+  await next({ trial: true })
+  assert.ok(t.w.calls.slice(-40).some(c => c.includes('"trial":1')))
+  assert.equal(t.w.calls.some(c => c.startsWith('framePermit')), false)
+  assert.deepEqual(t.w.site.requests, [])
 })

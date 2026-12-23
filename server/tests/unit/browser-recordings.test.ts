@@ -100,7 +100,7 @@ beforeEach(() => {
   const data = sqliteCompanyData(conn)
   dev = createBrowserDeviceService({ companyData: data, transactions: sqliteTransactions(conn), clock, ids, tokenDigest: sha256TokenDigest, accounts: { byIds: () => new Map() } })
   const memberships = sqliteMembershipRepository(conn)
-  grants = createBrowserSiteGrants({ companyData: data, clock, memberships, browserPolicy: () => policy })
+  grants = createBrowserSiteGrants({ companyData: data, transactions: sqliteTransactions(conn), clock, memberships, browserPolicy: () => policy })
   svc = createBrowserRecordingService({
     companyData: data, clock, ids, memberships,
     accounts: { byIds: ids => new Map(ids.map(id => [id, { name: `Name ${id}`, email: `${id}@example.com` }])) },

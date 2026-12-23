@@ -66,6 +66,11 @@ export interface BrowserFrameView {
   button?: string
   /** The `bind` / `show` fields the card shows as an amount in yen (absent: none). */
   money?: string[]
+  /**
+   * A `confirm: person` frame's file fields and the heading the card shows each with (`files`): a permit may say, for these
+   * fields only, the sha256 of the one file the app assembled into the write (`files` of the permit). Absent: no file.
+   */
+  files?: Record<string, string>
 }
 
 export interface BrowserFrameWriteView {

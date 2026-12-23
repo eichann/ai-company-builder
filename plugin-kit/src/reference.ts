@@ -40,7 +40,7 @@ export const EXAMPLE_PLUGIN: Doc = {
     tone: { label: '文面', kind: 'choice', options: ['formal', 'casual'], option_labels: { formal: '丁寧' }, default: 'formal' },
     mail: { label: 'メール', kind: 'connector', connector_role: 'mail.send' },
   },
-  steps: { draft: { label: '下書き', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md', overridable: true }, tools: ['records'], connector_roles: ['mail.send'], actions: ['task.set_due'], creates: ['task'] }, morning: { label: '朝の見直し', when: { every: 'day', at: '08:00', business_days_only: true }, missed: 'skip', start: 'ai_turn', procedure: { default: 'steps/draft.md' }, tools: ['records'], actions: [], creates: ['task'] }, apply: { label: '申請', for: { type: 'order', state: 'drafting' }, start: 'person', procedure: { default: 'steps/draft.md', overridable: false }, tools: ['records'], browser_skills: ['ringi-apply'] } },
+  steps: { draft: { label: '下書き', for: { type: 'order', state: 'drafting' }, start: 'ai_turn', procedure: { default: 'steps/draft.md', overridable: true }, tools: ['records'], connector_roles: ['mail.send'], actions: ['task.set_due'], creates: ['task'] }, morning: { label: '朝の見直し', when: { every: 'day', at: '08:00', business_days_only: true }, missed: 'skip', start: 'ai_turn', procedure: { default: 'steps/draft.md' }, tools: ['records'], actions: [], creates: ['task'], runs_as: [{ type: 'role', id: 'approver' }] }, apply: { label: '申請', for: { type: 'order', state: 'drafting' }, start: 'person', procedure: { default: 'steps/draft.md', overridable: false }, tools: ['records'], browser_skills: ['ringi-apply'] } },
   hands: { bridge: { order: { fields: ['note'], create: { fields: ['note'], links: ['customer'], state: 'open', place: 'company' } } } },
   compute: {
     by_table: { label: '表', description: '見本', input: { rate: { kind: 'number', label: '率' } }, output: { ok: { kind: 'boolean', label: '可否' } }, table: { rows: [{ when: { rate: { gt: 1 } }, then: { ok: true }, note: '見本' }], otherwise: { ok: false } } },
@@ -76,7 +76,7 @@ export const EXAMPLE_TYPE: Doc = {
     bundle: { label: 'まとまり', interface: 'bundle', cardinality: 'one' },
     files: { label: '資料', target: 'file', cardinality: 'many' },
   },
-  rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本', ok_by: 'admin' } },
+  rules: { checked: { when: { counterpart_kind: 'company' }, need: { domain: { filled: true } }, say: '見本', ok_by: 'admin', skippable: { up_to: { counterpart_kind: { in: ['company'] } }, per_day: 5 } } },
   create_who: ['admin', 'ai'],
   unique: { one_domain: { fields: ['counterpart_kind', 'domain'], say: '見本' } },
   states: ['open', 'drafting', 'done'], state_labels: { open: '受けた' }, initial: 'open', final: ['done'],

@@ -10,11 +10,13 @@
  *   as inherited permissions), every page, judged by `fileAudience`;
  * - the tab's rows: `values:batchGetByDataFilter` on the tab's own id (a rename does not move it), stored values;
  * - a write: one `batchUpdate` of `updateCells` / `appendCells` on that tab, each cell a typed value (a text is never
- *   read as a formula), `beforeSend` asked right before it leaves.
+ *   read as a formula), `beforeSend` asked right before it leaves;
+ * - adding ACB's tab: one `batchUpdate` of `addSheet` (the id ACB chose) and a warning-only `addProtectedRange` on it.
+ * Links: `https://docs.google.com/spreadsheets/d/<id>/…` (a bare id is taken too).
  */
 import { DRIVE_PERMISSIONS_FIELDS } from '../../shared/core/google'
 import { fileAudience } from '../../shared/core/google-relay'
-import type { SheetCell } from '../../shared/core/plugin-sheets-declaration'
+import { SHEET_TAB_WARNING, type SheetCell } from '../../shared/core/plugin-sheets-declaration'
 import type { SheetCallFailure, SheetCaller, SheetCells, SheetValue } from '../ports/spreadsheet-cells'
 
 /** One call as the relay takes it (services/google-relay.ts `RelayCoreRequest`). */
@@ -33,6 +35,8 @@ export type GoogleCoreAnswer = { ok: true; json: unknown } | SheetCallFailure
 /** Pages of a permission list read at most (100 each): more is not judged (unknown). */
 const PERMISSION_PAGES = 20
 const SPREADSHEET_ID_RE = /^[A-Za-z0-9_-]{10,200}$/
+
+const LINK_RE = /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,200})(?:[/?#].*)?$/
 
 const cellValue = (c: SheetCell) => ('number' in c ? { userEnteredValue: { numberValue: c.number } } : { userEnteredValue: { stringValue: c.text } })
 
@@ -94,6 +98,29 @@ export function createGoogleSheetCells(deps: {
         operation: 'sheets.copy.write', beforeSend,
       })
       return r.ok ? { ok: true } : r
+    },
+
+    async addTab(caller, spreadsheetId, tabId, title, beforeSend) {
+      if (!SPREADSHEET_ID_RE.test(spreadsheetId)) return badId
+      const requests = [
+        { addSheet: { properties: { sheetId: tabId, title } } },
+        { addProtectedRange: { protectedRange: { range: { sheetId: tabId }, warningOnly: true, description: SHEET_TAB_WARNING } } },
+      ]
+      const r = await deps.call({
+        who: caller, api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${spreadsheetId}:batchUpdate`, body: { requests },
+        operation: 'sheets.copy.add-tab', beforeSend,
+      })
+      return r.ok ? { ok: true } : r
+    },
+
+    fileOf(link) {
+      const s = link.trim()
+      if (SPREADSHEET_ID_RE.test(s)) return s
+      return LINK_RE.exec(s)?.[1] ?? null
+    },
+
+    linkOf(spreadsheetId, tabId) {
+      return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit#gid=${tabId}`
     },
   }
 }

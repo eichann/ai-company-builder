@@ -11,7 +11,8 @@ import { LinkedColumn, type LinkedDrop } from '../../../shared/ui/LinkedColumn'
 import { LinkDropNotice } from '../../../shared/ui/LinkDropNotice'
 import { useLinkDrop } from '../../../shared/hooks/useLinkDrop'
 import { SeenBy } from '../../../shared/ui/ThingIcon'
-import { Chip, FieldsFold, HistoryFold, RecordPage } from '../../../shared/ui/RecordPage'
+import { Chip, FieldsFold, HistoryFold, RecordPage, SMALL_BUTTON } from '../../../shared/ui/RecordPage'
+import { Callout } from '../../../shared/ui/primitives'
 import { ProjectParticipants } from './ProjectParticipants'
 import { actOnRecord, shareRecord, undoRecordChange, unlinkRecord } from '../api'
 import { ShareWider } from '../../../shared/ui/ShareWider'
@@ -138,6 +139,10 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
     return <div className="h-full flex items-center justify-center gap-2 text-xs text-gray-400"><CircleNotch size={14} className="animate-spin" />{CALM.loading}</div>
   }
   if (!result.success) {
+    // Not reached (no answer): the calm line and ［もう一度］, as the records table says it; an answer (gone, not allowed) as it is.
+    if (result.offline) {
+      return <div className="h-full flex items-center justify-center px-6"><Callout tone="offline" role="alert" action={<button type="button" className={SMALL_BUTTON} onClick={reload}>もう一度</button>}>{result.error}</Callout></div>
+    }
     return <div className="h-full flex items-center justify-center px-6 text-center text-sm text-gray-500 dark:text-zinc-400" role="alert">{result.error}</div>
   }
   const changed = (text: string, undo: { recordId: string; version: number } | null) => { setError(null); setNotice({ text, undo }); reload() }

@@ -50,6 +50,10 @@ export function sqliteBrowserRunRepository(conn: Database.Database, companyId: s
       return conn.prepare("UPDATE browser_runs SET lease_until = ?, steps = steps + 1 WHERE company_id = ? AND id = ? AND state = 'running' AND steps < ?")
         .run(leaseUntil, companyId, id, maxSteps).changes === 1
     },
+    keepLease(id, leaseUntil) {
+      return conn.prepare("UPDATE browser_runs SET lease_until = ? WHERE company_id = ? AND id = ? AND state = 'running'")
+        .run(leaseUntil, companyId, id).changes === 1
+    },
     end(id, state, reason, at) {
       return conn.prepare("UPDATE browser_runs SET state = ?, reason = ?, ended_at = ? WHERE company_id = ? AND id = ? AND state = 'running'")
         .run(state, reason, at, companyId, id).changes === 1
