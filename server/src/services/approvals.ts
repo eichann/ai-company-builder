@@ -497,6 +497,14 @@ export function createApprovalService(deps: ApprovalDeps) {
     return !!row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
   }
 
+  /**
+   * Whether this member is shown the words a plugin operation's request fixed (its values, the title of what it would
+   * add, the quote it rests on): a request about a record, only while they read that record now — the one rule of the
+   * card and the list, so what is hidden on one is hidden on the other. One that makes a new record is about none.
+   */
+  const contentShown = (member: Member, handle: CompanyData, payload: PluginApprovalPayload): boolean =>
+    !payload.record || readsNow(member, handle, payload.record.id)
+
   async function view(viewer: Member, a: Loaded): Promise<ApprovalView | null> {
     const handle = companyData.forCompany(viewer.companyId)
     const any = payloadOf(viewer.companyId, a.row.id)
@@ -532,20 +540,21 @@ export function createApprovalService(deps: ApprovalDeps) {
       requests = similarRequests(viewer, a, payload)
     }
     const pending = a.state === 'pending'
+    // The request's words came from the record: shown only while the viewer reads it now (review #8) — asked after the
+    // awaits above; a request about a record that went private after it was made shows none of them.
+    const shows = contentShown(viewer, handle, payload)
     return {
       id: a.row.id, state: a.state, recordVersion: a.version, pluginId: payload.plugin.id, operation: payload.operation,
       operationLabel: plugin?.manifest.operations[payload.operation]?.label ?? payload.operation,
       systemLabel: plugin?.manifest.label ?? payload.plugin.id,
       recordId: aboutRow && reader.record(aboutRow) ? aboutRow.id : null,
       recordTitle: aboutRow && reader.record(aboutRow) ? aboutRow.title : null,
-      // The values came from the record: shown only while the viewer reads it now (review #8) — a request about a
-      // record that went private after it was made shows what changes for none of them.
-      changes: !payload.record || readsNow(viewer, handle, payload.record.id) ? fieldViews(payload, def) : [],
-      create, similar, similarRequests: requests,
+      changes: shows ? fieldViews(payload, def) : [],
+      create: shows ? create : null, similar, similarRequests: requests,
       basis: {
         meetingId: meetingRow && reader.record(meetingRow) ? meetingRow.id : null,
         meetingTitle: meetingRow && reader.record(meetingRow) ? meetingRow.title : null,
-        quote: payload.basis?.quote ?? null,
+        quote: shows ? payload.basis?.quote ?? null : null,
       },
       precedents: precedents(viewer, handle, a, payload, def),
       materials: materials(viewer, handle, a, payload),
@@ -1220,11 +1229,12 @@ export function createApprovalService(deps: ApprovalDeps) {
         const skill = fp ? null : payloadOf(member.companyId, a.row.id)?.payload
         const aboutRow = a.about ? handle.records.byIds([a.about])[0] : undefined
         const readsAbout = aboutRow ? aboutRow.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(aboutRow) : false
-        // The values come from the record: in the line only while the viewer reads it (as on the card, review #8).
-        const values = fp && (!a.about || readsAbout) ? fp.payload.changes.map(c => `${shownValue(c.before)} → ${shownValue(c.after)}`).join('、') : ''
+        // The request's words in the line only while the viewer reads its record: the card's rule (review #8).
+        const words = fp && contentShown(member, handle, fp.payload)
+          ? fp.payload.changes.map(c => `${shownValue(c.before)} → ${shownValue(c.after)}`).join('、') || (fp.payload.create?.title ?? '') : ''
         const okValues = isRecordActionPayload(skill) && readsAbout
           ? skill.changes.filter(c => c.field !== 'state' && !c.field.startsWith('links.')).map(c => `${shownValue(c.before as PluginFieldValue)} → ${shownValue(c.after as PluginFieldValue)}`).join('、') : ''
-        const summary = isSkillSharePayload(skill) ? skillPlaceWords(skill) : fp ? values || (fp.payload.create?.title ?? '') : okValues
+        const summary = isSkillSharePayload(skill) ? skillPlaceWords(skill) : fp ? words : okValues
         items.push({
           id: a.row.id, state: a.state, operationLabel: a.row.title, recordTitle: readsAbout && aboutRow ? aboutRow.title : null,
           summary: `${a.row.title}：${summary}`.slice(0, 300), requestedBy: a.requestedBy, approver: str(a.fields.assignee), createdAt: a.row.createdAt,
