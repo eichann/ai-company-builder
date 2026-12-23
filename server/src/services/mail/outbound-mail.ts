@@ -1158,7 +1158,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
   }
 
-  /** 「確かめて送る」 of a Slack reply: the member's permission to reply, the send row first, one post into the thread. */
+  /** 「この内容で送る」 of a Slack reply: the member's permission to reply, the send row first, one post into the thread. */
   async function chatSendStep(member: Member, d: NonNullable<ReturnType<typeof ownDraft>>, approved: ApprovedContent, resendReason: string | null, leaveUnfilled: boolean): Promise<Outcome<MailSendAnswer>> {
     const handle = companyData.forCompany(member.companyId)
     // The reply built by the gate from the approved version alone (its thread and text).
@@ -1829,7 +1829,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return ok({ recipient: { ...row, firstTime: isExternalAddress(email, internalDomains(member.companyId, d.mail.fromEmail)) && !sent.has(emailDomain(email)) }, draft: view })
     },
 
-    /** 「確かめて送る」: POST /outbound/:id/send { hash }. A person's session only (no AI route exists). */
+    /** 「この内容で送る」: POST /outbound/:id/send { hash }. A person's session only (no AI route exists). */
     send: sendStep,
 
     /** Who hears a reply that left (the inbox: the company's own message in the thread). Bound once at wiring. */
@@ -1838,7 +1838,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     /** Who starts waiting for their answer to a new mail sent with 「返事を待つ」 (the inbox). Bound once at wiring. */
     onAwaitingReply(listen: (a: SentAwaitingReply) => void): void { awaitListeners.push(listen) },
 
-    /** After an unknown send: POST /outbound/:id/resolve { sent }. sent → `sent`; not sent → back to `draft` (sending again needs 確かめて送る again). */
+    /** After an unknown send: POST /outbound/:id/resolve { sent }. sent → `sent`; not sent → back to `draft` (sending again needs この内容で送る again). */
     resolve(member: Member, messageId: unknown, rawBody: unknown): Outcome<{ draft: OutboundMailView }> {
       const off = enabled(member.companyId)
       if (off) return off
@@ -1863,7 +1863,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
           }, resendNote(last?.resendReason))
         return r.ok ? ok({ draft: r.value.draft }) : r
       }
-      // Not sent: the 「返事を待つ」 of that try is chosen again at the next 確かめて送る.
+      // Not sent: the 「返事を待つ」 of that try is chosen again at the next この内容で送る.
       const moved = writer.transition(member.companyId, {
         recordId: d.mail.messageId, action: 'not_sent', expectedVersion: d.recordVersion, to: 'draft', actor,
         ...(typeof d.fields.reply_wait_until === 'string' ? { fields: { reply_wait_until: null } } : {}),

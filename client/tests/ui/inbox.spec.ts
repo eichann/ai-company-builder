@@ -386,7 +386,7 @@ test('two mails in a row: a click that lands on the next one as it comes up send
   await pressMailSend(send)
   await expect(card.getByRole('group', { name: 'メール：お礼 2' })).toBeVisible()
   await send.dispatchEvent('click', { detail: 1 })
-  await expect(card.getByRole('status')).toContainText('いま出たばかりの内容なので、まだ送っていません。')
+  await expect(card.getByRole('status')).toContainText('まだ送っていません。')
   await expect(page.locator('#acted')).toHaveText('send outbound_message-mail0001 true')
   await pressMailSend(send)
   await expect(page.locator('#acted')).toHaveText('send outbound_message-mail0001 true|send outbound_message-mail0002 true')

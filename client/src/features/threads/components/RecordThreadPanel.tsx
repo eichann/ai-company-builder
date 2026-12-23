@@ -35,7 +35,7 @@ export function Message({ m, chat }: { m: ThreadMessageView; chat: boolean }) {
 /**
  * The card's 元のスレッド: the original mail or Slack thread of a record that came from outside,
  * read now (the server keeps none of it), and the member's reply drafts drawn by `renderReply`
- * (the mail card: 「確かめて送る」). Nothing for a record without an original 連絡 the member sees.
+ * (the mail card: 「この内容で送る」). Nothing for a record without an original 連絡 the member sees.
  * `inBox`: the draft 「連絡」1枚's reply box under the thread shows (`app/recordSource.tsx`): not listed here a second time.
  */
 export function RecordThreadPanel({ companyId, recordId, renderReply, reads, inBox = null }: {

@@ -70,6 +70,8 @@ function AttachmentList({ files, busy, onOpen, onRemove }: {
 
 /** What the person typed into the 「（要確認：…）」 places of one version's text (`of`), by their order in it. */
 interface Fills { of: string; subject: readonly string[]; body: readonly string[] }
+/** Who a draft goes to, for telling that it changed. */
+const recipientsKey = (d: OutboundMailView) => JSON.stringify([d.to, d.cc].map(l => l.map(r => r.email).sort()))
 const textOf = (d: OutboundMailView) => `${d.subject}\n${d.body ?? ''}`
 
 /**
@@ -106,11 +108,6 @@ function MailContent({ draft, body, fills, onFill, busy }: { draft: OutboundMail
 }
 
 /**
- * A mail on the same meeting / 連絡 / 件 that someone (or the member) already sent — only one the
- * member may see (outbound-mail.md "One send per source"): ［開く］ its card, then send anyway with
- * a reason, or not at all.
- */
-/**
  * 「調べたこと：…」 (owner decision 2026-12-18): one line saying what the AI looked up before writing — opened only by whoever
  * wants the list (sending never needs it). Attention colour when something could not be confirmed or nothing was looked up.
  */
@@ -128,6 +125,11 @@ function BasisLine({ basis }: { basis: DraftBasisView }) {
   )
 }
 
+/**
+ * A mail on the same meeting / 連絡 / 件 that someone (or the member) already sent — only one the
+ * member may see (outbound-mail.md "One send per source"): ［開く］ its card, then send anyway with
+ * a reason, or not at all.
+ */
 function EarlierSend({ earlier, reason, onReason, busy }: { earlier: MailAlreadySent; reason: string; onReason: (v: string) => void; busy: boolean }) {
   const canOpen = useCommandAvailable('record.open')
   return (
@@ -163,7 +165,7 @@ export interface ReplyBoxHandle { send(intent: { draftId: string; hash: string; 
  * button is the person's own, sent with their session. The card shows everything that goes out — from, recipients with
  * their source, subject, the whole body, the files, 「返事を待つ」 — so ［この内容で送る］ on it is the one press: it sends the
  * hash of exactly what is shown, and a draft changed meanwhile is refused and shown, never sent unseen. A press counts only
- * for a text that has been on screen a moment (`MailSendButton`); what needs an eye — an address written to for the first
+ * for a text that has been on screen a moment, with whom it goes to beside the button (`MailSendButton`); what needs an eye — an address written to for the first
  * time, links, files, more text below — is marked where it stands. (A second step
  * repeating the same content was dropped 2026-12-23: it added a press, not a check. The reply box, whose text is typed in
  * the card, keeps its confirm step for what it warns of: `replyNeedsConfirm`.)
@@ -211,6 +213,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   /** `box`: what the reply box held when ［送る］ was pressed and the saved body it started from (else as drawn now). */
   const failed = (r: Extract<OutboundMailResult, { success: false }>, box: { typed: string; from: string } = { typed: body, from: boxFrom.current }) => {
     if (r.draft) setDraft(r.draft)
+    // Whom it goes to is what a person least expects to have changed: said by name, whatever else the refusal says.
+    const toMoved = r.draft?.state === 'draft' && recipientsKey(r.draft) !== recipientsKey(draft)
     // Sent, thrown away or being settled elsewhere: no form stays open on it (its buttons would only be refused again).
     if (r.draft && r.draft.state !== 'draft') setStep('view')
     // The draft changed elsewhere (the AI, another window; Codex review): an untouched box shows the new text, so a second
@@ -220,16 +224,16 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       const kept = box.typed !== box.from
       if (!kept) setBody(fresh)
       boxFrom.current = fresh
-      if (kept) { setNotice({ tone: 'warn', text: MAIL_WORDS.replyBoxChangedKept }); return }
+      if (kept) { setNotice({ tone: 'warn', text: `${toMoved ? MAIL_WORDS.recipientsChanged : ''}${MAIL_WORDS.replyBoxChangedKept}` }); return }
     }
     if (r.needsGoogleConsent === 'mail') setNeedsConsent(true)
     // ATTACHMENT_GONE: back to the draft, whose list (read again) says which file to attach again.
     if (r.code === 'CONTENT_CHANGED' || r.code === 'ATTACHMENT_GONE') setStep('view')
-    // The reply box has no confirm step of its own: the earlier send and its reason box are shown in that step.
     // One press sends, so a text that took the shown one's place says so (and `MailSendButton` waits anew).
-    if (r.code === 'CONTENT_CHANGED' && r.draft && r.draft.hash !== draft.hash) { setNotice({ tone: 'warn', text: MAIL_WORDS.changedShown }); return }
+    if (r.code === 'CONTENT_CHANGED' && r.draft && r.draft.hash !== draft.hash) { setNotice({ tone: 'warn', text: toMoved ? MAIL_WORDS.recipientsChangedShown : MAIL_WORDS.changedShown }); return }
+    // The reply box itself has no room for the earlier send and its reason box: they are shown in its confirm step.
     if (r.alreadySent) { setEarlier(r.alreadySent); if (replyBox) setStep('confirm'); return }
-    setNotice({ tone: r.offline ? 'info' : 'error', text: r.error })
+    setNotice(toMoved ? { tone: 'warn', text: `${MAIL_WORDS.recipientsChanged}${r.error}` } : { tone: r.offline ? 'info' : 'error', text: r.error })
   }
   const run = async (fn: () => Promise<OutboundMailResult>, onOk: (r: Extract<OutboundMailResult, { success: true }>) => void) => {
     if (busy) return
@@ -495,7 +499,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
         </>}
         {replyBox && draft.state === 'draft' && step === 'view' && <>
           <span className="w-full text-caption text-text-muted">{draft.channel === 'email' ? MAIL_WORDS.replyBoxNoUndoMail : MAIL_WORDS.replyBoxNoUndo}</span>
-          <MailSendButton key={shownKey} disabled={busy || draft.body === null || body.trim() === ''} onSend={() => void sendBox()} onEarly={pressedEarly}>{busy ? '送っています…' : MAIL_WORDS.sendNow}</MailSendButton>
+          <MailSendButton key={shownKey} draft={draft} disabled={busy || draft.body === null || body.trim() === ''} onSend={() => void sendBox()} onEarly={pressedEarly}>{busy ? '送っています…' : MAIL_WORDS.sendNow}</MailSendButton>
           {draft.channel === 'email' && <button type="button" className={BUTTON} disabled={busy} onClick={() => void startEdit()}>{MAIL_WORDS.editRecipients}</button>}
           <button type="button" className={BUTTON} disabled={busy} onClick={() => void discard()}>{MAIL_WORDS.discard}</button>
         </>}
@@ -519,10 +523,11 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
             ? <>
               {/* The question stands where the send button was, so a second click of a double click lands on it and never sends. */}
               <span role="alert" className="w-full text-small font-medium text-warning-text">{MAIL_WORDS.unfilledAsk}</span>
-              <button type="button" className={PRIMARY} disabled={busy} onClick={goFill}>{left.some(m => m.box) ? MAIL_WORDS.unfilledFill : MAIL_WORDS.edit}</button>
-              <MailSendButton key={`${shownKey}:unfilled`} quiet disabled={busy || cannotSend} onSend={() => void send(true)} onEarly={pressedEarly}>{busy ? '送っています…' : MAIL_WORDS.unfilledSend}</MailSendButton>
+              <MailSendButton key={`${shownKey}:unfilled`} draft={draft} quiet disabled={busy || cannotSend}
+                lead={<button type="button" className={PRIMARY} disabled={busy} onClick={goFill}>{left.some(m => m.box) ? MAIL_WORDS.unfilledFill : MAIL_WORDS.edit}</button>}
+                onSend={() => void send(true)} onEarly={pressedEarly}>{busy ? '送っています…' : MAIL_WORDS.unfilledSend}</MailSendButton>
             </>
-            : <MailSendButton key={shownKey} disabled={busy || cannotSend} onSend={pressSend} onEarly={pressedEarly}>
+            : <MailSendButton key={shownKey} draft={draft} disabled={busy || cannotSend} onSend={pressSend} onEarly={pressedEarly}>
               {busy ? '送っています…' : earlier ? MAIL_WORDS.resendButton : MAIL_WORDS.confirmSend}
             </MailSendButton>}
           {step === 'confirm' || earlier

@@ -256,9 +256,12 @@ export function chatReplyCanonical(c: ChatReplyContent): string {
   return canonicalJson({ v: 1, kind: 'chat_reply', from: c.from, thread: { channel: c.channelId, ts: c.threadTs }, body: canonicalMailText(c.body), ...scheduleOf(c.schedule) })
 }
 
-/** The links in a body, in its order (named on the card before it is sent). */
+/**
+ * The links in a body, in its order (named on the card before it is sent). A link ends where Japanese text or its
+ * punctuation follows it (「https://example.com/docをご覧ください。」); one whose host itself is Japanese ends at 。 or 、.
+ */
 export function linksIn(body: string): string[] {
-  return body.match(/\bhttps?:\/\/[^\s<>"'）)]+/gi) ?? []
+  return body.match(/\bhttps?:\/\/(?:[^\s<>"'）)\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]+|[^\s<>"'）)。、]+)/gi) ?? []
 }
 
 /** Links in a body (shown on the card: 「本文にリンクが N つあります」). */
@@ -267,7 +270,7 @@ export function countLinks(body: string): number {
 }
 
 /**
- * 「返事を待つ」 at 確かめて送る (outbound-mail.md "Waiting for their answer"): a new mail we send
+ * 「返事を待つ」 at この内容で送る (outbound-mail.md "Waiting for their answer"): a new mail we send
  * first may wait for the other side's answer. Their silence is noticed on the morning of the day
  * the member picked — by default the third business day after sending (weekends, Japanese public
  * holidays and the company's own holidays are off) — at `AWAIT_REPLY_TIME` (company clock).

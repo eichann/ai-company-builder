@@ -103,7 +103,7 @@
  *
  * We send first (owner decision 2026-11-03 「①」, outbound-mail.md "Waiting for their answer"):
  * `outbound_message` v5 adds `expects_reply` (the drafting AI's mark: pre-ticks 「返事を待つ」),
- * `reply_wait_until` (the day the member picked at 確かめて送る) and the link `task` (the やること the
+ * `reply_wait_until` (the day the member picked at この内容で送る) and the link `task` (the やること the
  * mail was drafted for); `reply_request` v4 adds the origin link `task`, and the service writer
  * may create a 返事のお願い straight in 返事待ち (`SERVICE_TRANSITIONS`). Both additive.
  * `reply_request` v5 (owner report 2026-11-05: a request sat in 確かめ中 after the member's reply with

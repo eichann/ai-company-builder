@@ -151,9 +151,10 @@ const manualMessage: UIMessage = {
 const manualRecipients = [TAMURA, mDraft.cc[0], { ref: r('7'), email: 'suzuki@a-sha.example', name: '鈴木 様', source: 'calendar' as const, firstTime: false }]
 
 // `?changed=1`: the AI rewrote the first draft after the card was drawn — the send of the old text is refused with the new one.
-// `?long=1`: its text is longer than the box.
-const CHANGED = new URLSearchParams(location.search).get('changed') === '1'
-const rewritten: OutboundMailView = { ...draft, version: draft.version + 1, hash: `sha256:${'d9'.repeat(32)}`, body: '鈴木様\n\nAI が書き直した本文です。\n\n阿部\n', linkCount: 0 }
+// `?changed=to`: and it goes to someone else too. `?long=1`: its text is longer than the box.
+const CHANGED = new URLSearchParams(location.search).get('changed')
+const rewritten: OutboundMailView = { ...draft, version: draft.version + 1, hash: `sha256:${'d9'.repeat(32)}`, body: '鈴木様\n\nAI が書き直した本文です。\n\n佐藤\n', linkCount: 0,
+  ...(CHANGED === 'to' ? { to: [{ ref: `r${'8'.repeat(24)}`, email: 'inoue@other.example', name: '井上 健', source: 'thread' as const, firstTime: true }], cc: [] } : {}) }
 if (new URLSearchParams(location.search).get('long') === '1') Object.assign(draft, { linkCount: 0, body: `${Array.from({ length: 60 }, (_, i) => `${i + 1}行目です。`).join('\n')}\n最後の行です。` })
 
 let report: (hash: string, awaitReply: string, shown?: string, reason?: string) => void = () => {}

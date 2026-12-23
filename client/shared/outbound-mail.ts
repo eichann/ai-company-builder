@@ -82,8 +82,17 @@ export const MAIL_WORDS = {
   bodyEnd: '本文はここまでです。',
   /** The draft changed elsewhere since it was drawn: what is shown now has not been sent. */
   changedShown: '内容が変わったので、新しい内容を出しました。まだ送っていません。確かめてから、もう一度押してください。',
-  /** Pressed as the mail had only just appeared (`MailSendButton`). */
-  pressedEarly: 'いま出たばかりの内容なので、まだ送っていません。確かめてから、もう一度押してください。',
+  recipientsChanged: '宛先が変わりました。',
+  recipientsChangedShown: '宛先が変わったので、新しい宛先と内容を出しました。まだ送っていません。確かめてから、もう一度押してください。',
+  /** The line just above the send button (`sendTarget`). */
+  sendTo: '送る相手',
+  sendToThread: '元の Slack のスレッド',
+  sendToFirst: 'はじめて',
+  sendToMore: (n: number) => ` ほか ${n} 人`,
+  sendToMoreFirst: (n: number) => `はじめて ${n} 人`,
+  sendToFiles: (n: number) => `ファイル ${n} つ`,
+  /** Pressed before the mail and whom it goes to had been on screen a moment (`MailSendButton`). */
+  pressedEarly: 'まだ送っていません。送る相手と内容を確かめてから、もう一度押してください。',
   /** A reply carrying the time its AI chose (inbox.md "A meeting time the AI chose for a reply"). */
   /**
    * `onCalendar`: what the server said sending does (`scheduleOnCalendar`, audit H04). Not said (an older server, a card
@@ -169,6 +178,20 @@ export const sourceLabel = (s: RecipientSource) => RECIPIENT_SOURCE_LABELS[s]
 /** How a recipient is shown: 「鈴木 一郎 <suzuki@…>（カレンダーの参加者）」. */
 export function recipientLine(r: Pick<MailRecipientView, 'email' | 'name' | 'source'>): string {
   return `${r.name ? `${r.name} <${r.email}>` : r.email}（${sourceLabel(r.source)}）`
+}
+
+const SEND_TARGET_NAMED = 2
+
+/**
+ * Whom a draft goes to, short enough to stand right above its send button (`MailSendButton`): the addresses written to for
+ * the first time first, then as the card lists them; the rest counted, and how many of those are new. Null: a chat reply
+ * (its thread, no addresses).
+ */
+export function sendTarget(d: Pick<OutboundMailView, 'channel' | 'to' | 'cc' | 'attachments'>): { shown: MailRecipientView[]; more: number; moreFirst: number; files: number } | null {
+  if (d.channel === 'slack') return null
+  const all = [...d.to, ...d.cc].sort((a, b) => Number(b.firstTime) - Number(a.firstTime))
+  const rest = all.slice(SEND_TARGET_NAMED)
+  return { shown: all.slice(0, SEND_TARGET_NAMED), more: rest.length, moreFirst: rest.filter(r => r.firstTime).length, files: d.attachments?.length ?? 0 }
 }
 
 const STATES = new Set<OutboundMailState>(['draft', 'sent', 'unknown', 'discarded'])
@@ -380,7 +403,7 @@ export function isContentHash(v: unknown): v is string {
  * A mail draft with 「この内容で送る」. The app's card kind (app-card.ts). Mirrorable (とまり's 「頼んだこと」, stage 2c, owner
  * 2026-12-04 夜): the server's record is the one state — drawn outside its consultation the card reads the draft now
  * (`appCardMirroredElement`), a refusal reads it again; a send is claimed once in one transaction with the hash shown
- * (outbound-mail.md "Sending"; server/tests/integration/outbound-mail.test.ts 「two people pressing 「確かめて送る」 at the
+ * (outbound-mail.md "Sending"; server/tests/integration/outbound-mail.test.ts 「two people pressing 「この内容で送る」 at the
  * same moment…」, 「…a double press sends exactly one mail」, 「the hash shown must be the current version's…」, 「a lost
  * answer: `unknown`…」, 「discarded during either await…」, 「once the send row is written, …a discard while it is
  * sending」); the card keeps no 「押した」 mark of its own.

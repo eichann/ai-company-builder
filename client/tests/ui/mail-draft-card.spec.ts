@@ -277,3 +277,85 @@ test('a text longer than its box says there is more below, and that its end was 
   await expect(page.getByRole('group', { name: 'メール：お見積りのご送付' })).not.toContainText('本文はここまで')
   expectNoPageErrors(state)
 })
+
+test('a low window with the chat at its bottom: whom it goes to, the first-time marks and the files stand with the send button', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 240 })
+  const state = await openPreview(page, 'mail-draft-card', { long: '1' })
+  const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  const send = card.getByRole('button', { name: 'この内容で送る' })
+  const line = card.locator('[data-mail-to]')
+  // As a chat that scrolled to its end: the button at the bottom edge, the card's own recipients above the window.
+  await send.evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await expect(card.getByRole('list', { name: '宛先' })).not.toBeInViewport()
+  await expect(line).toBeInViewport({ ratio: 0.95 })
+  await expect(line).toHaveText('送る相手：鈴木 一郎 <suzuki@a-corp.example>（はじめて）、山口 花子 <yamaguchi@a-corp.example>（はじめて） ほか 2 人（はじめて 1 人）')
+  await expect(send).toHaveAccessibleDescription(/鈴木 一郎/)
+  // The button alone in view, its line above the edge: a press is told, nothing goes.
+  await send.evaluate(el => el.scrollIntoView({ block: 'start' }))
+  await expect(line).not.toBeInViewport()
+  await page.waitForTimeout(1500)
+  await send.dispatchEvent('click', { detail: 1 })
+  await expect(card.getByRole('status')).toContainText('まだ送っていません')
+  await expect(page.getByLabel('受け取った印')).toHaveCount(0)
+  await send.evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await send.click()
+  await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+  // The files are counted there too; a Slack reply says its thread.
+  await expect(page.getByRole('group', { name: 'メール：提案書のご送付' }).locator('[data-mail-to]')).toContainText('ファイル 2 つ')
+  expectNoPageErrors(state)
+})
+
+test('the recipient changed since the card was drawn: said as that, and the new one stands with the button', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { changed: 'to' })
+  const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  await pressMailSend(card.getByRole('button', { name: 'この内容で送る' }))
+  await expect(card.getByRole('status')).toContainText('宛先が変わったので、新しい宛先と内容を出しました。まだ送っていません。')
+  await expect(card.locator('[data-mail-to]')).toHaveText('送る相手：井上 健 <inoue@other.example>（はじめて）')
+  await expect(card).toHaveAttribute('data-state', 'draft')
+  expectNoPageErrors(state)
+})
+
+test('time behind another window or a dialog is not time read, and a press there sends nothing', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card')
+  const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  const send = card.getByRole('button', { name: 'この内容で送る' })
+  const front = (yes: boolean) => page.evaluate(v => { document.hasFocus = () => v }, yes)
+  const cover = (yes: boolean) => page.evaluate(v => {
+    document.getElementById('cover')?.remove()
+    if (v) document.body.insertAdjacentHTML('beforeend', '<div id="cover" style="position:fixed;inset:0;z-index:9999"></div>')
+  }, yes)
+  await front(false)
+  await send.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await page.waitForTimeout(1500)
+  await expect(send).toHaveAttribute('aria-disabled', 'true')
+  await cover(true)
+  await front(true)
+  await page.waitForTimeout(1500)
+  await expect(send).toHaveAttribute('aria-disabled', 'true')
+  await cover(false)
+  await expect(send).not.toHaveAttribute('aria-disabled')
+  // Read, then covered or behind another window at the press.
+  for (const hide of [() => cover(true), () => front(false)]) {
+    await hide()
+    await send.dispatchEvent('click', { detail: 1 })
+    await expect(card.getByRole('status')).toContainText('まだ送っていません')
+    await expect(page.getByLabel('受け取った印')).toHaveCount(0)
+    await cover(false)
+    await front(true)
+  }
+  await send.click()
+  await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+  expectNoPageErrors(state)
+})
+
+test('a text that grows inside its box (a mark filled in) is measured again', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { long: '1' })
+  const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  const body = card.getByLabel('本文')
+  await body.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(card).toContainText('本文はここまでです。')
+  // The box is at its full height already: only its text gets longer.
+  await body.evaluate(el => { (el.firstElementChild as HTMLElement).style.minHeight = '3000px' })
+  await expect(card).toContainText('本文にはまだ続きがあります。')
+  expectNoPageErrors(state)
+})
