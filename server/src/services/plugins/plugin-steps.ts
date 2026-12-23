@@ -331,7 +331,8 @@ export function createPluginStepService(deps: PluginStepDeps) {
     /**
      * What a business plugin's step made for a record, for that plugin's screen (係 C3, `records.made_files`): the files
      * linked from the newest open やること carrying a preparation that **the member's run of this plugin's step on this
-     * record** made (the task's first ledger entry's run, as `continuationOf` reads it) — only links into `.personal/` that the
+     * record** made — an automatic run, or their own consultation bound to the step (a start from the plugin's screen, which has
+     * no run); the task's first ledger entry says which — only links into `.personal/` that the
      * member made (their own, on their PC). Another plugin's, another member's, or a link outside `.personal/`: never.
      * `pluginId` null: any business plugin's step (the member's own consultation asks, not a plugin's screen).
      */
@@ -348,8 +349,11 @@ export function createPluginStepService(deps: PluginStepDeps) {
         // The member's own run only: a colleague's newer preparation does not hide the member's (review).
         const first = handle.records.ledger(taskId)[0]
         const run = first?.runId && first.actorId === member.userId ? handle.aiRuns.byId(first.runId) : null
-        const bound = run ? parsePluginRunStep(run.step) : null
-        if (!run || !bound || (pluginId !== null && bound.pluginId !== pluginId) || run.subject.kind !== 'record' || run.subject.id !== recordId) continue
+        const ofRun = run?.subject.kind === 'record' ? { recordId: run.subject.id, pluginId: parsePluginRunStep(run.step)?.pluginId } : null
+        const ofConsultation = first && !first.runId && first.conversationId && first.actorId === member.userId
+          ? handle.pluginSteps.consultationStep(member.userId, first.conversationId) : null
+        const bound = ofRun ?? ofConsultation
+        if (!bound?.pluginId || bound.recordId !== recordId || (pluginId !== null && bound.pluginId !== pluginId)) continue
         found.push({ taskId, at: task.row.updatedAt })
       }
       found.sort((a, b) => b.at.localeCompare(a.at))

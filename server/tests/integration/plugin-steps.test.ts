@@ -758,6 +758,30 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     expect(await files(owner)).toEqual([])
   })
 
+  it('what the person\'s own start from the plugin\'s screen made (a consultation bound to the step) is listed for that screen too; an unbound consultation\'s is not', async () => {
+    const deal = recordOf('1000000001')
+    const file = '営業部/.personal/提案書/画面から/提案書.md'
+    const makeIn = async (conversationId: string) => {
+      const made = await services.recordEngine.createByAi(member, { kind: 'ai' as const, source: 'claude-code', conversationId, runId: null }, {
+        type: 'task', title: '提案を用意する：画面から', folder: '営業部', fields: { assignee: member.userId, prep_summary: '・金額を確かめてください' }, links: { bundle: deal, files: [file] },
+      })
+      expect(made, JSON.stringify(made)).toMatchObject({ ok: true })
+      return made.value.record.id as string
+    }
+    await makeIn('conv-screen-unbound')
+    // Bound to the step for another deal: not this deal's.
+    companyData.forCompany(CO).pluginSteps.bindConsultation({ userId: member.userId, conversationId: 'conv-screen-elsewhere', recordId: recordOf('1000000002'), pluginId: 'sample-sales', step: 'propose', at: ts() })
+    await makeIn('conv-screen-elsewhere')
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toBeNull()
+    expect((await services.pluginSteps.startPerson(member, deal, 'sample-sales', 'propose')).ok).toBe(true)
+    expect(services.pluginSteps.bindConsultation(member, { conversationId: 'conv-screen-start', recordId: deal, pluginId: 'sample-sales', step: 'propose' })).toMatchObject({ ok: true })
+    const taskId = await makeIn('conv-screen-start')
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toEqual({ taskId, files: [{ path: file }] })
+    expect(services.pluginSteps.madeFiles(member, deal, null)).toEqual({ taskId, files: [{ path: file }] })
+    expect(services.pluginSteps.madeFiles(owner, deal, 'sample-sales')).toBeNull()
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-flow')).toBeNull()
+  })
+
   it('「続きをする」 only where an automatic run prepared something: on the deal and on its やること, never for a consultation\'s', async () => {
     const deal = recordOf('1000000001')
     const continuationOn = (who: Json, id: string) => services.pluginSteps.stepsOn(who, id).value?.continuation ?? null
