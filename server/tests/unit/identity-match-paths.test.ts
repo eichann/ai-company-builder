@@ -42,7 +42,7 @@ const PATHS: Record<string, { automatic: boolean; why: string }> = {
   'server/src/services/plugins/plugin-steps.ts\tturns': { automatic: false, why: "「あなたの番」 of a plugin's steps: assignee / next_actor only" },
   'server/src/services/records.ts\taiTurn': { automatic: false, why: "the AI's turn: assignee / next_actor only" },
   'server/src/services/insights.ts\tbyState': { automatic: false, why: "気づき's readers: the member's own id in assignee / next_actor only (callers pass those names)" },
-  'server/src/services/minutes.ts\tbundleCandidates': { automatic: true, why: "a meeting's まとまり suggestions by the attendees' domains reach only marked 相手 types (autoMatchAllowed, the address the marked side)" },
+  'server/src/services/minutes.ts\tlikelyBundles': { automatic: true, why: "a meeting's まとまり suggestions by the attendees' domains reach only marked 相手 types (autoMatchAllowed, the address the marked side)" },
 }
 
 /** A property's name as written (`name`, `'name'`, `"name"`), or null when computed. */

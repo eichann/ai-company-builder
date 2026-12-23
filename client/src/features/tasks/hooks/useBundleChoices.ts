@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import type { BundleChoice, BundleChoicesResult } from '../../../../shared/tasks'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
-import { getBundleChoices } from '../api'
+import { getBundleChoices, getLikelyBundles } from '../api'
 
 const FAILED: BundleChoicesResult = { success: false, offline: true, error: '表示できませんでした。' }
 const SEARCH_DELAY_MS = 250
@@ -16,6 +16,14 @@ export function useBundleChoices(companyId: string, enabled = true): BundleChoic
     void getBundleChoices(companyId).then(r => setResult(r ?? FAILED), () => setResult(FAILED))
   }, enabled)
   return result
+}
+
+/** The まとまり likely for this meeting, read once when the chooser opens (null while loading; none when they cannot be read). */
+export function useLikelyBundles(companyId: string, meetingId: string): BundleChoice[] | null {
+  const [likely, setLikely] = useState<BundleChoice[] | null>(null)
+  const once = useCallback((listener: (id: string) => void) => { listener(meetingId) }, [meetingId])
+  useIpcEvent(once, id => { void getLikelyBundles(companyId, id).then(setLikely, () => setLikely([])) })
+  return likely
 }
 
 /**

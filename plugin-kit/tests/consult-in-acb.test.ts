@@ -53,7 +53,7 @@ test('画面が ACB に渡すのは、読める記録と、画面に渡してい
 test('画面が読めるのは相談の道具の結果だけ。問いと答えの文は ACB の側にしか無い', async () => {
   const { call, channel } = setup()
   channel.emit({ kind: 'consult_asked', consultId: 'c1', text: '秘密の問い' }, 'u-hoshino')
-  channel.emit({ kind: 'consult_show', consultId: 'c1', shape: 'guest_cards', data: [{ name: '見本 三郎' }] }, 'u-hoshino')
+  channel.emit({ kind: 'consult_show', consultId: 'c1', shape: 'acb_marks', data: { recordId: 'episode-000001', fields: ['topic'], mark: 'look' } }, 'u-hoshino')
   channel.emit({ kind: 'consult_changed', consultId: 'c1', recordIds: ['episode-000001'] }, 'u-hoshino')
   channel.emit({ kind: 'consult_answered', consultId: 'c1', text: '秘密の答え' }, 'u-hoshino')
   assert.deepEqual(runEventsProblems(channel.all()), [])
@@ -72,7 +72,7 @@ test('相談の道具の結果は、頼んだ人の、いま開いている画�
   const { call, channel, bridge } = setup()
   const kinds = async () => { const r = await call('consult.events', { after: 0, version: 2 }); assert.ok(r.ok); return (r.data as { events: Array<{ kind: string }> }).events.map(e => e.kind) }
   channel.emit({ kind: 'consult_asked', consultId: 'c1', text: '?' }, 'u-hoshino')
-  channel.emit({ kind: 'consult_show', consultId: 'c1', shape: 'guest_cards', data: [] }, 'u-hoshino')
+  channel.emit({ kind: 'consult_show', consultId: 'c1', shape: 'acb_marks', data: { recordId: 'episode-000001', fields: ['topic'], mark: 'check' } }, 'u-hoshino')
   // A record that is not there for this person is not named to the screen.
   channel.emit({ kind: 'consult_changed', consultId: 'c1', recordIds: ['episode-999999'] }, 'u-hoshino')
   assert.deepEqual(await kinds(), ['consult_show'])
@@ -82,6 +82,19 @@ test('相談の道具の結果は、頼んだ人の、いま開いている画�
   channel.openScreen()
   assert.deepEqual(await kinds(), [])
   assert.equal(channel.context, null)
+})
+
+test('相談の AI が画面に出せるのは、アプリと同じ形（acb_marks：記録・欄・印の種類）の印だけ。ほかの形はこの橋でも作れない', async () => {
+  const { call, channel } = setup()
+  channel.emit({ kind: 'consult_asked', consultId: 'c1', text: '?' }, 'u-hoshino')
+  // A plugin's own shape, or a mark with text, never reaches a screen in the app (client/shared/screen-events.ts).
+  assert.throws(() => channel.emit({ kind: 'consult_show', consultId: 'c1', shape: 'mark', data: { recordId: 'episode-000001', field: 'topic', note: '見て' } }, 'u-hoshino'), /acb_marks/)
+  assert.throws(() => channel.emit({ kind: 'consult_show', consultId: 'c1', shape: 'acb_marks', data: { recordId: 'episode-000001', fields: ['topic'], mark: 'look', note: '見て' } }, 'u-hoshino'), /acb_marks/)
+  channel.emit({ kind: 'consult_show', consultId: 'c1', shape: 'acb_marks', data: { recordId: 'episode-000001', fields: ['topic', 'angle'], mark: 'changed' } }, 'u-hoshino')
+  const r = await call('consult.events', { after: 0, version: 2 })
+  assert.ok(r.ok)
+  assert.deepEqual((r.data as { events: Array<{ kind: string; shape?: string; data?: unknown }> }).events.map(e => [e.kind, e.shape, e.data]),
+    [['consult_show', 'acb_marks', { recordId: 'episode-000001', fields: ['topic', 'angle'], mark: 'changed' }]])
 })
 
 test('相談の AI は手順の実行ではない: 相談から呼べる操作（via に screen）だけを使える', async () => {

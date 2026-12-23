@@ -89,6 +89,8 @@ describe('watch generations are additive', () => {
       plugin_operations: [', open_on TEXT'],
       // inbox.md "A meeting time settled by her reply": who wrote each mail that came in (a digest).
       inbox_messages: [', from_digest TEXT'],
+      // 「ブラウザの添付」 D2: whether a put's file came from a private folder (NULL = not known).
+      google_drive_puts: [', private_source INTEGER'],
     }
     const withoutLater = (o: { name: string; sql: string | null }) => (LATER_COLUMNS[o.name] && o.sql ? LATER_COLUMNS[o.name].reduce((s, c) => s.replace(c, ''), o.sql) : o.sql)
     const changed = once.filter(o => before.some(b => b.name === o.name) && !before.some(b => b.name === o.name && b.sql === withoutLater(o)))

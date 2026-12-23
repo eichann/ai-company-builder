@@ -234,7 +234,8 @@ const LATER_COLUMNS: Record<string, string[]> = {
   // records.md "Audiences": a type's own audience and the plugin that stored it.
   record_types: ['plugin_id TEXT', 'audience TEXT'],
   // google-drive.md "Overwriting": the file a put gave a new revision; "A Google document's own changes": its baseline.
-  google_drive_puts: ['updated_file_id TEXT', 'doc_fingerprint TEXT', 'doc_revision TEXT', 'doc_revision_at TEXT', 'doc_baseline_at TEXT'],
+  // 「ブラウザの添付」 D2: whether a put's file came from a private folder (NULL = an earlier receipt, not known).
+  google_drive_puts: ['updated_file_id TEXT', 'doc_fingerprint TEXT', 'doc_revision TEXT', 'doc_revision_at TEXT', 'doc_baseline_at TEXT', 'private_source INTEGER'],
   // records.md "Delivery order": each row's delivery number and origin mark; "The AI at the member's request": who asked.
   record_ledger: ['delivery_seq INTEGER', 'origin TEXT', 'asked_by TEXT'],
   // records.md "The AI at the member's request": a member's turn's mark and its count.

@@ -88,7 +88,7 @@ export interface PackageSheet {
 }
 /** One records are copied for now, in the company's words. */
 export interface DeclaredSheet extends PackageSheet {
-  /** The same type with the company's own choices and their words in force now: what a cell says. */
+  /** The same type with the choices' words in force in the company now: what a cell says. */
   words: TypeDefinition
 }
 
@@ -125,6 +125,8 @@ export const SHEET_RESUME_AFTER_MS = 2 * 60_000
 export const SHEET_SETTLE_AFTER_MS = 10 * 60_000
 /** Lost answers read per sweep to find those due (the ones waiting an hour after a try are passed over). */
 const SHEET_SETTLE_LOOKED = 500
+/** Names tried for ACB's own tab, one after the other, when the file already uses them. */
+const SHEET_TAB_NAMES_TRIED = 10
 /** The causes of a control record that only empties a row (the sweep's, an admin's press): never a copy of values. */
 const EMPTYING: ReadonlySet<string> = new Set(['sweep', 'admin-empty'])
 /** Open copies whose cells may have reached the file (a lost answer, or cut off mid-send): settled by reading back, not overwritten. */
@@ -352,7 +354,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     if (clearing) return clearRow(at[0] ?? null)
 
     const want = rowNow()
-    if (!want) return refuse('not-readable')
+    // No row: the record is gone, or the plugin was turned off while the tab was read.
+    if (!want) return refuse(declaredNow() ? 'not-readable' : 'plugin-off')
     // Only the change it follows: a later one (someone else's, or one seen outside) is not sent with this actor's permission.
     if (version !== null && want.version !== version) return refuse('superseded')
     if (want.cells.some(c => 'text' in c && c.text.length > SHEET_TEXT_MAX)) return refuse('value-too-long')
@@ -488,6 +491,39 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       const upToDate = !!says && says.reason !== 'cleared' && says.written === cellsNow && (settled[0].recordVersion ?? -1) >= record.version
       const status: SheetCopyStatus = (open && STILL_OPEN[open.state]) ?? (upToDate ? 'copied' : 'behind')
       return [{ label: d.sheet.label, status }]
+    })
+  }
+
+  /**
+   * The labels of the plugin's approved spreadsheets that hold the record's `version`: a settled copy (written, or found
+   * already right) of that version, with no emptied row after it, in a sheet that carries one of the changed `fields`. For 「3か所直しました
+   * （顧客の台帳・係数表）」: a sheet whose copy is still on its way, failed, or behind is not named (only what is true).
+   * Nothing for a record not every member reads (never copied, by design).
+   */
+  function writtenAt(companyId: string, pluginId: string, recordId: string, version: number, fields: readonly string[], everyoneReadsMemo: Map<string, boolean> = new Map()): string[] {
+    const record = deps.recordNow(companyId, recordId)
+    if (!record) return []
+    // Only a sheet that carries a field this change touched: a copy that found its row already right is no write of it.
+    const sheets = deps.sheetsFor(companyId, record.type).filter(d => d.pluginId === pluginId && d.sheet.fields.some(f => fields.includes(f)))
+    if (sheets.length === 0) return []
+    // One list asks whether every member reads a record once per record and version.
+    const readsKey = `${recordId}\n${record.version}`
+    let everyone = everyoneReadsMemo.get(readsKey)
+    if (everyone === undefined) { everyone = deps.everyoneReads(companyId, recordId); everyoneReadsMemo.set(readsKey, everyone) }
+    if (!everyone) return []
+    const repo = companyData.forCompany(companyId).sheetCopies
+    const copies = repo.copiesOf(recordId, STATUS_COPIES_READ)
+    return sheets.flatMap(d => {
+      const destination = repo.liveDestination(d.pluginId, d.name)
+      if (!destination) return []
+      // Newest first: a settled copy of this very version (a later person's copy is not this change's), and no row
+      // emptying since (a row emptied and shown again does not count by what it held before).
+      for (const c of copies) {
+        if (c.destinationId !== destination.id || !(c.state === 'applied' || c.state === 'unchanged' || c.state === 'checked')) continue
+        if (c.reason === 'cleared') return []
+        if (c.recordVersion === version) return [d.sheet.label]
+      }
+      return []
     })
   }
 
@@ -838,8 +874,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       let tab = await cells.readCells(caller, fileId, tabId, header.length)
       if (!tab.ok) return refuse('unavailable', SHEET_UNREADABLE.error, { code: SHEET_UNREADABLE.code })
       if (tab.rows === null) {
-        const title = before === 0 ? `ACB：${d.sheet.label}` : `ACB：${d.sheet.label}（${before + 1}）`
-        const added = await cells.addTab(caller, fileId, tabId, title.slice(0, 100), stillMine)
+        const titles = Array.from({ length: SHEET_TAB_NAMES_TRIED }, (_, i) => before + i).map(n => (n === 0 ? `ACB：${d.sheet.label}` : `ACB：${d.sheet.label}（${n + 1}）`).slice(0, 100))
+        const added = await cells.addTab(caller, fileId, tabId, titles, stillMine)
         if (!added.ok && !mayHaveLeft(sendOutcomeOf(added))) {
           return refuse(added.kind === 'refused' ? 'conflict' : 'unavailable', SHEET_TAB_NOT_ADDED.error, { code: SHEET_TAB_NOT_ADDED.code })
         }
@@ -906,7 +942,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     return ok({ emptied, left, reason })
   }
 
-  return { copyRecord, follow, sweep, statusOf, sheetsView, checkFile, approve, end, emptyNow }
+  return { copyRecord, follow, sweep, statusOf, writtenAt, sheetsView, checkFile, approve, end, emptyNow }
 }
 
 /** Who asks on the admin's screen (services/access.ts `Member`'s shape: whether they keep the sheets is asked again now). */
