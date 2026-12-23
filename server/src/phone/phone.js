@@ -144,6 +144,10 @@ function workCard(w) {
 /** The approval's whole content, as the app's card shows it: what changes (before → after), or what would be made. */
 function approvalDetail(a) {
   const box = el('div')
+  // The record is not theirs to read now (or gone): said, never an empty card (the desktop card's words).
+  if (a.contentHidden) {
+    box.append(el('div', 'line', (a.recordGone ? '対象の記録が消されたため、中身を出していません。' : '対象の記録を今は読めないため、中身を出していません。') + (a.viewerIsRequester ? '' : '差し戻しはできます。')))
+  }
   for (const c of a.changes || []) box.append(row(c.label, c.beforeShown + ' → ' + c.afterShown))
   if (a.create) {
     box.append(row('作るもの', a.create.title))

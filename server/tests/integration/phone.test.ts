@@ -259,6 +259,17 @@ describe('承認は、本人がスマホのページで押す人の操作で、�
     }
   })
 
+  it('対象の記録を読めないお願いは、空のカードにせず、わけと差し戻せることを言う（記録が消えた時はそう言う）', async () => {
+    for (const [gone, why] of [[{}, '対象の記録を今は読めないため、中身を出していません。'], [{ recordGone: true }, '対象の記録が消されたため、中身を出していません。']] as const) {
+      const hidden = { ...APPROVAL, changes: [], contentHidden: true, ...gone }
+      const { ids } = await runPage(path => (path.endsWith('/approvals/ap-1') ? { approval: hidden } : answers(path)))
+      const card = ids.approvals.children[0]
+      await card.all().find(e => e.tag === 'button' && e.textContent === '中身を見て決める')!.click()
+      expect(card.text()).toContain(`${why}差し戻しはできます。`)
+      expect(card.all().some(e => e.tag === 'button' && e.textContent === '差し戻す')).toBe(true)
+    }
+  })
+
   it('ページは承認や送信を自分の口の操作として持たず、AI の通行証も HTML も使わない', () => {
     expect(PAGE_JS).not.toMatch(/['"]works\.approv|['"]approvals\.approve/)
     expect(PAGE_JS).not.toMatch(/Authorization|acb_rec_|records-ai|Bearer/)

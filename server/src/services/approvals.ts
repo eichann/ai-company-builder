@@ -498,12 +498,21 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
 
   /**
-   * Whether this member is shown the words a plugin operation's request fixed (its values, the title of what it would
-   * add, the quote it rests on): a request about a record, only while they read that record now — the one rule of the
+   * Whether this member is shown the words a plugin operation's request carries (its values, the title of what it would
+   * add, the quote it rests on, the draft reason written with it): a request about a record, only while they read that record now — the one rule of the
    * card and the list, so what is hidden on one is hidden on the other. One that makes a new record is about none.
    */
   const contentShown = (member: Member, handle: CompanyData, payload: PluginApprovalPayload): boolean =>
     !payload.record || readsNow(member, handle, payload.record.id)
+
+  /**
+   * What a card without its content says of why: the record is there and the member does not read it now, or it is gone
+   * (a removed record is none to `byIds`; the fixed content named a real one). Nothing of the record is told either way.
+   */
+  function hiddenMark(handle: CompanyData, recordId: string): Pick<ApprovalView, 'contentHidden' | 'recordGone'> {
+    const there = handle.records.byIds([recordId]).some(r => r.removedAt === null)
+    return { contentHidden: true, ...(there ? {} : { recordGone: true as const }) }
+  }
 
   async function view(viewer: Member, a: Loaded): Promise<ApprovalView | null> {
     const handle = companyData.forCompany(viewer.companyId)
@@ -544,6 +553,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     // awaits above; a request about a record that went private after it was made shows none of them.
     const shows = contentShown(viewer, handle, payload)
     return {
+      ...(!shows && payload.record ? hiddenMark(handle, payload.record.id) : {}),
       id: a.row.id, state: a.state, recordVersion: a.version, pluginId: payload.plugin.id, operation: payload.operation,
       operationLabel: plugin?.manifest.operations[payload.operation]?.label ?? payload.operation,
       systemLabel: plugin?.manifest.label ?? payload.plugin.id,
@@ -558,7 +568,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       },
       precedents: precedents(viewer, handle, a, payload, def),
       materials: materials(viewer, handle, a, payload),
-      proposedReason: str(a.fields.reason),
+      proposedReason: shows ? str(a.fields.reason) : null,
       requestedBy: a.requestedBy, requestedByAi: first?.actorKind === 'ai',
       approver: str(a.fields.assignee), ...ruleView(viewer.companyId, a),
       hash: fp.hash, version: fp.version, createdAt: a.row.createdAt,
@@ -591,6 +601,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     const changes: ApprovalFieldView[] = glance ? glance.order.map(field => ({ ...actionChange(def, byField.get(field)!), mark: glance.marks.get(field) ?? null })) : []
     const values = glance && pending && glance.steady.length > 0 ? recordValues(handle, payload.record.id) : {}
     return {
+      ...(reads ? {} : hiddenMark(handle, payload.record.id)),
       id: a.row.id, state: a.state, recordVersion: a.version, pluginId: payload.plugin.id, operation: payload.action,
       operationLabel: def?.actions[payload.action]?.label ?? a.row.title,
       systemLabel: deps.pluginLabel?.(viewer.companyId, payload.plugin.id) ?? 'ACB',
@@ -599,7 +610,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       basis: { meetingId: null, meetingTitle: null, quote: null },
       precedents: { total: 0, items: [] },
       materials: reads && aboutRow ? [{ kind: 'record', recordId: aboutRow.id, title: aboutRow.title, version: payload.record.version }] : [],
-      proposedReason: str(a.fields.reason),
+      proposedReason: reads ? str(a.fields.reason) : null,
       requestedBy: a.requestedBy, requestedByAi: first?.actorKind === 'ai',
       approver: str(a.fields.assignee), ...ruleView(viewer.companyId, a),
       hash: fp.hash, version: fp.version, createdAt: a.row.createdAt,

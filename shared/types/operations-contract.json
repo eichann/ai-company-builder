@@ -836,6 +836,7 @@
                       "required": ["after", "afterShown", "before", "beforeShown", "changePercent", "field", "label"]
                     }
                   },
+                  "contentHidden": { "type": "boolean", "only": true },
                   "create": {
                     "anyOf": [
                       { "type": "null" },
@@ -1016,6 +1017,7 @@
                       { "type": "string" }
                     ]
                   },
+                  "recordGone": { "type": "boolean", "only": true },
                   "recordId": {
                     "anyOf": [
                       { "type": "null" },
@@ -3489,6 +3491,7 @@
                       "required": ["after", "afterShown", "before", "beforeShown", "changePercent", "field", "label"]
                     }
                   },
+                  "contentHidden": { "type": "boolean", "only": true },
                   "create": {
                     "anyOf": [
                       { "type": "null" },
@@ -3669,6 +3672,7 @@
                       { "type": "string" }
                     ]
                   },
+                  "recordGone": { "type": "boolean", "only": true },
                   "recordId": {
                     "anyOf": [
                       { "type": "null" },

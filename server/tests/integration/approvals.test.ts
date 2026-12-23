@@ -619,13 +619,14 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
     }
   })
 
-  describe('a request to add something to a record (a 商談の記録): its title and quote are shown only to who reads that record now', () => {
+  describe('a request to add something to a record (a 商談の記録): its title, quote and draft reason are shown only to who reads that record now', () => {
     const TITLE = '架空商事との値引きの相談'
     const QUOTE = '三月までに決めたいとのこと'
+    const DRAFT = '相談で決まったため'
     const ask = async (externalId: string) => {
       const deal = recordOf(externalId)
       const r = await services.approvals.request({ companyId: CO, userId: 'ap-member', role: 'member' }, { kind: 'human' }, 'sample-sales', deal, 'log_meeting',
-        { title: TITLE, body: '打ち合わせの中身', at: '2026-12-01T10:00:00+09:00', basis: { meetingId: null, quote: QUOTE } })
+        { title: TITLE, body: '打ち合わせの中身', at: '2026-12-01T10:00:00+09:00', basis: { meetingId: null, quote: QUOTE }, note: DRAFT })
       expect(r.ok, JSON.stringify(r)).toBe(true)
       return { deal, approval: r.value.approval as Json }
     }
@@ -647,13 +648,14 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
     }
     const seesAll = async (user: string, id: string) => {
       const { card, lines } = await roads(user, id)
-      expect([card.create?.title, card.basis.quote], user).toEqual([TITLE, QUOTE])
+      expect([card.create?.title, card.basis.quote, card.proposedReason, card.contentHidden], user).toEqual([TITLE, QUOTE, DRAFT, undefined])
       expect(lines.length, user).toBeGreaterThan(0)
       for (const l of lines) expect(l.summary, user).toContain(TITLE)
     }
     const seesNone = async (user: string, id: string) => {
       const { card, lines, text } = await roads(user, id)
-      expect(card, user).toMatchObject({ recordId: null, recordTitle: null, changes: [], create: null, basis: { quote: null }, viewerMayApprove: true })
+      expect(card, user).toMatchObject({ recordId: null, recordTitle: null, changes: [], create: null, basis: { quote: null }, proposedReason: null, contentHidden: true, viewerMayApprove: true })
+      expect(card.recordGone, user).toBeUndefined()
       // Still in their list — it can be sent back — with what kind of request it is, and no more.
       expect(lines.length, user).toBeGreaterThan(0)
       for (const l of lines) expect(l, user).toMatchObject({ operationLabel: '商談の記録を残す', recordTitle: null, summary: '商談の記録を残す：' })
@@ -700,6 +702,22 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
         }
       })
     }
+
+    it('a record that is gone: its request shows none of its words and says the record is gone, naming nothing of it', async () => {
+      const { deal, approval } = await ask('1000000002')
+      const remove = (at: string | null) => db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(at, CO, deal)
+      const card = async (user: string) => (await person(user, 'GET', `/${approval.id}`)).body.data.approval as Json
+      try {
+        remove(ts())
+        for (const u of ['ap-boss', 'ap-member', 'ap-owner']) {
+          expect(await card(u), u).toMatchObject({ recordId: null, recordTitle: null, changes: [], create: null, basis: { quote: null }, proposedReason: null, contentHidden: true, recordGone: true })
+        }
+        expect((await person('ap-boss', 'GET', '?scope=to-me')).body.data.approvals.find((x: Json) => x.id === approval.id).summary).toBe('商談の記録を残す：')
+      } finally {
+        remove(null)
+        await person('ap-member', 'POST', `/${approval.id}/withdraw`)
+      }
+    })
   })
 })
 

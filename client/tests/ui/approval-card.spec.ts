@@ -146,6 +146,16 @@ test('an OK whose rule was written otherwise since: no reason is told, it cannot
   expectNoPageErrors(state)
 })
 
+test('a request whose record the viewer does not read now says so instead of an empty card, never 「根拠：なし」', async ({ page }) => {
+  for (const [viewer, words] of [['approver', '差し戻しはできます。'], ['requester', '取り下げはできます。']]) {
+    const state = await openPreview(page, 'approval-card', { kind: 'hidden', viewer })
+    const card = page.getByRole('group', { name: '承認のお願い' })
+    await expect(card.getByRole('note')).toHaveText(`対象の記録を今は読めないため、中身を出していません。${words}`)
+    await expect(card).not.toContainText('根拠：なし')
+    expectNoPageErrors(state)
+  }
+})
+
 // What the person saw is what is approved: the card sends the hash of the content it draws. When the server's content
 // changed meanwhile it refuses (CONTENT_CHANGED), the card shows the new content, and only a press on that sends its hash.
 test('content that changed after the card was drawn is shown again before it can be approved; each approve sends the hash of what was on screen', async ({ page }) => {
