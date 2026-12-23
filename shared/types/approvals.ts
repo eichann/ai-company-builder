@@ -245,11 +245,17 @@ export interface SkillShareView {
  */
 export const APPROVAL_KINDS_HEADER = 'X-ACB-Approval-Kinds'
 export const APPROVAL_KIND_SKILL_SHARE = 'skill-share'
+/**
+ * Sent by the phone page (server/src/phone/) on an approve whose card it drew with the OK's reasons (`okRequest.says`)
+ * above the button: that press may give the OK, as an app from `OK_REASONS_APP_VERSION` on. Never sent by a page that
+ * did not draw them (a cached page from before has no such word: refused as before).
+ */
+export const APPROVAL_KIND_OK_REASONS = 'ok-reasons'
 
 /** The kinds an `APPROVAL_KINDS_HEADER` value names (comma separated; unknown ones ignored). */
-export function approvalKindsOf(header: string | undefined | null): { skillShare: boolean } {
+export function approvalKindsOf(header: string | undefined | null): { skillShare: boolean; okReasons: boolean } {
   const kinds = (header ?? '').split(',').map(k => k.trim())
-  return { skillShare: kinds.includes(APPROVAL_KIND_SKILL_SHARE) }
+  return { skillShare: kinds.includes(APPROVAL_KIND_SKILL_SHARE), okReasons: kinds.includes(APPROVAL_KIND_OK_REASONS) }
 }
 
 /** GET …/skill-asks/:approvalId/files: the fixed files, for whoever may approve (to place them). */

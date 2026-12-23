@@ -143,19 +143,39 @@ function workCard(w) {
   return li
 }
 
-/** The approval's whole content, as the app's card shows it: what changes (before → after), or what would be made. */
+// Said on the approve of a card drawn with the OK's reasons above its button (shared/types/approvals.ts `ok-reasons`).
+const OK_REASONS_SHOWN = { 'X-ACB-Approval-Kinds': 'ok-reasons' }
+
+/**
+ * The approval's whole content, as the app's card shows it: what changes (before → after), what stays (a field a rule
+ * speaks of), why an OK is needed (the rules' own words), or what would be made. `reasons`: how many of the OK's reasons
+ * were drawn into the box (only these let the press give the OK).
+ */
 function approvalDetail(a) {
   const box = el('div')
+  let reasons = 0
   // The record is not theirs to read now (or gone): said, never an empty card (the desktop card's words).
   if (a.contentHidden) {
     box.append(el('div', 'line', (a.recordGone ? '対象の記録が消されたため、中身を出していません。' : '対象の記録を今は読めないため、中身を出していません。') + (a.viewerIsRequester ? '' : '差し戻しはできます。')))
   }
   for (const c of a.changes || []) box.append(row(c.label, c.beforeShown + ' → ' + c.afterShown))
+  const glance = a.glance || null
+  for (const x of (glance && glance.steady) || []) box.append(row(x.label, x.shown + '（変わりません）'))
+  const says = a.okRequest && Array.isArray(a.okRequest.says) ? a.okRequest.says.filter((t) => typeof t === 'string' && t) : []
+  if (says.length > 0) {
+    const why = el('div', 'reasons')
+    why.append(el('div', 'label', 'OK が要る理由'))
+    const list = el('ul')
+    for (const t of says) list.append(el('li', '', t))
+    why.append(list)
+    box.append(why)
+    reasons = list.childElementCount
+  }
   if (a.create) {
     box.append(row('作るもの', a.create.title))
     for (const f of a.create.fields || []) box.append(row(f.label, f.shown))
   }
-  return box
+  return { box, reasons }
 }
 
 function approvalCard(item) {
@@ -179,9 +199,15 @@ function approvalCard(item) {
     reason.maxLength = 500
     reason.setAttribute('aria-label', '理由（承認・差し戻しのどちらにも必要です）')
     reason.placeholder = '理由（必要です）'
+    const detail = approvalDetail(a)
+    // An OK request (`okRequest`): approved here only with its reasons drawn above the button, and only while the rules are
+    // the ones it was asked under; else no ［承認する］, and where to do it instead (sending back stays).
+    const needsOk = !!a.okRequest
+    const rulesChanged = !!(a.glance && a.glance.rulesChanged)
+    const okShown = needsOk && detail.reasons > 0 && !rulesChanged
     const actions = el('div', 'actions')
-    actions.append(button('承認する', 'primary', async () => {
-      const r = await api(companyPath() + '/approvals/' + encodeURIComponent(a.id) + '/approve', { method: 'POST', body: JSON.stringify({ hash: a.hash, reason: reason.value }) })
+    if (!needsOk || okShown) actions.append(button('承認する', 'primary', async () => {
+      const r = await api(companyPath() + '/approvals/' + encodeURIComponent(a.id) + '/approve', { method: 'POST', body: JSON.stringify({ hash: a.hash, reason: reason.value }), ...(okShown ? { headers: OK_REASONS_SHOWN } : {}) })
       if (!r.ok) { notice(r.error); return }
       const state = r.data && r.data.approval ? r.data.approval.state : null
       notice(state === 'approved' ? '承認しました。' : '承認しましたが、うまく反映されませんでした。PCのアプリで状態を確かめてください。')
@@ -195,10 +221,14 @@ function approvalCard(item) {
     }))
     // A create with similar records already there: the app's 「これと同じ…です（作らない）」 choice is needed first.
     if (a.similar && a.similar.items && a.similar.items.length > 0) {
-      li.append(approvalDetail(a), el('div', 'line', '似た' + a.similar.typeLabel + 'がすでにあります。同じものでないか、PCのアプリで確かめてから決めてください。'))
+      li.append(detail.box, el('div', 'line', '似た' + a.similar.typeLabel + 'がすでにあります。同じものでないか、PCのアプリで確かめてから決めてください。'))
       return
     }
-    li.append(approvalDetail(a), reason, actions)
+    li.append(detail.box)
+    // The app card's words (client approvalCard.ts `rulesChangedText`): the request can no longer be approved.
+    if (needsOk && rulesChanged) li.append(el('div', 'line', a.viewerIsRequester ? 'お願いの後で決まりが書き換わりました。このお願いはもう承認されません。取り下げて、もう一度お願いしてください。' : 'お願いの後で決まりが書き換わりました。このお願いはもう承認できません。お願いした人に、もう一度お願いしてもらってください。'))
+    else if (needsOk && !okShown) li.append(el('div', 'line', 'OK が要る理由をここに出せないため、スマホでは承認できません。PC の ACB アプリで確かめてください。'))
+    li.append(reason, actions)
   })
   bar.append(open)
   li.append(bar)

@@ -67,11 +67,12 @@ let kekDir: string, shelfDir: string
 const owner = { companyId: CO, userId: 'ro-owner', role: 'owner' }
 const m = (userId: string) => ({ companyId: CO, userId, role: 'member' })
 
-async function call(opts: { user?: string; token?: string; method: string; path: string; body?: unknown; app?: string | null }) {
+async function call(opts: { user?: string; token?: string; method: string; path: string; body?: unknown; app?: string | null; kinds?: string }) {
   currentUser.id = opts.user ?? null
   // The app's version (0.9.0 shows an OK's reasons on its card: only its press gives one); `app: null` sends none.
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(opts.app === null ? {} : { 'X-ACB-Client-Version': opts.app ?? '0.9.0' }) }
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`
+  if (opts.kinds) headers['X-ACB-Approval-Kinds'] = opts.kinds
   const res: Response = await app.request(opts.path, { method: opts.method, headers, ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}) })
   return { status: res.status, body: await res.json().catch(() => null) as Json }
 }
@@ -408,6 +409,12 @@ describe('a plugin request keeps the ok_by rules it was asked under: any other s
       expect(await fromOldApp('0.8.14')).toMatchObject({ status: 409, body: { code: 'OK_NEEDS_APP' } })
       expect(await fromOldApp(null)).toMatchObject({ status: 409, body: { code: 'OK_NEEDS_APP' } })
       expect(amountOf('1000000002')).not.toBe('1435000')
+      // The phone page (no app version) gives the OK only when it says it drew the reasons above its button.
+      const fromPhone = (kinds?: string) => call({ user: 'ro-lead', method: 'POST', path: `/api/companies/${CO}/approvals/${e.id}/approve`, body: { hash: e.hash, reason: '確認しました' }, app: null, ...(kinds ? { kinds } : {}) })
+      expect(await fromPhone('skill-share')).toMatchObject({ status: 409, body: { code: 'OK_NEEDS_APP' } })
+      expect(amountOf('1000000002')).not.toBe('1435000')
+      expect((await fromPhone('ok-reasons')).status).toBe(200)
+      expect(amountOf('1000000002')).toBe('1435000')
       // The rules as asked: the holder's press is the OK, and it is sent.
       const d = await aiAsksAmount('1000000002', 1440000)
       expect((await approve('ro-lead', d)).status).toBe(200)

@@ -167,15 +167,15 @@ class FakeEl {
 async function runPage(answers: (path: string, body: Json) => Json) {
   const ids: Record<string, FakeEl> = {}
   for (const id of ['notice', 'company', 'ask', 'reload', 'works', 'checks', 'approvals', 'words', 'done-when', 'due', 'ask-start', 'ask-submit']) ids[id] = new FakeEl('x', id)
-  const calls: Array<{ path: string; method: string; body: Json; credentials: string }> = []
+  const calls: Array<{ path: string; method: string; body: Json; credentials: string; headers: Record<string, string> }> = []
   const document = { getElementById: (id: string) => ids[id], createElement: (t: string) => new FakeEl(t), createTextNode: (t: string) => Object.assign(new FakeEl('#text'), { textContent: t }) }
   const window = {
     crypto: { getRandomValues: (a: Uint8Array) => a },
     location: { href: '' },
     confirm: () => true,
-    fetch: async (path: string, init: { method?: string; body?: string; credentials: string }) => {
+    fetch: async (path: string, init: { method?: string; body?: string; credentials: string; headers?: Record<string, string> }) => {
       const body = init.body ? JSON.parse(init.body) : null
-      calls.push({ path, method: init.method ?? 'GET', body, credentials: init.credentials })
+      calls.push({ path, method: init.method ?? 'GET', body, credentials: init.credentials, headers: init.headers ?? {} })
       const answer = answers(path, body)
       // An answer `{ refused: {...} }` is the server's refusal body.
       if (answer && typeof answer === 'object' && 'refused' in answer) return { status: 409, ok: false, json: async () => ({ success: false, ...answer.refused }) }
@@ -247,6 +247,8 @@ describe('承認は、本人がスマホのページで押す人の操作で、�
     const approve = calls.find(c => c.path.endsWith('/approve'))!
     expect(approve).toMatchObject({ path: `/api/companies/${CO}/approvals/ap-1/approve`, method: 'POST', credentials: 'same-origin', body: { hash: 'sha256:abc', reason: '予算の範囲内のため' } })
     expect(ids.notice.textContent).toBe('承認しました。')
+    // No OK asked: the press says nothing of reasons shown.
+    expect(approve.headers['X-ACB-Approval-Kinds']).toBeUndefined()
     // Nothing else the page calls approves or names a token: only the session's own routes.
     expect(calls.every(c => c.credentials === 'same-origin')).toBe(true)
     expect(calls.filter(c => /approve|send-back/.test(c.path))).toHaveLength(1)
@@ -270,6 +272,50 @@ describe('承認は、本人がスマホのページで押す人の操作で、�
       await card.all().find(e => e.tag === 'button' && e.textContent === '中身を見て決める')!.click()
       expect(card.text()).toContain(`${why}差し戻しはできます。`)
       expect(card.all().some(e => e.tag === 'button' && e.textContent === '差し戻す')).toBe(true)
+    }
+  })
+
+  /** An OK request's card (`okRequest`), as the server answers it to an approver who reads the record. */
+  const OK_CARD = {
+    ...APPROVAL, okRequest: { says: ['金額の変更には責任者の OK が要ります'] },
+    glance: { reasons: ['金額の変更には責任者の OK が要ります'], rulesChanged: false, steady: [{ field: 'stage', label: '段階', shown: '提案' }] },
+  }
+  const openOk = async (card: Json) => {
+    const page = await runPage(path => (path.endsWith('/approvals/ap-1') ? { approval: card } : answers(path)))
+    const li = page.ids.approvals.children[0]
+    await li.all().find(e => e.tag === 'button' && e.textContent === '中身を見て決める')!.click()
+    return { ...page, li, approveButton: () => li.all().find(e => e.tag === 'button' && e.textContent === '承認する') }
+  }
+
+  it('OK が要るお願いは、アプリのカードと同じ理由（決まりの言葉）と変わる前後をボタンの上に出し、出した時だけ「理由を見せた」と言って承認する', async () => {
+    const { li, calls, approveButton, ids } = await openOk(OK_CARD)
+    const text = li.text()
+    expect(text).toContain('金額：120万円 → 150万円')
+    expect(text).toContain('段階：提案（変わりません）')
+    expect(text).toContain('OK が要る理由金額の変更には責任者の OK が要ります')
+    // The reasons come before the button.
+    const all = li.all()
+    expect(all.findIndex(e => e.textContent === '金額の変更には責任者の OK が要ります')).toBeLessThan(all.indexOf(approveButton()!))
+    li.all().find(e => e.tag === 'textarea')!.value = '予算の範囲内のため'
+    await approveButton()!.click()
+    const approve = calls.find(c => c.path.endsWith('/approve'))!
+    expect(approve).toMatchObject({ body: { hash: 'sha256:abc', reason: '予算の範囲内のため' }, headers: { 'X-ACB-Approval-Kinds': 'ok-reasons' } })
+    expect(ids.notice.textContent).toBe('承認しました。')
+  })
+
+  it('OK が要るのに理由を出せないお願い（記録を読めない・理由が空）や、決まりが書き換わったお願いには［承認する］を出さず、どこで決めるかを1行で言う（差し戻しはできる）', async () => {
+    const cases: Array<[Json, string]> = [
+      [{ ...OK_CARD, changes: [], contentHidden: true, okRequest: { says: [] }, glance: { reasons: [], rulesChanged: false, steady: [] } }, 'OK が要る理由をここに出せないため、スマホでは承認できません。PC の ACB アプリで確かめてください。'],
+      [{ ...OK_CARD, okRequest: { says: [] }, glance: null }, 'OK が要る理由をここに出せないため、スマホでは承認できません。PC の ACB アプリで確かめてください。'],
+      [{ ...OK_CARD, okRequest: { says: [] }, glance: { reasons: [], rulesChanged: true, steady: [] } }, 'お願いの後で決まりが書き換わりました。このお願いはもう承認できません。お願いした人に、もう一度お願いしてもらってください。'],
+    ]
+    for (const [card, line] of cases) {
+      const { li, calls, approveButton } = await openOk(card)
+      expect(approveButton()).toBeUndefined()
+      expect(li.text()).toContain(line)
+      expect(li.text()).not.toContain('OK が要る理由金額')
+      expect(li.all().some(e => e.tag === 'button' && e.textContent === '差し戻す')).toBe(true)
+      expect(calls.some(c => c.path.endsWith('/approve'))).toBe(false)
     }
   })
 
