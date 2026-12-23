@@ -1,11 +1,12 @@
 import { PuzzlePiece } from '@phosphor-icons/react'
 import { useCallback, useRef, useState } from 'react'
-import type { BridgeUiOpenInApp, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, NOT_PRESSED_TEXT, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
 import { PLUGIN_NEEDS_APP_TEXT, PLUGIN_PART_MISSING_TEXT } from '../../../../shared/plugin-screens'
 import { pluginFrameUrl, type BridgeFrameContext, type PluginPackageRef } from '../../../../shared/plugin-bridge'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { callPluginBridge, openPluginOutside, type PluginBridgePort } from '../api'
 import { confirmSheetAnswer, openConfirmSheet } from '../confirm-sheet'
+import { pressedAndSeen } from '../pressed'
 import { createBridgeHost, type BridgeHost, type DemoStandIns, type MissingOp } from '../bridge-host'
 import { screenEventsAfter, screenGone, screenSaid } from '../../../shared/lib/screenContext'
 import { runCommand } from '../../../shared/commands/commands'
@@ -82,6 +83,8 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
         },
         open: target => latest.current.onOpen(target),
         openOutside: recordId => {
+          // Only on a person's press on a screen they see: never on the screen's load, a timer, or from a hidden tab.
+          if (!pressedAndSeen(node)) return Promise.resolve<PluginBridgeAnswer>({ ok: false, error: { code: BRIDGE_ERROR.notPressed, message: NOT_PRESSED_TEXT } })
           const now = latest.current
           return openPluginOutside(now.companyId, now.plugin, recordId, now.port)
         },

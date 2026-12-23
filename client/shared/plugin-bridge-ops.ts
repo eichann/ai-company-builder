@@ -126,7 +126,14 @@ export const BRIDGE_ERROR = {
   notAvailable: 'NOT_AVAILABLE',
   offline: 'OFFLINE',
   failed: 'FAILED',
+  /** Something only a person starts was asked with nobody pressing, or from a screen not seen (pressed.ts `pressedAndSeen`). */
+  notPressed: 'NOT_PRESSED',
 } as const
+
+/** The fixed words of `NOT_PRESSED`: the screen may show them as they are (nothing of the screen's rides on them). */
+export const NOT_PRESSED_TEXT = 'ボタンを押したときだけできます。もう一度押してください。'
+/** The fixed words where this app (or the demo page) cannot open a record's outside page. */
+export const OUTSIDE_NOT_HERE_TEXT = 'この画面からは、つなぎ先の画面を開けません。'
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
 

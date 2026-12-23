@@ -17,7 +17,7 @@
  *   (`onMissing`), so the person reads that an update is needed.
  * - At most `maxInFlight` calls at once (`BUSY` beyond).
  */
-import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
+import { BRIDGE_ERROR, BRIDGE_LOCAL_OPS, isAppOp, OUTSIDE_NOT_HERE_TEXT, type BridgeConsultOpenArgs, type BridgeOpenMailArgs, type BridgeScreenContext, type BridgeUiOpenArgs, type BridgeUiOpenInApp, type PluginBridgeAnswer } from '../../../shared/plugin-bridge-ops'
 import { bridgeHello, parseBridgeMessage, type BridgeCallId, type BridgeFrameContext, type BridgeReply } from '../../../shared/plugin-bridge'
 
 /** What the host needs of the frame's window: only `postMessage`. */
@@ -125,7 +125,7 @@ export function createBridgeHost(deps: BridgeHostDeps & { now?: () => number }) 
 
   function openOn(target: BridgeUiOpenArgs): PluginBridgeAnswer | Promise<PluginBridgeAnswer> {
     if (target.target !== 'outside') return deps.open(target)
-    return deps.openOutside ? deps.openOutside(target.recordId) : { ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: 'この画面からは、つなぎ先の画面を開けません。' } }
+    return deps.openOutside ? deps.openOutside(target.recordId) : { ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: OUTSIDE_NOT_HERE_TEXT } }
   }
 
   function openMail(target: BridgeOpenMailArgs): PluginBridgeAnswer {

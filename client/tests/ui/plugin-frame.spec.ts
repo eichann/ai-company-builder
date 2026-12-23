@@ -4,6 +4,7 @@
 // same-origin, the sandbox makes it a stranger.
 import { test, expect, type Frame, type Page } from '@playwright/test'
 import { pluginFrameCsp } from '../../shared/plugin-bridge'
+import { NOT_PRESSED_TEXT } from '../../shared/plugin-bridge-ops'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const BASE_PATH = '/__plugin/planning/0.1.0/ui/'
@@ -20,6 +21,17 @@ window.addEventListener('message', event => {
   window.__port.onmessage = e => window.__answers.push(e.data)
 })`],
   'app.css': ['text/css', 'p { color: rgb(1, 2, 3); }'],
+  // A screen with ［外で開く］ that also asks on its own load, with nobody pressing.
+  'press.html': ['text/html; charset=utf-8', '<!doctype html><html><head><script src="./press.js"></script></head><body><p id="t">番組の画面</p><button id="open" type="button">外で開く</button></body></html>'],
+  'press.js': ['text/javascript', `window.__answers = []
+window.addEventListener('message', event => {
+  const port = event.ports[0]
+  if (!port) return
+  port.onmessage = e => window.__answers.push(e.data)
+  window.__open = id => port.postMessage({ id, op: 'ui.open', args: { target: 'outside', recordId: 'program_plan-abc123' } })
+  window.__open(1)
+  document.getElementById('open').onclick = () => window.__open(2)
+})`],
 }
 
 async function servePlugin(page: Page) {
@@ -122,4 +134,34 @@ test('the port is handed once; only calls on it reach main, the window\'s messag
   const reloaded = page.frames().find(f => f.url().includes(BASE_PATH))!
   await page.waitForTimeout(200)
   expect(await reloaded.evaluate(() => (window as unknown as { __ports: number }).__ports)).toBe(0)
+})
+
+test('a screen opens the browser only on a press inside it while it is seen: not on its own load, not once hidden', async ({ page }) => {
+  const network = await servePlugin(page)
+  const state = await openPreview(page, 'plugin-frame', { entry: 'press.html' })
+  const inFrame = page.frameLocator('iframe[title="番組"]')
+  await expect(inFrame.locator('#t')).toHaveText('番組の画面')
+  const frame = page.frames().find(f => f.url().includes(`${BASE_PATH}press.html`))!
+  type Answer = { id: number }
+  const answers = () => frame.evaluate(() => (window as unknown as { __answers: Answer[] }).__answers)
+  const received = page.getByRole('list', { name: '本体が受け取ったもの' })
+  const refused = (id: number) => ({ id, ok: false, error: { code: 'NOT_PRESSED', message: NOT_PRESSED_TEXT } })
+
+  // On the screen's own load nobody pressed: refused with the fixed words, nothing reached main.
+  await expect.poll(answers).toEqual([refused(1)])
+  // A real press inside the sandboxed frame counts in the app's window (activation reaches the parent): main is asked.
+  await inFrame.getByRole('button', { name: '外で開く' }).click()
+  await expect(received.getByRole('listitem')).toHaveText(['outside co-preview planning@0.1.0 program_plan-abc123'])
+  await expect.poll(async () => (await answers()).length).toBe(2)
+  expect((await answers())[1]).toEqual({ id: 2, ok: true, data: null })
+
+  // Right after a press in the app's window, but the screen is hidden: refused, nothing more reached main.
+  await page.mouse.click(5, 5)
+  await page.locator('iframe[title="番組"]').evaluate(el => { (el as HTMLElement).style.display = 'none' })
+  await frame.evaluate(() => (window as unknown as { __open(id: number): void }).__open(3))
+  await expect.poll(async () => (await answers()).length).toBe(3)
+  expect((await answers())[2]).toEqual(refused(3))
+  await expect(received.getByRole('listitem')).toHaveCount(1)
+  expect(network).toEqual([])
+  expectNoPageErrors(state)
 })

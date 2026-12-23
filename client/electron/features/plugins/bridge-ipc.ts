@@ -50,7 +50,7 @@ const NOT_AVAILABLE_TEXT = 'この画面は、いまは使えません。'
 
 const refuse = (code: string, message: string): PluginBridgeAnswer => ({ ok: false, error: { code, message } })
 const NO_PAGE_TEXT = 'この記録は、つなぎ先の画面では開けません。'
-const TOO_SOON_TEXT = 'いま開いたところです。少し待ってから、もう一度お試しください。'
+const TOO_SOON_TEXT = '少し待ってから、もう一度お試しください。'
 
 /** The page `outside.page` answered, as main opens it: a string, https (the opener's guard then checks it again). */
 function outsidePageOf(data: unknown): string | null {
@@ -129,9 +129,11 @@ export function createPluginBridgeApi(deps: PluginBridgeDeps) {
       if (!isRecordId(recordId)) return refuse(BRIDGE_ERROR.badRequest, 'recordId')
       if (!deps.openExternal) return refuse(BRIDGE_ERROR.notAvailable, NOT_AVAILABLE_TEXT)
       const key = `${companyId}\n${ref.id}`
-      const last = lastOpened.get(key)
-      if (last !== undefined && now() - last < OUTSIDE_OPEN_GAP_MS) return refuse(BRIDGE_ERROR.busy, TOO_SOON_TEXT)
-      lastOpened.set(key, now())
+      const at = now()
+      const since = at - (lastOpened.get(key) ?? -Infinity)
+      // A clock set back (since < 0) never holds the screen back: only a page opened within the gap does.
+      if (since >= 0 && since < OUTSIDE_OPEN_GAP_MS) return refuse(BRIDGE_ERROR.busy, TOO_SOON_TEXT)
+      lastOpened.set(key, at)
       const answer = await relay(companyId, { id: ref.id, version: ref.version }, 'outside.page', { recordId })
       // The server's own words never reach the screen here: only fixed ones (nothing of the page can ride on them).
       if (!answer.ok) return refuse(answer.error.code, answer.error.code === BRIDGE_ERROR.offline ? OFFLINE_TEXT : NO_PAGE_TEXT)

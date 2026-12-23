@@ -97,7 +97,18 @@ test('a screen opens one page at a time: another within the gap is refused, and 
   assert.equal(again.ok, false)
   assert.equal((again as { error: { code: string } }).error.code, 'BUSY')
   assert.equal(m.sent.length, 1)
+  assert.equal((again as { error: { message: string } }).error.message, '少し待ってから、もう一度お試しください。')
   t += OUTSIDE_OPEN_GAP_MS
+  assert.equal((await m.api.openOutside('c1', PLUGIN, REC)).ok, true)
+  assert.deepEqual(m.opened, [PAGE, PAGE])
+})
+
+test('a clock set back never holds the screen back: the next press opens the page', async () => {
+  let t = 1_000_000
+  const m = main({ status: 200, body: { success: true, data: { url: PAGE } } }, { now: () => t })
+  assert.equal((await m.api.openOutside('c1', PLUGIN, REC)).ok, true)
+  // The PC's clock goes back an hour (a time zone or a sync): the gap is not counted from the future.
+  t -= 3_600_000
   assert.equal((await m.api.openOutside('c1', PLUGIN, REC)).ok, true)
   assert.deepEqual(m.opened, [PAGE, PAGE])
 })
