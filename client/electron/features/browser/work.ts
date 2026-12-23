@@ -303,6 +303,8 @@ function refusedWords(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>, now: numbe
   if (code === 'BROWSER_SKILL_NOT_APPROVED') return W.skillNotApproved
   if (code === 'BROWSER_DRAFT_QUERY_OPEN') return W.draftQueryOpen
   if (code === 'BROWSER_SKILL_DRAFT_DECLINED') return W.draftDeclined
+  if (code === 'BROWSER_SKILL_DRAFT_REVOKED') return W.draftRevoked
+  if (code === 'BROWSER_SKILL_DRAFT_WIDER') return W.draftWider
   if (code.startsWith('BROWSER_SKILL_DRAFT_')) return W.draftChanged
   if (code.startsWith('BROWSER_SKILL_')) return W.skill
   return W.failed
@@ -327,7 +329,7 @@ function draftMarkSentences(d: Pick<BrowserSkillDraftDetail, 'declaration' | 'ba
   if (!now.ok || !base.ok) return []
   const marks = browserSkillDraftWriteMarks(now.declaration, base.declaration, d.notes.writes)
   return frames.flatMap((f, i) => {
-    const shown = (marks[i] ?? []).filter(m => m === 'may-delete' || m === 'updates-existing')
+    const shown = (marks[i] ?? []).filter(m => m === 'may-delete' || m === 'updates-existing' || m === 'body-unread')
     return shown.length === 0 ? [] : [`${workWriteLine(f.method, f.path, f.query ?? null)}：${shown.map(m => BROWSER_SKILL_DRAFT_WORDS.marks[m]).join('')}`]
   })
 }

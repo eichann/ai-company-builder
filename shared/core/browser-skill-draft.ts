@@ -22,7 +22,8 @@
  *   ids is the reviewer's check at 「Skill の承認」, as for every `{made}`. Each write carries marks for the person and the
  *   reviewer: it changes something that already exists (`updates-existing`), its body names an id field not taken from an
  *   earlier answer (`id-in-body`: fixing its value for a create keeps it from changing an existing one), its address says
- *   delete / remove in a word (`may-delete`: only the method DELETE is left out; a POST can delete too). The same recordings
+ *   delete / remove in a word (`may-delete`: only the method DELETE is left out; a POST can delete too), its body could not be
+ *   read (`body-unread`: no `body` is drafted, so the card says the fields were not read). The same recordings
  *   always give the same text, and that text always parses.
  * - `browserSkillDraftCoveredProblem(draft, base)`: a change of a draft's declaration is taken only when it is no wider
  *   than what was made from the recordings (`base`): each write fits one base write — the same method and method override,
@@ -46,7 +47,7 @@ export const BROWSER_SKILL_DRAFT_LIMITS = Object.freeze({
 /** Why a recorded write is not in the draft: fixed words. */
 export type BrowserSkillDraftLeftOut = 'no-answer' | 'not-taken' | 'deletes' | 'wide-path' | 'bad-path' | 'query' | 'query-values' | 'override' | 'any-segment'
 /** What the person and the reviewer are told about a write of the draft: fixed words. */
-export type BrowserSkillDraftMark = 'updates-existing' | 'id-in-body' | 'may-delete' | 'query-value-open'
+export type BrowserSkillDraftMark = 'updates-existing' | 'id-in-body' | 'may-delete' | 'query-value-open' | 'body-unread'
 /** Why no draft is made. */
 export type BrowserSkillDraftRefusal = 'not-a-recording' | 'domains' | 'too-many-recordings' | 'no-writes' | 'too-many-writes'
 
@@ -76,6 +77,7 @@ export const BROWSER_SKILL_DRAFT_WORDS = Object.freeze({
     'id-in-body': '送る中身に番号らしい欄があります。新しく作るときの値を決めておくと、すでにあるものを変えられなくなります。',
     'may-delete': 'アドレスに「消す」にあたる言葉があります。消す書き込みかもしれません。',
     'query-value-open': 'アドレスの ? のあとの値は記録に残していないので、（何かの値）としています。どんな値でも合います。決まった値なら、その値に直してください。',
+    'body-unread': '送る欄は記録で読めませんでした。',
   } satisfies Record<BrowserSkillDraftMark, string>),
   leftOut: Object.freeze({
     'no-answer': 'サイトから答えがなかった書き込みは入れていません。',
@@ -96,6 +98,12 @@ export const BROWSER_SKILL_DRAFT_WORDS = Object.freeze({
     'too-many-writes': `書き込み先が多すぎます（${BROWSER_SKILL_LIMITS.writes}まで）。`,
   } satisfies Record<BrowserSkillDraftRefusal, string>),
 })
+
+/**
+ * The key of a draft's recordings: their ids sorted, as JSON. Two drafts of one person with the same key are one line of
+ * work: an admin's decision on a request of one holds for the other (review of #1652).
+ */
+export const browserSkillDraftRecordingsKey = (recordingIds: readonly string[]): string => JSON.stringify([...recordingIds].sort())
 
 const isPlaceholder = (seg: string) => seg.startsWith('{')
 const ANSWER_ID_KEYS = ['id', 'data.id']
@@ -120,6 +128,8 @@ interface DraftTarget {
    * `body` is drafted and no field is "outside the promise" for it.
    */
   bodyNames: Set<string> | null
+  /** A send's body could not be read, or held a name the promise cannot name: the card says the fields were not read. */
+  bodyUnread: boolean
 }
 
 /** A recorded send as a write target, or why it is left out. */
@@ -204,7 +214,7 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
       const key = JSON.stringify([t.method, t.override, t.path, t.query])
       let g = groups.get(key)
       if (!g) {
-        g = { ...t, seen: [], perRecording: new Map(), idFields: new Set(), first: order, answersId: false, recording, bodyNames: new Set() }
+        g = { ...t, seen: [], perRecording: new Map(), idFields: new Set(), first: order, answersId: false, recording, bodyNames: new Set(), bodyUnread: false }
         groups.set(key, g)
         g.answersId = t.method === 'POST' && t.override === null && (s.answerKeys ?? []).some((k: string) => ANSWER_ID_KEYS.includes(k))
       }
@@ -214,10 +224,10 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
       // The draft's `body`: every name the sends carried (never `_method` or a login / CSRF / session one); one the promise
       // cannot name, or a body not read, leaves it undeclared.
       if (g.bodyNames !== null) {
-        if (s.fields === null) g.bodyNames = null
+        if (s.fields === null) { g.bodyNames = null; g.bodyUnread = true }
         else for (const f of s.fields) {
           if (browserPromiseImplicitField(f.name)) continue
-          if (!browserPromiseFieldName(f.name)) { g.bodyNames = null; break }
+          if (!browserPromiseFieldName(f.name)) { g.bodyNames = null; g.bodyUnread = true; break }
           g.bodyNames.add(f.name)
         }
       }
@@ -284,6 +294,7 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
     if (idFields.length > 0) marks.push('id-in-body')
     if (saysDelete(g.path, g.query)) marks.push('may-delete')
     if (g.query !== null && browserSkillQueryHasPlaceholder(g.query)) marks.push('query-value-open')
+    if (g.bodyUnread) marks.push('body-unread')
     return { write: i + 1, marks, idFields, seen: g.seen }
   })
   return { ok: true, draft: { text, declaration: parsed.declaration, writes, leftOut } }
@@ -340,8 +351,19 @@ function writeWithin(ctx: Within, draft: BrowserSkillWrite, base: BrowserSkillWr
 }
 
 /**
+ * Every body name the draft write may send is one the recording carried (`recorded`, the base's `body`): its own `body`
+ * (required), its fixed `fields` (but `_method`, kept equal to the base's), its `bind` and its `files` — a name added
+ * anywhere would send a field the person never sent (review of #1652).
+ */
+function namesWithinBody(w: BrowserSkillWrite, recorded: readonly string[]): boolean {
+  const names = [...(w.body ?? []), ...Object.keys(w.fields).filter(k => k !== '_method'), ...Object.keys(w.bind ?? {}), ...Object.keys(w.files ?? {})]
+  return w.body !== undefined && names.every(n => recorded.includes(n))
+}
+
+/**
  * The marks each write of `draft` carries (for the person's card): those of every base write that covers it (`notes`: the
- * base's own marks, by its 1-based write number). A write no base write covers has none (it could not be saved).
+ * base's own marks, by its 1-based write number), and `may-delete` when its own path or query says delete. A write no base
+ * write covers has only that one (it could not be saved).
  */
 export function browserSkillDraftWriteMarks(draft: BrowserSkillDeclaration, base: BrowserSkillDeclaration, notes: ReadonlyArray<{ write: number; marks: readonly BrowserSkillDraftMark[] }>): BrowserSkillDraftMark[][] {
   return draft.writes.map((w) => {
@@ -350,6 +372,8 @@ export function browserSkillDraftWriteMarks(draft: BrowserSkillDeclaration, base
       if (!writeWithin({ draft, base }, w, b)) return
       for (const m of notes.find(n => n.write === j + 1)?.marks ?? []) marks.add(m)
     })
+    // The draft's own words too: a placeholder written out as `bulk-delete`, a query value `action=remove` (review of #1652).
+    if (saysDelete(w.path, w.query)) marks.add('may-delete')
     return [...marks]
   })
 }
@@ -373,7 +397,7 @@ export function browserSkillDraftCoveredProblem(draft: BrowserSkillDeclaration, 
     // The recorded body (the fields the write carried) stays: required, and only fewer fields; a person's send stays theirs.
     for (const j of covering) {
       const b = base.writes[j]
-      if (b.body !== undefined && (w.body === undefined || !w.body.every(f => (b.body as readonly string[]).includes(f)))) return { problem: 'body', write }
+      if (b.body !== undefined && !namesWithinBody(w, b.body)) return { problem: 'body', write }
       if (b.confirm === 'person' && w.confirm !== 'person') return { problem: 'confirm', write }
     }
     // One target split into many narrower ones keeps one budget: every base write that covers it counts its uses, never past

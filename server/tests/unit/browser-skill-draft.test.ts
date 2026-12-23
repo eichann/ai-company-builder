@@ -18,7 +18,7 @@ import { browserQueryKeptExactly, browserRecordingProblem, type BrowserRecordedS
 import { parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../../shared/core/browser-skill'
 import { browserFrameMismatch } from '../../../shared/core/browser-frame-match'
 import {
-  BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftCoveredProblem, browserSkillDraftFrom, type BrowserSkillDraft,
+  BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftCoveredProblem, browserSkillDraftFrom, browserSkillDraftRecordingsKey, browserSkillDraftWriteMarks, type BrowserSkillDraft,
 } from '../../../shared/core/browser-skill-draft'
 
 const LSTEP = 'manager.linestep.net'
@@ -510,6 +510,23 @@ writes:
     expect(w(', body: [title, amount], bind: { title: 件名 }')).toEqual({ problem: 'confirm', write: 1 })
   })
 
+  it('with a recorded body, every name the write may send is one the recording carried: a fixed field, a bind or a file named elsewhere is wider (review of #1652)', () => {
+    const base = parsed(`domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/orders", max: 1, body: [title, amount, receipt], confirm: person, bind: { title: 件名 }, show: { amount: 金額, receipt: 領収書 } }\nsafe_pattern: none\n`)
+    const w = (rest: string) => browserSkillDraftCoveredProblem(parsed(`domain: shop.example.test\nwrites:\n  - { method: POST, path: "/api/orders", max: 1, confirm: person${rest} }\nsafe_pattern: none\n`), base)
+    // A recorded name fixed, or sent as a file: within.
+    expect(w(', fields: { amount: "100" }, body: [title], bind: { title: 件名 }')).toBeNull()
+    expect(w(', body: [title], bind: { title: 件名 }, files: { receipt: 領収書 }')).toBeNull()
+    // A name the person never sent, fixed or as a file: wider.
+    expect(w(', fields: { note: "x" }, body: [title], bind: { title: 件名 }')).toEqual({ problem: 'body', write: 1 })
+    expect(w(', body: [title], bind: { title: 件名 }, files: { contract: 契約書 }')).toEqual({ problem: 'body', write: 1 })
+  })
+
+  it('the card\'s marks include the draft\'s own words: a placeholder or query value written out as delete / remove is `may-delete` (review of #1652)', () => {
+    const base = parsed('domain: shop.example.test\nwrites:\n  - { method: PUT, path: "/api/notes/{x}", max: 1 }\n  - { method: POST, path: "/api/items", query: "action={x}", max: 1 }\n')
+    const draft = parsed('domain: shop.example.test\nwrites:\n  - { method: PUT, path: "/api/notes/bulk-delete", max: 1 }\n  - { method: POST, path: "/api/items", query: "action=remove", max: 1 }\n  - { method: PUT, path: "/api/notes/today", max: 1 }\n')
+    expect(browserSkillDraftWriteMarks(draft, base, [{ write: 1, marks: ['updates-existing'] }])).toEqual([['updates-existing', 'may-delete'], ['may-delete'], ['updates-existing']])
+  })
+
   it('refused: another domain, a delete, a path that could be any path', () => {
     expect(change('  - { method: POST, path: "/api/plans", max: 1 }', 'other.example.test')).toEqual({ problem: 'domain', write: null })
     expect(change('  - { method: POST, path: "/api/plans", max: 1 }\n  - { method: DELETE, path: "/api/notes/{x}", max: 1 }')).toEqual({ problem: 'deletes', write: 2 })
@@ -525,5 +542,16 @@ describe('the draft\'s `body` (agent-browser.md "The run\'s promise": the fields
     // Each drafted body parses back as the declaration's `body` (the parser's own rules: plain names, none sensitive).
     for (const w of writes) for (const n of w.body ?? []) expect(n === '_method' || /token|csrf|session|password/i.test(n)).toBe(false)
     expect(writes.map(w => w.body ?? null)).toEqual([['group_id', 'name'], null, ['action_id', 'group_id', 'name'], ['name']])
+  })
+
+  it('a write whose body the recording could not read is marked so the card says it (review of #1652); one with no fields is not', () => {
+    const d = draftOf([recording(SHOP, [send(1, 'POST', '/api/a', { fields: null }), send(2, 'POST', '/api/b')])])
+    expect(d.writes.map(w => w.marks.includes('body-unread'))).toEqual([true, false])
+    expect(BROWSER_SKILL_DRAFT_WORDS.marks['body-unread']).toBe('送る欄は記録で読めませんでした。')
+  })
+
+  it('the same recordings in any order are one key (one line of work for an admin\'s decision)', () => {
+    expect(browserSkillDraftRecordingsKey(['br_b', 'br_a'])).toBe(browserSkillDraftRecordingsKey(['br_a', 'br_b']))
+    expect(browserSkillDraftRecordingsKey(['br_a'])).not.toBe(browserSkillDraftRecordingsKey(['br_a', 'br_b']))
   })
 })

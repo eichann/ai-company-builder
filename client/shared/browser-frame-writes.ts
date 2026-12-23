@@ -1028,6 +1028,10 @@ export const BROWSER_WORK_WORDS = {
   draftChanged: '手順の下書きが直されたか、なくなっていました。何もしていません。browser_skill_draft の show で今の下書きを読み、その version で頼み直してください。下書きがなければ、ユーザーにもう一度やって見せてもらってください。',
   /** A draft an admin declined: it runs no more until an admin approves it (owner decision 2026-12-23). */
   draftDeclined: 'この手順の下書きは、管理者が会社で使うのを見送ったので、動かせません。何もしていません。手順を直したら［会社で使えるようにする］でもう一度頼めます。急ぐときは、オーナーか管理者に相談するようユーザーに伝えてください。',
+  /** The Skill an admin made from this draft had its approval taken back: the draft stops too (review of #1652). */
+  draftRevoked: 'この手順から作った会社の Skill を、管理者が使うのをやめたので、この手順の下書きも動かせません。何もしていません。オーナーか管理者に相談するよう、ユーザーに伝えてください。',
+  /** The draft's browser.yaml reaches past what the recordings gave (more uses, another field, a dropped person's send). */
+  draftWider: '手順の下書きの browser.yaml が、記録から作った範囲より広くなっていて（書く回数・送る欄・送る前に人が確かめる書き込みなど）、このままでは動かせません。何もしていません。browser_skill_draft の show で「記録から作った範囲」を読み、browser.yaml をその範囲の中に狭めて save し、新しい version で頼み直してください。',
   /** A draft write whose address value is still open: the person's value goes into the draft first (the card then shows it). */
   draftQueryOpen: '手順の下書きに、送り先のアドレスの値が決まっていない書き込みがあります。何もしていません。その値をユーザーに聞き、browser_skill_draft の save で下書きの browser.yaml の query にある {x} や {n} をその値に書き換えてから、新しい version で頼み直してください。',
   skillAmbiguous: 'その名前の Skill が、全社と部署（または複数の部署）にあります。どれのことか決められないので、何もしていません。skill に Skill のパス（全社のものは .claude/skills/<名前>、部署のものは <部署のフォルダ>/.claude/skills/<名前>）を入れて頼み直してください。どれか分からなければユーザーに聞いてください。',

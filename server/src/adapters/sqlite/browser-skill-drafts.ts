@@ -4,7 +4,7 @@
  * to the author.
  */
 import type Database from 'better-sqlite3'
-import type { BrowserSkillDraftRepository, BrowserSkillDraftRow } from '../../ports/browser-skill-drafts'
+import type { BrowserSkillDraftLine, BrowserSkillDraftRepository, BrowserSkillDraftRow } from '../../ports/browser-skill-drafts'
 
 type DbRow = {
   id: string; user_id: string; name: string; domain: string; recording_ids: string; base_declaration: string; base_notes: string
@@ -19,11 +19,23 @@ const toRow = (r: DbRow): BrowserSkillDraftRow => ({
 
 export function sqliteBrowserSkillDraftRepository(conn: Database.Database, companyId: string): BrowserSkillDraftRepository {
   return {
-    insert(row) {
+    insert(row, line) {
       conn.prepare(`INSERT INTO browser_skill_drafts (company_id, ${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         companyId, row.id, row.userId, row.name, row.domain, row.recordingIds, row.baseDeclaration, row.baseNotes, row.declaration,
         row.steps, row.version, row.triedVersion, row.createdAt, row.updatedAt, row.deleteAt,
       )
+      conn.prepare('INSERT INTO browser_skill_draft_lineage (company_id, draft_id, user_id, lineage, recordings) VALUES (?, ?, ?, ?, ?)')
+        .run(companyId, row.id, row.userId, line.lineage, line.recordings)
+    },
+    lineOf(userId, id) {
+      const r = conn.prepare('SELECT lineage, recordings FROM browser_skill_draft_lineage WHERE company_id = ? AND user_id = ? AND draft_id = ?')
+        .get(companyId, userId, id) as BrowserSkillDraftLine | undefined
+      return r ? { lineage: r.lineage, recordings: r.recordings } : null
+    },
+    kin(userId, line) {
+      const rows = conn.prepare('SELECT draft_id FROM browser_skill_draft_lineage WHERE company_id = ? AND user_id = ? AND (lineage = ? OR recordings = ?)')
+        .all(companyId, userId, line.lineage, line.recordings) as Array<{ draft_id: string }>
+      return [...new Set([line.lineage, ...rows.map(r => r.draft_id)])]
     },
     byId(userId, id, now, since) {
       const r = conn.prepare(`SELECT ${COLUMNS} FROM browser_skill_drafts WHERE company_id = ? AND user_id = ? AND id = ? AND delete_at > ? AND created_at >= ?`)

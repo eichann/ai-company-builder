@@ -35,9 +35,11 @@ export function sqliteBrowserSkillRequestRepository(conn: Database.Database, com
         : conn.prepare(`SELECT ${COLUMNS} FROM browser_skill_requests WHERE company_id = ? AND user_id = ? ORDER BY state IN ('pending', 'writing') DESC, requested_at DESC, rowid DESC LIMIT ?`).all(companyId, userId, limit)
       return (rows as DbRow[]).map(toRow)
     },
-    latestOfDraft(userId, draftId) {
-      const r = conn.prepare(`SELECT ${COLUMNS} FROM browser_skill_requests WHERE company_id = ? AND user_id = ? AND draft_id = ? ORDER BY requested_at DESC, rowid DESC LIMIT 1`)
-        .get(companyId, userId, draftId) as DbRow | undefined
+    latestDecidedOf(userId, draftIds) {
+      if (draftIds.length === 0) return null
+      const r = conn.prepare(`SELECT ${COLUMNS} FROM browser_skill_requests WHERE company_id = ? AND user_id = ? AND state IN ('approved', 'declined')
+        AND draft_id IN (SELECT value FROM json_each(?)) ORDER BY decided_at DESC, rowid DESC LIMIT 1`)
+        .get(companyId, userId, JSON.stringify(draftIds)) as DbRow | undefined
       return r ? toRow(r) : null
     },
     openOf(userId, name) {

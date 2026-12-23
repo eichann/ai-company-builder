@@ -1559,7 +1559,9 @@ test('a draft run stops before anything when the server\'s answer is not that dr
     assert.deepEqual(t.w.materials, [], JSON.stringify(over))
   }
   // The server's reason, in words the AI can act on (ask the person the value; read the draft again) — never a Skill's words.
-  for (const [code, words] of [['BROWSER_DRAFT_QUERY_OPEN', W.draftQueryOpen], ['BROWSER_SKILL_DRAFT_CHANGED', W.draftChanged], ['BROWSER_SKILL_DRAFT_NOT_FOUND', W.draftChanged]] as const) {
+  // A draft wider than its recordings has its own words (narrow browser.yaml and save), never "read it again" (review of #1652).
+  for (const [code, words] of [['BROWSER_DRAFT_QUERY_OPEN', W.draftQueryOpen], ['BROWSER_SKILL_DRAFT_CHANGED', W.draftChanged], ['BROWSER_SKILL_DRAFT_NOT_FOUND', W.draftChanged],
+    ['BROWSER_SKILL_DRAFT_WIDER', W.draftWider], ['BROWSER_SKILL_DRAFT_DECLINED', W.draftDeclined], ['BROWSER_SKILL_DRAFT_REVOKED', W.draftRevoked]] as const) {
     const t = workWorld({ frameStart: () => ({ kind: 'refused', code }), draftSteps: () => DRAFT_STEPS })
     assert.equal(await t.tool.execute({ site: HOST, task: 'x', draft: DRAFT }), words, code)
   }
@@ -1606,7 +1608,7 @@ test('a draft run\'s card says which writes may delete or change what exists (th
   const yaml = 'domain: shop.example.test\nwrites:\n  - { method: POST, path: /coupons, max: 1 }\nsafe_pattern: none\n'
   const t = workWorld({
     answers: [SKILL_PLAN], frameStart: () => draftStarted({ afterRead: ['/coupons/{n}', '/coupons'] }), draftSteps: () => DRAFT_STEPS,
-    draftTexts: { declaration: yaml, baseDeclaration: yaml, notes: { writes: [{ write: 1, marks: ['may-delete', 'updates-existing', 'id-in-body'], idFields: [] }], leftOut: [] } },
+    draftTexts: { declaration: yaml, baseDeclaration: yaml, notes: { writes: [{ write: 1, marks: ['may-delete', 'updates-existing', 'id-in-body', 'body-unread'], idFields: [] }], leftOut: [] } },
   })
   const words = t.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
   for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
@@ -1614,6 +1616,9 @@ test('a draft run\'s card says which writes may delete or change what exists (th
   const marked = sentences.filter(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.marks['may-delete']))
   assert.equal(marked.length, 1)
   assert.ok(marked[0].includes(BROWSER_SKILL_DRAFT_WORDS.marks['updates-existing']))
+  // A write whose fields the recording could not read says so (review of #1652).
+  assert.ok(marked[0].includes(BROWSER_SKILL_DRAFT_WORDS.marks['body-unread']))
+  assert.equal(BROWSER_SKILL_DRAFT_WORDS.marks['body-unread'], '送る欄は記録で読めませんでした。')
   assert.equal(sentences.some(x => x.includes(BROWSER_SKILL_DRAFT_WORDS.marks['id-in-body'])), false)
   // Where it reads after writing, in one line.
   assert.deepEqual(sentences.filter(x => x.startsWith('書いたあと確かめに読むところ')), [CW.afterRead(['/coupons/{n}', '/coupons'])])
