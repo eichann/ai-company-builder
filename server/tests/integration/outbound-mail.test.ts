@@ -1445,6 +1445,41 @@ describe('one send per source: what was already sent is shown, a reason lets it 
     expect(entry.note).toContain(reason)
   })
 
+  it('a proposal (案) its mail was prepared for is put away once the mail is sent — its author\'s own, still a proposal, with nothing else prepared', async () => {
+    const m = meeting('お礼の案が残る商談')
+    const { draft } = await drafted(satoToken, { meetingId: m })
+    const other = (await drafted(satoToken, { meetingId: m })).draft
+    // As the reading's AI makes its homework: a proposal of the meeting.
+    const task = async (title: string, prepared: string[], assignee = 'm-sato') => {
+      const made = await ai(satoToken, 'POST', '/item', { type: 'task', title, folder: '営業部', fields: { assignee }, links: { meeting: [m], prepared } })
+      expect(made.status, made.text).toBe(201)
+      expect(stateOf(made.body.data.record.id).state).toBe('proposed')
+      return made.body.data.record.id as string
+    }
+    const thanks = await task('先方にお礼のメールを送る', [draft.id])
+    const both = await task('お礼と、別のご案内を送る', [draft.id, other.id])
+    const kept = { accepted: await task('引き受けたお礼の連絡', [draft.id]), colleague: await task('田中さんが送る分', [draft.id], 'm-tanaka'), unrelated: await task('見積もりを送る', []) }
+    const adopted = await services.recordEngine.act({ companyId: CO, userId: 'm-sato', role: 'member' }, { kind: 'human' }, kept.accepted, 'adopt', { expectedVersion: stateOf(kept.accepted).version })
+    expect(adopted.ok, JSON.stringify(adopted)).toBe(true)
+
+    const refused = await person('m-sato', 'POST', `/outbound/${draft.id}/send`, { hash: 'not-the-one-shown' })
+    expect(refused.status).not.toBe(200)
+    expect(stateOf(thanks).state).toBe('proposed')
+
+    expect((await send('m-sato', draft)).body.data?.outcome).toBe('sent')
+    expect(stateOf(thanks).state).toBe('dismissed')
+    expect(services.recordEngine.history(owner, thanks).value.entries.at(-1)).toMatchObject({ action: 'dismiss', actorId: 'acb:mail-sent', note: '用意していたメールを送ったので、しまいました' })
+    expect([stateOf(both).state, stateOf(kept.accepted).state, stateOf(kept.colleague).state, stateOf(kept.unrelated).state]).toEqual(['proposed', 'todo', 'proposed', 'proposed'])
+
+    // The other mail goes out too: now everything prepared for it has been sent.
+    expect((await send('m-sato', other, { resendReason: '別のご案内のため' })).body.data?.outcome).toBe('sent')
+    expect(stateOf(both).state).toBe('dismissed')
+    // Put away too much: its person brings it back, and it stays back.
+    const back = await services.recordEngine.act({ companyId: CO, userId: 'm-sato', role: 'member' }, { kind: 'human' }, thanks, 'propose_again', { expectedVersion: stateOf(thanks).version })
+    expect(back.ok, JSON.stringify(back)).toBe(true)
+    expect(stateOf(thanks).state).toBe('proposed')
+  })
+
   it('an app that knows no 「それでも送る」 sends nothing a second time: it gets the 409 with a sentence asking to update', async () => {
     const m = meeting('古いアプリの商談')
     const first = (await drafted(satoToken, { meetingId: m })).draft
