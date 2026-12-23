@@ -185,6 +185,7 @@ test('a draft\'s 送らない試し: the window goes only to the pages its autho
   assert.equal(r.entered2, true)
   assert.equal(r.go, 'failed')
   assert.equal(r.urlAfterGo, 'https://op.test/browse')
+  assert.equal(r.goRefused, 'not-shown', 'a page ［go］ was kept from is told at the end')
   // Back would be the member's own page from before the run: not shown, so not gone to.
   assert.equal(r.back, 'failed')
   assert.equal(r.urlAfterBack, 'https://op.test/browse')
@@ -238,6 +239,10 @@ test('a draft\'s test never takes the window from a member using it (a form hold
   assert.equal(r.typedBusy, true)
   assert.equal(r.typedEnter, false)
   assert.equal(r.typedText, '入力中', 'what they typed is still there')
+  assert.equal(r.editorLoaded, false, 'text the page loaded with is not the member\'s')
+  assert.equal(r.editorJustTyped, true)
+  assert.equal(r.editorTyped, true, 'typed into an editor on this page: in use, saved or not')
+  assert.equal(r.editorEnter, false)
 })
 
 test('the window itself refuses popups, navigations and frames off the operated host (not only the request hook)', { skip }, () => {

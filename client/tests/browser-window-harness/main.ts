@@ -132,7 +132,7 @@ async function run() {
   const loginHelpers = browserLoginHelpers([LSTEP_DECLARATION.replace('host: manager.linestep.net', 'host: op.test')
     .replace('[d1nhtjid4lgi9y.cloudfront.net, profile.line-scdn.net]', '[assets.test]')
     .replace('host: www.google.com', 'host: helper.test').replace('host: www.gstatic.com', 'host: helper-parts.test')])
-  const shell = createBrowserWindowShell({ show: false, log: { warn: line => { refusalLog.push(String(line)) } }, loginHelpers, standInRoot: () => path.join(dir, 'stand-ins') })
+  const shell = createBrowserWindowShell({ show: false, log: { warn: line => { refusalLog.push(String(line)) } }, loginHelpers, standInRoot: () => path.join(dir, 'stand-ins'), memberIdleMs: 300 })
   const site: BrowserSiteSetting = { host: 'op.test', level: 'write', assetHosts: ['assets.test'] }
   const partition = browserPartition('user-1', 'company-1', 'op.test')
   result.partitionInMemory = !partition.startsWith('persist:')
@@ -596,6 +596,7 @@ async function draftPagesScenario(win: BrowserShellWindow, sites: Sites) {
   out.entered2 = await win.browse.enter(() => false, trial('/browse'))
   out.go = (await win.browse.act({ do: 'go', path: '/browse-next' }, signal)).outcome
   out.urlAfterGo = page.getURL()
+  out.goRefused = win.browse.pageRefused?.() ?? null
   out.back = (await win.browse.act({ do: 'back' }, signal)).outcome
   out.urlAfterBack = page.getURL()
   await win.browse.leave()
@@ -673,6 +674,18 @@ async function draftPagesScenario(win: BrowserShellWindow, sites: Sites) {
   out.typedBusy = await win.browse.memberBusy?.()
   out.typedEnter = await win.browse.enter(() => false, trial('/browse'))
   out.typedText = await page.executeJavaScript(`document.getElementById('q').value`, true)
+  // An editor area: text it loaded with is not the member's; once they typed on that page it counts (saved or not).
+  await page.loadURL(at('/trial-move'))
+  await wait(400)
+  out.editorLoaded = await win.browse.memberBusy?.()
+  await page.executeJavaScript(`document.getElementById('ed').focus(); 1`, true)
+  page.sendInputEvent({ type: 'keyDown', keyCode: 'A' })
+  page.sendInputEvent({ type: 'char', keyCode: 'a' })
+  page.sendInputEvent({ type: 'keyUp', keyCode: 'A' })
+  out.editorJustTyped = await win.browse.memberBusy?.()
+  await wait(500)
+  out.editorTyped = await win.browse.memberBusy?.()
+  out.editorEnter = await win.browse.enter(() => false, trial('/trial-move'))
   await win.browse.leave()
   await page.loadURL(at('/'))
   await wait(500)

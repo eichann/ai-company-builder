@@ -1217,7 +1217,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       })
       if (trial) {
         // The test's one result: the server's judgment of the first fitting write, or how the run ended before one.
-        const stop: BrowserTrialStop | null = tried.reached ? null : trialStopOf(worked, writer.gaveUp())
+        const ended: BrowserTrialStop | null = tried.reached ? null : trialStopOf(worked, writer.gaveUp())
+        // No write found after a page was kept from the operator: said as that page (never "fix the steps" for it).
+        const kept = ended === 'no-write' ? win.pageRefused?.() ?? null : null
+        const stop: BrowserTrialStop | null = kept === 'login' ? 'need-login' : kept === 'not-shown' ? 'page-not-shown' : ended
         if (stop) trialStop = stop
         // The window lost its hold on the page (a write may have left on its own): unknown, whatever the server judged —
         // the card never says nothing was sent then (Codex review).

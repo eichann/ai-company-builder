@@ -393,6 +393,8 @@ export interface BrowserBrowseSurface {
    * kept the window from (a navigation or redirect), or the page's own address change (history, hash) — else null.
    */
   pageOff?(): 'login' | 'not-shown' | null
+  /** A draft's test: a page the operator's ［go］ or ［back］ was kept from in this run (told when it ends without a write). */
+  pageRefused?(): 'login' | 'not-shown' | null
   /** The member is using the window (typed or clicked in the last moments, or a form holds text not sent): not taken now. */
   memberBusy?(): Promise<boolean>
   closed(): boolean

@@ -494,6 +494,8 @@ interface WorkWorld {
   shownPages?: string[]
   /** Why the window's page is off the author's pages now (a draft's test), asked before each look. */
   pageOff?: () => 'login' | 'not-shown' | null
+  /** A page the operator's ［go］ or ［back］ was kept from in the run. */
+  pageRefused?: () => 'login' | 'not-shown' | null
   /** The member is using the window (asked while a test waits to start). */
   memberBusy?: () => boolean
   /** The server's answer to the run's end (default: ok). */
@@ -661,6 +663,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     closed: () => false,
     address: () => w.address ?? null,
     ...(w.pageOff ? { pageOff: () => w.pageOff!() } : {}),
+    ...(w.pageRefused ? { pageRefused: () => w.pageRefused!() } : {}),
     ...(w.memberBusy ? { memberBusy: async () => { w.calls.push('memberBusy'); return w.memberBusy!() } } : {}),
   }
   const api = {
@@ -2621,9 +2624,11 @@ test('送らない試し of a draft: steps that differ from what the server seal
   assert.ok(t.w.calls.includes('frameEnd'))
 })
 
-test('送らない試し of a draft: only exactly the run asked for — another draft or version, not under test, or no pages — starts nothing', async () => {
+test('送らない試し of a draft: only exactly the run asked for — another draft, version or site, not under test, or no pages — starts nothing', async () => {
   for (const answer of [draftStarted({ id: `bd_${'e'.repeat(32)}` }), draftStarted({ version: `sha256:${'8'.repeat(64)}` }), draftStarted({ pages: null }), draftStarted({ pages: [] }), draftStarted({ pages: ['https://evil.example.org/x'] }),
-    { kind: 'ok' as const, value: { ...draftStarted().value, trial: undefined } }]) {
+    { kind: 'ok' as const, value: { ...draftStarted().value, trial: undefined } },
+    // The server's answer for another site than the one asked (the window is this site's).
+    { kind: 'ok' as const, value: { ...draftStarted().value, host: 'other.example.org' } }]) {
     const t = draftWorld({ frameStart: () => answer })
     assert.equal(await t.tool.execute({ site: HOST, task: '下書きを試す', draft: DRAFT }), W.failed)
     assert.equal(t.w.calls.some(c => c.startsWith('enter') || c.startsWith('step ')), false, JSON.stringify(answer.value).slice(0, 80))
@@ -2696,4 +2701,13 @@ test('a draft\'s test kept off a page: a sign-in page is a login to do (never "f
   await old.tool.execute({ site: HOST, task: '試す', draft: DRAFT })
   for (let i = 0; i < 20 && !old.w.calls.includes('frameEnd'); i++) await new Promise(r => setTimeout(r, 50))
   assert.deepEqual(old.w.calls.filter(c => c.startsWith('frameEnd')), ['frameEnd page-not-shown', 'frameEnd'])
+})
+
+test('a draft\'s test that found no write after ［go］ was kept from a page: said as that page, never "fix the steps"', async () => {
+  const kept = draftWorld({ answers: [DONE_PLAIN], pageRefused: () => 'not-shown' })
+  await kept.tool.execute({ site: HOST, task: '試す', draft: DRAFT })
+  assert.ok(kept.w.calls.includes('frameEnd page-not-shown'), kept.w.calls.join('\n'))
+  const plain = draftWorld({ answers: [DONE_PLAIN] })
+  await plain.tool.execute({ site: HOST, task: '試す', draft: DRAFT })
+  assert.ok(plain.w.calls.includes('frameEnd no-write'), plain.w.calls.join('\n'))
 })

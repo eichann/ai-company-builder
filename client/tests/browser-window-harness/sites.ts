@@ -21,7 +21,8 @@ export interface WorkHit { path: string; name: string; cookie: string; csrf: str
 const TRIAL_MOVE_PAGE = `<!doctype html><meta charset="utf-8"><title>trial</title><p>一覧</p>
 <button id="push" type="button" onclick="history.pushState({}, '', '/trial-elsewhere')">べつの表示</button>
 <button id="hash" type="button" onclick="location.hash = 'more'">下へ</button>
-<button id="back" type="button" onclick="history.back()">もどる</button>`
+<button id="back" type="button" onclick="history.back()">もどる</button>
+<div id="ed" contenteditable="true">はじめからある文</div>`
 
 /**
  * A page that keeps a write that failed for want of a network and sends it again on its next load (as an offline queue
