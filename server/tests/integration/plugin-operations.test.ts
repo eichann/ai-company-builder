@@ -1801,6 +1801,19 @@ describe('access taken away while the outside system answers (second authorizati
     expect(dealGetsNow() - dealsBefore).toBe(1)
   })
 
+  it('similar deals: an outside match whose read answers another deal is not brought in as that one', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const outsideId = await dealMadeOutside('ゼミ研修 丘の架空大学')
+    const other = recordOf('1000000001')
+    const otherVersion = versionOf(other)
+    fake.faults.answerGetWithOther('deals', outsideId, '1000000001')
+    const r = await services.pluginOperations.similarRecords(opMember, 'sample-sales', 'create_deal', { title: 'ゼミ研修（丘の架空大学）', meetingId: null })
+    expect(r.ok).toBe(true)
+    expect(linked(outsideId)).toBeUndefined()
+    expect(versionOf(other)).toBe(otherVersion)
+    expect(r.value.outside).toBe('unavailable')
+  })
+
   it('similar deals: at most as many outside deals are brought in as can be shown', async () => {
     const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
     const ids: string[] = []
