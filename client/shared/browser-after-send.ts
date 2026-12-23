@@ -104,14 +104,15 @@ export function isPageAnswer(headers: ReadonlyArray<readonly [string, string]> |
 }
 
 /**
- * The one rule: `unclear` when the page after the send shows an error, or could not be read; `sent` when it shows a
+ * The one rule: `unclear` when the page after the send shows an error (one more than before it), or could not be read; `sent` when it shows a
  * notice that the site took it (an edit page that keeps its values and says 「保存しました」); otherwise `unclear` when
  * the same form still holds what was entered (at least half of the fields that held something before, and at least
  * one), else `sent` (the form gone or cleared, the page moved on).
  */
 export function judgeAfterSend(before: AfterSendProbe | null, after: AfterSendProbe | null): 'sent' | 'unclear' {
   if (!after) return 'unclear'
-  if (after.invalid > 0 || after.errors > 0) return 'unclear'
+  // An alert the page showed already before the send (a standing 「* は必須です」 note) is not this send's error.
+  if (after.invalid > 0 || after.errors > (before?.errors ?? 0)) return 'unclear'
   if (after.taken > 0) return 'sent'
   if (!before || before.fields.length === 0) return 'sent'
   const kept = new Set(after.fields.map(f => `${f.name}\n${f.held}`))

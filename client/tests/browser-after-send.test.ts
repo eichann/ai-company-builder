@@ -61,6 +61,10 @@ test('the probe never carries what a field holds, and is read strictly', () => {
   // A page that could not be read is asked; no form before and no sign after is sent.
   assert.equal(judgeAfterSend(probe(BEFORE), null), 'unclear')
   assert.equal(judgeAfterSend(null, probe('<p>ok</p>')), 'sent')
+  // An alert standing on the page before the send is not this send's error; a new one is.
+  const standing = '<div role="alert">* は必須の項目です</div>'
+  assert.equal(judgeAfterSend(probe(standing + BEFORE), probe(standing + FORM('', ''))), 'sent')
+  assert.equal(judgeAfterSend(probe(standing + BEFORE), probe(standing + '<div role="alert">送信に失敗しました</div>' + FORM('', ''))), 'unclear')
 })
 
 test('only a page answer is judged: HTML with a body, never JSON, an empty 204 or a type not said', () => {
