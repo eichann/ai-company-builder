@@ -107,9 +107,9 @@ describe('AI がサーバーに来る経路は、どれも止める判定を通�
   const FILE_WRITES: Record<string, { path: AiStopPath; writes: number; askedIn?: string }> = {
     'services/google-drive.ts': { path: 'drive-put', writes: 3 },          // keep the replaced revision, a new revision, a new file (all behind the put's fence)
     'services/google-relay.ts': { path: 'google-relay-write', writes: 1 }, // the relayed call (its method is the script's)
-    // A sheet copy's write (and the tab's read, a POST) only builds the call: it leaves through the relay's `coreCall`,
-    // which asks (composition wires `call` to it; a person's copy is not stopped, an AI's is).
-    'adapters/google-sheet-cells.ts': { path: 'google-relay-write', writes: 2, askedIn: 'services/google-relay.ts' },
+    // A sheet copy's write, adding ACB's tab (and the tab's read, a POST) only build the call: it leaves through the
+    // relay's `coreCall`, which asks (composition wires `call` to it; a person's copy is not stopped, an AI's is).
+    'adapters/google-sheet-cells.ts': { path: 'google-relay-write', writes: 3, askedIn: 'services/google-relay.ts' },
   }
   const FILE_API = /\bapi\s*:\s*(?:['"`](?:drive|docs|sheets|slides)['"`]|w\.api\b)|\/upload\/drive\/|\/drive\/v\d\/|\/v\d\/spreadsheets|\/v\d\/documents|\/v\d\/presentations/
   const WRITE_METHOD = /\bmethod\s*:\s*(?:['"`](?:POST|PUT|PATCH|DELETE)['"`]|(?!['"`])[\w.$]+)|[{,]\s*method\s*(?=[,}])/g

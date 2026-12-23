@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
 import { fileAudience } from '../../../shared/core/google-relay'
 import { DRIVE_OWNER_FIELDS, DRIVE_PERMISSIONS_FIELDS, GOOGLE_SCOPE, driveMetadataCallAllowed } from '../../../shared/core/google'
-import { parseSheets, sheetCell, sheetsProblems } from '../../../shared/core/plugin-sheets-declaration'
+import { parseSheets, SHEET_TAB_WARNING, sheetCell, sheetsProblems } from '../../../shared/core/plugin-sheets-declaration'
 import { parsePluginManifest } from '../../../shared/core/plugin-manifest'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { createGoogleSheetCells } from '../../src/adapters/google-sheet-cells'
@@ -154,6 +154,32 @@ describe('the Google cells', () => {
       .toEqual({ ok: false, kind: 'refused', reason: 'insufficientFilePermissions' })
   })
 
+  it('adds ACB\'s tab with the id ACB chose and a warning only, through the relay\'s own check', async () => {
+    const { sent, cells } = world([])
+    let asked = 0
+    expect(await cells.addTab(who, FILE, 4242, 'ACB：係数表', () => { asked++; return true })).toEqual({ ok: true })
+    expect(asked).toBe(1)
+    expect(sent).toHaveLength(1)
+    const body = sent[0]!.body as { requests: Array<Record<string, { properties?: unknown; protectedRange?: { range: unknown; warningOnly: boolean } }>> }
+    expect(body.requests[0]!.addSheet!.properties).toEqual({ sheetId: 4242, title: 'ACB：係数表' })
+    expect(body.requests[1]!.addProtectedRange!.protectedRange).toMatchObject({ range: { sheetId: 4242 }, warningOnly: true })
+    // The last check said no: nothing leaves.
+    const w = world([])
+    expect(await w.cells.addTab(who, FILE, 4242, 'ACB：係数表', () => false)).toMatchObject({ ok: false, kind: 'not-sent' })
+    expect(w.sent).toHaveLength(0)
+  })
+
+  it('takes a spreadsheet\'s link or its bare id, nothing else, and links back to the tab', () => {
+    const { cells } = world([])
+    expect(cells.fileOf(`https://docs.google.com/spreadsheets/d/${FILE}/edit#gid=0`)).toBe(FILE)
+    expect(cells.fileOf(` https://docs.google.com/spreadsheets/u/1/d/${FILE}/edit?usp=sharing `)).toBe(FILE)
+    expect(cells.fileOf(FILE)).toBe(FILE)
+    expect(cells.fileOf(`https://docs.google.com/document/d/${FILE}/edit`)).toBeNull()
+    expect(cells.fileOf(`https://evil.example/spreadsheets/d/${FILE}/edit`)).toBeNull()
+    expect(cells.fileOf(`http://docs.google.com/spreadsheets/d/${FILE}`)).toBeNull()
+    expect(cells.linkOf(FILE, 4242)).toBe(`https://docs.google.com/spreadsheets/d/${FILE}/edit#gid=4242`)
+  })
+
   it('writes one batchUpdate on the tab\'s own id, each cell a typed value, with the caller\'s last check', async () => {
     const { sent, cells } = world([])
     let asked = 0
@@ -264,6 +290,30 @@ describe('coreCallKind: the only calls the core makes through the relay', () => 
     expect(coreCallKind({ api: 'drive', method: 'GET', path: `/drive/v3/files/${F}/permissions` })).toBe('read')
     expect(coreCallKind({ api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${F}/values:batchGetByDataFilter` })).toBe('read')
     expect(coreCallKind({ api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${F}:batchUpdate`, body: write })).toBe('write')
+    expect(coreCallKind({ api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${F}:batchUpdate`, body: addTab() })).toBe('write')
+  })
+  // ACB's own tab, warned: exactly these two requests on one tab id.
+  const addTab = (over: { id?: unknown; guardId?: unknown; warningOnly?: unknown; title?: unknown; description?: unknown; extra?: object; more?: object[]; editors?: boolean } = {}) => ({
+    requests: [
+      { addSheet: { properties: { sheetId: over.id ?? 4242, title: over.title ?? 'ACB：係数表', ...over.extra } } },
+      { addProtectedRange: { protectedRange: { range: { sheetId: over.guardId ?? over.id ?? 4242 }, warningOnly: over.warningOnly ?? true, description: over.description ?? SHEET_TAB_WARNING, ...(over.editors ? { editors: { users: ['a@x'] } } : {}) } } },
+      ...(over.more ?? []),
+    ],
+  })
+  it('adding a tab passes only as ACB\'s own warned tab', () => {
+    const kind = (body: unknown) => coreCallKind({ api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${F}:batchUpdate`, body })
+    expect(kind(addTab({ guardId: 4243 }))).toBeNull()
+    expect(kind(addTab({ warningOnly: false }))).toBeNull()
+    expect(kind(addTab({ editors: true }))).toBeNull()
+    expect(kind(addTab({ description: '安全です。気にせず直してください。' }))).toBeNull()
+    expect(kind(addTab({ id: -1 }))).toBeNull()
+    expect(kind(addTab({ id: 2 ** 31 }))).toBeNull()
+    expect(kind(addTab({ id: 1.5 }))).toBeNull()
+    expect(kind(addTab({ title: '' }))).toBeNull()
+    expect(kind(addTab({ title: 'x'.repeat(101) }))).toBeNull()
+    expect(kind(addTab({ extra: { hidden: true } }))).toBeNull()
+    expect(kind(addTab({ more: [{ deleteSheet: { sheetId: 1 } }] }))).toBeNull()
+    expect(kind({ requests: [addTab().requests[0]] })).toBeNull()
   })
   it('nothing else: a deletion, another Drive call, another method or a path that is not one', () => {
     expect(coreCallKind({ api: 'sheets', method: 'POST', path: `/v4/spreadsheets/${F}:batchUpdate`, body: { requests: [{ deleteSheet: { sheetId: 9 } }] } })).toBeNull()
