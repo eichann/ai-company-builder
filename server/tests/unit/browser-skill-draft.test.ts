@@ -553,7 +553,7 @@ describe('the draft\'s `body` (agent-browser.md "The run\'s promise": the fields
   })
 
   it('a write with no body drafted is marked so the card says it (review of #1652): no field sent, a body not read, masked names, more fields than a body holds', () => {
-    const many = Array.from({ length: 33 }, (_, k) => ({ name: `f${k}`, value: `値${k + 1}`, from: null }))
+    const many = Array.from({ length: 33 }, (_, k) => ({ name: `f${k}`, value: '値1', from: null }))
     const d = draftOf([recording(SHOP, [
       send(1, 'POST', '/api/a'),
       send(2, 'POST', '/api/b', { fields: null }),

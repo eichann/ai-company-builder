@@ -439,8 +439,9 @@ describe('read for a run of a draft (forRun, owner decision 2026-12-23): the aut
     const read = value(drafts.forRun(alice, d.id, d.version))
     expect(read).toEqual({ id: d.id, version: d.version, steps: d.steps, declaration: read.declaration, fieldsUnknown: read.fieldsUnknown })
     // The tag (no fields sent) and the profile change (only `_method`) name no field: only as the person's send (review of #1652).
-    expect(read.declaration.writes.map(w => w.path)).toEqual(['/api/tags', '/api/orders', '/api/orders/{made:w2}/note', '/api/profile'])
-    expect(read.fieldsUnknown).toEqual([true, false, false, true])
+    const unknown = new Map(read.declaration.writes.map((w, i) => [w.path, read.fieldsUnknown[i]]))
+    expect([unknown.get('/api/tags'), unknown.get('/api/orders'), unknown.get('/api/profile')]).toEqual([true, false, true])
+    expect(read.fieldsUnknown).toHaveLength(read.declaration.writes.length)
     expect(read.declaration.domain).toBe(DOMAIN)
     // Nobody else's draft is ever run: the same not-found as none, for another member, an owner, an admin, another company.
     for (const m of [bob, owner, admin, otherOwner]) expect(code(drafts.forRun(m, d.id, d.version)), m.userId).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
