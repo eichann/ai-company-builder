@@ -33,7 +33,7 @@ import { fakeUpstream } from '../helpers/fake-upstream'
 import { PLUGIN_FIXTURES, enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { withRecordText } from '../helpers/record-text'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
-import { LINK_NOT_READ, NOT_READ_WHOLE } from '../../src/services/plugins/plugin-import'
+import { FRESH_ON_USE_MS, LINK_NOT_READ, NOT_READ_WHOLE } from '../../src/services/plugins/plugin-import'
 
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn().mockResolvedValue(null),
@@ -295,6 +295,79 @@ describe('an answer about another object during the import', () => {
     expect(await services.pluginImport.recordContacts(member, recordOf('1000000001'))).toEqual({ ok: false, reason: 'other-object' })
     const fine = await services.pluginImport.recordContacts(member, recordOf('1000000001'))
     expect(fine.ok && fine.contacts.map(c => c.externalId).sort()).toEqual(['5000000001', '5000000002'])
+  })
+})
+
+describe('read again when used (owner decision 2026-12-24)', () => {
+  const stale = (recordId: string) => db.prepare('UPDATE plugin_external_links SET seen_at = ? WHERE company_id = ? AND record_id = ?')
+    .run(new Date(Date.now() - FRESH_ON_USE_MS - 60_000).toISOString(), CO, recordId)
+  const gets = (externalId: string) => way.sent.filter(s => s.method === 'GET' && s.path.includes(`/deals/${externalId}?`)).length
+  const accountAsks = () => way.sent.filter(s => s.path.startsWith('/account-info/')).length
+  const amountOf = (recordId: string) => JSON.parse(db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, recordId).fields).amount
+
+  it('read within the window: nothing is asked; older: one read brings the change, then fresh again', async () => {
+    const id = recordOf('1000000002')
+    const n = gets('1000000002')
+    expect(await services.pluginImport.refreshOnUse(member, id, { waitMs: 5000 })).toMatchObject({ readAt: expect.any(String) })
+    expect(gets('1000000002')).toBe(n)
+    stale(id)
+    fake.changeDealOutside('1000000002', { amount: '777000' })
+    const r = await services.pluginImport.refreshOnUse(member, id, { waitMs: 5000 })
+    expect(gets('1000000002')).toBe(n + 1)
+    expect(amountOf(id)).toBe(777000)
+    expect(Date.now() - Date.parse(r.readAt as string)).toBeLessThan(60_000)
+    await services.pluginImport.refreshOnUse(member, id, { waitMs: 5000 })
+    expect(gets('1000000002')).toBe(n + 1)
+  })
+
+  it('two uses at once share one read, and the account confirmed within the window is not asked again', async () => {
+    const id = recordOf('1000000003')
+    stale(id)
+    const n = gets('1000000003')
+    const accounts = accountAsks()
+    await Promise.all([services.pluginImport.refreshOnUse(member, id, { waitMs: 5000 }), services.pluginImport.refreshOnUse(member, id, { waitMs: 5000 })])
+    expect(gets('1000000003')).toBe(n + 1)
+    expect(accountAsks()).toBe(accounts)
+  })
+
+  it('someone who may not read the record asks nothing and learns nothing; it holds nothing back for a reader', async () => {
+    const id = recordOf('1000000005')
+    stale(id)
+    const sent = way.sent.length
+    expect(await services.pluginImport.refreshOnUse(reader, id, { waitMs: 5000 })).toEqual({ readAt: null })
+    expect(way.sent.length).toBe(sent)
+    const n = gets('1000000005')
+    await services.pluginImport.refreshOnUse(member, id, { waitMs: 5000 })
+    expect(gets('1000000005')).toBe(n + 1)
+  })
+
+  it('refused for a moment (the connection turned off): nothing is asked, and the next use reads', async () => {
+    const id = recordOf('1000000008')
+    stale(id)
+    const n = gets('1000000008')
+    expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: false })).ok).toBe(true)
+    try {
+      await services.pluginImport.refreshOnUse(member, id, { waitMs: 5000 })
+      expect(gets('1000000008')).toBe(n)
+    } finally {
+      expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: true })).ok).toBe(true)
+    }
+    await services.pluginImport.refreshOnUse(member, id, { waitMs: 5000 })
+    expect(gets('1000000008')).toBe(n + 1)
+  })
+
+  it('a wait is cut at its limit: the answer comes with what ACB has and when it was last read', async () => {
+    const id = recordOf('1000000006')
+    stale(id)
+    const before = linkOf(id).seen_at
+    const release = fake.faults.holdRequests()
+    try {
+      const t0 = Date.now()
+      expect(await services.pluginImport.refreshOnUse(member, id, { waitMs: 100 })).toEqual({ readAt: before })
+      expect(Date.now() - t0).toBeLessThan(2000)
+    } finally {
+      release()
+    }
   })
 })
 

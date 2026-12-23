@@ -39,8 +39,19 @@ import { RECORD_NOT_FOUND } from '../records'
 import { CONTACT_OBJECT, PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, storeBusinessTypes } from './plugins'
 import { refusingUniqueOverlap } from './plugin-service-common'
 import { outsideName, outsideWords } from '../outside-words'
+import { logCode, logId, logWarn } from '../../lib/error-log'
 
 export const IMPORT_TIME_LIMIT_MS = 5 * 60_000
+/**
+ * How long a record read from the outside system counts as fresh when it is used (owner decision 2026-12-24: the
+ * outside system is the source of truth, ACB's record a copy read again when someone uses it, not on a clock). Also how
+ * long a confirmed outside account is reused by those reads.
+ */
+export const FRESH_ON_USE_MS = 5 * 60_000
+/** The fixed code logged when a read on use could not reach the outside system (nothing of the answer is logged). */
+const UNREADABLE_ON_USE = 'outside-unavailable'
+/** Above this many remembered reads, the ones older than FRESH_ON_USE_MS are forgotten. */
+const ON_USE_MEMORY = 2000
 const PAGE = 100
 const MAX_CONTACTS = 20
 /** A row skipped because a record with the same values in one of its type's `unique` keys is already here (a report's fixed word). */
@@ -105,8 +116,31 @@ export function createPluginImportService(deps: PluginImportDeps) {
    * bound on first sight; another account → refused (a new connection is an
    * owner/admin's decision). Returns the account id or why not.
    */
-  async function verifyAccount(companyId: string, plugin: ActivePlugin, precheck: Precheck): Promise<{ ok: true; accountId: string } | { ok: false; reason: string }> {
+  /** Reads on use (`refreshOnUse`) under way, and when each record was last asked about, by company and record. */
+  const onUseReads = new Map<string, Promise<void>>()
+  const onUseAsked = new Map<string, number>()
+  function rememberAsked(key: string): void {
+    const now = clock.nowMs()
+    onUseAsked.set(key, now)
+    if (onUseAsked.size > ON_USE_MEMORY) for (const [k, at] of onUseAsked) if (now - at >= FRESH_ON_USE_MS) onUseAsked.delete(k)
+  }
+
+  /** The last confirmed outside account per connection and key (`verifyAccount`), reused only by reads on use. */
+  const accountsSeen = new Map<string, { accountId: string; atMs: number }>()
+  const accountKey = (companyId: string, plugin: ActivePlugin) => `${companyId}|${plugin.connectionId}|${plugin.keyId}`
+
+  async function verifyAccount(companyId: string, plugin: ActivePlugin, precheck: Precheck, reuse = false): Promise<{ ok: true; accountId: string } | { ok: false; reason: string }> {
     if (!plugin.manifest.accountInfo) return { ok: true, accountId: plugin.accountId ?? '-' }
+    // A read on use (`refreshOnUse`) takes the account confirmed within the window, for the connection's bound account
+    // only; a write always asks (an account switched outside must stop it).
+    const seenBefore = reuse ? accountsSeen.get(accountKey(companyId, plugin)) : undefined
+    if (seenBefore && plugin.accountId === seenBefore.accountId && clock.nowMs() - seenBefore.atMs < FRESH_ON_USE_MS) return { ok: true, accountId: seenBefore.accountId }
+    const confirmed = await askAccount(companyId, plugin, precheck)
+    if (confirmed.ok) accountsSeen.set(accountKey(companyId, plugin), { accountId: confirmed.accountId, atMs: clock.nowMs() })
+    return confirmed
+  }
+
+  async function askAccount(companyId: string, plugin: ActivePlugin, precheck: Precheck): Promise<{ ok: true; accountId: string } | { ok: false; reason: string }> {
     const r = await connector.call(companyId, plugin, { endpoint: 'account_info' }, precheck)
     if (!r.ok) return { ok: false, reason: r.reason }
     const seen = wire.accountOf(r.body)
@@ -339,7 +373,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
   }
 
   const pages = createPluginPages({ companyData, plugins })
-  return {
+  const service = {
     /** The outside service's own page of a record the plugin brought in (plugin-pages.ts); the caller checks the reading. */
     outsidePage: pages.outsidePage,
     /** POST /plugins/:pluginId/import — owner/admin: one run for this company. */
@@ -402,7 +436,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
      * when the AI reads it, P6). Only a record the member may read; nothing is
      * asked outside for any other (review §5.1: no read by outside id).
      */
-    async refreshRecord(member: Member, pluginId: string, recordId: string, precheck?: () => Promise<string | null>, actor?: { held?: () => boolean }): Promise<Outcome<{ recordId: string; version: number; changed: boolean; accountId: string; external: { object: string; externalId: string; properties: ExternalProperties } }>> {
+    async refreshRecord(member: Member, pluginId: string, recordId: string, precheck?: () => Promise<string | null>, actor?: { held?: () => boolean }, onUse = false): Promise<Outcome<{ recordId: string; version: number; changed: boolean; accountId: string; external: { object: string; externalId: string; properties: ExternalProperties } }>> {
       const handle = companyData.forCompany(member.companyId)
       const row = RECORD_ID_RE.test(recordId) ? handle.records.byIds([recordId])[0] : undefined
       const readable = row && row.removedAt === null && recordReader(member, handle.scopes.listWithRules()).record(row)
@@ -421,7 +455,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
       const readsNow = () => !actorGone(actor) && readsRecordNow(handle, member, recordId, deps.roleOf)
       const base = precheck ?? precheckFor(member.companyId, plugin, { userId: member.userId, needsFullAccess: false })
       const check = withNow(base, () => (base as Precheck).now?.() ?? (readsNow() ? null : 'not-allowed'))
-      const account = await verifyAccount(member.companyId, plugin, check)
+      const account = await verifyAccount(member.companyId, plugin, check, onUse)
       if (!readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       if (!account.ok) return refuse('conflict', words.accountNotConfirmed, { code: account.reason === 'account-changed' ? 'ACCOUNT_CHANGED' : 'NOT_CONFIRMED', reason: account.reason })
       if (account.accountId !== link.accountId) return refuse('conflict', words.recordOfOtherAccount, { code: 'ACCOUNT_CHANGED' })
@@ -439,6 +473,46 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (!applied) return refuse('conflict', '記録に反映できませんでした', { code: 'NOT_APPLIED' })
       const version = handle.records.states([recordId])[0]?.version ?? 0
       return ok({ recordId, version, changed: applied.changed, accountId: account.accountId, external: { object: link.object, externalId: link.externalId, properties: item.properties } })
+    },
+
+    /**
+     * Read one record again from the outside system because someone uses it (owner decision 2026-12-24): a person
+     * opening it, the AI reading it to start work. Not when it was read (or the outside could not be read) within
+     * FRESH_ON_USE_MS; two uses at once share one read. Everything `refreshRecord` asks holds: a member who may not read
+     * the record, or is not in the connector's read scope, causes no outside call. `waitMs`: wait for the read at most
+     * that long, then answer with what the record holds. Answers when the record was last read from outside (null: it
+     * is not from an outside system), for its reader only (callers answer it with the record).
+     */
+    async refreshOnUse(member: Member, recordId: string, opts: { waitMs?: number; actor?: { held?: () => boolean } } = {}): Promise<{ readAt: string | null }> {
+      const handle = companyData.forCompany(member.companyId)
+      const link = RECORD_ID_RE.test(recordId) && readsRecordNow(handle, member, recordId, deps.roleOf) ? handle.plugins.linkOfRecord(recordId) : null
+      if (!link) return { readAt: null }
+      const key = `${member.companyId}|${recordId}`
+      let reading = onUseReads.get(key)
+      if (!reading) {
+        const last = Math.max(Date.parse(link.seenAt) || 0, onUseAsked.get(key) ?? 0)
+        if (clock.nowMs() - last < FRESH_ON_USE_MS) return { readAt: link.seenAt }
+        reading = (async () => {
+          try {
+            const r = await service.refreshRecord(member, link.pluginId, recordId, undefined, opts.actor, true)
+            // The outside answered, or could not be read: either way not asked again within the window. A refusal
+            // about this member (not allowed, not linked) holds nothing back for another one.
+            if (r.ok || r.kind === 'unavailable') rememberAsked(key)
+            if (!r.ok && r.kind === 'unavailable') logWarn('plugins', 'reading a record on use failed', { company: logId(member.companyId), kind: logCode(UNREADABLE_ON_USE) })
+          } catch {
+            rememberAsked(key)
+          } finally {
+            onUseReads.delete(key)
+          }
+        })()
+        onUseReads.set(key, reading)
+      }
+      if (opts.waitMs !== undefined && opts.waitMs > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([reading, new Promise<void>(resolve => { timer = setTimeout(resolve, opts.waitMs) })])
+        clearTimeout(timer)
+      }
+      return { readAt: handle.plugins.linkOfRecord(recordId)?.seenAt ?? link.seenAt }
     },
 
     /**
@@ -523,6 +597,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
     propertiesOf,
     bringIn,
   }
+  return service
 }
 
 export type PluginImportService = ReturnType<typeof createPluginImportService>

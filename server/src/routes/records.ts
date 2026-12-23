@@ -63,7 +63,7 @@ export const recordsRoute = new Hono()
 const HUMAN = { kind: 'human' } as const
 /** A person's action, with the provenance their app reports (informational only, never authorizes: record-engine.ts). */
 const humanWith = (body: unknown) => ({ ...HUMAN, ...selfReportedProvenance(body) })
-const { records, recordEngine, recordAiTokens, decisions, meetingOutputs, bundleKinds, recordFind } = services
+const { records, recordEngine, recordAiTokens, decisions, meetingOutputs, bundleKinds, recordFind, pluginImport } = services
 
 recordsRoute.get('/records/settings', companyMember, async (c) => {
   const member = c.var.member
@@ -111,7 +111,11 @@ recordsRoute.post('/records/find-home', companyMember, serviceBody, async (c) =>
 recordsRoute.get('/records/item/:recordId', companyMember, async (c) => {
   const member = c.var.member
   // The session read again after git answered (signed out meanwhile → the missing-record answer).
-  return answer(c, await records.get(member, c.req.param('recordId'), () => sessionMemberNow(c, member)))
+  const got = await records.get(member, c.req.param('recordId'), () => sessionMemberNow(c, member))
+  // Opened: a record copied from an outside system is read again there, without waiting — the screen shows what ACB
+  // has now, and the change (if any) arrives with the usual `records` signal (plugin-import.ts `refreshOnUse`).
+  if (got.ok) void pluginImport.refreshOnUse(member, c.req.param('recordId')).catch(() => undefined)
+  return answer(c, got)
 })
 
 recordsRoute.post('/records/topics', companyMember, serviceBody, async (c) => {
