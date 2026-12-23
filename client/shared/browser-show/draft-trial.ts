@@ -8,17 +8,27 @@
  * Pure: main, the renderer and tests use it.
  */
 import { browserDraftTrialFits, type BrowserDraftTrialResult } from '../../../shared/core/browser-trial'
-import { workTrialHeadline } from '../browser-frame-writes'
+import { workTrialHeadline, workTrialNext, type WorkTrialNextKind } from '../browser-frame-writes'
 
 export const DRAFT_TRIAL_WORDS = {
+  /** The section's label on 「手順ができました」. */
+  title: '送らない試し',
   none: 'まだ送らない試しをしていません。',
   changed: '手順を直したあとは、まだ試していません。',
   /** A write the person presses in ACB, with the headings its card will show (labels the Skill declares, never a value). */
   personChecks: (headings: readonly string[]) => `本番では、送る前にあなたが中身を確かめます（${headings.join('・')}）。`,
   /** What a trial never tries: said with every result, so a green one is never read as more than it is. */
-  untried: '試していない所：2つ目からの書き込みと、送ったあとの画面。',
+  untried: 'まだ確かめていない所：送ったあとの画面と、2つ目からの書き込み。',
   /** A result that is not green: the button stays, and the admin sees the result with the request. */
   sentAnyway: '会社で使えるように頼むと、この試しの結果も管理者に伝わります。',
+  /** The press that hands the reason to the AI in this consultation (the member's own message, sent by the app). */
+  fixPress: 'AI に直してもらう',
+  retryPress: 'AI にもう一度試してもらう',
+  /** What the press sends: fixed words and the result's own sentence (never a value). */
+  fixAsk: (headline: string) => `送らない試しが止まりました。${headline}手順の下書きを直して、もう一度送らない試しをしてください。`,
+  retryAsk: '送らない試しを、もう一度してください。',
+  /** Where the card has no way to send (outside a consultation): the same ask, said to the member. */
+  askHere: 'この相談で、AI に「手順を直して、もう一度試して」と頼んでください。',
 } as const
 const W = DRAFT_TRIAL_WORDS
 
@@ -28,6 +38,8 @@ export type DraftTrialTone = 'ok' | 'note' | 'stop' | 'none'
 export interface DraftTrialSection {
   tone: DraftTrialTone
   lines: string[]
+  /** What to do next when it did not pass (null: it passed, or nothing to say yet). */
+  next: { kind: WorkTrialNextKind; text: string } | null
 }
 
 /**
@@ -35,13 +47,13 @@ export interface DraftTrialSection {
  * result for another version says only that the draft changed since (never its old outcome).
  */
 export function draftTrialSection(latest: Pick<BrowserDraftTrialResult, 'draftId' | 'draftVersion' | 'outcome' | 'code' | 'card'> | null, now: { draftId: string; draftVersion: string }): DraftTrialSection {
-  if (latest === null || latest.draftId !== now.draftId) return { tone: 'none', lines: [W.none] }
-  if (!browserDraftTrialFits(latest, now)) return { tone: 'none', lines: [W.changed] }
+  if (latest === null || latest.draftId !== now.draftId) return { tone: 'none', lines: [W.none], next: null }
+  if (!browserDraftTrialFits(latest, now)) return { tone: 'none', lines: [W.changed], next: null }
   const lines = [workTrialHeadline(latest)]
   const headings = latest.card ?? []
   const passed = latest.outcome === 'would_permit' || latest.outcome === 'would_ask'
   if (passed && headings.length > 0) lines.push(W.personChecks(headings))
   lines.push(W.untried)
   if (!passed) lines.push(W.sentAnyway)
-  return { tone: !passed ? 'stop' : latest.outcome === 'would_ask' || headings.length > 0 ? 'note' : 'ok', lines }
+  return { tone: !passed ? 'stop' : latest.outcome === 'would_ask' || headings.length > 0 ? 'note' : 'ok', lines, next: workTrialNext(latest) }
 }

@@ -1,4 +1,5 @@
-import { lazy, Suspense, type ComponentType, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, type ComponentType, type ReactNode } from 'react'
+import { ReviewActionsContext } from './review-context'
 import type { AppCard, AppCardKind } from '../../../shared/app-card'
 import { appCardKindOf } from '../../../shared/app-card-kinds'
 import { PLUGIN_OPERATION_CARD } from '../../../shared/plugin-operations'
@@ -51,6 +52,18 @@ function lazyCard<Card extends AppCard>(load: () => Promise<ComponentType<{ card
   }
   return LazyCard
 }
+/**
+ * `lazyCard` for a card of another feature that hands something to this consultation (「手順ができました」's ［AI に直して
+ * もらう］): it gets the consultation's send as `say`, since it cannot reach the chat itself.
+ */
+function lazyCardWithSay<Card extends AppCard>(load: () => Promise<ComponentType<{ card: Card; say?: (text: string) => void }>>): ComponentType<{ card: Card }> {
+  const Lazy = lazy(() => load().then(C => ({ default: C })))
+  function SayingCard({ card }: { card: Card }) {
+    const say = useContext(ReviewActionsContext).say
+    return <Suspense fallback={null}><Lazy card={card} {...(say ? { say } : {})} /></Suspense>
+  }
+  return SayingCard
+}
 const AskProposalCard = lazyCard<AskProposalCardRef>(() => import('./components/AskProposalCard').then(m => m.AskProposalCard))
 const NudgeTextCard = lazyCard<NudgeTextCardRef>(() => import('./components/NudgeTextCard').then(m => m.NudgeTextCard))
 const NudgeProposalCard = lazyCard<NudgeProposalCardRef>(() => import('./components/NudgeProposalCard').then(m => m.NudgeProposalCard))
@@ -59,7 +72,7 @@ const ParagraphProposalCard = lazyCard<ParagraphProposalCardRef>(() => import('.
 const WorkProposalCard = lazyCard<WorkProposalCardRef>(() => import('./components/WorkProposalCard').then(m => m.WorkProposalCard))
 const SettleProposalCard = lazyCard<SettleProposalCardRef>(() => import('./components/SettleProposalCard').then(m => m.SettleProposalCard))
 const ShowExampleCard = lazyCard<ShowExampleCardRef>(() => import('../browser-show/ShowExampleCard').then(m => m.ShowExampleCard))
-const CompanySkillCard = lazyCard<CompanySkillCardRef>(() => import('../browser-show/CompanySkillCard').then(m => m.CompanySkillCard))
+const CompanySkillCard = lazyCardWithSay<CompanySkillCardRef>(() => import('../browser-show/CompanySkillCard').then(m => m.CompanySkillCard))
 const MinutesBundleChoiceCard = lazyCard<MinutesBundleChoiceCardRef>(() => import('./components/MinutesBundleChoiceCard').then(m => m.MinutesBundleChoiceCard))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>, Mirrored?: ComponentType<{ card: Card }>): AppCardView {

@@ -1371,29 +1371,61 @@ export function workEndAfterRefusals(end: WorkEnd, outcomes: readonly BrowserRun
  * gets the general sentence.
  */
 const TRIAL_REFUSED_WHY: Readonly<Record<string, string>> = {
-  BROWSER_FRAME_MISMATCH: '書き込みが、承認された送り先の枠に合いませんでした。',
-  BROWSER_FRAME_USED_UP: 'この送り先に書ける回数を使い切っていました。',
-  BROWSER_WRITE_IN_DOUBT: '前に同じ送り先へ送った書き込みの結果が分からないままです。カードで答えてから、もう一度試してください。',
-  BROWSER_PROMISE_BROKEN: 'この作業で約束した値と違う値を送ろうとしていました。',
-  BROWSER_PROMISE_CHECK_MISSING: '書き込みの中身を確かめられませんでした。',
-  BROWSER_PROMISE_REQUIRED: '書き込みの中身を確かめられませんでした。',
-  BROWSER_TYPE_NOT_GRANTED: 'このサイトを AI に変えてもらう許可（変えてよい）がありません。管理者に相談してください。',
-  BROWSER_NOT_ALLOWED: 'このサイトは、会社の設定でいま書き込みに使えません。管理者に相談してください。',
-  BROWSER_AI_STOPPED: 'AI の動きが止められています。',
-  BROWSER_SKILL_CHANGED: 'Skill が直されました。直した版が承認されてから、もう一度試してください。',
-  BROWSER_SKILL_NOT_APPROVED: 'この Skill は、まだ承認されていません。',
-  BROWSER_DEVICE_ELSEWHERE: '始めた PC と違う PC から確かめようとしました。',
-  BROWSER_DEVICE_NOT_REGISTERED: 'この PC は、ブラウザ操作に使えるようになっていません。',
-  'other-account': 'サイトに入っている人を確かめられないか、作業を始めたときと違いました。',
+  BROWSER_FRAME_MISMATCH: 'サイトに送ろうとした中身か送り先が、手順に書いてある書き込みと違っていました。',
+  BROWSER_FRAME_USED_UP: '手順で決めた回数より多く、同じ所へ送ろうとしていました。',
+  BROWSER_WRITE_IN_DOUBT: '前に同じ所へ送った書き込みが、届いたかどうか分からないままです。',
+  BROWSER_PROMISE_BROKEN: '頼まれた値と違う値を送ろうとしていました。',
+  BROWSER_PROMISE_CHECK_MISSING: '送る中身を、送る前に確かめられませんでした。',
+  BROWSER_PROMISE_REQUIRED: '送る中身を、送る前に確かめられませんでした。',
+  BROWSER_TYPE_NOT_GRANTED: 'あなたには、このサイトで AI に書き込みを任せる許可がありません。',
+  BROWSER_NOT_ALLOWED: 'このサイトは、会社の設定でいま書き込みに使えません。',
+  BROWSER_AI_STOPPED: '管理者が AI の動きを止めています。',
+  BROWSER_SKILL_CHANGED: '試している間に、手順が直されました。',
+  BROWSER_SKILL_NOT_APPROVED: 'この手順は、まだ会社で承認されていません。',
+  BROWSER_SKILL_DRAFT_CHANGED: '試している間に、手順の下書きが直されたか、消されました。',
+  BROWSER_DEVICE_ELSEWHERE: '試しを始めた PC と違う PC から、確かめようとしました。',
+  BROWSER_DEVICE_NOT_REGISTERED: 'この PC は、まだブラウザ操作に使えるようになっていません。',
+  'other-account': 'サイトに入っている人が、試しを始めたときと違うか、確かめられませんでした。',
 }
 
 /** Why the run ended before a write fit a frame (the app's stop, or the server's end reason), in the member's words. */
 const TRIAL_STOPPED_WHY: Readonly<Record<string, string>> = {
-  'need-login': 'サイトのログインが必要でした。開いた窓でログインしてから、もう一度試してください。',
-  'no-write': '送り先の枠に合う書き込みまで、たどり着きませんでした。',
-  time: '時間切れになりました。',
-  expired: '時間切れになりました。',
-  'no-answer': '送る直前まで着きましたが、サーバーから確かめの答えを受け取れませんでした。少し待ってから、もう一度試してください。',
+  'need-login': 'サイトへのログインが要りました。',
+  'no-write': '手順どおりに進めても、送る所までたどり着けませんでした。',
+  time: '時間内に、送る所まで進めませんでした。',
+  expired: '時間内に、送る所まで進めませんでした。',
+  'no-answer': '送る直前まで進みましたが、ACB のサーバーから答えが返ってきませんでした。',
+  superseded: 'あとから始めた別の作業に、入れ替わりました。',
+}
+
+/**
+ * What the member does next after a test that did not pass (one vocabulary for 事前テスト and the draft's 送らない試し): `fix`
+ * — the procedure itself must change (the AI can do it), `retry` — the same procedure again, `admin` — someone else's to
+ * change, `answer` — an earlier write's question first, `login` / `account` — the site's sign-in first.
+ */
+export type WorkTrialNextKind = 'fix' | 'retry' | 'admin' | 'answer' | 'login' | 'account'
+const TRIAL_NEXT_KIND: Readonly<Record<string, WorkTrialNextKind>> = {
+  BROWSER_FRAME_MISMATCH: 'fix', BROWSER_FRAME_USED_UP: 'fix', BROWSER_PROMISE_BROKEN: 'fix', BROWSER_PROMISE_CHECK_MISSING: 'fix',
+  BROWSER_PROMISE_REQUIRED: 'fix', 'no-write': 'fix',
+  BROWSER_WRITE_IN_DOUBT: 'answer',
+  BROWSER_TYPE_NOT_GRANTED: 'admin', BROWSER_NOT_ALLOWED: 'admin', BROWSER_AI_STOPPED: 'admin', BROWSER_SKILL_NOT_APPROVED: 'admin',
+  BROWSER_DEVICE_NOT_REGISTERED: 'admin',
+  'need-login': 'login', 'other-account': 'account',
+}
+export const TRIAL_NEXT_WORDS: Readonly<Record<WorkTrialNextKind, string>> = {
+  fix: 'AI に手順を直してもらってから、もう一度試してください。',
+  retry: 'もう一度試してください。',
+  admin: '管理者に相談してください。',
+  answer: '前の書き込みのカードで「済んでいた」か「されていなかった」かを答えてから、もう一度試してください。',
+  login: '開いた窓でサイトにログインしてから、もう一度試してください。',
+  account: 'サイトに、いつもの人で入り直してから、もう一度試してください。',
+}
+
+/** The next step of a test that did not pass (null: it passed). An unknown reason is retried (never a guess that it must be fixed). */
+export function workTrialNext(t: Pick<WorkTrialSeen, 'outcome' | 'code'>): { kind: WorkTrialNextKind; text: string } | null {
+  if (t.outcome === 'would_permit' || t.outcome === 'would_ask') return null
+  const kind = t.outcome === 'unknown' ? 'retry' : (t.code !== null ? TRIAL_NEXT_KIND[t.code] : undefined) ?? 'retry'
+  return { kind, text: TRIAL_NEXT_WORDS[kind] }
 }
 
 export const BROWSER_TRIAL_WORDS = {
@@ -1460,7 +1492,7 @@ export function workTrialCard(t: WorkTrialSeen, line: string | null): BrowserCar
     headline: workTrialHeadline(t),
     sections,
     checks: [],
-    notes: t.outcome === 'unknown' && line !== null ? [CW.byHand(line)] : [],
+    notes: [...(t.outcome === 'unknown' && line !== null ? [CW.byHand(line)] : []), ...((n) => (n && t.outcome !== 'unknown' ? [n.text] : []))(workTrialNext(t))],
   }
 }
 
