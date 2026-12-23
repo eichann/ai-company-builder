@@ -308,6 +308,7 @@ contract.invoke outboundMail:send
 contract.invoke outboundMail:update
 contract.invoke pluginOperations:reconcile
 contract.invoke pluginOperations:recreate
+contract.invoke pluginOperations:save
 contract.invoke pluginOperations:undo
 contract.invoke pluginSteps:continuation
 contract.invoke pluginSteps:continue
@@ -878,6 +879,7 @@ contract.type ElectronAPI.sameAsApproval = sameAsApproval: Invoke<'approvals:sam
 contract.type ElectronAPI.saveChatSession = saveChatSession: Invoke<'chatHistory:saveSession'>
 contract.type ElectronAPI.saveDocumentImage = saveDocumentImage: Invoke<'editor:saveImage'>
 contract.type ElectronAPI.saveOwnBrokerKey = saveOwnBrokerKey: Invoke<'brokerKeys:save'>
+contract.type ElectronAPI.savePluginFields = savePluginFields: Invoke<'pluginOperations:save'>
 contract.type ElectronAPI.saveReplyPage = saveReplyPage: Invoke<'replyPage:save'>
 contract.type ElectronAPI.saveTomariSession = saveTomariSession: Invoke<'tomari:saveSession'>
 contract.type ElectronAPI.searchArchivedChatSessions = searchArchivedChatSessions: Invoke<'chatHistory:searchArchived'>
@@ -1379,6 +1381,7 @@ contract.type IpcInvokeChannels.'outboundMail:send' = 'outboundMail:send': { arg
 contract.type IpcInvokeChannels.'outboundMail:update' = 'outboundMail:update': { args: [companyId: string, messageId: string, edit: MailDraftEdit, conversationId?: string]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'pluginOperations:reconcile' = 'pluginOperations:reconcile': { args: [companyId: string, pluginId: string, operationId: string]; result: PluginOperationResult }
 contract.type IpcInvokeChannels.'pluginOperations:recreate' = 'pluginOperations:recreate': { args: [companyId: string, pluginId: string, operationId: string, confirm: boolean, conversationId?: string]; result: PluginOperationResult }
+contract.type IpcInvokeChannels.'pluginOperations:save' = 'pluginOperations:save': { args: [companyId: string, pluginId: string, recordId: string, operation: string, expectedVersion: number, fields: Record<string, PluginFieldValue>]; result: PluginSaveResult }
 contract.type IpcInvokeChannels.'pluginOperations:undo' = 'pluginOperations:undo': { args: [companyId: string, pluginId: string, operationId: string, conversationId?: string]; result: PluginOperationResult }
 contract.type IpcInvokeChannels.'pluginSteps:continuation' = 'pluginSteps:continuation': { args: [companyId: string, recordId: string]; result: PluginStepContinuation | null }
 contract.type IpcInvokeChannels.'pluginSteps:continue' = 'pluginSteps:continue': { args: [companyId: string, recordId: string, companyRoot?: string]; result: PluginStepContinueResult }
@@ -1852,6 +1855,7 @@ main.handle outboundMail:send @ features/outbound-mail/ipc.ts (companyId, messag
 main.handle outboundMail:update @ features/outbound-mail/ipc.ts (companyId, messageId, edit, conversationId)
 main.handle pluginOperations:reconcile @ features/plugin-operations/ipc.ts (companyId, pluginId, operationId)
 main.handle pluginOperations:recreate @ features/plugin-operations/ipc.ts (companyId, pluginId, operationId, confirm, conversationId)
+main.handle pluginOperations:save @ features/plugin-operations/ipc.ts (companyId, pluginId, recordId, operation, expectedVersion, fields)
 main.handle pluginOperations:undo @ features/plugin-operations/ipc.ts (companyId, pluginId, operationId, conversationId)
 main.handle pluginSteps:continuation @ features/plugin-steps/ipc.ts (companyId, recordId)
 main.handle pluginSteps:continue @ features/plugin-steps/ipc.ts (companyId, recordId, companyRoot)
@@ -2704,6 +2708,8 @@ preload saveDocumentImage -> invoke editor:saveImage($0, $1)
 preload saveDocumentImage : (documentPath: string, bytes: ArrayBuffer) => Promise<DocumentImageResult>
 preload saveOwnBrokerKey -> invoke brokerKeys:save($0, $1, $2, $3)
 preload saveOwnBrokerKey : (companyId: string, service: string, secret: string, displayName?: string | undefined) => Promise<OwnKeysResult>
+preload savePluginFields -> invoke pluginOperations:save($0, $1, $2, $3, $4, $5)
+preload savePluginFields : (companyId: string, pluginId: string, recordId: string, operation: string, expectedVersion: number, fields: Record<string, PluginFieldValue>) => Promise<PluginSaveResult>
 preload saveReplyPage -> invoke replyPage:save($0, $1, $2, $3)
 preload saveReplyPage : (rootPath: string, todayFolder: string, consultation: ReplyPageConsultation, html: string) => Promise<ReplyPageSaveResult>
 preload saveTomariSession -> invoke tomari:saveSession($0, $1)
