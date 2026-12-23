@@ -70,3 +70,30 @@ export function browserTrialVerified(r: BrowserTrialResult, now: BrowserTrialNow
 
 /** The outcome of a stop the app reported (`window-lost`: a write may have left, so nothing can be said). */
 export const browserTrialStopOutcome = (stop: BrowserTrialStop): 'stopped' | 'unknown' => (stop === 'window-lost' ? 'unknown' : 'stopped')
+
+/**
+ * 送らない試し of a Skill **draft** (design 「送らない試しと何サイトもまたぐ」 12-23 §2): the member's own draft — made from what
+ * they showed — run like the real thing up to the first write that fits one of its frames, and never sent, before anyone is
+ * asked to make it a company Skill. Its result is judged exactly as a Skill's (`BrowserTrialOutcome`), for that draft at
+ * that version: a draft changed since has no result yet (its trial said nothing about the new text).
+ */
+export interface BrowserDraftTrialResult {
+  runId: string
+  draftId: string
+  /** The draft's version the run read (its `version`: the hash of its name, declaration and steps). */
+  draftVersion: string
+  userId: string
+  deviceId: string | null
+  outcome: BrowserTrialOutcome
+  /** A refusal's code or the stop's kind; null when it would have been permitted. */
+  code: string | null
+  /** The frame the write fitted (1-based), null when none was reached. */
+  frame: number | null
+  /** A `confirm: person` frame's card: the headings it would show (never a value), null for any other frame. */
+  card: string[] | null
+  at: string
+}
+
+/** Whether a draft trial's result speaks for this draft as it is now: the same draft at the same version. */
+export const browserDraftTrialFits = (r: Pick<BrowserDraftTrialResult, 'draftId' | 'draftVersion'>, now: { draftId: string; draftVersion: string }): boolean =>
+  r.draftId === now.draftId && r.draftVersion === now.draftVersion
