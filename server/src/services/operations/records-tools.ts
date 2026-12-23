@@ -119,8 +119,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   memberNow: (companyId: string, userId: string) => Member | null
   /** `held`: checked right before the action's write and kept right after it, in its own transaction (ports/transactions.ts). */
   act(member: Member, actor: ActorInput, recordId: string, action: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<{ record: RecordSummary; entry: LedgerEntry | null }>>
-  /** Whether the screen's ［元に戻す］ is drawn for this change: the core's undo rule itself (plugin-operation-undo.ts `undoableHere`). */
-  undoableHere(member: Member, pluginId: string, op: PluginOperationRow, call: Call): boolean
+  /** The screen's ［元に戻す］ for each change, whole and per field: the core's undo rule itself (plugin-operation-undo.ts `undoableOn`). */
+  undoableOn(member: Member, pluginId: string, recordId: string, ops: readonly PluginOperationRow[], call: Call, handed: (field: string) => boolean): Promise<Map<string, { undoable: boolean; fields: string[] }>>
   /** A plugin's writes to the outside system on a record the member reads now, and the outside's name (plugin-operations.ts `operationsOn`). */
   operationsOn(member: Member, pluginId: string, recordId: string): Outcome<{ operations: PluginOperationRow[]; outside: string }>
   /**
@@ -384,12 +384,23 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
     },
     // The plugin's own writes on the record, as the core keeps them: only the handed fields (names, values before and
     // after), a version the record's 経緯 hides from this reader left out, and a name only of someone who reads the record now.
-    history(recordId) {
-      const detail = recordOf(recordId)
+    async history(recordId) {
+      const first = recordOf(recordId)
+      if (!first) return refused()
+      // The undo's rule reads the plugin as active now (an await): everything this answer tells is read after it.
+      const listed = deps.operationsOn(caller.member, plugin.id, first.record.id)
+      const goes = await deps.undoableOn(caller.member, plugin.id, first.record.id, listed.ok ? listed.value.operations : [],
+        callOf(caller.actor), f => isHanded(fieldsOf(first.record.type), f))
+      // After that await: the grant, then the membership and the record asked again with no await before anything is read.
+      if (!(await grantedAgain())) return refused()
+      const held = holdsNow(first.record.id)
+      if (!held?.record) return refused()
+      const me = held.member
+      const detail = recordOf(recordId, me)
       if (!detail) return refused()
       const id = detail.record.id
-      const on = deps.operationsOn(caller.member, plugin.id, id)
-      const shown = deps.shownEntries(caller.member, id)
+      const on = deps.operationsOn(me, plugin.id, id)
+      const shown = deps.shownEntries(me, id)
       if (!on.ok || shown === null) return refused()
       const handed = fieldsOf(detail.record.type)
       // A field's own value only (never a link, a place or the title line, which name other records, folders or members), handed.
@@ -403,10 +414,10 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
         return asked.length > 0 && fields.length === 0 ? [] : [{ o, fields }]
       }).slice(0, HISTORY_SHOWN)
       const readers = [...new Set(kept.map(k => k.o.actorId))].filter(userId => {
-        const as = deps.memberNow(caller.member.companyId, userId)
+        const as = deps.memberNow(me.companyId, userId)
         return as !== null && recordOf(id, as) !== null
       })
-      const names = deps.names(caller.member, readers)
+      const names = deps.names(me, readers)
       return ok({
         entries: kept.map(({ o, fields }): RecordHistoryEntry => {
           const [outside, acb] = resultsOf(o)
@@ -423,11 +434,12 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
             from: entry ? entry.from.filter(r => recordOf(r) !== null) : [],
             targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],
             // Whether the caller may ask for it to be written back: the undo's own rule (changed since and the rest is asked when pressed).
-            undoable: deps.undoableHere(caller.member, plugin.id, o, callOf(caller.actor)),
+            undoable: goes.get(o.id)?.undoable ?? false,
+            undoableFields: (goes.get(o.id)?.fields ?? []).filter(f => fields.includes(f)),
           }
         }),
         // A record the caller reads now (checked above): its sheets' labels and where each copy stands, nothing else.
-        sheets: deps.sheetStatus(caller.member.companyId, plugin.id, id),
+        sheets: deps.sheetStatus(me.companyId, plugin.id, id),
       })
     },
     // The record's own 経緯 for a plugin in ACB alone: the handed fields' and the state's changes only (never a link, a

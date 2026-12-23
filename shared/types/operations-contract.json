@@ -1805,7 +1805,7 @@
       },
       "output": {
         "status": 200,
-        "shape": "{ entries: Array<{ id, at, operation, by, byName: string | null, fields: string[], changes: Array<{ field, before, after }>, note: string | null, from: string[], targets: [outside, acb], undoable }> }"
+        "shape": "{ entries: Array<{ id, at, operation, by, byName: string | null, fields: string[], changes: Array<{ field, before, after }>, note: string | null, from: string[], targets: [outside, acb], undoable, undoableFields? }> }"
       },
       "answer": {
         "type": "object",
@@ -1889,7 +1889,11 @@
                     ]
                   }
                 },
-                "undoable": { "type": "boolean" }
+                "undoable": { "type": "boolean" },
+                "undoableFields": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
               },
               "required": ["at", "by", "byName", "changes", "fields", "from", "id", "note", "operation", "targets", "undoable"]
             }

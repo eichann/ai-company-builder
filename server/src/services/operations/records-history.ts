@@ -10,7 +10,7 @@ export default operation({
   input: z.object({ recordId: z.string() }).strict(),
   output: {
     status: 200,
-    shape: '{ entries: Array<{ id, at, operation, by, byName: string | null, fields: string[], changes: Array<{ field, before, after }>, note: string | null, from: string[], targets: [outside, acb], undoable }> }',
+    shape: '{ entries: Array<{ id, at, operation, by, byName: string | null, fields: string[], changes: Array<{ field, before, after }>, note: string | null, from: string[], targets: [outside, acb], undoable, undoableFields? }> }',
   },
   run: (tools, { recordId }) => tools.history(recordId),
 })

@@ -1449,3 +1449,41 @@ describe('one approval starts at most one outside operation', () => {
     expect(patches()).toBe(n + 2)
   })
 })
+
+describe('the screen\'s ［元に戻す］ after a real approval: the button stands for exactly what the undo does', () => {
+  const ROLES: Record<string, string> = { 'ap-member': 'member', 'ap-boss': 'member', 'ap-admin': 'admin' }
+  const bridgeAs = (user: string, op: string, args: Json) =>
+    services.operationsDoor.bridge({ companyId: CO, userId: user, role: ROLES[user] }, { pluginId: 'sample-sales', version: '0.1.0', op, args })
+  /** For each person: the history's buttons, then the undo itself (whole, and each field) — the same answer. */
+  async function sameAsButton(recordId: string, opId: string, users: string[]) {
+    for (const user of users) {
+      const h = await bridgeAs(user, 'records.history', { recordId })
+      const entry = h.ok ? (h.value.value.entries as Json[]).find(e => e.id === opId) : undefined
+      const fields = Object.keys(JSON.parse((db.prepare('SELECT fields FROM plugin_operations WHERE company_id = ? AND id = ?').get(CO, opId) as Json).fields))
+      const whole = await bridgeAs(user, 'records.undo', { recordId, operationId: opId })
+      expect(whole.ok, `${user} whole: button ${entry?.undoable}, undo ${JSON.stringify(whole)}`).toBe(entry?.undoable ?? false)
+      for (const f of fields) {
+        const one = await bridgeAs(user, 'records.undo', { recordId, operationId: opId, fields: [f] })
+        expect(one.ok, `${user} ${f}: button ${JSON.stringify(entry?.undoableFields)}, undo ${JSON.stringify(one)}`).toBe((entry?.undoableFields ?? []).includes(f))
+      }
+    }
+  }
+
+  it('the AI\'s amount and next action, approved by the department manager: no button and no undo from the screen, for anyone', async () => {
+    const id = recordOf('1000000001')
+    await call({ user: 'ap-member', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/records/${id}/operations/refresh_deal`, body: {} })
+    const asked = await call({
+      token: await tokenFor('ap-member'), method: 'POST', path: `/api/records-ai/plugins/sample-sales/records/${id}/operations/update_deal`,
+      body: { expectedVersion: versionOf(id), fields: { amount: 2200000, next_step: '見積もりを出し直す' }, note: '先方が範囲を広げたため' },
+    })
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202)
+    const approval = asked.body.data.approval as Json
+    const done = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    const op = done.body.data.operation as Json
+    expect(op).toMatchObject({ state: 'applied', approvedBy: 'ap-boss' })
+    const before = patches()
+    await sameAsButton(id, op.id, ['ap-member', 'ap-boss', 'ap-admin'])
+    expect(patches()).toBe(before)
+  })
+})

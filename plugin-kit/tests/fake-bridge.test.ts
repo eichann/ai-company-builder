@@ -161,9 +161,9 @@ test('records.history tells each write the screen made, newest first, in the ser
   const me = world.names(world.memberOf('u-tamura')!, ['u-tamura'])['u-tamura']
   const done = [{ place: 'outside', label: '練習の CRM', result: 'done' }, { place: 'acb', result: 'done' }]
   assert.deepEqual(entries.map(({ at, ...e }) => { assert.equal(typeof at, 'string'); return e }), [
-    { id: 'op-00000003', operation: 'undo', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'a', after: 'b' }], note: '変更前の値を書き戻す（op-00000002）', from: [], targets: done, undoable: false },
-    { id: 'op-00000002', operation: 'update_deal', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'b', after: 'a' }], note: '', from: [], targets: done, undoable: false },
-    { id: 'op-00000001', operation: 'update_deal', by: 'person', byName: me, fields: ['next_step'], changes: [{ field: 'next_step', before: '見積もりを送る', after: 'デモの日を決める' }], note: '', from: [], targets: done, undoable: true },
+    { id: 'op-00000003', operation: 'undo', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'a', after: 'b' }], note: '変更前の値を書き戻す（op-00000002）', from: [], targets: done, undoable: false, undoableFields: [] },
+    { id: 'op-00000002', operation: 'update_deal', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'b', after: 'a' }], note: '', from: [], targets: done, undoable: false, undoableFields: [] },
+    { id: 'op-00000001', operation: 'update_deal', by: 'person', byName: me, fields: ['next_step'], changes: [{ field: 'next_step', before: '見積もりを送る', after: 'デモの日を決める' }], note: '', from: [], targets: done, undoable: true, undoableFields: ['next_step'] },
   ])
   // What 0.8.0 read at the entry's top level is not there.
   for (const e of entries) for (const k of ['before', 'after', 'reason', 'quote', 'sourceId']) assert.equal(k in e, false, k)

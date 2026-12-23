@@ -290,7 +290,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
 
 
     undo: undoing.undo,
-    undoableHere: undoing.undoableHere,
+    undoableOn: undoing.undoableOn,
 
     /**
      * Read the outside system again for an operation whose answer was lost

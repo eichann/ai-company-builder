@@ -201,20 +201,28 @@ describe('records.undo: ［元に戻す］ while its own fields did not move on'
     expect(fieldsOf(id).next_step).toBe('あとから直した')
   })
 
-  it('the record moved to another state since (no field changed): not undone over', async () => {
+  it('the real run: the AI\'s write (v3), the same run moving the state (v6), a person correcting one field (v7) — the other field goes back; the corrected one is refused, and the buttons say the same', async () => {
     const id = recordOf('1000000002')
-    const made = await correct(member, id, { next_step: '段階が変わる前' })
-    expect(made.ok, JSON.stringify(made)).toBe(true)
-    // An entry that only moves the state (as closing the deal would), written as the engine writes one.
+    const was = fake.deal('1000000002')?.properties.juchu_kakudo ?? null
+    const ai = await services.pluginOperations.run(member, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { confidence: 'a', next_step: 'AI が商談のあとに' }, note: '商談のあと' })
+    expect(ai.ok, JSON.stringify(ai)).toBe(true)
+    const opId = ai.value.operation.id as string
+    // The same run moves the state on (finish_after_meeting: after_meeting → open), no field changed — as the engine writes it.
     const v = versionOf(id)
     db.prepare(`INSERT INTO record_ledger (company_id, record_id, version, action, from_state, to_state, actor_id, actor_kind, at)
-      VALUES (?, ?, ?, 'close', 'open', 'won', 'oc-owner', 'human', ?)`).run(CO, id, v + 1, ts())
-    db.prepare('UPDATE record_state SET version = ?, state = ? WHERE company_id = ? AND record_id = ?').run(v + 1, 'won', CO, id)
-    const before = writes()
-    try {
-      expect(await bridge(member, 'records.undo', { recordId: id, operationId: made.value.value.operation.id })).toMatchObject({ ok: false, body: { code: 'CHANGED_SINCE' } })
-    } finally { db.prepare('UPDATE record_state SET state = ? WHERE company_id = ? AND record_id = ?').run('open', CO, id) }
-    expect(writes()).toBe(before)
+      VALUES (?, ?, ?, 'finish_after_meeting', 'after_meeting', 'open', 'oc-member', 'ai', ?)`).run(CO, id, v + 1, ts())
+    db.prepare('UPDATE record_state SET version = ? WHERE company_id = ? AND record_id = ?').run(v + 1, CO, id)
+    // A person corrects one of the fields the AI wrote.
+    expect((await correct(member, id, { next_step: '人が直した' })).ok).toBe(true)
+    // The buttons: not the whole change, the untouched field alone.
+    const entry = ((await bridge(member, 'records.history', { recordId: id })).value.value.entries as Json[]).find(e => e.id === opId)
+    expect(entry).toMatchObject({ undoable: false, undoableFields: ['confidence'] })
+    // The corrected field is refused by name; the other goes back, and the correction stays.
+    expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['next_step'] })).toMatchObject({ ok: false, body: { code: 'CHANGED_SINCE' } })
+    const r = await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(fake.deal('1000000002')?.properties.juchu_kakudo ?? null).toBe(was)
+    expect(fake.deal('1000000002')?.properties.hs_next_step).toBe('人が直した')
   })
 
   it('a change of the same field made after it (in ACB) is not undone over; another record\'s operation is the one refusal', async () => {
@@ -265,6 +273,9 @@ describe('records.undo: ［元に戻す］ while its own fields did not move on'
     const before = writes()
     expect(await bridge(member, 'records.undo', { recordId: id, operationId: logged.value.operation.id })).toEqual(REFUSED)
     expect(writes()).toBe(before)
+    // And no button says otherwise (the undo's own rule draws it).
+    const entry = ((await bridge(member, 'records.history', { recordId: id })).value.value.entries as Json[]).find(e => e.id === logged.value.operation.id)
+    expect(entry).toMatchObject({ undoable: false, undoableFields: [] })
   })
 
   it('the record moved on after the last check (while the write waits to leave): nothing is sent', async () => {
