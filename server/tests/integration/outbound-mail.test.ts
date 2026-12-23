@@ -992,6 +992,9 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     expect(versions(d.id)).toBe(4)
     const now = (await swap(4, sha(a))).body.data.draft
     expect(now).toMatchObject({ version: 5, attachments: [{ name: '0.pdf', sha256: sha(a2), origin: 'private' }, { sha256: sha(b) }, { sha256: sha(c) }] })
+    // The new bytes are on the draft already, unmarked: one file is left, and it says the more careful of the two.
+    const same = await person('m-sato', 'POST', `/outbound/${d.id}/attachments`, { expectedVersion: 5, name: '0.pdf', contentBase64: b.toString('base64'), origin: 'private', replaces: sha(a2) })
+    expect(same.body.data.draft).toMatchObject({ version: 6, attachments: [{ sha256: sha(b), origin: 'private' }, { sha256: sha(c) }] })
     // What was shown before is not what would be sent: refused.
     const old = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash, attachmentsShown: [sha(a), sha(b), sha(c)] })
     expect(old.body.code).toBe('CONTENT_CHANGED')

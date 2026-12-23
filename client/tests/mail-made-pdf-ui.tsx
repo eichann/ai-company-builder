@@ -33,11 +33,12 @@ installElectronAPI({
     if (++reads === 1) await new Promise<void>(resolve => { (window as unknown as { answer: () => void }).answer = resolve })
     return { success: true, draft: now }
   },
-  sendOutboundMail: async (_companyId, _messageId, hash) => {
+  sendOutboundMail: async (_companyId, _messageId, hash, _awaitReply, _shown, _reason, _unfilled, asOfShown) => {
     if (now.version === 2 && !now.attachments![0].made!.asOf) {
       now = GONE ? version(2, { at: at(14, 5), asOf: true }) : version(3, { at: at(15, 30) })
       return { success: false, offline: false, code: DOCUMENT_CHANGED, error: DOCUMENT_CHANGED_TEXT }
     }
+    if (now.attachments![0].made!.asOf && !asOfShown?.includes(now.attachments![0].sha256)) return { success: false, offline: false, code: DOCUMENT_CHANGED, error: DOCUMENT_CHANGED_TEXT }
     report(hash)
     return { success: true, outcome: 'sent', draft: { ...now, state: 'sent', sentAt: at(15, 31), providerMessageId: 'gm-1' } }
   },

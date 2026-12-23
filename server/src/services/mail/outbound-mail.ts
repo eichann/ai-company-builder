@@ -1784,7 +1784,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         if (replaces !== undefined && replaces !== sha256) {
           if (!list.some(a => a.sha256 === replaces)) return 'not-found'
           const file = { name, size: bytes.byteLength, sha256, ...(origin ? { origin } : {}) }
-          return { list: there ? list.filter(a => a.sha256 !== replaces) : list.map(a => (a.sha256 === replaces ? file : a)), store }
+          if (!there) return { list: list.map(a => (a.sha256 === replaces ? file : a)), store }
+          const said = carefulOrigin(there.origin, origin)
+          return { list: list.filter(a => a.sha256 !== replaces).map(a => (a === there && said ? { ...a, origin: said } : a)), store }
         }
         if (there) {
           // The same bytes, now known to come from a private folder: a new version says so (never less careful than before).

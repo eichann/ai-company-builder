@@ -46,7 +46,7 @@ const isKept = (v: unknown): v is Kept => {
 export function createMadePdfs(deps: MadePdfsDeps) {
   const log = deps.log ?? safeLog
   let kept: Kept[] | null = null
-  /** The PDFs whose document changed or went and could not be printed again: the card was told so (`asOf`). */
+  /** The PDFs whose document changed or went and could not be printed again (`asOf`). */
   const asOf = new Set<string>()
   const refreshing = new Map<string, Promise<OutboundMailView>>()
 
@@ -119,11 +119,11 @@ export function createMadePdfs(deps: MadePdfsDeps) {
       refreshing.set(key, running)
       return running
     },
-    /** Whether a document is no longer what its shown PDF says, and the person was not told so (`asOf`). */
+    /** Whether the document of one of these PDFs is no longer what the PDF says. */
     async moved(companyId: string, shown: readonly string[]): Promise<boolean> {
       for (const sha256 of shown) {
         const from = find(companyId, sha256)
-        if (from && !asOf.has(keyOf(companyId, sha256)) && !await deps.unchanged(from.file, from.parts)) return true
+        if (from && !await deps.unchanged(from.file, from.parts)) return true
       }
       return false
     },

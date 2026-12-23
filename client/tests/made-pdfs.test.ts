@@ -87,7 +87,7 @@ async function world() {
   }
   w.printed = 0
   const open = async () => { const r = await app.api.get('co', MAIL); assert.ok(r.success); return r.draft }
-  const send = (draft: OutboundMailView) => app.api.send('co', MAIL, draft.hash, null, draft.attachments!.map(a => a.sha256))
+  const send = (draft: OutboundMailView) => app.api.send('co', MAIL, draft.hash, null, draft.attachments!.map(a => a.sha256), null, false, draft.attachments!.filter(a => a.made?.asOf).map(a => a.sha256))
   const text = (draft: OutboundMailView) => Buffer.from(w.attached.find(a => sha(Buffer.from(a.contentBase64, 'base64')) === draft.attachments![0].sha256)?.contentBase64 ?? '', 'base64').toString()
   return { w, open, send, text, first, restart: () => { app = start() }, done: () => fs.rmSync(base, { recursive: true, force: true }) }
 }
@@ -154,7 +154,10 @@ test('a document gone, or one that cannot be printed whole: the PDF attached sta
       const told = await open()
       assert.equal(told.attachments![0].sha256, first.sha256)
       assert.deepEqual(told.attachments![0].made, { at, asOf: true })
+      // Another card, still showing it as the document's PDF: not sent from there.
+      assert.equal((await send(seen)).success, false)
       assert.equal((await send(told)).success, true)
+      assert.equal(w.sends.length, 1)
       // Printable again: made again at the next opening.
       fs.writeFileSync(w.html, '<p>15万円</p>')
       w.broken = 0

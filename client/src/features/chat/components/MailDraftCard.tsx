@@ -229,6 +229,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     if (r.alreadySent) { setEarlier(r.alreadySent); if (replyBox) setStep('confirm'); return }
     setNotice({ tone: r.offline ? 'info' : 'error', text: r.error })
   }
+  const asOfShown = (list: readonly MailAttachmentView[] = []) => list.filter(f => f.made?.asOf).map(f => f.sha256)
   const readNow = async () => {
     setChecking(true)
     try { return await outbound.getOutboundMail(card.companyId, draft.id) } catch { return null } finally { setChecking(false) }
@@ -335,7 +336,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       setBody(shown.body ?? '')
       boxFrom.current = shown.body ?? ''
     }
-    const r = await outbound.sendOutboundMail(card.companyId, shown.id, shown.hash, waitChoice, files.map(f => f.sha256), earlier ? resendReason.trim() : null, leaveUnfilled)
+    const r = await outbound.sendOutboundMail(card.companyId, shown.id, shown.hash, waitChoice, files.map(f => f.sha256), earlier ? resendReason.trim() : null, leaveUnfilled, asOfShown(files))
     if (!r.success && r.code === 'UNFILLED_LEFT') setAskedFor(shown.hash)
     return r
   }, sent)
@@ -385,7 +386,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
         setStep('confirm')
         return
       }
-      const r = await outbound.sendOutboundMail(card.companyId, shown.id, shown.hash, null, (shown.attachments ?? []).map(f => f.sha256), null)
+      const r = await outbound.sendOutboundMail(card.companyId, shown.id, shown.hash, null, (shown.attachments ?? []).map(f => f.sha256), null, false, asOfShown(draft.attachments))
       if (r.success) sent(r)
       else {
         if (r.code === 'UNFILLED_LEFT') { setAskedFor(shown.hash); setStep('confirm') }
