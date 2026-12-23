@@ -15,7 +15,7 @@ import type { Member } from '../access'
 import { refuse, type Outcome } from '../outcome'
 import { createPolicy, fieldsAuto, placeOf, type OperationChecks } from '../plugin-operation-checks'
 import {
-  CREATE_UNDO_LABEL, UNDO_LABEL, conflict, notActive, notFound, opNotFound, operationOff, rawOf, same,
+  CREATE_UNDO_LABEL, UNDO_LABEL, conflict, markUndone, notActive, notFound, opNotFound, operationOff, rawOf, same,
   type OperationActor, type PluginOperationDeps, type RunAnswer, type Serialised,
 } from './plugin-operation-common'
 import { receiptFor, type OperationRecords } from './plugin-operation-records'
@@ -100,7 +100,6 @@ export function createOperationUndo(
     // The fields written back: the ones the screen chose, each a field of this operation (else the one refusal), or all.
     const names = last?.fields ? [...new Set(last.fields)] : opFields
     if (names.length === 0 || names.some(n => !opFields.includes(n))) return opNotFound()
-    const partial = names.length < opFields.length
     // A plugin's screen: an operation its `via` lets it reach, and only while its own fields did not move on since.
     if (last) {
       const declaredNow = (await plugins.active(member.companyId, pluginId))
@@ -190,8 +189,7 @@ export function createOperationUndo(
       const settled = await sending.sendAndSettle(member, human, plugin, undoRow, JSON.parse(undoRow.fields) as Record<string, AcbValue>, precheck, unmet,
         { action: `${pluginId}.undo`, note: `${UNDO_LABEL}（${op.id}）`, decision: false })
       // Written back as a whole once every property it wrote is (a field at a time: the undos of it together).
-      const taken = () => new Set(repo.operationsOn(pluginId, recordId, 500).filter(o => o.undoOf === op.id && o.state === 'applied').flatMap(o => Object.keys(JSON.parse(o.written) as object)))
-      if (settled.state === 'applied' && (!partial || Object.keys(JSON.parse(op.written) as object).every(k => taken().has(k)))) repo.updateOperation(op.id, { undoneBy: settled.id }, clock.now())
+      if (settled.state === 'applied') markUndone(repo, settled, clock.now())
       return refusedByRules(settled, unmet) ?? records.answerFor(member, settled)
     }))
   }
