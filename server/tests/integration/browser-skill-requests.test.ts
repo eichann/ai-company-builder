@@ -196,7 +196,7 @@ describe('a member\'s press asks the owners and admins; theirs decides', () => {
     expect(code(await ask(kenta, draft(kenta, 'order-entry', 'ほかの手順\n')))).toBe('BROWSER_SKILL_REQUEST_TAKEN')
     // Asked before the name was taken, approved after: refused at the write, left open, nothing changed.
     const late = value(await ask(kenta, draft(kenta, 'late-entry', 'あとの手順\n')))
-    await gitBrowserSkillWriter().writeCompanySkill(CO, { name: 'late-entry', steps: '先に置いた手順\n', declaration: YAML })
+    await gitBrowserSkillWriter().writeCompanySkill(owner as never, { name: 'late-entry', steps: '先に置いた手順\n', declaration: YAML })
     const mid = commits()
     expect(code(await approve(owner, late.id, 'per_run'))).toBe('BROWSER_SKILL_REQUEST_TAKEN')
     expect(commits()).toBe(mid)
@@ -263,7 +263,7 @@ describe('what is written is what was pressed for', () => {
   it('a press that stopped halfway is taken again after a while, without writing twice', async () => {
     const r = value(await ask(sakura, draft(sakura, 'halfway-entry')))
     // The first press wrote the Skill and stopped before approving (left `writing`).
-    await gitBrowserSkillWriter().writeCompanySkill(CO, { name: 'halfway-entry', steps: STEPS, declaration: YAML })
+    await gitBrowserSkillWriter().writeCompanySkill(owner as never, { name: 'halfway-entry', steps: STEPS, declaration: YAML })
     db.prepare("UPDATE browser_skill_requests SET state = 'writing', writing_at = ? WHERE company_id = ? AND id = ?").run(new Date(Date.now() - 60_000).toISOString(), CO, r.id)
     expect(code(await approve(owner, r.id, 'per_run'))).toBe('BROWSER_SKILL_REQUEST_BUSY')
     // Still well inside the worst write (lock wait + 5 push attempts): not taken.
@@ -362,10 +362,11 @@ describe('guards the reviewers asked for', () => {
       companyData: sqliteCompanyData(db), clock: systemClock, ids: randomIds, transactions: sqliteTransactions(db),
       memberships: { listByCompany: () => [] }, accounts: { byIds: () => new Map() }, drafts: services.browserSkillDrafts,
       approvalOfWritten: (m, path, decl) => services.browserSkills.approvalOfWritten(m, path, decl),
-      writer: {
-        writeCompanySkill: async (companyId, _approver, files) => { if (++writes === 1) await held; return gitWriter.writeCompanySkill(companyId, files) },
+      gitWriter: {
+        writeCompanySkill: async (approver, files) => { if (++writes === 1) await held; return gitWriter.writeCompanySkill(approver, files) },
         companySkillTaken: (companyId, name) => gitWriter.companySkillTaken(companyId, name),
       },
+      hasCompanyFolder: () => true, publish: () => { throw new Error('not on the shelf') },
       registeredHosts: () => [DOMAIN],
     })
     const first = slowService.approve(owner as never, r.id, { mode: 'pre_approved' }, STANDS)
@@ -382,27 +383,27 @@ describe('guards the reviewers asked for', () => {
 
   it('a company Skill already there with exactly these files is "same" (approved, no second write); one more file is "taken"', async () => {
     const writer = gitBrowserSkillWriter()
-    expect(await writer.writeCompanySkill(CO, { name: 'same-entry', steps: STEPS, declaration: YAML })).toBe('written')
+    expect(await writer.writeCompanySkill(owner as never, { name: 'same-entry', steps: STEPS, declaration: YAML })).toBe('written')
     const before = commits()
-    expect(await writer.writeCompanySkill(CO, { name: 'same-entry', steps: STEPS, declaration: YAML })).toBe('same')
-    expect(await writer.writeCompanySkill(CO, { name: 'same-entry', steps: '別の手順\n', declaration: YAML })).toBe('taken')
+    expect(await writer.writeCompanySkill(owner as never, { name: 'same-entry', steps: STEPS, declaration: YAML })).toBe('same')
+    expect(await writer.writeCompanySkill(owner as never, { name: 'same-entry', steps: '別の手順\n', declaration: YAML })).toBe('taken')
     // A member's extra file beside the two: no longer exactly this Skill.
     await commitFileEdit(bare, '.claude/skills/same-entry/notes.md', {
       message: 'extra', identity: { name: 't', email: 't@example.com' }, timeouts: { local: 10_000, push: 30_000 },
     }, () => 'メモ\n')
     expect(commits()).toBe(before + 1)
-    expect(await writer.writeCompanySkill(CO, { name: 'same-entry', steps: STEPS, declaration: YAML })).toBe('taken')
+    expect(await writer.writeCompanySkill(owner as never, { name: 'same-entry', steps: STEPS, declaration: YAML })).toBe('taken')
   })
 
   it('on the shelf, an item already holding exactly these files is "same": approved without a new version', async () => {
     const r = value(await ask(shelfSakura, draft(shelfSakura, 'shelf-same-entry')))
     // A press that stopped after publishing: the item is there with exactly the request's files.
     const shelfWriter = shelfBrowserSkillWriter({ companyData: sqliteCompanyData(db), publish: (m, body) => services.skillShelf.publish(m, body) })
-    expect(await shelfWriter.writeCompanySkill(SHELF_CO, shelfOwner as never, { name: 'shelf-same-entry', steps: STEPS, declaration: YAML })).toBe('written')
+    expect(await shelfWriter.writeCompanySkill(shelfOwner as never, { name: 'shelf-same-entry', steps: STEPS, declaration: YAML })).toBe('written')
     const version = shelfOf().skillShelf.itemAt('skill', null, 'shelf-same-entry')!.currentVersion
     expect(value(await approve(shelfOwner, r.id, 'per_run')).state).toBe('approved')
     expect(shelfOf().skillShelf.itemAt('skill', null, 'shelf-same-entry')!.currentVersion).toBe(version)
-    expect(await shelfWriter.writeCompanySkill(SHELF_CO, shelfOwner as never, { name: 'shelf-same-entry', steps: '別の手順\n', declaration: YAML })).toBe('taken')
+    expect(await shelfWriter.writeCompanySkill(shelfOwner as never, { name: 'shelf-same-entry', steps: '別の手順\n', declaration: YAML })).toBe('taken')
   })
 
   it('a presser who lost their role during the press adds nothing: no commit, no approval, still waiting', async () => {

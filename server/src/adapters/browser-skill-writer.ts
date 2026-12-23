@@ -11,7 +11,7 @@ import { withCompanyLock } from '../lib/company-lock'
 import { companyRepoPath } from '../lib/config'
 import { gitAsync } from '../lib/git-exec'
 import { resolveSharedBranch } from '../lib/repo-folders'
-import type { BrowserSkillFiles, BrowserSkillWriteResult } from '../ports/browser-skill-requests'
+import type { BrowserSkillWriter, BrowserSkillFiles, BrowserSkillWriteResult } from '../ports/browser-skill-requests'
 
 const STEPS_FILE = 'SKILL.md'
 const IDENTITY: CommitIdentity = { name: 'AI Company Builder', email: 'system@ai-company-builder' }
@@ -34,9 +34,9 @@ async function blobId(repo: string, text: string): Promise<string> {
   return (await gitAsync(['-C', repo, 'hash-object', '--no-filters', '--stdin'], { input: text, timeoutMs: TIMEOUTS.local })).trim()
 }
 
-export function gitBrowserSkillWriter() {
+export function gitBrowserSkillWriter(): BrowserSkillWriter {
   return {
-    async writeCompanySkill(companyId: string, files: BrowserSkillFiles): Promise<BrowserSkillWriteResult> {
+    async writeCompanySkill({ companyId }, files: BrowserSkillFiles): Promise<BrowserSkillWriteResult> {
       const repo = companyRepoPath(companyId)
       return withCompanyLock(companyId, () => commitRootEdit<BrowserSkillWriteResult>(repo, {
         message: `Skill「${files.name}」を会社で使えるようにしました`, identity: IDENTITY, timeouts: TIMEOUTS,

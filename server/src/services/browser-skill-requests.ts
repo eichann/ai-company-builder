@@ -49,7 +49,12 @@ export interface BrowserSkillRequestDeps {
    * `approvalOfWritten`): the approval's insert, for the caller to run inside its own transaction, or why not.
    */
   approvalOfWritten(approver: Member, skillPath: string, declaration: string): Promise<Outcome<(mode: BrowserSkillApprovalMode) => void>>
-  writer: BrowserSkillWriter
+  /** The company repository's writer (adapters/browser-skill-writer.ts), for a company with the shared folder. */
+  gitWriter: BrowserSkillWriter
+  /** Whether the company has the shared folder (else its Skills live on the shelf). */
+  hasCompanyFolder(companyId: string): boolean
+  /** The Skill shelf's publish (services/skill-shelf.ts), with the approver's authority. */
+  publish(member: Member, body: unknown): Outcome<unknown>
   /** The domains the company registered for 「ブラウザ操作」 now. */
   registeredHosts(companyId: string): string[]
   /** Tell these members' apps to read their notices again. */
@@ -109,6 +114,12 @@ const exactKeys = (o: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(o).length === keys.length && keys.every(k => Object.prototype.hasOwnProperty.call(o, k))
 
 export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) {
+  // Where a company's Skills live: its repository, or the shelf when it has no shared folder.
+  const shelfWriter = shelfBrowserSkillWriter({ companyData: deps.companyData, publish: deps.publish })
+  const writer: BrowserSkillWriter = {
+    writeCompanySkill: (approver, files) => (deps.hasCompanyFolder(approver.companyId) ? deps.gitWriter : shelfWriter).writeCompanySkill(approver, files),
+    companySkillTaken: (companyId, name) => (deps.hasCompanyFolder(companyId) ? deps.gitWriter : shelfWriter).companySkillTaken(companyId, name),
+  }
   const repo = (companyId: string): BrowserSkillRequestRepository => deps.companyData.forCompany(companyId).browserSkillRequests
   const missing = (): Refusal => refuse('not-found', W.notFound, { code: 'BROWSER_SKILL_REQUEST_NOT_FOUND' })
   const bad = (): Refusal => refuse('bad-request', W.badBody, { code: 'BROWSER_SKILL_REQUEST_BAD' })
@@ -191,7 +202,7 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
     if (!standsNow()) return back(forbidden())
     let written: Awaited<ReturnType<BrowserSkillWriter['writeCompanySkill']>>
     try {
-      written = await deps.writer.writeCompanySkill(approver.companyId, approver, { name: row.name, steps: row.steps, declaration: row.declaration })
+      written = await writer.writeCompanySkill(approver, { name: row.name, steps: row.steps, declaration: row.declaration })
     } catch (err) {
       logError('browser-skill-requests', 'Writing a company Skill failed', err, { company: logId(approver.companyId) })
       return back(refuse('unavailable', W.writeFailed, { code: 'BROWSER_SKILL_REQUEST_WRITE_FAILED' }))
@@ -229,7 +240,7 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
       if (draft.version !== body.expectedVersion) return refuse('conflict', W.draftChanged, { code: 'BROWSER_SKILL_DRAFT_CHANGED', version: draft.version })
       if (draft.steps.trim() === '') return refuse('conflict', W.noSteps, { code: 'BROWSER_SKILL_REQUEST_NO_STEPS' })
       if (!parseBrowserSkillDeclaration(draft.declaration).ok) return refuse('conflict', W.badDeclaration, { code: 'BROWSER_SKILL_DRAFT_BAD_DECLARATION' })
-      const taken = await deps.writer.companySkillTaken(member.companyId, draft.name)
+      const taken = await writer.companySkillTaken(member.companyId, draft.name)
       if (taken === null) return refuse('unavailable', W.cannotTell, { code: 'BROWSER_SKILL_REQUEST_CANNOT_TELL' })
       if (taken) return refuse('conflict', W.taken(draft.name), { code: 'BROWSER_SKILL_REQUEST_TAKEN' })
       const self = hasFullAccess(member.role)
@@ -307,6 +318,11 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
      * The inbox's text of a request's notice, built when read: the admins' (owners / admins, while it is still open), or the
      * sender's own once decided (`done:`; the sender alone). Else not shown.
      */
+    /** Whether an admin-browser notice's key is one of this service's (the inbox asks `noticeText` then). */
+    ownsNotice(dedupeKey: string | null): boolean {
+      return dedupeKey?.startsWith(BROWSER_SKILL_REQUEST_NOTICE_PREFIX) ?? false
+    },
+
     noticeText(member: Member, dedupeKey: string | null): string | null {
       if (!dedupeKey) return null
       const done = DONE_RE.exec(dedupeKey)
@@ -346,7 +362,8 @@ export function shelfBrowserSkillWriter(deps: {
   const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64')
   const itemOf = (companyId: string, name: string) => deps.companyData.forCompany(companyId).skillShelf.itemAt('skill', null, name)
   return {
-    async writeCompanySkill(companyId, approver, files) {
+    async writeCompanySkill(approver, files) {
+      const companyId = approver.companyId
       const shelf = deps.companyData.forCompany(companyId).skillShelf
       const there = itemOf(companyId, files.name)
       if (there) {
@@ -355,7 +372,7 @@ export function shelfBrowserSkillWriter(deps: {
         const same = !!stored && stored.length === want.size && stored.every(f => want.get(f.path) === f.base64)
         return same ? 'same' : 'taken'
       }
-      const published = deps.publish({ companyId, userId: approver.userId, role: approver.role }, {
+      const published = deps.publish(approver, {
         kind: 'skill', departmentId: null, name: files.name, expectedVersion: null,
         files: [{ path: STEPS, base64: b64(files.steps) }, { path: DECLARATION, base64: b64(files.declaration) }],
       })

@@ -148,6 +148,7 @@ interface World {
     browserRecording: string
     /** A Skill draft the other company's member made from their recording (agent-browser.md "A Skill's draft from a recording"). */
     browserSkillDraft: string
+    browserSkillRequest: string
     /** An operator run of the other company's member, running (agent-browser.md "The operator's window tools"). */
     browserRun: string
     /** A holding ticket and item of the other company's member (private-folders.md "Holding: the member's upload"). */
@@ -212,6 +213,8 @@ const NO_SUCH_RECORDING = `br_${'0'.repeat(32)}`
 const OTHER_RECORDING = `br_${'e'.repeat(32)}`
 const NO_SUCH_DRAFT = `bd_${'0'.repeat(32)}`
 const OTHER_DRAFT = `bd_${'e'.repeat(32)}`
+const NO_SUCH_SKILL_REQUEST = `bq_${'0'.repeat(32)}`
+const OTHER_SKILL_REQUEST = `bq_${'e'.repeat(32)}`
 const NO_SUCH_RUN = `bo_${'0'.repeat(32)}`
 const OTHER_RUN = `bo_${'e'.repeat(32)}`
 const NO_SUCH_HOLDING = '00000000-0000-4000-8000-0000000401d0'
@@ -954,6 +957,12 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/browser-skill-drafts/:draftId', w => ({ path: `${C(w)}/browser-skill-drafts/${NO_SUCH_DRAFT}` }), [404, 404, 404, 404, 404, 401]),
   r('PUT /api/companies/:companyId/browser-skill-drafts/:draftId', w => ({ path: `${C(w)}/browser-skill-drafts/${NO_SUCH_DRAFT}`, body: { x: 1 } }), [404, 404, 404, 404, 404, 401]),
   r('DELETE /api/companies/:companyId/browser-skill-drafts/:draftId', w => ({ path: `${C(w)}/browser-skill-drafts/${NO_SUCH_DRAFT}` }), [404, 404, 404, 404, 404, 401]),
+  // 「会社で使えるようにする」 (services/browser-skill-requests.ts): the press on one's own draft; the requests, sender or owner / admin.
+  r('POST /api/companies/:companyId/browser-skill-drafts/:draftId/company', w => ({ path: `${C(w)}/browser-skill-drafts/${NO_SUCH_DRAFT}/company`, body: { expectedVersion: `sha256:${'1'.repeat(64)}` } }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/browser-skill-requests', w => ({ path: `${C(w)}/browser-skill-requests` }), MEMBERS),
+  r('GET /api/companies/:companyId/browser-skill-requests/:requestId', w => ({ path: `${C(w)}/browser-skill-requests/${NO_SUCH_SKILL_REQUEST}` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-skill-requests/:requestId/approve', w => ({ path: `${C(w)}/browser-skill-requests/${NO_SUCH_SKILL_REQUEST}/approve`, body: { mode: 'per_run' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-skill-requests/:requestId/decline', w => ({ path: `${C(w)}/browser-skill-requests/${NO_SUCH_SKILL_REQUEST}/decline` }), [404, 404, 404, 404, 404, 401]),
   // 「Skill の承認」 (agent-browser.md "A Skill's browser declaration and its approval"): owners / admins only (a body that is
   // no approval → 400 after the role check); the Skill is named in the body, so no CROSS row (no object id in the URL).
   r('GET /api/companies/:companyId/browser-skill-approvals', w => ({ path: `${C(w)}/browser-skill-approvals` }), [200, 200, 403, 403, 404, 401]),
@@ -1287,6 +1296,10 @@ const CROSS: CrossRow[] = [
   x('GET /api/companies/:companyId/browser-skill-drafts/:draftId', (w, id) => ({ path: `${C(w)}/browser-skill-drafts/${id}` }), w => w.other.browserSkillDraft, NO_SUCH_DRAFT),
   x('PUT /api/companies/:companyId/browser-skill-drafts/:draftId', (w, id) => ({ path: `${C(w)}/browser-skill-drafts/${id}`, body: { expectedVersion: `sha256:${'1'.repeat(64)}`, steps: 'x' } }), w => w.other.browserSkillDraft, NO_SUCH_DRAFT),
   x('DELETE /api/companies/:companyId/browser-skill-drafts/:draftId', (w, id) => ({ path: `${C(w)}/browser-skill-drafts/${id}` }), w => w.other.browserSkillDraft, NO_SUCH_DRAFT),
+  x('POST /api/companies/:companyId/browser-skill-drafts/:draftId/company', (w, id) => ({ path: `${C(w)}/browser-skill-drafts/${id}/company`, body: { expectedVersion: `sha256:${'1'.repeat(64)}` } }), w => w.other.browserSkillDraft, NO_SUCH_DRAFT),
+  x('GET /api/companies/:companyId/browser-skill-requests/:requestId', (w, id) => ({ path: `${C(w)}/browser-skill-requests/${id}` }), w => w.other.browserSkillRequest, NO_SUCH_SKILL_REQUEST),
+  x('POST /api/companies/:companyId/browser-skill-requests/:requestId/approve', (w, id) => ({ path: `${C(w)}/browser-skill-requests/${id}/approve`, body: { mode: 'per_run' } }), w => w.other.browserSkillRequest, NO_SUCH_SKILL_REQUEST),
+  x('POST /api/companies/:companyId/browser-skill-requests/:requestId/decline', (w, id) => ({ path: `${C(w)}/browser-skill-requests/${id}/decline` }), w => w.other.browserSkillRequest, NO_SUCH_SKILL_REQUEST),
   x('POST /api/companies/:companyId/browser-runs/:runId/continue', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/continue` }), w => w.other.browserRun, NO_SUCH_RUN),
   x('POST /api/companies/:companyId/browser-runs/:runId/finish', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/finish`, body: { outcome: 'done', steps: [] } }), w => w.other.browserRun, NO_SUCH_RUN),
   x('PUT /api/companies/:companyId/browser-type-grants/:userId', (w, id) => ({ path: `${C(w)}/browser-type-grants/${id}`, body: { connector: 'lstep', operation: 'reminder_step_add_template', declarationHash: `sha256:${'a'.repeat(64)}`, allowed: true } }), w => w.other.member, 'pm-nobody'),
@@ -1633,6 +1646,9 @@ async function seed(): Promise<World> {
   db.prepare(`INSERT INTO browser_skill_drafts (company_id, id, user_id, name, domain, recording_ids, base_declaration, base_notes, declaration, steps, version, tried_version, created_at, updated_at, delete_at)
     VALUES (?, ?, ?, 'draft-other', 'shop.example.test', ?, 'x', '{}', 'x', '', ?, NULL, ?, ?, '2100-01-01T00:00:00.000Z')`)
     .run(other, OTHER_DRAFT, otherMember, JSON.stringify([OTHER_RECORDING]), `sha256:${'1'.repeat(64)}`, expires, expires)
+  // A request to make it a company Skill, waiting (rows as adapters/sqlite/browser-skill-requests.ts writes them).
+  db.prepare(`INSERT INTO browser_skill_requests (company_id, id, user_id, draft_id, name, domain, declaration, steps, version, state, requested_at)
+    VALUES (?, ?, ?, ?, 'draft-other', 'shop.example.test', 'x', 'x', ?, 'pending', ?)`).run(other, OTHER_SKILL_REQUEST, otherMember, OTHER_DRAFT, `sha256:${'1'.repeat(64)}`, expires)
   // An operator run of the other company's member, running (rows as adapters/sqlite/browser-runs.ts writes them).
   db.prepare(`INSERT INTO browser_runs (company_id, id, user_id, host, state, started_at, lease_until) VALUES (?, ?, ?, 'shop.example.com', 'running', ?, '2100-01-01T00:00:00.000Z')`)
     .run(other, OTHER_RUN, otherMember, expires)
@@ -1735,6 +1751,7 @@ async function seed(): Promise<World> {
       browserDevice: OTHER_DEVICE,
       browserRecording: OTHER_RECORDING,
       browserSkillDraft: OTHER_DRAFT,
+      browserSkillRequest: OTHER_SKILL_REQUEST,
       browserRun: OTHER_RUN,
       webhookEndpoint: 'wh_otherCompanyEndpoint00000000000000000000001',
       outsideWork: 'outside-work-other-1',

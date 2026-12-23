@@ -70,8 +70,8 @@ export type BrowserSkillWriteResult = 'written' | 'same' | 'taken'
  * not write or could not tell.
  */
 export interface BrowserSkillWriter {
-  /** `approver`: the owner / admin whose press this is (the shelf publishes with their authority). */
-  writeCompanySkill(companyId: string, approver: { userId: string; role: Role }, files: BrowserSkillFiles): Promise<BrowserSkillWriteResult>
+  /** `approver`: the owner / admin whose press this is, as the route read them (the shelf publishes with their authority). */
+  writeCompanySkill(approver: { companyId: string; userId: string; role: Role }, files: BrowserSkillFiles): Promise<BrowserSkillWriteResult>
   /** Something stands at the company's `.claude/skills/<name>` now; null when it cannot be told. */
   companySkillTaken(companyId: string, name: string): Promise<boolean | null>
 }
