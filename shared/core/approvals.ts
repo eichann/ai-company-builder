@@ -107,6 +107,12 @@ export interface PluginApprovalPayload {
   create: { title: string; properties: Record<string, string> } | null
   /** Where the request came from (a meeting record and the quoted sentence of its minutes), for the card; not authority. */
   basis: { meetingId: string | null; quote: string | null }
+  /**
+   * The `ok_by` rules the write needed when asked (the approver's press gives their OK): name, who says it, and the rule
+   * as written (`ruleHash`). Any other set needed at the press or right before the send makes the request stale.
+   * Absent on a request made before it was recorded (and where the record has no ACB type): nothing is compared.
+   */
+  rules?: Array<{ rule: string; by: string; hash: string }>
 }
 
 /**

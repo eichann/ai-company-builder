@@ -138,7 +138,7 @@ export interface ApprovalOperations {
   /** The audience a record the plugin makes is in now (records.md "Audiences"); null = none. */
   newRecordAudience(companyId: string, pluginId: string): RecordAudience | null
   executeApproved(approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null },
-    payload: PluginApprovalPayload, reason: string, approverNow?: () => boolean, approvedOnBehalfOf?: string | null): Promise<Outcome<PluginOperationRecordView>>
+    payload: PluginApprovalPayload, reason: string, approverNow?: () => boolean, approvedOnBehalfOf?: string | null, rulesAsAsked?: () => boolean): Promise<Outcome<PluginOperationRecordView>>
   similarRecords(member: Member, pluginId: string, operation: string, input: { title: string; meetingId: string | null }): Promise<Outcome<SimilarRecords>>
 }
 
@@ -217,6 +217,7 @@ interface Loaded extends ApprovalFacts {
 
 /** A type rule as written (`when`, `need`, `ok_by`, `say`): an OK request is for that rule, not for its name. */
 const ruleHash = (def: TypeDefinition, rule: string): string => fixedHash(canonicalJson(def.rules?.[rule] ?? null))
+const byRule = (x: { rule: string }, y: { rule: string }): number => (x.rule < y.rule ? -1 : x.rule > y.rule ? 1 : 0)
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const notFound = () => refuse('not-found', APPROVAL_NOT_FOUND.error, { code: APPROVAL_NOT_FOUND.code })
 const str = (v: LedgerValue | undefined): string | null => (typeof v === 'string' ? v : null)
@@ -535,7 +536,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     // The OK this request's write also needs (`ok_by`; the approver's own press gives it, owner decision 2026-12-22):
     // the rules' words on the card, and the request kept out of a batch approval (approval-batches.ts `keyOf`). Read
     // with the rules as they are now, while pending and while the viewer reads the record; a rule written otherwise
-    // between opening the card and pressing is not caught here (the stored rules come with their own change).
+    // after the request was made makes the press stale (`rulesStillAsked`), so the card never shows an OK the press won't be.
     const okRules = pending && def?.rules && (!payload.record || readsNow(viewer, handle, payload.record.id)) ? okRulesOf(handle, def, plugin, payload) : null
     const okSays = okRules?.says ?? []
     return {
@@ -630,18 +631,38 @@ export function createApprovalService(deps: ApprovalDeps) {
    * so a mapping that changes a value may need an OK the card does not name (the send still refuses without it).
    */
   function okRulesOf(handle: CompanyData, def: TypeDefinition, plugin: ActivePlugin | null, payload: PluginApprovalPayload): { says: string[]; fields: Set<string> } {
-    let before: Record<string, LedgerValue> | null = null
-    let after: Record<string, LedgerValue>
-    if (payload.record) {
-      before = recordValues(handle, payload.record.id)
-      after = { ...before, ...Object.fromEntries(payload.changes.map(c => [c.field, c.after])) }
-    } else if (payload.create && plugin) {
-      after = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, payload.object, payload.create.properties).values as Record<string, LedgerValue>
-    } else {
-      return { says: [], fields: new Set() }
-    }
-    const rules = okNeededBy(def, before, after).map(o => def.rules?.[o.rule]).filter(r => r !== undefined)
+    const rules = okNeededFor(handle, def, plugin, payload).map(o => def.rules?.[o.rule]).filter(r => r !== undefined)
     return { says: [...new Set(rules.map(r => r.say))], fields: new Set(rules.flatMap(r => r.when.map(w => w.field))) }
+  }
+
+  /** The `ok_by` rules a plugin request's write needs by the type now: the record's values now with the asked ones over them. */
+  function okNeededFor(handle: CompanyData, def: TypeDefinition, plugin: ActivePlugin | null, payload: PluginApprovalPayload): Array<{ rule: string; by: string }> {
+    if (payload.record) {
+      const before = recordValues(handle, payload.record.id)
+      return okNeededBy(def, before, { ...before, ...Object.fromEntries(payload.changes.map(c => [c.field, c.after])) })
+    }
+    if (payload.create && plugin) {
+      return okNeededBy(def, null, externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, payload.object, payload.create.properties).values as Record<string, LedgerValue>)
+    }
+    return []
+  }
+
+  /** What a plugin request records as its rules (`PluginApprovalPayload.rules`): each needed rule with the rule as written. */
+  function rulesAsked(handle: CompanyData, def: TypeDefinition, plugin: ActivePlugin | null, payload: PluginApprovalPayload): NonNullable<PluginApprovalPayload['rules']> {
+    return okNeededFor(handle, def, plugin, payload).map(o => ({ rule: o.rule, by: o.by, hash: ruleHash(def, o.rule) }))
+      .sort(byRule)
+  }
+
+  /**
+   * A plugin request's recorded rules are still the ones its write needs (synchronous, asked at the press and right before
+   * the send): the same rules, each said by the same one and written the same. A request without recorded rules (made
+   * before they were recorded) is not compared.
+   */
+  function rulesStillAsked(companyId: string, plugin: ActivePlugin | null, payload: PluginApprovalPayload): boolean {
+    if (!payload.rules) return true
+    const handle = companyData.forCompany(companyId)
+    const def = typeOf(handle, payload.record?.id ?? null, plugin, payload.object)
+    return !!def && canonicalJson(rulesAsked(handle, def, plugin, payload)) === canonicalJson([...payload.rules].sort(byRule))
   }
 
   /** A record's server values now (its state row), or none when it cannot be read. */
@@ -908,8 +929,12 @@ export function createApprovalService(deps: ApprovalDeps) {
       // prepareApproval refuses it (ACB_STOPPED), as the AI's token does as a whole.
       const prepared = await operations.prepareApproval(member, actor, pluginId, recordId, operation, body)
       if (!prepared.ok) return prepared
-      const { payload, approver: rule, folder, still } = prepared.value
+      const { approver: rule, folder, still } = prepared.value
       const handle = companyData.forCompany(member.companyId)
+      const plugin = await deps.plugin(member.companyId, pluginId).catch(() => null)
+      // The `ok_by` rules its write needs, as written now: a different set at the press or the send makes it stale.
+      const typeDef = typeOf(handle, prepared.value.payload.record?.id ?? null, plugin, prepared.value.payload.object)
+      const payload: PluginApprovalPayload = typeDef ? { ...prepared.value.payload, rules: rulesAsked(handle, typeDef, plugin, prepared.value.payload) } : prepared.value.payload
       // The basis must be a meeting record the requester may read (else it would point at what they cannot see).
       const meetingId = payload.basis.meetingId
       let linkMeeting = false
@@ -942,8 +967,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const source = createSourceOf(payload)
       // The work's まとまり: the record when it is one, else the record's own `bundle` link (a role's override).
       const workBundle = recordRow ? (isBundle ? recordRow.id : handle.records.linksFrom([recordRow.id]).find(l => l.name === 'bundle')?.targetId ?? null) : null
-      const plugin = await deps.plugin(member.companyId, pluginId).catch(() => null)
-      const def = typeOf(handle, payload.record?.id ?? null, plugin, payload.object)
+      const def = typeDef
       return fileRequest(member, actor, {
         canonical, rule, place, audienceNow, work: { pluginId, bundle: workBundle }, opName, proposed,
         title: titleOf(payload, def, plugin?.manifest.operations[operation]?.label ?? operation),
@@ -1339,7 +1363,10 @@ export function createApprovalService(deps: ApprovalDeps) {
           if (route.batch && !route.batch(payload)) return false
           return !payload.record || readsNow(asNow, companyData.forCompany(member.companyId), payload.record.id)
         }
-        const result = await operations.executeApproved(member, requestedFor, payload, reason, approverNow, stand.onBehalfOf)
+        // The rules its write needs are still the ones recorded when it was asked (asked again right before the send).
+        const pluginNow = payload.rules ? await deps.plugin(member.companyId, payload.plugin.id).catch(() => null) : null
+        const rulesAsAsked = (): boolean => rulesStillAsked(member.companyId, pluginNow, payload)
+        const result = await operations.executeApproved(member, requestedFor, payload, reason, approverNow, stand.onBehalfOf, rulesAsAsked)
         // The send awaited the outside system: the approver may have lost the target meanwhile (authorization review
         // follow-up). The approval is settled as always, but the operation — its values, the record's title — is answered
         // only while the approver reads its record now (the one read rule, the role read again).

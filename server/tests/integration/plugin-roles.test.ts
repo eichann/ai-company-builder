@@ -351,6 +351,52 @@ describe('a plugin write\'s ok_by, on an approval: the approver\'s own press is 
   })
 })
 
+describe('a plugin request keeps the ok_by rules it was asked under: any other set at the press or before the send is stale, nothing sent', () => {
+  it('an OK rule added after the request is not given by the press; a rule written otherwise is stale, also while the outside is read', async () => {
+    const { parseTypeFile } = await import('../../../shared/core/record-types')
+    const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
+    const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
+    const rule = (say: string) => {
+      const text = readFileSync(join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md'), 'utf8')
+        .replace('states: [open', `rules:\n  first: { when: { amount: { gte: 1 } }, ok_by: role:sales_manager, say: ${say} }\nstates: [open`)
+      const parsed = parseTypeFile('deal', text, { rules: true })
+      if (!parsed.ok) throw new Error(parsed.errors.join())
+      store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
+    }
+    const amountOf = (externalId: string) => fake.deal(externalId)!.properties.amount
+    const stateOf = async (a: Json) => (await services.approvals.get({ companyId: CO, userId: 'ro-lead', role: 'member' }, a.id)).value.approval.state
+    expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
+    try {
+      // Asked when no OK was needed; the rule added afterwards would be given by the holder's press, unseen: stale.
+      const a = await aiAsksAmount('1000000001', 1410000)
+      rule('金額には OK が要ります')
+      expect(await approve('ro-lead', a)).toMatchObject({ status: 409, body: { code: 'APPROVAL_STALE' } })
+      expect(amountOf('1000000001')).not.toBe('1410000')
+      expect(await stateOf(a)).toBe('stale')
+      // Asked under the rule, the rule then written otherwise: stale, nothing sent.
+      const b = await aiAsksAmount('1000000002', 1420000)
+      rule('金額の変更には責任者の OK が要ります')
+      expect(await approve('ro-lead', b)).toMatchObject({ status: 409, body: { code: 'APPROVAL_STALE' } })
+      expect(amountOf('1000000002')).not.toBe('1420000')
+      // Pressed, and the rule written otherwise while the outside is read: stale, nothing sent.
+      const c = await aiAsksAmount('1000000001', 1430000)
+      const release = fake.faults.holdRequests()
+      const pressing = approve('ro-lead', c)
+      await new Promise(r => setTimeout(r, 200))
+      rule('金額には OK が要ります')
+      release()
+      expect(await pressing).toMatchObject({ status: 409, body: { code: 'APPROVAL_STALE' } })
+      expect(amountOf('1000000001')).not.toBe('1430000')
+      // The rules as asked: the holder's press is the OK, and it is sent.
+      const d = await aiAsksAmount('1000000002', 1440000)
+      expect((await approve('ro-lead', d)).status).toBe(200)
+      expect(amountOf('1000000002')).toBe('1440000')
+    } finally {
+      store(row.definition)
+    }
+  })
+})
+
 describe('a department manager\'s own plugin write is the dept_manager OK only where they read (owner decisions 2026-12-13, 2026-12-22)', () => {
   it('a manager who reads writes with their OK; one who does not is answered as a missing record; an approver who does not read cannot approve', async () => {
     const { parseTypeFile } = await import('../../../shared/core/record-types')
