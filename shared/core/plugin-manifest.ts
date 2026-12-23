@@ -8,10 +8,10 @@
 import { BROWSER_KEY, parseBrowserConnector } from './plugin-browser-declaration'
 import { BUSINESS_KEYS, NOT_IN_BUSINESS, parseBusiness } from './plugin-business-declaration'
 import { BUSINESS_V3_KEYS, CONNECTOR_V3_KEYS } from './plugin-call-declaration'
-import { CONNECTOR_KEYS, NOT_IN_CONNECTOR, parseConnector } from './plugin-connector-declaration'
+import { CONNECTOR_KEYS, CONNECTOR_V4_KEYS, NOT_IN_CONNECTOR, parseConnector } from './plugin-connector-declaration'
 import { FLOW_KEYS, parseFlow } from './plugin-flow-declaration'
 import {
-  PLUGIN_CONTRACT, PLUGIN_CONTRACTS, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_ID_RE, PLUGIN_VERSION_RE, type PluginKind, type PluginManifest, type PluginParsed, type PluginRole,
+  PLUGIN_CONTRACT, PLUGIN_CONTRACTS, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_CONTRACT_V4, PLUGIN_ID_RE, PLUGIN_VERSION_RE, type PluginKind, type PluginManifest, type PluginParsed, type PluginRole,
 } from './plugin-declaration'
 import { COMPANY_ID_RE, isStr, strList, unknownKeys } from './plugin-declaration-rules'
 import { isYamlMap, parseYamlLite } from './yaml-lite'
@@ -41,15 +41,20 @@ export function parsePluginManifest(text: string): PluginParsed<PluginManifest> 
   const v3Reasons: Record<string, string> = Object.fromEntries([...CONNECTOR_V3_KEYS, ...BUSINESS_V3_KEYS].map(k => [k, role === 'business' && !BUSINESS_V3_KEYS.includes(k)
     ? `「${k}」はつなぎ先のプラグイン（service のあるもの）だけに書けます`
     : `「${k}」は contract: ${PLUGIN_CONTRACT_V3} の包みだけに書けます`]))
+  // Contract 4's keys likewise (a connector's only).
+  const atV4 = contract !== null && contract >= PLUGIN_CONTRACT_V4
+  const v4Reasons: Record<string, string> = Object.fromEntries(CONNECTOR_V4_KEYS.map(k => [k, role === 'business'
+    ? `「${k}」はつなぎ先のプラグイン（service のあるもの）だけに書けます`
+    : `「${k}」は contract: ${PLUGIN_CONTRACT_V4} の包みだけに書けます`]))
   if (browser) {
     // A browser connector is nothing of an API connector or a business plugin: every such key is refused with the reason.
-    const notHere = [...CONNECTOR_KEYS, ...CONNECTOR_V3_KEYS, ...BUSINESS_KEYS, ...BUSINESS_V3_KEYS, ...FLOW_KEYS, ...Object.keys(NOT_IN_CONNECTOR)]
+    const notHere = [...CONNECTOR_KEYS, ...CONNECTOR_V3_KEYS, ...CONNECTOR_V4_KEYS, ...BUSINESS_KEYS, ...BUSINESS_V3_KEYS, ...FLOW_KEYS, ...Object.keys(NOT_IN_CONNECTOR)]
     const reasons = Object.fromEntries(notHere.map(k => [k, k === 'service'
       ? 'service（API のつなぎ先）と browser（ブラウザのつなぎ先）は一緒に書けません'
       : `「${k}」はブラウザのつなぎ先（browser のあるもの）には書けません`]))
     unknownKeys('', raw, [...COMMON_KEYS, BROWSER_KEY], err, reasons)
-  } else if (role === 'connector') unknownKeys('', raw, [...COMMON_KEYS, ...CONNECTOR_KEYS, ...(atV3 ? CONNECTOR_V3_KEYS : [])], err, { ...flowReasons, ...v3Reasons, ...NOT_IN_CONNECTOR })
-  else unknownKeys('', raw, [...COMMON_KEYS, ...BUSINESS_KEYS, ...flowAllowed, ...(atV3 ? BUSINESS_V3_KEYS : [])], err, { ...flowReasons, ...v3Reasons, ...NOT_IN_BUSINESS })
+  } else if (role === 'connector') unknownKeys('', raw, [...COMMON_KEYS, ...CONNECTOR_KEYS, ...(atV3 ? CONNECTOR_V3_KEYS : []), ...(atV4 ? CONNECTOR_V4_KEYS : [])], err, { ...flowReasons, ...v3Reasons, ...v4Reasons, ...NOT_IN_CONNECTOR })
+  else unknownKeys('', raw, [...COMMON_KEYS, ...BUSINESS_KEYS, ...flowAllowed, ...(atV3 ? BUSINESS_V3_KEYS : [])], err, { ...flowReasons, ...v3Reasons, ...v4Reasons, ...NOT_IN_BUSINESS })
 
   const id = raw.id
   if (typeof id !== 'string' || !PLUGIN_ID_RE.test(id) || id.length > 40) err('id は英小文字・数字・- で書いてください（40文字まで）')

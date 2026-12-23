@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { APPROVE_HASH_NOTE } from '../../../../shared/types/approvals'
-import { answerHint, basisSummary, hiddenText, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
+import { answerHint, basisSummary, foldsRest, hiddenText, pressFinished, quotePeek, QUOTE_PEEK_MAX } from './approvalCard'
 
 test('the folded basis row shows the quote\'s first line, cut where it is long and marked when more follows', () => {
   assert.equal(quotePeek('受講者を 40 名から 60 名に増やしたい'), '受講者を 40 名から 60 名に増やしたい')
@@ -85,4 +85,11 @@ test('a card without its content says why, and names only what its viewer can do
   // Asked by and of the same person: the card offers no 取り下げ then; decided: nothing to press.
   assert.equal(hiddenText({ ...v, viewerIsRequester: true }), why)
   assert.equal(hiddenText({ ...v, state: 'approved', viewerMayApprove: false }), why)
+})
+
+test('an OK asked for an ACB action folds the unmarked changes; a write outside that also gives a rule\'s OK keeps them all in sight', () => {
+  const glance = { reasons: ['確度を A にするには OK が要ります'], rulesChanged: false, steady: [] }
+  assert.equal(foldsRest({ glance }), true)
+  assert.equal(foldsRest({ glance: { ...glance, fold: false } }), false)
+  assert.equal(foldsRest({ glance: null }), false)
 })

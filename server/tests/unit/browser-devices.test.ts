@@ -95,6 +95,8 @@ const inspect = (m: Member, key: string | undefined) => svc.create(m, { line: re
 /** A PC registered by `m` and enabled by the owner (or an admin for another company's member). */
 function enabledPc(m: Member, key = newKey()): { key: string; device: BrowserDeviceView } {
   const asked = value(dev.register(m, key, { label: `${m.userId} の Mac` }))
+  // An owner / admin's own registration is usable at once.
+  if (asked.device.state === 'enabled') return { key, device: asked.device as BrowserDeviceView }
   const by = m.companyId === CO ? owner : otherOwner
   return { key, device: value(dev.enable(by, (asked.device as BrowserDeviceView).id)) }
 }
@@ -162,8 +164,73 @@ describe('registering this PC', () => {
   })
 })
 
+describe('an owner / admin registering again after a stop (owner decision 2026-12-23)', () => {
+  it('a PC whose last registration someone else stopped waits for a press, as a member\'s does', () => {
+    const key = newKey()
+    const first = deviceOf(dev.register(admin, key, { label: 'なくした PC' }))
+    expect(first.state).toBe('enabled')
+    value(dev.revoke(owner, first.id))
+    now += 60_000
+    const again = deviceOf(dev.register(admin, key, { label: 'なくした PC' }))
+    expect(again).toMatchObject({ state: 'pending', enabledBy: null })
+    expect(code(inspect(admin, key))).toBe('BROWSER_DEVICE_PENDING')
+    // Another owner / admin makes it usable, as for a member.
+    expect(value(dev.enable(owner, again.id)).state).toBe('enabled')
+  })
+
+  it('a stop they made themselves does not hold it back (withdrawn in the app, or stopped on the PCs page)', () => {
+    for (const stop of [(m: Member, key: string) => dev.withdraw(m, key), (m: Member, _key: string, id: string) => dev.revoke(m, id)]) {
+      const key = newKey()
+      const first = deviceOf(dev.register(admin, key, { label: 'x' }))
+      value(stop(admin, key, first.id))
+      now += 60_000
+      expect(deviceOf(dev.register(admin, key, { label: 'x' })).state).toBe('enabled')
+    }
+  })
+
+  it('leaving the company stops it (someone else\'s stop): back as an admin, that PC waits', () => {
+    const key = newKey()
+    deviceOf(dev.register(admin, key, { label: 'x' }))
+    dev.memberLeft(CO, admin.userId, owner.userId)
+    now += 60_000
+    expect(deviceOf(dev.register(admin, key, { label: 'x' })).state).toBe('pending')
+  })
+})
+
+describe('the ready notice', () => {
+  it('is read only by the one who registered that PC: anyone else, an owner included, reads nothing for its key', () => {
+    const { device } = enabledPc(alice)
+    const key = `browser_pc_ready:${device.id}`
+    expect(dev.readyNoticeText(alice, key)).toContain(device.label)
+    for (const m of [bob, owner, admin]) expect(dev.readyNoticeText(m, key)).toBeNull()
+  })
+
+  it('a notice that cannot be written never undoes the enabling', () => {
+    const broken: CompanyDataSource = {
+      ...data,
+      forCompany: (id: string) => {
+        const handle = data.forCompany(id)
+        return new Proxy(handle, { get: (t, p) => (p === 'notifications' ? { ...t.notifications, insert: () => { throw new Error('disk full') } } : Reflect.get(t, p)) })
+      },
+    }
+    const quiet = console.error
+    console.error = () => {}
+    try {
+      const flaky = createBrowserDeviceService({ companyData: broken, transactions: sqliteTransactions(conn), clock, ids, tokenDigest: sha256TokenDigest, accounts: { byIds: () => new Map() } })
+      const one = deviceOf(flaky.register(alice, newKey(), { label: 'x' }))
+      const two = deviceOf(flaky.register(bob, newKey(), { label: 'y' }))
+      expect(value(flaky.enable(owner, one.id)).state).toBe('enabled')
+      expect(value(flaky.enableMany(owner, { deviceIds: [two.id] })).devices[0].state).toBe('enabled')
+      expect(data.forCompany(CO).browserDevices.byId(one.id)?.state).toBe('enabled')
+      expect(data.forCompany(CO).browserDevices.byId(two.id)?.state).toBe('enabled')
+    } finally {
+      console.error = quiet
+    }
+  })
+})
+
 describe('who enables and stops', () => {
-  it('only an owner or admin enables or stops (a member: 403); an admin and an owner may enable their own PC with one press', () => {
+  it('only an owner or admin enables or stops (a member: 403); an owner / admin\'s own PC is usable as soon as they register it', () => {
     const d = deviceOf(dev.register(alice, newKey(), { label: 'x' }))
     expect(status(dev.enable(alice, d.id))).toBe('forbidden')
     expect(status(dev.enable(bob, d.id))).toBe('forbidden')
@@ -171,8 +238,22 @@ describe('who enables and stops', () => {
     expect(status(dev.list(alice))).toBe('forbidden')
     expect(value(dev.enable(admin, d.id))).toMatchObject({ state: 'enabled', enabledBy: admin.userId })
     for (const m of [owner, admin]) {
-      const own = deviceOf(dev.register(m, newKey(), { label: 'mine' }))
-      expect(value(dev.enable(m, own.id))).toMatchObject({ state: 'enabled', enabledBy: m.userId })
+      const key = newKey()
+      const own = deviceOf(dev.register(m, key, { label: 'mine' }))
+      expect(own).toMatchObject({ state: 'enabled', enabledBy: m.userId, enabledAt: iso(now) })
+      expect(code(inspect(m, key))).toBe('ok')
+      // Recorded as asked and enabled by themself, as two presses would have left it.
+      expect(value(dev.list(owner)).history.filter(h => h.deviceId === own.id).map(h => [h.action, h.actorId])).toEqual([['enable', m.userId], ['request', m.userId]])
+    }
+  })
+
+  it('the role at the request decides, never the app: a member\'s registration waits; an admin lowered to member registers one that waits', () => {
+    for (const m of [alice, { ...admin, role: 'member' }]) {
+      const key = newKey()
+      expect(deviceOf(dev.register(m, key, { label: 'x' }))).toMatchObject({ state: 'pending', enabledAt: null, enabledBy: null })
+      expect(code(inspect(m, key))).toBe('BROWSER_DEVICE_PENDING')
+      // Asking again does not make it usable either.
+      expect(deviceOf(dev.register(m, key, { label: 'x' })).state).toBe('pending')
     }
   })
 
@@ -196,7 +277,7 @@ describe('who enables and stops', () => {
   })
 
   it('another company\'s registration is one that does not exist (the same 404), and is left as it was', () => {
-    const theirs = deviceOf(dev.register(otherOwner, newKey(), { label: 'x' }))
+    const theirs = deviceOf(dev.register(aliceElsewhere, newKey(), { label: 'x' }))
     const nowhere = `bd_${'0'.repeat(32)}`
     for (const act of [dev.enable, dev.revoke]) {
       const cross = act(owner, theirs.id)

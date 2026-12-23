@@ -55,6 +55,11 @@ export interface BrokerServiceInfo {
    */
   defaultHosts: readonly string[]
   /**
+   * The service's own web screens (not its API): the only hosts a connector's `pages` may open a member's browser
+   * on (plugin-pages.ts `outsidePageUrl`). Absent: no page of the service opens.
+   */
+  webHosts?: readonly string[]
+  /**
    * How the real key travels upstream: `Authorization: Bearer`, `x-api-key`
    * or `x-goog-api-key` (the relay accepts the token in any of them, or in
    * `?key=`, and sends the key only this way).
@@ -114,6 +119,7 @@ export const BUILTIN_BROKER_SERVICES: readonly BrokerServiceInfo[] = [
   // only reads, both as v3 and dated paths.
   {
     service: 'hubspot', label: 'HubSpot', category: 'system', defaultHosts: ['api.hubapi.com'], credential: 'authorization',
+    webHosts: ['app.hubspot.com', 'app-eu1.hubspot.com', 'app-na2.hubspot.com'],
     check: { path: '/crm/objects/2026-03/deals', headers: {}, rejected: [401], limited: [403] },
     readOnlyPosts: [/^\/crm\/v3\/objects\/[a-z0-9_-]+\/search$/, /^\/crm\/objects\/\d{4}-\d{2}\/[a-z0-9_-]+\/search$/],
   },

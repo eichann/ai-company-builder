@@ -59,7 +59,7 @@ test('この PC, not registered: the sentence, the usable combinations, and 「�
   await pc.getByLabel('PC の名前').fill('営業の MacBook')
   await pc.getByRole('button', { name: 'この PC を登録する' }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { pcRegistered?: string }).pcRegistered)).toBe('営業の MacBook')
-  await expect(pc.locator('[data-pc-sentence]')).toHaveText(/管理画面の「ブラウザ操作に使う PC」に、この PC が出ています。/)
+  await expect(pc.locator('[data-pc-sentence]')).toHaveText('管理者の確認を待っています。管理画面の「ブラウザ操作に使う PC」に、この PC が出ています（オーナーと管理者は、そこで自分で使えるようにできます）。')
   await expect(pc.getByText('確認待ち')).toBeVisible()
   await expect(pc.getByRole('button', { name: '取り下げる' })).toBeVisible()
   expect(errors).toEqual([])

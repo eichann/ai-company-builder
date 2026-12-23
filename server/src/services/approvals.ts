@@ -74,7 +74,7 @@ import { implementsInterface } from '../../shared/core/record-types'
 import type { Role } from '../../shared/core/roles'
 import { storedWriteOutcome } from '../../shared/core/send-outcome'
 import { canonicalJson } from '../../shared/core/fixed-content'
-import { RULE_NOT_MET } from '../../shared/core/type-rules'
+import { RULE_NOT_MET, okNeededBy } from '../../shared/core/type-rules'
 import { approvalGlance, isLinkChange, isStateChange } from '../../shared/core/approval-glance'
 import { RECORD_TITLE_CHANGE } from '../../shared/core/record-ledger'
 
@@ -138,7 +138,7 @@ export interface ApprovalOperations {
   /** The audience a record the plugin makes is in now (records.md "Audiences"); null = none. */
   newRecordAudience(companyId: string, pluginId: string): RecordAudience | null
   executeApproved(approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null },
-    payload: PluginApprovalPayload, reason: string, approverNow?: () => boolean): Promise<Outcome<PluginOperationRecordView>>
+    payload: PluginApprovalPayload, reason: string, approverNow?: () => boolean, approvedOnBehalfOf?: string | null): Promise<Outcome<PluginOperationRecordView>>
   similarRecords(member: Member, pluginId: string, operation: string, input: { title: string; meetingId: string | null }): Promise<Outcome<SimilarRecords>>
 }
 
@@ -552,14 +552,23 @@ export function createApprovalService(deps: ApprovalDeps) {
     // The request's words came from the record: shown only while the viewer reads it now (review #8) — asked after the
     // awaits above; a request about a record that went private after it was made shows none of them.
     const shows = contentShown(viewer, handle, payload)
+    // The OK this request's write also needs (`ok_by`; the approver's own press gives it, owner decision 2026-12-22):
+    // the rules' words on the card, and the request kept out of a batch approval (approval-batches.ts `keyOf`). Read
+    // with the rules as they are now, while pending and while the viewer reads the record; a rule written otherwise
+    // between opening the card and pressing is not caught here (the stored rules come with their own change).
+    const okRules = pending && def?.rules && shows ? okRulesOf(handle, def, plugin, payload) : null
+    const okSays = okRules?.says ?? []
     return {
       ...(!shows && payload.record ? hiddenMark(handle, payload.record.id) : {}),
+      ...(okSays.length > 0 ? { okRequest: { says: okSays }, glance: { reasons: okSays, rulesChanged: false, steady: [], fold: false } } : {}),
       id: a.row.id, state: a.state, recordVersion: a.version, pluginId: payload.plugin.id, operation: payload.operation,
       operationLabel: plugin?.manifest.operations[payload.operation]?.label ?? payload.operation,
       systemLabel: plugin?.manifest.label ?? payload.plugin.id,
       recordId: aboutRow && reader.record(aboutRow) ? aboutRow.id : null,
       recordTitle: aboutRow && reader.record(aboutRow) ? aboutRow.title : null,
-      changes: shows ? fieldViews(payload, def) : [],
+      // A field the rule looks at is marked as the rule's, so an app that folds by marks (before `fold`) shows it on top.
+      changes: shows
+        ? fieldViews(payload, def).map(c => (okSays.length > 0 && okRules?.fields.has(c.field) ? { ...c, mark: 'rule' as const } : c)) : [],
       create: shows ? create : null, similar, similarRequests: requests,
       basis: {
         meetingId: meetingRow && reader.record(meetingRow) ? meetingRow.id : null,
@@ -633,6 +642,26 @@ export function createApprovalService(deps: ApprovalDeps) {
   function steadyShown(v: LedgerValue, f: FieldDef | undefined): string {
     if (f && STEADY_SHOWN_KINDS.includes(f.kind)) return shownValue(v as PluginFieldValue, f)
     return v === null || v === '' || (Array.isArray(v) && v.length === 0) ? '（空）' : '入っています'
+  }
+
+  /**
+   * Each `ok_by` rule a plugin request's write needs, by the rules now: their words (each once, in the type's order) and
+   * the fields they look at (`when`). Judged on the values asked; the send also judges the values read back from outside,
+   * so a mapping that changes a value may need an OK the card does not name (the send still refuses without it).
+   */
+  function okRulesOf(handle: CompanyData, def: TypeDefinition, plugin: ActivePlugin | null, payload: PluginApprovalPayload): { says: string[]; fields: Set<string> } {
+    let before: Record<string, LedgerValue> | null = null
+    let after: Record<string, LedgerValue>
+    if (payload.record) {
+      before = recordValues(handle, payload.record.id)
+      after = { ...before, ...Object.fromEntries(payload.changes.map(c => [c.field, c.after])) }
+    } else if (payload.create && plugin) {
+      after = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, payload.object, payload.create.properties).values as Record<string, LedgerValue>
+    } else {
+      return { says: [], fields: new Set() }
+    }
+    const rules = okNeededBy(def, before, after).map(o => def.rules?.[o.rule]).filter(r => r !== undefined)
+    return { says: [...new Set(rules.map(r => r.say))], fields: new Set(rules.flatMap(r => r.when.map(w => w.field))) }
   }
 
   /** A record's server values now (its state row), or none when it cannot be read. */
@@ -1331,7 +1360,7 @@ export function createApprovalService(deps: ApprovalDeps) {
           if (route.batch && !route.batch(payload)) return false
           return !payload.record || readsNow(asNow, companyData.forCompany(member.companyId), payload.record.id)
         }
-        const result = await operations.executeApproved(member, requestedFor, payload, reason, approverNow)
+        const result = await operations.executeApproved(member, requestedFor, payload, reason, approverNow, stand.onBehalfOf)
         // The send awaited the outside system: the approver may have lost the target meanwhile (authorization review
         // follow-up). The approval is settled as always, but the operation — its values, the record's title — is answered
         // only while the approver reads its record now (the one read rule, the role read again).

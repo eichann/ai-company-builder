@@ -40,6 +40,7 @@ const REVIEWED: Record<string, string> = {
   'services/plugin-operation-checks.ts': 'dept_manager on a record the actor reads',
   'services/record-engine/act.ts': 'dept_manager on a record the actor reads',
   'services/record-engine/create.ts': 'a 非公開 案件 only in a private folder placeFolder lets the reader place (unreadable = FOLDER_NOT_PLACEABLE)',
+  'services/record-engine/external-writer.ts': 'ok_by dept_manager of a plugin write (authorOks → writerOk): a direct write\'s writer reads the record (plugin-operation-checks.ts recordChecks), its place read again when asked; an approver is held to the request\'s place by readsNow / approverNow (isHiddenFrom for a self / dept_manager standing); a refusal carries the rule\'s words and the role\'s label, never a holder or a place',
   'services/record-engine/make-private.ts': 'only into a private folder the member just made and reads',
   'services/record-engine/share.ts': 'whether the member manages any department (no place)',
   'services/record-engine/type-rules.ts': 'ok_by dept_manager: the writer of a record they read now (act and undo read it first; a create places only where placeFolder lets them)',

@@ -131,7 +131,11 @@ export interface ApprovalView {
    * speaks of that the request does not change, with its value now (while pending), so a rule is never shown by half.
    * Empty for a viewer who does not read the record now.
    */
-  glance?: { reasons: string[]; rulesChanged: boolean; steady: Array<{ field: string; label: string; shown: string }> } | null
+  glance?: {
+    reasons: string[]; rulesChanged: boolean; steady: Array<{ field: string; label: string; shown: string }>
+    /** false: keep every change in sight (a write to an outside system whose request also gives a rule's OK); absent: fold. */
+    fold?: false
+  } | null
 }
 
 /** One existing record that looks like the one a create would make (never one the viewer cannot read). */

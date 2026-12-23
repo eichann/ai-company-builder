@@ -72,7 +72,7 @@ export function glanceSplit(changes: readonly ApprovalFieldView[], fold: boolean
  * Whether the card folds the unmarked changes: only for an OK asked for an action on a record of ACB (it has `glance`).
  * A write to an outside system (a connector's operation) keeps every change in sight: money goes first, nothing folds.
  */
-export const foldsRest = (view: Pick<ApprovalView, 'glance'>): boolean => !!view.glance
+export const foldsRest = (view: Pick<ApprovalView, 'glance'>): boolean => !!view.glance && view.glance.fold !== false
 
 /** The approve button: not while a rule the OK was asked under has been written otherwise since (the server refuses it). */
 export const approvable = (view: Pick<ApprovalView, 'glance' | 'state'>): boolean => !(view.state === 'pending' && view.glance?.rulesChanged)
