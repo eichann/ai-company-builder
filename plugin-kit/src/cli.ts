@@ -23,6 +23,9 @@
  *   … --wait <seconds>                                how long a test company may take to start (preview --real, test,
  *                                                    upgrade-test, core-test, run-step; default 90, or ACB_KIT_WAIT)
  *   acb-kit cases [--cases dir] [--base ref]          only the cases' form and approvals (no server)
+ *   acb-kit cases approve <version folder> [--cases dir] [--data f]
+ *                                                    a person approves the cases not approved yet, on a local page, after
+ *                                                    they ran on a test company (src/case-approve-command.ts; never in CI)
  *   acb-kit compute <version folder> [--cases dir] [--data f]
  *                                                    the cases' 業務の関数 steps as function tests (no server; src/compute-cases.ts)
  *   acb-kit inspect --as <person> [--home d] [--json]   what the running test company runs, as that person sees it
@@ -58,6 +61,7 @@ import { fileURLToPath } from 'node:url'
 import { browserCommand } from './browser/command'
 import { checkFolder, type Finding } from './checker'
 import { goLiveCommand } from './go-live'
+import { casesApproveCommand } from './case-approve-command'
 import { runComputeSteps } from './compute-cases'
 import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
 import { demoRunsFor } from './demo/runs-for'
@@ -343,9 +347,16 @@ async function main(): Promise<number> {
       return 0
     }
     case 'cases': {
+      if (pos[0] === 'approve') {
+        stopOnSignal()
+        if (!pos[1]) { console.error('使い方: acb-kit cases approve <版のフォルダ> [--cases フォルダ] [--data 見本.json]'); return 2 }
+        const data = dataFor(pos[1], flags.data)
+        if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
+        return casesApproveCommand(pos[1], casesDirOf(pos[1], flags.cases), data, loadVersion(pos[1]))
+      }
       const dir = casesDirOf(undefined, flags.cases ?? 'acceptance')
       const { cases, failed } = checkCases(dir, typeof flags.base === 'string' ? flags.base : null)
-      for (const c of cases) console.log(`${c.approval === 'approved' ? '○ 承認済み' : '・ 提案（未承認）'} ${c.file}: ${c.name}${c.approval === 'proposed' ? `\n    承認するときは approved に { by, on, fingerprint: "${c.fingerprint}" } を足す` : ''}`)
+      for (const c of cases) console.log(`${c.approval === 'approved' ? '○ 承認済み' : '・ 提案（未承認）'} ${c.file}: ${c.name}${c.approval === 'proposed' ? '\n    人に認めてもらうときは acb-kit cases approve <版のフォルダ>' : ''}`)
       console.log(`\nケース ${cases.length + failed}: 承認済み ${cases.filter(c => c.approval === 'approved').length} / 提案 ${cases.filter(c => c.approval === 'proposed').length} / 直すところ ${failed}`)
       return failed ? 1 : 0
     }

@@ -11,9 +11,10 @@
  *   POST /browser-frame-runs/:runId/promise     { values, binds, decisions }: the run's promise, once, before its first
  *                                               permit (this PC's key; agent-browser.md "The run's promise")
  *   POST /browser-frame-runs/:runId/promise-add { frame, fields, targets, binds }: the person's 「書いてよい」 on the card
- *   POST /browser-frame-runs/:runId/permit      { frame, request: { method, path, fields }, check?, press? }: one write that
- *                                               fits that frame (and keeps the run's promise, when it has one; a
- *                                               `confirm: person` frame's needs `press: { seq, fingerprint }`, pressed)
+ *   POST /browser-frame-runs/:runId/permit      { frame, request: { method, path, fields }, check?, press?, files? }: one
+ *                                               write that fits that frame (and keeps the run's promise, when it has one; a
+ *                                               `confirm: person` frame's needs `press: { seq, fingerprint }`, pressed;
+ *                                               `files: { field: sha256 }` only for the fields the frame declares)
  *   POST /browser-frame-runs/:runId/presses     { frame, fingerprint }: a held write of a `confirm: person` frame, registered
  *                                               for the person's press; its one-time `pressToken` is answered here only
  *   POST /browser-frame-runs/:runId/presses/:press/press  { pressToken, fingerprint }: the person's ［申請する］ on the

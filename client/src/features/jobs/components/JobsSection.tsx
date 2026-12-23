@@ -20,7 +20,7 @@ import { JobAcceptance } from './JobAcceptance'
 const OutsideWorks = lazy(() => import('./OutsideWorks'))
 
 export function JobsSection({ companyId }: { companyId: string }) {
-  const { loadRef, jobs, error, message, busy, accept, pause, resume, rewatch, reload } = useMyJobs(companyId)
+  const { loadRef, jobs, error, message, busy, accept, pause, resume, rewatch, reload, autoRunOff, turnOnAutoRun } = useMyJobs(companyId)
   const waiting = jobs?.filter(j => j.toAccept) ?? []
   const others = jobs?.filter(j => !j.toAccept) ?? []
   // 「出した案」 reads its list again after a set watch is sent from here (a new key mounts it afresh).
@@ -79,6 +79,7 @@ export function JobsSection({ companyId }: { companyId: string }) {
             </Card>
           )}
           {message && <p role="status" className="text-small text-zinc-600 dark:text-zinc-300">{message}</p>}
+          {autoRunOff && <Button size="sm" variant="primary" disabled={busy} onClick={() => void turnOnAutoRun()}>自動で進めるを入れる</Button>}
           {/* Always the same words, never about one meeting (owner memo 「4b-4 挟む部分」 S11 #4: no per-meeting notice of it). */}
           <p data-google-address-note className="text-small text-text-muted">{JOB_GOOGLE_ADDRESS_NOTE}</p>
         </>

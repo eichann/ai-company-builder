@@ -8,6 +8,7 @@ import type { RunScript } from '../run-player'
 import type { SampleData } from '../sample-data'
 import type { ConsultItem } from './run-script'
 import type { DemoStep } from './script'
+import type { OutsideLookSpec } from './outside-look'
 
 export interface DemoData {
   title: string
@@ -23,6 +24,8 @@ export interface DemoData {
   steps: DemoStep[]
   runs: RunScript[]
   consult: ConsultItem[]
+  /** The 「外のサービスでの見え方」 looks the script declares (outside-look.ts); empty: none. */
+  outside: OutsideLookSpec[]
   /** How long a check waits for the screen (longer when AI runs play between a press and what it shows). */
   checkWaitMs: number
 }

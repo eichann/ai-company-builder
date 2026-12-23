@@ -240,12 +240,12 @@ test('after the run held a write, the card shows the question without its answer
   assert.deepEqual(readBrowserStopNext({ kind: 'question', question: QUESTION }), { kind: 'question', question: QUESTION })
 })
 
-test('the buttons\' words: fixed words and the card\'s id only — never the operator\'s question (agent-browser.md "The stopped card\'s answer")', () => {
-  const CARD = `bo_${'a'.repeat(32)}`
-  const go = stopAnswerMessage('proceed', CARD)
-  assert.ok(go.includes(CARD) && go.includes('decision'), go)
+test('the buttons\' words: fixed plain words only — no card number, no tool word, never the operator\'s question (the member\'s own bubble)', () => {
+  const go = stopAnswerMessage('proceed')
+  assert.equal(/bo_|bf_|decision/.test(go), false, go)
+  assert.match(go, /［そのまま進める］を押しました/)
   assert.equal(go.includes(QUESTION), false)
-  const stop = stopAnswerMessage('cancel', CARD)
+  const stop = stopAnswerMessage('cancel')
   assert.equal(stop.includes(QUESTION), false)
   assert.match(stop, /やめます/)
 })

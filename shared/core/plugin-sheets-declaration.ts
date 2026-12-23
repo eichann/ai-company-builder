@@ -37,6 +37,8 @@ export const SHEET_FIELD_KINDS: readonly FieldKind[] = ['text', 'number', 'date'
 /** The two columns every row starts with (the core's, before the declared fields). */
 export const SHEET_KEY_HEADER = 'ACB の番号'
 export const SHEET_TITLE_HEADER = '名前'
+/** What whoever edits ACB's own tab by hand is warned of (the file's own dialog shows it): the one wording the relay lets through. */
+export const SHEET_TAB_WARNING = 'ACB が書く欄です。手で直すと、ACB の記録とずれます。直すときは ACB の記録を直してください。'
 
 export function parseSheets(v: YamlValue | undefined, err: (m: string) => void): Record<string, PluginSheet> | undefined {
   if (v === undefined) return undefined

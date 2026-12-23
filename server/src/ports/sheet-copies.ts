@@ -54,6 +54,21 @@ export interface SheetCopyRepository {
   anyLive(): boolean
   /** Every destination of the company still approved. */
   liveDestinations(): SheetDestinationRow[]
+  /** Every destination of the company, approved or ended: the sweep looks after all their tabs (rows stay after an approval ends). */
+  allDestinations(): SheetDestinationRow[]
+  /** Any destination at all, approved or ended (a cheap check before a sweep). */
+  anyDestination(): boolean
+  /** Every destination of a plugin, approved or ended, newest first. */
+  destinationsOf(pluginId: string): SheetDestinationRow[]
+  /** An approved destination holds this tab of the file now (any company's: a tab is one place; only yes or no is told). */
+  tabHeld(spreadsheetId: string, tabId: number): boolean
+  /** Wanted copies (`pending`) written before `before` and never made (a stop cut them off), oldest first, at most `limit`. */
+  stalePending(before: string, limit: number): SheetCopyRow[]
+  /**
+   * Copies whose cells may have left without an answer, oldest first, at most `limit`: `unknown` since before `before`
+   * (when the answer was lost), and `sending` begun before `before` (a stop cut them off mid-send).
+   */
+  staleUnknown(before: string, limit: number): SheetCopyRow[]
   /**
    * The records of a destination whose values may be in its tab now: their latest copy that wrote or may have written
    * a row (applied, unchanged, checked, or any copy whose cells were about to leave) did not empty it (reason
@@ -72,6 +87,8 @@ export interface SheetCopyRepository {
   insertCopy(row: SheetCopyRow): boolean
   /** The open copy of a destination and record, or null. */
   openCopy(destinationId: string, recordId: string): SheetCopyRow | null
+  /** The record's newest copy in a destination (any state), or null. */
+  lastCopy(destinationId: string, recordId: string): SheetCopyRow | null
   /** Move a copy from one state to another (compare-and-set); false when it was not in `from` anymore. */
   moveCopy(id: string, from: SheetCopyState, to: Partial<Pick<SheetCopyRow, 'state' | 'reason' | 'recordVersion' | 'rowNumber' | 'written' | 'settledAt'>> & { state: SheetCopyState }): boolean
   /** A record's copies, newest first. */

@@ -181,9 +181,11 @@ function world() {
     // Its 経緯's entries as the reader is shown them (values of a field the screen is not handed among them).
     shownEntries: (m, recordId) => (fresh('ledger'), readable(m, recordId) ? new Map([
       // A source the screen may open (a deal), one of a type it is not given (a memo), one it cannot read.
-      [1, { note: '会議で決まったため', changes: [{ field: 'stage', before: null, after: 'a' }], from: ['deal-000002', 'memo-000001', 'meeting-000001'] }],
+      [1, { note: '会議で決まったため', changes: [{ field: 'stage', before: null, after: 'a' }], from: ['deal-000002', 'memo-000001', 'meeting-000001'], at: '2026-12-20T01:00:00.000Z', action: 'set_stage', actorId: 'u-me', cause: 'plugin' as const, whole: true }],
       // Its reason may speak of the field the screen is not handed.
-      [2, { note: '内緒の欄が x になったため', changes: [{ field: 'secret', before: 'ひみつ', after: 'x' }, { field: 'score', before: 1, after: 3 }, { field: 'place.folder', before: '', after: '人事/内緒' }], from: [] }],
+      [2, { note: '内緒の欄が x になったため', changes: [{ field: 'secret', before: 'ひみつ', after: 'x' }, { field: 'score', before: 1, after: 3 }, { field: 'place.folder', before: '', after: '人事/内緒' }], from: [], at: '2026-12-20T02:00:00.000Z', action: 'set_secret', actorId: 'x-gone', cause: 'ai' as const, whole: true }],
+      // Only a field the screen is not handed and the title line: not told at all.
+      [4, { note: '題名を直した', changes: [{ field: 'secret', before: 'x', after: 'y' }, { field: 'record.title', before: '旧', after: '新（内緒の名前）' }], from: [], at: '2026-12-20T04:00:00.000Z', action: 'rename', actorId: 'u-me', cause: 'person' as const, whole: true }],
     ]) : null),
     // The requests about a record the member reads (services/approvals.ts `onRecord`): one decided, one waiting.
     approvalsOn: (m, pluginId, operations, recordId) => {
@@ -254,6 +256,9 @@ const CALLS: Record<string, Call> = {
   'history of a record of another type': { via: 'bridge', version: '1.1.0', op: 'records.history', args: { recordId: 'memo-000001' } },
   'history of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.history', args: { recordId: 'deal-000009' } },
   'history on a bridge-1 screen': { via: 'bridge', version: '0.9.0', op: 'records.history', args: { recordId: 'deal-000001' } },
+  'trail of a handed record': { via: 'bridge', version: '1.1.0', op: 'records.trail', args: { recordId: 'deal-000001' } },
+  'trail of a record of another type': { via: 'bridge', version: '1.1.0', op: 'records.trail', args: { recordId: 'memo-000001' } },
+  'trail of a missing record': { via: 'bridge', version: '1.1.0', op: 'records.trail', args: { recordId: 'deal-000009' } },
   'changes, first call (only where to start)': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal' } },
   'changes since a cursor': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '3@co/p/u-me/deal' } },
   'changes, more left': { via: 'bridge', version: '1.1.0', op: 'changes.since', args: { type: 'deal', cursor: '1@co/p/u-me/deal' } },

@@ -29,7 +29,7 @@ test('the port is handed once, with the hello and nothing else', () => {
   assert.equal(host.handOver(f.target), false)
   assert.equal(host.handOver(frame().target), false)
   assert.equal(f.posts.length, 1)
-  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open'] })
+  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm'] })
   assert.equal(f.posts[0].ports.length, 1)
   f.posts[0].ports[0].close()
   host.close()
@@ -40,7 +40,7 @@ test('a slot\'s frame gets only its place in the hello: the record id, or the ch
     const host = createBridgeHost({ call: async () => ({ ok: true, data: null }), open: () => ({ ok: true, data: null }), context })
     const f = frame()
     host.handOver(f.target)
-    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open'], context })
+    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm'], context })
     f.posts[0].ports[0].close()
     host.close()
   }
@@ -118,31 +118,31 @@ test('screen.context stays in the app: kept as read, answered { accepted: true }
   }
 })
 
-test('an app op this app does not have (ui.confirm) is refused as unknown and never reaches main — unless the kit\'s demo page hands its stand-in, which the hello then lists', async () => {
+test('an app op this app does not have (ui.later) is refused as unknown and never reaches main — unless the kit\'s demo page hands its stand-in, which the hello then lists', async () => {
   const calls: string[] = []
   const deps = { call: async (op: string) => { calls.push(op); return { ok: true as const, data: null } }, open: () => ({ ok: true as const, data: null }) }
   const plain = createBridgeHost(deps)
   const f = frame()
   plain.handOver(f.target)
-  const refused = await ask(f.posts[0].ports[0], { id: 1, op: 'ui.confirm', args: { runId: 'run-0001', waitId: 'wait-0001' } }) as { ok: boolean; error?: { code: string } }
+  const refused = await ask(f.posts[0].ports[0], { id: 1, op: 'ui.later', args: { runId: 'run-0001', waitId: 'wait-0001' } }) as { ok: boolean; error?: { code: string } }
   assert.equal(refused.error?.code, 'UNKNOWN_OP')
   assert.deepEqual(calls, [])
   f.posts[0].ports[0].close()
   plain.close()
 
   const stood: string[] = []
-  const demo = createBridgeHost({ ...deps, demoStandIns: { names: ['ui.confirm', 'screen.context'], call: async (op: string) => { stood.push(op); return { ok: true, data: { opened: true } } } }, screenContext: () => {} })
+  const demo = createBridgeHost({ ...deps, demoStandIns: { names: ['ui.later', 'screen.context'], call: async (op: string) => { stood.push(op); return { ok: true, data: { opened: true } } } }, screenContext: () => {} })
   const g = frame()
   demo.handOver(g.target)
   // The hello says the app has the stand-in's op, as an app that had it would (the screen asks appOps first).
-  assert.deepEqual((g.posts[0].message as { appOps: string[] }).appOps, [...BRIDGE_LOCAL_OPS, 'ui.confirm'])  // the app's own ops first, then the stand-in's
-  assert.deepEqual(await ask(g.posts[0].ports[0], { id: 2, op: 'ui.confirm', args: {} }), { id: 2, ok: true, data: { opened: true } })
+  assert.deepEqual((g.posts[0].message as { appOps: string[] }).appOps, [...BRIDGE_LOCAL_OPS, 'ui.later'])  // the app's own ops first, then the stand-in's
+  assert.deepEqual(await ask(g.posts[0].ports[0], { id: 2, op: 'ui.later', args: {} }), { id: 2, ok: true, data: { opened: true } })
   // An op this app answers itself is the app's, never the stand-in's: once the app says it can, it is the real one.
   assert.deepEqual(await ask(g.posts[0].ports[0], { id: 3, op: 'screen.context', args: {} }), { id: 3, ok: true, data: { accepted: true } })
   // Only the names it was handed: anything else is read as before.
-  const other = await ask(g.posts[0].ports[0], { id: 4, op: 'ui.later', args: {} }) as { ok: boolean; error?: { code: string } }
+  const other = await ask(g.posts[0].ports[0], { id: 4, op: 'ui.someday', args: {} }) as { ok: boolean; error?: { code: string } }
   assert.equal(other.error?.code, 'UNKNOWN_OP')
-  assert.deepEqual(stood, ['ui.confirm'])
+  assert.deepEqual(stood, ['ui.later'])
   assert.deepEqual(calls, [])
   g.posts[0].ports[0].close()
   demo.close()
