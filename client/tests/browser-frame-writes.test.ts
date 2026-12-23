@@ -1498,6 +1498,16 @@ test('a Skill\'s steps are read from its own folder: a department\'s, the compan
   }
 })
 
+test('a Skill whose site is not registered yet, or not approved yet: the AI is told what the person does next (trial 12/23); nothing is read or written', async () => {
+  for (const [code, words] of [['BROWSER_SKILL_DOMAIN_NOT_REGISTERED', W.skillSiteNotRegistered], ['BROWSER_SKILL_NOT_APPROVED', W.skillNotApproved], ['BROWSER_SKILL_CHANGED', W.skill]] as const) {
+    const world = workWorld({ frameStart: () => ({ kind: 'refused', code }), skillSteps: () => { throw new Error('never read') } })
+    assert.equal(await world.tool.execute({ site: HOST, task: 'x', skill: 'coupons' }), words, code)
+    assert.equal(world.w.site.requests.length, 0)
+  }
+  assert.match(W.skillSiteNotRegistered, /サイトを登録/)
+  assert.match(W.skillSiteNotRegistered, /Skill の承認/)
+})
+
 test('a Skill name two Skills share: the server refuses and the AI is told to give the path; nothing is read or written', async () => {
   const two = workWorld({ frameStart: () => ({ kind: 'refused', code: 'BROWSER_SKILL_AMBIGUOUS' }), skillSteps: () => { throw new Error('never read') } })
   assert.equal(await two.tool.execute({ site: HOST, task: 'x', skill: 'coupons' }), W.skillAmbiguous)
