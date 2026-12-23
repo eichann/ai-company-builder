@@ -598,6 +598,12 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
         const r = run && player.confirm(run.runId, a.waitId as string, viewer)
         return r && r.ok ? { ok: true, data: { opened: r.opened } } : refuse
       }
+      case 'runs.open': {
+        // ［答える］: the app opens the run's own consultation in its chat; the screen learns only whether it opened. The demo
+        // has no chat of the run to open, so it says opened for the viewer's own run (the consult panel stands for it).
+        const run = runOf(player, a.runId)
+        return run ? { ok: true, data: { opened: true } } : refuse
+      }
       default: return refuse
     }
   }
