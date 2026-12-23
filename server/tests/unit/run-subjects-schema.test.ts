@@ -72,6 +72,9 @@ const rows = (conn: Database.Database) => ({
   operations: conn.prepare('SELECT * FROM ai_run_operations ORDER BY run_id, key').all(),
 })
 
+/** The person's one press (services/prepared-press.ts), added later: null on every run from before. */
+const NEVER_PRESSED = { press_state: null, press_hash: null, press_claim: null, press_lease_until: null, pressed_by: null, pressed_at: null }
+
 describe('upgrading the run tables to subjects (B PR 2, option A)', () => {
   it('loses not one run or idempotency key, keeps the cascading foreign key, and a second run changes nothing', () => {
     const conn = frozen()
@@ -86,7 +89,7 @@ describe('upgrading the run tables to subjects (B PR 2, option A)', () => {
     expect(rows(conn)).toEqual(once.rows)
 
     // Every run, as it was, now a record's; every key, unchanged.
-    expect(once.rows.runs).toEqual(rowsBefore.runs.map(r => ({ ...r, subject_kind: 'record', grant_fingerprint: null })))
+    expect(once.rows.runs).toEqual(rowsBefore.runs.map(r => ({ ...r, subject_kind: 'record', grant_fingerprint: null, ...NEVER_PRESSED })))
     expect(once.rows.operations).toEqual(rowsBefore.operations)
     expect(once.rows.operations).toHaveLength(3)
     // The keys still belong to their runs, deleted with them (not orphaned, not lost by a rebuild).
@@ -104,11 +107,12 @@ describe('upgrading the run tables to subjects (B PR 2, option A)', () => {
     const now = runSchema(fresh)
     expect(runSchema(upgraded)).toEqual(now)
 
-    // ai_runs: the same columns, then the two added at the end (an older build's inserts keep working).
+    // ai_runs: the same columns, then those added at the end (an older build's inserts keep working).
     expect(now.aiRuns.slice(0, before.aiRuns.length)).toEqual(before.aiRuns)
     expect(now.aiRuns.slice(before.aiRuns.length)).toEqual([
       { name: 'subject_kind', type: 'TEXT', notnull: 1, dflt_value: "'record'", pk: 0 },
       { name: 'grant_fingerprint', type: 'TEXT', notnull: 0, dflt_value: null, pk: 0 },
+      ...Object.keys(NEVER_PRESSED).map(name => ({ name, type: 'TEXT', notnull: 0, dflt_value: null, pk: 0 })),
     ])
     expect(now.operations).toEqual(before.operations)
     expect(now.tokens).toEqual(before.tokens)
