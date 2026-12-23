@@ -6,7 +6,7 @@
  */
 import { copyFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 import { buildDemo, demoHost } from '../src/demo/export'
@@ -257,6 +257,10 @@ test('画面が外へつなごうとしても、デモの決まりが止めて�
   const copy = join(work, basename(dir))
   cpSync(dir, copy, { recursive: true })
   copyFileSync(data, join(work, basename(data)))
+  // The practice connector the sample names (`real.connector`, beside it): without it a plugin that writes outside has no
+  // objects, and a script's 「外のサービスでの見え方」 would be refused.
+  const connector = (JSON.parse(readFileSync(data, 'utf8')) as { real?: { connector?: string } }).real?.connector
+  if (connector) cpSync(join(dirname(data), connector), join(work, connector), { recursive: true })
   const entry = readFileSync(join(copy, 'plugin.yaml'), 'utf8').match(/entry:\s*(ui\/[\w./-]+\.html)/)![1]
   writeFileSync(join(copy, 'ui', 'leak.js'), "fetch('https://leak.example/fetch').catch(() => {}); const i = new Image(); i.src = 'https://leak.example/img.png'\n")
   const html = readFileSync(join(copy, entry), 'utf8')

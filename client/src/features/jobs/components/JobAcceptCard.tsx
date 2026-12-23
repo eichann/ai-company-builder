@@ -2,12 +2,12 @@
 // with its lines and one button — accepted here, never by going to the settings screen. Read afresh each time it opens
 // (its key is the opening); it stays open after a press (several may wait) and says when nothing waits any more.
 import { SpinnerGap } from '@phosphor-icons/react'
-import { Callout } from '../../../shared/ui/primitives'
+import { Button, Callout } from '../../../shared/ui/primitives'
 import { useMyJobs } from '../hooks/useMyJobs'
 import { JobAcceptance } from './JobAcceptance'
 
 export default function JobAcceptCard({ companyId }: { companyId: string }) {
-  const { loadRef, jobs, error, message, busy, accept } = useMyJobs(companyId)
+  const { loadRef, jobs, error, message, busy, accept, autoRunOff, turnOnAutoRun } = useMyJobs(companyId)
   const waiting = jobs?.filter(j => j.toAccept) ?? []
   return (
     <div ref={loadRef} className="space-y-4 p-4">
@@ -24,6 +24,7 @@ export default function JobAcceptCard({ companyId }: { companyId: string }) {
         ))
       )}
       {message && <p role="status" className="text-small text-text-muted">{message}</p>}
+      {autoRunOff && <Button size="sm" variant="primary" disabled={busy} onClick={() => void turnOnAutoRun()}>自動で進めるを入れる</Button>}
     </div>
   )
 }
