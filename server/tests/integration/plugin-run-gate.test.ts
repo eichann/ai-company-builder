@@ -501,6 +501,21 @@ describe("a move to a closing stage in a step's run is only an approval request,
       expect(patches()).toBe(before + 2)
     } finally { spy.mockRestore() }
   })
+
+  it('unattended as a list: beside a field that always asks, a listed one adds no approver; a closing stage still goes to the manager', async () => {
+    const spy = forged(['next_step'], { stage: 'prior', next_step: 'auto' })
+    try {
+      expect((await refresh(null)).ok).toBe(true)
+      const ask = async (stage: string) => {
+        const { expectedVersion, fields, note } = body(stage)
+        const r = await services.approvals.request(member, aiIn(runOf('sample-sales__ask')), 'sample-sales', recordOf('1000000001'), 'update_deal', { expectedVersion, fields: { ...fields, next_step: `次の段階（${stage}）` }, note })
+        expect(r.ok, JSON.stringify(r)).toBe(true)
+        return (r as Json).value.approval.approverRule
+      }
+      expect(await ask('proposal')).toBe('self')
+      expect(await ask('final')).toBe('dept_manager')
+    } finally { spy.mockRestore() }
+  })
 })
 
 describe("the AI's tool list of a step's run is its step's operations", () => {

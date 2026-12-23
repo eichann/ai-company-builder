@@ -131,13 +131,14 @@ export function createOperationApprovals(
       const names = Object.keys(asked)
       // A move to or from a closing stage (won / lost) is an approval request even where the field is automatic.
       const writeValues = { asked, current: valuesOf(member.companyId, recordId).fields }
-      const policy = notAuto(plugin, operation, names, writeValues, checks.writeWhen(member, actor))
+      const when = checks.writeWhen(member, actor)
+      const policy = notAuto(plugin, operation, names, writeValues, when)
       if (policy.off.length > 0) return refuse('bad-request', `書き戻さない欄です：${policy.off.join('、')}（何も変えていません）`, { code: 'FIELD_NOT_WRITABLE', fields: policy.off })
       if (policy.prior.length === 0) return conflict('この変更は承認なしで書けます', 'APPROVAL_NOT_NEEDED')
       const askedBefore = notAuto(plugin, operation, names, writeValues).prior
-      // Held because nobody is there: the whole write waits for its person, a field a run may write alone included (it asked
-      // for nobody, so it brings no approver of its own).
-      const prepared = policy.prior.some(f => !askedBefore.includes(f)) ? names.filter(f => !askedBefore.includes(f)) : []
+      // A run that only prepares: a field that did not ask before is its person's own to check, one the run may write alone
+      // (`unattended` lists it) included — held with the others, it brings no approver of its own.
+      const prepared = when.unattended && plugin.mapping.unattended !== 'auto-fields' ? names.filter(f => !askedBefore.includes(f)) : []
       if (askedBefore.length > 0) { const refused = await gate(); if (refused) return refused }
       const closing = closingFieldsOf(plugin, operation, names, writeValues)
       const pkg = { manifest: plugin.manifest, types: plugin.types }
