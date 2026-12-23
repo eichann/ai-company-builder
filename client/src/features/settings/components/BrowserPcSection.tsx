@@ -1,7 +1,7 @@
 // Settings › 「ブラウザ操作」 › 「この PC」 (agent-browser.md "This PC's registration"; design memo v2 §7-1): register this PC,
 // see 確認待ち／使える／止めた with what to do next, and the combinations the member may use. A registration is always
 // shown with its 「やめる」, also when no combination is left, so the member can stop it.
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button, Callout, Card, StatusBadge, type StatusBadgeVariant } from '../../../shared/ui/primitives'
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
 import { BROWSER_PC_WORDS as W, type BrowserPcView } from '../../../../shared/browser-device'
@@ -10,13 +10,12 @@ import { useBrowserPc } from '../hooks/useBrowserPc'
 const BADGE: Record<'pending' | 'enabled' | 'revoked', StatusBadgeVariant> = { pending: 'awaiting', enabled: 'success', revoked: 'paused' }
 
 /** `onState`: this PC's state whenever it is read or changes (a site's next thing depends on it). */
-export function BrowserPcSection({ companyId, onState }: { companyId: string; onState?: (state: string) => void }) {
-  const pc = useBrowserPc(companyId)
+export function BrowserPcSection({ companyId, onState }: { companyId: string; onState?: (state: BrowserPcView['state']) => void }) {
+  const pc = useBrowserPc(companyId, onState)
   const [label, setLabel] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
   const view = pc.view
   const state = view?.state
-  useEffect(() => { if (state) onState?.(state) }, [state, onState])
 
   return (
     <section ref={pc.loadRef} aria-label={W.heading}>

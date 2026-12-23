@@ -1,9 +1,9 @@
 // Settings → 「ブラウザ操作」: the sites the company allowed, each opened in a window of its own where
 // the member logs in themselves. Shown only while the member's policy is on with at least one site.
-import { useEffect, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { Button, Card, SectionHeader } from '../../../shared/ui/primitives'
 import { BROWSER_WORDS, type BrowserSiteView } from '../../../../shared/browser-operation'
-import { BROWSER_PC_WORDS, type BrowserSiteReadinessView } from '../../../../shared/browser-device'
+import { BROWSER_PC_WORDS, type BrowserPcView, type BrowserSiteReadinessView } from '../../../../shared/browser-device'
 import { askAdminsForBrowserSite, clearBrowserLogin, getBrowserSiteReadiness, openBrowserSite } from '../api'
 import { BrowserPcSection } from './BrowserPcSection'
 import { BrowserRecordingSection } from './BrowserRecordingSection'
@@ -12,7 +12,7 @@ export function BrowserSection({ companyId, sites }: { companyId: string; sites:
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ host: string; text: string } | null>(null)
   /** This PC's state as 「この PC」 last read it: a site's next thing is read again when it changes (registered, withdrawn). */
-  const [pcState, setPcState] = useState<string | null>(null)
+  const [pcState, setPcState] = useState<BrowserPcView['state'] | null>(null)
 
   const act = async (host: string, action: 'open' | 'clear') => {
     setBusy(true)
@@ -59,17 +59,24 @@ export function BrowserSection({ companyId, sites }: { companyId: string; sites:
  * and — when it is the admins' part — ［管理者に頼む］, one press that leaves the request in their inbox instead of the
  * member passing it on by word of mouth. Nothing when ready, or when the server did not answer.
  */
-function SiteReadiness({ companyId, host, pcState }: { companyId: string; host: string; pcState: string | null }) {
+function SiteReadiness({ companyId, host, pcState }: { companyId: string; host: string; pcState: BrowserPcView['state'] | null }) {
   const [view, setView] = useState<BrowserSiteReadinessView>({ kind: 'quiet' })
   const [asked, setAsked] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    let live = true
-    void getBrowserSiteReadiness(companyId, host).then(v => { if (live && v) setView(v) }).catch(() => {})
-    return () => { live = false }
+  // Read when the slot mounts and again whenever this PC's state changes (a callback ref whose identity follows
+  // `pcState`, not an effect: the renderer's effect count is capped). Only the newest read may land; the element
+  // changing as the line appears or goes is no reason to read again.
+  const reads = useRef(0)
+  const readFor = useRef<string | null>(null)
+  const loadRef = useCallback((el: HTMLElement | null) => {
+    const key = `${companyId}\n${host}\n${pcState ?? ''}`
+    if (!el || readFor.current === key) return
+    readFor.current = key
+    const n = ++reads.current
+    void getBrowserSiteReadiness(companyId, host).then(v => { if (n === reads.current && v) setView(v) }).catch(() => {})
   }, [companyId, host, pcState])
-  if (view.kind !== 'next') return null
+  if (view.kind !== 'next') return <span ref={loadRef} hidden />
   const ask = () => {
     setBusy(true)
     setFailed(null)
@@ -80,10 +87,10 @@ function SiteReadiness({ companyId, host, pcState }: { companyId: string; host: 
       .finally(() => setBusy(false))
   }
   return (
-    <div data-site-readiness className="space-y-1">
-      <p className="text-small text-zinc-600 dark:text-zinc-300">{view.words}</p>
+    <div ref={loadRef} data-site-readiness className="space-y-1">
+      <p className="text-small text-text-muted">{view.words}</p>
       {view.ask && asked === null && <Button size="sm" disabled={busy} onClick={ask}>{BROWSER_PC_WORDS.ask}</Button>}
-      {(asked ?? failed) !== null && <p role="status" className="text-small text-zinc-600 dark:text-zinc-300">{asked ?? failed}</p>}
+      {(asked ?? failed) !== null && <p role="status" className="text-small text-text-muted">{asked ?? failed}</p>}
     </div>
   )
 }
