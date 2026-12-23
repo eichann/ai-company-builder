@@ -39,13 +39,15 @@ let skills: BrowserSkillService
 let flows: BrowserFlowService
 let store: Record<string, BrowserSkillContent>
 let flowFiles: Record<string, string | 'too-large'>
+/** Runs while a Skill is read (between the service's awaits), once. */
+let duringRead: (() => void) | null = null
 /** Who does not read the department 営業 now. */
 let notReadingSales: Set<string>
 
 const source: BrowserSkillSource = {
   list: async () => ({ paths: Object.keys(store).sort(), complete: true }),
   withName: async (_c, name) => ({ paths: Object.keys(store).filter(p => p.endsWith(`/${name}`)), complete: true }),
-  read: async (companyId, path) => (companyId === CO ? store[path] ?? null : null),
+  read: async (companyId, path) => { duringRead?.(); return companyId === CO ? store[path] ?? null : null },
   pushed: async () => [],
   shelfLanded: async () => null,
   stepFiles: async () => [],
@@ -78,6 +80,7 @@ beforeEach(async () => {
     conn.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${co}-${m.userId}`, m.userId, co, role, iso(T0), iso(T0))
   }
   store = {}
+  duringRead = null
   flowFiles = { [FLOW]: FLOW_YAML }
   notReadingSales = new Set([bob.userId])
   const companyData = sqliteCompanyData(conn)
@@ -172,6 +175,19 @@ describe('a flow\'s approval: over exactly its steps\' Skill approvals (B2a)', (
     expect(code(await flows.inForce(alice, FLOW))).toBe('BROWSER_FLOW_NOT_APPROVED')
     expect(() => conn.prepare('UPDATE browser_flow_approvals SET revoked_at = NULL, revoked_by = NULL').run()).toThrow(/fixed once written/)
     expect(() => conn.prepare("UPDATE browser_flow_approvals SET flow_text = 'x'").run()).toThrow(/fixed once written/)
+  })
+
+  it('revoked while its steps were being read: not in force (the approval is looked at again after the reads)', async () => {
+    value(await approveFlow())
+    duringRead = () => { duringRead = null; value(flows.revoke(owner, { flow: FLOW })) }
+    expect(code(await flows.inForce(alice, FLOW))).toBe('BROWSER_FLOW_NOT_APPROVED')
+  })
+
+  it('a flow file over 4 KB as text is refused plainly (never a failed write)', async () => {
+    flowFiles[FLOW] = FLOW_YAML + `# ${'日'.repeat(1400)}\n`
+    expect(value(await flows.view(owner, FLOW))).toMatchObject({ flowHash: null, approved: false })
+    expect(code(await flows.approve(owner, { flow: FLOW, flowHash: `sha256:${sha(flowFiles[FLOW] as string)}`, children: [] }))).toBe('BROWSER_FLOW_CHANGED')
+    expect(conn.prepare('SELECT COUNT(*) AS n FROM browser_flow_approvals').get()).toEqual({ n: 0 })
   })
 
   it('a department\'s flow is used only by a member who reads that department now', async () => {

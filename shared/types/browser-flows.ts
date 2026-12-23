@@ -1,6 +1,6 @@
 /**
  * A browser flow's approval page (server/src/services/browser-flows.ts; design 12-23 §3-2): the flow as the server reads it
- * now and each step's Skill approval, which the approver sends back as seen (`POST /browser-flows/approve`).
+ * now and each step's Skill approval, which the approver sends back as seen (`POST /browser-skill-approvals` with `flow`).
  */
 export interface BrowserFlowStepView {
   /** The step's Skill by its path. */

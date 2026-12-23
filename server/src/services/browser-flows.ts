@@ -17,7 +17,7 @@
  *   flow whose place they read now (a department's flow is that department's), and only over Skills they may use.
  */
 import {
-  BROWSER_FLOW_CHILD_PROBLEM_WORDS, BROWSER_FLOW_PROBLEM_WORDS, browserFlowChildOf, browserFlowChildProblem, parseBrowserFlow,
+  BROWSER_FLOW_CHILD_PROBLEM_WORDS, BROWSER_FLOW_LIMITS, BROWSER_FLOW_PROBLEM_WORDS, browserFlowChildOf, browserFlowChildProblem, parseBrowserFlow,
   type BrowserFlow, type BrowserFlowChild,
 } from '../../shared/core/browser-flow'
 import type { BrowserFlowStepView, BrowserFlowView } from '../../shared/types/browser-flows'
@@ -78,8 +78,10 @@ export function createBrowserFlowService(deps: BrowserFlowDeps) {
     const place = deps.placeOf(flowRef)
     if (!place || !deps.skills.readsSkill(member, place.path).ok) return null
     const read = await deps.source.flow(member.companyId, place.path)
-    if (!read) return null
-    if (read.text === 'too-large') return { path: read.path, hash: null, text: null, parsed: null, problem: W.tooLarge }
+    // Asked again of the path as the server's copy spells it (the place the approval and the read rules name).
+    if (!read || !deps.skills.readsSkill(member, read.path).ok) return null
+    // The limit on the text as stored (bytes that are not UTF-8 decode longer than they were).
+    if (read.text === 'too-large' || new TextEncoder().encode(read.text).length > BROWSER_FLOW_LIMITS.bytes) return { path: read.path, hash: null, text: null, parsed: null, problem: W.tooLarge }
     const parsed = parseBrowserFlow(read.text, read.path)
     return {
       path: read.path, hash: hashOf(read.text), text: read.text,
@@ -108,6 +110,15 @@ export function createBrowserFlowService(deps: BrowserFlowDeps) {
     return children.every(c => deps.skills.stillApproved(member, c.skill, c.declarationHash, c.approval))
   }
 
+  /**
+   * The synchronous second look (no git read): approval `seq` is still the flow's latest, not revoked, and every step's
+   * pinned Skill approval is still that Skill's latest in force. Asked after the awaits, and by a caller inside its transaction.
+   */
+  function stillInForce(member: Member, flowPath: string, seq: number): boolean {
+    const latest = repo(member.companyId).latest(flowPath)
+    return latest !== null && latest.seq === seq && latest.revokedAt === null && pinsHold(member, latest.children)
+  }
+
   /** Each pinned step as the server reads it now (its file, its approval, this member's use of it): exactly the pinned one. */
   async function pinsNow(member: Member, children: readonly BrowserFlowPinnedChild[]): Promise<boolean> {
     for (const c of children) {
@@ -118,7 +129,9 @@ export function createBrowserFlowService(deps: BrowserFlowDeps) {
   }
 
   return {
-    /** GET /browser-flows/one?flow= (owner / admin): the flow as the server reads it now, its steps' approvals and its own. */
+    stillInForce,
+
+    /** GET /browser-skill-approvals?flow= (owner / admin): the flow as the server reads it now, its steps' approvals and its own. */
     async view(member: Member, flowRef: unknown): Promise<Outcome<BrowserFlowView>> {
       if (!hasFullAccess(member.role)) return forbidden()
       const f = await readFlow(member, flowRef)
@@ -134,7 +147,7 @@ export function createBrowserFlowService(deps: BrowserFlowDeps) {
       return ok({ flow: f.path, flowHash: f.hash, steps, problem, approved, approvedAt: approved ? latest.approvedAt : null })
     },
 
-    /** POST /browser-flows/approve { flow, flowHash, children: [{ skill, declarationHash, approval }] } (owner / admin). */
+    /** POST /browser-skill-approvals { flow, flowHash, children: [{ skill, declarationHash, approval }] } (owner / admin). */
     async approve(member: Member, body: unknown): Promise<Outcome<BrowserFlowView>> {
       if (!hasFullAccess(member.role)) return forbidden()
       if (!isMap(body) || !exactKeys(body, ['flow', 'flowHash', 'children']) || typeof body.flowHash !== 'string' || !HASH_RE.test(body.flowHash)) return bad()
@@ -166,7 +179,7 @@ export function createBrowserFlowService(deps: BrowserFlowDeps) {
       return ok({ flow: f.path, flowHash: f.hash, steps: pins.map(p => ({ ...p })), problem: null, approved: true, approvedAt: at })
     },
 
-    /** POST /browser-flows/revoke { flow } (owner / admin): take the flow's latest approval back. */
+    /** POST /browser-skill-approvals/revoke { flow } (owner / admin): take the flow's latest approval back. */
     revoke(member: Member, body: unknown): Outcome<{ revoked: true }> {
       if (!hasFullAccess(member.role)) return forbidden()
       const place = isMap(body) && exactKeys(body, ['flow']) ? deps.placeOf(body.flow) : null
@@ -189,6 +202,8 @@ export function createBrowserFlowService(deps: BrowserFlowDeps) {
       const latest = repo(member.companyId).latest(f.path)
       const notApproved = () => refuse('conflict', W.notApproved, { code: 'BROWSER_FLOW_NOT_APPROVED' })
       if (!latest || latest.revokedAt !== null || latest.flowHash !== f.hash || !await pinsNow(member, latest.children)) return notApproved()
+      // Read again after the awaits: the same approval, still the latest and not revoked, every pin still its Skill's.
+      if (!stillInForce(member, latest.flowPath, latest.seq)) return notApproved()
       const parsed = parseBrowserFlow(latest.flowText, latest.flowPath)
       if (!parsed.ok) return refuse('conflict', W.notApproved, { code: 'BROWSER_FLOW_NOT_APPROVED' })
       return ok({ flowPath: latest.flowPath, approval: latest.seq, flow: parsed.flow, children: latest.children })
