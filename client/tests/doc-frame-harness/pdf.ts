@@ -1,4 +1,4 @@
-// The Electron side of tests/doc-pdf-electron.test.ts: the app's real scheme registration, document session
+// The Electron side of the printing tests of tests/doc-frame-electron.test.ts: the app's real scheme registration, document session
 // (doc-view.ts), grants and server, printing documents to PDF. Writes each answer as JSON to
 // `<DOC_TEST_DIR>/result.json` (whole, then renamed). Started with `NODE_OPTIONS=--import tsx`.
 import { app, BrowserWindow } from 'electron'

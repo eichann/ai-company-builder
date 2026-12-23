@@ -4,7 +4,7 @@
  * - only a document the viewer would open is printed, and its grant ends with the printing (also when it fails);
  * - a PDF lacking something its page wanted (an internet part, a file not found) is never handed over: the
  *   reason is, with hosts only (an address may carry what the page holds).
- * The printing itself, in a real Electron: tests/doc-pdf-electron.test.ts.
+ * The printing itself, in a real Electron: tests/doc-frame-electron.test.ts (「printed to PDF」).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

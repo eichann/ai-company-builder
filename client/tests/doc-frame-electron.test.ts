@@ -8,9 +8,10 @@
  * a page of its own grant (never `data:`, `local-file:`, `file:`, `acb-plugin:`, another document's
  * token or the web); the app's reload closes it and revokes its grant. The internet is local
  * listeners that count what reaches them. Runs where a window can be made: macOS (CI "Client tests
- * 2/2 (macOS)"; .github/scripts/client-tests.mjs), or Linux with a display.
+ * 2/2 (macOS)"; .github/scripts/client-tests.mjs), or Linux with a display. 「printed to PDF」 at the end
+ * runs a harness of its own (doc-frame-harness/pdf.ts).
  */
-import test, { before } from 'node:test'
+import test, { before, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import dgram from 'node:dgram'
@@ -292,4 +293,83 @@ test('review: the page\'s synthetic events read nothing; the member\'s drag read
   assert.deepEqual(result.review.pageHooksCalled, [], 'the piece never used the built-ins the page replaced (its own world)')
   assert.equal(result.review.marked, true, 'the comment\'s mark is drawn')
   assert.equal(result.review.found, 'shown')
+})
+
+/**
+ * A document printed to PDF (`print`): A4 unless the page's own `@page` says otherwise, page breaks kept, what
+ * a script adds after the load included, a part refused or not found told, a page that never rests or spins
+ * stopped, never another page than the one asked for, no window left behind.
+ */
+describe('printed to PDF', () => {
+  interface Printed { ok: boolean; why?: string; pdf?: string; blocked?: string[]; missed?: number }
+  let printedPages: Record<string, Printed> & { together: Printed[]; windowsLeft: number }
+
+  /** The size of each page in points, rounded (Chromium writes its page objects as plain text). */
+  const sizesOf = (printed: Printed) => {
+    assert.ok(printed.pdf?.startsWith('%PDF-'), JSON.stringify({ ...printed, pdf: undefined }))
+    return [...printed.pdf.matchAll(/\/MediaBox\s*\[([^\]]+)\]/g)].map(m => m[1].trim().split(/\s+/).slice(2).map(n => Math.round(Number(n))).join('x'))
+  }
+
+  before(async () => {
+    if (!canRun) return
+    const dir = fs.realpathSync(makeTempDir('acb-doc-pdf-print-'))
+    const electron = createRequire(import.meta.url)('electron') as string
+    const output = await new Promise<string>((resolve, reject) => {
+      const child = spawn(electron, [path.join(clientDir, 'tests/doc-frame-harness/pdf.ts')], {
+        cwd: clientDir,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', DOC_TEST_DIR: dir },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      stopWithTempDirs(child)
+      let out = ''
+      child.stdout.on('data', chunk => { out += chunk })
+      child.stderr.on('data', chunk => { out += chunk })
+      let timedOut = false
+      const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 120_000)
+      child.on('close', () => {
+        clearTimeout(timer)
+        if (timedOut) reject(new Error(`the Electron harness did not finish:\n${out.slice(-4000)}`))
+        else resolve(out.slice(-4000))
+      })
+    })
+    const file = path.join(dir, 'result.json')
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
+    fs.rmSync(dir, { recursive: true, force: true })
+    assert.ok(text !== null, `no result from the Electron harness:\n${output}`)
+    const read = JSON.parse(text) as typeof printedPages & { error?: string }
+    assert.equal(read.error, undefined)
+    printedPages = read
+  })
+
+  test('A4 by default, the page\'s own @page when it has one, its page breaks kept', { skip }, () => {
+    assert.deepEqual(sizesOf(printedPages['a4.html']), ['595x842', '595x842'])
+    assert.deepEqual(sizesOf(printedPages['slide.html']), ['960x540', '960x540'])
+    assert.deepEqual([printedPages['a4.html'].blocked, printedPages['a4.html'].missed], [[], 0])
+  })
+
+  test('what the page\'s script adds after the load is in it', { skip }, () => {
+    assert.equal(sizesOf(printedPages['late.html']).length, 3)
+  })
+
+  test('an internet picture and a picture not found are told, one further down waiting to be scrolled to included', { skip }, () => {
+    assert.equal(printedPages['web-image.html'].blocked?.length, 1)
+    assert.equal(printedPages['missing-image.html'].missed, 1)
+    assert.equal(printedPages['missing-lazy.html'].missed, 1)
+  })
+
+  test('a page that never rests, or spins, gives no PDF', { skip }, () => {
+    assert.deepEqual(printedPages['moving.html'], { ok: false, why: 'unsettled' })
+    assert.deepEqual(printedPages['spinning.html'], { ok: false, why: 'timeout' })
+  })
+
+  test('a page going to another page of its folder is not printed as that page', { skip }, () => {
+    const printed = printedPages['goes-away.html']
+    if (printed.ok) assert.equal(sizesOf(printed).length, 1)
+  })
+
+  test('two at once each get their own answer, and no window is left', { skip }, () => {
+    assert.equal(printedPages.together[0].missed, 1)
+    assert.equal(printedPages.together[1].missed, 0)
+    assert.equal(printedPages.windowsLeft, 0)
+  })
 })
