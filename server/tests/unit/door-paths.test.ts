@@ -25,6 +25,13 @@ const ENTRANCES: Record<string, { surface: string; who: '人' | 'AI' }> = {
   // The phone page (routes/phone.ts): the member's own browser session; 任せた仕事 only, never an approval or a send.
   'routes/phone.ts': { surface: 'phone', who: '人' },
 }
+/**
+ * Each entrance called inside the server, with no route of its own: the one wiring file that calls it, its surface, the
+ * one operation it opens, for whom, and why it is needed. Held as strictly as the routes (two tests below).
+ */
+const INSIDE: Record<string, { surface: string; opens: string; who: '人'; why: string }> = {
+  'composition.ts': { surface: 'outboundMail', opens: 'compute.document', who: '人', why: "a mail's record document is made again as the member at the send, so a mail never leaves with an old amount" },
+}
 
 function filesUnder(dir: string): string[] {
   return readdirSync(dir).flatMap(name => {
@@ -118,11 +125,22 @@ describe('業務の操作は、ひとつの口と一覧だけを通る（口を�
     }
   })
 
+  it('サーバーの中の入口は、登録した配線の1か所だけが、自分の入口だけを呼び、開く操作はちょうど1つ', async () => {
+    const { OPERATIONS } = await import('../../src/services/operations/registry')
+    for (const [file, { surface, opens }] of Object.entries(INSIDE)) {
+      const text = sources.find(s => s.file === file)?.text
+      expect(text, file).toBeDefined()
+      expect([...text!.matchAll(/\boperationsDoor\b(?:\.(\w+)\()?/g)].map(m => m[1] ?? 'the door itself'), `${file}: takes the door once, for its own surface`).toEqual([surface])
+      expect(OPERATIONS.filter(o => (o.surfaces as readonly string[]).includes(surface)).map(o => o.name), `${surface}: opens one operation`).toEqual([opens])
+      expect(Object.values(ENTRANCES).map(e => e.surface), `${surface}: no route calls through it`).not.toContain(surface)
+    }
+  })
+
   it('口を呼ぶのも、操作をその名前で扱うのも、登録した受け口と操作の一覧の中だけ', async () => {
     const { OPERATIONS } = await import('../../src/services/operations/registry')
     const outside = sources.filter(s => !s.file.startsWith('services/operations/'))
     const callers = outside.filter(s => /\boperationsDoor\.\w+\(/.test(s.text)).map(s => s.file)
-    expect(callers.filter(f => !(f in ENTRANCES)), 'a new entrance: add it to ENTRANCES (and, for an AI, to the stop paths)').toEqual([])
+    expect(callers.filter(f => !(f in ENTRANCES) && !(f in INSIDE)), 'a new entrance: add it to ENTRANCES (and, for an AI, to the stop paths)').toEqual([])
     const named = outside.flatMap(s => OPERATIONS.filter(o => ['\'', '"', '`'].some(q => s.text.includes(`${q}${o.name}${q}`))).map(o => `${s.file}: ${o.name}`))
     expect(named, 'an operation is handled only by its file in services/operations/').toEqual([])
     const bridgeRoutes = outside.filter(s => /PLUGIN_BRIDGE_OPS|'\/plugin-bridge'/.test(s.text)).map(s => s.file)

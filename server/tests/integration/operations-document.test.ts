@@ -177,7 +177,7 @@ describe('記録から作った資料をメールに付ける（添付の ask �
       documents: {
         typeOf: (m, id) => { const r = services.records.detailNow(m, id); return r.ok ? r.value.record.type : null },
         plugins: async () => [{ id: 'sample-flow', version: '0.6.0', manifest: services.pluginShelf.find(CO, 'sample-flow', '0.6.0').pkg.manifest }],
-        make: (m, p, args) => services.operationsDoor.bridge(m, { pluginId: p.id, version: p.version, op: 'compute.document', args }),
+        make: (m, p, args) => services.operationsDoor.outboundMail(m, { pluginId: p.id, version: p.version, args }),
       },
     })
     asking = await newDraft(deal)

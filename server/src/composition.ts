@@ -1061,7 +1061,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
         const found = pluginShelf.find(companyId, p.id, p.version)
         return found ? [{ id: p.id, version: p.version, manifest: found.pkg.manifest }] : []
       }),
-      make: (member, plugin, args) => inboxLane.operationsDoor.bridge(member, { pluginId: plugin.id, version: plugin.version, op: 'compute.document', args }),
+      make: (member, plugin, args) => inboxLane.operationsDoor.outboundMail(member, { pluginId: plugin.id, version: plugin.version, args }),
     },
     concerned,
     calendarGrantNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.calendarEventsReadonly),
