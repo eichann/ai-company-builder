@@ -208,6 +208,11 @@ const PRESS_TRIES = 3
 interface Decidable {
   host: string; skill: string | null; conversationId: string | null; question: string; choice: 'proceed' | 'stop' | null; at: number; used: boolean
   /**
+   * The card came from a 事前テスト (a run that sends nothing): it is continued only as a 事前テスト again, never as a run
+   * that writes — whatever the request says (the card, not the AI's words, decides what kind of run continues it).
+   */
+  trial: boolean
+  /**
    * A login card (`need-login` of a run that wrote nothing; design memo 「ログインで止まったら続きから」 12-23): `waiting` once
    * the member pressed ［開いてログインする］, `returned` once they came back to ACB (the one continuation, sent once), then
    * `used` when the new run starts. It never carries a decision: the next run gets no 「そのまま進める」 (Codex review 1).
@@ -604,8 +609,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     if (input.skill !== null && browserSkillRef(input.skill) !== input.skill) return said(W.badInput)
     const trial = input.trial === true
     if (trial && input.skill === null) return said(TW.needsSkill)
-    // A test continues no stopped card (its answer belongs to a real request).
-    if (trial && input.decision !== undefined && input.decision !== null) return said(W.badInput)
     const { companyId } = input
     const host = input.site
     if (!deps.registered(companyId, host)) return said(W.notAllowed)
@@ -621,6 +624,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const pressed = d ? (d.login !== undefined ? d.login === 'returned' : d.choice === 'proceed') : false
       if (!d || d.used || !pressed || d.host !== host || d.skill !== input.skill || now() - d.at > DECISION_MS
         || (d.conversationId !== null && d.conversationId !== input.conversationId)) return said(W.badDecision)
+      // A 事前テスト's card goes on only as a 事前テスト (it never becomes a run that writes), and a real card never as one.
+      if (d.trial !== trial) return said(d.trial ? TW.decisionTrial : W.badDecision)
       // Used once the run really starts (below): a refusal before that (no window, busy, the Skill) keeps the answer.
       decision = d
       // A login carries no decision of the person's (Codex review 1): nothing goes to the operator or into the promise.
@@ -785,8 +790,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (previewEnd && previewRan.runId && deps.userId() === userId) {
           const shot = previewed.kind === 'answer' ? stopScreen(previewed.screen) : null
           keepPreview(userId, companyId, previewRan.runId, previewStoppedView(host, previewEnd, now(), previewTrail.view(), previewNext, shot))
-          if (previewNext?.kind === 'decide') keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: previewNext.question })
-          if (previewNext?.kind === 'login' && previewNext.resume) keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown' })
+          if (previewNext?.kind === 'decide') keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: previewNext.question, trial })
+          if (previewNext?.kind === 'login' && previewNext.resume) keepDecidable(userId, companyId, previewRan.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial })
           input.onCard(previewRan.runId)
           asked = previewNext?.kind === 'decide' || (previewNext?.kind === 'login' && previewNext.resume === true)
         }
@@ -1107,8 +1112,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The operator's question (need-person) or the window (need-login) first on the card; the AI hears only that it asks.
       // After any held write the answers are not offered (a new run would start the work over: Codex review).
       e.next = workStopNext(end, answer?.do === 'stop' ? operatorQuestion(answer, workTrail) : null, records.length)
-      if (e.next?.kind === 'decide') keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: e.next.question })
-      if (e.next?.kind === 'login' && e.next.resume) keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown' })
+      if (e.next?.kind === 'decide') keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: e.next.question, trial })
+      if (e.next?.kind === 'login' && e.next.resume) keepDecidable(userId, companyId, run.runId, { host, skill: input.skill, conversationId: input.conversationId, question: '', login: 'shown', trial })
       // The screen it stopped on goes beside what the card asks (memory only, this member's card).
       e.screen = e.next && worked.kind === 'answer' ? stopScreen(worked.screen) : null
       // The write in doubt the server knows (it had a permit): the person may answer about it on the card, past its window —
