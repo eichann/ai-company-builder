@@ -40,14 +40,32 @@ export interface CompanyRootCheckDeps {
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 
+type CloneFacts = Pick<CompanyRootCheckDeps, 'originOf' | 'serverUrl' | 'onOtherServer'>
+
+/** The folder itself is a clone whose origin is the company's repository. */
+async function isCloneOf(deps: CloneFacts, companyId: string, folder: string): Promise<boolean> {
+  if (!fs.existsSync(path.join(folder, '.git')) || deps.onOtherServer(folder)) return false
+  const origin = await deps.originOf(folder).catch(() => null)
+  return origin !== null && sameCompanyRemote(origin, `${deps.serverUrl()}/api/git-http/${companyId}.git`)
+}
+
+/**
+ * The company's own clone among the registered folders — known from the clone itself, so also before its first sync —
+ * or null: none, or more than one (which is meant is not known). A folder without a repository is not one.
+ */
+export async function companyCloneAmong(deps: CloneFacts, companyId: string, folders: Iterable<string>): Promise<string | null> {
+  const found: string[] = []
+  for (const folder of folders) if (await isCloneOf(deps, companyId, folder)) found.push(folder)
+  return found.length === 1 ? found[0] : null
+}
+
 /** null: `folder` is this account's company folder for `companyId`; else the sentence the screen gets. */
 export async function companyRootRefusal(deps: CompanyRootCheckDeps, companyId: unknown, folder: unknown): Promise<string | null> {
   if (typeof companyId !== 'string' || !COMPANY.test(companyId) || typeof folder !== 'string' || !path.isAbsolute(folder)) return NOT_YOUR_COMPANY_FOLDER
   if ((await deps.isMine(companyId)) !== true) return NOT_YOUR_COMPANY_FOLDER
   if (fs.existsSync(path.join(folder, '.git'))) {
     if (deps.onOtherServer(folder)) return OTHER_SERVER_MESSAGE
-    const origin = await deps.originOf(folder).catch(() => null)
-    return origin && sameCompanyRemote(origin, `${deps.serverUrl()}/api/git-http/${companyId}.git`) ? null : NOT_YOUR_COMPANY_FOLDER
+    return (await isCloneOf(deps, companyId, folder)) ? null : NOT_YOUR_COMPANY_FOLDER
   }
   if (!deps.chosenBefore(companyId, folder)) return NOT_YOUR_COMPANY_FOLDER
   return (await deps.folderKind(companyId).catch(() => null)) === 'none' ? null : NOT_YOUR_COMPANY_FOLDER
