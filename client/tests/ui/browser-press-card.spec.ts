@@ -14,6 +14,8 @@ test('one press: ［申請する］ sends the press of the registration it shows
   await expect(card).toContainText('12,000 円')
   await expect(card.locator('[data-press-item][data-by-ai="true"]')).toContainText('部長')
   await expect(card).toContainText('取り消せません')
+  // A value is shown as sent: its line breaks and runs of spaces are kept (never one line that hides a second one).
+  await expect(card.locator('[data-press-item] dd').first()).toHaveCSS('white-space', 'pre-wrap')
   expect(await calls(page)).toEqual([])
   await card.getByRole('button', { name: '申請する' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)

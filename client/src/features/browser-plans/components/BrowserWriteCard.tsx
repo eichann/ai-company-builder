@@ -121,7 +121,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
               {view.press.items.map((item, i) => (
                 <div key={i} data-press-item data-by-ai={item.byAi ? 'true' : undefined} className="mt-1 flex flex-wrap gap-x-3">
                   <dt className="text-text-muted">{item.label}</dt>
-                  <dd className={`break-words ${item.byAi ? 'rounded-control border border-warning-border bg-warning-bg px-1 text-warning-text' : 'text-text'}`}>
+                  <dd className={`whitespace-pre-wrap break-words ${item.byAi ? 'rounded-control border border-warning-border bg-warning-bg px-1 text-warning-text' : 'text-text'}`}>
                     {item.value}{item.byAi && <span className="ml-2 text-small">{WW.pressByAi}</span>}
                   </dd>
                 </div>
