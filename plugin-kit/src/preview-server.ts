@@ -114,6 +114,8 @@ export interface PreviewServer {
   server: Server; url: string; close(): Promise<void>; bridge: ReturnType<typeof createFakeBridge>; slots: Slot[]
   /** ACB's consultation beside the screen, as the screen meets it (a screen test puts the consult AI's marks here). */
   consult: ConsultChannel
+  /** The practice company itself (a screen test makes what a step's AI would have written). */
+  world: Loaded['world']
 }
 
 export async function startPreviewServer(loaded: Loaded, opts: { port?: number; runs?: RunScript[] } = {}): Promise<PreviewServer> {
@@ -207,7 +209,7 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
   const addr = server.address()
   origin = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
   return {
-    server, url: origin, bridge, slots, consult,
+    server, url: origin, bridge, slots, consult, world,
     close: () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }),
   }
 }

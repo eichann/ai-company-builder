@@ -37,6 +37,11 @@ export interface Kit {
    * (`consult.events`: a `consult_show` of shape `acb_marks` with `{ recordId, fields, mark }`, client/shared/screen-events.ts).
    */
   mark(mark: ScreenMark): void
+  /**
+   * What a step's AI wrote through the plugin's operation (`update_deal` …), as `as` (default: the viewer), before the
+   * screen reads it: it is then in `records.history` as the AI's write (`by: 'ai'`), the way the app tells it.
+   */
+  aiWrote(recordId: string, operation: string, fields: Record<string, string | number | boolean | null>, as?: string): Promise<void>
 }
 
 export function pluginUnderTest(): { dir: string; data: string } {
@@ -79,6 +84,14 @@ export async function watch(page: Page, server: PreviewServer): Promise<Kit> {
       const data = readMarkInput(mark)
       if (!data) throw new Error('印は { recordId, fields: [欄], mark: look / check / changed } です')
       server.consult.emit({ kind: 'consult_show', consultId: 'consult-kit-marks', shape: MARKS_SHAPE, data }, server.bridge.viewer)
+    },
+    async aiWrote(recordId, operation, fields, as = server.bridge.viewer) {
+      const { world } = server
+      const member = world.memberOf(as)
+      const got = member && world.get(member, recordId)
+      if (!member || !got || !got.ok) throw new Error(`記録「${recordId}」がありません`)
+      const r = await world.runUpdate(member, { kind: 'ai' }, world.manifest.id, recordId, operation, { expectedVersion: got.value.record.version, fields })
+      if (!r.ok) throw new Error(`AI の書き込みが断られました: ${String(r.body.error)}`)
     },
     async open(label: string) {
       const slot = server.slots.find(s => s.label.includes(label) || s.id === label)

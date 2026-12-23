@@ -183,3 +183,16 @@ test('records.history: a field the plugin does not hand its screen is neither na
   // No connector named in the practice company: the server's own fallback word.
   assert.equal(entries[0].targets[0].label, 'つなぎ先')
 })
+
+test('records.history names a step\'s AI write as the AI\'s (by: ai), the way a screen tells the AI\'s changes from a person\'s', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world)
+  // What the screen test fixture's kit.aiWrote does: the operation run as the person's AI.
+  assert.ok((await world.runUpdate(world.memberOf('u-tamura')!, { kind: 'ai' }, world.manifest.id, 'deal-000001', 'update_deal', { expectedVersion: 1, fields: { next_step: 'AI が書いた' } })).ok)
+  const r = await b.call('records.history', { recordId: 'deal-000001' })
+  assert.ok(r.ok)
+  const [e] = (r.value.value as { entries: Array<{ by: string; changes: unknown[] }> }).entries
+  assert.equal(e.by, 'ai')
+  assert.deepEqual(e.changes, [{ field: 'next_step', before: '見積もりを送る', after: 'AI が書いた' }])
+})
