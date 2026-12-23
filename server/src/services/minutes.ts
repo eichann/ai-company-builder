@@ -68,7 +68,6 @@ import type { Member } from './access'
 import { isMeetingPerson, meetingAttendeeIds } from './meeting-people'
 import { companiesNamed, namesBundle } from './meeting-names'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { readableRows } from './readable-row'
 import { onList, recordReader, type RecordReader } from './record-access'
 import type { ActorInput, RecordEngine, ServiceActor, ServiceRecordWriter } from './record-engine'
 import type { AfterActionListener } from './record-engine/types'
@@ -444,6 +443,8 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     const counterparts = new Set([...typesImplementing(handle, 'actor')]
       .filter(([, def]) => autoMatchAllowed({ marked: true }, { marked: autoMatchesIdentity(def) })).map(([name]) => name))
     const actors = new Set(typesImplementing(handle, 'actor').keys())
+    /** The live 相手 among these records that the member reads. */
+    const actorsOf = (ids: string[]) => records.byIds(ids).filter(r => r.removedAt === null && actors.has(r.type) && reader.record(r))
     /** The unfinished ones of these, each with the 相手 it is with (as far as the member reads them). */
     const open = (ids: string[]) => {
       const states = new Map(records.states(ids).map(s => [s.recordId, s]))
@@ -453,8 +454,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         return !!def && r.removedAt === null && !old.has(r.id) && reader.record(r) && !def.final.includes(states.get(r.id)?.state ?? def.initial ?? '')
       })
       const links = records.linksFrom(rows.map(r => r.id)).filter(l => l.targetId)
-      const live = new Map(records.byIds([...new Set(links.map(l => l.targetId as string))])
-        .filter(r => r.removedAt === null && actors.has(r.type) && reader.record(r)).map(r => [r.id, r]))
+      const live = new Map(actorsOf([...new Set(links.map(l => l.targetId as string))]).map(r => [r.id, r]))
       const clients = new Map<string, RecordRow[]>()
       for (const l of links) {
         const client = live.get(l.targetId as string)
@@ -474,7 +474,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       }
       const known = new Set(companies)
       const met = records.linksFrom([meeting.id]).find(l => l.name === 'counterpart' && l.targetId)?.targetId
-      const metRow = met ? readableRows(reader, member, records, records.byIds([met])).find(r => actors.has(r.type)) : undefined
+      const metRow = met ? actorsOf([met])[0] : undefined
       if (metRow) {
         known.add(metRow.id)
         if (counterparts.has(metRow.type)) companies.add(metRow.id)
