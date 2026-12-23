@@ -145,6 +145,11 @@ export interface FakeHubSpot {
   setSearchIndexDelay(ms: number): void
   /** Someone in HubSpot changes a deal (the design's §2-4 case): bumps hs_lastmodifieddate. */
   changeDealOutside(id: string, properties: Record<string, string>): void
+  /**
+   * Someone in HubSpot merges deal `from` into `into`: `from` leaves the search, and a GET of `from` answers `into` (its own
+   * id), as HubSpot does for a merged id.
+   */
+  mergeDealsOutside(from: string, into: string): void
   faults: FakeFaults
   /** Every request answered (method, path without query, status), in order. */
   requests: FakeRequestLog[]
@@ -170,6 +175,8 @@ export interface FakeFaults {
    * usual: a test catches a run in the middle without relying on how long anything takes.
    */
   holdRequests(): () => void
+  /** The next GET of this deal answers `status` (default 500) without doing anything; other requests pass. */
+  failGetOfDeal(id: string, status?: number): void
   reset(): void
 }
 
@@ -335,6 +342,7 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
   let dropCount = 0
   let failWriteCount = 0
   let failWriteStatus = 500
+  const failDealGets = new Map<string, number>()
   const held = new Set<() => void>()
   let requestGate: Promise<void> | null = null
   const faults: FakeFaults = {
@@ -350,7 +358,8 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
       held.add(release)
       return release
     },
-    reset() { faults.delayMs = 0; failCount = 0; dropCount = 0; failWriteCount = 0 },
+    failGetOfDeal(id, status = 500) { failDealGets.set(id, status) },
+    reset() { faults.delayMs = 0; failCount = 0; dropCount = 0; failWriteCount = 0; failDealGets.clear() },
   }
 
   // ---- rate limits (sliding windows) ----
@@ -605,8 +614,17 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
     return o
   }
 
+  /** Merged deal ids (`mergeDealsOutside`): a GET of one answers the deal it went into. */
+  const mergedInto = new Map<string, string>()
+
   function getDeal(c: Context, id: string): Result {
-    const d = byIdOrUnique(c, deals, id)
+    const failing = failDealGets.get(id)
+    if (failing !== undefined) {
+      failDealGets.delete(id)
+      throw new HubSpotError(failing, errorBody(failing === 404 ? 'OBJECT_NOT_FOUND' : 'INTERNAL_ERROR', failing === 404 ? 'Not found' : 'internal error'))
+    }
+    const merged = c.req.query('idProperty') === undefined ? mergedInto.get(id) : undefined
+    const d = byIdOrUnique(c, deals, merged ?? id)
     const out: Record<string, unknown> = dealOut(d, listParam(c, 'properties'))
     const assoc = listParam(c, 'associations')
     const associations: Record<string, unknown> = {}
@@ -989,6 +1007,13 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
       keys.set(key, new Set(scopes))
     },
     removeKey(key) { keys.delete(key) },
+    mergeDealsOutside(from, into) {
+      liveDeal(into)
+      const d = liveDeal(from)
+      d.archived = true
+      touch(d)
+      mergedInto.set(from, into)
+    },
     deal(id) {
       const d = deals.get(id)
       return d ? { properties: { ...d.properties }, updatedAt: iso(d.updatedAt), archived: d.archived } : null

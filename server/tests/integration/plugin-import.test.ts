@@ -33,6 +33,7 @@ import { fakeUpstream } from '../helpers/fake-upstream'
 import { PLUGIN_FIXTURES, enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { withRecordText } from '../helpers/record-text'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { NOT_READ_WHOLE } from '../../src/services/plugins/plugin-import'
 
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn().mockResolvedValue(null),
@@ -214,6 +215,40 @@ describe('one record at a time', () => {
     const r = await services.pluginImport.refreshRecord(member, 'sample-sales', id)
     expect(r).toMatchObject({ ok: true, value: { changed: true, accountId: '90000001' } })
     expect(JSON.parse(db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id).fields).amount).toBe(2500000)
+  })
+})
+
+describe('the answer read is the object asked about, read whole', () => {
+  it('a record whose outside object was merged into another is not refreshed from that other one: nothing changes, no record is made', async () => {
+    const id = recordOf('1000000004')
+    const into = recordOf('1000000005')
+    const before = { count: deals().length, mine: db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id), into: db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, into) }
+    fake.changeDealOutside('1000000005', { hs_next_step: '統合後の次の一手' })
+    fake.mergeDealsOutside('1000000004', '1000000005')
+    const r = await services.pluginImport.refreshRecord(member, 'sample-sales', id)
+    expect(r).toMatchObject({ ok: false, body: { code: 'OUTSIDE_UNAVAILABLE', reason: 'other-object' } })
+    expect(deals().length).toBe(before.count)
+    expect(db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id)).toEqual(before.mine)
+    // The other object's record is not written by this refresh either (its own refresh or the import brings its change).
+    expect(db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, into)).toEqual(before.into)
+    expect(linkOf(id)).toMatchObject({ external_id: '1000000004' })
+  })
+
+  it('an object whose own read fails during the import is not applied from the search alone: its values and links stay, the report counts it', async () => {
+    const id = recordOf('1000000002')
+    const linksBefore = db.prepare("SELECT name, target_id FROM record_links WHERE company_id = ? AND source_id = ? ORDER BY name").all(CO, id)
+    expect(linksBefore.length).toBeGreaterThan(0)
+    const stateBefore = db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id)
+    fake.changeDealOutside('1000000002', { hs_next_step: '読めなかった回の値' })
+    fake.faults.failGetOfDeal('1000000002', 404)
+    const r = await services.pluginImport.run(owner, 'sample-sales')
+    expect(r.value.objects.deal.problems[NOT_READ_WHOLE]).toBe(1)
+    expect(db.prepare('SELECT version, fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id)).toEqual(stateBefore)
+    expect(db.prepare("SELECT name, target_id FROM record_links WHERE company_id = ? AND source_id = ? ORDER BY name").all(CO, id)).toEqual(linksBefore)
+    // Read whole the next time: brought in.
+    const again = await services.pluginImport.run(owner, 'sample-sales')
+    expect(again.value.objects.deal.problems[NOT_READ_WHOLE]).toBeUndefined()
+    expect(JSON.parse(db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id).fields).next_step).toBe('読めなかった回の値')
   })
 })
 

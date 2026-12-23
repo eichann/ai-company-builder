@@ -45,6 +45,8 @@ const PAGE = 100
 const MAX_CONTACTS = 20
 /** A row skipped because a record with the same values in one of its type's `unique` keys is already here (a report's fixed word). */
 export const DUPLICATE_SKIPPED = '同じ物がもうある記録'
+/** A row whose object could not be read whole (its get failed or answered another object): not applied, counted. */
+export const NOT_READ_WHOLE = '読み直せなかった物'
 
 export interface PluginImportDeps {
   companyData: CompanyDataSource
@@ -267,6 +269,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
         if (!item || !EXTERNAL_ID_RE.test(item.id)) { report.problems['取り込めない形の答え'] = (report.problems['取り込めない形の答え'] ?? 0) + 1; continue }
         report.seen++
         let links: Record<string, string[]> = {}
+        let read = item
         if (hasLinks) {
           // Associations come with a get of the object (search answers carry none).
           const got = await connector.call(companyId, plugin, {
@@ -275,13 +278,18 @@ export function createPluginImportService(deps: PluginImportDeps) {
           }, precheck)
           const full = got.ok ? objectOf(got.body) : null
           if (!got.ok && got.kind === 'not-sent') return { report, stop: { status: 'stopped', reason: got.reason } }
-          if (full) links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache)
+          // Not read whole (a failure, or another object answered): not applied — with no links it would drop the record's
+          // links, and the search's values are of another moment than the links.
+          if (!full || full.id !== item.id) { report.problems[NOT_READ_WHOLE] = (report.problems[NOT_READ_WHOLE] ?? 0) + 1; continue }
+          links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache)
+          // The values and the links of one moment: the get's.
+          read = full
         }
         // The page was awaited (and each object's get): the run's right asked again before anything of it is written —
         // the person demoted, the plugin turned off or its connection renewed meanwhile → the run stops, nothing applied.
         const stop = stillWrites(precheck)
         if (stop) return { report, stop: { status: 'stopped', reason: stop } }
-        const done = applyOne(companyId, plugin, accountId, object, item, links, report)
+        const done = applyOne(companyId, plugin, accountId, object, read, links, report)
         if (!done) { report.problems['反映できませんでした'] = (report.problems['反映できませんでした'] ?? 0) + 1; continue }
         if (done.created) report.created++
         else if (done.changed) report.updated++
@@ -389,6 +397,10 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (!readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const item = r.ok ? objectOf(r.body) : null
       if (!item) return refuse('unavailable', words.unreadable, { code: 'OUTSIDE_UNAVAILABLE', reason: r.ok ? 'unreadable-answer' : r.reason })
+      // The outside system answered another object than this record's (merged into it there, or a wrong answer): nothing
+      // of it is brought in here — `applyOne` goes by the answer's id, so it would write that object's record (or make a
+      // new one) and answer success for this one. As every read before a write (plugin-operation-sending.ts `readOutside`).
+      if (item.id !== link.externalId) return refuse('unavailable', words.unreadable, { code: 'OUTSIDE_UNAVAILABLE', reason: 'other-object' })
       if (stillWrites(check)) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const applied = applyOne(member.companyId, plugin, account.accountId, link.object, item, {}, null)
       if (!applied) return refuse('conflict', '記録に反映できませんでした', { code: 'NOT_APPLIED' })
