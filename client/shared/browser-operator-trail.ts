@@ -342,11 +342,12 @@ export function stopAnswerMessage(answer: 'proceed' | 'cancel', cardId: string):
 
 /**
  * The member's message when they come back to ACB after ［開いてログインする］ on a card of a run that wrote nothing: fixed
- * words and the card's id only. It does not say the login worked (the app cannot know: a run that still finds the login page
- * stops again, and that card never goes on by itself).
+ * plain words and the site's name — shown in the member's own bubble, so no card id and no tool word (whole-picture check 4,
+ * item 9). The id is not needed: a login card carries no decision of the person's, so the AI simply asks again. It does not
+ * say the login worked (the app cannot know: a run that still finds the login page stops again).
  */
-export function loginResumeMessage(cardId: string): string {
-  return `ブラウザ操作のカード（${cardId}）の［開いてログインする］から ACB に戻りました。そのカードの番号を decision に入れて、同じ頼みをもう一度してください。`
+export function loginResumeMessage(site: string): string {
+  return `${site} のログインの画面から ACB に戻りました。さっきの頼みを、続きから進めてください。`
 }
 
 /** The operator's question as the card may show it: one line, NFC, no control / bidirectional / zero-width character, ≤ 300; none → null. */
