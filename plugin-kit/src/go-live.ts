@@ -83,6 +83,8 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
   const hosts = new Map<string, boolean>()
   let sample = false
   const approvals: GoLiveItem[] = []
+  /** The Skills on a real site (a sample's is recorded again first): the ones 事前テスト is asked for. */
+  const real: string[] = []
   for (const s of skills) {
     const d = parseBrowserSkillDeclaration(s.text)
     if (!d.ok) { problems.push(`${s.name}：${BROWSER_SKILL_PROBLEM_WORDS[d.problem]}`); continue }
@@ -92,6 +94,7 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     const deletes = d.declaration.writes.some(w => w.method === 'DELETE' || w.fields._method?.toUpperCase() === 'DELETE')
     hosts.set(host, (hosts.get(host) ?? false) || deletes)
     const steps = usedBy.get(s.name)
+    real.push(s.name)
     approvals.push({ who: 'オーナーか管理者', what: `「Skill の承認」で、Skill「${s.name}」のブラウザの手順を確かめて承認します。${steps ? `手順「${steps.join('」「')}」で使います。` : ''}`, details: d.declaration.writes.map(browserSkillWriteLine) })
   }
   if (problems.length > 0) return { ok: false, problems }
@@ -119,6 +122,17 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
       ],
     })
     items.push(...approvals)
+    // 事前テスト (design memo 「段14」): the approved procedure run on the real site up to its first write, nothing sent —
+    // the last check before real use, by the person who will use it, on their own PC and login.
+    items.push({
+      who: '使う人',
+      what: `承認のあと、相談の AI に「Skill「${real.join('」「')}」を事前テストして」と頼みます。本物のサイトで送る直前まで通して止まり、サイトには何も送りません。`,
+      details: [
+        'サイトの窓でログインしてから頼みます。',
+        'カードに「本番なら、ここで送れる状態でした」と出たら準備は済みです。',
+        '「止まります」「行けませんでした」と出たら、カードの理由を FDE に伝えて直してもらい、承認からやり直します。',
+      ],
+    })
   }
   return { ok: true, items }
 }
