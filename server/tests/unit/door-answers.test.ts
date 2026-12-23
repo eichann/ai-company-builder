@@ -188,6 +188,11 @@ function world() {
       if (operationId === 'op-not-here') return { ok: false, kind: 'not-found', body: { error: 'その操作はありません', code: 'OPERATION_RECORD_NOT_FOUND' } } as never
       return { ok: true, value: { operation: { id: 'op-00000002', state: 'applied', undoable: false, changes: [] }, record: { id: last.recordId, version: 9 } } } as never
     },
+    // The core's undo rule (plugin-operation-undo.ts `undoableOn`) stands in as its plain part here: the answer's shape is what is pinned.
+    undoableOn: async (m, _pluginId, _recordId, ops) => new Map(ops.map(o => {
+      const goes = o.operation !== 'undo' && o.state === 'applied' && o.undoneBy === null && o.actorId === m.userId
+      return [o.id, { undoable: goes, fields: goes ? Object.keys(JSON.parse(o.fields) as object) : [] }]
+    })),
     operationsOn: (m, pluginId, recordId) => {
       fresh('operations')
       if (!readable(m, recordId)) return { ok: false, kind: 'not-found', body: { error: 'ない', code: 'OPERATION_RECORD_NOT_FOUND' } } as never

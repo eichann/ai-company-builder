@@ -1889,7 +1889,11 @@
                     ]
                   }
                 },
-                "undoable": { "type": "boolean" }
+                "undoable": { "type": "boolean" },
+                "undoableFields": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
               },
               "required": ["at", "by", "byName", "changes", "fields", "from", "id", "note", "operation", "targets", "undoable"]
             }

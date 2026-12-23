@@ -1032,6 +1032,9 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
               },
             ],
             "undoable": true,
+            "undoableFields": [
+              "stage",
+            ],
           },
           {
             "at": "2026-12-26T00:00:00.000Z",
@@ -1063,6 +1066,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
               },
             ],
             "undoable": false,
+            "undoableFields": [],
           },
           {
             "at": "2026-12-25T00:00:00.000Z",
@@ -1088,6 +1092,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
               },
             ],
             "undoable": false,
+            "undoableFields": [],
           },
           {
             "at": "2026-12-22T00:00:00.000Z",
@@ -1113,6 +1118,7 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
               },
             ],
             "undoable": false,
+            "undoableFields": [],
           },
           {
             "at": "2026-12-21T00:00:00.000Z",
@@ -1146,6 +1152,9 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
               },
             ],
             "undoable": true,
+            "undoableFields": [
+              "stage",
+            ],
           },
         ],
         "sheets": [

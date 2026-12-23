@@ -393,23 +393,42 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
   }
   /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, while its fields did not move on. */
-  async function undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean; fields?: readonly string[] }): Promise<Outcome<unknown>> {
+  type UndoCall = { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean; fields?: readonly string[] }
+  /**
+   * What an undo of these fields would refuse, read without writing (null: it goes back). One rule for the undo and for
+   * the history's buttons (records-tools.ts `history`). No mapping, policy or approval here, so the server's refusals for
+   * them never come (its own tests guard them).
+   */
+  function undoRefusal(operationId: string, last: UndoCall): Outcome<never> | null {
     const op = operations.get(operationId)
-    // Only the chosen fields of it, each a field it wrote (else the one refusal); absent = all. No mapping here, so the
-    // server's refusal after a mapping change never comes (its own test guards it).
+    // Only the chosen fields of it, each a field it wrote (else the one refusal); absent = all.
     const names = op ? (last.fields ? [...new Set(last.fields)] : Object.keys(op.previous)) : []
     if (op && (names.length === 0 || names.some(n => !(n in op.previous)))) return refuse('not-found', 'その操作はありません', 'OPERATION_RECORD_NOT_FOUND')
     const use = op ? own(manifest.uses?.operations, op.operation) : undefined
     if (!op || op.recordId !== last.recordId || !use || !reaches(use, last.call as never) || !Object.keys(op.previous).every(f => last.handed(f))) {
       return refuse('not-found', 'その操作はありません', 'OPERATION_RECORD_NOT_FOUND')
     }
-    if (op.undone) return refuse('conflict', 'この変更はもう書き戻してあるか、書き戻しそのものです', 'NOT_UNDOABLE')
-    const row = rows.get(op.recordId)!
-    // Only what the undo writes back (plugin-operation-undo.ts `fieldsMovedOn`): a later change of one of its fields or of the
-    // state; another field changed since is no reason (here a write that changed nothing keeps no entry).
+    // Only what the undo writes back (plugin-operation-undo.ts `movedOn`): a later change of one of its fields, or of the
+    // state when it wrote the state; another field or a state move alone is no reason.
     const fields = new Set(names)
-    const movedOn = (ledger.get(op.recordId) ?? []).some(e => e.version > op.recordVersion && (e.fromState !== e.toState || e.changes.some(c => c.field === 'state' || fields.has(c.field))))
+    const movedOn = (ledger.get(op.recordId) ?? []).some(e => e.version > op.recordVersion && e.changes.some(c => fields.has(c.field) || (fields.has('state') && c.field === 'state')))
     if (movedOn) return refuse('conflict', 'このあとに変わったため、元に戻せません。今の値を見て直してください', 'CHANGED_SINCE')
+    if (op.undone || op.operation === 'undo') return refuse('conflict', 'この変更はもう書き戻してあるか、書き戻しそのものです', 'NOT_UNDOABLE')
+    if (!last.fields && (op.undoneFields ?? []).length > 0) return refuse('conflict', '一部の欄はもう戻してあります。残りは画面で欄ごとに戻してください', 'NOT_UNDOABLE')
+    return null
+  }
+  /** The history's ［元に戻す］ of one change: the whole change, and each field alone, by the undo's own rule. */
+  function undoableOf(operationId: string, last: Omit<UndoCall, 'fields'>): { undoable: boolean; fields: string[] } {
+    const op = operations.get(operationId)
+    if (!op) return { undoable: false, fields: [] }
+    return { undoable: undoRefusal(operationId, last) === null, fields: Object.keys(op.previous).filter(f => undoRefusal(operationId, { ...last, fields: [f] }) === null) }
+  }
+  async function undoLast(member: Member, pluginId: string, operationId: string, last: UndoCall): Promise<Outcome<unknown>> {
+    const refused = undoRefusal(operationId, last)
+    if (refused) return refused
+    const op = operations.get(operationId)!
+    const names = last.fields ? [...new Set(last.fields)] : Object.keys(op.previous)
+    const row = rows.get(op.recordId)!
     const previous = Object.fromEntries(Object.entries(op.previous).filter(([f]) => names.includes(f)))
     const back = Object.entries(previous).filter(([f, v]) => (row.rec.fields?.[f] ?? null) !== v).map(([field, after]) => ({ field, before: (row.rec.fields?.[field] ?? null) as LedgerEntry['changes'][number]['before'], after: after as LedgerEntry['changes'][number]['after'] }))
     row.rec = { ...row.rec, fields: { ...row.rec.fields, ...previous as Record<string, string | number | boolean | null> } }
@@ -528,7 +547,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   }
 
   return {
-    manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard, create, runUpdate, undoLast, requestOk, okStatus, approveOk,
+    manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard, create, runUpdate, undoLast, undoableOf, requestOk, okStatus, approveOk,
     /** A record's 経緯 written here, oldest first (the engine's ledger; the sample's own past is not in it). */
     ledgerOf: (recordId: string): readonly LedgerEntry[] => ledger.get(recordId) ?? [],
     /** The plugin's writes on a record, newest first (plugin-operations.ts `operationsOn`). */
