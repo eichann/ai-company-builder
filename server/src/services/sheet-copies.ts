@@ -121,6 +121,8 @@ const SHEET_SETTLE_LOOKED = 500
 /** The causes of a control record that only empties a row (the sweep's, an admin's press): never a copy of values. */
 const EMPTYING: ReadonlySet<string> = new Set(['sweep', 'admin-empty'])
 /** Open copies whose cells may have reached the file (a lost answer, or cut off mid-send): settled by reading back, not overwritten. */
+/** A copy whose answer was lost: settled by reading its tab back. */
+const LOST: ReadonlySet<SheetCopyState> = new Set<SheetCopyState>(['unknown'])
 const MAY_HAVE_LANDED: ReadonlySet<SheetCopyState> = new Set<SheetCopyState>(['unknown', 'sending'])
 /** How long a copy that left without a sure answer keeps its record looked at after its row was emptied (it may land late). */
 export const SHEET_UNCERTAIN_WATCH_MS = 24 * 60 * 60_000
@@ -650,7 +652,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
             repo.moveCopy(lost.id, 'sending', { state: 'unknown', reason: 'interrupted', settledAt: clock.now() })
             return false
           }
-          if (open.state !== 'unknown' || !header || !deps.keepsSheets(companyId, destination.approvedBy)) return false
+          if (!LOST.has(open.state) || !header || !deps.keepsSheets(companyId, destination.approvedBy)) return false
           const tab = await cells.readCells({ companyId, userId: destination.approvedBy, ai: false }, destination.spreadsheetId, destination.tabId, header.length)
           if (!tab.ok) return false
           // The tab is gone: nothing of the copy can be in it.
