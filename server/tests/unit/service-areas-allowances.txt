@@ -16,6 +16,6 @@ entry records ok-waivers#createOkWaiverService  # 理由: 任せる段②「OK �
 entrance records +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-23（任せる段②の了承）
 entry browser browser-skill-requests#createBrowserSkillRequestService  # 理由: 新しい本体の機能「会社で使えるようにする」：メンバーが見せて作った手順の下書きを、管理者の1押しで会社の Skill にする（頼み・承認・書き込み）。その本体を composition が作る 期限: 2027-03-31 承認: オーナー 2026-12-23
 entrance browser +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー 2026-12-23
-entry approvals prepared-press#createPreparedPress  # 理由: 「確かめて1回押す」：AI の回が人のいない間に準備したもの（承認のお願い・メールの下書き）を、手順が宣言した順に、その人の1押しで今の承認と今の送信に通す本体を composition が作る（新しい承認・送信の仕組みは作らない） 期限: 2027-03-31 承認: 未
-entrance approvals +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: 未
-edge approvals→foundation +2  # 理由: 同じ機能で、押す人（Member）と答えの形（outcome）を共通の土台からそのまま使う（承認の本体と同じ） 期限: 2027-03-31 承認: 未
+entry approvals prepared-press#createPreparedPress  # 理由: 「確かめて1回押す」：AI の回が人のいない間に準備したもの（承認のお願い・メールの下書き）を、手順が宣言した順に、その人の1押しで今の承認と今の送信に通す本体を composition が作る（新しい承認・送信の仕組みは作らない） 期限: 2027-03-31 承認: オーナー
+entrance approvals +1  # 理由: 同じ機能で、入口の名前が上の1つ増える 期限: 2027-03-31 承認: オーナー
+edge approvals→foundation +2  # 理由: 同じ機能で、押す人（Member）と答えの形（outcome）を共通の土台からそのまま使う（承認の本体と同じ） 期限: 2027-03-31 承認: オーナー

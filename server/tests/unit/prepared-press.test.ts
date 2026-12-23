@@ -103,6 +103,7 @@ function world(o: {
   send?: (id: string) => ReturnType<PressMail['send']>
 }) {
   const calls: string[] = []
+  const seenByApprove: { id: string; hash: string; showsOkReasons: boolean }[] = []
   const approvals = new Map(o.approvals.map(a => [a.id, a]))
   const drafts = new Map(o.drafts.map(d => [d.id, d]))
   const ops = [
@@ -133,8 +134,9 @@ function world(o: {
       const a = approvals.get(id)
       return a && !o.unreadable?.includes(id) ? ok({ approval: a }) : refuse('not-found', 'ありません')
     },
-    async approve(_m, id, body) {
+    async approve(_m, id, body, route) {
       calls.push(`approve:${id}:${(body as { reason: string }).reason}`)
+      seenByApprove.push({ id, hash: (body as { hash: string }).hash, showsOkReasons: route?.showsOkReasons === true })
       if (o.approve) return o.approve(id)
       const a = { ...approvals.get(id)!, state: 'approved' as const, outcome: decidedByMe }
       approvals.set(id, a)
@@ -160,10 +162,11 @@ function world(o: {
     runs: { get: (_m, runId) => runId === 'run-1' ? ok({ run: { id: 'run-1' } as AiRunView }) : refuse('not-found', '実行の記録が見つかりません', { code: 'RUN_NOT_FOUND' }) },
     plugin: async () => ({ version: '1.0.0', fingerprint: 'fp', sends: step => (step === 'after_meeting' ? o.sends : undefined) }),
   })
-  const hash = async () => { const v = await service.view(member, 'run-1'); if (!v.ok) throw new Error(JSON.stringify(v)); return v.value.prepared.hash }
+  /** What the person saw: the set's hash and each slot's, as the app sends them back with the press. */
+  const hash = async () => { const v = await service.view(member, 'run-1'); if (!v.ok) throw new Error(JSON.stringify(v)); return { hash: v.value.prepared.hash, slots: v.value.prepared.slots.map(x => ({ slot: x.slot, hash: x.hash })) } }
   return {
-    service, calls, hash, approvals, drafts,
-    pressNow: async () => service.press(member, 'run-1', { hash: await hash() }),
+    service, calls, hash, approvals, drafts, seenByApprove,
+    pressNow: async () => service.press(member, 'run-1', await hash()),
     /** A crash: a press took the claim and the process died (its finally never ran). */
     leftClaim: () => { press = { state: 'pressing', hash: 'h', claim: 'claim-dead', by: 'u1', at: new Date(clock).toISOString(), leaseUntil: new Date(clock + PRESS_LEASE_MS).toISOString() } },
     advance: (ms: number) => { clock += ms },
@@ -184,7 +187,7 @@ describe('the press sends the slots in the declared order, as the presser, throu
     const w = world({ sends: [MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1')] })
     const v = await w.service.view(member, 'run-1')
     expect(v.ok && v.value.prepared.readiness).toBe('incomplete')
-    const r = await w.service.press(member, 'run-1', { hash: v.ok ? v.value.prepared.hash : '' })
+    const r = await w.service.press(member, 'run-1', { hash: v.ok ? v.value.prepared.hash : '', slots: [] })
     expect(r).toMatchObject({ ok: false, body: { code: 'PREPARE_INCOMPLETE' } })
     expect(w.calls).toEqual([])
   })
@@ -193,17 +196,47 @@ describe('the press sends the slots in the declared order, as the presser, throu
     const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')] })
     const shown = await w.hash()
     w.drafts.set('mail-1', draft('mail-1', { hash: 'sha256:edited' }))
-    const r = await w.service.press(member, 'run-1', { hash: shown })
+    const r = await w.service.press(member, 'run-1', shown)
     expect(r.ok && r.value.press.outcome).toBe('changed')
     expect(w.calls).toEqual([])
   })
 
   it('a slot the presser cannot read stops all, and is not named', async () => {
     const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')], unreadable: ['apr-1'] })
-    const r = await w.service.press(member, 'run-1', { hash: 'x' })
+    const r = await w.service.press(member, 'run-1', { hash: 'x', slots: [] })
     expect(r).toMatchObject({ ok: false, body: { code: PREPARED_UNREADABLE.code } })
     expect(JSON.stringify(r)).not.toContain('apr-1')
     expect(w.calls).toEqual([])
+  })
+})
+
+describe('what is pressed is what was shown, slot by slot', () => {
+  it('one slot\'s hash different from what is held sends nothing, even with the set\'s hash right', async () => {
+    const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')] })
+    const shown = await w.hash()
+    const r = await w.service.press(member, 'run-1', { ...shown, slots: [shown.slots[0], { ...shown.slots[1], hash: 'sha256:other' }] })
+    expect(r.ok && r.value.press.outcome).toBe('changed')
+    expect(w.calls).toEqual([])
+  })
+
+  it('each request is approved with the hash the person saw; an OK only when the press says its reasons were shown', async () => {
+    for (const showsOkReasons of [false, true]) {
+      const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')] })
+      const shown = await w.hash()
+      expect((await w.service.press(member, 'run-1', shown, { showsOkReasons })).ok).toBe(true)
+      expect(w.seenByApprove).toEqual([{ id: 'apr-1', hash: shown.slots.find(x => x.slot === 'amount')!.hash, showsOkReasons }])
+    }
+  })
+
+  it('a write left not settled (an earlier one still open, changed outside after ours) or a slot that throws is 分からない, never 送れていない', async () => {
+    for (const code of ['WRITE_UNSETTLED', 'CHANGED_OUTSIDE', 'THROWS']) {
+      const w = world({
+        sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')],
+        approve: async () => { if (code === 'THROWS') throw new Error('settle failed'); return refuse('conflict', '…', { code }) },
+      })
+      const r = await w.pressNow()
+      expect(r.ok && r.value.press.slots.find(x => x.slot === 'amount')!.state, code).toBe('unknown')
+    }
   })
 })
 
@@ -254,9 +287,9 @@ describe('one claim per set, and the crash points', () => {
       send: async id => { await new Promise<void>(r => { release = r }); const d = draft(id, { state: 'sent' }); w.drafts.set(id, d); return ok({ outcome: 'sent' as const, draft: d }) },
     })
     const shown = await w.hash()
-    const first = w.service.press(member, 'run-1', { hash: shown })
+    const first = w.service.press(member, 'run-1', shown)
     await new Promise(r => setTimeout(r, 0))
-    const second = await w.service.press(member, 'run-1', { hash: shown })
+    const second = await w.service.press(member, 'run-1', shown)
     expect(second).toMatchObject({ ok: false, body: { code: PRESS_IN_PROGRESS.code } })
     release()
     expect((await first).ok).toBe(true)
@@ -268,9 +301,9 @@ describe('one claim per set, and the crash points', () => {
     const shown = await w.hash()
     w.leftClaim()
     w.advance(PRESS_LEASE_MS / 2)
-    expect(await w.service.press(member, 'run-1', { hash: shown })).toMatchObject({ ok: false, body: { code: PRESS_IN_PROGRESS.code } })
+    expect(await w.service.press(member, 'run-1', shown)).toMatchObject({ ok: false, body: { code: PRESS_IN_PROGRESS.code } })
     w.advance(PRESS_LEASE_MS)
-    const r = await w.service.press(member, 'run-1', { hash: shown })
+    const r = await w.service.press(member, 'run-1', shown)
     expect(r.ok && r.value.press.outcome).toBe('done')
     expect(w.calls.filter(c => c !== 'claim')).toEqual(['send:mail-1', `approve:apr-1:${PRESSED_REASON}`])
   })
@@ -284,11 +317,11 @@ describe('one claim per set, and the crash points', () => {
     // Meanwhile the card says what already went and when it may be pressed again — never an endless wait.
     const seen = await w.service.view(member, 'run-1')
     expect(seen.ok && seen.value.prepared).toMatchObject({ pressing: { pressAgainAt: expect.any(String) }, slots: [{ state: 'sent' }, { state: 'ready' }] })
-    expect(await w.service.press(member, 'run-1', { hash: shown })).toMatchObject({ ok: false, body: { code: PRESS_IN_PROGRESS.code, pressing: { pressAgainAt: expect.any(String) }, slots: [{ state: 'sent' }, { state: 'ready' }] } })
+    expect(await w.service.press(member, 'run-1', shown)).toMatchObject({ ok: false, body: { code: PRESS_IN_PROGRESS.code, pressing: { pressAgainAt: expect.any(String) }, slots: [{ state: 'sent' }, { state: 'ready' }] } })
     w.advance(PRESS_LEASE_MS + 1)
     const after = await w.service.view(member, 'run-1')
     expect(after.ok && after.value.prepared.pressing).toBeNull()
-    const r = await w.service.press(member, 'run-1', { hash: shown })
+    const r = await w.service.press(member, 'run-1', shown)
     expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['sent', 'sent'])
     expect(w.calls.filter(c => c !== 'claim')).toEqual([`approve:apr-1:${PRESSED_REASON}`])
   })

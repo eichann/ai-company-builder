@@ -24,6 +24,9 @@ import { Hono } from 'hono'
 import { services } from '../composition'
 import { answer, answerNoStore } from './respond'
 import { companyMember, serviceBody } from './guards'
+import { meetsMinimumAppVersion } from '../../shared/core/client-version'
+import { OK_REASONS_APP_VERSION } from '../../shared/core/approvals'
+import { CLIENT_VERSION_HEADER } from '../lib/client-activity'
 
 export const aiRunsRoute = new Hono()
 const { aiRuns, preparedPress } = services
@@ -72,5 +75,7 @@ aiRunsRoute.get('/ai-runs/:runId/prepared', companyMember, async (c) => {
 
 aiRunsRoute.post('/ai-runs/:runId/prepared/press', companyMember, serviceBody, async (c) => {
   const m = c.var.member
-  return answer(c, await preparedPress.press(m, c.req.param('runId'), c.var.body))
+  // An OK (`ok_by`) is given only from an app whose card shows why it is asked (as the approvals route judges it).
+  const showsOkReasons = meetsMinimumAppVersion(c.req.header(CLIENT_VERSION_HEADER) ?? null, OK_REASONS_APP_VERSION)
+  return answer(c, await preparedPress.press(m, c.req.param('runId'), c.var.body, { showsOkReasons }))
 })

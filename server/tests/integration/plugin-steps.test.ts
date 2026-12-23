@@ -1020,3 +1020,19 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     })
   })
 })
+
+describe("「確かめて1回押す」 is the run's own person's: someone else of the same company neither sees nor presses it", () => {
+  it('the owner of the company (another person) gets the same not-found as a missing run; nothing is pressed', async () => {
+    const r = await claim(recordOf('1000000001'))
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    const runId = r.value.run.id as string
+    const other = await services.preparedPress.view(owner, runId)
+    const missing = await services.preparedPress.view(owner, 'no-such-run')
+    expect(other).toMatchObject({ ok: false, kind: 'not-found' })
+    expect(other.body).toEqual(missing.body)
+    expect(await services.preparedPress.press(owner, runId, { hash: 'sha256:x', slots: [] })).toMatchObject({ ok: false, kind: 'not-found' })
+    expect(companyData.forCompany(CO).aiRuns.press(runId)).toBeNull()
+    // The run's own person reaches it.
+    expect((await services.preparedPress.view(member, runId)).ok).toBe(true)
+  })
+})

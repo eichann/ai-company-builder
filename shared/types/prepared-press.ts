@@ -3,7 +3,7 @@
  * shared/core/prepared-press.ts). The run's own person only, with their session (an AI's token reaches no such route).
  *
  *   GET  /ai-runs/:runId/prepared         → { prepared: PreparedSetView }
- *   POST /ai-runs/:runId/prepared/press   { hash, attachmentsShown?, awaitReply? } → { press: PressAnswer }
+ *   POST /ai-runs/:runId/prepared/press   { hash, slots: [{ slot, hash }], attachmentsShown?, awaitReply? } → { press: PressAnswer }
  *
  * `hash` is the whole set's (its step's declaration, each slot's kind, what fills it and that thing's own content hash,
  * in the declared order): any slot added or changed after it was shown starts nothing (`changed`). Fields are only ever
@@ -16,6 +16,8 @@ export interface PreparedSlotView {
   kind: 'mail' | 'operation'
   /** What fills it (a mail draft's id, an approval request's id); null when the slot is optional and empty. */
   id: string | null
+  /** The content hash of what fills it (its card's); the press sends it back for this slot. Null when empty. */
+  hash: string | null
   /** What it is now: `sent` / `not-sent` / `unknown` once decided, `waiting` for someone else's OK, `ready` to go, `absent`. */
   state: SlotState | 'ready'
 }
