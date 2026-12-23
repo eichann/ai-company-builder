@@ -26,7 +26,7 @@ const version = (n: number, made?: { at: string; remade?: true; asOf?: true }): 
 })
 const ofRecord = (n: number, changed: boolean): OutboundMailView => {
   const v = version(n)
-  return { ...v, basis: { sources: [], unconfirmed: ['お支払いの時期'], leftOut: [] }, body: '鈴木様\n\nお見積もりは 1,800,000 円です。\n', attachments: [{ ...v.attachments![0], name: '見積書_見本の案件.pdf', record: { id: 'deal-0123456789', plugin: 'sample-flow', document: 'quote', digest: String(n).repeat(64), ...(changed ? { changed: true as const } : {}) } }] }
+  return { ...v, basis: { lookedUp: true, sources: [], unconfirmed: ['お支払いの時期'], leftOut: [] }, body: '鈴木様\n\nお見積もりは 1,800,000 円です。\n', attachments: [{ ...v.attachments![0], name: '見積書_見本の案件.pdf', record: { id: 'deal-0123456789', plugin: 'sample-flow', document: 'quote', digest: String(n).repeat(64), ...(changed ? { changed: true as const } : {}) } }] }
 }
 const at = (hour: number, minute: number) => new Date(2026, 11, 24, hour, minute).toISOString()
 const drawn = RECORD ? ofRecord(1, false) : version(1)
