@@ -331,6 +331,20 @@ describe('a plugin write\'s ok_by, on an approval: the approver\'s own press is 
       expect(card.ok, JSON.stringify(card)).toBe(true)
       expect(card.value.approval.glance).toMatchObject({ reasons: ['金額には OK が要ります'], fold: false })
       expect(card.value.approval.okRequest).toEqual({ says: ['金額には OK が要ります'] })
+      // While they do not read the record: no rule's words, reason or mark either (a rule may name a field or an amount).
+      const target = recordOf('1000000001')
+      const was = db.prepare('SELECT personal_owner FROM records WHERE company_id = ? AND id = ?').get(CO, target) as Json
+      const setOwner = (to: string | null) => db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(to, CO, target)
+      setOwner('ro-owner')
+      try {
+        const hidden = await services.approvals.get({ companyId: CO, userId: 'ro-lead', role: 'member' }, a.id)
+        expect(hidden.value.approval).toMatchObject({ contentHidden: true, changes: [] })
+        expect(hidden.value.approval.okRequest ?? null).toBeNull()
+        expect(hidden.value.approval.glance ?? null).toBeNull()
+        expect(JSON.stringify(hidden.value)).not.toContain('OK が要ります')
+      } finally {
+        setOwner(was.personal_owner)
+      }
       expect((await approve('ro-lead', a)).status).toBe(200)
       expect(amountOf('1000000001')).toBe('1310000')
       // A rule naming someone the approver is not (the department's manager): the press is not that OK; nothing sent.
