@@ -983,8 +983,8 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
 
   it('a record\'s document is asked for on the same route, by the person or their AI: none there → said so, and the draft is as it was', async () => {
     const d = await draft()
-    for (const ask of [person('m-sato', 'POST', `/outbound/${d.id}/attachments`, { ask: { recordId: bundleId } }), ai(token, 'POST', `/outbound/${d.id}/attachments`, { ask: { recordId: bundleId } })]) {
-      const r = await ask
+    for (const ask of [person.bind(null, 'm-sato'), ai.bind(null, token)]) {
+      const r = await ask('POST', `/outbound/${d.id}/attachments`, { ask: { recordId: bundleId } })
       expect([r.status, r.body.code]).toEqual([404, 'DOCUMENT_NOT_FOUND'])
     }
     expect((await person('m-tanaka', 'POST', `/outbound/${d.id}/attachments`, { ask: { recordId: bundleId } })).body.code).toBe('MAIL_NOT_FOUND')

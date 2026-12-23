@@ -660,7 +660,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const originOf = (a: MailAttachment): Pick<MailAttachmentView, 'origin' | 'record'> => {
       if (mail.authorId !== userId) return {}
       const { words, ...record } = a.record ?? {} as Partial<NonNullable<MailAttachment['record']>>
-      return { ...(a.origin ? { origin: a.origin } : {}), ...(a.record ? { record: { ...record as AttachmentRecord, ...(words !== a.record.digest ? { changed: true } : {}) } } : {}) }
+      return { ...(a.origin ? { origin: a.origin } : {}), ...(a.record ? { record: { ...record as AttachmentRecord, ...(state === 'draft' && words !== a.record.digest ? { changed: true } : {}) } } : {}) }
     }
     return list.map(a => deleted.has(a.sha256)
       ? { name: a.name, size: a.size, sha256: a.sha256, ...originOf(a), bytesDeleted: true, bytesDeletedText: fileGoneText(endedAt(companyId, mail, state), state, deleted.get(a.sha256) ?? null) }
@@ -1889,7 +1889,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
           // The same bytes, now known to come from a private folder: a new version says so (never less careful than before).
           const said = carefulOrigin(there.origin, origin)
           const kept = companyData.forCompany(member.companyId).outbound.attachment(d.mail.messageId, sha256)?.bytes
-          return kept && said === there.origin ? null : { list: list.map(a => (a === there && said ? { ...a, origin: said } : a)), store }
+          // The same picture of another page: what it was made from is said anew, beside the same words.
+          const of = record && there.record && sameRecordDocument(there.record, record) && there.record.digest !== record.digest ? { record: { ...record, words: there.record.words } } : null
+          return kept && said === there.origin && !of ? null : { list: list.map(a => (a === there ? { ...a, ...(said ? { origin: said } : {}), ...of } : a)), store }
         }
         return { list: [...list, { name, size: bytes.byteLength, sha256, ...(origin ? { origin } : {}), ...(record ? { record: { ...record, words: record.digest } } : {}) }], store }
       })

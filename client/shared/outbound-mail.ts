@@ -120,7 +120,7 @@ export const MAIL_WORDS = {
     return asOf ? `${when} に作った PDF です。もとの資料から作り直せなかったため、このときのままです。`
       : remade ? `資料が変わったので PDF を作り直しました（${when}）` : `資料から作った PDF（${when}）`
   },
-  attachmentOfRecord: '記録から作った PDF です。送るときに、記録が変わっていないかをもう一度確かめます。',
+  attachmentOfRecord: '記録から作った PDF です。',
   /** The document is another one than when the mail's words were written. */
   attachmentRecordChanged: 'この下書きを書いたあとに記録が変わり、PDF を作り直しました。本文は前に書いたままです。金額などが合っているか確かめてください。',
   attachmentsChecking: '付いているファイルを確かめています。もとの資料が変わっていれば、PDF を作り直します。',

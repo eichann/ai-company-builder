@@ -146,7 +146,7 @@ export interface MailAttachmentView {
   origin?: AttachmentOrigin
   /**
    * Made from a record (its author's alone to know): at the send the server makes the document again and refuses when it
-   * is another one (409 `DOCUMENT_CHANGED`). `changed`: it is not the one the mail's words were written beside.
+   * is another one (409 `DOCUMENT_CHANGED`). `changed` (a draft only): it is not the one the mail's words were written beside.
    */
   record?: AttachmentRecord & { changed?: true }
   /**

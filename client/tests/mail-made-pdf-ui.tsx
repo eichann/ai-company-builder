@@ -40,7 +40,7 @@ installElectronAPI({
     return { success: true, draft: now }
   },
   sendOutboundMail: async (_companyId, _messageId, hash, _awaitReply, _shown, _reason, _unfilled, asOfShown) => {
-    if (RECORD) { report(hash); return { success: true, outcome: 'sent', draft: { ...now, state: 'sent', sentAt: at(15, 31), providerMessageId: 'gm-1' } } }
+    if (RECORD) { report(hash); return { success: true, outcome: 'sent', draft: { ...ofRecord(2, false), state: 'sent', sentAt: at(15, 31), providerMessageId: 'gm-1' } } }
     if (now.version === 2 && !now.attachments![0].made!.asOf) {
       now = GONE ? version(2, { at: at(14, 5), asOf: true }) : version(3, { at: at(15, 30), remade: true })
       return { success: false, offline: false, code: DOCUMENT_CHANGED, error: DOCUMENT_CHANGED_TEXT }

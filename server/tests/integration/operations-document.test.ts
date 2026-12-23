@@ -232,7 +232,9 @@ describe('記録から作った資料をメールに付ける（添付の ask �
     expect(now.html).toContain('<b>1,230,000</b>')
     const renewed = attach(d, now, d.attachments[0].sha256).value.draft
     expect(renewed).toMatchObject({ lastChangedBy: 'ai', attachments: [{ record: { digest: now.record.digest, changed: true } }] })
-    expect((await send(renewed)).ok).toBe(true)
+    const after = await send(renewed)
+    expect(after).toMatchObject({ ok: true })
+    expect(after.value.draft.attachments[0].record.changed).toBeUndefined()
     expect(sent.length).toBe(before + 1)
   })
 
@@ -250,6 +252,18 @@ describe('記録から作った資料をメールに付ける（添付の ask �
     expect(again.attachments[0].record.changed).toBe(true)
     const cc = (await mail.update(member, byAi, d.id, { expectedVersion: again.version, ccRefs: [] })).value.draft
     expect(cc.attachments[0].record.changed).toBe(true)
+  })
+
+  it('ページが変わっても PDF が同じ中身なら、元の情報だけが新しくなり、送れる', async () => {
+    const id = make(member, '同じ見た目', { seats: 1800, next_step: 'x' })
+    const d = await drafted(id)
+    change(id, { seats: 1230 })
+    const { sha256 } = d.attachments[0]
+    const { bytes } = mail.attachmentFile(member, d.id, sha256).value
+    const now = (await page(id)).value
+    const r = mail.attach(member, human, d.id, { expectedVersion: d.version, name: d.attachments[0].name, contentBase64: Buffer.from(bytes).toString('base64'), record: now.record, replaces: sha256 })
+    expect(r.value.draft.attachments).toMatchObject([{ sha256, record: { digest: now.record.digest, changed: true } }])
+    expect((await send(r.value.draft)).ok).toBe(true)
   })
 
   it('記録を読めなくなったら、送らずに、どうすればよいかを言う', async () => {
