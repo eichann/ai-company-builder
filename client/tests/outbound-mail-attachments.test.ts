@@ -5,6 +5,8 @@
  * - main reads a file the AI names only inside the consultation's company folder: `..`, an absolute
  *   path elsewhere and a link pointing out are refused; `.personal/` (where a Skill writes) is fine;
  * - only PDFs (the name and the first bytes), at most 10 MB;
+ * - an HTML document is attached as its PDF, made then; one outside the consultation's company folder is
+ *   never opened, and one that could not become a PDF (or a too large one) says why;
  * - a file that cannot be attached stops the tool before anything reaches the server; the files go
  *   up with the turn's record token (never the session), and the draft is still not sent;
  * - mail_draft_update's list is the draft's list: files no longer named are taken off; a file whose
@@ -18,7 +20,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import { readMailAttachment } from '../electron/records/mail-attachments'
+import { mailAttachmentReader, readMailAttachment, type PdfOfDocument } from '../electron/records/mail-attachments'
 import { createRecordsApi } from '../electron/records/api'
 import { createRecordTools } from '../electron/records/tools'
 import { createOutboundMailApi } from '../electron/features/outbound-mail/ipc'
@@ -76,6 +78,37 @@ test('a file is read only inside the company folder; .personal is fine; only a P
     assert.match((readMailAttachment('営業部/big.pdf', c.root) as { error: string }).error, /10 MB/)
     assert.ok('error' in readMailAttachment('営業部/missing.pdf', c.root))
     assert.ok('error' in readMailAttachment('営業部', c.root))
+  } finally {
+    c.done()
+  }
+})
+
+test('an HTML document is attached as the PDF made of it then; outside the company folder it is never opened', async () => {
+  const c = company()
+  try {
+    const page = c.write('営業部/.personal/提案書/提案書（A社様）.html', Buffer.from('<p>提案</p>'))
+    const asked: string[] = []
+    let answer: Awaited<ReturnType<PdfOfDocument>> = { ok: true, name: '提案書（A社様）.pdf', bytes: pdf('made') }
+    const read = mailAttachmentReader(c.root, async file => { asked.push(file); return answer })
+    assert.deepEqual(await read('営業部/.personal/提案書/提案書（A社様）.html'), { name: '提案書（A社様）.pdf', bytes: pdf('made'), sha256: sha(pdf('made')) })
+    assert.deepEqual(asked, [page])
+
+    asked.length = 0
+    fs.writeFileSync(path.join(c.outside, 'secret.html'), '<p>x</p>')
+    fs.symlinkSync(c.outside, path.join(c.root, '営業部', 'outside'))
+    for (const bad of [`${c.outside}/secret.html`, '../secret.html', '~/secret.html', '営業部/outside/secret.html', '営業部/missing.html']) {
+      assert.ok('error' in await read(bad), bad)
+    }
+    assert.deepEqual(asked, [], 'none of them was opened')
+
+    answer = { ok: false, message: '画像が見つかりません。' }
+    assert.deepEqual(await read('営業部/.personal/提案書/提案書（A社様）.html'), { error: '画像が見つかりません。' })
+    answer = { ok: true, name: 'a.pdf', bytes: Buffer.concat([pdf(), Buffer.alloc(10 * 1024 * 1024)]) }
+    assert.match((await read('営業部/.personal/提案書/提案書（A社様）.html') as { error: string }).error, /10 MB/)
+
+    // A PDF file is still read as it is.
+    c.write('営業部/a.pdf', pdf('file'))
+    assert.equal((await read('営業部/a.pdf') as { sha256: string }).sha256, sha(pdf('file')))
   } finally {
     c.done()
   }
