@@ -590,8 +590,10 @@ export interface PluginSheetsView {
     name: string
     /** Its label (「係数表」). */
     label: string
-    /** The record type's label (「案件」). */
+    /** The record type's label (「案件」); '' when the plugin no longer declares the sheet. */
     typeLabel: string
+    /** The plugin declares it now (else only its places are shown: to stop and to empty, not to choose). */
+    declared: boolean
     /** The approved destination, or null. */
     current: SheetDestinationView | null
     /** Ended destinations whose tab still holds rows to empty. */

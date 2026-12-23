@@ -759,15 +759,62 @@ describe('the admin chooses where a sheet is copied, and empties what is left', 
     expect(tab!.rows[1]).toEqual(['rec-1', '', '', ''])
   })
 
-  it('an ended place whose tab another approval holds now is not swept (that approval speaks for the tab)', async () => {
+  it('an ended place is still looked after when its tab is approved again (its own rows are followed by it alone)', async () => {
     const d = approve()
     expect((await copy())[0]).toMatchObject({ state: 'applied' })
     source.forCompany(CO).sheetCopies.endDestination(d.id, 'u-admin', 'admin', TS)
     approve()
     everyone = false
-    calls = { audience: 0, read: 0, write: 0 }
-    expect(await service.sweep(CO)).toBe(0)
-    expect(calls.write).toBe(0)
+    expect(await service.sweep(CO)).toBe(1)
+    expect(tab!.rows[1]).toEqual(['rec-1', '', '', ''])
+  })
+
+  it('a sheet the plugin no longer declares (or a plugin gone) still shows its places, and they can be stopped and emptied', async () => {
+    const d = approve()
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    everyone = false; keeper = false
+    otherAdmins.add('u-admin2')
+    const ADMIN2 = { ...ADMIN, userId: 'u-admin2' } as never
+    depsNow.pluginSheets = () => null
+    const view = await service.sheetsView(ADMIN2, 'sales')
+    expect(view.ok && view.value.sheets).toMatchObject([{ name: 'forecast', declared: false, current: { id: d.id, toEmpty: 1 } }])
+    expect(await service.emptyNow(ADMIN2, 'sales', d.id)).toEqual({ ok: true, value: { emptied: 1, left: 0, reason: null } })
+    expect((await service.end(ADMIN2, 'sales', 'forecast')).ok).toBe(true)
+    expect(source.forCompany(CO).sheetCopies.liveDestination('sales', 'forecast')).toBeNull()
+    // Choosing needs the declaration.
+    expect(await service.approve(ADMIN2, 'sales', 'forecast', LINK, [])).toMatchObject({ ok: false, kind: 'not-found' })
+  })
+
+  it('every row of a large tab is reached by the admin\'s view and press, not only the first ones', async () => {
+    const d = approve()
+    const r = source.forCompany(CO).sheetCopies
+    for (let i = 0; i < 2300; i++) {
+      r.insertCopy({ id: `big-${i}`, destinationId: d.id, recordId: i === 2299 ? 'rec-1' : `rec-0${String(i).padStart(5, '0')}`, recordVersion: 3, state: 'applied', reason: null, cause: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, rowNumber: i + 1, written: '[]', createdAt: TS, settledAt: TS })
+    }
+    tab!.rows = [[...HEADER], ['rec-1', '架空商事の研修', 'B', 1200000]]
+    const reads = depsNow.everyoneReads
+    depsNow.everyoneReads = (co, id) => (id === 'rec-1' ? false : reads(co, id))
+    const view = await service.sheetsView(ADMIN as never, 'sales')
+    expect(view.ok && view.value.sheets[0]!.current).toMatchObject({ toEmpty: 1 })
+    expect(await service.emptyNow(ADMIN as never, 'sales', d.id)).toEqual({ ok: true, value: { emptied: 1, left: 0, reason: null } })
+  })
+
+  it('a stop pressed while a choice is being made ends what the choice keeps', async () => {
+    let ending: Promise<unknown> | null = null
+    duringAudience = () => { ending ??= service.end(ADMIN as never, 'sales', 'forecast') }
+    expect((await choose()).ok).toBe(true)
+    await ending
+    expect(source.forCompany(CO).sheetCopies.liveDestination('sales', 'forecast')).toBeNull()
+  })
+
+  it('a tab with ACB\'s header and rows under it is not taken over (it was never this choice\'s)', async () => {
+    addAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+    writeAnswer = { ok: false, kind: 'refused', reason: 'http-403' }
+    await choose()
+    const [id] = [...added.keys()]
+    added.get(id!)!.rows = [[...HEADER], ['rec-9', '他社', 'A', 1]]
+    writeAnswer = { ok: true }; addAnswer = { ok: true }
+    expect(await choose()).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'SHEET_TAB_TAKEN' } })
   })
 
   it('an approver who is no longer an admin: the sweep stops without growing the records; another admin empties with their own permission', async () => {

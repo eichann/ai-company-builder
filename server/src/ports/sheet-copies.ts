@@ -54,11 +54,8 @@ export interface SheetCopyRepository {
   anyLive(): boolean
   /** Every destination of the company still approved. */
   liveDestinations(): SheetDestinationRow[]
-  /**
-   * The destinations whose tabs the sweep looks after: every one still approved, and every ended one whose tab no
-   * approved destination holds now (its rows stay in the file after the approval ended).
-   */
-  sweptDestinations(): SheetDestinationRow[]
+  /** Every destination of the company, approved or ended: the sweep looks after all their tabs (rows stay after an approval ends). */
+  allDestinations(): SheetDestinationRow[]
   /** Any destination at all, approved or ended (a cheap check before a sweep). */
   anyDestination(): boolean
   /** Every destination of a plugin, approved or ended, newest first. */

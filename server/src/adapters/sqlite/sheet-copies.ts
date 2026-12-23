@@ -42,10 +42,8 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
     liveDestinations() {
       return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
     },
-    sweptDestinations() {
-      return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations d WHERE company_id = ? AND (ended_at IS NULL OR NOT EXISTS (
-        SELECT 1 FROM sheet_destinations l WHERE l.spreadsheet_id = d.spreadsheet_id AND l.tab_id = d.tab_id AND l.ended_at IS NULL)) ORDER BY approved_at`)
-        .all(companyId) as DRow[]).map(toDestination)
+    allDestinations() {
+      return (conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? ORDER BY approved_at`).all(companyId) as DRow[]).map(toDestination)
     },
     anyDestination() {
       return conn.prepare('SELECT 1 FROM sheet_destinations WHERE company_id = ? LIMIT 1').get(companyId) !== undefined

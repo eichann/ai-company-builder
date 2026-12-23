@@ -110,6 +110,8 @@ export interface SheetCopyDeps {
 export const SHEET_SWEEP_LIMITS = { looked: 2000, page: 200, emptied: 50 } as const
 /** How long the sweep waits before trying again a row it could not empty (an admin's press always tries). */
 export const SHEET_SWEEP_RETRY_MS = 60 * 60_000
+/** Rows an admin's press empties at most (the rest are said as left: press again). */
+export const SHEET_PRESS_EMPTIES = 200
 /** How long a copy that left without a sure answer keeps its record looked at after its row was emptied (it may land late). */
 export const SHEET_UNCERTAIN_WATCH_MS = 24 * 60 * 60_000
 
@@ -402,15 +404,8 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   /** A record that must not be in the tab: gone, or not read by every member now. */
   const mustLeave = (companyId: string, recordId: string) => !deps.recordNow(companyId, recordId) || !deps.everyoneReads(companyId, recordId)
 
-  /**
-   * The destination's tab is one the sweep may still empty: approved, or ended with no approved destination holding its
-   * tab now (another approval of the same tab speaks for it then).
-   */
-  const stillSwept = (repo: SheetCopyRepository, destination: SheetDestinationRow) => {
-    const now = repo.destination(destination.id)
-    if (!now) return false
-    return now.endedAt === null || !repo.tabHeld(now.spreadsheetId, now.tabId)
-  }
+  /** The destination is still stored (approved or ended: its rows stay in the file either way, so it is still looked after). */
+  const stillSwept = (repo: SheetCopyRepository, destination: SheetDestinationRow) => repo.destination(destination.id) !== null
 
   /**
    * Empty every row of a record in a destination's tab (its id kept): for a record that went away or narrowed without a
@@ -475,13 +470,16 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     return settle('applied', 'cleared', 'sending')
   }
 
-  /** The records of a destination's tab that must leave, from `after` (at most `SHEET_SWEEP_LIMITS.looked` looked at). */
-  async function leavingOf(companyId: string, destination: SheetDestinationRow, after: string, wanted: number): Promise<{ leaving: string[]; next: string }> {
+  /**
+   * The records of a destination's tab that must leave, from `after`: up to `wanted` found, looking at most at `looked`
+   * (the sweep's share per run; the admin's screen and press look through the whole tab).
+   */
+  async function leavingOf(companyId: string, destination: SheetDestinationRow, after: string, wanted: number, lookAt: number = SHEET_SWEEP_LIMITS.looked): Promise<{ leaving: string[]; next: string }> {
     const repo = companyData.forCompany(companyId).sheetCopies
     const uncertainSince = new Date(clock.nowMs() - SHEET_UNCERTAIN_WATCH_MS).toISOString()
     let looked = 0
     const leaving: string[] = []
-    while (looked < SHEET_SWEEP_LIMITS.looked && leaving.length < wanted) {
+    while (looked < lookAt && leaving.length < wanted) {
       const page = repo.recordsInTab(destination.id, after, SHEET_SWEEP_LIMITS.page, uncertainSince)
       for (const r of page) if (mustLeave(companyId, r)) leaving.push(r)
       looked += page.length
@@ -506,7 +504,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const repo = companyData.forCompany(companyId).sheetCopies
     if (!repo.anyDestination()) return 0
     let emptied = 0
-    for (const destination of repo.sweptDestinations()) {
+    for (const destination of repo.allDestinations()) {
       try {
         const { leaving, next } = await leavingOf(companyId, destination, sweptTo.get(destination.id) ?? '', SHEET_SWEEP_LIMITS.emptied)
         sweptTo.set(destination.id, next)
@@ -528,7 +526,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   /** The admin's own view of a destination: never a value, a record or the file's name. */
   async function destinationView(companyId: string, d: SheetDestinationRow): Promise<SheetDestinationView> {
     const repo = companyData.forCompany(companyId).sheetCopies
-    const { leaving } = await leavingOf(companyId, d, '', SHEET_LEFT_COUNTED)
+    const { leaving } = await leavingOf(companyId, d, '', SHEET_LEFT_COUNTED, Infinity)
     let notEmptied = 0
     let notEmptiedReason: string | null = null
     for (const recordId of leaving) {
@@ -544,7 +542,10 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     }
   }
 
-  /** The installed business plugin's declared sheet, for an admin; a refusal otherwise. */
+  /** An owner or an admin as the company holds them now (not as the session said when it began). */
+  const adminNow = (member: SheetAdmin) => deps.keepsSheets(member.companyId, member.userId)
+
+  /** The installed business plugin's declared sheet, for an admin; a refusal otherwise (choosing and checking a file only). */
   function adminSheet(member: SheetAdmin, pluginId: string, sheet: string | null): Outcome<{ enabled: boolean; sheets: DeclaredSheet[]; d: DeclaredSheet | null }> {
     // An owner or an admin as the company holds them now (not as the session said when it began).
     if (!deps.keepsSheets(member.companyId, member.userId)) return refuse('forbidden', SHEETS_FORBIDDEN)
@@ -557,22 +558,30 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
   }
 
   /** Every declared sheet of the plugin: where it is copied now, and the ended places that still hold rows to empty. */
+  /**
+   * Every declared sheet of the plugin and every sheet it was ever copied for (a plugin that dropped a sheet, or is no
+   * longer installed, still shows the places whose rows must be emptied): where it is copied now, and the ended places
+   * that still hold rows to empty.
+   */
   async function sheetsView(member: SheetAdmin, pluginId: string): Promise<Outcome<PluginSheetsView>> {
-    const a = adminSheet(member, pluginId, null)
-    if (!a.ok) return a
+    if (!adminNow(member)) return refuse('forbidden', SHEETS_FORBIDDEN)
+    if (typeof pluginId !== 'string' || pluginId.length > 40) return refuse('not-found', SHEET_PLUGIN_NOT_FOUND.error, { code: SHEET_PLUGIN_NOT_FOUND.code })
+    const declared = deps.pluginSheets(member.companyId, pluginId)
     const repo = companyData.forCompany(member.companyId).sheetCopies
     const all = repo.destinationsOf(pluginId)
-    const swept = new Set(repo.sweptDestinations().map(d => d.id))
+    if (!declared && all.length === 0) return refuse('not-found', SHEET_PLUGIN_NOT_FOUND.error, { code: SHEET_PLUGIN_NOT_FOUND.code })
+    const names = [...new Set([...(declared?.sheets ?? []).map(d => d.name), ...all.map(x => x.sheet)])]
     const sheets: PluginSheetsView['sheets'] = []
-    for (const d of a.value.sheets) {
-      const mine = all.filter(x => x.sheet === d.name)
+    for (const name of names) {
+      const d = declared?.sheets.find(x => x.name === name) ?? null
+      const mine = all.filter(x => x.sheet === name)
       const live = mine.find(x => x.endedAt === null) ?? null
       const left: SheetDestinationView[] = []
-      for (const ended of mine.filter(x => x.endedAt !== null && swept.has(x.id))) {
+      for (const ended of mine.filter(x => x.endedAt !== null)) {
         const v = await destinationView(member.companyId, ended)
         if (v.toEmpty > 0) left.push(v)
       }
-      sheets.push({ name: d.name, label: d.sheet.label, typeLabel: d.def.label, current: live ? await destinationView(member.companyId, live) : null, left })
+      sheets.push({ name, label: d?.sheet.label ?? name, typeLabel: d?.def.label ?? '', declared: d !== null, current: live ? await destinationView(member.companyId, live) : null, left })
     }
     return ok({ pluginId, sheets })
   }
@@ -602,7 +611,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
     const fileId = typeof link === 'string' && link.length <= 2000 ? cells.fileOf(link) : null
     if (!fileId) return refuse('bad-request', SHEET_BAD_LINK.error, { code: SHEET_BAD_LINK.code })
     const seen = Array.isArray(groups) && groups.length <= 50 && groups.every(g => typeof g === 'string' && g.length <= 320) ? groups as string[] : null
-    if (!seen) return refuse('bad-request', SHEET_BAD_LINK.error, { code: SHEET_BAD_LINK.code })
+    if (!seen) return refuse('bad-request', SHEET_BAD_GROUPS.error, { code: SHEET_BAD_GROUPS.code })
     const companyId = member.companyId
     return serialised(sheetKey(companyId, pluginId, sheet), async (): Promise<Outcome<PluginSheetsView>> => {
       const repo = companyData.forCompany(companyId).sheetCopies
@@ -631,7 +640,9 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
       }
       const rows = tab.rows
       const fresh = blankRow(rows[0]) && rows.length <= 1
-      if (!fresh && !sameRow(rows[0], headerCells)) return refuse('conflict', SHEET_TAB_TAKEN.error, { code: SHEET_TAB_TAKEN.code })
+      // Only a blank tab or ACB's header alone (a try whose answer was lost): a tab with rows was never this choice's.
+      const ours = rows.length <= 1 || rows.slice(1).every(r => blankRow(r))
+      if (!fresh && !(sameRow(rows[0], headerCells) && ours)) return refuse('conflict', SHEET_TAB_TAKEN.error, { code: SHEET_TAB_TAKEN.code })
       if (fresh) {
         const wrote = await cells.writeCells(caller, fileId, tabId, [{ at: 0, cells: headerCells }], stillMine)
         if (!wrote.ok) return refuse('unavailable', SHEET_TAB_NOT_ADDED.error, { code: SHEET_TAB_NOT_ADDED.code })
@@ -649,11 +660,14 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
 
   /** Stop copying the plugin's sheet: the rows already written stay until emptied (the sweep goes on looking after them). */
   async function end(member: SheetAdmin, pluginId: string, sheet: string): Promise<Outcome<PluginSheetsView>> {
-    const a = adminSheet(member, pluginId, sheet)
-    if (!a.ok) return a
-    const repo = companyData.forCompany(member.companyId).sheetCopies
-    const live = repo.liveDestination(pluginId, sheet)
-    if (live) repo.endDestination(live.id, member.userId, 'admin', clock.now())
+    if (!adminNow(member)) return refuse('forbidden', SHEETS_FORBIDDEN)
+    if (typeof pluginId !== 'string' || typeof sheet !== 'string') return refuse('not-found', SHEET_PLACE_NOT_FOUND.error, { code: SHEET_PLACE_NOT_FOUND.code })
+    // In the same line as a choice of the sheet: a stop pressed while a choice is being made ends what that choice keeps.
+    await serialised(sheetKey(member.companyId, pluginId, sheet), async () => {
+      const repo = companyData.forCompany(member.companyId).sheetCopies
+      const live = repo.liveDestination(pluginId, sheet)
+      if (live) repo.endDestination(live.id, member.userId, 'admin', clock.now())
+    })
     return sheetsView(member, pluginId)
   }
 
@@ -662,20 +676,21 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
    * (never anyone else's). How many were emptied, how many were not, and why (a code) for those.
    */
   async function emptyNow(member: SheetAdmin, pluginId: string, destinationId: string): Promise<Outcome<{ emptied: number; left: number; reason: string | null }>> {
-    const a = adminSheet(member, pluginId, null)
-    if (!a.ok) return a
+    if (!adminNow(member)) return refuse('forbidden', SHEETS_FORBIDDEN)
     const repo = companyData.forCompany(member.companyId).sheetCopies
     const d = typeof destinationId === 'string' ? repo.destination(destinationId) : null
     if (!d || d.pluginId !== pluginId) return refuse('not-found', SHEET_PLACE_NOT_FOUND.error, { code: SHEET_PLACE_NOT_FOUND.code })
-    const { leaving } = await leavingOf(member.companyId, d, '', SHEET_LEFT_COUNTED)
+    // The whole tab is looked through; at most `SHEET_PRESS_EMPTIES` are emptied per press (the rest are said as left).
+    const { leaving } = await leavingOf(member.companyId, d, '', SHEET_PRESS_EMPTIES, Infinity)
     let emptied = 0
     let reason: string | null = null
     for (const recordId of leaving) {
       const r = await serialised(sheetKey(member.companyId, d.pluginId, d.sheet), () => emptyRows(member.companyId, d, recordId, member.userId))
-      if (r === null || r.state === 'applied' || (r.state === 'unchanged' && r.reason === 'cleared')) { emptied += r?.state === 'applied' ? 1 : 0; continue }
+      if (r?.state === 'applied') { emptied++; continue }
+      if (r === null || (r.state === 'unchanged' && r.reason === 'cleared')) continue
       reason ??= shownReason(r.state, r.reason)
     }
-    const left = (await leavingOf(member.companyId, d, '', SHEET_LEFT_COUNTED)).leaving.filter(r => {
+    const left = (await leavingOf(member.companyId, d, '', SHEET_LEFT_COUNTED, Infinity)).leaving.filter(r => {
       const last = repo.copiesOf(r, 20).find(c => c.destinationId === d.id)
       return !(last && last.state === 'unchanged' && last.reason === 'cleared')
     }).length
@@ -721,6 +736,7 @@ export const SHEETS_FORBIDDEN = '写し先の表を決められるのは、オ�
 export const SHEET_PLUGIN_NOT_FOUND = { error: 'この業務はありません', code: 'PLUGIN_NOT_FOUND' } as const
 export const SHEET_NOT_DECLARED = { error: 'この業務に、その表はありません', code: 'SHEET_NOT_DECLARED' } as const
 export const SHEET_PLUGIN_OFF = { error: 'この業務が止まっています。業務を使う設定にしてから決めてください', code: 'SHEET_PLUGIN_OFF' } as const
+export const SHEET_BAD_GROUPS = { error: '開ける人の確かめをやり直してください', code: 'SHEET_BAD_GROUPS' } as const
 export const SHEET_BAD_LINK = { error: 'スプレッドシートのリンクを貼ってください', code: 'SHEET_BAD_LINK' } as const
 export const SHEET_UNREADABLE = { error: 'この表を開ける人を確かめられませんでした。あなたの Google のアカウントでこの表を開けるか確かめて、もう一度ためしてください', code: 'SHEET_UNREADABLE' } as const
 export const SHEET_AUDIENCE_CHANGED = { error: 'この表を開ける人が、確かめたときと変わっています。もう一度確かめてください', code: 'SHEET_AUDIENCE_CHANGED' } as const
