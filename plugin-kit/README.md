@@ -389,6 +389,7 @@ documents:
   記録の欄は `<p class="to" data-acb-value="field.customer_name"></p>`、関数の答えは `<td data-acb-value="answer.total"></td>`、
   明細は `<template data-acb-each="answer.lines"><tr><td data-acb-value="item.name"></td></tr></template>`（答えの並びの1つごと）。
   欄は画面に渡している物で、文字・数・日付・選択だけです。数は `1,234,000`、日付は `2027年1月9日`、選択は `option_labels` の言葉になります。
+- ひな形は `<!doctype html><html lang="ja"><head>` で始めます。
 - 値は文字としてだけ入ります。ひな形にプログラムやほかのページは入れられません。見た目は `<style>` に書きます（別のファイルの css は読めません）。画像は `data:` で入れます。
 - 入れる値が空なら作らず、どの欄かを言います（`DOCUMENT_EMPTY`）。
 - 下見（preview）では、作ったページを `/__kit/document` で見られます。1ファイルのデモでは作れません。

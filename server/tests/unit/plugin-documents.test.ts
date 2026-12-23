@@ -64,7 +64,8 @@ describe('資料の宣言：入れられるのは記録の欄と関数の答え�
     ['中身のある要素の印', QUOTE, PAGE.replace('<b data-acb-value="answer.total"></b>', '<b data-acb-value="answer.total">0円</b>'), '印の書き方が違います'],
     ['<title> の中の印', QUOTE, PAGE.replace('<title>見積書</title>', '<title><b data-acb-value="answer.total"></b></title>'), '<title>・<style>・コメントの中には書けません'],
     ['プログラム', QUOTE, PAGE.replace('</body>', '<script>1</script></body>'), '<script は使えません'],
-    ['head が無い', QUOTE, PAGE.replace('<head>', '').replace('</head>', ''), '<head> を1つ'],
+    ['head が無い', QUOTE, PAGE.replace('<head>', '').replace('</head>', ''), '<head> で始めて'],
+    ['コメントの中の <head>（守りの行が効かない）', QUOTE, PAGE.replace('<html><head>', '<!-- <head> --><html><HEAD>'), '<head> で始めて'],
   ])('%s', (_name, yaml, page, said) => { expect(errorsOf(yaml, page)).toContain(said) })
   it('画面に渡していない欄は使えない', () => {
     const hands = '\nhands:\n  bridge:\n    deal: { fields: [stage, amount, close_date, confidence] }\n'

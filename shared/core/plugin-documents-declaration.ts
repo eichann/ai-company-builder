@@ -74,9 +74,10 @@ const EACH_RE = /<template data-acb-each="answer\.([a-z][a-z0-9_]*)">([\s\S]*?)<
 const NOT_ALLOWED_RE = /<(script|iframe|object|embed|base|link|form|textarea|noscript|xmp|plaintext)\b|http-equiv/i
 /** Where a mark would be text of the page itself, not a place on it. */
 const NO_MARKS_RE = /<!--[\s\S]*?-->|<(style|title)\b[\s\S]*?<\/\1\s*>/gi
-const HEAD = '<head>'
+/** How a page starts, exactly: so the line below lands in its real head, before anything the page holds. */
+const START_RE = /^<!doctype html>\s*<html(?: lang="[A-Za-z-]+")?>\s*<head>/i
 /** Put at the start of the page's head: whatever the page or a value holds, nothing in it runs. */
-const NO_SCRIPTS = `${HEAD}<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'">`
+const NO_SCRIPTS = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'">`
 
 /** The field kinds a page can show as the words a person reads. */
 const SHOWN_FIELD_KINDS: readonly FieldKind[] = ['text', 'long_text', 'number', 'date', 'choice']
@@ -100,7 +101,7 @@ function documentProblems(where: string, d: PluginDocument, def: TypeDefinition,
   }
   for (const name of Object.keys(c.input)) if (!own(d.input, name)) errors.push(`${where}の input に「${name}」（業務の関数「${d.compute}」の input）の欄を書いてください`)
 
-  if (page.split(HEAD).length !== 2) errors.push(`${where}の ${d.template} に <head> を1つ書いてください`)
+  if (!START_RE.test(page)) errors.push(`${where}の ${d.template} は、<!doctype html><html lang="ja"><head> で始めてください（その前に何も書けません）`)
   const bad = NOT_ALLOWED_RE.exec(page)
   if (bad) errors.push(`${where}の ${d.template} に ${bad[0]} は使えません（プログラムやほかのページは入れられません）`)
   const marks = (text: string, item: Readonly<Record<string, string>> | null): string => text.replace(VALUE_RE, (_all, _tag, _attrs, from: string, name: string) => {
@@ -188,5 +189,5 @@ export function fillDocument(page: string, def: TypeDefinition, c: PluginCompute
     if (spec?.kind !== 'list' || !Array.isArray(items) || items.length === 0) { empty.add(list); return '' }
     return items.map(item => put(part, item as Record<string, unknown>, spec.of)).join('')
   }).join('')
-  return empty.size > 0 ? { empty: [...empty] } : { html: html.replace(HEAD, () => NO_SCRIPTS) }
+  return empty.size > 0 ? { empty: [...empty] } : { html: html.replace(START_RE, start => start + NO_SCRIPTS) }
 }

@@ -28,8 +28,8 @@ const FUNCTIONS: Record<string, string> = {
 
 /** Two documents of a deal: every place filled, and one with a field the sample's deal has not filled in. */
 const PAGES: Record<string, string> = {
-  'ui/memo.html': '<html><head></head><body><p data-acb-value="field.next_step"></p><p data-acb-value="field.amount"></p><b data-acb-value="answer.approver"></b></body></html>',
-  'ui/gap.html': '<html><head></head><body><p data-acb-value="field.close_date"></p></body></html>',
+  'ui/memo.html': '<!doctype html><html><head></head><body><p data-acb-value="field.next_step"></p><p data-acb-value="field.amount"></p><b data-acb-value="answer.approver"></b></body></html>',
+  'ui/gap.html': '<!doctype html><html><head></head><body><p data-acb-value="field.close_date"></p></body></html>',
 }
 const DOCUMENTS = Object.fromEntries(['memo', 'gap'].map(n => [n, { label: '確認書', type: 'deal', template: `ui/${n}.html`, compute: 'discount_approval', input: { discount_rate: 'amount', amount: 'amount' } }]))
 
