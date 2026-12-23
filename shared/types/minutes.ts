@@ -140,10 +140,11 @@ export interface MeetingBundleQuestion {
   group: { key: string; label: string }
   /**
    * 「『…』の会議ですか？」: the one likeliest open まとまり the member reads — with the outside participants' company
-   * (名寄せ), or named (it or its 相手) by the meeting's title; the member's own first. Null: none, or several as likely.
+   * (名寄せ), or named (it or its 相手) by the meeting's title; the member's own first (`others`: another is as near).
+   * Null: none, several as likely, or only ones the title names while the 相手 is known to be someone else.
    * Never linked until the person says はい (the same `…/bundle` as choosing by hand).
    */
-  suggested: { id: string; title: string; typeLabel: string } | null
+  suggested: { id: string; title: string; typeLabel: string; others?: true } | null
 }
 
 /** `GET /api/companies/:id/me/minutes/item/:recordId/bundle-question` — one meeting's question, for its card. */

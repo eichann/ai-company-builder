@@ -1,0 +1,70 @@
+import { foldAsciiCase } from '../../shared/core/paths'
+
+/**
+ * Whether a meeting's title says a name — a company's or a まとまり's — and not a longer one that begins or ends with it
+ * (「NTTデータ 定例」 does not say 「NTT」, 「日立製作所様」 does not say 「日立」). Japanese puts no space between words, so what
+ * stands right beside the name must be the text's end, a separator, or one of the words titles put there.
+ */
+const SEPARATOR_RE = /[\s()（）「」【】[\]〔〕『』、。,:;/|×_]/
+/** Dropped too, but a name may hold them (「NTT-ME」): no word's end. */
+const JOINER_RE = /[・.&\-–—]/
+const AFTER = [
+  '様', 'さま', 'さん', '殿', '御中', '社', '株式会社', '有限会社', '合同会社', '株',
+  'と', 'の', 'へ', 'に', 'は', 'が', 'を', 'も', 'や', 'ほか', 'より',
+  '定例', '打合', '打ち合', '会議', '商談', '研修', '面談', '面会', '訪問', '往訪', '来訪', '提案', '相談', '説明', '契約', '導入', '案件', '報告', '共有', '確認',
+  '初回', '次回', '第', '月', '年', '週', 'ミーティング', 'キックオフ', 'オンライン', 'ヒアリング', 'デモ', 'レビュー', 'フォロー', 'プロジェクト', 'セミナー', 'mtg', 'web会議',
+]
+const BEFORE = [
+  '株式会社', '有限会社', '合同会社', '株', 'と', 'の', 'へ', 'に', 'は', 'から', '様', 'さま', '社',
+  '定例', '打合せ', '打ち合わせ', '会議', '商談', '面談', '訪問', '相談', '初回', '次回', '回', '月', '日', '時', 'ミーティング', 'オンライン', 'mtg',
+]
+
+/** Comparison form: width and A–Z folded, separators dropped but remembered (`cuts`: a separator stood before this place). */
+function said(text: string): { text: string; cuts: ReadonlySet<number> } {
+  let out = ''
+  const cuts = new Set<number>()
+  for (const c of foldAsciiCase(text.normalize('NFKC'))) {
+    if (SEPARATOR_RE.test(c)) cuts.add(out.length)
+    else if (!JOINER_RE.test(c)) out += c
+  }
+  return { text: out, cuts }
+}
+
+const DIGIT_RE = /\d/
+
+function saysPart(title: ReturnType<typeof said>, name: string): boolean {
+  for (let at = title.text.indexOf(name); at >= 0; at = title.text.indexOf(name, at + 1)) {
+    const end = at + name.length
+    const before = title.text.slice(0, at)
+    const after = title.text.slice(end)
+    const opens = at === 0 || title.cuts.has(at) || BEFORE.some(w => before.endsWith(w)) || (DIGIT_RE.test(before[at - 1]) && !DIGIT_RE.test(name[0]))
+    const closes = after === '' || title.cuts.has(end) || AFTER.some(w => after.startsWith(w)) || (DIGIT_RE.test(after[0]) && !DIGIT_RE.test(name[name.length - 1]))
+    if (opens && closes) return true
+  }
+  return false
+}
+
+/** Does the meeting's title say the まとまり's name, or the まとまり's name the meeting's title? */
+export function namesBundle(meetingTitle: string, bundleTitle: string): boolean {
+  const m = said(meetingTitle)
+  const b = said(bundleTitle)
+  return m.text.length >= 2 && b.text.length >= 2 && (saysPart(m, b.text) || saysPart(b, m.text))
+}
+
+const COMPANY_FORM_RE = /^(?:株式会社|有限会社|合同会社|株|有)|(?:株式会社|有限会社|合同会社|株|有)$/g
+
+/**
+ * Which of these companies the meeting's title says — as written, or without 「株式会社」 when what is left is telling
+ * enough. Of names inside one another (「NTT」 and 「NTT データ」, the title saying the longer), the longer alone.
+ */
+export function companiesNamed(meetingTitle: string, companies: Iterable<string>): ReadonlySet<string> {
+  const m = said(meetingTitle)
+  const found = new Map<string, string>()
+  for (const company of new Set(companies)) {
+    const full = said(company).text
+    const bare = full.replace(COMPANY_FORM_RE, '')
+    if ((full.length >= 3 && saysPart(m, full)) || (bare.length >= 3 && saysPart(m, bare))) found.set(company, bare)
+  }
+  const bares = [...found.values()]
+  return new Set([...found].filter(([, bare]) => !bares.some(other => other !== bare && other.includes(bare))).map(([company]) => company))
+}

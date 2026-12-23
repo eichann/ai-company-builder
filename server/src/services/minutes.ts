@@ -66,13 +66,14 @@ import type { RecordRow } from '../ports/records'
 import { checkFindings, FINDINGS_MAX, type FindingProblem, type MeetingFindingInput, type MinutesDocument } from '../../shared/core/meeting-findings'
 import type { Member } from './access'
 import { isMeetingPerson, meetingAttendeeIds } from './meeting-people'
+import { companiesNamed, namesBundle } from './meeting-names'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { onList, recordReader, type RecordReader } from './record-access'
 import type { ActorInput, RecordEngine, ServiceActor, ServiceRecordWriter } from './record-engine'
 import type { AfterActionListener } from './record-engine/types'
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { readableCandidates, RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
-import { autoMatchAllowed } from '../../shared/core/identity'
+import { autoMatchAllowed, isFreeMailDomain } from '../../shared/core/identity'
 import { autoMatchesIdentity, implementsInterface } from '../../shared/core/record-types'
 import type { Role } from '../../shared/core/roles'
 
@@ -283,20 +284,13 @@ function fieldsOf(records: CompanyData['records'], id: string): { state: string 
 const WITH_COMPANY = 4
 const NAMED = 2
 const CLIENT_NAMED = 1
-interface LikelyBundle { row: RecordRow; score: number; own: boolean }
+/** `against`: the meeting's 相手 is known, and this まとまり is with someone else. */
+interface LikelyBundle { row: RecordRow; score: number; own: boolean; against: boolean }
 /** How many likely ones the chooser shows first. */
 const LIKELY_MAX = 5
 
 /** Comparison form of a title: NFC, A–Z folded, no spaces or brackets. */
 const squash = (s: string) => foldAsciiCase(s.normalize('NFKC')).replace(/[\s()（）「」【】[\]・、。,.]+/g, '')
-const COMPANY_FORM_RE = /^(?:株式会社|有限会社|合同会社|株|有)|(?:株式会社|有限会社|合同会社|株|有)$/g
-
-/** Does a squashed title say this company's name — as written, or without 「株式会社」 when what is left is telling enough? */
-function namesCompany(said: string, name: string): boolean {
-  const full = squash(name)
-  const bare = full.replace(COMPANY_FORM_RE, '')
-  return (full.length >= 3 && said.includes(full)) || (bare.length >= 3 && said.includes(bare))
-}
 
 /** Why a Google call failed, as the member's refusal (never Google's message). */
 export function googleRefusal(err: GoogleReadFailed): Refusal {
@@ -413,10 +407,14 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     return out
   }
 
-  /** The kinds of まとまり suggested to the member: what they choose themselves may be any they read. */
+  /**
+   * The kinds of まとまり suggested to the member: what they choose themselves may be any they read. プロジェクト off
+   * (「使う機能」): the core's kind is no choice; a business plugin's kind still is.
+   */
   function suggestedKinds(handle: CompanyData, member: Member): Map<string, TypeDefinition> {
     const not = deps.typesNotSuggested?.(member)
-    return new Map([...typesImplementing(handle, 'bundle')].filter(([type]) => !not?.has(type)))
+    const projectsOn = deps.projectsOn?.(member.companyId) ?? true
+    return new Map([...typesImplementing(handle, 'bundle')].filter(([type]) => !not?.has(type) && (projectsOn || type !== CORE_BUNDLE_TYPE)))
   }
 
   /** Whether the member reads any record of these types: every page (the read check comes before any cap). */
@@ -434,7 +432,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
    * first — the one judgement behind the AI's candidates, 「『…』の会議ですか？」 and the top of the chooser. Mechanical:
    * the まとまり is with the outside participants' company (the meeting's 相手 by 名寄せ, or an attendee's domain), or the
    * meeting's title names it or its 相手. None of these → not here. Of equals, the member's own (its 責任者) first. A 相手
-   * the member does not read counts for nothing, nor does one of a type without the mark 「自動でまとめる」
+   * the member does not read counts for nothing, nor does a free-mail domain, nor one of a type without the mark 「自動でまとめる」
    * (`autoMatchAllowed`, the meeting being the marked side; design 2026-12-13 §9-5, identity.md "The mark"). A guess
    * only: nothing is linked by it.
    */
@@ -444,45 +442,53 @@ export function createMinutesService(deps: MinutesServiceDeps) {
     const old = new Set(handle.plugins.oldConnectionRecordIds())
     const counterparts = new Set([...typesImplementing(handle, 'actor')]
       .filter(([, def]) => autoMatchAllowed({ marked: true }, { marked: autoMatchesIdentity(def) })).map(([name]) => name))
-    /** The unfinished ones of these, each with the names of the 相手 it is with. */
+    const actors = new Set(typesImplementing(handle, 'actor').keys())
+    /** The unfinished ones of these, each with the 相手 it is with (as far as the member reads them). */
     const open = (ids: string[]) => {
-      const states = new Map(records.states(ids).map(s => [s.recordId, s.state]))
+      const states = new Map(records.states(ids).map(s => [s.recordId, s]))
+      const ownerOf = (id: string): unknown => { try { return (JSON.parse(states.get(id)?.fields ?? '{}') as Record<string, unknown>).owner } catch { return null } }
       const rows = records.byIds(ids).filter(r => {
         const def = bundles.get(r.type)
-        return !!def && r.removedAt === null && !old.has(r.id) && reader.record(r) && !def.final.includes(states.get(r.id) ?? def.initial ?? '')
+        return !!def && r.removedAt === null && !old.has(r.id) && reader.record(r) && !def.final.includes(states.get(r.id)?.state ?? def.initial ?? '')
       })
       const links = records.linksFrom(rows.map(r => r.id)).filter(l => l.targetId)
-      const names = new Map(records.byIds([...new Set(links.map(l => l.targetId as string))])
-        .filter(r => r.removedAt === null && counterparts.has(r.type) && reader.record(r)).map(r => [r.id, r.title]))
-      const clients = new Map<string, string[]>()
+      const live = new Map(records.byIds([...new Set(links.map(l => l.targetId as string))])
+        .filter(r => r.removedAt === null && actors.has(r.type) && reader.record(r)).map(r => [r.id, r]))
+      const clients = new Map<string, RecordRow[]>()
       for (const l of links) {
-        const name = names.get(l.targetId as string)
-        if (name) clients.set(l.sourceId, [...(clients.get(l.sourceId) ?? []), name])
+        const client = live.get(l.targetId as string)
+        if (client) clients.set(l.sourceId, [...(clients.get(l.sourceId) ?? []), client])
       }
-      return rows.map(row => ({ row, own: fieldsOf(records, row.id).fields.owner === member.userId, clients: clients.get(row.id) ?? [] }))
+      return rows.map(row => ({ row, own: ownerOf(row.id) === member.userId, clients: clients.get(row.id) ?? [] }))
     }
     // Read once, however many meetings are asked about.
     let all: ReturnType<typeof open> | null = null
     return (meeting, externalDomains = []) => {
       const companies = new Set<string>()
-      if (externalDomains.length > 0 && counterparts.size > 0) {
+      const domains = externalDomains.filter(d => !isFreeMailDomain(d))
+      if (domains.length > 0 && counterparts.size > 0) {
         // The first 200 the member reads (cut after the read check: records.md "No leaks"; Codex review 2026-12-14).
-        const found = readableCandidates(records, { types: [...counterparts], fields: [{ name: 'domain', values: externalDomains }] }, c => !old.has(c.id) && reader.record(c), 200).rows
+        const found = readableCandidates(records, { types: [...counterparts], fields: [{ name: 'domain', values: domains }] }, c => !old.has(c.id) && reader.record(c), 200).rows
         for (const c of found) companies.add(c.id)
       }
+      const known = new Set(companies)
       const met = records.linksFrom([meeting.id]).find(l => l.name === 'counterpart' && l.targetId)?.targetId
-      if (met && records.byIds([met]).some(r => r.removedAt === null && counterparts.has(r.type) && reader.record(r))) companies.add(met)
+      const metRow = met ? records.byIds([met]).find(r => r.removedAt === null && actors.has(r.type) && reader.record(r)) : undefined
+      if (metRow) {
+        known.add(metRow.id)
+        if (counterparts.has(metRow.type)) companies.add(metRow.id)
+      }
       const withCompany = new Set(companies.size > 0 ? records.linksTo([...companies]).map(l => l.sourceId) : [])
 
       all ??= open(readableCandidates(records, { types: [...bundles.keys()] }, r => !old.has(r.id) && reader.record(r), 2000).rows.map(r => r.id))
       const have = new Set(all.map(b => b.row.id))
-      const said = squash(meeting.title)
-      return [...all, ...open([...withCompany].filter(id => !have.has(id)))].map(({ row, own, clients }) => {
-        const title = squash(row.title)
-        const named = said.length >= 2 && title.length >= 2 && (said.includes(title) || title.includes(said))
-        const clientNamed = clients.some(name => namesCompany(said, name))
-        return { row, own, score: (withCompany.has(row.id) ? WITH_COMPANY : 0) + (named ? NAMED : 0) + (clientNamed ? CLIENT_NAMED : 0) }
-      }).filter(x => x.score > 0).sort((a, b) => b.score - a.score || Number(b.own) - Number(a.own))
+      const near = [...all, ...open([...withCompany].filter(id => !have.has(id)))]
+      const said = companiesNamed(meeting.title, near.flatMap(b => b.clients.filter(c => counterparts.has(c.type)).map(c => c.title)))
+      return near.map(({ row, own, clients }) => ({
+        row, own, against: known.size > 0 && clients.length > 0 && !clients.some(c => known.has(c.id)),
+        score: (withCompany.has(row.id) ? WITH_COMPANY : 0) + (namesBundle(meeting.title, row.title) ? NAMED : 0)
+          + (clients.some(c => counterparts.has(c.type) && said.has(c.title)) ? CLIENT_NAMED : 0),
+      })).filter(x => x.score > 0).sort((a, b) => Number(a.against) - Number(b.against) || b.score - a.score || Number(b.own) - Number(a.own))
     }
   }
 
@@ -561,11 +567,15 @@ export function createMinutesService(deps: MinutesServiceDeps) {
 
   /**
    * 「『…』の会議ですか？」 (owner 2026-11-02): the one likeliest まとまり (`likelyBundles`), or null when none or several
-   * are as likely. Never linked without the person's click.
+   * are as likely (the member's own among them is the guess, `others` saying there are more). One the title alone names
+   * is no guess while the meeting's 相手 is known to be someone else. Never linked without the person's click.
    */
-  function suggestedOf(likely: LikelyBundle[]): RecordRow | null {
+  function suggestedOf(bundles: Map<string, TypeDefinition>, likely: LikelyBundle[]): MeetingBundleQuestion['suggested'] {
     const [first, second] = likely
-    return first && (!second || first.score > second.score || (first.own && !second.own)) ? first.row : null
+    if (!first || first.against) return null
+    const tie = !!second && !second.against && second.score === first.score
+    if (tie && !(first.own && !second.own)) return null
+    return { ...bundleChoice(bundles, first.row), ...(tie ? { others: true as const } : {}) }
   }
 
   /**
@@ -1337,9 +1347,9 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       const externalDomains = event && domain
         ? [...new Set(event.attendees.filter(a => isExternalAddress(a.email, [domain])).map(a => emailDomain(a.email)))]
         : []
-      // The equally likeliest ones: with one, the AI's card is a yes or no.
+      // The equally likeliest ones: with one, the AI's card is a yes or no — so never one the known 相手 speaks against.
       const kinds = suggestedKinds(handle, member)
-      const likely = bundle ? [] : likelyBundles(handle, kinds, reader, member)(row, externalDomains)
+      const likely = bundle ? [] : likelyBundles(handle, kinds, reader, member)(row, externalDomains).filter(x => !x.against)
       const candidates = likely.filter(x => x.score === likely[0].score).map(x => bundleChoice(kinds, x.row))
       return ok({
         recordId: row.id,
@@ -1432,16 +1442,14 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       if (!featureOn(member.companyId)) return ok({ days: meetingBundleDaysOf(records.meetingBundleDays()), questions: [] })
       const days = meetingBundleDaysOf(records.meetingBundleDays())
       const reader = recordReader(member, handle.scopes.listWithRules())
-      // プロジェクト off (「使う機能」): the core's kind is no choice; a business plugin's kind still is.
-      const projectsOn = deps.projectsOn?.(member.companyId) ?? true
-      const bundleTypes = [...suggestedKinds(handle, member).keys()].filter(t => projectsOn || t !== CORE_BUNDLE_TYPE)
+      const kinds = suggestedKinds(handle, member)
+      const bundleTypes = [...kinds.keys()]
       if (bundleTypes.length === 0 || !readsAny(records, reader, bundleTypes)) return ok({ days, questions: [] })
       const since = new Date(deps.clock.nowMs() - days * 86_400_000).toISOString()
       const rows = records.candidates({
         types: [MEETING_TYPE], states: ['read'], fields: [{ name: 'assignee', values: [member.userId] }],
         finishedSince: { since, finals: [{ type: MEETING_TYPE, state: 'read' }] },
       }, MAX_BUNDLE_QUESTIONS).filter(r => reader.record(r))
-      const kinds = suggestedKinds(handle, member)
       const likely = likelyBundles(handle, kinds, reader, member)
       const questions: MeetingBundleQuestion[] = []
       for (const row of records.byIds(rows.map(r => r.id))) {
@@ -1456,11 +1464,10 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         if (!asks) continue
         const readAt = [...ledger].reverse().find(e => e.toState === 'read' && e.fromState !== 'read')?.at
         if (!readAt || readAt < since) continue
-        const suggested = suggestedOf(likely(row))
         questions.push({
           recordId: row.id, title: row.title, version: now.version,
           meetingAt: typeof now.fields.meeting_at === 'string' ? now.fields.meeting_at : null,
-          readAt, group: bundleGroup(handle, reader, row, now.fields), suggested: suggested && bundleChoice(kinds, suggested),
+          readAt, group: bundleGroup(handle, reader, row, now.fields), suggested: suggestedOf(kinds, likely(row)),
         })
       }
       questions.sort((a, b) => (b.readAt < a.readAt ? -1 : b.readAt > a.readAt ? 1 : 0))
@@ -1479,11 +1486,10 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       const reader = recordReader(member, handle.scopes.listWithRules())
       const kinds = suggestedKinds(handle, member)
       const likely = canChoose ? likelyBundles(handle, kinds, reader, member)(row) : []
-      const suggested = suggestedOf(likely)
       return ok({
         recordId: row.id, title: row.title, version: now.version, canChoose,
         noBundle: noBundleChosen(handle, row.id),
-        suggested: suggested && bundleChoice(kinds, suggested),
+        suggested: suggestedOf(kinds, likely),
         likely: likely.slice(0, LIKELY_MAX).map(x => bundleChoice(kinds, x.row)),
       })
     },
