@@ -24,6 +24,7 @@ import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
 import { TaskCard } from '../src/features/tasks/components/TaskCard'
+import { MeetingQuestion } from '../src/app/MeetingQuestion'
 import { coreTypeDefinitions } from '../../shared/core/core-types'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
 import type { AiRunView } from '../../shared/types/ai-runs'
@@ -68,7 +69,8 @@ const driveList = params.get('drive') === 'list'
 /** `&drive=wait`: ends the open chooser (the card's ［やめる］). */
 let stopPicking: (() => void) | undefined
 const conflict = params.get('conflict') === '1'
-// `?task=review`: 「議事録を確認する」 with its meeting's summary, two proposals (one put away) and decisions.
+// `?task=review`: 「議事録を確認する」 with its meeting's summary, two proposals (one put away) and decisions; `&ask=1`: its
+// meeting still asks which 案件 it belongs to.
 const reviewing = params.get('task') === 'review'
 // `?bundle=none`: no 案件 yet, in a department that makes 案件 (［案件につなぐ］［新しい案件にする］).
 const noBundle = params.get('bundle') === 'none'
@@ -203,6 +205,9 @@ const stampLink = (sessionId: string, id: string) => { linkTimes[`${sessionId}:$
 }
 
 installElectronAPI({
+  getMeetingBundleQuestion: async () => ({ success: true, title: 'A社 研修導入のお打ち合わせ', canChoose: params.get('ask') === '1', noBundle: false, suggested: { id: 'deal-0000aa', title: 'A社 研修導入' } }),
+  getViewers: async () => ({ success: true, answer: { records: { 'deal-0000aa': { kind: 'department', text: '営業部のみんな', count: 8 } }, files: {} } }),
+  linkMinutesBundle: async (_c, id, bundleId) => { show('acted', `meeting ${id}=${bundleId}`); return { success: true } },
   getTaskCard: async () => ({ success: true, card }),
   getMyJobOccurrences: async () => ({ success: true, supported: true, occurrences: SETWATCH && SETWATCH !== 'none' ? [{
     id: SET_OCC, jobId: 'job.' + '1'.repeat(32), name: '商談のあと', dueSlot: '2026-11-24T15:00', state: 'done' as const, outcomeCode: null, retry: null, unknownOperations: [], madeBefore: [],
@@ -333,7 +338,7 @@ function Preview() {
   return (
     <main className="min-h-screen bg-white text-gray-900 dark:bg-zinc-900 dark:text-zinc-100">
       <pre id="acted" className="text-[10px]" />
-      <TaskCard companyId="co-preview" rootPath="/Users/me/company" recordId={card.record.id} renderPrepared={r => (MANUAL ? <PreparedMailCard companyId="co-preview" messageId={r.id} /> : <div data-testid="prepared">用意したもの：{r.title}</div>)}
+      <TaskCard renderMeetingQuestion={id => <MeetingQuestion companyId="co-preview" meetingId={id} word="案件" onAnswered={() => {}} />} companyId="co-preview" rootPath="/Users/me/company" recordId={card.record.id} renderPrepared={r => (MANUAL ? <PreparedMailCard companyId="co-preview" messageId={r.id} /> : <div data-testid="prepared">用意したもの：{r.title}</div>)}
         renderSource={r => <div>元のメール：{r.title}</div>}
         shareFolders={MANUAL ? [{ folder: '営業部', name: '営業部' }] : [{ folder: '営業', name: '営業部' }, { folder: '経理', name: '経理部' }]}
         onConsult={(r, press) => show('acted', `consult ${r.id}${press === 'start' ? '' : ` ${press}`}`)}

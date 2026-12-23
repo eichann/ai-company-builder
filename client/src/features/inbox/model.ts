@@ -80,6 +80,8 @@ export interface InboxItem {
   stop?: true
   /** A meeting row: its own buttons are the minutes feature's (found by this id). */
   meetingId?: string
+  /** 「どの〇〇の会議か」 waits for an answer on the row (`MeetingNews.asks`). */
+  asks?: true
   /** A finished meeting's 「読み終わりました」: opening it or ［確認した］ marks it looked at on this PC (no notice holds it). */
   meetingNews?: true
   /** 「あと1日で読めなくなります」: a meeting still waiting to be read that the server drops tomorrow. */
@@ -244,6 +246,7 @@ function meetingRow(m: MeetingNews): InboxItem {
     source: '議事録', due: null, at: m.meetingAt, unreadNoticeIds: [], meetingId: m.id,
     action: { kind: 'openRecord', recordId: m.id, title: m.title }, actionLabel: '開く',
     ...(m.expiresSoon ? { expiresSoon: true as const } : {}),
+    ...(m.asks ? { asks: true as const } : {}),
   }
 }
 
@@ -461,7 +464,7 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
     const finished = m.stage === 'read' && !m.seen && (m.meetingAt === null || fresh(m.meetingAt))
     // An arrived one whose notice was read (or switched off, or from before the first day) stays in sight, uncounted:
     // it still waits for ［AI に読ませる］ (a failed reading says so on its line) and may run out.
-    row.section = unreadFresh || finished ? 'new' : m.stage === 'reading' || m.stage === 'ask' || m.stage === 'arrived' ? 'moving' : 'seen'
+    row.section = unreadFresh || finished ? 'new' : m.asks || m.stage === 'reading' || m.stage === 'ask' || m.stage === 'arrived' ? 'moving' : 'seen'
     if (finished) row.meetingNews = true
   }
 

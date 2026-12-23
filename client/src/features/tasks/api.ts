@@ -210,8 +210,9 @@ export async function getLikelyBundles(companyId: string, meetingId: string, rea
   return r?.success ? r.likely ?? [] : []
 }
 
-export function linkMeetingBundle(companyId: string, meetingId: string, bundleId: string, writes: MeetingBundleWrites = window.electronAPI) {
-  return writes.linkMinutesBundle(companyId, meetingId, bundleId)
+/** `onlyWhileUnlinked`: an answer to a question read earlier — never over a まとまり linked meanwhile. */
+export function linkMeetingBundle(companyId: string, meetingId: string, bundleId: string, opts?: { onlyWhileUnlinked: true }, writes: MeetingBundleWrites = window.electronAPI) {
+  return writes.linkMinutesBundle(companyId, meetingId, bundleId, opts)
 }
 
 /** 「まとまりはない（社内の会議など）」: the server closes the question for good (no AI turn). */

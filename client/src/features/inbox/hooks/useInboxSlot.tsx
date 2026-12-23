@@ -40,6 +40,8 @@ interface InboxSlotInput {
   onMeetingSeen?: (meetingId: string) => void
   /** Said above 新着 while there are meetings (the minutes feature's 「自動で読む」 suggestion). */
   meetingNote?: ReactNode
+  /** The question a meeting row carries, with its answers (`MeetingNews.asks`). */
+  meetingQuestion?: (meetingId: string) => ReactNode
   /** The company's 「使う機能」: 「知らせの設定」 lists no kind of a feature that is off. */
   features?: CompanyFeatures
   onOpenRecord: (recordId: string) => void
@@ -184,7 +186,7 @@ const NOTICE_FILTERS: readonly InboxFilter[] = ['new', 'seen']
  * has no notices (no place, no button, ⌘J declined: never an empty frame). The chosen chip lives here, so moving between
  * the places keeps it.
  */
-export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, features = DEFAULT_FEATURES, onOpenRecord, onOpenPluginScreen, onOpenTasks, onOpenJobs, renderApprovalCard, renderJobAccept, renderOkWaivers, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
+export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMeetingSeen, meetingNote, meetingQuestion, features = DEFAULT_FEATURES, onOpenRecord, onOpenPluginScreen, onOpenTasks, onOpenJobs, renderApprovalCard, renderJobAccept, renderOkWaivers, renderMailDraft, renderContactMessage, renderContactReply, browserPlans, newsSince, memberName, contactPorts, destinations, top, shownElsewhere, asNotices = false, decideCount, shows = showsEvery }: InboxSlotInput):
   InboxSlot | undefined {
   // Which of the inbox's places is on screen (none: another destination), and whether its list shows.
   const available = !!companyId && notices.available
@@ -431,7 +433,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
         turnNotListed={view.turnNotListed} unreadNotListed={view.unreadNotListed}
         more={{ left: drawn.left, onMore: () => setLimit(l => l + INBOX_PAGE) }}
         work={{ listKey: INBOX_WORK_KEY, order, currentKey: card?.rowKey ?? null }} notice={<WorkThroughNotice listKey={INBOX_WORK_KEY} />}
-        meetingButtons={meetingButtons} onOpen={item => work.show(item.key)} onSeen={item => { setError(null); seeRow(item) }} onButton={pressButton}
+        meetingButtons={meetingButtons} meetingQuestion={meetingQuestion} onOpen={item => work.show(item.key)} onSeen={item => { setError(null); seeRow(item) }} onButton={pressButton}
         onUndo={item => { void undo(item) }} undone={undone} onAllSeen={allSeen} meetingNote={meetingNote} error={error} status={status}
         empty={place === 'inbox' && !noticesOnly && !showsKindChips(kind, sections)}
         {...(noticesOnly ? { onShown: shownOnScreen, freshKeys: freshHere } : {})} />

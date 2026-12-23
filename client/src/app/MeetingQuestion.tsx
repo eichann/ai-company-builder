@@ -1,0 +1,28 @@
+// 「『…』の会議ですか？」 asked where the member looks first: under the meeting's row in 受け箱 and at the top of
+// 「議事録を確認する」. Composed here: the question is the minutes feature's, the field and its chooser the tasks feature's.
+import { useState } from 'react'
+import { linkMeetingBundle } from '../features/tasks/api'
+import { BundleField } from '../features/tasks/components/BundleField'
+import { useMeetingQuestion } from './useMeetingQuestion'
+
+export function MeetingQuestion({ companyId, meetingId, word, onAnswered }: {
+  companyId: string; meetingId: string; word: string
+  /** Linked to `title`, or null: 〇〇はない. */
+  onAnswered: (title: string | null) => void
+}) {
+  const [linked, setLinked] = useState<string | null>(null)
+  const done = (b: { title: string }) => { setLinked(b.title); onAnswered(b.title) }
+  const question = useMeetingQuestion({ companyId, meetingId, word, onLinked: done, onDeclined: () => onAnswered(null) })
+  if (linked !== null) return <p role="status" className="text-small text-success-text">「{linked}」につなぎました</p>
+  if (!question) return null
+  return (
+    <BundleField companyId={companyId} bundle={null} word={word} canSet busy={false} question={question}
+      onSet={async b => {
+        const r = await linkMeetingBundle(companyId, meetingId, b.id, { onlyWhileUnlinked: true })
+        if (!r.success) return r.error
+        done(b)
+        return null
+      }}
+      onRemove={async () => null} />
+  )
+}

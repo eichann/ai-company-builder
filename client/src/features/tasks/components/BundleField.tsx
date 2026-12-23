@@ -6,7 +6,7 @@ import { MagnifyingGlass, X } from '@phosphor-icons/react'
 import type { RecordViewSummary } from '../../../../shared/record-views'
 import type { BundleChoice } from '../../../../shared/tasks'
 import { runCommand } from '../../../shared/commands/commands'
-import { SMALL_BUTTON } from '../../../shared/ui/RecordPage'
+import { MAIN_BUTTON, SMALL_BUTTON } from '../../../shared/ui/RecordPage'
 import { ThingIcon } from '../../../shared/ui/ThingIcon'
 import { bundleSections, foundByNameHint } from '../bundleChoices'
 import { useBundleChoices, useBundleSearch } from '../hooks/useBundleChoices'
@@ -21,13 +21,15 @@ const NewBundleDialog = lazy(() => import('./NewBundleDialog').then(m => ({ defa
 /** A meeting's 「どの〇〇の会議ですか？」, asked in the field while none is linked. */
 export interface BundleQuestion {
   text: string
+  /** Said under it, before any press: what ［はい］ does beyond linking (who will see part of the meeting). */
+  note?: string
   /** ［はい］: the one the server suggests. null = done; else the reason in words. */
   yes?: () => Promise<string | null>
   /** The likely ones the server finds, shown first in the chooser. */
   likely?: BundleChoice[]
   /** The chooser's button, when it says something else than ［〇〇につなぐ］. */
   pick?: string
-  /** ［〇〇はない］. */
+  /** ［〇〇はない］: beside the buttons, or one step further, at the end of the chooser, where ［はい］ is offered. */
   none?: { label: string; press: () => Promise<string | null> }
 }
 
@@ -84,27 +86,29 @@ export function BundleField({ companyId, bundle, word, canSet, canRemove = true,
           : asked ? <span className="min-w-0">{asked.text}</span> : <span className="text-gray-400">なし</span>}
         {canSet && (
           <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
-            {asked?.yes && <button type="button" disabled={off} onClick={() => void press(asked.yes!)} className={SMALL_BUTTON}>はい</button>}
+            {asked?.yes && <button type="button" disabled={off} onClick={() => void press(asked.yes!)} className={MAIN_BUTTON}>はい</button>}
             <button type="button" disabled={off} onClick={() => setPicking(true)} className={SMALL_BUTTON}>{bundle ? '変える' : asked?.pick ?? `${name}につなぐ`}</button>
             {!bundle && newFrom && onCreate && <button type="button" disabled={off} onClick={openMaking} className={SMALL_BUTTON}>新しい{name}にする</button>}
-            {asked?.none && <button type="button" disabled={off} onClick={() => void press(asked.none!.press)} className={QUIET}>{asked.none.label}</button>}
+            {asked?.none && !asked.yes && <button type="button" disabled={off} onClick={() => void press(asked.none!.press)} className={QUIET}>{asked.none.label}</button>}
             {bundle && canRemove && <button type="button" disabled={off} onClick={() => void onRemove().then(setError)} className={QUIET}>外す</button>}
           </span>
         )}
       </div>
+      {asked?.note && <p className="mt-1 text-caption text-text-muted">{asked.note}</p>}
       {error && <p role="alert" className="mt-1 text-small text-red-600 dark:text-red-400">{error}</p>}
       {making && newFrom && onCreate && <Suspense fallback={null}><NewBundleDialog companyId={companyId} word={name} source={newFrom} {...(places ? { places, privateRights: rights } : {})} onCreate={onCreate} onPick={onSet} onClose={() => setMaking(false)} /></Suspense>}
-      {picking && <BundlePicker companyId={companyId} word={name} current={bundle?.id ?? null} likely={asked?.likely ?? NO_LIKELY} onClose={() => setPicking(false)} onChoose={onSet} />}
+      {picking && <BundlePicker companyId={companyId} word={name} current={bundle?.id ?? null} likely={asked?.likely ?? NO_LIKELY} onClose={() => setPicking(false)} onChoose={onSet} {...(asked?.yes && asked.none ? { none: asked.none } : {})} />}
     </div>
   )
 }
 
-function BundlePicker({ companyId, word, current, likely, onChoose, onClose }: {
+function BundlePicker({ companyId, word, current, likely, onChoose, none: noneOfThem, onClose }: {
   companyId: string
   word: string
   current: string | null
   likely: BundleChoice[]
   onChoose: (bundle: BundleChoice) => Promise<string | null>
+  none?: BundleQuestion['none']
   onClose: () => void
 }) {
   const choices = useBundleChoices(companyId)
@@ -115,9 +119,9 @@ function BundlePicker({ companyId, word, current, likely, onChoose, onClose }: {
   const sections = choices?.success ? bundleSections(choices.bundles, likely, q, search.bundles, word) : []
   const none = sections.every(s => s.bundles.length === 0)
   const hint = foundByNameHint(choices, q, sections[0]?.heading != null)
-  const choose = async (b: BundleChoice) => {
+  const press = async (run: () => Promise<string | null>) => {
     setBusy(true)
-    const failure = await onChoose(b)
+    const failure = await run()
     setBusy(false)
     if (failure) setError(failure)
     else onClose()
@@ -140,7 +144,7 @@ function BundlePicker({ companyId, word, current, likely, onChoose, onClose }: {
             ...(s.heading ? [<li key={s.heading} className="px-2 pb-0.5 pt-1.5 text-caption text-text-muted">{s.heading}</li>] : []),
             ...s.bundles.map(b => (
             <li key={b.id}>
-              <button type="button" disabled={busy || b.id === current} onClick={() => void choose(b)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-zinc-700">
+              <button type="button" disabled={busy || b.id === current} onClick={() => void press(() => onChoose(b))} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-zinc-700">
                 <ThingIcon kind="bundle" typeLabel={b.typeLabel} size={13} label="" />
                 <span className="min-w-0 flex-1 truncate text-small">{b.title}</span>
                 <span className="text-caption font-normal text-gray-400">{b.id === current ? 'いまのもの' : b.typeLabel}</span>
@@ -150,6 +154,12 @@ function BundlePicker({ companyId, word, current, likely, onChoose, onClose }: {
           ])}
           {hint && <li className="px-2 py-2 text-small text-text-muted">{hint}</li>}
         </ul>
+        {noneOfThem && (
+          <button type="button" disabled={busy} onClick={() => void press(noneOfThem.press)}
+            className="w-full border-t border-border px-3 py-1.5 text-left text-small text-text-muted hover:bg-surface-sunken disabled:opacity-disabled">
+            {noneOfThem.label}
+          </button>
+        )}
         {error && <p role="alert" className="border-t border-gray-100 px-3 py-1.5 text-small text-red-600 dark:border-zinc-700 dark:text-red-400">{error}</p>}
     </Dialog>
   )

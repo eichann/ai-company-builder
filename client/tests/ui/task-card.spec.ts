@@ -1252,3 +1252,15 @@ test('linked Drive files say what ACB could not read: 「中身を確かめ直�
   await expect(page.getByRole('menuitem', { name: /中身を確かめ直す/ })).toHaveCount(0)
   expectNoPageErrors(state)
 })
+
+test('「議事録を確認する」 asks which 案件 its meeting belongs to above the proposals, and one ［はい］ links it', async ({ page }) => {
+  const state = await openPreview(page, 'task-card', { task: 'review', ask: '1' })
+  const field = page.getByRole('group', { name: '『A社 研修導入』の会議ですか？' })
+  await expect(field).toContainText('が営業部のみんなに見えます。')
+  const above = (await field.boundingBox())!.y
+  expect(above).toBeLessThan((await page.getByRole('region', { name: 'AI のやることの案' }).boundingBox())!.y)
+  await field.getByRole('button', { name: 'はい' }).click()
+  await expect(page.locator('#acted')).toContainText('meeting meeting-0000mm=deal-0000aa')
+  await expect(page.getByText('「A社 研修導入」につなぎました')).toBeVisible()
+  expectNoPageErrors(state)
+})
