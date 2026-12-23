@@ -325,6 +325,12 @@ describe('a plugin write\'s ok_by, on an approval: the approver\'s own press is 
       rule('role:sales_manager')
       // The holder approves: their press is the OK, and it is sent.
       const a = await aiAsksAmount('1000000001', 1310000)
+      // The card says the rule in its own words (the approver's press is its OK), and keeps every change in sight;
+      // as an OK request it is never put into a batch approval (approval-batches.ts keyOf).
+      const card = await services.approvals.get({ companyId: CO, userId: 'ro-lead', role: 'member' }, a.id)
+      expect(card.ok, JSON.stringify(card)).toBe(true)
+      expect(card.value.approval.glance).toMatchObject({ reasons: ['金額には OK が要ります'], fold: false })
+      expect(card.value.approval.okRequest).toEqual({ says: ['金額には OK が要ります'] })
       expect((await approve('ro-lead', a)).status).toBe(200)
       expect(amountOf('1000000001')).toBe('1310000')
       // A rule naming someone the approver is not (the department's manager): the press is not that OK; nothing sent.
@@ -345,31 +351,55 @@ describe('a plugin write\'s ok_by, on an approval: the approver\'s own press is 
   })
 })
 
-describe('a department manager who does not read the deal\'s place gives no OK through a plugin write (owner decision 2026-12-13)', () => {
-  it('their own write is answered as a missing record, without the place, and nothing is sent', async () => {
+describe('a department manager\'s own plugin write is the dept_manager OK only where they read (owner decisions 2026-12-13, 2026-12-22)', () => {
+  it('a manager who reads writes with their OK; one who does not is answered as a missing record; an approver who does not read cannot approve', async () => {
     const { parseTypeFile } = await import('../../../shared/core/record-types')
     const row = db.prepare("SELECT version, definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json
     const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = ?").run(definition, CO, row.version)
     const text = readFileSync(join(shelfDir, 'sample-sales@0.1.0', 'types', 'deal.md'), 'utf8')
-      .replace('states: [open', 'rules:\n  first: { when: { amount: { gte: 1 } }, ok_by: dept_manager, say: 金額には OK が要ります }\nstates: [open')
+      .replace('states: [open', 'rules:\n  high_ok: { when: { confidence: a }, ok_by: dept_manager, say: 確度を A にするには部署の管理役の OK が要ります }\nstates: [open')
     const parsed = parseTypeFile('deal', text, { rules: true })
     if (!parsed.ok) throw new Error(parsed.errors.join())
+    const kakudo = (externalId: string) => fake.deal(externalId)!.properties.juchu_kakudo
+    const updateConfidence = (user: string, externalId: string) => {
+      const id = recordOf(externalId)
+      return call({ user, method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/records/${id}/operations/update_deal`, body: { expectedVersion: versionOf(id), fields: { confidence: 'a' }, note: '確度を上げる' } })
+    }
     // A manager of 営業部 who is not among the readers of its read-restricted folder.
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-ro-blind', 'ro-blind', CO, 'member', ts(), ts())
     db.prepare('INSERT INTO department_managers (company_id, department_id, user_id, created_at) VALUES (?, ?, ?, ?)').run(CO, 'ro-d-sales', 'ro-blind', ts())
     try {
       store(JSON.stringify({ ...JSON.parse(row.definition), rules: parsed.definition.rules }))
-      const id = recordOf('1000000003')
-      const before = fake.deal('1000000003')!.properties.amount
-      const own = await call({
-        user: 'ro-blind', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/records/${id}/operations/update_deal`,
-        body: { expectedVersion: versionOf(id), fields: { amount: 1350000 } },
-      })
-      expect(own.status).toBe(404)
-      expect(JSON.stringify(own.body)).not.toContain('営業部')
-      expect(fake.deal('1000000003')!.properties.amount).toBe(before)
+      // The manager who reads 営業部: their own write is the rule's OK, and it goes.
+      const read = await updateConfidence('ro-boss', '1000000006')
+      expect(read.status, JSON.stringify(read.body)).toBe(200)
+      expect(kakudo('1000000006')).toBe('high')
+      // The manager who does not: a missing record (the place is not named), nothing sent.
+      const before = kakudo('1000000005')
+      const blind = await updateConfidence('ro-blind', '1000000005')
+      expect(blind.status).toBe(404)
+      expect(JSON.stringify(blind.body)).not.toContain('営業部')
+      expect(kakudo('1000000005')).toBe(before)
+      // An admin demoted after pressing (the member read at the press still says admin): their write is no longer the OK.
+      db.prepare("UPDATE memberships SET role = 'member' WHERE id = 'm-ro-admin'").run()
+      try {
+        const deal10 = recordOf('1000000010')
+        const kept = kakudo('1000000010')
+        const demoted = await services.pluginOperations.run({ companyId: CO, userId: 'ro-admin', role: 'admin' }, { kind: 'human' }, 'sample-sales', deal10, 'update_deal',
+          { expectedVersion: versionOf(deal10), fields: { confidence: 'a' }, note: '確度を上げる' })
+        expect(demoted).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+        expect(kakudo('1000000010')).toBe(kept)
+      } finally {
+        db.prepare("UPDATE memberships SET role = 'admin' WHERE id = 'm-ro-admin'").run()
+      }
+      // An approver who does not read the deal's place (the role's only holder): cannot approve; nothing sent.
+      expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-blind'] } })).status).toBe(200)
+      const a = await aiAsksAmount('1000000004', 1810000)
+      expect((await approve('ro-blind', a)).status).toBe(404)
+      expect(fake.deal('1000000004')!.properties.amount).not.toBe('1810000')
     } finally {
       store(row.definition)
+      expect((await call({ user: 'ro-owner', method: 'PUT', path: `${P}/sales_manager`, body: { userIds: ['ro-lead'] } })).status).toBe(200)
       db.prepare('DELETE FROM department_managers WHERE company_id = ? AND user_id = ?').run(CO, 'ro-blind')
       db.prepare('DELETE FROM memberships WHERE id = ?').run('m-ro-blind')
     }

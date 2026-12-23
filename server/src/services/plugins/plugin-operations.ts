@@ -69,7 +69,7 @@ import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
 import { createOperationApprovals } from './plugin-operation-approvals'
 import { createOperationSimilar } from './plugin-operation-similar'
-import { createOperationChecks, createPolicy, fieldsAuto } from '../plugin-operation-checks'
+import { createOperationChecks, createPolicy, fieldsAuto, placeOf } from '../plugin-operation-checks'
 import {
   approvalRequired, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,
@@ -211,9 +211,17 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         if (same(translated.properties, previous)) {
           return ok({ operation: null, record: { id: recordId, version: valuesOf(member.companyId, recordId).version } })
         }
+        // The writer's own OK (`ok_by`), asked again each time (here and right before it leaves): only while they still
+        // have the role they pressed with (an owner / admin demoted meanwhile is no longer every rule's OK), and at the
+        // record's place as it is now.
+        const authorNow = () => {
+          if (deps.roleOf(member.companyId, member.userId) !== member.role) return undefined
+          const now = checks.readable(member, recordId)
+          return now ? { member, actor, place: placeOf(now) } : undefined
+        }
         const unmet = () => checks.unmetRules(member.companyId, plugin, {
           object: op.object, recordId, asked, written: translated.properties, by: actor, gives: f => effectiveFieldPolicy(plugin, plugin.mapping, operation, f) !== 'off',
-          author: { member, actor, place },
+          author: authorNow(),
         })
         const refused = unmet()
         if (refused) return refused

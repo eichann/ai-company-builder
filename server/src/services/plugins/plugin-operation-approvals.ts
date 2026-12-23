@@ -317,7 +317,11 @@ export function createOperationApprovals(
         const written = Object.fromEntries(payload.changes.map(c => [c.property, c.rawAfter]))
         const asked = Object.fromEntries(payload.changes.map(c => [c.field, c.after])) as Record<string, AcbValue>
         // Judged again with the record as it is now: nothing sent, and the request stays pending until the fields are there.
-        const unmet = () => checks.unmetRules(companyId, plugin, { object: link.object, recordId, asked, written, by: { kind: 'human' }, author: approverWrites(place) })
+        // The approver's own OK at the record's place as it is now (read again each time it is asked).
+        const unmet = () => {
+          const now = checks.readable(member, recordId)
+          return checks.unmetRules(companyId, plugin, { object: link.object, recordId, asked, written, by: { kind: 'human' }, author: now ? approverWrites(placeOf(now)) : undefined })
+        }
         const refused = unmet()
         if (refused) return refused
         const row0 = records.newRow(member, actor, plugin, {

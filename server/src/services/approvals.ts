@@ -74,7 +74,7 @@ import { implementsInterface } from '../../shared/core/record-types'
 import type { Role } from '../../shared/core/roles'
 import { storedWriteOutcome } from '../../shared/core/send-outcome'
 import { canonicalJson } from '../../shared/core/fixed-content'
-import { RULE_NOT_MET } from '../../shared/core/type-rules'
+import { RULE_NOT_MET, okNeededBy } from '../../shared/core/type-rules'
 import { approvalGlance, isLinkChange, isStateChange } from '../../shared/core/approval-glance'
 import { RECORD_TITLE_CHANGE } from '../../shared/core/record-ledger'
 
@@ -532,7 +532,13 @@ export function createApprovalService(deps: ApprovalDeps) {
       requests = similarRequests(viewer, a, payload)
     }
     const pending = a.state === 'pending'
+    // The OK this request's write also needs (`ok_by`; the approver's own press gives it, owner decision 2026-12-22):
+    // the rules' words on the card, and the request kept out of a batch approval (approval-batches.ts `keyOf`). Read
+    // with the rules as they are now, while pending and while the viewer reads the record; a rule written otherwise
+    // between opening the card and pressing is not caught here (the stored rules come with their own change).
+    const okSays = pending && def?.rules && (!payload.record || readsNow(viewer, handle, payload.record.id)) ? okSaysOf(handle, def, plugin, payload) : []
     return {
+      ...(okSays.length > 0 ? { okRequest: { says: okSays }, glance: { reasons: okSays, rulesChanged: false, steady: [], fold: false } } : {}),
       id: a.row.id, state: a.state, recordVersion: a.version, pluginId: payload.plugin.id, operation: payload.operation,
       operationLabel: plugin?.manifest.operations[payload.operation]?.label ?? payload.operation,
       systemLabel: plugin?.manifest.label ?? payload.plugin.id,
@@ -616,6 +622,22 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
 
   /** A record's server values now (its state row), or none when it cannot be read. */
+  /** The words of each `ok_by` rule a plugin request's write needs, by the rules now (each once, in the type's order). */
+  function okSaysOf(handle: CompanyData, def: TypeDefinition, plugin: ActivePlugin | null, payload: PluginApprovalPayload): string[] {
+    let before: Record<string, LedgerValue> | null = null
+    let after: Record<string, LedgerValue>
+    if (payload.record) {
+      before = recordValues(handle, payload.record.id)
+      after = { ...before, ...Object.fromEntries(payload.changes.map(c => [c.field, c.after])) }
+    } else if (payload.create && plugin) {
+      after = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, payload.object, payload.create.properties).values as Record<string, LedgerValue>
+    } else {
+      return []
+    }
+    const says = okNeededBy(def, before, after).map(o => def.rules?.[o.rule]?.say).filter((x): x is string => typeof x === 'string')
+    return [...new Set(says)]
+  }
+
   function recordValues(handle: CompanyData, recordId: string): Record<string, LedgerValue> {
     const s = handle.records.states([recordId])[0]
     try { return s ? JSON.parse(s.fields) as Record<string, LedgerValue> : {} } catch { return {} }

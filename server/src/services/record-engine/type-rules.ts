@@ -60,21 +60,28 @@ function uniqueRefusal(records: RecordRepository, w: RuledWrite): ReturnType<typ
   return conflict(clash.say, DUPLICATE_RECORD, { key: clash.key, fields: clash.fields, ...(w.readable?.(clash.holder) ? { existing: clash.holder } : {}) })
 }
 
+/** Whether `userId` holds `role` in the company's assignment of the plugin that owns `type` (no record: a create). */
+export type WriterHoldsInCompany = (companyId: string, type: string, role: string, userId: string) => boolean
+
 /**
  * Whether the one writing is who `ok_by` names, so that their own write is their OK (owner decision B: the person, never
  * their AI, nor a business plugin's screen): a person acting as themselves on ACB's own screen (not as an absent member's delegate), an owner / admin for any, a manager of
  * the record's department for `dept_manager`, a holder of the role on this record for `role:<name>` (a record not made
- * yet: none).
+ * yet: a holder in the company's assignment, when the caller says who that is).
  */
-export function writerOk(ctx: { deps: Pick<EngineContext['deps'], 'managedFolders'>; roles(): Pick<RoleHolders, 'holdsOnRecord'> | null }, member: { companyId: string; userId: string; role: string }, actor: { kind: string; via?: unknown }, onBehalfOf: string | null,
+export function writerOk(ctx: { deps: Pick<EngineContext['deps'], 'managedFolders'>; roles(): (Pick<RoleHolders, 'holdsOnRecord'> & { holdsInCompany?: WriterHoldsInCompany }) | null }, member: { companyId: string; userId: string; role: string }, actor: { kind: string; via?: unknown }, onBehalfOf: string | null,
   row: { type: string; id: string | null; place: string }): (by: string) => boolean {
   return by => {
     // Pressed on ACB's own screen only: a business plugin's screen (`via`) may write without a press of theirs.
     if (actor.kind !== 'human' || (actor.via !== undefined && actor.via !== null) || onBehalfOf !== null) return false
     if (FULL_ACCESS_ROLES.has(member.role)) return true
     if (by === 'dept_manager') return ctx.deps.managedFolders(member.companyId, member.userId).some(f => isSameOrAncestorPath(f, row.place))
-    if (!by.startsWith('role:') || row.id === null) return false
-    return ctx.roles()?.holdsOnRecord(member.companyId, row.type, row.id, by.slice('role:'.length), member.userId) === true
+    if (!by.startsWith('role:')) return false
+    const role = by.slice('role:'.length)
+    // A record not made yet (a plugin's create): a holder of the role in the company's own assignment, when the caller
+    // can say (a plugin write); ACB's own creates cannot, and stay without.
+    if (row.id === null) return ctx.roles()?.holdsInCompany?.(member.companyId, row.type, role, member.userId) === true
+    return ctx.roles()?.holdsOnRecord(member.companyId, row.type, row.id, role, member.userId) === true
   }
 }
 

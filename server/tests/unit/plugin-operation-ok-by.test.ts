@@ -20,7 +20,8 @@ function world() {
     writer: { unmetRules: (_c: string, w: Handed) => { asked.push({ roleLabel: w.roleLabel, writerOks: w.writerOks ?? (w.author && authorOks(w.type, w.recordId, w.author)) }); return null } },
   } as never)
   // u-delegate stands in for the absent manager: holds the role for the operation's `who`, never for the manager's own OK.
-  checks.useRoles((_c, pluginId, recordId, role, userId, direct) => pluginId === 'p' && recordId === 'deal-1' && role === 'sales_manager'
+  // The company's own assignment (no record: a create) names u-manager too.
+  checks.useRoles((_c, pluginId, recordId, role, userId, direct) => pluginId === 'p' && (recordId === 'deal-1' || recordId === null) && role === 'sales_manager'
     && (userId === 'u-manager' || (userId === 'u-delegate' && direct !== true)))
   const plugin = {
     pluginId: 'p',
@@ -28,9 +29,9 @@ function world() {
     mapping: { objects: { deal: { fields: {} } }, people: {} },
     types: { deal: { fields: {} } },
   } as unknown as ActivePlugin
-  const write = (member: Member, actor: { kind: 'human' | 'ai'; via?: { plugin: string; version: string } }) => {
+  const write = (member: Member, actor: { kind: 'human' | 'ai'; via?: { plugin: string; version: string } }, recordId: string | null = 'deal-1') => {
     asked.length = 0
-    checks.unmetRules('co', plugin, { object: 'deal', recordId: 'deal-1', asked: {}, written: {}, by: actor, author: { member, actor, place: '営業部' } })
+    checks.unmetRules('co', plugin, { object: 'deal', recordId, asked: {}, written: {}, by: actor, author: { member, actor, place: '営業部' } })
     return asked[0]
   }
   return { write }
@@ -52,5 +53,13 @@ describe('プラグインの操作も、ok_by に名指しされた人が自分�
   it('断りでは、OK が要る役割をプラグインの付けた名前で言う', () => {
     const { write } = world()
     expect(write(as('u-other'), { kind: 'human' }).roleLabel?.('sales_manager')).toBe('営業の責任者')
+  })
+
+  it('作る時（記録がまだない）は、会社の割り当てでその役割を持つ人が書けば OK。代理・ほかの人・AI は OK にならない', () => {
+    const { write } = world()
+    expect(write(as('u-manager'), { kind: 'human' }, null).writerOks?.('role:sales_manager')).toBe(true)
+    expect(write(as('u-delegate'), { kind: 'human' }, null).writerOks?.('role:sales_manager')).toBe(false)
+    expect(write(as('u-other'), { kind: 'human' }, null).writerOks?.('role:sales_manager')).toBe(false)
+    expect(write(as('u-manager'), { kind: 'ai' }, null).writerOks?.('role:sales_manager')).toBe(false)
   })
 })

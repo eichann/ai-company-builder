@@ -7,7 +7,7 @@ import { interfaceLinkMisses } from './links'
 import type { RecordEngineDeps } from './types'
 import { checkValue } from '../../../shared/core/record-values'
 import type { TypeDefinition } from '../../../shared/core/record-types'
-import { rulesRefusal, writerOk, type RuledWrite } from './type-rules'
+import { rulesRefusal, writerOk, type RuledWrite, type WriterHoldsInCompany } from './type-rules'
 import type { RoleHolders } from './types'
 import { meetingMaterial, type EvidenceActor } from './evidence'
 
@@ -21,11 +21,13 @@ export interface WriteAuthor {
   place: string
   managedFolders(companyId: string, userId: string): string[]
   holdsOnRecord: RoleHolders['holdsOnRecord']
+  /** A create (no record yet): whether they hold the role in the company's assignment. */
+  holdsInCompany?: WriterHoldsInCompany
 }
 
 /** Whether `author`'s own write is the OK `ok_by` asks, by the engine's one rule (`writerOk`). */
 export function authorOks(type: string, recordId: string | null, author: WriteAuthor): (by: string) => boolean {
-  return writerOk({ deps: { managedFolders: author.managedFolders }, roles: () => ({ holdsOnRecord: author.holdsOnRecord }) },
+  return writerOk({ deps: { managedFolders: author.managedFolders }, roles: () => ({ holdsOnRecord: author.holdsOnRecord, holdsInCompany: author.holdsInCompany }) },
     author.member, author.actor, null, { type, id: recordId, place: author.place })
 }
 
@@ -111,7 +113,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
      * asked before it is sent, since `apply` copies what the outside took and never refuses it. Judged on what `apply`
      * would keep of `fields`: a value it would leave out does not count as given.
      */
-    unmetRules(companyId: string, w: Omit<RuledWrite, 'before' | 'after'> & { recordId: string | null; fields: Record<string, LedgerValue>; author?: WriteAuthor }) {
+    unmetRules(companyId: string, w: Omit<RuledWrite, 'before' | 'after' | 'waiverFor'> & { recordId: string | null; fields: Record<string, LedgerValue>; author?: WriteAuthor }) {
       const records = deps.companyData.forCompany(companyId).records
       const def = currentTypes(records).get(w.type)?.definition
       if (!def?.rules && !def?.unique) return null

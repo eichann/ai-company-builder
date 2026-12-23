@@ -426,6 +426,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const author = w.okAtApproval || w.author === undefined ? undefined : {
       ...w.author, managedFolders: deps.managedFolders,
       holdsOnRecord: (c: string, _type: string, recordId: string, role: string, userId: string) => roleHolds?.(c, plugin.pluginId, recordId, role, userId, true) === true,
+      holdsInCompany: (c: string, _type: string, role: string, userId: string) => roleHolds?.(c, plugin.pluginId, null, role, userId, true) === true,
     }
     const judge = (fields: Record<string, AcbValue>) => deps.writer.unmetRules(companyId, {
       type, recordId: w.recordId, fields: fields as Record<string, LedgerValue>, by: w.by, gives: w.gives ?? (() => false), roleLabel, writerOks, author,
