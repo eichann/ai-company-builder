@@ -20,8 +20,8 @@ import type { BridgeLogEntry } from '../src/fake-bridge'
 import { MARKS_SHAPE, readMarkInput, type ScreenMark } from '../src/contract'
 export { strayEmptyValues } from '../src/screen-text'
 
-/** Codes that mean the screen called the bridge wrongly (never a business answer like NOT_ALLOWED). */
-export const CONTRACT_CODES = new Set(['PLUGIN_BRIDGE_REFUSED', 'UNKNOWN_OP', 'BAD_REQUEST'])
+/** Codes that mean the screen called the bridge wrongly, `BUSY` for far too many calls at once (never a business answer like NOT_ALLOWED). */
+export const CONTRACT_CODES = new Set(['PLUGIN_BRIDGE_REFUSED', 'UNKNOWN_OP', 'BAD_REQUEST', 'BUSY'])
 
 export interface Kit {
   server: PreviewServer

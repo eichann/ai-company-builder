@@ -469,6 +469,10 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.deepEqual((r.date as { result: { typed?: unknown } }).result.typed, { result: 'value-same' })
   assert.deepEqual(r.dateValue, ['2027-01-20', '2027-01-20'])
   assert.deepEqual(r.dateParts, ['value-same', 'value-same', 'value-same'])
+  // Long text with line breaks: whole in a text area; a one-line field says the line breaks were dropped.
+  assert.deepEqual(r.longArea, { typed: 'value-same', same: true })
+  assert.equal(r.longLine, 'line-breaks-dropped')
+  assert.deepEqual(r.longEditable, { typed: 'value-same', text: '一行目\n二行目\n三行目' })
   // A tick box the page draws itself (aria-checked): seen as not ticked, and ticked after the press.
   assert.equal(r.tickBefore, false)
   assert.deepEqual((r.tickResult as { state?: unknown }).state, { role: 'checkbox', on: true })
@@ -629,7 +633,7 @@ for (const toolset of BROWSER_OPERATOR_TOOLSETS) test(`the completion regression
   assert.equal(r.cardState, 'all_ok')
   // The work had the person's words, the sealed steps and the approved plan — and not the consultation AI's request.
   for (const m of r.workMaterials as Array<{ person: unknown; steps: unknown; plan: unknown; request: unknown }>) {
-    assert.deepEqual(m.person, { said: ['元の行は変えない'], values: [{ label: '名前', value: '【冬の回】' }, { label: '日付', value: '2026-12-03' }] })
+    assert.deepEqual(m.person, { said: ['元の行は変えない'], values: [{ number: 1, label: '名前', value: '【冬の回】' }, { number: 2, label: '日付', value: '2026-12-03' }] })
     assert.match(String(m.steps), /B設定/)
     assert.deepEqual(m.plan, { summary: '秋の回をコピーして登録します', affects: 'なし', values: [{ label: 'コピー元', value: '秋の回' }] })
     assert.equal(m.request, null)

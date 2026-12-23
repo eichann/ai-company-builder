@@ -45,6 +45,10 @@ const PAGE = 100
 const MAX_CONTACTS = 20
 /** A row skipped because a record with the same values in one of its type's `unique` keys is already here (a report's fixed word). */
 export const DUPLICATE_SKIPPED = '同じ物がもうある記録'
+/** An associated object (a deal's customer) that could not be read and is not in ACB yet: not linked, counted. */
+export const LINK_NOT_READ = '読めなかったつながりの相手'
+/** A row whose object could not be read whole (its get failed or answered another object): not applied, counted. */
+export const NOT_READ_WHOLE = '読み直せなかった物'
 
 export interface PluginImportDeps {
   companyData: CompanyDataSource
@@ -209,8 +213,9 @@ export function createPluginImportService(deps: PluginImportDeps) {
   /** Records for the associated objects of `item` (their own get, mapped like any object), by link name. */
   async function linkedRecords(
     companyId: string, plugin: ActivePlugin, accountId: string, object: string, associations: Record<string, string[]>,
-    precheck: Precheck, cache: Map<string, string | null>,
+    precheck: Precheck, cache: Map<string, string | null>, report: ImportObjectReport | null = null,
   ): Promise<Record<string, string[]>> {
+    const repo = companyData.forCompany(companyId).plugins
     const type = plugin.types[plugin.manifest.objects[object].recordType as string]
     const out: Record<string, string[]> = {}
     for (const [linkName, rule] of Object.entries(plugin.mapping.objects[object]?.links ?? {})) {
@@ -226,8 +231,15 @@ export function createPluginImportService(deps: PluginImportDeps) {
         if (!cache.has(key)) {
           const r = await connector.call(companyId, plugin, { endpoint: 'get', object: targetObject, id: externalId, query: wire.getQuery({ properties: propertiesOf(plugin, targetObject) }) }, precheck)
           const item = r.ok ? objectOf(r.body) : null
-          // Written only while the run may still write, asked after the answer's await (`stillWrites`).
-          cache.set(key, item && stillWrites(precheck) === null ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null)?.recordId ?? null : null)
+          // Written only while the run may still write, asked after the answer's await (`stillWrites`), and only as the
+          // object asked for: another one's answer (merged into it) would link this record to that one.
+          const applied = item && item.id === externalId && stillWrites(precheck) === null ? applyOne(companyId, plugin, accountId, targetObject, item, {}, null)?.recordId ?? null : null
+          // Not read now (refused, busy, another object answered): the record already brought in for that outside object
+          // stays linked — replacing the links must not drop it. None yet: not linked, counted.
+          const known = applied === null ? repo.link(plugin.connectionId, accountId, targetObject, externalId) : null
+          const kept = known && known.pluginId === plugin.pluginId ? known.recordId : null
+          if (applied === null && kept === null && report) report.problems[LINK_NOT_READ] = (report.problems[LINK_NOT_READ] ?? 0) + 1
+          cache.set(key, applied ?? kept)
         }
         const recordId = cache.get(key)
         if (recordId) ids.push(recordId)
@@ -267,6 +279,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
         if (!item || !EXTERNAL_ID_RE.test(item.id)) { report.problems['取り込めない形の答え'] = (report.problems['取り込めない形の答え'] ?? 0) + 1; continue }
         report.seen++
         let links: Record<string, string[]> = {}
+        let read = item
         if (hasLinks) {
           // Associations come with a get of the object (search answers carry none).
           const got = await connector.call(companyId, plugin, {
@@ -275,13 +288,18 @@ export function createPluginImportService(deps: PluginImportDeps) {
           }, precheck)
           const full = got.ok ? objectOf(got.body) : null
           if (!got.ok && got.kind === 'not-sent') return { report, stop: { status: 'stopped', reason: got.reason } }
-          if (full) links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache)
+          // Not read whole (a failure, or another object answered): not applied — with no links it would drop the record's
+          // links, and the search's values are of another moment than the links.
+          if (!full || full.id !== item.id) { report.problems[NOT_READ_WHOLE] = (report.problems[NOT_READ_WHOLE] ?? 0) + 1; continue }
+          links = await linkedRecords(companyId, plugin, accountId, object, full.associations, precheck, cache, report)
+          // The values and the links of one moment: the get's.
+          read = full
         }
         // The page was awaited (and each object's get): the run's right asked again before anything of it is written —
         // the person demoted, the plugin turned off or its connection renewed meanwhile → the run stops, nothing applied.
         const stop = stillWrites(precheck)
         if (stop) return { report, stop: { status: 'stopped', reason: stop } }
-        const done = applyOne(companyId, plugin, accountId, object, item, links, report)
+        const done = applyOne(companyId, plugin, accountId, object, read, links, report)
         if (!done) { report.problems['反映できませんでした'] = (report.problems['反映できませんでした'] ?? 0) + 1; continue }
         if (done.created) report.created++
         else if (done.changed) report.updated++
@@ -389,6 +407,10 @@ export function createPluginImportService(deps: PluginImportDeps) {
       if (!readsNow()) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const item = r.ok ? objectOf(r.body) : null
       if (!item) return refuse('unavailable', words.unreadable, { code: 'OUTSIDE_UNAVAILABLE', reason: r.ok ? 'unreadable-answer' : r.reason })
+      // The outside system answered another object than this record's (merged into it there, or a wrong answer): nothing
+      // of it is brought in here — `applyOne` goes by the answer's id, so it would write that object's record (or make a
+      // new one) and answer success for this one. As every read before a write (plugin-operation-sending.ts `readOutside`).
+      if (item.id !== link.externalId) return refuse('unavailable', words.unreadable, { code: 'OUTSIDE_UNAVAILABLE', reason: 'other-object' })
       if (stillWrites(check)) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       const applied = applyOne(member.companyId, plugin, account.accountId, link.object, item, {}, null)
       if (!applied) return refuse('conflict', '記録に反映できませんでした', { code: 'NOT_APPLIED' })
@@ -431,11 +453,15 @@ export function createPluginImportService(deps: PluginImportDeps) {
       const deal = await connector.call(member.companyId, plugin, { endpoint: 'get', object: link.object, id: link.externalId, query: wire.getQuery({ properties: wire.idOnly, associations: wire.contacts.association }) }, check)
       const item = deal.ok ? objectOf(deal.body) : null
       if (!item) return { ok: false, reason: deal.ok ? 'unreadable-answer' : deal.reason }
+      // Only the answer about this record's object (a merged one answers another): its contacts are offered as checked
+      // recipients, so another deal's never are. The same for each contact.
+      if (item.id !== link.externalId) return { ok: false, reason: 'other-object' }
       const contacts: Array<{ externalId: string; email: string | null; name: string | null }> = []
       for (const externalId of (item.associations[wire.contacts.association] ?? []).slice(0, MAX_CONTACTS)) {
         const r = await connector.call(member.companyId, plugin, { endpoint: 'get', object: CONTACT_OBJECT, id: externalId, query: wire.getQuery({ properties: [...wire.contacts.properties] }) }, check)
         const c = r.ok ? objectOf(r.body) : null
         if (!c) return { ok: false, reason: r.ok ? 'unreadable-answer' : r.reason }
+        if (c.id !== externalId) return { ok: false, reason: 'other-object' }
         contacts.push({ externalId, ...wire.contactOf(c.properties) })
       }
       // Read from the outside system for a reader of before: handed out only while the record is still theirs to read.

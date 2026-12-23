@@ -75,7 +75,7 @@ export const FRAME_HELPER = `(() => {
   // page, so the export's trial refuses a demo that shows what ACB cannot do (design 2-2).
   let acbNow
   Object.defineProperty(window, 'acb', { configurable: true, get: () => acbNow, set: v => {
-    if (v && typeof v.call === 'function') { const call = v.call.bind(v); v.call = (op, args) => call(op, args).then(a => { if (a && a.ok === false && a.error && a.error.code === 'UNKNOWN_OP') say({ kind: 'unknown-op', op: String(op) }); return a }) }
+    if (v && typeof v.call === 'function') { const call = v.call.bind(v); v.call = (op, args) => call(op, args).then(a => { if (a && a.ok === false && a.error && a.error.code === 'UNKNOWN_OP') say({ kind: 'unknown-op', op: String(op) }); if (a && a.ok === false && a.error && a.error.code === 'BUSY' && op !== 'consult.open') say({ kind: 'busy' }); return a }) }
     acbNow = v
   } })
   const norm = s => (s || '').replace(/\\s+/g, ' ').trim()

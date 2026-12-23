@@ -116,7 +116,20 @@ export interface MailAttachment {
   size: number
   /** Lower-case hex sha256 of the bytes. */
   sha256: string
+  /** Said to the sender only: not part of the fixed content (`mailContentCanonical`), so it changes no hash. */
+  origin?: AttachmentOrigin
 }
+
+/**
+ * Where the sender's app took a file from, when its card must say so: `private` — a folder only some members read;
+ * `unknown` — the app could not tell. Absent: neither (or an app from before the mark). Never a folder's name.
+ */
+export const ATTACHMENT_ORIGINS = ['private', 'unknown'] as const
+export type AttachmentOrigin = typeof ATTACHMENT_ORIGINS[number]
+export const isAttachmentOrigin = (v: unknown): v is AttachmentOrigin => (ATTACHMENT_ORIGINS as readonly unknown[]).includes(v)
+/** What two takings of the same bytes say together: the more careful of the two. */
+export const carefulOrigin = (a: AttachmentOrigin | undefined, b: AttachmentOrigin | undefined): AttachmentOrigin | undefined =>
+  a === 'private' || b === 'private' ? 'private' : a ?? b
 
 /** PDFs only (owner decision §14-1): what a company Skill writes and a customer can open. */
 export const ATTACHMENT_LIMITS = {

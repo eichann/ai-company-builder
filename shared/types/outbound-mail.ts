@@ -54,7 +54,7 @@
  * The view's `awaitReply` offers it (absent: not offered). Codes: AWAIT_REPLY_NOT_OFFERED (400),
  * AWAIT_REPLY_DATE (400). An app that sends only `{ hash }` waits for nothing (as before).
  */
-import type { RecipientSource, VerifiedRecipient } from '../core/mail'
+import type { AttachmentOrigin, RecipientSource, VerifiedRecipient } from '../core/mail'
 import type { SourceKind } from '../core/source-slots'
 import type { DraftBasisView } from '../core/reply-context'
 import type { OutboundChannel, OutboundMailState } from '../core/outbound-words'
@@ -141,6 +141,8 @@ export interface MailAttachmentView {
   bytesDeleted: boolean
   /** With `bytesDeleted`: why, in plain Japanese (the card and the AI show it as is). Absent from an older server. */
   bytesDeletedText?: string
+  /** The file came from a folder only some members read (`private`), or the app could not tell (`unknown`). Never a name. */
+  origin?: AttachmentOrigin
 }
 
 export interface MailRecipientsView {
@@ -232,6 +234,8 @@ export interface MailAttachInput {
   name: string
   /** The file's bytes, base64 (standard alphabet); they must start with `%PDF-`. */
   contentBase64: string
+  /** Where the app took the file from (absent: a folder the whole company reads, or an older app). */
+  origin?: AttachmentOrigin
 }
 
 export type MailSendAnswer =

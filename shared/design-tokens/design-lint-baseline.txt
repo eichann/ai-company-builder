@@ -166,7 +166,7 @@ client/src/features/minutes/components/InviteDialog.tsx arbitrary-value=2 palett
 client/src/features/plugin-steps/components/ContinueStepButton.tsx palette-color=4 type-scale=1
 client/src/features/plugin-steps/components/PersonStepButtons.tsx opacity-scale=1 palette-color=6 type-scale=1
 client/src/features/plugin-steps/components/StepDeliverables.tsx palette-color=8
-client/src/features/plugins/components/PluginSlots.tsx arbitrary-value=1 palette-color=27 radius-scale=1 shadow-scale=1 white-black=4
+client/src/features/plugins/components/PluginSlots.tsx arbitrary-value=1 palette-color=24 radius-scale=1 shadow-scale=1 white-black=4
 client/src/features/records/components/BundleBody.tsx palette-color=20
 client/src/features/records/components/FileConnections.tsx palette-color=1
 client/src/features/records/components/MakePrivateDialog.tsx palette-color=7 radius-scale=1

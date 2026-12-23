@@ -241,6 +241,9 @@ const HANDLE_TABLES: Record<string, string[]> = {
   browser_skill_drafts: ['adapters/sqlite/browser-skill-drafts.ts'],
   browser_skill_requests: ['adapters/sqlite/browser-skill-requests.ts'],
   browser_skill_approvals: ['adapters/sqlite/browser-skills.ts'],
+  browser_skill_text_editors: ['adapters/sqlite/browser-skills.ts'],
+  browser_skill_text_seen: ['adapters/sqlite/browser-skills.ts'],
+  browser_skill_approval_steps: ['adapters/sqlite/browser-skills.ts'],
   // The operator's runs (agent-browser.md "The operator's window tools").
   browser_runs: ['adapters/sqlite/browser-runs.ts'],
   browser_run_log: ['adapters/sqlite/browser-runs.ts'],

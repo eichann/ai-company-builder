@@ -89,6 +89,9 @@ test('attached PDFs: each shown with its size, opened as stored, one taken off; 
   await expect(files).toContainText('1.2 MB')
   await expect(files).toContainText('別紙_見積.pdf')
   await expect(files).toContainText('51 KB')
+  // A file from a folder only some members read says so, on its own row alone.
+  await expect(files.getByRole('listitem').filter({ hasText: '限られた人だけが見られる資料です' })).toHaveCount(1)
+  await expect(files.getByRole('listitem').first()).toContainText('限られた人だけが見られる資料です')
   await card.getByRole('button', { name: '提案書（株式会社サンプル様）.pdfを開いて確かめる' }).click()
   await expect(page.getByLabel('開いたファイル')).toHaveText('c'.repeat(64))
   await card.getByRole('button', { name: '別紙_見積.pdfを外す' }).click()

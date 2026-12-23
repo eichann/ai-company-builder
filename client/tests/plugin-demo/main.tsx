@@ -124,6 +124,10 @@ function shownNow(): string {
 const bridge = createFakeBridge(world, { runs: player, consult: channel, runFunction: pageFunctions, viewer: data.steps[0]?.as ?? data.sample.viewer })
 setInterval(() => { void player.pump() }, 150)
 
+// Each answer takes a moment, as the server's does: a screen that asks many at once meets the app's turns here too.
+const answerAtOnce = bridge.serverCall
+bridge.serverCall = async (op, args) => { await sleep(30); return answerAtOnce(op, args) }
+
 /** The run contract's core ops (ui.confirm, consult.events…), answered by the kit's bridge where this app has none. */
 const demoStandIns = {
   names: Object.entries(RUN_OPS).filter(([, o]) => o.where === 'core').map(([name]) => name),
@@ -531,6 +535,7 @@ window.addEventListener('message', e => {
   if (m.kind === 'pressed') onPressed?.()
   if (m.kind === 'strayed') strayed = true
   if (m.kind === 'unknown-op' && typeof (m as { op?: unknown }).op === 'string') heard((m as { op: string }).op, { ok: false, error: { code: 'UNKNOWN_OP', message: '' } })
+  if (m.kind === 'busy') document.documentElement.dataset.acbDemoBusy = 'true'
   if (m.kind === 'checked') for (const w of frameWaiters) if (w.id === m.id) { frameWaiters.delete(w); w.resolve(m.missing ?? []) }
 })
 /** A send / discard in the core's mail card: the sheet step's press (or one made ahead of the script). */

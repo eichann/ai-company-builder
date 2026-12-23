@@ -61,7 +61,7 @@ const withFiles: OutboundMailView = {
   ...draft, id: 'outbound_message-0a1b2c3d4e5f6789', subject: '提案書のご送付', body: '鈴木様\n\n提案書をお送りします。\n', linkCount: 0, cc: [], to: [draft.to[0]],
   version: 3, hash: `sha256:${'f0'.repeat(32)}`, awaitReply: undefined,
   attachments: [
-    { name: '提案書（株式会社サンプル様）.pdf', size: 1_250_000, sha256: PROPOSAL, bytesDeleted: false },
+    { name: '提案書（株式会社サンプル様）.pdf', size: 1_250_000, sha256: PROPOSAL, bytesDeleted: false, origin: 'private' },
     { name: '別紙_見積.pdf', size: 52_000, sha256: ESTIMATE, bytesDeleted: false },
   ],
 }

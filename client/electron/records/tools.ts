@@ -55,6 +55,7 @@ import { SETTLE_PROPOSAL_CARD } from '../../shared/settle-proposals'
 import { appCardPart, type AppCardSink } from '../../shared/app-card'
 import { proposeSettle, SETTLE_PROPOSAL_DESCRIPTOR, SETTLE_PROPOSAL_INSTRUCTIONS, SETTLE_PROPOSAL_SCHEMA } from './settle-proposal-tool'
 import { onceMore, RecordsApiError, type RecordTurnAccess } from './api'
+import { carefulOrigin, type AttachmentOrigin } from '../../../shared/core/mail'
 import type { MailAttachmentRead } from './mail-attachments'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { JOB_PROPOSAL_INSTRUCTIONS, JOB_PROPOSAL_PLACES_TOOL, jobCandidateSummaryForAi, jobProposalRefusalForAi, jobProposalToolSpecs } from './job-proposal-tools'
@@ -1238,9 +1239,10 @@ export interface RecordToolsOptions {
   onMinutesText?: (recordId: string, text: string, docVersion: string | null) => void
   /**
    * Reads a PDF the AI names for a mail draft (`records/mail-attachments.ts`, bound to the
-   * consultation's company folder); absent = no company folder, no files can be attached.
+   * consultation's company folder), with where it comes from when the card must say so (private-origin.ts);
+   * absent = no company folder, no files can be attached.
    */
-  readMailAttachment?: (path: string) => MailAttachmentRead
+  readMailAttachment?: (path: string) => Promise<MailAttachmentRead & { origin?: AttachmentOrigin }>
   /** Card ids (default: random). */
   newId?: () => string
   now?: () => Date
@@ -1480,11 +1482,13 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   async function mailWithFiles(spec: RecordToolSpec, input: Record<string, unknown>): Promise<string> {
     const { attachments, ...rest } = input as { attachments: Array<{ path: string }> } & Record<string, unknown>
     if (!options.readMailAttachment) return JSON.stringify({ error: 'この相談には会社フォルダがないため、ファイルを付けられません。' })
-    const files: Array<{ name: string; bytes: Uint8Array; sha256: string }> = []
+    const files: Array<{ name: string; bytes: Uint8Array; sha256: string; origin?: AttachmentOrigin }> = []
     for (const a of attachments) {
-      const read = options.readMailAttachment(a.path)
+      const read = await options.readMailAttachment(a.path)
       if ('error' in read) return JSON.stringify({ error: `${read.error}（${a.path}）何も変えていません。` })
-      if (!files.some(f => f.sha256 === read.sha256)) files.push(read)
+      const twice = files.find(f => f.sha256 === read.sha256)
+      if (twice) twice.origin = carefulOrigin(twice.origin, read.origin)
+      else files.push({ ...read })
     }
     if (files.reduce((n, f) => n + f.bytes.byteLength, 0) > 10 * 1024 * 1024) return JSON.stringify({ error: '付けるファイルは、合わせて 10 MB までです。何も変えていません。' })
     const isUpdate = spec.name === 'mail_draft_update'
@@ -1519,9 +1523,9 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       }
       for (const f of files) {
         // Already on the draft: skipped — unless retention removed its copy (sent again, the server keeps it again).
-        if (!draft || (draft.attachments ?? []).some(a => a.sha256 === f.sha256 && !a.bytesDeleted)) continue
+        if (!draft || (draft.attachments ?? []).some(a => a.sha256 === f.sha256 && !a.bytesDeleted && carefulOrigin(a.origin, f.origin) === a.origin)) continue
         const on = await access.call('POST', `/outbound/${enc(draft.id)}/attachments`, {
-          expectedVersion: draft.version, name: f.name, contentBase64: Buffer.from(f.bytes).toString('base64'),
+          expectedVersion: draft.version, name: f.name, contentBase64: Buffer.from(f.bytes).toString('base64'), ...(f.origin ? { origin: f.origin } : {}),
         }, signal, { timeoutMs: 120_000 })
         draft = readMailDraft((on as { draft?: unknown } | undefined)?.draft) ?? draft
       }
