@@ -159,9 +159,6 @@ const NEWS_DEFAULT = { tone: 'neutral' as const, word: 'お知らせ' }
 /** 「AI が…を始めました」 whose turn ended with nothing changed (the server sends it read, `aiTurnOver`). */
 const AI_TURN_OVER_WORDS = { tone: 'neutral' as const, word: '読みました' }
 
-/** 「AI が…を始めました」 whose prepared changes wait for a person (`aiWaiting`): the line says for whom. */
-const AI_WAITING_WORDS = { tone: 'ai' as const, word: '準備しました' }
-
 /** An unread notice the server marks settled (`shared/core/notification-settle.ts`): news that its matter is over. */
 const SETTLED_WORDS = { tone: 'success' as const, word: '片付きました' }
 
@@ -426,7 +423,7 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
       continue
     }
     if (stop) { rows.set(key, asContact({ ...noticeRow(n, 'waiting', { tone: stop, word: STOP_LOOK[stop].word }), stop: true }, contact)); continue }
-    const badge = n.settled === true && !n.read ? SETTLED_WORDS : n.aiTurnOver === true ? AI_TURN_OVER_WORDS : n.aiWaiting === true ? AI_WAITING_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
+    const badge = n.settled === true && !n.read ? SETTLED_WORDS : n.aiTurnOver === true ? AI_TURN_OVER_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
     rows.set(key, asContact(noticeRow(n, !n.read && fresh(n.createdAt) ? 'new' : 'seen', badge), contact))
   }
   // A contact's one row says where it stands (the card's words); its reply over with a やること left → 確認したもの.
@@ -454,8 +451,7 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
     row.action = { kind: 'openPluginScreen', pluginId, recordId: id, title: row.title }
     row.actionLabel = '開く'
     if (!summary) continue
-    // Some of the turn still waits for a person: its line says both what was written and what waits.
-    row.line = unread.find(n => n.aiWaiting === true)?.text ?? summary.line
+    row.line = summary.line
     delete row.undo
   }
 
