@@ -2,7 +2,8 @@
  * `acb-kit go-live <version folder> [browser.yaml...]`: what has to be done before the business plugin is used for real,
  * and by whom, read from what the FDE made (browser design 12-22: the AI tells the admin what to do for production). Only
  * a list: the kit changes nothing in a company, and each item is done in ACB by the person named, on the screen named.
- * Every company step is an owner's or an admin's (the server's `requireFullAccess`); the shelf is the operator's.
+ * Every company step is an owner's or an admin's (the server's `requireFullAccess`); the shelf is the operator's. A sheet
+ * the records are copied into is chosen by an owner or an admin before anything is written.
  */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -69,6 +70,14 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     items.push({
       who: '使う人', what: `選ばれた人が、ACB の「自分の自動の仕事」で手順「${label}」を引き受けます。`,
       details: ['引き受けるまで動きません。動くのはその人の PC の ACB が開いているときです。', 'その人の ACB は、自動の仕事を引き受けられる新しい版にしておきます。'],
+    })
+  }
+  // A company spreadsheet the records are copied into (`sheets:`): nothing is written until an owner or an admin chooses
+  // the file, after checking who opens it (the server's sheet approval: only a file everyone in the company may open).
+  for (const sheet of Object.values(m.sheets ?? {})) {
+    items.push({
+      who: 'オーナーか管理者', what: `「業務」の「${m.label}」の「設定」で、「${sheet.label}」を写す表を確かめて［認める］を押します。`,
+      details: ['表のリンクを開いた画面を渡されたら、確かめて押すだけです。無いときは、表のリンクを貼って確かめます。', '選べるのは、会社の人だけが開ける表です。選ぶまで、表には何も書きません。', 'ACB は表に自分のタブを足し、そこだけに書きます。'],
     })
   }
   if (m.uses) {
