@@ -180,3 +180,27 @@ test('the member\'s own unknown mail on a card stored before the server said who
   await expect(card.getByRole('button', { name: '送られていた' })).toHaveCount(1)
   expectNoPageErrors(state)
 })
+
+test('調べたことはカードに一行で出る（開くと同じ数の一覧）、送るまでの押す回数は変わらない — the basis line, and no extra press to send', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card')
+  const card = page.getByRole('group', { name: 'メール：本日はありがとうございました' })
+  const line = card.locator('[data-basis] summary')
+  await expect(line).toHaveText('調べたこと：案件1・やること2　確かめられなかったこと1・書かなかったこと1')
+  // Something could not be confirmed: the line asks for attention.
+  await expect(line).toHaveClass(/text-warning-text/)
+  // Closed until someone opens it; the list holds exactly what the line counts.
+  const list = card.getByRole('list', { name: '調べた記録' })
+  await expect(list).toBeHidden()
+  await line.click()
+  await expect(list.getByRole('listitem')).toHaveCount(5)
+  await expect(list).toContainText('案件：A社 導入案件')
+  await expect(list).toContainText('確かめられなかったこと：次回の日程（まだ決まっていない）')
+  await expect(list).toContainText('書かなかったこと：値引きの上限（社内の決まり）')
+  // Nothing of it is in the mail.
+  await expect(card.getByLabel('本文')).not.toContainText('値引き')
+  // Two presses send it, as for a card without the line.
+  await card.getByRole('button', { name: '確かめて送る' }).click()
+  await card.getByRole('button', { name: 'この内容で送る' }).click()
+  await expect(page.getByLabel('受け取った印')).toHaveText(SHOWN_HASH)
+  expectNoPageErrors(state)
+})

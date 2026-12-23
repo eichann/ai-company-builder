@@ -7,6 +7,7 @@
 //   minutes:noBundle    「まとまりはない（社内の会議など）」: the question closed for good
 //   minutes:bundleQuestion  the meeting card's question (may a まとまり be chosen)
 //   minutes:arrivals / meeting / requestReading / skipReading / autoSeries / invite / inviteChoices
+//   minutes:findings / pressFindings  「会議で分かったこと」 on the meeting card, hidden and put back
 //   minutes:autoRead / setAutoRead  「届いた議事録を AI が自動で読む」 (the member's own setting)
 //                       meetings for their attendees: the task list's 「議事録が届きました」 and the
 //                       meeting card's buttons (meetings.ts)
@@ -40,6 +41,10 @@ export function registerMinutesIpc(ipc: IpcRegistrar, minutes: MinutesChecker, m
     str(companyId) && str(meetingId) ? meetings.requestReading(companyId, meetingId, expectedVersion) : invalid)
   ipc.handle('minutes:skipReading', (_event, companyId, meetingId, expectedVersion) =>
     str(companyId) && str(meetingId) ? meetings.skip(companyId, meetingId, expectedVersion) : invalid)
+  ipc.handle('minutes:findings', (_event, companyId, meetingId) => str(companyId) && str(meetingId) ? meetings.findings(companyId, meetingId) : invalid)
+  ipc.handle('minutes:pressFindings', (_event, companyId, meetingId, press, version, finding) =>
+    str(companyId) && str(meetingId) && (press === 'hide' || press === 'put-back') && str(version) && str(finding)
+      ? meetings.pressFindings(companyId, meetingId, press, version, finding) : invalid)
   ipc.handle('minutes:autoSeries', (_event, companyId, meetingId, auto) => str(companyId) && str(meetingId) ? meetings.autoSeries(companyId, meetingId, auto) : invalid)
   ipc.handle('minutes:autoRead', (_event, companyId) => meetings.autoRead(str(companyId) ? companyId : ''))
   ipc.handle('minutes:setAutoRead', (_event, companyId, mode) => str(companyId) ? meetings.setAutoRead(companyId, mode) : invalid)

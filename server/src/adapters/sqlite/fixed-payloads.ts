@@ -35,6 +35,12 @@ export function sqliteFixedPayloadRepository(conn: Database.Database, companyId:
       ).all(companyId, ownerKind, JSON.stringify(ownerIds), companyId) as Row[]
       return rows.map(toRow)
     },
+    approvalQuotes() {
+      return (conn.prepare(
+        `SELECT owner_id, json_extract(canonical, '$.basis.meetingId') AS meeting_id, json_extract(canonical, '$.basis.quote') AS quote FROM fixed_payloads
+           WHERE company_id = ? AND owner_kind = 'approval' AND canonical IS NOT NULL AND CASE WHEN json_valid(canonical) THEN json_type(canonical, '$.basis.quote') = 'text' ELSE 0 END`,
+      ).all(companyId) as Array<{ owner_id: string; meeting_id: string | null; quote: string }>).map(r => ({ approvalId: r.owner_id, meetingId: r.meeting_id, quote: r.quote }))
+    },
     clearBodies(ownerKind, ownerIds, at) {
       if (ownerIds.length === 0) return 0
       return conn.prepare(

@@ -1,6 +1,6 @@
 /**
  * Mail archived in the mailbox (owner decision 2026-11-05, `.claude/rules/inbox.md` "Mail archived
- * in the mailbox"): services/inbox.ts over the real SQLite handle, the engine and its service
+ * in the mailbox"): services/mail/inbox.ts over the real SQLite handle, the engine and its service
  * writer, with a fake mail connector for the core `mail` role that reports what left the inbox and
  * records every archive it is asked for (no Google here: google-inbox-archive.test.ts).
  *
@@ -28,7 +28,7 @@ import type { InboxSource } from '../../src/ports/inbox'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createServiceRecordWriter, createRecordEngine, type RecordChange, type RecordEngine } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
-import { ARCHIVE_MESSAGES_MAX, createInboxService, LEFT_CHECK_MAX, type InboxService } from '../../src/services/inbox'
+import { ARCHIVE_MESSAGES_MAX, createInboxService, LEFT_CHECK_MAX, type InboxService } from '../../src/services/mail/inbox'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { noticeKind } from '../../src/services/notifications'
 import type { Member } from '../../src/services/access'

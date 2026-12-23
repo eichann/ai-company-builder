@@ -1,16 +1,18 @@
 import type { ConcernedReading } from '../record-access'
 import type { LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
 import type { OwnAiMakes } from '../own-ai-makes'
-import type { ActionVia } from '../../../shared/core/record-types'
+import type { TypeRetirementReason } from '../../../shared/core/type-retirement'
 import type { Clock, IdGenerator } from '../../ports/clock'
 import type { CompanyDataSource } from '../../ports/company-data'
 import type { TokenDigest } from '../../ports/key-broker'
 import type { RecordAudience } from '../../ports/records'
 import type { RecordFileWriter } from '../../ports/record-files'
+import type { HandedFileVersions } from './reviewed-files'
 import type { Transactions } from '../../ports/transactions'
 import type { Member } from '../access'
 import { refuse, type Refusal } from '../outcome'
 import type { AcceptanceQuestion } from '../task-acceptance'
+import type { Role } from '../../../shared/core/roles'
 
 /**
  * After an action ran (its state and ledger written): what happened, for a lane that reacts to it
@@ -19,9 +21,11 @@ import type { AcceptanceQuestion } from '../task-acceptance'
  */
 export type AfterActionListener = (member: Member, actor: ActorInput, done: { recordId: string; type: string; action: string; toState: string | null }) => Promise<void>
 
-/** Who holds a business role on a record (plan C3; services/plugin-roles.ts implements it). */
+/** Who holds a business role on a record (plan C3; services/plugins/plugin-roles.ts implements it). */
 export interface RoleHolders {
   holdsOnRecord(companyId: string, type: string, recordId: string, role: string, userId: string): boolean
+  /** A role's label as the plugin owning `type` declares it, or null. */
+  labelOnType(companyId: string, type: string, role: string): string | null
 }
 
 export interface RecordEngineDeps {
@@ -32,11 +36,16 @@ export interface RecordEngineDeps {
   clock: Clock
   ids: IdGenerator
   files: RecordFileWriter
+  /**
+   * A handed-over file's version now (reviewed-files.ts): the OK of 「見てもらう」 is checked against it. Absent → an OK of
+   * a hand-over that attached files is refused (`REVIEWED_FILE_UNCHECKED`), never written on a guess.
+   */
+  handedFiles?: HandedFileVersions
   /** Department folders the member manages (`dept_manager` in `who`). */
   managedFolders: (companyId: string, userId: string) => string[]
   isMember: (companyId: string, userId: string) => boolean
   /** The member's role in the company, or null (an assignee must be able to read the record). */
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   /**
    * The notices for these members (the people named on the record whom the entry concerns).
    * `change` says which ledger entry it was (services/notifications.ts), which keep only kind,
@@ -50,6 +59,14 @@ export interface RecordEngineDeps {
    * without it.
    */
   recordChanged?: (companyId: string, recordId: string) => void
+  /**
+   * A ledger entry was written (after its transaction): the record's followers that act on a change (a copy into a
+   * company spreadsheet, services/sheet-copies.ts `follow`). Every writer of a state or field change (act, undo, create,
+   * the service and outside writers) and of who reads it (share, invite, remove members, make private) calls it once per
+   * entry; a link change does not. It never throws
+   * into the engine and is not awaited.
+   */
+  recordWritten?: (companyId: string, change: RecordChange) => void
   /**
    * Is this (NFC) path a folder of the company repository's shared branch? null when that cannot
    * be told (no repository yet, git failed). Used by `checkPlace` before a create / share names a
@@ -95,6 +112,8 @@ export interface RecordEngineDeps {
    * the default zone's now and no company holidays.
    */
   companyDay?: (companyId: string) => { now: string; holidays: string[] }
+  /** The company's time zone (the day a history line is filed under); absent → `DEFAULT_COMPANY_TIME_ZONE` (Japan). */
+  timeZoneOf?: (companyId: string) => string
   /**
    * The company's reply 目安 (`YYYY-MM-DD`) for a message received at `receivedAt` (task settings:
    * 翌営業日 / 当日中 + cutoff, the company's holidays; `replyTarget`): the due of a request the AI
@@ -108,6 +127,12 @@ export interface RecordEngineDeps {
    * or link change runs on it (409 FEATURE_OFF); reading is unchanged. Absent → never.
    */
   featureOff?: (companyId: string, type: string) => boolean
+  /**
+   * Why a migration keeps this type 「見るだけ」 now, or null (`services/type-retirement.ts`, records.md "Retired
+   * types"): like a feature that is off — composition.ts folds it into `featureOff` too, so every check above
+   * covers it — and this says which words the refusal carries. Absent → never.
+   */
+  typeRetirement?: (companyId: string, type: string) => TypeRetirementReason | null
   /** The member's own 「使う記録」: what their AI, working by itself, may not make (services/own-ai-makes.ts). Absent → anything. */
   ownAiMakes?: OwnAiMakes
   /**
@@ -182,7 +207,7 @@ export interface ActorInput {
   runGeneration?: number | null
   /**
    * For a person: the plugin screen the call came through (its bridge, plan 4b B6;
-   * services/plugin-bridge.ts sets it, never a body). The action's `via` must
+   * services/operations/door.ts sets it, never a body). The action's `via` must
    * then include `plugin`; the ledger keeps it.
    */
   via?: LedgerVia | null
@@ -206,10 +231,3 @@ export const actorGone = (actor: { held?: () => boolean } | null | undefined): b
 /** The answer when `actorGone`: the record token's own 401, nothing of what was read or prepared. */
 export const credentialGone = (): Refusal => refuse('unauthorized', 'Unauthorized', { code: 'UNAUTHORIZED' })
 
-/**
- * Where a call comes from, as an action's `via` names it (shared/core/record-types.ts
- * ACTION_VIA): a plugin's screen, an automated run, else the core's screens (a
- * person's session, the member's consultation).
- */
-export const callVia = (actor: Pick<ActorInput, 'kind' | 'runId' | 'via'>): ActionVia =>
-  actor.via ? 'plugin' : actor.kind === 'ai' && actor.runId ? 'run' : 'screen'

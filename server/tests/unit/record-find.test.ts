@@ -120,6 +120,15 @@ describe('探す: records found by words', () => {
     expect(ok(find.find(m('u-bob'), { text: '見積', today: TODAY })).hubs).toEqual([])
   })
 
+  it('次の会議：今日の朝9時前（日本）の会議も今日の会議（UTC の前の日として落とさない、#766）', () => {
+    const p = create('u-alice', { type: 'project', title: 'サンプル社 朝会', folder: '営業部', fields: { owner: 'u-alice' } })
+    // 08:30 in Japan on TODAY = 23:30 UTC the day before.
+    const early = new Date(Date.parse(`${TODAY}T08:30:00+09:00`)).toISOString()
+    meeting('meeting-000011', '朝会', early, {}, { bundle: p.id })
+    const hub = ok(find.find(m('u-alice'), { text: 'サンプル社 朝会', today: TODAY })).hubs[0]
+    expect(hub?.nextMeetingAt).toBe(early)
+  })
+
   it('refuses words that are missing or too long, and a missing day', () => {
     expect(find.find(m('u-bob'), { text: '', today: TODAY })).toMatchObject({ ok: false, kind: 'bad-request' })
     expect(find.find(m('u-bob'), { text: 'あ'.repeat(101), today: TODAY })).toMatchObject({ ok: false, kind: 'bad-request' })
@@ -145,7 +154,7 @@ describe('探す with nothing typed', () => {
 })
 
 describe('a 相手 across its identity (名寄せ, design 2026-12-13 §9-5)', () => {
-  const CUSTOMER = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
+  const CUSTOMER = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [actor]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
   function customer(id: string, title: string, opts: { owner?: string; domain?: string; email?: string } = {}) {
     const records = source.forCompany('a').records
     records.upsert({ id, type: 'customer', typeVersion: 1, scopeId: null, path: null, folder: null, personalOwner: opts.owner ?? null, title, summary: '', createdAt: TS, updatedAt: TS, removedAt: null })

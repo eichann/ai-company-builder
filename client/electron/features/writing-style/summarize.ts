@@ -11,6 +11,7 @@ import {
   phrasesSeenTwice, readWritingStyleAnswer, WRITING_STYLE_DEVELOPER_INSTRUCTIONS, WRITING_STYLE_SYSTEM_PROMPT, writingStyleInput,
 } from '../../../shared/writing-style'
 import type { WritingFacts, WritingSample, WritingStyle } from '../../../../shared/core/writing-style'
+import { safeLog, logCode, type SafeLog } from '../../app-log'
 
 export const WRITING_STYLE_TIMEOUT_MS = 120_000
 
@@ -22,7 +23,7 @@ export interface WritingSummarizerDeps {
   /** A neutral, empty working directory (never the company folder). */
   cwd: () => string
   adapter?: (agent: AgentId, request: OneShotTextRequest) => Promise<string>
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 const CLI_MESSAGES = {
@@ -32,7 +33,7 @@ const CLI_MESSAGES = {
 
 export function createWritingSummarizer(deps: WritingSummarizerDeps) {
   const adapter = deps.adapter ?? runOneShotText
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   return async (samples: readonly WritingSample[], signal: AbortSignal, facts?: WritingFacts): Promise<WritingStyle | null> => {
     const { authMode, apiKey } = deps.settings()
     // A stored value the app does not know runs Claude Code, as it always did.
@@ -51,11 +52,11 @@ export function createWritingSummarizer(deps: WritingSummarizerDeps) {
         timeoutMs: WRITING_STYLE_TIMEOUT_MS, maxOutputTokens: 1200, cliMessages: CLI_MESSAGES, instructions: WRITING_STYLE_DEVELOPER_INSTRUCTIONS,
       })
       const style = readWritingStyleAnswer(raw)
-      if (!style) log.warn(`[writing-style] ${agent}: no usable summary`)
+      if (!style) log.warn('[writing-style] no usable summary', { agent: logCode(agent) })
       // A phrase must be seen in two of the messages it was made from (not one task's sentence).
       return style ? phrasesSeenTwice(style, samples) : null
     } catch {
-      log.warn(`[writing-style] ${agent}: the summary failed`)
+      log.warn('[writing-style] the summary failed', { agent: logCode(agent) })
       return null
     } finally {
       clearTimeout(timer)

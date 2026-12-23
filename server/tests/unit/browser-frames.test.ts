@@ -23,9 +23,11 @@ import { sha256TokenDigest } from '../../src/adapters/system'
 import { createBrowserSkillService, type BrowserSkillService } from '../../src/services/browser-skills'
 import { BROWSER_FRAME_TIMES, WORK_ENDED, createBrowserFrameService, type BrowserFrameService } from '../../src/services/browser-frames'
 import { BROWSER_RUN_LIMITS } from '../../../shared/core/browser-run-log'
+import { BROWSER_PRESS_FINGERPRINT_RE, BROWSER_PRESS_HOLD_MS, browserHeldWriteFingerprint } from '../../../shared/core/browser-press'
 import { createBrowserRunService, type BrowserRunService } from '../../src/services/browser-runs'
 import { BROWSER_RUN_BUDGETS, BROWSER_RUN_MIN_OPERATE_MS } from '../../../shared/core/browser-run-budget'
 import type { BrowserSkillContent, BrowserSkillSource } from '../../src/ports/browser-skills'
+import { browserTrialVerified } from '../../../shared/core/browser-trial'
 import type { BrowserOperationSettings } from '../../../shared/core/browser-operation'
 import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameRunView } from '../../../shared/types/browser-frames'
 import type { Member } from '../../src/services/access'
@@ -141,6 +143,7 @@ function makeFrames(extra: Partial<Parameters<typeof createBrowserFrameService>[
     siteGrants: { allows: (m, host, effect) => host === DOMAIN && (effect === 'read' ? level[m.userId] !== 'none' : level[m.userId] === 'write') },
     skills: {
       resolve: (m, s) => skills.resolve(m, s),
+      readsSkill: (m, s) => skills.readsSkill(m, s),
       approvedFrames: async (m, s) => { const r = await skills.approvedFrames(m, s); betweenReadAndWrite?.(); return r },
       stillApproved: (m, s, h, a) => skills.stillApproved(m, s, h, a),
       runCardShown: (m, s, h, f) => skills.runCardShown(m, s, h, f),
@@ -611,6 +614,16 @@ describe('frames: a run of free operation', () => {
 })
 
 describe('step ⑤b: what the app is answered, one lock with the operator runs', () => {
+  it('a Skill run\'s start answers the approved declaration\'s account marker name, which the app checks before each write', async () => {
+    put(`${yaml}account_marker: { meta: current-user }\n`)
+    await approveSkill('pre_approved')
+    const run = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(run.accountMarker).toBe('current-user')
+    value(frames.end(alice, run.runId))
+    const plan = value(await frames.start(alice, { plan: adhoc }, PC))
+    expect(plan.accountMarker).toBeUndefined()
+  })
+
   it('a Skill run\'s start answers the approved declaration\'s after-read and never-read addresses (an ad-hoc plan none)', async () => {
     put(`${yaml}never_read: [ "/api/orders/{n}?copy=1" ]\nafter_read: [ "/api/orders/{created}" ]\n`)
     await approveSkill('pre_approved')
@@ -632,7 +645,7 @@ describe('step ⑤b: what the app is answered, one lock with the operator runs',
       monotonic: { bootId: 'boot-1', monoMs: () => now - monoBase }, browserPolicy: () => policy, aiStops: () => ({ all: false, tools: [] }),
       devices: { check: (_m, key) => ({ ok: true, value: { deviceId: key === undefined ? null : `bd_${key}` } }) },
       siteGrants: { allows: () => true },
-      skills: { resolve: async () => { throw new Error('no skill here') }, approvedFrames: async () => { throw new Error('no skill here') }, stillApproved: () => false, runCardShown: () => {}, stepsSeal: async () => null },
+      skills: { resolve: async () => { throw new Error('no skill here') }, readsSkill: () => { throw new Error('no skill here') }, approvedFrames: async () => { throw new Error('no skill here') }, stillApproved: () => false, runCardShown: () => {}, stepsSeal: async () => null },
       operatorRunOn: () => (operatorRunning ? { until: now + 60_000 } : null),
     })
     expect(code(await withRuns.start(alice, { plan: adhoc }, PC))).toBe('BROWSER_RUN_BUSY')
@@ -982,7 +995,7 @@ describe('recovering from a failed write: the site refused it; the person answer
     } finally {
       console.warn = was
     }
-    expect(warned).toEqual([`[browser-frames] run ${run.runId} write 1: a report "done" contradicts the person's answer "not_done"; kept as answered`])
+    expect(warned).toEqual([`[browser-frames] a write's report contradicts the person's answer; kept as answered run=${run.runId} write=1 report=done answer=not_done`])
     expect(value(frames.get(alice, run.runId)).writes[0].state).toBe('unknown')
   })
 
@@ -1046,13 +1059,37 @@ describe('recovering from a failed write: the site refused it; the person answer
       console.warn = was
     }
     expect(orphaned.prepare('SELECT run_id FROM browser_frame_writes').all()).toEqual([{ run_id: 'bf_gone' }])
-    expect(warned).toContain('[db] browser_frame_writes: 1 row(s) without their parent kept as they were')
+    expect(warned).toContain('[db] rows without their parent kept as they were table=browser_frame_writes rows=1')
     expect(orphaned.pragma('foreign_keys', { simple: true })).toBe(1)
     // The upgraded tables take the new words and keep the old rules.
     before.prepare("UPDATE browser_frame_writes SET state = 'refused'").run()
     expect(() => before.prepare("UPDATE browser_frame_writes SET state = 'done'").run()).toThrow(/state table/)
     before.prepare(`INSERT INTO browser_run_writes (company_id, run_id, idx, after_step, frame, method, page, outcome) VALUES ('co-1', 'bo_1', 2, 0, 1, 'POST', '/a', 'site-refused')`).run()
     expect(() => before.prepare('UPDATE browser_run_writes SET page = \'/b\'').run()).toThrow(/append-only/)
+  })
+})
+
+describe('事前テスト\'s triggers across a rebuild of the writes table (independent review of #1559)', () => {
+  it('a writes rebuild with the test\'s triggers already there: they are dropped and made again naming the new table, and every later rename works', () => {
+    const db = new Database(':memory:')
+    initDatabase(db)
+    // The writes table back to its old shape while the test's tables and triggers stay (legacy rename: other triggers untouched).
+    db.pragma('foreign_keys = OFF')
+    db.pragma('legacy_alter_table = ON')
+    db.exec('ALTER TABLE browser_frame_writes RENAME TO bfw_gone')
+    db.exec('DROP TABLE bfw_gone')
+    db.exec(readFileSync(new URL('../fixtures/browser-writes-before-refused.sql', import.meta.url), 'utf8'))
+    db.pragma('legacy_alter_table = OFF')
+    db.pragma('foreign_keys = ON')
+    const trigger = (name: string) => (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name) as { sql: string } | undefined)?.sql ?? null
+    expect(trigger('browser_frame_trials_at_start')).toMatch(/browser_frame_writes/)
+    initDatabase(db)
+    for (const name of ['browser_frame_trials_at_start', 'browser_frame_writes_not_in_trial']) {
+      expect(trigger(name), name).toMatch(/browser_frame_writes/)
+      expect(trigger(name), name).not.toMatch(/before_rebuild/)
+    }
+    // A trigger left naming the dropped old table would make every later rename fail ("error in trigger").
+    expect(() => db.exec('ALTER TABLE browser_frame_presses RENAME TO bfp_tmp; ALTER TABLE bfp_tmp RENAME TO browser_frame_presses')).not.toThrow()
   })
 })
 
@@ -1254,7 +1291,7 @@ describe('frames: a write with an exact query (agent-browser.md "A write with an
     initDatabase(before)
     initDatabase(before) // idempotent
     expect(before.prepare('SELECT path, query FROM browser_frames').all()).toEqual([{ path: '/api/orders/register', query: null }])
-    expect(sqliteCompanyData(before).forCompany('co-1').browserFrames.frames('bf_old')).toEqual([{ idx: 1, method: 'POST', path: '/api/orders/register', query: null, fields: '{}', max: 1, used: 0, promise: null }])
+    expect(sqliteCompanyData(before).forCompany('co-1').browserFrames.frames('bf_old')).toEqual([{ idx: 1, method: 'POST', path: '/api/orders/register', query: null, fields: '{}', max: 1, used: 0, promise: null, confirm: null }])
     expect(() => before.prepare("UPDATE browser_frames SET query = 'x'").run()).toThrow(/query never changes/)
   })
 })
@@ -1627,11 +1664,20 @@ describe('the run\'s promise (agent-browser.md "The run\'s promise")', () => {
     expect(() => conn.prepare('DELETE FROM browser_frame_promises').run()).toThrow(/kept as made/)
   })
 
-  it('a run without a promise (an older app) is permitted as before; an AI-written plan carries no promise fields', async () => {
+  it('a run of a Skill that declares what a write may carry is never permitted without a promise (an app that sends none is stopped); an AI-written plan carries no promise fields', async () => {
     const run = await openBound('pre_approved', null)
-    expect(value(await frames.permit(alice, run.runId, { frame: 1, request: FITS[1] }, PC)).frame).toBe(1)
-    value(report(run.runId, 1, 'done'))
+    // Nothing is taken: the frame's unit stays, and no write is recorded.
+    expect(code(await frames.permit(alice, run.runId, { frame: 1, request: FITS[1] }, PC))).toBe('BROWSER_PROMISE_REQUIRED')
+    expect(code(await frames.permit(alice, run.runId, { frame: 2, request: NOTE('7').request }, PC))).toBe('BROWSER_PROMISE_REQUIRED')
+    expect(used(run.runId)).toEqual([0, 0])
     value(frames.end(alice, run.runId))
+    // A Skill that declares neither body nor bind has nothing to check: permitted as before.
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1 }\n`)
+    await approveSkill('pre_approved')
+    const plain = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(value(await frames.permit(alice, plain.runId, { frame: 1, request: FITS[1] }, PC)).frame).toBe(1)
+    value(report(plain.runId, 1, 'done'))
+    value(frames.end(alice, plain.runId))
     const plan = { domain: DOMAIN, writes: [{ method: 'POST', path: '/api/orders/register', max: 1, body: ['a'], bind: { a: '名前' } }] }
     const ad = value(await frames.start(alice, { plan }, PC))
     expect(ad.frames[0]).not.toHaveProperty('bind')
@@ -1711,5 +1757,624 @@ describe('sent is not done (agent-browser.md "Sent is not done")', () => {
     value(frames.end(alice, run.runId))
     const next = value(await frames.start(alice, { plan: adhoc }, PC))
     expect(next.doubts).toEqual([])
+  })
+})
+
+describe('a Skill whose write the person sends from ACB (confirm: person, browser design 12-22 §2; PressLife.tla)', () => {
+  const personYaml = (max = 1) => `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: ${max}, body: [title], bind: { title: 名前 }, confirm: person }\n  - { method: POST, path: "/api/orders/{n}/note", max: 1 }\n  - { method: POST, path: "/api/orders/{n}/submit", max: 1, body: [title], bind: { title: 名前 }, confirm: person }\n`
+  const FP = (n: number) => sha(`held-write-${n}`)
+  const D = (v: string) => `hmac:${sha(`key\0${v}`)}`
+  const shaBytes = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
+
+  /** A run of the person Skill with its promise (`title` bound to 冬の回), opened on the card (the app that knows the press starts with `press: 1`). */
+  async function openPersonRun(max = 1): Promise<BrowserFrameRunView> {
+    put(personYaml(max))
+    await approveSkill('per_run')
+    const started = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    // Its frames declare what a write may carry: the app keeps the run's promise (the bound title).
+    value(frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [1, 3].map(frame => ({ frame, field: 'title', digest: D('冬の回') })), decisions: [] }, PC))
+    return value(await approve(alice, started))
+  }
+  const register = (runId: string, fp: string, frame = 1, m: Member = alice, key: string | undefined = PC) => frames.registerPress(m, runId, { frame, fingerprint: fp }, key)
+  const press = (runId: string, seq: number, token: string, fp: string, m: Member = alice, key: string | undefined = PC) =>
+    frames.press(m, runId, String(seq), { pressToken: token, fingerprint: fp }, key)
+  const permitPressed = (runId: string, seq: number, fp: string, frame = 1) =>
+    frames.permit(alice, runId, { frame, request: FITS[1], press: { seq, fingerprint: fp }, check: { fields: { title: D('冬の回') }, segments: [null, null, null] } }, PC)
+  const pressRows = () => conn.prepare('SELECT seq, state, pressed_by, used_write FROM browser_frame_presses ORDER BY seq').all() as Array<{ seq: number; state: string; pressed_by: string | null; used_write: number | null }>
+
+  it('an older app (no `press: 1`) never starts it; an app that knows the press does, and the frame says so', async () => {
+    for (const mode of ['per_run', 'pre_approved'] as const) {
+      put(personYaml())
+      await approveSkill(mode)
+      expect(code(await frames.start(alice, { skill: SKILL }, PC))).toBe('BROWSER_SKILL_PERSON_PRESS_NOT_YET')
+    }
+    expect(code(await frames.start(alice, { skill: SKILL, press: 2 }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    const run = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    expect(run.frames.map(f => f.confirm)).toEqual(['person', undefined, 'person'])
+  })
+
+  it('the card\'s words come from the run\'s own frames: show, button and money of a confirm: person target, kept with the run', async () => {
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title, price, note], bind: { title: 名前 }, show: { price: 単価, note: 備考 }, money: [price], button: 注文する, confirm: person }\n  - { method: POST, path: "/api/orders/{n}/note", max: 1 }\n`)
+    await approveSkill('per_run')
+    const run = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    expect(run.frames.map(f => [f.show ?? null, f.button ?? null, f.money ?? null])).toEqual([[{ price: '単価', note: '備考' }, '注文する', ['price']], [null, null, null]])
+    // The Skill changed afterwards: this run's card still says what it started with (read from the run's rows).
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title, price, note], bind: { title: 名前 }, show: { price: 価格, note: 備考 }, button: 送る, confirm: person }\n`)
+    expect(value(frames.get(alice, run.runId)).frames[0]).toMatchObject({ show: { price: '単価', note: '備考' }, button: '注文する', money: ['price'] })
+  })
+
+  it('a field the card cannot explain is refused on a confirm: person target (the server applies the app\'s rule), never asked', async () => {
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title, note], bind: { title: 名前 }, show: { note: 備考 }, confirm: person }\n`)
+    await approveSkill('per_run')
+    const started = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    value(await frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D('冬の回') }], decisions: [] }, PC))
+    const run = value(await approve(alice, started))
+    const reg = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    const withCc = { frame: 1, request: FITS[1], check: { fields: { title: D('冬の回'), cc: D('x') }, segments: [null, null, null] }, press: { seq: reg.press, fingerprint: FP(1) } }
+    const r = await frames.permit(alice, run.runId, withCc, PC)
+    expect([code(r as never), (r as { body?: { reason?: string } }).body?.reason]).toEqual(['BROWSER_PROMISE_BROKEN', 'unexplained'])
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
+  })
+
+  it('an AI-written plan cannot ask for it', async () => {
+    const plan = { domain: DOMAIN, writes: [{ method: 'POST', path: '/api/orders/register', max: 1, body: ['title'], bind: { title: '名前' }, confirm: 'person' }] }
+    expect(code(await frames.start(alice, { plan }, PC))).toBe('BROWSER_FRAME_BAD_PLAN')
+  })
+
+  it('P1: no permit without the person\'s press — not without one, not for a registered write not pressed; nothing taken', async () => {
+    const run = await openPersonRun()
+    expect(code(await permit(run.runId, 1))).toBe('BROWSER_PRESS_REQUIRED')
+    const reg = value(await register(run.runId, FP(1)))
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_PRESS_REQUIRED')
+    expect(code(await permitPressed(run.runId, 9, FP(1)))).toBe('BROWSER_PRESS_REQUIRED')
+    const after = value(frames.get(alice, run.runId))
+    expect([after.state, after.frames[0].used, after.writes]).toEqual(['open', 0, []])
+    // A frame without `confirm` takes no press (and a press on it is a malformed request).
+    expect(code(await register(run.runId, FP(1), 2))).toBe('BROWSER_PRESS_NOT_PERSON')
+    expect(code(await frames.permit(alice, run.runId, { frame: 2, request: FITS[2], press: { seq: reg.press, fingerprint: FP(1) } }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
+  })
+
+  it('添付: a file only to a field the target declares (`files`), as a sha256 — anything else refused, nothing taken', async () => {
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 2, body: [title], bind: { title: 名前 }, files: { contract: 契約書 }, confirm: person }\n`)
+    await approveSkill('per_run')
+    const started = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    expect(started.frames[0].files).toEqual({ contract: '契約書' })
+    value(frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D('冬の回') }], decisions: [] }, PC))
+    const run = value(await approve(alice, started))
+    const reg = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    const withFiles = (files: unknown) => frames.permit(alice, run.runId, {
+      frame: 1, request: FITS[1], press: { seq: reg.press, fingerprint: FP(1) }, check: { fields: { title: D('冬の回') }, segments: [null, null, null] }, files,
+    }, PC)
+    const SHA = `sha256:${'ab'.repeat(32)}`
+    expect(code(await withFiles({ other: SHA }))).toBe('BROWSER_FRAME_FILE_NOT_DECLARED')
+    expect(code(await withFiles({ contract: 'C:/契約書.pdf' }))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    expect(code(await withFiles({}))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
+    expect(value(await withFiles({ contract: SHA })).write).toBe(1)
+  })
+
+  it('添付: a target that declares no file field takes no file', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    const r = await frames.permit(alice, run.runId, {
+      frame: 1, request: FITS[1], press: { seq: reg.press, fingerprint: FP(1) }, check: { fields: { title: D('冬の回') }, segments: [null, null, null] }, files: { contract: `sha256:${'ab'.repeat(32)}` },
+    }, PC)
+    expect(code(r)).toBe('BROWSER_FRAME_FILE_NOT_DECLARED')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
+  })
+
+  it('P2 / P5: the press needs the one-time value the registration alone answered; one press, one write', async () => {
+    const run = await openPersonRun(2)
+    const reg = value(await register(run.runId, FP(1)))
+    expect(reg.pressToken).toMatch(/^[0-9a-f]{64}$/)
+    expect(JSON.stringify(value(frames.get(alice, run.runId)))).not.toContain(reg.pressToken)
+    expect(JSON.stringify(conn.prepare('SELECT * FROM browser_frame_presses').all())).not.toContain(reg.pressToken)
+    expect(code(await press(run.runId, reg.press, 'a'.repeat(64), FP(1)))).toBe('BROWSER_PRESS_REFUSED')
+    expect(pressRows()[0].state).toBe('waiting')
+    expect(value(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toEqual({ press: 1, expiresAt: reg.expiresAt })
+    // Pressing again is the same answer (never a second unit).
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toBe('ok')
+    expect(pressRows()).toEqual([{ seq: 1, state: 'pressed', pressed_by: alice.userId, used_write: null }])
+    expect(value(await permitPressed(run.runId, reg.press, FP(1))).write).toBe(1)
+    expect(pressRows()).toEqual([{ seq: 1, state: 'used', pressed_by: alice.userId, used_write: 1 }])
+    value(report(run.runId, 1, 'done'))
+    // The frame has a unit left, but this press is used up.
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_PRESS_USED')
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toBe('BROWSER_PRESS_USED')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(1)
+  })
+
+  it('P4: only the very write the person saw — another fingerprint at the press or at the permit is refused', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(2)))).toBe('BROWSER_PRESS_MISMATCH')
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    expect(code(await permitPressed(run.runId, reg.press, FP(2)))).toBe('BROWSER_PRESS_MISMATCH')
+    // A press for one frame never permits a write to another (also a `confirm: person` one).
+    expect(code(await frames.permit(alice, run.runId, { frame: 3, request: { method: 'POST', path: '/api/orders/42/submit', fields: {} }, press: { seq: reg.press, fingerprint: FP(1) } }, PC))).toBe('BROWSER_PRESS_MISMATCH')
+    expect(value(frames.get(alice, run.runId)).frames.map(f => f.used)).toEqual([0, 0, 0])
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('ok')
+  })
+
+  it('P3: ten minutes from the registration by the monotonic clock; a server restart drops it; nothing taken', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    now += BROWSER_PRESS_HOLD_MS - 1
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    now += 1
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_PRESS_EXPIRED')
+    expect(pressRows()[0].state).toBe('gone')
+    // The wall clock turned back changes nothing: the time is the monotonic one.
+    now -= BROWSER_PRESS_HOLD_MS; monoBase -= BROWSER_PRESS_HOLD_MS
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_PRESS_EXPIRED')
+    // A new registration needs a new press; then the server starts again (another boot): gone too.
+    const again = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, again.press, again.pressToken, FP(1)))
+    frames = makeFrames({ monotonic: { bootId: 'boot-2', monoMs: () => now - monoBase } })
+    expect(code(await permitPressed(run.runId, again.press, FP(1)))).toBe('BROWSER_PRESS_EXPIRED')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
+  })
+
+  it('P8: a new registration retires the older one — its press and its permit are refused', async () => {
+    const run = await openPersonRun()
+    const a = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, a.press, a.pressToken, FP(1)))
+    const b = value(await register(run.runId, FP(2)))
+    expect(code(await permitPressed(run.runId, a.press, FP(1)))).toBe('BROWSER_PRESS_REPLACED')
+    expect(code(await press(run.runId, a.press, a.pressToken, FP(1)))).toBe('BROWSER_PRESS_REPLACED')
+    expect(pressRows().map(r => r.state)).toEqual(['gone', 'waiting'])
+    value(await press(run.runId, b.press, b.pressToken, FP(2)))
+    expect(code(await permitPressed(run.runId, b.press, FP(2)))).toBe('ok')
+  })
+
+  it('only the run\'s member, from the run\'s PC, presses; another member does not even find it, another PC ends the run', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1), bob))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1), owner))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
+    expect(code(await register(run.runId, FP(1), 1, bob))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
+    expect(pressRows()[0].state).toBe('waiting')
+    // From another PC: refused, and the run ends (as a permit from there does).
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1), alice, 'pc-2'))).toBe('BROWSER_DEVICE_ELSEWHERE')
+    expect([value(frames.get(alice, run.runId)).state, pressRows()[0].state]).toEqual(['ended', 'gone'])
+  })
+
+  it('P6: with the person lowered to 見るだけ, no press; the run ends and its presses are gone', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    level[alice.userId] = 'read'
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toBe('BROWSER_TYPE_NOT_GRANTED')
+    level[alice.userId] = 'write'
+    expect(value(frames.get(alice, run.runId)).state).toBe('ended')
+    expect(pressRows()[0].state).toBe('gone')
+    expect(code(await press(run.runId, reg.press, reg.pressToken, FP(1)))).toBe('BROWSER_RUN_ENDED')
+  })
+
+  it('P6: after the AI stop, no permit for a pressed write; the run ends and its presses are gone', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    stopped = true
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_AI_STOPPED')
+    stopped = false
+    expect(value(frames.get(alice, run.runId)).state).toBe('ended')
+    expect(pressRows()[0].state).toBe('gone')
+    expect(code(await permitPressed(run.runId, reg.press, FP(1)))).toBe('BROWSER_RUN_ENDED')
+  })
+
+  it('the table keeps each press as made: forward moves only, fixed columns, no removal while its run exists', async () => {
+    const run = await openPersonRun()
+    const reg = value(await register(run.runId, FP(1)))
+    expect(() => conn.prepare("UPDATE browser_frame_presses SET state = 'used', used_write = 1").run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare(`UPDATE browser_frame_presses SET fingerprint = '${FP(2)}'`).run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare(`UPDATE browser_frame_presses SET fingerprint = '${FP(2)}', state = 'pressed', pressed_by = 'u-alice', pressed_at = 'now'`).run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare("UPDATE browser_frame_presses SET press_token_hash = 'x', state = 'gone'").run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare("UPDATE browser_frame_presses SET state = 'pressed'").run()).toThrow(/only moves forward/)
+    value(await press(run.runId, reg.press, reg.pressToken, FP(1)))
+    expect(() => conn.prepare("UPDATE browser_frame_presses SET state = 'waiting'").run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare("UPDATE browser_frame_presses SET pressed_by = 'u-bob'").run()).toThrow(/only moves forward/)
+    expect(() => conn.prepare('DELETE FROM browser_frame_presses').run()).toThrow(/kept as made/)
+    const born = (state: string, by: string | null) => () => conn.prepare(`INSERT INTO browser_frame_presses (company_id, run_id, seq, frame_idx, fingerprint, press_token_hash, state, registered_at,
+      expires_at, registered_mono_ms, registered_boot, pressed_by) VALUES (?, ?, 9, 1, ?, 'h', ?, 't', 't', 0, 'boot-1', ?)`).run(CO, run.runId, FP(3), state, by)
+    expect(born('pressed', 'u-alice')).toThrow(/starts waiting/)
+    expect(born('waiting', 'u-alice')).toThrow(/starts waiting/)
+    expect(() => conn.prepare("UPDATE browser_frames SET confirm = NULL").run()).toThrow(/confirm never changes/)
+    conn.prepare('DELETE FROM companies WHERE id = ?').run(CO)
+    expect(pressRows()).toEqual([])
+  })
+
+  it('the fingerprint: one function for the card and the permit; any byte, the method, the address or the content type changes it', () => {
+    const base = { method: 'POST', address: '/api/orders/register', contentType: 'application/x-www-form-urlencoded', body: new TextEncoder().encode('title=a') }
+    const fp = browserHeldWriteFingerprint(base, shaBytes)
+    expect(fp).toMatch(BROWSER_PRESS_FINGERPRINT_RE)
+    expect(browserHeldWriteFingerprint({ ...base, method: 'post' }, shaBytes)).toBe(fp)
+    for (const other of [
+      { ...base, body: new TextEncoder().encode('title=b') }, { ...base, method: 'PUT' }, { ...base, address: '/api/orders/register?x=1' },
+      { ...base, contentType: 'application/json' }, { ...base, body: new Uint8Array() },
+    ]) expect(browserHeldWriteFingerprint(other, shaBytes)).not.toBe(fp)
+    // A line break in a header part would let two writes share a header: refused.
+    expect(() => browserHeldWriteFingerprint({ ...base, contentType: 'text/plain\n/x' }, shaBytes)).toThrow()
+  })
+})
+
+describe('申請の1回: one application as one operation (services/browser-requests.ts; RequestLife.tla)', () => {
+  const H = (c: string) => `hmac:${c.repeat(64)}`
+  const draft = (m: Member = alice, over: Record<string, unknown> = {}) =>
+    frames.requestDraft(m, { origin: 'step-1', capability: 'order', item: 'line-1', host: DOMAIN, pages: 2, payload: H('a'), parts: [H('b'), H('c')], ...over })
+  const pressAll = (refs: Array<{ id: string; version: number }>, m: Member = alice) => {
+    const card = value(frames.requestRegisterPress(m, { requests: refs }, PC))
+    return frames.requestPress(m, { pressToken: card.pressToken, requests: refs }, PC)
+  }
+  const ref = (v: { id: string; version: number }) => ({ id: v.id, version: v.version })
+  const pagePermit = (runId: string, id: string, page: number, part: string, frame = 1) =>
+    frames.permit(alice, runId, { frame, request: FITS[frame], application: { id, page, part } }, PC)
+  /** An application pressed and admitted to an open ad-hoc run. */
+  async function sending() {
+    const a = value(draft())
+    value(pressAll([ref(a)]))
+    const run = await openAdhoc()
+    value(await frames.requestAdmit(alice, run.runId, a.id, PC))
+    return { a, run }
+  }
+
+  it('keeps digests only, one per origin × capability × item, a new version when the contents change before it is sent', () => {
+    const a = value(draft())
+    expect(a).toMatchObject({ version: 1, state: 'drafted', pages: ['none', 'none'] })
+    expect(value(draft()).version).toBe(1)
+    expect(value(draft(alice, { payload: H('d') })).version).toBe(2)
+    expect(code(draft(alice, { payload: '冬のクーポン' }))).toBe('BROWSER_REQUEST_BAD_REQUEST')
+    expect(code(draft(alice, { parts: [H('b')] }))).toBe('BROWSER_REQUEST_BAD_REQUEST')
+    expect(code(draft(alice, { pages: 3, parts: [H('b'), H('c'), H('e')] }))).toBe('BROWSER_REQUEST_SHAPE_CHANGED')
+    expect(code(draft(bob))).toBe('BROWSER_REQUEST_TAKEN')
+    // Another member, another company: never found.
+    expect(code(frames.requestGet(bob, a.id))).toBe('BROWSER_REQUEST_NOT_FOUND')
+    expect(code(frames.requestGet(otherOwner, a.id))).toBe('BROWSER_REQUEST_NOT_FOUND')
+  })
+
+  it('one press for several applications of one origin, all or none, only with the card\'s one-time value of the version it showed', () => {
+    const a = value(draft())
+    const b = value(draft(alice, { item: 'line-2' }))
+    const other = value(draft(alice, { origin: 'step-2' }))
+    expect(code(frames.requestRegisterPress(alice, { requests: [ref(a), ref(other)] }, PC))).toBe('BROWSER_REQUEST_NOT_TOGETHER')
+    const six = Array.from({ length: 6 }, (_, i) => ref(value(draft(alice, { item: `many-${i}` }))))
+    expect(code(frames.requestRegisterPress(alice, { requests: six }, PC))).toBe('BROWSER_REQUEST_BATCH_TOO_MANY')
+    const card = value(frames.requestRegisterPress(alice, { requests: [ref(a), ref(b)] }, PC))
+    expect(code(frames.requestPress(alice, { pressToken: 'f'.repeat(64), requests: [ref(a), ref(b)] }, PC))).toBe('BROWSER_REQUEST_PRESS_REFUSED')
+    expect(code(frames.requestPress(bob, { pressToken: card.pressToken, requests: [ref(a), ref(b)] }, PC))).toBe('BROWSER_REQUEST_NOT_FOUND')
+    // The contents changed after the card: the card's version no longer presses.
+    const a2 = value(draft(alice, { payload: H('d') }))
+    expect(code(frames.requestPress(alice, { pressToken: card.pressToken, requests: [ref(a), ref(b)] }, PC))).toBe('BROWSER_REQUEST_VERSION_CHANGED')
+    expect(code(frames.requestPress(alice, { pressToken: card.pressToken, requests: [ref(a2), ref(b)] }, PC))).toBe('BROWSER_REQUEST_PRESS_REFUSED')
+    const pressed = value(pressAll([ref(a2), ref(b)]))
+    expect(pressed.requests.map(r => r.state)).toEqual(['approved', 'approved'])
+    const batches = conn.prepare('SELECT DISTINCT press_batch FROM browser_requests WHERE id IN (?, ?)').all(a.id, b.id)
+    expect(batches).toHaveLength(1)
+    // A card left open past its 10 minutes no longer presses (register again).
+    const d = value(draft(alice, { item: 'line-4' }))
+    const late = value(frames.requestRegisterPress(alice, { requests: [ref(d)] }, PC))
+    now += BROWSER_PRESS_HOLD_MS
+    expect(code(frames.requestPress(alice, { pressToken: late.pressToken, requests: [ref(d)] }, PC))).toBe('BROWSER_REQUEST_CARD_LATE')
+    value(pressAll([ref(d)]))
+    // The AI stop closes the gate: nothing is pressed.
+    const c = value(draft(alice, { item: 'line-3' }))
+    const cardC = value(frames.requestRegisterPress(alice, { requests: [ref(c)] }, PC))
+    stopped = true
+    expect(code(frames.requestPress(alice, { pressToken: cardC.pressToken, requests: [ref(c)] }, PC))).toBe('BROWSER_AI_STOPPED')
+  })
+
+  it('admitted once, within 10 minutes of the press; a late press goes back to drafted at the same version and is pressed again', async () => {
+    const a = value(draft())
+    const run = await openAdhoc()
+    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_REQUEST_NOT_PRESSED')
+    value(pressAll([ref(a)]))
+    now += BROWSER_PRESS_HOLD_MS
+    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_REQUEST_PRESS_LATE')
+    expect(value(frames.requestGet(alice, a.id))).toMatchObject({ state: 'drafted', version: 1 })
+    value(pressAll([ref(a)]))
+    expect(value(await frames.requestAdmit(alice, run.runId, a.id, PC)).state).toBe('sending')
+    expect(value(await frames.requestAdmit(alice, run.runId, a.id, PC)).state).toBe('sending')
+    // Another run never takes it over.
+    value(frames.end(alice, run.runId))
+    const second = await openAdhoc()
+    expect(code(await frames.requestAdmit(alice, second.runId, a.id, PC))).toBe('BROWSER_REQUEST_NOT_PRESSED')
+  })
+
+  it('a press made before the server restarted never admits', async () => {
+    const a = value(draft())
+    value(pressAll([ref(a)]))
+    frames = makeFrames({ monotonic: { bootId: 'boot-2', monoMs: () => now - monoBase } })
+    const run = await openAdhoc()
+    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_REQUEST_RESTARTED')
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('drafted')
+  })
+
+  it('pages go in order, once, each with the pressed part; the final one only after the draft read back the same; then done', async () => {
+    const { a, run } = await sending()
+    // A run sending an application permits nothing else.
+    expect(code(await permit(run.runId, 1))).toBe('BROWSER_REQUEST_REQUIRED')
+    expect(code(await pagePermit(run.runId, a.id, 2, H('c')))).toBe('BROWSER_REQUEST_ORDER')
+    expect(code(await pagePermit(run.runId, a.id, 1, H('9')))).toBe('BROWSER_REQUEST_PART_MISMATCH')
+    expect(value(frames.get(alice, run.runId)).frames[0].used).toBe(0)
+    const w1 = value(await pagePermit(run.runId, a.id, 1, H('b')))
+    value(report(run.runId, w1.write, 'done'))
+    expect(value(frames.requestGet(alice, a.id)).pages).toEqual(['done', 'none'])
+    expect(code(await pagePermit(run.runId, a.id, 1, H('b')))).toBe('BROWSER_REQUEST_ORDER')
+    expect(code(await pagePermit(run.runId, a.id, 2, H('c')))).toBe('BROWSER_REQUEST_READ_BACK')
+    value(frames.requestReadBack(alice, run.runId, a.id, { result: 'same' }, PC))
+    const w2 = value(await pagePermit(run.runId, a.id, 2, H('c')))
+    value(report(run.runId, w2.write, 'done'))
+    expect(value(frames.requestGet(alice, a.id))).toMatchObject({ state: 'done', pages: ['done', 'done'] })
+  })
+
+  it('a draft read back different hands the final page to the person; nothing more is sent', async () => {
+    const { a, run } = await sending()
+    const w1 = value(await pagePermit(run.runId, a.id, 1, H('b')))
+    // Never while a page is in flight (its result would be lost), never for a one-page application.
+    expect(code(frames.requestReadBack(alice, run.runId, a.id, { result: 'differ' }, PC))).toBe('BROWSER_REQUEST_ORDER')
+    value(report(run.runId, w1.write, 'done'))
+    const one = value(draft(alice, { item: 'single', pages: 1, parts: [H('b')] }))
+    value(pressAll([ref(one)]))
+    value(await frames.requestAdmit(alice, run.runId, one.id, PC))
+    expect(code(frames.requestReadBack(alice, run.runId, one.id, { result: 'differ' }, PC))).toBe('BROWSER_REQUEST_ORDER')
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    expect(value(frames.requestReadBack(alice, run.runId, a.id, { result: 'differ' }, PC)).state).toBe('handed')
+    expect(code(await pagePermit(run.runId, a.id, 2, H('c')))).toBe('BROWSER_REQUEST_NOT_SENDING')
+    // Nor as a plain write of the run (the read-back and the order are never skipped by leaving the application out).
+    expect(code(await permit(run.runId, 2))).toBe('BROWSER_REQUEST_REQUIRED')
+    // Its result is not known yet: the same origin's next application waits for the person's answer.
+    expect(code(await frames.requestAdmit(alice, run.runId, b.id, PC))).toBe('BROWSER_REQUEST_IN_DOUBT')
+    value(frames.requestSettle(alice, a.id, { result: 'done' }, PC))
+    expect(value(await frames.requestAdmit(alice, run.runId, b.id, PC)).state).toBe('sending')
+  })
+
+  it('an application already admitted waits too when another of its origin turns doubtful', async () => {
+    const { a, run } = await sending()
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    value(await frames.requestAdmit(alice, run.runId, b.id, PC))
+    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'done'))
+    value(frames.requestReadBack(alice, run.runId, a.id, { result: 'differ' }, PC))
+    expect(code(await pagePermit(run.runId, b.id, 1, H('b')))).toBe('BROWSER_REQUEST_IN_DOUBT')
+  })
+
+  it('pages are sent within 10 minutes of the press; past it, with nothing in flight, the application ends — and the run never writes outside an application', async () => {
+    const { a, run } = await sending()
+    now += BROWSER_PRESS_HOLD_MS
+    expect(code(await pagePermit(run.runId, a.id, 1, H('b')))).toBe('BROWSER_REQUEST_PRESS_LATE')
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('not_sent')
+    expect(code(await permit(run.runId, 1))).toBe('BROWSER_REQUEST_REQUIRED')
+  })
+
+  it('a page of another member\'s application, or of one another run sends, is never permitted', async () => {
+    const { a } = await sending()
+    value(frames.end(alice, (conn.prepare('SELECT sending_run_id AS r FROM browser_requests WHERE id = ?').get(a.id) as { r: string }).r))
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    const run = await openAdhoc()
+    value(await frames.requestAdmit(alice, run.runId, b.id, PC))
+    expect(code(await pagePermit(run.runId, a.id, 1, H('b')))).toBe('BROWSER_REQUEST_NOT_ADMITTED')
+    value(frames.end(alice, run.runId))
+    const bobs = value(draft(bob, { origin: 'step-bob' }))
+    value(pressAll([ref(bobs)], bob))
+    const bobRun = await openAdhoc(bob)
+    expect(code(await frames.requestAdmit(alice, bobRun.runId, bobs.id, PC))).toBe('BROWSER_FRAME_RUN_NOT_FOUND')
+    expect(code(await frames.permit(bob, bobRun.runId, { frame: 1, request: FITS[1], application: { id: b.id, page: 1, part: H('b') } }, PC))).toBe('BROWSER_REQUEST_NOT_ADMITTED')
+  })
+
+  it('a page the site refused ends the application (not sent before any page went); a page with no answer by its time is unknown', async () => {
+    const { a, run } = await sending()
+    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'refused'))
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('not_sent')
+    value(frames.end(alice, run.runId))
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    const run2 = await openAdhoc()
+    value(await frames.requestAdmit(alice, run2.runId, b.id, PC))
+    value(await pagePermit(run2.runId, b.id, 1, H('b')))
+    now += BROWSER_FRAME_TIMES.permit + BROWSER_FRAME_TIMES.grace
+    value(frames.get(alice, run2.runId))
+    expect(value(frames.requestGet(alice, b.id))).toMatchObject({ state: 'unknown', pages: ['unknown', 'none'] })
+  })
+
+  it('a page not known locks the run until the person answers; unknown never goes back to sending', async () => {
+    const { a, run } = await sending()
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'unknown'))
+    expect(value(frames.requestGet(alice, a.id))).toMatchObject({ state: 'unknown', pages: ['unknown', 'none'] })
+    // The run is locked (nothing more of it), and the origin's other application waits for the answer.
+    expect(code(await frames.requestAdmit(alice, run.runId, b.id, PC))).toBe('BROWSER_RUN_AFTER_UNKNOWN')
+    expect(value(frames.requestSettle(alice, a.id, { result: 'not_sent' }, PC)).state).toBe('not_sent')
+    expect(code(frames.requestSettle(alice, a.id, { result: 'done' }, PC))).toBe('BROWSER_REQUEST_NOT_SETTLEABLE')
+  })
+
+  it('a run that ends with no page in flight ends its application: not sent before any page went, partial after', async () => {
+    const { a, run } = await sending()
+    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'done'))
+    value(frames.end(alice, run.runId))
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('partial')
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    const run2 = await openAdhoc()
+    value(await frames.requestAdmit(alice, run2.runId, b.id, PC))
+    value(frames.end(alice, run2.runId))
+    expect(value(frames.requestGet(alice, b.id)).state).toBe('not_sent')
+  })
+})
+
+describe('事前テスト: a run under test writes nothing, and its first fitting write is judged as a permit would be (design 段14)', () => {
+  const startTrial = async (m: Member = alice) => value(await frames.start(m, { skill: SKILL, trial: 1 }, PC))
+  const writeRows = () => conn.prepare('SELECT COUNT(*) AS n FROM browser_frame_writes').get() as { n: number }
+  const ledgerRows = () => conn.prepare('SELECT COUNT(*) AS n FROM browser_write_ledger').get() as { n: number }
+  const trialCheck = (runId: string, frame = 1, request: BrowserFramePermitRequest = FITS[frame], m: Member = alice) => frames.trialCheck(m, runId, { frame, request }, PC)
+
+  it('is under test from its start only, is never given a permit, and its tables refuse a write row', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const run = await startTrial()
+    expect(run).toMatchObject({ state: 'open', trial: true })
+    expect(code(await permit(run.runId, 1))).toBe('BROWSER_RUN_TRIAL')
+    expect(writeRows().n).toBe(0)
+    // Whatever the service does, the table refuses: no write row, and the mark is never added or taken away later.
+    expect(() => conn.prepare(`INSERT INTO browser_frame_writes (company_id, run_id, seq, frame_idx, state, permitted_at) VALUES (?, ?, 1, 1, 'permitted', ?)`).run(CO, run.runId, iso(now))).toThrow(/writes nothing/)
+    expect(() => conn.prepare('DELETE FROM browser_frame_trials WHERE run_id = ?').run(run.runId)).toThrow(/stays under test/)
+    value(frames.end(alice, run.runId))
+    const real = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(real).not.toHaveProperty('trial')
+    expect(code(await permit(real.runId, 1))).toBe('ok')
+    expect(() => conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(CO, real.runId, iso(now))).toThrow(/only at its start/)
+    // Only a company Skill can be tested (an ad-hoc plan has no reviewed version), and only as `trial: 1`.
+    expect(code(await frames.start(alice, { plan: adhoc, trial: 1 }, PC))).toBe('BROWSER_FRAME_BAD_PLAN')
+    expect(code(await frames.start(alice, { skill: SKILL, trial: true }, PC))).toBe('BROWSER_FRAME_BAD_REQUEST')
+  })
+
+  it('the first fitting write is judged as a permit would be, nothing is taken, and the run ends with its one result', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const run = await startTrial()
+    const result = value(await trialCheck(run.runId))
+    expect(result).toMatchObject({ outcome: 'would_permit', code: null, frame: 1, card: null, skill: SKILL_P, userId: alice.userId, deviceId: `bd_${PC}` })
+    expect(writeRows().n).toBe(0)
+    expect(ledgerRows().n).toBe(0)
+    const after = value(frames.get(alice, run.runId))
+    expect(after).toMatchObject({ state: 'ended', endReason: 'trial-checked' })
+    expect(after.frames.map(f => f.used)).toEqual([0, 0])
+    // Asked again: the result kept, as given (never changed).
+    expect(value(await trialCheck(run.runId, 2))).toEqual(result)
+    expect(() => conn.prepare(`UPDATE browser_frame_trial_results SET outcome = 'refused', code = 'x'`).run()).toThrow(/kept as given/)
+    // A run not under test has no trial check.
+    const real = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(code(await trialCheck(real.runId))).toBe('BROWSER_RUN_NOT_TRIAL')
+  })
+
+  it('what a permit would refuse is the result: a write outside the frame, the person lowered to 見るだけ', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const a = await startTrial()
+    expect(value(await trialCheck(a.runId, 1, { method: 'POST', path: '/api/orders/register/x', fields: {} }))).toMatchObject({ outcome: 'refused', code: 'BROWSER_FRAME_MISMATCH' })
+    const b = await startTrial()
+    level[alice.userId] = 'read'
+    expect(value(await trialCheck(b.runId))).toMatchObject({ outcome: 'refused', code: 'BROWSER_TYPE_NOT_GRANTED' })
+    expect(writeRows().n).toBe(0)
+  })
+
+  it('what else a permit would refuse: the Skill changed mid-test, a write in doubt, another PC', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const a = await startTrial()
+    put(yaml, 'v2')
+    expect(value(await trialCheck(a.runId))).toMatchObject({ outcome: 'refused', code: 'BROWSER_SKILL_CHANGED' })
+    await approveSkill('pre_approved')
+    const b = await startTrial()
+    expect(value(await frames.trialCheck(alice, b.runId, { frame: 1, request: FITS[1] }, 'pc-other'))).toMatchObject({ outcome: 'refused', code: 'BROWSER_DEVICE_ELSEWHERE' })
+    // A real write whose result nobody knows (its answer lost): a test of the same target is refused as a permit would be.
+    const real = value(await frames.start(alice, { skill: SKILL }, PC))
+    value(await permit(real.runId, 1))
+    value(frames.report(alice, real.runId, { write: 1, result: 'unknown' }, PC))
+    value(frames.end(alice, real.runId))
+    const c = await startTrial()
+    expect(value(await trialCheck(c.runId))).toMatchObject({ outcome: 'refused', code: 'BROWSER_WRITE_IN_DOUBT' })
+  })
+
+  it('the mark goes only on a Skill run at its start: never an ad-hoc run or an ended one', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const ad = value(await frames.start(alice, { plan: adhoc }, PC))
+    expect(() => conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(CO, ad.runId, iso(now))).toThrow(/only at its start/)
+    const sk = value(await frames.start(alice, { skill: SKILL }, PC))
+    value(frames.end(alice, sk.runId))
+    expect(() => conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(CO, sk.runId, iso(now))).toThrow(/only at its start/)
+    // And a press on a run under test is refused by the service itself (no press row can exist for it).
+    const t = await startTrial()
+    expect(code(await frames.press(alice, t.runId, '1', { pressToken: 'a'.repeat(64), fingerprint: sha('held') }, PC))).toBe('BROWSER_RUN_TRIAL')
+  })
+
+  it('a run that ends before any fitting write keeps how it stopped; a lost window is unknown, never green', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    const results = () => conn.prepare('SELECT outcome, code FROM browser_frame_trial_results ORDER BY rowid').all()
+    const a = await startTrial()
+    value(frames.end(alice, a.runId, { stop: 'need-login' }))
+    const b = await startTrial()
+    value(frames.end(alice, b.runId, { stop: 'window-lost' }))
+    const c = await startTrial()
+    value(frames.end(alice, c.runId))
+    const d = await startTrial()
+    now += BROWSER_FRAME_TIMES.run + 1
+    value(frames.get(alice, d.runId))
+    expect(results()).toEqual([
+      { outcome: 'stopped', code: 'need-login' }, { outcome: 'unknown', code: 'window-lost' }, { outcome: 'stopped', code: 'ended' }, { outcome: 'stopped', code: 'expired' },
+    ])
+    // A run not under test keeps no result whatever it says; a stop not on the list is refused.
+    const real = value(await frames.start(alice, { skill: SKILL }, PC))
+    expect(code(frames.end(alice, real.runId, { stop: 'later' }))).toBe('BROWSER_FRAME_BAD_REQUEST')
+    value(frames.end(alice, real.runId, { stop: 'need-login' }))
+    expect(results()).toHaveLength(4)
+    expect(value(frames.get(alice, real.runId)).endReason).toBe('ended')
+  })
+
+  it('a test does not count as the card shown: a changed text still shows the real run its card', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    put(yaml, 'v2')
+    const t = await startTrial()
+    expect(t.state).toBe('waiting')
+    value(await approve(alice, t))
+    expect(value(await skills.approvedFrames(alice, SKILL))).toMatchObject({ needsRunCard: true })
+    value(frames.end(alice, t.runId))
+    expect(value(await frames.start(alice, { skill: SKILL }, PC)).state).toBe('waiting')
+  })
+
+  it('a confirm: person frame needs no press here: the result names its card\'s headings, and a press is refused', async () => {
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title, price], bind: { title: 名前 }, show: { price: 単価 }, confirm: person }\n`)
+    await approveSkill('per_run')
+    const started = value(await frames.start(alice, { skill: SKILL, press: 1, trial: 1 }, PC))
+    const D = (v: string) => `hmac:${sha(`key\0${v}`)}`
+    value(frames.promise(alice, started.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D('冬の回') }], decisions: [] }, PC))
+    value(await approve(alice, started))
+    expect(code(await frames.registerPress(alice, started.runId, { frame: 1, fingerprint: sha('held') }, PC))).toBe('BROWSER_RUN_TRIAL')
+    const result = value(await frames.trialCheck(alice, started.runId, { frame: 1, request: FITS[1], check: { fields: { title: D('冬の回'), price: D('500') }, segments: [null, null, null] } }, PC))
+    expect(result).toMatchObject({ outcome: 'would_permit', code: null })
+    expect(result.card).toEqual(['名前', '単価'])
+    expect(conn.prepare('SELECT COUNT(*) AS n FROM browser_frame_presses').get()).toEqual({ n: 0 })
+    // The bound name differs from the one promised: a permit would refuse it, and so does the test.
+    const again = value(await frames.start(alice, { skill: SKILL, press: 1, trial: 1 }, PC))
+    value(frames.promise(alice, again.runId, { values: [{ digest: D('冬の回'), source: 'person' }], binds: [{ frame: 1, field: 'title', digest: D('冬の回') }], decisions: [] }, PC))
+    value(await approve(alice, again))
+    const broken = value(await frames.trialCheck(alice, again.runId, { frame: 1, request: FITS[1], check: { fields: { title: D('夏の回'), price: D('500') }, segments: [null, null, null] } }, PC))
+    expect(broken).toMatchObject({ outcome: 'refused', code: 'BROWSER_PROMISE_BROKEN' })
+  })
+
+  it('results: green only for this Skill version, person and PC; a member reads their own, an owner everyone\'s', async () => {
+    put(yaml)
+    await approveSkill('pre_approved')
+    value(await trialCheck((await startTrial()).runId))
+    value(await trialCheck((await startTrial(bob)).runId, 1, FITS[1], bob))
+    const mine = value(await frames.trialResults(alice, SKILL)).results
+    expect(mine.map(r => r.userId)).toEqual([alice.userId])
+    expect(value(await frames.trialResults(owner, SKILL)).results.map(r => r.userId).sort()).toEqual([alice.userId, bob.userId])
+    const r = mine[0]
+    const nowFor = { skill: r.skill, declarationHash: r.declarationHash, files: r.files, approvalSeq: r.approvalSeq, userId: alice.userId, deviceId: `bd_${PC}` }
+    expect(browserTrialVerified(r, nowFor)).toBe(true)
+    for (const other of [{ files: 'git:other' }, { approvalSeq: r.approvalSeq + 1 }, { userId: bob.userId }, { deviceId: 'bd_other' }, { declarationHash: 'sha256:other' }]) {
+      expect(browserTrialVerified(r, { ...nowFor, ...other })).toBe(false)
+    }
+    expect(browserTrialVerified({ ...r, outcome: 'would_ask', code: 'BROWSER_PROMISE_ASK' }, nowFor)).toBe(false)
+  })
+
+  it('results of a department Skill are said only to someone who reads its folder now (by path too), as if it were not there', async () => {
+    put(yaml, 'v1', DEPT_P)
+    await approveSkill('pre_approved', DEPT_P)
+    value(await trialCheck(value(await frames.start(alice, { skill: DEPT_P, trial: 1 }, PC)).runId))
+    expect(value(await frames.trialResults(alice, DEPT_P)).results).toHaveLength(1)
+    notReadingSales.add(alice.userId)
+    const hidden = await frames.trialResults(alice, DEPT_P)
+    const missing = await frames.trialResults(alice, `営業/.claude/skills/none`)
+    expect(code(hidden)).toBe('BROWSER_SKILL_NOT_FOUND')
+    expect(JSON.stringify(hidden)).toBe(JSON.stringify(missing))
   })
 })

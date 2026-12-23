@@ -25,3 +25,13 @@ export interface Transactions {
 export interface CompanyLock {
   run<T>(companyId: string, fn: () => Promise<T>): Promise<T>
 }
+
+/**
+ * What a caller holds in another area's write, inside that write's own transaction and with no await in between:
+ * `check` right before the write — a refusal (`R`) is the answer and nothing is written — and `keep` right after it,
+ * with what was written; a throw there rolls the write back too.
+ */
+export interface HeldInWrite<R> {
+  check(): R | null
+  keep(target: string): void
+}

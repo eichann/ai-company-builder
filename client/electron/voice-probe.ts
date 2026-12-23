@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { spawnVoiceProcess } from './voice-process'
 import type { VoiceCapabilities, VoiceDevice, VoiceDeviceList } from '../shared/voice-input'
+import { logCode, logInfo } from './app-log'
 
 // How long a one-shot helper run (`--probe`, `--devices`) may take before it is
 // killed. It used to be 10 s, which a loaded Mac exceeds before the helper's
@@ -41,7 +42,7 @@ function runHelper(binary: string, args: string[], timeoutMs: number, onMessage:
       const totalMs = Date.now() - startedAt
       // Only slow runs are logged; this is how a field report says whether the
       // time went before main() (system policy) or inside the helper.
-      if (totalMs > 3000 || outcome.kind !== 'exited') console.info('[voice] helper run', { mode: args[0], outcome: outcome.kind, totalMs, execToMainMs: launchMs })
+      if (totalMs > 3000 || outcome.kind !== 'exited') logInfo('voice', 'helper run', { mode: logCode(args[0]), outcome: logCode(outcome.kind), totalMs, execToMainMs: launchMs })
       resolve(outcome)
     }
     const child = spawnVoiceProcess(binary, args)

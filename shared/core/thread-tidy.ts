@@ -1,7 +1,7 @@
 /**
  * One flow, one card (owner decision 2026-12-16, `inbox.md` "One flow, one card"): a Slack thread, a Slack DM
  * conversation and a mail thread are each one flow. What is superseded in a flow is decided here, once, for both
- * channels; the inbox service (`services/inbox.ts`) is the one place that applies it.
+ * channels; the inbox service (`services/mail/inbox.ts`) is the one place that applies it.
  *
  * - **来た連絡**: a newer message from the other side in the same flow joins the card that is still in front of its
  *   owner (`foldTarget`), instead of making a second card; the earlier messages stay in the card's history.

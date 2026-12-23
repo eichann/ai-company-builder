@@ -5,25 +5,55 @@ import { ArrowRight, CaretRight, CheckCircle } from '@phosphor-icons/react'
 import { Button, StatusBadge } from '../../../shared/ui/primitives'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { nameOf, percentText } from '../../../../shared/approvals'
-import type { ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
-import { basisSummary } from '../approvalCard'
+import type { ApprovalFieldView, ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
+import { basisSummary, changeShown, dayText, foldsRest, glanceSplit, rulesChangedText } from '../approvalCard'
 
-/** ① What changes, large: the value before struck through, the value after, and the change in percent. */
+/** One change: the value before struck through, the value after, the change in percent and, for money, the difference. */
+function ChangeRow({ c, small }: { c: ApprovalFieldView; small?: boolean }) {
+  const shown = changeShown(c)
+  return (
+    <li className="mt-1">
+      <p className="text-small text-text-muted">{c.label}</p>
+      <p className={`flex flex-wrap items-center gap-2 text-text ${small ? 'text-body' : 'text-heading'}`}>
+        <span className="text-text-muted line-through">{shown.before}</span>
+        <ArrowRight size={small ? 12 : 16} aria-hidden className="text-text-subtle" /><span className="sr-only">から</span>
+        <span className="font-strong">{shown.after}</span>
+        {c.diffShown && <StatusBadge variant="neutral" icon={null}>{c.diffShown}</StatusBadge>}
+        {!c.diffShown && percentText(c.changePercent) && <StatusBadge variant="neutral" icon={null}>{percentText(c.changePercent)}</StatusBadge>}
+      </p>
+    </li>
+  )
+}
+
+/**
+ * ① What changes, large. What the approver must look at is on top (承認疲れを減らす, owner 2026-12-23): what the rules
+ * asking for the OK speak of, money, the state and the links, with the rules' own words; the other changes fold below.
+ * Nothing on top is left out of what the request changes, and nothing it changes is hidden: the fold opens to all.
+ */
 export function ChangeSection({ view }: { view: ApprovalView }) {
+  const { top, rest } = glanceSplit(view.changes, foldsRest(view))
+  const glance = view.glance
   return (
     <section aria-label="何がどう変わるか" className="mt-2">
       {view.recordTitle && <p className="text-small text-text-muted">{view.recordTitle}</p>}
-      {view.changes.length > 0 && <ul aria-label="変える欄" className="space-y-1">
-        {view.changes.map(c => <li key={c.field} className="mt-1">
-          <p className="text-small text-text-muted">{c.label}</p>
-          <p className="flex flex-wrap items-center gap-2 text-heading text-text">
-            <span className="text-text-muted line-through">{c.beforeShown}</span>
-            <ArrowRight size={16} aria-hidden className="text-text-subtle" /><span className="sr-only">から</span>
-            <span className="font-strong">{c.afterShown}</span>
-            {percentText(c.changePercent) && <StatusBadge variant="neutral" icon={null}>{percentText(c.changePercent)}</StatusBadge>}
-          </p>
-        </li>)}
+      {top.length > 0 && <ul aria-label="変える項目" className="space-y-1">{top.map(c => <ChangeRow key={c.field} c={c} />)}</ul>}
+      {glance && glance.steady.length > 0 && <ul aria-label="変わらない項目" className="mt-1 text-small text-text-muted">
+        {glance.steady.map(x => <li key={x.field}>{x.label}：{x.shown}（変わりません）</li>)}
       </ul>}
+      {glance && glance.reasons.length > 0 && <div className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.awaiting}`}>
+        <p className="font-strong text-text">OK が要る理由</p>
+        <ul aria-label="OK が要る理由" className="mt-0.5 list-disc pl-4 text-text">{glance.reasons.map(r => <li key={r}>{r}</li>)}</ul>
+      </div>}
+      {glance?.rulesChanged && view.state === 'pending' && <p role="note" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>
+        {rulesChangedText(view.viewerIsRequester)}
+      </p>}
+      {rest.length > 0 && <details className="group mt-2">
+        <summary className="flex cursor-pointer list-none items-center gap-1 rounded-small py-1 text-small text-text-muted hover:text-text [&::-webkit-details-marker]:hidden">
+          <CaretRight size={12} aria-hidden className="flex-shrink-0 transition-transform group-open:rotate-90" />
+          ほかに変わる項目（{rest.length} 件）
+        </summary>
+        <ul aria-label="ほかに変わる項目" className="ml-4 space-y-1">{rest.map(c => <ChangeRow key={c.field} c={c} small />)}</ul>
+      </details>}
       {view.create && <div className="mt-1">
         <p className="text-small text-text-muted">新しく作る{view.similar?.typeLabel ?? 'もの'}</p>
         <p className="text-heading font-strong text-text">{view.create.title}</p>
@@ -67,7 +97,7 @@ export function BasisFolds({ view, names }: { view: ApprovalView; names: Record<
       {view.precedents.total > 0 ? <Fold summary={`前例（同じ部署・同じ欄の承認）：${view.precedents.total} 件`}>
         {view.precedents.items.length === 0 ? <p className="text-text-muted">見られる前例はありません</p> : <ul aria-label="前例" className="space-y-1">
           {view.precedents.items.map(p => <li key={p.approvalId}>
-            <span className="text-text-muted">{p.at.slice(0, 10)}</span>{' '}
+            <span className="text-text-muted">{dayText(p.at)}</span>{' '}
             {p.fields.map(f => `${f.label} ${f.beforeShown} → ${f.afterShown}`).join('、')}{' '}
             <StatusBadge variant={p.state === 'approved' ? 'success' : 'warning'} icon={null}>{p.state === 'approved' ? '承認' : '差し戻し'}</StatusBadge>
             {p.reason && <span className="block text-text-muted">{p.reason}</span>}
@@ -78,7 +108,7 @@ export function BasisFolds({ view, names }: { view: ApprovalView; names: Record<
       {requests.length > 0 && <Fold summary={`似ているお願い（まだ承認待ちのもの）：${requests.length} 件`}>
         <ul aria-label="似ているお願い" className="space-y-0.5">{requests.map(x => <li key={x.approvalId}>
           <span className="font-strong">{x.title || '（名前なし）'}</span>
-          <span className="text-text-muted">{`・${nameOf(names, x.requestedBy)}さんのお願い・${x.createdAt.slice(0, 10)}${x.sameSource ? '・同じ会議から' : ''}`}</span>
+          <span className="text-text-muted">{`・${nameOf(names, x.requestedBy)}さんのお願い・${dayText(x.createdAt)}${x.sameSource ? '・同じ会議から' : ''}`}</span>
         </li>)}</ul>
       </Fold>}
     </div>
@@ -119,7 +149,7 @@ export function DuplicateCheck({ view, names, chosen, actable, locked, linkMeeti
       <li key={x.recordId} className="flex flex-wrap items-center gap-2 rounded-control border border-[color:var(--color-border)] bg-surface-raised px-2 py-1.5">
         <div className="min-w-0 flex-1">
           <p className="text-small font-strong text-text">{x.title || '（件名なし）'}</p>
-          <p className="text-caption text-text-muted">{[x.status, x.assignee ? `担当 ${nameOf(names, x.assignee)}さん` : null, `更新 ${x.updatedAt.slice(0, 10)}`, matchedText(x, view.systemLabel)].filter(Boolean).join('・')}</p>
+          <p className="text-caption text-text-muted">{[x.status, x.assignee ? `担当 ${nameOf(names, x.assignee)}さん` : null, `更新 ${dayText(x.updatedAt)}`, matchedText(x, view.systemLabel)].filter(Boolean).join('・')}</p>
         </div>
         {actable && !chosen && <Button size="sm" variant="secondary" disabled={locked} onClick={() => onSame(x.recordId)}>これと同じ{similar.typeLabel}です（作らない）</Button>}
       </li>

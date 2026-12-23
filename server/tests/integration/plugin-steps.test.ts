@@ -30,6 +30,7 @@ import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubsp
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { insertRun } from '../helpers/run-move'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -174,7 +175,7 @@ actions:
   ] as const) {
     const dir = join(shelfDir, `sample-sales@${version}`)
     if (version !== '0.1.0') cpSync(base, dir, { recursive: true })
-    writeFileSync(join(dir, 'plugin.yaml'), manifest.replace('version: 0.1.0', `version: ${version}`) + steps(tools) + upgrade)
+    writeFileSync(join(dir, 'plugin.yaml'), manifest.replace('version: 0.1.0', `version: ${version}`) + steps(tools).replace('connector_roles: [mail.read]\n', `connector_roles: [mail.read]\n    creates: [task, ${version === '0.1.0' ? 'decision' : 'project'}]\n${version === '0.1.0' ? '' : '    actions: [deal.reflected, task.set_due]\n'}`) + upgrade)
     mkdirSync(join(dir, 'steps'), { recursive: true })
     for (const s of ['work', 'prepare', 'fixed', 'reflect', 'propose']) writeFileSync(join(dir, 'steps', `${s}.md`), `# ${s} ${version}\n`)
   }
@@ -265,12 +266,23 @@ describe('a step’s work is pinned at its first run', () => {
     // What the app reads after its claim: the work's pin and the step it runs (narrowed by the pinned version).
     const work = (services.pluginSteps.stepsOn(member, a).value.steps as Json[]).find(st => st.step === 'work')
     expect(work).toMatchObject({ pin: { version: '0.1.0' }, tools: ['records'], procedure: 'steps/work.md' })
+    // Both versions say what a run may make: what both say.
+    expect(work.creates).toEqual(['task'])
+    // Only one says its actions: the other allows its own type's, so another type's is not added by the newer version.
+    expect(work.actions).toEqual(['deal.reflected'])
 
     // A work whose first run comes now runs 0.2.0, and may.
     const b = recordOf('1000000002')
     const fresh = await claim(b)
     expect(pinOf(fresh)).toMatchObject({ version: '0.2.0' })
+    expect((await services.pluginSteps.stepOfRun(CO, companyData.forCompany(CO).aiRuns.byId(fresh.value.run.id)))).toMatchObject({ creates: ['task', 'project'], actions: ['deal.reflected', 'task.set_due'] })
+    expect((await services.pluginSteps.stepOfRun(CO, companyData.forCompany(CO).aiRuns.byId(again.value.run.id))).creates).toEqual(['task'])
     expect(await refresh(fresh.value.run.id, b)).not.toEqual(NOT_IN_STEP)
+    // The other way round: the pinned version names another type's action, the one installed now does not say.
+    expect((await install('0.1.0')).ok).toBe(true)
+    try {
+      expect((await services.pluginSteps.stepOfRun(CO, companyData.forCompany(CO).aiRuns.byId(fresh.value.run.id))).actions).toEqual(['deal.reflected'])
+    } finally { expect((await install('0.2.0')).ok).toBe(true) }
   })
 
   it('keeps the pinned version listed for the apps while its work is open (not once it is finished)', async () => {
@@ -606,7 +618,7 @@ describe("the core's minutes reading writes nothing of a business plugin", () =>
     const deal = recordOf('1000000002')
     const at = ts()
     const runId = 'ps-run-minutes'
-    companyData.forCompany(CO).aiRuns.insert({
+    insertRun(companyData.forCompany(CO).aiRuns, {
       id: runId, subject: { kind: 'record', id: deal }, step: 'minutes-reading', userId: member.userId, state: 'running', generation: 1, deviceId: 'device-ps-minutes',
       conversationId: 'conv-ps-minutes', claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null,
       retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
@@ -762,7 +774,8 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     const ai = { kind: 'ai' as const, source: 'claude-code', conversationId: run.conversationId, runId: run.id }
     const made = await services.recordEngine.createByAi(member, ai, {
       type: 'task', title: '提案を用意する：B社', folder: '営業部',
-      fields: { assignee: member.userId, prep_summary: '・残り（PDF にすること）は「続きをする」で一緒に仕上げます' }, links: { bundle: deal },
+      fields: { assignee: member.userId, prep_summary: '・残り（PDF にすること）は「続きをする」で一緒に仕上げます' },
+      links: { bundle: deal, files: ['営業部/.personal/提案書/B社/提案書.md', '営業部/共有/B社メモ.md'] },
     })
     expect(made, JSON.stringify(made)).toMatchObject({ ok: true })
     const taskId = made.value.record.id
@@ -770,6 +783,24 @@ describe('a person\'s step the company starts by itself (「自動で始める�
     const want = { recordId: deal, pluginId: 'sample-sales', step: 'propose', label: '提案を用意する', taskId }
     expect(continuationOn(member, deal)).toEqual(want)
     expect(continuationOn(member, taskId)).toEqual(want)
+    // What the step made, for its plugin's screen (係 C3): the run's やること's own .personal file — not the earlier
+    // consultation's, not a file outside .personal, nothing for someone else, nothing for another plugin.
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toEqual({ taskId, files: [{ path: '営業部/.personal/提案書/B社/提案書.md' }] })
+    expect(services.pluginSteps.madeFiles(owner, deal, 'sample-sales')).toBeNull()
+    expect(services.pluginSteps.madeFiles(member, deal, 'sample-flow')).toBeNull()
+    // The member's own consultation asks for any plugin's (段10: the AI proposes a paragraph of what the step made).
+    expect(services.pluginSteps.madeFiles(member, deal, null)).toEqual({ taskId, files: [{ path: '営業部/.personal/提案書/B社/提案書.md' }] })
+    expect(services.pluginSteps.madeFiles(owner, deal, null)).toBeNull()
+    // A folder the member cannot read now: its path is left out, though the member made the link (Codex review).
+    const at = new Date().toISOString()
+    db.prepare("INSERT INTO scopes (id, company_id, path, kind, department_id, repo_id, created_at) VALUES ('ps-made', ?, '営業部/.personal/提案書', 'folder', NULL, 'ps-made-repo', ?)").run(CO, at)
+    db.prepare("INSERT INTO scope_rules (id, company_id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('ps-made-1', ?, 'ps-made', 'everyone', NULL, 0, 0, ?)").run(CO, at)
+    try {
+      expect(services.pluginSteps.madeFiles(member, deal, 'sample-sales')).toEqual({ taskId, files: [] })
+    } finally {
+      db.prepare("DELETE FROM scope_rules WHERE company_id = ? AND scope_id = 'ps-made'").run(CO)
+      db.prepare("DELETE FROM scopes WHERE company_id = ? AND id = 'ps-made'").run(CO)
+    }
     // The continuation is the person's start of the same step: it works on the deal, with the step's folder.
     expect((await services.pluginSteps.startPerson(member, deal, 'sample-sales', 'propose')).value).toMatchObject({ step: 'propose', deliverableFolder: '提案書' })
     // Not at the step's state, or the やること finished: nothing to continue.

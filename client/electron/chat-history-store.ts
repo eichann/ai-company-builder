@@ -11,6 +11,7 @@ import { isAgentId } from '../shared/agents/registry'
 import { TOPIC_RECORD_RE } from '../shared/task-consult'
 import { storedRelayField } from '../shared/relay'
 import { linkMadeAt, linksOf, reconcileLinks, withLinkAdded, withLinkRemoved } from '../shared/consultation-links'
+import { logError, logInfo } from './app-log'
 
 interface HistoryFile {
   sessions: ChatSession[]
@@ -227,6 +228,8 @@ export class ChatHistoryStore {
   private archives = new Map<string, ArchiveState>()
   // One queue per company: put away, bring back, a deletion's sanitising and the check after startup never overlap.
   private queues = new Map<string, Promise<unknown>>()
+  // A deletion's sanitising waiting for its tombstone to be on disk (then queued): `flush` waits for it too.
+  private sanitising = new Set<Promise<void>>()
 
   constructor(private directory: string, options: ChatHistoryStoreOptions = {}) {
     this.writeDelayMs = options.writeDelayMs ?? 250
@@ -381,7 +384,7 @@ export class ChatHistoryStore {
       if (entry.committed < sequence) {
         entry.dirty = true
         entry.writeError = error instanceof Error ? error : new Error(String(error))
-        console.error('[chat-history] Write failed; retrying:', entry.writeError.message)
+        logError('chat-history', 'write failed; retrying', entry.writeError)
         this.settleWaiters(companyId, entry.committed, entry.writeError)
       }
     }
@@ -451,11 +454,21 @@ export class ChatHistoryStore {
     return entry
   }
 
-  /** Waits until everything changed so far is on disk (tests, shutdown). */
+  /**
+   * Waits until everything changed so far is on disk (tests, shutdown): the live files, and the archive's work queued
+   * or started meanwhile (a move's index and text, a deletion's sanitising), which writes in the same folder.
+   */
   async flush(): Promise<void> {
     for (;;) {
       const pending = [...this.entries.entries()].filter(([, e]) => e.dirty || e.writing)
-      if (!pending.length) return
+      if (!pending.length) {
+        const queued = [...this.queues.values()]
+        await Promise.all([...this.sanitising, ...queued])
+        const settled = !this.sanitising.size && [...this.queues.values()].every((q, i) => q === queued[i])
+          && ![...this.entries.values()].some(e => e.dirty || e.writing)
+        if (settled) return
+        continue
+      }
       for (const [companyId, entry] of pending) {
         if (entry.timer) { clearTimeout(entry.timer); entry.timer = null }
         if (!entry.writing) this.startWrite(companyId, entry)
@@ -469,7 +482,7 @@ export class ChatHistoryStore {
   flushSync(): void {
     for (const [companyId, entry] of this.entries) {
       try { this.writeSync(companyId, entry) }
-      catch (error) { console.error('[chat-history] Final write failed:', error instanceof Error ? error.message : error) }
+      catch (error) { logError('chat-history', 'final write failed', error) }
     }
   }
 
@@ -699,9 +712,11 @@ export class ChatHistoryStore {
       this.dropTextCache(state)
     }
     // Once the tombstone is on disk (a failed write is retried; this waits for the one that succeeds, outside the queue).
-    void this.whenWritten(companyId, entry.sequence)
+    const sanitised = this.whenWritten(companyId, entry.sequence)
       .then(() => this.enqueue(companyId, () => this.purgeArchived(companyId, new Set([sessionId]))))
-      .catch(error => console.warn('[chat-history] Archive sanitising deferred:', error instanceof Error ? error.message : error))
+      .catch(error => logError('chat-history', 'archive sanitising deferred', error))
+      .finally(() => this.sanitising.delete(sanitised))
+    this.sanitising.add(sanitised)
   }
 
   // ---- The archive (「しまった棚」, chat-history-archive.ts) ----
@@ -750,7 +765,7 @@ export class ChatHistoryStore {
     this.schedule(companyId, entry, 0)
     const after = entry.sequence
     void this.enqueue(companyId, () => this.finishRestore(companyId, sessionId, body.gen, after))
-      .catch(error => console.warn('[chat-history] Archive tidy-up deferred:', error instanceof Error ? error.message : error))
+      .catch(error => logError('chat-history', 'archive tidy-up deferred', error))
     return body.session
   }
 
@@ -786,7 +801,7 @@ export class ChatHistoryStore {
         const body: ArchivedBody = { v: 1, gen: newGeneration(), archivedAt: new Date().toISOString(), session }
         let temporary: string
         try { temporary = await state.disk.writeTemporary(body, randomUUID()) } catch (error) {
-          console.warn('[chat-history] Could not put a consultation away:', error instanceof Error ? error.message : error)
+          logError('chat-history', 'could not put a consultation away', error)
           continue
         }
         // From here to the end of the move nothing is awaited: the check and the move are one step.
@@ -797,7 +812,7 @@ export class ChatHistoryStore {
         }
         try { state.disk.placeSync(temporary, session) } catch (error) {
           fs.rmSync(temporary, { force: true })
-          console.warn('[chat-history] Could not put a consultation away:', error instanceof Error ? error.message : error)
+          logError('chat-history', 'could not put a consultation away', error)
           continue
         }
         entry.data.sessions = entry.data.sessions.filter(s => s !== session)
@@ -814,11 +829,11 @@ export class ChatHistoryStore {
         const touched = await state.disk.appendText(moved.map(body => ({ id: body.session.id, gen: body.gen, archivedAt: body.archivedAt, text: sessionSearchText(body.session) })))
         for (const name of touched) this.dropTextFile(state, name)
       } catch (error) {
-        console.warn('[chat-history] Archive index deferred:', error instanceof Error ? error.message : error)
+        logError('chat-history', 'archive index deferred', error)
         state.index = null
         this.dropTextCache(state)
       }
-      console.info(`[chat-history] archived ${moved.length} in ${Math.round(performance.now() - started)} ms`)
+      logInfo('chat-history', 'archived', { conversations: moved.length, ms: Math.round(performance.now() - started) })
       return moved.map(body => body.session.id)
     })
   }
@@ -1051,7 +1066,7 @@ export class ChatHistoryStore {
         if (body !== 'unreadable') await state.disk.appendIndex([indexOutLine(id, body.gen)])
       }
       // Counts only (never ids or words): a copy kept aside is recoverable from displaced/ (shown in the app in stage B).
-      if (both) console.info(`[chat-history] archive check: ${both} both live and archived, ${displaced} kept aside`)
+      if (both) logInfo('chat-history', 'archive check', { bothLiveAndArchived: both, keptAside: displaced })
       await this.purgeArchived(companyId, new Set(this.load(companyId).deleted))
       state.index = null
       const index = await this.loadIndex(companyId)

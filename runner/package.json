@@ -1,0 +1,14 @@
+{
+  "name": "@ai-company-builder/runner",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The cloud runner (クラウド実行 Level 1): runs one member's occurrences on their own subscription, outside Electron",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p cloudflare"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261216.1",
+    "typescript": "^5.5.3"
+  }
+}

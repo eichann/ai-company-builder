@@ -12,6 +12,20 @@ const job = (over: Partial<MyJob>): MyJob => ({
   nextSlot: null, toAccept: null, controls: true, deliverTo: null, chainStopped: null, approvedVersion: 1, ...over,
 })
 
+test('a job that starts on this PC, accepted while 「AI が自動で進める」 is off: says it does not run, and how it will', () => {
+  const sw = (on: boolean, allowed: boolean) => ({ on, allowed, companyDefault: true, chosen: on ? null : false })
+  for (const placement of ['a', 'auto'] as const) {
+    assert.match(acceptedText(job({ placement }), sw(false, true)), /切れているため動きません。［自動で進めるを入れる］/)
+    assert.match(acceptedText(job({ placement }), sw(false, false)), /会社の設定で.*止まっているため.*管理者に相談/)
+  }
+  // On, not read, or a job that does not start on this PC: as before (the condition said, never judged off).
+  assert.match(acceptedText(job({ placement: 'a' }), sw(true, true)), /アプリが開いていて/)
+  assert.match(acceptedText(job({ placement: 'a' }), null), /アプリが開いていて/)
+  assert.equal(acceptedText(job({ placement: 'e' }), sw(false, true)), '受け取りました。次の回から動きます。')
+  // Paused or stopped says that first.
+  assert.match(acceptedText(job({ placement: 'a', waiting: 'PAUSED', pausedReason: 'ADMIN' }), sw(false, true)), /管理者が止めました/)
+})
+
 test('「次の回から動きます」 only when the job now runs', () => {
   assert.equal(acceptedText(job({})), '受け取りました。次の回から動きます。')
   assert.equal(acceptedText(job({ state: 'paused', waiting: 'PAUSED', pausedReason: 'ADMIN' })), '受け取りました。いまは「管理者が止めました」です。')
@@ -63,7 +77,7 @@ test('出した案: the state in the proposer\'s words, 取り下げる only whi
   ], [job({ name: '議事録まとめ（毎週月曜 09:00）' })])
   assert.deepEqual(rows.map(r => r.withdraw), [true, false, false, false])
   assert.equal(rows[0].name, '議事録まとめ（毎週月曜 09:00）')
-  assert.equal(rows[2].name, '定期の仕事')
+  assert.equal(rows[2].name, '自動の仕事')
   assert.match(rows[2].line, /差し戻されました（理由：先に話をしたい）/)
   assert.match(rows[1].line, /「受け取る」/)
 })
@@ -96,6 +110,25 @@ test('a set watch\'s 受け取る: its conditions, when it does not run, the Ski
   const other = { ...setWatchDef, trigger: { ...JOB_SET_WATCH_OPENED[0], guards: ['after_acceptance'] } } as unknown as JobDefinition
   assert.ok(!acceptanceLines(other).some(l => l.startsWith('動く条件：')))
   assert.match(acceptanceLines(other)[0], /説明できない条件/)
+})
+
+// クラウド実行 Level 1: a job allowed to run in the cloud says, on 受け取る, where it runs, whose subscription, what it reads, its
+// limits and how it stops — the same sentences the admin approved (shared/core/job-words.ts `jobCloudLines`).
+test('クラウドで動く仕事の「受け取る」は、動く場所・だれの契約か・読むもの・決まり・止め方を言う', () => {
+  const cloud = {
+    schema: 6, name: '商談の確認', actingUser: 'u1', trigger: { every: 'day', at: '18:00', businessDaysOnly: true }, check: { kind: 'new_meetings', titleWords: [] },
+    run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: 'item1', skill: 'meeting-points', fingerprint: 'd'.repeat(64) } },
+    placement: 'cloud', subscription: 'member', missed: { policy: 'latest_only', expiresAfterMinutes: 1440 },
+    grant: { tools: ['records'], creates: ['task'], routes: ['GET /minutes/:recordId/text'], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 15, runsPerDay: 1 } },
+  } as unknown as JobDefinition
+  const lines = acceptanceLines(cloud)
+  for (const head of ['動く場所：', 'だれの契約で：', '使える量が尽きたとき：', '読むもの：', '時間の決まり：', '止め方：']) {
+    assert.ok(lines.some(l => l.startsWith(head)), head)
+  }
+  assert.ok(lines.some(l => /クラウドの実行係の AI が動かします/.test(l)))
+  assert.ok(!lines.some(l => /責任者の PC の AI/.test(l)))
+  // Any other job says none of it.
+  assert.ok(!acceptanceLines(setWatchDef).some(l => l.startsWith('だれの契約で：')))
 })
 
 test('a set watch\'s 見送る is a row with ［作ってもらう］ until it is said; never the meeting\'s name', () => {

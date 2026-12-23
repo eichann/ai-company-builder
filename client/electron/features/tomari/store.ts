@@ -35,6 +35,7 @@ import {
 } from '../../../shared/tomari-file'
 import type { AgentSession } from '../../../shared/agent'
 import { tomariAfterRestart, tomariPutAwayAllowed, type TomariLinkedRecordStatus } from '../../../shared/tomari-requests'
+import { safeLog, type SafeLog } from '../../app-log'
 
 /** How the file read: as saved; restored from its backup (the broken one kept aside); or neither (とまり starts empty). */
 export type TomariFileHealth = 'ok' | 'restored' | 'unreadable'
@@ -61,7 +62,7 @@ export interface TomariStoreDeps {
   /** The app's current answer: an admin has the AI stopped for this member in this company (a fact of every state). */
   aiStopped?: (companyId: string) => boolean
   now?: () => number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** The state file of this company changed (a request, a relay, the memo): the screen's 「頼んだこと」 reads it again. */
   stateChanged?: (companyId: string) => void
 }
@@ -153,7 +154,7 @@ function save(file: string, data: string): Stamp {
 
 export function createTomariStore(deps: TomariStoreDeps) {
   const now = deps.now ?? (() => Date.now())
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const entries = new Map<string, Entry>()
   /** Folders whose 「アプリを閉じていた間」 was already applied in this run. */
   const restarted = new Set<string>()

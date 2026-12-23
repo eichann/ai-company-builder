@@ -1,0 +1,16 @@
+{
+  "viewer": "u-kimura",
+  "people": [
+    { "id": "u-kimura", "name": "木村（手配する人）", "role": "member" },
+    { "id": "u-yamamoto", "name": "山本（管理者）", "role": "admin" }
+  ],
+  "roles": {},
+  "settings": {},
+  "records": [
+    { "id": "mentor-000001", "type": "mentor", "title": "見本 花子", "state": "active", "fields": { "skills": "営業研修、新人研修", "hours_free": 10, "rating": 5 } },
+    { "id": "mentor-000002", "type": "mentor", "title": "見本 太郎", "state": "active", "fields": { "skills": "営業研修", "hours_free": 4, "rating": 4 } },
+    { "id": "mentor-000003", "type": "mentor", "title": "例示 一郎", "state": "active", "fields": { "skills": "データ分析", "hours_free": 20, "rating": 5 } },
+    { "id": "mentor-000004", "type": "mentor", "title": "例示 二郎", "state": "resting", "fields": { "skills": "営業研修", "hours_free": 30, "rating": 5 } },
+    { "id": "mentor-000005", "type": "mentor", "title": "架空 三郎", "state": "active", "fields": { "skills": "新人研修", "hours_free": 6, "rating": 3 } }
+  ]
+}

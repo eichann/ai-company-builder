@@ -15,18 +15,19 @@ import { companySkillTree } from '../lib/skill-trees'
 import type { AgentPolicyService } from '../services/agent-policy'
 import type { PluginStepRuns } from '../services/run-subjects'
 import type { ApprovalRoleHolders } from '../services/approvals'
-import { createPluginRunGate } from '../services/plugin-ai-tools'
-import { createPluginDistribution } from '../services/plugin-distribution'
-import { createPluginTrustService } from '../services/plugin-trust'
+import { createPluginRunGate } from '../services/plugins'
+import { createPluginDistribution } from '../services/plugins'
+import { createPluginTrustService } from '../services/plugins'
 import { diskPluginTrustFiles } from '../adapters/plugin-trust-files'
 import { nodePluginTrustCrypto } from '../adapters/plugin-trust-crypto'
-import { createPluginRoleService } from '../services/plugin-roles'
-import { parsePluginRunStep, type OperationRoleHolds, type RunStepOf } from '../services/plugin-operation-checks'
-import { createPluginStepService } from '../services/plugin-steps'
+import { createPluginRoleService } from '../services/plugins'
+import { parsePluginRunStep, type OperationRoleHolds, type RunStepOf } from '../services/plugins'
+import { createPluginStepService } from '../services/plugins'
 import { skillsTakenBySetWatches } from '../services/job-set-watch'
-import type { PluginShelf } from '../services/plugin-shelf'
+import type { PluginShelf } from '../services/plugins'
 import type { Member } from '../services/access'
 import type { Outcome } from '../services/outcome'
+import type { JobService } from '../services/jobs'
 import type { ActorInput, AfterActionListener, RoleHolders } from '../services/record-engine/types'
 
 export interface PluginsLaneDeps {
@@ -58,12 +59,16 @@ export interface PluginsLaneDeps {
   hasCompanyFolder: (companyId: string) => boolean
   /** 「使う記録」 (F20): a step run by itself does not run for the member now (services/record-switch-work.ts). */
   switchStops?: (companyId: string, userId: string, stepKey: string) => boolean
+  /** The jobs' writes of a plugin step started by `when:` (services/jobs.ts `saveStepJob` / `retireStepJob`). */
+  stepJobWrites: { saveStepJob: JobService['saveStepJob']; retireStepJob: JobService['retireStepJob'] }
+  /** The company's members now (whom a timed step may run as: the 動かす人 list, its `runs_as` suggestion). */
+  membersOf: (companyId: string) => Member[]
 }
 
 export function wirePluginsLane(deps: PluginsLaneDeps) {
   // C5 「手順の自動実行」: a step's work is pinned at its first run; runs of `<pluginId>__<step>` are claimed at its state.
   const pluginSteps = createPluginStepService({
-    companyData: deps.companyData, clock: deps.clock, shelf: deps.pluginShelf, skillTree: (companyId, name) => (deps.hasCompanyFolder(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)), actsFor: deps.actsFor,
+    companyData: deps.companyData, stepJobWrites: deps.stepJobWrites, membersOf: deps.membersOf, clock: deps.clock, shelf: deps.pluginShelf, skillTree: (companyId, name) => (deps.hasCompanyFolder(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)), actsFor: deps.actsFor,
     act: (member, actor, recordId, action, body) => deps.recordEngine.act(member, actor, recordId, action, body),
     // 4b-4 §3 ④: the Skills a set watch takes over (job-set-watch.ts, the one copy of which they are).
     skillsTakenOver: companyId => skillsTakenBySetWatches(deps.companyData.forCompany(companyId)),
@@ -105,6 +110,6 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
     [userId, ...deps.actsFor(companyId, userId)].some(u => pluginRoles.holdsForPlugin(companyId, pluginId, recordId, role, u)))
   // C4 「業務×操作の関所」: a step's run uses only the connector roles its step declares
   // (its operations are gated in plugin-operation-checks.ts, through the plugins service).
-  const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf })
+  const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, occurrenceStepOf: (companyId, runId) => pluginSteps.stepJobs.stepOfRunNow(companyId, runId), clock: deps.clock })
   return { pluginDistribution, pluginRoles, pluginRunGate, pluginSteps, pluginTrust }
 }

@@ -5,6 +5,8 @@
  * in `fixed_payloads` (owner kind `outbound_message`); the state lives in the
  * company map (record type `outbound_message`).
  */
+import type { SendOutcome, SendState } from '../../shared/core/send-outcome'
+import type { StoredDraftBasis } from '../../shared/core/reply-context'
 import type { MailAttachment, RecipientSource } from '../../shared/core/mail'
 
 export interface OutboundRecipientRow {
@@ -39,6 +41,8 @@ export interface OutboundVersionRow {
   cc: OutboundRecipientRow[]
   /** The PDFs of this version, in order (none for versions made before attachments). */
   attachments?: MailAttachment[]
+  /** What the AI looked up for this version (「返事の下調べ」; carried over by an edit that gives none); never sent. */
+  basis?: StoredDraftBasis | null
   actorKind: 'human' | 'ai'
   createdAt: string
 }
@@ -55,7 +59,7 @@ export interface OutboundAttachmentRow {
   bytesDeletedAt: string | null
 }
 
-export type OutboundSendOutcome = 'sending' | 'sent' | 'unknown' | 'not-sent' | 'refused'
+export type OutboundSendOutcome = 'sending' | SendState | 'refused'
 
 /** One send attempt: written BEFORE Gmail is called (the operation record). */
 export interface OutboundSendRow {
@@ -118,10 +122,11 @@ export interface OutboundMailRepository {
    */
   startSend(row: OutboundSendRow): boolean
   /**
-   * Settles a send still `sending`; false when it no longer is (the clock made it `unknown` meanwhile: a late answer
-   * changes nothing — outbound-mail.md "A send left half-done").
+   * Settles a send still `sending` with what the provider's answer says (`sendOutcomeOf`: stored `sent`, `unknown`,
+   * `not-sent` when nothing left ACB, `refused` when the provider said no); false when it no longer is (the clock made it
+   * `unknown` meanwhile: a late answer changes nothing — outbound-mail.md "A send left half-done"). Throws for `memberSaid`.
    */
-  finishSend(id: string, outcome: Exclude<OutboundSendOutcome, 'sending'>, reason: string | null, providerMessageId: string | null, at: string): boolean
+  finishSend(id: string, outcome: SendOutcome, reason: string | null, providerMessageId: string | null, at: string): boolean
   /** The latest send of a draft. */
   lastSend(messageId: string): OutboundSendRow | null
   /**
@@ -131,8 +136,8 @@ export interface OutboundMailRepository {
   sendingBefore(before: string, limit: number): OutboundSendRow[]
   /** A send left `sending` → `unknown` (reason `interrupted`); false when it is no longer `sending`. Never re-sent. */
   interruptSend(id: string, at: string): boolean
-  /** Settles an `unknown` send (the person said whether it was sent). */
-  resolveSend(id: string, outcome: 'sent' | 'not-sent', at: string): void
+  /** Settles an `unknown` send with what the person said (`memberSaid`): stored `sent` or `not-sent`. Throws for any other outcome. */
+  resolveSend(id: string, outcome: SendOutcome, at: string): void
   /**
    * Sends on a source that went out, are going out now or may have gone out (`sent`, `sending`,
    * `unknown`), oldest first: what 「もう送りました」 / 「送ろうとしました」 is judged from (the caller

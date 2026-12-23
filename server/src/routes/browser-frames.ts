@@ -11,13 +11,31 @@
  *   POST /browser-frame-runs/:runId/promise     { values, binds, decisions }: the run's promise, once, before its first
  *                                               permit (this PC's key; agent-browser.md "The run's promise")
  *   POST /browser-frame-runs/:runId/promise-add { frame, fields, targets, binds }: the person's 「書いてよい」 on the card
- *   POST /browser-frame-runs/:runId/permit      { frame, request: { method, path, fields }, check? }: one write that fits
- *                                               that frame (and keeps the run's promise, when it has one)
+ *   POST /browser-frame-runs/:runId/permit      { frame, request: { method, path, fields }, check?, press?, files? }: one
+ *                                               write that fits that frame (and keeps the run's promise, when it has one; a
+ *                                               `confirm: person` frame's needs `press: { seq, fingerprint }`, pressed;
+ *                                               `files: { field: sha256 }` only for the fields the frame declares)
+ *   POST /browser-frame-runs/:runId/presses     { frame, fingerprint }: a held write of a `confirm: person` frame, registered
+ *                                               for the person's press; its one-time `pressToken` is answered here only
+ *   POST /browser-frame-runs/:runId/presses/:press/press  { pressToken, fingerprint }: the person's ［申請する］ on the
+ *                                               card (this PC's key; the member's session only — never in AI_ROUTES)
  *   POST /browser-frame-runs/:runId/report      { write, result: done | not_sent | unknown | refused, reason?, created?,
  *                                               checked? }
  *   POST /browser-frame-runs/:runId/confirm     { write, answer: done | not_done }: the person's answer about a write in
  *                                               doubt, from the card (this PC's key; it never moves the write or the run)
- *   POST /browser-frame-runs/:runId/end         the run ends; its unused frames vanish
+ *   POST /browser-frame-runs/:runId/end         { stop? } the run ends; its unused frames vanish (a run under test keeps how it stopped)
+ *   POST /browser-frame-runs/:runId/trial-check { frame, request, check? }: 事前テスト — the first write of a run under test
+ *                                               that fits a frame, judged as a permit would be, never permitted; the run ends
+ *   GET  /browser-trials?skill=                 the latest 事前テスト results for a Skill (own; owners and admins: everyone's)
+ *
+ * One application as one operation (services/browser-requests.ts; never in AI_ROUTES):
+ *   POST /browser-requests                      { origin, capability, item, host, pages, payload, parts }: its digests
+ *   GET  /browser-requests/:id
+ *   POST /browser-request-presses              { requests: [{ id, version }] }: one card; its one-time value only here
+ *   POST /browser-request-presses/press                { pressToken, requests }: the person's ［申請する］ (this PC's key)
+ *   POST /browser-requests/:id/settle           { result: done | not_sent | partial }: the person's answer (this PC's key)
+ *   POST /browser-frame-runs/:runId/requests/:id/admit       this run sends it (this PC's key)
+ *   POST /browser-frame-runs/:runId/requests/:id/read-back   { result: same | differ } (this PC's key)
  */
 import { Hono } from 'hono'
 import { BROWSER_DEVICE_HEADER } from '../../shared/core/browser-device'
@@ -64,6 +82,18 @@ browserFramesRoute.post('/browser-frame-runs/:runId/permit', companyMember, serv
   return c.json({ success: true, data: r.value })
 })
 
+browserFramesRoute.post('/browser-frame-runs/:runId/presses', companyMember, serviceBody, async (c) => {
+  const r = await browserFrames.registerPress(c.var.member, c.req.param('runId'), c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
+  if (!r.ok) return refusal(c, r)
+  c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: r.value }, 201)
+})
+
+browserFramesRoute.post('/browser-frame-runs/:runId/presses/:press/press', companyMember, serviceBody, async (c) => {
+  const r = await browserFrames.press(c.var.member, c.req.param('runId'), c.req.param('press'), c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+
 browserFramesRoute.post('/browser-frame-runs/:runId/report', companyMember, serviceBody, (c) => {
   const r = browserFrames.report(c.var.member, c.req.param('runId'), c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
@@ -74,7 +104,55 @@ browserFramesRoute.post('/browser-frame-runs/:runId/confirm', companyMember, ser
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 
-browserFramesRoute.post('/browser-frame-runs/:runId/end', companyMember, (c) => {
-  const r = browserFrames.end(c.var.member, c.req.param('runId'))
+browserFramesRoute.post('/browser-frame-runs/:runId/end', companyMember, serviceBody, (c) => {
+  // No body (an older app) is an end with nothing to say.
+  const r = browserFrames.end(c.var.member, c.req.param('runId'), c.var.body ?? {})
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+browserFramesRoute.post('/browser-frame-runs/:runId/trial-check', companyMember, serviceBody, async (c) => {
+  const r = await browserFrames.trialCheck(c.var.member, c.req.param('runId'), c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+browserFramesRoute.get('/browser-trials', companyMember, async (c) => {
+  const r = await browserFrames.trialResults(c.var.member, c.req.query('skill'))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+
+browserFramesRoute.post('/browser-requests', companyMember, serviceBody, (c) => {
+  const r = browserFrames.requestDraft(c.var.member, c.var.body)
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+
+browserFramesRoute.get('/browser-requests/:id', companyMember, (c) => {
+  const r = browserFrames.requestGet(c.var.member, c.req.param('id'))
+  if (!r.ok) return refusal(c, r)
+  c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: r.value })
+})
+
+browserFramesRoute.post('/browser-request-presses', companyMember, serviceBody, (c) => {
+  const r = browserFrames.requestRegisterPress(c.var.member, c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
+  if (!r.ok) return refusal(c, r)
+  c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: r.value }, 201)
+})
+
+browserFramesRoute.post('/browser-request-presses/press', companyMember, serviceBody, (c) => {
+  const r = browserFrames.requestPress(c.var.member, c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+
+browserFramesRoute.post('/browser-requests/:id/settle', companyMember, serviceBody, (c) => {
+  const r = browserFrames.requestSettle(c.var.member, c.req.param('id'), c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+
+browserFramesRoute.post('/browser-frame-runs/:runId/requests/:id/admit', companyMember, async (c) => {
+  const r = await browserFrames.requestAdmit(c.var.member, c.req.param('runId'), c.req.param('id'), c.req.header(BROWSER_DEVICE_HEADER))
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+
+browserFramesRoute.post('/browser-frame-runs/:runId/requests/:id/read-back', companyMember, serviceBody, (c) => {
+  const r = browserFrames.requestReadBack(c.var.member, c.req.param('runId'), c.req.param('id'), c.var.body, c.req.header(BROWSER_DEVICE_HEADER))
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })

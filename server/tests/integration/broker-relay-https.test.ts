@@ -23,6 +23,8 @@ import { join } from 'path'
 import { randomBytes } from 'crypto'
 import type { AddressInfo } from 'net'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { testSecret } from '../helpers/opened-secret'
+import { withSecretHeader } from '../../src/ports/opened-secret'
 
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn().mockResolvedValue(null),
@@ -77,7 +79,7 @@ async function adapter(lookup: (host: string) => Promise<Array<{ address: string
 }
 
 const request = (host: string, allow: string[] = []) => ({
-  host, method: 'GET', path: '/v1beta/models', headers: { 'x-goog-api-key': FAKE_KEY }, credentialHeaders: ['x-goog-api-key'], body: null,
+  host, method: 'GET', path: '/v1beta/models', ...withSecretHeader({}, 'x-goog-api-key', testSecret(FAKE_KEY)), body: null,
   allowPrivateHosts: allow, signal: new AbortController().signal, headersTimeoutMs: 5000,
 })
 

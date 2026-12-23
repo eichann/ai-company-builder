@@ -492,8 +492,10 @@ describe('the guards (T4 / T6 / T21 / §3 ②)', () => {
       const deal = ok(services.recordEngine.create(alice(), HUMAN, { type: 'task', title: 'まとまりの代わり', fields: { assignee: ALICE } })).record.id
       companyData.forCompany(CO).records.replaceLinks(m, [{ sourceId: m, name: 'bundle', position: 0, targetId: deal, targetPath: null }])
       db.prepare("INSERT INTO plugin_step_pins (company_id, record_id, plugin_id, step, source, version, skill, fingerprint, pinned_at, updated_at) VALUES (?, ?, 'corporate-sales', 'prepare_proposal', 'company_skill', NULL, ?, ?, ?, ?)").run(CO, deal, ORIGINAL, 'd'.repeat(40), at, at)
-      db.prepare(`INSERT INTO ai_runs (company_id, id, subject_kind, record_id, step, user_id, state, generation, device_id, conversation_id, claim_expires_at, attempts, created_at, updated_at)
-        VALUES (?, ?, 'record', ?, 'corporate-sales__prepare_proposal', ?, ?, 1, NULL, NULL, ?, 0, ?, ?)`).run(CO, `run-busy-${deal}`, deal, ALICE, state, expires, at, at)
+      // The columns each state has (shared/core/ai-run-machine.ts AI_RUN_SHAPES): a holder only while running, a waiting run its failure.
+      db.prepare(`INSERT INTO ai_runs (company_id, id, subject_kind, record_id, step, user_id, state, generation, device_id, conversation_id, claim_expires_at, failure_class, attempts, created_at, updated_at)
+        VALUES (?, ?, 'record', ?, 'corporate-sales__prepare_proposal', ?, ?, 1, ?, NULL, ?, ?, 0, ?, ?)`)
+        .run(CO, `run-busy-${deal}`, deal, ALICE, state, state === 'running' ? 'device-busy-0001' : null, expires, state === 'running' ? null : 'bad-input', at, at)
       return m
     }
     const live = withRun('running', later)

@@ -17,7 +17,7 @@ import {
   isScopeClosing,
   privateRepoPath,
 } from '../lib/private-folders'
-import { logError } from '../lib/error-log'
+import { logError, logId, logCode } from '../lib/error-log'
 import { timeGitProcess } from '../lib/git-exec'
 import { ownCredential } from './guard-tags'
 import { pushRefusalOf, SERVER_DISK_LOW_STATUS, SERVER_DISK_LOW_TEXT } from '../../shared/core/push-limits'
@@ -348,15 +348,15 @@ async function handleGitCgi(
       if (headerBuffer.length > MAX_HEADER_BYTES) {
         headersDone = true
         resolved = true
-        logError('git-http', 'CGI header section exceeded the limit', undefined, { user: user.id })
+        logError('git-http', 'CGI header section exceeded the limit', undefined, { user: logId(user.id) })
         cgi.kill()
         resolve(new Response('Internal Server Error', { status: 500 }))
       }
     })
 
-    const logFailure = (code: number | null, phase: string) => {
+    const logFailure = (code: number | null, phase: 'before-headers' | 'mid-body') => {
       // Not pathInfo or stderr: stderr carries the push checker's rejections, which name paths.
-      logError('git-http', `git http-backend exited with code ${code} (${phase})`, undefined, { method, user: user.id })
+      logError('git-http', 'git http-backend exited', undefined, { code, phase: logCode(phase), method: logCode(method), user: logId(user.id) })
     }
 
     cgi.on('close', (code) => {
@@ -372,7 +372,7 @@ async function handleGitCgi(
         }
         resolved = true
         if (code !== 0) {
-          logFailure(code, 'before headers')
+          logFailure(code, 'before-headers')
           resolve(new Response('Internal Server Error', { status: 500 }))
         } else {
           resolve(new Response(headerBuffer, { status: 200 }))
@@ -390,11 +390,12 @@ async function handleGitCgi(
       pushCheck?.cleanup()
       if (!resolved) {
         resolved = true
-        logError('git-http', 'failed to spawn git http-backend', err, { method, user: user.id })
+        logError('git-http', 'failed to spawn git http-backend', err, { method: logCode(method), user: logId(user.id) })
         resolve(new Response('Internal Server Error', { status: 500 }))
       } else if (bodyController) {
-        logError('git-http', 'git http-backend error after headers', err, { method, user: user.id })
-        bodyController.error(err)
+        logError('git-http', 'git http-backend error after headers', err, { method: logCode(method), user: logId(user.id) })
+        // A fixed error: the HTTP adapter prints what a stream fails with (console.error), and git's carries paths.
+        bodyController.error(new Error('git http-backend failed after its headers'))
       }
     })
   })

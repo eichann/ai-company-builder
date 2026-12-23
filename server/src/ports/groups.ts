@@ -75,6 +75,8 @@ export interface PermissionHistoryEntry {
     | 'holding-discarded'
     /** A reviewer downloaded one held content (`itemId`, `idx`). */
     | 'holding-downloaded'
+    /** An owner / admin exported the company's shape (services/plugins/company-shape.ts): counts only (`plugins`, `people`), never the shape. */
+    | 'company-shape-export'
   /**
    * What changed, as JSON-able data (ids, names, a place's path, rules before / after; for a
    * group's or a department's members `before` / `after` ids and, when not an edit of the list

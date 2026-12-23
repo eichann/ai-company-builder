@@ -38,6 +38,7 @@ import { REVIEW_WORLD } from './features/doc-frames/review-world'
 import { DRIVE_PLAYER_SCHEME, parseDrivePlayerUrl } from '../shared/doc-drive-player'
 import type { DrivePlayerHandle, DrivePlayerHooks, DrivePlayerPort } from './features/doc-frames/players'
 import { stageCode, SUSPEND_CODE } from './features/doc-frames/player-page'
+import { appLog } from './app-log'
 
 /** A focus of the view counts as the member's when a click (or touch) in it came this close to it. */
 export const FOCUS_CLICK_WINDOW_MS = 600
@@ -166,7 +167,7 @@ export function docProxyScript(refusePort: number): string {
 }
 
 export function createDocViewShell(options: DocViewShellOptions): DocViewPort {
-  const log = options.log ?? console
+  const log = options.log ?? appLog
   const mac = options.mac ?? process.platform === 'darwin'
   let prepared: Promise<Session> | null = null
   const watchedWindows = new Set<number>()
@@ -509,7 +510,7 @@ export interface DrivePlayerShellOptions {
  * shortcuts pressed in it go to the app.
  */
 export function createDrivePlayerShell(options: DrivePlayerShellOptions): DrivePlayerPort {
-  const log = options.log ?? console
+  const log = options.log ?? appLog
   const mac = options.mac ?? process.platform === 'darwin'
   let prepared: Promise<Session> | null = null
   let schemeServed = false

@@ -9,12 +9,13 @@ import type { CanOpenAnswer, ViewersAnswer } from '../../../../shared/types/view
 import { fileLinkPath } from '../../../../shared/core/records'
 import { VIEWERS_OFFLINE_TEXT, type CanOpenResult, type ViewersResult } from '../../../shared/viewers'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { safeLog, logLabel, type SafeLog, logAnswerCode } from '../../app-log'
 
 export interface ViewersDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
 }
 
@@ -29,10 +30,10 @@ const list = (v: unknown, max: number): string[] | null => {
 
 export function createViewersApi(deps: ViewersDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   /** One POST with the session: the answer's `data`, or the failure the screens show. */
-  async function post<T>(what: string, companyId: string, route: string, body: unknown): Promise<{ success: true; data: T } | { success: false; offline: boolean; code: string | null; error: string }> {
+  async function post<T>(what: 'get' | 'canOpen', companyId: string, route: string, body: unknown): Promise<{ success: true; data: T } | { success: false; offline: boolean; code: string | null; error: string }> {
     const base = deps.baseUrl().replace(/\/+$/, '')
     const cookies = deps.cookies()
     let r: { status: number; json: Record<string, unknown> | null } | null = null
@@ -50,11 +51,11 @@ export function createViewersApi(deps: ViewersDeps) {
     }
     if (r && r.status === 200 && r.json?.data && typeof r.json.data === 'object') return { success: true, data: r.json.data as T }
     if (!r) {
-      log.warn(`[viewers] ${what}: the server could not be reached`)
+      log.warn('[viewers] the server could not be reached', { op: logLabel(what) })
       return { success: false, offline: true, code: null, error: VIEWERS_OFFLINE_TEXT }
     }
     const code = typeof r.json?.code === 'string' ? r.json.code : null
-    log.warn(`[viewers] ${what}: answered ${r.status}${code ? ` ${code}` : ''}`)
+    log.warn('[viewers] answered', { op: logLabel(what), status: r.status, code: logAnswerCode(code) })
     return {
       success: false, offline: r.status >= 500, code,
       error: typeof r.json?.error === 'string' && r.status < 500 ? r.json.error : `サーバーでエラーが起きました（HTTP ${r.status}）。`,

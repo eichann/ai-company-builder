@@ -9,7 +9,7 @@ export type BrowserPlanReads = ElectronPort<'getBrowserPlan' | 'listBrowserPlans
 export type BrowserPlanOutbound = ElectronPort<'runBrowserPlan'>
 /** ［やめる］ and the confirm: change the plan's state on the server only. */
 export type BrowserPlanWrites = ElectronPort<'cancelBrowserPlan' | 'confirmBrowserExecution'>
-/** 「開いてログイン」: the site's window on this computer. */
+/** 「開いてログインする」: the site's window on this computer. */
 export type BrowserSiteWindow = ElectronPort<'openBrowserSite'>
 
 export function getBrowserPlan(companyId: string, planId: string, reads: BrowserPlanReads = window.electronAPI) {
@@ -47,7 +47,7 @@ export function getBrowserInspection(companyId: string, planId: string, reads: B
 /** Reading a write card main holds in memory for the signed-in member (`browserLines:writeCard`). */
 export type BrowserWriteReads = ElectronPort<'getBrowserWriteCard'>
 /** ［確かめた］ (a person's value) and ［済んでいた］［されていなかった］: the member's own answers. */
-export type BrowserWriteAnswers = ElectronPort<'confirmBrowserWriteValue' | 'confirmBrowserWrite' | 'allowBrowserWrite'>
+export type BrowserWriteAnswers = ElectronPort<'confirmBrowserWriteValue' | 'confirmBrowserWrite' | 'allowBrowserWrite' | 'pressBrowserWrite'>
 /** ［そのまま進める］／［やめる］ on a stopped card: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
 export type BrowserStopDecisions = ElectronPort<'decideBrowserStop'>
 /** ［任せる］: the app writes the plan to the site; ［やめる］ (a write run's card): it does not. */
@@ -70,7 +70,12 @@ export function allowBrowserWrite(companyId: string, cardId: string, allow: bool
   return answers.allowBrowserWrite(companyId, cardId, allow)
 }
 
-export function decideBrowserStop(companyId: string, cardId: string, choice: 'proceed' | 'stop', decisions: BrowserStopDecisions = window.electronAPI) {
+/** ［申請する］ (true) or ［やめる］ (false) for a write the person sends from ACB, naming the registration the card showed. */
+export function pressBrowserWrite(companyId: string, cardId: string, seq: number, pressed: boolean, answers: BrowserWriteAnswers = window.electronAPI) {
+  return answers.pressBrowserWrite(companyId, cardId, seq, pressed)
+}
+
+export function decideBrowserStop(companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned', decisions: BrowserStopDecisions = window.electronAPI) {
   return decisions.decideBrowserStop(companyId, cardId, choice)
 }
 
@@ -80,4 +85,15 @@ export function runBrowserWrite(companyId: string, cardId: string, contentHash: 
 
 export function cancelBrowserWrite(companyId: string, cardId: string, outbound: BrowserWriteOutbound = window.electronAPI) {
   return outbound.cancelBrowserWrite(companyId, cardId)
+}
+
+/** The member's write run cards that wait for them now (`browserLines:waiting`) and the signal that the list moved. */
+export type BrowserWaitingReads = ElectronPort<'listWaitingBrowserCards' | 'onWaitingBrowserCardsChanged'>
+
+export function listWaitingBrowserCards(companyId: string, reads: BrowserWaitingReads = window.electronAPI) {
+  return reads.listWaitingBrowserCards(companyId)
+}
+
+export function onWaitingBrowserCardsChanged(listener: (change: { companyId: string }) => void, reads: BrowserWaitingReads = window.electronAPI) {
+  return reads.onWaitingBrowserCardsChanged(listener)
 }

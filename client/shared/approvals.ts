@@ -1,5 +1,5 @@
 import { appCardKind } from './app-card'
-import type { ApprovalState, ApprovalView, SameAsResult } from '../../shared/types/approvals'
+import type { ApprovalView, SameAsResult } from '../../shared/types/approvals'
 
 /**
  * The chat's approval card (承認のお願い, milestone 4 G6, `.claude/rules/approvals.md`).
@@ -58,7 +58,7 @@ export function percentText(p: number | null): string | null {
 export function stateLine(v: ApprovalView, names: Record<string, string>): string {
   const first = v.changes[0]
   if (v.skill) return skillStateLine(v, names)
-  switch (v.state as ApprovalState) {
+  switch (v.state) {
     case 'pending': return `${nameOf(names, v.approver)}さんの承認待ち`
     case 'approved': return first
       ? `承認されました。${v.systemLabel} の${first.label}も ${first.afterShown} になりました`
@@ -72,7 +72,7 @@ export function stateLine(v: ApprovalView, names: Record<string, string>): strin
 
 /** 「管理する人に頼む」's state line (approvals.md "Skills asked to be shared"): no outside system is named. */
 function skillStateLine(v: ApprovalView, names: Record<string, string>): string {
-  switch (v.state as ApprovalState) {
+  switch (v.state) {
     case 'pending': return `${nameOf(names, v.approver)}さんが確かめるのを待っています`
     case 'approved':
       if (v.skill?.placed) return '承認して置きました。次の同期でみんなに届きます'

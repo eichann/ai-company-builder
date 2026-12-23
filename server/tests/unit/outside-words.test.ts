@@ -28,6 +28,7 @@ const BEFORE: Record<keyof ReturnType<typeof outsideWords>, string> = {
   unreadable: 'HubSpot から読めませんでした',
   currentUnreadable: 'HubSpot から今の値を読めませんでした',
   currentUnreadableNothingChanged: 'HubSpot から今の値を読めませんでした（何も変えていません）',
+  writeUnsettled: '前の変更が HubSpot に届いたかを確かめています（今回の変更は送っていません）',
   changedFirst: 'HubSpot 側で先に変わっていました。最新の値を見てからもう一度お試しください',
   changedAfterApproval: '承認のあとで HubSpot の値が変わったため、書いていません。もう一度お願いしてください',
   changedSinceNoUndo: 'HubSpot 側でそのあとに変わっているため、書き戻せません',

@@ -32,7 +32,7 @@ import { createRecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
 import { TASK_VERSION } from '../../shared/core/core-types'
 import { slotMergedNote, slotTitlesClose } from '../../shared/core/source-slot-candidates'
-import { parseTypeFile } from '../../shared/core/record-types'
+import { canonicalTypeJson, parseTypeFile } from '../../shared/core/record-types'
 
 const TS = '2026-11-06T00:00:00.000Z'
 const PEOPLE = ['u-owner', 'u-alice', 'u-bob', 'u-carol']
@@ -393,5 +393,46 @@ describe('a source\'s values follow the source\'s readers now (records.md "Value
     const shown = ok(records.query(m('u-alice'), { type: 'decision' })).records.find(r => r.id === d.id)
     expect(shown!.fields.source_key).toBeUndefined()
     expect(JSON.stringify(ok(engine.history(m('u-alice'), d.id)))).not.toContain(String(stored.source_key))
+  })
+})
+
+/** A company's own request type whose 担当 and 根拠 are never given at creation (`on_create: refuse`). */
+describe('a type whose fields are not given at creation: what the server would add from the call', () => {
+  const VISIT = `---
+label: 訪問
+version: 1
+implements: [work]
+storage: server
+fields:
+  title:        { label: 件名, kind: text, source: file }
+  assignee:     { label: 担当, kind: person, source: server, on_create: refuse }
+  requested_by: { label: 頼んだ人, kind: person, source: server }
+  next_actor:   { label: 次の人, kind: person, source: server }
+  due:          { label: 期限, kind: date, source: server }
+  waiting_on:   { label: 待ち, kind: text, source: server }
+  basis:        { label: 根拠, kind: text, source: server, on_create: refuse }
+links:
+  meeting: { label: 会議, target: meeting, cardinality: one }
+states: [open]
+initial: open
+---
+`
+  beforeEach(() => {
+    const def = parseTypeFile('visit', VISIT)
+    if (!def.ok) throw new Error(def.errors.join('\n'))
+    source.forCompany('a').records.insertTypeVersion({ name: 'visit', version: 1, definition: canonicalTypeJson(def.definition), source: 'file', commitSha: null, createdAt: TS })
+  })
+
+  it('the AI that says no 担当 makes the record, with none filled in for it', () => {
+    const made = ok(engine.createByAi(m('u-alice'), ai('conv-a'), { type: 'visit', title: '訪問する' }))
+    expect(made.record.fields.assignee ?? null).toBeNull()
+    expect(engine.createByAi(m('u-alice'), ai('conv-a'), { type: 'visit', title: '訪問する', fields: { assignee: 'u-alice' } })).toMatchObject({ ok: false, body: { code: 'FIELD_NOT_ON_CREATE' } })
+  })
+
+  it('a quote does not fill the 根拠: the create is refused, naming it', () => {
+    const make = (extra: Record<string, unknown>) => engine.create(m('u-alice'), HUMAN, { type: 'visit', title: '訪問する', personal: true, links: { meeting: meetingId }, ...extra })
+    const r = make({ quote: Q1 })
+    expect(r).toMatchObject({ ok: false, body: { code: 'FIELD_NOT_ON_CREATE', error: expect.stringContaining('根拠') } })
+    expect(make({}).ok).toBe(true)
   })
 })

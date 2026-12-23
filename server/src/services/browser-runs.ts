@@ -22,7 +22,9 @@
  *   preview: an allowance of its own, never the work's); everything else `standard` — stored with the row (fixed by
  *   trigger) and answered. **Once per frames run**: a later write run naming a frames run that already had its `skill`
  *   run is refused (`BROWSER_RUN_WORK_TAKEN`; the check here and a partial unique index). Every continue takes one of its
- *   `steps` (compare-and-set): past them the run ends (`timed_out`, `rounds`).
+ *   `steps` (compare-and-set): past them the run ends (`timed_out`, `rounds`). A continue `{ wait: true }` (the app waits
+ *   for the person's answer on a card: a press, 「書いてよい」) asks the same gate and renews the lease without a step — a
+ *   card's ten minutes are not cut by the two-minute lease, and still never past the run's hard end.
  * - **Never past the frames run** (`browserRunWindow`): a run naming a frames run ends (`ends_at`, fixed) no later than
  *   that frames run does, and the answer's `operateMs` tells the app how long it may operate; with less than a minute left
  *   it is refused (`BROWSER_RUN_TOO_LATE`).
@@ -190,8 +192,11 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
       })
     },
 
-    /** POST /browser-runs/:runId/continue + this PC's key header: before each of the operator's steps, the gate again. */
-    continue(member: Member, runId: string, deviceKey: string | undefined): Outcome<BrowserRunContinued> {
+    /**
+     * POST /browser-runs/:runId/continue + this PC's key header: before each of the operator's steps, the gate again. With
+     * `{ wait: true }` (and nothing else) the same gate while the app waits for the person on a card: the lease, no step.
+     */
+    continue(member: Member, runId: string, deviceKey: string | undefined, body?: unknown): Outcome<BrowserRunContinued> {
       const row = ownRun(member, runId)
       if (!row) return refuse('not-found', W.notFound, { code: 'BROWSER_RUN_NOT_FOUND' })
       const now = deps.clock.nowMs()
@@ -208,6 +213,11 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
       }
       const budget = BROWSER_RUN_BUDGETS[row.budget]
       const until = Math.min(now + BROWSER_RUN_LIMITS.leaseMs, endOf(row))
+      // Waiting for the person: the lease only (the run's hard end still bounds it), no step taken.
+      if (isMap(body) && Object.keys(body).length === 1 && body.wait === true) {
+        if (!repo(member.companyId).keepLease(row.id, iso(until))) return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
+        return ok({ leaseMs: until - now })
+      }
       // One of the budget's steps (compare-and-set): past them the run ends here.
       if (!repo(member.companyId).renew(row.id, iso(until), budget.steps)) {
         repo(member.companyId).end(row.id, 'timed_out', 'rounds', iso(now))

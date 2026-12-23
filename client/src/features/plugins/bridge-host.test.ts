@@ -1,9 +1,10 @@
 // The core app's end of a plugin screen's bridge (plugin-frame.md): the frame is handed one port,
-// once; only messages on that port are read; unknown ops never reach main; ui.open stays in the
-// core screen.
+// once; only messages on that port are read; the app's own ops (ui.*) stay in the core screen, the
+// others are the server's to answer.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBridgeHost, type FrameTarget } from './bridge-host'
+import { BRIDGE_LOCAL_OPS } from '../../../shared/plugin-bridge-ops'
 
 const REC = 'program_plan-abc123'
 
@@ -28,7 +29,7 @@ test('the port is handed once, with the hello and nothing else', () => {
   assert.equal(host.handOver(f.target), false)
   assert.equal(host.handOver(frame().target), false)
   assert.equal(f.posts.length, 1)
-  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1 })
+  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm'] })
   assert.equal(f.posts[0].ports.length, 1)
   f.posts[0].ports[0].close()
   host.close()
@@ -39,32 +40,131 @@ test('a slot\'s frame gets only its place in the hello: the record id, or the ch
     const host = createBridgeHost({ call: async () => ({ ok: true, data: null }), open: () => ({ ok: true, data: null }), context })
     const f = frame()
     host.handOver(f.target)
-    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, context })
+    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm'], context })
     f.posts[0].ports[0].close()
     host.close()
   }
 })
 
-test('a known server op goes to main; an unknown op or bad args are answered without reaching it; ui.open stays in the app', async () => {
+test('a server op goes to main as it was asked; an op of the app is never sent there; one nobody has is told to the screen\'s place', async () => {
   const calls: Array<[string, unknown]> = []
   const opened: unknown[] = []
+  const missing: string[] = []
   const host = createBridgeHost({
-    call: async (op, args) => { calls.push([op, args]); return { ok: true, data: { total: 0 } } },
+    call: async (op, args) => {
+      calls.push([op, args])
+      return op === 'records.query' ? { ok: true, data: { total: 0 } } : { ok: false, error: { code: 'UNKNOWN_OP', message: 'the server has no such op' } }
+    },
     open: target => { opened.push(target); return { ok: true, data: null } },
+    onMissing: where => { missing.push(where) },
   })
   const f = frame()
   host.handOver(f.target)
   const port = f.posts[0].ports[0]
+  try {
+    assert.deepEqual(await ask(port, { id: 1, op: 'records.query', args: { type: 'program_plan' } }), { id: 1, ok: true, data: { total: 0 } })
+    // Which ops there are is the server's to say: its answer comes back as it is.
+    assert.deepEqual(await ask(port, { id: 2, op: 'approvals.approve', args: {} }), { id: 2, ok: false, error: { code: 'UNKNOWN_OP', message: 'the server has no such op' } })
+    assert.deepEqual(missing, ['server'])
+    assert.deepEqual(await ask(port, { id: 3, op: 'ui.open', args: { target: 'record', recordId: REC } }), { id: 3, ok: true, data: null })
+    const refused = async (id: number, message: object) => (await ask(port, { id, ...message }) as { error: { code: string } }).error.code
+    assert.equal(await refused(4, { op: 'ui.somethingNew', args: {} }), 'UNKNOWN_OP')
+    assert.deepEqual(missing, ['server', 'app'])
+    assert.equal(await refused(5, { op: 'ui.open', args: { target: 'record', recordId: REC, more: 1 } }), 'BAD_REQUEST')
 
-  assert.deepEqual(await ask(port, { id: 1, op: 'records.query', args: { type: 'program_plan' } }), { id: 1, ok: true, data: { total: 0 } })
-  assert.deepEqual(await ask(port, { id: 2, op: 'approvals.approve', args: {} }), { id: 2, ok: false, error: { code: 'UNKNOWN_OP', message: 'unknown op' } })
-  const bad = await ask(port, { id: 3, op: 'records.get', args: { recordId: REC, token: 'x' } }) as { ok: boolean; error: { code: string } }
-  assert.equal(bad.ok, false)
-  assert.equal(bad.error.code, 'BAD_REQUEST')
-  assert.deepEqual(await ask(port, { id: 4, op: 'ui.open', args: { target: 'record', recordId: REC } }), { id: 4, ok: true, data: null })
+    assert.deepEqual(calls, [['records.query', { type: 'program_plan' }], ['approvals.approve', {}]])
+    assert.deepEqual(opened, [{ target: 'record', recordId: REC }])
+  } finally {
+    // An open port would keep the test file running after a failure.
+    port.close()
+    host.close()
+  }
+})
 
-  assert.deepEqual(calls, [['records.query', { type: 'program_plan' }]])
-  assert.deepEqual(opened, [{ target: 'record', recordId: REC }])
-  port.close()
-  host.close()
+test('screen.context stays in the app: kept as read, answered { accepted: true } without asking anyone; never sent to main', async () => {
+  const sent: string[] = []
+  const kept: unknown[] = []
+  const host = createBridgeHost({
+    call: async op => { sent.push(op); return { ok: true, data: null } },
+    open: () => ({ ok: true, data: null }),
+    screenContext: c => { kept.push(c) },
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  try {
+    assert.deepEqual(await ask(port, { id: 1, op: 'screen.context', args: { recordId: REC, fields: ['title'] } }), { id: 1, ok: true, data: { accepted: true } })
+    assert.deepEqual(kept, [{ recordId: REC, fields: ['title'], selected: [] }])
+    assert.equal(((await ask(port, { id: 2, op: 'screen.context', args: { recordId: REC, values: { title: 'x' } } })) as { error: { code: string } }).error.code, 'BAD_REQUEST')
+    assert.equal(kept.length, 1)
+    assert.deepEqual(sent, [])
+  } finally {
+    port.close()
+    host.close()
+  }
+  // A screen with no consultation beside it (no keeper): the op is not there, quietly (it is a hint, nothing broke).
+  const missing: string[] = []
+  const sentBare: string[] = []
+  const bare = createBridgeHost({ call: async op => { sentBare.push(op); return { ok: true, data: null } }, open: () => ({ ok: true, data: null }), onMissing: w => { missing.push(w) } })
+  const g = frame()
+  bare.handOver(g.target)
+  try {
+    assert.equal(((await ask(g.posts[0].ports[0], { id: 3, op: 'screen.context', args: {} })) as { error: { code: string } }).error.code, 'UNKNOWN_OP')
+    assert.deepEqual(sentBare, [])
+    assert.deepEqual(missing, [])
+  } finally {
+    g.posts[0].ports[0].close()
+    bare.close()
+  }
+})
+
+test('an app op this app does not have (ui.later) is refused as unknown and never reaches main — unless the kit\'s demo page hands its stand-in, which the hello then lists', async () => {
+  const calls: string[] = []
+  const deps = { call: async (op: string) => { calls.push(op); return { ok: true as const, data: null } }, open: () => ({ ok: true as const, data: null }) }
+  const plain = createBridgeHost(deps)
+  const f = frame()
+  plain.handOver(f.target)
+  const refused = await ask(f.posts[0].ports[0], { id: 1, op: 'ui.later', args: { runId: 'run-0001', waitId: 'wait-0001' } }) as { ok: boolean; error?: { code: string } }
+  assert.equal(refused.error?.code, 'UNKNOWN_OP')
+  assert.deepEqual(calls, [])
+  f.posts[0].ports[0].close()
+  plain.close()
+
+  const stood: string[] = []
+  const demo = createBridgeHost({ ...deps, demoStandIns: { names: ['ui.later', 'screen.context'], call: async (op: string) => { stood.push(op); return { ok: true, data: { opened: true } } } }, screenContext: () => {} })
+  const g = frame()
+  demo.handOver(g.target)
+  // The hello says the app has the stand-in's op, as an app that had it would (the screen asks appOps first).
+  assert.deepEqual((g.posts[0].message as { appOps: string[] }).appOps, [...BRIDGE_LOCAL_OPS, 'ui.later'])  // the app's own ops first, then the stand-in's
+  assert.deepEqual(await ask(g.posts[0].ports[0], { id: 2, op: 'ui.later', args: {} }), { id: 2, ok: true, data: { opened: true } })
+  // An op this app answers itself is the app's, never the stand-in's: once the app says it can, it is the real one.
+  assert.deepEqual(await ask(g.posts[0].ports[0], { id: 3, op: 'screen.context', args: {} }), { id: 3, ok: true, data: { accepted: true } })
+  // Only the names it was handed: anything else is read as before.
+  const other = await ask(g.posts[0].ports[0], { id: 4, op: 'ui.someday', args: {} }) as { ok: boolean; error?: { code: string } }
+  assert.equal(other.error?.code, 'UNKNOWN_OP')
+  assert.deepEqual(stood, ['ui.later'])
+  assert.deepEqual(calls, [])
+  g.posts[0].ports[0].close()
+  demo.close()
+})
+
+test('consult.events stays in the app: the frame\'s own marks after `after`, with when to ask again; never sent to main', async () => {
+  const sent: string[] = []
+  const asked: number[] = []
+  const host = createBridgeHost({
+    call: async op => { sent.push(op); return { ok: true, data: null } },
+    open: () => ({ ok: true, data: null }),
+    consultEvents: after => { asked.push(after); return [{ seq: after + 1 }] },
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  try {
+    assert.deepEqual(await ask(port, { id: 1, op: 'consult.events', args: { after: 3, version: 2 } }), { id: 1, ok: true, data: { events: [{ seq: 4 }], retryAfterMs: 2000 } })
+    assert.equal(((await ask(port, { id: 2, op: 'consult.events', args: { after: -1, version: 2 } })) as { error: { code: string } }).error.code, 'BAD_REQUEST')
+    assert.deepEqual([sent, asked], [[], [3]])
+  } finally {
+    port.close()
+    host.close()
+  }
 })

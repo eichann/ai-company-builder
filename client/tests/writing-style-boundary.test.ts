@@ -14,7 +14,7 @@ const CORE_FILES = [
   'shared/core/writing-style.ts',
   'shared/types/writing-style.ts',
   'server/src/ports/sent-samples.ts',
-  'server/src/services/writing-samples.ts',
+  'server/src/services/mail/writing-samples.ts',
   'server/src/routes/writing-samples.ts',
   'client/shared/writing-style.ts',
   // The renderer's check and summaries (the tools' names are the labels the server answers).

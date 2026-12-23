@@ -7,6 +7,7 @@ import {
 } from '../../../../shared/outbound-mail'
 import { RESEND_REASON_MAX } from '../../../../../shared/core/mail'
 import { bodyGoneText, OUTBOUND_CHANNEL_WORDS, unknownText } from '../../../../../shared/core/outbound-words'
+import { BASIS_KIND_WORDS, basisLine, basisNeedsCare, type DraftBasisView } from '../../../../../shared/core/reply-context'
 
 import type { MailAlreadySent, MailAttachmentView, MailRecipientView, OutboundMailView } from '../../../../../shared/types/outbound-mail'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
@@ -99,6 +100,24 @@ function MailContent({ draft, body }: { draft: OutboundMailView; body?: ReactNod
  * member may see (outbound-mail.md "One send per source"): ［開く］ its card, then send anyway with
  * a reason, or not at all.
  */
+/**
+ * 「調べたこと：…」 (owner decision 2026-12-18): one line saying what the AI looked up before writing — opened only by whoever
+ * wants the list (sending never needs it). Attention colour when something could not be confirmed or nothing was looked up.
+ */
+function BasisLine({ basis }: { basis: DraftBasisView }) {
+  const care = basisNeedsCare(basis)
+  return (
+    <details data-basis className="mt-1 text-caption">
+      <summary className={`cursor-pointer ${care ? 'text-warning-text' : 'text-text-muted'}`}>{basisLine(basis)}</summary>
+      <ul aria-label="調べた記録" className="mt-1 space-y-0.5 pl-4 text-text-muted">
+        {basis.sources.map(s => <li key={s.id}>{BASIS_KIND_WORDS[s.kind]}：{s.title}</li>)}
+        {basis.unconfirmed.map(u => <li key={`u:${u}`} className="text-warning-text">確かめられなかったこと：{u}</li>)}
+        {basis.leftOut.map(l => <li key={`l:${l}`}>書かなかったこと：{l}</li>)}
+      </ul>
+    </details>
+  )
+}
+
 function EarlierSend({ earlier, reason, onReason, busy }: { earlier: MailAlreadySent; reason: string; onReason: (v: string) => void; busy: boolean }) {
   const canOpen = useCommandAvailable('record.open')
   return (
@@ -359,6 +378,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <Robot size={12} aria-hidden />{MAIL_WORDS.byAi}
         </span>}
       </div>
+
+      {draft.basis && <BasisLine basis={draft.basis} />}
 
       {step === 'edit' ? (
         <div className="mt-2 space-y-2 text-xs">

@@ -28,6 +28,7 @@ import {
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { InsightCoverage, InsightItem, InsightKind } from '../../../../shared/types/insights'
 import { INSIGHTS_OFFLINE_TEXT, NO_INSIGHTS, type InsightMarkResult, type InsightsState } from '../../../shared/insights'
+import { safeLog, type SafeLog, logAnswerCode } from '../../app-log'
 
 export interface InsightsWatchDeps {
   baseUrl: () => string
@@ -46,7 +47,7 @@ export interface InsightsWatchDeps {
    */
   tuningOf?: (companyId: string) => InsightTuningInput | null
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** This PC's clock: only for how long ago main read (never for what is shown) and the working-hours gate. */
   now?: () => number
   /** [0, 1): where in the first spread this PC's review window falls. */
@@ -164,7 +165,7 @@ function markRequest(input: unknown): { segment: 'snooze' | 'dismiss' | 'checked
 
 export function createInsightsWatch(deps: InsightsWatchDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const now = deps.now ?? Date.now
   const random = deps.random ?? Math.random
   const later = deps.setTimeout ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); return t })
@@ -286,7 +287,7 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
   /** What an answer means: a state to keep, or null (handled here: off, unreached, signed out, dropped). */
   function settle(companyId: string, s: string, r: Answer | null): Parsed | null | typeof ENDED {
     if (!r || r.status >= 500) {
-      if (r) log.warn(`[insights] answered ${r.status}`)
+      if (r) log.warn('[insights] answered', { status: r.status })
       // Off line or a failing server: what was shown stays, said to be unconfirmed since its check.
       if (held && held.companyId === companyId && held.scope === s && held.state.available && !held.state.unreached) {
         keep(companyId, s, { ...held.state, unreached: true })
@@ -297,7 +298,7 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
     if (r.status === 401) { keep(companyId, s, NO_INSIGHTS); return ENDED }
     // An older server that has no such route, or not a member (any more): nothing more is asked.
     if (r.status === 404 || r.status === 403) { turnOff(companyId, s); return null }
-    if (r.status !== 200) { log.warn(`[insights] answered ${r.status}`); return null }
+    if (r.status !== 200) { log.warn('[insights] answered', { status: r.status }); return null }
     const parsed = insightsAnswerOf(r.body?.data)
     if (!parsed) { log.warn('[insights] an answer that is not the contract\'s shape was dropped'); return null }
     if (!parsed.state.available) { turnOff(companyId, s); return null }
@@ -396,7 +397,7 @@ export function createInsightsWatch(deps: InsightsWatchDeps) {
       if (!r) return { success: false, code: null, error: INSIGHTS_OFFLINE_TEXT }
       if (r.status !== 200) {
         const code = typeof r.body?.code === 'string' ? r.body.code : null
-        log.warn(`[insights] a mark answered ${r.status}${code ? ` ${code}` : ''}`)
+        log.warn('[insights] a mark answered', { status: r.status, code: logAnswerCode(code) })
         if (code === 'INSIGHTS_OFF' && same) turnOff(companyId, s)
         return {
           success: false, code,

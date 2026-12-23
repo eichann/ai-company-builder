@@ -26,7 +26,8 @@
  *   3. one transaction: DELETE FROM companies WHERE id = ? — every company
  *      table cascades (company_id REFERENCES companies ON DELETE CASCADE),
  *      except private_folder_archives (no foreign key: delete its rows by
- *      company_id explicitly);
+ *      company_id explicitly). The runner records of its members are marked to be removed as they go
+ *      (ai_cloud_runner_removals, which stays): keep the server running until none waits;
  *   4. remove <REPOS_DIR>/<id>.git, <REPOS_DIR>/<id>.scopes/ and
  *      <PRIVATE_FOLDER_ARCHIVE_DIR>/<id>/ and <HOLDING_DIR>/<id>/ (held contents);
  *   5. leave Better Auth accounts alone (they may belong to other companies);

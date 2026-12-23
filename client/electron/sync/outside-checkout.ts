@@ -30,6 +30,7 @@ import { literalPathspecs } from '../../shared/git-pathspec'
 import { appliedExclusions } from './sparse'
 import { pathKey } from '../../shared/sparse-paths'
 import type { BackupReason } from '../../shared/backup-reasons'
+import { type SafeLog } from '../app-log'
 
 export const OUTSIDE_CHECKOUT_REASON = 'outside_checkout' satisfies BackupReason
 
@@ -113,7 +114,7 @@ export async function holdBackOutsideCheckout(options: {
   repoPath: string
   backupPath: string
   now: Date
-  log: Pick<Console, 'log' | 'warn'>
+  log: Pick<SafeLog, 'log' | 'warn'>
 }): Promise<OutsideCheckoutResult | null> {
   const { git, repoPath, backupPath, log } = options
   const folders = (await appliedExclusions(git, repoPath))
@@ -220,6 +221,6 @@ export async function holdBackOutsideCheckout(options: {
   }
   for (const dir of onDisk) pruneEmpty(path.join(repoPath, dir))
 
-  log.log(`Git sync: Held back ${files.length} file(s) created outside the checkout (${heldFolders.join(', ')}) in ${backupPath}`)
+  log.log('Git sync: Held back files created outside the checkout', { files: files.length, folders: heldFolders.length })
   return { files, folders: heldFolders, serverFiles, backupPath }
 }

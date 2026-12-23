@@ -5,8 +5,9 @@
  * nothing).
  */
 import type { PluginManifest } from './plugin-declaration'
-import { mappableField, type PluginMapping } from './plugin-mapping'
+import { mappableField, moneyProperties, type MappingField, type PluginMapping } from './plugin-mapping'
 import type { FieldDef, TypeDefinition } from './record-types'
+import { parseYen } from './money'
 
 export type AcbValue = string | number | boolean | null
 
@@ -18,7 +19,8 @@ function toAcb(kind: FieldDef['kind'], raw: unknown): AcbValue | undefined {
   const s = typeof raw === 'string' ? raw : typeof raw === 'number' || typeof raw === 'boolean' ? String(raw) : undefined
   if (s === undefined) return undefined
   switch (kind) {
-    case 'number': { const n = Number(s); return Number.isFinite(n) ? n : undefined }
+    // Blank is not 0 (`Number('  ')` is 0: a blank outside amount would read as 0 yen).
+    case 'number': { const n = s.trim() === '' ? NaN : Number(s); return Number.isFinite(n) ? n : undefined }
     case 'boolean': return s === 'true' ? true : s === 'false' ? false : undefined
     case 'date': {
       if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10)
@@ -75,6 +77,35 @@ export function externalToAcb(
 }
 
 /**
+ * The fields of `changes` writing money — a money field (`money: true`), or any field into an outside money property
+ * (`moneyProperties`) — whose new value is not whole yen (#1268). An approval request made before this check, or kept
+ * from an older server, is read again with it before anything is sent.
+ */
+export function moneyNotWholeYen(
+  type: Pick<TypeDefinition, 'fields'> | undefined, fields: Readonly<Record<string, Pick<MappingField, 'from'>>>,
+  changes: ReadonlyArray<{ field: string; property?: string; after: AcbValue }>,
+): string[] {
+  const money = moneyProperties(type, fields)
+  // The property the request writes (kept with it), else the mapping's: a money field's own property is in `money` too.
+  return changes.filter(c => money.has(c.property ?? fields[c.field]?.from ?? '') && c.after !== null && parseYen(c.after) === null).map(c => c.field)
+}
+
+/**
+ * The last check before anything is sent outside (#1268): the outside properties about to be written that hold money
+ * (`moneyProperties`) but are not whole yen in the outside system's text (digits, an optional minus; empty clears).
+ * Whatever made them — a translation, a new record's title, a correlation value, a kept request, an undo — a value
+ * named here is never sent.
+ */
+export function moneyPropertiesNotWholeYen(
+  pkg: { manifest: Pick<PluginManifest, 'objects'>; types: Record<string, Pick<TypeDefinition, 'fields'>> }, mapping: PluginMapping,
+  objectName: string, written: Readonly<Record<string, string>>,
+): string[] {
+  const type = pkg.types[pkg.manifest.objects[objectName]?.recordType ?? '']
+  const money = moneyProperties(type, mapping.objects[objectName]?.fields ?? {})
+  return Object.entries(written).filter(([p, v]) => money.has(p) && v !== '' && !(/^-?\d+$/.test(v) && parseYen(Number(v)) !== null)).map(([p]) => p)
+}
+
+/**
  * ACB field values → the outside properties to write. Only fields the
  * mapping writes; anything else is refused (no partial write).
  */
@@ -89,9 +120,13 @@ export function acbToExternal(
   if (!obj || !type) return { ok: false, errors: [`「${objectName}」は読み替え表にありません`] }
   const properties: Record<string, string> = {}
   const errors: string[] = []
+  // Money leaves ACB as whole yen only (#1268), judged by where it goes: a money field's own property, and any other
+  // field written into a property a money field reads (a mapping saved before that pairing was refused).
+  const money = moneyProperties(type, obj.fields)
   for (const [field, value] of Object.entries(changes)) {
     const rule = obj.fields[field]
     if (!rule?.write) { errors.push(`欄「${field}」は書き戻さない欄です`); continue }
+    if (money.has(rule.from) && value !== null && parseYen(value) === null) { errors.push(`欄「${field}」: 金額は円の整数で書いてください（何も送っていません）`); continue }
     const def = mappableField(type, field)!
     if (rule.values) {
       const ext = Object.entries(rule.values).find(([, acb]) => acb === value)?.[0]

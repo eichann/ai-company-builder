@@ -1,5 +1,5 @@
 /**
- * A PC job's runs (定期の仕事, placement `a`, B PR 5a, `.claude/rules/jobs.md` "The PC's claim"). The AI runs
+ * A PC job's runs (自動の仕事, placement `a`, B PR 5a, `.claude/rules/jobs.md` "The PC's claim"). The AI runs
  * only on the responsible person's PC; the server lists what is theirs to claim, keeps the run (the same
  * execution-run core as 「AI の番」, `services/ai-runs.ts`, subject kind `occurrence`) and checks the job's
  * grant at every call of the run's token (design memo §4-2).
@@ -32,11 +32,13 @@
  *   ends its run (`holdDue` → `endPcRun`), so nothing comes back after a resume.
  */
 import {
-  JOB_ACTOR, JOB_MADE_BEFORE_LISTED, JOB_PC_STEP, JOB_SET_CHECK_KIND, isOccurrenceId, jobOccurrenceKind, jobRunRouteAllowed, occurrenceTaskId, parseJobRunResult,
+  JOB_ACTOR, JOB_CLOUD_STEP, JOB_TASK_SUMMARY_MAX, JOB_MADE_BEFORE_LISTED, JOB_PC_STEP, isAutoJob, jobRunsOnStep, jobStepPlacement, JOB_SET_CHECK_KIND, JOB_STEP_CHECK_KIND, isOccurrenceId, jobOccurrenceKind, jobRunRouteAllowed, jobStepRouteAllowed, occurrenceTaskId, parseJobRunResult,
   parseJobSetReport, storedJobDefinition,
   type JobDefinition, type JobDeliveryPlace, type JobOccurrenceState, type JobOutcomeCode,
 } from '../../shared/core/jobs'
 import type { JobMadeBefore, JobMeetingView, JobTurnView } from '../../shared/types/jobs'
+import { CLOUD_CONTINUE_MIN_LEFT_MS, JOB_STEP_KEY_RE, JOB_STEP_NOTE_MAX, JOB_STEPS_MAX, isCloudDevice } from '../../shared/core/cloud-continue'
+import type { JobRunStepRepository } from '../ports/job-run-steps'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobOccurrenceRow, JobRow, JobVersionRow } from '../ports/jobs'
@@ -44,6 +46,7 @@ import type { RunSubjectLiveRun, RunSubjectMember, RunSubjects } from '../ports/
 import type { Transactions } from '../ports/transactions'
 import type { Member } from './access'
 import { endPcRun, isEventPcOccurrence, pcRunDeadlineMs, type JobOccurrences } from './job-occurrences'
+import { heldAt, nextRun } from '../../shared/core/ai-run-machine'
 import { eventShown, shownSlot } from './job-events'
 import { madeBefore } from './job-retry'
 import { isSetWatchOccurrence, setWatchAppLock, setWatchMakesTask, setWatchTaskInput } from './job-set-watch'
@@ -55,6 +58,12 @@ import type { ConcernedReading } from './record-access'
 import { runRefReader } from './run-refs'
 
 export interface JobRunDeps {
+  /** A business plugin's step started by `when:` (schema 7, services/jobs/step-jobs.ts): its step now, or null (may not run now). */
+  timedSteps?: {
+    stepNow(companyId: string, definition: JobDefinition): unknown
+    /** Where its procedure's text is now (the installed version and file); null when it may not run. */
+    procedureOf?(companyId: string, definition: JobDefinition): { version: string; file: string } | null
+  }
   companyData: CompanyDataSource
   /** Who reads an approval request or a draft (record-access.ts): what earlier runs made is shown by it. */
   concerned?: ConcernedReading
@@ -94,32 +103,45 @@ export interface JobRunDeps {
      */
     madeFile?(member: Member, place: JobDeliveryPlace, ref: { kind: string; id: string }, runIds: ReadonlySet<string>): { id: string; name: string } | null
   }
+  /** A run's confirmed steps (クラウド実行 Level 2–3). Absent → no step is ever kept (and none read back). */
+  steps?: JobRunStepRepository
+  /**
+   * Whether the cloud is continuing the occurrence's run now (an open continuation delivery, cloud-dispatch.ts): no PC claims
+   * it meanwhile (it is not listed either). Absent → never.
+   */
+  continuing?: (companyId: string, occurrenceId: string) => boolean
 }
+
+/** A confirmed step, as a continuation reads it back (and the step route answers). */
+export interface JobRunStepView { key: string; note: string }
 
 /** At most this many meetings a `new_meetings` check hands one run (the oldest first; the next occurrence takes the rest). */
 export const JOB_MEETINGS_PER_RUN = 10
 
-const NOT_FOUND = () => refuse('not-found', '定期の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
+const NOT_FOUND = () => refuse('not-found', '自動の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
 const conflict = (code: string, error: string, extra: Record<string, unknown> = {}) => refuse('conflict', error, { code, ...extra })
 const GONE = () => conflict('JOB_TURN_GONE', 'この回はもう動かせません。')
 const REFUSALS: Record<string, () => Refusal> = {
   EXPIRED: () => conflict('JOB_TURN_EXPIRED', 'この回は期限が過ぎました。'),
-  COMPANY_STOPPED: () => conflict('JOB_STOPPED', '定期の仕事はすべて止められています。'),
-  JOB_PAUSED: () => conflict('JOB_PAUSED', 'この定期の仕事は止まっています。'),
+  COMPANY_STOPPED: () => conflict('JOB_STOPPED', '自動の仕事はすべて止められています。'),
+  JOB_PAUSED: () => conflict('JOB_PAUSED', 'この自動の仕事は止まっています。'),
   JOB_VERSION_CHANGED: () => conflict('JOB_VERSION_CHANGED', '別の版が承認されたため、この回は動かせません。'),
-  NOT_ACCEPTED: () => conflict('JOB_NOT_ACCEPTED', '受け取る前の定期の仕事は動かせません。'),
+  NOT_ACCEPTED: () => conflict('JOB_NOT_ACCEPTED', '受け取る前の自動の仕事は動かせません。'),
   OWNER_RIGHTS_CHANGED: () => conflict('JOB_GRANT_EXCEEDS', '責任者の今の権限では、この仕事の範囲に足りません。範囲か責任者を見直してください。'),
   OWNER_ABSENT: () => conflict('JOB_OWNER_ABSENT', '不在の日のため、この回は見送りました。'),
   RECORD_SWITCH_OFF: () => conflict('JOB_RECORD_SWITCH_OFF', '責任者が「使う記録」でやることをオフにしているため、この回は見送りました。'),
   SKILL_MISSING: () => conflict('JOB_SKILL_MISSING', '手順の Skill が、承認された版のまま見つかりません。'),
   TIME_LIMIT: () => conflict('JOB_TIME_LIMIT', '承認された時間を過ぎたため、この回は AI を止めました。人が確かめる必要があります。'),
   EARLIER_RUNNING: () => conflict('JOB_EARLIER_RUNNING', '前の回がまだ動いているため、この回は終わるまで待ちます。'),
+  // A business plugin's step started by `when:` that may not run now (the plugin off or stopped, its step or procedure no
+  // longer the one accepted): nothing is written — it runs again once the plugin is back, or expires as missed.
+  STEP_UNAVAILABLE: () => conflict('JOB_STEP_UNAVAILABLE', '業務プラグインが止まっているか、手順が変わったため、この回は動かせません。'),
   PLACE_NOT_USABLE: () => conflict('JOB_PLACE_NOT_USABLE', 'できたものを置く先が使えなくなっています（使える期間が過ぎたか、消されました）。責任者が「受け取る」から選び直してください。'),
 }
 /** The claiming app cannot run this occurrence's check (an older app, or one that does not know a newer check). */
-const CHECK_NOT_SUPPORTED = () => conflict('JOB_CHECK_NOT_SUPPORTED', 'このアプリでは、この定期の仕事を動かせません。アプリを新しくしてください。')
+const CHECK_NOT_SUPPORTED = () => conflict('JOB_CHECK_NOT_SUPPORTED', 'このアプリでは、この自動の仕事を動かせません。アプリを新しくしてください。')
 /** The claiming app does not run this occurrence's kind (stage 4-0: an app before event-triggered jobs claims time occurrences only). */
-const KIND_NOT_SUPPORTED = () => conflict('JOB_KIND_NOT_SUPPORTED', 'このアプリでは、この定期の仕事を動かせません。アプリを新しくしてください。')
+const KIND_NOT_SUPPORTED = () => conflict('JOB_KIND_NOT_SUPPORTED', 'このアプリでは、この自動の仕事を動かせません。アプリを新しくしてください。')
 /** How many of a company's waiting occurrences the turn list looks at (at most one `due` per job). */
 const TURN_SCAN_LIMIT = 10_000
 
@@ -147,7 +169,7 @@ export function createJobRuns(deps: JobRunDeps) {
    * The occurrence when it is a PC job's and the member is its version's responsible person; null for anything
    * else (another member's, another company's, a server job's, an id that is no occurrence): the one 404.
    */
-  function own(member: RunSubjectMember, occurrenceId: string): Found | null {
+  function own(member: RunSubjectMember, occurrenceId: string, step: string = JOB_PC_STEP): Found | null {
     if (!isOccurrenceId(occurrenceId)) return null
     const handle = companyData.forCompany(member.companyId)
     const occ = handle.jobs.occurrence(occurrenceId)
@@ -157,7 +179,10 @@ export function createJobRuns(deps: JobRunDeps) {
     if (!job || !version || version.actingUserId !== member.userId) return null
     const definition = definitionOf(version)
     // A shape this build does not know is nobody's turn here: never listed, claimed or run (the one 404).
-    if (definition === null || definition.placement !== 'a' || definition.run.kind !== 'procedure') return null
+    // The step names where it runs (the PC's step a placement-`a` or `auto` job — the cloud continues an `auto` one under the
+    // same step —, the cloud's a `cloud` one): never the other's.
+    // A schema-7 job runs a business plugin's step (`plugin_step`): the claim and every call ask its step (`timedSteps.stepNow`).
+    if (definition === null || !jobRunsOnStep(definition.placement, step) || (definition.run.kind !== 'procedure' && definition.run.kind !== 'plugin_step')) return null
     // An event occurrence is the PC's only as schema 3 pins it (stage 4b-1: its source-record check), and only while the
     // conditions can be checked here (`eventRuns`); one of 4a (the server's operation) never reaches here (placement `e`).
     const event = occ.eventRecordId !== null && occ.eventRecordId !== undefined
@@ -181,6 +206,8 @@ export function createJobRuns(deps: JobRunDeps) {
     if (f.job.acceptedConsent === null || f.job.acceptedConsent !== f.version.consentFingerprint) return 'NOT_ACCEPTED'
     // The responsible person's rights now, with the pinned version (rules, groups, 所属, private folders, role).
     if (deps.jobs.runnerRefusal(f.handle.companyId, f.version) !== null) return 'OWNER_RIGHTS_CHANGED'
+    // A timed plugin step's: the plugin on, its step and procedure still the accepted ones (asked live, never stored).
+    if (f.definition.run.kind === 'plugin_step' && !deps.timedSteps?.stepNow(f.handle.companyId, f.definition)) return 'STEP_UNAVAILABLE'
     return null
   }
 
@@ -344,9 +371,9 @@ export function createJobRuns(deps: JobRunDeps) {
   /** The one やること of a finish (owner-only for the responsible person: what the job read and wrote reaches nobody else). */
   function taskInput(f: Found, runId: string, result: { title: string; summary: string | null }): ServiceCreateInput {
     return {
-      type: 'task', id: occurrenceTaskId(f.occ.id), title: result.title, ...(result.summary ? { summary: result.summary.slice(0, 300) } : {}),
+      type: 'task', id: occurrenceTaskId(f.occ.id), title: result.title, ...(result.summary ? { summary: result.summary.slice(0, JOB_TASK_SUMMARY_MAX) } : {}),
       personalOwner: f.definition.actingUser, fields: { assignee: f.definition.actingUser },
-      actor: { ...JOB_ACTOR, runId }, note: '定期の仕事から作りました',
+      actor: { ...JOB_ACTOR, runId }, note: '自動の仕事から作りました',
       // D9: no notice of its own — the やること in 「あなたの番」 is the notice.
       quiet: true,
     }
@@ -377,7 +404,7 @@ export function createJobRuns(deps: JobRunDeps) {
    * occurrence `done`. Never `nothing`: whether it was needed is the server's to say (`JOB_EVENT_NOTHING_REFUSED`).
    */
   function finishSet(f: Found, runId: string, jobResult: unknown): Refusal | null {
-    if (jobResult === 'nothing') return refuse('bad-request', 'この定期の仕事の回は「することがない」で終われません（要るかどうかはサーバーが確かめます）。', { code: 'JOB_EVENT_NOTHING_REFUSED' })
+    if (jobResult === 'nothing') return refuse('bad-request', 'この自動の仕事の回は「することがない」で終われません（要るかどうかはサーバーが確かめます）。', { code: 'JOB_EVENT_NOTHING_REFUSED' })
     const report = parseJobSetReport(jobResult, f.definition.decision)
     if (report === null) return refuse('bad-request', '判断の報告の形が正しくありません（理由は決められた種類から選び、文章は送らないでください）。', { code: 'JOB_SET_REPORT_BAD' })
     const code = eventWhy(f, false)
@@ -393,7 +420,7 @@ export function createJobRuns(deps: JobRunDeps) {
       if (written.length > 0) toTell.set(runId, { companyId: f.handle.companyId, userIds: [f.definition.actingUser] })
       return null
     }
-    if (!f.definition.grant.creates.includes('task')) return refuse('bad-request', 'この定期の仕事はやることを作れません。', { code: 'JOB_TASK_NOT_GRANTED' })
+    if (!f.definition.grant.creates.includes('task')) return refuse('bad-request', 'この自動の仕事はやることを作れません。', { code: 'JOB_TASK_NOT_GRANTED' })
     const runs = f.handle.aiRuns
     const key = 'create_task'
     if (!runs.operation(runId, key)) {
@@ -411,7 +438,7 @@ export function createJobRuns(deps: JobRunDeps) {
 
   /** The run holding this occurrence now, or null (ended meanwhile, another run). */
   function held(member: RunSubjectMember, run: RunSubjectLiveRun): Found | null {
-    const f = own(member, run.subject.id)
+    const f = own(member, run.subject.id, run.step)
     return f && f.occ.state === 'running' && f.occ.runId === run.id ? f : null
   }
 
@@ -442,19 +469,27 @@ export function createJobRuns(deps: JobRunDeps) {
     return { madeBefore: made.slice(0, JOB_MADE_BEFORE_LISTED), ...(made.length > JOB_MADE_BEFORE_LISTED ? { madeBeforeTotal: made.length } : {}) }
   }
 
+  function stepOf(companyId: string, d: JobDefinition): Pick<JobTurnView, 'step'> {
+    const at = d.run.kind === 'plugin_step' ? deps.timedSteps?.procedureOf?.(companyId, d) ?? null : null
+    return d.run.kind === 'plugin_step' && at ? { step: { ...d.run, version: at.version, file: at.file } } : {}
+  }
+
   function turnView(member: Member, f: Found): JobTurnView {
     const d = f.definition
-    if (d.run.kind !== 'procedure') throw new Error('not a PC job')
+    if (d.run.kind !== 'procedure' && d.run.kind !== 'plugin_step') throw new Error('not a PC job')
     return {
+      ...(isAutoJob(d) ? { cloudContinue: true as const } : {}),
       occurrenceId: f.occ.id, jobId: f.job.id, jobVersion: f.occ.jobVersion, fingerprint: f.version.fingerprint,
       // An event occurrence's slot is its event's time in company time, never its delivery number (§11).
-      name: deps.jobs.nameOf(member, f.job.id) ?? '定期の仕事', dueSlot: shownSlot(f.occ), dueAt: f.occ.dueAt, expiresAt: f.occ.expiresAt,
+      name: deps.jobs.nameOf(member, f.job.id) ?? '自動の仕事', dueSlot: shownSlot(f.occ), dueAt: f.occ.dueAt, expiresAt: f.occ.expiresAt,
       // Stage 4b-1: the record the event happened to (the responsible person reads it: else it is not their turn); a set watch's
       // (4b-4 PR2) also names the meeting it was made for — the one meeting whose minutes its run may read.
       ...(f.event ? { kind: 'event' as const, source: { recordId: f.occ.eventRecordId as string, ...(f.occ.eventMeetingId ? { meetingId: f.occ.eventMeetingId } : {}) } } : {}),
       state: f.occ.state as 'due' | 'running', check: d.check, checkSince: checkSince(f), checkUntil: checkUntil(f, member),
       ...(d.check.kind === 'new_files' ? { sinceCommit: sinceCommit(f), checkedCommit: f.occ.checkedCommit ?? null } : {}),
-      procedure: d.run.procedure, grant: d.grant,
+      // A timed plugin step's: where its procedure's text is now, for the app to read and check against the fingerprint (none
+      // while it may not run: the app then has no turn to run).
+      ...(d.run.kind === 'procedure' ? { procedure: d.run.procedure } : stepOf(f.handle.companyId, d)), grant: d.grant,
       ...(placeOf(f) ? { deliverTo: placeOf(f) as JobDeliveryPlace } : {}),
       // 「もう一度」 (B PR 5b): the app counts its attempts per occurrence and press.
       ...(f.occ.retries ? { retries: f.occ.retries } : {}),
@@ -463,10 +498,29 @@ export function createJobRuns(deps: JobRunDeps) {
     }
   }
 
+  const CONTINUING = () => conflict('JOB_CONTINUING_IN_CLOUD', 'この回はクラウドで続けています。PC では動かしません。')
   const subjects: RunSubjects<Refusal> = {
+    /**
+     * In the claim's transaction, before any run is touched (クラウド実行 Level 2–3): while the cloud continues the occurrence
+     * (an open continuation delivery) no other claim takes it — a PC that comes back reads the latest progress instead. A
+     * continuation's own claim takes only the run that is there (the occurrence running it), never a new one.
+     */
+    claiming(member, subject) {
+      if (subject.kind !== 'occurrence') return null
+      if (subject.continuing) {
+        const f = own(member, subject.id, JOB_PC_STEP)
+        const run = f && f.occ.state === 'running' && f.occ.runId ? f.handle.aiRuns.byId(f.occ.runId) : null
+        if (!f || !run || !isAutoJob(f.definition)) return GONE()
+        // Too little of the approved minutes left by the time the runner claims (a slow start): not taken (Codex on #1349).
+        if (pcRunDeadlineMs(run, f.definition) - clock.nowMs() < CLOUD_CONTINUE_MIN_LEFT_MS) return GONE()
+        return null
+      }
+      return deps.continuing?.(member.companyId, subject.id) ? CONTINUING() : null
+    },
+
     resolve(member, subject, step) {
-      if (subject.kind !== 'occurrence' || step !== JOB_PC_STEP) return NOT_FOUND()
-      const f = own(member, subject.id)
+      if (subject.kind !== 'occurrence' || jobStepPlacement(step) === null) return NOT_FOUND()
+      const f = own(member, subject.id, step)
       if (!f) return NOT_FOUND()
       // An event occurrence of a record the caller cannot read now does not exist for them (⑥): the same 404, before any
       // other answer (an app of the wrong kind learns nothing either, and nothing is written for it).
@@ -493,7 +547,7 @@ export function createJobRuns(deps: JobRunDeps) {
     },
 
     claimed(member, run, asked) {
-      const f = own(member, run.subject.id)
+      const f = own(member, run.subject.id, run.step)
       if (!f) return NOT_FOUND()
       // A re-claim keeps its own occurrence; a due one becomes this run's. Anything else: someone else's now.
       if (f.occ.state === 'running' && f.occ.runId === run.id) return null
@@ -506,7 +560,7 @@ export function createJobRuns(deps: JobRunDeps) {
     },
 
     beforeFinish(member, run, body) {
-      if (run.step !== JOB_PC_STEP) return null
+      if (jobStepPlacement(run.step) === null) return null
       const f = held(member, run)
       if (!f) return null
       // Past the hard deadline: the run ends, the occurrence needs a person, and the finish makes nothing.
@@ -540,7 +594,7 @@ export function createJobRuns(deps: JobRunDeps) {
     },
 
     finishing(member, run, body) {
-      if (run.step !== JOB_PC_STEP) return null
+      if (jobStepPlacement(run.step) === null) return null
       // Ended meanwhile (held by a pause found at a call, expired): the run's finish is all that is left.
       const f = held(member, run)
       if (!f) return null
@@ -558,7 +612,7 @@ export function createJobRuns(deps: JobRunDeps) {
       if (result === null) return refuse('bad-request', 'jobResult is "nothing" or { title, summary? }', { code: 'JOB_RESULT_REQUIRED' })
       // An event occurrence (stage 4b-1): whether it is still needed is the server's conditions' to say, never the AI's —
       // `nothing` is refused and the whole finish rolls back (the run stays running, as for a missing result).
-      if (f.event && result === 'nothing') return refuse('bad-request', 'この定期の仕事の回は「することがない」で終われません（要るかどうかはサーバーが確かめます）。', { code: 'JOB_EVENT_NOTHING_REFUSED' })
+      if (f.event && result === 'nothing') return refuse('bad-request', 'この自動の仕事の回は「することがない」で終われません（要るかどうかはサーバーが確かめます）。', { code: 'JOB_EVENT_NOTHING_REFUSED' })
       // Checked again: what changed while it ran makes nothing (the occurrence is held with its reason). An event
       // occurrence's conditions were checked by `beforeFinish` in the same synchronous stretch: a failure here is a race —
       // the whole finish rolls back (nothing made), and the next call, renew or the clock ends it.
@@ -567,7 +621,9 @@ export function createJobRuns(deps: JobRunDeps) {
         if (code) return EVENT_ENDED(code)
       } else {
         const why = runnable(f)
-        if (why) {
+        // A timed plugin step that may not run now stores no outcome of its own. Its finish writes nothing (what it made went
+        // through its step's gate while it could), so a done finish still ends the occurrence: claimed again, it would run twice.
+        if (why && why !== 'STEP_UNAVAILABLE') {
           end(f, ['running'], 'held', why as JobOutcomeCode, null)
           if (why === 'OWNER_RIGHTS_CHANGED') deps.jobs.pauseBySystem(f.handle.companyId, f.job.id, 'OWNER_RIGHTS_CHANGED')
           return null
@@ -578,7 +634,12 @@ export function createJobRuns(deps: JobRunDeps) {
         f.handle.jobs.moveOccurrence(f.occ.id, ['running'], 'nothing', { outcomeCode: null }, at)
         return null
       }
-      if (!f.definition.grant.creates.includes('task')) return refuse('bad-request', 'この定期の仕事はやることを作れません。', { code: 'JOB_TASK_NOT_GRANTED' })
+      // A timed plugin step's run made what it made through its step's gate: its finish only says it is done.
+      if (f.definition.run.kind === 'plugin_step') {
+        if (!f.handle.jobs.moveOccurrence(f.occ.id, ['running'], 'done', { outcomeCode: null }, at)) return GONE()
+        return null
+      }
+      if (!f.definition.grant.creates.includes('task')) return refuse('bad-request', 'この自動の仕事はやることを作れません。', { code: 'JOB_TASK_NOT_GRANTED' })
       // The one やること: its id from the occurrence (one by construction) and the run's key `create_task`.
       const runs = f.handle.aiRuns
       const key = 'create_task'
@@ -620,6 +681,8 @@ export function createJobRuns(deps: JobRunDeps) {
       const meetingFound = () => typeof params.recordId === 'string' && (f.occ.eventMeetingId
         ? params.recordId === f.occ.eventMeetingId
         : meetingsFor(f, member).some(m => m.id === params.recordId))
+      // A timed plugin step's run: its tools' routes; a write among them is decided again by the step's gate (C4).
+      if (f.definition.run.kind === 'plugin_step') return jobStepRouteAllowed(f.definition.run, route) ? null : notInStep()
       return jobRunRouteAllowed(f.definition.grant, route, meetingFound) ? null : notInStep()
     },
 
@@ -629,8 +692,10 @@ export function createJobRuns(deps: JobRunDeps) {
      * is as before (its pause / stop ended the run already).
      */
     renewRefusal(member, run) {
-      if (run.step !== JOB_PC_STEP) return null
+      if (jobStepPlacement(run.step) === null) return null
       const f = held(member, run)
+      // A timed plugin step's run stops at the next renew once its plugin is off or its step changed (nothing written).
+      if (f && !f.event && f.definition.run.kind === 'plugin_step' && runnable(f) === 'STEP_UNAVAILABLE') return REFUSALS.STEP_UNAVAILABLE()
       if (!f || !f.event) return null
       if (overdue(f, clock.nowMs())) {
         record(f, 'TIME_LIMIT')
@@ -649,7 +714,7 @@ export function createJobRuns(deps: JobRunDeps) {
     hides(member, run) {
       const handle = companyData.forCompany(member.companyId)
       if (!handle.jobs.isHiddenOccurrence(run.subject.id)) return false
-      const f = own(member, run.subject.id)
+      const f = own(member, run.subject.id, run.step)
       if (f && f.event && seen(member, f)) return false
       // The member's own event run whose record they no longer read (C3): a renew or a finish answered 404 here never
       // reaches the conditions, so the run is ended now — its tokens fenced at once, not at the next call or clock pass.
@@ -665,12 +730,108 @@ export function createJobRuns(deps: JobRunDeps) {
       flush(run.id)
       if (run.step !== JOB_PC_STEP) return
       // What the run put into its deliverable place, linked to the やること its finish made (never fails the finish).
-      const f = own(member, run.subject.id)
+      const f = own(member, run.subject.id, run.step)
       const place = f ? placeOf(f) : null
       if (!f || !place || f.occ.state !== 'done' || f.occ.runId !== run.id) return
       deps.places?.linkToTask(member as Member, place, run.id, occurrenceTaskId(f.occ.id))
     },
     afterFailed(_member, run) { flush(run.id) },
+  }
+
+  /**
+   * The cloud run `runId` of the member, while it holds its occurrence and may go on: within its approved minutes (past them
+   * the run ends and the occurrence needs a person, as at a PC's call) and its job still runnable as pinned (else ended or
+   * paused as at a PC's call). Null otherwise.
+   */
+  function heldCloud(member: Member, runId: string): Found | null {
+    const run = companyData.forCompany(member.companyId).aiRuns.byId(runId)
+    if (!run || run.userId !== member.userId || run.subject.kind !== 'occurrence') return null
+    // A cloud job's run, or an `auto` job's run the cloud holds now (a continuation: the PC's step, a cloud runner's device).
+    if (run.step !== JOB_CLOUD_STEP && !(run.step === JOB_PC_STEP && isCloudDevice(run.deviceId))) return null
+    const f = held(member, { id: run.id, subject: run.subject, step: run.step, userId: run.userId, state: run.state })
+    if (!f) return null
+    if (run.step === JOB_PC_STEP && !isAutoJob(f.definition)) return null
+    if (overdue(f, clock.nowMs())) { record(f, 'TIME_LIMIT'); return null }
+    const found = stillRuns(f)
+    if (found) {
+      if (found.why === 'OWNER_RIGHTS_CHANGED') record(f, found.why, found.code)
+      return null
+    }
+    return f
+  }
+
+  /**
+   * The occurrence's confirmed steps a continuation reads back: only those of a meeting the turn finds now (one the member no
+   * longer reads, or that left the window, is neither returned nor read again).
+   */
+  function confirmedOf(f: Found, meetings: readonly JobMeetingView[]): JobRunStepView[] {
+    if (!deps.steps) return []
+    const found = new Set(meetings.map(m => m.id))
+    return deps.steps.ofOccurrence(f.handle.companyId, f.occ.id).filter(s => found.has(s.key)).map(s => ({ key: s.key, note: s.note }))
+  }
+
+  const STEP_BAD = (error: string) => refuse('bad-request', error, { code: 'BAD_REQUEST' })
+  const STEP_SUPERSEDED = () => refuse('conflict', 'この実行はほかの実行係が引き受け直したか、もう終わっています。ここからの続きは書き込めません。', { code: 'RUN_SUPERSEDED' })
+  // eslint-disable-next-line no-control-regex
+  const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f]/
+
+  /**
+   * Keep one confirmed step of a run (クラウド実行 Level 2–3): the holder at its generation only — and the holder of the right
+   * kind (`via`: the PC with the member's session, a cloud runner through its route; neither writes for the other) — for a
+   * meeting of the run's turn now, a short note. The same step twice is the first one (a lost answer resent); another note
+   * for a confirmed step is refused (a continuation may already have read the first). Only an `auto` job keeps steps.
+   */
+  function writeStep(member: Member, runId: string, body: unknown, via: 'member' | 'cloud-runner'): Outcome<{ step: JobRunStepView; created: boolean }> {
+    const steps = deps.steps
+    if (!steps) return refuse('not-found', 'Not found', { code: 'RUN_NOT_FOUND' })
+    const b = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : null
+    if (!b || !Object.keys(b).every(k => ['generation', 'key', 'note'].includes(k))) return STEP_BAD('Body is { generation, key, note }')
+    if (typeof b.generation !== 'number' || !Number.isInteger(b.generation) || b.generation < 1) return STEP_BAD('generation is a whole number ≥ 1')
+    if (typeof b.key !== 'string' || !JOB_STEP_KEY_RE.test(b.key)) return STEP_BAD('key is a meeting of the turn')
+    if (typeof b.note !== 'string' || b.note.trim().length === 0 || b.note.length > JOB_STEP_NOTE_MAX || CONTROL_RE.test(b.note)) return STEP_BAD(`note is 1–${JOB_STEP_NOTE_MAX} characters`)
+    const generation = b.generation
+    const key = b.key
+    const note = b.note.normalize('NFC')
+    const handle = companyData.forCompany(member.companyId)
+    let answer: Outcome<{ step: JobRunStepView; created: boolean }> = STEP_SUPERSEDED()
+    transactions.run(() => {
+      const run = handle.aiRuns.byId(runId)
+      if (!run || run.userId !== member.userId || run.step !== JOB_PC_STEP || run.subject.kind !== 'occurrence') { answer = refuse('not-found', 'Not found', { code: 'RUN_NOT_FOUND' }); return }
+      // The holder's kind: a PC never writes for a cloud runner's claim, nor the runner for a PC's.
+      if (isCloudDevice(run.deviceId) !== (via === 'cloud-runner')) { answer = STEP_SUPERSEDED(); return }
+      if (!heldAt(run, generation, clock.nowMs())) { answer = STEP_SUPERSEDED(); return }
+      const f = held(member, { id: run.id, subject: run.subject, step: run.step, userId: run.userId, state: run.state })
+      if (!f || !isAutoJob(f.definition) || stillRuns(f) || overdue(f, clock.nowMs())) { answer = notInStep(); return }
+      if (!meetingsFor(f, member).some(m => m.id === key)) { answer = notInStep(); return }
+      const existing = steps.ofOccurrence(member.companyId, f.occ.id)
+      const same = existing.find(s => s.key === key)
+      if (same) {
+        answer = same.note === note ? ok({ step: { key, note }, created: false }) : refuse('conflict', 'このまとめは、もう確定しています。', { code: 'STEP_ALREADY_CONFIRMED' })
+        return
+      }
+      if (existing.length >= JOB_STEPS_MAX) { answer = refuse('conflict', 'この回のまとめは、これ以上残せません。', { code: 'STEPS_FULL' }); return }
+      steps.insert({ companyId: member.companyId, occurrenceId: f.occ.id, key, note, runId: run.id, generation, createdAt: clock.now() })
+      answer = ok({ step: { key, note }, created: true })
+    })
+    return answer
+  }
+
+  /**
+   * Where an occurrence of an `auto` job stands, for its responsible person (the PC's progress view, design §5/§8): how many
+   * of its meetings are confirmed, and whether the cloud holds or is about to continue its run. Null: not theirs.
+   */
+  function progress(member: Member, occurrenceId: string): { confirmed: number; total: number; where: 'pc' | 'handing' | 'cloud' | 'person' | 'done' | 'waiting' } | null {
+    const f = own(member, occurrenceId)
+    if (!f || !isAutoJob(f.definition) || !seen(member, f)) return null
+    const meetings = f.occ.state === 'running' || f.occ.state === 'due' ? meetingsFor(f, member) : []
+    const confirmed = confirmedOf(f, meetings).length
+    const run = f.occ.runId ? f.handle.aiRuns.byId(f.occ.runId) : null
+    const where = f.occ.state === 'done' || f.occ.state === 'nothing' ? 'done'
+      : run?.state === 'waiting_reconcile' ? 'person'
+      : run?.state === 'running' && isCloudDevice(run.deviceId) ? 'cloud'
+      : deps.continuing?.(member.companyId, f.occ.id) ? 'handing'
+      : run?.state === 'running' ? 'pc' : 'waiting'
+    return { confirmed, total: meetings.length, where }
   }
 
   function flush(runId: string) {
@@ -701,11 +862,15 @@ export function createJobRuns(deps: JobRunDeps) {
         // A check the app does not say it runs (`?checks=`; 4b-4 PR2: only an app that runs a set watch names `matched_record`) —
         // left out, so an app of 4b-2, which lists `event` turns, is never handed a set watch's turn its parser would drop.
         if (f.definition.check.kind === JOB_SET_CHECK_KIND && !checks.includes(JOB_SET_CHECK_KIND)) continue
+        // A timed plugin step's: only to an app that runs one (`plugin_step`), so a released app is never shown it.
+        if (f.definition.check.kind === JOB_STEP_CHECK_KIND && !checks.includes(JOB_STEP_CHECK_KIND)) continue
         // The second line's lock (4b-4 A3): never handed to an app that does not know that line.
         const lock = setWatchAppLock(f.definition)
         if (lock !== null && !checks.includes(lock)) continue
-        // A running one only while its run may be claimed again (lease over, given back, retried later).
+        // A running one only while its run may be claimed again (lease over, given back, retried later) — and never while the
+        // cloud continues it (Level 2–3).
         if (f.occ.state === 'running') {
+          if (deps.continuing?.(member.companyId, f.occ.id)) continue
           const r = f.occ.runId ? handle.aiRuns.byId(f.occ.runId) : null
           const live = r?.state === 'running' && r.claimExpiresAt !== null && Date.parse(r.claimExpiresAt) > nowMs
           const waits = r !== null && (r.state === 'waiting_person' || r.state === 'waiting_setup' || r.state === 'waiting_reconcile' || (r.state === 'retry_later' && r.retryAt !== null && Date.parse(r.retryAt) > nowMs))
@@ -750,6 +915,73 @@ export function createJobRuns(deps: JobRunDeps) {
       const mine = jobOf(runId)
       return mine !== null && mine === jobOf(otherRunId)
     },
+
+    /**
+     * クラウド実行 Level 1: what the member's own cloud runner reads of the run it holds (services/jobs/cloud-runs.ts asks,
+     * after the run core's own checks). Each answers only while the cloud run still holds its occurrence, within its
+     * approved minutes (past them the run ends here, as the PC's call does) and its job still runs as pinned.
+     */
+    cloud: {
+      /** The turn the claim took (meetings found, the pinned Skill and grant, the deadline), or null. */
+      turn(member: Member, runId: string): (JobTurnView & { deadlineAt: string; confirmed: JobRunStepView[] }) | null {
+        const f = heldCloud(member, runId)
+        if (!f) return null
+        const run = f.handle.aiRuns.byId(runId)
+        if (!run) return null
+        const meetings = meetingsFor(f, member)
+        return { ...turnView(member, f), meetings, confirmed: confirmedOf(f, meetings), deadlineAt: new Date(pcRunDeadlineMs(run, f.definition)).toISOString() }
+      },
+      /** May the run read this meeting's minutes now (one its check found)? Null = yes; else 403 `NOT_IN_STEP`. */
+      minutesRefusal(member: Member, runId: string, meetingId: string): Refusal | null {
+        const f = heldCloud(member, runId)
+        if (!f) return notInStep()
+        return meetingsFor(f, member).some(m => m.id === meetingId) ? null : notInStep()
+      },
+      /**
+       * The subscription's quota ran out (the runner's CLI said so), at the claim's generation: the run is closed without a
+       * failure (event `QUOTA_WAIT`: never counted as a try, never a person's) and the occurrence waits again (`due`, a new
+       * run at the next claim, with its approved minutes anew). Its check's window stays as the claim fixed it. Null = done;
+       * else the refusal (`RUN_SUPERSEDED`: not this claim any more, or an outside result is unsettled).
+       */
+      quotaWait(member: Member, runId: string, generation: number, alsoIn: (at: string) => void): Refusal | null {
+        const f = heldCloud(member, runId)
+        const superseded = () => refuse('conflict', 'この実行はほかの実行係が引き受け直したか、もう終わっています。', { code: 'RUN_SUPERSEDED' })
+        if (!f) return superseded()
+        let refused: Refusal | null = null
+        transactions.run(() => {
+          const runs = f.handle.aiRuns
+          const run = runs.byId(runId)
+          const at = clock.now()
+          if (!run || !heldAt(run, generation, clock.nowMs()) || runs.operations(run.id).some(o => o.state === 'in_progress' || o.state === 'unknown')) { refused = superseded(); return }
+          // A continuation of an `auto` job's run (クラウド実行 Level 2–3, the PC's step): the run is kept — its lease returned, its
+          // approved minutes still counted from its first claim — and the occurrence stays running, for the PC (or a later
+          // continuation) to take up the same run (Codex on #1349: closing it would give the next run its minutes anew).
+          if (run.step === JOB_PC_STEP) {
+            const kept = nextRun(run, { kind: 'hand_over', generation, nowMs: clock.nowMs(), at, unsettled: false })
+            if (!kept.ok || !runs.update(kept.move)) { refused = superseded(); return }
+            runs.appendEvent({ runId: run.id, event: 'given_back', generation: run.generation, stateAfter: kept.move.after.state, code: 'QUOTA_WAIT', at })
+            alsoIn(at)
+            return
+          }
+          const moved = nextRun(run, { kind: 'closed', at })
+          if (!moved.ok || !runs.update(moved.move)) { refused = superseded(); return }
+          runs.appendEvent({ runId: run.id, event: 'finished', generation: run.generation, stateAfter: moved.move.after.state, code: 'QUOTA_WAIT', at })
+          if (!f.handle.jobs.moveOccurrence(f.occ.id, ['running'], 'due', { runId: null, outcomeCode: null }, at)) throw new Error('quota wait: the occurrence moved')
+          // The caller's part of the same change (the delivery and the member's wait), all or nothing with it.
+          alsoIn(at)
+        })
+        return refused
+      },
+      /** The pinned procedure of the run's job (its shelf Skill at its version), or null. */
+      procedure(member: Member, runId: string): JobDefinition['run'] | null {
+        return heldCloud(member, runId)?.definition.run ?? null
+      },
+    },
+
+    /** `POST /job-runs/:runId/steps` (the PC's run) and the runner's `POST /steps` (a continuation): one confirmed step. */
+    writeStep,
+    /** `GET /job-occurrences/:occurrenceId/progress`: an `auto` job's occurrence as its responsible person is told of it. */
+    progress,
 
     /** The turn of the occurrence a claim just took (the claim's answer, with the meetings its check found), or null. */
     turnOf(member: Member, occurrenceId: string): JobTurnView | null {

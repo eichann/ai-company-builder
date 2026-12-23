@@ -67,7 +67,7 @@ describe('one floor for every member-counted figure (moved to 3 in this file)', 
     insert.run('ai_tokens_k', 40, 3)
     insert.run('stale_shown', 4, 3)
     insert.run('stale_opened', 1, 2)
-    const tomari = createTomariCountService({ companyData, clock, tomariOn: () => true, timeZoneOf: () => 'Asia/Tokyo' })
+    const tomari = createTomariCountService({ companyData, clock, countsTaken: () => true, timeZoneOf: () => 'Asia/Tokyo' })
     const answer = ok(tomari.counts(OWNER))
     expect(answer.minMembers).toBe(3)
     expect(answer.rows).toEqual([{ day: '2026-11-12', reported: 3, counts: { ai_tokens_k: 40 } }])

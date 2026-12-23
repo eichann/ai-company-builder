@@ -13,6 +13,7 @@ import { renewMinutesPermission, requestMeetingReading, setMeetingAutoSeries, sk
 import { useMeetingCardState } from '../hooks/useMeetingCardState'
 import { meetingBanner, readingWords, SERIES_CHOICES } from '../model'
 import { InviteDialog } from './InviteDialog'
+import { MeetingFindings } from './MeetingFindings'
 
 interface Props {
   companyId: string
@@ -169,6 +170,7 @@ export function MeetingPanel({ companyId, meetingId, members, onConsult, summary
           <div className="flex flex-wrap items-center gap-1.5">{readButton}{skipButton}</div>
         </section>
       ) : summary}
+      {m?.status === 'read' && <MeetingFindings companyId={companyId} meetingId={m.recordId} members={members} />}
       {review ? renderReview(review) : load.kind !== 'loading' && outputs}
       {!threeChoices && m?.status === 'read' && m.series && !m.autoSeries && !offered.has(meetingId) && (
         <div data-auto-offer className="flex flex-wrap items-start gap-2 rounded-control bg-info-bg px-3 py-2 text-small">

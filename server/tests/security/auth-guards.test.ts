@@ -52,6 +52,7 @@ const OWN_CREDENTIAL_NOT_GATED: Record<string, string> = {
   'broker-relay.ts': 'the key broker\'s relay token (key-broker.md); the outside answer is relayed as a stream',
   'browser-plans.ts POST /browser-executions/report': 'a browser execution\'s one secret, consumed by the report itself',
   'browser-lines.ts POST /browser-line-executions/report': 'an opened line\'s execution secret, consumed by the report itself',
+  'cloud-runner.ts': 'the cloud runner (クラウド実行 Level 1): the deployment\'s runner key, the runner\'s id and a delivery\'s or a run\'s own pass (services/jobs/cloud-runs.ts); no member session is read, and each answer is the run core\'s own for that one run',
 }
 
 /** Guards that ask the caller's standing again after their handler (`answerGate`). */

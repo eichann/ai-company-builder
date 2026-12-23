@@ -10,6 +10,7 @@
  * - `requireFullAccess` / `requireOwner`: a member already known, wrong role → 403.
  */
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
+import type { Role } from '../../shared/core/roles'
 import type { MembershipRepository } from '../ports/memberships'
 import { ok, refuse, type Outcome } from './outcome'
 
@@ -17,7 +18,7 @@ import { ok, refuse, type Outcome } from './outcome'
 export interface Member {
   companyId: string
   userId: string
-  role: string
+  role: Role
 }
 
 export const NOT_MEMBER_ERROR = 'Company not found or access denied'
@@ -61,11 +62,19 @@ export interface AccessPolicy {
   hasFullAccessSomewhere(userId: string): boolean
 }
 
+/**
+ * Someone acting in a company as their membership says now — the one way a Member is made (with `createAccessPolicy`).
+ * Also for someone who is not the caller: a job's responsible person it runs for (「仕事の代理」), a reader asked about.
+ * `roleOf` reads the membership (memberships.roleOf, or a service's own `roleOf` dep, which is that); null: not a member.
+ * A Member put together by hand elsewhere is counted (shared/guardrails/unguarded-calls.mjs `member-by-hand`, #1218).
+ */
+export function memberNow(roleOf: (companyId: string, userId: string) => Role | null, companyId: string, userId: string): Member | null {
+  const role = roleOf(companyId, userId)
+  return role === null ? null : { companyId, userId, role }
+}
+
 export function createAccessPolicy(memberships: MembershipRepository): AccessPolicy {
-  function memberOf(companyId: string, userId: string): Member | null {
-    const role = memberships.roleOf(companyId, userId)
-    return role === null ? null : { companyId, userId, role }
-  }
+  const memberOf = (companyId: string, userId: string): Member | null => memberNow((c, u) => memberships.roleOf(c, u), companyId, userId)
   return {
     memberOf,
     member(companyId, userId) {

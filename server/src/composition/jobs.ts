@@ -1,5 +1,5 @@
 /**
- * Scheduled jobs' wiring (定期の仕事, jobs.md) and the Skill shelf they pin from (plugins.md "The
+ * Scheduled jobs' wiring (自動の仕事, jobs.md) and the Skill shelf they pin from (plugins.md "The
  * Skill shelf"). Part of the composition root; like composition.ts, this module may import
  * adapters. src/composition.ts calls each function once, where its services were built before
  * (the order of construction is the root's):
@@ -12,6 +12,7 @@
  * they are. What is built later in createServices is reached through the closures composition.ts
  * passes, called only after construction.
  */
+import { nextCloudNightStart } from '../../shared/core/cloud-run-limits'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 import { latestJobSlot, nextJobSlot } from '../../shared/core/job-schedule'
 import { isTimeTrigger } from '../../shared/core/jobs'
@@ -30,9 +31,10 @@ import { companyNow } from '../services/notifications'
 import type { PermissionViewService } from '../services/permission-views'
 import type { PushChannel } from '../services/push-channel'
 import type { ServiceRecordWriter } from '../services/record-engine'
-import { createSkillShelfService, type SkillShelfDeps } from '../services/skill-shelf'
+import { createSkillShelfService, type SkillShelfDeps } from '../services/plugins'
 import type { TaskSettingsService } from '../services/task-settings'
 import type { CompositionShared } from './shared'
+import type { Role } from '../../shared/core/roles'
 
 export interface JobsWiringDeps<R extends { memberships: MembershipRepository }> {
   /** createServices' repositories, spread into the jobs' service as before. */
@@ -50,6 +52,10 @@ export interface JobsWiringDeps<R extends { memberships: MembershipRepository }>
   occurrenceRetry: NonNullable<JobServiceDeps['occurrenceRetry']>
   /** Event-triggered jobs: a business plugin step's 「AI の番」 states (built later: the plugins' lane). */
   aiStepStates: NonNullable<JobServiceDeps['aiStepStates']>
+  /** 「自動の仕事」's 準備の答え: the business plugins' triggered steps (built later: the plugins' lane). */
+  automationSteps: NonNullable<JobServiceDeps['automationSteps']>
+  /** 「自動の仕事」's 準備の答え: the AI's emergency stop in force for a member (agent-stops.ts `policyFor`). */
+  aiStops: NonNullable<JobServiceDeps['aiStops']>
   /** Member proposals: whether a folder exists and its sub-folders (the permission editor's, over the repositories). */
   placeExists: JobProposalDeps['placeExists']
   placeFolders: JobProposalDeps['placeFolders']
@@ -70,7 +76,7 @@ export function wireJobs<R extends { memberships: MembershipRepository }>(deps: 
     sha256: sha256Bytes,
     changed: deps.shelfChanged,
   })
-  // 定期の仕事 (jobs.md): definitions and approval (PR 3a); occurrences and the server's operation later (PR 3b).
+  // 自動の仕事 (jobs.md): definitions and approval (PR 3a); occurrences and the server's operation later (PR 3b).
   const jobs = createJobService({
     ...repos, ...shared,
     skillTree: (companyId, name) => (companyFolders.has(companyId) ? companySkillTree(companyId, name) : Promise.resolve(null)),
@@ -90,6 +96,8 @@ export function wireJobs<R extends { memberships: MembershipRepository }>(deps: 
     // 「もう一度」 on an owner / admin's occurrence view (jobs.md "「もう一度」"); bound late (built later).
     occurrenceRetry: deps.occurrenceRetry,
     aiStepStates: deps.aiStepStates,
+    automationSteps: deps.automationSteps,
+    aiStops: deps.aiStops,
   })
 
   // A member proposes a time job from the AI chat (jobs.md "Member proposals"): candidates, the submit, withdraw / return.
@@ -112,7 +120,7 @@ export function wireJobs<R extends { memberships: MembershipRepository }>(deps: 
 export interface JobRetryWiringDeps {
   shared: CompositionShared
   jobs: JobService
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   agentStops: Pick<AgentStopService, 'policyFor'>
   aiRuns: Pick<AiRunService, 'reconcileFor'>
   taskSettings: Pick<TaskSettingsService, 'settingsOf'>
@@ -120,6 +128,8 @@ export interface JobRetryWiringDeps {
   placeUsable: NonNullable<JobOccurrenceDeps['placeUsable']>
   /** An event occurrence run by the PC: its conditions now (the occurrences' service, built later). */
   eventCondition: NonNullable<JobRetryDeps['eventCondition']>
+  /** A business plugin's timed step may run now (the plugins' lane, built later). */
+  stepRunnable: NonNullable<JobRetryDeps['stepRunnable']>
 }
 
 export function wireJobRetry(deps: JobRetryWiringDeps) {
@@ -132,6 +142,7 @@ export function wireJobRetry(deps: JobRetryWiringDeps) {
     aiStops: member => agentStops.policyFor(member),
     placeUsable: deps.placeUsable,
     eventCondition: deps.eventCondition,
+    stepRunnable: deps.stepRunnable,
     reconcileFor: (companyId, runId, key, done, by) => aiRuns.reconcileFor(companyId, runId, key, done, by),
     // The clock's own slots (its zone and days off): the newest at or before now, and the next one.
     slotsOf: (companyId, definition) => {
@@ -142,6 +153,8 @@ export function wireJobRetry(deps: JobRetryWiringDeps) {
       const next = nextJobSlot(definition.trigger, now, holidays)
       return { latest: latestJobSlot(definition.trigger, now, holidays), nextAt: next ? companyTimeToUtc(next, DEFAULT_COMPANY_TIME_ZONE) : null }
     },
+    // A cloud job runs at night only (shared/core/cloud-run-limits.ts): when the next one begins.
+    nextCloudNightAt: () => companyTimeToUtc(nextCloudNightStart(companyNow(shared.clock.nowMs(), DEFAULT_COMPANY_TIME_ZONE)), DEFAULT_COMPANY_TIME_ZONE),
   })
 
   return { jobRetry }
@@ -153,7 +166,7 @@ export interface JobOccurrencesWiringDeps {
   jobs: JobService
   /** The engine's service writer (records.md "Service writer"). */
   serviceRecords: ServiceRecordWriter
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   push: Pick<PushChannel, 'notify'>
   taskSettings: Pick<TaskSettingsService, 'settingsOf'>
   /** A deliverable place outside is usable now (its connector answers; composition/google.ts). */
@@ -164,13 +177,16 @@ export interface JobOccurrencesWiringDeps {
   meetingsRunFor: NonNullable<JobOccurrenceDeps['meetingsRunFor']>
   /** F20: the job's やること does not run for its responsible person now (record-switch-work.ts). */
   tasksStopFor: NonNullable<JobOccurrenceDeps['tasksStopFor']>
+  /** When a member's ACB was last heard from in the company (`client_activity`): a stop notice's cause. */
+  lastSeenAt: NonNullable<JobOccurrenceDeps['lastSeenAt']>
+  timedSteps: NonNullable<JobOccurrenceDeps['timedSteps']>
 }
 
 export function wireJobOccurrences(deps: JobOccurrencesWiringDeps) {
   const { shared, jobs, serviceRecords, push, taskSettings } = deps
   const repos = { companies: deps.companies }
 
-  // 定期の仕事の回 (jobs.md "The clock" / "The runner"): no AI — occurrences, and the server's operation (a やること).
+  // 自動の仕事の回 (jobs.md "The clock" / "The runner"): no AI — occurrences, and the server's operation (a やること).
   const jobOccurrences = createJobOccurrences({
     ...shared,
     // No per-company zone yet (calendar.md): the one place a setting would replace.
@@ -184,6 +200,9 @@ export function wireJobOccurrences(deps: JobOccurrencesWiringDeps) {
     aiStepStates: deps.aiStepStates,
     meetingsRunFor: deps.meetingsRunFor,
     tasksStopFor: deps.tasksStopFor,
+    lastSeenAt: deps.lastSeenAt,
+    // A timed plugin step's job makes an occurrence only while its step may run (plugin-step-jobs.ts `stepNow`).
+    timedSteps: deps.timedSteps,
     // The set watch (4b-4 PR2): a meeting's 「議事録を確認する」 is told by its id, the one minutes-review.ts gives it.
     minutesReviewId: meetingId => minutesReviewIdOf(sha256TokenDigest, meetingId),
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),

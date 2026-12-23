@@ -15,6 +15,7 @@
  */
 
 /** What every released desktop app sends as Origin on /api/auth/** (main process). */
+import { logError } from './error-log'
 export const DESKTOP_APP_ORIGIN = 'app://'
 
 /** Origins trusted only outside production: the dev servers and the compose network's names. */
@@ -41,7 +42,12 @@ export interface AuthSettings {
   trustedOrigins: string[]
 }
 
-export type AuthSettingsResult = { ok: true; settings: AuthSettings } | { ok: false; error: string }
+/** Why the settings cannot start a server: one of these fixed sentences (printed on the shared log). */
+export type AuthSettingsProblem =
+  | 'PUBLIC_URL is not a URL (e.g. https://your-domain.com).'
+  | 'PUBLIC_URL must start with https:// (or http:// on this machine).'
+  | 'PUBLIC_URL environment variable is not set (e.g. https://your-domain.com).'
+export type AuthSettingsResult = { ok: true; settings: AuthSettings } | { ok: false; error: AuthSettingsProblem }
 
 export function authSettingsFrom(env: Readonly<Record<string, string | undefined>>): AuthSettingsResult {
   const production = env.NODE_ENV?.trim().toLowerCase() === 'production'
@@ -80,7 +86,7 @@ export function serverAuthSettings(): AuthSettings {
   if (processSettings) return processSettings
   const result = authSettingsFrom(process.env)
   if (!result.ok) {
-    console.error(`FATAL: ${result.error}`)
+    logError('auth', result.error)
     process.exit(1)
   }
   processSettings = result.settings

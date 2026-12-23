@@ -7,6 +7,7 @@ import {
   refusedPassthroughNames, resetAgentEnvForTests,
 } from '../electron/agents/agent-env'
 import { spawnAgentProcess } from '../electron/agents/process'
+import { safeLogText } from '../electron/app-log'
 import { runClaudeOneShot } from '../electron/claude-oneshot'
 import { getCodexStatus } from '../electron/agents/codex'
 import { createClaudeConnection } from '../electron/agents/claude'
@@ -97,22 +98,22 @@ test('pass-through names: exact names only, case-insensitive, secrets and patter
   assert.equal(normalizePassthroughNames(Array.from({ length: 80 }, (_, i) => `V${i}`)).length, 50)
 })
 
-test('agentEnv logs dropped names once per app start, never values', () => {
+test('agentEnv logs how many names it dropped, once per name and app start, never the names or values', () => {
   const lines: string[] = []
-  configureAgentEnv({ passthroughNames: () => ['JAVA_HOME'], log: line => lines.push(line) })
+  configureAgentEnv({ passthroughNames: () => ['JAVA_HOME'], log: { log: (what, fields) => { lines.push(safeLogText(what, fields)) } } })
   const env = agentEnv({ PATH: '/bin', JAVA_HOME: '/j', ...SECRETS })
   assert.deepEqual(env, { PATH: '/bin', JAVA_HOME: '/j' })
   agentEnv({ PATH: '/bin', ...SECRETS })
   agentEnv({ PATH: '/bin', ...SECRETS, EDITOR: 'vim' })
   assert.equal(lines.length, 2)
-  assert.match(lines[0], /^\[agent-env\] not passed to AI processes: /)
-  assert.match(lines[0], /FAKE_SECRET_TOKEN/)
-  assert.equal(lines[1], '[agent-env] not passed to AI processes: EDITOR')
+  assert.match(lines[0], /^\[agent-env\] variables not passed to AI processes variables=\d+$/)
+  assert.equal(lines[1], '[agent-env] variables not passed to AI processes variables=1')
+  assert.ok(!lines.join('\n').includes('FAKE_SECRET_TOKEN'), 'never the names either')
   for (const value of Object.values(SECRETS)) assert.ok(!lines.join('\n').includes(value), value)
 })
 
 test('an unreadable pass-through setting means no extras', () => {
-  configureAgentEnv({ passthroughNames: () => { throw new Error('config') }, log: () => {} })
+  configureAgentEnv({ passthroughNames: () => { throw new Error('config') }, log: { log: () => {} } })
   assert.deepEqual(agentEnv({ PATH: '/bin', JAVA_HOME: '/j' }), { PATH: '/bin' })
 })
 
@@ -143,7 +144,7 @@ function withPlantedProcessEnv<T>(run: () => Promise<T>): Promise<T> {
 }
 
 test('spawnAgentProcess: the child never sees a planted secret, from the caller or from process.env', { skip: !posix }, async () => {
-  configureAgentEnv({ passthroughNames: () => [], log: () => {} })
+  configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
   await withPlantedProcessEnv(async () => {
@@ -161,28 +162,30 @@ test('spawnAgentProcess: the child never sees a planted secret, from the caller 
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-test('spawnAgentProcess quiet: a child\'s stderr (the Claude sign-in\'s output) never reaches the log', { skip: !posix }, async () => {
-  configureAgentEnv({ passthroughNames: () => [], log: () => {} })
+test('a child\'s stderr (the Claude sign-in\'s output, a prompt) never reaches the log: quiet logs nothing, otherwise only its size', { skip: !posix }, async () => {
+  configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const logged: string[] = []
-  const original = console.error
-  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
+  const original = { error: console.error, warn: console.warn, log: console.log }
+  console.error = console.warn = console.log = (...args: unknown[]) => { logged.push(args.map(String).join(' ')) }
   try {
     const run = async (quiet: boolean) => {
       const child = spawnAgentProcess({ command: '/bin/sh', args: ['-c', 'echo planted-sign-in-output >&2'], quiet })
       await new Promise(resolve => child.on('close', resolve))
     }
     await run(true)
-    assert.ok(!logged.some(line => line.includes('planted-sign-in-output')))
-    // The same child without quiet is logged: the check above can see a leak.
+    assert.deepEqual(logged.filter(line => line.includes('stderr')), [])
+    // Without quiet the child's stderr is noticed (the capture above can see a line), but only its size is logged:
+    // it can carry the prompt, a file's text or the sign-in's output.
     await run(false)
-    assert.ok(logged.some(line => line.includes('planted-sign-in-output')))
+    assert.ok(logged.some(line => /^\[agent-process\] child wrote to stderr bytes=\d+$/.test(line)), logged.join('\n'))
+    assert.ok(!logged.some(line => line.includes('planted-sign-in-output')))
   } finally {
-    console.error = original
+    Object.assign(console, original)
   }
 })
 
 test('Claude Code chat through the real provider and SDK: the CLI gets no planted secret', { skip: !posix }, async () => {
-  configureAgentEnv({ passthroughNames: () => [], log: () => {} })
+  configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
   const cli = fakeCli(dir, 'claude', dump)
@@ -208,7 +211,7 @@ test('Claude Code chat through the real provider and SDK: the CLI gets no plante
 })
 
 test('one-shot claude -p (commit messages, voice): no planted secret, process.env not merged back', { skip: !posix }, async () => {
-  configureAgentEnv({ passthroughNames: () => [], log: () => {} })
+  configureAgentEnv({ passthroughNames: () => [], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
   const cli = fakeCli(dir, 'claude', dump, '{"result":"ok"}')
@@ -224,7 +227,7 @@ test('one-shot claude -p (commit messages, voice): no planted secret, process.en
 })
 
 test('Codex app-server: no planted secret', { skip: !posix }, async () => {
-  configureAgentEnv({ passthroughNames: () => ['JAVA_HOME'], log: () => {} })
+  configureAgentEnv({ passthroughNames: () => ['JAVA_HOME'], log: { log: () => {} } })
   const dir = scratch()
   const dump = path.join(dir, 'env.txt')
   fakeCli(dir, 'codex', dump)

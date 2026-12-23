@@ -18,6 +18,7 @@ import { sqliteKeyBrokerRepository } from '../../src/adapters/sqlite/key-broker'
 import { initDatabase } from '../../src/db'
 import { createBrokerVault } from '../../src/services/broker-vault'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { textOf } from '../helpers/opened-secret'
 
 const run = promisify(execFile)
 const dir = makeTempDir('acb-kek-')
@@ -136,7 +137,7 @@ describe('rotating the KEK (operator command)', () => {
 
     const after = new Database(join(data, 'app.sqlite'))
     const onlyNew = createBrokerVault({ brokerKeys: sqliteKeyBrokerRepository(after), brokerCipher: { enabled: true, cipher: localSecretCipher(newKek) } })
-    expect(await onlyNew.reveal('c1', 'k1')).toBe(FAKE)
+    expect(textOf(await onlyNew.reveal('c1', 'k1'))).toBe(FAKE)
     after.close()
   }, 60_000)
 })

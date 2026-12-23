@@ -5,6 +5,7 @@
 import path from 'path'
 import chokidar from 'chokidar'
 import { CompanyWatcher, coveringRoot, type FileChange, type RawEventType } from '../../company-watcher'
+import { logCode, logInfo } from '../../app-log'
 
 /**
  * Where recursive fs.watch is unavailable (Linux before Node 20): chokidar on
@@ -56,7 +57,7 @@ export function createCompanyWatchers(onChanges: (changes: FileChange[]) => void
       const watcher = new CompanyWatcher({ root: safePath, onChanges, fallback: chokidarFallback })
       watcher.start()
       companyWatchers.set(safePath, watcher)
-      console.log(`[fs-watch] watching ${safePath} (${watcher.mode ?? 'retrying'})`)
+      logInfo('fs-watch', 'watching the company folder', { mode: logCode(watcher.mode ?? 'retrying') })
     },
     unwatch(safePath) {
       const watcher = companyWatchers.get(safePath)

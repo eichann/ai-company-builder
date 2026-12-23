@@ -591,6 +591,26 @@ curl -s https://your-domain.com/api/me
 
 Database migrations run automatically on startup (`CREATE TABLE IF NOT EXISTS`).
 
+If a company added **states** to a standard type (`.acb/types/task.md` and the like): a company may add only
+fields, links and actions that write them. A state it added, and an action that changes the standard fields or
+states, are no longer used, and a record in such a state cannot be moved from the app. After updating, check with
+(every company unless you name one; it reads only):
+
+```bash
+docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml exec api \
+  node --import tsx src/cli/type-extensions.ts
+```
+
+Records listed as `unused state <state> records <n>` can be used again once moved to a standard state. Each keeps
+one line of history; no value changes and nobody is told. Take a backup first.
+
+```bash
+docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml exec api \
+  node --import tsx src/cli/type-extensions.ts --move <company id> task <added state> todo
+```
+
+To do it yourselves before updating, move those records back with the actions the company added.
+
 Updating from a version whose api ran as root: stop the containers (`... down`), run
 `sudo chown -R 1000:1000 data` (or your `ACB_UID:ACB_GID`) and, if you use the key broker,
 `sudo chown 1000:1000 /etc/acb/broker-kek`, then start as above (step 2.3, "Key broker").

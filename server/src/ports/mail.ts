@@ -9,6 +9,8 @@
  * Reading stores nothing and logs no content (no subject, address or body):
  * the caller gets the message now and keeps only what its own rules allow.
  */
+import type { SendFailureKind } from '../../shared/core/send-outcome'
+import type { MailToSend } from './approved-content'
 
 export interface MailAddress {
   /** Lower case. */
@@ -108,7 +110,7 @@ export interface MailReader {
 /** A send's outcome (never retried by the provider: `unknown` may have been sent). */
 export type MailSendResult =
   | { ok: true; status: number; json: unknown }
-  | { ok: false; kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error' | 'unknown'; reason: string; status?: number; googleReason?: string }
+  | { ok: false; kind: SendFailureKind; reason: string; status?: number; googleReason?: string }
 
 /** Whether the member can send now, and from which account. */
 export type MailSenderAccount =
@@ -120,16 +122,16 @@ export interface MailSender {
   /** The account a send would go out from (the member's own permission), or why not. */
   senderAccount(companyId: string, userId: string): Promise<MailSenderAccount>
   /**
-   * Sends an RFC 5322 message (base64url) once; never retried. `threadId`: a reply
-   * into the member's own conversation (its headers carry In-Reply-To / References).
-   * `upload`: the message carries attachments and goes as bytes through the provider's
-   * upload way (Gmail's media upload); without it, exactly the plain send as before.
+   * Sends a mail built from approved content only (`services/approved-content.ts` `mailToSend`: an RFC 5322 message,
+   * base64url) once; never retried. A reply goes into the member's own conversation (its headers carry In-Reply-To /
+   * References); a mail with attachments goes as bytes through the provider's upload way (Gmail's media upload);
+   * otherwise exactly the plain send as before.
    */
   /**
    * `beforeSend`: asked right before the message leaves (after the token's refresh, in the same synchronous step as
    * the request); false → nothing is sent (`not-sent`, `call-not-allowed`). outbound-mail.md "A send left half-done".
    */
-  send(companyId: string, userId: string, raw: string, options?: { threadId?: string; upload?: boolean; beforeSend?: () => boolean }): Promise<MailSendResult>
+  send(companyId: string, userId: string, mail: MailToSend, options: { beforeSend: () => boolean }): Promise<MailSendResult>
 }
 
 /**

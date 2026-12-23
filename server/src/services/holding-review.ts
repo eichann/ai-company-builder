@@ -40,7 +40,7 @@ import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { HoldingBlobStore, HoldingFile, HoldingItem } from '../ports/holding'
 import type { FolderFile, FolderFileEdit, FolderTree, PrivateFolderRecord, PusherSnapshot } from '../ports/private-folders'
 import type { CompanyLock, Transactions } from '../ports/transactions'
-import { logError } from '../lib/error-log'
+import { logError, logId } from '../lib/error-log'
 import { hasFullAccess, type Member } from './access'
 import { HOLDING_ITEM_DAYS } from './private-holding'
 import { ok, refuse, type Outcome } from './outcome'
@@ -233,7 +233,7 @@ export function createHoldingReviewService(deps: HoldingReviewDeps) {
       await blobs.removeItem(handle.companyId, itemId)
       handle.holdingItems.markBlobsDeleted(itemId, clock.now())
     } catch (error) {
-      logError('holding', 'could not remove a decided item\'s contents', error, { company: handle.companyId, item: itemId })
+      logError('holding', 'could not remove a decided item\'s contents', error, { company: logId(handle.companyId), item: logId(itemId) })
     }
   }
 
@@ -246,7 +246,7 @@ export function createHoldingReviewService(deps: HoldingReviewDeps) {
     try {
       return await handle.privateFolders.findCommitWithLine(folder, `${TRAILER} ${itemId}`)
     } catch (error) {
-      logError('holding', 'could not read a folder\'s history to settle a take-in', error, { company: handle.companyId, item: itemId })
+      logError('holding', 'could not read a folder\'s history to settle a take-in', error, { company: logId(handle.companyId), item: logId(itemId) })
       return 'unknown'
     }
   }
@@ -480,7 +480,7 @@ export function createHoldingReviewService(deps: HoldingReviewDeps) {
           outcome = r
         } catch (error) {
           if (error instanceof HeldContentMissing) missing = error.idx
-          else logError('holding', 'a take-in stopped', error, { company: handle.companyId, item: item.id })
+          else logError('holding', 'a take-in stopped', error, { company: logId(handle.companyId), item: logId(item.id) })
         }
         if (outcome?.ok && (outcome.result as Decided).blocked.length > 0) {
           // Nothing was committed (no edits): the item waits again, nothing dropped.

@@ -11,7 +11,7 @@ import { declinedRows, makeAnywayMessage, occurrenceRows } from '../model'
 import { runCommand } from '../../../shared/commands/commands'
 import { jobSlotText } from '../../../../../shared/core/job-words'
 
-type Ask = { kind: 'retry'; occurrence: MyJobOccurrence; madeBefore: string | null } | { kind: 'reconcile'; occurrence: MyJobOccurrence; key: string; what: string; done: boolean }
+type Ask = { kind: 'retry'; occurrence: MyJobOccurrence; madeBefore: string | null } | { kind: 'reconcile'; occurrence: MyJobOccurrence; key: string; what: string; done: boolean; seen?: string }
 
 export function JobOccurrences({ companyId }: { companyId: string }) {
   const { loadRef, occurrences, error, message, busy, retry, reconcile, feedback } = useMyJobOccurrences(companyId)
@@ -55,8 +55,8 @@ export function JobOccurrences({ companyId }: { companyId: string }) {
                 {row.unknown.map(u => (
                   <div key={u.key} className="flex flex-wrap items-center gap-2">
                     <span>{u.what}{JOB_RECONCILE_ASK}</span>
-                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAsk({ kind: 'reconcile', occurrence: row.occurrence, key: u.key, what: u.what, done: true })}>作られていた</Button>
-                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAsk({ kind: 'reconcile', occurrence: row.occurrence, key: u.key, what: u.what, done: false })}>作られていなかった</Button>
+                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAsk({ kind: 'reconcile', occurrence: row.occurrence, key: u.key, what: u.what, done: true, seen: u.seen })}>作られていた</Button>
+                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAsk({ kind: 'reconcile', occurrence: row.occurrence, key: u.key, what: u.what, done: false, seen: u.seen })}>作られていなかった</Button>
                   </div>
                 ))}
                 {row.retry === 'allowed' && (
@@ -81,7 +81,7 @@ export function JobOccurrences({ companyId }: { companyId: string }) {
           const a = ask
           setAsk(null)
           if (!a) return
-          void (a.kind === 'retry' ? retry(a.occurrence) : reconcile(a.occurrence, a.key, a.done))
+          void (a.kind === 'retry' ? retry(a.occurrence) : reconcile(a.occurrence, a.key, a.done, a.seen))
         }}
       />
     </div>

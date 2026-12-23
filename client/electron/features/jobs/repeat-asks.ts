@@ -1,6 +1,6 @@
 // 「毎週同じ時間にやりましょうか？」 (jobs.md "Member proposals" "Asking after repeats (PR D)"): this PC's count of the
 // company Skills the member's AI loaded, per member and company, and the one-time question the chat server adds to a turn.
-//   jobRepeatAsks:get   whether 「AI から定期の仕事を提案してもらう」 is on for the signed-in member in this company
+//   jobRepeatAsks:get   whether 「AI から自動の仕事を提案してもらう」 is on for the signed-in member in this company
 //   jobRepeatAsks:set   turn it on / off (off: nothing is counted or asked)
 //
 // Kept only here, in <userData>/job-repeat-asks.json (owner-only, atomic): Skill folder names and local dates — never a
@@ -11,6 +11,7 @@ import { atomicWrite } from '../../chat-history-store'
 import { locateCompanySkill } from '../../services/skill-use-reporter'
 import { emptyRepeatFile, localDay, markRepeatAsked, noteRepeatUse, readRepeatFile, repeatAskable, repeatAskInstructions, repeatMemberKey, type JobRepeatAskSetting, type RepeatFile, type RepeatMember } from '../../../shared/job-repeat-asks'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { type SafeLog, type Fixed } from '../../app-log'
 
 export interface JobRepeatAsksDeps {
   /** The store file (resolved on first use). */
@@ -20,7 +21,7 @@ export interface JobRepeatAsksDeps {
   /** The member's home: a personal Skill of the same name makes a company Skill ambiguous (not counted). */
   home?: string
   now?: () => Date
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** Tests: whether `name` is a company Skill reachable from the consultation (default: `locateCompanySkill`). */
   isCompanySkill?: (companyRoot: string, workingDirectory: string | undefined, name: string) => boolean
 }
@@ -51,10 +52,10 @@ export function createJobRepeatAsks(deps: JobRepeatAsksDeps) {
     }
   }
   let warned = false
-  const warn = (why: string) => {
+  const warn = <W extends string>(why: Fixed<W>) => {
     if (warned) return
     warned = true
-    deps.log?.warn(`[job-repeat-asks] ${why}`)
+    deps.log?.warn(why)
   }
 
   function load(): RepeatFile | null {
@@ -69,14 +70,14 @@ export function createJobRepeatAsks(deps: JobRepeatAsksDeps) {
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return (cache = emptyRepeatFile())
       unreadable = identity()
-      warn('the store could not be read; nothing is asked')
+      warn('[job-repeat-asks] the store could not be read; nothing is asked')
       return null
     }
     let parsed: RepeatFile | null = null
     try { parsed = readRepeatFile(JSON.parse(text)) } catch { parsed = null }
     if (!parsed) {
       unreadable = identity()
-      warn('the store is not usable; nothing is asked')
+      warn('[job-repeat-asks] the store is not usable; nothing is asked')
       return null
     }
     return (cache = parsed)
@@ -97,7 +98,7 @@ export function createJobRepeatAsks(deps: JobRepeatAsksDeps) {
     try {
       atomicWrite(deps.file(), JSON.stringify(next))
     } catch {
-      warn('the store could not be written')
+      warn('[job-repeat-asks] the store could not be written')
       return false
     }
     cache = next

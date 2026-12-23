@@ -47,6 +47,7 @@ import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { recordReader, type ConcernedReading } from './record-access'
 import { currentTypes } from './record-index'
+import { logId, logWarn } from '../lib/error-log'
 
 export const INSIGHTS_OFF = { error: '気づきはいまオフになっています。設定でオンにすると使えます。', code: 'INSIGHTS_OFF' } as const
 export const INSIGHT_NOT_FOUND = { error: 'この気づきは見つかりませんでした。', code: 'INSIGHT_NOT_FOUND' } as const
@@ -278,7 +279,7 @@ export function createInsightService(deps: InsightServiceDeps) {
     const found = findInsights({ memberId: member.userId, nowMs, timeZone, companyHolidays, records: read.records, notices: noticesFor(member), tuning })
     if (read.scanCapped && !found.coverage.includes('record_cap')) found.coverage.push('record_cap')
     // Ids only (server.md "Request log"): which company and member, never a title or a record.
-    if (found.coverage.includes('partial')) console.warn(`[insights] some records of company ${member.companyId} could not be judged for user ${member.userId}; left out and said`)
+    if (found.coverage.includes('partial')) logWarn('insights', 'some records could not be judged; left out and said', { company: logId(member.companyId), user: logId(member.userId) })
 
     const repo = handle.insights
     const absentToday = deps.absentToday(member.companyId, member.userId)

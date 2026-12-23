@@ -33,9 +33,11 @@ import { createFakePortal, PORTAL_SCOPES, type FakePortal } from '../fakes/porta
 import { PORTAL_SEED } from '../fakes/portal/seed'
 import { PLUGIN_FIXTURES } from '../helpers/plugin-packages'
 import { citeLink } from '../../../shared/core/plugins'
-import { createPluginConnector } from '../../src/services/plugin-connector'
+import { createPluginConnector } from '../../src/services/plugins/plugin-connector'
 import { ACB_USER_AGENT } from '../../src/adapters/upstream-https'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { testSecret } from '../helpers/opened-secret'
+import { insertRun } from '../helpers/run-move'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -177,7 +179,7 @@ describe('what comes back', () => {
       expect(r.value.failure).toBe('permission')
       expect(r.value.details).toEqual({ reason: 'call', kind: 'refused', status: 403, cause: 'not-permitted' })
       const lines = warn.mock.calls.map(a => a.map(String).join(' ')).join('\n')
-      expect(lines).toContain('[plugins] call failed')
+      expect(lines).toContain('[plugins] a call failed stage=call')
       expect(lines).toContain('status=403')
       for (const secret of [KEY, '<html', 'Forbidden']) expect(lines).not.toContain(secret)
     } finally { fake.clearFaults() }
@@ -308,7 +310,7 @@ describe('who may read', () => {
 
   it('no execution run reads, whatever its step: the AI never reads with no person there', async () => {
     const at = ts()
-    const insert = (id: string, step: string) => companyData.forCompany(CO).aiRuns.insert({
+    const insert = (id: string, step: string) => insertRun(companyData.forCompany(CO).aiRuns, {
       id, subject: { kind: 'record', id: 'task-none' }, step, userId: holder.userId, state: 'running', generation: 1, deviceId: 'device-pc-0001', conversationId: `conv-${id}`,
       claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
     })
@@ -329,7 +331,7 @@ describe('who may read', () => {
   it('a token issued without `run` for the conversation of an open run reads nothing, and lists no call', async () => {
     const at = ts()
     db.pragma('foreign_keys = OFF')
-    companyData.forCompany(CO).aiRuns.insert({
+    insertRun(companyData.forCompany(CO).aiRuns, {
       id: 'pc-run-adv', subject: { kind: 'record', id: 'inquiry-adv' }, step: 'sample-portal-care__auto_look_up', userId: holder.userId, state: 'running', generation: 1, deviceId: 'device-pc-0001', conversationId: 'conv-adv-auto',
       claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
     })
@@ -554,7 +556,7 @@ describe('the connector\'s own checks, whatever its caller did', () => {
     let now = 1_000_000
     const connector = createPluginConnector({
       upstream: { send: async (r: Json) => { sent.push(r); return { ok: true, response: { status: 200, headers: [], viaPrivateAddress: false, body: (async function* () { yield new TextEncoder().encode('{}') })() } } } } as Json,
-      reveal: async () => KEY, credential: () => null, sleep: async (ms: number) => { now += ms }, nowMs: () => now,
+      reveal: async () => testSecret(KEY), credential: () => null, sleep: async (ms: number) => { now += ms }, nowMs: () => now,
     })
     return { connector, sent }
   }
@@ -705,7 +707,7 @@ describe('the account and its environment', () => {
       // Refused at the account: the read itself was not asked.
       expect(asked().length).toBe(before)
       const lines = warn.mock.calls.map(a => a.map(String).join(' ')).join('\n')
-      expect(lines).toContain('[plugins] account-check failed')
+      expect(lines).toContain('[plugins] a call failed stage=account-check')
       expect(lines).toContain('status=403')
       for (const secret of [KEY, '<html', 'Forbidden']) {
         expect(lines).not.toContain(secret)
@@ -811,7 +813,7 @@ describe('the tool list follows the step', () => {
   it('a run lists no call; a consultation of a step lists only what its step allows', async () => {
     const at = ts()
     db.pragma('foreign_keys = OFF')
-    companyData.forCompany(CO).aiRuns.insert({
+    insertRun(companyData.forCompany(CO).aiRuns, {
       id: 'pc-run-list', subject: { kind: 'record', id: 'task-list' }, step: 'minutes-reading', userId: holder.userId, state: 'running', generation: 1, deviceId: 'device-pc-0001', conversationId: 'conv-pc-run-list',
       claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
     })

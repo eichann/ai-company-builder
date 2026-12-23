@@ -1,0 +1,165 @@
+/**
+ * 「任せる案」 (client/shared/work-proposals.ts; design 2026-12-19 §3.2). Guards (each test fails when its guard is removed):
+ * - the AI's tool exists only in a turn the member started (their own words, an act token not bound to a run) that can show
+ *   a card, and writes nothing: it never calls the server, it only draws the card with the conversation's link;
+ * - a stored card is read strictly;
+ * - ［任せる］ is the member's own press with their session: exactly the card as shown, the place chosen, handed over at once
+ *   (`confirm: true`) from the chat; anything else (a phone draft, a draft not confirmed, a bad shape) is never sent.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { RecordTurnAccess } from '../electron/records/api'
+import { workProposalProvider } from '../electron/records/work-proposal-tool'
+import { createWorksApi } from '../electron/features/works/ipc'
+import { readWorkProposalCard, workInputOfCard, WORK_PROPOSAL_PART_TYPE, type WorkProposalCardRef } from '../shared/work-proposals'
+import type { AppCardPart } from '../shared/app-card'
+
+function fakeAccess(opts: { memberTurn?: boolean; scope?: 'read' | 'act'; boundToRun?: boolean } = {}) {
+  const calls: string[] = []
+  const access: RecordTurnAccess = {
+    scope: opts.scope ?? 'act', memberTurn: opts.memberTurn ?? true, ...(opts.boundToRun ? { boundToRun: true } : {}),
+    async call(method, p) { calls.push(`${method} ${p}`); return {} },
+    async close() {},
+  }
+  return { access, calls }
+}
+
+async function tool(opts: Parameters<typeof fakeAccess>[0] = {}, withCard = true) {
+  const { access, calls } = fakeAccess(opts)
+  const cards: WorkProposalCardRef[] = []
+  const provider = workProposalProvider('co', {
+    conversationId: 'conv-1', newId: () => 'card-1', now: () => new Date('2026-12-20T10:00:00.000Z'),
+    ...(withCard ? { onAppCard: (p: AppCardPart) => { if (p.type === WORK_PROPOSAL_PART_TYPE) cards.push(p.data as WorkProposalCardRef) } } : {}),
+  })
+  const made = await provider(access)
+  const run = async (input: unknown) => JSON.parse(await made!.execute('works_propose', input)) as { proposed?: boolean; code?: string }
+  return { made, run, cards, calls }
+}
+
+const INPUT = {
+  title: '競合30社の比較表', goal: '競合30社の料金と強みを調べ、比較表と提案にまとめる', inputs: ['営業部'], doneWhen: '30社の比較表と提案の下書き',
+  due: '2026-12-25', checker: null, kind: 'company',
+}
+const CARD = { id: 'card-1', companyId: 'co', conversationId: 'conv-1', ...INPUT, place: 'auto', at: '2026-12-20T10:00:00.000Z' }
+const WORK = { id: `wk_${'a'.repeat(32)}`, state: 'waiting', line: '始まるのを待っています。', version: 1, can: { stop: true, toCloud: false } }
+
+test('任せる案は、本人が始めた相談の中で、カードを出せるときだけ出せる（人のいない実行・読むだけの通行証では出さない）', async () => {
+  assert.ok((await tool()).made)
+  for (const opts of [{ memberTurn: false }, { scope: 'read' as const }, { boundToRun: true }]) assert.equal((await tool(opts)).made, null, JSON.stringify(opts))
+  assert.equal((await tool({}, false)).made, null)
+})
+
+test('AI は案を出すだけで、何も作らない（サーバーを呼ばず、会話へのリンクを持つカードだけ）', async () => {
+  const { run, cards, calls } = await tool()
+  assert.equal((await run(INPUT)).proposed, true)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(cards[0], CARD)
+  assert.equal((await run({ ...INPUT, title: '一行目\n二行目' })).code, 'BAD_INPUT')
+  // What the press would send must parse too: blank words, an impossible date, a folder that is only slashes.
+  for (const bad of [{ title: '   ' }, { due: '2026-02-31' }, { inputs: ['/'] }]) assert.equal((await run({ ...INPUT, ...bad })).code, 'BAD_INPUT', JSON.stringify(bad))
+  assert.equal(cards.length, 1)
+})
+
+test('PCにあるものを使う仕事は、まだ任せられない：カードを出さず、AI に相談の中で進めるよう返す', async () => {
+  const { run, cards } = await tool()
+  const r = await run({ ...INPUT, kind: 'this_pc' })
+  assert.equal(r.code, 'NEEDS_THIS_PC')
+  assert.equal(r.proposed, undefined)
+  assert.equal(cards.length, 0)
+})
+
+test('通行証が本人の言葉でなくなった後（作り直された後）は、出した道具でもカードを出さない', async () => {
+  const { access } = fakeAccess()
+  const cards: unknown[] = []
+  const made = await workProposalProvider('co', { conversationId: 'conv-1', onAppCard: p => { cards.push(p) } })(access)
+  ;(access as { memberTurn?: boolean }).memberTurn = false
+  assert.equal((JSON.parse(await made!.execute('works_propose', INPUT)) as { code?: string }).code, 'NOT_ASKED')
+  assert.equal(cards.length, 0)
+})
+
+test('保存されたカードは厳しく読む（形の違うものは描かない・残さない）', () => {
+  const card = CARD
+  assert.deepEqual(readWorkProposalCard(card), card)
+  for (const bad of [{ place: 'server' }, { kind: 'anything' }, { due: '明日' }, { checker: 'a b' }, { inputs: 'x' }, { title: '' }]) {
+    assert.equal(readWorkProposalCard({ ...card, ...bad }), undefined, JSON.stringify(bad))
+  }
+  assert.equal(readWorkProposalCard({ ...card, conversationId: '../x' })?.conversationId, null)
+})
+
+test('［任せる］は本人のセッションで、カードどおりの内容と選んだ場所を、すぐ任せる形で送る', async () => {
+  const sent: Array<{ url: string; body: unknown; cookie: string | null }> = []
+  const fetch = (async (url: string, init: RequestInit) => {
+    sent.push({ url, body: JSON.parse(String(init.body)), cookie: new Headers(init.headers).get('Cookie') })
+    return new Response(JSON.stringify({ success: true, data: { ...WORK, goal: 'x' } }), { status: 201 })
+  }) as unknown as typeof globalThis.fetch
+  const api = createWorksApi({ baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch, log: { warn: () => {} } })
+  const card = readWorkProposalCard(CARD)!
+  const r = await api.create('co', workInputOfCard(card, 'cloud'))
+  assert.deepEqual(r, { success: true, work: WORK })
+  assert.equal(sent[0].url, 'https://acb.example/api/companies/co/me/works')
+  assert.equal(sent[0].cookie, 's=1')
+  assert.deepEqual(sent[0].body, { ...INPUT, place: 'cloud', source: 'chat', conversationId: 'conv-1', ref: 'card-1', confirm: true })
+  // Never from here: a phone draft, a press that does not hand over, a bad shape, another company id's shape.
+  for (const bad of [{ ...workInputOfCard(card), source: 'phone', conversationId: null }, { ...workInputOfCard(card), confirm: false }, { ...workInputOfCard(card), place: 'server' }, { ...workInputOfCard(card), ref: null }]) {
+    assert.equal((await api.create('co', bad)).success, false)
+  }
+  assert.equal((await api.create('../co', workInputOfCard(card))).success, false)
+  assert.equal(sent.length, 1)
+})
+
+test('サーバーの断りは平らな日本語のまま伝え、つながらないときは何も任せていないと言う', async () => {
+  const refuse = (async () => new Response(JSON.stringify({ error: '読めないフォルダが入っています。あなたが読めるフォルダだけにしてください。', code: 'WORK_PLACE' }), { status: 409 })) as unknown as typeof globalThis.fetch
+  const card = readWorkProposalCard(CARD)!
+  const r = await createWorksApi({ baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch: refuse, log: { warn: () => {} } }).create('co', workInputOfCard(card))
+  assert.deepEqual(r, { success: false, offline: false, code: 'WORK_PLACE', error: '読めないフォルダが入っています。あなたが読めるフォルダだけにしてください。' })
+  const down = (async () => { throw new Error('down') }) as unknown as typeof globalThis.fetch
+  const d = await createWorksApi({ baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch: down, log: { warn: () => {} } }).create('co', workInputOfCard(card))
+  assert.equal(d.success, false)
+  assert.equal(!d.success && d.offline, true)
+})
+
+const apiOver = (answer: (url: string, init: RequestInit) => Response) => {
+  const sent: Array<{ method: string; url: string; body: unknown }> = []
+  const fetch = (async (url: string, init: RequestInit) => {
+    assert.equal(new Headers(init.headers).get('Cookie'), 's=1')
+    sent.push({ method: String(init.method), url: url.replace('https://acb.example/api/companies/co/me/', ''), body: init.body ? JSON.parse(String(init.body)) : null })
+    return answer(url, init)
+  }) as unknown as typeof globalThis.fetch
+  return { sent, api: createWorksApi({ baseUrl: () => 'https://acb.example', cookies: () => ['s=1'], fetch, log: { warn: () => {} } }) }
+}
+
+test('カードが出す場所は、サーバーが今始められると言ったものだけ。答えられないサーバーでは何も出さない', async () => {
+  const yes = apiOver(() => new Response(JSON.stringify({ success: true, data: { places: ['cloud', 'moon'], reason: null, text: '', work: null } }), { status: 200 }))
+  assert.deepEqual(await yes.api.start('co', 'company', 'card-1'), { success: true, places: ['cloud'], text: '', work: null })
+  assert.deepEqual(yes.sent, [{ method: 'GET', url: 'work-start?kind=company&ref=card-1', body: null }])
+  // A server before this answer has no such route: it may keep works nothing starts, so nothing is offered.
+  const old = apiOver(() => new Response('404 Not Found', { status: 404 }))
+  assert.equal((await old.api.start('co', 'company', 'card-1')).success, false)
+})
+
+test('［止める］と［クラウドで始める］は、その仕事と見た版にだけ、本人のセッションで送る', async () => {
+  const { api, sent } = apiOver(() => new Response(JSON.stringify({ success: true, data: WORK }), { status: 200 }))
+  assert.deepEqual(await api.act('co', WORK.id, 'toCloud', 3), { success: true, work: WORK })
+  await api.act('co', WORK.id, 'stop', 3)
+  assert.deepEqual(sent, [
+    { method: 'POST', url: `works/${WORK.id}/confirm`, body: { version: 3, place: 'cloud' } },
+    { method: 'POST', url: `works/${WORK.id}/stop`, body: null },
+  ])
+  for (const bad of [['../x', 'stop', 1], [WORK.id, 'approve', 1], [WORK.id, 'stop', '1']]) assert.equal((await api.act('co', ...bad as [unknown, unknown, unknown])).success, false)
+  assert.equal(sent.length, 2)
+})
+
+test('［やめる］：答えが届かなかった押しと同じ番号でサーバーに聞き、できていた仕事か「無い」だけを返す。答えが無ければ「分からない」', async () => {
+  const press = workInputOfCard(readWorkProposalCard(CARD)!)
+  const answers = (status: number, body: unknown) => apiOver(() => new Response(JSON.stringify(body), { status }))
+  const made = answers(200, { success: true, data: WORK })
+  assert.deepEqual(await made.api.withdraw('co', press), { success: true, work: WORK })
+  assert.equal(made.sent.length, 1)
+  assert.equal(made.sent[0].url, 'work-withdraw')
+  assert.equal((made.sent[0].body as { ref: string }).ref, 'card-1')
+  assert.deepEqual(await answers(200, { success: true, data: { ...WORK, state: 'dropped' } }).api.withdraw('co', press), { success: true, work: null })
+  // Never 「無い」 from anything else: signed out, a server before it, a failure, an unreadable answer, no answer.
+  for (const [status, body] of [[401, {}], [404, {}], [409, { code: 'WORK_CANNOT_START' }], [500, {}], [200, {}]] as const) assert.deepEqual(await answers(status, body).api.withdraw('co', press), { success: false }, String(status))
+  assert.deepEqual(await apiOver(() => { throw new Error('down') }).api.withdraw('co', press), { success: false })
+  assert.deepEqual(await made.api.withdraw('co', { ...press, ref: null }), { success: false })
+})

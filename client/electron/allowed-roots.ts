@@ -11,6 +11,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { logWarn } from './app-log'
 
 /** Lexically outside every root (wording kept: the renderer and tests know it). */
 export const OUTSIDE_ROOTS_MESSAGE = 'Access denied: path is outside allowed directories'
@@ -129,7 +130,7 @@ export class AllowedRoots implements Iterable<string> {
       try { realRoot = this.realRoot(root) } catch { continue }
       if (inside(real, realRoot)) return resolved
     }
-    console.warn('[fs] Refused a path whose real location is outside the company folder')
+    logWarn('fs', 'refused a path whose real location is outside the company folder')
     throw new Error(LINK_ESCAPE_MESSAGE)
   }
 

@@ -27,7 +27,7 @@ export class ConsultationReferences {
       return this.history.summariesWithArchived(company).filter(s => s.archived).map(s => ({ id: s.id, title: s.title }))
     } catch { return [] }
   }
-  /** `onRead`: told the id of each consultation whose words this turn read — a memo's excerpt, its memo or original text (private-read-guard.ts `carryFromConsultation`). */
+  /** `onRead`: told the id of each consultation whose words this turn read — a memo's excerpt, its memo or original text (private-mark.ts `moveWords`). */
   forTurn(company: string, current: string, signal?: AbortSignal, onRead?: (consultationId: string) => void): ReferenceTools {
     let calls = 0; let bytes = 0
     const selected = new Set<string>()

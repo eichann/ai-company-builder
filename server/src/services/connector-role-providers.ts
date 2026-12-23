@@ -93,6 +93,7 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
   const meetings: MeetingRecordsReader = {
     meetEvents: async (companyId, userId, from, to) => (await meetingsOf(companyId)).meetEvents(companyId, userId, from, to),
     event: async (companyId, userId, eventId) => (await meetingsOf(companyId)).event(companyId, userId, eventId),
+    eventIsPrivate: async (companyId, userId, eventId) => (await meetingsOf(companyId)).eventIsPrivate(companyId, userId, eventId),
     conferenceFor: async (companyId, userId, event) => (await meetingsOf(companyId)).conferenceFor(companyId, userId, event),
     documents: async (companyId, userId, conferenceId) => (await meetingsOf(companyId)).documents(companyId, userId, conferenceId),
     docVersion: async (companyId, userId, docId) => (await meetingsOf(companyId)).docVersion(companyId, userId, docId),
@@ -124,10 +125,10 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
       if (!p.ok) return { ok: false, reason: 'unavailable' }
       return p.impl.senderAccount(companyId, userId)
     },
-    async send(companyId, userId, raw, options) {
+    async send(companyId, userId, mail, options) {
       const p = await pick(companyId, 'mail', 'send', 'mailSender')
       if (!p.ok) return { ok: false, kind: 'not-sent', reason: p.reason === 'none' ? 'no-connector' : 'choice-needed' }
-      return p.impl.send(companyId, userId, raw, options)
+      return p.impl.send(companyId, userId, mail, options)
     },
   }
 
@@ -145,10 +146,10 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
       if (!p.ok) return { ok: false, reason: 'unavailable' }
       return p.impl.replierAccount(companyId, userId)
     },
-    async reply(companyId, userId, ref, text) {
+    async reply(companyId, userId, reply, options) {
       const p = await pick(companyId, 'chat', 'reply', 'chatSender')
       if (!p.ok) return { ok: false, kind: 'not-sent', reason: p.reason === 'none' ? 'no-connector' : 'choice-needed' }
-      return p.impl.reply(companyId, userId, ref, text)
+      return p.impl.reply(companyId, userId, reply, options)
     },
   }
 

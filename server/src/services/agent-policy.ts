@@ -21,10 +21,11 @@ import type { AgentStopService } from './agent-stops'
 import type { Member } from './access'
 import type { PushChannel } from './push-channel'
 import type { SecondOpinionSettingService } from './second-opinion-setting'
+import { logErrorName, logId, safeLog, type SafeLog } from '../lib/error-log'
 
 export interface AgentPolicyDeps {
   agentSandbox: Pick<AgentSandboxService, 'policyFor'>
-  agentBrowser: Pick<AgentBrowserService, 'policyFor'> & Partial<Pick<AgentBrowserService, 'sitePartsFor'>>
+  agentBrowser: Pick<AgentBrowserService, 'policyFor'> & Partial<Pick<AgentBrowserService, 'sitePartsFor' | 'signInsFor'>>
   agentStops: Pick<AgentStopService, 'policyFor'>
   secondOpinion: Pick<SecondOpinionSettingService, 'allowedFor'>
   /**
@@ -35,15 +36,15 @@ export interface AgentPolicyDeps {
   browserLevels?: (member: Pick<Member, 'companyId' | 'userId'>) => BrowserSiteLevel[]
   digest: TokenDigest
   push: Pick<PushChannel, 'announce'>
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
-/** The packages a company's apps keep (services/plugin-distribution.ts). */
+/** The packages a company's apps keep (services/plugins/plugin-distribution.ts). */
 export interface PolicyPluginSource {
   pluginsFor(companyId: string): Promise<DistributedPlugin[]>
 }
 
-/** The marker of a company's plugin trust documents (services/plugin-trust.ts; plugin-trust.md "P2"). */
+/** The marker of a company's plugin trust documents (services/plugins/plugin-trust.ts; plugin-trust.md "P2"). */
 export interface PolicyTrustSource {
   digestFor(companyId: string): Promise<string | null>
 }
@@ -51,11 +52,11 @@ export interface PolicyTrustSource {
 export function createAgentPolicyService(deps: AgentPolicyDeps) {
   let pluginSource: PolicyPluginSource | null = null
   let trustSource: PolicyTrustSource | null = null
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   interface CompanyParts { plugins: DistributedPlugin[] | undefined; pluginTrust: string | null }
   function compose(member: Pick<Member, 'companyId' | 'userId'>, { plugins, pluginTrust }: CompanyParts): AgentPolicy {
-    const as = { ...member, role: 'member' }
+    const as: Member = { ...member, role: 'member' }
     const sandbox = deps.agentSandbox.policyFor(as)
     const stop = deps.agentStops.policyFor(as)
     const secondOpinion = { allowed: deps.secondOpinion.allowedFor(member.companyId) }
@@ -63,12 +64,16 @@ export function createAgentPolicyService(deps: AgentPolicyDeps) {
     // A registered domain's 「詳しい設定」 (redesign step ②): a field of its own, only when there is one, so
     // the `browser` part released apps validate keeps its shape (and its answer and version stay as before).
     const browserParts = deps.agentBrowser.sitePartsFor?.(member) ?? []
+    // A registered domain's sign-in providers: a field of its own too (never inside `browserParts`, whose shape released
+    // apps validate strictly), only when there is one, so a company not using it keeps its answer and version.
+    const browserSignIns = deps.agentBrowser.signInsFor?.(member) ?? []
     // The member's own level per registered domain (agent-browser.md "Keeping a login on disk"): likewise a field of
     // its own, only while their browser part is on (`levelsFor`), so a company not using it keeps its answer and version.
     const browserLevels = deps.browserLevels?.(member) ?? []
     const parts = {
       sandbox, stop, secondOpinion, browser,
       ...(browserParts.length > 0 ? { browserParts } : {}),
+      ...(browserSignIns.length > 0 ? { browserSignIns } : {}),
       ...(browserLevels.length > 0 ? { browserLevels } : {}),
       ...(plugins ? { plugins } : {}),
       ...(pluginTrust ? { pluginTrust } : {}),
@@ -94,7 +99,7 @@ export function createAgentPolicyService(deps: AgentPolicyDeps) {
     announce(companyId: string): void {
       companyParts(companyId)
         .then(parts => deps.push.announce(companyId, userId => compose({ companyId, userId }, parts).version))
-        .catch((error: unknown) => log.warn(`[agent-policy] ${companyId}: announcing failed (${error instanceof Error ? error.message : 'unknown'})`))
+        .catch((error: unknown) => log.warn('agent-policy', 'announcing failed', { company: logId(companyId), error: logErrorName(error) }))
     },
     /** Bound once by the plugins lane's wiring (composition/plugins.ts). */
     usePlugins(source: PolicyPluginSource): void {

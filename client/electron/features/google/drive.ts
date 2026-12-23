@@ -39,6 +39,7 @@ import type { ExtraRecordTools, RecordToolDescriptor } from '../../records/tools
 import { recordToolDisplay } from '../../../shared/acb-tool-displays'
 import { driveOverwriteCardFor, type DriveOverwriteCard } from '../../../shared/drive-overwrite'
 import type { PathGuard } from '../ports'
+import { safeLog, logCode, type SafeLog } from '../../app-log'
 
 /** The first use's 「Google で許可」 in the browser: the member may need to sign in first (owner FB 2026-11-14: 2 minutes was short). */
 const CONSENT_WAIT_MS = 5 * 60 * 1000
@@ -76,7 +77,7 @@ export interface DrivePickingDeps {
   }
   fetch?: typeof fetch
   sleep?: (ms: number) => Promise<void>
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   consentWaitMs?: number
   /** The ticket's life the app assumes (default 10 minutes); the server's answers end the wait. */
   pickTimeoutMs?: number
@@ -91,7 +92,7 @@ export interface DrivePickingDeps {
 export function createDrivePicking(deps: DrivePickingDeps) {
   const doFetch = deps.fetch ?? fetch
   const sleep = deps.sleep ?? (ms => new Promise(r => setTimeout(r, ms)))
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   const now = deps.now ?? Date.now
 
@@ -108,7 +109,7 @@ export function createDrivePicking(deps: DrivePickingDeps) {
       })
       return { status: res.status, json: await res.json().catch(() => ({})) as { data?: unknown } }
     } catch {
-      log.warn(`[google-drive] ${method} ${rest}: the server could not be reached`)
+      log.warn('[google-drive] the server could not be reached', { method: logCode(method) })
       return null
     }
   }
@@ -164,7 +165,7 @@ export function createDrivePicking(deps: DrivePickingDeps) {
       if (!started) return signal?.aborted ? STOPPED : { ok: false, reason: 'offline', message: 'サーバーに接続できませんでした。' }
       const t = started.json.data as DrivePickTicketStarted | undefined
       if (started.status !== 200 || !t || typeof t.ticketId !== 'string' || !isDrivePickTicket(t.ticket)) {
-        log.warn(`[google-drive] pick ticket: answered ${started.status}`)
+        log.warn('[google-drive] pick ticket: answered', { status: started.status })
         return { ok: false, reason: 'refused', message: typeof started.json.error === 'string' ? started.json.error : 'Google Drive のファイル選びを始められませんでした。' }
       }
       const ticketPath = `/pick-tickets/${encodeURIComponent(t.ticketId)}`
@@ -245,7 +246,7 @@ export interface LocalFileDeps {
 }
 
 const PRIVATE_REFUSAL = 'この場所のファイルは Google Drive に置けません（限られた人だけのフォルダの中です）。'
-const JOB_AREA_REFUSAL = 'この定期の仕事が Google Drive に置けるのは、この仕事の保存場所（.personal の中の決まったフォルダ）で作ったファイルだけです。'
+const JOB_AREA_REFUSAL = 'この自動の仕事が Google Drive に置けるのは、この仕事の保存場所（.personal の中の決まったフォルダ）で作ったファイルだけです。'
 
 /** The file to put, read once: the company folder only, PDF / HTML / Markdown / text / JSON, ≤ 10 MB. */
 export function readLocalFileForDrive(input: unknown, root: string, deps: LocalFileDeps): { bytes: Uint8Array; kind: DrivePutKind; name: string; privateSource: boolean } | { error: string } {

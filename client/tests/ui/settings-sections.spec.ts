@@ -17,19 +17,21 @@ test.beforeEach(async ({ page }) => {
 const SECTIONS: Array<[string, string]> = [
   ['使う記録', '使う記録'],
   ['AI に任せること', 'AI に任せること'],
-  ['定期の仕事', '定期の仕事'],
+  ['自分の自動の仕事', '自分の自動の仕事'],
   ['入力（音声・候補）', '入力（音声・候補）'],
   ['サービスの一覧', 'つないでいるサービス'],
   ['Google', 'Google'],
   ['Slack', 'Slack'],
   ['ブラウザ操作', 'ブラウザ操作'],
   ['Claude・Gemini などの鍵', 'Claude・Gemini などの鍵'],
+  ['クラウドで動かす', 'クラウドで動かす'],
   ['不在と代わりの人', '不在と代わりの人'],
   ['この PC に置くフォルダ', 'この PC に置くフォルダ'],
   ['自動同期', '自動同期'],
   ['同期しないファイル', '同期しないファイル'],
   ['API キー・環境変数（この PC）', 'API キー・環境変数（この PC）'],
   ['AIに渡す環境変数', 'AIに渡す環境変数'],
+  ['ブラウザ操作の道具（開発者向け）', 'ブラウザ操作の道具（開発者向け）'],
 ]
 
 test('every section is reached from the left list; 詳しい設定 is folded until opened', async ({ page }) => {
@@ -44,6 +46,45 @@ test('every section is reached from the left list; 詳しい設定 is folded unt
     await nav(page).getByRole('button', { name: item, exact: true }).click()
     await expect(settings(page).getByRole('heading', { level: 2, name: heading, exact: true })).toBeVisible()
   }
+  expectNoPageErrors(state)
+})
+
+test('クラウドで動かす: not connected says so and why; ［クラウドに自分の契約をつなぐ］ opens the page in main and the screen then reads connected', async ({ page }) => {
+  const state = await openPreview(page, 'download-folders', { tab: 'cloud' })
+  const section = settings(page)
+  await expect(section.getByText('まだつないでいません。')).toBeVisible()
+  await expect(section.getByText(/ログインはクラウドの画面に入れ、ACB には残りません/)).toBeVisible()
+  await section.getByRole('button', { name: 'クラウドに自分の契約をつなぐ' }).click()
+  await expect(section.getByRole('status')).toContainText('ブラウザでクラウドの画面を開きました')
+  expect(await page.evaluate(() => (window as unknown as { cloudConnectPressed?: number }).cloudConnectPressed)).toBe(1)
+  await page.clock.runFor(3500)
+  await expect(section.getByText('Claude の契約がつながっています。')).toBeVisible()
+  await expect(section.getByRole('button', { name: 'つなぎ直す' })).toBeVisible()
+  expectNoPageErrors(state)
+})
+
+test('［つながりを切る］ says what happens first, does nothing on ［やめる］, and never says the login is gone while the cloud has not confirmed it', async ({ page }) => {
+  // The cloud does not answer: the member can still disconnect.
+  const state = await openPreview(page, 'download-folders', { tab: 'cloud', cloud: 'unanswered' })
+  const section = settings(page)
+  const pressed = () => page.evaluate(() => (window as unknown as { cloudDisconnectPressed?: number }).cloudDisconnectPressed ?? 0)
+  await section.getByRole('button', { name: 'つながりを切る' }).click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toContainText('ログインを消します')
+  await expect(dialog).toContainText('進んでいる仕事は止まり')
+  await expect(dialog).toContainText('できたものは残ります')
+  await expect(dialog.getByRole('button', { name: 'やめる' })).toBeFocused()
+  await dialog.getByRole('button', { name: 'やめる' }).click()
+  expect(await pressed()).toBe(0)
+  await section.getByRole('button', { name: 'つながりを切る' }).click()
+  await dialog.getByRole('button', { name: 'つながりを切る' }).click()
+  await expect(section.getByRole('status')).toContainText('まだ消えたと確かめられていません')
+  expect(await pressed()).toBe(1)
+  await expect(section.getByText('ログインを消しました')).toHaveCount(0)
+  await expect(section.getByRole('button', { name: 'つながりを切る' })).toHaveCount(0)
+  // Read again: what the press said is over, the screen says what is true now.
+  await section.getByRole('button', { name: '読み直す' }).click()
+  await expect(section.getByRole('status')).toHaveCount(0)
   expectNoPageErrors(state)
 })
 

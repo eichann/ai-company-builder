@@ -81,6 +81,10 @@ describe('watch generations are additive', () => {
       identity_members: [', marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
       // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
       outbound_mails: [', receipt_id TEXT'],
+      // 「返事の下調べ」: what the AI looked up for a draft, per version.
+      outbound_mail_versions: [', basis_json TEXT'],
+      // The outside object an update is still open on (services/plugins/plugin-operation-sending.ts).
+      plugin_operations: [', open_on TEXT'],
       // inbox.md "A meeting time settled by her reply": who wrote each mail that came in (a digest).
       inbox_messages: [', from_digest TEXT'],
     }
@@ -90,7 +94,8 @@ describe('watch generations are additive', () => {
     // (Member proposals' own tables, jobs.md "Member proposals", came later than the fixture: theirs, not this migration's.)
     // (The set watch's mark, 4b-4 PR2, came later too, with its own columns on the two tables: taken out before comparing;
     // and its judgement and corrections, 4b-4 PR3.)
-    const later = /^(ai_job_candidates|ai_job_proposals|ai_job_meeting_reviews|ai_job_set_reports|ai_job_set_feedback)$/
+    // (And クラウド実行 Level 2–3's confirmed steps of a run, and a timed plugin step's one job.)
+    const later = /^(ai_job_candidates|ai_job_proposals|ai_job_meeting_reviews|ai_job_set_reports|ai_job_set_feedback|ai_job_run_steps|ai_job_plugin_steps)$/
     expect(once.filter(o => !before.some(b => b.name === o.name) && /ai_job/.test(o.name) && !later.test(o.tbl_name))).toEqual([])
     const SET_WATCH_COLUMNS = [', event_meeting_id TEXT', ', set_boundary_seq INTEGER']
     for (const o of changed) {

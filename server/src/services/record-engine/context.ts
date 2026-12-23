@@ -5,13 +5,15 @@
  * push-channel notice.
  */
 import { findPrivateScope } from '../../../shared/core/permissions'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
+import { companyDayOf } from '../../../shared/core/company-day'
 import { normalizeRepoPath } from '../../../shared/core/paths'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import type { LedgerValue } from '../../../shared/core/record-ledger'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordFileRepo } from '../../ports/record-files'
 import type { RecordAccessRow, RecordRepository, RecordRow } from '../../ports/records'
-import { logError } from '../../lib/error-log'
+import { logError, logId } from '../../lib/error-log'
 import type { Member } from '../access'
 import type { Outcome } from '../outcome'
 import { BY_PLACE, recordReader, type RecordReader } from '../record-access'
@@ -90,9 +92,12 @@ export function engineContext(deps: RecordEngineDeps) {
     const file = fileOf(member, row)
     if (!file) return
     // Facts by the machine, a few words by a person: no names in files (13.10) — the member's id.
-    const line = `${at.slice(0, 10)} ${label}（${member.userId}${actor.kind === 'ai' ? '・AI 経由' : ''}）${note ? `：${note.slice(0, 200)}` : ''}`
+    // The company's day, never the UTC day of `at` (before 9 a.m. in Japan that is yesterday, #766).
+    // A zone the runtime does not know falls back to the default zone's day, never to UTC's.
+    const day = companyDayOf(at, deps.timeZoneOf?.(member.companyId) ?? DEFAULT_COMPANY_TIME_ZONE) ?? companyDayOf(at, DEFAULT_COMPANY_TIME_ZONE) ?? at.slice(0, 10)
+    const line = `${day} ${label}（${member.userId}${actor.kind === 'ai' ? '・AI 経由' : ''}）${note ? `：${note.slice(0, 200)}` : ''}`
     deps.files.appendHistoryLine(member.companyId, file.repo, file.path, line)
-      .catch(err => logError('records', 'Writing the history line failed', err, { company: member.companyId }))
+      .catch(err => logError('records', 'Writing the history line failed', err, { company: logId(member.companyId) }))
   }
 
   /** Every reader of the record learns it changed (the `records` signal; never throws into the engine). */
@@ -100,8 +105,19 @@ export function engineContext(deps: RecordEngineDeps) {
     try { deps.recordChanged?.(companyId, recordId) } catch { /* the app's own check catches up */ }
   }
 
+  /** A ledger entry was written: its followers hear it (`recordWritten`; never throws into the engine). */
+  function wrote(companyId: string, change: RecordChange) {
+    try { deps.recordWritten?.(companyId, change) } catch { /* a follower's own failure is its own */ }
+  }
+
+  /** An entry written that tells nobody: its readers' signal and its followers only (`tell` adds the notices). */
+  function quietly(companyId: string, change: RecordChange) {
+    changed(companyId, change.entry.recordId)
+    wrote(companyId, change)
+  }
+
   function tell(member: Member, userIds: Array<LedgerValue | undefined>, change: RecordChange) {
-    changed(member.companyId, change.entry.recordId)
+    quietly(member.companyId, change)
     // The member's own AI acting: the member did not do it, so they are told too — the notices
     // then keep only what someone else asked of them (`asked`, notifications.md); a person never hears their own act.
     const self = change.entry.actorKind === 'ai'
@@ -114,7 +130,7 @@ export function engineContext(deps: RecordEngineDeps) {
   /** The record as answered to the one acting: their reader decides what of a source they see (source-fields.ts); none = none of it. */
   const summaryOf = (records: RecordRepository, id: string, reader: RecordReader | null = null) => recordSummaries(records, records.byIds([id]), undefined, undefined, reader).get(id) as RecordSummary
 
-  return { deps, companyData, transactions, clock, open, fileOf, canRead, placeFolder, stateOf, historyLine, changed, tell, summaryOf, roles, useRoles, afterAction, useAfterAction }
+  return { deps, companyData, transactions, clock, open, fileOf, canRead, placeFolder, stateOf, historyLine, changed, wrote, quietly, tell, summaryOf, roles, useRoles, afterAction, useAfterAction }
 }
 
 export type EngineContext = ReturnType<typeof engineContext>

@@ -1,0 +1,25 @@
+# 見本の社内の声の仕分け: one work from end to end, to be copied and changed. The AI finishes the proposal, a person looks
+# only at what is not clear, and says OK once. The way from one line of the flow table to these files: ../README.md.
+# Fictional names only; no connector.
+id: sample-voices
+label: 見本の社内の声
+version: 0.1.0
+kind: official
+contract: 2
+description: 社内から届いた声を AI が仕分けの案にし、取りまとめ役がまとめて決める（見本）
+types: [voice]
+
+roles:
+  organizer: { label: 声の取りまとめ役, description: AI の案を見て、分け方・受け持つ係・返事の期限を決める人 }
+
+steps:
+  propose:
+    label: 声の仕分けの案を作る
+    for: { type: voice, state: arrived }
+    start: ai_turn
+    procedure: { default: steps/propose.md, overridable: true }
+    tools: [records]
+
+ui:
+  bridge: 2
+  tab: { label: 社内の声, icon: Inbox, entry: ui/index.html }

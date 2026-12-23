@@ -1,11 +1,12 @@
 'use client'
 
-// A PC job's choices in 「定期の仕事」's form (jobs.md "The screens", B PR 5a-2), beside job-dialogs.tsx.
+// A PC job's choices in 「自動の仕事」's form (jobs.md "The screens", B PR 5a-2), beside job-dialogs.tsx.
 import type { ReactNode } from 'react'
 
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { DELIVERY_PLACE_CHOICES, PC_JOB_MINUTES, type JobForm } from '@/lib/jobs'
+import { JOB_CLOUD_EXPIRES_MIN_MINUTES } from '../../../../shared/core/jobs'
 import { jobCheckText } from '../../../../shared/core/job-words'
 
 const SELECT = 'rounded-md border bg-background px-2 py-1 text-sm'
@@ -43,7 +44,29 @@ export function PcJobFields({ f, set, hasCompanyFolder, shelfSkills, event = fal
           </select>
         )}
       </Row>
-      {event ? (
+      {/* A member's proposal stays on the PC (schema 4): the cloud is not offered there. */}
+      {!event && !hasCompanyFolder && !f.proposal && (
+        <Row label="動く場所">
+          <select aria-label="動く場所" className={SELECT} value={f.cloud ? 'cloud' : 'pc'} onChange={(e) => {
+            const cloud = e.target.value === 'cloud'
+            set('cloud', cloud)
+            // A cloud job checks new meetings only (the core opens nothing else for it), and waits at least a day: it runs at night.
+            if (cloud) set('checkKind', 'new_meetings')
+            if (cloud && f.expiresAfterMinutes < JOB_CLOUD_EXPIRES_MIN_MINUTES) set('expiresAfterMinutes', JOB_CLOUD_EXPIRES_MIN_MINUTES)
+          }}>
+            <option value="pc">責任者の PC</option>
+            <option value="cloud">責任者専用のクラウドの実行係（責任者自身の契約・夜だけ）</option>
+          </select>
+        </Row>
+      )}
+      {f.cloud && !event ? (
+        <>
+          <Row label="AI を動かす前に確かめること">
+            <Input aria-label="会議の名前に含む言葉" value={f.titleWords} onChange={(e) => set('titleWords', e.target.value)} placeholder="例：面談、1on1（空ならすべての会議）" />
+          </Row>
+          <p className="text-small text-muted-foreground">クラウドの実行係が読めるのは、前の回のあとに責任者が出た会議（言葉を入れたときは名前にその言葉を含むもの）の議事録だけです。PC のファイル・メール・ブラウザ・プラグインは使いません。</p>
+        </>
+      ) : event ? (
         <>
           <Row label="済みの印">
             <select aria-label="済みの印" className={SELECT} value={f.doneMark} onChange={(e) => set('doneMark', e.target.value as JobForm['doneMark'])}>
@@ -71,6 +94,7 @@ export function PcJobFields({ f, set, hasCompanyFolder, shelfSkills, event = fal
           )}
         </>
       )}
+      {!(f.cloud && !event) && (<>
       <Row label={event ? '読んでよい場所（1行に1つ）' : 'ほかに読んでよい場所（1行に1つ）'}>
         <textarea aria-label="読んでよい場所" className="min-h-16 w-full rounded-md border bg-background px-2 py-1 text-sm" value={f.readPaths} onChange={(e) => set('readPaths', e.target.value)} />
       </Row>
@@ -99,12 +123,13 @@ export function PcJobFields({ f, set, hasCompanyFolder, shelfSkills, event = fal
           置き先は、責任者が「受け取る」ときに自分で選びます（その人が選んだ1か所だけに置けます。社外の人も見られる場所には置きません）。{DELIVERY_PLACE_CHOICES.find((c) => c.value === f.deliverTo)?.lapseNote ?? ''}
         </p>
       )}
+      </>)}
       <Row label="1回の上限">
         <select aria-label="1回の上限" className={SELECT} value={f.limits.minutes} onChange={(e) => set('limits', { ...f.limits, minutes: Number(e.target.value) })}>
           {[...new Set([...PC_JOB_MINUTES, f.limits.minutes])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m}分</option>)}
         </select>
       </Row>
-      <p className="text-xs text-muted-foreground">終わると、責任者だけに見えるやることが1つできます。責任者のアプリが開いていて「自動で進める」が入っているときに動きます。{event && '責任者のアプリが閉じていて動けなかった出来事は、下の期限を過ぎると見送ります。'}</p>
+      <p className="text-xs text-muted-foreground">終わると、責任者だけに見えるやることが1つできます。{f.cloud && !event ? '夜のあいだに、責任者のクラウドの実行係が責任者自身の契約で動かします（PC を閉じていても動きます）。夜まで待てるよう、下の期限は長めにしてください。' : '責任者のアプリが開いていて「自動で進める」が入っているときに動きます。'}{event && '責任者のアプリが閉じていて動けなかった出来事は、下の期限を過ぎると見送ります。'}</p>
     </>
   )
 }

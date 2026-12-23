@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>任せた仕事</title>
+<link rel="stylesheet" href="/m/phone.css">
+</head>
+<body>
+<header>
+  <h1>任せた仕事</h1>
+  <select id="company" aria-label="会社" hidden></select>
+</header>
+<main>
+  <p id="notice" role="status" hidden></p>
+
+  <section aria-labelledby="ask-h">
+    <h2 id="ask-h">頼む</h2>
+    <form id="ask">
+      <label for="words">頼みたいこと</label>
+      <textarea id="words" rows="4" maxlength="2000" required placeholder="例：競合30社の料金と強みを調べて、比較表にしてください"></textarea>
+      <label for="done-when">何ができたら終わりか</label>
+      <input id="done-when" maxlength="1000" required placeholder="例：30社の比較表ができている">
+      <label for="due">期限（なくてもかまいません）</label>
+      <input id="due" type="date">
+      <p id="ask-start" class="hint" role="status">いま任せられるか確かめています…</p>
+      <button type="submit" id="ask-submit" class="primary" disabled>下書きにする</button>
+      <p class="hint">下書きにしただけでは始まりません。内容を確かめて［任せる］を押すと始まります。</p>
+    </form>
+  </section>
+
+  <section aria-labelledby="works-h">
+    <h2 id="works-h">任せた仕事</h2>
+    <button type="button" id="reload" class="secondary">読み直す</button>
+    <ul id="works" class="cards"></ul>
+  </section>
+
+  <section aria-labelledby="check-h">
+    <h2 id="check-h">確かめる仕事</h2>
+    <ul id="checks" class="cards"></ul>
+  </section>
+
+  <section aria-labelledby="approvals-h">
+    <h2 id="approvals-h">承認のお願い</h2>
+    <p class="hint">承認するのは、あなた自身です。AI は承認できません。</p>
+    <ul id="approvals" class="cards"></ul>
+  </section>
+</main>
+<script src="/m/phone.js"></script>
+</body>
+</html>

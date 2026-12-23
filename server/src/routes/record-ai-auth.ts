@@ -9,6 +9,7 @@ import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { services } from '../composition'
 import { AI_RUN_STOPPED } from '../services/ai-runs'
+import { pluginStepWrite } from '../../shared/core/ai-turn-routes'
 import { NOT_IN_STEP } from '../services/not-in-step'
 import type { Refusal } from '../services/outcome'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
@@ -37,6 +38,25 @@ export function holderOf(c: Context, needs: 'read' | 'act'): RecordTokenHolder |
 export async function connectorRoleRefusal(c: Context, h: RecordTokenHolder, role: string): Promise<Response | null> {
   if (await pluginRunGate.allowsConnectorRole(h.member, h.run?.id ?? null, role, h.conversationId)) return null
   return c.json({ error: NOT_IN_STEP.error, code: NOT_IN_STEP.code }, 403)
+}
+
+/** The AI route this request asks, as shared/core/ai-turn-routes.ts lists it, and its path's parameters. */
+const aiRouteOf = (c: Context) => [`${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`, c.req.param()] as const
+
+/**
+ * An act route asked by a run of a business plugin's step (nobody there): only what the step may write
+ * (`runWriteRefusal`). Asked by the act guard for every route, so a new act route starts refused.
+ */
+export async function stepRunRefusal(c: Context, h: RecordTokenHolder): Promise<Response | null> {
+  const write = pluginStepWrite(...aiRouteOf(c))
+  const refused = write && await pluginRunGate.runWriteRefusal(h.member, { runId: h.run?.id ?? null, conversationId: h.conversationId }, write)
+  return refused ? refusal(c, refused) : null
+}
+
+/** The same for a create, whose type is in the body (`POST /item`). A body with no type is left to the create's own answer. */
+export async function stepRunCreateRefusal(c: Context, h: RecordTokenHolder, type: unknown): Promise<Response | null> {
+  const refused = typeof type === 'string' ? await pluginRunGate.runWriteRefusal(h.member, { runId: h.run?.id ?? null, conversationId: h.conversationId }, { kind: 'create', type }) : null
+  return refused ? refusal(c, refused) : null
 }
 
 // The conversation and the execution run come from the token, never the body (a body's proposedBy / conversationId is ignored here).
@@ -74,8 +94,7 @@ export function recordTokenNow(c: Context, needs: 'read' | 'act'): RecordTokenHo
   if (holder instanceof Response) return holder
   // A built-in 「AI の番」 step's token: only its routes (shared/core/ai-turn-routes.ts, ai-turns.md).
   if (holder.run) {
-    const route = `${c.req.method} ${c.req.routePath.replace(/^\/api\/records-ai(?=\/)/, '')}`
-    const refused = aiRuns.routeRefusal(holder.member, holder.run.id, route, c.req.param())
+    const refused = aiRuns.routeRefusal(holder.member, holder.run.id, ...aiRouteOf(c))
     if (refused) return c.json(refused.body, 403)
   }
   return holder
@@ -101,7 +120,7 @@ export function holderAgain(c: Context, h: RecordTokenHolder, needs: 'read' | 'a
   return now
 }
 
-export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: string, body: unknown, write: (now: RecordTokenHolder) => Promise<Response>): Promise<Response> {
+export async function keyedWrite(c: Context, h: RecordTokenHolder, kind: Parameters<typeof aiRuns.keyed>[3], body: unknown, write: (now: RecordTokenHolder) => Promise<Response>): Promise<Response> {
   // The holder read again now — the token, its member and role, the run's fence and its route grant (`routeRefusal`, the
   // job's hard deadline included) — since the body was awaited after the guard (authorization review follow-up): a replay
   // answers in `keyed`'s first synchronous stretch for the holder as it is now, and the write gets that holder.

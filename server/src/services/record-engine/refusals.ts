@@ -2,6 +2,7 @@
 import { SERVICE_STATE_TYPES } from '../../../shared/core/core-types'
 import { NO_COMPANY_FOLDER_FILE_LINK } from '../../../shared/core/company-folder'
 import { FEATURE_OFF } from '../../../shared/core/features'
+import { TYPE_RETIREMENT_WORDS } from '../../../shared/core/type-retirement'
 import { refuse, type Refusal } from '../outcome'
 import type { Member } from '../access'
 import type { ActorInput, RecordEngineDeps } from './types'
@@ -28,6 +29,9 @@ export const OK_BY_CANNOT_READ = {
   error: 'この人はこの記録を見られないため、OK した人にできません。記録を見られる人を選ぶか、OK のいきさつを書いてください。',
   code: 'OK_BY_CANNOT_READ',
 }
+
+/** The generic undo of an entry with an outside system's receipt (undo.ts): it would change ACB's side alone. */
+export const OUTSIDE_CHANGE_NOT_UNDOABLE = 'この変更は外のサービスの内容と合わせてあるため、ここでは取り消せません。外のサービスの今の内容を見て、必要なら直してください。'
 
 /** The generic create refuses the types the server's own services make (records.md "Service-owned types"). */
 export const TYPE_CREATED_BY_SERVICE = { error: 'この種類の記録は ACB が決まった手順で作ります。ここからは作れません', code: 'TYPE_CREATED_BY_SERVICE' }
@@ -137,11 +141,23 @@ export function fileLinksUnavailable(hasCompanyFolder: ((companyId: string) => b
 }
 
 /**
- * A record of a feature the company turned off (「使う機能」, records.md "Features on and off"): it
- * stays readable (「見るだけ」) but nothing changes it. Null when its feature is on (or not known).
+ * A record that is 「見るだけ」 now: of a feature the company turned off (「使う機能」, records.md "Features on
+ * and off") or of a type a migration keeps so (records.md "Retired types"). It stays readable but nothing
+ * changes it: 409 with the migration's own words and code (`TYPE_RETIRED`, `TYPE_MIGRATING`,
+ * `TYPE_MIGRATION_WITHDRAWN`), else `FEATURE_OFF`. Null when neither.
  */
-export function featureOffRefusal(featureOff: ((companyId: string, type: string) => boolean) | undefined, companyId: string, type: string) {
-  return featureOff && featureOff(companyId, type) ? conflict(FEATURE_OFF.error, FEATURE_OFF.code) : null
+export function featureOffRefusal(deps: Pick<RecordEngineDeps, 'featureOff' | 'typeRetirement'>, companyId: string, type: string) {
+  const reason = deps.typeRetirement?.(companyId, type) ?? null
+  if (reason) return conflict(TYPE_RETIREMENT_WORDS[reason].refusal.error, TYPE_RETIREMENT_WORDS[reason].refusal.code)
+  return deps.featureOff?.(companyId, type) ? conflict(FEATURE_OFF.error, FEATURE_OFF.code) : null
+}
+
+/**
+ * Thrown by the closed-type gate (services/closed-type-gate.ts) inside a write's transaction: the type closed after
+ * the writer's own check, or the writer has none. Rolled back; app.ts answers the refusal it carries.
+ */
+export class ClosedAtWrite extends Error {
+  constructor(readonly refusal: Refusal) { super('closed at write') }
 }
 
 /**

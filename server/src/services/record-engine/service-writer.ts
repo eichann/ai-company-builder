@@ -1,4 +1,4 @@
-import { SERVICE_MADE_TYPES, SERVICE_OWNED_TYPES, SERVICE_RECEIPT_TYPES, SERVICE_TRANSITIONS, serviceCreateStateAllowed, serviceTransitionAllowed } from '../../../shared/core/core-types'
+import { SERVICE_MADE_TYPES, SERVICE_OWNED_TYPES, SERVICE_RECEIPT_TYPES, SERVICE_TRANSITIONS, serviceCreateStateAllowed, serviceMachineInitial, serviceTransitionAllowed } from '../../../shared/core/core-types'
 import { findPrivateScope, type ScopeWithRules } from '../../../shared/core/permissions'
 import { normalizeRepoPath } from '../../../shared/core/paths'
 import { implementsInterface, normalizeRecordTitle, titleOnOneLine, type TypeDefinition } from '../../../shared/core/record-types'
@@ -15,7 +15,8 @@ import { interfaceLinkMisses } from './links'
 import { MEMBERS_MAX, meetingMembers, withNamedPeople } from './members'
 import { ASSIGNEE_CANNOT_READ } from './refusals'
 import type { RecordChange, RecordEngineDeps } from './types'
-import { checkValue } from './values'
+import { checkValue } from '../../../shared/core/record-values'
+import type { Role } from '../../../shared/core/roles'
 
 /** Who a core service acts for (the ledger's actor): a person, their AI, or an outside system. */
 export interface ServiceActor {
@@ -206,7 +207,7 @@ export function restrictedPlaceOf(rows: readonly (PlacedRow | null | undefined)[
  * rule (`combinedRules`), so nobody reads it who does not read them all.
  */
 export function listReadsSources(
-  companyId: string, scopes: ScopeWithRules[], roleOf: (userId: string) => string | null, place: ServicePlace,
+  companyId: string, scopes: ScopeWithRules[], roleOf: (userId: string) => Role | null, place: ServicePlace,
   rows: readonly (RecordAccessRow | null | undefined)[],
 ): boolean {
   if (!('members' in place) || place.audience) return true
@@ -235,7 +236,7 @@ export function listReadsSources(
  * members it names told (kind + version only). Whether that actor may do it
  * (an approver approving, the author sending) is the calling service's rule.
  */
-export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'featureOff'>) {
+export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'recordWritten' | 'featureOff'>) {
   const { companyData } = deps
 
   /** Every person value can read a record at `place` (a private folder's name is never said). */
@@ -261,7 +262,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
     for (const [name, value] of Object.entries(raw ?? {})) {
       const f = Object.prototype.hasOwnProperty.call(def.fields, name) ? def.fields[name] : undefined
       if (!f || f.source !== 'server') return fail('bad-value', `${name} is not a server field of ${def.name}`)
-      const v = checkValue(f.kind, value, f.options, id => deps.isMember(companyId, id))
+      const v = checkValue(f, value, id => deps.isMember(companyId, id))
       if (v !== null && typeof v === 'object') return fail('bad-value', `${name}: ${v.error}`)
       values[name] = v
     }
@@ -271,6 +272,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
   function tell(companyId: string, actorId: string, userIds: Array<LedgerValue | undefined>, change: RecordChange, quiet = false, alsoActor = false) {
     // Every reader hears that it changed (the app refetches); quiet: that signal only, no notice.
     try { deps.recordChanged?.(companyId, change.entry.recordId) } catch { /* the app's own check catches up */ }
+    try { deps.recordWritten?.(companyId, change) } catch { /* a follower's own failure is its own */ }
     if (quiet) return
     const to = [...new Set(userIds.filter((u): u is string => typeof u === 'string' && (alsoActor || u !== actorId)))]
     if (to.length > 0) { try { deps.notify(companyId, to, change) } catch { /* the app's own check catches up */ } }
@@ -312,8 +314,11 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
       memberSets = [...(input.memberSets ?? [])]
       if ((folder !== null && !input.audience) || personalOwner !== null || members.length > MEMBERS_MAX || !members.every(m => deps.isMember(companyId, m))) return fail('bad-place')
     }
-    const state = input.state ?? def.initial
-    if (input.state !== undefined && input.state !== def.initial && (!def.states.includes(input.state) || !serviceCreateStateAllowed(def.name, def.initial, input.state, input.createOnlyState === true))) {
+    // A machine the core runs starts where the core says, whatever a stored definition says (`serviceMachineInitial`).
+    const initial = serviceMachineInitial(def.name, def.initial)
+    const state = input.state ?? initial
+    if (state !== null && !def.states.includes(state)) return fail('transition-not-allowed')
+    if (input.state !== undefined && input.state !== initial && !serviceCreateStateAllowed(def.name, initial, input.state, input.createOnlyState === true)) {
       return fail('transition-not-allowed')
     }
     const checked = checkFields(companyId, def, input.fields)
@@ -383,9 +388,11 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         ...(input.actor.kind === 'human' && input.actor.via ? { via: { plugin: input.actor.via.plugin, version: input.actor.via.version } } : {}),
       }
       const existing = records.find(id)
-      let written = false
+      let written: boolean | 'feature-off' = false
       try {
-        written = deps.transactions.run(() => {
+        written = deps.transactions.run((): boolean | 'feature-off' => {
+          // Again inside the write: a migration started in another process since the check closes the type.
+          if (!SERVICE_RECEIPT_TYPES.includes(def.name) && deps.featureOff?.(companyId, def.name)) return 'feature-off'
           records.upsert({
             id, type: def.name, typeVersion: existing?.typeVersion ?? def.version, scopeId: null, path: null, folder: p.folder, personalOwner: p.personalOwner,
             members: p.members, audience: p.audience, title: p.title, summary: p.summary, createdAt: existing?.createdAt ?? at, updatedAt: at, removedAt: null,
@@ -400,6 +407,7 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
       } catch {
         written = false
       }
+      if (written === 'feature-off') return fail('feature-off')
       if (!written) return fail('exists')
       tell(companyId, input.actor.id, [values.assignee, values.next_actor, ...(input.notify ?? [])], { type: def.name, entry, fields: values }, input.quiet)
       return { ok: true, record: recordSummaries(records, records.byIds([id])).get(id) as RecordSummary, entry }
@@ -493,13 +501,16 @@ export function createServiceRecordWriter(deps: Pick<RecordEngineDeps, 'companyD
         ...(input.actor.onBehalfOf ? { onBehalfOf: input.actor.onBehalfOf } : {}),
         runId: runOf(input.actor),
       }
-      const written = deps.transactions.run(() => {
+      const written = deps.transactions.run((): boolean | 'feature-off' => {
+        // Again inside the write: a migration started in another process since the check closes the type.
+        if (deps.featureOff?.(companyId, row.type)) return 'feature-off'
         if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(next), version: entry.version, updatedAt: at }, version)) return false
         if (replacedLinks) records.replaceLinks(row.id, replacedLinks)
         if (joined.length > 0) records.addMembers(row.id, joined, input.actor.id, at)
         records.appendLedger(entry)
         return true
       })
+      if (written === 'feature-off') return fail('feature-off')
       if (!written) return fail('stale')
       // A member's own AI acting for them, the service naming them in `notify` (the inbox's reply check,
       // owner FB #19): they did not do it, so they are told — the notices keep only the kinds meant for it.

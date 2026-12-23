@@ -1,11 +1,11 @@
 // 「AI が済ませたもの」 at the bottom of 決めること (owner-approved demo 第3.1版 F7; decide-list.md "What the AI dealt with by
 // itself"): a quiet entry with the count that opens the member's own messages the AI closed without asking them. A row
-// opens the contact's card; 「決めることに戻す」 is the type's own 「やることにする」 where the server listed one, 「返事が要る」 makes a
+// opens the contact's card; 「やることに戻す」 is the type's own 「やることにする」 where the server listed one, 「返事が要る」 makes a
 // 返事のお願い for a message the AI judged 「返事は要らない」 (with ［取り消す］ and a way to the contact on the line it leaves).
 import { useState } from 'react'
 import { CaretDown, CaretRight } from '@phosphor-icons/react'
 import type { AiDoneItemView } from '../../../../../shared/types/decide-list'
-import { AI_DONE_PUT_BACK_LABELS, AI_DONE_WORDS, needsReplyMadeWords, type AiDoneState } from '../../../../shared/decide-inbox'
+import { AI_DONE_PUT_BACK_LABELS, AI_DONE_WORDS, needsReplyMadeWords, takeUpWords, type AiDoneState } from '../../../../shared/decide-inbox'
 import type { PutBackDone } from '../api'
 import { shortWhen } from '../../../shared/lib/shortWhen'
 
@@ -43,7 +43,12 @@ export function AiDoneList({ state, onOpen, onPutBack, onUndo }: Props) {
   const undoing = said?.kind === 'put' && said.undo?.busy === true
   const line = said?.kind === 'put' ? (
     <p role="status" data-ai-done-said className="mt-1 flex flex-wrap items-center gap-x-2 text-small text-text-muted">
-      {said.done.kind === 'take_up' ? <span>決めることに戻しました。AI がもう一度見ます（やることにしない、にはしません）。</span>
+      {said.done.kind === 'take_up' ? (
+        <>
+          <span>{takeUpWords(said.done.aiRunsByItself)}</span>
+          <button type="button" data-ai-done-open-contact className={LINK} onClick={() => onOpen(said.item)}>連絡を開く</button>
+        </>
+      )
         : said.undo?.undone ? <span>返事のお願いを取り消しました。</span>
         : (
           <>

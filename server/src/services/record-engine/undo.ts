@@ -1,6 +1,7 @@
+// これを外すと起きる事故：外のサービスに書いた変更を、ACB の値だけ元に戻してしまい、画面と外の値が食い違ったままになる（#1401）
 /** Reversing an earlier ledger entry with a new one (records.md "The state engine"). */
 import { undoableByAssignee, undoOnlyByAssignee } from '../../../shared/core/core-types'
-import { AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_UNDO_WINDOW_MS, aiAskedNeedsSetting, aiOnRequestField, viaOf, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
+import { AI_ASKED_PER_TURN, AI_ASKED_REFUSALS, AI_UNDO_WINDOW_MS, aiAskedNeedsSetting, aiOnRequestField, callOf, reaches, type ActionDef, type TypeDefinition } from '../../../shared/core/record-types'
 import { ACT_TOGETHER_MAX, AskedLimitReached, VERSION_CONFLICT_TEXT, withStep, writeAllOrNone, type PreparedWrite } from './act'
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { RECORD_TITLE_CHANGE, replayRecordState, type LedgerEntry, type LedgerValue } from '../../../shared/core/record-ledger'
@@ -19,9 +20,11 @@ import { linksNeedAudience } from './audience'
 import { followLinkName, followWords, linkedParents, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { isPlaceOrLinkChange, linkLedgerValue, linkTargetsOf, withLinkTargets } from './links'
 import { linksShown, movesHiddenTarget, scrubLedger } from './personal-links'
-import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
-import { callVia, type ActorInput } from './types'
-import { NOTE_MAX, provenance } from './values'
+import { AI_HANDS_BY_CARD, bad, conflict, featureOffRefusal, OUTSIDE_CHANGE_NOT_UNDOABLE, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
+import { readsRecord, rulesRefusal, writerOk } from './type-rules'
+import type { ActorInput } from './types'
+import { NOTE_MAX } from '../../../shared/core/record-values'
+import { provenance } from './values'
 
 /** What an undo answers: the record as it is now and the new entry (scrubbed for the caller). */
 export type UndoAnswer = { record: RecordSummary; entry: LedgerEntry }
@@ -44,7 +47,7 @@ function aiMayUndo(def: TypeDefinition | undefined, actionName: string, fields: 
   if (!def) return null
   if (AI_UNDOABLE_ENGINE_ACTIONS.includes(actionName)) return Object.values(def.actions).some(a => a.who.includes('ai')) ? { needsSetting: false } : null
   const action: ActionDef | undefined = Object.prototype.hasOwnProperty.call(def.actions, actionName) ? def.actions[actionName] : undefined
-  if (!action || action.approval === 'prior' || !viaOf(action).includes(callVia(actor))) return null
+  if (!action || action.approval === 'prior' || !reaches(action, callOf(actor))) return null
   if (action.who.includes('ai')) return { needsSetting: false }
   return aiOnRequestField(action, fields, userId) !== null ? { needsSetting: aiAskedNeedsSetting(action) } : null
 }
@@ -106,7 +109,7 @@ export function undoing(ctx: EngineContext) {
       if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       // An undo would reopen a used approval or a sent message: never through here.
       if (serviceStateOnly(row.type)) return refuse('forbidden', STATE_CHANGED_BY_SERVICE.error, { code: STATE_CHANGED_BY_SERVICE.code })
-      const off = featureOffRefusal(ctx.deps.featureOff, member.companyId, row.type)
+      const off = featureOffRefusal(ctx.deps, member.companyId, row.type)
       if (off) return off
       const b = body as Record<string, unknown> | null
       if (typeof b !== 'object' || b === null) return bad('The body must be an object')
@@ -125,6 +128,14 @@ export function undoing(ctx: EngineContext) {
       // Sharing an owner-only record is not taken back: the folder's readers may already have seen it.
       if (target.action === 'create' || target.action === 'undo' || target.changes.some(c => c.field.startsWith('place.'))) {
         return bad('This change cannot be undone', 'NOT_UNDOABLE')
+      }
+      // A change written to, or read from, an outside system: undone here, only ACB's side would go back and the two would
+      // disagree. The way back is the operation's own (plugins/plugin-operation-undo.ts: outside first, then the ledger).
+      // An older change made in ACB alone, whose field was matched with the outside since, is the same: the value may be back
+      // to what it wrote, so `CHANGED_SINCE` below does not see it.
+      const its = new Set(target.changes.map(c => c.field))
+      if (target.receipt || ledger.some(e => e.version > target.version && e.receipt && e.changes.some(c => its.has(c.field)))) {
+        return conflict(OUTSIDE_CHANGE_NOT_UNDOABLE, 'NOT_UNDOABLE')
       }
       const latest = ledger.length > 0 ? ledger[ledger.length - 1].version : 0
       const now = replayRecordState(ledger, latest)
@@ -191,6 +202,8 @@ export function undoing(ctx: EngineContext) {
           nextLinks = withLinkTargets(row.id, nextLinks ?? currentLinks, l.name, l.target, targets, target.actorId)
         } else nextFields[c.field] = c.after
       }
+      // A state the type no longer has (one a company had added to a core type): nothing could move the record from there.
+      if (def && nextState !== null && nextState !== now.state && !def.states.includes(nextState)) return conflict('前の状態は今は使われていないため、この変更は取り消せません', 'NOT_UNDOABLE')
       // The member's AI never hands a record to someone else by taking a change back either (independent review of the
       // U4 follow-up: an undo of the member's own 担当を替える put it back on the former assignee, who was told): a person
       // field the undo would set to another member than now, not the member themself, is the member's press on screen.
@@ -229,6 +242,9 @@ export function undoing(ctx: EngineContext) {
         write: () => {
           // The member's setting again, inside the write (turned off meanwhile: nothing written).
           if (undoNeedsSetting && ctx.deps.aiAskedOn?.(member.companyId, member.userId) !== true) return refuse('forbidden', AI_ASKED_REFUSALS.off.error, { code: AI_ASKED_REFUSALS.off.code })
+          const unmet = rulesRefusal(records, { type: row.type, before: now.fields, after: nextFields, by: actor, gives: () => false, roleLabel: r => ctx.roles()?.labelOnType(member.companyId, row.type, r) ?? null,
+            writerOks: writerOk(ctx, member, actor, null, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' }), recordId: row.id, readable: readsRecord(records, reader) })
+          if (unmet) return unmet
           if (!records.writeState({ recordId: row.id, state: nextState, fields: JSON.stringify(nextFields), version: entry.version, updatedAt: at }, latest)) return false
           // One of the turn's `AI_ASKED_PER_TURN`, taken with the write (a write refused gives it back).
           if (askedTurn && !records.takeAskedAction(member.userId, askedTurn.tokenId, AI_ASKED_PER_TURN)) throw new AskedLimitReached()

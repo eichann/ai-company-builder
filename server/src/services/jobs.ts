@@ -1,10 +1,10 @@
 /**
- * Scheduled jobs (定期の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): definitions and
+ * Scheduled jobs (自動の仕事, B 「実行を記録から分ける」 PR 3a, `.claude/rules/jobs.md`): definitions and
  * approval (PR 3a). The occurrences and the server's operation are services/job-occurrences.ts (PR 3b); a PC job's claim and the grant at every call are services/job-runs.ts (PR 5a).
  *
  * Who (owner decisions 2026-11-10, D3 / D4 / D5 / D8 / D10):
  * - owner / admin create, edit (a new version: the approved one stays as it was), approve, pause,
- *   resume and stop all jobs of the company (「定期の仕事をすべて止める」).
+ *   resume and stop all jobs of the company (「自動の仕事をすべて止める」).
  * - The responsible person (責任者, `actingUser`: whom it runs as) sees only their own jobs, accepts a
  *   version in their own name, and may pause their own job and resume a pause they made. No delegate
  *   acts for them (D5). Anyone else: a job they are not responsible for does not exist (404).
@@ -18,8 +18,9 @@
  *   change, pauses the job (`OWNER_LEFT` / `OWNER_RIGHTS_CHANGED`) and tells every owner / admin
  *   (notice `job_paused`), in the same transaction as the change.
  */
+import { aiStopCovers, type AiStopPolicyLike } from '../../shared/core/agent-stop'
 import {
-  JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
+  JOB_ACCEPT_SEPARATELY, JOB_ACTOR, JOB_NEEDS_NEWER_SCREEN, JOB_PLUGIN_STEP_SCHEMA, JOB_PROPOSAL_SCHEMA, JOB_SCHEMAS, JOB_SET_WATCH_SCHEMA, JOB_SYSTEM_PAUSE_REASONS, isJobId, isRecordTrigger, isSetTrigger, isTimeTrigger, storedJobDefinition, jobConsentCanonical, jobDefinitionCanonical, jobDefinitionPaths, jobDeliveryLabel, departmentSkillPath, jobPinnedDepartmentSkills, jobSetWatchOpened, newJobId, parseJobAcceptedPlace,
   parseJobDecisionFile, parseJobDefinition, type JobDefinition, type JobDeliveryPlace, type JobPauseReason,
 } from '../../shared/core/jobs'
 import type { JobList, JobOccurrenceView, JobState, JobVersionView, JobView, JobWaiting } from '../../shared/types/jobs'
@@ -27,9 +28,12 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobOccurrenceRow, JobPauseSnapshot, JobProposalRow, JobRow, JobVersionRow } from '../ports/jobs'
 import type { MembershipRepository } from '../ports/memberships'
+import type { AccountDirectory } from '../ports/accounts'
+import type { AutomationList } from '../../shared/types/automations'
+import { automationList, type AutomationStepFact } from './job-automations'
 import type { Transactions } from '../ports/transactions'
 import { hashCanonical } from '../lib/content-hash'
-import { hasFullAccess, type Member } from './access'
+import { hasFullAccess, memberNow, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
 import { recordReader, type RecordReader } from './record-access'
 import { resolveAccess, type PermissionRepository } from '../../shared/core/permissions'
@@ -44,11 +48,11 @@ import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 
 export const JOBS_FORBIDDEN = 'Only owners and admins can manage scheduled jobs'
 /** A job's name for a responsible person who cannot read every place its newest version names. */
-export const HIDDEN_JOB_NAME = '定期の仕事'
+export const HIDDEN_JOB_NAME = '自動の仕事'
 /** How many occurrences `GET /jobs/:jobId/occurrences` answers (newest first). */
 export const OCCURRENCES_LISTED = 100
-const NOT_FOUND = () => refuse('not-found', '定期の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
-const BAD_DEFINITION = (problems: string[]) => refuse('bad-request', '定期の仕事の内容に正しくないところがあります。', { code: 'BAD_JOB_DEFINITION', problems })
+const NOT_FOUND = () => refuse('not-found', '自動の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
+const BAD_DEFINITION = (problems: string[]) => refuse('bad-request', '自動の仕事の内容に正しくないところがあります。', { code: 'BAD_JOB_DEFINITION', problems })
 const BAD_BODY = (what: string) => refuse('bad-request', `Body must be ${what}`, { code: 'BAD_REQUEST' })
 const VERSION_NOT_FOUND = () => refuse('not-found', 'その版はありません。', { code: 'JOB_VERSION_NOT_FOUND' })
 const FINGERPRINT_CHANGED = () => refuse('conflict', '画面に出ていた内容と違います。読み直してから、もう一度ためしてください。', { code: 'JOB_VERSION_FINGERPRINT' })
@@ -59,26 +63,27 @@ const SKILL_NOT_HERE = () => refuse('conflict', 'この会社は全社フォル�
 const SHELF_NOT_HERE = () => refuse('conflict', 'この会社は全社フォルダを使っているため、手順には全社フォルダの .claude/skills/ にある Skill を選んでください。', { code: 'JOB_SKILL_NOT_HERE' })
 const SHELF_SKILL_MISSING = () => refuse('conflict', '手順の Skill が「会社の Skill」に見つかりません。公開されているか確かめてから、もう一度ためしてください。', { code: 'JOB_SKILL_MISSING' })
 const SKILL_CHANGED = () => refuse('conflict', '手順のスキルが、この版を作ったあとに変わりました。新しい版を作ってから承認してください。', { code: 'JOB_SKILL_CHANGED' })
-const NOT_RESPONSIBLE = () => refuse('forbidden', 'この定期の仕事を止められるのは、承認された版の責任者か管理者だけです。', { code: 'JOB_NOT_RESPONSIBLE' })
-const PAUSED_BY_OTHER = () => refuse('forbidden', '止めた本人か管理者だけが、この定期の仕事を再開できます。', { code: 'JOB_PAUSED_BY_OTHER' })
+const NOT_RESPONSIBLE = () => refuse('forbidden', 'この自動の仕事を止められるのは、承認された版の責任者か管理者だけです。', { code: 'JOB_NOT_RESPONSIBLE' })
+const PAUSED_BY_OTHER = () => refuse('forbidden', '止めた本人か管理者だけが、この自動の仕事を再開できます。', { code: 'JOB_PAUSED_BY_OTHER' })
 /** A resume whose pause changed while it checked the Skill (another stop, another approved version): nothing written. */
-const PAUSE_CHANGED = () => refuse('conflict', '再開の確認をしている間に、この定期の仕事がほかの理由で止められたか、内容が変わりました。画面を読み直して確かめてから、もう一度押してください。', { code: 'JOB_PAUSE_CHANGED' })
+const PAUSE_CHANGED = () => refuse('conflict', '再開の確認をしている間に、この自動の仕事がほかの理由で止められたか、内容が変わりました。画面を読み直して確かめてから、もう一度押してください。', { code: 'JOB_PAUSE_CHANGED' })
 const samePause = (job: JobRow, from: JobPauseSnapshot) => job.pausedReason === from.pausedReason && job.pausedBy === from.pausedBy
   && job.pausedAt === from.pausedAt && job.approvedVersion === from.approvedVersion
-const RETIRED = () => refuse('conflict', 'この定期の仕事はもう使われていません。', { code: 'JOB_RETIRED' })
-const PLACE_NEEDED = () => refuse('conflict', 'この定期の仕事は、できたものを置く先を責任者が受け取るときに選びます。アプリを新しくしてから、「設定」→「仕事」→「定期の仕事」の「置き先を選んで受け取る」で選んでください。', { code: 'JOB_PLACE_NEEDED' })
+const STEP_PERSON_OUTSIDE = () => refuse('conflict', 'この人は、この業務の記録を見られないため、手順を任せられません。見られる人を確かめてください。', { code: 'JOB_STEP_PERSON_OUTSIDE' })
+const RETIRED = () => refuse('conflict', 'この自動の仕事はもう使われていません。', { code: 'JOB_RETIRED' })
+const PLACE_NEEDED = () => refuse('conflict', 'この自動の仕事は、できたものを置く先を責任者が受け取るときに選びます。アプリを新しくしてから、「設定」→「仕事」→「自分の自動の仕事」の「置き先を選んで受け取る」で選んでください。', { code: 'JOB_PLACE_NEEDED' })
 const PLACE_NOT_USABLE = () => refuse('conflict', '選んだ置き先を使えません（選んでから時間がたったか、消されました）。もう一度選んでください。', { code: 'JOB_PLACE_NOT_USABLE' })
 /** A version of a shape this server build does not know (a newer build wrote it): never approved, accepted or resumed here. */
-const SCHEMA_UNKNOWN = () => refuse('conflict', 'この定期の仕事は新しい版のサーバーで作られたため、このサーバーでは扱えません。', { code: 'JOB_SCHEMA_UNKNOWN' })
+const SCHEMA_UNKNOWN = () => refuse('conflict', 'この自動の仕事は新しい版のサーバーで作られたため、このサーバーでは扱えません。', { code: 'JOB_SCHEMA_UNKNOWN' })
 /** A version of a shape the calling screen did not say it can read (`JOB_SCHEMAS_HEADER`): never approved, accepted or edited from it. */
 const NEEDS_NEWER_SCREEN = () => refuse('conflict', `${JOB_NEEDS_NEWER_SCREEN}。`, { code: 'JOB_NEEDS_NEWER_SCREEN' })
 /** An event trigger without its narrowing (owner decision 2026-11-18): refused in plain words. */
-const NEEDS_NARROWING = () => refuse('bad-request', '出来事で動く定期の仕事には、見張るやること（1件）を選んでください。すべてのやることを見張ることはできません。', { code: 'BAD_JOB_DEFINITION', problems: ['trigger.startRecord.REQUIRED'] })
+const NEEDS_NARROWING = () => refuse('bad-request', '出来事で動く自動の仕事には、見張るやること（1件）を選んでください。すべてのやることを見張ることはできません。', { code: 'BAD_JOB_DEFINITION', problems: ['trigger.startRecord.REQUIRED'] })
 /** A record trigger the company's types, its business plugins or the start record do not allow (stage 4a); codes only, never a name. */
 const TRIGGER_NOT_ALLOWED = (problems: string[]) => refuse('conflict', 'きっかけにした出来事は、いまの会社の設定では使えません（「AI の番」の状態か、最初のやることが見つからないなど）。選び直してください。', { code: 'JOB_TRIGGER_NOT_ALLOWED', problems })
 const NOT_RESPONSIBLE_TO_REWATCH = () => refuse('forbidden', '見張るやることを選び直せるのは、この仕事の責任者だけです。', { code: 'JOB_NOT_RESPONSIBLE' })
 const DRAFT_WAITING = () => refuse('conflict', '管理者が内容を直している途中のため、いまは選び直せません。管理者に確かめてください。', { code: 'JOB_DRAFT_WAITING' })
-const ACCEPT_BEFORE_REWATCH = () => refuse('conflict', 'この仕事の新しい内容をまだ受け取っていません。先に内容を確かめて「受け取る」を押してから、見張るやることを選び直してください。', { code: 'JOB_NOT_ACCEPTED' })
+const ACCEPT_BEFORE_REWATCH = () => refuse('conflict', 'この仕事の新しい内容をまだ引き受けていません。先に内容を確かめて［引き受ける］を押してから、見張るやることを選び直してください。', { code: 'JOB_NOT_ACCEPTED' })
 /**
  * An acceptance from a screen whose 「受け取る」 is not its own press (an admin console from before the split, which
  * accepted with the approval's press; owner decision 2026-11-18): approving never consents for oneself; the approval stays.
@@ -89,20 +94,22 @@ const ACCEPT_SEPARATELY = () => refuse('conflict', `${JOB_ACCEPT_SEPARATELY}。`
  * version of it stays schema 4 and no other job takes schema 4; once withdrawn or returned it is never edited or approved;
  * an edit names the version it was made from and an approval the newest version with its fingerprint.
  */
-const PROPOSAL_ONLY = () => refuse('conflict', '社員の案から生まれる形の定期の仕事は、社員が「AIへの相談」から出した案からだけ作られます。', { code: 'JOB_PROPOSAL_ONLY' })
-const PROPOSAL_SCHEMA = () => refuse('conflict', '社員の案から生まれた定期の仕事は、案の形のまま直してください（画面を新しくしてください）。', { code: 'JOB_PROPOSAL_SCHEMA' })
+const PROPOSAL_ONLY = () => refuse('conflict', '社員の案から生まれる形の自動の仕事は、社員が「AIへの相談」から出した案からだけ作られます。', { code: 'JOB_PROPOSAL_ONLY' })
+/** Schema 7 (a business plugin's step started by `when:`) is made by the server from the installed plugin, never written by a screen. */
+const STEP_SERVER_ONLY = () => refuse('conflict', '業務の手順を時刻で動かす仕事は、業務の手順から作られます。この画面では作ったり直したりできません。', { code: 'JOB_STEP_SERVER_ONLY' })
+const PROPOSAL_SCHEMA = () => refuse('conflict', '社員の案から生まれた自動の仕事は、案の形のまま直してください（画面を新しくしてください）。', { code: 'JOB_PROPOSAL_SCHEMA' })
 const PROPOSAL_CLOSED = () => refuse('conflict', 'この案は取り下げられたか差し戻されたため、直したり承認したりできません。', { code: 'JOB_PROPOSAL_CLOSED' })
-const RESPONSIBLE_FIXED = () => refuse('conflict', '社員の案から生まれた定期の仕事は、責任者を変えられません（案を出した人のままです）。ほかの人に任せるときは、新しく定期の仕事を作ってください。', { code: 'JOB_PROPOSAL_RESPONSIBLE_FIXED' })
+const RESPONSIBLE_FIXED = () => refuse('conflict', '社員の案から生まれた自動の仕事は、責任者を変えられません（案を出した人のままです）。ほかの人に任せるときは、新しく自動の仕事を作ってください。', { code: 'JOB_PROPOSAL_RESPONSIBLE_FIXED' })
 const NOT_LATEST = () => refuse('conflict', 'この仕事は、画面を開いたあとにほかの人が直しました。読み直してから、もう一度ためしてください。', { code: 'JOB_VERSION_NOT_LATEST' })
 const isClosed = (p: JobProposalRow | null) => p !== null && (p.state === 'withdrawn' || p.state === 'returned')
-const NOT_EVENT_JOB = () => refuse('conflict', 'この定期の仕事は、出来事で動く仕事ではありません。', { code: 'JOB_NOT_EVENT' })
+const NOT_EVENT_JOB = () => refuse('conflict', 'この自動の仕事は、出来事で動く仕事ではありません。', { code: 'JOB_NOT_EVENT' })
 /**
  * The set watch (schema 5, 4b-4 PR1, jobs.md "The set watch (schema 5)"). A stored version whose combination is not opened
  * (any more) in `JOB_SET_WATCH_OPENED` is never approved, accepted or resumed; one per responsible person; never beside a
  * business plugin step set to run the same Skill (§3 ④); a department Skill must exist and declare its reasons.
  */
-const SET_WATCH_NOT_OPENED = () => refuse('conflict', 'この定期の仕事の条件は、いまのサーバーで使える組み合わせではないため、承認・受け取り・再開できません。', { code: 'JOB_SET_WATCH_NOT_OPENED' })
-const SET_WATCH_ONE_PER_PERSON = () => refuse('conflict', 'この責任者には、同じ形（これから来る、条件に合うもの全部）の定期の仕事がもう動いています。1人に1つだけです。先にそちらを止めてください。', { code: 'JOB_SET_WATCH_ONE_PER_PERSON' })
+const SET_WATCH_NOT_OPENED = () => refuse('conflict', 'この自動の仕事の条件は、いまのサーバーで使える組み合わせではないため、承認・受け取り・再開できません。', { code: 'JOB_SET_WATCH_NOT_OPENED' })
+const SET_WATCH_ONE_PER_PERSON = () => refuse('conflict', 'この責任者には、同じ形（これから来る、条件に合うもの全部）の自動の仕事がもう動いています。1人に1つだけです。先にそちらを止めてください。', { code: 'JOB_SET_WATCH_ONE_PER_PERSON' })
 const SET_WATCH_STEP_SKILL = () => refuse('conflict', '業務プラグインの手順が、この仕事と同じ Skill を使う設定になっています。手順の Skill の設定を外してから、もう一度ためしてください。', { code: 'JOB_SET_WATCH_STEP_SKILL' })
 const DEPARTMENT_SKILL_MISSING = () => refuse('conflict', '部署の Skill が見つかりません。部署のフォルダの .claude/skills/ に置いて同期してから、もう一度ためしてください。', { code: 'JOB_SKILL_MISSING' })
 const DECISION_MISSING = () => refuse('conflict', '手順の Skill に、判断の理由の一覧（decision.json）が無いか、書き方が正しくありません。Skill を直して同期してから、もう一度ためしてください。', { code: 'JOB_SKILL_DECISION_MISSING' })
@@ -126,7 +133,7 @@ export interface JobServiceDeps {
   /** Has the company the shared company folder? Without it a Skill is pinned from the Skill shelf (`shelfSkill`). */
   hasCompanyFolder: (companyId: string) => boolean
   /**
-   * A Skill of the Skill shelf as `who` reads it (services/skill-shelf.ts `jobSkill`): null when there is no
+   * A Skill of the Skill shelf as `who` reads it (services/plugins/skill-shelf.ts `jobSkill`): null when there is no
    * such Skill (or the company has the shared folder); `readable` false when it is at a place `who` does not
    * read. Absent → no shelf (every shelf Skill is missing).
    */
@@ -139,7 +146,7 @@ export interface JobServiceDeps {
    * is written held. `jobId` null: every job of the company. Absent → nothing (3a's tests).
    */
   occurrenceHolds?: {
-    holdDue(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED'): void
+    holdDue(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED' | 'JOB_VERSION_CHANGED'): void
     holdPassedSlot(companyId: string, jobId: string | null, code: 'JOB_PAUSED' | 'COMPANY_STOPPED'): void
   }
   /** The company's zone and days off, for a view's `nextSlot` (the clock's own: job-occurrences.ts). Absent → no `nextSlot`. */
@@ -162,6 +169,18 @@ export interface JobServiceDeps {
   knownSchemas?: readonly number[]
   /** Event-triggered jobs (stage 4a): a business plugin step's states that run as 「AI の番」 (never a trigger's, ⑧). Absent → none. */
   aiStepStates?: AiStepStates
+  /**
+   * 「自動の仕事」's 準備の答え (PR 4): the business plugins' triggered steps with their live jobs and whether each step's gate lets
+   * it run now (services/plugins/plugin-step-jobs.ts `automationSteps`). Bound late. Absent → no steps.
+   */
+  automationSteps?: (companyId: string) => AutomationStepFact[]
+  /** Display names for the 準備の答え's words (a company member's only; never an email). Absent → none. */
+  accounts?: Pick<AccountDirectory, 'byIds'>
+  /**
+   * The AI's emergency stop in force for a member (agent-stops.ts `policyFor`), for the 準備の答え: asked with the run's own
+   * judgement (`unattended-run`). Absent → never stopped here (the claim still refuses).
+   */
+  aiStops?: (member: Pick<Member, 'companyId' | 'userId'>) => AiStopPolicyLike
 }
 
 /**
@@ -198,6 +217,8 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 export function createJobService(deps: JobServiceDeps) {
   const { companyData, memberships, transactions, clock, ids } = deps
   const jobsOf = (companyId: string) => companyData.forCompany(companyId).jobs
+  /** The membership now: a job acts for its responsible person only as their membership says (「仕事の代理」, `memberNow`). */
+  const roleOfNow = (companyId: string, userId: string) => memberships.roleOf(companyId, userId)
 
   const known = deps.knownSchemas ?? JOB_SCHEMAS
   // Event-triggered jobs' own rules where this service moves a cursor (an acceptance): job-events.ts.
@@ -211,18 +232,18 @@ export function createJobService(deps: JobServiceDeps) {
   const shownTo = (v: JobVersionRow, reads: readonly number[]): JobDefinition | null => (reads.includes(v.schema) ? definitionOf(v) : null)
 
   /**
-   * May `userId` (role `role`) read every place the definition names, now? A Skill pinned from the shelf
+   * May `acting` read every place the definition names, now? A Skill pinned from the shelf
    * names its place too (B PR 5a): one at a place they do not read counts as a place they cannot read (a
    * Skill gone from the shelf is the Skill check's, `skillPinned`).
    */
-  function readsAll(handle: CompanyData, userId: string, role: string, definition: JobDefinition | null): boolean {
+  function readsAll(handle: CompanyData, acting: Member, definition: JobDefinition | null): boolean {
     // A shape this server does not know names places it cannot list: never "reads all" (fails closed).
     if (definition === null) return false
-    const reader = recordReader({ companyId: handle.companyId, userId, role }, handle.scopes.listWithRules())
+    const reader = recordReader(acting, handle.scopes.listWithRules())
     if (!jobDefinitionPaths(definition).every(p => reader.file(p))) return false
     const procedure = definition.run.kind === 'procedure' ? definition.run.procedure : null
     if (procedure?.source !== 'shelf_skill') return true
-    return deps.shelfSkill?.({ companyId: handle.companyId, userId, role }, procedure.item)?.readable !== false
+    return deps.shelfSkill?.(acting, procedure.item)?.readable !== false
   }
 
   /**
@@ -241,14 +262,14 @@ export function createJobService(deps: JobServiceDeps) {
    * whether a guess was the hidden sha256.
    */
   function fingerprintShown(member: Member, handle: CompanyData, definition: JobDefinition | null): boolean {
-    return definition !== null && (hasFullAccess(member.role) || readsAll(handle, member.userId, member.role, definition)) && readsStart(handle, member, definition)
+    return definition !== null && (hasFullAccess(member.role) || readsAll(handle, member, definition)) && readsStart(handle, member, definition)
   }
 
   /** The company's own checks of a record trigger (job-events.ts): who must read its start record — `who` and the responsible person. */
   function triggerProblems(handle: CompanyData, definition: JobDefinition, who: Member | null): string[] {
     if (!isRecordTrigger(definition.trigger)) return []
-    const role = memberships.roleOf(handle.companyId, definition.actingUser)
-    const readers: Member[] = [...(who ? [who] : []), ...(role !== null ? [{ companyId: handle.companyId, userId: definition.actingUser, role }] : [])]
+    const acting = memberNow(roleOfNow, handle.companyId, definition.actingUser)
+    const readers: Member[] = [...(who ? [who] : []), ...(acting !== null ? [acting] : [])]
     return recordTriggerProblems(handle, deps.aiStepStates, definition.trigger, readers)
   }
 
@@ -298,20 +319,20 @@ export function createJobService(deps: JobServiceDeps) {
    * Does what the version names fit the person's rights now (design memo §4-3)? They read every place
    * it names, and may write where its deliverables go (`writes.place`).
    */
-  function fitsRights(handle: CompanyData, userId: string, role: string, definition: JobDefinition | null): boolean {
-    if (definition === null || !readsAll(handle, userId, role, definition)) return false
+  function fitsRights(handle: CompanyData, acting: Member, definition: JobDefinition | null): boolean {
+    if (definition === null || !readsAll(handle, acting, definition)) return false
     if (definition.grant.writes.area !== 'deliverable') return true
     const scopes = handle.scopes.listWithRules()
-    const perms: PermissionRepository = { getMemberRole: () => role, listScopes: () => scopes }
-    return resolveAccess(handle.companyId, userId, definition.grant.writes.place, perms).write
+    const perms: PermissionRepository = { getMemberRole: () => acting.role, listScopes: () => scopes }
+    return resolveAccess(handle.companyId, acting.userId, definition.grant.writes.place, perms).write
   }
 
   /** The responsible person is a member and the version fits their rights now (design memo §4-3). */
   function withinRights(handle: CompanyData, definition: JobDefinition | null): Outcome<void> {
     if (definition === null) return SCHEMA_UNKNOWN()
-    const role = memberships.roleOf(handle.companyId, definition.actingUser)
-    if (role === null) return OWNER_NOT_MEMBER()
-    if (!fitsRights(handle, definition.actingUser, role, definition)) return GRANT_EXCEEDS()
+    const acting = memberNow(roleOfNow, handle.companyId, definition.actingUser)
+    if (acting === null) return OWNER_NOT_MEMBER()
+    if (!fitsRights(handle, acting, definition)) return GRANT_EXCEEDS()
     return ok(undefined)
   }
 
@@ -324,8 +345,8 @@ export function createJobService(deps: JobServiceDeps) {
       if (!deps.hasCompanyFolder(companyId)) return SKILL_NOT_HERE()
       // As the responsible person reads them (as for a shelf Skill): a Skill at a place they do not read is not there for
       // them — one answer whether it changed or not, so the answer never tells them about a Skill they cannot read.
-      const role = memberships.roleOf(companyId, definition.actingUser)
-      const reader = role === null ? null : recordReader({ companyId, userId: definition.actingUser, role }, companyData.forCompany(companyId).scopes.listWithRules())
+      const acting = memberNow(roleOfNow, companyId, definition.actingUser)
+      const reader = acting === null ? null : recordReader(acting, companyData.forCompany(companyId).scopes.listWithRules())
       for (const pin of jobPinnedDepartmentSkills(definition)) {
         if (!reader?.file(departmentSkillPath(pin))) return DEPARTMENT_SKILL_MISSING()
         const found = await deps.departmentSkill?.(companyId, pin.place, pin.skill)
@@ -337,8 +358,8 @@ export function createJobService(deps: JobServiceDeps) {
     if (procedure.source === 'shelf_skill') {
       if (deps.hasCompanyFolder(companyId)) return SHELF_NOT_HERE()
       // As the responsible person reads it: a Skill at a place they do not read is not there for them.
-      const role = memberships.roleOf(companyId, definition.actingUser)
-      const found = role === null ? null : deps.shelfSkill?.({ companyId, userId: definition.actingUser, role }, procedure.item)
+      const acting = memberNow(roleOfNow, companyId, definition.actingUser)
+      const found = acting === null ? null : deps.shelfSkill?.(acting, procedure.item)
       if (!found || !found.readable || found.current === null) return SHELF_SKILL_MISSING()
       return found.current === procedure.fingerprint ? ok(undefined) : SKILL_CHANGED()
     }
@@ -373,6 +394,15 @@ export function createJobService(deps: JobServiceDeps) {
     return job.actingUserId === userId || responsibleOf(handle, job) === userId
   }
   /** Does the member control the job (pause / resume)? Only the approved version's responsible person — never someone a draft names. */
+  /**
+   * Whether `member` may lift the job's pause (`resume`; 「自動の仕事」's 準備の答え asks the same): an owner / admin, or a
+   * pause the member made themselves while they are still the approved version's responsible person (someone a later draft
+   * names may see the job, not lift another's pause).
+   */
+  function mayResume(handle: CompanyData, job: JobRow, member: Pick<Member, 'userId' | 'role'>): boolean {
+    return hasFullAccess(member.role) || (job.pausedReason === 'BY_RESPONSIBLE' && job.pausedBy === member.userId && controls(handle, job, member.userId))
+  }
+
   function controls(handle: CompanyData, job: JobRow, userId: string): boolean {
     return responsibleOf(handle, job) === userId
   }
@@ -442,7 +472,7 @@ export function createJobService(deps: JobServiceDeps) {
       const definition = definitionOf(approved)
       // Never more than the job's own name shows (the newest version's places, `nameFor`): the places of both versions.
       const nameShown = hasFullAccess(member.role)
-        || (readsAll(handle, member.userId, member.role, definition) && latest !== null && readsAll(handle, member.userId, member.role, definitionOf(latest)))
+        || (readsAll(handle, member, definition) && latest !== null && readsAll(handle, member, definitionOf(latest)))
       // A shape this server does not know: its name is the job's (owners / admins), else the neutral one.
       approvedView = { responsibleUserId: approved.actingUserId, name: !nameShown ? HIDDEN_JOB_NAME : definition ? definition.name : job.name }
     }
@@ -458,17 +488,17 @@ export function createJobService(deps: JobServiceDeps) {
     }
   }
 
-  /** The job's name for the member: the newest version's, or 「定期の仕事」 for a non-admin who cannot read every place it names. */
+  /** The job's name for the member: the newest version's, or 「自動の仕事」 for a non-admin who cannot read every place it names. */
   function nameFor(member: Member, handle: CompanyData, job: JobRow): string {
     if (hasFullAccess(member.role)) return job.name
     const latest = handle.jobs.version(job.id, job.latestVersion)
-    return latest !== null && readsAll(handle, member.userId, member.role, definitionOf(latest)) ? job.name : HIDDEN_JOB_NAME
+    return latest !== null && readsAll(handle, member, definitionOf(latest)) ? job.name : HIDDEN_JOB_NAME
   }
 
   function view(member: Member, handle: CompanyData, job: JobRow, withVersions: boolean, reads: readonly number[] = SCHEMA_1_ONLY, reader: RecordReader = readerOf(member, handle)): JobView {
     // The name shown is the newest version's (`ai_jobs.name`). A responsible person who is not owner/admin
     // gets it only while they read every place that version names — an admin may have named the job after
-    // a place (「経理部の月次報告」) they cannot read; otherwise the neutral 「定期の仕事」.
+    // a place (「経理部の月次報告」) they cannot read; otherwise the neutral 「自動の仕事」.
     const out: JobView = {
       id: job.id, name: nameFor(member, handle, job), state: job.state, actingUserId: job.actingUserId, latestVersion: job.latestVersion,
       approvedVersion: job.approvedVersion, accepted: consentAccepted(handle, job), pausedReason: job.pausedReason,
@@ -562,8 +592,8 @@ export function createJobService(deps: JobServiceDeps) {
         if (deps.hasCompanyFolder(companyId)) return SHELF_NOT_HERE()
         missing = SHELF_SKILL_MISSING
         const acting = typeof input.actingUser === 'string' ? input.actingUser : ''
-        const role = acting ? memberships.roleOf(companyId, acting) : null
-        const found = role !== null && typeof procedure.item === 'string' ? deps.shelfSkill?.({ companyId, userId: acting, role }, procedure.item) : null
+        const actingMember = acting ? memberNow(roleOfNow, companyId, acting) : null
+        const found = actingMember !== null && typeof procedure.item === 'string' ? deps.shelfSkill?.(actingMember, procedure.item) : null
         tree = found && found.readable ? found.current : null
         input.run = { ...input.run, procedure: { ...procedure, skill: found && found.readable ? found.name : procedure.skill, fingerprint: tree ?? '' } }
       } else {
@@ -687,6 +717,35 @@ export function createJobService(deps: JobServiceDeps) {
       return ok({ stopped: handle.jobs.stopped(), canManage: full, jobs: rows.map(j => view(member, handle, j, false, reads, reader)) })
     },
 
+    /**
+     * `GET /automations` (design memo 12-23 §4, PR 4): the viewer's 自動の仕事 — the jobs `GET /jobs` gives them, live ones only,
+     * and for an owner / admin the business plugins' triggered steps nobody runs yet — each with its 準備の答え. Read only.
+     */
+    automations(member: Member): Outcome<AutomationList> {
+      const handle = companyData.forCompany(member.companyId)
+      const full = hasFullAccess(member.role)
+      const rows = (full ? handle.jobs.list() : handle.jobs.listFor(member.userId)).filter(j => j.state !== 'retired')
+      const reader = readerOf(member, handle)
+      const stopped = (userId: string) => aiStopCovers(deps.aiStops?.({ companyId: member.companyId, userId }), 'unattended-run')
+      const views = rows.map(j => {
+        const v = view(member, handle, j, false, deps.knownSchemas ?? JOB_SCHEMAS, reader)
+        return { ...v, mayResume: mayResume(handle, j, member), pausedBy: j.pausedBy, aiStopped: stopped(v.approved?.responsibleUserId ?? v.actingUserId) }
+      })
+      const companyMembers = new Set(memberships.listByCompany(member.companyId).map(m => m.user_id))
+      const wanted = [...new Set(views.flatMap(v => [v.approved?.responsibleUserId ?? v.actingUserId, ...(v.pausedBy ? [v.pausedBy] : [])]))].filter(id => companyMembers.has(id))
+      const accounts = wanted.length > 0 && deps.accounts ? deps.accounts.byIds(wanted) : new Map()
+      return ok(automationList({
+        viewer: { userId: member.userId, isAdmin: full },
+        views,
+        allJobsStopped: handle.jobs.stopped(),
+        // The steps are an owner / admin's list, or what a member's own jobs are (none: nothing to read).
+        steps: full || rows.length > 0 ? deps.automationSteps?.(member.companyId) ?? [] : [],
+        nameOf: id => (companyMembers.has(id) ? accounts.get(id)?.name?.trim() || null : null),
+        hiddenName: HIDDEN_JOB_NAME,
+        checkedAt: clock.now(),
+      }))
+    },
+
     /** `GET /jobs/:jobId`: with every version, newest first. */
     get(member: Member, jobId: string, reads: readonly number[] = SCHEMA_1_ONLY): Outcome<JobView> {
       const found = visibleJob(member, jobId)
@@ -703,6 +762,7 @@ export function createJobService(deps: JobServiceDeps) {
       const handle = companyData.forCompany(member.companyId)
       // Schema 4 comes only from a member's submitted candidate (jobs.md "Member proposals"), whatever the screen reads.
       if (definition.schema === JOB_PROPOSAL_SCHEMA) return PROPOSAL_ONLY()
+      if (definition.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // A shape the screen did not say it reads is never made from it (stage 4a: schema 2 from a 4a client only).
       if (!reads.includes(definition.schema)) return NEEDS_NEWER_SCREEN()
       const problems = triggerProblems(handle, definition, member)
@@ -728,6 +788,8 @@ export function createJobService(deps: JobServiceDeps) {
       // Nor does a server that cannot read it (rolled back after a newer build wrote it), whatever the screen says it reads.
       if (newest && definitionOf(newest) === null) return SCHEMA_UNKNOWN()
       if (newest && !reads.includes(newest.schema)) return NEEDS_NEWER_SCREEN()
+      // A plugin step's job stays the server's, also when a screen would turn it into another shape.
+      if (newest?.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // A job from a member's proposal (jobs.md "Member proposals"): never once withdrawn or returned, and only on top of
       // the version the screen showed (`baseVersion`, checked again in the write).
       const proposal = found.handle.jobs.proposalOfJob(jobId)
@@ -740,6 +802,7 @@ export function createJobService(deps: JobServiceDeps) {
       const { definition, canonical } = parsed.value
       const { handle } = found
       if (!reads.includes(definition.schema)) return NEEDS_NEWER_SCREEN()
+      if (definition.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // Every version of a proposal's job keeps the shape it was proposed in (schema 4 from the chat, schema 5 from the app:
       // 4b-4 PR6b), and no other job becomes schema 4.
       const proposedSchema = proposal ? handle.jobs.version(jobId, proposal.submittedVersion)?.schema ?? JOB_PROPOSAL_SCHEMA : null
@@ -779,6 +842,8 @@ export function createJobService(deps: JobServiceDeps) {
       if (b.fingerprint !== null && fingerprintShown(member, handle, definition) && b.fingerprint !== v.fingerprint) return FINGERPRINT_CHANGED()
       if (found.job.state === 'retired') return RETIRED()
       if (!reads.includes(v.schema)) return NEEDS_NEWER_SCREEN()
+      // A plugin step's job is approved by the server when its person is chosen (`saveStepJob`), never from a screen.
+      if (v.schema === JOB_PLUGIN_STEP_SCHEMA) return STEP_SERVER_ONLY()
       // A job from a member's proposal (jobs.md "Member proposals"): the newest version only, with the fingerprint shown;
       // never once withdrawn or returned. All checked again inside the write.
       const proposal = handle.jobs.proposalOfJob(jobId)
@@ -850,7 +915,7 @@ export function createJobService(deps: JobServiceDeps) {
       const { handle, job } = found
       const v = handle.jobs.version(jobId, b.version)
       if (!v) return VERSION_NOT_FOUND()
-      if (v.actingUserId !== member.userId) return refuse('forbidden', 'この定期の仕事の責任者だけが受け取れます。', { code: 'JOB_NOT_RESPONSIBLE' })
+      if (v.actingUserId !== member.userId) return refuse('forbidden', 'この自動の仕事の責任者だけが受け取れます。', { code: 'JOB_NOT_RESPONSIBLE' })
       // A shape this server does not know first, and a fingerprint compared only where the view shows it (no oracle).
       const definition = definitionOf(v)
       if (definition === null) return SCHEMA_UNKNOWN()
@@ -927,11 +992,7 @@ export function createJobService(deps: JobServiceDeps) {
       if (!found) return NOT_FOUND()
       const { handle, job } = found
       if (job.state !== 'paused') return ok(view(member, handle, job, true, reads))
-      // A non-admin resumes only a pause they made themselves, while still the approved version's
-      // responsible person (someone a later draft names may see the job, not lift another's pause).
-      const mayResume = (j: JobRow, role: string) => hasFullAccess(role)
-        || (j.pausedReason === 'BY_RESPONSIBLE' && j.pausedBy === member.userId && controls(handle, j, member.userId))
-      if (!mayResume(job, member.role)) return PAUSED_BY_OTHER()
+      if (!mayResume(handle, job, member)) return PAUSED_BY_OTHER()
       // The pause this press lifts, as read now: the write below happens only while the job still holds exactly it.
       const from: JobPauseSnapshot = { pausedReason: job.pausedReason, pausedBy: job.pausedBy, pausedAt: job.pausedAt, approvedVersion: job.approvedVersion }
       if (job.approvedVersion !== null) {
@@ -948,12 +1009,11 @@ export function createJobService(deps: JobServiceDeps) {
       // owner / admin demoted (or removed) meanwhile is answered as a press arriving now would be, and the answer's view
       // is built for the member as they are now.
       const result = transactions.run((): Outcome<Member> => {
-        const role = memberships.roleOf(member.companyId, member.userId)
+        const now = memberNow(roleOfNow, member.companyId, member.userId)
         const current = handle.jobs.find(jobId) as JobRow
-        if (role === null || (!hasFullAccess(role) && !isResponsible(handle, current, member.userId))) return NOT_FOUND()
-        const now: Member = { ...member, role }
+        if (now === null || (!hasFullAccess(now.role) && !isResponsible(handle, current, member.userId))) return NOT_FOUND()
         if (current.state !== 'paused') return ok(now)
-        if (!mayResume(current, role)) return PAUSED_BY_OTHER()
+        if (!mayResume(handle, current, { userId: member.userId, role: now.role })) return PAUSED_BY_OTHER()
         if (!samePause(current, from)) return PAUSE_CHANGED()
         if (current.approvedVersion !== null) {
           const approved = handle.jobs.version(jobId, current.approvedVersion) as JobVersionRow
@@ -973,7 +1033,7 @@ export function createJobService(deps: JobServiceDeps) {
       return ok(view(result.value, handle, handle.jobs.find(jobId) as JobRow, true, reads))
     },
 
-    /** `PUT /jobs-stop { stopped }` (owner/admin): 「定期の仕事をすべて止める」 (owner decision D8). */
+    /** `PUT /jobs-stop { stopped }` (owner/admin): 「自動の仕事をすべて止める」 (owner decision D8). */
     setStopped(member: Member, body: unknown): Outcome<{ stopped: boolean }> {
       if (!hasFullAccess(member.role)) return refuse('forbidden', JOBS_FORBIDDEN)
       if (!isObject(body) || Object.keys(body).length !== 1 || typeof body.stopped !== 'boolean') return BAD_BODY('{ stopped: boolean }')
@@ -1005,8 +1065,8 @@ export function createJobService(deps: JobServiceDeps) {
      */
     roleChanged(companyId: string, userId: string, actorId: string): void {
       const handle = companyData.forCompany(companyId)
-      const role = memberships.roleOf(companyId, userId)
-      if (role === null) return
+      const acting = memberNow(roleOfNow, companyId, userId)
+      if (acting === null) return
       const lost = handle.jobs.listFor(userId).filter(job => {
         if (job.approvedVersion === null) return false
         if (job.state === 'paused' && JOB_SYSTEM_PAUSE_REASONS.includes(job.pausedReason as JobPauseReason)) return false
@@ -1014,7 +1074,7 @@ export function createJobService(deps: JobServiceDeps) {
         if (!v || v.actingUserId !== userId) return false
         // A shape this server does not know never runs here anyway: not paused for a reason it cannot judge.
         const definition = definitionOf(v)
-        return definition !== null && !fitsRights(handle, userId, role, definition)
+        return definition !== null && !fitsRights(handle, acting, definition)
       })
       pauseFor(companyId, lost, 'OWNER_RIGHTS_CHANGED', actorId)
     },
@@ -1027,7 +1087,8 @@ export function createJobService(deps: JobServiceDeps) {
       const found = visibleJob(member, jobId)
       if (!found) return NOT_FOUND()
       // 「もう一度」 (B PR 5b): whether it works now and why not, only for those who may press it (owner / admin; since
-      // stage 4b-1 also an event PC occurrence's responsible person, D11 — `viewFor` decides).
+      // stage 4b-1 also an event PC occurrence's responsible person, D11, and a PC time occurrence's that their PC never took,
+      // ［いま動かす］ — `viewFor` decides).
       const retry = deps.occurrenceRetry
       return ok({
         // Only what the viewer may see (⑥): an event occurrence of a record they cannot read is not there, owners and admins too.
@@ -1046,9 +1107,9 @@ export function createJobService(deps: JobServiceDeps) {
       const definition = definitionOf(version)
       // Every runner skips a shape it does not know before asking; here it fails closed all the same.
       if (definition === null) return 'OWNER_RIGHTS_CHANGED'
-      const role = memberships.roleOf(companyId, definition.actingUser)
-      if (role === null) return 'OWNER_LEFT'
-      return fitsRights(handle, definition.actingUser, role, definition) ? null : 'OWNER_RIGHTS_CHANGED'
+      const acting = memberNow(roleOfNow, companyId, definition.actingUser)
+      if (acting === null) return 'OWNER_LEFT'
+      return fitsRights(handle, acting, definition) ? null : 'OWNER_RIGHTS_CHANGED'
     },
 
     /**
@@ -1060,8 +1121,8 @@ export function createJobService(deps: JobServiceDeps) {
       const definition = definitionOf(version)
       if (definition === null) return false
       if (definition.run.kind !== 'procedure' || definition.run.procedure.source !== 'shelf_skill') return true
-      const role = memberships.roleOf(companyId, definition.actingUser)
-      const found = role === null ? null : deps.shelfSkill?.({ companyId, userId: definition.actingUser, role }, definition.run.procedure.item, definition.run.procedure.fingerprint)
+      const acting = memberNow(roleOfNow, companyId, definition.actingUser)
+      const found = acting === null ? null : deps.shelfSkill?.(acting, definition.run.procedure.item, definition.run.procedure.fingerprint)
       return !!found && found.readable && found.kept
     },
 
@@ -1072,10 +1133,10 @@ export function createJobService(deps: JobServiceDeps) {
     pinnedNameOf(member: Member, version: JobVersionRow): string {
       const handle = companyData.forCompany(member.companyId)
       const definition = definitionOf(version)
-      return definition !== null && (hasFullAccess(member.role) || readsAll(handle, member.userId, member.role, definition)) ? definition.name : HIDDEN_JOB_NAME
+      return definition !== null && (hasFullAccess(member.role) || readsAll(handle, member, definition)) ? definition.name : HIDDEN_JOB_NAME
     },
 
-    /** The job's name for the member (`nameFor`: 「定期の仕事」 unless they read every place the newest version names), or null when they may not see the job. */
+    /** The job's name for the member (`nameFor`: 「自動の仕事」 unless they read every place the newest version names), or null when they may not see the job. */
     nameOf(member: Member, jobId: string): string | null {
       const found = visibleJob(member, jobId)
       return found ? nameFor(member, found.handle, found.job) : null
@@ -1091,12 +1152,14 @@ export function createJobService(deps: JobServiceDeps) {
      * An occurrence notice's words for the member now, or null when they may not see the job (owner/admin, or its responsible
      * person); with the occurrence's state now (whether the notice is settled: notifications.md "Settled notices").
      */
-    occurrenceNotice(member: Member, jobId: string, occurrenceId: string): { name: string; dueSlot: string; outcomeCode: string | null; state: JobOccurrenceRow['state'] } | null {
+    occurrenceNotice(member: Member, jobId: string, occurrenceId: string): { name: string; dueSlot: string; outcomeCode: string | null; state: JobOccurrenceRow['state']; actingUserId: string | null } | null {
       const found = visibleJob(member, jobId)
       if (!found) return null
       const occ = found.handle.jobs.occurrence(occurrenceId)
       if (!occ || occ.jobId !== jobId || !eventShown(found.handle, member, occ)) return null
-      return { name: nameFor(member, found.handle, found.job), dueSlot: shownSlot(occ), outcomeCode: occ.outcomeCode, state: occ.state }
+      // Whose ACB a stop's cause speaks of: the occurrence's own version's responsible person.
+      const actingUserId = found.handle.jobs.version(jobId, occ.jobVersion)?.actingUserId ?? null
+      return { name: nameFor(member, found.handle, found.job), dueSlot: shownSlot(occ), outcomeCode: occ.outcomeCode, state: occ.state, actingUserId }
     },
 
     /** Whether the member may see this occurrence of a job they see (⑥: an event one only while they read its record). */
@@ -1215,8 +1278,8 @@ export function createJobService(deps: JobServiceDeps) {
      * names, writes where its deliverables go) — the approval's own check — and is its pinned Skill still as pinned?
      */
     rightsFit(companyId: string, userId: string, definition: JobDefinition): boolean {
-      const role = memberships.roleOf(companyId, userId)
-      return role !== null && fitsRights(companyData.forCompany(companyId), userId, role, definition)
+      const acting = memberNow(roleOfNow, companyId, userId)
+      return acting !== null && fitsRights(companyData.forCompany(companyId), acting, definition)
     },
     skillStillPinned: (companyId: string, definition: JobDefinition) => skillPinned(companyId, definition),
     /**
@@ -1227,8 +1290,88 @@ export function createJobService(deps: JobServiceDeps) {
     pinnedDefinition: (companyId: string, definition: Record<string, unknown>) => definitionFrom(companyId, { definition }),
     /** Does `userId` read every place a definition names now (a shelf Skill's place too)? The view's own hiding rule. */
     readsAllFor(companyId: string, userId: string, definition: JobDefinition): boolean {
-      const role = memberships.roleOf(companyId, userId)
-      return role !== null && readsAll(companyData.forCompany(companyId), userId, role, definition)
+      const acting = memberNow(roleOfNow, companyId, userId)
+      return acting !== null && readsAll(companyData.forCompany(companyId), acting, definition)
+    },
+
+    /**
+     * The one job of a business plugin's step started by `when:` (schema 7: services/jobs/step-jobs.ts), written and
+     * approved in one step by the owner / admin `by` who chose its responsible person — never through `create` / `update` /
+     * `approve`, which refuse schema 7. In one transaction: the step's job read (a retired one is replaced by a new job), the
+     * person still a member who `fits` (sees the plugin's records), a new version only when the definition differs from the
+     * newest approved one (the same one changes nothing, so a run going on is never stopped by it), the step pointed at the
+     * job. A version whose consent differs from what the person accepted asks them to accept it, as an approval does.
+     */
+    saveStepJob(companyId: string, by: string, at: { pluginId: string; step: string }, definition: JobDefinition, fits: (person: Member) => boolean): Outcome<{ jobId: string; state: JobState }> {
+      const handle = companyData.forCompany(companyId)
+      const canonical = jobDefinitionCanonical(definition)
+      let told: string | null = null
+      const result = transactions.run((): Outcome<{ jobId: string; state: JobState }> => {
+        const acting = memberNow(roleOfNow, companyId, definition.actingUser)
+        if (acting === null) return OWNER_NOT_MEMBER()
+        if (!fits(acting)) return STEP_PERSON_OUTSIDE()
+        const rights = withinRights(handle, definition)
+        if (!rights.ok) return rights
+        const now = clock.now()
+        const mapped = handle.jobs.stepJob(at.pluginId, at.step)
+        const current = mapped ? handle.jobs.find(mapped) : null
+        // Who ran it until now (the approved version's person), to tell a hand-over from a new version for the same person.
+        const before = current && current.state !== 'retired' && current.approvedVersion !== null ? handle.jobs.version(current.id, current.approvedVersion) : null
+        let id: string
+        let row: JobVersionRow
+        if (!current || current.state === 'retired') {
+          id = newJobId(ids.newId().replace(/-/g, '').toLowerCase())
+          row = versionRow(id, 1, definition, canonical, by, now)
+          handle.jobs.create({
+            id, name: definition.name, state: 'draft', actingUserId: definition.actingUser, latestVersion: 1, approvedVersion: null,
+            approvedFingerprint: null, acceptedVersion: null, acceptedConsent: null, acceptedPlace: null, pausedReason: null, pausedBy: null, pausedAt: null,
+            createdBy: by, createdAt: now, updatedAt: now,
+          }, row)
+          handle.jobs.setStepJob(at.pluginId, at.step, id)
+        } else {
+          id = current.id
+          const newest = handle.jobs.version(id, current.latestVersion)
+          if (newest && newest.fingerprint === sha256(canonical) && current.approvedVersion === newest.version) return ok({ jobId: id, state: current.state })
+          row = versionRow(id, current.latestVersion + 1, definition, canonical, by, now)
+          handle.jobs.addVersion(row, now)
+        }
+        const job = handle.jobs.find(id) as JobRow
+        const handedOver = before !== null && before.actingUserId !== definition.actingUser
+        // A pause the server made because of the person who ran it (they left, lost their rights) ends with the next person,
+        // checked just above as the approval checks them; a pause an owner, an admin or the person made stays.
+        const liftsPause = handedOver && job.state === 'paused' && JOB_SYSTEM_PAUSE_REASONS.includes(job.pausedReason as JobPauseReason)
+        handle.jobs.approve(id, row.version, row.fingerprint, by, now, job.state === 'draft' ? 'active' : job.state)
+        if (liftsPause) handle.jobs.resume(id, { pausedReason: job.pausedReason, pausedBy: job.pausedBy, pausedAt: job.pausedAt, approvedVersion: row.version }, 'active', now)
+        const state = (handle.jobs.find(id) as JobRow).state
+        // What still waits for (or runs as) the person before is never theirs to run any more: held now — a run going on is
+        // ended, as a pause ends it — rather than left to expire and tell them (and whoever chose them) that it did not run.
+        if (handedOver) deps.occurrenceHolds?.holdDue(companyId, id, 'JOB_VERSION_CHANGED')
+        if (row.consentFingerprint !== job.acceptedConsent) {
+          const inserted = handle.notifications.insert([{
+            id: ids.newId(), userId: row.actingUserId, kind: 'job_accept_needed', recordId: '', recordVersion: 0, action: '', actorId: by, actorKind: 'human',
+            dedupeKey: `job_accept_needed:${id}:${row.version}`, createdAt: now, readAt: null,
+          }]).length > 0
+          if (inserted) told = row.actingUserId
+        }
+        return ok({ jobId: id, state })
+      })
+      const person = told as string | null
+      if (result.ok && person) { try { deps.noticesChanged?.(companyId, [person]) } catch { /* their own check catches up */ } }
+      return result
+    },
+
+    /** Retire the job of a plugin's step (its step gone, a company Skill given to it, nobody chosen): it never runs again. */
+    retireStepJob(companyId: string, by: string, at: { pluginId: string; step: string }): boolean {
+      const handle = companyData.forCompany(companyId)
+      return transactions.run(() => {
+        const jobId = handle.jobs.stepJob(at.pluginId, at.step)
+        const job = jobId ? handle.jobs.find(jobId) : null
+        if (!job || !jobId || job.state === 'retired') return false
+        handle.jobs.setState(jobId, 'retired', null, by, clock.now())
+        // Nothing of it runs any more: what still waits or runs is held now, not left to expire and be told as not run.
+        deps.occurrenceHolds?.holdDue(companyId, jobId, 'JOB_VERSION_CHANGED')
+        return true
+      })
     },
 
     /** The job's name and state now for a notice the member may read now (owner/admin only), or null. */

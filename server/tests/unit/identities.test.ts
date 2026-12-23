@@ -17,7 +17,9 @@
  * - the mark 「自動でまとめる」 (design 2026-12-13 §9-5) is asked on both sides: a record of an unmarked
  *   type (`actor` without `auto_match`, or `auto_match: false`) is never joined to another nor joined by
  *   one, whichever comes first, stays a candidate for a proposal, and is never who an address is; changing
- *   the mark splits nothing and re-matches nothing already there.
+ *   the mark splits nothing and re-matches nothing already there;
+ * - a 相手 across 案件 (query `actor`, design §4-2): what links to it or to its 名寄せ the caller reads, an unreadable record
+ *   neither listed nor counted, an unreadable or other-company 相手 the missing answer, an unmarked type its record alone.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -27,17 +29,18 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createIdentityService, type IdentityService } from '../../src/services/identities'
+import { createRecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { concernedOver } from '../helpers/concerned'
 
 const TS = '2026-11-02T00:00:00.000Z'
 const actorType = (label: string, head: string) => `---\nlabel: ${label}\n${head}\nstorage: server\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n`
-const CUSTOMER_TYPE = actorType('顧客', 'version: 1\nimplements: [counterpart]')
+const CUSTOMER_TYPE = actorType('顧客', 'version: 1\nimplements: [actor]')
 /** The mark taken off: never matched automatically (a family may share an address). */
 const STUDENT_TYPE = actorType('受講生', 'version: 1\nimplements: [actor]\nauto_match: false')
 /** The old name with the mark taken off on purpose. */
-const GUEST_TYPE = actorType('ゲスト', 'version: 1\nimplements: [counterpart]\nauto_match: false')
+const GUEST_TYPE = actorType('ゲスト', 'version: 1\nimplements: [actor]\nauto_match: false')
 
 let conn: Database.Database
 let source: CompanyDataSource
@@ -511,7 +514,7 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
     const c1 = customer('鈴木さん', person('suzuki@a-corp.example'))
     const c2 = customer('鈴木さん（請求）', person('suzuki@a-corp.example'))
     expect(memberIds(c1)).toEqual([c1, c2].sort())
-    defineType('a', 'customer', actorType('顧客', 'version: 2\nimplements: [counterpart]\nauto_match: false'))
+    defineType('a', 'customer', actorType('顧客', 'version: 2\nimplements: [actor]\nauto_match: false'))
     const c3 = customer('鈴木さん（3）', person('suzuki@a-corp.example'))
     expect(memberIds(c1)).toEqual([c1, c2].sort())
     expect(memberIds(c3)).toEqual([c3])
@@ -544,7 +547,7 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
     // Indexed before its type file (no type yet): not a 相手 yet, so it waits; it joins marked when the type comes.
     const early = customer('木村さん', person('kimura@a-corp.example'), { type: 'client', typeVersion: 0, at: '2026-10-01T00:00:00.000Z' })
     look()
-    defineType('a', 'client', actorType('取引先', 'version: 1\nimplements: [counterpart]'), '2026-11-05T00:00:00.000Z')
+    defineType('a', 'client', actorType('取引先', 'version: 1\nimplements: [actor]'), '2026-11-05T00:00:00.000Z')
     const later = customer('木村さん（2）', person('kimura@a-corp.example'), { type: 'client' })
     expect(memberIds(early)).toEqual([early, later].sort())
     expect(addr(m('u-alice'), 'kimura@a-corp.example').person.sort()).toEqual([early, later].sort())
@@ -556,11 +559,11 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
     expect(memberIds(c1)).toEqual([c1, c2].sort())
     // Members from before the column (NULL) read as marked: every 相手 was matched automatically then.
     conn.prepare('UPDATE identity_members SET marked = NULL').run()
-    defineType('a', 'customer', actorType('顧客', 'version: 2\nimplements: [counterpart]\nauto_match: false'), '2026-11-03T00:00:00.000Z')
+    defineType('a', 'customer', actorType('顧客', 'version: 2\nimplements: [actor]\nauto_match: false'), '2026-11-03T00:00:00.000Z')
     expect(addr(m('u-alice'), 'matsumoto@a-corp.example').person.sort()).toEqual([c1, c2].sort())
     const off = customer('松本さん（印なしの間）', person('matsumoto@a-corp.example'), { typeVersion: 2 })
     expect(memberIds(off)).toEqual([off])
-    defineType('a', 'customer', actorType('顧客', 'version: 3\nimplements: [counterpart]\nauto_match: true'), '2026-11-04T00:00:00.000Z')
+    defineType('a', 'customer', actorType('顧客', 'version: 3\nimplements: [actor]\nauto_match: true'), '2026-11-04T00:00:00.000Z')
     expect(addr(m('u-alice'), 'matsumoto@a-corp.example').person.sort()).toEqual([c1, c2, off].sort())
     const c3 = customer('松本さん（3）', person('matsumoto@a-corp.example'), { typeVersion: 3 })
     // What joined while the mark was off is matched once it is back (owner 2026-12-14: the mark applies to history).
@@ -687,5 +690,79 @@ describe('the mark 「自動でまとめる」 is asked on both sides (design 20
     // …and s and t are with it only through the hidden record: not with it for this reader.
     expect(mallory.members.map(x => x.recordId)).toEqual([shown])
     expect(identityOf(shown).members.map(x => x.recordId).sort()).toEqual([hidden, shown, s, t].sort())
+  })
+})
+
+describe('一つの相手を案件をまたいで一覧にする（POST /records/query { actor }、設計 2026-12-13 §4-2）', () => {
+  const records = () => createRecordService({ companyData: source, concerned: concernedOver(source), clock: { now: () => TS, nowMs: () => 0 }, indexer: { schedule: async () => {} }, sameActor: (member, ids, leaveOut) => svc.sameActor(member, ids, leaveOut) })
+  /** A task (any folder) linked to these 相手 under `counterpart`. */
+  function task(title: string, to: string, folder: string | null = null, co = 'a'): string {
+    const id = `task-${String(++n).padStart(8, '0')}`
+    const repo = source.forCompany(co).records
+    repo.upsert({ id, type: 'task', typeVersion: 1, scopeId: null, path: null, folder, personalOwner: null, title, summary: '', createdAt: TS, updatedAt: TS, removedAt: null })
+    repo.writeState({ recordId: id, state: 'todo', fields: '{}', version: 1, updatedAt: TS }, 0)
+    repo.replaceLinks(id, [{ sourceId: id, name: 'counterpart', position: 0, targetId: to, targetPath: null }])
+    return id
+  }
+  const ids = (who: string, actor: string, co = 'a') => {
+    const r = records().query(m(who, co), { actor })
+    if (!r.ok) return r.body
+    return { total: r.value.total, ids: r.value.records.map(x => x.id).sort() }
+  }
+
+  it('同じ相手（名寄せ）の記録につながったものを、読めるものだけ数えて返す。読めない記録は件数にも出ない', () => {
+    const hub = customer('鈴木さん（HubSpot）', person('suzuki@a-corp.example'))
+    const same = customer('鈴木さん（メール）', person('suzuki@a-corp.example'))
+    const hidden = customer('鈴木さん（秘書室）', person('suzuki@a-corp.example'), { folder: '秘書室' })
+    const other = customer('佐藤さん', person('sato@b-corp.example'))
+    const t1 = task('見積を送る', hub)
+    const t2 = task('請求の確認', same)
+    const t3 = task('秘書室の件', hidden)
+    const t4 = task('秘書室で鈴木さんの件', same, '秘書室')
+    task('佐藤さんの件', other)
+    // Alice reads everything: every case of the one person, across its records; the 相手 records themselves are not listed.
+    expect(ids('u-alice', hub)).toEqual({ total: 4, ids: [t1, t2, t3, t4].sort() })
+    // Mallory reads neither 秘書室's 相手 nor its task: they are not listed and not counted.
+    expect(ids('u-mallory', hub)).toEqual({ total: 2, ids: [t1, t2].sort() })
+    // A 相手 she cannot read is the missing record's answer, as one that does not exist.
+    const missing = ids('u-mallory', 'customer-zzzzzzzz')
+    expect(ids('u-mallory', hidden)).toEqual(missing)
+    expect(missing).toMatchObject({ code: 'RECORD_NOT_FOUND' })
+    // Not a 相手 (a task): the same answer.
+    expect(ids('u-alice', t1)).toEqual(missing)
+    // Another company's 相手 is missing too.
+    expect(ids('u-alice', hub, 'b')).toEqual(missing)
+  })
+
+  it('前のつなぎ先から取り込んだ相手は、名寄せの仲間として広げない（includeOldConnection のときだけ）', () => {
+    const hub = customer('高橋さん', person('takahashi@c-corp.example'))
+    const old = customer('高橋さん（前のつなぎ先）', person('takahashi@c-corp.example'))
+    const t1 = task('見積', hub)
+    const t2 = task('前のつなぎ先の件', old)
+    expect(ids('u-alice', hub)).toEqual({ total: 2, ids: [t1, t2].sort() })
+    // `old` came in through a connection no install has now.
+    conn.prepare("INSERT INTO plugin_external_links (company_id, plugin_id, connection_id, account_id, object, external_id, record_id, seen_at) VALUES ('a', 'sales', 'conn-gone', 'acct', 'company', '1', ?, ?)").run(old, TS)
+    expect(ids('u-alice', hub)).toEqual({ total: 1, ids: [t1] })
+    const all = records().query(m('u-alice'), { actor: hub, includeOldConnection: true })
+    expect(all.ok && all.value.records.map(r => r.id).sort()).toEqual([t1, t2].sort())
+    // Named itself: nothing, unless asked for.
+    expect(ids('u-alice', old)).toEqual({ total: 0, ids: [] })
+    const own = records().query(m('u-alice'), { actor: old, includeOldConnection: true })
+    expect(own.ok && own.value.records.map(r => r.id).sort()).toEqual([t1, t2].sort())
+  })
+
+  it('印のない相手（自動でまとめない型）は、その記録だけを起点にする', () => {
+    const s1 = customer('山田さん', person('yamada@family.example'), { type: 'student' })
+    const s2 = customer('山田さん（妹）', person('yamada@family.example'), { type: 'student' })
+    const t1 = task('面談', s1)
+    task('面談（妹）', s2)
+    expect(ids('u-alice', s1)).toEqual({ total: 1, ids: [t1] })
+  })
+
+  it('古い共通の型の名前で探すと、新しい名前を言って断る', () => {
+    const r = records().query(m('u-alice'), { implements: 'counterpart' })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(JSON.stringify(r.body)).toContain('「actor」に変わりました')
+    expect(records().query(m('u-alice'), { implements: 'actor' }).ok).toBe(true)
   })
 })

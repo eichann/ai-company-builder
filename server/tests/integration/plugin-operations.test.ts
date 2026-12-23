@@ -14,17 +14,20 @@
  *   changed mapping), and only while HubSpot still holds what ACB wrote;
  * - a lost answer is never re-sent; seeing the intended value makes it
  *   `observed`, never undoable; reading back works while the plugin is off;
+ * - one open write per outside object, let go only by a reading (the gate
+ *   src/services/plugins/plugin-operation-sending.ts);
  * - every stop acts on the next call; someone who cannot read the record
  *   gets the same 404 as for a missing one; notices carry no content.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { chmodSync, rmSync, writeFileSync } from 'fs'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
 import type { AddressInfo } from 'net'
 import { serve, type ServerType } from '@hono/node-server'
 import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubspot'
-import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
+import { enableSampleSales, PLUGIN_FIXTURES, putSampleHub } from '../helpers/plugin-packages'
+import { parseTypeFile } from '../../../shared/core/record-types'
 import { withRecordText } from '../helpers/record-text'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
@@ -67,7 +70,7 @@ let app: any, services: any, db: any
 let fake: FakeHubSpot
 let server: ServerType
 let kekDir: string, shelfDir: string
-const arrival: { on: ((method: string, path: string) => void) | null } = { on: null }
+const arrival: { on: ((method: string, path: string) => void | Promise<unknown>) | null; answered: ((method: string, path: string, answer: Response) => void | Promise<unknown>) | null } = { on: null, answered: null }
 const owner = { companyId: CO, userId: 'op-owner', role: 'owner' }
 
 async function call(opts: { user?: string; token?: string; method: string; path: string; body?: unknown }) {
@@ -95,8 +98,13 @@ const update = (recordId: string, fields: Record<string, unknown>, note = '商�
 beforeAll(async () => {
   fake = createFakeHubSpot()
   fake.addKey(KEY)
-  // Each request as it arrives, before the fake answers it (a race test acts there: arrival.on).
-  server = serve({ fetch: (req: Request, ...rest: unknown[]) => { arrival.on?.(req.method, new URL(req.url).pathname); return (fake.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest) }, port: 0, hostname: '127.0.0.1' })
+  // Each request as it arrives, before the fake answers it (a race test acts there: arrival.on), and once it is made but not yet back (arrival.answered).
+  server = serve({ fetch: async (req: Request, ...rest: unknown[]) => { const at = [req.method, new URL(req.url).pathname] as const
+    await arrival.on?.(...at)
+    const answer = await (fake.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest)
+    const other = await arrival.answered?.(...at, answer)
+    return other instanceof Response ? other : answer
+  }, port: 0, hostname: '127.0.0.1' })
   await new Promise(r => setTimeout(r, 50))
   const port = (server.address() as AddressInfo).port
   kekDir = makeTempDir('acb-op-kek-')
@@ -232,6 +240,44 @@ describe('the AI updates a deal, a person writes the previous value back', () =>
     expect(again).toMatchObject({ status: 409, body: { code: 'NOT_UNDOABLE' } })
   })
 
+  it('外に書いた変更・外から来た変更は、ACB の値だけを戻せない（書き戻しは外の値と一緒に）', async () => {
+    const id = recordOf('1000000001')
+    const generic = (user: string, version: number) => call({
+      user, method: 'POST', path: `/api/companies/${CO}/records/item/${id}/undo`, body: { version, expectedVersion: versionOf(id) },
+    })
+    const acb = () => services.recordEngine.history(owner, id).value
+    const nextStep = () => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields).next_step
+    const outside = () => fake.deal('1000000001')!.properties.hs_next_step
+    const start = nextStep()
+
+    // Written by ACB, confirmed by the outside system.
+    const w = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '見積もりを送る' }))
+    expect(w.body.data.operation, JSON.stringify(w.body)).toMatchObject({ state: 'applied' })
+    const written = acb().entries.at(-1)
+    expect(written.receipt).toMatchObject({ kind: 'written' })
+    for (const user of ['op-member', 'op-owner']) {
+      expect(await generic(user, written.version), user).toMatchObject({ status: 409, body: { code: 'NOT_UNDOABLE' } })
+      expect([nextStep(), outside(), versionOf(id)], user).toEqual(['見積もりを送る', '見積もりを送る', written.version])
+    }
+
+    // Its own way back still works, both sides together; that write-back is no ACB-only change either.
+    expect((await person('op-member', 'POST', `/operations/${w.body.data.operation.id}/undo`)).body.data.operation).toMatchObject({ state: 'applied' })
+    expect([nextStep(), outside()]).toEqual([start, start])
+    expect(await generic('op-member', acb().entries.at(-1).version)).toMatchObject({ status: 409, body: { code: 'NOT_UNDOABLE' } })
+    expect([nextStep(), outside()]).toEqual([start, start])
+
+    // Changed in the outside system and brought in.
+    fake.changeDealOutside('1000000001', { hs_next_step: '外で直した' })
+    expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
+    const observed = acb().entries.at(-1)
+    expect(observed.receipt).toMatchObject({ kind: 'observed' })
+    expect(await generic('op-owner', observed.version)).toMatchObject({ status: 409, body: { code: 'NOT_UNDOABLE' } })
+    expect([nextStep(), outside()]).toEqual(['外で直した', '外で直した'])
+
+    fake.changeDealOutside('1000000001', { hs_next_step: start })
+    expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
+  })
+
   it('the AI must give its reason for a decision; nothing is sent without it', async () => {
     const token = await tokenFor('op-member')
     const id = recordOf('1000000001')
@@ -329,6 +375,22 @@ describe('HubSpot changed meanwhile', () => {
     expect(patches()).toBe(n)
     expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ['next_step'] })).ok).toBe(true)
   })
+  it('社員1人の AI の停止が、プラグインの操作の返事を待つあいだに押されても、送る直前に止まる（F3）', async () => {
+    const id = recordOf('1000000006')
+    const n = patches()
+    fake.faults.delayMs = 60
+    const pending = services.pluginOperations.run({ companyId: CO, userId: 'op-owner', role: 'owner' }, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', update(id, { next_step: '待っている間に止める（AI）' }))
+    await new Promise(r => setTimeout(r, 30))
+    services.agentStops.stop(owner, { userId: 'op-owner' })
+    try {
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(patches()).toBe(n)
+    } finally {
+      fake.faults.delayMs = 0
+      for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id)
+    }
+  })
 })
 
 describe('one write per outside object at a time', () => {
@@ -344,6 +406,261 @@ describe('one write per outside object at a time', () => {
     fake.faults.delayMs = 0
     expect([a.status, b.status].sort()).toEqual([200, 409])
     expect(patches()).toBe(n + 1)
+  })
+})
+
+describe('外への書き込みが途中で切れた・重なった時も、外と ACB がずれたままにならない', () => {
+  const EXT = '1000000002'
+  const stateOf = (opId: string) => db.prepare('SELECT state, reason FROM plugin_operations WHERE company_id = ? AND id = ?').get(CO, opId) as Json
+  const acbNext = () => JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, recordOf(EXT)) as Json).fields).next_step
+  const outsideNext = () => fake.deal(EXT)!.properties.hs_next_step
+  const write = (next_step: string) => person('op-member', 'POST', `/records/${recordOf(EXT)}/operations/update_deal`, update(recordOf(EXT), { next_step }))
+  const refresh = () => person('op-member', 'POST', `/records/${recordOf(EXT)}/operations/refresh_deal`, {})
+  const records = (enabled: 0 | 1) => db.prepare('UPDATE record_settings SET enabled = ? WHERE company_id = ?').run(enabled, CO)
+  /** A write the outside system took while ACB could not write its record. */
+  const writtenOutsideOnly = async (value: string) => {
+    await refresh()
+    const before = (db.prepare('SELECT COUNT(*) AS n FROM plugin_operations WHERE company_id = ?').get(CO) as Json).n
+    arrival.on = method => { if (method === 'PATCH') { arrival.on = null; records(0) } }
+    await write(value).catch(() => null)
+    arrival.on = null
+    records(1)
+    const op = db.prepare('SELECT id FROM plugin_operations WHERE company_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(CO) as Json
+    expect((db.prepare('SELECT COUNT(*) AS n FROM plugin_operations WHERE company_id = ?').get(CO) as Json).n).toBe(before + 1)
+    expect([acbNext() === value, outsideNext()]).toEqual([false, value])
+    return op.id as string
+  }
+
+  it('外には書けて ACB に写せなかった書き込みは「済み」にせず、確かめると外へ送り直さずに写る', async () => {
+    const op = await writtenOutsideOnly('外だけ済み')
+    expect(stateOf(op)).toMatchObject({ state: 'external-ok' })
+    const n = patches()
+    expect((await person('op-member', 'POST', `/operations/${op}/reconcile`)).body.data.operation).toMatchObject({ state: 'applied' })
+    expect([acbNext(), outsideNext(), patches()]).toEqual(['外だけ済み', '外だけ済み', n])
+  })
+
+  it('送っている途中でサーバーが落ちた書き込み（控えは「送る前」のまま）も、確かめると写る', async () => {
+    const op = await writtenOutsideOnly('途中で落ちた')
+    db.prepare("UPDATE plugin_operations SET state = 'pending', reason = NULL WHERE company_id = ? AND id = ?").run(CO, op)
+    const n = patches()
+    expect((await person('op-member', 'POST', `/operations/${op}/reconcile`)).body.data.operation).toMatchObject({ state: 'observed' })
+    expect([acbNext(), outsideNext(), patches()]).toEqual(['途中で落ちた', '途中で落ちた', n])
+  })
+
+  it('取り込みの途中で書いた値を、その前に読んだ古い値で戻さない', async () => {
+    await refresh()
+    arrival.answered = (method, path) => {
+      if (method !== 'POST' || !path.endsWith('/deals/search')) return
+      arrival.answered = null
+      return write('取り込み中に書いた')
+    }
+    expect((await services.pluginImport.run(owner, 'sample-sales')).ok).toBe(true)
+    expect(arrival.answered, 'the write ran during the import').toBeNull()
+    expect([acbNext(), outsideNext()]).toEqual(['取り込み中に書いた', '取り込み中に書いた'])
+  })
+
+  const ageOut = (opId: string) => db.prepare('UPDATE plugin_operations SET created_at = ? WHERE company_id = ? AND id = ?').run(new Date(Date.now() - 12 * 60_000).toISOString(), CO, opId)
+  const holds = (opId: string) => (db.prepare('SELECT open_on FROM plugin_operations WHERE company_id = ? AND id = ?').get(CO, opId) as Json).open_on !== null
+  /** A write whose answer said nothing: unknown, the outside unchanged. */
+  const lostWrite = async (value: string) => {
+    await refresh()
+    fake.faults.failNextWrite(1)
+    const op = (await write(value)).body.data.operation
+    expect([op.state, holds(op.id)]).toEqual(['sent-unknown', true])
+    return op.id as string
+  }
+
+  it('届いたか分からない書き込みが残る間は、同じ相手に次を送らない（別の欄でも）。確かめている途中だと、いつまで待つかを伝える', async () => {
+    const lost = await lostWrite('届いたか分からない')
+    const n = patches()
+    const again = await write('次の書き込み')
+    expect(again).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect(again.body.error).toMatch(/^前の変更が HubSpot に届いたかを確かめています（今回の変更は送っていません）。あと(10|11)分ほどたってから、もう一度お試しください$/)
+    const id = recordOf(EXT)
+    expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'c' }))).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect([patches(), stateOf(lost).state, holds(lost)]).toEqual([n, 'sent-unknown', true])
+  })
+
+  it('10分たっても、外を読めなければ外さない。読めて前の値のままなら次が進む。時間・確かめる・取り込みでは送り直さない', async () => {
+    const lost = (db.prepare('SELECT id FROM plugin_operations WHERE company_id = ? AND open_on IS NOT NULL').get(CO) as Json).id
+    const start = outsideNext()
+    ageOut(lost)
+    const n = patches()
+    try {
+      // The account cannot be asked for; then only the deal cannot be read (a read is tried again: every try fails).
+      fake.faults.failNext(20)
+      const account = await write('読めない間の書き込み')
+      fake.faults.reset()
+      arrival.on = (method, path) => { if (method === 'GET' && path.endsWith(`/deals/${EXT}`)) { arrival.on = null; fake.faults.failNext(20) } }
+      const deal = await write('読めない間の書き込み')
+      for (const r of [account, deal]) {
+        expect(r).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED', error: expect.stringContaining('少したってから、もう一度お試しください') } })
+      }
+    } finally {
+      arrival.on = null
+      fake.faults.reset()
+    }
+    expect([holds(lost), stateOf(lost).state]).toEqual([true, 'sent-unknown'])
+    expect((await services.pluginImport.run(owner, 'sample-sales')).ok).toBe(true)
+    expect((await person('op-member', 'POST', `/operations/${lost}/reconcile`)).body.data.operation).toMatchObject({ state: 'sent-unknown' })
+    expect([holds(lost), patches(), outsideNext()]).toEqual([false, n, start])
+    expect((await write('次の書き込み')).body.data.operation).toMatchObject({ state: 'applied' })
+    expect([acbNext(), outsideNext(), patches()]).toEqual(['次の書き込み', '次の書き込み', n + 1])
+    expect(stateOf(lost)).toEqual({ state: 'sent-unknown', reason: 'not-observed' })
+  })
+
+  it('書き戻しも、届いたか分からない書き込みが同じ相手に残る間は送らない', async () => {
+    await refresh()
+    const id = recordOf(EXT)
+    const confidence = (value: string) => person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: value }))
+    const now = JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields).confidence
+    const done = (await confidence(now === 'b' ? 'c' : 'b')).body.data.operation
+    const lost = await lostWrite('書き戻しの前')
+    const n = patches()
+    expect(await person('op-member', 'POST', `/operations/${done.id}/undo`)).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect([patches(), holds(lost)]).toEqual([n, true])
+    ageOut(lost)
+    expect((await person('op-member', 'POST', `/operations/${done.id}/undo`)).body.data.operation).toMatchObject({ kind: 'undo', state: 'applied' })
+  })
+
+  it('外は受け付けたが写せず、その後に外が別の値になった書き込みは「済み」にしない。次の書き込みも止めない', async () => {
+    const op = await writtenOutsideOnly('受け付けた値')
+    fake.changeDealOutside(EXT, { hs_next_step: 'その後の値' })
+    expect((await person('op-member', 'POST', `/operations/${op}/reconcile`)).body.data.operation).toMatchObject({ state: 'external-ok' })
+    expect([acbNext(), holds(op)]).toEqual(['その後の値', false])
+  })
+
+  it('待っている間に別の欄が外で変わっていても、確かめている途中だと伝える', async () => {
+    const lost = await lostWrite('まだ分からない')
+    fake.changeDealOutside(EXT, { juchu_kakudo: fake.deal(EXT)!.properties.juchu_kakudo === 'high' ? 'low' : 'high' })
+    expect(await write('次')).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    ageOut(lost)
+    // An answer without the value says nothing of the write: not let go, not closed.
+    const id = recordOf(EXT)
+    arrival.answered = async (method, path, answer) => {
+      if (method !== 'GET' || !path.endsWith(`/deals/${EXT}`)) return undefined
+      const body = await answer.json() as Json
+      delete body.properties.hs_next_step
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    try {
+      expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'b' }))).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    } finally { arrival.answered = null }
+    expect([stateOf(lost).state, holds(lost)]).toEqual(['sent-unknown', true])
+  })
+
+  it('すぐ読んだら別の値だった時は、ほかの変更が先だったと伝え、AI の回の鍵では「分からない」のまま（送り直させない）', async () => {
+    const lost = (db.prepare('SELECT id FROM plugin_operations WHERE company_id = ? AND open_on IS NOT NULL').get(CO) as Json).id
+    ageOut(lost)
+    await refresh()
+    const id = recordOf(EXT)
+    fake.faults.failNextWrite(1)
+    let patched = false
+    arrival.on = (method, path) => {
+      if (method === 'PATCH') patched = true
+      else if (patched && method === 'GET' && path.endsWith(`/deals/${EXT}`)) { arrival.on = null; fake.changeDealOutside(EXT, { hs_next_step: '割り込んだ値' }) }
+    }
+    const r = await services.pluginOperations.run({ companyId: CO, userId: 'op-member', role: 'member' }, { kind: 'human' }, 'sample-sales', id, 'update_deal', update(id, { next_step: '割り込まれた' }))
+    arrival.on = null
+    expect(r).toMatchObject({ ok: false, body: { reason: 'other-value-observed', error: 'HubSpot 側で先に変わっていました。最新の値を見てからもう一度お試しください' }, effect: { state: 'unknown', ref: { kind: 'plugin-operation' } } })
+    // Still unknown, and in the way of the next write until it can no longer arrive.
+    const left = r.ok ? '' : String((r.body.operation as Json).id)
+    expect([stateOf(left), holds(left)]).toEqual([{ state: 'sent-unknown', reason: 'other-value-observed' }, true])
+    ageOut(left)
+    expect((await person('op-member', 'POST', `/operations/${left}/reconcile`)).body.data.operation).toMatchObject({ state: 'sent-unknown' })
+    expect(holds(left)).toBe(false)
+  })
+
+  it('ACB が持つ内容より古い読み取りでは、書かない・片づけない', async () => {
+    await refresh()
+    const link = db.prepare("SELECT external_updated_at AS at FROM plugin_external_links WHERE company_id = ? AND external_id = ?").get(CO, EXT) as Json
+    const newer = (at: string) => db.prepare('UPDATE plugin_external_links SET external_updated_at = ? WHERE company_id = ? AND external_id = ?').run(at, CO, EXT)
+    const n = patches()
+    try {
+      newer(new Date(Date.parse(link.at) + 60_000).toISOString())
+      expect(await write('古い読み取りから')).toMatchObject({ status: 503, body: { code: 'OUTSIDE_UNAVAILABLE' } })
+    } finally { newer(link.at) }
+    expect(patches()).toBe(n)
+  })
+
+  it('書いた後の読み直しに失敗しても、それより前に読んだ取り込みで戻らない', async () => {
+    await refresh()
+    arrival.answered = (method, path) => {
+      if (method !== 'POST' || !path.endsWith('/deals/search')) return
+      arrival.answered = null
+      arrival.on = m => { if (m === 'PATCH') arrival.on = (m2, p2) => { if (m2 === 'GET' && p2.endsWith(`/deals/${EXT}`)) { arrival.on = null; fake.faults.failNext(4) } } }
+      return write('読み直せなかった')
+    }
+    await services.pluginImport.run(owner, 'sample-sales')
+    fake.faults.reset()
+    expect([arrival.answered, arrival.on]).toEqual([null, null])
+    expect([acbNext(), outsideNext()]).toEqual(['読み直せなかった', '読み直せなかった'])
+  })
+
+  it('作ったものの取り消しも、それへの届いたか分からない書き込みが残る間は送らない', async () => {
+    const deal = '1000000004' // used by no other test: it is archived here
+    const repo = (await import('../../src/adapters/sqlite/company-data')).sqliteCompanyData(db).forCompany(CO).plugins
+    const base = repo.operation(await lostWrite('取り消しの前'))!
+    ageOut(base.id)
+    const on = { ...base, externalId: deal, recordId: recordOf(deal), createdAt: ts() }
+    repo.insertOperation({ ...on, id: 'op-made', operation: 'create_deal', state: 'applied', written: '{}', previous: '{}', reason: null })
+    const outsideNow = fake.deal(deal)!.properties.hs_next_step ?? ''
+    expect(repo.insertOpenOperation({ ...on, id: 'op-on-made', previous: JSON.stringify({ hs_next_step: outsideNow }) })).toBe(true)
+    const archives = () => fake.requests.filter(q => q.method === 'DELETE').length
+    const n = archives()
+    const undo = () => call({ user: 'op-owner', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/operations/op-made/undo` })
+    expect(await undo()).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect(archives()).toBe(n)
+    ageOut('op-on-made')
+    expect((await undo()).body.data.operation).toMatchObject({ kind: 'undo', state: 'applied' })
+    expect(archives()).toBe(n + 1)
+  })
+
+  it('終わっていない書き込みは、同じ相手に1つしか控えに入らない（DB の決まり）', async () => {
+    const lost = await lostWrite('1つだけ')
+    const repo = (await import('../../src/adapters/sqlite/company-data')).sqliteCompanyData(db).forCompany(CO).plugins
+    const row = { ...repo.operation(lost)!, state: 'pending' as const }
+    expect(repo.insertOpenOperation({ ...row, id: 'op-second' })).toBe(false)
+    expect(repo.operation('op-second')).toBeNull()
+    expect(repo.insertOpenOperation({ ...row, id: 'op-elsewhere', externalId: '1000000099' })).toBe(true)
+    // Settled by an older server, which leaves the column as it is: no longer in the way.
+    db.prepare("UPDATE plugin_operations SET state = 'observed' WHERE company_id = ? AND id = 'op-elsewhere'").run(CO)
+    expect(repo.openOperation(row.connectionId, row.object, '1000000099')).toBeNull()
+    expect(repo.insertOpenOperation({ ...row, id: 'op-after', externalId: '1000000099' })).toBe(true)
+    ageOut(lost)
+  })
+
+  it('外が頼んだ値でも前の値でもない時も「分からない」のまま次を送らない。後から届いても上書きされず、届く見込みがなくなってから次はその値から始まる', async () => {
+    const lost = await lostWrite('遅れて届くかもしれない')
+    fake.changeDealOutside(EXT, { hs_next_step: 'ほかの人が外で書いた' })
+    const n = patches()
+    expect(await write('その後の書き込み')).toMatchObject({ status: 409, body: { code: 'WRITE_UNSETTLED' } })
+    expect([stateOf(lost), holds(lost), patches()]).toEqual([{ state: 'sent-unknown', reason: 'other-value-observed' }, true, n])
+    // The lost write arrives late, over the other value: the later write was never sent, so nothing newer is lost.
+    fake.changeDealOutside(EXT, { hs_next_step: '遅れて届くかもしれない' })
+    expect(await write('その後の書き込み')).toMatchObject({ status: 409 })
+    expect([stateOf(lost).state, patches(), outsideNext()]).toEqual(['observed', n, '遅れて届くかもしれない'])
+    // Another unknown one, the outside changed by someone else, past the time it could still arrive: the next goes from there.
+    const other = await lostWrite('届かなかった')
+    fake.changeDealOutside(EXT, { hs_next_step: 'ほかの人が外で書いた' })
+    ageOut(other)
+    const m = patches()
+    expect(await write('その値から')).toMatchObject({ status: 409, body: { code: 'VERSION_CONFLICT' } })
+    expect([acbNext(), patches()]).toEqual(['ほかの人が外で書いた', m])
+    const next = (await write('その値から')).body.data.operation
+    expect(next).toMatchObject({ state: 'applied', changes: [{ field: 'next_step', before: 'ほかの人が外で書いた', after: 'その値から' }] })
+    expect([stateOf(other), holds(other), patches()]).toEqual([{ state: 'sent-unknown', reason: 'other-value-observed' }, false, m + 1])
+  })
+
+  it('届いたか分からない書き込みが後から届いていたら、次の書き込みの前に読んで写す', async () => {
+    const lost = await lostWrite('遅れて届く')
+    fake.changeDealOutside(EXT, { hs_next_step: '遅れて届く' })
+    const n = patches()
+    expect(await write('その次')).toMatchObject({ status: 409, body: { code: 'VERSION_CONFLICT' } })
+    expect([acbNext(), patches(), stateOf(lost).state]).toEqual(['遅れて届く', n, 'observed'])
+    // Who changed it stays unknown: an outside change, not the member's.
+    expect(services.recordEngine.history(owner, recordOf(EXT)).value.entries.at(-1)).toMatchObject({ actorKind: 'external' })
+    expect((await write('その次')).body.data.operation).toMatchObject({ state: 'applied' })
   })
 })
 
@@ -374,6 +691,9 @@ describe('a lost answer', () => {
     expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '電話' })))
       .toMatchObject({ status: 409, body: { code: 'PLUGIN_NOT_ACTIVE', problem: 'connector-stopped' } })
     expect((await services.plugins.setEnabled(owner, 'sample-hub', { enabled: true })).ok).toBe(true)
+    // It arrives after all, and looking again settles it (an unsettled write would hold up the next tests' writes).
+    fake.changeDealOutside('1000000002', { hs_next_step: '電話' })
+    expect((await person('op-member', 'POST', `/operations/${r.body.data.operation.id}/reconcile`)).body.data.operation).toMatchObject({ state: 'observed' })
   })
 })
 
@@ -422,6 +742,38 @@ describe('every stop acts on the next call', () => {
 
     expect(patches()).toBe(n)
     expect((await attempt()).body.data.operation.state).toBe('applied')
+  })
+
+  it('社員1人の停止・外へ届く種類の停止も、その人の AI のプラグイン操作を止める。人の操作とほかの人の AI は止めない（F3）', async () => {
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    const asAi = () => {
+      const id = recordOf('1000000002')
+      return services.pluginOperations.run(member, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', update(id, { next_step: `AI ${Math.random()}` }))
+    }
+    const releaseAll = () => { for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id) }
+    const n = patches()
+    for (const scope of [{ userId: 'op-member' }, { userId: 'op-member', tool: 'mcp-external' }, { userId: 'op-member', tool: 'web' }, { tool: 'web' }]) {
+      services.agentStops.stop(owner, { ...scope })
+      try {
+        expect(await asAi(), JSON.stringify(scope)).toMatchObject({ ok: false, body: { code: 'ACB_STOPPED', error: '管理者が AI の動きを止めています。再開されるまで使えません。' } })
+        expect(patches()).toBe(n)
+      } finally { releaseAll() }
+    }
+    // A kind stop leaves the AI's record token alone; the operation itself refuses (nothing reaches the outside system).
+    const token = await tokenFor('op-member')
+    services.agentStops.stop(owner, { userId: 'op-member', tool: 'mcp-external' })
+    try {
+      const id = recordOf('1000000002')
+      expect(await ai(token, 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: 'x' }))).toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
+      expect(patches()).toBe(n)
+      // The person still works, and so does another member's AI.
+      expect((await attempt()).body.data.operation.state).toBe('applied')
+    } finally { releaseAll() }
+    services.agentStops.stop(owner, { userId: 'op-other' })
+    try { expect(await asAi()).toMatchObject({ ok: true }) } finally { releaseAll() }
+    // A stop of commands or file writes does not reach the outside system's operations.
+    services.agentStops.stop(owner, { userId: 'op-member', tool: 'command' })
+    try { expect(await asAi()).toMatchObject({ ok: true }) } finally { releaseAll() }
   })
 })
 
@@ -478,6 +830,10 @@ describe('creates (milestone 4): log_meeting on a deal', () => {
     // The deal's ledger notes it (no field changes), with the receipt naming the meeting.
     const entry = services.recordEngine.history({ companyId: CO, userId: 'op-member', role: 'member' }, id).value.entries.at(-1)
     expect(entry).toMatchObject({ action: 'sample-sales.log_meeting', actorKind: 'ai', changes: [], receipt: { kind: 'written', object: 'meeting', externalId: made[0].id, operationId: op.id } })
+    // The generic undo takes nothing back, though the entry changed no field: the meeting is there.
+    expect(await call({ user: 'op-member', method: 'POST', path: `/api/companies/${CO}/records/item/${id}/undo`, body: { version: entry.version, expectedVersion: entry.version } }))
+      .toMatchObject({ status: 409, body: { code: 'NOT_UNDOABLE' } })
+    expect([versionOf(id), fake.meeting(made[0].id)!.archived]).toEqual([entry.version, false])
     // The AI cannot archive it; its owner can — only that meeting.
     expect((await ai(token, 'POST', `/operations/${op.id}/undo`)).status).toBe(404)
     const back = await person('op-member', 'POST', `/operations/${op.id}/undo`)
@@ -565,6 +921,30 @@ describe('creates (milestone 4): log_meeting on a deal', () => {
 })
 
 describe('creates (milestone 4): create_deal only through an approval', () => {
+  it('a field its type says is not given at creation is neither offered to the AI nor taken, whoever asks', async () => {
+    // The running plugin's own type, marked for this test alone.
+    const running = await services.plugins.active(CO, 'sample-sales')
+    expect(running.ok, JSON.stringify(running)).toBe(true)
+    const stage = running.plugin.types.deal.fields.stage
+    stage.onCreate = 'refuse'
+    try {
+      const token = await tokenFor('op-member')
+      const tools = await call({ token, method: 'GET', path: '/api/records-ai/plugins' })
+      const of = (name: string) => tools.body.data.plugins[0].operations.find((o: Json) => o.name === name).fields.map((f: Json) => f.name)
+      expect(of('create_deal')).not.toContain('stage')
+      expect(of('create_deal')).toContain('next_step')
+      expect(of('update_deal')).toContain('stage')
+      const approvals = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval'").get(CO) as Json).n
+      const before = approvals()
+      for (const ask of [(b: Json) => person('op-member', 'POST', '/create/create_deal', b), (b: Json) => ai(token, 'POST', '/create/create_deal', b)]) {
+        for (const stage of ['proposal', null]) expect(await ask({ title: '例示の取引', fields: { stage } })).toMatchObject({ status: 400, body: { code: 'FIELD_NOT_ON_CREATE' } })
+      }
+      expect(approvals()).toBe(before)
+      const straight = await services.pluginOperations.createRecord({ companyId: CO, userId: 'op-member', role: 'member' }, { kind: 'human' }, 'sample-sales', 'create_deal', { title: '例示の取引', fields: { stage: 'proposal' } })
+      expect(straight).toMatchObject({ ok: false, body: { code: 'FIELD_NOT_ON_CREATE' } })
+    } finally { delete stage.onCreate }
+  })
+
   const dealPosts = () => fake.requests.filter(r => r.method === 'POST' && /\/deals$/.test(r.path)).length
   const NEW_DEAL = { title: 'AI 研修（例示製作所）', fields: { stage: 'proposal', amount: 1200000 } }
 
@@ -588,6 +968,54 @@ describe('creates (milestone 4): create_deal only through an approval', () => {
       expect(await services.pluginOperations.createRecord({ companyId: CO, userId: 'op-member', role: 'member' }, { kind: 'human' }, 'sample-sales', 'create_deal', NEW_DEAL))
         .toMatchObject({ ok: false, body: { code: 'APPROVAL_REQUIRED' } })
     } finally { spy.mockRestore() }
+    expect(dealPosts()).toBe(n)
+  })
+
+  it('the type\'s create_who holds an operation that makes its record too (type-create.ts)', async () => {
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+      const r = await (real as Json)(...args)
+      if (!r.ok) return r
+      return { ok: true, plugin: { ...r.plugin, types: { ...r.plugin.types, deal: { ...r.plugin.types.deal, createWho: ['admin'] } } } }
+    })
+    const n = dealPosts()
+    try {
+      expect(await services.pluginOperations.createRecord({ companyId: CO, userId: 'op-member', role: 'member' }, { kind: 'human' }, 'sample-sales', 'create_deal', NEW_DEAL))
+        .toMatchObject({ ok: false, body: { code: 'CREATE_NOT_ALLOWED' } })
+    } finally { spy.mockRestore() }
+    expect(dealPosts()).toBe(n)
+  })
+
+  it('the type\'s create_who is asked again when the request is approved, and right before the create is sent', async () => {
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    const role = (r: string) => db.prepare("UPDATE memberships SET role = ? WHERE company_id = ? AND user_id = 'op-member'").run(r, CO)
+    const real = services.plugins.active.bind(services.plugins)
+    let createWho: string[] | null = null
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+      const r = await (real as Json)(...args)
+      if (!r.ok || createWho === null) return r
+      return { ok: true, plugin: { ...r.plugin, types: { ...r.plugin.types, deal: { ...r.plugin.types.deal, createWho } } } }
+    })
+    const n = dealPosts()
+    try {
+      // Asked for while anyone could make a deal; the type says admins only by the time it is approved.
+      const asked = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', { ...NEW_DEAL, title: '作れる人が変わった案件' })
+      expect(asked.ok, JSON.stringify(asked)).toBe(true)
+      createWho = ['admin']
+      expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, asked.value.payload, '確認した'))
+        .toMatchObject({ ok: false, body: { code: 'NOT_ALLOWED' } })
+      // An admin when it is approved, no longer one when it would leave: nothing is sent.
+      role('admin')
+      const again = await services.pluginOperations.prepareApproval({ ...member, role: 'admin' }, { kind: 'human' }, 'sample-sales', null, 'create_deal', { ...NEW_DEAL, title: '送る前に外れた案件' })
+      expect(again.ok, JSON.stringify(again)).toBe(true)
+      arrival.on = () => { arrival.on = null; role('member') }
+      const sent = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, again.value.payload, '確認した')
+      expect(sent).toMatchObject({ ok: false, body: { code: 'WRITE_FAILED', reason: 'not-allowed', operation: { state: 'failed' } } })
+    } finally {
+      arrival.on = null
+      role('member')
+      spy.mockRestore()
+    }
     expect(dealPosts()).toBe(n)
   })
 
@@ -653,6 +1081,30 @@ describe('creates (milestone 4): create_deal only through an approval', () => {
       db.prepare("UPDATE memberships SET role = 'owner' WHERE company_id = ? AND user_id = 'op-owner'").run(CO)
     }
     expect(await services.pluginOperations.reconcile(owner, 'sample-sales', opId)).toMatchObject({ ok: true })
+  })
+
+  it('対応表を通しても、端数のある金額は外へ送れない：承認済みの作成でも、送る直前の確かめで何も送らない', async () => {
+    const member = { companyId: CO, userId: 'op-member', role: 'member' }
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', NEW_DEAL)
+    expect(prepared.ok).toBe(true)
+    // A request kept from before (or made by any other way): its stored outside amount is a fraction.
+    const payload = { ...prepared.value.payload, create: { ...prepared.value.payload.create, properties: { ...prepared.value.payload.create.properties, amount: '1200000.5' } } }
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+      const r = await (real as Json)(...args)
+      if (!r.ok) return r
+      const t = r.plugin.manifest.objects.deal.recordType
+      const deal = r.plugin.types[t]
+      return { ok: true, plugin: { ...r.plugin, types: { ...r.plugin.types, [t]: { ...deal, fields: { ...deal.fields, amount: { ...deal.fields.amount, money: true } } } } } }
+    })
+    const n = dealPosts()
+    try {
+      const sent = await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, payload, '確認した')
+      const row = sent.ok ? sent.value : sent.body.operation
+      expect(row).toMatchObject({ state: 'failed' })
+      expect(db.prepare('SELECT reason FROM plugin_operations WHERE company_id = ? AND id = ?').get(CO, row.id)).toEqual({ reason: 'not-whole-yen' })
+    } finally { spy.mockRestore() }
+    expect(dealPosts()).toBe(n)
   })
 
   it('executeApproved refuses without a reason, and when the requester is no longer a member', async () => {
@@ -743,6 +1195,215 @@ describe('stage by approval (milestone 4): the approval seam for updates', () =>
   })
 })
 
+describe('a write outside that breaks a rule of the record\'s type (shared/core/type-rules.ts): nothing is sent', () => {
+  const member = { companyId: CO, userId: 'op-member', role: 'member' }
+  const NEEDS = 'need: { next_step: 日程を決める }, say: 次の一歩を決めてください'
+  const RULE = { confidence: `{ when: { confidence: a }, ${NEEDS} }`, stage: `{ when: { stage: final }, ${NEEDS} }` }
+  const stored = () => (db.prepare("SELECT definition FROM record_types WHERE company_id = ? AND name = 'deal' AND version = 2").get(CO) as Json).definition as string
+  const store = (definition: string) => db.prepare("UPDATE record_types SET definition = ? WHERE company_id = ? AND name = 'deal' AND version = 2").run(definition, CO)
+  let plain = ''
+  /** The deal type in force, as the plugin would have brought it with this rule. */
+  function rule(one: string) {
+    const text = readFileSync(join(PLUGIN_FIXTURES, 'sample-sales/types/deal.md'), 'utf8').replace('states: [open', `rules:\n  first: ${one}\nstates: [open`)
+    const r = parseTypeFile('deal', text, { rules: true })
+    if (!r.ok) throw new Error(r.errors.join())
+    store(JSON.stringify(r.definition))
+  }
+  const sent = () => fake.requests.filter(r => r.method === 'PATCH' || r.method === 'POST' && r.path.endsWith('/deals')).length
+  const unmet = (here: boolean) => ({ code: 'RULE_NOT_MET', unmet: [{ rule: 'first', missing: [{ field: 'next_step', here }] }] })
+  let id = ''
+
+  beforeAll(async () => {
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
+    plain = stored()
+    id = recordOf('1000000010')
+    fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る', dealstage: 'presentationscheduled' })
+  })
+  beforeEach(async () => {
+    store(plain)
+    await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+  })
+  afterAll(() => { store(plain); fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' }) })
+
+  it('an update, a person\'s and the AI\'s: refused with what the same call may carry; given it, it goes', async () => {
+    rule(RULE.confidence)
+    const n = sent()
+    expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))).toMatchObject({ status: 409, body: unmet(true) })
+    expect(await ai(await tokenFor('op-member'), 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))).toMatchObject({ status: 409, body: unmet(true) })
+    expect(sent()).toBe(n)
+    expect((await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a', next_step: '日程を決める' }))).status).toBe(200)
+    expect(sent()).toBe(n + 1)
+  })
+
+  it('writing back the previous value, when what stands on it would no longer meet the rule', async () => {
+    fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' })
+    await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+    rule(RULE.confidence)
+    const first = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { next_step: '日程を決める' }))
+    expect((await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))).status).toBe(200)
+    const n = sent()
+    expect(await person('op-member', 'POST', `/operations/${first.body.data.operation.id}/undo`)).toMatchObject({ status: 409, body: unmet(false) })
+    expect(sent()).toBe(n)
+  })
+
+  it('the rule put in while the outside is read before the write', async () => {
+    fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' })
+    await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+    const n = sent()
+    arrival.on = method => { if (method === 'GET') rule(RULE.confidence) }
+    try {
+      expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET' } })
+    } finally { arrival.on = null }
+    expect(sent()).toBe(n)
+  })
+
+  it('a field that reads the same outside property as the one written', async () => {
+    const both = MAPPING.replace('    next_step:', '    purpose:    { from: juchu_kakudo, write: false }\n    next_step:')
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: both, acknowledgeAuto: ACK })).ok).toBe(true)
+    try {
+      await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+      rule(`{ when: { purpose: high }, ${NEEDS} }`)
+      const n = sent()
+      expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET' } })
+      expect(sent()).toBe(n)
+    } finally { expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true) }
+  })
+
+  it('a change that needs an approval: refused before the request is made, and again when it is approved', async () => {
+    const body = () => ({ expectedVersion: versionOf(id), fields: { stage: 'final' } })
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', body())
+    expect(prepared.ok).toBe(true)
+    rule(RULE.stage)
+    const n = sent()
+    expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...body(), note: '見本' })).toMatchObject({ status: 409, body: unmet(true) })
+    expect(await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', body())).toMatchObject({ ok: false, body: unmet(true) })
+    expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確かめた')).toMatchObject({ ok: false, body: unmet(false) })
+    expect(sent()).toBe(n)
+  })
+
+  it('a record made outside through an approval: the same, at the request and at the approval', async () => {
+    const NEW = { title: '見本の新しい案件', fields: { stage: 'final' }, folder: '営業部' }
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', NEW)
+    expect(prepared).toMatchObject({ ok: true })
+    rule(RULE.stage)
+    const n = sent()
+    expect(await person('op-member', 'POST', '/create/create_deal', NEW)).toMatchObject({ status: 409, body: unmet(true) })
+    expect(await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', NEW)).toMatchObject({ ok: false, body: unmet(true) })
+    expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確かめた')).toMatchObject({ ok: false, body: unmet(false) })
+    expect(sent()).toBe(n)
+  })
+
+  it('the record changed while the write waited to leave: asked once more, nothing sent, an approved request stays', async () => {
+    fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' })
+    await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+    const own = (value: string | null) => db.prepare("UPDATE record_state SET fields = json_set(fields, '$.purpose', ?) WHERE company_id = ? AND record_id = ?").run(value, CO, id)
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { stage: 'final' } })
+    expect(prepared.ok).toBe(true)
+    // Someone empties the field ACB alone holds once the write is recorded, before it leaves.
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+      if (db.prepare("SELECT 1 FROM plugin_operations WHERE company_id = ? AND record_id = ? AND state = 'pending'").get(CO, id)) own(null)
+      return (real as Json)(...args)
+    })
+    const n = sent()
+    try {
+      own('研修')
+      rule('{ when: { confidence: a }, need: { purpose: { filled: true } }, say: 目的を入れてください }')
+      expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET', unmet: [{ missing: [{ field: 'purpose', here: false }] }] } })
+      own('研修')
+      rule('{ when: { stage: final }, need: { purpose: { filled: true } }, say: 目的を入れてください }')
+      expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確かめた')).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+    } finally { spy.mockRestore() }
+    expect(sent()).toBe(n)
+  })
+
+  it('a value the record would not keep does not count as given', async () => {
+    rule('{ when: { confidence: a }, need: { purpose: { filled: true }, next_step: { filled: true } }, say: 見本 }')
+    const n = sent()
+    db.prepare("UPDATE record_state SET fields = json_set(fields, '$.purpose', '研修', '$.next_step', null) WHERE company_id = ? AND record_id = ?").run(CO, id)
+    fake.changeDealOutside('1000000010', { hs_next_step: '' })
+    expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a', next_step: 'あ'.repeat(501) }))).toMatchObject({ status: 409, body: unmet(true) })
+    expect(sent()).toBe(n)
+  })
+
+  it('writing back a previous value ACB cannot read is not taken for the value it replaces', async () => {
+    // The mapping no longer lists 「medium」.
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING.replace('medium: b, ', ''), acknowledgeAuto: ACK })).ok).toBe(true)
+    try {
+      fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '日程を決める' })
+      await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+      const w = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))
+      expect(w.status).toBe(200)
+      rule('{ when: { next_step: 日程を決める }, need: { confidence: a }, say: 見本 }')
+      const n = sent()
+      expect(await person('op-member', 'POST', `/operations/${w.body.data.operation.id}/undo`)).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET' } })
+      expect(sent()).toBe(n)
+    } finally { expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true) }
+  })
+
+  it('two fields reading one outside property: the record as written and as read back must both meet the rule', async () => {
+    const both = MAPPING.replace('    next_step:', '    purpose:    { from: juchu_kakudo, write: false }\n    next_step:')
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: both, acknowledgeAuto: ACK })).ok).toBe(true)
+    try {
+      fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' })
+      await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+      // Met once read back (purpose becomes high with it), not by the record as the write leaves it.
+      rule('{ when: { confidence: a }, need: { purpose: high }, say: 見本 }')
+      const n = sent()
+      expect(await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))).toMatchObject({ status: 409, body: { code: 'RULE_NOT_MET' } })
+      expect(sent()).toBe(n)
+    } finally { expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true) }
+  })
+
+  it('an approval asked for while the outside already holds what is missing brings it in first', async () => {
+    fake.changeDealOutside('1000000010', { juchu_kakudo: 'medium', hs_next_step: '見積もりを送る' })
+    await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})
+    rule(RULE.stage)
+    fake.changeDealOutside('1000000010', { hs_next_step: '日程を決める' })
+    const ask = () => services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { stage: 'final' } })
+    expect(await ask()).toMatchObject({ ok: false, body: { code: 'VERSION_CONFLICT' } })
+    expect(await ask()).toMatchObject({ ok: true })
+  })
+
+  it('a record made outside: a rule put in while it waited to leave stops it, and the request stays', async () => {
+    const NEW = { title: '見本のあとから止まる案件', fields: { stage: 'final' }, folder: '営業部' }
+    const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', NEW)
+    expect(prepared).toMatchObject({ ok: true })
+    const real = services.plugins.active.bind(services.plugins)
+    const spy = vi.spyOn(services.plugins, 'active').mockImplementation(async (...args: Json[]) => {
+      if (db.prepare("SELECT 1 FROM plugin_operations WHERE company_id = ? AND operation = 'create_deal' AND state = 'pending'").get(CO)) rule(RULE.stage)
+      return (real as Json)(...args)
+    })
+    const n = sent()
+    try {
+      expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確かめた')).toMatchObject({ ok: false, body: unmet(false) })
+    } finally { spy.mockRestore() }
+    expect(sent()).toBe(n)
+  })
+
+  it('what is changed outside is still brought in', async () => {
+    rule(RULE.confidence)
+    fake.changeDealOutside('1000000010', { juchu_kakudo: 'high', hs_next_step: '見積もりを送る' })
+    expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
+    expect(JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).fields)).toMatchObject({ confidence: 'a' })
+  })
+
+  it('a create is asked the rules of all it writes, the value ACB adds to find it again too', async () => {
+    const saved = await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING.replace('    assignee:', '    purpose:    { from: acb_operation_id, write: false }\n    assignee:'), acknowledgeAuto: ACK })
+    expect(saved.ok, JSON.stringify(saved)).toBe(true)
+    try {
+      rule(`{ when: { purpose: { ne: なし } }, ${NEEDS} }`)
+      const n = fake.requests.filter(r => r.method === 'POST' && /\/deals$/.test(r.path)).length
+      const prepared = await services.pluginOperations.prepareApproval(member, { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '規則の確かめ（例示商事）', fields: { stage: 'proposal' } })
+      expect(prepared.ok, JSON.stringify(prepared)).toBe(true)
+      expect(await services.pluginOperations.executeApproved(owner, { userId: 'op-member', actorKind: 'human', conversationId: null }, prepared.value.payload, '確かめた')).toMatchObject({ ok: false, body: { code: 'RULE_NOT_MET' } })
+      expect(fake.requests.filter(r => r.method === 'POST' && /\/deals$/.test(r.path)).length).toBe(n)
+    } finally {
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
+    }
+  })
+})
+
 describe('the stage moves by itself except to or from a closing stage; the assignee is told (owner 2026-11-06)', () => {
   const member = { companyId: CO, userId: 'op-member', role: 'member' }
   const other = { companyId: CO, userId: 'op-other', role: 'member' }
@@ -782,6 +1443,9 @@ describe('the stage moves by itself except to or from a closing stage; the assig
     expect(notice[0]).toMatchObject({ recordId: id, aiChange: { pluginId: 'sample-sales', operationId: r.body.data.operation.id, undone: false } })
     expect(notice[0].text).toContain('段階')
     expect(notice[0].text).toContain('先方が提案からやり直したい')
+    // What it changed and where it wrote, for the inbox's 「1か所直しました（…）」 (by the type's label and the outside's name).
+    expect(notice[0].aiChange.changed).toEqual(['段階'])
+    expect(typeof notice[0].aiChange.place).toBe('string')
     // Not the assignee: nothing, though they read the deal.
     expect(aiChanges(other).some(x => x.recordId === id)).toBe(false)
     // The morning summary lists it until it is 確かめた.
@@ -1080,6 +1744,109 @@ describe('access taken away while the outside system answers (second authorizati
       arrival.on = null
       giveBack()
     }
+  })
+})
+
+describe('the meeting a change rests on (「元の会議」) is kept with the decision', () => {
+  const materialsAt = (id: string) => JSON.parse((db.prepare('SELECT decision FROM record_ledger WHERE company_id = ? AND record_id = ? AND version = ?').get(CO, id, versionOf(id)) as Json).decision).materials
+  // The meeting (as the minutes intake makes it) the member reads; narrowed in a test, put back after each.
+  let meeting = ''
+  let writer: Json
+  const source = () => meeting
+  const narrow = (column: 'personal_owner', value: string | null) => db.prepare(`UPDATE records SET ${column} = ? WHERE company_id = ? AND id = ?`).run(value, CO, source())
+  beforeAll(async () => {
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const { systemClock, randomIds } = await import('../../src/adapters/system')
+    writer = createServiceRecordWriter({
+      companyData: sqliteCompanyData(db), transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
+      isMember: () => true, roleOf: () => 'member', notify: () => {},
+    })
+    const made = writer.create(CO, { type: 'meeting', title: '初回の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee: 'op-member' }, actor: { id: 'op-member', kind: 'human', source: null } })
+    if (!made.ok) throw new Error(JSON.stringify(made))
+    meeting = made.record.id
+  })
+  afterEach(() => { narrow('personal_owner', null) })
+  // Earlier tests leave HubSpot changed outside: bring it in first, so each write here starts from the deal as it is.
+  const fresh = async (externalId: string) => {
+    const id = recordOf(externalId)
+    expect((await person('op-member', 'POST', `/records/${id}/operations/refresh_deal`, {})).status).toBe(200)
+    return id
+  }
+
+  it('a meeting the actor reads: kept at its version now, for the AI and for a person; another kind of record, not', async () => {
+    const id = await fresh('1000000001')
+    const r = await ai(await tokenFor('op-member'), 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '会議を受けて' }), basis: { meetingId: source(), quote: '来週デモ' } })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([{ kind: 'record', id: source(), version: versionOf(source()) }])
+    const p = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '人が会議を受けて' }), basis: { meetingId: source() } })
+    expect(p.status, JSON.stringify(p.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([{ kind: 'record', id: source(), version: versionOf(source()) }])
+    // A deal the member reads is no meeting.
+    const deal = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '別の案件を受けて' }), basis: { meetingId: recordOf('1000000002') } })
+    expect(deal.status, JSON.stringify(deal.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([])
+  })
+
+  it('one the actor cannot read: the change goes through without it', async () => {
+    const id = await fresh('1000000001')
+    narrow('personal_owner', 'op-owner')
+    const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '見えない会議' }), basis: { meetingId: source() } })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([])
+  })
+
+  it('an owner demoted while it is sent: by the access they hold now', async () => {
+    const id = await fresh('1000000001')
+    // A meeting in a place nobody but owners / admins reads.
+    db.prepare(`INSERT INTO scopes (id, company_id, path, kind, created_at) VALUES ('op-s-board', ?, '営業部/役員', 'folder', ?)`).run(CO, ts())
+    db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'op-r-board', 'op-s-board', 'everyone', NULL, 0, 0, ?)`).run(CO, ts())
+    const made = writer.create(CO, { type: 'meeting', title: '役員の打ち合わせ', folder: '営業部/役員', state: 'received', fields: {}, actor: { id: 'op-owner', kind: 'human', source: null } })
+    if (!made.ok) throw new Error(JSON.stringify(made))
+    const board = made.record.id as string
+    const kept = await person('op-owner', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '役員会を受けて' }), basis: { meetingId: board } })
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200)
+    expect(materialsAt(id)).toEqual([{ kind: 'record', id: board, version: versionOf(board) }])
+    arrival.answered = method => { if (method === 'PATCH') { arrival.answered = null; db.prepare("UPDATE memberships SET role = 'member' WHERE company_id = ? AND user_id = 'op-owner'").run(CO) } }
+    try {
+      const before = versionOf(id)
+      // Sent and written all the same (the answer is for whoever reads the deal now: no longer them).
+      await person('op-owner', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '役員会をもう一度受けて' }), basis: { meetingId: board } })
+      expect(versionOf(id)).toBe(before + 1)
+    } finally {
+      arrival.answered = null
+      db.prepare("UPDATE memberships SET role = 'owner' WHERE company_id = ? AND user_id = 'op-owner'").run(CO)
+    }
+    expect(materialsAt(id)).toEqual([])
+  })
+
+  it('it is asked again when the entry is written (after the send): read no longer, or no member any more, by then — not kept', async () => {
+    // Once it has been sent (the answer on its way back), the meeting becomes the owner's alone.
+    const id = await fresh('1000000002')
+    arrival.answered = method => { if (method === 'PATCH') { arrival.answered = null; narrow('personal_owner', 'op-owner') } }
+    try {
+      const r = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '送ったあとに' }), basis: { meetingId: source() } })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect(r.body.data.operation.state).toBe('applied')
+    } finally { arrival.answered = null }
+    expect(materialsAt(id)).toEqual([])
+    narrow('personal_owner', null)
+    // The member is removed from the company while it is sent.
+    const row = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'op-member') as Json
+    arrival.answered = method => { if (method === 'PATCH') { arrival.answered = null; db.prepare('DELETE FROM memberships WHERE id = ?').run(row.id) } }
+    try {
+      const before = versionOf(id)
+      await person('op-member', 'POST', `/records/${id}/operations/update_deal`, { ...update(id, { next_step: '外されたあとに' }), basis: { meetingId: source() } })
+      // Written all the same (it was sent), as its own entry.
+      expect(versionOf(id)).toBe(before + 1)
+    } finally {
+      arrival.answered = null
+      db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(row.id, row.user_id, row.company_id, row.role, row.created_at, row.updated_at)
+    }
+    const last = db.prepare('SELECT action, decision FROM record_ledger WHERE company_id = ? AND record_id = ? ORDER BY version DESC LIMIT 1').get(CO, id) as Json
+    expect(last.action).toBe('sample-sales.update_deal')
+    expect(JSON.parse(last.decision).materials).toEqual([])
   })
 })
 

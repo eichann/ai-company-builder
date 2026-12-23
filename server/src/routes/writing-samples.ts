@@ -1,6 +1,6 @@
 /**
  * 「返事の下書きを、わたしの書き方に合わせる」 (contract shared/types/writing-style.ts; rules in
- * services/writing-samples.ts): a member's own newest sent messages, read now with their own permission and
+ * services/mail/writing-samples.ts): a member's own newest sent messages, read now with their own permission and
  * handed to their PC, which makes and keeps the summary. Nothing is stored; nothing of a message is logged.
  *
  *   GET /me/writing-sources                         the connectors that could hand them, readable or not

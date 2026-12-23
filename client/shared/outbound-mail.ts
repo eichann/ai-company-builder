@@ -1,4 +1,5 @@
 import { appCardKind } from './app-card'
+import { DRAFT_BASIS_LIMITS, REPLY_CONTEXT_KINDS, type DraftBasisView } from '../../shared/core/reply-context'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
 import { ATTACHMENT_LIMITS, RECIPIENT_SOURCE_LABELS, RECIPIENT_SOURCES, RESEND_REASON_MAX, replySubject, resendReasonOf, sanitizeAttachmentName, SHA256_HEX_RE, type RecipientSource } from '../../shared/core/mail'
 import { SOURCE_KINDS }
@@ -184,7 +185,28 @@ export function readMailDraft(data: unknown): OutboundMailView | undefined {
     attachments: readAttachments(d.attachments),
     ...readSchedule(d.schedule),
     ...(typeof d.scheduleOnCalendar === 'boolean' ? { scheduleOnCalendar: d.scheduleOnCalendar } : {}),
+    ...readBasis(d.basis),
   }
+}
+
+/**
+ * What the AI looked up for the draft (「調べたこと」), as the server said it — its author's alone (absent or malformed:
+ * no line on the card; an older server sends none).
+ */
+function readBasis(v: unknown): Pick<OutboundMailView, 'basis'> {
+  if (!v || typeof v !== 'object') return {}
+  const b = v as Record<string, unknown>
+  const lines = (x: unknown): string[] | null => (Array.isArray(x) && x.length <= DRAFT_BASIS_LIMITS.lines && x.every(s => typeof s === 'string' && s.length <= DRAFT_BASIS_LIMITS.lineChars) ? x as string[] : null)
+  const unconfirmed = lines(b.unconfirmed)
+  const leftOut = lines(b.leftOut)
+  if (typeof b.lookedUp !== 'boolean' || !unconfirmed || !leftOut || !Array.isArray(b.sources) || b.sources.length > DRAFT_BASIS_LIMITS.sources) return {}
+  const sources: DraftBasisView['sources'] = []
+  for (const x of b.sources) {
+    const s = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>
+    if (!str(s.id, 80) || typeof s.title !== 'string' || s.title.length > 300 || !(REPLY_CONTEXT_KINDS as readonly unknown[]).includes(s.kind)) return {}
+    sources.push({ id: s.id, kind: s.kind as DraftBasisView['sources'][number]['kind'], title: s.title })
+  }
+  return { basis: { lookedUp: b.lookedUp, sources, unconfirmed, leftOut } }
 }
 
 /** The time a reply settles, as the server said it (absent or malformed: none shown). */

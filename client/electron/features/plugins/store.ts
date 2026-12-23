@@ -24,6 +24,7 @@ import { PLUGIN_PACKAGE_DIR_RE } from '../../../../shared/core/plugin-package-pa
 import type { DistributedPlugin } from '../../../../shared/types/plugins'
 import { pluginPackageName } from '../../../shared/plugin-packages'
 import type { FetchPluginPackage, PackageFile } from './fetch'
+import { safeLog, logErrorKind, logId, type SafeLog } from '../../app-log'
 
 export interface PluginStoreDeps {
   /** `<userData>/plugins`. */
@@ -33,7 +34,7 @@ export interface PluginStoreDeps {
   fetchPackage: FetchPluginPackage
   /** What this company lists and the app keeps changed (a package came, went or was replaced): its screens change (A6). */
   onChanged?: (companyId: string) => void
-  log?: Pick<Console, 'warn' | 'info'>
+  log?: Pick<SafeLog, 'warn' | 'info'>
 }
 
 interface StoreIndex {
@@ -47,7 +48,7 @@ const INDEX_FILE = 'index.json'
 const INCOMING_PREFIX = '.incoming-'
 
 export function createPluginPackageStore(deps: PluginStoreDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   let chain: Promise<void> = Promise.resolve()
 
   const indexPath = () => path.join(deps.dir(), INDEX_FILE)
@@ -107,7 +108,7 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
       if (index.kept[name] === entry.fingerprint && fs.existsSync(path.join(root, name, 'plugin.yaml'))) continue
       const got = await deps.fetchPackage(companyId, entry)
       if (!got.ok) {
-        log.warn(`[plugins] ${name}: not kept (${got.reason})`)
+        log.warn('[plugins] not kept', { plugin: logId(name.replace('@', ':')) })
         // Never keep a folder that no longer matches what the company chose.
         if (index.kept[name] !== undefined && index.kept[name] !== entry.fingerprint) {
           fs.rmSync(path.join(root, name), { recursive: true, force: true })
@@ -118,9 +119,9 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
       try {
         place(name, got.files)
         index.kept[name] = entry.fingerprint
-        log.info(`[plugins] ${name}: kept`)
+        log.info('[plugins] kept', { plugin: logId(name.replace('@', ':')) })
       } catch (error) {
-        log.warn(`[plugins] ${name}: could not be written (${error instanceof Error ? error.message : 'unknown'})`)
+        log.warn('[plugins] could not be written', { plugin: logId(name.replace('@', ':')), error: logErrorKind(error) })
       }
     }
 
@@ -130,7 +131,7 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
       if (wanted.has(name)) continue
       fs.rmSync(path.join(root, name), { recursive: true, force: true })
       delete index.kept[name]
-      log.info(`[plugins] ${name}: removed`)
+      log.info('[plugins] removed', { plugin: logId(name.replace('@', ':')) })
     }
     let entries: string[] = []
     try { entries = fs.readdirSync(root) } catch { /* nothing there */ }
@@ -146,7 +147,7 @@ export function createPluginPackageStore(deps: PluginStoreDeps) {
     /** Keep exactly what this company's policy lists (one sync at a time). */
     sync(companyId: string, plugins: DistributedPlugin[]): Promise<void> {
       const next = chain.then(() => run(companyId, plugins)).catch((error: unknown) => {
-        log.warn(`[plugins] ${companyId}: keeping the packages failed (${error instanceof Error ? error.message : 'unknown'})`)
+        log.warn('[plugins] keeping the packages failed', { company: logId(companyId), error: logErrorKind(error) })
       })
       chain = next
       return next

@@ -7,12 +7,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { KEPT_LOGIN_FOLDER_RE } from './kept-logins'
+import { safeLog, logErrorKind, type SafeLog } from '../../app-log'
 
 /** The folder names browser sessions get on disk (Electron names a `persist:<name>` partition's folder `<name>`). */
 export const BROWSER_PARTITION_FOLDER_RE = /^acb-browser-/i
 
 /** Removes every browser session folder under <userData>/Partitions but kept logins; returns how many. Never follows a link. */
-export function removeLeftoverBrowserPartitions(userDataDir: string, log: Pick<Console, 'warn'> = console): number {
+export function removeLeftoverBrowserPartitions(userDataDir: string, log: Pick<SafeLog, 'warn'> = safeLog): number {
   const dir = path.join(userDataDir, 'Partitions')
   let names: string[]
   // A link in place of the folder is never followed (the kept logins' check removes it before any is kept).
@@ -27,7 +28,7 @@ export function removeLeftoverBrowserPartitions(userDataDir: string, log: Pick<C
       fs.rmSync(target, { recursive: true, force: true })
       removed++
     } catch (error) {
-      log.warn(`[browser] a stored browser session could not be removed (${error instanceof Error ? error.message : 'unknown'})`)
+      log.warn('[browser] a stored browser session could not be removed', { error: logErrorKind(error) })
     }
   }
   return removed

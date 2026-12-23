@@ -55,9 +55,10 @@ import type { QueuedOutsideWork } from './ai-turn-steps/outside-work'
 import type { WorkSwitch, WorkSwitchesResult } from './work-switches'
 import type { RecordSwitch, RecordSwitchesResult, RecordSwitchValue } from './record-switches'
 import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
-import type { InviteSet, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
+import type { InviteSet, MeetingFindingsPressKind, MeetingFindingsResult, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
+import type { WorkAct, WorkCreateResult, WorkStartResult, WorkWithdrawResult } from './work-proposals'
 import type { NoticesActionResult, NoticesState } from './notifications-app'
 import type { NudgeOutcome } from './nudge-proposals'
 import type { FindHomeResult, FindResult, MakePrivatePlanResult, RecordCardResult, RecordListResult } from './record-views'
@@ -83,6 +84,7 @@ import type { ReplyPageConsultation, ReplyPageSaveResult } from './reply-pages'
 import type { GoogleRelayResult, GoogleRelayService } from './google'
 import type { DriveOverwriteDecisionResult, DriveTrustedFoldersResult, DriveUntrustResult } from './drive-overwrite'
 import type { SlackConnectResult, SlackFeature, SlackStatusResult } from './slack'
+import type { CloudRunnerConnectResult, CloudRunnerDisconnectResult, CloudRunnerStatusResult } from './cloud-runner'
 import type { RecordThreadResult } from './threads'
 import type { PluginBridgeAnswer } from './plugin-bridge-ops'
 import type { PluginPackageRef } from './plugin-bridge'
@@ -107,12 +109,15 @@ import type { BrowserActionResult, BrowserSitesResult } from './browser-operatio
 import type { BrowserConfirmResult, BrowserPlanActAnswer, BrowserPlanGetResult, BrowserPlanListResult, BrowserPlanRunAnswer } from './browser-plans'
 import type { BrowserInspectionGetResult } from './browser-inspection'
 import type { BrowserWriteGetResult } from './browser-line-writes'
-import type { BrowserPcResult } from './browser-device'
+import type { BrowserWaitingListResult } from './browser-waiting-cards'
+import type { BrowserAskResult, BrowserPcResult, BrowserSiteReadinessView } from './browser-device'
 import type { BrowserRecordingEdit, BrowserRecordingResult } from './browser-recorder'
+import type { CompanySkillPressResult, CompanySkillState } from './browser-show/company-skill-card'
 import type { SkillShelfMark, SkillShelfRequestInfo, SkillShelfRestoreResult, SkillShelfSendResult } from './skill-shelf'
 import type { SkillAskResult, SkillAskState, SkillPlaceResult } from './skill-asks'
 import type { PluginStepButton, PluginStepContinuation, PluginStepContinueResult, PluginStepStartResult, QueuedPluginStep } from './ai-turn-steps/plugin'
 import type { StepDeliverablesView } from './step-deliverables'
+import type { ParagraphRewriteOutcome } from './paragraph-proposals'
 // lane C ▲
 
 // ---------------------------------------------------------------------------
@@ -656,11 +661,13 @@ export interface IpcInvokeChannels {
   'absences:get': { args: [companyId: string]; result: AbsencesResult }
   'absences:add': { args: [companyId: string, input: AbsenceAddInput]; result: AbsenceAddResult }
   'absences:remove': { args: [companyId: string, absenceId: string]; result: AbsenceRemoveResult }
-  // Settings → 「定期の仕事」: the scheduled jobs the member is responsible for, with their session (jobs.md).
+  // Settings → 「自動の仕事」: the scheduled jobs the member is responsible for, with their session (jobs.md).
   /** The member's jobs: what waits for their 「受け取る」 and whether they run it. */
   'jobs:mine': { args: [companyId: string]; result: MyJobsResult }
   /** The member's scheduled jobs' occurrences this app can run now (B PR 5a-2, jobs.md); main remembers them for the claim. Main window only. */
   'aiTurns:jobTurns': { args: [companyId: string]; result: QueuedJobTurn[] }
+  'aiTurns:jobContinuable': { args: [companyId: string]; result: Array<{ jobId: string; occurrenceId: string }> }
+  'aiTurns:jobHandOver': { args: [companyId: string, occurrenceId: string]; result: { ok: true } | { ok: false; reason: string } }
   'aiTurns:outsideWorkTurns': { args: [companyId: string]; result: QueuedOutsideWork[] }
   /** Accept the version shown (its fingerprint: the server refuses another). */
   'jobs:accept': { args: [companyId: string, jobId: string, version: number, fingerprint: string]; result: JobActionResult }
@@ -677,9 +684,9 @@ export interface IpcInvokeChannels {
   /** 「もう一度」 on one of them (the server decides). */
   'jobs:retryOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string]; result: JobActionResult }
   /** 「後始末」: whether its run's outside operation was made (never starts it again). */
-  'jobs:reconcileOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean]; result: JobActionResult }
+  'jobs:reconcileOccurrence': { args: [companyId: string, jobId: string, occurrenceId: string, key: string, done: boolean, seen?: string]; result: JobActionResult }
   'jobs:feedback': { args: [companyId: string, occurrenceId: string, kind: string]; result: JobFeedbackResult }
-  // Member proposals (jobs.md "Member proposals" "The app (PR C)"): the chat card and 「定期の仕事」, with the member's session only.
+  // Member proposals (jobs.md "Member proposals" "The app (PR C)"): the chat card and 「自動の仕事」, with the member's session only.
   /** The candidate the card shows (and its proposal once submitted); null: gone or withheld. */
   'jobProposals:candidate': { args: [companyId: string, candidateId: string]; result: JobCandidateResult }
   /** 「これで管理者に出す」: the member's own press, with the candidate and the fingerprint shown. No AI path reaches it. */
@@ -695,7 +702,16 @@ export interface IpcInvokeChannels {
   'jobProposals:setWatchSkills': { args: [companyId: string]; result: SetWatchSkillsResult }
   /** 「見張りを足す」: a set watch's candidate from the member's choices (the server builds the rest), shown before 「管理者に出す」. */
   'jobProposals:createSetWatch': { args: [companyId: string, choice: SetWatchChoice]; result: SetWatchCandidateResult }
-  // 「AI から定期の仕事を提案してもらう」 (jobs.md "Asking after repeats (PR D)"): this PC's own setting per member and company.
+  // 「任せた仕事」 (shared/core/works.ts): the 「任せる案」 card's ［任せる］, the member's own press with their session only.
+  /** What the card may offer now, and the work it already made (`GET /me/work-start`). */
+  'works:start': { args: [companyId: string, kind: string, ref: string]; result: WorkStartResult }
+  /** ［やめる］ after a press whose answer never came: the work it made, or the server's word that there is none. */
+  'works:withdraw': { args: [companyId: string, input: unknown]; result: WorkWithdrawResult }
+  /** ［止める］ / ［クラウドで始める］ on the work the card made: the member's own press. */
+  'works:act': { args: [companyId: string, workId: string, act: WorkAct, version: number]; result: WorkCreateResult }
+  /** Makes the one 任せた仕事 from the card as shown and the place chosen (`POST /me/works`, handed over at once). */
+  'works:create': { args: [companyId: string, input: unknown]; result: WorkCreateResult }
+  // 「AI から自動の仕事を提案してもらう」 (jobs.md "Asking after repeats (PR D)"): this PC's own setting per member and company.
   /** Whether the AI may ask once, after the same Skill was used on 3 days, to make it a time job. */
   'jobRepeatAsks:get': { args: [companyId: string]; result: JobRepeatAskSetting }
   /** Turn it on / off (off: nothing is counted or asked). */
@@ -756,7 +772,7 @@ export interface IpcInvokeChannels {
   'tasks:suggestTags': { args: [companyId: string, title: string, tagsInUse: string[]]; result: TagSuggestions }
   'tasks:retryRun': { args: [companyId: string, runId: string]; result: TaskWriteResult }
   /** What the member found in the outside system about an operation whose result was unknown. */
-  'tasks:reconcile': { args: [companyId: string, runId: string, key: string, done: boolean]; result: TaskWriteResult }
+  'tasks:reconcile': { args: [companyId: string, runId: string, key: string, done: boolean, seen?: string]; result: TaskWriteResult }
   /** 「取り消す」 right after the member's own action: the ledger's undo of that version (the server checks the actor and later changes). */
   /** A link between records set later (a `one` link such as bundle is replaced) or taken off; the server decides. */
   /** 「新しい〇〇にする」: a new 案件・プロジェクト of the department's kind, the member its 責任者 (the server decides). */
@@ -797,6 +813,10 @@ export interface IpcInvokeChannels {
   'minutes:invite': { args: [companyId: string, recordId: string, memberIds: string[], expectedVersion: number, sets?: InviteSet[]]; result: MeetingInviteResult }
   /** What ［招待する］ may offer besides people, and the groups / departments on the list now. */
   'minutes:inviteChoices': { args: [companyId: string, recordId: string]; result: MeetingInviteChoicesResult }
+  /** 「会議で分かったこと」 of a read meeting: what this member is shown (null: nothing). */
+  'minutes:findings': { args: [companyId: string, meetingId: string]; result: MeetingFindingsResult }
+  /** Hiding one or all (`finding`: an id or 'all') from the meeting's people, and putting back what the member hid; answers the list after. */
+  'minutes:pressFindings': { args: [companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string]; result: MeetingFindingsResult }
   // 「AI の番」 run automatically in the main window (ai-turns.md): main claims and settles, never runs the AI.
   'aiTurns:settings': { args: [companyId: string]; result: AutoTurnSettings }
   /** The company's stop policy is confirmed by the server recently: without it no AI turn starts by itself (agent-stop.md). */
@@ -997,6 +1017,13 @@ export interface IpcInvokeChannels {
   'startup:report': { args: [report: StartupRendererReport]; result: void }
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
+  // 「クラウドで動かす」 (client/shared/cloud-runner.ts): the member's own subscription on their cloud runner; the login and the
+  // runner's one-time page stay out of the app (main opens the page in the browser).
+  'cloudRunner:status': { args: [companyId: string]; result: CloudRunnerStatusResult }
+  /** Opens the runner's connect page in the system browser (the URL never comes back). */
+  'cloudRunner:connect': { args: [companyId: string]; result: CloudRunnerConnectResult }
+  /** ［つながりを切る］: the runner removes the member's login (`removed` only once it confirmed). */
+  'cloudRunner:disconnect': { args: [companyId: string]; result: CloudRunnerDisconnectResult }
   // The Slack connection (「Slack で許可」, slack-connector.md): the app holds no token; the sign-in URL stays in main.
   'slack:status': { args: [companyId: string]; result: SlackStatusResult }
   /** Opens Slack's sign-in page in the system browser (the URL never comes back). */
@@ -1107,7 +1134,7 @@ export interface IpcInvokeChannels {
   // lane C ▼
   /** 「ブラウザ操作」: the member's sites now (empty when off, unknown or unreadable; main window only). */
   'browser:sites': { args: [companyId: string]; result: BrowserSitesResult }
-  /** 「開いてログイン」: the site's window, only for a site of the current policy (main window only). */
+  /** 「開いてログインする」: the site's window, only for a site of the current policy (main window only). */
   'browser:open': { args: [companyId: string, host: string]; result: BrowserActionResult }
   /** 「ログインを消す」: the site's window closes and its login is cleared (main window only). */
   'browser:clearLogin': { args: [companyId: string, host: string]; result: BrowserActionResult }
@@ -1130,14 +1157,19 @@ export interface IpcInvokeChannels {
   'browserLines:cancelWrite': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
   /** ［書いてよい］／［書かない］ about a write outside the run's promise (agent-browser.md "The run's promise"; a window showing its consultation). */
   'browserLines:allowWrite': { args: [companyId: string, cardId: string, allow: boolean]; result: BrowserWriteGetResult }
+  'browserLines:pressWrite': { args: [companyId: string, cardId: string, seq: number, pressed: boolean]; result: BrowserWriteGetResult }
+  /** The member's 「ブラウザ操作」 cards that wait for them now (受け箱, a business plugin's screen); the main window only. */
+  'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
   /** ［そのまま進める］／［やめる］ on a stopped card that asks to decide: its fixed answer, kept in main (agent-browser.md "The stopped card's answer"). */
-  'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop']; result: { ok: true } | { ok: false; message: string } }
+  'browserLines:decide': { args: [companyId: string, cardId: string, choice: 'proceed' | 'stop' | 'login' | 'returned']; result: { ok: true } | { ok: false; message: string } }
   /** Settings › 「この PC」: this PC's registration state and the member's usable combinations — never the PC's key (main window only; agent-browser.md "This PC's registration"). */
   'browserDevice:get': { args: [companyId: string]; result: BrowserPcResult }
   /** 「この PC を登録する」: main makes the key (OS keychain) and registers it; answers the new state only. */
   'browserDevice:register': { args: [companyId: string, label: string]; result: BrowserPcResult }
   /** 「取り下げる」 / 「この PC での利用をやめる」. */
   'browserDevice:withdraw': { args: [companyId: string]; result: BrowserPcResult }
+  'browserDevice:readiness': { args: [companyId: string, host: string]; result: BrowserSiteReadinessView }
+  'browserDevice:ask': { args: [companyId: string, host: string]; result: BrowserAskResult }
   /** Settings › 「記録する」: the member's recording in this company — lines in their kept form, never a value (main window only; agent-browser.md "Recording"). */
   'browserRecording:get': { args: [companyId: string]; result: BrowserRecordingResult }
   /** 「記録する」 on a site of the current policy: its window opens and is observed. */
@@ -1150,6 +1182,10 @@ export interface IpcInvokeChannels {
   'browserRecording:send': { args: [companyId: string]; result: BrowserRecordingResult }
   /** ［捨てる］. */
   'browserRecording:discard': { args: [companyId: string]; result: BrowserRecordingResult }
+  /** 「手順ができました」's ［会社で使えるようにする］: the person's press on their own draft at that version (features/browser/show). */
+  'browserShow:makeCompanySkill': { args: [companyId: string, draftId: string, version: string]; result: CompanySkillPressResult }
+  /** The card drawn again: its request's state (the member's own requests only). */
+  'browserShow:companySkillState': { args: [companyId: string, draftId: string]; result: CompanySkillState }
   /** The member's records at a business plugin's ai_turn step (C5, plugin-steps.md); main remembers them for the claim. */
   'aiTurns:pluginTurns': { args: [companyId: string]; result: QueuedPluginStep[] }
   /** The `start: person` steps at a record's state (its card's buttons). */
@@ -1162,6 +1198,9 @@ export interface IpcInvokeChannels {
   'pluginSteps:continue': { args: [companyId: string, recordId: string, companyRoot?: string]; result: PluginStepContinueResult }
   /** What a step made for a record (its やること's 確かめる点, files, mail draft) for the record's card. */
   'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
+  /** 「段落の書き換え案」's ［この段落を書き換える］ / ［元に戻す］: the card's id only (main holds what it stands for). */
+  'documents:rewriteParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
+  'documents:undoParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
   // lane C ▲
 }
 
@@ -1242,6 +1281,8 @@ export interface IpcEventChannels {
   // lane C ▼
   /** The member's 「ブラウザ操作」 sites of a company may have changed: ask `browser:sites` again. */
   'browser:changed': [change: { companyId: string }]
+  /** A 「ブラウザ操作」 card of the company began or stopped waiting for the member (`browserLines:waiting` lists them). */
+  'browserLines:waitingChanged': [change: { companyId: string }]
   // lane C ▲
 }
 
@@ -1453,6 +1494,8 @@ export interface ElectronAPI {
   removeAbsence: Invoke<'absences:remove'>
   getMyJobs: Invoke<'jobs:mine'>
   listJobTurns: Invoke<'aiTurns:jobTurns'>
+  listContinuableJobRuns: Invoke<'aiTurns:jobContinuable'>
+  handJobRunToCloud: Invoke<'aiTurns:jobHandOver'>
   listOutsideWorkTurns: Invoke<'aiTurns:outsideWorkTurns'>
   acceptJob: Invoke<'jobs:accept'>
   pauseJob: Invoke<'jobs:pause'>
@@ -1470,6 +1513,10 @@ export interface ElectronAPI {
   getMyJobProposals: Invoke<'jobProposals:mine'>
   withdrawJobProposal: Invoke<'jobProposals:withdraw'>
   discardJobCandidate: Invoke<'jobProposals:discard'>
+  createWork: Invoke<'works:create'>
+  getWorkStart: Invoke<'works:start'>
+  actOnWork: Invoke<'works:act'>
+  withdrawWork: Invoke<'works:withdraw'>
   reviseJobCandidate: Invoke<'jobProposals:revise'>
   getSetWatchSkills: Invoke<'jobProposals:setWatchSkills'>
   createSetWatchCandidate: Invoke<'jobProposals:createSetWatch'>
@@ -1526,6 +1573,8 @@ export interface ElectronAPI {
   getMeetingCardState: Invoke<'minutes:meeting'>
   requestMeetingReading: Invoke<'minutes:requestReading'>
   skipMeetingReading: Invoke<'minutes:skipReading'>
+  getMeetingFindings: Invoke<'minutes:findings'>
+  pressMeetingFindings: Invoke<'minutes:pressFindings'>
   setMeetingAutoSeries: Invoke<'minutes:autoSeries'>
   getMeetingAutoRead: Invoke<'minutes:autoRead'>
   setMeetingAutoRead: Invoke<'minutes:setAutoRead'>
@@ -1635,6 +1684,10 @@ export interface ElectronAPI {
   reportStartup: Invoke<'startup:report'>
   // Lanes (ipc-and-main-process.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
+  // 「クラウドで動かす」 (設定): whether the member's subscription is connected, and ［クラウドに自分の契約をつなぐ］.
+  getCloudRunnerStatus: Invoke<'cloudRunner:status'>
+  connectCloudRunner: Invoke<'cloudRunner:connect'>
+  disconnectCloudRunner: Invoke<'cloudRunner:disconnect'>
   // The Slack connection (設定 → Slack): the member's view only, never a token or the sign-in URL.
   getSlackStatus: Invoke<'slack:status'>
   connectSlack: Invoke<'slack:connect'>
@@ -1733,20 +1786,29 @@ export interface ElectronAPI {
   confirmBrowserWrite: Invoke<'browserLines:confirmWrite'>
   cancelBrowserWrite: Invoke<'browserLines:cancelWrite'>
   allowBrowserWrite: Invoke<'browserLines:allowWrite'>
+  pressBrowserWrite: Invoke<'browserLines:pressWrite'>
+  listWaitingBrowserCards: Invoke<'browserLines:waiting'>
+  onWaitingBrowserCardsChanged: Subscribe<'browserLines:waitingChanged'>
   decideBrowserStop: Invoke<'browserLines:decide'>
   getBrowserPc: Invoke<'browserDevice:get'>
   registerBrowserPc: Invoke<'browserDevice:register'>
   withdrawBrowserPc: Invoke<'browserDevice:withdraw'>
+  getBrowserSiteReadiness: Invoke<'browserDevice:readiness'>
+  askAdminsForBrowserSite: Invoke<'browserDevice:ask'>
   getBrowserRecording: Invoke<'browserRecording:get'>
   startBrowserRecording: Invoke<'browserRecording:start'>
   stopBrowserRecording: Invoke<'browserRecording:stop'>
   editBrowserRecording: Invoke<'browserRecording:edit'>
   sendBrowserRecording: Invoke<'browserRecording:send'>
   discardBrowserRecording: Invoke<'browserRecording:discard'>
+  makeCompanySkill: Invoke<'browserShow:makeCompanySkill'>
+  companySkillState: Invoke<'browserShow:companySkillState'>
   listPluginStepTurns: Invoke<'aiTurns:pluginTurns'>
   listPersonSteps: Invoke<'pluginSteps:onRecord'>
   startPersonStep: Invoke<'pluginSteps:start'>
   readStepDeliverables: Invoke<'pluginSteps:deliverables'>
+  rewriteParagraph: Invoke<'documents:rewriteParagraph'>
+  undoParagraph: Invoke<'documents:undoParagraph'>
   readStepContinuation: Invoke<'pluginSteps:continuation'>
   continueStep: Invoke<'pluginSteps:continue'>
   // lane C ▲

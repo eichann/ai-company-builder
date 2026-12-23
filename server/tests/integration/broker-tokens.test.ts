@@ -18,6 +18,7 @@ import { chmodSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { textOf } from '../helpers/opened-secret'
 
 const currentUser = vi.hoisted(() => ({ id: 'bt-owner' as string | null }))
 
@@ -154,7 +155,7 @@ describe('broker tokens', () => {
     const v = services.brokerTokens.validate(d.token, 'gemini')
     expect(v).toMatchObject({ ok: true, grant: { userId: 'bt-sales', companyId: CO, service: 'gemini', source: 'company', conversationId: 'conv-1',
       destinations: { hosts: ['generativelanguage.googleapis.com'] } } })
-    expect(await services.brokerVault.reveal(v.grant.companyId, v.grant.keyId)).toBe(FAKE_COMPANY)
+    expect(textOf(await services.brokerVault.reveal(v.grant.companyId, v.grant.keyId))).toBe(FAKE_COMPANY)
     expect(services.brokerTokens.validate(d.token, 'openai')).toMatchObject({ ok: false, reason: 'service-not-granted' })
   })
 
@@ -245,7 +246,7 @@ describe('broker tokens', () => {
     const r = await issue('bt-dev', { services: ['openai'] })
     expect(r.json.data.services).toEqual([{ service: 'openai', source: 'user' }])
     const v = services.brokerTokens.validate(r.json.data.token, 'openai')
-    expect(await services.brokerVault.reveal(CO, v.grant.keyId)).toBe(FAKE_OWN)
+    expect(textOf(await services.brokerVault.reveal(CO, v.grant.keyId))).toBe(FAKE_OWN)
     // The own key's host no longer allowed → no key; members' own keys switched off → no key.
     await services.keyBroker.setService(owner, 'openai', { category: 'tool', rule: 'company-first', ownKeyHosts: [] })
     expect(services.brokerTokens.validate(r.json.data.token, 'openai')).toMatchObject({ ok: false, reason: 'no-key' })

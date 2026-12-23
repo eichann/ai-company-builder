@@ -14,6 +14,7 @@
 import type { SimpleGit } from 'simple-git'
 import type { SyncLogger } from './types'
 import { PERSONAL_PATH_MARKER, PROTECTED_CONFIG_MARKER, WRITE_DENIED_MARKER } from '../protected-config'
+import { logErrorKind } from '../app-log'
 
 /** Markers of a push the server (or its auth) refused: it definitely did not land. */
 const REJECTION_MARKERS = [
@@ -51,6 +52,6 @@ export async function pushLandedDespiteError(git: SimpleGit, log: SyncLogger, pu
   } catch {
     return false
   }
-  log.warn('Git sync: Push reported an error, but the server already has every local commit — treating it as pushed:', message)
+  log.warn('Git sync: Push reported an error, but the server already has every local commit — treating it as pushed', { error: logErrorKind(pushError) })
   return true
 }

@@ -31,6 +31,7 @@ import { pluginFingerprintV2Listing } from '../../../../shared/core/plugin-finge
 import { isPluginPackagePath } from '../../../../shared/core/plugin-package-paths'
 import { parsePluginFrameUrl, pluginFrameCsp, pluginUiBase } from '../../../shared/plugin-bridge'
 import { pluginPackageName } from '../../../shared/plugin-packages'
+import { safeLog, logId, type SafeLog } from '../../app-log'
 
 export interface PluginFileSource {
   /** A kept package listed for the signed-in account now (`companyId`: by that company), with the fingerprint it was kept with. */
@@ -39,7 +40,7 @@ export interface PluginFileSource {
 
 export interface PluginFileServerDeps {
   packages: PluginFileSource
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 const MIME: Record<string, string> = {
@@ -95,7 +96,7 @@ async function listPackage(folder: string): Promise<Map<string, string> | null> 
 }
 
 export function createPluginFileServer(deps: PluginFileServerDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   /** Package name → the listing verified in this run, with the fingerprint it matched. */
   const verified = new Map<string, { fingerprint: string; hashes: Map<string, string> }>()
 
@@ -105,7 +106,7 @@ export function createPluginFileServer(deps: PluginFileServerDeps) {
     verified.delete(name)
     const hashes = await listPackage(folder)
     if (!hashes) {
-      log.warn(`[plugins] ${name}: the kept folder holds something a package may not; not shown`)
+      log.warn('[plugins] the kept folder holds something a package may not; not shown', { plugin: logId(name.replace('@', ':')) })
       return null
     }
     let listing: string
@@ -115,7 +116,7 @@ export function createPluginFileServer(deps: PluginFileServerDeps) {
       return null
     }
     if (sha256Hex(listing) !== fingerprint) {
-      log.warn(`[plugins] ${name}: the kept folder does not match its fingerprint; not shown`)
+      log.warn('[plugins] the kept folder does not match its fingerprint; not shown', { plugin: logId(name.replace('@', ':')) })
       return null
     }
     verified.set(name, { fingerprint, hashes })
@@ -149,7 +150,7 @@ export function createPluginFileServer(deps: PluginFileServerDeps) {
     }
     if (sha256Hex(bytes) !== expected) {
       verified.delete(name)
-      log.warn(`[plugins] ${name}: a file changed after it was verified; not shown`)
+      log.warn('[plugins] a file changed after it was verified; not shown', { plugin: logId(name.replace('@', ':')) })
       return null
     }
     return bytes

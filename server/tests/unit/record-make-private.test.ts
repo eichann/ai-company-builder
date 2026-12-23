@@ -88,6 +88,10 @@ beforeEach(() => {
   const deal = parseTypeFile('deal', '---\nlabel: 案件\nversion: 1\nstorage: server\nimplements: [bundle]\nfields:\n  owner: { label: 担当, kind: person, source: server }\n  purpose: { label: 目的, kind: text, source: server }\nstates: [open, done]\nfinal: [done]\n---\n')
   if (!deal.ok) throw new Error(deal.errors.join())
   records.insertTypeVersion({ name: 'deal', version: 1, definition: canonicalTypeJson(deal.definition), source: 'plugin', commitSha: null, createdAt: TS })
+  // A business plugin's record that follows a company's own まとまり (訪問の記録).
+  const visit = parseTypeFile('visit', '---\nlabel: 訪問\nversion: 1\nstorage: server\nlinks:\n  bundle: { label: 案件, target: project, cardinality: one, inverse: visits }\nstates: [open]\nplace_follows: bundle\n---\n')
+  if (!visit.ok) throw new Error(visit.errors.join())
+  records.insertTypeVersion({ name: 'visit', version: 1, definition: canonicalTypeJson(visit.definition), source: 'plugin', commitSha: null, createdAt: TS })
 })
 
 const project = (folder: string | null = '営業部', title = '新製品の立ち上げ') =>
@@ -140,6 +144,15 @@ describe('only a public まとまり, at the version seen', () => {
     const d = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: 'A社', fields: { owner: 'u-alice' }, folder: '営業部' })).record
     expect(code(engine.makePrivatePlan(m('u-mgr'), d.id))).toBe('MAKE_PRIVATE_NOT_FOR_TYPE')
     expect(code(move('u-mgr', d.id))).toBe('MAKE_PRIVATE_NOT_FOR_TYPE')
+  })
+
+  it('a company まとまり a business plugin’s record follows: not moved, as that record is never in a private folder (2026-12-22)', () => {
+    const p = project()
+    const v = ok(engine.create(m('u-alice'), HUMAN, { type: 'visit', title: '訪問', links: { bundle: p.id } })).record
+    expect(ok(engine.makePrivatePlan(m('u-mgr'), p.id)).blocked).toBe(true)
+    expect(code(move('u-mgr', p.id))).toBe('LINKED_NOT_MOVABLE')
+    expect(source.forCompany(CO).records.find(v.id)?.folder).toBe('営業部')
+    expect(source.forCompany(CO).records.find(p.id)?.folder).toBe('営業部')
   })
 
   it('already private, or owner-only: NOT_PUBLIC', () => {

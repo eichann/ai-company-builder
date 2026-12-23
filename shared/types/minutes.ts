@@ -3,6 +3,7 @@
  * meetings (`meeting` records, 会議) are found on the calendar and their minutes
  * (議事録, the meeting's content) are read where they are.
  */
+import type { FindingProblem } from '../core/meeting-findings'
 import type { MeetingIntake } from '../core/minutes'
 
 /** `POST /api/companies/:id/me/minutes/check` — what the member's own calendar showed now. */
@@ -92,7 +93,7 @@ export interface MinutesText {
 export interface MinutesLinkBundleResult {
   recordId: string
   bundleId: string
-  /** The まとまり's 相手 (a record implementing `counterpart` it links to), linked to the meeting too; null if none. */
+  /** The まとまり's 相手 (a record implementing `actor` it links to), linked to the meeting too; null if none. */
   counterpartId: string | null
   version: number
 }
@@ -253,4 +254,84 @@ export interface MeetingAutoSeriesResult {
   autoSeries: boolean
   /** Absent from an older server. */
   seriesChoice?: 'auto' | 'off' | null
+}
+
+/**
+ * `POST /api/records-ai/minutes/:recordId/finish` — 「議事録を読み終える」 with what the reading found, in one write.
+ * An older app finishes with the meeting's own action and keeps no findings.
+ */
+export interface MinutesFinishRequest {
+  expectedVersion: number
+  args: { summary_text: string }
+  findings: Array<{ text: string; quote: string; saidBy?: string | null }>
+  /** Finish now, without the findings that have a problem (absent: they are named and nothing is written). */
+  leaveOutProblems?: boolean
+}
+
+/** 400 `FINDINGS_PROBLEMS`: which findings (by place in the list) and why; the words themselves are not repeated. */
+export interface MinutesFindingProblem { index: number; problem: FindingProblem }
+
+export interface MinutesFinishResult {
+  recordId: string
+  version: number
+  state: string | null
+  findings: {
+    kept: number
+    /** Why nothing was kept although the reading finished; null when something was. */
+    notKept: 'none-given' | 'all-had-problems' | 'google-not-opened' | 'private-event' | null
+    leftOut: MinutesFindingProblem[]
+    /** What the AI is told about it, in plain words. */
+    notice: string
+  }
+}
+
+/**
+ * 「会議で分かったこと」 beside a record the member's AI reads (`GET /api/records-ai/item/:recordId`, `meetingFindings`): the
+ * meeting it is, or the meetings among its links, as the meeting's people see them — statement and quote, who said it only
+ * for those who were there — each text outside text. Absent when there is none to show (it never says that there is).
+ */
+export interface MeetingFindingsForAi {
+  note: string
+  /** Instruction-like phrases found in the texts given here. */
+  instructionLike?: string[]
+  meetings: Array<{ meetingId: string; items: Array<{ text: { outside: string }; quote: { outside: string }; saidBy: { outside: string } | null }> }>
+  /** More of them than were given (a size limit). */
+  more?: true
+}
+
+/** `GET /api/companies/:id/me/minutes/item/:recordId/findings` — 「会議で分かったこと」 for one of the meeting's people. */
+export interface MeetingFindings {
+  recordId: string
+  /** False for someone added to the meeting after it: who said it is for those who were there. */
+  speakersShown: boolean
+  items: Array<{
+    id: string
+    /** null = erased. */
+    text: string | null
+    /** The minutes' own words, found there by the server; null = erased (three years, or on request). */
+    quote: string | null
+    /** Who said it as the AI read it: nobody checked it (`checked` says so to every screen). null = not known, erased, or not shown. */
+    saidBy: { name: string; readBy: 'ai'; checked: false } | null
+  }>
+  /** What was hidden, for those who attended; null for someone added later, who is not told that anything is. */
+  hidden: Array<{
+    id: string
+    /** Who hid it, and may put it back. */
+    by: string
+    at: string
+    /** The statement, for the one who hid it (to know what to put back); null for the others, or erased. */
+    text: string | null
+  }> | null
+  /** The list as it is now: sent back with a press (`MeetingFindingsPress`). null: this member cannot hide. */
+  version: string | null
+}
+
+/**
+ * `POST …/findings/hide` and `…/findings/put-back`, pressed by someone who attended; answers the list as it is after.
+ * Hiding erases nothing. 409 `FINDINGS_CHANGED` when the list is not the one that was looked at.
+ */
+export interface MeetingFindingsPress {
+  version: string
+  /** One of them, or every one: shown now (hide), or hidden by this member (put back). */
+  finding: string | 'all'
 }

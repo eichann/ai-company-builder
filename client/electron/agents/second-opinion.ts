@@ -21,6 +21,7 @@
  * calls are limited per turn and per conversation and stop with the turn (the member's stop,
  * an administrator's stop).
  */
+import { logCode, safeLog, type SafeLog } from '../app-log'
 import { lstat, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
@@ -123,7 +124,7 @@ export interface SecondOpinionToolsOptions {
   signal: AbortSignal
   /** Each answer, for the folded quote in the reply. */
   onAnswer?: (record: SecondOpinionRecord) => void
-  log?: (line: string) => void
+  log?: Pick<SafeLog, 'log'>
 }
 
 /** Names that hold secrets, whatever folder they are in. */
@@ -168,7 +169,7 @@ const failure = (message: string) => JSON.stringify({ error: message })
 
 export function createSecondOpinionTools(options: SecondOpinionToolsOptions): SecondOpinionTools | undefined {
   if (options.targets.length === 0) return undefined
-  const log = options.log ?? (line => console.log(line))
+  const log = options.log ?? safeLog
   const tools = options.targets.map(target => ({
     target, name: secondOpinionToolName(target), id: secondOpinionToolId(target), description: secondOpinionDescription(target),
   }))
@@ -217,14 +218,14 @@ export function createSecondOpinionTools(options: SecondOpinionToolsOptions): Se
         const answer = cleanSecondOpinionAnswer(result.answer)
         if (!answer) throw Object.assign(new Error('empty answer'), { code: 'failed' })
         // Counts only: never the question, the material or the answer.
-        log(`[second-opinion] ${target} answered in ${Date.now() - started} ms (${files.length} files, ${conversation.length} messages, ${answer.length} chars)`)
+        log.log('[second-opinion] answered', { agent: logCode(target), ms: Date.now() - started, files: files.length, messages: conversation.length, chars: answer.length })
         options.onAnswer?.({ id: `${target}-${started.toString(36)}-${calls}`, agent: target, answer })
         return formatSecondOpinionResult(target, answer)
       } catch (error) {
         if (options.signal.aborted) throw error
         const code = (error as { code?: unknown } | null)?.code
         const known: SecondOpinionErrorCode = typeof code === 'string' && ['unavailable', 'timeout', 'cancelled', 'limited', 'too-long', 'failed'].includes(code) ? code as SecondOpinionErrorCode : 'failed'
-        log(`[second-opinion] ${target} failed after ${Date.now() - started} ms: ${known}`)
+        log.log('[second-opinion] failed', { agent: logCode(target), ms: Date.now() - started, error: logCode(known) })
         return failure(secondOpinionMessage(target, known))
       }
     },

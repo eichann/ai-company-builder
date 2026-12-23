@@ -8,25 +8,27 @@ import { scheduleAgentEventRetention } from './lib/agent-event-retention'
 import { scheduleMailBodyRetention } from './lib/mail-body-retention'
 import { scheduleAccessLogRetention } from './lib/plugin-access-log-retention'
 import { scheduleServerClock } from './lib/server-clock-schedule'
+import { scheduleRunnerRemovals, scheduleWorkHandover } from './lib/work-handover-schedule'
 import { startLoadLog } from './lib/load-log'
 import { services } from './composition'
 import { CLOCK_INTERVAL_MS } from './services/server-clock'
 import { minAppVersion, PRACTICE_UPSTREAMS, pushLimits } from './lib/config'
 import { app } from './app'
-import { sizeText } from '../shared/core/push-limits'
+import { logAmount, logCode, logError, logId, logInfo, logWarn, type LogSafe } from './lib/error-log'
 
 // The minimum app version (server.md "The minimum app version"): a value that is not major.minor.patch stops the start
 // here, never at the first request.
 {
   const minimum = minAppVersion()
-  console.log(minimum ? `Minimum app version: ${minimum} (older apps are asked to update)` : 'Minimum app version: off')
+  if (minimum) logInfo('startup', 'minimum app version (older apps are asked to update)', { minimum: logId(minimum) })
+  else logInfo('startup', 'minimum app version: off')
 }
 
 // The limits on receiving a push (push-check.md "Limits on receiving"): a mistyped size stops the start here, never
 // leaves pushes unlimited.
 {
   const { maxPushBytes, minFreeDiskBytes } = pushLimits()
-  console.log(`Push limits: ${sizeText(maxPushBytes)} per push, refused below ${sizeText(minFreeDiskBytes)} free disk`)
+  logInfo('startup', 'push limits: per push, and refused below this free disk', { perPush: logAmount(maxPushBytes / 1024 ** 2, 'MB', 1), minFreeDisk: logAmount(minFreeDiskBytes / 1024 ** 2, 'MB', 1) })
 }
 
 // Initialize database
@@ -36,31 +38,42 @@ initDatabase()
 // (force-push protection, HTTP push, latest pre-receive hook)
 {
   const { total, failed } = configureAllBareRepos()
-  console.log(`Configured ${total - failed}/${total} bare repositories${failed > 0 ? ` (${failed} failed)` : ''}`)
+  logInfo('startup', 'bare repositories configured', { configured: total - failed, total, failed: failed || null })
 }
 
 // The key broker (API keys): on only with a usable key-encryption key file.
 {
   const broker = services.brokerVault.status()
-  console.log(broker.enabled ? `Key broker: on (key-encryption key ${broker.kekId})` : `Key broker: off — ${broker.detail}`)
+  // Off: the reason code (not the detail, which names a file path); key-broker.md says what each means.
+  // The words "Key broker: on" / "Key broker: off" are what the Docker smoke test and the self-hosting guide look for.
+  if (broker.enabled) logInfo('startup', 'Key broker: on (key-encryption key)', { kek: logId(broker.kekId) })
+  else logWarn('startup', 'Key broker: off', { reason: logCode(broker.reason) })
   // Staging only (lib/config.ts): say loudly where HubSpot / Google go, or why the setting was not used.
   if (PRACTICE_UPSTREAMS.state === 'on') {
-    for (const service of new Set(PRACTICE_UPSTREAMS.upstreams.map(u => u.service))) {
-      const list = PRACTICE_UPSTREAMS.upstreams.filter(u => u.service === service)
-      const t = list[0].target
-      const label = service === 'google' ? 'Google' : service === 'hubspot' ? 'HubSpot' : service === 'slack' ? 'Slack' : 'つなぎ先'
-      console.warn(`Key broker: 練習用の ${label} につながっています — ${service} (${list.map(u => u.host).join(', ')}) → ${t.protocol}//${t.hostname}:${t.port}`)
+    for (const u of PRACTICE_UPSTREAMS.upstreams) {
+      logWarn('startup', 'key broker: 練習用のつなぎ先につながっています (practice upstream)', {
+        service: logId(u.service), host: logId(u.host), target: logId(u.target.hostname), port: u.target.port, tls: u.target.protocol === 'https:',
+      })
     }
   } else if (PRACTICE_UPSTREAMS.state === 'ignored') {
-    console.warn(`Key broker: practice upstream setting ignored — ${PRACTICE_UPSTREAMS.reason}`)
+    logWarn('startup', 'key broker: practice upstream setting ignored (ACB_ALLOW_FAKE_UPSTREAMS, ACB_FAKE_* and PUBLIC_URL: lib/config.ts practiceUpstreams)')
   }
 }
 
-// The plugin shelf (PLUGINS_DIR): packages that do not pass the rules are not used (folder name + reason only).
+// The plugin shelf (PLUGINS_DIR): packages that do not pass the rules are not used (the folder `<id>@<version>` only).
+const packageIds = (dir: string): { plugin: LogSafe; version: LogSafe | null } => {
+  const at = dir.lastIndexOf('@')
+  return at > 0 ? { plugin: logId(dir.slice(0, at)), version: logId(dir.slice(at + 1)) } : { plugin: logId(dir), version: null }
+}
 void services.pluginShelf.load().then(({ loaded, refused }) => {
-  console.log(`Plugin shelf: ${loaded.length > 0 ? loaded.join(', ') : 'no packages'}`)
-  for (const r of refused) console.warn(`Plugin shelf: not used — ${r.dir}: ${r.reason}`)
-}, () => console.warn('Plugin shelf: could not be read'))
+  if (loaded.length === 0) logInfo('plugin-shelf', 'no packages')
+  for (const name of loaded) logInfo('plugin-shelf', 'package loaded', packageIds(name))
+  // The folder name only: the rules' sentence quotes the package's own text.
+  for (const r of refused) logWarn('plugin-shelf', 'a package is not used (it does not pass the package rules)', packageIds(r.dir))
+}, (error: unknown) => logError('plugin-shelf', 'could not be read', error))
+
+// A type's `unique` keys made again (an older server may have run meanwhile): never stops the start.
+services.uniqueKeysAtStart()
 
 // Clean up expired sessions on startup (lib/auth.ts's one connection, kept open)
 
@@ -113,13 +126,13 @@ authDb.exec(`
 
 const deleted = authDb.prepare('DELETE FROM session WHERE expiresAt < ?').run(new Date().toISOString())
 if (deleted.changes > 0) {
-  console.log(`Cleaned up ${deleted.changes} expired session(s)`)
+  logInfo('startup', 'expired sessions cleaned up', { sessions: deleted.changes })
 }
 
 // Start server
 const port = Number(process.env.PORT) || 3001
 
-console.log(`Server starting on port ${port}...`)
+logInfo('startup', 'server starting', { port })
 
 const server = serve({
   fetch: app.fetch,
@@ -131,7 +144,7 @@ const server = serve({
 // slow links, so raise the cap to 1 hour.
 ;(server as import('node:http').Server).requestTimeout = 60 * 60 * 1000
 
-console.log(`Server is running on http://localhost:${port}`)
+logInfo('startup', 'server is running', { port })
 
 // The AI action log: delete events past each company's retention (shortly
 // after start, then daily).
@@ -144,6 +157,10 @@ scheduleAccessLogRetention(() => services.pluginCalls.cleanupAccessLog())
 void services.indexCompaniesWithoutFolder()
 // The server clock (notifications.md "The server clock"): one per server process; it never runs the AI.
 scheduleServerClock(() => services.serverClock.runOnce(), { intervalMs: CLOCK_INTERVAL_MS })
+// 任せた仕事's hand-over (services/works): a lapsed PC hold waits again; the cloud is offered what it may take (never run here).
+scheduleWorkHandover(() => services.worksSweep())
+// The runner records of members who left: asked for again until the runner confirms.
+scheduleRunnerRemovals(() => services.cloudRunnerConnection.removeLeft())
 // One `[load]` line a minute: event-loop delay, CPU, requests, memory, db / git / ext time
 // (lib/load-log.ts, server.md "Request log"). Its timer is unref'd.
 startLoadLog()

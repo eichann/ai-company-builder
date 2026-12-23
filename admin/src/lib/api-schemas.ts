@@ -28,6 +28,7 @@ import type { BrowserDeviceView, BrowserDevicesList } from '../../../shared/type
 import type { BrowserSiteGrantsView } from '../../../shared/types/browser-site-grants'
 import type { BrowserRecordingDetail, BrowserRecordingsList } from '../../../shared/types/browser-recordings'
 import type { BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
+import type { BrowserBlockedHostsView } from '../../../shared/types/browser-blocked-hosts'
 import type { RecordQueryResult } from '../../../shared/types/records'
 import type { AgentStopView } from '../../../shared/types/agent-stop'
 import type { FeaturesView } from '../../../shared/types/features'
@@ -49,8 +50,13 @@ import type {
   PluginAudiencePreview,
   PluginAudienceView,
   PluginMappingCheck,
+  PluginMoneyBatchesView,
+  PluginSheetsView,
+  SheetAudienceVerdict,
   PluginRolesView,
   PluginStepSkillsView,
+  PluginStepJobsView,
+  StepJobView,
 } from '../../../shared/types/plugins'
 import type {
   HoldingDiscardResult,
@@ -380,7 +386,7 @@ export const agentSandboxSchema = topLevel<AgentSandboxView>({
 })
 // 「ブラウザ操作」 (shared/types/agent-browser.ts)
 export const agentBrowserSchema = topLevel<AgentBrowserView>({
-  settings: obj, overrides: list, updatedAt: nullableStr, updatedBy: nullableStr, history: list, siteParts: z.optional(list),
+  settings: obj, overrides: list, updatedAt: nullableStr, updatedBy: nullableStr, history: list, siteParts: z.optional(list), signIns: z.optional(list),
 })
 // 「ブラウザ操作に使う PC」 (shared/types/browser-devices.ts) and 「使える人」 (shared/types/browser-lines.ts)
 export const browserDevicesSchema = topLevel<BrowserDevicesList>({ items: list, more: bool, history: list })
@@ -390,6 +396,8 @@ export const browserRecordingSchema = topLevel<BrowserRecordingDetail>({
   id: str, userId: str, name: nullableStr, domain: str, lines: num, createdAt: str, deleteAt: str, mine: bool, content: obj,
 })
 export const browserRecordingDeletedSchema = topLevel<{ deleted: true }>({ deleted: z.literal(true) })
+// 「外部の読み込み先」 waiting for an owner / admin (shared/types/browser-blocked-hosts.ts)
+export const browserBlockedHostsSchema = topLevel<BrowserBlockedHostsView>({ items: list })
 // 「Skill の承認」 (shared/types/browser-skills.ts)
 export const browserSkillsSchema = topLevel<BrowserSkillsView>({ items: list, complete: z.optional(z.boolean()) })
 export const browserSkillSchema = topLevel<BrowserSkillView>({
@@ -399,6 +407,8 @@ export const browserSkillSchema = topLevel<BrowserSkillView>({
   approval: z.nullable(obj),
 })
 export const browserSkillRevokedSchema = topLevel<{ revoked: true }>({ revoked: z.literal(true) })
+/** POST /browser-devices-enable: every PC made usable with one press. */
+export const browserDevicesEnabledSchema = topLevel<{ devices: BrowserDeviceView[] }>({ devices: list })
 export const browserDeviceSchema = topLevel<BrowserDeviceView>({
   id: str, userId: str, label: str, state: z.enum(['pending', 'enabled', 'revoked']), revokeReason: nullableStr,
   requestedAt: str, enabledAt: nullableStr, enabledBy: nullableStr, revokedAt: nullableStr, revokedBy: nullableStr, lastUsedAt: nullableStr,
@@ -450,7 +460,7 @@ export const outsideWorksSchema = topLevel<OutsideWorksPage>({ works: list, next
 export const outsideWorkCountsSchema = topLevel<OutsideWorkCountsView>({ days: list, kinds: list })
 export const groupDeletedSchema = topLevel<{ deleted: true }>({ deleted: bool })
 
-// 定期の仕事 (shared/types/jobs.ts)
+// 自動の仕事 (shared/types/jobs.ts)
 const jobShape = {
   id: str, name: str, state: str, actingUserId: str, latestVersion: z.number(), approvedVersion: z.nullable(z.number()), accepted: z.boolean(),
   pausedReason: nullableStr, waiting: nullableStr, createdBy: str, createdAt: str, updatedAt: str,
@@ -508,7 +518,23 @@ export const pluginMappingCheckSchema = topLevel<PluginMappingCheck>({ reachable
 export const importReportSchema = topLevel<ImportReport>({ status: str, reason: nullableStr, objects: obj, startedAt: str, finishedAt: str })
 export const connectionRenewSchema = topLevel<{ connectionId: string }>({ connectionId: str })
 export const pluginRolesSchema = topLevel<PluginRolesView>({ pluginId: str, label: str, roles: list, overrides: list, history: list })
+export const pluginMoneyBatchesSchema = topLevel<PluginMoneyBatchesView>({ pluginId: str, fields: list })
+/** A business's sheets copied into company spreadsheets (server services/sheet-copies.ts). */
+export const pluginSheetsSchema = topLevel<PluginSheetsView>({ pluginId: str, sheets: list })
+/** Who can open a file, before choosing it (nothing written). */
+export const sheetCheckSchema = topLevel<{ verdict: SheetAudienceVerdict; groups: string[] }>({ verdict: str as unknown as z.ZodMiniType<SheetAudienceVerdict>, groups: list as unknown as z.ZodMiniType<string[]> })
+/** What a press of 「残った内容を消す」 did: rows emptied, rows still left, why the first one left was not emptied. */
+export const sheetEmptySchema = topLevel<{ emptied: number; left: number; reason: string | null }>({ emptied: num, left: num, reason: nullableStr })
 export const pluginStepSkillsSchema = topLevel<PluginStepSkillsView>({ steps: list })
+/** A plugin's timed steps and who runs each: each row checked (a row the screen cannot read refuses the answer). */
+export const stepJobSchema = topLevel<StepJobView>({
+  step: str, label: str, responsible: nullableStr, jobId: nullableStr,
+  state: z.nullable(z.enum(['draft', 'active', 'paused', 'retired'])),
+  suggested: z.array(str),
+  choosable: z.array(str),
+})
+export const pluginStepJobsSchema = topLevel<PluginStepJobsView>({ steps: z.array(stepJobSchema) })
+export const stepJobClearedSchema = topLevel<{ cleared: boolean }>({ cleared: bool })
 export const googleSchema = topLevel<GoogleAdminView>({
   vaultEnabled: bool, configured: bool, clientId: nullableStr, secretLast4: nullableStr, domain: nullableStr,
   enabled: bool, redirectUri: str, practice: bool, operatorStopped: bool, updatedAt: nullableStr,

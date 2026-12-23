@@ -4,11 +4,15 @@
  * `FAKE_HUBSPOT_PORT`), with HubSpot's rate limits and the `/__fake/*`
  * control routes (faults, a change made "in HubSpot"). Prints the fake key to
  * register in the admin page's 「API キー」 — a made-up value, never a real one.
+ * `FAKE_HUBSPOT_SEED_FILE`: start from this JSON seed (seed.ts `Seed`) instead of
+ * the default one (the plugin kit's test company writes it from its fixture);
+ * `FAKE_HUBSPOT_PORT=0` takes a free port (printed in the listening line).
  *
  * Refuses to start under NODE_ENV=production: this is not part of the
  * production image (server/Dockerfile copies only server/src and shared).
  */
 import { serve } from '@hono/node-server'
+import { readFileSync } from 'node:fs'
 import { createFakeHubSpot, ALL_FAKE_SCOPES, FAKE_HUBSPOT_KEY_PREFIX } from './fake-hubspot'
 
 if (process.env.NODE_ENV === 'production') {
@@ -23,7 +27,8 @@ if (!key.startsWith(FAKE_HUBSPOT_KEY_PREFIX)) {
   process.exit(1)
 }
 
-const fake = createFakeHubSpot({ rateLimits: true, controlRoutes: true })
+const seedFile = process.env.FAKE_HUBSPOT_SEED_FILE
+const fake = createFakeHubSpot({ rateLimits: true, controlRoutes: true, ...(seedFile ? { seed: JSON.parse(readFileSync(seedFile, 'utf8')) } : {}) })
 fake.addKey(key, ALL_FAKE_SCOPES)
 
 const server = serve({ fetch: fake.app.fetch, port, hostname: '127.0.0.1' }, info => {

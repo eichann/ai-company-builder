@@ -26,6 +26,7 @@
  * Dropped names (never values) are logged once each per app start.
  */
 
+import { safeLog, type SafeLog } from '../app-log'
 import { brokerOrigin, isBrokerEnvName, isBrokerEnvValue } from '../../shared/broker-env'
 
 export const ALLOW_NAMES: readonly string[] = [
@@ -163,11 +164,11 @@ export function normalizePassthroughNames(names: readonly unknown[]): string[] {
 
 let passthrough: () => readonly string[] = () => []
 let serverOrigin: () => string = () => ''
-let log: (line: string) => void = line => console.log(line)
+let log: Pick<SafeLog, 'log'> = safeLog
 const reported = new Set<string>()
 
 /** main.ts: where the member's pass-through names come from (config.json), and the log. */
-export function configureAgentEnv(options: { passthroughNames: () => readonly string[]; serverUrl?: () => string; log?: (line: string) => void }): void {
+export function configureAgentEnv(options: { passthroughNames: () => readonly string[]; serverUrl?: () => string; log?: Pick<SafeLog, 'log'> }): void {
   passthrough = options.passthroughNames
   if (options.serverUrl) { const url = options.serverUrl; serverOrigin = () => brokerOrigin(url()) }
   if (options.log) log = options.log
@@ -188,7 +189,8 @@ export function agentEnv(source: Record<string, string | undefined>): Record<str
   const fresh = dropped.filter(name => !reported.has(name))
   if (fresh.length) {
     for (const name of fresh) reported.add(name)
-    log(`[agent-env] not passed to AI processes: ${fresh.join(', ')}`)
+    // How many only: a variable's name can itself say what it holds (a company's or a person's name, a token-like key).
+    log.log('[agent-env] variables not passed to AI processes', { variables: fresh.length })
   }
   return env
 }
@@ -198,5 +200,5 @@ export function resetAgentEnvForTests(): void {
   reported.clear()
   passthrough = () => []
   serverOrigin = () => ''
-  log = line => console.log(line)
+  log = safeLog
 }

@@ -2,11 +2,14 @@ import Database from 'better-sqlite3'
 import fs from 'fs'
 import { seedPermissionScopes } from '../adapters/sqlite/permission-store'
 import { migrateCompanyContents } from '../adapters/sqlite/record-contents'
-import { migrateCompanyBundleParts, migrateCompanyCoreInterfaceLinks, migrateCompanyDecisionVersion, migrateCompanyInteractionVersion, migrateCompanyOutsideTimes, migrateCompanyProjectVersion, migrateCompanyReplyRequestVersion, migrateCompanyTaskVersion } from '../adapters/sqlite/records'
+import { migrateCompanyBundleParts, migrateCompanyCoreInterfaceLinks, migrateCompanyDecisionVersion, migrateCompanyInteractionVersion, migrateCompanyOutsideTimes, migrateCompanyProjectVersion, migrateCompanyReplyRequestVersion, migrateCompanyRetiredInterfaceNames, migrateCompanyTaskVersion } from '../adapters/sqlite/records'
 import { DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../shared/core/core-types'
 import { APP_DB_PATH, DATA_DIR } from '../lib/config'
 import { agentSchema, migrateAgentEventSandbox, migrateSecondOpinionSetting } from './schema/agents'
 import { aiRunSchema, migrateAiRunColumns, migrateAiRunSubjects } from './schema/ai-runs'
+import { memberRunnerDisconnectSchema, migrateMemberRunners } from './schema/member-runners'
+import { cloudDeliverySchema, cloudLimitsSchema, migrateCloudDeliveryReason } from './schema/cloud-deliveries'
+import { jobRunStepSchema } from './schema/job-run-steps'
 import { jobSchema, migrateJobAcceptedPlace, migrateJobEvents, migrateJobOccurrenceCheckedUntil, migrateJobOccurrenceRetries, migrateJobSetWatch, migrateJobWatchGenerations } from './schema/jobs'
 import { brokerSchema, migrateBrokerSettings } from './schema/broker'
 import { companySchema, migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
@@ -14,28 +17,33 @@ import { connectorSchema, migrateConnectorProviders, migrateGooglePicker } from 
 import { contentStoreSchema } from './schema/content-store'
 import { fixedPayloadSchema, migrateFixedPayloads } from './schema/fixed-payloads'
 import { migrateNotificationsForUser, notificationSchema } from './schema/notifications'
-import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundSendSources, outboundMailSchema } from './schema/outbound-mail'
+import { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources, outboundMailSchema } from './schema/outbound-mail'
 import { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies, permissionSchema } from './schema/permissions'
 import { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables, pluginSchema } from './schema/plugins'
-import { migrateAiAskedColumns, migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
+import { migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateMeetingFindings } from './schema/meetings'
+import { migrateAiAskedColumns, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordLinkCreator, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers, recordSchema } from './schema/records'
 import { migrateMemberAbsenceHistory, migrateMemberWorkSwitches, taskSchema } from './schema/tasks'
 import { migrateSkillUseColumns, skillUseSchema } from './schema/skill-uses'
 import { insightSchema, migrateInsightCheckedEvent } from './schema/insights'
 import { tomariSchema } from './schema/tomari'
 import { securityAlertSchema } from './schema/security-alerts'
 import { migrateShelfHistoryRequester, skillShelfSchema } from './schema/skill-shelf'
+import { recordMigrationSchema } from './schema/record-migrations'
+import { migrateWorkCheckTask, migrateWorkResult, migrateWorkTurn, workSchema } from './schema/works'
 import { holdingSchema, migrateHoldingErased } from './schema/holding'
 
 // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
 // lane A ▼
 import { slackSchema } from './schema/slack'
+import { migrateSheetCopies, sheetCopySchema } from './schema/sheet-copies'
+import { migrateOkWaivers, okWaiverSchema } from './schema/ok-waivers'
 import { webhookSchema } from './schema/webhooks'
 import { migrateDrivePickTicketPurpose, migrateDrivePutConfirmations, migrateDrivePutDocFingerprints, migrateDrivePutUpdates, migrateGoogleCompanyFeatures, migrateGoogleRelay } from './schema/connectors'
 // lane A ▲
 // lane B ▼
 import { identitySchema, migrateIdentityMemberMarked, migrateIdentityProposalMembersSeen } from './schema/identities'
 import { inboxSchema, migrateInboxArchiveColumns, migrateInboxMessageSender, migrateInboxMessageSourceRef } from './schema/inbox'
-import { migrateRecordLedgerVia } from './schema/plugin-bridge'
+import { computeConfirmationSchema, migrateRecordLedgerVia } from './schema/plugin-bridge'
 // lane B ▲
 // lane C ▼
 import { migratePluginStepRequestCloser, pluginStepSchema } from './schema/plugin-steps'
@@ -43,21 +51,23 @@ import { pluginRoleSchema } from './schema/plugin-roles'
 import { browserPlanSchema, migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './schema/browser-plans'
 import { browserLineSchema } from './schema/browser-lines'
 import { browserDeviceSchema } from './schema/browser-devices'
+import { browserBlockedHostSchema } from './schema/browser-blocked-hosts'
 import { browserRecordingSchema } from './schema/browser-recordings'
 import { browserSkillDraftSchema } from './schema/browser-skill-drafts'
 import { browserSkillSchema } from './schema/browser-skills'
 import { browserRunSchema, migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
-import { browserFrameSchema, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
+import { browserFrameSchema, migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 import { migrateOutsideWorkEvents, outsideWorkSchema } from './schema/outside-works'
 // lane C ▲
 // The migrations tests run on their own against older databases.
 export { migrateCompanyFolderKind, migrateInvitationClaims } from './schema/company'
 export { migrateDepartmentRuleSubject, migrateGroupRuleSubject, migrateRuleAndManagerCompanies } from './schema/permissions'
 export { migratePluginInstallKeyReference, migratePluginOperationCreates, migratePluginTables } from './schema/plugins'
-export { migrateMeetingAutoRead, migrateMeetingAutoSeries, migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers } from './schema/records'
+export { migrateMeetingAutoRead, migrateMeetingAutoSeries } from './schema/meetings'
+export { migrateRecordLedgerDelivery, migrateRecordLedgerProvenance, migrateRecordPersonalOwner, migrateRecordAudiences, migrateRecordTypeSources, migrateRecordViewerSets, migrateRecordViewers } from './schema/records'
 export { migrateConnectorProviders } from './schema/connectors'
 export { migrateFixedPayloads } from './schema/fixed-payloads'
-export { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundSendSources } from './schema/outbound-mail'
+export { migrateMailVisibility, migrateOutboundAttachments, migrateOutboundBasis, migrateOutboundSendSources } from './schema/outbound-mail'
 export { migrateAiRunColumns, migrateAiRunSubjects } from './schema/ai-runs'
 export { migrateJobAcceptedPlace, migrateJobEvents, migrateJobOccurrenceCheckedUntil, migrateJobOccurrenceRetries, migrateJobSetWatch, migrateJobWatchGenerations } from './schema/jobs'
 export { migrateMemberAbsenceHistory, migrateMemberWorkSwitches } from './schema/tasks'
@@ -66,8 +76,9 @@ export { migrateSecondOpinionSetting } from './schema/agents'
 export { migrateShelfHistoryRequester } from './schema/skill-shelf'
 export { migrateBrowserExecutionMonotonic, migrateBrowserPlanSummary } from './schema/browser-plans'
 export { migrateBrowserRunBudget, migrateBrowserRunPreviewBudget, migrateBrowserRunWriteSiteRefused } from './schema/browser-runs'
-export { migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
+export { migrateBrowserFramePresses, migrateBrowserFrameTrials, migrateBrowserRequests, migrateBrowserFramePromise, migrateBrowserFrameQuery, migrateBrowserFrameWriteRefused } from './schema/browser-frames'
 export { migrateInsightCheckedEvent } from './schema/insights'
+import { logId, logInfo } from '../lib/error-log'
 
 // Ensure data directory exists
 if (!fs.existsSync(DATA_DIR)) {
@@ -105,6 +116,13 @@ const SCHEMA = [
   aiRunSchema,
   // Scheduled jobs (jobs.md): definitions, versions, occurrences, the company's stop switch.
   jobSchema,
+  // Cloud deliveries (クラウド実行 Level 1): an occurrence handed to its member's own cloud runner. A new table only.
+  cloudDeliverySchema,
+  // クラウド実行 Level 2–3: a company's cloud limits, and the confirmed steps a continuation reads back. New tables only.
+  cloudLimitsSchema,
+  jobRunStepSchema,
+  // Runners a member disconnected, until their removal is confirmed. A new table only.
+  memberRunnerDisconnectSchema,
   skillUseSchema,
   // 気づき, the watch: marks and reviews (notifications.md "気づき").
   insightSchema,
@@ -116,8 +134,16 @@ const SCHEMA = [
   skillShelfSchema,
   // Holding tickets: who stopped reading which private folder (private-folders.md "Access removed").
   holdingSchema,
+  // Moving records to new types (records.md "Moving records to new types"): new tables only.
+  recordMigrationSchema,
+  // 「任せた仕事」 (shared/core/works.ts): a new table only.
+  workSchema,
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
+  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts): new tables only.
+  sheetCopySchema,
+  // 「OK を省く」 (services/ok-waivers.ts): new tables only.
+  okWaiverSchema,
   // The Slack connection (slack-connector.md).
   slackSchema,
   // Webhooks (webhooks.md).
@@ -130,6 +156,8 @@ const SCHEMA = [
   // lane C ▼
   pluginStepSchema,
   pluginRoleSchema,
+  // 業務の関数: confirmed answers, kept with what they were confirmed for (new table only).
+  computeConfirmationSchema,
   // 「ブラウザ操作」 plans (agent-browser.md "Plans, executions, permits and locks").
   browserPlanSchema,
   // Plans of opened lines (agent-browser.md "Plans of opened lines on the server"): new tables only.
@@ -146,6 +174,8 @@ const SCHEMA = [
   browserRunSchema,
   // Writes within frames (agent-browser.md "Writes within frames"): new tables only.
   browserFrameSchema,
+  // 「外部の読み込み先」 the members' windows refused, for an owner / admin to decide: a new table only.
+  browserBlockedHostSchema,
   // Outside works: one work about one outside subject, and its writes (outside-works.md).
   outsideWorkSchema,
   // lane C ▲
@@ -171,6 +201,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateMeetingAutoSeries(conn)
   // 「届いた議事録を AI が自動で読む」: the members of that day start at off, once (minutes.md).
   migrateMeetingAutoRead(conn)
+  // 「会議で分かったこと」: a new table only.
+  migrateMeetingFindings(conn)
   migrateAgentEventSandbox(conn)
   // 「もう一方の AI に聞く」: made once, on for the companies that exist then (agents.ts).
   migrateSecondOpinionSetting(conn)
@@ -185,6 +217,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // Which Skill a consultation used, copied onto the AI's ledger entries and Drive puts (records.md "Which Skill").
   migrateSkillUseColumns(conn)
   migrateRecordTypeSources(conn)
+  // Stored definitions say the interfaces' current names (owner decision 2026-12-18: work / actor / artifact).
+  migrateRetiredInterfaceNames(conn)
   // Core types link to interfaces, `minutes` became `meeting` (records.md "Core interfaces").
   migrateCoreInterfaceLinks(conn)
   // Meeting version 2: the common outside time (records.md "Outside time").
@@ -203,6 +237,8 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // PDFs attached to outbound mail, per version (outbound-mail.md "Attachments").
   migrateOutboundAttachments(conn)
   migrateOutboundSendSources(conn)
+  // What the AI looked up for a draft (「返事の下調べ」), per version; never sent.
+  migrateOutboundBasis(conn)
   // Who reads a sent mail: the company's setting and each mail's 「やりとり」 (outbound-mail.md "Who reads a sent mail").
   migrateMailVisibility(conn)
   migrateRecordContents(conn)
@@ -212,6 +248,16 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // The holding place: an item the operator erased is told apart from one received (private-folders.md).
   migrateHoldingErased(conn)
   migrateJobOccurrenceRetries(conn)
+  // クラウド実行 Level 2–3: why a delivery was made; a member's open deliveries counted by the company's limit.
+  migrateCloudDeliveryReason(conn)
+  // Each member's runner number, and the runners' records to remove when they leave (made once; reads memberships and deliveries).
+  migrateMemberRunners(conn)
+  // クラウド実行: what the cloud made for a 任せた仕事, kept on the work.
+  migrateWorkResult(conn)
+  // 概念の棚卸し 12-21 2-8: the checker's やること of a finished 任せた仕事.
+  migrateWorkCheckTask(conn)
+  // クラウド実行 付録F: which turn a 任せた仕事 is on (［続けて頼む］).
+  migrateWorkTurn(conn)
   // Scheduled jobs: the deliverable place the responsible person chose when accepting (jobs.md).
   migrateJobAcceptedPlace(conn)
   // Event-triggered jobs (stage 4a, jobs.md "Event-triggered jobs"): the event on an occurrence, the cursors, the gaps.
@@ -235,6 +281,11 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // A frame's exact query (agent-browser.md "A write with an exact query"): a nullable column, old rows = none.
   migrateBrowserFrameQuery(conn)
   migrateBrowserFramePromise(conn)
+  // A write the person sends from ACB (`confirm: person`): its held-write confirmations, a new table.
+  migrateBrowserFramePresses(conn)
+  migrateBrowserRequests(conn)
+  // 事前テスト: a run under test and its result (after the writes' and presses' tables: its triggers name them).
+  migrateBrowserFrameTrials(conn)
   migrateBrowserRunWriteSiteRefused(conn)
   // Before the seeding below: it deletes stale manager rows per company.
   migrateRuleAndManagerCompanies(conn)
@@ -255,6 +306,10 @@ export function initDatabase(conn: Database.Database = sqlite) {
   migrateDrivePickTicketPurpose(conn)
   // A put waiting for the member's press also for a new file of any kind (google-drive.md "Asking before a put").
   migrateDrivePutConfirmations(conn)
+  // Copies of records into a spreadsheet: an approval is only ended, a copy stays in its company.
+  migrateSheetCopies(conn)
+  // 「OK を省く」: a waiver is only ended, a use stays with its waiver.
+  migrateOkWaivers(conn)
   // lane A ▲
   // lane B ▼
   // The groups as proposed, so an approval after they changed is reviewed again (identity.md "Approving").
@@ -288,7 +343,7 @@ export function initDatabase(conn: Database.Database = sqlite) {
   // department. Idempotent; repairs drift left by older server builds.
   seedPermissionScopes(conn)
 
-  if (conn === sqlite) console.log('Application database initialized at:', dbPath)
+  if (conn === sqlite) logInfo('db', 'application database initialized')
 }
 
 /**
@@ -314,8 +369,17 @@ export function migrateRecordContents(conn: Database.Database): void {
     const done = conn.prepare('SELECT content_store FROM record_settings WHERE company_id = ?').get(id) as { content_store: number | null } | undefined
     if (!done || done.content_store === 1) continue
     const { moved } = migrateCompanyContents(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] content store: moved ${moved} text(s) of company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'content store: texts moved', { moved, company: logId(id) })
   }
+}
+
+/**
+ * Every company's stored type definitions say the interfaces' current names (adapters/sqlite/records.ts
+ * `migrateCompanyRetiredInterfaceNames`): forward only, idempotent. Here because it runs an adapter (layering test).
+ */
+export function migrateRetiredInterfaceNames(conn: Database.Database): void {
+  // No log line of its own (the console ratchet): the rewrite is idempotent and its test says what it changes.
+  for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) migrateCompanyRetiredInterfaceNames(conn, id)
 }
 
 /**
@@ -327,7 +391,7 @@ export function migrateRecordContents(conn: Database.Database): void {
 export function migrateCoreInterfaceLinks(conn: Database.Database): void {
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const { records, links } = migrateCompanyCoreInterfaceLinks(conn, id)
-    if ((records > 0 || links > 0) && conn === sqlite) console.log(`[records] core interfaces: ${records} meeting(s), ${links} link(s) carried over in company ${id}`)
+    if ((records > 0 || links > 0) && conn === sqlite) logInfo('records', 'core interfaces: meetings and links carried over', { meetings: records, links, company: logId(id) })
   }
 }
 
@@ -343,7 +407,7 @@ export function migrateBundleParts(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyBundleParts(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] meeting version 4: ${moved} meeting(s) back to read in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'meeting version 4: meetings back to read', { moved, company: logId(id) })
   }
 }
 
@@ -352,7 +416,7 @@ export function migrateTaskVersion(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyTaskVersion(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] task version ${TASK_VERSION}: ${moved} task(s) moved in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'task version: tasks moved', { version: TASK_VERSION, moved, company: logId(id) })
   }
 }
 
@@ -361,7 +425,7 @@ export function migrateReplyRequestVersion(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyReplyRequestVersion(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] reply_request version ${REPLY_REQUEST_VERSION}: ${moved} record(s) moved in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'reply_request version: records moved', { version: REPLY_REQUEST_VERSION, moved, company: logId(id) })
   }
 }
 
@@ -370,7 +434,7 @@ export function migrateInteractionVersion(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyInteractionVersion(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] interaction version ${INTERACTION_VERSION}: ${moved} record(s) moved in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'interaction version: records moved', { version: INTERACTION_VERSION, moved, company: logId(id) })
   }
 }
 
@@ -379,7 +443,7 @@ export function migrateProjectVersion(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyProjectVersion(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] project version ${PROJECT_VERSION}: ${moved} record(s) moved in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'project version: records moved', { version: PROJECT_VERSION, moved, company: logId(id) })
   }
 }
 
@@ -388,7 +452,7 @@ export function migrateDecisionVersion(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyDecisionVersion(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] decision version ${DECISION_VERSION}: ${moved} decision(s) moved in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'decision version: decisions moved', { version: DECISION_VERSION, moved, company: logId(id) })
   }
 }
 
@@ -396,6 +460,6 @@ export function migrateOutsideTimes(conn: Database.Database): void {
   const at = new Date().toISOString()
   for (const { id } of conn.prepare('SELECT id FROM companies').all() as Array<{ id: string }>) {
     const moved = migrateCompanyOutsideTimes(conn, id, at)
-    if (moved > 0 && conn === sqlite) console.log(`[records] outside time: ${moved} meeting(s) carried over in company ${id}`)
+    if (moved > 0 && conn === sqlite) logInfo('records', 'outside time: meetings carried over', { moved, company: logId(id) })
   }
 }

@@ -1,0 +1,70 @@
+# Unguarded ways in (shared/guardrails/unguarded-calls.mjs): counts per file and kind. They only go down:
+# remove a call, then run `node shared/guardrails/unguarded-calls.mjs --update` and commit the lower counts.
+# Never raise a count to get a change through.
+# 理由: calls older than the checked-row, send-outcome, checked-member and company-day gates, being moved behind them 期限: 2027-03-19 承認: 未
+server/src/adapters/sqlite/insights.ts utc-day=1
+server/src/composition.ts utc-day=1
+server/src/composition/connectors.ts member-by-hand=1
+server/src/services/agent-events.ts utc-day=1
+server/src/services/agent-policy.ts member-by-hand=1
+server/src/services/ai-runs.ts member-by-hand=1
+server/src/services/approval-access.ts record-read-boolean=2
+server/src/services/approvals.ts member-by-hand=5 record-read-boolean=13
+server/src/services/browser-frames.ts send-kind-judged=6
+server/src/services/bundle-kinds.ts record-read-boolean=1
+server/src/services/companies.ts member-by-hand=1
+server/src/services/decide-list.ts record-read-boolean=1
+server/src/services/decisions.ts record-read-boolean=4
+server/src/services/google-calendar.ts send-kind-judged=1
+server/src/services/google-connector.ts member-by-hand=1
+server/src/services/google-drive.ts record-read-boolean=1 send-kind-judged=1
+server/src/services/identities.ts record-read-boolean=2
+server/src/services/insights.ts record-read-boolean=4 utc-day=1
+server/src/services/job-events.ts record-read-boolean=1
+server/src/services/job-retry.ts record-read-boolean=1
+server/src/services/job-set-watch.ts record-read-boolean=1
+server/src/services/jobs.ts record-read-boolean=3
+server/src/services/mail/inbox-core.ts member-by-hand=1
+server/src/services/mail/inbox-intake.ts record-read-boolean=2
+server/src/services/mail/message-work.ts record-read-boolean=1
+server/src/services/mail/outbound-mail.ts member-by-hand=5 record-read-boolean=7 send-kind-judged=5 utc-day=1
+server/src/services/meeting-outputs.ts record-read-boolean=2
+server/src/services/minutes.ts member-by-hand=4 record-read-boolean=14
+server/src/services/notifications.ts member-by-hand=4 record-read-boolean=9
+server/src/services/outside-works.ts member-by-hand=2 send-kind-judged=1
+server/src/services/plugin-operation-checks.ts member-by-hand=2 record-read-boolean=2
+server/src/services/plugins/plugin-audience.ts member-by-hand=1 record-read-boolean=2
+server/src/services/plugins/plugin-calls.ts send-kind-judged=2
+server/src/services/plugins/plugin-import.ts record-read-boolean=2
+server/src/services/plugins/plugin-operation-approvals.ts member-by-hand=1
+server/src/services/plugins/plugin-operation-records.ts stored-write-judged=1
+server/src/services/plugins/plugin-operation-similar.ts record-read-boolean=6
+server/src/services/plugins/plugin-operations.ts stored-write-judged=3
+server/src/services/plugins/plugin-relay-scope.ts member-by-hand=1 record-read-boolean=1
+server/src/services/plugins/plugin-roles.ts record-read-boolean=2
+server/src/services/plugins/plugin-steps.ts record-read-boolean=2
+server/src/services/readable-row.ts record-read-boolean=3
+server/src/services/record-access.ts member-by-hand=4 record-read-boolean=3
+server/src/services/record-engine/act.ts member-by-hand=2 record-read-boolean=5
+server/src/services/record-engine/bundle-place.ts member-by-hand=1 record-read-boolean=2
+server/src/services/record-engine/context.ts member-by-hand=1 record-read-boolean=2
+server/src/services/record-engine/create.ts record-read-boolean=9
+server/src/services/record-engine/evidence.ts record-read-boolean=2
+server/src/services/record-engine/file-links.ts record-read-boolean=1
+server/src/services/record-engine/history.ts record-read-boolean=4
+server/src/services/record-engine/make-private.ts record-read-boolean=3
+server/src/services/record-engine/personal-links.ts record-read-boolean=1
+server/src/services/record-engine/record-links.ts record-read-boolean=3
+server/src/services/record-engine/service-writer.ts member-by-hand=2 record-read-boolean=2
+server/src/services/record-engine/share.ts record-read-boolean=4
+server/src/services/record-engine/undo.ts record-read-boolean=1
+server/src/services/record-find.ts record-read-boolean=8
+server/src/services/records.ts member-by-hand=2 record-read-boolean=23
+server/src/services/run-refs.ts record-read-boolean=1
+server/src/services/slack-client.ts utc-day=2
+server/src/services/slack-writing.ts utc-day=2
+server/src/services/source-fields.ts record-read-boolean=1
+server/src/services/source-slots.ts record-read-boolean=3
+server/src/services/viewers.ts member-by-hand=2 record-read-boolean=6
+shared/core/absences.ts utc-day=1
+shared/core/plugin-values.ts utc-day=1

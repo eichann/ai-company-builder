@@ -547,6 +547,22 @@ curl -s https://your-domain.com/api/me
 
 データベースマイグレーションは起動時に自動実行されます（`CREATE TABLE IF NOT EXISTS`）。
 
+標準の型（`.acb/types/task.md` など）に会社で **状態** を足している場合: 標準の型に足せるのは、欄・つながりと、その欄を書く操作だけです。足した状態と、本体の欄や状態を変える操作は使われなくなり、その状態にある記録は動かせなくなります。更新したあと、次のコマンドで確かめてください（会社の id を付けなければ全社。読むだけで、何も変えません）。
+
+```bash
+docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml exec api \
+  node --import tsx src/cli/type-extensions.ts
+```
+
+`unused state <状態> records <件数>` と出た記録は、本体の状態へ移すと、また動かせるようになります。移した記録には履歴が1行ずつ残り、値は変わらず、だれにも知らせません。先にバックアップを取ってください。
+
+```bash
+docker compose --project-directory . -f docs/self-hosting/docker-compose.production.yml exec api \
+  node --import tsx src/cli/type-extensions.ts --move <会社の id> task <足した状態> todo
+```
+
+更新の前に自分たちで移すなら、会社で足した操作（「再開」など）で、記録を本体の状態に戻しておきます。
+
 api が root で動いていた版からの更新: コンテナを止め（`... down`）、`sudo chown -R 1000:1000 data`（または自分の `ACB_UID:ACB_GID`）、API キーの預かりを使っていれば `sudo chown 1000:1000 /etc/acb/broker-kek` を実行してから、上の手順で起動します（ステップ 2.3、「API キーの預かり」）。
 
 ---

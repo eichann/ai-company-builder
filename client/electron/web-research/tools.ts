@@ -11,6 +11,7 @@
  * Codex as a request-scoped loopback endpoint (`startWebResearchMcp`).
  * Failures come back as plain Japanese text the AI can relay, never a stack.
  */
+import { appLog } from '../app-log'
 import { z } from 'zod'
 import { startLoopbackMcp } from '../agents/loopback-mcp'
 import {
@@ -91,7 +92,7 @@ const errorCode = (error: unknown): WebReaderErrorCode => {
 }
 
 export function createWebResearchTools(options: WebResearchToolsOptions): WebResearchTools {
-  const log = options.log ?? (line => console.log(line))
+  const log = options.log ?? (line => appLog.log(line))
   return {
     async execute(args) {
       options.signal?.throwIfAborted()

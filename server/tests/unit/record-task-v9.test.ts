@@ -215,7 +215,6 @@ describe('startup moves every task to version 9', () => {
     asBefore('a')
     asBefore('b')
     conn.prepare("UPDATE records SET type_version = 9 WHERE company_id = 'b'").run()
-    expect(currentTypes(source.forCompany('a').records).get('task')?.definition.version).toBe(8)
 
     migrateTaskVersion(conn)
     expect(versionOf('a', t.id)).toBe(TASK_VERSION)

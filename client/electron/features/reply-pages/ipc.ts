@@ -9,6 +9,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { PathGuard } from '../ports'
+import { logError } from '../../app-log'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { linkOnTheWay, notDownloadedRefusal } from '../../file-guards'
 import { REPLY_PAGE_FOLDER, replyPageFolderOf } from '../../../shared/reply-style'
@@ -75,7 +76,7 @@ export function registerReplyPagesIpc(ipc: IpcRegistrar, deps: ReplyPagesDeps): 
       }
       return { success: false, error: NOT_SAVED }
     } catch (error) {
-      console.warn('[reply-pages] A reply page was not saved:', error instanceof Error ? error.message : error)
+      logError('reply-pages', 'a reply page was not saved', error)
       return { success: false, error: NOT_SAVED }
     }
   })

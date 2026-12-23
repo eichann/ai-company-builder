@@ -11,19 +11,20 @@
 // `browseWindow`, the policy store's stop, the session's HTTP client, the context and the operator.
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import {
-  BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, aimedAction, browseCard, browseHistoryEntry, browseLogStep, browseMaterial, browseWordsForAi, pageWithScreen, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, aimedAction, browseCard, browserAllUnread, browserPageAsksSignIn, browseHistoryEntry, browseLogStep, browseMaterial, browseWordsForAi, pageWithScreen, parseBrowseAnswer,
   type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../../../shared/browser-browse'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import { createOperatorTrail } from '../../../shared/browser-operator-trail'
 import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
-import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
+import { BROWSER_WORDS, noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome } from '../../../../shared/core/browser-run-log'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
 import type { PreviewOperator } from './preview'
+import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
 
 export interface BrowserBrowseDeps {
   aiSwitch: BrowserAiSwitch
@@ -49,7 +50,7 @@ export interface BrowserBrowseDeps {
   /** One window serves one run at a time, on every path (the plans' runner shares the set). */
   busyWindows?: Set<string>
   now?: () => number
-  log?: Pick<Console, 'warn' | 'info'>
+  log?: Pick<SafeLog, 'warn' | 'info'>
   /** Ends the server did not hear (a lost `finish`): retried, and flushed before this member's next task. */
   pendingEnds?: PendingEnds
   /** This PC's tool set for the operator (agent-browser.md "The operator's tool sets"), read once per run; absent: `current`. */
@@ -157,7 +158,8 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // `ai` mode: every write the page makes is refused, whatever the operator presses (step ⑤ adds writes).
       // Left in `finally` whatever `enter` answers or throws (a gate attached late must not keep the window in `ai` mode).
       entered = true
-      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = 'refused'; return refused(W.failed) }
+      // On a company account screen (or moving there) the AI never starts: the person finishes the login first.
+      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
 
       const history: BrowserBrowseHistoryEntry[] = []
       // The operator's own working memory between its fresh, tool-less steps (never the chat AI's).
@@ -174,28 +176,36 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         const shown: BrowserPageSnapshot | null = await win.snapshot()
         if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
         if (!shown) { reason = 'blocked'; return refused(W.failed) }
-        // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
-        // goes with the page (a press by position is measured in its pixels).
-        const image = (await win.screenshot?.(shown)) ?? null
-        const page = pageWithScreen(shown, image)
-        if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
-        const left = deadline - now()
-        if (left <= 0) { outcome = 'stopped'; reason = 'timeout'; return refused(W.interrupted) }
-        const step = await operator.step({
-          cli: resolved.cli, model: operator.model, signal: cut.signal, timeoutMs: Math.min(L.roundMs, left), parentEnv, prompt: 'browse', toolset,
-          material: browseMaterial({ task: input.task, items: input.items, page, history: toolsetHistory(toolset, history), notes, round }), image,
-        })
-        if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
-        if (!step.ok) { reason = 'operator-failed'; return refused(W.failed) }
-        const read = readToolsetAnswer(toolset, step.text, { page, history, host })
-        const parsed = 'problem' in read ? read : parseBrowseAnswer(read.text, { snapshot: page, items: input.items.length })
+        // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
+        const signIn = browserPageAsksSignIn(shown)
+        let page = shown
+        let parsed: ReturnType<typeof parseBrowseAnswer> & { reason?: unknown }
+        if (signIn) {
+          parsed = { answer: { do: 'stop', why: 'need-login', unread: browserAllUnread(input.items.length) } }
+        } else {
+          // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
+          // goes with the page (a press by position is measured in its pixels).
+          const image = (await win.screenshot?.(shown)) ?? null
+          page = pageWithScreen(shown, image)
+          if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
+          const left = deadline - now()
+          if (left <= 0) { outcome = 'stopped'; reason = 'timeout'; return refused(W.interrupted) }
+          const step = await operator.step({
+            cli: resolved.cli, model: operator.model, signal: cut.signal, timeoutMs: Math.min(L.roundMs, left), parentEnv, prompt: 'browse', toolset,
+            material: browseMaterial({ task: input.task, items: input.items, page, history: toolsetHistory(toolset, history), notes, round }), image,
+          })
+          if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
+          if (!step.ok) { reason = 'operator-failed'; return refused(W.failed) }
+          const read = readToolsetAnswer(toolset, step.text, { page, history, host })
+          parsed = 'problem' in read ? read : parseBrowseAnswer(read.text, { snapshot: page, items: input.items.length })
+        }
         if ('problem' in parsed) { reason = 'bad-answer'; return refused(W.failed) }
         const answer = parsed.answer
         if (parsed.notes !== undefined) notes = parsed.notes
         trail.notes(parsed.notes)
         trail.unlisted(parsed.unlisted)
         if (answer.do === 'done' || answer.do === 'stop') {
-          trail.end(answer.do, parsed.reason)
+          trail.end(answer.do, signIn ? null : parsed.reason)
           const end = answer.do === 'done' ? { kind: 'done' as const, result: answer.result } : { kind: 'stopped' as const, why: answer.why as BrowserBrowseStop }
           outcome = answer.do === 'done' ? 'done' : 'stopped'
           if (answer.do === 'stop') reason = answer.why
@@ -231,7 +241,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // over (agent-browser.md "Letting a domain go"; a run past its lease counts as ended on the server anyway).
       const body = { outcome, ...(reason ? { reason } : {}), steps }
       // This PC's own record of which tool set the run used (agent-browser.md "The operator's tool sets"); never the server's.
-      ;(deps.log ?? console).info(`[browser] operator run ${runId} (read): tool set ${toolset}, ${outcome}${reason ? ` (${reason})` : ''}`)
+      ;(deps.log ?? safeLog).info('[browser] operator run ended', { run: logId(runId), phase: logCode('read'), toolset: logCode(toolset), outcome: logCode(outcome), reason: logCode(reason) })
       void sendEnd(deps.pendingEnds, { runId, userId, companyId, until: now() + BROWSER_RUN_LIMITS.leaseMs }, () => deps.api.runFinish(companyId, runId, body))
     }
   }

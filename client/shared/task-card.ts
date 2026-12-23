@@ -5,7 +5,7 @@
  * OK-giver); the server's engine still decides every action. Pure.
  */
 import { linkedDriveFileOf, type LinkedDriveFile } from './drive-links'
-import { WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
+import { handOverInForce, REVIEW_OKS, WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
 import { actionWho, fieldLabel, parseTagsValue, type TypeDefinition } from '../../shared/core/record-types'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
 import type { AiRunView } from '../../shared/types/ai-runs'
@@ -61,8 +61,8 @@ export interface TaskCardRun {
   label: string
   /** 「もう一度」 gives it back to the AI (not while an outside result is unknown). */
   canRetry: boolean
-  /** Outside operations whose result is unknown: the member looks in the outside system and says. */
-  unknown: Array<{ key: string; kind: string }>
+  /** Outside operations whose result is unknown: the member looks in the outside system and says (`seen`: which attempt this shows). */
+  unknown: Array<{ key: string; kind: string; seen: string }>
 }
 
 /** Where a task came from (言葉の決まり 7.): the meeting or the 連絡 it was made of. */
@@ -127,6 +127,11 @@ export interface TaskCardData {
   canEdit: { title: boolean; purpose: boolean }
   /** 「佐藤さんが田中さんの了承を得たとして完了にしました」 while the task stands on that OK. */
   okLine: string | null
+  /**
+   * Being looked at (確かめ中) after a 「見てもらう」 that attached no file (owner decision 2026-12-19, 4): the card says so in
+   * one line (`NO_FILE_HANDED_LINE`); its OK is not stopped. With files attached, the OK is checked against their versions.
+   */
+  noFileHanded?: boolean
   /** What the AI checked and made (its preparation). */
   prepSummary: string | null
   /** The drafts and approval requests the AI made (「AI が用意したもの」), newest first. */
@@ -173,6 +178,9 @@ const NOT_ON_CARD = new Set(['finish_prep', 'hand_over', 'set_bundle', 'set_tags
   // 「別のもの」 answers 「似ている案があります」 on the meeting's list of proposals (MinutesReview), not here.
   'keep_apart'])
 const FIELDS_SHOWN_ELSEWHERE = new Set(['title', 'due', 'tags', 'prep_summary', 'ok_by', 'ok_note', 'accepted_by', 'purpose', 'similar_to', 'apart_by'])
+
+/** The one line of a 「見てもらう」 with no file attached (`TaskCardData.noFileHanded`). */
+export const NO_FILE_HANDED_LINE = 'ファイルは添えずに見てもらっています（どの版に OK したかは残りません）'
 
 const nameOf = (people: Record<string, string>, id: unknown) => (typeof id === 'string' && id ? people[id] ?? 'メンバー' : 'メンバー')
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
@@ -287,6 +295,12 @@ export function taskCardOf(src: TaskCardSources): TaskCardData {
     ? okWords(completedEntry ? nameOf(people, completedEntry.actorId) : 'メンバー', okBy ? nameOf(people, okBy) : null, okNote)
     : null
 
+  // 確かめ中 after a hand-over with no file attached (REVIEW_OKS: the core's 見てもらう and its OK).
+  const handedBy = Object.prototype.hasOwnProperty.call(REVIEW_OKS, r.type) ? REVIEW_OKS[r.type].handedBy : null
+  const handOver = handedBy && def && Object.prototype.hasOwnProperty.call(def.actions, handedBy) ? def.actions[handedBy] : undefined
+  const lastHandOver = handedBy && handOver?.to && r.state === handOver.to ? handOverInForce(src.entries, handedBy) : null
+  const noFileHanded = lastHandOver !== null && (lastHandOver.attachments ?? []).length === 0
+
   const lines = historyLines(src.entries, def, people)
   const history = historyEntries(src.entries, def).map((e, i) => {
     // アーカイブ (owner decision 2026-11-03): the app's word for `cancel`, and 戻す for bringing it back.
@@ -328,7 +342,7 @@ export function taskCardOf(src: TaskCardSources): TaskCardData {
   prepared.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 
   const runs: TaskCardRun[] = src.runs.filter(x => x.recordId === r.id && x.needsPerson).map(x => {
-    const unknown = x.operations.filter(o => o.state === 'unknown').map(o => ({ key: o.key, kind: o.kind }))
+    const unknown = x.operations.filter(o => o.state === 'unknown').map(o => ({ key: o.key, kind: o.kind, seen: o.updatedAt }))
     return { runId: x.id, label: x.label, canRetry: unknown.length === 0, unknown }
   })
 
@@ -359,7 +373,7 @@ export function taskCardOf(src: TaskCardSources): TaskCardData {
     review: r.fields.task_kind === 'minutes_review' && src.meeting ? reviewOf(src.meeting, me, people) : null,
     teamMode: src.teamMode === true,
     roles, names, reviewerId: str(r.fields.reviewer), assigneeId: str(r.fields.assignee), self: { id: me, name: people[me] ?? null }, whenDone, bundle, origin, fromIncoming,
-    canSetBundle: !!def?.links.bundle && !def.links.bundle.origin && !(def.final ?? []).includes(r.state ?? ''), actions, canSetTags, canEdit, okLine,
+    canSetBundle: !!def?.links.bundle && !def.links.bundle.origin && !(def.final ?? []).includes(r.state ?? ''), actions, canSetTags, canEdit, okLine, noFileHanded,
     prepSummary: str(r.fields.prep_summary),
     prepared, files, localFiles, driveFiles, links, history, runs,
     people: Object.entries(people).filter(([id]) => id !== me).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'ja')),

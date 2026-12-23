@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ContactReplyView, ContactView } from '../../../shared/contact-card'
-import { contactLook, contactPlace, finishRequestOf, NO_REPLY_NOTE, refusalWords, STALE_DRAFT_LINE, undoRequestOf, type ContactButton } from './contactModel'
+import { ACTED_WORDS, contactLook, contactPlace, finishRequestOf, NO_REPLY_NOTE, refusalWords, STALE_DRAFT_LINE, undoRequestOf, type ContactButton } from './contactModel'
 
 const NONE = { replied_elsewhere: false, close: false, drop: false }
 const ALL = { replied_elsewhere: true, close: true, drop: true }
@@ -175,4 +175,13 @@ test('the reply box\'s draft marked 古いかも gets the line under the box; pu
   const tidied = contactLook({ ...contact([reply()]), tidiedDrafts: [{ id: 'outbound_message-ddd444', version: 3 }] }, undefined, true)
   assert.deepEqual(tidied.tidied, [{ id: 'outbound_message-ddd444', version: 3 }])
   assert.deepEqual(contactLook(contact([reply()])).tidied, [])
+})
+
+// the app has no list of the messages the member set aside, so neither the button's hint nor the line
+// after the press may send them to one (they undo it with ［取り消す］ on that line).
+test('［やることにしない］ never points to a list the app does not have', () => {
+  const unsure = contactLook(contact([], [], { state: 'unsure', maySettle: true }))
+  const hint = unsure.aside?.kind === 'act' ? unsure.aside.hint ?? '' : ''
+  assert.ok(hint.length > 0)
+  for (const words of [hint, ACTED_WORDS.drop]) assert.doesNotMatch(words, /一覧/)
 })

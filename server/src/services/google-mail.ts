@@ -7,7 +7,7 @@
  *   Nothing is stored and nothing of a message (subject, address, text) is
  *   logged; the one Google client records only the operation name and status.
  * - send (`mail` feature, `gmail.send`): a message the member confirmed
- *   (`services/outbound-mail.ts`), once, never retried.
+ *   (`services/mail/outbound-mail.ts`), once, never retried.
  * - inbox state (`inbox` feature, `gmail.readonly`): which conversations left the member's
  *   inbox, from Gmail's history (labels only), for the inbox's 「Gmail ではアーカイブ済み」.
  * - archive (`inbox_archive` feature, `gmail.modify`, owner decision 2026-11-05): the INBOX label of
@@ -21,6 +21,7 @@
  * (`features_off`) — applies from the next call. Only `users/me` is ever
  * asked for: nothing here can name another mailbox.
  */
+import { openMailToSend } from './approved-content'
 import { GMAIL_ARCHIVE_BODY, GMAIL_UNARCHIVE_BODY, GMAIL_UPLOAD_SEND_PATH, googleFeaturesOff, GOOGLE_SCOPE } from '../../shared/core/google'
 import { normalizeEmail } from '../../shared/core/mail'
 import { charsetParam, decodeEncodedWords, decodeMailBytes } from '../lib/mail-charset'
@@ -361,17 +362,19 @@ export function createGoogleMail(deps: GoogleMailDeps): MailReader & MailSender 
       return { ok: true, account: grant.accountEmail }
     },
 
-    send(companyId, userId, raw, options) {
+    send(companyId, userId, mail, options) {
+      // Only a mail built from approved content (`approved-content.ts` `mailToSend`): its message, thread and way.
+      const { raw, threadId: thread, upload } = openMailToSend(mail, companyId)
       // With attachments: the message as bytes through the media upload (the one upload call
       // `gmailCallAllowed` lets through). Only new mails carry files, so there is no threadId here.
-      if (options?.upload) {
+      if (upload) {
         return request(companyId, userId, {
           api: 'gmail', method: 'POST', path: GMAIL_UPLOAD_SEND_PATH, query: { uploadType: 'media' },
           rawBody: { contentType: 'message/rfc822', bytes: new Uint8Array(Buffer.from(raw, 'base64url')) },
-          scope: GOOGLE_SCOPE.gmailSend, operation: 'gmail.send.attachments', ...(options.beforeSend ? { beforeSend: options.beforeSend } : {}),
+          scope: GOOGLE_SCOPE.gmailSend, operation: 'gmail.send.attachments', ...(options?.beforeSend ? { beforeSend: options.beforeSend } : {}),
         })
       }
-      const threadId = options?.threadId && ID_RE.test(options.threadId) ? options.threadId : null
+      const threadId = thread && ID_RE.test(thread) ? thread : null
       return request(companyId, userId, {
         api: 'gmail', method: 'POST', path: '/gmail/v1/users/me/messages/send',
         body: threadId ? { raw, threadId } : { raw }, scope: GOOGLE_SCOPE.gmailSend, operation: threadId ? 'gmail.send.reply' : 'gmail.send',

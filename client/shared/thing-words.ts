@@ -38,6 +38,19 @@ export const THING_NAMES: Readonly<Record<Exclude<ThingKind, 'bundle' | 'other'>
  */
 export const DECISION_PROPOSAL_NAME = '決めたことの案'
 
+/**
+ * The automation words (inbox 「自動の仕事」画面の言葉の正 2026-12-23 §1): work the AI does on a trigger — a time, an
+ * event, a business's `when:` step — is 「自動の仕事」 on every screen, the app's and the admin console's alike.
+ */
+export const AUTOMATION_NAMES = Object.freeze({
+  job: '自動の仕事',
+  /** Settings: the ones the member is responsible for. */
+  mine: '自分の自動の仕事',
+})
+
+/** The names those replaced, kept off every screen (`thing-words.test.ts` reads the sources). */
+export const RETIRED_AUTOMATION_NAMES: readonly string[] = ['定期の仕事', '時刻で動く手順', 'つなぎ先の手順', '自動（いまはクラウド）', '入力・保存まで']
+
 /** A record as far as its look goes: its type, the type's label and interfaces, its state. */
 export interface ThingRecord {
   type: string
@@ -149,6 +162,13 @@ export function stateWord(state: string | null | undefined, type?: string, label
 
 // --- Next steps and turns ---------------------------------------------------------------
 
+/**
+ * A 来た連絡 the member set aside themselves (`drop`): what its button's hint and the line after it say. The app has no
+ * list of such messages (「AI が済ませたもの」 shows only what the AI or intake closed), so the words never point to one;
+ * the line after the press offers ［取り消す］.
+ */
+export const SET_ASIDE_WORDS = Object.freeze({ hint: 'やることから外します。消しません', done: 'やることから外しました' })
+
 /** The one main button of a row or a record (5.). */
 export const NEXT_STEP = {
   complete: '完了にする',
@@ -163,7 +183,7 @@ export const NEXT_STEP = {
   settle: '済んだ',
   /** Taking 「済んだ」 back (the generic undo). */
   unsettle: '元に戻す',
-  /** A 来た連絡 not taken in (やることにしなかった一覧). */
+  /** A 来た連絡 not taken in (`drop`: SET_ASIDE_WORDS). */
   dropMessage: '取り込まない',
   /** A 来た連絡 the AI could not judge, ended by its person (interaction `handle`). */
   handleMessage: '対応済みにする',

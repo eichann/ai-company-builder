@@ -281,7 +281,7 @@ export const scenes: Scene[] = [
   },
   {
     id: 'groups-page',
-    about: '「見える人のまとまり」 with two groups.',
+    about: '「グループ管理」 with two groups.',
     path: at('/groups'),
     api: {
       [`GET ${API}/groups`]: ok({
@@ -292,7 +292,7 @@ export const scenes: Scene[] = [
       }),
     },
     annotations: [
-      { box: 'role=button[name="まとまりを作る"]' },
+      { box: 'role=button[name="グループを作る"]' },
     ],
   },
 
@@ -343,7 +343,8 @@ export const scenes: Scene[] = [
     about: '「使う機能」 in 検証A社\'s first month: 会議と議事録 and プロジェクト on.',
     path: at('/advanced/features'),
     api: { [`GET ${API}/features`]: ok(firstMonthFeatures) },
-    crop: { target: 'role=list[name="使う機能"]', padding: 24 },
+    viewport: { width: 1280, height: 1600 },
+    crop: { target: 'role=list[name="使う記録"]', padding: 24 },
   },
   {
     id: 'advanced-work-auto',
@@ -466,14 +467,14 @@ export const scenes: Scene[] = [
     annotations: [{ marker: { target: 'role=table >> nth=0 >> text="書き戻し"', label: '1', at: 'right' } }],
   },
 
-  // ── 12節 定期の仕事 ───────────────────────────────────────────────────────
+  // ── 12節 自動の仕事 ───────────────────────────────────────────────────────
   {
     id: 'jobs-create-pc',
-    about: '「定期の仕事を作る」 with 「Skill を責任者の PC の AI で動かす」: the Skill, what to check first, what it may do, where its files go, the time limit.',
+    about: '「自動の仕事を作る」 with 「Skill を責任者の PC の AI で動かす」: the Skill, what to check first, what it may do, where its files go, the time limit.',
     path: at('/jobs'),
     viewport: { width: 1280, height: 2200 },
     steps: [
-      { click: 'role=button[name="定期の仕事を作る"]' },
+      { click: 'role=button[name="自動の仕事を作る"]' },
       { fill: 'role=dialog >> role=textbox[name="名前"]', text: '週報を作る' },
       { select: 'role=combobox[name="すること"]', value: 'pc' },
       { fill: 'role=textbox[name="Skill"]', text: 'weekly-report' },
@@ -494,11 +495,11 @@ export const scenes: Scene[] = [
   },
   {
     id: 'jobs-list',
-    about: '「定期の仕事」: one runs on 山田さん\'s PC, one waits for the owner\'s own 受け取る, one waits for approval.',
+    about: '「自動の仕事」: 「今あなたがすること」 on top (the owner\'s own 受け取る, an approval), then every job — one runs on 山田さん\'s PC, one waits for approval.',
     path: at('/jobs'),
     api: { [`GET ${API}/jobs`]: ok(jobList) },
     viewport: { width: 1280, height: 1700 },
-    crop: { target: `${CARD}:has-text("週報を作る")`, padding: { x: 40, y: 16 } },
+    crop: { target: 'role=main', padding: { x: 0, y: 0 } },
     annotations: [
       { marker: { target: 'role=main >> text="PC で動きます"', label: '1', at: 'right' } },
       { box: 'role=button[name="責任者として受け取る"]' },
@@ -529,14 +530,14 @@ export const scenes: Scene[] = [
   // ── 13節 ブラウザ操作 ─────────────────────────────────────────────────────
   {
     id: 'browser-settings',
-    about: '「ブラウザ操作」 with an example site: the company switch, the site list with its level, and the note that the AI\'s part is being prepared.',
+    about: '「ブラウザ操作」 with an example site: the company switch, the site list with its level, and the note saying from which PCs the AI operates.',
     path: at('/advanced/ai-safety/browser'),
     api: { [`GET ${API}/agent-browser`]: ok(browserOn) },
     viewport: { width: 1280, height: 1300 },
     crop: { target: `role=main >> ${CARD} >> nth=0`, to: 'role=button[name="サイトを追加"]', padding: { x: 24, y: 24 } },
     annotations: [
-      { box: 'text=/AI がサイトを操作する機能は準備中です。/' },
-      { marker: { target: 'text=/AI がサイトを操作する機能は準備中です。/', label: '1', at: 'left' } },
+      { box: 'text=/AI がサイトを操作するのは/' },
+      { marker: { target: 'text=/AI がサイトを操作するのは/', label: '1', at: 'left' } },
       { marker: { target: 'role=textbox[name="サイト 1 の操作するサイト"]', label: '2', at: 'left' } },
       { marker: { target: 'text="段階"', label: '3', at: 'right' } },
       { box: 'role=button[name="サイトを追加"]' },

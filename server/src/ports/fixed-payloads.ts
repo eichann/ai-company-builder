@@ -26,6 +26,8 @@ export interface FixedPayloadRepository {
   latest(ownerKind: FixedPayloadOwnerKind, ownerId: string): FixedPayloadRow | null
   /** The newest version of each owner listed (owners without one are left out). */
   latestOf(ownerKind: FixedPayloadOwnerKind, ownerIds: string[]): FixedPayloadRow[]
+  /** Every approval version whose stored content still carries a quote of minutes (`basis`), with the meeting it names. */
+  approvalQuotes(): Array<{ approvalId: string; meetingId: string | null; quote: string }>
   /** Retention: clear the text of every version of these owners (hash, owner and version stay). Returns rows cleared. */
   clearBodies(ownerKind: FixedPayloadOwnerKind, ownerIds: string[], at: string): number
 }

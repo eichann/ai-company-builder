@@ -15,6 +15,10 @@
  *   PUT     /me/minutes/item/:recordId/auto-series   one of the meeting's people: { auto: true | false | null } (「この定例は次から自動で読む／読まない」, their own)
  *   GET     /me/minutes/item/:recordId/text      the assignee or an attendee: the minutes as outside
  *                                            text, read now from Google with my own permission
+ *   GET     /me/minutes/item/:recordId/findings  one of the meeting's people: 「会議で分かったこと」 (who said it: only those
+ *                                            who attended)
+ *   POST    /me/minutes/item/:recordId/findings/hide      someone who attended: { version, finding: id | 'all' }
+ *   POST    /me/minutes/item/:recordId/findings/put-back  the one who hid them: the same
  *   POST    /me/minutes/item/:recordId/bundle    the assignee or an admin: { bundleId, expectedVersion? }
  *                                            (which まとまり the meeting belongs to)
  *   POST    /me/minutes/item/:recordId/no-bundle the assignee or an admin: { expectedVersion? }
@@ -22,7 +26,7 @@
  *   GET     /me/minutes/item/:recordId/bundle-question   a reader of the meeting: may a まとまり be chosen
  *   GET     /me/minutes/bundle-questions        any member: my 「どのまとまりの会議ですか？」 items
  *
- * The text is never stored, logged or cached: `Cache-Control: no-store`.
+ * The text is never stored whole, logged or cached: `Cache-Control: no-store`.
  * Non-members get 404 like every company route.
  */
 import { Hono } from 'hono'
@@ -82,6 +86,21 @@ minutesRoute.get('/me/minutes/item/:recordId/text', companyMember, async (c) => 
   const member = c.var.member
   // The session and the membership read again after Google answered (signed out, removed or their role changed meanwhile).
   return answerNoStore(c, await minutes.text(member, c.req.param('recordId'), { current: () => sessionMemberNow(c, member) }))
+})
+
+minutesRoute.get('/me/minutes/item/:recordId/findings', companyMember, async (c) => {
+  const member = c.var.member
+  return answerNoStore(c, minutes.findings(member, c.req.param('recordId')))
+})
+
+minutesRoute.post('/me/minutes/item/:recordId/findings/hide', companyMember, serviceBody, async (c) => {
+  const member = c.var.member
+  return answerNoStore(c, minutes.hideFindings(member, c.req.param('recordId'), c.var.body))
+})
+
+minutesRoute.post('/me/minutes/item/:recordId/findings/put-back', companyMember, serviceBody, async (c) => {
+  const member = c.var.member
+  return answerNoStore(c, minutes.putBackFindings(member, c.req.param('recordId'), c.var.body))
 })
 
 minutesRoute.post('/me/minutes/item/:recordId/bundle', companyMember, serviceBody, async (c) => {

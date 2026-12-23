@@ -1,7 +1,7 @@
 /**
  * Connector plugins of a company (milestone 3, `.claude/rules/plugins.md`).
  * Mounted at /api/companies/:companyId. Contract: shared/types/plugins.ts;
- * rules: services/plugins.ts. Owner/admin only (403 for others); non-members
+ * rules: services/plugins/plugins.ts. Owner/admin only (403 for others); non-members
  * get 404 like every company route. A plugin this company may not use
  * (`available_to`) is the same 404 as one that exists nowhere.
  *
@@ -9,6 +9,8 @@
  *   GET  /plugins/:pluginId                    one plugin: install, mapping in force, versions, policies, history
  *   PUT  /plugins/:pluginId                    { version, keyId } install / choose version or key
  *   PUT  /plugins/:pluginId/enabled            { enabled } on / off
+ *   GET  /plugins/:pluginId/step-jobs          the steps started by `when:` and who runs each (owner / admin)
+ *   PUT  /plugins/:pluginId/step-jobs/:step    { userId } who runs it (they accept it); DELETE: nobody (its job retired)
  *   PUT  /plugins/:pluginId/read-scope         { departmentIds, userIds } who may read it through the relay
  *   PUT  /plugins/:pluginId/mapping            { text } a new mapping version
  *   GET  /plugins/:pluginId/audience           who sees its records (a business plugin; owner / admin)
@@ -22,15 +24,27 @@
  *   POST /plugins/:pluginId/import             bring the outside objects into the company map (one run per company)
  *   POST /plugins/:pluginId/connection/renew   the outside account changed on purpose: a new connection
  *
- * Handing packages to the app (plan C2; any member, services/plugin-distribution.ts):
+ * Handing packages to the app (plan C2; any member, services/plugins/plugin-distribution.ts):
  *   GET  /plugins/:pluginId/package/:version   a version the member's agent policy lists now: its files (base64)
  *   GET  /plugin-trust                         the signed trust documents of the member's own company only
- *                                              (roots, its list, its freshness; services/plugin-trust.ts, plugin-trust.md "P2")
+ *                                              (roots, its list, its freshness; services/plugins/plugin-trust.ts, plugin-trust.md "P2")
  *
- * Business roles (plan C3, services/plugin-roles.ts, plugin-roles.md):
+ * Business roles (plan C3, services/plugins/plugin-roles.ts, plugin-roles.md):
  *   GET  /plugins/:pluginId/roles                              owner/admin: declared roles, the company's assignment, overrides, history
  *   PUT  /plugins/:pluginId/roles/:role                        owner/admin: { userIds } the company's holders
  *   PUT  /plugins/:pluginId/roles/:role/bundles/:recordId      owner/admin or the まとまり's department manager: { userIds | null }
+ *
+ * 「見込みの金額はまとめて承認」 (services/plugins/plugin-money-batches.ts; owner / admin):
+ *   GET  /plugins/:pluginId/money-batches                      each money field and its batch setting (none = one by one)
+ *   PUT  /plugins/:pluginId/money-batches/:field               { thresholdYen, window: day | week } or { setting: null }
+ *
+ * The company spreadsheets a plugin's sheets are copied into (services/sheet-copies.ts; owner / admin, each with their own
+ * Google permission only):
+ *   GET  /plugins/:pluginId/sheets                                  each declared sheet: where it is copied, ended places with rows to empty
+ *   POST /plugins/:pluginId/sheets/:sheet/check                     { link } who can open the file (nothing written)
+ *   POST /plugins/:pluginId/sheets/:sheet/approve                   { link, groups } add ACB's tab and copy into it
+ *   POST /plugins/:pluginId/sheets/:sheet/end                       stop copying (rows written stay until emptied)
+ *   POST /plugins/:pluginId/sheet-places/:destinationId/empty       「残った内容を消す」 with the pressing admin's permission
  *
  * Typed operations (P6; any member — the record, the operation's `who` and the
  * field policies decide; the member's AI uses routes/records-ai.ts):
@@ -49,13 +63,21 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { services } from '../composition'
+import { logError } from '../lib/error-log'
 import type { Outcome } from '../services/outcome'
 import { selfReportedProvenance } from '../services/record-engine'
 import { answerNoStore, refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
 
 export const pluginsRoute = new Hono()
-const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences, pluginUse, pluginUsers } = services
+const { plugins, pluginImport, pluginOperations, pluginMappingCheck, approvals, agentPolicy, pluginDistribution, pluginRoles, pluginTrust, pluginAudiences, pluginUse, pluginUsers, pluginMoneyBatches, stepJobs, sheetCopies } = services
+/**
+ * The jobs of a plugin's steps started by `when:` follow what is installed now (services/jobs/step-jobs.ts). Asked after the
+ * change it follows was saved: a failure here never fails that change (logged; the next change or choice syncs them again).
+ */
+function resyncStepJobs(member: Parameters<typeof stepJobs.refresh>[0]): void {
+  try { stepJobs.refresh(member) } catch (error) { logError('step-jobs', 'syncing the jobs of timed steps failed', error) }
+}
 /** A call with the member's session is the member's own (their AI calls with a record token: records-ai.ts). */
 const HUMAN = { kind: 'human' } as const
 
@@ -80,17 +102,24 @@ pluginsRoute.get('/plugins/:pluginId', companyMember, async (c) => {
 pluginsRoute.put('/plugins/:pluginId', companyMember, serviceBody, async (c) => {
   const member = c.var.member
   const result = await plugins.install(member, c.req.param('pluginId'), c.var.body)
-  // Another version changes what the members' apps keep (their agent policy, plan C2).
-  if (result.ok) agentPolicy.announce(member.companyId)
+  // Another version changes what the members' apps keep (their agent policy, plan C2), and the jobs of its timed steps.
+  if (result.ok) { agentPolicy.announce(member.companyId); resyncStepJobs(member) }
   return answerNoStore(c, result)
 })
 
 pluginsRoute.put('/plugins/:pluginId/enabled', companyMember, serviceBody, async (c) => {
   const member = c.var.member
   const result = await plugins.setEnabled(member, c.req.param('pluginId'), c.var.body)
-  if (result.ok) agentPolicy.announce(member.companyId)
+  if (result.ok) { agentPolicy.announce(member.companyId); resyncStepJobs(member) }
   return answerNoStore(c, result)
 })
+
+// A step started by `when:` (owner / admin): who runs it (services/jobs/step-jobs.ts); the chosen person accepts it.
+pluginsRoute.get('/plugins/:pluginId/step-jobs', companyMember, async (c) => answerNoStore(c, stepJobs.list(c.var.member, c.req.param('pluginId'))))
+pluginsRoute.put('/plugins/:pluginId/step-jobs/:step', companyMember, serviceBody, async (c) => {
+  return answerNoStore(c, stepJobs.choose(c.var.member, c.req.param('pluginId'), c.req.param('step'), c.var.body))
+})
+pluginsRoute.delete('/plugins/:pluginId/step-jobs/:step', companyMember, async (c) => answerNoStore(c, stepJobs.clear(c.var.member, c.req.param('pluginId'), c.req.param('step'))))
 
 pluginsRoute.get('/plugins/:pluginId/roles', companyMember, async (c) => {
   const member = c.var.member
@@ -106,6 +135,32 @@ pluginsRoute.put('/plugins/:pluginId/roles/:role/bundles/:recordId', companyMemb
   const member = c.var.member
   return answerNoStore(c, pluginRoles.setBundleOverride(member, c.req.param('pluginId'), c.req.param('role'), c.req.param('recordId'), c.var.body))
 })
+
+// 「見込みの金額はまとめて承認」 (owner / admin): per money field, the threshold and window of its batch card.
+pluginsRoute.get('/plugins/:pluginId/money-batches', companyMember, async (c) => {
+  return answerNoStore(c, pluginMoneyBatches.get(c.var.member, c.req.param('pluginId')))
+})
+
+pluginsRoute.put('/plugins/:pluginId/money-batches/:field', companyMember, serviceBody, async (c) => {
+  return answerNoStore(c, pluginMoneyBatches.update(c.var.member, c.req.param('pluginId'), c.req.param('field'), c.var.body))
+})
+
+pluginsRoute.get('/plugins/:pluginId/sheets', companyMember, async (c) =>
+  answerNoStore(c, await sheetCopies.sheetsView(c.var.member, c.req.param('pluginId'))))
+
+pluginsRoute.post('/plugins/:pluginId/sheets/:sheet/check', companyMember, serviceBody, async (c) =>
+  answerNoStore(c, await sheetCopies.checkFile(c.var.member, c.req.param('pluginId'), c.req.param('sheet'), (c.var.body as { link?: unknown } | null)?.link)))
+
+pluginsRoute.post('/plugins/:pluginId/sheets/:sheet/approve', companyMember, serviceBody, async (c) => {
+  const body = c.var.body as { link?: unknown; groups?: unknown } | null
+  return answerNoStore(c, await sheetCopies.approve(c.var.member, c.req.param('pluginId'), c.req.param('sheet'), body?.link, body?.groups ?? []))
+})
+
+pluginsRoute.post('/plugins/:pluginId/sheets/:sheet/end', companyMember, async (c) =>
+  answerNoStore(c, await sheetCopies.end(c.var.member, c.req.param('pluginId'), c.req.param('sheet'))))
+
+pluginsRoute.post('/plugins/:pluginId/sheet-places/:destinationId/empty', companyMember, async (c) =>
+  answerNoStore(c, await sheetCopies.emptyNow(c.var.member, c.req.param('pluginId'), c.req.param('destinationId'))))
 
 // Any member: their company's signed plugin trust documents (P2; another company's never — the company is the member's).
 pluginsRoute.get('/plugin-trust', companyMember, async (c) => answerNoStore(c, await pluginTrust.documentsFor(c.var.member)))

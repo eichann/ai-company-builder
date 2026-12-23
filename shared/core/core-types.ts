@@ -3,9 +3,9 @@
  * `interaction`, written in the same format as `.acb/types/<name>.md` and
  * validated by the same parser. The server stores them per company (source
  * `core`) when the company map is turned on; a company may extend one with
- * its own `.acb/types/<name>.md` (a higher version that only adds).
+ * its own `.acb/types/<name>.md` (its own fields, links and actions: core-type-extension.ts).
  *
- * task (タスク): the first type implementing `request` (依頼). Server only
+ * task (タスク): the first type implementing `work` (仕事). Server only
  * (owner decision 2026-11-01: record data lives only on the server; what
  * people write — a quote, a plan — stays an ordinary file the task links to).
  * Version 1 was storage `either` (a file once it had content, 0.6-1).
@@ -181,18 +181,19 @@
  *
  * **The core never names a business plugin's type** (owner decision
  * 2026-11-01 night): what work belongs to links to the `bundle` interface
- * (まとまり: a 案件, a 企画, a 取り組み), whom it is with to the `counterpart`
+ * (まとまり: a 案件, a 企画, a 取り組み), whom it is with to the `actor`
  * interface (相手: a 顧客, a guest, an applicant). A link target that is a type
  * is always a core type (`server/tests/unit/core-types-interfaces.test.ts`).
  */
 import { addBusinessDays } from './business-days'
-import { parseTypeFile, type TypeDefinition } from './record-types'
+import { APPROVAL_INITIAL, approvalTransitions } from './approval-machine'
+import { aiTurnStates, parseTypeFile, type TypeDefinition, type TypeParseResult } from './record-types'
 
 export const CORE_TYPE_FILES: Record<string, string> = {
   task: `---
 label: タスク
 version: 18
-implements: [request]
+implements: [work]
 storage: server
 fields:
   title:        { label: 件名, kind: text, source: file }
@@ -218,8 +219,8 @@ links:
   files:        { label: 関係するファイル, target: file, cardinality: many }
   related:      { label: 関係するタスク, target: task, cardinality: many }
   bundle:       { label: まとまり, interface: bundle, cardinality: one, inverse: tasks }
-  counterpart:  { label: 相手, interface: counterpart, cardinality: one, inverse: tasks }
-  prepared:     { label: AIが用意したもの, interface: prepared, cardinality: many, inverse: tasks, origin: true }
+  counterpart:  { label: 相手, interface: actor, cardinality: one, inverse: tasks }
+  prepared:     { label: AIが用意したもの, interface: artifact, cardinality: many, inverse: tasks, origin: true }
   meeting:      { label: もとの会議, target: meeting, cardinality: one, inverse: tasks, origin: true }
   interaction:  { label: もとの連絡, target: interaction, cardinality: one, inverse: tasks, origin: true }
 states: [todo, in_progress, review, waiting, done, cancelled, preparing, declined, awaiting_acceptance, proposed, dismissed]
@@ -269,7 +270,7 @@ ACB に最初からある「依頼」の形。記録はサーバーだけが持�
   interaction: `---
 label: やりとり
 version: 9
-implements: [outside_event, request]
+implements: [outside_event, work]
 storage: server
 fields:
   occurred_at:  { label: いつ, kind: datetime, source: server }
@@ -290,7 +291,7 @@ fields:
   intake_reason: { label: 受け取ったわけ, kind: choice, options: [to, multiple_to, shared, cc, bulk, automated], option_labels: { to: 宛先（To）があなた, multiple_to: 宛先（To）が何人も, shared: 共有の受付アドレス, cc: CC だけ, bulk: メルマガ・一斉送信, automated: 自動で送られたもの }, source: server }
   settled_by:   { label: 済んだとした人, kind: person, source: server }
 links:
-  counterpart:  { label: 相手, interface: counterpart, cardinality: one, inverse: interactions }
+  counterpart:  { label: 相手, interface: actor, cardinality: one, inverse: interactions }
   tasks:        { label: 関係するタスク, target: task, cardinality: many }
   bundle:       { label: まとまり, interface: bundle, cardinality: one, inverse: interactions }
 states: [received, handled, unsure, unclaimed, excluded, replied]
@@ -312,7 +313,7 @@ actions:
 
 外から来たもの（メール・Slack など）の受付票。本文は持たず、要約と元への目印だけを持ちます。
 来た連絡（メール・チャット）は、宛先（To）の人の「持ち主だけ」の記録になります（CC の人には出しません）。「届いた」は AI の番で、AI が返事が要るかを判断して「返事のお願い」を作るか、「やることにしない」にします。決めきれないものは「確認待ち」で担当の人の番、共有の受付アドレスに来たものは「部署の番」で、誰かが引き受けます。
-確認待ちの連絡は、話がもう決着していれば担当が「済んだ」で終わりにでき（今日終わったことに出て、すぐなら取り消せます）、取り込まないなら「やることにしない（自分で決める）」でやることにしなかった一覧に移します。
+確認待ちの連絡は、話がもう決着していれば担当が「済んだ」で終わりにでき（今日終わったことに出て、すぐなら取り消せます）、取り込まないなら「やることにしない（自分で決める）」でやることから外します。
 担当がスマホや Slack・Gmail で自分で返事をしたとき、この連絡から作ったタスクが残っていれば「返事のあとを確かめる」（AI の番）になります。AI が返事でタスクが済んだかを見て、済んでいれば完了にして知らせ（取り消せます）、まだなら「返事は済み」と書き残します。
 `,
   meeting: `---
@@ -331,7 +332,7 @@ fields:
   summary_text:   { label: 要約, kind: long_text, source: server }
 links:
   bundle:         { label: まとまり, interface: bundle, cardinality: one, inverse: meetings }
-  counterpart:    { label: 相手, interface: counterpart, cardinality: one, inverse: meetings }
+  counterpart:    { label: 相手, interface: actor, cardinality: one, inverse: meetings }
 states: [arrived, received, reading, read, skipped, failed]
 initial: arrived
 final: [read, skipped]
@@ -352,7 +353,7 @@ actions:
   approval: `---
 label: 承認のお願い
 version: 6
-implements: [request, prepared]
+implements: [work, artifact]
 storage: server
 fields:
   requested_by:        { label: 頼んだ人, kind: person, source: server }
@@ -372,7 +373,7 @@ links:
   bundle:              { label: まとまり, interface: bundle, cardinality: one, inverse: approvals }
   meeting:             { label: 会議, target: meeting, cardinality: one, inverse: approvals }
 states: [pending, approved, sent_back, stale, withdrawn, failed]
-initial: pending
+initial: ${APPROVAL_INITIAL}
 final: [approved, stale, withdrawn, failed]
 ---
 # 承認のお願い
@@ -382,7 +383,7 @@ final: [approved, stale, withdrawn, failed]
   outbound_message: `---
 label: 送るもの
 version: 5
-implements: [prepared]
+implements: [artifact]
 storage: server
 fields:
   requested_by:        { label: 作った人, kind: person, source: server }
@@ -449,7 +450,7 @@ AI が残したものは「決めたことの案」です。決める立場の�
   reply_request: `---
 label: 返事のお願い
 version: 6
-implements: [request, prepared, outside_event]
+implements: [work, artifact, outside_event]
 storage: server
 fields:
   requested_by:  { label: 作った人, kind: person, source: server }
@@ -470,8 +471,8 @@ fields:
 links:
   interaction:   { label: もとの連絡, target: interaction, cardinality: one, inverse: reply_requests, origin: true }
   bundle:        { label: まとまり, interface: bundle, cardinality: one, inverse: reply_requests }
-  counterpart:   { label: 相手, interface: counterpart, cardinality: one, inverse: reply_requests }
-  prepared:      { label: AIが用意したもの, interface: prepared, cardinality: many, inverse: reply_requests, origin: true }
+  counterpart:   { label: 相手, interface: actor, cardinality: one, inverse: reply_requests }
+  prepared:      { label: AIが用意したもの, interface: artifact, cardinality: many, inverse: reply_requests, origin: true }
   task:          { label: もとのタスク, target: task, cardinality: one, inverse: reply_requests, origin: true }
 states: [preparing, open, waiting_reply, checking, closed, dropped]
 initial: preparing
@@ -509,7 +510,7 @@ fields:
   purpose:      { label: なんのため, kind: text, source: server }
   due:          { label: 期限, kind: date, source: server }
 links:
-  counterpart:  { label: 相手, interface: counterpart, cardinality: one, inverse: projects }
+  counterpart:  { label: 相手, interface: actor, cardinality: one, inverse: projects }
   files:        { label: 関係するファイル, target: file, cardinality: many }
 states: [active, done, cancelled]
 initial: active
@@ -577,15 +578,9 @@ export const SERVICE_TRANSITIONS: Readonly<Record<string, ReadonlyArray<{ from: 
     { from: ['reading', 'failed'], to: 'received' },
     { from: ['received', 'failed'], to: 'skipped' },
   ],
-  approval: [
-    { from: ['pending'], to: 'approved' },
-    { from: ['pending'], to: 'sent_back' },
-    { from: ['pending'], to: 'stale' },
-    // Sent back: the request is the requester's turn again until they withdraw it (or ask anew).
-    { from: ['pending', 'sent_back'], to: 'withdrawn' },
-    // Approved but the operation failed: the approval stays used (one use only).
-    { from: ['pending', 'approved'], to: 'failed' },
-  ],
+  // An approval request moves only as its machine says (shared/core/approval-machine.ts `approvalNext`): this list is
+  // made from it, so the engine's check and the service's cannot differ.
+  approval: approvalTransitions(),
   outbound_message: [
     { from: ['draft'], to: 'sent' },
     { from: ['draft'], to: 'unknown' },
@@ -638,6 +633,9 @@ export const SERVICE_TRANSITIONS: Readonly<Record<string, ReadonlyArray<{ from: 
     // from that message"): their AI's check through the inbox, which allows only the member's own
     // task from that message, never one waiting for a check (確かめてから) or another's turn.
     { from: ['todo', 'in_progress', 'waiting'], to: 'done' },
+    // 「確かめる」 of a 任せた仕事 that moved on (stopped, asked for more) before its checker finished: nothing is left to check.
+    // The works service asks it of the やること it made only.
+    { from: ['todo', 'in_progress', 'waiting', 'review', 'declined', 'preparing'], to: 'dismissed' },
   ],
 }
 
@@ -756,6 +754,8 @@ export const TASK_KIND_FIELD = 'task_kind'
 export const MINUTES_REVIEW_KEY = 'minutes-review'
 
 /** The minutes intake as a ledger actor (kind `external`, an `acb:` id → cause `system`). */
+/** The ledger's actor of the 「確かめる」 a finished 任せた仕事 asks its checker (services/works, 概念の棚卸し 12-21 2-8). */
+export const WORK_CHECK_ACTOR = Object.freeze({ id: 'acb:works', kind: 'external' as const, source: '任せた仕事' })
 export const MINUTES_ACTOR = Object.freeze({ id: 'acb:minutes', kind: 'external' as const, source: 'ACB の議事録の受付' })
 
 /** The acceptance rule of a type, or undefined. */
@@ -765,7 +765,7 @@ export function acceptanceOf(type: string) {
 
 /**
  * The inbox's own ledger actions (no action of the types: nobody else can run
- * them; `services/inbox.ts`, inbox.md). `reply_arrived` and an interaction
+ * them; `services/mail/inbox.ts`, inbox.md). `reply_arrived` and an interaction
  * entering `unsure` are the notices `reply_arrived` / `intake_unsure`.
  */
 const INBOX_ACTIONS_LEFT = 'left_inbox'
@@ -956,6 +956,33 @@ export function isActorArg(type: string, action: string, arg: string): boolean {
   return names?.includes(arg) ?? false
 }
 
+/**
+ * 「見てもらう」 and its OK (design 12-18 §2-5, owner decisions 2026-12-19): type → the action that hands the work over
+ * with its files (`handedBy`) and the actions that are the OK of it (`oks`), run from the state the hand-over moved to.
+ * The OK is bound to the versions of the files handed over (`services/record-engine/reviewed-files.ts`); an OK whose
+ * hand-over carried no file is not stopped. Only the core's rules (a company's own type file cannot say this).
+ */
+export const REVIEW_OKS: Readonly<Record<string, { handedBy: string; oks: readonly string[] }>> = {
+  task: { handedBy: 'request_review', oks: ['complete'] },
+}
+
+/**
+ * The hand-over in force (REVIEW_OKS): the newest `handedBy` entry that no undo took back (an undo is never undone, so the
+ * entries an undo reverses are simply out). A send-back undone brings the review of that hand-over back. Null when none.
+ */
+export function handOverInForce<E extends { action: string; version: number; reversesVersion?: number | null }>(entries: readonly E[], handedBy: string): E | null {
+  const undone = new Set(entries.map(e => e.reversesVersion).filter((v): v is number => typeof v === 'number'))
+  let found: E | null = null
+  for (const e of entries) if (e.action === handedBy && !undone.has(e.version) && (found === null || e.version > found.version)) found = e
+  return found
+}
+
+/** The hand-over action whose files the action `action` of `type` is an OK of, or null. */
+export function reviewHandOverOf(type: string, action: string): string | null {
+  const rule = Object.prototype.hasOwnProperty.call(REVIEW_OKS, type) ? REVIEW_OKS[type] : undefined
+  return rule && rule.oks.includes(action) ? rule.handedBy : null
+}
+
 /** The default rule of one argument, or undefined. */
 export function argDefaultOf(type: string, action: string, arg: string): { businessDays: number } | undefined {
   const own = <T>(o: Readonly<Record<string, T>> | undefined, k: string) => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
@@ -1004,6 +1031,12 @@ export const OUTSIDE_TIME_ACTION = 'carry_outside_time'
  */
 export const BUNDLE_PART_ENDED_ACTION = 'end_bundle_part'
 
+/**
+ * The ledger action of the operator's move of a record out of a state a company had added to a core type
+ * (server/src/cli/type-extensions.ts): no action of the type.
+ */
+export const CORE_STATE_ACTION = 'return_to_core_state'
+
 /** The server's own migration as a ledger actor (kind `external`, an `acb:` id → cause `system`). */
 export const MIGRATION_ACTOR = Object.freeze({ id: 'acb:migration', kind: 'external' as const, source: 'ACB' })
 
@@ -1024,6 +1057,9 @@ export const SERVICE_CREATE_STATES: Readonly<Record<string, readonly string[]>> 
  */
 export function serviceCreateStateAllowed(type: string, initial: string | null, state: string, createOnly = false): boolean {
   if (state === initial) return true
+  // A machine the core runs is created only where it starts (`serviceMachineInitial`): 承認済み / 送った are reached by
+  // its service's moves, never by a create.
+  if (SERVICE_STATE_TYPES.includes(type)) return false
   const listed = createOnly && Object.prototype.hasOwnProperty.call(SERVICE_CREATE_STATES, type) ? SERVICE_CREATE_STATES[type] : []
   return listed.includes(state) || serviceTransitionAllowed(type, initial, state)
 }
@@ -1032,6 +1068,66 @@ export function serviceCreateStateAllowed(type: string, initial: string | null, 
 export function serviceTransitionAllowed(type: string, from: string | null, to: string): boolean {
   const table = Object.prototype.hasOwnProperty.call(SERVICE_TRANSITIONS, type) ? SERVICE_TRANSITIONS[type] : undefined
   return !!table && from !== null && table.some(t => t.to === to && t.from.includes(from))
+}
+
+/**
+ * Where a machine the core runs (`SERVICE_STATE_TYPES`: 承認のお願い, 送るもの) starts: the core's own initial state,
+ * whatever a company's or a plugin's definition of the type says. The service writer creates there (PR #1333's
+ * finding: a company's `approval` file with `initial: approved` made requests nobody approved). Other types: theirs.
+ */
+export function serviceMachineInitial(type: string, initial: string | null): string | null {
+  return SERVICE_STATE_TYPES.includes(type) ? coreDefinition(type).initial : initial
+}
+
+/**
+ * Why a definition of a type whose machine the core runs (`SERVICE_STATE_TYPES`) is refused, in plain Japanese (for the
+ * admin who wrote it); empty for every other type. Such a definition may add fields and links of its
+ * own, but not decide the machine: it starts where the core's does (no other `initial`, no `create_states` /
+ * `proposal_states`), the core's states stay final or not as the core's are (承認待ち never leaves the approver's
+ * turn), and no action of its own moves a record into or out of one of the core's states (承認済み among them: only
+ * the approval screen, through its service, moves those). Checked wherever a definition comes in
+ * (`checkTypeFile`; a plugin may not name a core type at all, and a type migration never makes their records); the
+ * generic routes refuse these types' actions anyway (`SERVICE_STATE_TYPES`).
+ */
+export function serviceMachineProblems(def: TypeDefinition): string[] {
+  if (!SERVICE_STATE_TYPES.includes(def.name)) return []
+  const core = coreDefinition(def.name)
+  const out: string[] = []
+  const who = `「${core.label}」`
+  if (def.initial !== core.initial) out.push(`${who}は「${core.initial}」から始まります。initial は ${core.initial} のままにしてください（どこから始まるかは ACB が決めます）`)
+  if ((def.createStates ?? []).length > 0) out.push(`${who}には create_states を書けません（いつも「${core.initial}」から始まります）`)
+  if ((def.proposalStates ?? []).length > 0) out.push(`${who}には proposal_states を書けません（いつも「${core.initial}」から始まります）`)
+  for (const s of core.states) {
+    if (def.final.includes(s) !== core.final.includes(s)) out.push(`${who}の「${s}」を final に${core.final.includes(s) ? '入れたままにしてください' : '入れられません'}（だれの番かは ACB が決めます）`)
+  }
+  for (const [name, a] of Object.entries(def.actions)) {
+    // `from` left out = from any state, the core's included.
+    const fromCore = a.from === null || a.from.some(s => core.states.includes(s))
+    if (a.to !== null && core.states.includes(a.to)) out.push(`操作「${name}」: ${who}を「${a.to}」にする操作は書けません（この状態へは、ACB の決まった画面からしか動かせません）`)
+    else if (fromCore) out.push(`操作「${name}」: ${who}の「${core.states.join('・')}」から動かす操作は書けません（この型に会社の操作は足せません）`)
+  }
+  return out
+}
+
+/**
+ * A company's type file (`.acb/types/<name>.md`) read and checked: `parseTypeFile` plus the rule
+ * that the core's machines stay the core's (`serviceMachineProblems`). The index stores only what this accepts — of a
+ * core type's file, only what the company may add (`core-type-extension.ts`).
+ */
+export function checkTypeFile(name: string, text: string): TypeParseResult {
+  const r = parseTypeFile(name, text)
+  if (!r.ok) return r
+  const problems = serviceMachineProblems(r.definition)
+  // The core's own services make the core's records with values a person or an AI gave them, past the create that reads the mark.
+  const marked = Object.prototype.hasOwnProperty.call(CORE_TYPE_FILES, name) ? Object.entries(r.definition.fields).filter(([, f]) => f.onCreate).map(([n]) => n) : []
+  if (marked.length > 0) problems.push(`欄「${marked.join('」「')}」: ACB の標準の型の欄には on_create を書けません（会社で足した型と、プラグインの型の欄に書けます）`)
+  return problems.length > 0 ? { ok: false, errors: problems } : r
+}
+
+let coreDefinitions: Map<string, TypeDefinition> | null = null
+function coreDefinition(name: string): TypeDefinition {
+  coreDefinitions ??= new Map(coreTypeDefinitions().map(d => [d.name, d]))
+  return coreDefinitions.get(name) as TypeDefinition
 }
 
 /** The core's ordinary 束ねるもの (records.md "Bundle kinds"): what a department with no business plugin's kind makes. */
@@ -1051,4 +1147,14 @@ export function undoableByAssignee(type: string, entry: { action: string; actorI
   const actions = Object.prototype.hasOwnProperty.call(UNDO_BY_ASSIGNEE, type) ? UNDO_BY_ASSIGNEE[type] : undefined
   return !!actions && actions.includes(entry.action) && entry.actorKind === 'external' && entry.actorId.startsWith('acb:')
     && typeof assignee === 'string' && assignee !== '' && assignee === userId
+}
+
+/**
+ * Whether an AI's move from `fromState` to `toState` starts the AI's own turn on a company's type (a deal's 「商談のあと」):
+ * its assignee is told 「AI が…を始めました」 (`ai_started`), and what the AI then changes follows on the same row. Not
+ * the core types: their AI turns (a task's preparation, a meeting's reading, a reply's check) have their own notices.
+ */
+export function startsAiTurn(def: TypeDefinition, fromState: string | null, toState: string | null): boolean {
+  if (Object.prototype.hasOwnProperty.call(CORE_TYPE_FILES, def.name)) return false
+  return toState !== null && fromState !== toState && aiTurnStates(def).has(toState)
 }

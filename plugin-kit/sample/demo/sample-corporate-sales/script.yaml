@@ -1,0 +1,24 @@
+# 見本の法人営業のデモの台本: acb-kit export-demo で1枚の HTML になり、acb-kit test-ui で画面のテストとしても走る。
+title: 見本の法人営業 — 打ち合わせから次の一手まで
+plugin: sample-corporate-sales
+steps:
+  - title: 会議が終わる
+    say: 担当の田村さんが、みほん商事との打ち合わせを終えて［打ち合わせをした］を押します。
+    as: u-tamura
+    screen: タブ「案件」
+    shows: [{ text: 進めている, in: みほん商事 新規導入 }]
+    press: { button: 打ち合わせをした, in: みほん商事 新規導入 }
+    then: [{ text: 打ち合わせのあと, in: みほん商事 新規導入 }]
+  - title: AI が案を出す
+    say: 打ち合わせのあとは AI の番です。会社の PC の AI が会議の要約を読み、次のアクションの案を案件に書きます。
+    ai: ai/reflect-meeting.json
+    screen: みほん商事 新規導入
+    shows: [進めている, 見積もりを2案にして金曜までに送る]
+  - title: 営業が承認する
+    say: 田村さんが AI の案を読み、このままでよければ［決める］を押します。
+    press: { button: 決める }
+    then: [次のアクションを決めました]
+  - title: 反映
+    say: 案件の一覧に、決めた次のアクションが出ています。チームの誰が見ても同じものが見えます。
+    screen: タブ「案件」
+    shows: [{ text: 見積もりを2案にして金曜までに送る, in: みほん商事 新規導入 }]

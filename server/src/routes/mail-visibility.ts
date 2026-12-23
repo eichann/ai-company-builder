@@ -1,6 +1,6 @@
 /**
  * Who reads a sent mail, as a company setting. Mounted at /api/companies/:companyId.
- * Shapes: shared/types/mail-visibility.ts; rules: services/mail-visibility.ts (outbound-mail.md "Who reads a sent mail").
+ * Shapes: shared/types/mail-visibility.ts; rules: services/mail/mail-visibility.ts (outbound-mail.md "Who reads a sent mail").
  *
  *   GET  /mail-visibility   { level, updatedAt, updatedByName } (owner/admin)
  *   PUT  /mail-visibility   { level, confirmWiden? } (owner/admin); widening without confirmWiden → 409

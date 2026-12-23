@@ -12,11 +12,11 @@
  * A conflict is: the company's version is no longer higher than the plugin's
  * new one, or the company's definition lacks / changes the meaning of
  * something the plugin's new definition has (a field, link, state, action,
- * shared type, the storage or the parent it follows, `place_follows`) — the
+ * shared type, the storage or the parent it follows, `place_follows`; its rules) — the
  * same comparison the index applies to a
  * company's own type change (`compareTypeDefinitions`).
  */
-import { compareTypeDefinitions, type TypeDefinition } from './record-types'
+import { canonicalTypeJson, compareTypeDefinitions, type TypeDefinition } from './record-types'
 
 /** Sentences (Japanese, for the admin) naming each conflict; empty = the extension still holds. */
 export function companyExtensionConflicts(company: TypeDefinition, incoming: TypeDefinition): string[] {
@@ -28,6 +28,15 @@ export function companyExtensionConflicts(company: TypeDefinition, incoming: Typ
   // What the plugin's new definition has must still be in the company's, with the same meaning.
   for (const b of compareTypeDefinitions(incoming, company).breaking) {
     out.push(`型「${name}」: 会社で広げた定義が新しい版と合いません（新しい版に対して「${b}」ことになります）`)
+  }
+  // The company's definition is the one in force, and a company's file has no `rules`: the plugin's would be held nowhere.
+  if (incoming.rules && canonicalTypeJson({ v: incoming.rules } as never) !== canonicalTypeJson({ v: company.rules ?? null } as never)) {
+    out.push(`型「${name}」: 会社で広げた定義には、新しい版の決まり（rules）が入らないため、決まりが守られません`)
+  }
+  // The same for who may make one and what is only one (shared/core/type-create.ts).
+  const same = (a: unknown, b: unknown) => canonicalTypeJson({ v: a ?? null } as never) === canonicalTypeJson({ v: b ?? null } as never)
+  if ((incoming.createWho || incoming.unique) && (!same(incoming.createWho, company.createWho) || !same(incoming.unique, company.unique))) {
+    out.push(`型「${name}」: 会社で広げた定義には、新しい版の「作れる人」「同じ物は1つだけ」（create_who・unique）が入らないため、守られません`)
   }
   return out
 }

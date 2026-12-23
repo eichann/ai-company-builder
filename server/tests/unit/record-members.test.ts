@@ -37,7 +37,7 @@ import { createViewersService, type ViewersService } from '../../src/services/vi
 import { createPushChannel, type PushChannel } from '../../src/services/push-channel'
 import { createRecordSignal } from '../../src/services/record-signal'
 import { createDecisionService, type DecisionService } from '../../src/services/decisions'
-import { createOutboundMailService, type OutboundMailService } from '../../src/services/outbound-mail'
+import { createOutboundMailService, type OutboundMailService } from '../../src/services/mail/outbound-mail'
 import { createFixedPayloads } from '../../src/services/fixed-payloads'
 import { createCompanyService } from '../../src/services/companies'
 import { createHoldingTicketService } from '../../src/services/holding-tickets'

@@ -11,6 +11,9 @@
 // `?three=1`: a server that keeps a series' three choices (`seriesChoice`). `?autoread=new`: the member
 // never chose 「届いた議事録を AI が自動で読む」 and starts at 自動では読まない (else the server does not answer it).
 // `?card=fail|off|throw`: main's answer to the card (failed / an older server / no answer).
+// `?findings=attended|later|hidden|none|fail`: what the server answers of 「会議で分かったこと」 — to someone who attended, to
+// someone added later (no speaker, no word of what is hidden), 鈴木さん having hidden some, nothing (an older server, or a
+// member who is not one of the meeting's people, admins included), a failed read. Absent: nothing.
 // `?clock=1`: the server's clock asked 定例ミーティング for 鈴木さん, its organiser, not started yet (`?clock=taken`: a
 // press then answers 409 MEETING_NOT_WAITING, someone's reading having started meanwhile).
 const CLOCK = new URLSearchParams(location.search).get('clock')
@@ -34,6 +37,7 @@ import { renderRecordBundleField } from '../src/app/recordBundleField'
 import { recordDetailOf } from '../shared/record-details'
 import { summaryView } from '../shared/record-views'
 import { MEETING_NO_ACCESS_TEXT, MINUTES_OFFLINE_TEXT } from '../shared/minutes-app'
+import type { MeetingFindingsView } from '../shared/minutes-app'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 
 const params = new URLSearchParams(location.search)
@@ -61,6 +65,21 @@ for (let n = 0; n < flood; n++) {
   meetings.push({ id: `meeting-flood${String(n).padStart(3, '0')}`, title: `とても長い名前の部長会議 その${n}（会議室③・オンライン併用）`, at: today(9), state: 'arrived', version: 1, by: null, series: false, members: ['u-abe'] })
 }
 const autoSeries = new Set<string>()
+const FINDINGS = params.get('findings')
+const FINDING_ROWS = [
+  { id: 'fnd-1', text: '日報の書き方は部署ごとにばらばらで、読む側が困っている。', quote: '部署ごとに書き方が違うので', saidBy: '田村' },
+  { id: 'fnd-2', text: '勉強会の会場はまだ決まっていない。', quote: '会場はこれから探します', saidBy: null },
+  { id: 'fnd-3', text: '締め日を月末にする案が出たが、決まっていない。', quote: null, saidBy: '鈴木' },
+]
+const hiddenBy = new Map<string, string>(FINDINGS === 'hidden' ? [['fnd-2', 'u-suzuki'], ['fnd-3', 'u-suzuki']] : [])
+let findingsAt = 1
+let findingsRead = 0
+let findingsGone = false
+const findingsView = (): MeetingFindingsView | null => FINDINGS === null || FINDINGS === 'none' || findingsGone ? null : {
+  items: FINDING_ROWS.filter(f => !hiddenBy.has(f.id)).map(f => (FINDINGS === 'later' ? { ...f, saidBy: null } : f)),
+  hidden: FINDINGS === 'later' ? null : FINDING_ROWS.filter(f => hiddenBy.has(f.id)).map(f => ({ id: f.id, by: hiddenBy.get(f.id)!, mine: hiddenBy.get(f.id) === ME, text: hiddenBy.get(f.id) === ME ? f.text : null })),
+  version: FINDINGS === 'later' ? null : `v${findingsAt}`,
+}
 const THREE = params.get('three') === '1'
 // How main answers the card (`?card=fail|off|throw`, or `__acbMeetings.cardAnswer` later): null = the meeting.
 let cardAnswer: 'fail' | 'off' | 'throw' | null = (['fail', 'off', 'throw'] as const).find(k => k === params.get('card')) ?? null
@@ -128,6 +147,22 @@ installElectronAPI({
     move(id, { state: 'asked', by: ME, clockAsked: false })
     return { success: true, version: find(id).version }
   },
+  getMeetingFindings: async () => {
+    if (FINDINGS !== null) say('findings')
+    if (FINDINGS === 'fail' && !findingsRead++) return { success: false, error: '会議で分かったことを読み込めませんでした。' }
+    return { success: true, findings: findingsView() }
+  },
+  pressMeetingFindings: async (_c, _id, press, version, finding) => {
+    say(`findings ${press} ${finding}@${version}`)
+    if (findingsGone) return { success: false, error: 'この記録は見られません。' }
+    if (version !== `v${findingsAt}`) return { success: false, error: '見ている間に内容が変わりました。', changed: true }
+    // As the server does: 'all' puts back only what this member hid.
+    for (const f of FINDING_ROWS) if (finding === 'all' || finding === f.id) {
+      if (press === 'hide') { if (!hiddenBy.has(f.id)) hiddenBy.set(f.id, ME) } else if (hiddenBy.get(f.id) === ME) hiddenBy.delete(f.id)
+    }
+    findingsAt++
+    return { success: true, findings: findingsView() }
+  },
   skipMeetingReading: async (_c, id, at) => { say(`skip ${id}@${at}`); move(id, { state: 'skipped', by: ME }); return { success: true, version: find(id).version } },
   undoTaskAction: async (_c, id, version, expected) => {
     say(`undo ${id} ${version}@${expected}`)
@@ -187,6 +222,9 @@ installElectronAPI({
   // Main's next answers to the card; `reread` says the meetings may have changed (the card reads again).
   cardAnswer: (kind: 'fail' | 'off' | 'throw' | null) => { cardAnswer = kind },
   reread: () => tell(),
+  // 鈴木さん hid the first one (nothing tells this PC); the member is no longer one of the meeting's people.
+  otherHides: () => { hiddenBy.set('fnd-1', 'u-suzuki'); findingsAt++ },
+  findingsGone: () => { findingsGone = true },
   // The member chose elsewhere (Settings, another PC): the server now holds it.
   chooseAutoRead: (mode: 'outside' | 'all' | 'off') => { autoRead = { mode, chosen: true } },
 }

@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
-import { EVENT_OCCURRENCE_SLOT_PREFIX, type JobDeliveryPlace, type JobPauseReason, type JobSetFeedbackKind, type JobSetMarkOutcome, type JobSetReport, type LedgerEventRow } from '../../../shared/core/jobs'
+import { EVENT_OCCURRENCE_SLOT_PREFIX, type JobDeliveryPlace, type JobPauseReason, type JobSetFeedbackKind, type JobSetMarkOutcome, type JobSetReport } from '../../../shared/core/jobs'
 import type { JobState } from '../../../shared/types/jobs'
+import type { RecordLedgerReader } from '../../ports/records'
 import type { JobCandidateRow, JobEventCursor, JobEventGap, JobMeetingReviewRow, JobOccurrenceRow, JobProposalRow, JobRepository, JobRow, JobVersionRow } from '../../ports/jobs'
 
 /** A discarded candidate's fingerprint (member proposals' 「やめる」): never a `sha256:` value, so no fingerprint sent matches it. */
@@ -97,7 +98,7 @@ const versionOf = (r: VersionDbRow): JobVersionRow => ({
  * by the company handle (./company-data.ts); every statement names the company. No statement updates
  * a version's definition (the table's trigger would refuse it anyway).
  */
-export function sqliteJobRepository(conn: Database.Database, companyId: string): JobRepository {
+export function sqliteJobRepository(conn: Database.Database, companyId: string, ledger: RecordLedgerReader): JobRepository {
   // The newest delivery number given (records.md "Delivery order": the counter holds the next one), 0 when none yet.
   // What this build writes of a job or of the company's stop is stamped on the event cursors (none when the job has
   // none): a write that is not stamped is a build before 4a's (jobs.md "Event-triggered jobs"). A cursor takes the new
@@ -111,10 +112,7 @@ export function sqliteJobRepository(conn: Database.Database, companyId: string):
     .run(jobUpdatedAt(jobId), companyId, jobId, before)
   const stampStop = (before: string) => conn.prepare(`UPDATE ai_job_event_cursors SET stop_stamp = ? WHERE company_id = ? AND stop_stamp = ?`)
     .run(stopUpdatedAt(), companyId, before)
-  const seqNow = (): number => {
-    const r = conn.prepare(`SELECT next_seq FROM record_ledger_seq WHERE company_id = ?`).get(companyId) as { next_seq: number } | undefined
-    return r ? r.next_seq - 1 : 0
-  }
+  const seqNow = (): number => ledger.seqNow()
   const insertVersion = (v: JobVersionRow) => {
     conn.prepare(`INSERT INTO ai_job_versions (company_id, ${VERSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)`)
       .run(companyId, v.jobId, v.version, v.schema, v.definition, v.fingerprint, v.consentFingerprint, v.actingUserId, v.createdBy, v.createdAt)
@@ -308,21 +306,7 @@ export function sqliteJobRepository(conn: Database.Database, companyId: string):
       return seqNow()
     },
     watchedEvents(recordId, afterSeq, upToSeq, limit) {
-      // Delivery order (records.md "Delivery order"): a row written later with an earlier time is never passed by. The
-      // ledger's key starts (company, record): one record's rows are found without reading anyone else's.
-      const rows = conn.prepare(`SELECT l.delivery_seq AS seq, l.record_id, l.version, r.type, l.action, l.from_state, l.to_state, l.actor_kind, l.actor_id,
-          l.run_id, l.origin, l.via, l.at
-          FROM record_ledger l JOIN records r ON r.company_id = l.company_id AND r.id = l.record_id
-          WHERE l.company_id = ? AND l.record_id = ? AND l.delivery_seq IS NOT NULL AND l.delivery_seq > ? AND l.delivery_seq <= ?
-          ORDER BY l.delivery_seq LIMIT ?`)
-        .all(companyId, recordId, afterSeq, upToSeq, limit) as Array<{
-          seq: number; record_id: string; version: number; type: string; action: string; from_state: string | null; to_state: string | null
-          actor_kind: string; actor_id: string; run_id: string | null; origin: string | null; via: string | null; at: string
-        }>
-      return rows.map((r): LedgerEventRow => ({
-        seq: r.seq, recordId: r.record_id, version: r.version, type: r.type, action: r.action, fromState: r.from_state, toState: r.to_state,
-        actorKind: r.actor_kind, actorId: r.actor_id, runId: r.run_id, origin: r.origin, via: r.via, at: r.at,
-      }))
+      return ledger.eventsOf(recordId, afterSeq, upToSeq, limit)
     },
     eventRecordsOf(jobId, limit) {
       // A set watch's record has one occurrence per job (its mark is the company's), so its meeting is that one's.
@@ -443,27 +427,10 @@ export function sqliteJobRepository(conn: Database.Database, companyId: string):
         .run(jobUpdatedAt(jobId), stopUpdatedAt(), companyId, jobId)
     },
     ledgerInto(type, toState, afterSeq, upToSeq, limit) {
-      const rows = conn.prepare(`SELECT l.delivery_seq AS seq, l.record_id, l.version, r.type, l.action, l.from_state, l.to_state, l.actor_kind, l.actor_id,
-          l.run_id, l.origin, l.via, l.at
-          FROM record_ledger l JOIN records r ON r.company_id = l.company_id AND r.id = l.record_id
-          WHERE l.company_id = ? AND l.to_state = ? AND l.delivery_seq IS NOT NULL AND l.delivery_seq > ? AND l.delivery_seq <= ?
-            AND (l.from_state IS NULL OR l.from_state <> l.to_state) AND r.type = ?
-          ORDER BY l.delivery_seq LIMIT ?`)
-        .all(companyId, toState, afterSeq, upToSeq, type, limit) as Array<{
-          seq: number; record_id: string; version: number; type: string; action: string; from_state: string | null; to_state: string | null
-          actor_kind: string; actor_id: string; run_id: string | null; origin: string | null; via: string | null; at: string
-        }>
-      return rows.map((r): LedgerEventRow => ({
-        seq: r.seq, recordId: r.record_id, version: r.version, type: r.type, action: r.action, fromState: r.from_state, toState: r.to_state,
-        actorKind: r.actor_kind, actorId: r.actor_id, runId: r.run_id, origin: r.origin, via: r.via, at: r.at,
-      }))
+      return ledger.eventsInto(type, toState, afterSeq, upToSeq, limit)
     },
     firstLedgerSeq(recordId, state) {
-      const r = (state === null
-        ? conn.prepare(`SELECT delivery_seq AS seq FROM record_ledger WHERE company_id = ? AND record_id = ? ORDER BY version LIMIT 1`).get(companyId, recordId)
-        : conn.prepare(`SELECT delivery_seq AS seq FROM record_ledger WHERE company_id = ? AND record_id = ? AND to_state = ?
-            AND (from_state IS NULL OR from_state <> to_state) ORDER BY version LIMIT 1`).get(companyId, recordId, state)) as { seq: number | null } | undefined
-      return r ? { seq: r.seq } : null
+      return ledger.firstSeq(recordId, state)
     },
     meetingReviewMarked(recordId) {
       return conn.prepare(`SELECT 1 FROM ai_job_meeting_reviews WHERE company_id = ? AND record_id = ?`).get(companyId, recordId) !== undefined
@@ -531,6 +498,18 @@ export function sqliteJobRepository(conn: Database.Database, companyId: string):
     proposal(proposalId) {
       const r = conn.prepare(`SELECT ${PROPOSAL_COLUMNS} FROM ai_job_proposals WHERE company_id = ? AND id = ?`).get(companyId, proposalId) as ProposalDbRow | undefined
       return r ? proposalOf(r) : null
+    },
+    stepJob(pluginId, step) {
+      const r = conn.prepare('SELECT job_id FROM ai_job_plugin_steps WHERE company_id = ? AND plugin_id = ? AND step = ?').get(companyId, pluginId, step) as { job_id: string } | undefined
+      return r ? r.job_id : null
+    },
+    setStepJob(pluginId, step, jobId) {
+      conn.prepare(`INSERT INTO ai_job_plugin_steps (company_id, plugin_id, step, job_id) VALUES (?, ?, ?, ?)
+        ON CONFLICT (company_id, plugin_id, step) DO UPDATE SET job_id = excluded.job_id`).run(companyId, pluginId, step, jobId)
+    },
+    stepJobs() {
+      return (conn.prepare('SELECT plugin_id, step, job_id FROM ai_job_plugin_steps WHERE company_id = ? ORDER BY plugin_id, step').all(companyId) as Array<{ plugin_id: string; step: string; job_id: string }>)
+        .map(r => ({ pluginId: r.plugin_id, step: r.step, jobId: r.job_id }))
     },
     proposalOfJob(jobId) {
       const r = conn.prepare(`SELECT ${PROPOSAL_COLUMNS} FROM ai_job_proposals WHERE company_id = ? AND job_id = ?`).get(companyId, jobId) as ProposalDbRow | undefined

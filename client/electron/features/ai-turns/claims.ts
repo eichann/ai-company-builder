@@ -32,6 +32,7 @@ import {
   isPluginRunStep, parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStepFirstMessage, pluginStepToolAccess,
   type PluginStepProcedurePin, type PluginStepToolAccess, type QueuedPluginStep,
 } from '../../../shared/ai-turn-steps/plugin'
+import { safeLog, type SafeLog } from '../../app-log'
 // lane C ▲
 
 export interface AiTurnClaimsDeps {
@@ -78,7 +79,7 @@ export interface AiTurnClaimsDeps {
   monotonicNow?: () => number
   wallNow?: () => number
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   // lane C ▼
   /**
    * A business plugin's step's procedure (plugin-steps.md): the text of the pinned plugin
@@ -92,7 +93,7 @@ export interface AiTurnClaimsDeps {
    * pinned version, the new files under a place, and stopping a consultation's AI.
    * Absent: no job runs.
    */
-  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'setWatch' | 'gate'>
+  jobs?: Pick<JobRunDeps, 'readShelfSkill' | 'fetchMark' | 'checkPoint' | 'newFiles' | 'stopTurn' | 'setWatch' | 'gate' | 'keepAwake'>
 }
 
 const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
@@ -117,7 +118,7 @@ export const JOB_WATCH_TICK_MS = 15_000
 
 export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const mono = deps.monotonicNow ?? (() => performance.now())
   const wall = deps.wallNow ?? Date.now
   const stamp = (): ClockStamp => ({ mono: mono(), wall: wall() })
@@ -159,7 +160,7 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     if (!h) return null
     const r = await session(companyId, 'POST', `/ai-runs/${encodeURIComponent(h.runId)}/finish`,
       { generation: h.generation, outcome: failure ? 'failed' : 'done', ...(failure ? { failure } : {}), ...(!failure && extra ? extra : {}) })
-    if (!r || r.status >= 300) log.warn(`[ai-turns] finish run: answered ${r?.status ?? 'nothing'}`)
+    if (!r || r.status >= 300) log.warn('[ai-turns] finish run: answered', { status: r?.status })
     return r
   }
 
@@ -365,6 +366,12 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     holds: (companyId, key, handle) => held.get(heldKey(companyId, key)) === handle,
     readCompanySkill: (companyId, skill, tree, companyRoot) =>
       deps.readProcedure?.(companyId, { source: 'company_skill', skill, fingerprint: tree }, 'SKILL.md', companyRoot) ?? Promise.resolve(null),
+    // A timed plugin step's file of the installed version, from the package this PC keeps (job-runs.ts checks its text
+    // against the fingerprint the person accepted; the package's own fingerprint is the store's, not asked here).
+    ...(deps.readProcedure ? {
+      readStepProcedure: (companyId: string, pluginId: string, version: string, file: string) =>
+        deps.readProcedure!(companyId, { source: 'plugin', pluginId, version, fingerprint: '' }, file, null),
+    } : {}),
     ...deps.jobs,
   }) : null
   // An outside work's run (outside-work-runs.ts, server outside-works.md): held like a job's run (it fails closed), with
@@ -416,6 +423,18 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
     /** A job run's `job_report` for its consultation; null for any other (and for a set watch's run, which has its own tools). */
     jobReporter(conversationId: string) {
       return jobs?.reporter(conversationId) ?? null
+    },
+    /** An `auto` job run's `job_step` for its consultation (クラウド実行 Level 2–3); null for any other. */
+    jobStepper(conversationId: string) {
+      return jobs?.stepper(conversationId) ?? null
+    },
+    /** 「クラウドで続ける」: the company's `auto` job run this app holds goes to the member's cloud runner. */
+    async jobHandOver(companyId: string, occurrenceId: string) {
+      return jobs && COMPANY.test(companyId) ? jobs.handOver(companyId, occurrenceId) : { ok: false as const, reason: 'この仕事は、いまこの PC で進めていません。' }
+    },
+    /** The `auto` job runs this app holds now. */
+    jobContinuable(companyId: string) {
+      return jobs && COMPANY.test(companyId) ? jobs.continuable(companyId) : []
     },
     /** A set watch run's tools for its consultation (4b-4 PR5: `proposal_folder`, `job_report`); null for any other. */
     jobSetTools(conversationId: string) {
@@ -613,14 +632,17 @@ export function createAiTurnClaims(deps: AiTurnClaimsDeps) {
       // Stopped without finishing: tried again later (a few times, then a person — the server counts).
       // Finishing the run puts the reading back (the ledger names the run, not the member).
       const ran = held.has(heldKey(companyId, recordId))
-      await finishRun(companyId, recordId, { class: 'temporary', code: 'UNFINISHED' })
+      const finished = await finishRun(companyId, recordId, { class: 'temporary', code: 'UNFINISHED' })
+      // The claim was lost (its lease ran out, or another PC took the run): this PC stops here and puts nothing back —
+      // the record may be another holder's now; one left reading goes back by the server's own clock.
+      if (finished?.code === 'RUN_SUPERSEDED') return settled('unknown', record)
       if (record.state !== settle.working && !claimStates(step).includes(record.state)) return settled('unknown', record)
       const after = ran ? await recordOf(companyId, recordId) : record
       if (after && claimStates(step).includes(after.state)) return settled('put-back', after)
       if (!after || after.state !== settle.working || settle.putBack === null) return settled('unknown', after ?? record)
       // An older server leaves it reading: put it back with the member's session, as before.
       const r = await session(companyId, 'POST', `/records/item/${encodeURIComponent(recordId)}/actions/${encodeURIComponent(settle.putBack)}`, { expectedVersion: after.version })
-      if (!r || r.status >= 300) log.warn(`[ai-turns] retry: answered ${r?.status ?? 'nothing'}`)
+      if (!r || r.status >= 300) log.warn('[ai-turns] retry: answered', { status: r?.status })
       return settled(r && r.status < 300 ? 'put-back' : 'unknown', after)
     },
   }

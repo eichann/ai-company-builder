@@ -41,16 +41,16 @@ const MAY_NAME_THE_WRITER = [
   'services/record-engine.ts',
   'services/record-engine/external-writer.ts',
   // The connector plugin's import (P5) and operations (P6): they decide who may cause a write.
-  'services/plugin-import.ts',
-  'services/plugin-operation-common.ts',
-  'services/plugin-operation-sending.ts',
+  'services/plugins/plugin-import.ts',
+  'services/plugins/plugin-operation-common.ts',
+  'services/plugins/plugin-operation-sending.ts',
 ]
 
 /** The services the composition root may hand the writer to. */
 const HANDED_TO = ['createPluginImportService', 'createPluginOperationService']
 
 /** The files whose dependencies hold the writer: whatever they pass their `deps` to also holds it. */
-const HOLDERS = /^services\/(plugin-import|plugin-operations|plugin-operation-[a-z-]+)\.ts$/
+const HOLDERS = /^services\/(plugins\/)?(plugin-import|plugin-operations|plugin-operation-[a-z-]+)\.ts$/
 
 /** The name of the call whose argument list holds `index` (the nearest unclosed `(` before it), or null at top level. */
 function enclosingCall(source: string, index: number): string | null {
@@ -108,25 +108,26 @@ describe('the outside-systems record writer is handed to the connector plugin se
 
   it('a service holding it passes its dependencies on only to the plugin services\' own parts', () => {
     const holders = files.filter(f => HOLDERS.test(f.path))
-    expect(holders.map(f => f.path)).toEqual(expect.arrayContaining(['services/plugin-import.ts', 'services/plugin-operations.ts']))
+    expect(holders.map(f => f.path)).toEqual(expect.arrayContaining(['services/plugins/plugin-import.ts', 'services/plugins/plugin-operations.ts']))
     for (const f of holders) {
       const imports = new Map([...f.source.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)]
         .flatMap(m => m[1].split(',').map(s => [s.trim().replace(/^type\s+/, '').split(/\s+as\s+/).pop()!, m[2]] as const)))
       const local = new Set([...f.source.matchAll(/function\s+([A-Za-z_$][\w$]*)/g)].map(m => m[1]))
       for (const callee of depsPassedTo(f.source)) {
         const from = imports.get(callee)
-        const ok = local.has(callee) || (from !== undefined && /^\.\/plugin-(import|operations|operation-[a-z-]+)$/.test(from))
+        const ok = local.has(callee) || (from !== undefined && /^\.\.?\/plugin-(import|operations|operation-[a-z-]+)$/.test(from))
         expect(ok, `${f.path} passes its dependencies (with the writer) to ${callee}${from ? ` from ${from}` : ''}`).toBe(true)
       }
       // The dependencies as a whole (spread or not) only ever go to such a call, as its first argument: never
-      // returned, stored or passed elsewhere. `deps.<name>` reads one dependency; `deps.writer` only to call it.
+      // returned, stored or passed elsewhere. `deps.<name>` reads one dependency; `deps.writer` only to call it (to
+      // write, or to ask a type's rules about a write: that one only reads).
       const passed = depsPassedTo(f.source)
       for (const m of f.source.matchAll(/\bdeps\b/g)) {
         const at = m.index!
         const after = f.source.slice(at + 4, at + 40)
         const line = f.source.slice(f.source.lastIndexOf('\n', at) + 1, f.source.indexOf('\n', at))
         if (/^\s*\./.test(after)) {
-          if (/^\s*\.\s*writer\b/.test(after)) expect(/^\s*\.\s*writer\s*\.\s*apply\s*\(/.test(after), `${f.path} hands deps.writer on`).toBe(true)
+          if (/^\s*\.\s*writer\b/.test(after)) expect(/^\s*\.\s*writer\s*\.\s*(?:apply|unmetRules)\s*\(/.test(after), `${f.path} hands deps.writer on`).toBe(true)
           continue
         }
         if (/^\s*:/.test(after) || /^\s*const\s*\{[^}]*\}\s*=\s*deps\s*$/.test(line)) continue
@@ -138,7 +139,7 @@ describe('the outside-systems record writer is handed to the connector plugin se
         const at = m.index!
         const after = f.source.slice(at, at + 40)
         const line = f.source.slice(f.source.lastIndexOf('\n', at) + 1, f.source.indexOf('\n', at))
-        return !(/^writer\.apply\(/.test(after) || /^writer:\s*ExternalRecordWriter\b/.test(after)
+        return !(/^writer\.(?:apply|unmetRules)\(/.test(after) || /^writer:\s*ExternalRecordWriter\b/.test(after)
           || f.source[at - 1] === "'" || /^\s*const\s*\{[^}]*\}\s*=\s*deps\s*$/.test(line))
       })
       expect(loose.map(m => f.source.slice(m.index!, m.index! + 30)), `${f.path} hands the writer on`).toEqual([])
@@ -160,7 +161,9 @@ describe('the outside-systems record writer never writes a file', () => {
     expect(pick, 'createExternalRecordWriter takes a Pick of RecordEngineDeps').not.toBeNull()
     const keys = [...pick![1].matchAll(/'([^']+)'/g)].map(m => m[1]).sort()
     // `files` (RecordFileWriter), `folderExists`, `hasCompanyFolder` are the engine's file side: never here.
-    expect(keys).toEqual(['clock', 'companyData', 'ids', 'isMember', 'notify', 'recordChanged', 'roleOf', 'transactions'])
+    // `typeRetirement` only answers whether a type is closed (a migration keeps it 「見るだけ」); `recordWritten` only tells
+    // a change's followers (a copy into a company spreadsheet), like `recordChanged`.
+    expect(keys).toEqual(['clock', 'companyData', 'ids', 'isMember', 'notify', 'recordChanged', 'recordWritten', 'roleOf', 'transactions', 'typeRetirement'])
   })
 
   it('imports nothing that reaches the file system, git or an adapter, however indirectly', () => {

@@ -36,12 +36,12 @@ import type { Transactions } from '../ports/transactions'
 import { hasFullAccess, type Member } from './access'
 import { notInStep } from './not-in-step'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import type { CallActor, CallActAnswer, PluginCallService, WorkReadPermit } from './plugin-calls'
-import { notActive, type OperationActor } from './plugin-operation-common'
-import type { PluginOperationService } from './plugin-operations'
+import type { CallActor, CallActAnswer, PluginCallService, WorkReadPermit } from './plugins'
+import { notActive, type OperationActor } from './plugins'
+import type { PluginOperationService } from './plugins'
 import type { PluginService } from './plugins'
-import type { ActivePlugin } from './plugin-service-common'
-import { PROCEDURE_UNAVAILABLE } from './procedure-refusals'
+import type { ActivePlugin } from './plugins'
+import { PROCEDURE_UNAVAILABLE } from './plugins'
 
 const NOT_FOUND = { error: 'この仕事はありません', code: 'WORK_NOT_FOUND' }
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/
@@ -52,6 +52,8 @@ const KEY_PREFIX = 'acbw_'
 /** What a person or the AI sees of a work. Never a body. */
 export type { OutsideWorkRouteView, OutsideWorkView, OutsideWorkWriteShape } from '../../shared/types/outside-works'
 import type { OutsideWorkContextShape, OutsideWorkRouteView, OutsideWorkView, OutsideWorkWriteInput, OutsideWorkWriteShape } from '../../shared/types/outside-works'
+import { logId, type Fields, type Fixed, type LogFields, type NoFields } from '../lib/error-log'
+import type { Role } from '../../shared/core/roles'
 
 export type OutsideWriteAnswer =
   | { outcome: 'drafted'; work: OutsideWorkView }
@@ -72,7 +74,7 @@ export interface OutsideWorkDeps {
   calls: Pick<PluginCallService, 'read' | 'act' | 'lookup'>
   gate: Pick<PluginOperationService['gate'], 'mayRunAt'>
   /** A member's role in the company now (null: not a member). */
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   /**
    * Whether a member's app runs their outside works by itself (outside-works.md "From an event to a work"): the
    * company's 「AI に押さなくても仕事を進めさせる」 (`autoRun.enabled`) and, within it, the member's own 「自動で進める」.
@@ -80,7 +82,7 @@ export interface OutsideWorkDeps {
    */
   autoRunOf?: (companyId: string, userId: string) => 'on' | 'company-off' | 'member-off'
   /** Logs an event the routing could not take (ids only). */
-  log?: (message: string, err: unknown, context: Record<string, string>) => void
+  log?: <W extends string, F extends LogFields = NoFields>(what: Fixed<W>, err: unknown, fields?: Fields<F>) => void
   /** The run core's claim of a work (`aiRuns.claimOutsideWork`; built after this service, so a closure called later). */
   claimRun: (member: Member, body: unknown, appBuild: string | null) => Promise<Outcome<{ run: AiRunView; created: boolean }>>
   /**
@@ -1063,7 +1065,10 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
      * responsible member may not read (the events wait, the route shows why).
      */
     async routeEvents(companyId: string): Promise<number> {
-      const store = companyData.forCompany(companyId).outsideWorks
+      const handle = companyData.forCompany(companyId)
+      const store = handle.outsideWorks
+      // An event's state is the webhooks area's: marked through its port.
+      const events = handle.webhooks
       // A run past its time limit that nobody ended (its app gone): its work waits for a person.
       // Asked of the runs themselves (never the oldest open works first: unclaimed ones would hide a later overdue run).
       for (const w of store.overdueRunWorks(new Date(clock.nowMs() - OUTSIDE_WORK_RUN_LIMIT_MS).toISOString(), LIST_LIMIT)) endForTime(companyId, w.id)
@@ -1080,7 +1085,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         const active = await plugins.active(companyId, w.pluginId)
         if (!active.ok) continue
         if (active.plugin.connectionId !== w.connectionId) { settleAsUnknown(companyId, w, last.id, 'connection-changed'); continue }
-        try { await settleUnknown(companyId, w, last.id) } catch (err) { log?.('Outside work: a late pending write could not be looked up', err, { company: companyId, work: w.id }) }
+        try { await settleUnknown(companyId, w, last.id) } catch (err) { log?.('Outside work: a late pending write could not be looked up', err, { company: logId(companyId), work: logId(w.id) }) }
       }
       // Ids remembered for works no longer open or of an older generation (a second layer: the triggers remove them).
       store.pruneContextIds()
@@ -1094,7 +1099,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
         // however many pages of them a poll brings in later (owner decision 2026-12-03: 途中から).
         const route = store.route(listed.pluginId, listed.work)
         if (!route?.enabled) continue
-        store.markBeforeStart(route.connectorId, route.startOn, route.enabledAt)
+        events.markBeforeStart(route.connectorId, route.startOn, route.enabledAt)
         const kind = own(active.plugin.manifest.works, route.work)
         if (!kind || kind.startOn.length === 0 || !responsibleAllowed(companyId, route.pluginId, active.plugin.manifest, kind, route.responsibleUserId)) continue
         const plugin = active.plugin
@@ -1102,7 +1107,7 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
           let fields: unknown
           try { fields = JSON.parse(e.fields) } catch { fields = null }
           const subject = isObj(fields) ? fields[kind.subject] : undefined
-          if (typeof subject !== 'string' || !EXTERNAL_ID_RE.test(subject)) { store.markUnroutable(e.id); continue }
+          if (typeof subject !== 'string' || !EXTERNAL_ID_RE.test(subject)) { events.markUnroutable(e.id); continue }
           const at = clock.now()
           try {
             transactions.run(() => {
@@ -1126,15 +1131,15 @@ export function createOutsideWorks(deps: OutsideWorkDeps) {
                 })
               }
               // Another tick took it first: roll the work back with it.
-              if (!store.markRouted(e.id, workId)) throw new RouteRaced()
+              if (!events.markRouted(e.id, workId)) throw new RouteRaced()
               if (!open) made++
             })
           } catch (err) {
             if (err instanceof CapReached) break
             if (err instanceof RouteRaced) continue
             // One event that cannot be taken never holds up the rest of the company's clock: set aside, never retried.
-            log?.('Outside work routing: an event could not be taken', err, { company: companyId, event: e.id })
-            store.markUnroutable(e.id)
+            log?.('Outside work routing: an event could not be taken', err, { company: logId(companyId), event: logId(e.id) })
+            events.markUnroutable(e.id)
           }
         }
       }

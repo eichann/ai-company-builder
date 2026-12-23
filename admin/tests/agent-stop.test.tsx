@@ -10,6 +10,7 @@ import AgentStopPage from '@/app/companies/[id]/advanced/ai-safety/stop/page'
 import { AgentStopProvider } from '@/components/agent-stop/agent-stop-context'
 import { StopBar } from '@/components/agent-stop/stop-bar'
 import { ADVANCED_ITEM } from '@/components/app/app-shell'
+import { stopEffect } from '@/lib/agent-stop'
 import type { AgentStopEntry, AgentStopView, Capabilities } from '@/lib/api'
 import { base, companyRoutes, renderInCompany } from './company-harness'
 import { managerCapabilities, ok, ownerCapabilities } from './fixtures'
@@ -100,6 +101,18 @@ describe('AI の緊急停止', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '止める' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ userId: null, tool: null, reason: '' })
+  })
+
+  it('Web へのアクセス・外部の MCP を止めると、会社の鍵や Google・つなぎ先を通した外のサービスも止まると書いてある（F3）', async () => {
+    stubApi(ownerCapabilities, {})
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'AI を止める' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getAllByText(/会社の鍵や Google・つなぎ先を通して外のサービスを使うことも止まります/)).toHaveLength(2)
+    // The confirmation says so too, and never 「ほかの操作はそのまま使えます」 for these two kinds (Codex round 2).
+    expect(stopEffect('web')).toContain('会社の鍵や Google・つなぎ先を通して外のサービスを使うことも止まります')
+    expect(stopEffect('mcp-external')).not.toContain('ほかの操作はそのまま使えます')
+    expect(stopEffect('command')).toContain('ほかの操作はそのまま使えます')
   })
 
   it('a release asks first and sends that stop\'s id', async () => {

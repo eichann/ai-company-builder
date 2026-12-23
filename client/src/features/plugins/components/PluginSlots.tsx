@@ -1,44 +1,55 @@
 // The four slots' parts (stage 4b, plan A6, plugin-frame.md "The four slots"): the core draws the
 // frame's place, its label and the peek; the plugin's own content only ever runs in `PluginFrame`.
 // Styling is kept to the existing tabs and cards (the visual pass comes later).
+import { useState, type ReactNode } from 'react'
 import { PuzzlePiece, X } from '@phosphor-icons/react'
 import type { BridgeUiOpenArgs, PluginBridgeAnswer } from '../../../../shared/plugin-bridge-ops'
 import type { PluginScreens } from '../../../../shared/plugin-screens'
 import { PLUGIN_SCREENS_OFFLINE_TEXT } from '../../../../shared/plugin-screens'
 import type { TaskListItem } from '../../../../shared/tasks'
 import type { PluginBridgePort } from '../api'
+import type { DemoStandIns } from '../bridge-host'
 import { PEEK_GROUP_LABELS, type FileActionSlot, type RecordSectionSlot } from '../model'
-import { PluginFrame } from './PluginFrame'
+import { PluginCalmMessage, PluginFrame } from './PluginFrame'
 import { Dialog } from '../../../shared/ui/Dialog'
 
 type OpenFromPlugin = (target: BridgeUiOpenArgs) => PluginBridgeAnswer | Promise<PluginBridgeAnswer>
 
-/** A calm line where a plugin's screen cannot be shown (no alarm: the rest of the app works). */
-export function PluginCalmMessage({ text }: { text: string }) {
-  return (
-    <div role="status" className="flex h-full min-h-[80px] items-center justify-center gap-2 px-6 text-center text-small text-gray-500 dark:text-zinc-400">
-      <PuzzlePiece size={14} />{text}
-    </div>
-  )
-}
-
 /** ① A plugin's left tab: its `ui.tab.entry` in the frame, filling the panel. */
-export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, port }: {
+export function PluginTabPanel({ companyId, screen, failed, onOpen, frameUrl, demoStandIns, port, at, above }: {
   companyId: string
+  /** Drawn by the core above the frame (the 「ブラウザ操作」 cards that wait for the member); never inside the plugin's frame. */
+  above?: ReactNode
+  /** Opened at a record (`visit` tells one opening from the next: each one starts the screen afresh at it). */
+  at?: { recordId: string; visit: number }
   /** null: the plugin is no longer listed (turned off, stopped) or its list could not be read. */
   screen: PluginScreens | null
   failed?: boolean
   onOpen: OpenFromPlugin
   frameUrl?: (src: string) => string
+  demoStandIns?: DemoStandIns
   port?: PluginBridgePort
 }) {
+  // The record is told to the frame of that opening only: once the app lets go of it (the member left the tab), the
+  // frame stays as it is; a later new opening (another visit) starts it afresh at its record.
+  const [opened, setOpened] = useState(at)
+  if (at && at.visit !== opened?.visit) setOpened(at)
+  const shown = at && at.visit !== opened?.visit ? at : opened
   if (!screen?.tab) return <PluginCalmMessage text={failed ? PLUGIN_SCREENS_OFFLINE_TEXT : 'この画面は、いまは使えません。'} />
-  return (
+  const frame = (
     <PluginFrame
+      key={shown?.visit ?? 0}
       companyId={companyId} plugin={screen.plugin} entry={screen.tab.entry} title={screen.tab.label}
-      context={{ slot: 'tab' }} onOpen={onOpen} frameUrl={frameUrl} port={port}
+      context={shown ? { slot: 'tab', recordId: shown.recordId } : { slot: 'tab' }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
       className="block h-full w-full border-0 bg-white dark:bg-zinc-900"
     />
+  )
+  if (!above) return frame
+  return (
+    <div className="flex h-full w-full flex-col">
+      {above}
+      <div className="min-h-0 flex-1">{frame}</div>
+    </div>
   )
 }
 
@@ -76,23 +87,25 @@ export function PluginPeek({ screen, items, onOpenRecord }: {
 }
 
 /** ③ A record card's plugin sections: each its own frame, given only the record's id. */
-export function PluginRecordSections({ companyId, recordId, sections, onOpen, frameUrl, port }: {
+export function PluginRecordSections({ companyId, recordId, sections, onOpen, frameUrl, demoStandIns, port }: {
   companyId: string
   recordId: string
   sections: readonly RecordSectionSlot[]
   onOpen: OpenFromPlugin
   frameUrl?: (src: string) => string
+  demoStandIns?: DemoStandIns
   port?: PluginBridgePort
 }) {
   if (sections.length === 0) return null
   return (
     <>
       {sections.map(s => (
-        <section key={`${s.plugin.id}:${s.entry}`} aria-label={s.label} data-slot="plugin-record-section">
+        // Two sections may have no page this app can show, or the same one: the label tells them apart.
+        <section key={`${s.plugin.id}:${s.entry}:${s.label}`} aria-label={s.label} data-slot="plugin-record-section">
           <h2 className="mb-2 flex items-center gap-1.5 text-small font-semibold"><PuzzlePiece size={13} className="text-primary" />{s.label}</h2>
           <PluginFrame
             companyId={companyId} plugin={s.plugin} entry={s.entry} title={s.label}
-            context={{ slot: 'record_section', recordId }} onOpen={onOpen} frameUrl={frameUrl} port={port}
+            context={{ slot: 'record_section', recordId }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
             className="block h-56 w-full rounded-md border border-gray-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
           />
         </section>
@@ -102,7 +115,7 @@ export function PluginRecordSections({ companyId, recordId, sections, onOpen, fr
 }
 
 /** ④ A file action chosen in the file list: the plugin's frame in a dialog, given only the chosen company path. */
-export function PluginFileActionDialog({ companyId, action, companyPath, isFolder, onOpen, onClose, frameUrl, port }: {
+export function PluginFileActionDialog({ companyId, action, companyPath, isFolder, onOpen, onClose, frameUrl, demoStandIns, port }: {
   companyId: string
   action: FileActionSlot
   companyPath: string
@@ -110,6 +123,7 @@ export function PluginFileActionDialog({ companyId, action, companyPath, isFolde
   onOpen: OpenFromPlugin
   onClose: () => void
   frameUrl?: (src: string) => string
+  demoStandIns?: DemoStandIns
   port?: PluginBridgePort
 }) {
   const name = companyPath.split('/').pop() ?? companyPath
@@ -122,7 +136,7 @@ export function PluginFileActionDialog({ companyId, action, companyPath, isFolde
         </div>
         <PluginFrame
           companyId={companyId} plugin={action.plugin} entry={action.entry} title={action.label}
-          context={{ slot: 'file_action', path: companyPath, isFolder }} onOpen={onOpen} frameUrl={frameUrl} port={port}
+          context={{ slot: 'file_action', path: companyPath, isFolder }} onOpen={onOpen} frameUrl={frameUrl} demoStandIns={demoStandIns} port={port}
           className="block min-h-0 w-full flex-1 border-0 bg-white dark:bg-zinc-900"
         />
     </Dialog>

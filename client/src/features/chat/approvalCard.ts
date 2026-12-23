@@ -1,6 +1,13 @@
 // The approval card's words and decisions that need no React (approvals.md "The app", owner decision 2026-11-28 12番 案A):
 // what the folded rows say, why the approve button cannot be pressed yet, and when a press finished the request.
-import { APPROVE_HASH_NOTE, type ApprovalState, type ApprovalView } from '../../../../shared/types/approvals'
+import { APPROVE_HASH_NOTE, STATE_UNNAMED, type ApprovalFieldView, type ApprovalState, type ApprovalView } from '../../../../shared/types/approvals'
+import { GLANCE_ORDER } from '../../../../shared/core/approval-glance'
+import { stateWord } from '../../../shared/thing-words'
+import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
+import { companyDateText } from '../../../../shared/core/company-day'
+
+/** The day of a moment on the card, as the company counts it (the app is not told the company's zone yet: Japan, as the server). */
+export const dayText = (at: string) => companyDateText(at, DEFAULT_COMPANY_TIME_ZONE)
 
 export type ApprovalPress = 'approve' | 'send-back' | 'withdraw' | 'same-as'
 
@@ -30,8 +37,41 @@ export function basisSummary(view: Pick<ApprovalView, 'basis' | 'materials'>): s
 }
 
 /** The line beside the buttons: what the approver still has to do, else what pressing 「承認する」 checks. */
-export function answerHint(o: { mustChoose: boolean; reasonEmpty: boolean }): string {
+export function answerHint(o: { mustChoose: boolean; reasonEmpty: boolean; rulesChanged?: boolean }): string {
+  if (o.rulesChanged) return '決まりが書き換わったので、承認できません（差し戻せます）'
   if (o.mustChoose) return '先に「同じかどうか」を選ぶと承認できます'
   if (o.reasonEmpty) return '理由を書くと押せます'
   return APPROVE_HASH_NOTE
+}
+
+/**
+ * What the card puts on top (shared/core/approval-glance.ts) and what folds below: the marked changes in the core's order
+ * (otherwise as the server listed them), then the others. Nothing folds when nothing is marked (a request with no rule,
+ * money, state or link, or an older server): then every change is on top as before.
+ */
+export function glanceSplit(changes: readonly ApprovalFieldView[], fold: boolean): { top: ApprovalFieldView[]; rest: ApprovalFieldView[] } {
+  const rank = (c: ApprovalFieldView) => (c.mark ? GLANCE_ORDER.indexOf(c.mark) : GLANCE_ORDER.length)
+  const sorted = changes.map((c, i) => ({ c, i })).sort((x, y) => rank(x.c) - rank(y.c) || x.i - y.i).map(x => x.c)
+  const top = sorted.filter(c => c.mark)
+  return !fold || top.length === 0 ? { top: sorted, rest: [] } : { top, rest: sorted.filter(c => !c.mark) }
+}
+
+/**
+ * Whether the card folds the unmarked changes: only for an OK asked for an action on a record of ACB (it has `glance`).
+ * A write to an outside system (a connector's operation) keeps every change in sight: money goes first, nothing folds.
+ */
+export const foldsRest = (view: Pick<ApprovalView, 'glance'>): boolean => !!view.glance
+
+/** The approve button: not while a rule the OK was asked under has been written otherwise since (the server refuses it). */
+export const approvable = (view: Pick<ApprovalView, 'glance' | 'state'>): boolean => !(view.state === 'pending' && view.glance?.rulesChanged)
+
+/** The note on a request whose rule changed since: what the one reading it can do next. */
+export const rulesChangedText = (viewerIsRequester: boolean): string => viewerIsRequester
+  ? 'お願いの後で決まりが書き換わりました。このお願いはもう承認されません。取り下げて、もう一度お願いしてください。'
+  : 'お願いの後で決まりが書き換わりました。このお願いはもう承認できません。お願いした人に、もう一度お願いしてもらってください。'
+
+/** A change's two values as shown: a state the type names nowhere gets the app's own word for it (never its machine name). */
+export function changeShown(c: ApprovalFieldView): { before: string; after: string } {
+  const word = (shown: string, raw: unknown) => (shown === STATE_UNNAMED && typeof raw === 'string' ? stateWord(raw) ?? STATE_UNNAMED : shown)
+  return { before: word(c.beforeShown, c.before), after: word(c.afterShown, c.after) }
 }

@@ -23,6 +23,7 @@
  *   (`stopPolicyConfirmed`; owner decision 2026-11-09). A stop restored from disk alone, or an
  *   answer older than that, does not count. Running turns are unaffected.
  */
+import { appLog } from '../app-log'
 import { AGENT_STOP_MESSAGES, stoppedKind, type AgentStopPolicy, type AgentStopToolKind } from '../../shared/agent-stop'
 import type { ToolCategory, TurnStopReason } from '../../shared/agent-events'
 import type { AgentPolicyStore } from './agent-policy-store'
@@ -67,7 +68,7 @@ export interface TurnStop {
 }
 
 export function createAgentStop(deps: AgentStopDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const now = deps.now ?? (() => performance.now())
   /** company → when the readiness check may ask the server again, and the wait after that. */
   const retry = new Map<string, { at: number; wait: number }>()

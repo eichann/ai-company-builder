@@ -1,35 +1,96 @@
 /**
- * The calls a plugin's screen may make on its bridge, as the app reads them
- * (stage 4b A5, `.claude/rules/plugin-frame.md`): the server's ops
- * (`shared/types/plugin-bridge.ts` `PLUGIN_BRIDGE_OPS`, B6) plus `ui.open`,
- * which the core screen handles itself and never sends. Each op's arguments
- * have exactly the keys the server takes, so a frame cannot slip in anything
- * the list does not name (an actor, provenance, attachments, another plugin);
- * deeper rules (types, `via`, the person's rights) are the server's. Pure;
- * used by the renderer's bridge host and again by main before sending.
+ * The calls a plugin's screen may make on its bridge, as the app reads them. The app relays: a server op goes to the
+ * server as it is, and the server alone knows its ops, their arguments and what the person may do
+ * (server/src/services/operations/door.ts), so a new op there needs no new app. Read here, and only here:
+ * - the message's shape and size, and that JSON carries every value unchanged (the server cannot see that one was not);
+ * - every `ui.*` op and `screen.context`, which are the app's own: `ui.open` and `screen.context` are read exactly, any
+ *   other `ui.*` is refused and never sent.
+ * Pure; used by the renderer's bridge host and again by main before sending.
  */
-import { RECORD_ID_RE } from '../../shared/core/records'
-import { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_VERSION, type PluginBridgeOp } from '../../shared/types/plugin-bridge'
+import { MAX_BRIDGE_ARGS_CHARS, isCompanyPath, isObj, isRecordId } from '../../shared/types/plugin-bridge-args'
+import { ONTOLOGY_NAME_RE } from '../../shared/core/record-types'
+import { readConsultEventsArgs } from './screen-events'
 
-/** The bridge versions this app speaks (`ui.bridge` in the declaration). */
-export const APP_BRIDGE_VERSION = PLUGIN_BRIDGE_VERSION
+/**
+ * The envelope's version a frame is told in the hello (`{ type: 'acb-bridge', bridge }`): the message shape. Which ops a
+ * screen has is its declaration's `ui.bridge`, which the server reads (when it takes the plugin, and at each call).
+ */
+export const APP_BRIDGE_VERSION = 1
+/**
+ * The app's own part of a screen (`ui.app`: the `ui.*` ops, the places, the file kinds, the hello) this app has.
+ * 2: it holds a screen's runs (`runs.*`, shared/core/run-events.ts), answered by main (features/plugin-steps/runs.ts).
+ */
+export const APP_UI_VERSION = 2
 
-/** Handled by the core app's screen (opens what the person may open there); never sent to the server. */
-export const BRIDGE_LOCAL_OPS = ['ui.open'] as const
+/**
+ * A business plugin's run (`runs.*`, and `ui.confirm`: the core's send sheet for the run's open confirm): main holds it
+ * (the consultation is on this PC); main asks the server's door itself.
+ */
+export const isRunOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('runs.') || op === 'ui.confirm')
+
+/**
+ * Handled by the core app's screen; never sent to the server. Told in the hello (`appOps`): a screen calls an app op
+ * other than `ui.open` only when the hello lists it (an older app does not list it, and would send it on to the server,
+ * which does not know it, and show 「使えません」).
+ */
+export const BRIDGE_LOCAL_OPS = ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm'] as const
 export type BridgeLocalOp = typeof BRIDGE_LOCAL_OPS[number]
-/** Every op a frame may call: the server's and the local ones. */
-export const BRIDGE_OPS: readonly string[] = [...PLUGIN_BRIDGE_OPS, ...BRIDGE_LOCAL_OPS]
+/** The app's own ops, known or not: a later app's `ui.`, `documents.` or `consult.` op is not the server's to answer. */
+export const isAppOp = (op: unknown): boolean => typeof op === 'string' && (op.startsWith('ui.') || op.startsWith('documents.') || op.startsWith('consult.') || op === 'screen.context')
+
+/**
+ * `documents.read` (係 C3): a file the plugin's step made for a record, read on this PC (its content is in the person's
+ * `.personal/`, never on the server). `path` is one the server lists for the record (`records.made_files`); main reads it.
+ */
+export interface BridgeDocumentsReadArgs {
+  recordId: string
+  path: string
+}
+
+/**
+ * `consult.open` (係 C4): open the side consultation about the record with one paragraph of a document `documents.read`
+ * gave, quoted in the composer above the person's own words (nothing is sent; their draft stays). No free text: the app
+ * reads the document again and quotes the paragraph as it is now, only when the version is the one the screen showed.
+ */
+export interface BridgeConsultOpenArgs {
+  recordId: string
+  path: string
+  version: string
+  paragraphId: string
+}
+const DOCUMENT_VERSION_RE = /^[0-9a-f]{32}$/
+const PARAGRAPH_ID_RE = /^[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?$/
+
+/**
+ * `screen.context` (run-event contract version 2, #1386): what the screen says it shows now — the record, the names of
+ * the fields on view, the records selected. Names and ids only, never values: the consultation's AI reads them again
+ * with the person's rights (main drops what they cannot read). A screen's say, not proof of what the person looks at.
+ */
+export interface BridgeScreenContext {
+  recordId: string | null
+  fields: string[]
+  selected: string[]
+}
+export const SCREEN_CONTEXT_MAX_FIELDS = 40
+export const SCREEN_CONTEXT_MAX_SELECTED = 50
 
 /** `ui.open`: open something in the core app (only what the person may open there). */
 export type BridgeUiOpenArgs =
   | { target: 'record'; recordId: string }
   | { target: 'file'; path: string }
-  | { target: 'consultation'; recordId: string }
+  | { target: 'consultation'; recordId: string
+    /** `consult.open` only (never a screen's `ui.open`): the paragraph quoted, with where it is from. */
+    quote?: { source: string; text: string } }
 
-/** A call after its arguments were read: a server op with its args, or `ui.open`. */
+/** A call as read: one for the server (its op's name and arguments not looked into), a run's, `ui.open`, `screen.context`, or a document's (main reads it). */
 export type BridgeCall =
-  | { op: PluginBridgeOp; args: Record<string, unknown> }
-  | { op: 'ui.open'; args: BridgeUiOpenArgs }
+  | { to: 'server'; op: string; args: Record<string, unknown> }
+  | { to: 'runs'; op: string; args: Record<string, unknown> }
+  | { to: 'app'; op: 'ui.open'; args: BridgeUiOpenArgs }
+  | { to: 'app'; op: 'screen.context'; args: BridgeScreenContext }
+  | { to: 'app'; op: 'consult.events'; args: { after: number; version: number } }
+  | { to: 'documents'; op: 'documents.read'; args: BridgeDocumentsReadArgs }
+  | { to: 'app'; op: 'consult.open'; args: BridgeConsultOpenArgs }
 
 /** What a call answers (main → renderer → frame, with the frame's `id` added). */
 export type PluginBridgeAnswer =
@@ -46,74 +107,11 @@ export const BRIDGE_ERROR = {
   failed: 'FAILED',
 } as const
 
-const NAME_RE = /^[a-z][a-z0-9_]{0,63}$/
-const MAX_TEXT = 2000
-const MAX_PATH = 1000
-/** Arguments of one call, as JSON. */
-export const MAX_BRIDGE_ARGS_CHARS = 64_000
-
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
-type FieldValue = string | number | boolean | null
 
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
-const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
-const isName = (v: unknown): v is string => typeof v === 'string' && NAME_RE.test(v)
-const isRecordId = (v: unknown): v is string => typeof v === 'string' && RECORD_ID_RE.test(v)
 const extraKeys = (o: Record<string, unknown>, allowed: readonly string[]): string | null => {
   const extra = Object.keys(o).filter(k => !allowed.includes(k))
   return extra.length > 0 ? `unknown keys: ${extra.slice(0, 5).join(', ')}` : null
-}
-const isFieldValue = (v: unknown): v is FieldValue => v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))
-/** A company path as the person sees it: relative, `/`-separated, no `.` / `..` segments. */
-const isCompanyPath = (p: unknown): p is string =>
-  str(p, MAX_PATH) && !/[\0\\]/.test(p) && !p.startsWith('/') && p.split('/').every(seg => seg !== '' && seg !== '.' && seg !== '..')
-const fieldValues = (v: unknown): boolean =>
-  isObj(v) && Object.keys(v).length <= 100 && Object.entries(v).every(([k, x]) => NAME_RE.test(k) && isFieldValue(x))
-const linkValues = (v: unknown): boolean =>
-  isObj(v) && Object.keys(v).length <= 50 && Object.entries(v).every(([k, x]) => NAME_RE.test(k) &&
-    (x === null || isRecordId(x) || (Array.isArray(x) && x.length <= 200 && x.every(isRecordId))))
-
-/** Each server op's keys (B6's `PluginBridgeRequest` args) and the check of each value the app can make. */
-const SERVER_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks: Record<string, (v: unknown) => boolean> }> = {
-  'records.query': {
-    required: ['type'],
-    checks: {
-      type: isName,
-      state: v => Array.isArray(v) && v.length <= 50 && v.every(isName),
-      // The value shapes of `fields` are the records query's (the server checks them); here only the names.
-      fields: v => isObj(v) && Object.keys(v).length <= 50 && Object.keys(v).every(k => NAME_RE.test(k)),
-      linkedTo: v => isObj(v) && !extraKeys(v, ['id', 'hops']) && isRecordId(v.id) && (v.hops === undefined || v.hops === 1 || v.hops === 2),
-      link: v => isObj(v) && !extraKeys(v, ['name', 'id']) && isName(v.name) && isRecordId(v.id),
-      sort: v => isObj(v) && !extraKeys(v, ['field', 'order']) && isName(v.field) && (v.order === undefined || v.order === 'asc' || v.order === 'desc'),
-      text: v => str(v, 200),
-      limit: v => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 200,
-      offset: v => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 10_000,
-      countOnly: v => typeof v === 'boolean',
-    },
-  },
-  'records.get': { required: ['recordId'], checks: { recordId: isRecordId } },
-  'records.act': {
-    required: ['recordId', 'action', 'expectedVersion'],
-    checks: {
-      recordId: isRecordId,
-      action: isName,
-      expectedVersion: v => Number.isInteger(v) && (v as number) >= 0,
-      note: v => str(v, MAX_TEXT),
-      args: fieldValues,
-      links: linkValues,
-      // An action marked `decision`: what it rests on (references; the server checks the shape).
-      decision: isObj,
-    },
-  },
-  'approvals.request': {
-    required: ['recordId', 'operation', 'input'],
-    checks: {
-      recordId: v => v === null || isRecordId(v),
-      operation: isName,
-      // The operation's own body (`{ expectedVersion, fields, note?, basis? }`, or a create's).
-      input: isObj,
-    },
-  },
 }
 
 function uiOpenArgs(a: Record<string, unknown>): Parsed<BridgeUiOpenArgs> {
@@ -132,22 +130,93 @@ function uiOpenArgs(a: Record<string, unknown>): Parsed<BridgeUiOpenArgs> {
   return { ok: false, error: 'target' }
 }
 
-/** Read one call's op and arguments; `error` is `unknown op` for an op the bridge does not have. */
+/** `screen.context`'s arguments, exactly (also main's check of what the renderer hands the consultation). */
+export function parseScreenContext(a: unknown): Parsed<BridgeScreenContext> {
+  if (!isObj(a)) return { ok: false, error: 'args must be an object' }
+  const extra = extraKeys(a, ['recordId', 'fields', 'selected'])
+  if (extra) return { ok: false, error: extra }
+  const recordId = a.recordId ?? null
+  if (recordId !== null && !isRecordId(recordId)) return { ok: false, error: 'recordId' }
+  const fields = a.fields ?? []
+  if (!Array.isArray(fields) || fields.length > SCREEN_CONTEXT_MAX_FIELDS || !fields.every(f => typeof f === 'string' && ONTOLOGY_NAME_RE.test(f))) return { ok: false, error: 'fields' }
+  if (recordId === null && fields.length > 0) return { ok: false, error: 'fields' }
+  const selected = a.selected ?? []
+  if (!Array.isArray(selected) || selected.length > SCREEN_CONTEXT_MAX_SELECTED || !selected.every(isRecordId)) return { ok: false, error: 'selected' }
+  return { ok: true, value: { recordId, fields: [...new Set(fields as string[])], selected: [...new Set(selected as string[])] } }
+}
+
+/** An op's name on the wire: lower-case words with dots between (`records.query`), 64 characters at most. */
+const OP_RE = /^(?=.{3,64}$)[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/
+
+/**
+ * What keeps `args` from reaching the server as they are, or null. JSON writes not-a-number, a hole in a list and
+ * `undefined` as an empty value or as nothing, and a date or another object as something else: the server would take
+ * what it got for what the screen meant (an amount emptied). Walked without recursion and counted (values and
+ * characters), so a value that goes round ends; a long list, or an object of another kind, is refused before its
+ * places are listed, because this runs in the app's window and a frame may send anything.
+ */
+function notCarried(args: Record<string, unknown>): 'args too large' | 'args must be JSON' | null {
+  const rest: unknown[] = [args]
+  let chars = 0
+  for (let seen = 0; rest.length > 0; seen++) {
+    if (seen + rest.length + chars > MAX_BRIDGE_ARGS_CHARS) return 'args too large'
+    const v = rest.pop()
+    if (typeof v === 'string') { chars += v.length; continue }
+    if (v === null || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) continue
+    if (typeof v !== 'object') return 'args must be JSON'
+    const list = Array.isArray(v)
+    if (list && v.length > MAX_BRIDGE_ARGS_CHARS) return 'args too large'
+    if (!list && !isPlain(v)) return 'args must be JSON'
+    const names = Object.keys(v)
+    // A list holds each of its places, and nothing else by name.
+    if (list && (names.length !== v.length || names.some((n, i) => n !== String(i)))) return 'args must be JSON'
+    for (const n of names) {
+      if (!list) chars += n.length
+      rest.push((v as Record<string, unknown>)[n])
+    }
+  }
+  if (chars > MAX_BRIDGE_ARGS_CHARS) return 'args too large'
+  try { return JSON.stringify(args).length > MAX_BRIDGE_ARGS_CHARS ? 'args too large' : null } catch { return 'args must be JSON' }
+}
+/** An object of names and values only (of any window's `Object`), not a date, a map, a typed list… */
+function isPlain(v: object): boolean {
+  const proto = Object.getPrototypeOf(v) as object | null
+  return proto === null || Object.getPrototypeOf(proto) === null
+}
+
+/** Read one call; `error` is `unknown op` for a name that is none, or an app op this app does not have. */
 export function parseBridgeCall(op: unknown, args: unknown): Parsed<BridgeCall> {
-  if (typeof op !== 'string' || !BRIDGE_OPS.includes(op)) return { ok: false, error: 'unknown op' }
+  if (typeof op !== 'string' || !OP_RE.test(op) || (isAppOp(op) && !(BRIDGE_LOCAL_OPS as readonly string[]).includes(op))) return { ok: false, error: 'unknown op' }
   const a = args === undefined ? {} : args
   if (!isObj(a)) return { ok: false, error: 'args must be an object' }
-  let size = 0
-  try { size = JSON.stringify(a).length } catch { return { ok: false, error: 'args must be JSON' } }
-  if (size > MAX_BRIDGE_ARGS_CHARS) return { ok: false, error: 'args too large' }
-  if (op === 'ui.open') {
-    const ui = uiOpenArgs(a)
-    return ui.ok ? { ok: true, value: { op: 'ui.open', args: ui.value } } : ui
+  const lost = notCarried(a)
+  if (lost) return { ok: false, error: lost }
+  if (isRunOp(op)) return { ok: true, value: { to: 'runs', op, args: a } }
+  if (op === 'consult.events') {
+    const ce = readConsultEventsArgs(a)
+    return ce ? { ok: true, value: { to: 'app', op, args: ce } } : { ok: false, error: 'after, version' }
   }
-  const shape = SERVER_ARGS[op as PluginBridgeOp]
-  const extra = extraKeys(a, Object.keys(shape.checks))
-  if (extra) return { ok: false, error: extra }
-  for (const key of shape.required) if (!(key in a)) return { ok: false, error: key }
-  for (const [key, value] of Object.entries(a)) if (!shape.checks[key](value)) return { ok: false, error: key }
-  return { ok: true, value: { op: op as PluginBridgeOp, args: a } }
+  if (op === 'consult.open') {
+    const extra = extraKeys(a, ['recordId', 'path', 'version', 'paragraphId'])
+    if (extra) return { ok: false, error: extra }
+    if (!isRecordId(a.recordId)) return { ok: false, error: 'recordId' }
+    if (!isCompanyPath(a.path)) return { ok: false, error: 'path' }
+    if (typeof a.version !== 'string' || !DOCUMENT_VERSION_RE.test(a.version)) return { ok: false, error: 'version' }
+    if (typeof a.paragraphId !== 'string' || !PARAGRAPH_ID_RE.test(a.paragraphId)) return { ok: false, error: 'paragraphId' }
+    return { ok: true, value: { to: 'app', op, args: { recordId: a.recordId, path: a.path, version: a.version, paragraphId: a.paragraphId } } }
+  }
+  if (op === 'documents.read') {
+    const extra = extraKeys(a, ['recordId', 'path'])
+    if (extra) return { ok: false, error: extra }
+    if (!isRecordId(a.recordId)) return { ok: false, error: 'recordId' }
+    if (!isCompanyPath(a.path)) return { ok: false, error: 'path' }
+    return { ok: true, value: { to: 'documents', op, args: { recordId: a.recordId, path: a.path } } }
+  }
+  if (op === 'screen.context') {
+    const sc = parseScreenContext(a)
+    return sc.ok ? { ok: true, value: { to: 'app', op, args: sc.value } } : sc
+  }
+  if (op !== 'ui.open') return { ok: true, value: { to: 'server', op, args: a } }
+  const ui = uiOpenArgs(a)
+  return ui.ok ? { ok: true, value: { to: 'app', op, args: ui.value } } : ui
 }

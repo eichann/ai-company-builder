@@ -14,10 +14,11 @@ import type Database from 'better-sqlite3'
 import type { JobDeliveryPlace } from '../../shared/core/jobs'
 import { GOOGLE_AUTHORIZE_HOST, GOOGLE_CALLBACK_PATH } from '../../shared/core/google'
 import { GOOGLE_PICKER_PAGE_PATH } from '../../shared/core/google-drive'
+import { createGoogleSheetCells } from '../adapters/google-sheet-cells'
 import { sqlitePickTicketDirectory } from '../adapters/sqlite/google-drive'
 import { sha256TokenDigest, systemMonotonicWait } from '../adapters/system'
 import { driveDocTiming, driveViewLimits, type PracticeUpstream } from '../lib/config'
-import { logError } from '../lib/error-log'
+import { logError, logCode, logWarn } from '../lib/error-log'
 import type { AgentEventRepository } from '../ports/agent-events'
 import type { BrokerKeyRepository } from '../ports/key-broker'
 import type { UpstreamClient } from '../ports/upstream'
@@ -31,7 +32,7 @@ import { createGoogleDriveService, type GoogleDriveDeps } from '../services/goog
 import { createDriveViewService } from '../services/google-drive-view'
 import { createGoogleRelay, GOOGLE_RELAY_TOOL } from '../services/google-relay'
 import { createMemberOAuth, oauthCallbackPath } from '../services/member-oauth'
-import type { PluginShelf } from '../services/plugin-shelf'
+import type { PluginShelf } from '../services/plugins'
 import type { RecordEngine } from '../services/record-engine'
 import type { TaskSettingsService } from '../services/task-settings'
 import type { WorkSwitches } from '../services/work-switches'
@@ -57,7 +58,7 @@ export interface GoogleWiringDeps {
   brokerKeys: Pick<BrokerKeyRepository, 'usage' | 'addUsage'>
   agentEventRows: Pick<AgentEventRepository, 'page'>
   agentEvents: Pick<AgentEventService, 'recordServerEvent'>
-  agentStops: Pick<AgentStopService, 'companyStopped'>
+  agentStops: Pick<AgentStopService, 'policyFor'>
   pluginShelf: Pick<PluginShelf, 'isStopped'>
   memberOf(companyId: string, userId: string): Member | null
   readIncoming: GoogleClientDeps['readIncoming']
@@ -98,7 +99,7 @@ export function wireGoogle(deps: GoogleWiringDeps) {
           outcome: e.ok ? 'ok' : 'error',
         })
       } catch {
-        console.warn('[google] a call could not be recorded')
+        logWarn('google', 'a call could not be recorded')
       }
     },
     practiceGoogle: practiceGoogle !== undefined,
@@ -143,14 +144,22 @@ export function wireGoogle(deps: GoogleWiringDeps) {
     usage: {
       count: (companyId, userId, day) => repos.brokerKeys.usage(companyId, GOOGLE_RELAY_USAGE_KEY, userId, day).memberRequests,
       add: (companyId, userId, day) => repos.brokerKeys.addUsage(companyId, GOOGLE_RELAY_USAGE_KEY, userId, day, 1, 0),
+      release: (companyId, userId, day) => repos.brokerKeys.addUsage(companyId, GOOGLE_RELAY_USAGE_KEY, userId, day, -1, 0),
     },
     refusals: {
       count: (companyId, userId, day) => repos.brokerKeys.usage(companyId, GOOGLE_RELAY_REFUSED_KEY, userId, day).memberRequests,
       add: (companyId, userId, day) => repos.brokerKeys.addUsage(companyId, GOOGLE_RELAY_REFUSED_KEY, userId, day, 1, 0),
     },
-    companyStopped: companyId => agentStops.companyStopped(companyId),
+    aiStops: who => agentStops.policyFor(who),
     dayOf: deps.dayOf,
     records: (companyId, userId, limit) => repos.agentEvents.page(companyId, { category: 'broker', tool: GOOGLE_RELAY_TOOL, ...(userId ? { userId } : {}) }, null, limit),
+  })
+
+  // The cells of ACB's own tab in a company spreadsheet (a sheet copy, services/sheet-copies.ts): Google's words in the
+  // adapter, every call through the relay with the member's own permission (its stops, switch and cap).
+  const spreadsheetCells = createGoogleSheetCells({
+    call: req => googleRelay.coreCall(req),
+    domainOf: companyId => shared.companyData.forCompany(companyId).connectors.client()?.domain ?? '',
   })
 
   // Google Drive (google-drive.md): picked files and folders only (drive.file), through the one Google client.
@@ -166,6 +175,8 @@ export function wireGoogle(deps: GoogleWiringDeps) {
     wait: systemMonotonicWait,
     // The execution run's fence right before a put leaves (google-drive.md; built later in composition.ts, called only after construction).
     runFence: deps.runFence,
+    // The emergency stop for the AI's put (the whole AI or 書き込み: shared/core/agent-stop.ts, path drive-put).
+    aiStops: who => agentStops.policyFor(who),
     // The practice Google serves a stand-in Picker script on staging (tests/fakes/google).
     pickerScriptOrigin: practiceGoogle
       ? `${practiceGoogle.target.protocol}//${practiceGoogle.target.hostname === 'host.docker.internal' ? 'localhost' : practiceGoogle.target.hostname}:${practiceGoogle.target.port}`
@@ -212,7 +223,7 @@ export function wireGoogle(deps: GoogleWiringDeps) {
       for (const file of googleDrive.runDeliverables(member, runId)) {
         try {
           const r = recordEngine.linkDrivePut(member, { kind: 'ai', source: 'job', conversationId: null, runId }, recordId, file)
-          if (!r.ok) console.warn(`[jobs] a deliverable was not linked to the job's task: ${typeof r.body.code === 'string' && /^[A-Z_]{1,60}$/.test(r.body.code) ? r.body.code : r.kind}`)
+          if (!r.ok) logWarn('jobs', 'a deliverable was not linked to the job\'s task', { code: logCode(typeof r.body.code === 'string' ? r.body.code : r.kind) })
         } catch (error) {
           logError('jobs', 'linking a deliverable to the job\'s task failed', error)
         }
@@ -226,5 +237,5 @@ export function wireGoogle(deps: GoogleWiringDeps) {
     },
   }
 
-  return { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces }
+  return { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces, spreadsheetCells }
 }

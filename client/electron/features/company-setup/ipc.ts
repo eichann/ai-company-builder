@@ -25,6 +25,7 @@ import type { WorkingFolders } from '../../services/working-folders'
 import { isValidFolderName } from '../../../../shared/core/names'
 import type { MyAffiliationAnswer } from '../../../../shared/types/task-settings'
 import type { MyAffiliationReader } from '../../services/my-affiliation'
+import { safeLog, logCode, logError, logInfo, logWarn } from '../../app-log'
 
 export interface CompanySetupDeps {
   paths: PathGuard
@@ -132,7 +133,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       await fs.promises.mkdir(safe, { recursive: true })
       for (const name of departmentFolders) await fs.promises.mkdir(paths.validate(path.join(safe, name)), { recursive: true })
     } catch (error) {
-      console.warn('Working folder: could not prepare the folder:', error instanceof Error ? error.message : 'unknown')
+      logError('working-folder', 'could not prepare the folder', error)
       return { success: false, error: 'フォルダを作れませんでした。別の場所を選んでください。' }
     }
     if (generationNow() !== at) return { success: false, error: NOT_WITHOUT_FOLDER_MESSAGE }
@@ -155,7 +156,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       defaultParent = path.resolve(parent)
       return { success: true, folder: parent }
     } catch (error) {
-      console.warn('Git setup: Could not prepare the default folder:', error instanceof Error ? error.message : 'unknown')
+      logError('git-setup', 'could not prepare the default folder', error)
       return { success: false }
     }
   })
@@ -204,7 +205,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
     const url = typeof repoInfo.data?.httpsUrl === 'string' && repoInfo.data.httpsUrl ? repoInfo.data.httpsUrl : null
     // The login's token goes only to this computer's server (sync-guards.md): an address elsewhere is not used.
     if (url && !explicitRemoteAllowed(url, serverUrl())) {
-      console.warn('Git setup: the repository address is not on this computer\'s server; not used')
+      logWarn('git-setup', 'the repository address is not on this computer\'s server; not used')
       return null
     }
     return url
@@ -240,7 +241,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       const remoteUrl = await companyRemoteUrl(companyId)
       if (remoteUrl) return { success: true, decision: (await companyFolderDecision(safe, remoteUrl)).decision }
     } catch (error) {
-      console.warn('Git setup: Could not inspect the folder online:', error)
+      logError('git-setup', 'could not inspect the folder online', error)
     }
     if (await isCloneOf(safe, companyId)) return { success: true, offline: true, decision: { action: 'existingClone' } satisfies CompanyFolderDecision }
     return { success: false, error: SETUP_OFFLINE_MESSAGE }
@@ -255,7 +256,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       const expected = `${serverUrl()}/api/git-http/${companyId.replace(/[^a-zA-Z0-9_-]/g, '')}.git` // as server/src/routes/git.ts builds it
       return !!(local.hasGitDir && local.originUrl && local.hasLocalCommits && sameCompanyRemote(local.originUrl, expected))
     } catch (error) {
-      console.warn('Git setup: Could not inspect the folder:', error)
+      logError('git-setup', 'could not inspect the folder', error)
       return false
     }
   }
@@ -296,7 +297,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       try {
         remoteUrl = await companyRemoteUrl(companyId)
       } catch (fetchError) {
-        console.warn('Git setup: Could not reach the server:', fetchError)
+        logError('git-setup', 'could not reach the server', fetchError)
         await openOfflineClone(repoPath, companyId, at)
         return { success: false, error: SETUP_OFFLINE_MESSAGE }
       }
@@ -312,7 +313,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       try {
         ({ decision, remoteHasCommits } = await companyFolderDecision(repoPath, remoteUrl))
       } catch (inspectError) {
-        console.warn('Git setup: ls-remote failed:', inspectError)
+        logError('git-setup', 'ls-remote failed', inspectError)
         await openOfflineClone(repoPath, companyId, at)
         return { success: false, error: SETUP_OFFLINE_MESSAGE }
       }
@@ -347,11 +348,11 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
           if (meData.success && meData.data) {
             await git.addConfig('user.email', meData.data.email, false)
             await git.addConfig('user.name', meData.data.name || meData.data.email, false)
-            console.log(`Git setup: Configured user as ${meData.data.email}`)
+            logInfo('git-setup', 'configured the git user')
           }
         }
       } catch (configError) {
-        console.warn('Git setup: Could not configure user identity:', configError)
+        logError('git-setup', 'could not configure user identity', configError)
       }
 
       // Windows: deep Japanese folder trees easily exceed MAX_PATH (260 chars)
@@ -360,7 +361,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
         try {
           await git.addConfig('core.longpaths', 'true', false)
         } catch (longPathError) {
-          console.warn('Git setup: Could not set core.longpaths:', longPathError)
+          logError('git-setup', 'could not set core.longpaths', longPathError)
         }
       }
 
@@ -368,7 +369,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
       // again whenever a company is reopened, and `remote remove` deleted a
       // partial clone's promisor config, so downloading a department later
       // failed (./sync/remote.ts). Repair a clone that already lost it.
-      await configureOrigin(git, remoteUrl, console)
+      await configureOrigin(git, remoteUrl, safeLog)
 
       if (remoteHasCommits) {
         // Check if we have local commits
@@ -393,7 +394,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
                 .filter((f): f is string => typeof f === 'string' && f.length > 0 && !f.includes('/'))
             }
           } catch (deptError) {
-            console.warn('Git setup: Could not load departments, treating root folders as departments:', deptError)
+            logError('git-setup', 'could not load departments, treating root folders as departments', deptError)
           }
           try {
             const { excluded, included } = await checkoutSelectedDepartments({
@@ -402,7 +403,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
               branch: headMatch ? headMatch[1] : 'main',
               departments,
               selected: selectedPaths.filter((p): p is string => typeof p === 'string'),
-              log: console,
+              log: safeLog,
             })
             return {
               success: true,
@@ -415,7 +416,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
             }
           } catch (partialError) {
             const msg = partialError instanceof Error ? partialError.message : String(partialError)
-            console.error('Git setup: Partial clone failed:', msg)
+            logError('git-setup', 'partial clone failed', partialError)
             return {
               success: false,
               error: isDownloadFailure(msg)
@@ -426,7 +427,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
         }
 
         // Remote has content — pull it down (member joining existing company)
-        console.log('Git setup: Remote has commits, fetching...')
+        logInfo('git-setup', 'remote has commits, fetching')
         await git.fetch(['--progress', 'origin'])
 
         // Determine the main branch name
@@ -437,20 +438,20 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
         if (!localLog || localLog.total === 0) {
           // No local commits — checkout the remote branch
           await git.checkout(['-b', remoteBranch, `origin/${remoteBranch}`])
-          console.log(`Git setup: Checked out origin/${remoteBranch}`)
+          logInfo('git-setup', 'checked out the remote branch', { branch: logCode(remoteBranch) })
         } else {
           // Local commits exist — set up tracking and pull
           const status = await git.status()
           const localBranch = status.current || 'main'
           const hasChanges = !status.isClean()
           if (hasChanges) {
-            console.log('Git setup: Uncommitted changes detected, skipping pull (will resolve on next sync)')
+            logInfo('git-setup', 'uncommitted changes detected, skipping pull (will resolve on next sync)')
           } else {
             try {
               await git.pull('origin', remoteBranch, ['--rebase', '--progress'])
-              console.log(`Git setup: Pulled origin/${remoteBranch} into ${localBranch}`)
+              logInfo('git-setup', 'pulled the remote branch', { branch: logCode(remoteBranch), local: logCode(localBranch) })
             } catch (pullError) {
-              console.warn('Git setup: Pull failed, will resolve on next sync:', pullError)
+              logError('git-setup', 'pull failed, will resolve on next sync', pullError)
             }
           }
         }
@@ -463,7 +464,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
         }
       } else {
         // Remote is empty — initialize and push (owner's first setup)
-        console.log('Git setup: Remote is empty, initializing...')
+        logInfo('git-setup', 'remote is empty, initializing')
 
         const localLog = await git.log().catch(() => null)
         if (!localLog || localLog.total === 0) {
@@ -482,9 +483,9 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
           const status = await git.status()
           const branch = status.current || 'main'
           await git.push('origin', branch, ['--set-upstream', '--progress'])
-          console.log(`Git setup: Pushed to origin/${branch}`)
+          logInfo('git-setup', 'pushed', { branch: logCode(branch) })
         } catch (pushError) {
-          console.warn('Git setup: Push failed (may be first time or network issue):', pushError)
+          logError('git-setup', 'push failed (may be first time or network issue)', pushError)
         }
 
         return {
@@ -495,7 +496,7 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
         }
       }
     } catch (error) {
-      console.error('Git setup error:', error)
+      logError('git-setup', 'setup failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     } finally {
       stopProgress?.()

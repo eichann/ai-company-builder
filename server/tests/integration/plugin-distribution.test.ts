@@ -13,6 +13,8 @@
  *   fingerprint; the operator's stop and turning the plugin off override pins.
  * - A company's extension of a plugin type survives a newer version: the
  *   conflict is reported (409) and nothing is stored over it.
+ * - A type a migration retired (the run table, through composition.ts) takes no plugin version, even an
+ *   additive one: the same 409 at install and turning on, and the import's storing skips it.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { cpSync, readFileSync, rmSync, writeFileSync } from 'fs'
@@ -32,6 +34,8 @@ const CO = 'pd-co'
 const OTHER = 'pd-other'
 const EXT = 'pd-ext'
 const UPG = 'pd-upg'
+const RET = 'pd-ret'
+const LONG = 'pd-long'
 const ts = () => new Date().toISOString()
 const FIXTURES = join(__dirname, '../fixtures/plugins')
 const sha256Hex = (d: Uint8Array | string) => createHash('sha256').update(d).digest('hex')
@@ -47,6 +51,8 @@ const otherOwner = { companyId: OTHER, userId: 'pd-other-owner', role: 'owner' }
 const otherMember = { companyId: OTHER, userId: 'pd-other-member', role: 'member' }
 const extOwner = { companyId: EXT, userId: 'pd-ext-owner', role: 'owner' }
 const upgOwner = { companyId: UPG, userId: 'pd-upg-owner', role: 'owner' }
+const retOwner = { companyId: RET, userId: 'pd-ret-owner', role: 'owner' }
+const longOwner = { companyId: LONG, userId: 'pd-long-owner', role: 'owner' }
 
 /** sample-flow under another version (no upgrade point: nothing older to move from). */
 function putFlow(version: string, edit: (yaml: string) => string = y => y): void {
@@ -77,14 +83,19 @@ beforeAll(async () => {
   putFlow('0.5.0')
   const deal5 = join(shelfDir, 'sample-flow@0.5.0', 'types', 'deal.md')
   writeFileSync(deal5, readFileSync(deal5, 'utf8').replace('version: 2', 'version: 4'))
+  // A plugin whose step name, joined to the plugin's (`long-flow__…`), would not fit a run's name (40 characters).
+  const longDir = join(shelfDir, 'long-flow@0.1.0')
+  cpSync(join(FIXTURES, 'sample-flow'), longDir, { recursive: true })
+  writeFileSync(join(longDir, 'plugin.yaml'), readFileSync(join(longDir, 'plugin.yaml'), 'utf8').replace('id: sample-flow', 'id: long-flow').replace('version: 0.2.0', 'version: 0.1.0')
+    .replace(/\nupgrade:[\s\S]*$/, '\n').replace('  prepare_proposal:', '  prepare_proposal_for_the_new_customer:') + `available_to: [${LONG}]\n`)
   cpSync(join(FIXTURES, 'sample-sales'), join(shelfDir, 'sample-sales@0.1.0'), { recursive: true })
   cpSync(join(FIXTURES, 'sample-hub'), join(shelfDir, 'sample-hub@0.1.0'), { recursive: true })
 
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
   db = dbModule.db
-  for (const co of [CO, OTHER, EXT, UPG]) db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, 'x', ts(), ts())
-  for (const m of [owner, member, otherOwner, otherMember, extOwner, upgOwner]) {
+  for (const co of [CO, OTHER, EXT, UPG, RET, LONG]) db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(co, co, co, 'x', ts(), ts())
+  for (const m of [owner, member, otherOwner, otherMember, extOwner, upgOwner, retOwner, longOwner]) {
     db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}`, m.userId, m.companyId, m.role, ts(), ts())
   }
   const { createServices } = await import('../../src/composition')
@@ -180,7 +191,7 @@ describe('the agent policy lists the packages the app keeps', () => {
   })
 
   it('pinned older versions are kept while pinned; the operator\'s stop and turning off override pins', async () => {
-    const { createPluginDistribution } = await import('../../src/services/plugin-distribution')
+    const { createPluginDistribution } = await import('../../src/services/plugins/plugin-distribution')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     let pins = [{ version: '0.1.0', fingerprint: fingerprintOf('0.1.0') }]
     const pinned = createPluginDistribution({ companyData: sqliteCompanyData(db), shelf: services.pluginShelf, pinnedVersions: () => pins, isMember: () => true })
@@ -272,10 +283,47 @@ describe('a newer plugin version is checked like a company\'s own type change (2
     expect((await services.plugins.install(upgOwner, 'sample-flow', { version: '0.4.0', keyId: null })).ok).toBe(true)
     expect(await services.plugins.setEnabled(upgOwner, 'sample-flow', { enabled: true })).toMatchObject({ ok: false, body: { code: 'TYPE_EXTENSION_CONFLICT' } })
     // The import's storing (storeBusinessTypes) skips it the same way.
-    const { storeBusinessTypes } = await import('../../src/services/plugin-service-common')
+    const { storeBusinessTypes } = await import('../../src/services/plugins/plugin-service-common')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const pkg = services.pluginShelf.find(UPG, 'sample-flow', '0.4.0').pkg
     expect(storeBusinessTypes(sqliteCompanyData(db), UPG, pkg.types, ts()).length).toBeGreaterThan(0)
     expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }, { version: 4, source: 'plugin' }])
+  })
+})
+
+describe('a type a migration retired takes no plugin version (records.md "Retired names are never used again")', () => {
+  const typeRows = () => db.prepare("SELECT version, source FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version").all(RET)
+
+  it('through the run table: an additive version is a conflict at install and turning on; the import stores nothing; a rollback opens it', async () => {
+    expect((await services.plugins.install(retOwner, 'sample-flow', { version: '0.2.0', keyId: null })).ok).toBe(true)
+    expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }])
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const book = sqliteCompanyData(db).forCompany(RET).recordMigrations
+    const at = ts()
+    expect(book.startRun({ id: 'mig.ret', oldType: 'deal', newTypes: ['deal_v2'], state: 'switching', packageFingerprint: 'sha256:x', oldIds: [], approvedBy: retOwner.userId, approvedAt: at, startedAt: at, updatedAt: at })).toBe(true)
+    book.setRunState('mig.ret', 'switching', 'done', at)
+    // 0.3.0 only adds a field (deal version 4): refused, because deal is retired.
+    const changed = await services.plugins.install(retOwner, 'sample-flow', { version: '0.3.0', keyId: null })
+    expect(changed).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'TYPE_EXTENSION_CONFLICT' } })
+    expect((changed.body.conflicts as string[]).some(c => c.includes('型「deal」は新しい形に移して引退した型です'))).toBe(true)
+    expect((await services.plugins.setEnabled(retOwner, 'sample-flow', { enabled: false })).ok).toBe(true)
+    expect((await services.plugins.install(retOwner, 'sample-flow', { version: '0.3.0', keyId: null })).ok).toBe(true)
+    expect(await services.plugins.setEnabled(retOwner, 'sample-flow', { enabled: true })).toMatchObject({ ok: false, body: { code: 'TYPE_EXTENSION_CONFLICT' } })
+    expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }])
+    // 戻した: the old type is open again, and so is its definition.
+    book.setRunState('mig.ret', 'done', 'rolled_back', ts())
+    expect((await services.plugins.setEnabled(retOwner, 'sample-flow', { enabled: true })).ok).toBe(true)
+    expect(typeRows()).toEqual([{ version: 2, source: 'plugin' }, { version: 4, source: 'plugin' }])
+  })
+})
+
+describe('a step whose run name would not fit is refused when the version is installed, by name', () => {
+  it('installing it says which step is too long and how long, and writes nothing', async () => {
+    expect(services.pluginShelf.find(LONG, 'long-flow', '0.1.0')).not.toBeNull()
+    const refused = await services.plugins.install(longOwner, 'long-flow', { version: '0.1.0', keyId: null })
+    expect(refused).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'STEP_NAME_TOO_LONG' } })
+    expect(refused.body.error).toContain('手順「prepare_proposal_for_the_new_customer」の名前が長すぎます（プラグインの名前と合わせて 48 文字。40 文字までです）')
+    expect(refused.body.error).not.toContain('read_minutes')
+    expect(db.prepare('SELECT COUNT(*) AS n FROM plugin_installs WHERE company_id = ?').get(LONG)).toEqual({ n: 0 })
   })
 })

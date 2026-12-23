@@ -19,6 +19,7 @@ import {
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { PathGuard, WindowPort } from '../ports'
 import { createChatWindowRegistry } from './registry'
+import { safeLog, logErrorKind, type SafeLog } from '../../app-log'
 
 /** What the shell does with windows (electron-adapter.ts `createChatWindowHost`). */
 export interface ChatWindowHost {
@@ -52,7 +53,7 @@ export interface ChatWindowsDeps {
     notDownloadedFolder(absPath: string): string | null
     isFile(absPath: string): boolean
   }
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** A consultation's window reported a new status / closed (hidden-starts.ts follows a consultation it started there). */
   onWindowStatus?: (context: ChatWindowContext, status: ChatWindowStatus) => void
   onWindowClosed?: (context: ChatWindowContext) => void
@@ -96,7 +97,7 @@ export interface ChatWindows {
 
 const MAIN_ONLY = 'この操作はメインの画面からだけできます。'
 
-export function registerChatWindowsIpc(ipc: IpcRegistrar, { host, paths, isMainWindow, mainWindow, focusMainWindow, files, log = console, onWindowStatus, onWindowClosed }: ChatWindowsDeps): ChatWindows {
+export function registerChatWindowsIpc(ipc: IpcRegistrar, { host, paths, isMainWindow, mainWindow, focusMainWindow, files, log = safeLog, onWindowStatus, onWindowClosed }: ChatWindowsDeps): ChatWindows {
   const registry = createChatWindowRegistry()
   const broadcast = (closed?: { companyId: string; sessionId: string }) =>
     mainWindow.send('chatWindow:changed', { windows: registry.list(), ...(closed ? { closed } : {}) })
@@ -200,7 +201,7 @@ export function registerChatWindowsIpc(ipc: IpcRegistrar, { host, paths, isMainW
 
   function closeAll() {
     for (const windowId of registry.windowIds()) {
-      try { host.close(windowId) } catch (error) { log.warn('[chat-windows] close failed:', error instanceof Error ? error.message : error) }
+      try { host.close(windowId) } catch (error) { log.warn('[chat-windows] close failed', { error: logErrorKind(error) }) }
     }
   }
 

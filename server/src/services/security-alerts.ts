@@ -31,6 +31,7 @@ import type { SecurityAlertRepository, StoredSecurityAlert } from '../ports/secu
 import { hasFullAccess, requireFullAccess, type Member } from './access'
 import { companyNow } from './notifications'
 import { ok, refuse, type Outcome } from './outcome'
+import { safeLog, type SafeLog } from '../lib/error-log'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -74,7 +75,7 @@ export interface SecurityAlertDeps {
   companiesOf: (userId: string) => string[]
   /** The notices' Slack DM (slack-connector.md "Notice DMs"); absent: no Slack. */
   sendDm?: (companyId: string, userId: string, text: string) => Promise<{ ok: boolean }>
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 type Facts = Record<string, number | string | boolean>
@@ -180,7 +181,7 @@ const isKind = (k: string): k is SecurityAlertKind => (SECURITY_ALERT_KINDS as r
 export function createSecurityAlertService(deps: SecurityAlertDeps) {
   const { companyData, memberships, accounts, clock, ids } = deps
   const rules = SECURITY_ALERT_RULES
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const repo = (companyId: string): SecurityAlertRepository => companyData.forCompany(companyId).securityAlerts
   /** Wrong passwords per account (instants), the last 15 minutes. Memory only: a restart forgets them. */
   const failures = new Map<string, number[]>()
@@ -317,7 +318,7 @@ export function createSecurityAlertService(deps: SecurityAlertDeps) {
       try {
         await deps.sendDm(companyId, m.user_id, text)
       } catch {
-        log.warn('[security-alerts] a Slack DM could not be sent')
+        log.warn('security-alerts', 'a Slack DM could not be sent')
       }
     }
   }
@@ -341,7 +342,7 @@ export function createSecurityAlertService(deps: SecurityAlertDeps) {
       try {
         repo(companyId).addDownload(userId, hourOf(clock.nowMs()), Math.round(bytes))
       } catch {
-        log.warn('[security-alerts] a download could not be counted')
+        log.warn('security-alerts', 'a download could not be counted')
       }
     },
 
@@ -371,7 +372,7 @@ export function createSecurityAlertService(deps: SecurityAlertDeps) {
           for (const companyId of deps.companiesOf(userId)) write(companyId, 'sign_in_failures', userId, { failures: recent.length }, `${userId}:${hourOf(nowMs)}`)
         }
       } catch {
-        log.warn('[security-alerts] a sign-in could not be checked')
+        log.warn('security-alerts', 'a sign-in could not be checked')
       }
     },
 

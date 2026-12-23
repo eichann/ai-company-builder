@@ -15,7 +15,9 @@ import { createRunRegistry } from '../electron/records/runs'
 import { createPersonStepBinder, registerPluginStepsIpc } from '../electron/features/plugin-steps/ipc'
 import { buildChatRequestBody, type ChatRequestSources } from '../src/features/chat/chatRequestBody'
 import type { IpcRegistrar } from '../electron/ipc/registrar'
-import { parsePluginStepTurns, pluginStepToolAccess, type PluginStepProcedurePin } from '../shared/ai-turn-steps/plugin'
+import { parsePluginStepsOn, parsePluginStepTurns, pluginRunStep, pluginStepToolAccess, type PluginStepProcedurePin } from '../shared/ai-turn-steps/plugin'
+import { AI_RUN_STEP_RE } from '../../shared/core/ai-runs'
+import { stepRunNameProblems } from '../../shared/core/plugin-run-step-name'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
 const COMPANY = 'acme'
@@ -23,6 +25,19 @@ const DEAL = 'deal-0a1b2c3d4e5f'
 const FP = 'a'.repeat(64)
 const TREE = 'b'.repeat(40)
 const PLUGIN_PIN = { source: 'plugin', pluginId: 'sample-sales', version: '0.1.0', fingerprint: FP }
+
+test('a step the app would leave out is the one installing refuses: one length for the app, the server\'s run and the install', () => {
+  const fits = 's'.repeat(37) // p__sss… = 40
+  const over = 's'.repeat(38) // 41
+  assert.equal(pluginRunStep('p', fits), `p__${fits}`)
+  assert.ok(AI_RUN_STEP_RE.test(`p__${fits}`))
+  assert.deepEqual(stepRunNameProblems({ id: 'p', steps: { [fits]: {} } }), [])
+  assert.equal(pluginRunStep('p', over), null)
+  assert.ok(!AI_RUN_STEP_RE.test(`p__${over}`))
+  assert.equal(stepRunNameProblems({ id: 'p', steps: { [over]: {}, [fits]: {} } }).length, 1)
+  // A queued turn of such a step is still left out (installed before this check), never run under a name the server refuses.
+  assert.deepEqual(parsePluginStepTurns({ turns: [{ recordId: DEAL, version: 1, pluginId: 'p', step: over, label: 'x', start: 'ai_turn' }] }), [])
+})
 
 function fakeServer(opts: { pin?: unknown; tools?: string[] } = {}) {
   const record = { id: DEAL, type: 'deal', state: 'open', version: 4 }
@@ -109,6 +124,24 @@ test('the tool ceiling maps each declared tool and nothing else', () => {
   assert.equal(all.allowsRecordTool('deal__win'), false)
   assert.deepEqual(all.builtinTools, ['Read', 'Glob', 'Grep'])
   assert.equal(parsePluginStepTurns({ turns: 'x' }), null)
+})
+
+test('a step that says what it may do offers exactly that; a step that says nothing keeps its own type', () => {
+  const said = pluginStepToolAccess({ pluginId: 'sample-sales', tools: ['records'], actions: ['meeting.close', 'deal.note'], creates: ['task'] }, 'deal')
+  assert.deepEqual(['deal__note', 'meeting__close', 'deal__win', 'records_create', 'decisions_record', 'records_get'].map(n => said.allowsRecordTool(n)), [true, true, false, true, false, true])
+  assert.deepEqual(said.createTypes, ['task'])
+  // A name may hold `__` itself; a decision has its own tool.
+  assert.equal(pluginStepToolAccess({ pluginId: 'p', tools: ['records'] }, 'deal').allowsRecordTool('deal__set__next'), true)
+  const decides = pluginStepToolAccess({ pluginId: 'p', tools: ['records'], creates: ['decision'] }, 'deal')
+  assert.deepEqual(['records_create', 'decisions_record'].map(n => decides.allowsRecordTool(n)), [false, true])
+  const long = `${'t'.repeat(40)}.${'a'.repeat(40)}`
+  const read = { pluginId: 'p', step: 's', label: 'x', start: 'person', procedure: 'steps/s.md', tools: ['records'], connectorRoles: [], actions: [long], creates: [] }
+  assert.deepEqual(parsePluginStepsOn({ steps: [read] })?.map(s => s.actions), [[long]])
+  const none = pluginStepToolAccess({ pluginId: 'sample-sales', tools: ['records'], actions: [], creates: [] }, 'deal')
+  assert.deepEqual(['deal__note', 'records_create', 'decisions_record'].map(n => none.allowsRecordTool(n)), [false, false, false])
+  const silent = pluginStepToolAccess({ pluginId: 'sample-sales', tools: ['records'] }, 'deal')
+  assert.deepEqual(['deal__note', 'meeting__close', 'records_create', 'decisions_record'].map(n => silent.allowsRecordTool(n)), [true, false, true, true])
+  assert.equal('createTypes' in silent, false)
 })
 
 test('a procedure not on this PC gives the run back for later; nothing is sent to the AI', async () => {

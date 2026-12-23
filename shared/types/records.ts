@@ -51,7 +51,7 @@ export interface RecordIndexProblem {
   /** 'company' or 'scope:<scope id>'. */
   repo: string
   path: string
-  /** duplicate_id, invalid_record, invalid_type, type_version, breaking_type_change, type_file_removed, unknown_type, ignored_keys, blocked_link, moved_across_folders, server_only_type */
+  /** duplicate_id, invalid_record, invalid_type, type_version, breaking_type_change, retired_name_reused, retired_type, core_part_ignored, type_part_unused, type_file_removed, unknown_type, ignored_keys, blocked_link, moved_across_folders, server_only_type */
   kind: string
   detail: string
   foundAt: string
@@ -89,6 +89,13 @@ export interface RecordQuery {
   link?: { name: string; id: string }
   /** Records linked to this one (either direction), up to `hops` (1 or 2, default 1). */
   linkedTo?: { id: string; hops?: 1 | 2 }
+  /**
+   * Records linked (either direction) to this 相手 or to any other 相手 record of its 名寄せ the caller reads — one company
+   * or person across 案件 (design 2026-12-13 §4-2). The 相手 records themselves are left out; a record the caller
+   * cannot read is neither listed nor counted. Not with `linkedTo`, `linkedToFile` or `ids`. An older server refuses
+   * the key (400 `Unknown query key`).
+   */
+  actor?: string
   /**
    * Records with a file link to exactly this company path (「つながっているもの」 of
    * a file). Empty when the caller cannot read the file; a record outside a

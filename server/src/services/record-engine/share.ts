@@ -13,15 +13,17 @@ import type { EngineContext } from './context'
 import { AUDIENCE_DECIDED, inheritedAudience } from './audience'
 import { listLedgerValue, listSubjects } from './members'
 import { inAudience, listedUserIds, onList, recordReader } from '../record-access'
-import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
+import { findPrivateScope, FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import type { RecordSetSubject } from '../../ports/records'
-import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, outsideTypeAudience } from './refusals'
+import { ASSIGNEE_CANNOT_READ, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, featureOffRefusal, outsideTypeAudience } from './refusals'
 import type { ActorInput } from './types'
-import { NOTE_MAX, provenance } from './values'
+import { NOTE_MAX } from '../../../shared/core/record-values'
+import { provenance } from './values'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import type { RecordRepository } from '../../ports/records'
 import {
   followLinkName, followWords, INVITE_WIDER_THAN_BUNDLE, NAMED_PERSON_CANNOT_READ, SHARE_WIDER_THAN_BUNDLE, linkedParent, linkedParents, placeWithin,
+  PRIVATE_NOT_FOR_TYPE,
 } from './bundle-place'
 import { pathKey } from '../../../shared/core/paths'
 import { similarInSlot } from '../source-slot-candidates'
@@ -39,7 +41,7 @@ const STALE = 'ほかの人が先に変えました。最新の状態を見て�
 const setsOf = (row: { memberSets?: readonly RecordSetSubject[] }): RecordSetSubject[] => (row.memberSets ?? []).map(s => ({ type: s.type, id: s.id }))
 
 export function sharing(ctx: EngineContext) {
-  const { deps, companyData, transactions, clock, open, canRead, placeFolder, stateOf, summaryOf, changed } = ctx
+  const { deps, companyData, transactions, clock, open, canRead, placeFolder, stateOf, summaryOf, changed, wrote } = ctx
 
   /** The record as the member reads it (else the answer for a record that does not exist). */
   function readable(member: Member, recordId: string) {
@@ -49,6 +51,16 @@ export function sharing(ctx: EngineContext) {
     const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
     if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
     return { ok: true as const, records, reader, row }
+  }
+
+  /**
+   * The record as the member reads it, for a change of who sees it (share, invite, remove): one of a type a migration
+   * keeps 「見るだけ」 (records.md "Retired types") is refused, nothing written. (A feature that is off leaves these as they were.)
+   */
+  function changeable(member: Member, recordId: string) {
+    const found = readable(member, recordId)
+    if (!found.ok) return found
+    return featureOffRefusal({ typeRetirement: deps.typeRetirement }, member.companyId, found.row.type) ?? found
   }
 
   /** The body's object, `expectedVersion` and `note`, or the refusal. */
@@ -106,7 +118,7 @@ export function sharing(ctx: EngineContext) {
      * A task linked to a まとまり is never placed wider than it (400 `WIDER_THAN_BUNDLE`, nothing written).
      */
     share(member: Member, actor: ActorInput, recordId: string, body: unknown): Outcome<{ record: RecordSummary; entry: LedgerEntry; similar?: { id: string; title: string } }> {
-      const found = readable(member, recordId)
+      const found = changeable(member, recordId)
       if (!found.ok) return found
       const { records, reader, row } = found
       // Readable and owner-only means it is the member's own (the reader shows it to nobody else);
@@ -146,6 +158,12 @@ export function sharing(ctx: EngineContext) {
         const placed = placeFolder(member, row.type, b.folder, reader, f => bundleFolder !== null && pathKey(f) === pathKey(bundleFolder))
         if (typeof placed !== 'string') return placed
         folder = placed
+      }
+      // A business plugin's record is never in a private folder (`PRIVATE_NOT_FOR_TYPE`): only reachable for a row made
+      // owner-only before plugin types were refused it, and the folder is one the member reads.
+      if (folder !== null && records.typeVersions().some(t => t.name === row.type && t.source === 'plugin')
+        && findPrivateScope(companyData.forCompany(member.companyId).scopes.listWithRules(), folder)) {
+        return bad(PRIVATE_NOT_FOR_TYPE.error, PRIVATE_NOT_FOR_TYPE.code)
       }
       const current = stateOf(records, row, def)
       // A members-only record's assignee / reviewer may be someone other than the member sharing it:
@@ -193,6 +211,8 @@ export function sharing(ctx: EngineContext) {
         throw err
       }
       changed(member.companyId, row.id)
+      // Who reads it changed: its followers hear it too (a copy in a company spreadsheet is cleared when it narrows).
+      wrote(member.companyId, { type: row.type, entry, fields: current.fields })
       const meetingId = def.links.meeting?.target === 'meeting' ? records.linksFrom([row.id]).find(l => l.name === 'meeting' && l.targetId)?.targetId ?? null : null
       const similar = meetingId ? similarInSlot(records, r => reader.record(r), { slot: { sourceId: meetingId, linkName: 'meeting', kind: row.type }, title: row.title, self: row.id }) : null
       return ok({ record: summaryOf(records, row.id, reader), entry, ...(similar ? { similar } : {}) })
@@ -213,7 +233,7 @@ export function sharing(ctx: EngineContext) {
     invite(member: Member, actor: ActorInput, recordId: string, body: unknown): Outcome<{
       record: RecordSummary; entry: LedgerEntry; added: string[]; addedSets: RecordSetSubject[]
     }> {
-      const found = readable(member, recordId)
+      const found = changeable(member, recordId)
       if (!found.ok) return found
       const { records, row } = found
       if (row.members === null) return conflict('この記録は見る人を選んだ記録ではありません', 'NOT_MEMBERS_ONLY')
@@ -266,6 +286,8 @@ export function sharing(ctx: EngineContext) {
         throw err
       }
       changed(member.companyId, row.id)
+      // Who reads it changed: its followers hear it too (a copy in a company spreadsheet is cleared when it narrows).
+      wrote(member.companyId, { type: row.type, entry, fields: current.fields })
       return ok({ record: summaryOf(records, row.id, recordReader(member, handle.scopes.listWithRules(), deps.concerned)), entry, added, addedSets })
     },
 
@@ -281,7 +303,7 @@ export function sharing(ctx: EngineContext) {
     removeMembers(member: Member, actor: ActorInput, recordId: string, body: unknown): Outcome<{
       record: RecordSummary | null; entry: LedgerEntry; removed: string[]; removedSets: RecordSetSubject[]
     }> {
-      const found = readable(member, recordId)
+      const found = changeable(member, recordId)
       if (!found.ok) return found
       const { records, row } = found
       if (row.members === null) return conflict('この記録は見る人を選んだ記録ではありません', 'NOT_MEMBERS_ONLY')
@@ -330,6 +352,8 @@ export function sharing(ctx: EngineContext) {
       })
       if (!written) return conflict(STALE, 'VERSION_CONFLICT')
       changed(member.companyId, row.id)
+      // Who reads it changed: its followers hear it too (a copy in a company spreadsheet is cleared when it narrows).
+      wrote(member.companyId, { type: row.type, entry, fields: current.fields })
       const still = records.byIds([row.id]).find(r => recordReader(member, handle.scopes.listWithRules(), deps.concerned).record(r))
       return ok({ record: still ? summaryOf(records, row.id, recordReader(member, handle.scopes.listWithRules(), deps.concerned)) : null, entry, removed: removed.users, removedSets: removed.sets })
     },

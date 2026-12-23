@@ -1,5 +1,5 @@
 /**
- * A member proposes a time job from the AI chat (「AIへの相談」から定期の仕事, owner memo 2026-11-22 第1〜5版, `.claude/rules/jobs.md`
+ * A member proposes a time job from the AI chat (「AIへの相談」から自動の仕事, owner memo 2026-11-22 第1〜5版, `.claude/rules/jobs.md`
  * "Member proposals"). The rules every side shares: the ids, the limits, the states, the fixed reasons an owner / admin returns
  * one with, the strict shape of what the member's AI asks for (`parseJobCandidateInput`) and how the server builds the
  * definition from it (`proposalDefinition`, schema 4).
@@ -17,6 +17,7 @@ import {
 } from './jobs'
 import { jobTriggerText } from './job-words'
 import { isValidFolderName, isValidSkillName } from './names'
+import { isObj } from './strict-shape'
 
 /** A candidate (案の候補, before 「管理者に出す」): `jc.` + 32 hex. A proposal (a candidate submitted): `jp.` + 32 hex. */
 export const JOB_CANDIDATE_ID_RE = /^jc\.[0-9a-f]{32}$/
@@ -55,7 +56,7 @@ export type JobProposalState = typeof JOB_PROPOSAL_STATES[number]
 export const JOB_PROPOSAL_RETURN_REASONS = ['NOT_NEEDED', 'TOO_BROAD', 'SKILL_NOT_READY', 'TALK_FIRST', 'OTHER'] as const
 export type JobProposalReturnReason = typeof JOB_PROPOSAL_RETURN_REASONS[number]
 const RETURN_REASON_WORDS: Record<JobProposalReturnReason, string> = {
-  NOT_NEEDED: '今は定期の仕事にしなくてよい',
+  NOT_NEEDED: '今は自動の仕事にしなくてよい',
   TOO_BROAD: '読む場所や置く場所、できることが広すぎる',
   SKILL_NOT_READY: '先に Skill を直したい',
   TALK_FIRST: '先に話をしたい',
@@ -88,8 +89,6 @@ export interface JobCandidateInput {
   missed: JobMissed
 }
 
-type Obj = Record<string, unknown>
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype
 const SKILL_REF_RE = /^[A-Za-z0-9_-]{1,100}$/
 /**
  * A place a candidate may name: a grant's path (`jobPathProblem`) with no hidden segment (`.claude`, `.acb`…: never listed).
@@ -224,7 +223,7 @@ export function proposalInputOf(definition: JobDefinition): JobCandidateInput | 
 
 /*
  * A member proposes a set watch from the app (schema 5, 4b-4 PR6b, owner 2026-11-24; jobs.md "Member proposals" "A set watch
- * from the app"): in Settings → 「定期の仕事」 the member chooses one of the opened combinations (`JOB_SET_WATCH_OPENED`), the
+ * from the app"): in Settings → 「自動の仕事」 the member chooses one of the opened combinations (`JOB_SET_WATCH_OPENED`), the
  * department Skill it runs and the department Skills it reads — nothing else. The rest is the server's: the responsible person
  * (the signed-in member), the name, where it writes (`.personal/提案書/` of the member in the run Skill's department), the
  * limits (owner memo O6: 30 minutes, 10 a day), the wait (one day), the pinned trees and the reasons. Then the same submit →

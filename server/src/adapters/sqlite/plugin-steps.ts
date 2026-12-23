@@ -58,6 +58,12 @@ export function sqlitePluginStepRepository(conn: Database.Database, companyId: s
         .get(companyId, userId, conversationId) as { record_id: string; plugin_id: string; step: string } | undefined
       return r ? { recordId: r.record_id, pluginId: r.plugin_id, step: r.step } : null
     },
+    consultationsOn(userId, recordId, pluginId, limit) {
+      const rows = conn.prepare(`SELECT conversation_id, step FROM plugin_step_consultations
+        WHERE company_id = ? AND user_id = ? AND record_id = ? AND plugin_id = ? ORDER BY bound_at DESC, conversation_id LIMIT ?`)
+        .all(companyId, userId, recordId, pluginId, limit) as Array<{ conversation_id: string; step: string }>
+      return rows.map(r => ({ conversationId: r.conversation_id, step: r.step }))
+    },
     bindConsultation(row) {
       return conn.prepare(`INSERT OR IGNORE INTO plugin_step_consultations (company_id, user_id, conversation_id, record_id, plugin_id, step, bound_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)`).run(companyId, row.userId, row.conversationId, row.recordId, row.pluginId, row.step, row.at).changes === 1

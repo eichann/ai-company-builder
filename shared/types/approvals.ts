@@ -5,12 +5,19 @@
  * People are named by member id; the app shows their display names from its
  * own member list.
  */
+import type { SendState } from '../core/send-outcome'
 import type { ApproverRule } from '../core/approvals'
 import type { PluginFieldValue } from './plugins'
+import type { GlanceMark } from '../core/approval-glance'
 
-export type ApprovalState = 'pending' | 'approved' | 'sent_back' | 'stale' | 'withdrawn' | 'failed'
+/** The request's state: the closed set of shared/core/approval-machine.ts (where it moves, and only there). */
+export type { ApprovalState } from '../core/approval-machine'
+import type { ApprovalState } from '../core/approval-machine'
 
 /** One field of the fixed content, in ACB's words (labels and shown values from the record's type). */
+/** A state change's shown value when the type names that state nowhere: the app puts its own word for it, if any (thing-words). */
+export const STATE_UNNAMED = '（名前のない状態）'
+
 export interface ApprovalFieldView {
   field: string
   label: string
@@ -21,6 +28,13 @@ export interface ApprovalFieldView {
   afterShown: string
   /** For two numbers with a non-zero before: the change in percent, rounded to one decimal (+25, -12.5). */
   changePercent: number | null
+  /**
+   * Why the card puts it on top (shared/core/approval-glance.ts): a rule asking the OK speaks of it, money, the state, a
+   * link; absent or null: it folds below with the other changes (absent from an older server: nothing folds).
+   */
+  mark?: GlanceMark | null
+  /** Money with a number before and after: the difference as money (「+150,000円」「−150,000円」); else absent. */
+  diffShown?: string | null
 }
 
 /** An earlier approval of the same kind in the same department (前例), as far as the viewer may read. */
@@ -98,6 +112,19 @@ export interface ApprovalView {
   outcome: { at: string; by: string; onBehalfOf: string | null; note: string | null; resultOperationId: string | null } | null
   /** 「管理する人に頼む」: the Skill asked to be shared (absent for a plugin's operation and from an older server). */
   skill?: SkillShareView | null
+  /**
+   * An OK asked for an action on a record of an ACB type (its rules with `ok_by`): each rule's own words. Approving runs
+   * the action once, as the one who asked (absent for the other kinds and from an older server).
+   */
+  okRequest?: { says: string[] } | null
+  /**
+   * What the card puts on top (an OK asked for an action on a record; absent for the other kinds and from an older
+   * server): the reasons are the rules' own words, each once, of the rules as written when it was asked; `rulesChanged`
+   * — a rule was written otherwise since (its words are not told: they may no longer be why); `steady` — a field a rule
+   * speaks of that the request does not change, with its value now (while pending), so a rule is never shown by half.
+   * Empty for a viewer who does not read the record now.
+   */
+  glance?: { reasons: string[]; rulesChanged: boolean; steady: Array<{ field: string; label: string; shown: string }> } | null
 }
 
 /** One existing record that looks like the one a create would make (never one the viewer cannot read). */
@@ -236,4 +263,51 @@ export interface MySkillAsk {
   /** The approver's reason when sent back (「断る」), else null. */
   reason: string | null
   at: string
+}
+
+/**
+ * 「見込みの金額はまとめて承認」 (shared/core/money-batch.ts; services/approval-batches.ts): the small money changes waiting
+ * for the viewer, one card per window (a day, a week). Each item is an ordinary approval request; the card only lets the
+ * approver decide several at once with one reason.
+ *   GET  /approval-batches                         the viewer's cards
+ *   POST /approval-batches/:key/approve   { items: [{ id, hash }], reason }   approve all or some (each its own hash)
+ *   POST /approval-batches/:key/send-back { ids, reason }                     send some back
+ */
+export interface ApprovalBatchItem {
+  approvalId: string
+  /** The hash the card shows: approving sends it back, so only what was shown is approved. */
+  hash: string
+  recordId: string | null
+  recordTitle: string | null
+  changes: ApprovalFieldView[]
+  requestedBy: string
+  requestedByAi: boolean
+  /** The requester's (or their AI's) reason, as written. */
+  proposedReason: string | null
+  createdAt: string
+}
+
+export interface ApprovalBatchCard {
+  /** `day:2026-12-20` / `week:2026-12-14` (the window and its first day). */
+  key: string
+  /** 「12月20日の分」. */
+  title: string
+  /** The oldest 50 (one press decides at most 50); `total` says how many are waiting in all. */
+  items: ApprovalBatchItem[]
+  total: number
+}
+
+/** What happened to one item of a batch: approved and sent, or why not. `send`: 送れた / 送れていない / 分からない. */
+export interface ApprovalBatchResult {
+  approvalId: string
+  /**
+   * approved — approved, and it went out; failed — approved, but it did not go out or it is not known whether it did (never
+   * sent again by ACB); stale — what was approved no longer matched (nothing sent); not-in-batch — no longer small enough or
+   * not this card's (nothing done: approve it on its own); refused — nothing done (the reason in `error`, still pending
+   * when it was); sent-back — sent back to the requester.
+   */
+  result: 'approved' | 'failed' | 'stale' | 'not-in-batch' | 'refused' | 'sent-back'
+  /** Not settled by this press and still waiting: 分からない (another approval of it may be sending), never 送れていない. */
+  send: SendState
+  error: string | null
 }

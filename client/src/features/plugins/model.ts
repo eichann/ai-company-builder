@@ -47,7 +47,8 @@ export function peekItems(peek: PluginScreens['peek'], items: readonly TaskListI
 export interface RecordSectionSlot {
   plugin: PluginPackageRef
   label: string
-  entry: string
+  /** null: this app cannot show it (`PluginScreens`). */
+  entry: string | null
 }
 
 /** ③ The sections a record card of `recordType` shows, plugin by plugin. */
@@ -60,7 +61,8 @@ export interface FileActionSlot {
   /** The plugin's name, for the dialog's title. */
   pluginLabel: string
   label: string
-  entry: string
+  /** null: this app cannot show it (`PluginScreens`). */
+  entry: string | null
 }
 
 /**

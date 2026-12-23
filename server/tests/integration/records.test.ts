@@ -20,6 +20,8 @@
  * - a decision is a server record: nothing is committed, the same key
  *   records once, and a file claiming `type: decision` stays an ordinary
  *   file (reported, not indexed).
+ * - a type a migration retired (the run table, read through composition.ts) takes no new definition from a
+ *   push, even an additive one: the index reports `retired_type` and keeps the version in force.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { execFileSync, spawn, spawnSync } from 'child_process'
@@ -27,6 +29,7 @@ import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import type { AddressInfo } from 'net'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { CORE_TYPE_FILES, TASK_VERSION } from '../../../shared/core/core-types'
 
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
 vi.mock('../../src/lib/auth', () => ({
@@ -234,6 +237,46 @@ describe('the company map, end to end', () => {
     expect(problems.body.data?.problems).toContainEqual(expect.objectContaining({ path: '.acb/types/customer.md', kind: 'type_file_removed' }))
   })
 
+  it('a file for a core type: only the company’s own part is held — an older copy of the core’s part is accepted, taking away its own field is not', async () => {
+    resetToRemote()
+    const TASK = (version: number, memo: boolean) => CORE_TYPE_FILES.task.replace(/^version: \d+$/m, `version: ${version}`)
+      .replace(/^fields:\n/m, `fields:\n${memo ? '  x_memo: { label: 会社のメモ, kind: text, source: server }\n' : ''}  x_keep: { label: 残す, kind: text, source: server }\n`)
+    write('.acb/types/task.md', TASK(TASK_VERSION + 1, true))
+    commit('a company field on the core task')
+    expect(pushAs('owner').ok).toBe(true)
+    // A core field and the action writing it left out, as in a copy made before the core had them.
+    const older = TASK(TASK_VERSION + 2, true).replace(/^ {2}(set_purpose|purpose):.*\n/gm, '')
+    expect(older).not.toContain('purpose:')
+    write('.acb/types/task.md', older)
+    commit('an older copy of the core part')
+    expect(pushAs('owner').ok).toBe(true)
+    await services.records.refreshIndex(owner)
+    const list = (await api('u-owner', 'GET', '/types')).body.data?.types as Array<{ definition: { name: string; fields: object; actions: object } }>
+    const task = list.find(t => t.definition.name === 'task')!.definition
+    expect(Object.keys(task.fields)).toEqual(expect.arrayContaining(['x_memo', 'x_keep', 'purpose']))
+    expect(Object.keys(task.actions)).toContain('set_purpose')
+
+    write('.acb/types/task.md', TASK(TASK_VERSION + 3, false))
+    commit('take the company field away')
+    const refused = pushAs('owner')
+    expect(refused.ok).toBe(false)
+    expect(refused.output).toContain('欄「x_memo」を消す')
+    resetToRemote()
+
+    // What may not be added never lands, in a file there or a new one: once there, its name could not be corrected.
+    for (const [type, text] of [
+      ['task', TASK(TASK_VERSION + 4, true).replace('  x_keep:', '  memo: { label: 名前の決まりに合わない, kind: text, source: server }\n  x_keep:')],
+      ['meeting', CORE_TYPE_FILES.meeting.replace(/^fields:\n/m, 'fields:\n  memo: { label: 名前の決まりに合わない, kind: text, source: server }\n')],
+    ]) {
+      write(`.acb/types/${type}.md`, text)
+      commit('a name without the prefix')
+      const plain = pushAs('owner')
+      expect(plain.ok, type).toBe(false)
+      expect(plain.output, type).toContain('x_memo')
+      resetToRemote()
+    }
+  })
+
   it('owners too cannot drop place_follows (what is made next would no longer follow its parent); adding it with a higher version is accepted', async () => {
     resetToRemote()
     const EPISODE = (version: number, placeFollows: boolean) => `---
@@ -338,6 +381,42 @@ ${labels ? `state_labels: ${labels}\n` : ''}final: [held, cancelled]
     expect(git(['-C', bare, 'log', '-1', '--format=%an'])).toContain('AI Company Builder')
   })
 
+  it('見てもらった後に全社フォルダのファイルが変わったら、OK は止まる（差し戻しはでき、もう一度見てもらえば新しい版に OK できる）', async () => {
+    // The server's own commits (a milestone line) are not in the clone yet.
+    git(['fetch', '-q', bare, 'main'], clone)
+    git(['reset', '-q', '--hard', 'FETCH_HEAD'], clone)
+    const created = await api('u-owner', 'POST', '/item', { type: 'task', title: 'メモの見直し', fields: { assignee: 'u-member' }, links: { files: ['営業部/メモ.md'] } })
+    const id = (created.body.data?.record as { id: string }).id
+    expect((await api('u-member', 'POST', `/item/${id}/actions/accept`, { expectedVersion: 1 })).status).toBe(200)
+    const handAt = async (expectedVersion: number) => {
+      const tip = git(['-C', bare, 'rev-parse', 'main']).trim()
+      const r = await api('u-member', 'POST', `/item/${id}/actions/request_review`, {
+        expectedVersion, args: { reviewer: 'u-owner' }, attachments: [{ link: 'files', path: '営業部/メモ.md', commit: tip }],
+      })
+      expect(r.status).toBe(200)
+      return { tip, blob: git(['-C', bare, 'rev-parse', `${tip}:営業部/メモ.md`]).trim(), entry: (r.body.data as { entry: { attachments: unknown[] } }).entry }
+    }
+    const first = await handAt(2)
+    // The blob is kept beside the commit (git's own id of the file's content).
+    expect(first.entry.attachments).toEqual([{ link: 'files', path: '営業部/メモ.md', commit: first.tip, blob: first.blob }])
+
+    write('営業部/メモ.md', '# ただのメモ\n\n見てもらった後に書き足した。\n')
+    commit('edit after the review was asked')
+    expect(pushAs('owner').ok).toBe(true)
+    // pushAs blocks this process; let the API's idle connection close before the next request (no stale socket).
+    await new Promise(r => setTimeout(r, 100))
+    const stopped = await api('u-owner', 'POST', `/item/${id}/actions/complete`, { expectedVersion: 3, note: '問題なし' })
+    expect(stopped).toMatchObject({ status: 409, body: { code: 'REVIEWED_FILE_CHANGED' } })
+    expect((await api('u-owner', 'POST', `/item/${id}/actions/send_back`, { expectedVersion: 3, note: '新しい版で見せてください' })).status).toBe(200)
+
+    const again = await handAt(4)
+    const done = await api('u-owner', 'POST', `/item/${id}/actions/complete`, { expectedVersion: 5, note: '問題なし' })
+    expect(done.status).toBe(200)
+    // The OK's own entry says which version it was for.
+    expect((done.body.data as { entry: { attachments: unknown[] } }).entry.attachments).toEqual([{ link: 'files', path: '営業部/メモ.md', commit: again.tip, blob: again.blob }])
+    expect(again.blob).not.toBe(first.blob)
+  })
+
   it('a decision: a server record, nothing committed; the same key records once; a decision file stays an ordinary file', async () => {
     const { db } = await import('../../src/db')
     const now = new Date().toISOString()
@@ -384,5 +463,36 @@ ${labels ? `state_labels: ${labels}\n` : ''}final: [held, cancelled]
     const after = (await api('u-owner', 'GET', `/item/${id}`)).body.data?.record as Record<string, unknown>
     expect(after).toMatchObject({ version: 2, fields: { exception: false } })
     expect(after.exceptionNotice).toBeUndefined()
+  })
+
+  it('a type a migration retired takes no new definition from a push (retired_type), even an additive one; a rollback opens it', async () => {
+    resetToRemote()
+    const COHORT = (version: number, extra = '') => `---\nlabel: 期\nversion: ${version}\nstorage: server\nfields:\n  starts_on: { label: 開始日, kind: date, source: server }\n${extra}states: [open, closed]\n---\n`
+    write('.acb/types/cohort.md', COHORT(1))
+    commit('a cohort type')
+    expect(pushAs('owner').ok).toBe(true)
+    await services.records.refreshIndex(owner)
+    const { db } = await import('../../src/db')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const book = sqliteCompanyData(db).forCompany(CO).recordMigrations
+    const at = new Date().toISOString()
+    expect(book.startRun({ id: 'mig.cohort', oldType: 'cohort', newTypes: ['cohort_v2'], state: 'switching', packageFingerprint: 'sha256:x', oldIds: [], approvedBy: 'u-owner', approvedAt: at, startedAt: at, updatedAt: at })).toBe(true)
+    book.setRunState('mig.cohort', 'switching', 'done', at)
+    write('.acb/types/cohort.md', COHORT(2, '  memo: { label: メモ, kind: text, source: server }\n'))
+    commit('add a field to the retired type')
+    // The push checker does not know the runs: the push lands, the index refuses it.
+    expect(pushAs('owner').ok).toBe(true)
+    await services.records.refreshIndex(owner)
+    const versionsOf = async () => ((await api('u-owner', 'GET', '/types')).body.data?.types as Array<{ definition: { name: string }; versions: number[] }>)
+      .find(t => t.definition.name === 'cohort')?.versions
+    expect(await versionsOf()).toEqual([1])
+    expect((await api('u-owner', 'GET', '/problems')).body.data?.problems).toContainEqual(expect.objectContaining({ path: '.acb/types/cohort.md', kind: 'retired_type' }))
+    book.setRunState('mig.cohort', 'done', 'rolled_back', new Date().toISOString())
+    write('.acb/types/cohort.md', COHORT(3, '  memo: { label: メモ, kind: text, source: server }\n'))
+    commit('again after the rollback')
+    expect(pushAs('owner').ok).toBe(true)
+    await services.records.refreshIndex(owner)
+    expect(await versionsOf()).toEqual([1, 3])
+    resetToRemote()
   })
 })

@@ -244,6 +244,19 @@ export async function buildView(scopesOf: (companyId: string) => ScopeWithRules[
   return { commit: company.commit, companyRepo: companySource.repo, entries, byKey, privateFolders }
 }
 
+/**
+ * What every one of `others` reads too: `view` with only the entries (path key and kind) each of them also holds, and only
+ * the private folders each of them also reads. Read from `view`'s sources; a name only `view`'s member reads is not in it.
+ */
+export function viewReadByAll(view: CompanyFilesView, others: readonly CompanyFilesView[]): CompanyFilesView {
+  const inAll = (key: string, type: ViewEntry['type']) => others.every(o => o.byKey.get(key)?.some(e => e.type === type) ?? false)
+  const entries = view.entries.filter(e => inAll(e.key, e.type))
+  const byKey = new Map<string, ViewEntry[]>()
+  for (const e of entries) byKey.set(e.key, [...(byKey.get(e.key) ?? []), e])
+  const privateFolders = view.privateFolders.filter(p => others.every(o => o.privateFolders.some(q => q.key === p.key)))
+  return { ...view, entries, byKey, privateFolders }
+}
+
 /** The entry at `segments` (NFC spelling preferred over another case), or null for the root. Throws NOT_FOUND. */
 function find(view: CompanyFilesView, segments: string[]): ViewEntry | null {
   if (segments.length === 0) return null

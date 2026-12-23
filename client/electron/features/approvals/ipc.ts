@@ -13,12 +13,13 @@ import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { ApprovalView } from '../../../../shared/types/approvals'
 import { APPROVAL_KINDS_HEADER, APPROVAL_KIND_SKILL_SHARE } from '../../../../shared/types/approvals'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { safeLog, logLabel, type SafeLog, logAnswerCode } from '../../app-log'
 
 export interface ApprovalsDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** Per request (default 30 s: approving writes to the outside system). */
   timeoutMs?: number
 }
@@ -29,7 +30,7 @@ const HASH = /^sha256:[0-9a-f]{64}$/
 
 export function createApprovalsApi(deps: ApprovalsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   async function call(companyId: string, path: string, method: 'GET' | 'POST', body?: unknown): Promise<{ status: number; json: Record<string, unknown> | null } | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')
@@ -67,7 +68,7 @@ export function createApprovalsApi(deps: ApprovalsDeps) {
     const r = await call(companyId, `/approvals/${approvalId}${suffix}`, suffix === '' ? 'GET' : 'POST', body)
     if (!r) {
       // An approve whose answer was lost is not known to have failed: the card reads the request again.
-      log.warn(`[approvals] ${suffix || 'get'}: the server could not be reached`)
+      log.warn('[approvals] the server could not be reached', { op: logLabel(suffix || 'get') })
       return { success: false, offline: true, code: null, error: APPROVALS_OFFLINE_TEXT }
     }
     const data = r.json?.data as { approval?: ApprovalView; meeting?: unknown } | undefined
@@ -76,7 +77,7 @@ export function createApprovalsApi(deps: ApprovalsDeps) {
       return { success: true, approval: data.approval, names: await namesFor(companyId, data.approval), ...(meeting ? { meeting } : {}) }
     }
     const code = typeof r.json?.code === 'string' ? r.json.code : null
-    log.warn(`[approvals] ${suffix || 'get'}: answered ${r.status}${code ? ` ${code}` : ''}`)
+    log.warn('[approvals] answered', { op: logLabel(suffix || 'get'), status: r.status, code: logAnswerCode(code) })
     const approval = r.json?.approval && typeof r.json.approval === 'object' ? r.json.approval as ApprovalView : undefined
     return {
       success: false, offline: r.status >= 500, code,

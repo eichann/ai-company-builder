@@ -1,3 +1,4 @@
+// これを外すと起きる事故：練習用のつなぎ先に、本物のお客さんの鍵が送られる（#1280）
 /**
  * Staging only (milestones 3, 4): requests sent to a redirected host
  * (`api.hubapi.com`; Google's hosts) connect to the practice copy instead
@@ -18,6 +19,7 @@ import type { PracticeUpstream } from '../lib/config'
 import { isPracticeSecret } from '../../shared/core/key-broker'
 import { isPracticeGoogleSecret } from '../../shared/core/google'
 import { isPracticeSlackSecret } from '../../shared/core/slack'
+import { practiceRequestProblem, rememberPlacedKeys } from '../ports/opened-secret'
 import type { UpstreamClient } from '../ports/upstream'
 import { withUserAgent } from './upstream-https'
 
@@ -26,6 +28,8 @@ const CREDENTIAL_HEADERS = ['authorization', 'x-api-key', 'x-goog-api-key']
 
 export function practiceUpstream(real: UpstreamClient, upstreams: readonly PracticeUpstream[]): UpstreamClient {
   if (upstreams.length === 0) return real
+  // Staging: keys put into any request are remembered, so one whose record was dropped is still recognised here.
+  rememberPlacedKeys()
   const byHost = new Map(upstreams.map(u => [u.host, u]))
   return {
     async send(req) {
@@ -35,11 +39,15 @@ export function practiceUpstream(real: UpstreamClient, upstreams: readonly Pract
       // A real secret never goes to the practice copy (review §5.8): only practice keys pass,
       // each service's own kind (HubSpot `pat-fake-…`, Google `ya29.fake-…`, Slack `xoxp-fake-…` / `xoxb-fake-…`).
       // (Registration refuses them too; this holds even for a key saved before the redirect was on.)
-      const practiceValue = upstream.service === 'google' ? isPracticeGoogleSecret : upstream.service === 'slack' ? isPracticeSlackSecret : isPracticeSecret
-      // The usual headers and every header the caller says it put a key in (a plugin's or relay service's own name).
-      const named = [...CREDENTIAL_HEADERS, ...req.credentialHeaders.map(h => h.toLowerCase())]
+      const service = upstream.service === 'google' ? 'google' : upstream.service === 'slack' ? 'slack' : 'broker'
+      // Every credential the caller put in, wherever it went: written down by the function that put it there
+      // (ports/opened-secret.ts), so a header of a new name is checked like any other (#1280). And a placed key copied
+      // into another header, or a record not made by that function, is refused too.
+      if (practiceRequestProblem(req.secrets, service, req.headers)) return { ok: false, reason: 'practice-real-secret' }
+      // The usual headers also hold only practice keys (a key that did not come through the vault: the relay's caller's own headers).
+      const practiceValue = service === 'google' ? isPracticeGoogleSecret : service === 'slack' ? isPracticeSlackSecret : isPracticeSecret
       const valueOf = (name: string) => Object.entries(req.headers).filter(([h]) => h.toLowerCase() === name).map(([, v]) => v)
-      if (named.some(h => valueOf(h).some(v => !practiceValue(v)))) {
+      if (CREDENTIAL_HEADERS.some(h => valueOf(h).some(v => !practiceValue(v)))) {
         return { ok: false, reason: 'practice-real-secret' }
       }
       if (req.beforeRequest?.() ?? null) return { ok: false, reason: 'stopped' }

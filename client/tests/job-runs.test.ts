@@ -1,4 +1,4 @@
-// A scheduled job's run on this PC (定期の仕事, placement a, B PR 5a-2, jobs.md "The app's runner"):
+// A scheduled job's run on this PC (自動の仕事, placement a, B PR 5a-2, jobs.md "The app's runner"):
 // - nothing is asked of the server while this PC may not run unattended AI (window, Codex, the emergency
 //   stop, the stop policy unconfirmed) — the same refusals as a record's AI turn;
 // - the claim names the checks this app runs, and the check runs before any AI: nothing found → the run
@@ -20,7 +20,8 @@ import { createRecordsApi } from '../electron/records/api'
 import { createRunRegistry } from '../electron/records/runs'
 import { decideToolWrite, type WriteGuard } from '../electron/write-guard'
 import { jobFirstMessage, jobToolAccess, jobTurnCandidate, jobWriteArea, parseJobTurn, parseJobTurns } from '../shared/ai-turn-steps/job'
-import type { JobGrant } from '../../shared/core/jobs'
+import { parseJobRunResult, type JobGrant } from '../../shared/core/jobs'
+import { createJobReportTools } from '../electron/features/ai-turns/job-report-tool'
 import { OUTSIDE_TITLE_NOTE } from '../../shared/core/outside-text'
 import { aiTurnQueue } from '../shared/ai-turn-steps/registry'
 import { freshLog, handUrgent } from '../src/features/chat/aiTurns'
@@ -39,7 +40,7 @@ const turn = (over: Record<string, unknown> = {}) => ({
   checkSince: '2026-11-10T00:00:00.000Z', procedure: { source: 'company_skill', skill: 'interview-report', fingerprint: 'b'.repeat(40) }, grant: GRANT, ...over,
 })
 
-function fakeServer(opts: { claim?: number; claimCode?: string; renew?: number; finish?: number; createdAt?: string; serverNow?: string; serverAheadMs?: number; noServerTime?: boolean; claimAnswerDelayMs?: number; renewAfterStart?: number; autoRun?: boolean; turnOver?: Record<string, unknown> } = {}) {
+function fakeServer(opts: { claim?: number; claimCode?: string; renew?: number; finish?: number; createdAt?: string; serverNow?: string; serverAheadMs?: number; noServerTime?: boolean; claimAnswerDelayMs?: number; renewAfterStart?: number; autoRun?: boolean; turnOver?: Record<string, unknown>; handover?: number } = {}) {
   const calls: Array<{ method: string; path: string; body: Record<string, unknown> }> = []
   let renews = 0
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -63,6 +64,9 @@ function fakeServer(opts: { claim?: number; claimCode?: string; renew?: number; 
     if (p === '/ai-runs/run-j1/renew' && opts.renewAfterStart && renews++ > 0) return json(opts.renewAfterStart, {})
     if (p === '/ai-runs/run-j1/renew') return (opts.renew ?? 200) === 200 ? json(200, { data: { run: { id: 'run-j1', generation: 1 } } }) : json(opts.renew as number, {})
     if (p === '/ai-runs/run-j1/finish') return json(opts.finish ?? 200, opts.finish ? { code: 'RUN_SUPERSEDED' } : { data: {} })
+    // クラウド実行 Level 2: a step and the hand-over (the server's rules are its own tests: cloud-continue.test.ts).
+    if (p === '/job-runs/run-j1/steps') return json(201, { data: { step: { key: body.key, note: body.note }, created: true } })
+    if (p === '/job-runs/run-j1/handover') return (opts.handover ?? 200) === 200 ? json(200, { data: { run: { id: 'run-j1', state: 'open' } } }) : json(opts.handover as number, { code: 'HANDOVER_REFUSED' })
     return json(404, { code: 'NOT_FOUND' })
   }) as typeof fetch
   return { calls, fetch }
@@ -748,7 +752,7 @@ test('a job\'s run lost while its turn was being prepared never runs: the turn, 
     })
     const text = await res.text()
     assert.ok(asked >= 2, `the ceiling is asked again after tracking (${asked})`)
-    assert.match(text, /定期の仕事/, text.slice(0, 400))
+    assert.match(text, /自動の仕事/, text.slice(0, 400))
     assert.equal(server.turns.runningCount(), 0)
   } finally {
     server.server.close()
@@ -778,7 +782,7 @@ test('a job turn gets no broker variables: no one is there, so no pass to the re
   try {
     const job = await (await post({ appSessionId: 'conv-job-00030', aiTurnStep: 'job-procedure' })).text()
     // The turn got past the point where its environment is made (it was tracked, then stopped as job-ended).
-    assert.match(job, /定期の仕事/, job.slice(0, 400))
+    assert.match(job, /自動の仕事/, job.slice(0, 400))
     assert.deepEqual(brokerAsked, [], 'a job turn never asks the key broker')
     // The control: an ordinary consultation through the same server still asks (so the check above is not vacuous).
     await (await post({ appSessionId: 'conv-chat-00031' })).text()
@@ -786,4 +790,71 @@ test('a job turn gets no broker variables: no one is there, so no pass to the re
   } finally {
     server.server.close()
   }
+})
+
+// クラウド実行 Level 2 (「自動」の仕事): the run keeps each meeting's note on ACB, and ［クラウドで続ける］ hands it over.
+const MEETING_GRANT: JobGrant = {
+  tools: ['records'], creates: ['task'], routes: ['GET /minutes/:recordId/text'], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 30, runsPerDay: 1 },
+}
+const autoTurn = { cloudContinue: true, check: { kind: 'new_meetings', titleWords: [] }, grant: MEETING_GRANT, meetings: [{ id: 'meeting-0000000000000001', title: '商談', at: '2026-11-10T01:00:00.000Z' }] }
+
+test('「自動」の仕事の実行だけが会議のまとめを残せ、引き受けた世代を添えて送る（ほかの仕事には道具が無い）', async () => {
+  const server = fakeServer({ turnOver: autoTurn })
+  const { claims } = claimsFor(server)
+  await claims.jobTurns(COMPANY)
+  assert.ok((await claims.claim(COMPANY, OCC, 1, 'conv-job-00001')).claimed)
+  // The chat server's ceiling lets the tool through only in this run (Codex on #1351: it was registered but not allowed).
+  assert.equal(claims.jobTools('conv-job-00001', 'job-procedure')?.allowsRecordTool('job_step'), true)
+  const step = claims.jobStepper('conv-job-00001')
+  assert.ok(step)
+  assert.equal(await step({ meetingId: 'meeting-0000000000000001', note: 'A社：予算の上限が未定。' }), null)
+  assert.deepEqual(server.calls.filter(c => c.path === '/job-runs/run-j1/steps').map(c => c.body), [{ generation: 1, key: 'meeting-0000000000000001', note: 'A社：予算の上限が未定。' }])
+  assert.equal(claims.jobStepper('conv-other-0001'), null)
+
+  const plain = fakeServer()
+  const other = claimsFor(plain).claims
+  await other.jobTurns(COMPANY)
+  assert.ok((await other.claim(COMPANY, OCC, 1, 'conv-job-00002')).claimed)
+  assert.equal(other.jobStepper('conv-job-00002'), null)
+  assert.equal(other.jobTools('conv-job-00002', 'job-procedure')?.allowsRecordTool('job_step'), false)
+  assert.deepEqual(other.jobContinuable(COMPANY), [])
+})
+
+test('［クラウドで続ける］：持っている世代で頼み、通ったら AI を止め、この PC からは何も終わらせない。断られたらこの PC のまま', async () => {
+  const server = fakeServer({ turnOver: autoTurn })
+  const { claims, stopped } = claimsFor(server)
+  await claims.jobTurns(COMPANY)
+  assert.ok((await claims.claim(COMPANY, OCC, 1, 'conv-job-00001')).claimed)
+  assert.deepEqual(claims.jobContinuable(COMPANY), [{ jobId: `job.${'2'.repeat(32)}`, occurrenceId: OCC }])
+  assert.deepEqual(await claims.jobHandOver(COMPANY, OCC), { ok: true })
+  assert.deepEqual(server.calls.filter(c => c.path === '/job-runs/run-j1/handover').map(c => c.body), [{ generation: 1 }])
+  assert.deepEqual(stopped, ['conv-job-00001'])
+  assert.deepEqual(claims.jobContinuable(COMPANY), [])
+  assert.deepEqual(await claims.settle(COMPANY, OCC), { outcome: 'put-back' })
+  assert.deepEqual(finishes(server), [])
+
+  const refusing = fakeServer({ turnOver: autoTurn, handover: 409 })
+  const second = claimsFor(refusing)
+  await second.claims.jobTurns(COMPANY)
+  assert.ok((await second.claims.claim(COMPANY, OCC, 1, 'conv-job-00002')).claimed)
+  const r = await second.claims.jobHandOver(COMPANY, OCC)
+  assert.equal(r.ok, false)
+  assert.deepEqual(second.stopped, [])
+  assert.deepEqual(await second.claims.settle(COMPANY, OCC), { outcome: 'put-back' })
+  assert.deepEqual(finishes(refusing), [{ generation: 1, outcome: 'failed', failure: { class: 'temporary', code: 'UNFINISHED' } }])
+})
+
+test('the lengths the AI is told — in the message and in the tool — are the lengths the server takes', async () => {
+  const got: unknown[] = []
+  const tools = createJobReportTools(async r => { got.push(r); return null })
+  const { title, summary } = tools.specs[0].schema.shape as Record<string, { description?: string }>
+  const message = jobFirstMessage({ name: 'x', found: { kind: 'files', files: ['a.txt'] }, procedure: '# 手順', grant: GRANT, deadline: '10:00' })
+  const stated = (text: string) => [...text.matchAll(/(\d+)文字まで/g)].map(m => Number(m[1]))
+  const said = stated(`${title.description}${summary.description}`)
+  assert.equal(said.length, 2)
+  assert.deepEqual(stated(message), said)
+  await tools.execute('job_report', { title: 'あ'.repeat(said[0]), summary: 'い'.repeat(said[1]) }, undefined as never)
+  assert.equal(got.length, 1)
+  assert.notEqual(parseJobRunResult(got[0]), null)
+  assert.equal(parseJobRunResult({ title: 'あ', summary: 'い'.repeat(said[1] + 1) }), null)
 })

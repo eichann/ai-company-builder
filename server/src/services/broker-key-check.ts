@@ -19,11 +19,12 @@ import {
   RELAY_CHECK_REJECTED,
   brokerKeyCheckOutcome,
   builtinBrokerService,
-  relayCredentialValue,
   type BrokerKeyCheckResult,
 } from '../../shared/core/key-broker'
 import type { UpstreamClient } from '../ports/upstream'
+import { secretNotYetSealed, withSecretHeader, type SecretsPlaced } from '../ports/opened-secret'
 import type { KeyBrokerService } from './key-broker'
+import { logCode, logId, safeLog, type SafeLog } from '../lib/error-log'
 
 export interface BrokerKeyCheckDeps {
   upstream: UpstreamClient
@@ -32,7 +33,7 @@ export interface BrokerKeyCheckDeps {
   enabled: boolean
   /** Until the answer's headers (default 10 s). */
   timeoutMs?: number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /** At most this much of the answer is read (and dropped) before the connection closes. */
@@ -40,7 +41,7 @@ const DRAIN_LIMIT = 64 * 1024
 
 export function createBrokerKeyCheck(deps: BrokerKeyCheckDeps) {
   const timeoutMs = deps.timeoutMs ?? 10_000
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   return {
     /**
@@ -55,40 +56,40 @@ export function createBrokerKeyCheck(deps: BrokerKeyCheckDeps) {
       let path: string
       let rejected: readonly number[]
       let limited: readonly number[] = []
-      const headers: Record<string, string> = { accept: 'application/json', 'accept-encoding': 'identity' }
-      let credentialHeader: string
+      const plain: Record<string, string> = { accept: 'application/json', 'accept-encoding': 'identity' }
+      // The key the admin is registering, checked before it is sealed: in through the one function that writes down where (#1280).
+      const key = secretNotYetSealed(secret)
+      let placed: { headers: Record<string, string>; secrets: SecretsPlaced }
       if (builtin) {
         host = builtin.defaultHosts[0]
         if (!hosts.includes(host)) return 'not-checkable'
         path = builtin.check.path
         rejected = builtin.check.rejected
         limited = builtin.check.limited ?? []
-        Object.assign(headers, builtin.check.headers)
-        credentialHeader = builtin.credential
-        headers[credentialHeader] = builtin.credential === 'authorization' ? `Bearer ${secret}` : secret
+        Object.assign(plain, builtin.check.headers)
+        placed = withSecretHeader(plain, builtin.credential, key, builtin.credential === 'authorization' ? 'Bearer {key}' : '{key}')
       } else {
         const relay = deps.keyBroker.relayService(companyId, service)
         if (!relay?.checkPath || !hosts.includes(relay.host)) return 'not-checkable'
         host = relay.host
         path = `${relay.basePath}${relay.checkPath}`
         rejected = RELAY_CHECK_REJECTED
-        credentialHeader = relay.header
-        headers[credentialHeader] = relayCredentialValue(relay.format, secret)
+        placed = withSecretHeader(plain, relay.header, key, relay.format)
       }
 
       const result = await deps.upstream.send({
         host,
         method: 'GET',
         path,
-        headers,
-        credentialHeaders: [credentialHeader],
+        headers: placed.headers,
+        secrets: placed.secrets,
         body: null,
         allowPrivateHosts: deps.keyBroker.internalHosts(companyId),
         signal: AbortSignal.timeout(timeoutMs + 5_000),
         headersTimeoutMs: timeoutMs,
       })
       if (!result.ok) {
-        log.warn(`[broker] key check ${service}: ${result.reason}`)
+        log.warn('broker', 'key check: unreachable', { service: logId(service), reason: logCode(result.reason) })
         return 'unreachable'
       }
       const outcome = brokerKeyCheckOutcome(result.response.status, rejected, limited)
@@ -100,7 +101,7 @@ export function createBrokerKeyCheck(deps: BrokerKeyCheckDeps) {
           if (read >= DRAIN_LIMIT) break
         }
       } catch { /* the status is all we need */ }
-      if (outcome !== 'valid') log.warn(`[broker] key check ${service}: ${outcome} (status ${result.response.status})`)
+      if (outcome !== 'valid') log.warn('broker', 'key check: not valid', { service: logId(service), outcome: logCode(outcome), status: result.response.status })
       return outcome
     },
   }

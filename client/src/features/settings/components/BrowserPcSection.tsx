@@ -9,8 +9,9 @@ import { useBrowserPc } from '../hooks/useBrowserPc'
 
 const BADGE: Record<'pending' | 'enabled' | 'revoked', StatusBadgeVariant> = { pending: 'awaiting', enabled: 'success', revoked: 'paused' }
 
-export function BrowserPcSection({ companyId }: { companyId: string }) {
-  const pc = useBrowserPc(companyId)
+/** `onState`: this PC's state whenever it is read or changes (a site's next thing depends on it). */
+export function BrowserPcSection({ companyId, onState }: { companyId: string; onState?: (state: BrowserPcView['state']) => void }) {
+  const pc = useBrowserPc(companyId, onState)
   const [label, setLabel] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
   const view = pc.view

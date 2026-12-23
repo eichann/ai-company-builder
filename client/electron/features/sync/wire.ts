@@ -17,6 +17,7 @@ import type { PathGuard } from '../ports'
 import type { WorkingFolders } from '../../services/working-folders'
 import { registerGitHistoryIpc } from '../git-history/ipc'
 import { registerSyncIpc } from './ipc'
+import { safeLog } from '../../app-log'
 
 export interface SyncWiring extends Omit<CommitMessagesDeps, 'cwd'> {
   paths: PathGuard
@@ -56,7 +57,7 @@ export function wireSync(ipc: IpcRegistrar, { paths, appGit, userDataDir, dialog
     // Another account's private folders found in a checkout are held here, outside every company folder.
     heldRoot: path.join(userDataDir(), PRIVATE_HELD_DIR),
     platform: process.platform,
-    log: console,
+    log: safeLog,
     otherGitRunning: options => gitMayBeRunningElsewhere(activity, aiRunning, options),
     officeLockProbe: systemLockProbe(process.platform),
     ofOtherServer: repoPath => appGit.originVerdict(repoPath) === 'other-server',

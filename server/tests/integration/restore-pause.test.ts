@@ -37,6 +37,8 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
 
 const CO = 'restored-co'
+/** Every member's AI is stopped: the policy a member gets (the company's stop of the whole AI). */
+const companyWideStop = (co: string) => services.agentStops.policyFor({ companyId: co, userId: 'any-member' }).all
 // The company has no connector: the notice names 「つなぎ先」 (restore-notice-names.test.ts names them).
 const COMPANY_RESTORED_TEXT = companyRestoredText([])
 const TS = '2026-11-01T00:00:00.000Z'
@@ -164,7 +166,7 @@ describe('after a restore', () => {
     expect(companyStop()).toHaveLength(1)
     expect(companyStop()[0]).toMatchObject({ stoppedBy: RESTORE_ACTOR, reason: expect.stringContaining('バックアップから戻した') })
     // The server's own check that refuses AI runs' claims and the relay.
-    expect(services.agentStops.companyStopped(CO)).toBe(true)
+    expect(companyWideStop(CO)).toBe(true)
     // Again: no second stop, told again.
     nowMs += 60_000
     expect(restorePause.pauseAfterRestore(CO).aiStopAdded).toBe(false)
@@ -201,6 +203,6 @@ describe('after a restore', () => {
   it('composition wires it: the jobs stopped and the AI stopped through the server\'s own services', () => {
     services.restorePause.pauseAfterRestore(CO)
     expect(companyData.forCompany(CO).jobs.stopped()).toBe(true)
-    expect(services.agentStops.companyStopped(CO)).toBe(true)
+    expect(companyWideStop(CO)).toBe(true)
   })
 })

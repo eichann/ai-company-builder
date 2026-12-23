@@ -9,6 +9,7 @@
  * (`<userData>/after-meeting/<company>/<occurrence>.json`: what was handed to a consultation, when, so nothing is applied twice).
  */
 import { RECORD_ID_RE } from '../../shared/core/records'
+import { parseYearMonth } from '../../shared/core/money'
 import { normalizeSetItemValue, setItemValueKind, SET_WATCH_OUTSIDE_ITEMS, SET_WATCH_OUTSIDE_TARGET, SET_WATCH_UPDATES_MAX, SET_WATCH_UPDATE_TARGETS, SET_WATCH_UPDATES_VERSION, type SetUpdateItem, type SetUpdateValue } from './ai-turn-steps/set-watch'
 
 export const AFTER_MEETING_RESULT_FILE = 'result.json'
@@ -138,7 +139,6 @@ export function itemKey(i: { 書き先: string; 取引: string; 項目: string }
 
 export const APPLY_ID_RE = /^[au]-[0-9a-f]{16}$/
 const KEY_MAX = 200
-const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
 // eslint-disable-next-line no-control-regex
 const ONE_LINE = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max && !/[\u0000-\u001f\u007f\u2028\u2029]/.test(v)
 
@@ -146,7 +146,7 @@ export function isUpdateValue(v: unknown): v is SetUpdateValue {
   if (typeof v === 'string') return v.length <= 2000
   if (typeof v === 'number') return Number.isFinite(v)
   return Array.isArray(v) && v.length > 0 && v.length <= 24 && v.every(x => typeof x === 'object' && x !== null && !Array.isArray(x)
-    && Object.keys(x).length === 2 && typeof (x as Record<string, unknown>).月 === 'string' && MONTH_RE.test((x as Record<string, string>).月)
+    && Object.keys(x).length === 2 && parseYearMonth((x as Record<string, unknown>).月) !== null
     && typeof (x as Record<string, unknown>).金額 === 'number' && Number.isFinite((x as Record<string, number>).金額))
 }
 

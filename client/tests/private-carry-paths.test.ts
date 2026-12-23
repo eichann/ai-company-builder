@@ -1,5 +1,5 @@
 // The holes #1271 left (owner decision 2026-12-17): every path that moves words from one consultation into another
-// carries the source's private-read mark through the one rule (`carryFromConsultation`, private-read-guard.ts), and a
+// carries the source's private-read mark through the one rule (`moveWords`, private-mark.ts), and a
 // marked conversation asks before it writes to a public place or sends anything out whatever agent runs it.
 //
 // Two lists, both typed so a new member fails the typecheck or the run:
@@ -196,7 +196,7 @@ const WORDS_PATHS: Record<WordsPath, (marked: boolean) => Promise<boolean>> = {
   },
 }
 
-test('every path that puts another consultation\'s words into a conversation carries that consultation\'s private-read mark', async t => {
+test('ほかの相談の言葉を持ち込むどの道も、その相談の非公開の印を運ぶ（#1285）— every path that puts another consultation\'s words into a conversation carries that consultation\'s private-read mark', async t => {
   for (const [name, run] of Object.entries(WORDS_PATHS)) {
     await t.test(name, async () => {
       assert.equal(await run(true), true, 'a source that read a private folder marks the target')
@@ -230,7 +230,7 @@ test('words from a consultation that cannot be named now (とまり\'s file unre
   forgetPrivateReads('target-0004')
 })
 
-test('the mark is kept with the consultation: it holds after the app restarts and after its tab is closed', async () => {
+test('非公開の印は相談と一緒に残り、再起動やタブを閉じても消えない（#1285）— the mark is kept with the consultation: it holds after the app restarts and after its tab is closed', async () => {
   const { marks, again, dir } = keptMarks()
   const tomari = 'tomari-source-0001'
   markRead(tomari)

@@ -4,7 +4,7 @@
  * they never keep the process alive; a failed run is logged (counts only) and
  * the next one tries again.
  */
-import { logError } from './error-log'
+import { logError, logInfo, type LogLine } from './error-log'
 
 export interface RetentionSchedule {
   stop(): void
@@ -12,11 +12,11 @@ export interface RetentionSchedule {
 
 export function scheduleAgentEventRetention(
   prune: () => Promise<{ deleted: number }>,
-  options: { initialDelayMs?: number; intervalMs?: number; log?: (message: string) => void } = {},
+  options: { initialDelayMs?: number; intervalMs?: number; log?: LogLine } = {},
 ): RetentionSchedule {
   const initialDelayMs = options.initialDelayMs ?? 5_000
   const intervalMs = options.intervalMs ?? 24 * 60 * 60 * 1000
-  const log = options.log ?? ((message: string) => console.log(message))
+  const log = options.log ?? logInfo
   let running = false
 
   const run = async () => {
@@ -24,7 +24,7 @@ export function scheduleAgentEventRetention(
     running = true
     try {
       const { deleted } = await prune()
-      if (deleted > 0) log(`[agent-events] retention: deleted ${deleted} event(s) past their company's retention`)
+      if (deleted > 0) log('agent-events', 'retention: deleted events past their company\'s retention', { deleted })
     } catch (error) {
       // Through the safe logger: the error's text (a database message) is not printed, only its kind.
       logError('agent-events', 'retention failed', error)

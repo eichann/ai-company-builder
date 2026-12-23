@@ -28,10 +28,12 @@
  * started under (its cookies); an answer that arrives after a sign-out or another sign-in changes nothing kept and
  * tells no listener, and a refresh joins only a request of the same sign-in.
  */
+import { appLog } from '../app-log'
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseAgentSandboxSettings } from '../../../shared/core/agent-sandbox'
 import { isBrowserPersonLevel, parseBrowserOperationSettings } from '../../../shared/core/browser-operation'
+import { validBrowserSignIns } from '../../../shared/core/browser-sign-ins'
 import { validBrowserSiteParts } from '../../../shared/core/browser-site-parts'
 import type { AgentBrowserPolicy } from '../../../shared/types/agent-browser'
 import type { AgentPolicy, AgentSandboxPolicy, BrowserSiteLevel } from '../../../shared/types/agent-sandbox'
@@ -117,13 +119,17 @@ export function parseAgentPolicy(data: unknown): AgentPolicy | undefined {
   // A registered domain's 「詳しい設定」 (agent-browser.md "A domain's parts and login helpers"): only with a valid
   // `browser` part, each re-checked against its registered domains (one not valid is left out, never the policy).
   const browserParts = browser ? validBrowserSiteParts((value as { browserParts?: unknown }).browserParts, browser.sites.map(s => s.host)).valid : []
+  // A registered domain's sign-in providers (「ログインの時に移る先」): likewise only with a valid `browser` part, each
+  // re-checked against its registered domains and that domain's parts (one not valid is left out, never the policy).
+  const partsOf = (host: string) => { const p = browserParts.find(x => x.host === host); return p ? [...p.assetHosts, ...p.loginHelpers.map(h => h.host)] : [] }
+  const browserSignIns = browser ? validBrowserSignIns((value as { browserSignIns?: unknown }).browserSignIns, browser.sites.map(s => s.host), partsOf).valid : []
   // The member's own level per registered domain (agent-browser.md "Keeping a login on disk"): only with a valid
   // `browser` part, only for its sites, once each, a known level; anything else is left out (= memory only).
   const browserLevels = browser ? parseBrowserLevels((value as { browserLevels?: unknown }).browserLevels, browser.sites.map(s => s.host)) : []
   // Plugin trust's marker (plugin-trust.md "P2"): a short hex digest only; anything else is left out.
   const rawTrust = (value as { pluginTrust?: unknown }).pluginTrust
   const pluginTrust = typeof rawTrust === 'string' && /^[0-9a-f]{1,64}$/.test(rawTrust) ? rawTrust : undefined
-  return { version: value.version, sandbox: policy, ...(stop ? { stop } : {}), ...(plugins ? { plugins } : {}), ...(secondOpinion ? { secondOpinion } : {}), ...(browser ? { browser } : {}), ...(browserParts.length > 0 ? { browserParts } : {}), ...(browserLevels.length > 0 ? { browserLevels } : {}), ...(pluginTrust ? { pluginTrust } : {}) }
+  return { version: value.version, sandbox: policy, ...(stop ? { stop } : {}), ...(plugins ? { plugins } : {}), ...(secondOpinion ? { secondOpinion } : {}), ...(browser ? { browser } : {}), ...(browserParts.length > 0 ? { browserParts } : {}), ...(browserSignIns.length > 0 ? { browserSignIns } : {}), ...(browserLevels.length > 0 ? { browserLevels } : {}), ...(pluginTrust ? { pluginTrust } : {}) }
 }
 
 /** The policy's `browserLevels`: entries for the listed sites only, with a known level; a site named twice = none. */
@@ -171,7 +177,7 @@ export function createAgentPolicyStore(deps: AgentPolicyStoreDeps): AgentPolicyS
   const inflight = new Map<string, Promise<AgentPolicy | undefined>>()
   /** `${user}\0${company}` → the last stop received (undefined: an answer without one). */
   const stops = new Map<string, AgentStopPolicy | undefined>()
-  const log = deps.log ?? console
+  const log = deps.log ?? appLog
   const doFetch = deps.fetch ?? fetch
   const listeners: Array<(companyId: string, stop: AgentStopPolicy | undefined) => void> = []
   const policyListeners: Array<(companyId: string, policy: AgentPolicy) => void> = []

@@ -28,7 +28,7 @@
  */
 import {
   BROWSER_SKILL_PATH_MAX, BROWSER_SKILL_PROBLEM_WORDS, browserSkillDomainProblem, browserSkillFrames, browserSkillPathOf, browserSkillPlaceWords, browserSkillWriteLine,
-  parseBrowserSkillDeclaration, parseBrowserSkillPath,
+  browserConfirmDropped, parseBrowserSkillDeclaration, parseBrowserSkillPath,
   type BrowserSkillDeclaration, type BrowserSkillFrames, type BrowserSkillPlace, type BrowserSkillProblem,
 } from '../../shared/core/browser-skill'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
@@ -42,9 +42,15 @@ import type { BrowserSkillApprovalRepository, BrowserSkillApprovalRow, BrowserSk
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
-import { logError } from '../lib/error-log'
+import { logError, logId, type Fixed } from '../lib/error-log'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+
+/** True when the declaration before (text) had a write the person sends that `after` no longer asks them for; unreadable before: false. */
+const confirmDroppedBy = (before: string, after: BrowserSkillDeclaration): boolean => {
+  const b = parseBrowserSkillDeclaration(before)
+  return b.ok && browserConfirmDropped(b.declaration, after)
+}
 
 export interface BrowserSkillDeps {
   companyData: CompanyDataSource
@@ -202,7 +208,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       })))
       if (written.length > 0) deps.noticesChanged?.(companyId, admins)
     } catch (err) {
-      logError('browser-skills', 'Telling owners and admins failed', err, { company: companyId })
+      logError('browser-skills', 'Telling owners and admins failed', err, { company: logId(companyId) })
     }
   }
   const short = (s: string) => deps.sha256(s).slice(0, 16)
@@ -247,6 +253,11 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     const onApproved = before === null
       ? latest === null && newPathApprovable(r, j.hash, content.sameElsewhere)
       : before !== 'too-large' && latest !== null && latest.revokedAt === null && latest.declarationHash === `sha256:${deps.sha256(before)}`
+    // A change that stops asking the person before a write is sent (`confirm: person` removed) waits for 「Skill の承認」
+    // like anyone else's change: never approved by the editor's own push. Every owner / admin is told, the editor too (a
+    // sole owner approves it there, as a separate press).
+    const dropsPerson = before !== null && before !== 'too-large' && confirmDroppedBy(before, j.declaration)
+    if (dropsPerson) { noticeWaiting(companyId, j, null); return }
     if (hasFullAccess(by.role) && onApproved) {
       r.insert({
         skillPath: path, declarationHash: j.hash, mode: latest?.mode ?? 'per_run', how: 'edited',
@@ -276,9 +287,9 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     tell(companyId, `${BROWSER_SKILL_NOTICE_PREFIX}waiting:${keyName(j.place)}:${keyPart(j.place, j.hash)}`, except)
   }
 
-  const later = (what: string, companyId: string, work: () => Promise<void>) => {
+  const later = <W extends string>(what: Fixed<W>, companyId: string, work: () => Promise<void>) => {
     setImmediate(() => {
-      work().catch(err => logError('browser-skills', what, err, { company: companyId }))
+      work().catch(err => logError('browser-skills', what, err, { company: logId(companyId) }))
     })
   }
 
@@ -361,6 +372,12 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       return ok(matches[0].path)
     },
 
+    /** The Skill's path if the member reads its place now, else the same answer as a missing Skill: what may be said about it. */
+    readsSkill(member: Member, skill: string): Outcome<string> {
+      const place = browserSkillPlaceOf(skill)
+      return place !== null && mayUse(member, place) ? ok(place.path) : notFound()
+    },
+
     /**
      * Step ⑤'s question, asked at every permit: the frames the server builds from the approved declaration of this
      * Skill (its path; a bare name = the company's), read now from the company's own copy — or why not. A department's
@@ -437,7 +454,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       })
     },
 
-    /** After the shelf published or put back a version (services/skill-shelf.ts): the publisher and their role. */
+    /** After the shelf published or put back a version (services/plugins/skill-shelf.ts): the publisher and their role. */
     shelfChanged(
       member: Member, item: { kind: string; departmentId: string | null; name: string },
       versions: { before: string | null; written: string; how: 'publish' | 'restore' | 'request' },

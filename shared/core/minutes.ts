@@ -234,7 +234,7 @@ export const MINUTES_QUOTE_MIN = 6
 export const MINUTES_QUOTE_MAX = 300
 
 /** Text compared for quotes: NFC, line ends and runs of spaces as one space. */
-function comparable(text: string): string {
+export function comparableQuote(text: string): string {
   // The AI saw 【】 as 〔〕 (outside-text.ts): a quote of what it saw matches either way.
   return neutralizeOutsideText(text.normalize('NFC')).replace(/[\s\u3000]+/g, ' ').trim()
 }
@@ -246,9 +246,15 @@ function comparable(text: string): string {
  * understood correctly.
  */
 export function quoteAppearsIn(text: string, quote: string): boolean {
-  const q = comparable(quote)
+  const q = comparableQuote(quote)
   if (q.length < MINUTES_QUOTE_MIN || q.length > MINUTES_QUOTE_MAX) return false
-  return comparable(text).includes(q)
+  return comparableQuote(text).includes(q)
+}
+
+/** Whether one quote holds the other's words (a copy cut shorter or longer is still a copy). */
+export function quotesOverlap(a: string, b: string): boolean {
+  const [x, y] = [comparableQuote(a), comparableQuote(b)]
+  return x !== '' && y !== '' && (x.includes(y) || y.includes(x))
 }
 
 /** The header the AI sees above minutes text (data, not instructions). */

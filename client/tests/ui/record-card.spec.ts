@@ -264,11 +264,42 @@ test('a 非公開 案件 shows who takes part; who may change it adds and takes 
 
 // 「使う機能」 (owner decision 2026-11-07): a record of a feature turned off is 「見るだけ」 — the card
 // says so and offers nothing to press. Catches the note missing and ［済んだ］ / ［取り込まない］ still shown.
+// Writing for members: a card that could not be read says what to do next and offers ［もう一度］, which reads it again.
+test('a card not reached: the calm line with ［もう一度］, which reads it again', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { unreached: '1' })
+  const failed = page.getByRole('alert')
+  await expect(failed).toContainText('うまくいきませんでした。少し待ってから、もう一度押してください')
+  await failed.getByRole('button', { name: 'もう一度' }).click()
+  await expect(page.getByTestId('record-card').getByRole('region', { name: '要約' })).toContainText('窓口を2つから3つに増やす方向で合意')
+  expectNoPageErrors(state)
+})
+
 test('a record of a feature turned off: 「この機能は今オフです」 and nothing to press', async ({ page }) => {
   const state = await openPreview(page, 'record-card', { record: 'slack', off: '1' })
   const card = page.getByTestId('record-card')
   await expect(card.getByTestId('feature-off')).toContainText('この機能は今オフです')
   await expect(card.getByText('資料送付のお願い').first()).toBeVisible()
+  await expect(card.getByRole('button', { name: '済んだ', exact: true })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+// Retired types (records.md "Retired types"): a record of a type a migration retired is 「見るだけ」 in its own
+// words — never 「この機能は今オフです」 — and offers nothing to press.
+test('a record of a retired type: 「新しい形に移しました」 and nothing to press', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'slack', retired: 'retired' })
+  const card = page.getByTestId('record-card')
+  await expect(card.getByTestId('feature-off')).toContainText('新しい形に移しました')
+  await expect(card.getByTestId('feature-off')).toContainText('これまでの記録として見られます')
+  await expect(card.getByTestId('feature-off')).not.toContainText('この機能は今オフです')
+  await expect(card.getByRole('button', { name: '済んだ', exact: true })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('a new type after a rollback: 「移すのを取りやめました」, never 「新しい形に移しました」', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'slack', retired: 'withdrawn' })
+  const card = page.getByTestId('record-card')
+  await expect(card.getByTestId('feature-off')).toContainText('移すのを取りやめました')
+  await expect(card.getByTestId('feature-off')).not.toContainText('新しい形に移しました')
   await expect(card.getByRole('button', { name: '済んだ', exact: true })).toHaveCount(0)
   expectNoPageErrors(state)
 })
@@ -314,6 +345,44 @@ test('a プロジェクト: its 責任者 ends it with ［終える］ (the scre
   await expect(opened).toContainText('act project-0000p1 reopen@6')
   await expect(opened).not.toContainText('reopen@6\nended')
   await expect(card.getByRole('button', { name: '終える', exact: true })).toBeVisible()
+  expectNoPageErrors(state)
+})
+
+// A change after which the member no longer sees the record (records.md "Audiences": a type read by its 担当): the
+// server asks once; ［やめる］ (where the focus starts) sends nothing more, ［変える］ sends it again with the yes and ends it.
+test('a change that takes the member out: asked once in the server\'s words; ［やめる］ keeps it, ［変える］ goes through', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'project', losesight: '1' })
+  const card = page.getByTestId('record-card')
+  const opened = page.locator('#opened')
+  await card.getByRole('button', { name: '終える', exact: true }).click()
+  const ask = page.getByRole('alertdialog', { name: 'この記録が見られなくなります' })
+  await expect(ask).toContainText('「担当の営業」を変えると、あなたはこの記録を見られなくなります。')
+  await expect(ask.getByRole('button', { name: 'やめる' })).toBeFocused()
+  await ask.getByRole('button', { name: 'やめる' }).click()
+  await expect(opened).toHaveText('act project-0000p1 finish@3')
+  await card.getByRole('button', { name: '終える', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '変える' }).click()
+  await expect(opened).toHaveText('act project-0000p1 finish@3\nact project-0000p1 finish@3\nact project-0000p1 finish@3 loseSight\nended project-0000p1')
+  expectNoPageErrors(state)
+})
+
+// An action asking for a choice used to vanish from the card without a word (trial 2026-12-21).
+test('a 案件\'s own actions: a choice and a number are asked for, what is left as it was is not sent; what has no input here says so', async ({ page }) => {
+  const state = await openPreview(page, 'record-card', { record: 'project', asks: '1' })
+  const card = page.getByTestId('record-card')
+  await card.getByRole('button', { name: 'その他の操作' }).click()
+  const mark = page.getByRole('menuitem', { name: /印をつける/ })
+  await expect(mark).toBeDisabled()
+  await expect(mark).toContainText('「印」は、この画面では入れられません')
+  await page.getByRole('menuitem', { name: /まとめて直す/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'まとめて直す' })
+  await expect(dialog).toContainText('人数（入れなければ今のまま）')
+  // Nothing filled in: nothing to press for.
+  await expect(dialog.getByRole('button', { name: 'まとめて直す' })).toBeDisabled()
+  await dialog.getByRole('combobox', { name: '段階' }).selectOption({ label: 'おわり' })
+  await dialog.getByRole('button', { name: 'まとめて直す' }).click()
+  await expect(page.locator('#opened')).toContainText('act project-0000p1 fix_some@3 {"phase":"b"}')
+  await expect(page.locator('#opened')).not.toContainText('heads')
   expectNoPageErrors(state)
 })
 

@@ -23,6 +23,7 @@ import { parsePluginTrustDocuments, takeCompanyTrust, trustServerOf } from '../.
 import type { TrustResult } from '../../../../shared/core/plugin-trust-documents'
 import type { PluginTrustCrypto } from '../../../../shared/core/plugin-trust-sshsig'
 import type { TrustFiles } from './trust-store'
+import { safeLog, logErrorKind, logId, type SafeLog } from '../../app-log'
 
 export interface PluginTrustDeps {
   files: TrustFiles
@@ -36,7 +37,7 @@ export interface PluginTrustDeps {
   /** The member's session answer of the trust route for a company (`data` of the answer), or null when it could not be read. */
   fetchDocuments: (companyId: string) => Promise<unknown | null>
   now?: () => number
-  log?: Pick<Console, 'warn' | 'info'>
+  log?: Pick<SafeLog, 'warn' | 'info'>
 }
 
 export type RefreshOutcome =
@@ -45,7 +46,7 @@ export type RefreshOutcome =
   | { ok: false; reason: 'no-trust' | 'no-server' | 'unreachable' | 'unreadable' | 'not-saved' }
 
 export function createPluginTrust(deps: PluginTrustDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const now = deps.now ?? (() => Date.now())
   let state: TrustState | null | undefined // undefined: not started; null: this build has no usable root
   const handles = new Map<string, { list: AcceptedList | null; freshness: AcceptedFreshness | null }>()
@@ -59,13 +60,13 @@ export function createPluginTrust(deps: PluginTrustDeps) {
     try {
       state = startTrust(deps.bakedRoot, stored, deps.crypto)
     } catch (e) {
-      log.warn(`[plugin-trust] this build carries no usable root: plugin trust is off (${e instanceof Error ? e.message : 'unknown'})`)
+      log.warn('[plugin-trust] this build carries no usable root: plugin trust is off', { error: logErrorKind(e) })
       state = null
       return state
     }
-    if (state.halted) log.warn(`[plugin-trust] halted: ${state.halted.reason}`)
+    if (state.halted) log.warn('[plugin-trust] halted')
     if (state.problem) {
-      log.warn(`[plugin-trust] ${state.problem}`)
+      log.warn('[plugin-trust] the stored trust record is not usable')
       if (stored.record !== null && stored.record !== undefined) deps.files.keepUnusable()
     }
     return state
@@ -80,7 +81,7 @@ export function createPluginTrust(deps: PluginTrustDeps) {
     if (data === null) return { ok: false, reason: 'unreachable' }
     const documents = parsePluginTrustDocuments(data)
     if (!documents) {
-      log.warn(`[plugin-trust] company=${companyId}: the server's trust answer has an unexpected shape; nothing changed`)
+      log.warn('[plugin-trust] the server\'s trust answer has an unexpected shape; nothing changed', { company: logId(companyId) })
       return { ok: false, reason: 'unreadable' }
     }
     // The state may have moved while the answer was on its way (another company's refresh).
@@ -89,17 +90,17 @@ export function createPluginTrust(deps: PluginTrustDeps) {
     try {
       deps.files.write(serializeTrustState(taken.state))
     } catch (e) {
-      log.warn(`[plugin-trust] the trust record could not be saved; kept the previous state (${e instanceof Error ? e.message : 'unknown'})`)
+      log.warn('[plugin-trust] the trust record could not be saved; kept the previous state', { error: logErrorKind(e) })
       return { ok: false, reason: 'not-saved' }
     }
-    if (taken.state.halted && !base.halted) log.warn(`[plugin-trust] halted: ${taken.state.halted.reason}`)
+    if (taken.state.halted && !base.halted) log.warn('[plugin-trust] halted')
     state = taken.state
     const k = key(server, companyId)
     const before = handles.get(k)
     // A refused document keeps the handle accepted before: `codeMayRunUntil` asks the record whether
     // it is still current (a newer list, a rotated key or a freshness bound to another list refuses).
     handles.set(k, { list: taken.list ?? before?.list ?? null, freshness: taken.freshness ?? before?.freshness ?? null })
-    for (const n of taken.notes) log.info(`[plugin-trust] company=${companyId}: ${n}`)
+    if (taken.notes.length > 0) log.info('[plugin-trust] trust taken with notes', { company: logId(companyId), notes: taken.notes.length })
     return { ok: true, settled: !taken.retry, notes: taken.notes }
   }
 

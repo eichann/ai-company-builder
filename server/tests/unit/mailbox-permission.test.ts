@@ -15,6 +15,7 @@
  * The client's side (the guard is asked of the bytes that are actually sent) is in
  * `tests/integration/google-inbox-archive.test.ts`.
  */
+import { approvedMail } from '../helpers/approved'
 import { describe, expect, it } from 'vitest'
 import { GOOGLE_SCOPE, gmailCallAllowed } from '../../../shared/core/google'
 import { createGoogleMail } from '../../src/services/google-mail'
@@ -130,9 +131,9 @@ describe('the mailbox permission (gmail.modify) is used for one message\'s INBOX
       },
       senderAccount: () => mail.senderAccount('co', 'u'),
       send: async () => {
-        await mail.send('co', 'u', 'eA', {})
-        await mail.send('co', 'u', 'eA', { threadId: ID })
-        await mail.send('co', 'u', 'eA', { upload: true })
+        await mail.send('co', 'u', approvedMail(), {})
+        await mail.send('co', 'u', approvedMail({ threadId: ID }), {})
+        await mail.send('co', 'u', approvedMail({ upload: true }), {})
       },
     }
     expect(Object.keys(mail).sort()).toEqual(Object.keys(operations).sort())

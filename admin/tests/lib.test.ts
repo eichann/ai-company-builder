@@ -169,6 +169,10 @@ describe('redirects', () => {
     expect(manualSiteOf(safeRedirect('//evil.example/manual-admin/x.html'))).toBe(null)
     expect(manualSiteOf(safeRedirect('/manual-adminx/x.html'))).toBe(null)
     expect(manualSiteOf('/manual-admin')).toBe(null)
+    // The phone page (server/src/routes/phone.ts) is opened as a whole page after sign-in too; nothing else under /m….
+    expect(manualSiteOf(safeRedirect('/m/'))).toBe('phone')
+    expect(manualSiteOf(safeRedirect('/mx/'))).toBe(null)
+    expect(manualSiteOf(safeRedirect('/m/../dashboard'))).toBe(null)
   })
 })
 

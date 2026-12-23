@@ -1,7 +1,7 @@
 /**
  * Matching people and companies (名寄せ, `.claude/rules/identity.md`, stage 3
  * B1): the core's cross-service layer. An identity (背番号) gathers the 相手
- * records (types implementing `counterpart`) that are one company or person.
+ * records (types implementing `actor`) that are one company or person.
  *
  * - Automatic (shared/core/identity.ts `autoMatch`): the same address → the
  *   same 相手; the same company domain → the same company, never a free-mail

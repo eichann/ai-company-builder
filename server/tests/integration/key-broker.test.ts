@@ -18,6 +18,7 @@ import { chmodSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { textOf } from '../helpers/opened-secret'
 
 const currentUser = vi.hoisted(() => ({ id: 'kb-owner' as string | null }))
 
@@ -155,7 +156,7 @@ describe('API keys (key broker admin)', () => {
     expect(key.usableBy.map((u: Json) => u.userId).sort()).toEqual(['kb-admin', 'kb-dev', 'kb-owner', 'kb-sales'])
     expect(key.audience).toEqual({ allDepartments: false, departmentIds: ['kb-d-sales'], everyone: true, addUserIds: [], removeUserIds: [] })
     expect(r.json.data.history[0]).toMatchObject({ changedBy: 'kb-owner', keyId: key.id, change: { action: 'create', key: { last4: FAKE.slice(-4) } } })
-    expect(await services.brokerVault.reveal(CO, key.id)).toBe(FAKE)
+    expect(textOf(await services.brokerVault.reveal(CO, key.id))).toBe(FAKE)
   })
 
   it('dial ②: listed people only, or 全員 minus the people removed by name', async () => {
@@ -253,7 +254,7 @@ describe('API keys (key broker admin)', () => {
     expect(r.status).toBe(200)
     expect(r.json.data.keys[0].last4).toBe(FAKE2.slice(-4))
     expect(r.json.data.history[0].change).toEqual({ action: 'replace', service: 'gemini', displayName: '営業用 Gemini', last4Before: FAKE.slice(-4), last4After: FAKE2.slice(-4) })
-    expect(await services.brokerVault.reveal(CO, id)).toBe(FAKE2)
+    expect(textOf(await services.brokerVault.reveal(CO, id))).toBe(FAKE2)
     expect((await call('kb-owner', 'PUT', `${BASE}/broker/keys/missing/secret`, { secret: FAKE2 })).status).toBe(404)
     expect((await call('kb-owner', 'PUT', `${BASE}/broker/keys/${id}/secret`, { secret: FAKE_BAD })).status).toBe(400)
   })

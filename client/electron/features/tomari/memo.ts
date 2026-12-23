@@ -22,6 +22,7 @@ import {
   readTomariMemoAnswer, TOMARI_MEMO_DEVELOPER_INSTRUCTIONS, TOMARI_MEMO_SYSTEM_PROMPT, tomariMemoInput, tomariMemoWithoutTitles, type TomariMemoReason,
 } from '../../../shared/tomari-memo'
 import type { TomariMemberStore } from './store'
+import { safeLog, logCode, type SafeLog } from '../../app-log'
 
 export const TOMARI_MEMO_TIMEOUT_MS = 120_000
 
@@ -40,7 +41,7 @@ export interface TomariMemosDeps {
   changed?: (companyId: string) => void
   adapter?: (agent: AgentId, request: OneShotTextRequest) => Promise<string>
   newId?: () => string
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 const CLI_MESSAGES = {
@@ -52,7 +53,7 @@ export type TomariMemoOutcome = 'made' | 'nothing' | 'failed' | 'busy'
 
 export function createTomariMemos(deps: TomariMemosDeps) {
   const adapter = deps.adapter ?? runOneShotText
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const newId = deps.newId ?? (() => crypto.randomUUID())
   const running = new Set<string>()
 
@@ -71,7 +72,7 @@ export function createTomariMemos(deps: TomariMemosDeps) {
         timeoutMs: TOMARI_MEMO_TIMEOUT_MS, maxOutputTokens: 2000, cliMessages: CLI_MESSAGES, instructions: TOMARI_MEMO_DEVELOPER_INSTRUCTIONS,
       })
     } catch {
-      log.warn(`[tomari] ${agent}: the memo could not be made`)
+      log.warn('[tomari] the memo could not be made', { agent: logCode(agent) })
       return null
     } finally {
       clearTimeout(timer)
@@ -99,7 +100,7 @@ export function createTomariMemos(deps: TomariMemosDeps) {
         const raw = await summarize(tomariMemoInput({ memo: before.state.memo, requests: before.state.requests, words }))
         let n = 0
         const lines = readTomariMemoAnswer(raw, () => `ml-${newId().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}-${n++}`)
-        if (!lines) { log.warn(`[tomari] the memo (${reason}) had no usable answer; the earlier one stays`); return 'failed' }
+        if (!lines) { log.warn('[tomari] the memo had no usable answer; the earlier one stays', { reason: logCode(reason) }); return 'failed' }
         // Every record the new memo or the open requests name, read now with the member's session: their titles never stay.
         const ids = [...new Set([...lines.flatMap(l => l.recordIds), ...before.state.requests.flatMap(r => r.recordIds)])]
         const titles = ids.length ? await deps.titles(handle.companyId, ids) : {}
@@ -118,7 +119,7 @@ export function createTomariMemos(deps: TomariMemosDeps) {
         try { deps.changed?.(handle.companyId) } catch { /* the screen reads again when opened */ }
         return 'made'
       } catch {
-        log.warn(`[tomari] the memo (${reason}) could not be made; the earlier one stays`)
+        log.warn('[tomari] the memo could not be made; the earlier one stays', { reason: logCode(reason) })
         return 'failed'
       } finally {
         running.delete(key)

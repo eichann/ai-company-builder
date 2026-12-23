@@ -1,0 +1,77 @@
+# 見本の法人営業: the kit's sample business plugin and the starting point of `acb-kit create`.
+# A public stand-in shaped like a real sales plugin (案件・顧客, the meeting → reflection flow, a manager
+# role, money that asks first, a tab and a record section) with fictional names only. The real 法人営業
+# lives in its own private repository and is never copied here.
+id: sample-corporate-sales
+label: 見本の法人営業
+version: 0.1.0
+kind: official
+contract: 2
+description: 案件を打ち合わせから受注まで進める（見本）
+types: [deal, customer]
+connector: sample-hub >= 0.1.0
+
+objects:
+  deal: { record_type: deal }
+  company: { record_type: customer }
+
+operations:
+  refresh_deal:
+    who: [viewer, ai]
+  update_deal:
+    who: [assignee, role:sales_manager, ai]
+    note: optional
+    decision: true
+    via: [screen, plugin, run]
+
+# 確度と次のアクションは自動。金額は deal の money: true で、どの操作から書いても承認のお願いになる。
+field_policy_defaults:
+  confidence: auto
+  next_step: auto
+
+roles:
+  sales_manager: { label: 営業の責任者, description: 受注・失注を確かめ、金額を承認する人 }
+
+settings:
+  approval_amount: { label: 承認が要る金額, kind: number, default: 1000000, min: 0 }
+  reply_within: { label: 返事の目安, kind: duration, default: 1d, min: 1h, max: 14d }
+  amount_approver: { label: 金額を承認する人, kind: role, default: sales_manager }
+
+# 業務の関数（表）: 値引きの承認の要否。15%を超えたら部長、10%を超えて金額が100万円以上なら課長。
+# 画面・横の相談の AI・外の AI が同じ答えを出し、確定の時はサーバーが計算し直す。
+compute:
+  discount_approval:
+    label: 値引きの承認の要否
+    input:
+      discount_rate: { kind: number, label: 値引き率（%） }
+      amount: { kind: number, label: 金額（円） }
+    output:
+      needs_approval: { kind: boolean }
+      approver: { kind: text }
+    table:
+      rows:
+        - when: { discount_rate: { gt: 15 } }
+          then: { needs_approval: true, approver: 部長 }
+        - when: { discount_rate: { gt: 10 }, amount: { gte: 1000000 } }
+          then: { needs_approval: true, approver: 課長 }
+      otherwise: { needs_approval: false, approver: "" }
+
+steps:
+  reflect_meeting:
+    label: 打ち合わせの中身を案件に反映する
+    for: { type: deal, state: after_meeting }
+    start: ai_turn
+    procedure: { default: steps/reflect-meeting.md, overridable: false }
+    tools: [records]
+  prepare_proposal:
+    label: 提案書を用意する
+    for: { type: deal, state: open }
+    start: person
+    procedure: { default: steps/prepare-proposal.md, overridable: true }
+    tools: [records, plugin_operations, files_read, files_write]
+
+ui:
+  bridge: 3
+  tab: { label: 案件, icon: Briefcase, entry: ui/index.html }
+  record_sections:
+    - { type: deal, label: 案件の進み, entry: ui/deal.html }

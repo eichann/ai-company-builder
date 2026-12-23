@@ -38,7 +38,9 @@ import type { Clock } from '../ports/clock'
 import type { HmacSigner, SlackDataSource } from '../ports/slack'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import { grantSealContext, slackAppSealContext, type BrokerVault } from './broker-vault'
-import { isPracticeSlackSecret, SLACK_FEATURES, SLACK_HOST, type SlackFeature } from '../../shared/core/slack'
+import { formWithSecrets, isPracticeKeyOf, secretNotYetSealed, withSecretHeader, type OpenedSecret } from '../ports/opened-secret'
+import type { SendFailureKind } from '../../shared/core/send-outcome'
+import { SLACK_FEATURES, SLACK_HOST, type SlackFeature } from '../../shared/core/slack'
 import { readLimited } from '../lib/read-limited'
 
 export { isSlackFeature, SLACK_FEATURES, SLACK_HOST, type SlackFeature } from '../../shared/core/slack'
@@ -89,6 +91,7 @@ export function ownSearchProblem(params: Record<string, string>, me: string | nu
   if (!m || !me || m[1] !== me) return 'query'
   const day = Date.parse(`${m[2]}T00:00:00Z`)
   if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== m[2]) return 'query'
+  // UTC on purpose, as the query is built (slack-writing.ts `historyPage`): a bound on the search window, shown to no one.
   const today = Date.parse(`${new Date(nowMs).toISOString().slice(0, 10)}T00:00:00Z`)
   if (day < today - SLACK_OWN_SEARCH_DAYS * DAY_MS || day > today) return 'date'
   if (params.sort !== 'timestamp' || params.sort_dir !== 'desc') return 'sort'
@@ -121,7 +124,7 @@ const BEFORE_SENDING: readonly UpstreamFailure[] = ['private-address', 'dns', 't
 
 export type SlackStopReason =
   | 'operator-stopped' | 'not-configured' | 'off' | 'vault-off' | 'not-member'
-  | 'no-grant' | 'grant-revoked' | 'grant-stopped' | 'scope-not-granted' | 'feature-off' | 'no-bot' | 'bad-method' | 'bad-search'
+  | 'no-grant' | 'grant-revoked' | 'grant-stopped' | 'scope-not-granted' | 'feature-off' | 'no-bot' | 'bad-method' | 'bad-search' | 'call-not-allowed'
 
 export type SlackResult =
   | { ok: true; json: Record<string, unknown> }
@@ -132,7 +135,7 @@ export type SlackResult =
      * (`slackError`); rate-limited / server-error: 429 / 5xx; unknown: a write
      * whose answer was lost or was not Slack's own — it may have been applied (never re-send blindly).
      */
-    kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error' | 'unknown'
+    kind: SendFailureKind
     reason: SlackStopReason | UpstreamFailure | 'answer-too-large' | 'unreadable-answer' | 'refused' | 'rate-limited' | 'server-error'
     status?: number
     /** Slack's short error code (`channel_not_found`, `invalid_auth`), never more. */
@@ -149,6 +152,11 @@ export interface SlackCallRequest {
   write: boolean
   /** A short name for the record; never content. */
   operation: string
+  /**
+   * A write's last check, asked right before it leaves (after the token is opened, nothing awaited in between); false →
+   * nothing is sent (`not-sent`, `call-not-allowed`). outbound-mail.md "A send left half-done", approved-content.ts.
+   */
+  beforeSend?: () => boolean
 }
 
 export interface SlackClientDeps {
@@ -204,22 +212,29 @@ export function createSlackClient(deps: SlackClientDeps) {
     return null
   }
 
-  async function openAppSecret(companyId: string, which: 'client-secret' | 'signing-secret' | 'bot-token'): Promise<string | null> {
+  async function openAppSecret(companyId: string, which: 'client-secret' | 'bot-token'): Promise<OpenedSecret | null> {
     if (!deps.brokerVault.status().enabled) return null
     const sealed = appOf(companyId).secret(which)
     return sealed ? deps.brokerVault.openConnector(slackAppSealContext(companyId, which), sealed) : null
   }
 
+  /** The app's signing secret, as text: it never leaves the server (it checks Slack's signatures). */
+  async function openSigningSecret(companyId: string): Promise<string | null> {
+    if (!deps.brokerVault.status().enabled) return null
+    const sealed = appOf(companyId).secret('signing-secret')
+    return sealed ? deps.brokerVault.openSigningKey({ purpose: 'acb-slack-app', companyId, id: 'signing-secret' }, sealed) : null
+  }
+
   /** POST a form to a Web API method (with a bearer token or none). Nothing logged. */
-  async function post(method: string, form: Record<string, string>, token: string | null):
+  async function post(method: string, form: Record<string, string>, token: OpenedSecret | null, formSecrets: Record<string, OpenedSecret> = {}):
   Promise<{ status: number; json: unknown; retryAfter?: string } | { failure: UpstreamFailure | 'answer-too-large' }> {
-    const body = new TextEncoder().encode(new URLSearchParams(form).toString())
-    const headers: Record<string, string> = {
+    const { body, secrets: inForm } = formWithSecrets(form, formSecrets)
+    const plain: Record<string, string> = {
       'content-type': 'application/x-www-form-urlencoded', 'content-length': String(body.byteLength), accept: 'application/json', 'accept-encoding': 'identity',
     }
-    if (token) headers.authorization = `Bearer ${token}`
+    const { headers, secrets } = token ? withSecretHeader(plain, 'authorization', token, 'Bearer {key}', inForm) : { headers: plain, secrets: inForm }
     const sent = await deps.upstream.send({
-      host: SLACK_HOST, method: 'POST', path: `/api/${method}`, headers, credentialHeaders: token ? ['authorization'] : [],
+      host: SLACK_HOST, method: 'POST', path: `/api/${method}`, headers, secrets,
       body: (async function* () { yield body })(),
       allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
     })
@@ -250,7 +265,7 @@ export function createSlackClient(deps: SlackClientDeps) {
   }
 
   /** One sent call → the result, recorded once. */
-  async function call(companyId: string, logUser: string | null, token: string, req: SlackCallRequest): Promise<SlackResult> {
+  async function call(companyId: string, logUser: string | null, token: OpenedSecret, req: SlackCallRequest): Promise<SlackResult> {
     const answer = await post(req.method, req.params, token)
     if ('failure' in answer) {
       deps.record(companyId, logUser, { operation: req.operation, host: SLACK_HOST, status: null, ok: false })
@@ -287,25 +302,26 @@ export function createSlackClient(deps: SlackClientDeps) {
      * by `identify` (so a refusal there revokes the token). Nothing logged.
      */
     async exchangeCode(companyId: string, code: string, redirectUri: string):
-    Promise<{ ok: true; tokens: { accessToken: string; refreshToken: string; scopes: string } } | { ok: false; reason: string }> {
+    Promise<{ ok: true; tokens: { accessToken: OpenedSecret; refreshToken: OpenedSecret; scopes: string } } | { ok: false; reason: string }> {
       const off = await appSwitchesOff(companyId)
       if (off) return { ok: false, reason: off }
       const app = appOf(companyId).app()!
       const secret = await openAppSecret(companyId, 'client-secret')
       if (!secret) return { ok: false, reason: 'not-configured' }
-      if (deps.practiceSlack && !isPracticeSlackSecret(secret)) return { ok: false, reason: 'practice-real-secret' }
-      const answer = await post('oauth.v2.access', { code, client_id: app.clientId, client_secret: secret, redirect_uri: redirectUri }, null)
+      if (deps.practiceSlack && !isPracticeKeyOf('slack', secret)) return { ok: false, reason: 'practice-real-secret' }
+      const answer = await post('oauth.v2.access', { code, client_id: app.clientId, redirect_uri: redirectUri }, null, { client_secret: secret })
       if ('failure' in answer) return { ok: false, reason: answer.failure }
       const j = answer.json
       if (answer.status !== 200 || !isObj(j) || j.ok !== true) return { ok: false, reason: slackErrorOf(j) ?? `status-${answer.status}` }
       const user = isObj(j.authed_user) ? j.authed_user : null
       if (!user || typeof user.access_token !== 'string' || !user.access_token) return { ok: false, reason: 'no-user-token' }
       if (typeof user.refresh_token === 'string') return { ok: false, reason: 'token-rotation-on' }
-      return { ok: true, tokens: { accessToken: user.access_token, refreshToken: user.access_token, scopes: typeof user.scope === 'string' ? user.scope : '' } }
+      const token = secretNotYetSealed(user.access_token)
+      return { ok: true, tokens: { accessToken: token, refreshToken: token, scopes: typeof user.scope === 'string' ? user.scope : '' } }
     },
 
     /** Which Slack account a user token belongs to: its workspace, its user and that user's address. */
-    async identify(accessToken: string): Promise<{ teamId: string; slackUserId: string; email: string | null } | null> {
+    async identify(accessToken: OpenedSecret): Promise<{ teamId: string; slackUserId: string; email: string | null } | null> {
       const who = await post('auth.test', {}, accessToken)
       if ('failure' in who || !isObj(who.json) || who.json.ok !== true) return null
       const teamId = who.json.team_id
@@ -318,7 +334,7 @@ export function createSlackClient(deps: SlackClientDeps) {
     },
 
     /** Revokes a token at Slack (best effort: false when it could not be confirmed). */
-    async revoke(token: string): Promise<boolean> {
+    async revoke(token: OpenedSecret): Promise<boolean> {
       const answer = await post('auth.revoke', {}, token)
       return !('failure' in answer) && isObj(answer.json) && answer.json.ok === true
     },
@@ -362,6 +378,7 @@ export function createSlackClient(deps: SlackClientDeps) {
         return result
       }
       const token = await deps.brokerVault.openConnector(grantSealContext('slack', companyId, stored.grantId), stored.sealed)
+      if (req.beforeSend && !req.beforeSend()) return notSent('call-not-allowed')
       const result = await call(companyId, userId, token, req)
       connectors.touchGrant('slack', userId, deps.clock.now())
       return result
@@ -387,7 +404,7 @@ export function createSlackClient(deps: SlackClientDeps) {
       if (Math.abs(deps.clock.nowMs() / 1000 - Number(timestamp)) > SLACK_SIGNATURE_WINDOW_SECONDS) return false
       let secret: string | null
       try {
-        secret = await openAppSecret(companyId, 'signing-secret')
+        secret = await openSigningSecret(companyId)
       } catch {
         return false
       }

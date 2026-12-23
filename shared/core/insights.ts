@@ -820,7 +820,7 @@ export interface InsightReview {
   visible: { key: string; head: boolean }[]
   /** Insights waiting for a review to be added (not shown yet). */
   pending: number
-  /** A Mac notification may be shown for `fresh` (≤ 2 a day). */
+  /** A Mac notification may be shown for `fresh` (≤ the member's `desktopPerDay` a day). */
   desktop: boolean
 }
 
@@ -829,7 +829,7 @@ export interface InsightReview {
  * 後回し hidden until it ends, then back at the head once more (the head at most `headTimes`);
  * a muted kind never; new ones only at a review — inside working hours, not absent, 30 minutes
  * after the last — at most 3 per review and 9 first surfacings per company day; a Mac notification
- * at most twice a day. A mark older than `markKeepDays` counts as none. Insights that are gone
+ * at most the member's `desktopPerDay` a day (default 2). A mark older than `markKeepDays` counts as none. Insights that are gone
  * (the record moved on) are simply not in `insights`: their marks say nothing.
  */
 export function reviewDecision(input: InsightReviewInput): InsightReview {

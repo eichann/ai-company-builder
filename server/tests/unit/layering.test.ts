@@ -54,7 +54,18 @@ const PURE_LIB = new Set(['lib/client-version', 'lib/write-loss', 'lib/overview'
   // Not pure (prints to stderr, reads the request id), but the one allowed way to log an error:
   // it never prints the error's text (paths, private-folder names), which a service's own
   // console.error would (.claude/rules/server.md "Request log"). No database, git or files.
-  'lib/error-log', 'lib/mail-message'])
+  'lib/error-log', 'lib/mail-message',
+  // The operator's line about records sharing a unique key (ids and counts only), through lib/error-log alone.
+  'lib/unique-key-overlaps',
+  // The one line a 業務の関数's runs wait in (timers only): the door's reading and the sandbox adapter share it.
+  'lib/compute-line'])
+
+/**
+ * Packages a service folder may use, with the reason. services/operations/: each business operation writes its
+ * arguments in zod, the same the routes parse with (no own words for argument shapes; pure, no I/O), so the released
+ * contract is written from them (shared/types/operations-contract.json).
+ */
+const PACKAGES_IN = { 'services/operations/': ['zod'] } as const
 
 /**
  * lib/ modules that still reach the database, with the reason. A module
@@ -91,6 +102,7 @@ describe('server layering', () => {
       for (const spec of importsOf(file)) {
         const t = target(file, spec)
         const allowed = t.startsWith('ports/') || t.startsWith('services/') || t.startsWith('../shared/') || PURE_LIB.has(t)
+          || Object.entries(PACKAGES_IN).some(([dir, pkgs]) => relative(SRC, file).startsWith(dir) && (pkgs as readonly string[]).includes(t))
         expect(allowed, `${relative(SRC, file)}: ${spec}`).toBe(true)
       }
     }
@@ -116,6 +128,24 @@ describe('server layering', () => {
       .toEqual(Object.keys(DB_INDEX_ADAPTERS).sort())
   })
 
+  // An area's tables are defined in its own schema file (structure scan 2026-12-18 §1): the meetings' tables sat in the
+  // company map's (db/schema/records.ts), so their owner was hard to see. Table prefix → the one file that creates them.
+  it('an area\'s tables are created only in its own schema file', () => {
+    const AREA_SCHEMA: Record<string, string> = { meeting_: 'db/schema/meetings.ts' }
+    let seen = 0
+    for (const file of tsFiles(SRC)) {
+      const rel = relative(SRC, file)
+      for (const m of readFileSync(file, 'utf8').matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)) {
+        for (const [prefix, owner] of Object.entries(AREA_SCHEMA)) {
+          if (!m[1].startsWith(prefix)) continue
+          seen++
+          expect(rel, `${m[1]} is created in ${rel}: define it in ${owner}`).toBe(owner)
+        }
+      }
+    }
+    expect(seen, 'the check finds the tables (self-test)').toBeGreaterThan(3)
+  })
+
   // Test-only code (the fake HubSpot and Google in tests/fakes/, fixtures, helpers) is not in the production
   // image (server/Dockerfile copies src/ and shared/ only): src importing it would break the image
   // or, worse, ship a fake upstream.
@@ -123,6 +153,20 @@ describe('server layering', () => {
     for (const file of tsFiles(SRC)) {
       for (const spec of importsOf(file)) {
         expect(target(file, spec), `${relative(SRC, file)}: ${spec}`).not.toMatch(/^\.\.\/tests(\/|$)/)
+      }
+    }
+  })
+
+  // Operator commands (cli/) are composition roots of their own: nothing the server runs reaches them, so a command's
+  // unguarded handle (the migration writer's, server.md "Layers") never ends up in a request. And one business type's
+  // conversion (cli/type-migrations/) is reached only through the migration command.
+  it('only cli/ imports cli/, and only cli/type-migration.ts imports a conversion', () => {
+    for (const file of tsFiles(SRC)) {
+      const rel = relative(SRC, file)
+      for (const spec of importsOf(file)) {
+        const t = target(file, spec)
+        if (!rel.startsWith('cli/')) expect(t, `${rel}: ${spec}`).not.toMatch(/^cli\//)
+        if (t.startsWith('cli/type-migrations/') && !rel.startsWith('cli/type-migrations/')) expect(rel, `${rel}: ${spec}`).toBe('cli/type-migration.ts')
       }
     }
   })
@@ -272,5 +316,65 @@ describe('folder-level import cycles', () => {
       .toEqual(['./c', './e'])
     expect(folderOf('adapters/sqlite/records.ts')).toBe('adapters')
     expect(folderOf('composition.ts')).toBe('composition')
+  })
+})
+
+// ---- Areas: one way in (structure scan 2026-12-18 §1) ----
+//
+// An area's tables are read and written by that area's adapter; another area asks through the owner's port, wired by
+// the handle source (adapters/sqlite/company-data.ts). Otherwise a change to the owner's tables silently breaks the
+// other area, which no test of the owner would notice.
+
+/** A src/ file's code without comments (what the checks below read). */
+const codeOf = (file: string) => readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
+
+/**
+ * SQLite adapters that import another one (other than the handle source, which wires them all), each with its
+ * reason. A new one fails: inject the owner's port in company-data.ts instead.
+ */
+const ADAPTER_TO_ADAPTER: Record<string, string> = {
+  'adapters/sqlite/records.ts → adapters/sqlite/record-contents': 'the records area\'s own content store',
+  'adapters/sqlite/records.ts → adapters/sqlite/record-unique-keys': 'the records area\'s own unique keys, written with the values (writeState)',
+  'adapters/sqlite/records.ts → adapters/sqlite/record-ledger-write': 'the records area\'s own ledger writer',
+  'adapters/sqlite/records.ts → adapters/sqlite/skill-uses': 'the skills a consultation used, stamped on the AI\'s ledger row in the same statement (skillUsesJson)',
+  'adapters/sqlite/google-drive.ts → adapters/sqlite/skill-uses': 'the skills a consultation used, stamped on the AI\'s Drive put in the same statement (skillUsesJson)',
+  'adapters/sqlite/company-archive.ts → adapters/sqlite/record-ledger-write': 'a restored company\'s ledger counter is put above every stored number (restoreLedgerSequence)',
+  'adapters/sqlite/scopes.ts → adapters/sqlite/permission-store': 'the permissions area\'s own rule store',
+}
+
+/** Tables only their owner's adapters name (the schema in db/ excepted): table → owning adapter files. */
+const AREA_TABLES: Record<string, RegExp> = {
+  // The jobs' event scan reads the ledger through RecordLedgerReader (ports/records.ts).
+  record_ledger: /^adapters\/sqlite\/(records|record-[a-z-]+)\.ts$/,
+  record_ledger_seq: /^adapters\/sqlite\/(records|record-[a-z-]+)\.ts$/,
+}
+
+describe('areas: one way in', () => {
+  it('a SQLite adapter reaches another only through the handle source (listed exceptions with the reason)', () => {
+    const found: string[] = []
+    for (const file of tsFiles(join(SRC, 'adapters', 'sqlite'))) {
+      const rel = relative(SRC, file)
+      if (rel === 'adapters/sqlite/company-data.ts') continue
+      for (const spec of importsOf(file)) {
+        const t = target(file, spec)
+        if (t.startsWith('adapters/sqlite/')) found.push(`${rel} → ${t}`)
+      }
+    }
+    expect(found.sort(), 'an adapter imports another adapter: inject the owner\'s port from company-data.ts, or list it with the reason')
+      .toEqual(Object.keys(ADAPTER_TO_ADAPTER).sort())
+  })
+
+  it('an area\'s tables are named only by its own adapters', () => {
+    const files = tsFiles(SRC).map(f => relative(SRC, f)).filter(rel => !rel.startsWith('db/'))
+    let seen = 0
+    for (const rel of files) {
+      const code = codeOf(join(SRC, rel))
+      for (const [table, owner] of Object.entries(AREA_TABLES)) {
+        if (!new RegExp(`\\b${table}\\b`).test(code)) continue
+        seen++
+        expect(rel, `${rel} names ${table}: ask its owner's port instead`).toMatch(owner)
+      }
+    }
+    expect(seen, 'the check finds the owners themselves (self-test)').toBeGreaterThan(1)
   })
 })

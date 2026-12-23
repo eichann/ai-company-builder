@@ -8,6 +8,7 @@ import path from 'path'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { PathGuard } from '../ports'
 import { applyEnvChanges, envChangeRefusal, envStatus } from '../../../shared/env-file'
+import { logError } from '../../app-log'
 
 export interface EnvDeps {
   paths: PathGuard
@@ -21,7 +22,7 @@ export function registerEnvIpc(ipc: IpcRegistrar, { paths }: EnvDeps): void {
       if (!fs.existsSync(envPath)) return { success: true, vars: {} }
       return { success: true, vars: envStatus(await fs.promises.readFile(envPath, 'utf-8')) }
     } catch (error) {
-      console.error('Failed to read .env:', error instanceof Error ? error.message : 'Unknown error')
+      logError('env', 'reading .env failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })
@@ -56,7 +57,7 @@ export function registerEnvIpc(ipc: IpcRegistrar, { paths }: EnvDeps): void {
 
       return { success: true }
     } catch (error) {
-      console.error('Failed to write .env:', error instanceof Error ? error.message : 'Unknown error')
+      logError('env', 'writing .env failed', error)
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
     }
   })

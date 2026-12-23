@@ -49,6 +49,7 @@ import { isNotDownloaded, pathKey } from '../../shared/sparse-paths'
 import { recoverInterruptedState, recoveryNote } from './interrupted'
 import { findOpenFiles, openFilesStoppedMessage, removeLockFiles } from './open-files'
 import type { BackupReason } from '../../shared/backup-reasons'
+import { logErrorKind, logId } from '../app-log'
 
 export interface PrivatePrep {
   /** The answer in effect for this sync (fresh, or the cached one when the server could not be asked). */
@@ -185,7 +186,7 @@ async function holdForOtherAccount(deps: HoldDeps, repoPath: string, before: Pri
     writePrivateScopesCache(repoPath, { ...before, scopes, pendingPublic })
     writePrivateExcludes(repoPath, keptExcludes)
   }
-  if (moved > 0) deps.log.log(`Git sync: Held ${moved} private item(s) another account left in this folder (not deleted)`)
+  if (moved > 0) deps.log.log('Git sync: Held private items another account left in this folder (not deleted)', { items: moved })
 }
 
 /**
@@ -244,7 +245,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
         answer = response
       }
     } catch (error) {
-      if (previous) log.warn('Git sync: Could not ask the server for private folders; using the last answer:', error)
+      if (previous) log.warn('Git sync: Could not ask the server for private folders; using the last answer', { error: logErrorKind(error) })
     }
   }
 
@@ -270,7 +271,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
       if (!lost) {
         if (!companyFetched) {
           companyFetchOk = await companyGit.fetch(['--progress', 'origin']).then(() => true, (e: unknown) => {
-            log.warn('Git sync: Fetch failed (may be offline):', e)
+            log.warn('Git sync: Fetch failed (may be offline)', { error: logErrorKind(e) })
             return false
           })
           companyFetched = true
@@ -280,7 +281,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
           const usable = (await checker.usable(companyId, [scope.path])).get(scope.path)
           if (usable !== false) {
             pendingPublic.push(scope)
-            log.log(`Git sync: Private folder "${scope.path}" is no longer listed; waiting until its state is known`)
+            log.log('Git sync: A private folder is no longer listed; waiting until its state is known', { scope: logId(scope.scopeId) })
             continue
           }
           lost = true
@@ -294,7 +295,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
           fs.rmSync(dir, { recursive: true, force: true })
           pruneEmptyUp(path.dirname(dir), repoPath)
           prep.lost.push(scope.path)
-          log.log(`Git sync: Removed private folder "${scope.path}" (no longer readable)`)
+          log.log('Git sync: Removed a private folder (no longer readable)', { scope: logId(scope.scopeId) })
         }
         removeBackupCopies(repoPath, scope.path)
         continue
@@ -315,7 +316,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
             note: 'edits not synced before the private folder was made public; the folder now syncs with the company folder',
           }, null, 2))
         }
-        log.log(`Git sync: Private folder "${scope.path}" was made public; it now syncs with the company repository`)
+        log.log('Git sync: A private folder was made public; it now syncs with the company repository', { scope: logId(scope.scopeId) })
       }
       prep.madePublic.push(scope.path)
     }
@@ -330,7 +331,7 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
     try {
       writePrivateScopesCache(repoPath, prep.cache)
     } catch (error) {
-      log.warn('Git sync: Could not save the private folder list:', error)
+      log.warn('Git sync: Could not save the private folder list', { error: logErrorKind(error) })
     }
   }
 
@@ -341,9 +342,9 @@ export async function preparePrivateFolders(deps: SyncDeps, repoPath: string, co
   if (prep.cache) {
     const paths = [...prep.cache.scopes, ...(prep.cache.pendingPublic ?? [])].map(s => s.path)
     try {
-      if (writePrivateExcludes(repoPath, paths)) log.log(`Git sync: Private folders excluded from the company repository: ${paths.length}`)
+      if (writePrivateExcludes(repoPath, paths)) log.log('Git sync: Private folders excluded from the company repository', { folders: paths.length })
     } catch (error) {
-      log.warn('Git sync: Could not write .git/info/exclude:', error)
+      log.warn('Git sync: Could not write .git/info/exclude', { error: logErrorKind(error) })
     }
   }
   return prep
@@ -371,7 +372,7 @@ export async function placePrivateFolders(deps: SyncDeps, repoPath: string, scop
     // following it would put private content (or a deletion) outside.
     const dir = safeScopeDir(repoPath, scope.path)
     if (!dir) {
-      deps.log.warn(`Git sync: Not placing private folder "${scope.path}": a folder on its path is a link or a file`)
+      deps.log.warn('Git sync: Not placing a private folder: a folder on its path is a link or a file', { scope: logId(scope.scopeId) })
       out.push({ kind: 'failed', scope, error: `『${scope.path}』の途中のフォルダがリンクかファイルに置き換わっているため、このフォルダを置けません。管理者に連絡してください。` })
       continue
     }
@@ -396,14 +397,14 @@ export async function placePrivateFolders(deps: SyncDeps, repoPath: string, scop
         }
         if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true }) // empty (OS files only)
         fs.mkdirSync(path.dirname(dir), { recursive: true })
-        deps.log.log(`Git sync: Downloading private folder "${scope.path}"...`)
+        deps.log.log('Git sync: Downloading a private folder', { scope: logId(scope.scopeId) })
         await deps.createGit(repoPath).raw(['clone', '--progress', '--', scope.cloneUrl, dir])
         cloned = true
       }
       out.push({ kind: 'sync', scope, dir, cloned, movedAside })
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
-      deps.log.warn(`Git sync: Could not place private folder "${scope.path}":`, msg)
+      deps.log.warn('Git sync: Could not place a private folder', { scope: logId(scope.scopeId), error: logErrorKind(error) })
       // A failed clone must not leave a half-made folder that the next sync
       // would treat as the member's own files.
       try {
@@ -443,7 +444,7 @@ function moveAside(deps: SyncDeps, repoPath: string, folder: string, backupName:
       : 'found at the place of a private folder before it was downloaded; not shared',
   }, null, 2))
   moveInto(path.join(repoPath, folder), path.join(backupPath, folder))
-  deps.log.log(`Git sync: Moved "${folder}" to ${backupPath} before placing the private folder`)
+  deps.log.log('Git sync: Moved what was in a private folder\'s place to the backups before placing it', { files: files.length })
   return backupPath
 }
 
@@ -563,7 +564,7 @@ export async function removeExcludedClone(deps: SyncDeps, repoPath: string, dir:
   try {
     ignored = await ignoredInClone(git)
   } catch (error) {
-    deps.log.warn('Git sync: Could not list the ignored files of a left-out private folder; it stays:', error)
+    deps.log.warn('Git sync: Could not list the ignored files of a left-out private folder; it stays', { error: logErrorKind(error) })
     return { removed: false, failure: failureOf(error) }
   }
   let saved: ExcludedCloneRemoval['saved']
@@ -589,7 +590,7 @@ export async function removeExcludedClone(deps: SyncDeps, repoPath: string, dir:
       }
       saved = { backupPath, files, count: countFiles(path.join(backupPath, folder)) }
     } catch (error) {
-      deps.log.warn('Git sync: Could not save the ignored files of a left-out private folder; it stays:', error)
+      deps.log.warn('Git sync: Could not save the ignored files of a left-out private folder; it stays', { error: logErrorKind(error) })
       // What moved goes back where its place is free; the rest stays in the backup (its metadata lists it).
       for (const entry of moved.reverse()) {
         const kept = path.join(backupPath, folder, entry)
@@ -612,7 +613,7 @@ export async function removeExcludedClone(deps: SyncDeps, repoPath: string, dir:
   try {
     if (await unsynced() || (await ignoredInClone(git)).length > 0) return { removed: false, saved }
   } catch (error) {
-    deps.log.warn('Git sync: Could not check a left-out private folder again; it stays:', error)
+    deps.log.warn('Git sync: Could not check a left-out private folder again; it stays', { error: logErrorKind(error) })
     return { removed: false, saved, failure: failureOf(error) }
   }
   fs.rmSync(dir, { recursive: true, force: true })

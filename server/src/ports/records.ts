@@ -6,6 +6,9 @@
  * company, and every statement is limited to the handle's company.
  */
 
+import type { ResolvedWhoSubject } from '../../shared/core/who-subjects'
+import type { TypeDefinition } from '../../shared/core/record-types'
+import type { LedgerEventRow } from '../../shared/core/jobs'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
 
 /** A repository the index reads: the company repository, or one private folder's (by scope id). */
@@ -206,7 +209,8 @@ export interface RecordAudience {
   subjects: readonly RecordAudienceSubject[]
 }
 
-export interface RecordAudienceSubject {
+/** A subject of the "who" vocabulary (shared/core/who-subjects.ts) an audience chosen by a company holds. */
+export interface RecordAudienceSubject extends ResolvedWhoSubject {
   type: 'everyone' | 'department' | 'group' | 'user'
   /** '' for `everyone`. */
   id: string
@@ -288,6 +292,8 @@ export interface RecordRepository {
   /** How many live (not removed) records of each type this company has — counts only, for the operator's read-only tools (`cli/interface-usage.ts`). */
   typeCounts(): Array<{ type: string; count: number }>
   insertTypeVersion(row: RecordTypeRow): void
+  /** Keep a core definition as its version's row (source `core`); a number already taken is left as it is. */
+  keepCoreType(def: TypeDefinition, at: string): void
 
   find(id: string): RecordRow | null
   /** The live (not removed) record whose file is at `path`. */
@@ -346,6 +352,8 @@ export interface RecordRepository {
   /** What discovery knows of one calendar event (minutes.md): its record, a private mark, the back-off. */
   meetingEvent(eventKey: string): MeetingEventRow | null
   setMeetingEvent(eventKey: string, change: Partial<Omit<MeetingEventRow, 'eventKey'>>, at: string): void
+  /** Was the member put on the record's list by `by` (a member's id for 「招待する」, a service's for its own)? */
+  listedBy(id: string, userId: string, by: string): boolean
   /** Live records of `type` whose members-only list names the member. */
   listedRecordIds(userId: string, type: string): string[]
 
@@ -385,6 +393,17 @@ export interface RecordRepository {
    * (0 = no state yet). false = someone changed it first (nothing written).
    */
   writeState(row: RecordStateRow, expectedVersion: number): boolean
+  /**
+   * The first of the type's `unique` keys (shared/core/type-create.ts) these values would newly take from another live
+   * record (`recordId` null: a record being made; else its values now are what it already held). Asked in the write's
+   * transaction before `writeState`, which refuses the same by throwing (adapters/sqlite/record-unique-keys.ts).
+   */
+  uniqueClash(type: string, recordId: string | null, values: Readonly<Record<string, unknown>>): { key: string; fields: string[]; say: string; holder: string } | null
+  /**
+   * Every key of the types with `unique` made again from the live records' values (a new version of a type, or a start
+   * after an older server ran). In the caller's transaction; returns the combinations several records share.
+   */
+  rebuildUniqueKeys(types?: readonly string[]): Array<{ type: string; key: string; recordIds: string[] }>
 
   /** The record's ledger, oldest first. */
   ledger(recordId: string): LedgerEntry[]
@@ -443,4 +462,31 @@ export interface RecordRepository {
   problems(limit: number): RecordProblemRow[]
   /** Replace the problems of these paths in one repository (all of its problems when `paths` is null). */
   replaceProblems(repo: RecordRepoKey, paths: string[] | null, problems: RecordProblemRow[]): void
+}
+
+/**
+ * The ledger's rows by delivery number (records.md "Delivery order"), for another area that follows the ledger (a job's
+ * event scan). The one way such an area reads `record_ledger` / `record_ledger_seq`: the ledger's shape stays the records
+ * area's to change (tests/unit/layering.test.ts "areas: one way in").
+ */
+export interface RecordLedgerReader {
+  /** The company's newest delivery number given so far (0: none). */
+  seqNow(): number
+  /** One record's rows with a delivery number in (`afterSeq`, `upToSeq`], in delivery order, at most `limit` (with the record's type). */
+  eventsOf(recordId: string, afterSeq: number, upToSeq: number, limit: number): LedgerEventRow[]
+  /**
+   * The company's rows into `toState` (a real change: the state before differs) of records of `type`, with a delivery
+   * number in (`afterSeq`, `upToSeq`], in delivery order, at most `limit`.
+   */
+  eventsInto(type: string, toState: string, afterSeq: number, upToSeq: number, limit: number): LedgerEventRow[]
+  /**
+   * The delivery number of the record's first row into `state` (a real change), or of its first row when `state` is null:
+   * `{ seq }` (null when that row has none: written before delivery numbers), or null when there is no such row.
+   */
+  firstSeq(recordId: string, state: string | null): { seq: number | null } | null
+  /**
+   * Read only: the records of `type` with a row whose delivery number is in (`afterSeq`, `upToSeq`], each with its
+   * newest such number, in delivery order, at most `limit` rows read (a reader's 「前に見たときから変わった物」).
+   */
+  changedOfType(type: string, afterSeq: number, upToSeq: number, limit: number): Array<{ recordId: string; seq: number }>
 }

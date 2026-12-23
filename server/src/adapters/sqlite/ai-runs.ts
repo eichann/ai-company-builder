@@ -11,22 +11,34 @@
 import type Database from 'better-sqlite3'
 import type { AiRunEventRow, AiRunOperationRow, AiRunRepository, AiRunRow } from '../../ports/ai-runs'
 import type { RunSubjectKind } from '../../ports/run-subjects'
+import { aiRunShapeSql, parseAiRunPhase } from '../../../shared/core/ai-run-machine'
 
 const RUN_COLUMNS = `id, subject_kind, record_id, step, user_id, state, generation, device_id, conversation_id, claim_expires_at, failure_class, failure_code,
   retry_at, attempts, plugin_version, steps_version, procedure, created_at, updated_at, closed_at`
 type RunDbRow = {
-  id: string; subject_kind: string; record_id: string; step: string; user_id: string; state: AiRunRow['state']; generation: number; device_id: string | null
-  conversation_id: string | null; claim_expires_at: string | null; failure_class: AiRunRow['failureClass']; failure_code: string | null
+  id: string; subject_kind: string; record_id: string; step: string; user_id: string; state: string; generation: number; device_id: string | null
+  conversation_id: string | null; claim_expires_at: string | null; failure_class: string | null; failure_code: string | null
   retry_at: string | null; attempts: number; plugin_version: string | null; steps_version: string | null; procedure: string | null; created_at: string; updated_at: string
   closed_at: string | null
 }
-const toRun = (r: RunDbRow): AiRunRow => ({
-  // A kind this build does not know is passed on as stored: every record-only path asks `kind === 'record'`.
-  id: r.id, subject: { kind: r.subject_kind as RunSubjectKind, id: r.record_id }, step: r.step, userId: r.user_id, state: r.state, generation: r.generation, deviceId: r.device_id,
-  conversationId: r.conversation_id, claimExpiresAt: r.claim_expires_at, failureClass: r.failure_class, failureCode: r.failure_code,
-  retryAt: r.retry_at, attempts: r.attempts, pluginVersion: r.plugin_version, stepsVersion: r.steps_version, procedure: r.procedure, createdAt: r.created_at,
-  updatedAt: r.updated_at, closedAt: r.closed_at,
-})
+/**
+ * A stored run, or null when its state and columns disagree (`parseAiRunPhase`): the database refuses writing such a
+ * row (the shape triggers, db/schema/ai-runs.ts) and no code has written one, so this is a row from outside the app —
+ * read as missing rather than guessed into a state.
+ */
+const toRun = (r: RunDbRow): AiRunRow | null => {
+  const phase = parseAiRunPhase({ state: r.state, deviceId: r.device_id, claimExpiresAt: r.claim_expires_at, failureClass: r.failure_class, retryAt: r.retry_at, closedAt: r.closed_at })
+  if (!phase) return null
+  return {
+    // A kind this build does not know is passed on as stored: every record-only path asks `kind === 'record'`.
+    id: r.id, subject: { kind: r.subject_kind as RunSubjectKind, id: r.record_id }, step: r.step, userId: r.user_id, generation: r.generation,
+    conversationId: r.conversation_id, failureCode: r.failure_code, attempts: r.attempts, pluginVersion: r.plugin_version, stepsVersion: r.steps_version,
+    procedure: r.procedure, createdAt: r.created_at, updatedAt: r.updated_at, ...phase,
+  }
+}
+/** Only rows the reader reads, in SQL (a page's LIMIT counts these). */
+const READABLE = aiRunShapeSql('ai_runs')
+const toRuns = (rows: RunDbRow[]): AiRunRow[] => rows.map(toRun).filter((r): r is AiRunRow => r !== null)
 const runValues = (r: AiRunRow) => [r.subject.kind, r.subject.id, r.step, r.userId, r.state, r.generation, r.deviceId, r.conversationId, r.claimExpiresAt,
   r.failureClass, r.failureCode, r.retryAt, r.attempts, r.pluginVersion, r.stepsVersion, r.procedure, r.createdAt, r.updatedAt, r.closedAt]
 
@@ -60,23 +72,29 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
         .get(companyId, subject.kind, subject.id, step, nowIso) !== undefined
     },
     runsOf(subject) {
-      return (conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND subject_kind = ? AND record_id = ? ORDER BY created_at, id LIMIT 100`)
-        .all(companyId, subject.kind, subject.id) as RunDbRow[]).map(toRun)
+      return toRuns(conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND subject_kind = ? AND record_id = ? ORDER BY created_at, id LIMIT 100`)
+        .all(companyId, subject.kind, subject.id) as RunDbRow[])
     },
     openOf(userId) {
-      return (conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND user_id = ? AND closed_at IS NULL ORDER BY created_at DESC, id LIMIT 500`)
-        .all(companyId, userId) as RunDbRow[]).map(toRun)
+      return toRuns(conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND user_id = ? AND closed_at IS NULL ORDER BY created_at DESC, id LIMIT 500`)
+        .all(companyId, userId) as RunDbRow[])
     },
     openRecordRunsPage(userId, states, afterId, limit) {
-      return (conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND user_id = ? AND subject_kind = 'record' AND closed_at IS NULL
-          AND state IN (SELECT value FROM json_each(?)) AND id > ? ORDER BY id LIMIT ?`)
-        .all(companyId, userId, JSON.stringify(states), afterId ?? '', limit) as RunDbRow[]).map(toRun)
+      return toRuns(conn.prepare(`SELECT ${RUN_COLUMNS} FROM ai_runs WHERE company_id = ? AND user_id = ? AND subject_kind = 'record' AND closed_at IS NULL
+          AND state IN (SELECT value FROM json_each(?)) AND id > ? AND ${READABLE} ORDER BY id LIMIT ?`)
+        .all(companyId, userId, JSON.stringify(states), afterId ?? '', limit) as RunDbRow[])
     },
-    insert(row) {
+    insert(move) {
+      // Only a new run: a move from an existing one is an update.
+      if (move.before !== null) throw new Error('ai_runs: insert of a run that already exists')
+      const row = move.after
       conn.prepare(`INSERT INTO ai_runs (company_id, ${RUN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(companyId, row.id, ...runValues(row))
     },
-    update(row, expected) {
+    update(move) {
+      const row = move.after
+      const expected = move.before
+      if (expected === null) throw new Error('ai_runs: update of a new run')
       return conn.prepare(`UPDATE ai_runs SET subject_kind = ?, record_id = ?, step = ?, user_id = ?, state = ?, generation = ?, device_id = ?, conversation_id = ?,
           claim_expires_at = ?, failure_class = ?, failure_code = ?, retry_at = ?, attempts = ?, plugin_version = ?, steps_version = ?, procedure = ?, created_at = ?,
           updated_at = ?, closed_at = ?
@@ -98,7 +116,7 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
         .run(companyId, o.runId, o.key, o.fingerprint, o.kind, o.state, o.generation, o.refKind, o.refId, o.status, o.reconciledBy, o.createdAt, o.updatedAt)
         .changes === 1
     },
-    updateOperation(runId, key, from, change, at) {
+    updateOperation(runId, key, from, change, at, ofGeneration) {
       const sets: string[] = []
       const values: unknown[] = []
       for (const [name, value] of Object.entries(change)) {
@@ -108,11 +126,12 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
         values.push(value)
       }
       return conn.prepare(`UPDATE ai_run_operations SET ${[...sets, 'updated_at = ?'].join(', ')}
-        WHERE company_id = ? AND run_id = ? AND key = ? AND state IN (SELECT value FROM json_each(?))`)
-        .run(...values, at, companyId, runId, key, JSON.stringify(from)).changes === 1
+        WHERE company_id = ? AND run_id = ? AND key = ? AND state IN (SELECT value FROM json_each(?)) AND (? IS NULL OR generation = ?)`)
+        .run(...values, at, companyId, runId, key, JSON.stringify(from), ofGeneration ?? null, ofGeneration ?? null).changes === 1
     },
-    deleteOperation(runId, key, state) {
-      return conn.prepare('DELETE FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND key = ? AND state = ?').run(companyId, runId, key, state).changes === 1
+    deleteOperation(runId, key, state, ofGeneration) {
+      return conn.prepare('DELETE FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND key = ? AND state = ? AND generation = ?')
+        .run(companyId, runId, key, state, ofGeneration).changes === 1
     },
 
     appendEvent(e) {
@@ -124,6 +143,11 @@ export function sqliteAiRunRepository(conn: Database.Database, companyId: string
       const r = conn.prepare(`SELECT run_id, event, generation, state_after, code, at FROM ai_run_events WHERE company_id = ? AND run_id = ? ORDER BY seq DESC LIMIT 1`)
         .get(companyId, runId) as { run_id: string; event: AiRunEventRow['event']; generation: number; state_after: AiRunEventRow['stateAfter']; code: string | null; at: string } | undefined
       return r ? { runId: r.run_id, event: r.event, generation: r.generation, stateAfter: r.state_after, code: r.code, at: r.at } : null
+    },
+    recentEvents(runId, limit) {
+      const rows = conn.prepare(`SELECT run_id, event, generation, state_after, code, at FROM ai_run_events WHERE company_id = ? AND run_id = ? ORDER BY seq DESC LIMIT ?`)
+        .all(companyId, runId, limit) as Array<{ run_id: string; event: AiRunEventRow['event']; generation: number; state_after: AiRunEventRow['stateAfter']; code: string | null; at: string }>
+      return rows.map(r => ({ runId: r.run_id, event: r.event, generation: r.generation, stateAfter: r.state_after, code: r.code, at: r.at }))
     },
   }
 }

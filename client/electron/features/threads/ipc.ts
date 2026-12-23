@@ -6,12 +6,13 @@
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import { readThreadView, THREAD_OFFLINE_TEXT, type RecordThreadResult } from '../../../shared/threads'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { safeLog, type SafeLog, logAnswerCode } from '../../app-log'
 
 export interface ThreadsDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** Per request (default 30 s: the server reads Gmail or Slack before answering). */
   timeoutMs?: number
 }
@@ -20,7 +21,7 @@ const COMPANY = /^[A-Za-z0-9_-]{1,100}$/
 
 export function createThreadsApi(deps: ThreadsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   return {
     async get(companyId: unknown, recordId: unknown): Promise<RecordThreadResult> {
@@ -43,7 +44,7 @@ export function createThreadsApi(deps: ThreadsDeps) {
       if (thread) return { success: true, thread }
       const code = typeof json?.code === 'string' ? json.code : null
       if (res.status === 404) return { success: false, none: true }
-      log.warn(`[threads] answered ${res.status}${code ? ` ${code}` : ''}`)
+      log.warn('[threads] answered', { status: res.status, code: logAnswerCode(code) })
       return {
         success: false, none: false, offline: res.status >= 500,
         error: typeof json?.error === 'string' && res.status < 500 ? json.error : `サーバーでエラーが起きました（HTTP ${res.status}）。`,

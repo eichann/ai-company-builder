@@ -22,6 +22,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { NotificationRow } from '../ports/notifications'
 import { currentTypes } from './record-index'
 import type { SlackResult } from './slack-client'
+import { logCode, logId, safeLog, type SafeLog } from '../lib/error-log'
 
 /** At most this many DMs per batch of notices (one engine write or one clock run of a company). */
 export const NOTICE_DMS_PER_BATCH = 20
@@ -30,7 +31,7 @@ const TITLE_MAX = 120
 export interface SlackNoticesDeps {
   companyData: CompanyDataSource
   sendNoticeDm(companyId: string, userId: string, text: string): Promise<SlackResult>
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /** The DM's sentence: the turn and the title only. */
@@ -43,7 +44,7 @@ export function noticeDmText(title: string, delegate: boolean): string {
 const QUIET = new Set(['no-grant', 'feature-off', 'not-member', 'not-configured', 'off', 'operator-stopped', 'vault-off', 'no-bot'])
 
 export function createSlackNotices(deps: SlackNoticesDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   /** The notices (of one company) whose record now waits for their member: one per member and record. */
   function turnNotices(companyId: string, rows: NotificationRow[]): Array<{ userId: string; title: string; delegate: boolean }> {
@@ -80,16 +81,16 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
     try {
       todo = turnNotices(companyId, rows)
     } catch {
-      log.warn(`[slack] notice DMs could not be prepared company=${companyId}`)
+      log.warn('slack', 'notice DMs could not be prepared', { company: logId(companyId) })
       return 0
     }
     for (const n of todo) {
       try {
         const r = await deps.sendNoticeDm(companyId, n.userId, noticeDmText(n.title, n.delegate))
         if (r.ok) sent++
-        else if (!QUIET.has(r.reason)) log.warn(`[slack] notice DM not sent company=${companyId} reason=${r.reason}${r.slackError ? ` slack=${r.slackError}` : ''}`)
+        else if (!QUIET.has(r.reason)) log.warn('slack', 'notice DM not sent', { company: logId(companyId), reason: logCode(r.reason), slack: r.slackError ? logCode(r.slackError) : null })
       } catch {
-        log.warn(`[slack] notice DM failed company=${companyId}`)
+        log.warn('slack', 'notice DM failed', { company: logId(companyId) })
       }
     }
     return sent

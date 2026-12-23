@@ -1,6 +1,6 @@
 /**
- * One flow, one card (inbox.md "One flow, one card", owner decision 2026-12-16): services/inbox.ts and the contact's view
- * (services/contact-threads.ts) over the real SQLite handle and the service writer; the rule itself is
+ * One flow, one card (inbox.md "One flow, one card", owner decision 2026-12-16): services/mail/inbox.ts and the contact's view
+ * (services/mail/contact-threads.ts) over the real SQLite handle and the service writer; the rule itself is
  * shared/core/thread-tidy.ts (tested at the end).
  *
  * Guards:
@@ -21,8 +21,8 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, createServiceRecordWriter, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
-import { createInboxService, NOT_TIDIED, type InboxService } from '../../src/services/inbox'
-import { createContactThreads, type ContactThreads } from '../../src/services/contact-threads'
+import { createInboxService, NOT_TIDIED, type InboxService } from '../../src/services/mail/inbox'
+import { createContactThreads, type ContactThreads } from '../../src/services/mail/contact-threads'
 import { slackSignalMessage } from '../../src/composition/inbox'
 import type { Member } from '../../src/services/access'
 import { defaultTaskSettings } from '../../../shared/core/task-settings'

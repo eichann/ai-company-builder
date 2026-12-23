@@ -7,12 +7,15 @@
  * which tests point at a temporary DATA_DIR. Repositories prepare their
  * statements per call, so building them before initDatabase() is safe.
  */
+import { randomBytes, randomInt } from 'crypto'
 import type Database from 'better-sqlite3'
 import { db } from './db'
 import { sqliteCompanyRepository } from './adapters/sqlite/companies'
 import { sqliteMembershipRepository } from './adapters/sqlite/memberships'
 import { sqliteInvitationTokens } from './adapters/sqlite/invitations'
 import { sqliteHoldingTicketLookup } from './adapters/sqlite/holding'
+import { sqliteComputeConfirmations } from './adapters/sqlite/compute-confirmations'
+import { quickJsSandbox } from './adapters/compute-sandbox'
 import { diskHoldingBlobStore } from './adapters/holding-blobs'
 import { sqliteCompanyData } from './adapters/sqlite/company-data'
 import { sqliteClientActivityRepository } from './adapters/sqlite/client-activity'
@@ -20,6 +23,7 @@ import { sqlitePushRejectionRepository } from './adapters/sqlite/push-rejections
 import { sqliteAgentEventRepository, sqliteAgentEventSettingsRepository } from './adapters/sqlite/agent-events'
 import { sqliteAgentSandboxRepository } from './adapters/sqlite/agent-sandbox'
 import { sqliteAgentBrowserRepository } from './adapters/sqlite/agent-browser'
+import { sqliteBrowserBlockedHostRepository } from './adapters/sqlite/browser-blocked-hosts'
 import { sqliteBrowserExecutionLookup } from './adapters/sqlite/browser-plans'
 import { sqliteBrowserLineExecutionLookup } from './adapters/sqlite/browser-lines'
 import { fileBrowserConnectorCatalog, fileBrowserOpenedList } from './adapters/browser-connector-catalog'
@@ -29,8 +33,18 @@ import { sqliteTransactions } from './adapters/sqlite/transactions'
 import { sqliteRecordContentEraser } from './adapters/sqlite/record-contents'
 import { betterAuthAccountDirectory, betterAuthAccountIdByEmail } from './adapters/accounts'
 import { localRepoStore } from './adapters/git-repo-store'
-import { companyFileViews } from './adapters/company-files'
-import { gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
+import { companyFileViews, runnerCompanyFiles } from './adapters/company-files'
+import { gitBlobAt, gitRecordFileSource, gitRecordFileWriter } from './adapters/record-files'
+import { sqliteCloudDeliveries } from './adapters/sqlite/cloud-deliveries'
+import { sqliteJobRunSteps } from './adapters/sqlite/job-run-steps'
+import { sqliteMemberRunners } from './adapters/sqlite/member-runners'
+import { newRunnerNumber } from './lib/cloud-runner-number'
+import { httpCloudRunner } from './adapters/cloud-runner-http'
+import { createCloudRunnerConnection } from './services/jobs/cloud-runner-connection'
+import type { CloudRunnerStarter } from './ports/cloud-runner'
+import { createCloudDispatch, nightAfterQuota } from './services/jobs/cloud-dispatch'
+import { createCloudRuns } from './services/jobs/cloud-runs'
+import { companyCloudLimits, createCloudHandover } from './services/jobs/cloud-handover'
 import { processCompanyLock, randomIds, sha256TokenDigest, systemClock, systemMonotonicClock } from './adapters/system'
 import { loadKekFile } from './adapters/kek-file'
 import { localSecretCipher } from './adapters/local-secret-cipher'
@@ -39,8 +53,9 @@ import { practiceUpstream } from './adapters/upstream-practice'
 import { timedUpstream } from './adapters/upstream-timed'
 import { timeSqliteCalls } from './adapters/sqlite/timing'
 import { requestOperations } from './lib/request-log'
+import { createTextSealer } from './adapters/sealed-text'
 import { diskPluginShelf } from './adapters/plugin-shelf'
-import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams } from './lib/config'
+import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams, cloudRunnerKey, cloudRunnerSetup } from './lib/config'
 import { statfsDiskSpace } from './adapters/disk-space'
 import { createPushLimits } from './services/push-limits'
 import type { BrokerCipherState } from './ports/key-broker'
@@ -78,7 +93,7 @@ import { createTaskSettingsService } from './services/task-settings'
 import { createFeatureService } from './services/features'
 import { noticeTurnedOff } from '../shared/core/features'
 import { replyTarget } from '../shared/core/task-settings'
-import { resolveAccess } from '../shared/core/permissions'
+import { FULL_ACCESS_ROLES, resolveAccess } from '../shared/core/permissions'
 import { createWorkSwitches } from './services/work-switches'
 import { createRecordSwitches } from './services/record-switches'
 import { createRecordUse } from './services/record-use'
@@ -92,7 +107,7 @@ import { createAbsenceService } from './services/absences'
 import { createAgentStopService } from './services/agent-stops'
 import { createAgentPolicyService } from './services/agent-policy'
 import { createSecondOpinionSettingService } from './services/second-opinion-setting'
-import { createMailVisibilityService } from './services/mail-visibility'
+import { createMailVisibilityService } from './services/mail'
 import { createPushChannel } from './services/push-channel'
 import { brokerVaultOver } from './composition/broker-vault'
 import { createKeyBrokerService } from './services/key-broker'
@@ -102,6 +117,10 @@ import { createBrokerRelay } from './services/broker-relay'
 import { createBrokerKeyCheck, type BrokerKeyCheckService } from './services/broker-key-check'
 import { createRecordIndexer } from './services/record-index'
 import { createRecordService } from './services/records'
+import { createTypeRetirement, recordedMigrationRuns } from './services/type-retirement'
+import { closedTypeGatedCompanyData } from './services/closed-type-gate'
+import type { TypeRetirementReason } from '../shared/core/type-retirement'
+import type { TypeMigrationRunShape } from '../shared/core/type-retirement'
 import { createBundleKinds } from './services/bundle-kinds'
 import { createAffiliationService } from './services/affiliation'
 import { createRecordFind } from './services/record-find'
@@ -127,21 +146,27 @@ import { createReaderChangeGate } from './lib/reader-change-gate'
 import { createRestorePause } from './services/restore-pause'
 import { createSecurityAlertService } from './services/security-alerts'
 import { createTaskAcceptance } from './services/task-acceptance'
-import { logError } from './lib/error-log'
+import { logCode, logError, logId, logWarn, safeLog } from './lib/error-log'
+import { reportUniqueOverlaps } from './lib/unique-key-overlaps'
+import { sqliteWorks } from './adapters/sqlite/works'
+import { WORK_CLOUD_RUN_STEP } from '../shared/core/ai-runs'
+import { createWorkService } from './services/works'
 import { createRecordAiTokenService } from './services/record-ai-tokens'
-import { createPluginShelf } from './services/plugin-shelf'
+import { createPluginMoneyBatches } from './services/plugins'
+import { createPluginShelf } from './services/plugins'
 import { createPluginService } from './services/plugins'
-import { createPluginCalls } from './services/plugin-calls'
+import { createPluginCalls } from './services/plugins'
 import { createOutsideWorks } from './services/outside-works'
 import { createOutsidePolls } from './services/outside-polls'
 import { createOutsideWorkCounts } from './services/outside-work-counts'
-import { createPluginConnector } from './services/plugin-connector'
+import { createPluginConnector } from './services/plugins'
 import { hubspotWire } from './adapters/crm-hubspot'
-import { createPluginAudienceService } from './services/plugin-audience'
-import { createPluginUse, createPluginUsersService } from './services/plugin-users'
-import { createPluginImportService } from './services/plugin-import'
-import { createPluginOperationService } from './services/plugin-operations'
-import { createPluginMappingCheckService } from './services/plugin-mapping-check'
+import { createPluginAudienceService } from './services/plugins'
+import { createPluginUse, createPluginUsersService } from './services/plugins'
+import { createPluginImportService } from './services/plugins'
+import { createPluginOperationService } from './services/plugins'
+import { createSheetCopyReach, createSheetCopyService } from './services/sheet-copies'
+import { createPluginMappingCheckService } from './services/plugins'
 import { createExternalRecordWriter, createServiceRecordWriter } from './services/record-engine'
 import { createMeetingOutputService } from './services/meeting-outputs'
 import { createMinutesReview } from './services/minutes-review'
@@ -151,10 +176,11 @@ import { BUILTIN_CONNECTORS } from '../shared/core/builtin-connectors'
 import { createFixedPayloads } from './services/fixed-payloads'
 import { googleRelayOffered } from './services/google-relay'
 import { createApprovalService } from './services/approvals'
+import { createApprovalBatches } from './services/approval-batches'
 import { concernedReadingOf, createApprovalAccess } from './services/approval-access'
 import { createSourceSlots } from './services/source-slots'
 
-import { builtinBrokerService, relayCredentialValue } from '../shared/core/key-broker'
+import { builtinBrokerService } from '../shared/core/key-broker'
 import { GOOGLE_SCOPE, googleFeaturesOf } from '../shared/core/google'
 import { googleCalendarWritable } from './services/google-calendar'
 import { replyAsIncoming, wireConnectorsLane, wireCoreConnectors } from './composition/connectors'
@@ -218,9 +244,30 @@ export interface ServiceOptions {
   browserConnectors?: BrowserConnectorCatalog
   /** The opened list of maps and lines (default: shared/browser-connectors/opened.json). */
   browserOpened?: BrowserOpenedListSource
+  /**
+   * A company's type migration runs (records.md "Retired types"; default: the run table, `record_migration_runs`).
+   * Tests: runs that retire a type without a run row.
+   */
+  typeMigrationRuns?: (companyId: string) => readonly TypeMigrationRunShape[]
+  /**
+   * Starting a member's own cloud runner (クラウド実行 Level 1, ports/cloud-runner.ts). Absent / null: cloud runs are not set
+   * up on this server, and the dispatch reserves nothing (the Cloudflare adapter comes with the runner).
+   */
+  cloudRunnerStarter?: CloudRunnerStarter | null
 }
 
-export function createServices(conn: Database.Database, brokerCipher: BrokerCipherState = brokerCipherFromEnv(), options: ServiceOptions = {}) {
+export function createServices(conn: Database.Database, brokerCipher: BrokerCipherState = brokerCipherFromEnv(), givenOptions: ServiceOptions = {}) {
+  // The member runners' Worker (クラウド実行): from the environment unless a caller (a test) gave its own starter. Not set up
+  // (no URL, key or runner key): no starter, and the dispatch reserves nothing.
+  const runnerSetup = givenOptions.cloudRunnerStarter === undefined ? cloudRunnerSetup() : null
+  const memberRunners = sqliteMemberRunners(conn)
+  const runnerHttp = runnerSetup ? httpCloudRunner(runnerSetup, {
+    of: (companyId, userId) => memberRunners.numberOf(companyId, userId),
+    make: (companyId, userId) => memberRunners.numberFor(companyId, userId, newRunnerNumber(), new Date().toISOString()),
+  }) : null
+  /** The member has a runner (it may still not be connected); false: never connected, or disconnected. A given starter keeps its own. */
+  const hasRunner = (companyId: string, userId: string) => runnerHttp === null || memberRunners.numberOf(companyId, userId) !== null
+  const options: ServiceOptions = { ...givenOptions, cloudRunnerStarter: givenOptions.cloudRunnerStarter !== undefined ? givenOptions.cloudRunnerStarter : runnerHttp }
   // Every storage step that can take a private folder away from someone runs inside
   // holdingTickets.track, or throws (lib/reader-change-gate.ts, private-folders.md "Access removed").
   const readerChanges = createReaderChangeGate()
@@ -238,9 +285,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     brokerKeys: sqliteKeyBrokerRepository(conn),
     brokerTokens: sqliteBrokerTokenRepository(conn),
   }
+  // The closed-type gate (services/closed-type-gate.ts): every content write of a record of a type a migration keeps
+  // 「見るだけ」 is refused by the repository itself. Its answers are set once the retirement is built (below); no
+  // record is written before that.
+  const closedTypes: { reasonOf: (companyId: string, type: string) => TypeRetirementReason | null; list: (companyId: string) => readonly string[] } = {
+    reasonOf: () => null, list: () => [],
+  }
   const shared = {
     // Company handles (ports/company-data.ts): services only; routes never get one.
-    companyData: sqliteCompanyData(conn, { readerChanges }),
+    companyData: closedTypeGatedCompanyData(sqliteCompanyData(conn, { readerChanges }), (c, t) => closedTypes.reasonOf(c, t), c => closedTypes.list(c)),
     accounts: betterAuthAccountDirectory(),
     transactions: sqliteTransactions(conn),
     clock: systemClock,
@@ -249,7 +302,29 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const repoStore = localRepoStore()
   // Holding tickets: whoever stops reading a private folder may hand over what they never sent (private-folders.md "Access removed").
   const holdingTickets = createHoldingTicketService({ ...repos, ...shared, readerChanges })
-  const trackReaderChange = holdingTickets.track
+  // Who reads what changed (a folder's rules, a role, a membership): the rows of records that no longer go to everyone
+  // are emptied from the company spreadsheets right after (services/sheet-copies.ts `sweep`, reached once built below;
+  // one sweep per company at a time, one more when a change came during it). The server clock sweeps too.
+  let sweepSheets: ((companyId: string) => Promise<number>) | null = null
+  const sweeping = new Map<string, 'running' | 'again'>()
+  const sweepSheetsSoon = (companyId: string) => {
+    if (!sweepSheets) return
+    if (sweeping.has(companyId)) { sweeping.set(companyId, 'again'); return }
+    sweeping.set(companyId, 'running')
+    const run = (): void => {
+      void sweepSheets!(companyId).catch(err => logWarn('sheet-copy', 'a sweep failed', { company: logId(companyId), error: logCode(err instanceof Error ? err.name : 'error') }))
+        .finally(() => {
+          if (sweeping.get(companyId) === 'again') { sweeping.set(companyId, 'running'); run() } else sweeping.delete(companyId)
+        })
+    }
+    // After the change is committed (the tracked write may sit inside an outer transaction).
+    setImmediate(run)
+  }
+  const trackReaderChange: typeof holdingTickets.track = (companyId, cause, write) => {
+    const r = holdingTickets.track(companyId, cause, write)
+    sweepSheetsSoon(companyId)
+    return r
+  }
   // With a ticket, what their PC never sent is handed over here (private-folders.md "Holding: the member's upload").
   const holdingBlobs = diskHoldingBlobStore(HOLDING_DIR)
   const privateHolding = createPrivateHoldingService({
@@ -314,6 +389,14 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...repos, ...shared,
     // A site removed or lowered to 見るだけ clears its 変えてよい rows (agent-browser.md "Who may use a site"); built below.
     writeNoLongerAllowed: (companyId, hosts) => browserSiteGrants.writeNoLongerAllowed(companyId, hosts),
+    // 「外部の読み込み先」 the members' windows refused (services/browser-blocked-hosts.ts): an owner / admin adds each one to
+    // the domain's 「詳しい設定」 through its own save, or keeps it out. Reported only by a member who may use the domain
+    // now, at least 見るだけ (site grants: built below, asked only after construction).
+    blockedHosts: {
+      repo: sqliteBrowserBlockedHostRepository(conn), companyData: shared.companyData,
+      mayUse: (member, site) => browserSiteGrants.allows(member, site, 'read'),
+      noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+    },
   })
   const agentStops = createAgentStopService({
     ...repos, ...shared,
@@ -330,7 +413,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // 「ブラウザ操作」 plans (agent-browser.md "Plans, executions, permits and locks"): the approved
   // combinations from shared/browser-connectors/approved.json; the member's setting and stops now.
   // The PCs used for 「ブラウザ操作」 (agent-browser.md "This PC's registration"): the first check of both paths' gates.
-  const browserDevices = createBrowserDeviceService({ ...shared, tokenDigest: sha256TokenDigest })
+  const browserDevices = createBrowserDeviceService({
+    ...shared, tokenDigest: sha256TokenDigest, memberships: repos.memberships,
+    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+  })
   // Who may use which registered site, and how (agent-browser.md "Who may use a site"): both paths' gates ask it.
   const browserSiteGrants = createBrowserSiteGrants({
     ...shared, memberships: repos.memberships, browserPolicy: member => agentBrowser.policyFor(member),
@@ -355,6 +441,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
   })
+  const browserBlockedHosts = agentBrowser.blockedHosts
   // Writes within frames (agent-browser.md "Writes within frames"): the frames from an approved Skill or the card's plan.
   const browserFrames = createBrowserFrameService({
     ...shared, monotonic: systemMonotonicClock, tokenDigest: sha256TokenDigest, skills: browserSkills, devices: browserDevices.gate, siteGrants: browserSiteGrants,
@@ -363,6 +450,16 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     operatorRunOn: (companyId, host) => browserRuns.runningOn(companyId, host),
     // A Skill run whose one work run is over lets the domain go at once (agent-browser.md "Letting a domain go").
     workRunOver: (companyId, frameRunId) => browserRuns.workRunOver(companyId, frameRunId),
+    // 「管理者に頼む」 from the 準備の1枚 (UX check 12-23): an inbox notice to owners and admins.
+    asks: {
+      memberships: repos.memberships,
+      nameOf: (companyId, userId) => {
+        if (!access.memberOf(companyId, userId)) return null
+        const a = shared.accounts.byIds([userId]).get(userId)
+        return a ? (a.name ?? a.email) : null
+      },
+      noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+    },
   })
   const browserPlans = createBrowserPlanService({
     ...shared, memberships: repos.memberships, tokenDigest: sha256TokenDigest, monotonic: systemMonotonicClock,
@@ -399,7 +496,18 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const recordFiles = gitRecordFileSource()
   // A business plugin's 見られる人 (plugins.md "Who sees its records"; built below, called only after construction).
   const typeAudience = (companyId: string, type: string) => pluginAudiences.typeAudience(companyId, type)
-  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has, typeAudience })
+  // Retired types (records.md "Retired types"): a migration keeps its old type 「見るだけ」 from 切替中 on, its new
+  // types until it is done (and again after a rollback). The one answer is `typeRetirement.reasonOf`; `typeOff` folds
+  // it in, so every writer, list and notice that asks whether a type is 「見るだけ」 covers it too. The runs are the run
+  // table's, read on every ask: the operator's command (cli/type-migration.ts) writes them from its own process.
+  const typeRetirement = createTypeRetirement({ runsOf: options.typeMigrationRuns ?? recordedMigrationRuns(shared.companyData) })
+  const retirementOf = (companyId: string, type: string) => typeRetirement.reasonOf(companyId, type)
+  closedTypes.reasonOf = retirementOf
+  closedTypes.list = companyId => Object.keys(typeRetirement.retirements(companyId))
+  // A retired type's name takes no new definition, the company's file or a plugin's (records.md "Retired names are
+  // never used again"): the index reports `retired_type`, a plugin version naming it is a conflict.
+  const typeRetired = (companyId: string, type: string) => retirementOf(companyId, type) === 'retired'
+  const recordIndexer = createRecordIndexer({ ...shared, recordFiles, hasCompanyFolder: companyFolders.has, typeAudience, retiredType: typeRetired })
 
   const access = createAccessPolicy(repos.memberships)
   // The state engine (4-3): the only writer of record_state / record_ledger.
@@ -416,7 +524,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared,
     changed: readAgain,
   })
-  const typeOff = (companyId: string, type: string) => features.typeOff(companyId, type)
+  const typeOff = (companyId: string, type: string) => retirementOf(companyId, type) !== null || features.typeOff(companyId, type)
   const featureOn = (feature: 'meetings' | 'inbox' | 'decisions' | 'projects') => (companyId: string) => features.isOn(companyId, feature)
   // 受信を読む follows the inbox feature too: off, it is off for everyone (as the company's own switch),
   // without changing what the company chose for it.
@@ -493,21 +601,26 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     emailOf: userId => shared.accounts.byIds([userId]).get(userId)?.email ?? null,
   })
   const peopleNames = createPeopleNames({ memberships: repos.memberships, accounts: shared.accounts })
-  // The Skill shelf and 定期の仕事 (jobs.md; composition/jobs.ts): definitions and approval (PR 3a);
+  // The Skill shelf and 自動の仕事 (jobs.md; composition/jobs.ts): definitions and approval (PR 3a);
   // occurrences and the server's operation below (PR 3b).
+  // 「任せた仕事」 (shared/core/works.ts): the one record a task cut out of a consultation lives in; the member's session only.
+  // The cloud is not offered to works until the dispatch's contract is wired (a work then runs on the PC only). Built below
+  // the folders' check it shares with job proposals.
+  // The existing folders a member's choice may name (job proposals, 任せた仕事's inputs).
+  // Without the shared folder only a department or a place set up inside one (what the listing offers) exists — never any
+  // text below a department (`folderExists` answers that, for permission rules): its parent's listing names it.
+  const placeExists = async (companyId: string, path: string) => {
+    if (companyFolders.has(companyId)) return permissionEditor.folderExists(companyId, path, permissionEditor.privatePlaceOf(companyId, path))
+    const cut = path.lastIndexOf('/')
+    const names = await permissionEditor.subfolders(companyId, cut < 0 ? '' : path.slice(0, cut))
+    return names !== null && names.includes(path.slice(cut + 1))
+  }
   const { skillShelf, jobs, jobProposals } = wireJobs({
     repos, shared, hasCompanyFolder: companyFolders.has, permissionViews, push, taskSettings,
     // A shelf Skill's `browser.yaml` changed: who published decides whether it counts as approved (bound late: built above).
     shelfChanged: (member, item, versions) => browserSkills.shelfChanged(member, item, versions),
     // Member proposals (jobs.md "Member proposals"): the existing folders a candidate may name.
-    // Without the shared folder only a department or a place set up inside one (what the listing offers) exists — never any
-    // text below a department (`folderExists` answers that, for permission rules): its parent's listing names it.
-    placeExists: async (companyId, path) => {
-      if (companyFolders.has(companyId)) return permissionEditor.folderExists(companyId, path, permissionEditor.privatePlaceOf(companyId, path))
-      const cut = path.lastIndexOf('/')
-      const names = await permissionEditor.subfolders(companyId, cut < 0 ? '' : path.slice(0, cut))
-      return names !== null && names.includes(path.slice(cut + 1))
-    },
+    placeExists,
     placeFolders: (companyId, path) => permissionEditor.subfolders(companyId, path),
     // A pause / the company's stop holds the occurrences (jobs.md "Held"); bound late: built below.
     occurrenceHolds: {
@@ -520,13 +633,51 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     occurrenceRetry: (member, occ) => jobRetry.viewFor(member, occ),
     // Event-triggered jobs (jobs.md): the states a business plugin runs as 「AI の番」 (never a trigger's); built below.
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
+    // 「自動の仕事」's 準備の答え (PR 4): the business plugins' triggered steps; bound late (built below).
+    automationSteps: companyId => pluginsLane.pluginSteps.stepJobs.automationSteps(companyId),
+    // …and the AI's emergency stop of the person each job runs as (the run's claim asks the same: ai-runs.ts).
+    aiStops: member => agentStops.policyFor(member),
+  })
+  const works = createWorkService({
+    ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
+    // The hand-over to the cloud (ports/works.ts), through the cloud dispatch (services/jobs/cloud-dispatch.ts `offerWork`):
+    // only where cloud runs are set up. The member's own connection is the runner's to know (`connectedNow`; its start answers
+    // `NOT_CONNECTED`); ACB knows who has no runner at all (`hasRunner`). Bound late: the dispatch is built below.
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    // A finished work's 「確かめる」 for its checker: the records' service writer (built below), while their やること are made by themselves.
+    checkTasks: {
+      writer: { create: (c, input) => serviceRecords.create(c, input), transition: (c, input) => serviceRecords.transition(c, input) },
+      madeFor: (c, u) => recordRuns(c, u, 'tasks'),
+    },
+    // ［続けて頼む］ (クラウド実行 付録F) only once the operator turns it on: after the deployed runner is one that carries a
+    // conversation on, and after the app is out whose ［つながりを切る］ says a follow-up is not carried on afterwards.
+    // Once on, never back to a server older than it: that one would do a follow-up's work's first request again.
+    followUps: process.env.CLOUD_RUNNER_FOLLOW_UPS === 'on',
+    // A stopped work's run ends with it (the run core, built below).
+    endRun: (companyId, workId, code) => aiRuns.endOf(companyId, { kind: 'work', id: workId }, WORK_CLOUD_RUN_STEP, code),
+    // Works go to the cloud only when the operator turns them on (`CLOUD_RUNNER_WORKS=on`): a deliberate switch, after the
+    // deployed runner is one that runs them (its folders read through the runner route, its result kept on the work).
+    handoff: options.cloudRunnerStarter && (givenOptions.cloudRunnerStarter !== undefined || process.env.CLOUD_RUNNER_WORKS === 'on') ? {
+      connected: hasRunner,
+      // Asked of the runner before a hand-over (bound late: built below); not answered or not set up: not known.
+      connectedNow: async (companyId, userId) => {
+        const member = access.memberOf(companyId, userId)
+        const r = member ? await cloudRunnerConnection.status(member) : null
+        return r?.ok && r.value.setUp ? r.value.connected : null
+      },
+      conversationKept: async (companyId, userId, workId, id) => await options.cloudRunnerStarter?.conversationKept?.(companyId, userId, workId, id) ?? null,
+      offer: offer => cloudDispatch.offerWork(offer),
+    } : null,
   })
   const notifications = createNotificationService({
     ...shared,
     concerned,
     jobNoticeOf: (member, jobId) => jobs.noticeJob(member, jobId),
-    // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a site's shape.
-    browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey) : browserLines.noticeText(member, dedupeKey)),
+    // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a refused 「外部の読み込み先」, a PC or a
+    // site's shape.
+    browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
+      // Each answers only its own key's shape (null otherwise), so the next one is asked.
+      : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserFrames.askNoticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
     jobChainStoppedOf: (member, jobId, at) => jobs.chainStopNotice(member, jobId, at),
     jobDayLimitOf: (member, jobId) => jobs.dayLimitNotice(member, jobId),
@@ -548,21 +699,29 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 大事な知らせを Slack の DM で (lane A, composition/connectors.ts): called after construction only.
     outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
     // A feature turned off writes none of its notices, nor any about its 「見るだけ」 records.
-    noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType),
+    noticeOff: (companyId, kind, recordType) => noticeTurnedOff(features.of(companyId), kind, recordType) || (recordType !== null && retirementOf(companyId, recordType) !== null),
+    // A nudge about such a record is refused in the migration's words (not the feature's).
+    typeRetirement: retirementOf,
     // Nor what its recipient turned off for themselves (「使う記録」, tasks.md).
     hiddenFrom: createRecordSwitchNotices({ companyData: shared.companyData, hiddenKinds: recordSwitches.hiddenKinds }),
     // A restore's notice names the company's connectors (outside-words.ts); bound late: built below.
     connectorNamesOf: companyId => plugins.connectorNames(companyId),
+    // 「AI が変えました」 says where the AI wrote (outside-words.ts); bound late too.
+    outsideLabelOf: (companyId, pluginId) => plugins.outsideLabel(companyId, pluginId),
     // A refused push's notice says the limits in force (push-check.md "Limits on receiving").
     pushLimits: () => pushLimits(),
   })
   /** The engine's notify: the notices of the people an entry concerns (the push signal is `recordChanged`'s). */
   const notifyRecords = (companyId: string, userIds: string[], change?: RecordChange) => {
     if (!change) return
-    try { notifications.recordChange(companyId, userIds, change) } catch (err) { logError('notifications', 'Writing notices failed', err, { company: companyId }) }
+    try { notifications.recordChange(companyId, userIds, change) } catch (err) { logError('notifications', 'Writing notices failed', err, { company: logId(companyId) }) }
   }
   // The `records` push signal: every connected member who reads the changed record now (records.md, notifications.md).
   const recordChanged = createRecordSignal({ ...shared, concerned, memberships: repos.memberships, push })
+  // After a ledger entry: a copy into a company spreadsheet as the entry's actor (services/sheet-copies.ts `follow`),
+  // reached once that service is built below (called only after construction).
+  let followSheets: ((companyId: string, entry: RecordChange['entry']) => void) | null = null
+  const recordWritten = (companyId: string, change: RecordChange) => followSheets?.(companyId, change.entry)
   // Acceptance (引き受け, records.md "Acceptance"): the company's setting decides when a request waits.
   const taskAcceptance = createTaskAcceptance({ ...shared, settingsOf: companyId => taskSettings.settingsOf(companyId) })
   // Which app builds members run (built here: the record engine's 全社 gate asks it; records.md "全社 is a choice").
@@ -571,6 +730,12 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared,
     concerned,
     files: gitRecordFileWriter(),
+    // The OK of 「見てもらう」 against the versions handed over (record-engine/reviewed-files.ts): git for company files, the
+    // approver's own Google permission for Drive files (the Google connector, built below; called after construction only).
+    handedFiles: {
+      blobAt: gitBlobAt,
+      driveNow: (member, fileId) => googleDrive.versionNow(member, fileId),
+    },
     // Is a folder in the company folder? (audit B-M1: a missing one answers like a private one.)
     // Without the shared folder (services/company-folder.ts) the places are the departments (and below them).
     folderExists: async (companyId, path) => {
@@ -583,6 +748,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     notify: notifyRecords,
     recordChanged,
+    recordWritten,
     actsFor,
     autoAccepts: taskAcceptance.autoAccepts,
     // A meeting output's item key → its id: what one reading made is made once (minutes.md).
@@ -593,6 +759,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       inboxLane.replySchedules?.afterAct(companyId, change)
       // A meeting just read: its 「議事録を確認する」 for the assignee (minutes.md "The review task"; built below).
       minutesReview.afterAct(companyId, change)
+      // The checker finished the 「確かめる」 of a 任せた仕事: the work is done.
+      works.checkActed(companyId, change)
     },
     // 会議から AI が作るやること: 案として出す / 自動で作る (records.md "Task version 11").
     proposesFromMeeting: companyId => taskSettings.settingsOf(companyId).meetingTasks === 'propose',
@@ -607,6 +775,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return replyTarget(receivedAt, s.reply, s.companyHolidays.map(h => h.date)).date
     },
     featureOff: typeOff,
+    typeRetirement: retirementOf,
     ownAiMakes,
     typeAudience,
     // 「AI に完了を頼めるようにする」: the member's own switch (records.md "The AI at the member's request").
@@ -627,6 +796,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     notify: notifyRecords,
     recordChanged,
+    recordWritten,
   })
   const minutesReview = createMinutesReview({ companyData: shared.companyData, writer: serviceRecords, tokenDigest: sha256TokenDigest, runsFor: (c, u) => meetingsRunFor(c, u) && recordRuns(c, u, 'tasks'),
   })
@@ -644,10 +814,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Connector plugins (milestone 3): the shelf is shared and read only; installs are behind the company handle.
   const pluginShelf = createPluginShelf(diskPluginShelf(options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR))
+  // The operator's stop list kept fresh for the synchronous checks (`stoppedNow`; unwatched, they fail closed once it ages).
+  pluginShelf.watchStops()
   const pluginUse = createPluginUse({ companyData: shared.companyData, shelf: pluginShelf })
   const plugins = createPluginService({
     ...shared,
     shelf: pluginShelf,
+    retiredType: typeRetired,
     usesPlugin: (member, pluginId) => pluginUse.uses(member, pluginId),
     companyKey: (companyId, keyId) => {
       const row = repos.brokerKeys.find(companyId, keyId)
@@ -656,6 +829,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     relayReadOnly: (member, service) => { keyBroker.setReadOnly(member, service, { readOnly: true }) },
+    shapeReads: {
+      members: companyId => repos.memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role })),
+      featuresOf: companyId => features.of(companyId),
+      randomInt: max => randomInt(max),
+    },
     // A business plugin starting turns the records feature on (bound to `records`, made below).
     recordsOn: member => {
       const now = records.settings(member)
@@ -670,19 +848,21 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     reveal: (companyId, keyId) => brokerVault.reveal(companyId, keyId),
     credential: (companyId, service) => {
       const builtin = builtinBrokerService(service)
-      if (builtin) return { header: builtin.credential, value: key => builtin.credential === 'authorization' ? `Bearer ${key}` : key }
+      if (builtin) return { header: builtin.credential, format: builtin.credential === 'authorization' ? 'Bearer {key}' : '{key}' }
       const relay = keyBroker.relayService(companyId, service)
-      return relay ? { header: relay.header, value: key => relayCredentialValue(relay.format, key) } : null
+      return relay ? { header: relay.header, format: relay.format } : null
     },
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     nowMs: () => shared.clock.nowMs(),
   })
   const externalRecords = createExternalRecordWriter({
     ...shared,
+    typeRetirement: retirementOf,
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     notify: notifyRecords,
     recordChanged,
+    recordWritten,
   })
   // How an object connector's outside system speaks (ports/connector-wire.ts): the one shape today. A second
   // shape would be chosen per declaration here, never by a service.
@@ -690,7 +870,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const pluginAudiences = createPluginAudienceService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain, concerned })
   const pluginUsers = createPluginUsersService({ ...shared, memberships: repos.memberships, plugins, changed: readAgain })
   const pluginImport = createPluginImportService({
-    ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire,
+    ...shared, plugins, connector: pluginConnector, writer: externalRecords, wire: connectorWire, retiredType: typeRetired,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
   })
 
@@ -698,7 +878,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, plugins, connector: pluginConnector, writer: externalRecords, importer: pluginImport, wire: connectorWire,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     managedFolders: (companyId, userId) => permissionViews.managedFolders(companyId, userId),
-    aiStopped: companyId => agentStops.companyStopped(companyId),
+    aiStops: member => agentStops.policyFor(member),
     sameActor: (member, ids) => inboxLane.identities.sameActor(member, ids),
   })
 
@@ -719,7 +899,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
           decision: 'auto-allowed', outcome: e.ok ? 'ok' : 'error',
         })
       } catch {
-        console.warn('[plugin-calls] a read could not be recorded')
+        logWarn('plugin-calls', 'a read could not be recorded')
       }
     },
   })
@@ -729,7 +909,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const outsideWorks = createOutsideWorks({
     ...shared, plugins, calls: pluginCalls, gate: pluginOperations.gate, sha256: text => sha256TokenDigest.digest(text),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
-    log: (message, err, context) => logError('outside-works', message, err, context),
+    log: (what, err, fields) => logError('outside-works', what, err, fields),
     claimRun: (member, body, appBuild) => aiRuns.claimOutsideWork(member, body, appBuild),
     // The run's fence at each send of its reads and after their answers (built below, called only after construction).
     runFence: (member, run) => aiRuns.writeFence(member, run),
@@ -767,6 +947,16 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       return r.ok ? r.plugin : null
     },
     outsideWords: (companyId, pluginId) => plugins.outsideWordsFor(companyId, pluginId),
+    // An OK request's action (a type rule's `ok_by`): the engine's plan, and the approved write — the one place an OK is handed to it.
+    actions: {
+      plan: (m, actor, recordId, action, b) => recordEngine.planAct(m, actor, recordId, action, b),
+      act: (m, actor, recordId, action, b, held, approved) => recordEngine.act(m, actor, recordId, action, b, held, approved),
+    },
+    typeOwner: (companyId, type) => plugins.typeOwner(companyId, type),
+    pluginLabel: (companyId, pluginId) => {
+      const install = shared.companyData.forCompany(companyId).plugins.install(pluginId)
+      return install ? pluginShelf.find(companyId, pluginId, install.version)?.pkg.manifest.label ?? null : null
+    },
   })
 
   // 「<the outside system> に聞いて確かめる」 (P8): the outside property list, read through the connector.
@@ -777,7 +967,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Google (composition/google.ts): the one Google client, members' own OAuth permissions, the connector,
   // the relay with the member's own permission, Drive, and a job's deliverable places outside ACB.
-  const { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces } = wireGoogle({
+  const { googleClient, memberOAuth, googleConnector, googleRelay, googleDrive, googleDriveView, deliveryPlaces, spreadsheetCells } = wireGoogle({
     conn, shared, brokerVault, upstream, practiceList, brokerKeys: repos.brokerKeys, agentEventRows: repos.agentEvents,
     agentEvents, agentStops, pluginShelf, memberOf: access.memberOf, readIncoming, taskSettings, workSwitches, recordEngine,
     dayOf: brokerDayOf, publicUrl,
@@ -785,13 +975,27 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     runFence: (member, run) => aiRuns.writeFence(member, run),
   })
 
+  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts), with the actor's own
+  // Google permission through the relay (its stops, switch and cap). Called after every ledger entry (`recordWritten` → `follow`).
+  const sheetCopies = createSheetCopyService({
+    ...shared,
+    cells: spreadsheetCells,
+    sheetsFor: (companyId, type) => plugins.sheetsFor(companyId, type),
+    ...createSheetCopyReach({ companyData: shared.companyData, memberships: repos.memberships, roleOf: (co, u) => access.memberOf(co, u)?.role ?? null, memberOf: (co, u) => access.memberOf(co, u) }),
+    runNow: (companyId, runId) => shared.companyData.forCompany(companyId).aiRuns.byId(runId) ?? null,
+    keepsSheets: (companyId, userId) => FULL_ACCESS_ROLES.has(access.memberOf(companyId, userId)?.role ?? ''),
+    pluginSheets: (companyId, pluginId) => plugins.sheetsOf(companyId, pluginId),
+  })
+  followSheets = (companyId, entry) => sheetCopies.follow(companyId, entry)
+  sweepSheets = companyId => sheetCopies.sweep(companyId)
+
   // The core roles (connector-roles.md): Google registers as a built-in core connector; the core
   // services below ask a role (予定を読む, 会議の記録を読む, メールを送る), never Google (composition/connectors.ts).
   const coreConnectors = wireCoreConnectors({ ...shared, googleClient, googleConnector })
 
   // Meetings (composition/meetings.ts): the minutes intake (minutes.md), 「同じ…です」's meeting link, 「今日の予定」 (calendar.md).
   const { minutes, calendar } = wireMeetings({
-    shared, memberships: repos.memberships, serviceRecords, approvals,
+    shared, memberships: repos.memberships, serviceRecords, approvals, act: recordEngine.act,
     roleProviders: coreConnectors.roleProviders,
     meetingsOn: featureOn('meetings'),
     projectsOn: featureOn('projects'),
@@ -822,6 +1026,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   const records = createRecordService({
     ...shared, concerned, indexer: recordIndexer, recordFiles, actsFor, whoMay: (member, recordId, actions) => recordEngine.whoMay(member, recordId, actions),
     features: companyId => features.of(companyId),
+    retirements: companyId => typeRetirement.retirements(companyId),
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
     // A run of required work (F20) is not told to hold back the kinds the company requires it to make.
     onlyWhenAsked: (member, runId) => {
@@ -831,6 +1036,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     // A meeting's reading with nobody present follows the member's own 会議 (「使う記録」), unless they pressed ［AI に読ませる］.
     aiTakesUp: (member, record) => minutes.aiTakesUp(member, record),
+    // A 相手 across 案件 (query `actor`): its 名寄せ as the caller sees it (the lane is built below, called only after construction).
+    sameActor: (member, ids, leaveOut) => inboxLane.identities.sameActor(member, ids, leaveOut),
   })
   // Execution runs of 「AI の番」 (S10b, records.md "Execution runs"): the server stores and checks; the AI runs on the PC.
   // What a run works on (ports/run-subjects.ts): records only today — a core step by aiTurnOf, a
@@ -842,12 +1049,18 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // gone"; the lane is built below and called only after construction).
     afterFailedRun: (member, run) => {
       if (run.step === 'minutes-reading') minutes.putBackAfterRun(member, run.recordId, run.id)
-      void inboxLane.inbox.afterFailedTriage(member, run).catch(() => console.warn('[inbox] source gone: check failed'))
+      void inboxLane.inbox.afterFailedTriage(member, run).catch(() => logWarn('inbox', 'source gone: check failed'))
     },
   })
   // A PC job's runs (jobs.md "The PC's claim", PR 5a): the occurrence's resolver behind the same port, and its turns.
   const jobRuns = createJobRuns({
     ...shared, concerned, jobs, writer: serviceRecords, tasksStopFor: jobStopsFor('tasks'),
+    // A timed plugin step's job (bound late: the step jobs are built below, asked only per claim and call).
+    timedSteps: { stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition), procedureOf: (companyId, definition) => stepJobs.procedureOf(companyId, definition) },
+    // クラウド実行 Level 2–3: a run's confirmed steps, and whether the cloud continues an occurrence (bound late: the dispatch
+    // is built below, called only after construction).
+    steps: sqliteJobRunSteps(conn),
+    continuing: (companyId, occurrenceId) => cloudDispatch.continuing(companyId, occurrenceId),
     // A `new_meetings` check (B PR 5a-2): the meetings the responsible person attended, as minutes knows them.
     meetings: (member, since, until, limit) => minutes.attendedSince(member, since, until, limit),
     // A deliverable place outside: usable at the claim; what the run put there linked to its やること after a done finish.
@@ -869,7 +1082,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
   })
   const aiRuns = createAiRunService({
-    ...shared, concerned, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects, outsideWork: outsideWorks.runSubjects }),
+    ...shared, concerned, tokenDigest: sha256TokenDigest, subjects: runSubjectsByKind({ record: runSubjects, occurrence: jobRuns.subjects, outsideWork: outsideWorks.runSubjects, work: works.runSubjects }),
     // The emergency stop: no run with nobody present starts while stopped; a renew is not refused (agent-stop.md).
     aiStops: member => agentStops.policyFor(member),
   })
@@ -880,6 +1093,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     placeUsable: (companyId, userId, place) => deliveryPlaces.live(companyId, userId, place) !== null,
     // Bound late: the occurrences' service is built below (called only after construction).
     eventCondition: (handle, occ, absentToo) => jobOccurrences.eventCondition(handle, occ, absentToo),
+    // Bound late too: the plugins' lane is built below.
+    stepRunnable: (companyId, definition) => stepJobs.stepNow(companyId, definition) !== null,
   })
 
   // The parallel lanes (A connectors, B inbox, C plugins) wire their services in their own files
@@ -908,7 +1123,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
           outcome: e.ok ? 'ok' : 'error',
         })
       } catch {
-        console.warn('[slack] a call could not be recorded')
+        logWarn('slack', 'a call could not be recorded')
       }
     },
     publicUrl,
@@ -956,11 +1171,63 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       listed: companyId => pluginsLane.pluginDistribution.pluginsFor(companyId),
       listedNow: (companyId, pluginId, version, fingerprint) => pluginsLane.pluginDistribution.listedNow(companyId, pluginId, version, fingerprint),
       shelf: pluginShelf,
-      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id) },
+      // Under the server's own secret, so a cursor still opens after a restart (the auth setup stops the server
+      // without it); a test run without one gets a key of its own.
+      cursors: createTextSealer(process.env.AUTH_SECRET || randomBytes(32).toString('base64'), 'changes.since cursor'),
+      records: { query: (m, b) => records.query(m, b), get: (m, id) => records.detailNow(m, id), all: (m, b) => records.queryAll(m, b), changesAfter: (m, type, afterSeq, want) => records.changesAfter(m, type, afterSeq, want), typeOf: (m, t) => records.typeOf(m, t) },
+      names: (m, ids) => peopleNames.namesIn(m, ids),
+      // Lane C's steps (built below; called only after construction): what a plugin's step made for a record (係 C3).
+      madeFiles: (m, recordId, pluginId) => pluginsLane.pluginSteps.madeFiles(m, recordId, pluginId),
+      // Lane C's roles (built below; called only after construction): the company's assignment, no まとまり's override.
+      holdsRole: (companyId, pluginId, role, userId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, null).includes(userId),
+      roleHolders: (companyId, pluginId, role, bundleId) => pluginsLane.pluginRoles.resolver.holders(companyId, pluginId, role, bundleId),
+      checkPlace: (m, b) => recordEngine.checkPlace(m, b),
+      create: (m, actor, b, chosen, held) => recordEngine.create(m, actor, b, chosen, held),
       memberNow: (companyId, userId) => access.memberOf(companyId, userId),
-      act: (m, actor, recordId, action, b) => recordEngine.act(m, actor, recordId, action, b),
-      requestApproval: (m, actor, pluginId, recordId, operation, b) => approvals.request(m, actor, pluginId, recordId, operation, b),
+      // Lane C's step gate (built below; called only after construction): the C4 gate of a plugin step's run.
+      runRoleRefusal: (member, runId, role, conversationId) => pluginsLane.pluginRunGate.connectorRoleRefusal(member, runId, role, conversationId),
+      // メールを読む for the member's AI (services/operations/mail-tools.ts): a record's counterparts as outbound mail reads them.
+      mail: {
+        reader: coreConnectors.roleProviders.mailReader,
+        contactsOf: (member, recordId) => pluginImport.recordContacts(member, recordId),
+        nowMs: () => shared.clock.nowMs(),
+      },
+      act: (m, actor, recordId, action, b, held) => recordEngine.act(m, actor, recordId, action, b, held),
+      requestApproval: (m, actor, pluginId, recordId, operation, b, held) => approvals.request(m, actor, pluginId, recordId, operation, b, held),
+      runUpdate: (m, actor, pluginId, recordId, operation, b) => pluginOperations.run(m, actor, pluginId, recordId, operation, b, 'update'),
+      undoLast: (m, pluginId, operationId, last) => pluginOperations.undo(m, pluginId, operationId, {}, last),
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
+      operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
+      sheetStatus: (companyId, pluginId, recordId) => sheetCopies.statusOf(companyId, pluginId, recordId),
+      shownEntries: (m, recordId) => {
+        const h = recordEngine.shownHistory(m, recordId)
+        return h.ok ? new Map(h.value.entries.map(e => [e.version, {
+          note: e.note, changes: e.changes, at: e.at, action: e.action, actorId: e.actorId, cause: e.cause, whole: e.whole,
+          // Its source records: the materials the 経緯 still names for this reader (evidence.ts scrubs the rest).
+          from: (e.decision?.materials ?? []).flatMap(m => (m.kind === 'record' ? [m.id] : [])),
+        }])) : null
+      },
+      requestActionApproval: (m, actor, pluginId, recordId, action, b) => approvals.requestAction(m, actor, pluginId, recordId, action, b),
+      planAction: (m, actor, recordId, action, b) => recordEngine.planAct(m, actor, recordId, action, b),
+      approvalsOn: (m, pluginId, operations, recordId) => approvals.onRecord(m, pluginId, operations, recordId),
+      // 業務の関数: the sandbox its function files run in, and where confirmed answers are kept.
+      compute: quickJsSandbox,
+      confirmations: sqliteComputeConfirmations(conn),
+      now: () => shared.clock.now(),
+      // A plugin's person steps as runs its screen starts (lane C's steps, built below; called only after construction).
+      steps: {
+        start: (m, recordId, pluginId, step) => pluginsLane.pluginSteps.startPerson(m, recordId, pluginId, step),
+        runsOn: (m, recordId, pluginId, limit) => pluginsLane.pluginSteps.personRunsOn(m, recordId, pluginId, limit),
+      },
+      // 任せた仕事 for the phone's entrance (built above; the door reaches them only as the member's own).
+      works: {
+        list: (m, view) => works.list(m, view),
+        create: (m, b) => works.create(m, b),
+        confirm: (m, id, b) => works.confirm(m, id, b),
+        drop: (m, id, b) => works.drop(m, id, b),
+        stop: (m, id) => works.stop(m, id),
+        followUp: (m, id, b) => works.followUp(m, id, b),
+      },
     },
   })
   // lane C ▼
@@ -971,8 +1238,17 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     hasCompanyFolder: companyFolders.has,
     switchStops: (companyId, userId, stepKey) => recordSwitchWork.stops(companyId, userId, 'tasks', { kind: 'plugin-step', id: stepKey }),
     pluginsDir: options.pluginsDir !== undefined ? options.pluginsDir : PLUGINS_DIR, publicUrl, pluginTrustNow: options.pluginTrustNow,
+    stepJobWrites: { saveStepJob: (...a) => jobs.saveStepJob(...a), retireStepJob: (...a) => jobs.retireStepJob(...a) },
+    membersOf: companyId => repos.memberships.listByCompany(companyId).flatMap(m => access.memberOf(companyId, m.user_id) ?? []),
   })
   // lanes ▲
+  // 「見込みの金額はまとめて承認」: the company's setting per money field (plugins area) read by the batch cards (approvals area).
+  // A business plugin's step started by `when:` (schema 7): its one job, its responsible person chosen by an owner / admin.
+  const stepJobs = pluginsLane.pluginSteps.stepJobs
+  const pluginMoneyBatches = createPluginMoneyBatches({ companyData: shared.companyData, clock: shared.clock, ids: shared.ids, shelf: pluginShelf })
+  const approvalBatches = createApprovalBatches({
+    approvals, settingOf: pluginMoneyBatches.settingOf, timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+  })
 
   // What one meeting's reading made twice: owner/admin list and merge (minutes.md "Outputs made once").
   const meetingOutputs = createMeetingOutputService({
@@ -980,7 +1256,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     members: companyId => repos.memberships.listByCompany(companyId).map(m => ({ userId: m.user_id, role: m.role })),
   })
 
-  // 定期の仕事の回 (jobs.md "The clock" / "The runner"): occurrences and the runner (composition/jobs.ts).
+  // 自動の仕事の回 (jobs.md "The clock" / "The runner"): occurrences and the runner (composition/jobs.ts).
   const { jobOccurrences, jobRunner } = wireJobOccurrences({
     shared, companies: repos.companies, jobs, serviceRecords, push, taskSettings,
     roleOf: (companyId, userId) => access.memberOf(companyId, userId)?.role ?? null,
@@ -988,6 +1264,68 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     aiStepStates: (companyId, type) => pluginsLane.pluginSteps.aiStepStates(companyId, type),
     meetingsRunFor: (companyId, userId, jobId) => !jobStopsFor('meetings')(companyId, userId, jobId),
     tasksStopFor: jobStopsFor('tasks'),
+    lastSeenAt: (companyId, userId) => repos.clientActivity.forCompany(companyId).get(userId)?.last_seen_at ?? null,
+    timedSteps: {
+      stepNow: (companyId, definition) => stepJobs.stepNow(companyId, definition),
+      blockedByCompany: (companyId, definition) => stepJobs.blockedByCompany(companyId, definition),
+    },
+  })
+
+  // クラウド実行 Level 1: a cloud job's due occurrence handed to its member's own runner (services/jobs/cloud-dispatch.ts).
+  const cloudDeliveries = sqliteCloudDeliveries(conn)
+  const cloudDispatch = createCloudDispatch({
+    ...shared, deliveries: cloudDeliveries, starter: options.cloudRunnerStarter ?? null, tokenDigest: sha256TokenDigest,
+    timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    hasRunner,
+    aiStops: member => agentStops.policyFor(member),
+    // The company's own limits (one settings place, owner decision 12/20; today's values by default).
+    limitsOf: companyId => companyCloudLimits(cloudDeliveries, companyId),
+    // 任せた仕事 held under an older build's hold (#1348): whether the cloud still holds it under that hold id (read only).
+    workHeld: (companyId, workId, leaseId) => works.cloudHolds(companyId, workId, leaseId),
+    // 任せた仕事 (概念の棚卸し 12-21 2-1): whether a run of the run core may take the work now.
+    workMayStart: (companyId, workId) => works.runMayStart(companyId, workId),
+    workRunHolds: (companyId, workId, runId) => works.runHolds(companyId, workId, runId),
+    log: safeLog,
+  })
+  // クラウド実行 Level 2: the PC's ［クラウドで続ける］, and the company's cloud limits (services/jobs/cloud-handover.ts).
+  const cloudHandover = createCloudHandover({
+    ...shared, runs: aiRuns, dispatch: cloudDispatch, deliveries: cloudDeliveries, jobRuns,
+    works: { runGaveBack: (companyId, workId) => works.runGaveBack(companyId, workId) },
+    aiStops: member => agentStops.policyFor(member),
+    log: safeLog,
+  })
+  // 「自分の契約をつなぐ」: the member's own page on their runner, and whether it is connected (never the login).
+  const cloudRunnerConnection = createCloudRunnerConnection({
+    connections: runnerHttp, removals: { ...shared, runners: memberRunners, remover: runnerHttp }, aiStops: member => agentStops.policyFor(member), log: safeLog,
+    // Connected now: the member's works refused for not being connected are asked again at the next sweep.
+    connectedNow: (companyId, userId) => works.cloudConnected(companyId, userId),
+  })
+  // The runner's own route (routes/cloud-runner.ts): the run core with the cloud step, never a member's session or route.
+  const cloudRuns = createCloudRuns({
+    ...shared, deliveries: cloudDeliveries, runs: aiRuns, jobRuns, tokenDigest: sha256TokenDigest, runnerKey: cloudRunnerKey,
+    memberOf: (companyId, userId) => access.memberOf(companyId, userId),
+    aiStops: member => agentStops.policyFor(member),
+    runnerRemoved: runnerId => memberRunners.removed(runnerId),
+    minutesText: (member, meetingId, current) => minutes.text(member, meetingId, { current }),
+    shelfContent: (member, itemId, version) => skillShelf.content(member, itemId, version),
+    nextNightAfterQuota: (companyId, nowMs) => nightAfterQuota(nowMs, DEFAULT_COMPANY_TIME_ZONE, companyCloudLimits(cloudDeliveries, companyId).night),
+    // 任せた仕事 (#1348): a work's delivery goes back to the works service (its hold, what it is, its end).
+    works: {
+      cloudMayContinue: (companyId, workId, leaseId) => works.cloudMayContinue(companyId, workId, leaseId),
+      cloudTurn: (companyId, workId, leaseId) => works.cloudTurn(companyId, workId, leaseId),
+      cloudReturned: (companyId, workId, leaseId, outcome, progress, result) => works.cloudReturned(companyId, workId, leaseId, outcome, progress, result),
+      cloudReaders: (companyId, workId, leaseId) => works.cloudReaders(companyId, workId, leaseId),
+      claimable: delivery => cloudDispatch.workClaimable(delivery),
+      // A work its run holds (概念の棚卸し 12-21 2-1): the run core holds it; the work answers what it is and who reads what it makes.
+      runTurn: (companyId, workId, runId) => works.runTurn(companyId, workId, runId),
+      runReaders: (companyId, workId, runId) => works.runReaders(companyId, workId, runId),
+      runHolds: (companyId, workId, runId) => works.runHolds(companyId, workId, runId),
+      runGaveBack: (companyId, workId) => works.runGaveBack(companyId, workId),
+    },
+    // A work's runner reads the company folders as its member reads them now (adapters/company-files.ts).
+    companyFiles: runnerCompanyFiles(shared.companyData, companyFolders.has),
+    log: safeLog,
   })
 
   // After a restore (deployment.md "After a restore"): jobs and the AI stopped, owners / admins told. The operator's
@@ -1022,6 +1360,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   const bundleKinds = createBundleKinds({ companyData: shared.companyData, shelf: pluginShelf, settingsOf: companyId => taskSettings.settingsOf(companyId), projectsOn: featureOn('projects') })
   return {
+    cloudRuns,
+    cloudHandover,
+    cloudRunnerConnection,
     ...connectorsLane,
     ...inboxLane,
     ...pluginsLane,
@@ -1050,6 +1391,11 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     outsidePolls,
     pluginMappingCheck,
     approvals,
+    approvalBatches,
+    pluginMoneyBatches,
+    // Where a plugin's sheet is copied: the admin's choice, and emptying rows left behind (services/sheet-copies.ts).
+    sheetCopies,
+    stepJobs,
     fixedPayloads,
     companies: createCompanyService({ ...repos, ...shared, repoStore, trackReaderChange,
       creationPolicy: companyCreationPolicyFromEnv(),
@@ -1090,10 +1436,18 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     serverClock: createServerClock({
       // Scheduled jobs (jobs.md): occurrences first for every company, then the runner, not awaited.
       makeOccurrences: companyId => jobOccurrences.makeOccurrences(companyId),
+      // Cloud jobs: a short reservation per company, then the starts asked without waiting (services/jobs/cloud-dispatch.ts).
+      dispatchCloud: companyId => {
+        const made = cloudDispatch.scan(companyId)
+        void cloudDispatch.startReserved(companyId)
+        return made
+      },
       startJobRunner: () => { void jobRunner.runOnce() },
       ...shared,
       companyIds: () => repos.companies.allIds(),
       writer: serviceRecords,
+      // Rows of records that no longer go to everyone, emptied from the company spreadsheets (coalesced per company).
+      sheetSweep: companyId => sweepSheetsSoon(companyId),
       notifications,
       // The AI's turn runs on the assignee's PC: their own 自動で進める (work-switches.ts).
       autoRunFor: (companyId, assignee) => workSwitches.isOn(companyId, assignee, 'autoRun'),
@@ -1103,9 +1457,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       // 来た連絡 (inbox.md): connect members who can be read now, then read each one's new mail.
       // First the messages already stuck with their original gone (inbox.md "When the original is gone"): needs no mailbox.
       pollInbox: async (companyId, between) => {
-        await inboxLane.inbox.settleStuck(companyId, between).catch(() => console.warn('[inbox] stuck messages: check failed'))
+        await inboxLane.inbox.settleStuck(companyId, between).catch(() => logWarn('inbox', 'stuck messages: check failed'))
         // Meeting times her reply settled: retries and the watch for the counterpart's invitation (a few per company).
-        await inboxLane.replySchedules?.sweep(companyId).catch(() => console.warn('[inbox] reply schedules: sweep failed'))
+        await inboxLane.replySchedules?.sweep(companyId).catch(() => logWarn('inbox', 'reply schedules: sweep failed'))
         return inboxLane.inbox.pollCompany(companyId, between)
       },
       // Meetings found on the members' calendars, seen by their attendees (minutes.md).
@@ -1168,6 +1522,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     browserRecordings,
     browserSkillDrafts,
     browserSkills,
+    browserBlockedHosts,
     browserRuns,
     browserFrames,
     agentStops,
@@ -1189,7 +1544,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       nowMs: () => shared.clock.nowMs(),
       maxRequestBytes: BROKER_MAX_REQUEST_MB * 1024 * 1024,
       headersTimeoutMs: BROKER_UPSTREAM_TIMEOUT_SECONDS * 1000,
-      companyStopped: agentStops.companyStopped,
+      aiStops: who => agentStops.policyFor(who),
       managedConnection: (companyId, userId, service, host) => plugins.relayPolicy(companyId, userId, service, host),
       personRelays: service => (service === 'google' ? googleRelay.relay : null),
     }),
@@ -1226,10 +1581,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     }),
     // 「決めること」 of the new inbox (decide-list.md): read only, the member's own.
     decideList: createDecideListService({ ...shared, actsFor, typeOff, concerned }),
-    // とまりの数 (notifications.md "とまりの数"): per-metric day totals only; とまり comes with the member's 「気づき」.
+    // とまりの数 (notifications.md "とまりの数"): per-metric day totals only, taken from members whose 「気づき」 is on.
     tomariCounts: createTomariCountService({
       ...shared,
-      tomariOn: (companyId, userId) => workSwitches.isOn(companyId, userId, 'insights'),
+      countsTaken: (companyId, userId) => workSwitches.isOn(companyId, userId, 'insights'),
       timeZoneOf: () => DEFAULT_COMPANY_TIME_ZONE,
     }),
     // The Skill shelf of a company without the shared folder (plugins.md "The Skill shelf").
@@ -1248,6 +1603,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     // 見える人のまとまり (server.md "Groups"): owners/admins keep them; rules name them.
     groups: createGroupService({ ...repos, ...shared }),
+    // 「任せた仕事」 (built above).
+    works,
+    // 任せた仕事's hand-over, one sweep per company (lib/work-handover-schedule.ts): never runs a work here.
+    worksSweep: async () => {
+      // Companies side by side: one company's slow dispatch or failure never holds up the others' (each logged by its name only).
+      await Promise.all(repos.companies.allIds().map(id => works.sweep(id).catch((error: unknown) => logError('works', 'hand-over sweep of a company failed', error))))
+    },
     jobs,
     jobProposals,
     jobRuns,
@@ -1258,10 +1620,21 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     decisions,
     meetingOutputs,
     recordAiTokens: createRecordAiTokenService({
-      ...shared, tokenDigest: sha256TokenDigest, memberOf: access.memberOf, companyStopped: agentStops.companyStopped, runs: aiRuns,
+      ...shared, tokenDigest: sha256TokenDigest, memberOf: access.memberOf, aiStops: member => agentStops.policyFor(member), runs: aiRuns,
     }),
     accounts: shared.accounts,
     repoStore,
+    // At start: every company's `unique` keys made again from the records' values (an older server, which does not keep
+    // them, may have run). Never stops the server: records sharing a key are said to the operator (ids and counts only).
+    uniqueKeysAtStart: () => {
+      for (const id of repos.companies.allIds()) {
+        try {
+          shared.transactions.run(() => reportUniqueOverlaps(id, shared.companyData.forCompany(id).records.rebuildUniqueKeys()))
+        } catch (error: unknown) {
+          logError('records', 'unique keys of a company could not be made again at start', error)
+        }
+      }
+    },
   }
 }
 

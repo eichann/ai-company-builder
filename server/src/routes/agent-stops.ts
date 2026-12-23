@@ -25,7 +25,7 @@ import type { Member } from '../services/access'
 import { AGENT_STOP_SUPPORT_HEADER, PUSH_HEARTBEAT_MS, type PushEvent } from '../../shared/types/agent-stop'
 import { refusal } from './respond'
 import { companyMember, serviceBody } from './guards'
-import { logError } from '../lib/error-log'
+import { logError, logCode, logId, logWarn } from '../lib/error-log'
 
 export const agentStopsRoute = new Hono()
 const { access, agentStops, agentPolicy, push } = services
@@ -89,7 +89,7 @@ agentStopsRoute.get('/me/events', companyMember, async (c) => {
   }
   const opened = push.open(member.companyId, member.userId, { send: event => write(frame(event)) })
   if (!opened.ok) {
-    console.warn(`[push] ${member.companyId}: connection refused (${opened.reason})`)
+    logWarn('push', 'connection refused', { company: logId(member.companyId), reason: logCode(opened.reason) })
     return c.json({ error: 'Too many open connections', code: 'TOO_MANY_CONNECTIONS' }, 429)
   }
 

@@ -62,7 +62,7 @@ function world(options: { enforceable?: boolean } = {}) {
   const make = () => createTomariHandoffs({
     store, starts, now: () => clock, newId: () => `sess-placeholder-${++ids}`, log: { warn: () => {} }, busy: () => tomariTurn.busy,
     material: (_c, sessionId) => { const h = history.get(sessionId); return h ? { title: h.title, answer: h.answer } : null },
-    readPrivate: id => privateReads.has(id),
+    readPrivate: (_companyId, id) => privateReads.has(id),
     enforceable: () => enforceable.now,
   })
   let handoffs = make()

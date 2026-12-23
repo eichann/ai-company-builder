@@ -1,7 +1,8 @@
 /**
  * What this console announces is what its form can show, edit and accept (stage 4b-0.5, owner memo 「段4b 設計メモ」 §5-1,
  * jobs.md "Shapes this build does not know"): `ADMIN_JOB_SCHEMAS`, never the shared parser's `JOB_SCHEMAS`. The shared
- * core is stood in here by one that already reads a later shape (`schema: 6`; it stood in as `schema: 3` until this console
+ * core is stood in here by one that already reads a later shape (`schema: 7`; it stood in as `schema: 6` until this console
+ * announced the cloud job, クラウド実行 Level 1, and as `schema: 3` until this console
  * announced 3 with its form, stage 4b-3, as `schema: 4` until it announced 4 with member proposals, PR B, and as `schema: 5` until the
  * core read the set watch, 4b-4 PR1): this console must still announce only its own shapes and refuse to build a form
  * from the later one.
@@ -11,13 +12,13 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-// A core of a later build: it reads schema 6 too.
+// A core of a later build: it reads schema 7 too.
 vi.mock('../../shared/core/jobs', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../shared/core/jobs')>()
   return {
     ...real,
-    JOB_SCHEMAS: [1, 2, 3, 4, 5, 6],
-    knownJobDefinition: (d: unknown) => (d && typeof d === 'object' && [1, 2, 3, 4, 5, 6].includes((d as { schema?: number }).schema as number) ? d : null),
+    JOB_SCHEMAS: [1, 2, 3, 4, 5, 6, 7],
+    knownJobDefinition: (d: unknown) => (d && typeof d === 'object' && [1, 2, 3, 4, 5, 6, 7].includes((d as { schema?: number }).schema as number) ? d : null),
   }
 })
 
@@ -126,6 +127,22 @@ const SAMPLES: Record<number, unknown[]> = {
       decision: { reasons: [{ code: 'internal', label: '社内の会議' }, { code: 'asked', label: '提案を求められた' }] },
     },
   ],
+  // クラウド実行 Level 1: a job allowed to run in the cloud (schema 6) — a shelf Skill, the new meetings check with and without
+  // words, on the responsible person's own subscription; nothing else the form offers.
+  6: [
+    {
+      ...base, schema: 6, name: '商談の確認', trigger: { every: 'day', at: '18:00', businessDaysOnly: true }, missed: { policy: 'latest_only', expiresAfterMinutes: 1440 },
+      check: { kind: 'new_meetings', titleWords: [] },
+      run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: 'item_points', skill: 'meeting-points', fingerprint: '0'.repeat(64) } }, placement: 'cloud', subscription: 'member',
+      grant: { tools: ['records'], creates: ['task'], routes: ['GET /minutes/:recordId/text'], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 15, runsPerDay: 1 } },
+    },
+    {
+      ...base, schema: 6, name: '商談の確認', trigger: { every: 'week', weekday: 'fri', at: '17:30', businessDaysBefore: 0 }, missed: { policy: 'skip', expiresAfterMinutes: 4320 },
+      check: { kind: 'new_meetings', titleWords: ['商談', '面談'] },
+      run: { kind: 'procedure', procedure: { source: 'shelf_skill', item: 'item_points', skill: 'meeting-points', fingerprint: '0'.repeat(64) } }, placement: 'cloud', subscription: 'member',
+      grant: { tools: ['records'], creates: ['task'], routes: ['GET /minutes/:recordId/text'], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 30, runsPerDay: 1 } },
+    },
+  ],
 }
 
 /** What the server fills when a version is made (the pinned trees, a set watch's reasons) is left out of the comparison. */
@@ -161,12 +178,12 @@ describe('this console announces only the shapes its form round-trips', () => {
   it('with a core that reads a later shape, the requests still announce this console’s shapes only', async () => {
     const { calls } = mockApi({ 'GET /api/companies/c1/jobs': { body: ok({ stopped: false, canManage: true, jobs: [] }) } })
     await jobsApi.list('c1')
-    expect(calls.map((c) => c.headers['X-ACB-Job-Schemas'])).toEqual(['1,2,3,4,5'])
-    expect(ADMIN_JOB_SCHEMAS.join(',')).toBe('1,2,3,4,5')
+    expect(calls.map((c) => c.headers['X-ACB-Job-Schemas'])).toEqual(['1,2,3,4,5,6'])
+    expect(ADMIN_JOB_SCHEMAS.join(',')).toBe('1,2,3,4,5,6')
   })
 
   it('a definition of that later shape is never made into a form, whatever the core reads', () => {
-    const later = { ...(SAMPLES[3][0] as object), schema: 6, trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', ai: true } } as unknown as JobDefinition
+    const later = { ...(SAMPLES[3][0] as object), schema: 7, trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', ai: true } } as unknown as JobDefinition
     expect(editableDefinition({ definition: later })).toBeNull()
     expect(needsNewerScreen({ definition: later })).toBe(true)
     // Its own shapes still are.

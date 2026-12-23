@@ -7,12 +7,13 @@ import { isWorkSwitch } from '../../../../shared/core/work-switches'
 import type { MyWorkSwitches } from '../../../../shared/types/work-switches'
 import { WORK_SWITCHES_OFFLINE_TEXT, type WorkSwitchesFailure, type WorkSwitchesResult } from '../../../shared/work-switches'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { safeLog, logLabel, type SafeLog, type Fixed, logAnswerCode } from '../../app-log'
 
 export interface WorkSwitchesDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
   /** The server answered the member's switches (a read or a change): who follows one of them hears it (main.ts). */
   onSwitches?: (companyId: string, switches: MyWorkSwitches) => void
@@ -27,7 +28,7 @@ type Answer = { status: number; json: Record<string, unknown> | null }
 
 export function createWorkSwitchesApi(deps: WorkSwitchesDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   async function call(companyId: string, method: 'GET' | 'PUT', body?: unknown): Promise<Answer | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')
@@ -45,14 +46,14 @@ export function createWorkSwitchesApi(deps: WorkSwitchesDeps) {
     }
   }
 
-  function answer(what: string, r: Answer | null): WorkSwitchesResult {
+  function answer<W extends string>(what: Fixed<W>, r: Answer | null): WorkSwitchesResult {
     if (r && r.status === 200 && r.json?.data && typeof r.json.data === 'object') return { success: true, switches: r.json.data as MyWorkSwitches }
     if (!r) {
-      log.warn(`[work-switches] ${what}: the server could not be reached`)
+      log.warn('[work-switches] the server could not be reached', { op: logLabel(what) })
       return OFFLINE
     }
     const code = typeof r.json?.code === 'string' ? r.json.code : null
-    log.warn(`[work-switches] ${what}: answered ${r.status}${code ? ` ${code}` : ''}`)
+    log.warn('[work-switches] answered', { op: logLabel(what), status: r.status, code: logAnswerCode(code) })
     return {
       success: false, offline: r.status >= 500, code,
       error: typeof r.json?.error === 'string' && r.status < 500 ? r.json.error : `サーバーでエラーが起きました（HTTP ${r.status}）。`,

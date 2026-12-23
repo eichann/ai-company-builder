@@ -10,6 +10,7 @@ import { createVoicePromptStore } from './voice-prompt-store'
 import type { AuthMode } from '../shared/agent'
 
 import { VoiceInputSession, type SpeechRecognitionProvider, type RecognitionEvent } from './voice-session'
+import { logInfo } from './app-log'
 
 class AppleSpeechProvider implements SpeechRecognitionProvider {
   private pool: VoiceHelperPool
@@ -51,7 +52,7 @@ export function registerVoiceInput(getCli: () => string, getEnv: () => Record<st
     async () => process.platform !== 'darwin' || systemPreferences.getMediaAccessStatus('microphone') === 'granted' || await systemPreferences.askForMediaAccess('microphone'),
     async () => { throw new Error('音声整形の設定がありません') },
     event => {
-      if (event.type === 'listening') console.info('[voice] recording ready', { requestToListeningMs: Date.now() - requestedAt })
+      if (event.type === 'listening') logInfo('voice', 'recording ready', { requestToListeningMs: Date.now() - requestedAt })
       if (owner && !owner.isDestroyed()) owner.send('voice:event', event)
     },
   )

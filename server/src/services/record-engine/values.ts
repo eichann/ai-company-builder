@@ -1,9 +1,9 @@
 /**
- * Checking what a request brings: a field value by its kind, an OK statement,
+ * Checking what a request brings: an OK statement,
  * a decision's materials, and the provenance a person's app reports.
  */
-import { isDateValue, normalizeTagsValue, type FieldKind } from '../../../shared/core/record-types'
-import type { DecisionMaterial, LedgerValue } from '../../../shared/core/record-ledger'
+import { TEXT_MAX } from '../../../shared/core/record-values'
+import type { DecisionMaterial } from '../../../shared/core/record-ledger'
 import { driveLinkTarget, fileLinkPath, RECORD_ID_RE } from '../../../shared/core/records'
 import type { ActorInput } from './types'
 
@@ -30,30 +30,6 @@ export const provenance = (actor: ActorInput) => ({
   // Only the AI acts in a run (a person's body never sets it: routes build the actor from the credential).
   runId: actor.kind === 'ai' ? actor.runId ?? null : null,
 })
-
-export const NOTE_MAX = 2000
-export const TEXT_MAX = 500
-export const LONG_TEXT_MAX = 5000
-
-/** A value for a field of `kind`, or an error text. */
-export function checkValue(kind: FieldKind, value: unknown, options: string[] | undefined, isMember: (id: string) => boolean): LedgerValue | { error: string } {
-  if (value === null) return null
-  switch (kind) {
-    case 'text':
-    case 'long_text': {
-      const max = kind === 'text' ? TEXT_MAX : LONG_TEXT_MAX
-      return typeof value === 'string' && value.length <= max ? value.normalize('NFC') : { error: `${max} 文字までの文字で入れてください` }
-    }
-    case 'number': return typeof value === 'number' && Number.isFinite(value) ? value : { error: '数で入れてください' }
-    case 'boolean': return typeof value === 'boolean' ? value : { error: 'true か false で入れてください' }
-    case 'date': return isDateValue(value) ? value : { error: 'YYYY-MM-DD の日付か、YYYY-MM-DDTHH:MM の日時で入れてください' }
-    case 'datetime': return typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : { error: '日時で入れてください' }
-    case 'choice': return typeof value === 'string' && (options ?? []).includes(value) ? value : { error: `${(options ?? []).join(' / ')} のどれかです` }
-    case 'person': return typeof value === 'string' && value.length <= 200 && isMember(value) ? value : { error: 'この会社のメンバーの id で入れてください' }
-    case 'record': return typeof value === 'string' && RECORD_ID_RE.test(value) ? value : { error: '記録の id で入れてください' }
-    case 'tags': return normalizeTagsValue(value)
-  }
-}
 
 export function parseMaterials(raw: unknown): DecisionMaterial[] | string {
   if (raw === undefined) return []

@@ -4,6 +4,8 @@
  * versions and history. Owner/admin only (the admin page 「つなぎ先」, P8).
  * No answer ever holds a key value: an install names the key by id.
  */
+import type { JobState } from './jobs'
+import type { PluginWriteState, SendFailureKind } from '../core/send-outcome'
 import type { FieldPolicy, OperationKind, OperationReach, PluginKind, PluginRole, PluginStepProcedurePin, PluginStepStart, UndoKind } from '../core/plugins'
 
 /** Why a company's plugin cannot run now (each kill switch and each missing piece). */
@@ -36,6 +38,8 @@ export type PluginProblem =
   | 'no-connector'
   /** A connector asked for what only a business plugin has (import, mapping, operations on records). */
   | 'not-a-business'
+  /** A business plugin left off when it was first turned on: records already share a key its version makes only one (`unique`). */
+  | 'unique-overlap'
 
 export interface PluginOperationView {
   name: string
@@ -211,7 +215,7 @@ export interface PluginOperationRecordView {
   /** The record's title now (null when it has none). */
   recordTitle: string | null
   /** pending / sent-unknown / external-ok / applied / observed / failed. */
-  state: 'pending' | 'sent-unknown' | 'external-ok' | 'applied' | 'observed' | 'failed'
+  state: PluginWriteState
   /**
    * The ACB fields and values asked for; for a create, what it carries in ACB
    * words (log_meeting: `title`, `at`, `body`, `outcome`; create_deal: `title` and its fields).
@@ -326,7 +330,7 @@ export interface PluginCallAnswer {
  */
 export interface PluginCallFailureDetails {
   reason: 'account-check' | 'call'
-  kind: 'not-sent' | 'unknown' | 'refused' | 'rate-limited' | 'server-error' | 'unreadable'
+  kind: SendFailureKind | 'unreadable'
   status?: number
   cause: string
 }
@@ -383,6 +387,9 @@ export interface PluginStepView {
   procedure: string
   tools: string[]
   connectorRoles: string[]
+  /** What a run with no person there may do to records (`<type>.<action>`; types it may make). Absent: the step does not say, or an older server. */
+  actions?: string[]
+  creates?: string[]
   /**
    * The step's deliverable folder (plugin-steps.md "The deliverable folder"): whatever runs the
    * step writes files only under `<department>/.personal/<this>/`. Absent from an older server.
@@ -511,4 +518,94 @@ export interface PluginPackageDownload {
   fingerprint: string
   /** Every file of the package (`signature.yaml` too; it is not part of the fingerprint), bytes as base64. */
   files: Array<{ path: string; base64: string }>
+}
+
+/**
+ * GET / PUT …/plugins/:pluginId/money-batches (owner/admin): 「見込みの金額はまとめて承認」 — per money field of a business
+ * plugin, the threshold (whole yen) under which its changes are approved together, and the window of one card. A field
+ * with `setting: null` is approved one by one (the default). Rules: shared/core/money-batch.ts.
+ */
+export interface PluginMoneyBatchesView {
+  pluginId: string
+  fields: Array<{
+    field: string
+    /** The field's label in the plugin's type (「金額」). */
+    label: string
+    /** The record type's label (「案件」). */
+    typeLabel: string
+    setting: { thresholdYen: number; window: 'day' | 'week' } | null
+    updatedAt: string | null
+    updatedBy: string | null
+  }>
+}
+
+/**
+ * A business plugin's step started by a time (`when:`) and who runs it (`GET /plugins/:id/step-jobs`, owner / admin): the
+ * responsible person or null (nobody chosen: it never runs), and its job's state. The state says nothing of whether the
+ * person accepted it (that is on 「自動の仕事」).
+ */
+export interface StepJobView {
+  step: string
+  label: string
+  responsible: string | null
+  jobId: string | null
+  state: JobState | null
+  /**
+   * Who the choice starts with: the people the step's `runs_as` names who could be chosen (members who see its records), in
+   * its order; [] when the step names none or nobody fits. A hint only — nothing is chosen until the admin presses.
+   */
+  suggested: string[]
+  /** Who may be chosen now: the members who see the plugin's records (whom the server accepts). The picker lists only these. */
+  choosable: string[]
+}
+export interface PluginStepJobsView { steps: StepJobView[] }
+
+/**
+ * Who can open a company spreadsheet, as the admin is shown it before choosing it for a plugin's sheet (server
+ * services/sheet-copies.ts): company — only people of the company (and approved groups); new-group — groups not chosen
+ * yet (`groups` lists them: choosing it approves them); link — anyone with the link; outside — someone outside the
+ * company; unknown — it could not be told (a shared drive's group whose members are not known, or no answer).
+ */
+export type SheetAudienceVerdict = 'company' | 'new-group' | 'link' | 'outside' | 'unknown'
+
+/** One place a plugin's sheet was (or is) copied into, for the admin. Never a value, a record or a file's name. */
+export interface SheetDestinationView {
+  id: string
+  /** Opens the file at ACB's tab. */
+  link: string
+  approvedBy: string
+  approvedAt: string
+  /** The groups the admin saw who can open the file. */
+  groups: string[]
+  endedAt: string | null
+  /** Why it ended (a code: `admin`, `audience-outside`, `tab-changed` …), null while approved. */
+  endReason: string | null
+  /** Records whose rows must be emptied (gone, or no longer read by everyone), at most `SHEET_LEFT_COUNTED`. */
+  toEmpty: number
+  /** Of those, the ones the last try did not empty, and why (a code: `keeper-gone`, `tab-changed`, `failed` …). */
+  notEmptied: number
+  notEmptiedReason: string | null
+}
+
+/** The most records counted in `toEmpty` (more reads as "this many or more"). */
+export const SHEET_LEFT_COUNTED = 2000
+
+export interface PluginSheetsView {
+  pluginId: string
+  sheets: Array<{
+    /** The declaration's name. */
+    name: string
+    /** Its label (「係数表」). */
+    label: string
+    /** The record type's label (「案件」); '' when the plugin no longer declares the sheet. */
+    typeLabel: string
+    /** The plugin declares it now (else only its places are shown: to stop and to empty, not to choose). */
+    declared: boolean
+    /** The headings ACB's tab gets (the number, the name, then each field's label); [] when not declared. */
+    headings: string[]
+    /** The approved destination, or null. */
+    current: SheetDestinationView | null
+    /** Ended destinations whose tab still holds rows to empty. */
+    left: SheetDestinationView[]
+  }>
 }

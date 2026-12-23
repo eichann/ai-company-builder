@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { BROWSER_PLAN_MAX_AHEAD_MS, isBrowserRunReason, type BrowserStepRecord, type BrowserStepState } from '../../../shared/browser-runner'
 import type { BrowserRunRecords } from './runner'
+import { safeLog, type SafeLog } from '../../app-log'
 
 // A plan runs at most a day after it was made: records older than two days can no longer stop a run.
 const KEEP_MS = 2 * BROWSER_PLAN_MAX_AHEAD_MS
@@ -20,7 +21,7 @@ function valid(r: unknown): r is BrowserStepRecord {
     && (x.reason === undefined || isBrowserRunReason(x.reason)) && typeof x.at === 'number'
 }
 
-export function createBrowserRunRecords(file: string, log: Pick<Console, 'warn'> = console): BrowserRunRecords & { all(): readonly BrowserStepRecord[] } {
+export function createBrowserRunRecords(file: string, log: Pick<SafeLog, 'warn'> = safeLog): BrowserRunRecords & { all(): readonly BrowserStepRecord[] } {
   let records: BrowserStepRecord[] = []
   let broken = false
   try {

@@ -1,5 +1,5 @@
 /**
- * 「もう一度」 of a scheduled job's occurrence (定期の仕事, B PR 5b, `.claude/rules/jobs.md` "「もう一度」"). Owner decisions
+ * 「もう一度」 of a scheduled job's occurrence (自動の仕事, B PR 5b, `.claude/rules/jobs.md` "「もう一度」"). Owner decisions
  * 2026-11-12: only an owner / admin presses it, only on an occurrence that ended `needs_person` or `expired`, and only
  * while the job would run it as pinned. The **same occurrence** goes back to `due` with a new deadline, so the
  * server's runner (placement `e`) or the responsible person's app (placement `a`, `GET /me/job-turns` →
@@ -42,23 +42,25 @@ import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import type { AiRunView } from '../../shared/types/ai-runs'
 import type { JobMadeBefore, JobOccurrenceView, JobSetReportView, MyJobOccurrenceView } from '../../shared/types/jobs'
 import type { AiRunRow } from '../ports/ai-runs'
+import { nextRun } from '../../shared/core/ai-run-machine'
 import type { Clock } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobOccurrenceRow, JobRow, JobVersionRow } from '../ports/jobs'
 import type { Transactions } from '../ports/transactions'
-import { hasFullAccess, type Member } from './access'
-import { unattendedRunStopped } from './ai-runs'
+import { hasFullAccess, type Member, memberNow } from './access'
+import { OPERATION_CHANGED, unattendedRunStopped } from './ai-runs'
 import { EVENT_RECORDS_CHECKED, JOBS_FORBIDDEN, OCCURRENCES_LISTED, occurrenceView, type JobService } from './jobs'
 import { eventShown } from './job-events'
 import { isSetWatchOccurrence, ownSetOccurrence } from './job-set-watch'
 import { recordReader } from './record-access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import type { Role } from '../../shared/core/roles'
 
 export interface JobRetryDeps {
   companyData: CompanyDataSource
   transactions: Transactions
   clock: Clock
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   jobs: Pick<JobService, 'runnerRefusal' | 'pinnedSkillKept' | 'occurrenceShown' | 'pinnedNameOf'>
   /** The emergency stop in force for a member (agent-stops.ts `policyFor`), as a claim reads it. */
   aiStops: (member: Member) => AgentStopPolicy
@@ -70,15 +72,26 @@ export interface JobRetryDeps {
    */
   slotsOf?: (companyId: string, definition: JobDefinition) => { latest: string | null; nextAt: string | null }
   /**
+   * A cloud job (schema 6) runs at night only: when the next night begins (UTC ISO; now when inside one). A press whose new
+   * deadline comes before it would only wait and expire: refused like one before the next slot (`NEXT_SLOT_SOON`).
+   * Absent → a cloud occurrence is never sent back (fails closed).
+   */
+  nextCloudNightAt?: (companyId: string) => string
+  /**
    * An event occurrence run by the PC (stage 4b-1): its conditions now (services/job-occurrences.ts `eventCondition`), bound
    * late. Absent → such an occurrence is never sent back (fails closed).
    */
   eventCondition?: (handle: CompanyData, occ: JobOccurrenceRow, absentToo: boolean) => string | null
+  /**
+   * A business plugin's step started by `when:` (schema 7) may run now (plugin-step-jobs.ts `stepNow`: on, not stopped, its
+   * procedure the accepted one), bound late. Absent → such an occurrence is never sent back (fails closed).
+   */
+  stepRunnable?: (companyId: string, definition: JobDefinition) => boolean
   /** The run core's reconciliation for a run the caller does not hold (services/ai-runs.ts `reconcileFor`). */
   reconcileFor: (companyId: string, runId: string, key: string, done: boolean, byUserId: string) => Outcome<{ run: AiRunView }>
 }
 
-const NOT_FOUND = () => refuse('not-found', '定期の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
+const NOT_FOUND = () => refuse('not-found', '自動の仕事が見つかりません。', { code: 'JOB_NOT_FOUND' })
 const FORBIDDEN = () => refuse('forbidden', JOBS_FORBIDDEN)
 /** How many pages of a person's event records `GET /me/job-occurrences` reads at most (`EVENT_RECORDS_CHECKED` each). */
 export const MINE_PAGES = 5
@@ -89,6 +102,13 @@ const NO_RIGHTS: Rights = { retry: false, reconcile: false }
 /** An event occurrence run by the PC (schema 3, stage 4b-1; a set watch's since 4b-4 PR2): the only kind whose responsible person presses here. */
 const eventPc = (occ: JobOccurrenceRow, definition: JobDefinition | null): boolean =>
   !!occ.eventRecordId && definition !== null && definition.placement === 'a' && (definition.check.kind === 'source_record' || isSetWatchOccurrence(occ, definition))
+/**
+ * ［いま動かす］ (design 「自動化の使い心地を作り直す」 §6-6, UX review 12/23 D2): a time occurrence that ran out with no run ever
+ * made for it — its PC never took it (closed, asleep, not started). Nothing of it ran, so running it now makes nothing twice
+ * and keeps one run per slot (its new deadline ends before the next slot's run may start).
+ */
+const neverRun = (handle: CompanyData, occ: JobOccurrenceRow): boolean =>
+  occ.state === 'expired' && !occ.eventRecordId && !occ.runId && handle.aiRuns.runsOf({ kind: 'occurrence', id: occ.id }).length === 0
 const BLOCKED = (why: JobRetryBlock) => refuse('conflict', jobRetryBlockText(why), { code: why })
 
 /** The stored definition, or null for a shape this build does not know (jobs.md "Shapes this build does not know"): never run. */
@@ -140,22 +160,27 @@ export function createJobRetry(deps: JobRetryDeps) {
    * What the member may do with this occurrence they see (`find`: an event one only while they read its record): an owner
    * / admin everything; for an event occurrence run by the PC, its pinned version's responsible person may reconcile and
    * ask for 「もう一度」, the job's current responsible person may ask for 「もう一度」 (whether it runs is `blockOf`'s:
-   * pinned to its version, so another approved version answers `JOB_VERSION_CHANGED`). Anyone else nothing.
+   * pinned to its version, so another approved version answers `JOB_VERSION_CHANGED`); for a PC time occurrence its PC never
+   * took (［いま動かす］, `neverRun`), its responsible person (of its version and still of the job) may ask for it. Anyone else nothing.
    */
   function rightsOf(member: Member, f: Found): Rights {
     if (hasFullAccess(member.role)) return { retry: true, reconcile: true }
     const definition = f.version ? definitionOf(f.version) : null
-    if (!f.version || !eventPc(f.occ, definition)) return NO_RIGHTS
+    if (!f.version || definition === null) return NO_RIGHTS
     const pinned = f.version.actingUserId === member.userId
     const approved = f.job.approvedVersion === null ? null : f.handle.jobs.version(f.job.id, f.job.approvedVersion)
     const current = approved?.actingUserId === member.userId
+    // ［いま動かす］: a PC time occurrence its PC never took — its responsible person (of its version, still the job's) may run
+    // it now themselves, with nobody else asked (UX review 12/23: what they could not start is theirs to start). Nothing else.
+    if (definition.placement === 'a' && pinned && current && neverRun(f.handle, f.occ)) return { retry: true, reconcile: false }
+    if (!eventPc(f.occ, definition)) return NO_RIGHTS
     return { retry: pinned || current, reconcile: pinned }
   }
 
   /** The operations of the occurrence's run whose outside result nobody knows (in flight counts: it may have happened). */
-  function unknownOperations(handle: CompanyData, occ: JobOccurrenceRow): Array<{ key: string; kind: string }> {
+  function unknownOperations(handle: CompanyData, occ: JobOccurrenceRow): Array<{ key: string; kind: string; updatedAt: string }> {
     if (!occ.runId) return []
-    return handle.aiRuns.operations(occ.runId).filter(o => o.state === 'unknown' || o.state === 'in_progress').map(o => ({ key: o.key, kind: o.kind }))
+    return handle.aiRuns.operations(occ.runId).filter(o => o.state === 'unknown' || o.state === 'in_progress').map(o => ({ key: o.key, kind: o.kind, updatedAt: o.updatedAt }))
   }
 
   /** The new deadline a press would give now, or null when too little time is left before the next slot. */
@@ -180,18 +205,30 @@ export function createJobRetry(deps: JobRetryDeps) {
     const definition = definitionOf(version)
     // A shape this build does not know: never sent back here (nothing could check or run it).
     if (definition === null) return 'JOB_SCHEMA_UNKNOWN'
+    // A business plugin's step started by `when:` (schema 7) writes records while it runs; a second run of the same
+    // occurrence could make them again (no identity of what it made survives a new run): its next slot runs instead, and a
+    // person finishes this one (design memo 「when 2b」 §12, Codex design review 2). Also bounds its runs to one a day.
+    // Only one that never ran (［いま動かす］: nothing it made could be made again), and only while the step may run now.
+    if (definition.run.kind === 'plugin_step') {
+      if (!neverRun(handle, occ)) return 'NOT_RETRYABLE'
+      if (!deps.stepRunnable?.(handle.companyId, definition)) return 'STEP_UNAVAILABLE'
+    }
     // A later slot has arrived even when the clock has not made its occurrence yet (it will, within minutes).
     const latest = deps.slotsOf?.(handle.companyId, definition).latest ?? null
     if (!event && latest !== null && latest > occ.dueSlot) return 'NOT_LATEST'
-    if (newDeadline(f, definition, nowMs) === null) return 'NEXT_SLOT_SOON'
+    const deadline = newDeadline(f, definition, nowMs)
+    if (deadline === null) return 'NEXT_SLOT_SOON'
+    if (definition.placement === 'cloud' && (!deps.nextCloudNightAt || Date.parse(deadline) <= Date.parse(deps.nextCloudNightAt(handle.companyId)) + definition.grant.limits.minutes * 60_000)) return 'NEXT_SLOT_SOON'
     if (handle.jobs.stopped()) return 'JOB_STOPPED'
     if (job.state !== 'active') return 'JOB_PAUSED'
     if (job.acceptedConsent === null || job.acceptedConsent !== version.consentFingerprint) return 'JOB_NOT_ACCEPTED'
     if (deps.jobs.runnerRefusal(handle.companyId, version) !== null) return 'JOB_GRANT_EXCEEDS'
-    if (definition.placement === 'a') {
-      const role = deps.roleOf(handle.companyId, definition.actingUser)
-      if (role === null) return 'JOB_GRANT_EXCEEDS'
-      if (unattendedRunStopped(deps.aiStops({ companyId: handle.companyId, userId: definition.actingUser, role }))) return 'AI_STOPPED'
+    // An AI run (the PC's, a cloud runner's, or the PC's that the cloud continues): the responsible person's stop of
+    // unattended runs refuses it too. Only the server's own operation (`e`) runs no AI.
+    if (definition.placement !== 'e') {
+      const acting = memberNow(deps.roleOf, handle.companyId, definition.actingUser)
+      if (acting === null) return 'JOB_GRANT_EXCEEDS'
+      if (unattendedRunStopped(deps.aiStops(acting))) return 'AI_STOPPED'
     }
     if (!deps.jobs.pinnedSkillKept(handle.companyId, version)) return 'JOB_SKILL_MISSING'
     const wanted = definition.grant.deliverTo
@@ -217,7 +254,7 @@ export function createJobRetry(deps: JobRetryDeps) {
 
   /**
    * What an occurrence view adds for this member (`JobOccurrenceView`'s 「もう一度」 fields): only what their rights cover
-   * (`rightsOf`) — none for someone who may do nothing (a responsible person of a time job, as before).
+   * (`rightsOf`) — none for someone who may do nothing (a responsible person of a time job, except on one their PC never took: ［いま動かす］).
    */
   function viewFor(member: Member, occ: JobOccurrenceRow): Partial<RetryFields> {
     const handle = companyData.forCompany(member.companyId)
@@ -254,9 +291,10 @@ export function createJobRetry(deps: JobRetryDeps) {
 
   /** The previous run closed for good (its tokens fenced, its own 「もう一度」 refused): the next claim makes a new run. */
   function closeRun(handle: CompanyData, run: AiRunRow, at: string): boolean {
-    if (run.closedAt !== null) return true
-    const closed: AiRunRow = { ...run, state: 'done', deviceId: null, claimExpiresAt: null, retryAt: null, closedAt: at, updatedAt: at }
-    if (!handle.aiRuns.update(closed, { generation: run.generation, state: run.state })) return false
+    const closed = nextRun(run, { kind: 'closed', at })
+    // Closed already (done): nothing to close.
+    if (!closed.ok) return true
+    if (!handle.aiRuns.update(closed.move)) return false
     handle.aiRuns.appendEvent({ runId: run.id, event: 'finished', generation: run.generation, stateAfter: 'done', code: 'RETRIED', at })
     return true
   }
@@ -356,7 +394,7 @@ export function createJobRetry(deps: JobRetryDeps) {
       }
     },
 
-    /** POST /jobs/:jobId/occurrences/:occurrenceId/operations/:key/reconcile { done } — an owner / admin settles an unknown result. */
+    /** POST /jobs/:jobId/occurrences/:occurrenceId/operations/:key/reconcile { done, seen? } — an owner / admin settles an unknown result. */
     reconcile(member: Member, jobId: string, occurrenceId: string, key: string, body: unknown): Outcome<{ occurrenceId: string }> {
       const f = find(member, jobId, occurrenceId)
       if (!f) return hasFullAccess(member.role) ? NOT_FOUND() : FORBIDDEN()
@@ -364,13 +402,18 @@ export function createJobRetry(deps: JobRetryDeps) {
       if (!rightsOf(member, f).reconcile) return FORBIDDEN()
       const done = typeof body === 'object' && body !== null ? (body as { done?: unknown }).done : undefined
       if (typeof done !== 'boolean') return refuse('bad-request', 'done is true or false')
+      // What the person's screen showed (ai-runs.ts `reconcile`): checked here, before the in-flight mark below changes it.
+      const seen = (body as { seen?: unknown }).seen
+      if (seen !== undefined && typeof seen !== 'string') return refuse('bad-request', 'seen is the operation\'s updatedAt')
       // Only an occurrence a person looks at now (a running one's run is still its app's to finish) — or one held while
       // its run had something in flight (stage 4b-0.5): reconciling it resumes nothing (ai-runs.ts `reconcileRun`).
       if (!JOB_RECONCILE_STATES.includes(f.occ.state)) return BLOCKED('NOT_RETRYABLE')
       const run = f.occ.runId ? f.handle.aiRuns.byId(f.occ.runId) : null
-      if (!run || run.step !== JOB_PC_STEP || !unknownOperations(f.handle, f.occ).some(o => o.key === key)) {
+      const op = unknownOperations(f.handle, f.occ).find(o => o.key === key)
+      if (!run || run.step !== JOB_PC_STEP || !op) {
         return refuse('not-found', '操作が見つかりません', { code: 'OPERATION_NOT_FOUND' })
       }
+      if (seen !== undefined && op.updatedAt !== seen) return refuse('conflict', OPERATION_CHANGED.error, { code: OPERATION_CHANGED.code })
       try {
         return transactions.run((): Outcome<{ occurrenceId: string }> => {
           // An operation still marked in flight on a run that no longer runs may have happened: unknown, as a finish

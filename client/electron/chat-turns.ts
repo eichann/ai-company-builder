@@ -6,6 +6,7 @@ import { SUGGESTION_WAIT_MS, normalizeSuggestion } from '../shared/prompt-sugges
 import { TURN_STOPPED_PART_TYPE, type TurnStopReason } from '../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../shared/agent-stop'
 import { relayMessageId, relaySteerPartId, type RelayMark, type RelaySteerStatus } from '../shared/relay'
+import { logError, logInfo } from './app-log'
 
 interface Turn {
   steering: ReturnType<typeof createTurnSteering>
@@ -70,7 +71,7 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
       if (reason === 'job-ended') {
         const id = `turn-stopped-${crypto.randomUUID()}`
         turn.inject?.push({ type: 'text-start', id })
-        turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 定期の仕事の時間が来たか、仕事が止められたため、AI を止めました。' })
+        turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 自動の仕事の時間が来たか、仕事が止められたため、AI を止めました。' })
         turn.inject?.push({ type: 'text-end', id })
       }
       // A hand-off とまり had given up on (its AI began too late): said in the reply, and the member may go on here.
@@ -80,10 +81,17 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
         turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 始まるのが遅れたため、とまりがこの相談の作業を止めました。続けるときは、ここに書いて送ってください。' })
         turn.inject?.push({ type: 'text-end', id })
       }
+      // A business plugin's run stopped from its screen, or its question went unanswered: said in the reply.
+      if (reason === 'run-stopped') {
+        const id = `turn-stopped-${crypto.randomUUID()}`
+        turn.inject?.push({ type: 'text-start', id })
+        turn.inject?.push({ type: 'text-delta', id, delta: '\n\n※ 業務の画面で止めたか、質問に答えがなかったため、AI を止めました。続けるときは、ここに書いて送ってください。' })
+        turn.inject?.push({ type: 'text-end', id })
+      }
       turn.inject?.push({ type: TURN_STOPPED_PART_TYPE, data: { reason }, transient: true })
     } catch { /* stream already over */ }
     if (turn.info.appSessionId) {
-      try { hooks.cancelInteractions?.(turn.info.appSessionId) } catch (error) { console.warn('[chat-server] cancelling pending questions failed:', error instanceof Error ? error.message : 'unknown') }
+      try { hooks.cancelInteractions?.(turn.info.appSessionId) } catch (error) { logError('chat-server', 'cancelling pending questions failed', error) }
     }
     turn.controller.abort(reason)
   }
@@ -123,7 +131,7 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
         steering: turn.steering as TurnSteering,
         onPromptSuggestion: suggestion ? (value: string | null) => {
           // Content stays out of the log; whether one came is what we need.
-          console.log(`[chat-server] Prompt suggestion: ${normalizeSuggestion(value) ? 'received' : 'none from the CLI'}`)
+          logInfo('chat-server', 'prompt suggestion', { received: normalizeSuggestion(value) !== null })
           suggestion.settle(normalizeSuggestion(value))
           clearTimeout(timer)
         } : undefined,
@@ -135,7 +143,7 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
           if (outcome === 'failed') { suggestion.settle(null); return }
           clearTimeout(timer)
           timer = setTimeout(() => {
-            console.log('[chat-server] Prompt suggestion: none (timed out)')
+            logInfo('chat-server', 'prompt suggestion: none (timed out)')
             suggestion.settle(null)
           }, waitMs)
           timer.unref?.()
@@ -161,7 +169,7 @@ export function createChatTurns(waitMs = SUGGESTION_WAIT_MS, hooks: ChatTurnsOpt
           requestSignal.removeEventListener('abort', follow)
           const id = info.appSessionId
           if (id && hooks.responseEnded && !isRunning(id)) {
-            try { hooks.responseEnded(id) } catch (error) { console.warn('[chat-server] a turn\'s end listener failed:', error instanceof Error ? error.message : 'unknown') }
+            try { hooks.responseEnded(id) } catch (error) { logError('chat-server', 'a turn\'s end listener failed', error) }
           }
         },
       }

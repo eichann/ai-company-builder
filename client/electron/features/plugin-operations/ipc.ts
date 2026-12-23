@@ -10,12 +10,13 @@
 import { PLUGIN_OPERATIONS_OFFLINE_TEXT, type PluginOperationResult } from '../../../shared/plugin-operations'
 import type { PluginFieldValue, PluginOperationRecordView } from '../../../../shared/types/plugins'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { safeLog, logLabel, type SafeLog, logAnswerCode } from '../../app-log'
 
 export interface PluginOperationsDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** Per request (default 30 s: an undo reads and writes the outside system). */
   timeoutMs?: number
 }
@@ -26,7 +27,7 @@ const OPERATION = /^[A-Za-z0-9_-]{1,100}$/
 
 export function createPluginOperationsApi(deps: PluginOperationsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   async function request(companyId: string, pluginId: string, operationId: string, suffix: '/undo' | '/reconcile' | '/recreate', body?: unknown): Promise<PluginOperationResult> {
     if (!COMPANY.test(companyId) || !PLUGIN.test(pluginId) || !OPERATION.test(operationId)) {
@@ -45,13 +46,13 @@ export function createPluginOperationsApi(deps: PluginOperationsDeps) {
       })
     } catch {
       // An undo whose answer is lost is not known to have failed: the card asks the server again.
-      log.warn(`[plugin-operations] ${suffix}: the server could not be reached`)
+      log.warn('[plugin-operations] the server could not be reached', { op: logLabel(suffix) })
       return { success: false, offline: true, code: null, error: PLUGIN_OPERATIONS_OFFLINE_TEXT }
     }
     const json = (await res.json().catch(() => null)) as { data?: { operation?: PluginOperationRecordView | null }; error?: unknown; code?: unknown; current?: unknown; warning?: unknown } | null
     if (res.ok && json?.data?.operation) return { success: true, operation: json.data.operation }
     const code = typeof json?.code === 'string' ? json.code : null
-    log.warn(`[plugin-operations] ${suffix}: answered ${res.status}${code ? ` ${code}` : ''}`)
+    log.warn('[plugin-operations] answered', { op: logLabel(suffix), status: res.status, code: logAnswerCode(code) })
     // 「もう一度作る」 before the person confirmed: the server's own warning is what they confirm.
     if (code === 'RECREATE_NEEDS_CONFIRMATION' && typeof json?.warning === 'string') return { success: false, offline: false, code, error: json.warning }
     const current = json?.current && typeof json.current === 'object' ? json.current as Record<string, PluginFieldValue> : undefined

@@ -2,10 +2,11 @@
 // hits, the one read-only card a record opens in, and the records linked to a file.
 // Main builds these from the server's answers (the server already left out what the
 // member may not read); the renderer only draws them. Pure: types and wording.
+import type { TypeRetirementReason } from '../../shared/core/type-retirement'
 import type { LinkedDriveFile } from './drive-links'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import { fieldLabel, implementsInterface, parseTagsValue } from '../../shared/core/record-types'
-import { BUNDLE_PART_ENDED_ACTION, OUTSIDE_TIME_ACTION, WAIT_OVER_ACTION } from '../../shared/core/core-types'
+import { BUNDLE_PART_ENDED_ACTION, CORE_STATE_ACTION, OUTSIDE_TIME_ACTION, WAIT_OVER_ACTION } from '../../shared/core/core-types'
 import { RECORD_TITLE_CHANGE, type LedgerEntry } from '../../shared/core/record-ledger'
 import { fileLinkPath } from '../../shared/core/records'
 import type { RecordFieldValue, RecordFindHit, RecordFindHub, RecordSummary } from '../../shared/types/records'
@@ -157,6 +158,11 @@ export interface RecordCardView {
    * the card says `FEATURE_OFF_NOTE` and offers nothing to press (the server refuses any change).
    */
   featureOff?: true
+  /**
+   * With `featureOff`: a migration keeps the record's type 「見るだけ」, and why (records.md "Retired types") — the
+   * card says `TYPE_RETIREMENT_WORDS[retired]` instead of the feature's words.
+   */
+  retired?: TypeRetirementReason
   /** The record's version now (what a link change sends as `expectedVersion`). */
   version?: number
   /** A meeting's, a 来た連絡's or a bundle's own parts (`record-details.ts`); absent for other kinds. */
@@ -296,6 +302,8 @@ const ENGINE_ACTIONS: Record<string, string> = {
   [OUTSIDE_TIME_ACTION]: '外で起きた日時を共通の欄に写しました',
   // Meeting version 4 (minutes.md "A まとまり chosen later"): the まとまり's part is no more.
   [BUNDLE_PART_ENDED_ACTION]: 'まとまりの分を終わりにして「読んだ」に戻しました',
+  // The operator's move out of a state the company had added to a core type (server/src/cli/type-extensions.ts).
+  [CORE_STATE_ACTION]: '使われなくなった状態から、本体の状態に移しました',
   // Version 3's actions, still in older meetings' 経緯.
   start_bundle_work: 'まとまりの分を始めました', finish_bundle_work: 'まとまりの分を終えました', fail_bundle_work: 'まとまりの分をできませんでした',
   retry_bundle_work: 'まとまりの分をやり直しにしました', skip_bundle_work: 'まとまりの分をしないことにしました',

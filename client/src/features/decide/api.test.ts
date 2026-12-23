@@ -11,18 +11,19 @@ const item = (over: Partial<AiDoneItemView> = {}): AiDoneItemView => ({ key: 're
 type ActAnswer = Awaited<ReturnType<AiDonePutBack['actOnTask']>>
 type NeedsAnswer = Awaited<ReturnType<AiDonePutBack['markNeedsReply']>>
 
-function port(answer: ActAnswer, needs: NeedsAnswer = { success: false, offline: false, code: 'X', error: 'x' }) {
+function port(answer: ActAnswer, needs: NeedsAnswer = { success: false, offline: false, code: 'X', error: 'x' }, autoRun: boolean | 'fails' = true) {
   const sent: unknown[] = []
   const writes = {
     actOnTask: async (...args: unknown[]) => { sent.push(['act', ...args]); return answer },
     markNeedsReply: async (...args: unknown[]) => { sent.push(['needs', ...args]); return needs },
+    getAutoTurnSettings: async () => { if (autoRun === 'fails') throw new Error('offline'); return { enabled: autoRun, dailyLimit: 20, stopAfterFailures: 3 } },
   } as unknown as AiDonePutBack
   return { sent, writes }
 }
 
 test('sends the listed action at the listed version; a row without one sends nothing', async () => {
   const ok = port({ success: true, recordId: 'interaction-aaa111' })
-  assert.deepEqual(await putBackAiDone('c1', item(), ok.writes), { ok: true, kind: 'take_up' })
+  assert.deepEqual(await putBackAiDone('c1', item(), ok.writes), { ok: true, kind: 'take_up', aiRunsByItself: true })
   assert.deepEqual(ok.sent, [['act', 'c1', 'interaction-aaa111', { action: 'take_up', expectedVersion: 4 }]])
   const none = port({ success: true, recordId: 'interaction-aaa111' })
   assert.equal((await putBackAiDone('c1', item({ putBack: undefined, why: 'no_reply' }), none.writes)).ok, false)
@@ -59,4 +60,13 @@ test('the server\'s refusal is said in its words, off line in the app\'s', async
   const r = await putBackAiDone('c1', item(), offline.writes)
   assert.ok(!r.ok && /つながっていません/.test(r.words))
   assert.match(await undoNeedsReply('c1', { replyRequestId: 'reply_request-bbb222', version: 1 }, offline.writes) ?? '', /つながっていません/)
+})
+
+// 「AI の番です」 only when the member's 「自動で進める」 is on; off, or not readable after the
+// write, the press still succeeded and the AI is not promised.
+test('やることに戻す says whether the AI looks again from 自動で進める, never promising it when off or unknown', async () => {
+  for (const [autoRun, expected] of [[true, true], [false, false], ['fails', false]] as const) {
+    const p = port({ success: true, recordId: 'interaction-aaa111' }, undefined, autoRun)
+    assert.deepEqual(await putBackAiDone('c1', item(), p.writes), { ok: true, kind: 'take_up', aiRunsByItself: expected }, String(autoRun))
+  }
 })

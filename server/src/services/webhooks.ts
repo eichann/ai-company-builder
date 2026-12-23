@@ -37,7 +37,8 @@ import type { WebhookEndpointDirectory, WebhookEndpointRow, WebhookSigner } from
 import { requireFullAccess, type Member } from './access'
 import { webhookSealContext, type BrokerVault } from './broker-vault'
 import { ok, refuse, type Outcome } from './outcome'
-import type { PluginShelf } from './plugin-shelf'
+import type { PluginShelf } from './plugins'
+import { logId, safeLog, type SafeLog } from '../lib/error-log'
 
 /** Events one endpoint takes in a minute. */
 export const OUTSIDE_PER_MINUTE = 120
@@ -80,12 +81,12 @@ export interface WebhookDeps {
   ids: IdGenerator
   transactions: Transactions
   signer: WebhookSigner
-  vault: Pick<BrokerVault, 'status' | 'sealConnector' | 'openConnector'>
+  vault: Pick<BrokerVault, 'status' | 'sealConnector' | 'openSigningKey'>
   shelf: Pick<PluginShelf, 'find' | 'isStopped'>
   /** The server's public origin (the URL handed to the outside service). */
   publicUrl(): string
   /** Warnings: reason codes and ids only, never a body, header or secret. Default console. */
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 type Signature = NonNullable<NonNullable<PluginManifest['calling']>['signature']>
@@ -96,7 +97,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 
 export function createWebhooks(deps: WebhookDeps) {
   const { companyData, clock, ids, signer, vault, shelf, transactions } = deps
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   /** The connector the endpoint reads, as installed now: its declaration, whatever its switches say. */
   function connectorOf(companyId: string, pluginId: string, boundTo: string | null): { ok: true; c: Connector } | { ok: false; problem: WebhookEndpointProblem } {
@@ -132,7 +133,7 @@ export function createWebhooks(deps: WebhookDeps) {
     const hit = opened.get(key)
     if (hit && hit.until > clock.nowMs()) return hit.secret
     try {
-      const secret = await vault.openConnector(sealContext(companyId, endpointId), sealed)
+      const secret = await vault.openSigningKey(sealContext(companyId, endpointId), sealed)
       if (opened.size >= OPENED_MAX) opened.clear()
       opened.set(key, { secret, until: clock.nowMs() + OPENED_KEEP_MS })
       return secret
@@ -308,7 +309,7 @@ export function createWebhooks(deps: WebhookDeps) {
         dayFrom: iso(nowMs - 24 * 3_600_000), perDay: OUTSIDE_PER_DAY,
       })
       if (taken === 'over-limit') {
-        log.warn(`[webhooks] over the limit company=${companyId} endpoint=${row.id}`)
+        log.warn('webhooks', 'over the limit', { company: logId(companyId), endpoint: logId(row.id) })
         return { status: 429, json: { error: 'OVER_LIMIT' }, retryAfterSeconds: RETRY_AFTER_LIMIT_SECONDS }
       }
       return taken === 'duplicate' ? { status: 200, json: { ok: true, duplicate: true } } : { status: 200, json: { ok: true } }

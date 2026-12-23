@@ -9,7 +9,7 @@
 import { cpSync } from 'fs'
 import { join } from 'path'
 import type { Member } from '../../src/services/access'
-import type { PluginService } from '../../src/services/plugins'
+import type { PluginService } from '../../src/services/plugins/plugins'
 
 export const PLUGIN_FIXTURES = join(__dirname, '../fixtures/plugins')
 

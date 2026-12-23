@@ -23,6 +23,7 @@ import type { WindowInput } from './features/chat/own-words'
 import type { MessageBoxHost } from './sync/message-box-dialog'
 import type { SecretBox } from './services/api-key-store'
 import { CLOSE_DURING_SYNC_CHOICES, CLOSE_DURING_SYNC_QUESTION, createCloseGuard, type CloseAnswer, type CloseGuard } from './services/close-guard'
+import { appLog, logCode, logWarn } from './app-log'
 
 /** Desktop notifications still on screen (one that is garbage-collected loses its click). */
 const liveNotifications = new Set<Notification>()
@@ -448,7 +449,7 @@ export function denyUnexpectedPermissions(ses: Session, page: AppPage): void {
   ses.setPermissionRequestHandler((_webContents, permission, callback, details) => {
     const allowed = allowPermission(permission, details.requestingUrl, page)
     // The permission's name only: the URL may name a file of the company folder.
-    if (!allowed) console.warn(`[permissions] refused a request for ${permission}`)
+    if (!allowed) logWarn('permissions', 'refused a request', { permission: logCode(permission) })
     callback(allowed)
   })
   ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) =>
@@ -547,7 +548,7 @@ export function receiveAppLinks(scheme: string, onLink: (raw: string) => void, f
  * screen is then not served (`servePluginFiles`).
  */
 export function closeAppSessionExits(options: { refusingProxy: () => Promise<number>; log?: Pick<Console, 'warn'> }): Promise<boolean> {
-  const log = options.log ?? console
+  const log = options.log ?? appLog
   app.on('web-contents-created', (_event, contents) => {
     if (contents.session === session.defaultSession) contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
   })

@@ -23,6 +23,7 @@ import { randomIds, sha256TokenDigest, systemClock } from '../../src/adapters/sy
 import { createBrokerVault } from '../../src/services/broker-vault'
 import { createMemberOAuth, type MemberOAuth, type OAuthProviderDescriptor } from '../../src/services/member-oauth'
 import type { ConnectorProvider } from '../../src/ports/connectors'
+import { testSecret, textOf } from '../helpers/opened-secret'
 
 const TS = '2026-11-01T00:00:00.000Z'
 const EMAILS: Record<string, string> = { u1: 'one@div.example', u2: 'two@div.example', u3: 'three@other.example' }
@@ -40,9 +41,9 @@ function provider(id: ConnectorProvider): OAuthProviderDescriptor {
     id, label: id, features: ['read'],
     unavailable: async () => null,
     authorizeUrl: params => `https://${id}.example/auth?${new URLSearchParams(params)}`,
-    exchangeCode: async () => ({ ok: true, tokens: { accessToken: `at-${id}-${++issued}`, refreshToken: `rt-${id}-${issued}`, scopes: 'read' } }),
+    exchangeCode: async () => ({ ok: true, tokens: { accessToken: testSecret(`at-${id}-${++issued}`), refreshToken: testSecret(`rt-${id}-${issued}`), scopes: 'read' } }),
     identify: async () => ({ ok: true, email: signedIn[id]! }),
-    revoke: async token => { revoked.push(token); return true },
+    revoke: async token => { revoked.push(textOf(token)); return true },
     normalizeScopes: s => s.split(' ').filter(Boolean),
     featuresOf: s => [...s],
     forget: () => {},
@@ -92,7 +93,7 @@ const grantCount = () => (conn.prepare('SELECT COUNT(*) AS n FROM connector_gran
 describe('member OAuth (every provider)', () => {
   it('a grant of one provider never serves another', async () => {
     expect((await allow('google', 'c1', 'u1'))!.granted).toBe(true)
-    expect((await oauth.openRefreshToken('google', 'c1', 'u1'))?.token).toMatch(/^rt-google-/)
+    expect(textOf((await oauth.openRefreshToken('google', 'c1', 'u1'))?.token ?? null)).toMatch(/^rt-google-/)
     expect(oauth.grant('slack', 'c1', 'u1')).toBeNull()
     expect(await oauth.openRefreshToken('slack', 'c1', 'u1')).toBeNull()
     // Even the sealed token moved into the other provider's row does not open there.

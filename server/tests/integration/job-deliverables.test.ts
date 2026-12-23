@@ -273,6 +273,25 @@ describe('the run puts only into the folder chosen', () => {
     expect([403, 409]).toContain((await ai(token, 'POST', '/google/drive/put', putBody())).status)
   })
 
+  it('a file an earlier run is still putting: this run\'s key is kept as 「分からない」, so nothing outside is written until a person looks', async () => {
+    const [before, job] = [await approvedJob(), await approvedJob()]
+    for (const j of [before, job]) expect((await services.jobs.accept(alice(), j, { version: 1, place: { ...PLACE, ref: FOLDER } }, undefined, true)).ok).toBe(true)
+    // The same file, sent by an earlier run whose answer has not come.
+    const body = putBody()
+    const earlier = await runToken((await claim(dueOccurrence(before))).body.data.run)
+    const putId = (await ai(earlier, 'POST', '/google/drive/put', body)).body.data.drivePut.id
+    db.prepare("UPDATE google_drive_puts SET state = 'sending', file_id = NULL, finished_at = NULL WHERE company_id = ? AND id = ?").run(CO, putId)
+    const run = (await claim(dueOccurrence(job))).body.data.run
+    const token = await runToken(run)
+    const uploads = google.uploads().length
+    expect((await ai(token, 'POST', '/google/drive/put', body)).body.code).toBe('DRIVE_PUT_IN_PROGRESS')
+    expect(db.prepare('SELECT state, ref_kind, ref_id FROM ai_run_operations WHERE company_id = ? AND run_id = ?').all(CO, run.id)).toEqual([{ state: 'unknown', ref_kind: 'drive-put', ref_id: putId }])
+    // The same words under another name (a new request): not sent.
+    expect((await ai(token, 'POST', '/google/drive/put', putBody({ name: '面談報告書2.md' }))).status).toBe(409)
+    expect(google.uploads()).toHaveLength(uploads)
+    db.prepare("UPDATE google_drive_puts SET state = 'unknown' WHERE company_id = ? AND id = ?").run(CO, putId)
+  })
+
   it('a job without a place: its run\'s token never reaches Drive; a pause refuses the next call', async () => {
     const plain = await services.jobs.create(owner(), { definition: withoutPlace(skill()) })
     const job = plain.value.id

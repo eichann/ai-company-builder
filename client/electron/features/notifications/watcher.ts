@@ -20,6 +20,7 @@ import type { MyTurnReads } from '../../services/turn-reads'
 import type { NudgeOutcome } from '../../../shared/nudge-proposals'
 import { nudgeOutcomeOf } from '../../../shared/nudge-proposal-press'
 import { MEMBER_ID_RE } from '../../../shared/ask-proposals'
+import { safeLog, type SafeLog } from '../../app-log'
 
 export interface NotificationsWatcherDeps {
   baseUrl: () => string
@@ -55,7 +56,7 @@ export interface NotificationsWatcherDeps {
   fetch?: typeof fetch
   /** The clock (tests): the company's today decides which of the turn is this week's. */
   now?: () => number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   setInterval?: (fn: () => void, ms: number) => unknown
   clearInterval?: (handle: unknown) => void
 }
@@ -87,16 +88,20 @@ function turnItemOf(r: unknown, today: string): TurnItem | null {
 }
 
 const RECORDLESS = new Set<string>(RECORDLESS_NOTIFICATION_KINDS)
+/** The most fields one AI change names that the inbox keeps (a type has far fewer; more is not a real answer). */
+const AI_CHANGE_FIELDS_MAX = 100
 
 function noticeOf(i: NotificationItem): NotificationItem | null {
   if (!i || typeof i.id !== 'string' || !NOTICE_ID.test(i.id) || typeof i.text !== 'string' || typeof i.recordId !== 'string') return null
   // A notice is about a record, except the kinds about none (the morning summary: '').
   if (!(RECORD.test(i.recordId) || (i.recordId === '' && RECORDLESS.has(i.kind)))) return null
   const d = i.desktop as { title?: unknown; body?: unknown } | undefined
-  const a = i.aiChange as { pluginId?: unknown; operationId?: unknown; undone?: unknown } | undefined
+  const a = i.aiChange as { pluginId?: unknown; operationId?: unknown; undone?: unknown; changed?: unknown; place?: unknown } | undefined
   const out: NotificationItem = { ...i }
   delete out.desktop
   delete out.aiChange
+  delete out.aiTurnOver
+  if (i.aiTurnOver === true) out.aiTurnOver = true
   if (typeof d === 'object' && d !== null && typeof d.title === 'string' && typeof d.body === 'string') {
     out.desktop = { title: d.title.slice(0, 200), body: d.body.slice(0, 200) }
   }
@@ -104,6 +109,10 @@ function noticeOf(i: NotificationItem): NotificationItem | null {
   if (typeof a === 'object' && a !== null && typeof a.pluginId === 'string' && PLUGIN_ID.test(a.pluginId)
     && typeof a.operationId === 'string' && NOTICE_ID.test(a.operationId) && typeof a.undone === 'boolean') {
     out.aiChange = { pluginId: a.pluginId, operationId: a.operationId, undone: a.undone }
+    // What it changed and where it wrote (words the inbox shows, bounded): kept only when they are plain short strings.
+    const words = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && v.length <= max
+    if (Array.isArray(a.changed) && a.changed.length <= AI_CHANGE_FIELDS_MAX && a.changed.every(c => words(c, 80))) out.aiChange.changed = a.changed as string[]
+    if (words(a.place, 80)) out.aiChange.place = a.place as string
   }
   return out
 }
@@ -117,7 +126,7 @@ function noticeListOf(data: unknown): NotificationList | null {
 
 export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const every = deps.setInterval ?? ((fn: () => void, ms: number) => { const t = setInterval(fn, ms); t.unref?.(); return t })
   const stopEvery = deps.clearInterval ?? ((h: unknown) => clearInterval(h as ReturnType<typeof setInterval>))
 
@@ -223,7 +232,7 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
             publish({ available: true, bellOnly: true, myTurn: { total: 0, items: [] }, notices: list })
             return
           }
-          if (notices.status !== 404) log.warn(`[notifications] answered ${turn.status} / ${notices.status}`)
+          if (notices.status !== 404) log.warn('[notifications] answered', { turn: turn.status, notices: notices.status })
           return
         }
         const data = turn.body?.data as { total?: unknown; records?: unknown[] } | undefined

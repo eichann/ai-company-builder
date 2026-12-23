@@ -37,14 +37,14 @@ import { createHash } from 'crypto'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { services } from '../composition'
-import { logError } from '../lib/error-log'
+import { logError, logCode, logWarn } from '../lib/error-log'
 import type { DrivePutAnswer } from '../../shared/types/google-drive'
 import type { Member } from '../services/access'
 import { NOT_IN_STEP } from '../services/not-in-step'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import type { ActorInput } from '../services/record-engine/types'
 import type { DriveJobScope } from '../services/google-drive'
-import { aiActor, holderAgain, keyedWrite } from './record-ai-auth'
+import { aiActor, holderAgain, keyedWrite, noteEffect } from './record-ai-auth'
 import { answerNoStore, refusal } from './respond'
 import { aiActs, aiReads, companyMember, publicRoute, serviceBody, sessionMemberNow, stillStanding } from './guards'
 
@@ -173,6 +173,7 @@ googleDriveAiRoute.post('/put', aiActs, serviceBody, async (c) => {
   return keyedWrite(c, h, 'drive-put', body, async (now) => {
     const actor = aiActor(c, now)
     const put = await googleDrive.put(now.member, { kind: 'ai', conversationId: actor.conversationId, runId: actor.runId, runGeneration: actor.runGeneration, held: actor.held }, body, scope)
+    noteEffect(c, put)
     if (!put.ok) return answerNoStore(c, put)
     // A job's run links its puts to the やること its finish makes (jobs.md), never to a record its body names.
     const recordId = scope ? undefined : (body as { recordId?: unknown } | null)?.recordId
@@ -205,7 +206,7 @@ function linkPutToRecord(member: Member | null, actor: ActorInput, recordId: str
     const r = recordEngine.linkDrivePut(member, actor, recordId, file)
     if (!r.ok) {
       const code = typeof r.body.code === 'string' && /^[A-Z_]{1,60}$/.test(r.body.code) ? r.body.code : r.kind.toUpperCase().replace(/[^A-Z_]/g, '_')
-      console.warn(`[google-drive] the put's file was not linked to the record: ${code}`)
+      logWarn('google-drive', 'the put\'s file was not linked to the record', { code: logCode(code) })
       return { code }
     }
     return r.value.changed ? true : null

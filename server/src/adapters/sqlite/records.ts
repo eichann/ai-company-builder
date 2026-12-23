@@ -15,11 +15,12 @@ import type {
   RecordRow, RecordStateRow, RecordTypeRow,
   MeetingEventRow,
 } from '../../ports/records'
-import { BUNDLE_PART_ENDED_ACTION, coreTypeDefinitions, DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, MIGRATION_ACTOR, OUTSIDE_TIME_ACTION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
-import { canonicalTypeJson } from '../../../shared/core/record-types'
+import { BUNDLE_PART_ENDED_ACTION, CORE_STATE_ACTION, coreTypeDefinitions, DECISION_VERSION, INTERACTION_VERSION, PROJECT_VERSION, MIGRATION_ACTOR, OUTSIDE_TIME_ACTION, REPLY_REQUEST_VERSION, TASK_VERSION } from '../../../shared/core/core-types'
+import { canonicalTypeJson, RETIRED_INTERFACE_NAMES, type TypeDefinition } from '../../../shared/core/record-types'
 import { driveLinkTarget } from '../../../shared/core/records'
 import { CONTENT_REF_PREFIX } from '../../../shared/core/record-contents'
 import { sqliteContentStore } from './record-contents'
+import { sqliteUniqueKeys, UniqueKeyTaken } from './record-unique-keys'
 import { skillUsesJson } from './skill-uses'
 import { insertLedgerRow, insertMigrationLedgerRow } from './record-ledger-write'
 
@@ -209,6 +210,51 @@ export function migrateCompanyCoreInterfaceLinks(conn: Database.Database, compan
 }
 
 /**
+ * The retired interface names rewritten in a company's stored type definitions (owner decision 2026-12-18,
+ * 「全部最新の型の型にする」: `request` → `work`, `counterpart` → `actor`, `prepared` → `artifact`,
+ * `RETIRED_INTERFACE_NAMES`). Since then no reader takes an old name as an interface, so every stored version —
+ * core, a plugin's, a company's own `.acb/types/` file — is rewritten once, in place: its `implements` and the
+ * target of every link to an interface (`targetIsInterface`). Nothing else changes: not the version (the core's
+ * shipped definitions carry the new names at the same versions, so a rewritten core row equals the shipped one),
+ * not a link's or a field's name (`counterpart_kind`, the links named `counterpart` / `prepared` keep their names:
+ * design §5-1/§5-2), not a record, a link row or the ledger. Forward only and idempotent: a row already written
+ * with the new names is left as it is, so a second run changes nothing. One transaction per company.
+ */
+export function migrateCompanyRetiredInterfaceNames(conn: Database.Database, companyId: string): number {
+  const renamed = (name: string): string => (Object.prototype.hasOwnProperty.call(RETIRED_INTERFACE_NAMES, name) ? RETIRED_INTERFACE_NAMES[name] : name)
+  return conn.transaction(() => {
+    const rows = conn.prepare(`SELECT name, version, definition FROM record_types WHERE company_id = ?`).all(companyId) as Array<{ name: string; version: number; definition: string }>
+    const update = conn.prepare(`UPDATE record_types SET definition = ? WHERE company_id = ? AND name = ? AND version = ?`)
+    let changed = 0
+    for (const row of rows) {
+      const def = JSON.parse(row.definition) as TypeDefinition
+      let touched = false
+      if (Array.isArray(def.implements)) {
+        const next: string[] = []
+        for (const i of def.implements) {
+          const now = renamed(i)
+          if (now === i) { next.push(i); continue }
+          touched = true
+          // An interface claimed under both names would now be claimed twice: the renamed copy goes (a list written
+          // with the current names only is left exactly as stored).
+          if (!next.includes(now) && !def.implements.includes(now)) next.push(now)
+        }
+        def.implements = next
+      }
+      for (const l of Object.values(def.links ?? {})) {
+        if (!l.targetIsInterface) continue
+        const now = renamed(l.target)
+        if (now !== l.target) { l.target = now; touched = true }
+      }
+      if (!touched) continue
+      update.run(canonicalTypeJson(def), companyId, row.name, row.version)
+      changed++
+    }
+    return changed
+  })()
+}
+
+/**
  * Meeting version 2 (records.md "Outside time"): every meeting whose server values have
  * `meeting_at` but no `occurred_at` gets it, as a new ledger entry (action
  * OUTSIDE_TIME_ACTION, the server's migration actor) with a compare-and-set on the
@@ -276,6 +322,31 @@ export function migrateCompanyBundleParts(conn: Database.Database, companyId: st
 }
 
 /**
+ * A core type's live records in a state only the company's definition had (no longer used:
+ * shared/core/core-type-extension.ts) go to one of the core's — the operator's command (cli/type-extensions.ts, which
+ * says which states may be left and entered). As the startup moves: one ledger entry each by the migration actor, a
+ * compare-and-set on the version, no value changed. Returns how many moved.
+ */
+export function moveCompanyRecordsToCoreState(conn: Database.Database, companyId: string, m: { type: string; from: string; to: string; typeVersion: number; at: string }): number {
+  return conn.transaction(() => {
+    const rows = conn.prepare(`
+      SELECT s.record_id, s.version FROM record_state s JOIN records r ON r.company_id = s.company_id AND r.id = s.record_id
+      WHERE s.company_id = ? AND r.type = ? AND r.removed_at IS NULL AND s.state = ?
+    `).all(companyId, m.type, m.from) as Array<{ record_id: string; version: number }>
+    const write = conn.prepare('UPDATE record_state SET state = ?, version = version + 1, updated_at = ? WHERE company_id = ? AND record_id = ? AND version = ?')
+    for (const r of rows) {
+      if (write.run(m.to, m.at, companyId, r.record_id, r.version).changes !== 1) throw new Error('a record changed meanwhile')
+      insertMigrationLedgerRow(conn, companyId, {
+        recordId: r.record_id, version: r.version + 1, action: CORE_STATE_ACTION, fromState: m.from, toState: m.to, actorId: MIGRATION_ACTOR.id,
+        actorKind: MIGRATION_ACTOR.kind, actorSource: MIGRATION_ACTOR.source, at: m.at,
+        changes: JSON.stringify([{ field: 'state', before: m.from, after: m.to }]), typeVersion: m.typeVersion,
+      })
+    }
+    return rows.length
+  }).immediate()
+}
+
+/**
  * Task versions 9 and up (records.md "Task version 9"): every task of a company whose map holds the task
  * type is moved to `TASK_VERSION`. The core definition of that version is stored first when no
  * version at least as new is there (as `ensureCoreTypes` would on the next index run), so the
@@ -310,17 +381,20 @@ export function migrateCompanyProjectVersion(conn: Database.Database, companyId:
   return migrateCompanyCoreTypeVersion(conn, companyId, 'project', PROJECT_VERSION, at)
 }
 
-/** One core type's records moved to `version` (the core definition stored first when missing). */
+/** A core definition kept as its version's row, unless that number is taken (`ensureCoreTypes` and the startup moves alike). */
+function keepCoreTypeRow(conn: Database.Database, companyId: string, def: TypeDefinition, at: string): void {
+  conn.prepare(`INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, 'core', NULL, ?)
+    ON CONFLICT (company_id, name, version) DO NOTHING`).run(companyId, def.name, def.version, canonicalTypeJson(def), at)
+}
+
+/** One core type's records moved to `version` (the core definition kept first when missing). */
 function migrateCompanyCoreTypeVersion(conn: Database.Database, companyId: string, type: string, version: number, at: string): number {
   return conn.transaction(() => {
     const stored = conn.prepare(`SELECT MAX(version) AS v FROM record_types WHERE company_id = ? AND name = ?`).get(companyId, type) as { v: number | null }
     if (stored.v === null) return 0
-    if (stored.v < version) {
-      const def = coreTypeDefinitions().find(d => d.name === type)
-      if (!def || def.version !== version) throw new Error(`core ${type} definition is not at version ${version}`)
-      conn.prepare(`INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, 'core', NULL, ?)`)
-        .run(companyId, type, def.version, canonicalTypeJson(def), at)
-    }
+    const def = coreTypeDefinitions().find(d => d.name === type)
+    if (!def || def.version !== version) throw new Error(`core ${type} definition is not at version ${version}`)
+    keepCoreTypeRow(conn, companyId, def, at)
     return conn.prepare(`UPDATE records SET type_version = ? WHERE company_id = ? AND type = ? AND (type_version IS NULL OR type_version < ?)`)
       .run(version, companyId, type, version).changes
   })()
@@ -330,6 +404,11 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
   // Titles, summaries, content fields, notes and reasons live in the content store
   // (./record-contents.ts): stored as references on the way in, resolved on the way out.
   const contents = sqliteContentStore(conn, companyId)
+  const keys = sqliteUniqueKeys(conn, companyId)
+  /** A state row's values as an object (an unreadable one holds nothing). */
+  const valuesOf = (json: string): Record<string, unknown> => { try { const v = JSON.parse(json) as unknown; return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {} } catch { return {} } }
+  /** The record's values now (resolved), or null when it has none yet. */
+  const valuesNow = (recordId: string): Record<string, unknown> | null => { const s = repo.states([recordId])[0]; return s ? valuesOf(s.fields) : null }
   const resolveRows = (rows: RecordRow[]): RecordRow[] => {
     const resolve = contents.resolver(rows.flatMap(r => [{ recordId: r.id, value: r.title }, { recordId: r.id, value: r.summary }]))
     return rows.map(r => ({ ...r, title: resolve(r.id, r.title), summary: resolve(r.id, r.summary) }))
@@ -408,7 +487,7 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
   const accessRow = (r: { id: string; type: string; scope_id: string | null; path: string | null; folder: string | null; personal_owner: string | null; members_json: string | null; sets_json: string | null; audience_json: string | null }): RecordAccessRow =>
     ({ id: r.id, type: r.type, scopeId: r.scope_id, path: r.path, folder: r.folder, personalOwner: ownerOf(r.personal_owner), members: membersOf(r.members_json), ...withSets(r.sets_json), audience: audienceOf(r.audience_json) })
 
-  return {
+  const repo: RecordRepository = {
     settings() {
       const r = conn.prepare('SELECT enabled, updated_at, updated_by FROM record_settings WHERE company_id = ?').get(companyId) as
         { enabled: number; updated_at: string; updated_by: string | null } | undefined
@@ -467,6 +546,8 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
       conn.prepare('INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(companyId, row.name, row.version, row.definition, row.source, row.commitSha, row.createdAt)
     },
+
+    keepCoreType: (def, at) => keepCoreTypeRow(conn, companyId, def, at),
 
     find(id) {
       const r = conn.prepare(`SELECT ${COLUMNS} FROM records WHERE company_id = ? AND id = ?`).get(companyId, id) as Row | undefined
@@ -600,6 +681,9 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
           next_at = excluded.next_at, updated_at = excluded.updated_at
       `).run(companyId, eventKey, next.recordId, next.private ? 1 : 0, next.tries, next.nextAt, at)
     },
+    listedBy(id, userId, by) {
+      return !!conn.prepare('SELECT 1 FROM record_viewers WHERE company_id = ? AND record_id = ? AND user_id = ? AND added_by = ?').get(companyId, id, userId, by)
+    },
     listedRecordIds(userId, type) {
       return (conn.prepare(`SELECT v.record_id FROM record_viewers v JOIN records r ON r.company_id = v.company_id AND r.id = v.record_id
         WHERE v.company_id = ? AND v.user_id = ? AND r.type = ? AND r.removed_at IS NULL`).all(companyId, userId, type) as Array<{ record_id: string }>).map(r => r.record_id)
@@ -695,6 +779,10 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
 
     writeState(row, expectedVersion) {
       const type = contents.typeOfRecord(row.recordId)
+      // The type's unique keys: a write that would newly take one another live record holds is undone whole (its
+      // door asked `uniqueClash` first; this holds what did not).
+      const clashed = keys.clash(type, row.recordId, valuesOf(row.fields), () => (expectedVersion === 0 ? null : valuesNow(row.recordId)))
+      if (clashed) throw new UniqueKeyTaken(clashed)
       const b = contents.batch(row.recordId, type)
       const stored = contents.storeFields(b, type, row.fields)
       let r
@@ -705,9 +793,15 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         r = conn.prepare('UPDATE record_state SET state = ?, fields = ?, version = ?, updated_at = ? WHERE company_id = ? AND record_id = ? AND version = ?')
           .run(row.state, stored, row.version, row.updatedAt, companyId, row.recordId, expectedVersion)
       }
-      // The texts only when the write happened (a lost compare-and-set stores nothing).
-      if (r.changes === 1) b.flush(row.updatedAt)
+      // The texts and the keys only when the write happened (a lost compare-and-set stores nothing).
+      if (r.changes === 1) { b.flush(row.updatedAt); keys.hold(type, row.recordId, valuesOf(row.fields)) }
       return r.changes === 1
+    },
+    uniqueClash(type, recordId, values) {
+      return keys.clash(type, recordId, values, () => (recordId === null ? null : valuesNow(recordId)))
+    },
+    rebuildUniqueKeys(types) {
+      return keys.rebuild(types ?? keys.typesWithKeys(), ids => repo.states(ids).map(s => ({ recordId: s.recordId, fields: valuesOf(s.fields) })))
     },
 
     ledger(recordId) {
@@ -896,4 +990,5 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
       for (const p of problems) insert.run(companyId, repo, p.path, p.kind, p.detail, p.foundAt)
     },
   }
+  return repo
 }

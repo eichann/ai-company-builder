@@ -1,7 +1,6 @@
 // A plugin's screen in Chromium (plugin-frame.md): the real frame (`sandbox="allow-scripts"`, no
 // same-origin) with the CSP `acb-plugin://` gives (`pluginFrameCsp`) reaches no network, not the
-// app's window, electronAPI or storage, gets its bridge port once, and its calls reach main only
-// as bridge 1's ops. The page is served from this preview server's own origin on purpose: even
+// app's window, electronAPI or storage, gets its bridge port once, and only calls on it reach main. The page is served from this preview server's own origin on purpose: even
 // same-origin, the sandbox makes it a stranger.
 import { test, expect, type Frame, type Page } from '@playwright/test'
 import { pluginFrameCsp } from '../../shared/plugin-bridge'
@@ -85,11 +84,11 @@ test('the frame reaches no network, not the app\'s window, electronAPI, storage 
   expectNoPageErrors(state)
 })
 
-test('the port is handed once; only bridge 1\'s calls on it reach main, the window\'s messages reach nothing', async ({ page }) => {
+test('the port is handed once; only calls on it reach main, the window\'s messages reach nothing', async ({ page }) => {
   await servePlugin(page)
   await openPreview(page, 'plugin-frame')
   const frame = await pluginFrame(page)
-  expect(await frame.evaluate(() => (window as unknown as { __hello: unknown }).__hello)).toEqual({ type: 'acb-bridge', bridge: 1 })
+  expect(await frame.evaluate(() => (window as unknown as { __hello: unknown }).__hello)).toEqual({ type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm'] })
 
   await frame.evaluate(() => {
     const port = (window as unknown as { __port: MessagePort }).__port
@@ -102,6 +101,7 @@ test('the port is handed once; only bridge 1\'s calls on it reach main, the wind
   const received = page.getByRole('list', { name: '本体が受け取ったもの' })
   await expect(received.getByRole('listitem')).toHaveText([
     'main co-preview planning@0.1.0 records.query {"type":"program_plan"}',
+    'main co-preview planning@0.1.0 approvals.approve {"approvalId":"x"}',
     'open {"target":"record","recordId":"program_plan-abc123"}',
   ])
   await expect.poll(() => frame.evaluate(() => (window as unknown as { __answers: unknown[] }).__answers.length)).toBe(3)
@@ -111,6 +111,10 @@ test('the port is handed once; only bridge 1\'s calls on it reach main, the wind
     { id: 2, ok: false, error: { code: 'UNKNOWN_OP', message: 'unknown op' } },
     { id: 3, ok: true, data: null },
   ])
+  // The server has no such operation: the person reads it above the screen, which goes on (the same frame, its port kept).
+  await expect(page.getByText('この画面の一部は、いまは使えません。管理者に相談してください。')).toBeVisible()
+  await frame.evaluate(() => { (window as unknown as { __port: MessagePort }).__port.postMessage({ id: 5, op: 'me.roles' }) })
+  await expect.poll(() => frame.evaluate(() => (window as unknown as { __answers: unknown[] }).__answers.length)).toBe(4)
 
   // The frame loads again (in the app a frame's navigation is refused; here the reload goes through): no second port.
   await frame.evaluate(() => location.reload())

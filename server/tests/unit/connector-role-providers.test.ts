@@ -5,6 +5,7 @@
  * never a connector that is off — and no usable connector is an answer in the
  * role's own terms (nothing is called).
  */
+import { approvedMail } from '../helpers/approved'
 import { describe, expect, it } from 'vitest'
 import type { RoleServing } from '../../shared/core/connector-roles'
 import type { ConnectorRoleChoiceRepository } from '../../src/ports/connector-roles'
@@ -62,24 +63,24 @@ describe('routed role ports', () => {
     expect(await providers.calendar.eventsBetween('c1', 'u1', 0, 1, 'Asia/Tokyo')).toEqual({ ok: false, reason: 'stopped' })
     expect(await providers.mailReader.getMessage('c1', 'u1', 'm1')).toEqual({ ok: false, reason: 'stopped' })
     expect(await providers.mailSender.senderAccount('c1', 'u1')).toEqual({ ok: false, reason: 'unavailable' })
-    expect(await providers.mailSender.send('c1', 'u1', 'raw')).toMatchObject({ ok: false, kind: 'not-sent', reason: 'no-connector' })
+    expect(await providers.mailSender.send('c1', 'u1', approvedMail({}, 'c1'))).toMatchObject({ ok: false, kind: 'not-sent', reason: 'no-connector' })
     await expect(providers.meetings.meetEvents('c1', 'u1', new Date(0), new Date(1))).rejects.toBeInstanceOf(MeetingReadFailed)
     expect(calls).toEqual([])
   })
 
   it('two usable connectors: nothing until the admin chooses, then only the chosen one', async () => {
     const { roles, providers, calls, usable } = setup({ google: true, microsoft365: true })
-    expect(await providers.mailSender.send('c1', 'u1', 'raw')).toMatchObject({ ok: false, reason: 'choice-needed' })
+    expect(await providers.mailSender.send('c1', 'u1', approvedMail({}, 'c1'))).toMatchObject({ ok: false, reason: 'choice-needed' })
     expect(await providers.mailReader.listMessages('c1', 'u1', { afterMs: 0 })).toEqual({ ok: false, reason: 'choice-needed' })
     expect(calls).toEqual([])
     expect(roles.choose('c1', 'mail', 'microsoft365', 'admin').ok).toBe(true)
-    await providers.mailSender.send('c1', 'u1', 'raw')
+    await providers.mailSender.send('c1', 'u1', approvedMail({}, 'c1'))
     await providers.mailReader.listMessages('c1', 'u1', { afterMs: 0 })
     expect(calls).toEqual(['microsoft365:send', 'microsoft365:list'])
     // The choice is per company; with the chosen one switched off, the only one left serves.
-    expect(await providers.mailSender.send('c2', 'u1', 'raw')).toMatchObject({ ok: false, reason: 'choice-needed' })
+    expect(await providers.mailSender.send('c2', 'u1', approvedMail({}, 'c2'))).toMatchObject({ ok: false, reason: 'choice-needed' })
     usable.microsoft365 = false
-    await providers.mailSender.send('c1', 'u1', 'raw')
+    await providers.mailSender.send('c1', 'u1', approvedMail({}, 'c1'))
     expect(calls.at(-1)).toBe('google:send')
   })
 })

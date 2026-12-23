@@ -24,6 +24,7 @@ import {
 } from '../../../shared/tomari-made'
 import type { TomariMadeCloud } from '../../../shared/tomari-file'
 import type { TomariStore } from './store'
+import { safeLog, type SafeLog } from '../../app-log'
 
 export interface TomariMadeDeps {
   store: Pick<TomariStore, 'forSignedIn' | 'read'>
@@ -42,14 +43,14 @@ export interface TomariMadeDeps {
   openPath: (absPath: string) => Promise<string>
   /** The connector's page of a cloud file, built from its id; false when the id is not one. */
   openCloud: (fileId: string) => Promise<boolean>
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /** Where a company path is now: `ok` with its absolute path, or why it is not shown or opened. */
 type Placed = { ok: true; abs: string } | { ok: false; why: 'gone' | 'not-here' }
 
 export function createTomariMade(deps: TomariMadeDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   /** The handed request a consultation belongs to, for the member signed in now (null: not one とまり handed on). */
   function requestOf(companyId: string, conversationId: string): { handle: NonNullable<ReturnType<TomariStore['forSignedIn']>>; requestId: string } | null {

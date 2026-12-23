@@ -10,6 +10,7 @@ import type { PluginPersonStep, PluginRunStep } from './ai-turn-steps/plugin'
 import type { JobRunStep } from './ai-turn-steps/job'
 import type { AiTurnStep } from './ai-turn-steps/registry'
 import type { AgentSession, AuthMode } from './agent'
+import type { BridgeScreenContext } from './plugin-bridge-ops'
 import type { RateLimitSnapshot } from './rate-limits'
 
 export const CHAT_SERVER_PATHS = {
@@ -55,6 +56,13 @@ export interface ChatRequestOptions {
    * once, with the member's record token, and gives the AI their summary with this message only.
    */
   droppedRecordIds?: string[]
+  /**
+   * What the plugin screen on view says it shows (`screen.context`, plugin-bridge-ops.ts): ids and field names only.
+   * Main checks it again and tells the AI only what the member reads now.
+   */
+  screenContext?: BridgeScreenContext
+  /** The plugin whose screen said it: main asks the server what that plugin reads before a mark goes back (screen-events.ts). */
+  screenVia?: { pluginId: string; version: string }
   /** 「返事の形」 of the consultation (reply-style.ts): only 'rich' is sent; absent = the plain reply. */
   replyStyle?: 'rich'
   modelId?: string

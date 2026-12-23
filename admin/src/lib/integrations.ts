@@ -25,6 +25,7 @@ export const PROBLEM_TEXT: Record<PluginProblem, string> = {
   'connector-mismatch': 'つなぎ先の版が古いか、この業務が使う操作がありません（つなぎ先の版を選び直してください）',
   'no-connector': '外のサービスにはつながないため、取り込みや書き戻しはありません',
   'not-a-business': 'つなぎ先だけでは記録を扱いません（記録はつなぎ先を使う業務のほうで扱います）',
+  'unique-overlap': 'オンにできませんでした。この版の「同じ物は1つだけ」の決まりに、いまの記録が重なっています（運用担当者が重なっている記録を確かめられます）',
 }
 
 /**
@@ -55,6 +56,7 @@ export const PROBLEM_STOP: Record<PluginProblem, StopMeaning | 'off'> = {
   'auto-not-acknowledged': 'needsAction',
   'no-connector': 'needsAction',
   'not-a-business': 'needsAction',
+  'unique-overlap': 'failed',
 }
 
 export type ProblemBadge = { label: string; variant: 'outline' | StopVariant }
@@ -85,6 +87,8 @@ export const REASON_TEXT: Record<string, string> = {
   'not-allowed': '権限が変わったため、途中で止めました',
   'connection-changed': 'つなぎ先が切り替わったため、途中で止めました',
   'records-off': '記録の仕組みがオフになったため、途中で止めました',
+  'duplicate-not-copied': '相手の側には作られましたが、同じ物がもう ACB にあるため、ACB には写していません。2つを見比べてください',
+  'unique-overlap': 'この版で増えた「同じ物は1つだけ」の決まりに、いまの記録が重なっているため、取り込んでいません',
   'practice-real-secret': '練習用の送り先には本物の鍵を送れないため、送りませんでした',
   timeout: '時間内に答えがありませんでした',
   dns: '相手のサーバーが見つかりませんでした',
@@ -114,6 +118,7 @@ export const HISTORY_LABELS: Record<string, string> = {
   import: '取り込んだ',
   'read-scope': '読める人を変えた',
   audience: '見られる人を変えた',
+  'enable-refused': 'オンにできなかった（「同じ物は1つだけ」の決まりに、いまの記録が重なっている）',
 }
 
 /**

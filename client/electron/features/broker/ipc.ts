@@ -18,6 +18,7 @@ import { ENV_KEY_SERVICES, OWN_KEYS_OFFLINE_TEXT, ownKeysErrorText, type MyBroke
 import { applyEnvChanges, parseEnvFile } from '../../../shared/env-file'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { PathGuard } from '../ports'
+import { safeLog, logCode, type SafeLog } from '../../app-log'
 
 export interface BrokerDeps {
   baseUrl: () => string
@@ -25,14 +26,14 @@ export interface BrokerDeps {
   /** The allowed company roots (the .env move reads and writes `<root>/.env`). */
   paths: PathGuard
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 const SERVICE = /^[a-z0-9][a-z0-9_-]{0,39}$/
 
 export function createOwnKeysApi(deps: BrokerDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   async function request(companyId: string, method: string, rest: string, body?: unknown): Promise<OwnKeysResult> {
     const base = deps.baseUrl()
@@ -51,7 +52,7 @@ export function createOwnKeysApi(deps: BrokerDeps) {
     }
     const json = (await res.json().catch(() => null)) as { data?: MyBrokerKeys } | null
     if (res.ok && json?.data && Array.isArray(json.data.services)) return { success: true, data: json.data }
-    log.warn(`[broker] own keys: ${method} answered ${res.status}`)
+    log.warn('[broker] own keys: answered', { method: logCode(method), status: res.status })
     return { success: false, offline: false, error: ownKeysErrorText(res.status, json) }
   }
 
@@ -73,7 +74,7 @@ async function envValue(envPath: string, name: string): Promise<string | null> {
 }
 
 export function createEnvKeyMove(deps: Pick<BrokerDeps, 'paths' | 'log'>, api: ReturnType<typeof createOwnKeysApi>) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   return async (companyId: string, rootPath: string, name: string): Promise<OwnKeyMoveResult> => {
     const service = ENV_KEY_SERVICES[name]
     if (!service) return invalid

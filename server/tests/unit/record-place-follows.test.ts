@@ -88,7 +88,7 @@ const BOOKING = `---
 label: 出演の依頼
 version: 1
 storage: server
-implements: [request]
+implements: [work]
 fields:
   requested_by: { label: 頼んだ人, kind: person, source: server }
   assignee: { label: 担当, kind: person, source: server }
@@ -344,5 +344,41 @@ describe('the declaration', () => {
     // A type that never declared it follows nothing.
     const interaction = coreTypeDefinitions().find(d => d.name === 'interaction')!
     expect(followLinkName(interaction)).toBeNull()
+  })
+})
+
+describe('a parent in a private folder (owner decision 2026-12-22: a business plugin\'s record is never in one)', () => {
+  /** A 番組 moved into a private folder u-alice reads (as one made there before). */
+  const privateProgram = () => {
+    conn.prepare("INSERT INTO scopes (id, company_id, path, kind, repo_id, created_at) VALUES ('p', ?, '秘書室/内緒', 'folder', 'a-repo', ?)").run(CO, TS)
+    conn.prepare("INSERT INTO scope_rules (id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES ('p-a', 'p', 'user', 'u-alice', 1, 1, ?)").run(TS)
+    const p = program({ folder: '秘書室' })
+    conn.prepare('UPDATE records SET folder = ? WHERE id = ?').run('秘書室/内緒', p.id)
+    return p
+  }
+
+  it('made under it: the company\'s own type follows into the folder; a business plugin\'s is refused, nothing made', () => {
+    const p = privateProgram()
+    expect(placeOf(ok(engine.create(m('u-alice'), HUMAN, { type: 'clip', title: '切り抜き', links: { program: p.id } })).record.id).folder).toBe('秘書室/内緒')
+    expect(code(engine.create(m('u-alice'), HUMAN, { type: 'recording', title: '第1回', links: { program: p.id } }))).toBe('PRIVATE_NOT_FOR_TYPE')
+    expect((conn.prepare("SELECT COUNT(*) AS n FROM records WHERE type = 'recording'").get() as { n: number }).n).toBe(0)
+  })
+
+  it('linked to it later with narrowing: a business plugin\'s record is refused and keeps its place', () => {
+    const p = privateProgram()
+    const r = ok(engine.create(m('u-alice'), HUMAN, { type: 'recording', title: '第1回', place: 'company' })).record
+    expect(code(engine.recordLink(m('u-alice'), HUMAN, r.id, 'link', { link: 'program', target: p.id, expectedVersion: 1, narrow: true }))).toBe('PRIVATE_NOT_FOR_TYPE')
+    expect(placeOf(r.id).folder).toBeNull()
+    expect(source.forCompany(CO).records.linksFrom([r.id])).toHaveLength(0)
+  })
+  it('「部署に出す」 into its parent\'s private folder: an old owner-only one of a business plugin is refused and stays its owner\'s', () => {
+    const p = privateProgram()
+    conn.prepare('UPDATE records SET folder = ? WHERE id = ?').run('秘書室', p.id)
+    const r = ok(engine.create(m('u-alice'), HUMAN, { type: 'recording', title: '第1回', links: { program: p.id } })).record
+    // Made owner-only before business plugins' records were refused it, and its 番組 in a private folder since.
+    conn.prepare('UPDATE records SET folder = NULL, personal_owner = ? WHERE id = ?').run('u-alice', r.id)
+    conn.prepare('UPDATE records SET folder = ? WHERE id = ?').run('秘書室/内緒', p.id)
+    expect(code(engine.share(m('u-alice'), HUMAN, r.id, { toBundle: true, expectedVersion: 1 }))).toBe('PRIVATE_NOT_FOR_TYPE')
+    expect(placeOf(r.id)).toMatchObject({ folder: null, personalOwner: 'u-alice' })
   })
 })

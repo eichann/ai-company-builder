@@ -49,8 +49,7 @@ export function buildSystemPrompt(workingDirectory?: string): string {
 ├── SKILL.md          # スキル定義ファイル（必須）
 ├── rules/            # ルールファイル格納フォルダ（必須、空でも作成）
 ├── references/       # 参考資料格納フォルダ（必須、空でも作成）
-├── scripts/          # スクリプト格納フォルダ（必須、空でも作成）
-└── tools/            # Webアプリツール格納フォルダ（必須、空でも作成）
+└── scripts/          # スクリプト格納フォルダ（必須、空でも作成）
 \`\`\`
 
 ### フォルダ名の命名規則（重要）
@@ -123,7 +122,7 @@ references/ フォルダ内のファイルを参照する場合はここに記�
 1. ユーザーの要望をヒアリング（何を自動化したいか）
 2. フォルダ名を決める（英数字のみ、内容を表す名前）
 3. スキルディレクトリを作成
-4. 必須サブディレクトリ（rules/, references/, scripts/, tools/）を作成
+4. 必須サブディレクトリ（rules/, references/, scripts/）を作成
 5. SKILL.mdを上記フォーマットで作成
 6. 必要に応じてreferences/に詳細資料を追加
 

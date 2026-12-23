@@ -3,6 +3,7 @@
 // translate their own hook / notification shapes (claude-tool-events.ts,
 // codex-tool-events.ts, chat-tools.ts) and report through it.
 
+import { logErrorName, logWarn } from '../app-log'
 import fs from 'node:fs'
 import { createToolEventTracker, type ToolCall, type ToolDecision, type ToolEventTracker } from '../../shared/agent-events'
 import { newFilesOfCall } from '../../shared/consultation-task'
@@ -40,7 +41,7 @@ export function turnToolEvents(
   }, event => {
     // The log must never reach into the agent's path.
     try { sink(event) } catch (error) {
-      if (!warnedEmit) { warnedEmit = true; console.warn('[agent-events] recorder failed:', error instanceof Error ? error.message : 'unknown') }
+      if (!warnedEmit) { warnedEmit = true; logWarn('agent-events', 'recorder failed', { error: logErrorName(error) }) }
     }
   })
   const onFileCreated = context?.onFileCreated

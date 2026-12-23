@@ -112,7 +112,7 @@ beforeEach(() => {
   const clock = { now: () => iso(now), nowMs: () => now }
   const transactions = sqliteTransactions(conn)
   dev = createBrowserDeviceService({ companyData: data, transactions, clock, ids, tokenDigest: sha256TokenDigest, accounts: { byIds: list => new Map(list.map(id => [id, { name: id, email: `${id}@example.com` }])) } })
-  grants = createBrowserSiteGrants({ companyData: data, clock, memberships: sqliteMembershipRepository(conn), browserPolicy: m => policies[m.companyId] })
+  grants = createBrowserSiteGrants({ companyData: data, transactions: sqliteTransactions(conn), clock, memberships: sqliteMembershipRepository(conn), browserPolicy: m => policies[m.companyId] })
   runs = createBrowserRunService({
     companyData: data, transactions, clock, ids, browserPolicy: m => policies[m.companyId],
     aiStops: m => stops[m.companyId] ?? { all: false, tools: [] }, devices: dev.gate, siteGrants: grants,
@@ -246,6 +246,34 @@ describe('a run\'s budget of steps (shared/core/browser-run-budget.ts)', () => {
     expect(refusal(runs.continue(alice, r.runId, keys[alice.userId]))).toBe('conflict:BROWSER_RUN_ENDED')
     expect(runRow(r.runId)).toEqual({ state: 'timed_out', reason: 'rounds' })
     expect(start(bob).ok).toBe(true)
+  })
+
+  it('waiting for the person on a card ({ wait: true }) keeps the lease past two minutes without taking a step, behind the same gate, never past the run\'s limit', () => {
+    const r = value(start(alice))
+    // Ten minutes of a card's wait, renewed every minute: the run still runs and no step was taken.
+    for (let i = 0; i < 4; i++) {
+      now += BROWSER_RUN_LIMITS.leaseMs / 2
+      value(runs.continue(alice, r.runId, keys[alice.userId], { wait: true }))
+    }
+    expect(runRow(r.runId).state).toBe('running')
+    expect(refusal(start(bob))).toBe('conflict:BROWSER_RUN_BUSY')
+    expect((conn.prepare('SELECT steps FROM browser_runs WHERE id = ?').get(r.runId) as { steps: number }).steps).toBe(0)
+    // Any other body is an ordinary step.
+    value(runs.continue(alice, r.runId, keys[alice.userId], { wait: true, more: 1 }))
+    expect((conn.prepare('SELECT steps FROM browser_runs WHERE id = ?').get(r.runId) as { steps: number }).steps).toBe(1)
+    // The same gate: another PC's key ends the run.
+    expect(refusal(runs.continue(alice, r.runId, 'wrong-key', { wait: true }))).toMatch(/^(conflict|forbidden|unauthorized)/)
+    expect(runRow(r.runId).state).toBe('refused')
+    // Never past the run's hard end.
+    const other = value(start(bob))
+    const otherAt = now
+    let ended = false
+    for (let i = 0; i < 20 && !ended; i++) {
+      now += BROWSER_RUN_LIMITS.leaseMs / 2
+      ended = !runs.continue(bob, other.runId, keys[bob.userId], { wait: true }).ok
+    }
+    expect(ended).toBe(true)
+    expect(now - otherAt).toBeLessThanOrEqual(BROWSER_RUN_BUDGETS.standard.runMs + BROWSER_RUN_LIMITS.leaseMs / 2)
   })
 
   it('a database from before the budget: its running row reads as standard, and the trigger now keeps the budget', () => {

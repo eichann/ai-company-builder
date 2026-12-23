@@ -11,11 +11,12 @@
  * plugin's operations the step declares, and the connector roles it declares).
  */
 import { AI_TURN_START_LINE } from '../automatic-start'
-import { PLUGIN_ID_RE } from '../../../shared/core/plugin-declaration'
 import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
+import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
 import { ONTOLOGY_NAME_RE as STEP_NAME_RE } from '../../../shared/core/record-types'
 import { RECORD_ID_RE } from '../../../shared/core/records'
-import { automaticStepCeiling, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
+import { automaticStepCeiling, stepRunMayWrite, deliverableFolderOf, deliverableFolderProblem } from '../../../shared/core/plugin-step-runs'
+import { pluginRunStepName } from '../../../shared/core/plugin-run-step-name'
 import { parseProcedurePin } from '../../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../../shared/core/plugin-declaration'
 import type { PluginStepOnRecord } from '../../../shared/types/plugins'
@@ -24,12 +25,11 @@ import type { AiTurnCandidate } from './types'
 export { parseProcedurePin }
 export type { PluginStepOnRecord, PluginStepProcedurePin }
 
-/** `<pluginId>__<step>`: a plugin id has no `_`, a step name no `-`; at most 40 characters (the server's run step). */
+/** `<pluginId>__<step>`: a plugin id has no `_`, a step name no `-`; at most `AI_RUN_STEP_MAX` characters (`pluginRunStepName`, the core's one copy). */
 export type PluginRunStep = `${string}__${string}`
 
 export function pluginRunStep(pluginId: string, step: string): PluginRunStep | null {
-  const name = `${pluginId}__${step}`
-  return PLUGIN_ID_RE.test(pluginId) && STEP_NAME_RE.test(step) && name.length <= 40 ? name as PluginRunStep : null
+  return pluginRunStepName(pluginId, step) as PluginRunStep | null
 }
 
 export function isPluginRunStep(value: unknown): value is PluginRunStep {
@@ -91,12 +91,16 @@ export function parsePluginStepsOn(data: unknown): PluginStepOnRecord[] | null {
     const v = s as Record<string, unknown>
     if (!str(v.pluginId, 40) || !str(v.step, 40) || !pluginRunStep(v.pluginId, v.step) || !str(v.label, 200)) continue
     if ((v.start !== 'ai_turn' && v.start !== 'person') || typeof v.procedure !== 'string' || !STEP_FILE_RE.test(v.procedure)) continue
-    const names = (x: unknown) => Array.isArray(x) && x.every(n => typeof n === 'string' && n.length <= 60) ? x as string[] : null
+    const names = (x: unknown, max = 60) => Array.isArray(x) && x.every(n => typeof n === 'string' && n.length <= max) ? x as string[] : null
     const tools = names(v.tools)
     const roles = names(v.connectorRoles)
     if (!tools || !roles) continue
+    // What the step may do to records when it runs by itself (absent: it does not say, or an older server); malformed: left out.
+    const actions = v.actions === undefined ? undefined : names(v.actions, 81)
+    const creates = v.creates === undefined ? undefined : names(v.creates)
+    if (actions === null || creates === null) continue
     out.push({
-      pluginId: v.pluginId, step: v.step, label: v.label, start: v.start, procedure: v.procedure, tools, connectorRoles: roles, pin: parseProcedurePin(v.pin),
+      pluginId: v.pluginId, step: v.step, label: v.label, start: v.start, procedure: v.procedure, tools, connectorRoles: roles, ...(actions ? { actions } : {}), ...(creates ? { creates } : {}), pin: parseProcedurePin(v.pin),
       deliverableFolder: stepDeliverableFolder({ step: v.step, label: v.label, deliverableFolder: v.deliverableFolder }),
     })
   }
@@ -110,11 +114,13 @@ export function parsePluginStepsOn(data: unknown): PluginStepOnRecord[] | null {
  */
 export interface PluginStepToolAccess {
   allowsRecordTool(name: string): boolean
+  /** The types records_create may make (absent: any). */
+  createTypes?: readonly string[]
   builtinTools: string[]
 }
 
 const RECORD_TOOLS: Record<string, readonly string[]> = {
-  records: ['records_get', 'records_query', 'records_history', 'records_types', 'records_create', 'records_link_file', 'records_unlink_file', 'decisions_record'],
+  records: ['records_get', 'records_query', 'records_history', 'records_types', 'records_link_file', 'records_unlink_file'],
   approvals: ['approvals_list', 'approvals_show'],
   outbound_draft: ['mail_recipients', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show'],
 }
@@ -124,15 +130,25 @@ const BUILTIN_TOOLS: Record<string, readonly string[]> = {
   files_write: ['Read', 'Glob', 'Grep', 'Write', 'Edit', 'MultiEdit'],
 }
 
-export function pluginStepToolAccess(declared: { pluginId: string; tools: readonly string[] }, recordType: string, options: { automatic?: boolean } = {}): PluginStepToolAccess {
+export function pluginStepToolAccess(declared: { pluginId: string; tools: string[]; actions?: string[]; creates?: string[] }, recordType: string, options: { automatic?: boolean } = {}): PluginStepToolAccess {
   // A person's step run by itself never gets a tool that reaches outside (shared/core/plugin-step-runs.ts).
   const step = options.automatic ? automaticStepCeiling({ ...declared, connectorRoles: [] }) : declared
   const exact = new Set(step.tools.flatMap(t => RECORD_TOOLS[t] ?? []))
-  const typeActions = step.tools.includes('records') && STEP_NAME_RE.test(recordType) ? `${recordType}__` : null
-  const operations = step.tools.includes('plugin_operations') ? `${step.pluginId}__` : null
+  const may = { ...step, for: { type: recordType, state: '' } }
   const own = (name: string, prefix: string | null) => prefix !== null && name.startsWith(prefix) && STEP_NAME_RE.test(name.slice(prefix.length))
+  // The server's own rule (`stepRunMayWrite`): what is offered here is what it will take.
+  const typeAction = (name: string) => {
+    const types = [recordType, ...(step.actions ?? []).map(a => a.split('.')[0])]
+    return types.some(type => own(name, `${type}__`) && stepRunMayWrite(may, { kind: 'action', type, action: name.slice(type.length + 2) }))
+  }
+  // A type a service makes (a decision has its own tool) is never made by records_create.
+  const createTypes = step.creates?.filter(t => !SERVICE_OWNED_TYPES.includes(t))
+  const creating = (name: string) => name === 'records_create' ? step.tools.includes('records') && createTypes?.length !== 0
+    : name === 'decisions_record' && stepRunMayWrite(may, { kind: 'create', type: 'decision' })
+  const operations = step.tools.includes('plugin_operations') ? `${step.pluginId}__` : null
   return {
-    allowsRecordTool: name => exact.has(name) || own(name, typeActions) || own(name, operations),
+    allowsRecordTool: name => exact.has(name) || creating(name) || typeAction(name) || own(name, operations),
+    ...(createTypes ? { createTypes } : {}),
     builtinTools: [...new Set(step.tools.flatMap(t => BUILTIN_TOOLS[t] ?? []))],
   }
 }
@@ -295,4 +311,15 @@ export function pluginStepPersonMessage(input: { label: string; recordId: string
     input.procedure.trim(),
     '-----',
   ].join('\n')
+}
+
+/**
+ * What a business plugin step's consultation is told about sites, every turn (trial 12/23, hole 18). The guard is the
+ * agent's launch (only the app's MCP servers, `appMcpOnly`); this says what to do instead, so the AI stops with the
+ * person's next action rather than looking for another way in.
+ */
+export function pluginStepSiteInstruction(acbBrowser: boolean): string {
+  return acbBrowser
+    ? '\n\nこの手順でサイトを開いたり入力したりするときは、ACB のブラウザ操作の道具（acb_browser）だけを使ってください。ほかの方法（コマンドでブラウザを動かす、など）でサイトを開かないでください。'
+    : '\n\nこの相談では、ACB のブラウザ操作の道具が使えません（この PC がブラウザ操作に使えるようになっていない、など）。手順の中でサイトを開いたり入力したりする所まで来たら、ほかの方法（コマンドでブラウザを動かす、など）でサイトを開かず、そこで止めてください。そして「設定の「ブラウザ操作」の「この PC」を確かめてください。使えるようになったら、もう一度この手順を始めてください」とユーザーに伝えてください。サイトを使わない所は、そのまま進めてかまいません。'
 }

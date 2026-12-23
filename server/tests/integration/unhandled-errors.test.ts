@@ -17,6 +17,11 @@ vi.mock('../../src/lib/auth', async () => {
     authDb: new Database(join(process.env.DATA_DIR!, 'auth.sqlite')),
     // `x-test-fail`: fail the way a git or database call can, quoting a path and what was sent.
     getUserFromRequest: vi.fn().mockImplementation(async (req: Request) => {
+      // `x-test-closed`: the closed-type gate refusing a write inside its transaction (records.md "Retired types").
+      if (req.headers.get('x-test-closed')) {
+        const { ClosedAtWrite } = await import('../../src/services/record-engine/refusals')
+        throw new ClosedAtWrite({ ok: false, kind: 'conflict', body: { error: '見るだけです', code: 'TYPE_RETIRED' } })
+      }
       if (req.headers.get('x-test-fail')) {
         const sent = req.method === 'GET' ? '' : await req.clone().text()
         const err = new Error(`git ls-tree failed for 営業部/${SECRET_FOLDER}: ${sent}`) as Error & { code?: number }
@@ -54,6 +59,12 @@ afterAll(() => {
 })
 
 describe('errors no route handled', () => {
+  it('the closed-type gate\'s refusal answers as the 409 it carries, not the fixed 500', async () => {
+    const res: Response = await app.request('http://acb.test/api/companies', { method: 'GET', headers: { 'x-test-closed': '1' } })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: '見るだけです', code: 'TYPE_RETIRED' })
+  })
+
   it('a handler that throws answers the fixed 500, and the log line has no message or body', async () => {
     printed.length = 0
     const res: Response = await app.request('http://acb.test/api/companies', {

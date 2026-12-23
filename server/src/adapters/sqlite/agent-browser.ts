@@ -64,6 +64,24 @@ export function sqliteAgentBrowserRepository(conn: Database.Database): AgentBrow
         addHistory(companyId, change)
       })()
     },
+    signIns(companyId) {
+      return (conn.prepare('SELECT host, providers, updated_at, updated_by FROM agent_browser_sign_ins WHERE company_id = ? ORDER BY host')
+        .all(companyId) as Array<{ host: string; providers: string; updated_at: string; updated_by: string }>)
+        .map(r => ({ host: r.host, providers: r.providers, updatedAt: r.updated_at, updatedBy: r.updated_by }))
+    },
+    saveSignIns(companyId, host, value, change) {
+      conn.transaction(() => {
+        if (value) {
+          conn.prepare(`
+            INSERT INTO agent_browser_sign_ins (company_id, host, providers, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(company_id, host) DO UPDATE SET providers = excluded.providers, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+          `).run(companyId, host, value.providers, value.updatedAt, value.updatedBy)
+        } else {
+          conn.prepare('DELETE FROM agent_browser_sign_ins WHERE company_id = ? AND host = ?').run(companyId, host)
+        }
+        addHistory(companyId, change)
+      })()
+    },
     history(companyId, limit) {
       return (conn.prepare(`
         SELECT id, changed_at, changed_by, change FROM agent_browser_history

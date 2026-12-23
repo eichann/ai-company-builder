@@ -13,7 +13,7 @@ import { createRoot } from 'react-dom/client'
 import { FolderSimple } from '@phosphor-icons/react'
 import i18n from '../src/i18n'
 import '../src/index.css'
-import { pluginSlots, type FileActionOpen } from '../src/app/pluginSlots'
+import { pluginSlots, type FileActionOpen, type PluginTabAt } from '../src/app/pluginSlots'
 import { DestinationStrip } from '../src/features/workspace/components/DestinationStrip'
 import { LeftPanelScreens } from '../src/features/workspace/components/LeftPanelScreens'
 import { resolveLeftPanel } from '../src/features/workspace/leftPanels'
@@ -43,7 +43,7 @@ const STEP_TASK = 'task-manual000p1'
 // The manual's 法人営業 (labels from plugins.md's contract-2 example; the real package lives outside this repository).
 const MANUAL_MANIFEST = [
   'id: corporate-sales', 'label: 法人営業', 'version: 0.1.0', 'kind: official', 'contract: 2', 'description: 取説の見本', 'types: [deal]', '',
-  'ui:', '  bridge: 1', '  tab: { label: 案件, icon: Briefcase, entry: ui/index.html }', '  peek: { implements: request, state_group: mine }',
+  'ui:', '  bridge: 1', '  tab: { label: 案件, icon: Briefcase, entry: ui/index.html }', '  peek: { implements: work, state_group: mine }',
   '  file_actions:', '    - { label: 案件の資料にする, entry: ui/attach.html, kinds: [pdf, markdown] }', '',
 ].join('\n')
 const PACKAGE_FILES = new Set(['plugin.yaml', 'ui/index.html', 'ui/plan.html', 'ui/attach.html', 'ui/app.js', 'ui/app.css'])
@@ -96,10 +96,10 @@ const item = (id: string, title: string, turn: TaskListItem['turn'], impl?: stri
   turn, waitingFor: null, personal: false, own: false, actingFor: null, bundle: null, finishedAt: null, ...(impl ? { implements: impl } : {}),
 })
 const TASKS = MANUAL ? [
-  item('task-aaa111', 'A社に見積を出す', 'mine', ['request']),
+  item('task-aaa111', 'A社に見積を出す', 'mine', ['work']),
 ] : [
-  item('task-aaa111', '台本を確認する', 'mine', ['request']),
-  item('task-bbb222', '出演者に連絡', 'others', ['request']),
+  item('task-aaa111', '台本を確認する', 'mine', ['work']),
+  item('task-bbb222', '出演者に連絡', 'others', ['work']),
   item('meeting-ccc333', '定例会議', 'mine', ['outside_event']),
 ]
 const ENTRIES = MANUAL ? [
@@ -117,12 +117,20 @@ function Preview() {
   const [menu, setMenu] = useState<{ entry: typeof ENTRIES[number]; x: number; y: number } | null>(null)
   const [fileAction, setFileAction] = useState<FileActionOpen | null>(null)
   const screens = usePluginScreens(COMPANY)
+  // An inbox row of the AI's changes opening the plugin's screen at its record (AppShell `openPluginScreen`).
+  const [at, setAt] = useState<PluginTabAt | null>(null)
   useCommandHandler('record.open', ({ recordId }) => report(`open record ${recordId}`))
   useCommandHandler('file.open', ({ path }) => report(`open file ${path}`))
   const plugins = pluginSlots({
     companyId: COMPANY, rootPath: ROOT, plugins: screens, taskItems: TASKS, onFileAction: setFileAction,
-    frameUrl: src => src.replace('acb-plugin://', '/__plugin/'),
+    frameUrl: src => src.replace('acb-plugin://', '/__plugin/'), at,
   })
+  const openAt = (recordId: string, companyId = COMPANY) => {
+    const id = plugins.tabIdOf(REF.id)
+    if (!id) return
+    setAt(a => ({ companyId, pluginId: REF.id, recordId, visit: (a?.visit ?? 0) + 1 }))
+    setTab(id)
+  }
   const panels = [
     {
       id: 'files', title: 'ファイル', icon: FolderSimple, kind: 'list' as const, mount: 'always' as const,
@@ -149,6 +157,9 @@ function Preview() {
           <StepDeliverables companyId={COMPANY} recordId={DEAL} renderPrepared={() => null} renderFile={f => <FileLinkRow rootPath={ROOT} path={f.path} broken={f.broken} />} />
         </div>}
         <RecordCard companyId={COMPANY} rootPath={ROOT} recordId={MANUAL ? DEAL : 'program_plan-abc123'} renderSections={plugins.renderSections} />
+        <button type="button" className="m-4 rounded border px-2 py-1 text-xs" onClick={() => openAt('program_plan-abc123')}>受け箱から記録つきで開く</button>
+        <button type="button" className="m-4 rounded border px-2 py-1 text-xs" onClick={() => openAt('program_plan-other999', 'co-other')}>別の会社で記録つきで開いた</button>
+        <button type="button" className="m-4 rounded border px-2 py-1 text-xs" onClick={() => setAt(null)}>記録を手放す</button>
         <ul aria-label="本体が受け取ったもの" className="p-4 text-xs">{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
       </div>
       {menu && (

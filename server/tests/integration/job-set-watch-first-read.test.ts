@@ -52,6 +52,7 @@ import { departmentSkill } from '../../src/lib/skill-trees'
 import { MINUTES_REVIEW_KEY } from '../../../shared/core/core-types'
 import { JOB_MINUTES_ROUTE, JOB_SET_FIRST_READ_LOCK, JOB_SET_WATCH_OPENED, type JobSetTrigger } from '../../../shared/core/jobs'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { insertRun } from '../helpers/run-move'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -155,7 +156,7 @@ const asWritten = (meetingId: string, set: string, ...args: unknown[]) =>
 /** A run of the 「AI の番」 (what the reading row's `run_id` points at). */
 function aiRun(id: string, opts: { subject: string; step?: string; userId?: string; kind?: 'record' | 'occurrence' }): string {
   const at = new Date().toISOString()
-  companyData.forCompany(CO).aiRuns.insert({
+  insertRun(companyData.forCompany(CO).aiRuns, {
     id, subject: { kind: opts.kind ?? 'record', id: opts.subject }, step: opts.step ?? 'minutes-reading', userId: opts.userId ?? ALICE, state: 'done', generation: 1,
     deviceId: null, conversationId: null, claimExpiresAt: null, failureClass: null, failureCode: null, retryAt: null, attempts: 0,
     pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: at,
@@ -243,7 +244,7 @@ describe('the event: the first reading of her meeting by her own AI', () => {
     asWritten(counted, 'run_id = ?', aiRun('run-own', { subject: counted }))
     const others: Array<[string, Parameters<typeof aiRun>[1]]> = [
       ['別の手順', { step: 'inbox-triage' }], ['別の会議', { subject: 'meeting-elsewhere' }], ['bob の回', { userId: BOB }],
-      ['定期の仕事の回', { kind: 'occurrence' }], ['ない回', {}],
+      ['自動の仕事の回', { kind: 'occurrence' }], ['ない回', {}],
     ]
     const notCounted: string[] = []
     for (const [title, opts] of others) {

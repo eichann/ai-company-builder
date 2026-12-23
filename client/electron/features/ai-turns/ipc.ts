@@ -7,6 +7,8 @@
 //   aiTurns:pluginTurns  the member's records at a business plugin's ai_turn step (C5, plugin-steps.md)
 //   aiTurns:jobTurns  the member's scheduled jobs' occurrences this app can run (jobs.md, B PR 5a-2)
 //   aiTurns:outsideWorkTurns  the member's event-started outside works this app can run (server outside-works.md)
+//   aiTurns:jobContinuable  the 「自動」 job runs this app holds now (クラウド実行 Level 2: ［クラウドで続ける］ is offered for them)
+//   aiTurns:jobHandOver     ［クラウドで続ける］: hand one to the member's own cloud runner (any window of the app: the member's press)
 // Only the main window runs AI turns: other windows are refused.
 
 import type { IpcRegistrar } from '../../ipc/registrar'
@@ -41,4 +43,7 @@ export function registerAiTurnsIpc(ipc: IpcRegistrar, deps: { claims: AiTurnClai
     isMainWindow(event.sender.id) && str(companyId) ? claims.jobTurns(companyId) : [])
   ipc.handle('aiTurns:outsideWorkTurns', (event, companyId) =>
     isMainWindow(event.sender.id) && str(companyId) ? claims.outsideWorkTurns(companyId) : [])
+  ipc.handle('aiTurns:jobContinuable', (_event, companyId) => (str(companyId) ? claims.jobContinuable(companyId) : []))
+  ipc.handle('aiTurns:jobHandOver', (_event, companyId, occurrenceId) =>
+    str(companyId) && str(occurrenceId) ? claims.jobHandOver(companyId, occurrenceId) : { ok: false, reason: 'この仕事は、いまこの PC で進めていません。' })
 }

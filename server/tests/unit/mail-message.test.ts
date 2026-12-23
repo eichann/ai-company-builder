@@ -115,7 +115,7 @@ describe('返事を待つ: the day to notice silence (outbound-mail.md "Waiting 
 const OUTBOUND_MESSAGE_V3_TEXT = `---
 label: 送るもの
 version: 3
-implements: [prepared]
+implements: [artifact]
 storage: server
 fields:
   requested_by:        { label: 作った人, kind: person, source: server }

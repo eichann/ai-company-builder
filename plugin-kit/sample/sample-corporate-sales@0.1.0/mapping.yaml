@@ -1,0 +1,23 @@
+# The recommended mapping (読み替え表) a company starts from: which outside property each field reads, which
+# fields are written back, and who approves the amount. The company adds its own people table
+# (`people: owners: { <outside owner id>: <member id> }`) when it saves its copy.
+deal:
+  visible_to_folder: 営業部
+  import:
+    pipelines: [default]
+  fields:
+    title:      { from: dealname, write: false }
+    confidence: { from: juchu_kakudo, write: true, values: { high: a, medium: b, low: c } }
+    next_step:  { from: hs_next_step, write: true }
+    close_date: { from: closedate, write: true }
+    amount:     { from: amount, write: true }
+    assignee:   { from: hubspot_owner_id, write: false, people: owners }
+  links:
+    customer:   { from_association: companies }
+company:
+  visible_to_folder: 営業部
+  fields:
+    title:  { from: name, write: false }
+    domain: { from: domain, write: false }
+approval_by:
+  amount: role:sales_manager

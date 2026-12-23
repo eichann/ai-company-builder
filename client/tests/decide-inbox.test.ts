@@ -4,7 +4,7 @@
 // a come-back this app does not know is never drawn; a contact id the server did not give never opens a card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, nextDecideState, rowMarksOf, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
+import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, nextDecideState, rowMarksOf, takeUpWords, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
 
 const item = (over: Record<string, unknown>) => ({ key: 'record:task-aaa111', kind: 'came_back', back: 'draft_ready', recordId: 'task-aaa111', recordType: 'task', title: '見積を作る', at: '2026-12-02T01:00:00.000Z', due: null, returnKey: 'v:7', ...over })
 const answer = (items: unknown[], over: Record<string, unknown> = {}) => ({ available: true, items, total: items.length, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z', ...over })
@@ -124,4 +124,14 @@ test('頼まれごと: `handed` is kept only when the server answered it; an old
   assert.equal(dueWords(row?.due ?? null), '12/15 17:00まで')
   assert.equal(dueWords('2026-12-03'), '12/3まで')
   assert.equal(dueWords(null), null)
+})
+
+// H08 (audit 12-17): after 「やることに戻す」 the line states what will happen from 「自動で進める」, for both states.
+test('やることに戻す: the AI is promised only while 自動で進める is on, and 決めること is never named as where it went', () => {
+  assert.equal(takeUpWords(true), 'やることに戻しました。AI の番です。')
+  assert.doesNotMatch(takeUpWords(false), /AI の番です/)
+  // Never a promise that the AI will look (an agent that cannot act on records, or a stopped AI, would not).
+  for (const on of [true, false]) assert.doesNotMatch(takeUpWords(on), /見ます/)
+  assert.match(takeUpWords(false), /「自動で進める」がオン/)
+  for (const on of [true, false]) assert.doesNotMatch(takeUpWords(on), /決めること/)
 })

@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest'
 import { Hono } from 'hono'
 import { AddressBuckets, addressKey, addressLimit, clientAddress, trustedProxyList } from '../../src/lib/address-limit'
 import { webhookAddressLimits } from '../../src/lib/config'
+import { collectLines } from '../helpers/log-output'
 
 const loopback = trustedProxyList(['127.0.0.1', '::1']).list
 
@@ -107,7 +108,7 @@ describe('addressLimit (middleware)', () => {
     const lines: string[] = []
     let reached = 0
     const app = new Hono()
-    app.use('*', addressLimit({ failuresPerMinute: 2, requestsPerMinute: 5, maxAddresses: 100, trustedProxies: ['127.0.0.1', '::1'], now: () => t, log: l => lines.push(l), ...over }))
+    app.use('*', addressLimit({ failuresPerMinute: 2, requestsPerMinute: 5, maxAddresses: 100, trustedProxies: ['127.0.0.1', '::1'], now: () => t, log: collectLines(lines), ...over }))
     app.post('/x', c => { reached++; return c.body(null, status as 200) })
     const send = (peer: string, xff?: string) =>
       app.request('/x', { method: 'POST', headers: xff ? { 'X-Forwarded-For': xff } : {} }, { incoming: { socket: { remoteAddress: peer } } })
@@ -219,7 +220,7 @@ describe('addressLimit (middleware)', () => {
     await w.send('203.0.113.9') // passes (a full token)
     await w.send('203.0.113.9') // refused, a minute after the first line
     expect(w.lines).toHaveLength(2)
-    expect(w.lines[1]).toContain('6 request(s)')
+    expect(w.lines[1]).toContain('refused=6')
     for (const l of w.lines) expect(l).not.toMatch(/203\.0\.113/)
   })
 })

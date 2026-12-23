@@ -13,6 +13,7 @@ import { isManualAnchor, MANUAL_WORDS, type ManualExportResult, type ManualOpenR
 import type { IpcInvokeEvent, IpcRegistrar } from '../../ipc/registrar'
 import type { DocViews } from '../doc-frames/views'
 import type { ManualSite } from './site'
+import { safeLog, logErrorKind, type SafeLog } from '../../app-log'
 
 export interface ManualIpcDeps<E> {
   site: Pick<ManualSite, 'current' | 'writeTo'>
@@ -25,7 +26,7 @@ export interface ManualIpcDeps<E> {
   defaultFolder: () => string
   /** Inside a company folder by name or by real location (`AllowedRoots.touches`). */
   insideCompanyFolder: (target: string) => boolean
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 const refuse = (message: string) => ({ ok: false as const, message })
@@ -43,7 +44,7 @@ async function prepareFolder(target: string): Promise<{ refusal: string } | { ma
 }
 
 export function registerManualIpc<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E>, deps: ManualIpcDeps<E>): void {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   ipc.handle('manual:open', async (event, pageId, anchor): Promise<ManualOpenResult> => {
     if (!deps.fromMainWindow(event)) return refuse(MANUAL_WORDS.unavailable)
@@ -97,7 +98,7 @@ export function registerManualIpc<E extends IpcInvokeEvent>(ipc: IpcRegistrar<E>
       await deps.site.writeTo(copy, target)
       return { ok: true, folder: target }
     } catch (err) {
-      log.warn(`[manual] Could not write the manual (${err instanceof Error ? (err as NodeJS.ErrnoException).code ?? err.name : 'error'})`)
+      log.warn('[manual] Could not write the manual', { error: logErrorKind(err) })
       // The folder this call made goes too (rmdir: only while empty — `writeTo` removed what it wrote).
       if (made) await fs.rmdir(target).catch(() => {})
       return refuse(MANUAL_WORDS.writeFailed)

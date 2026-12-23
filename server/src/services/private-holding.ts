@@ -50,7 +50,7 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource, CompanyData } from '../ports/company-data'
 import type { HoldingBlobStore, HoldingFile, HoldingItem, HoldingTicket, HoldingTicketLookup } from '../ports/holding'
 import type { Transactions } from '../ports/transactions'
-import { logError } from '../lib/error-log'
+import { logError, logId } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -449,7 +449,7 @@ export function createPrivateHoldingService(deps: PrivateHoldingDeps) {
           received = await blobs.receive(handle.companyId, item.id, scanned(source, found), size)
         } catch (error) {
           // The connection broke or the disk failed: nothing kept (the store removed its temporary file).
-          logError('holding', 'could not receive a held content', error, { company: handle.companyId, item: item.id })
+          logError('holding', 'could not receive a held content', error, { company: logId(handle.companyId), item: logId(item.id) })
           return refuse('unavailable', 'Could not store the content; try again', { code: 'STORE_FAILED' })
         }
         if (!received) return HASH_MISMATCH()
@@ -468,7 +468,7 @@ export function createPrivateHoldingService(deps: PrivateHoldingDeps) {
           return await withLock(handle.companyId, () => commitBlob(handle, item.id, sha256, size, temp))
         } catch (error) {
           await blobs.discard(handle.companyId, item.id, temp).catch(() => undefined)
-          logError('holding', 'could not store a held content', error, { company: handle.companyId, item: item.id })
+          logError('holding', 'could not store a held content', error, { company: logId(handle.companyId), item: logId(item.id) })
           return refuse('unavailable', 'Could not store the content; try again', { code: 'STORE_FAILED' })
         }
       } finally {

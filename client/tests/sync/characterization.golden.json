@@ -15,7 +15,7 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase..."
         ]
       },
@@ -32,7 +32,7 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -51,7 +51,7 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase..."
         ]
       }
@@ -135,7 +135,7 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -164,12 +164,12 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pull stopped mid-rebase, resolving conflicts...",
-          "log: Git sync: Conflict detected in 3 files (round 1)",
-          "log: Git sync: Taking the server version of 2 file(s)...",
-          "log: Git sync: Following the server deletion of 1 file(s)...",
+          "log: Git sync: Conflict detected",
+          "log: Git sync: Taking the server version",
+          "log: Git sync: Following the server deletion",
           "log: Git sync: Continuing rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -267,13 +267,13 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "warn: Git sync: Fetch failed (may be offline):",
-          "log: Git sync: Local commit hash: <HASH>",
+          "warn: Git sync: Fetch failed (may be offline)",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
-          "warn: Git sync: Pull failed but no rebase in progress:",
+          "warn: Git sync: Pull failed but no rebase in progress",
           "log: Git sync: Pushing to origin...",
-          "error: Git sync: Push to main failed:",
-          "error: Git sync: Push to master also failed:"
+          "error: Git sync: Push to main failed",
+          "error: Git sync: Push to master also failed"
         ]
       },
       {
@@ -293,16 +293,16 @@
         "dialogs": [],
         "logs": [
           "log: Git sync: Found pending push, retrying...",
-          "warn: Git sync: Pending push retry failed, will try again later:",
+          "warn: Git sync: Pending push retry failed, will try again later",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "warn: Git sync: Fetch failed (may be offline):",
-          "log: Git sync: Local commit hash: <HASH>",
+          "warn: Git sync: Fetch failed (may be offline)",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
-          "warn: Git sync: Pull failed but no rebase in progress:",
+          "warn: Git sync: Pull failed but no rebase in progress",
           "log: Git sync: Pushing to origin...",
-          "error: Git sync: Push to main failed:",
-          "error: Git sync: Push to master also failed:"
+          "error: Git sync: Push to main failed",
+          "error: Git sync: Push to master also failed"
         ]
       },
       {
@@ -319,7 +319,7 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -343,17 +343,17 @@
         "dialogs": [],
         "logs": [
           "log: Git sync: Found pending push, retrying...",
-          "warn: Git sync: Pending push retry failed, will try again later:",
+          "warn: Git sync: Pending push retry failed, will try again later",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pull stopped mid-rebase, resolving conflicts...",
-          "log: Git sync: Conflict detected in 1 files (round 1)",
-          "log: Git sync: Taking the server version of 1 file(s)...",
+          "log: Git sync: Conflict detected",
+          "log: Git sync: Taking the server version",
           "log: Git sync: Continuing rebase...",
-          "log: Git sync: Conflict detected in 1 files (round 2)",
-          "log: Git sync: Taking the server version of 1 file(s)...",
+          "log: Git sync: Conflict detected",
+          "log: Git sync: Taking the server version",
           "log: Git sync: Continuing rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -441,7 +441,7 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -465,11 +465,11 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin...",
-          "error: Git sync: Push to main failed:",
-          "error: Git sync: Push to master also failed:"
+          "error: Git sync: Push to main failed",
+          "error: Git sync: Push to master also failed"
         ]
       },
       {
@@ -484,10 +484,10 @@
         "dialogs": [],
         "logs": [
           "log: Git sync: Found pending push, retrying...",
-          "warn: Git sync: Pending push retry failed, will try again later:",
+          "warn: Git sync: Pending push retry failed, will try again later",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -571,9 +571,9 @@
         "logs": [
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
-          "log: Git sync: Removed inner .git of \"s1\" (user chose to share its files)",
+          "log: Git sync: Removed the inner .git of a nested repository (the member chose to share its files)",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -610,9 +610,9 @@
         ],
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
-          "log: Git sync: Excluded 1 nested repo(s) on this computer (.git/info/exclude):",
+          "log: Git sync: Excluded nested repositories on this computer (.git/info/exclude)",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase..."
         ]
       },
@@ -675,9 +675,9 @@
         ],
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
-          "log: Git sync: Excluded 1 nested repo(s) on this computer (.git/info/exclude):",
+          "log: Git sync: Excluded nested repositories on this computer (.git/info/exclude)",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase..."
         ]
       },
@@ -696,9 +696,9 @@
         "logs": [
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
-          "log: Git sync: Excluded 1 nested repo(s) on this computer (.git/info/exclude):",
+          "log: Git sync: Excluded nested repositories on this computer (.git/info/exclude)",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase..."
         ]
       }
@@ -816,10 +816,10 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Restoring 1 deleted files",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Restoring deleted files",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
-          "warn: Git sync: Skipping invalid department folder: ../evil"
+          "warn: Git sync: Skipping an invalid department folder"
         ]
       },
       {
@@ -853,9 +853,9 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
-          "warn: Git sync: Skipping invalid department folder: ../evil",
+          "warn: Git sync: Skipping an invalid department folder",
           "log: Git sync: Pushing to origin..."
         ]
       },
@@ -892,10 +892,10 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
-          "log: Git sync: Restoring deleted department folder: 営業部",
-          "warn: Git sync: Skipping invalid department folder: ../evil",
+          "log: Git sync: Restoring a deleted department folder",
+          "warn: Git sync: Skipping an invalid department folder",
           "log: Git sync: Pushing to origin..."
         ]
       }
@@ -970,10 +970,10 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin...",
-          "warn: Git sync: Push rejected — protected config changed by a non-admin:"
+          "warn: Git sync: Push rejected — protected config changed by a non-admin"
         ]
       },
       {
@@ -1014,10 +1014,10 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin...",
-          "warn: Git sync: Push rejected — protected config changed by a non-admin:"
+          "warn: Git sync: Push rejected — protected config changed by a non-admin"
         ]
       },
       {
@@ -1037,10 +1037,10 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin...",
-          "warn: Git sync: Push rejected — protected config changed by a non-admin:"
+          "warn: Git sync: Push rejected — protected config changed by a non-admin"
         ]
       },
       {
@@ -1081,10 +1081,10 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin...",
-          "warn: Git sync: Push rejected — protected config changed by a non-admin:"
+          "warn: Git sync: Push rejected — protected config changed by a non-admin"
         ]
       },
       {
@@ -1121,10 +1121,10 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin...",
-          "warn: Git sync: Push rejected — protected config changed by a non-admin:"
+          "warn: Git sync: Push rejected — protected config changed by a non-admin"
         ]
       },
       {
@@ -1161,10 +1161,10 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin...",
-          "warn: Git sync: Push rejected — protected config changed by a non-admin:"
+          "warn: Git sync: Push rejected — protected config changed by a non-admin"
         ]
       },
       {
@@ -1181,7 +1181,7 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -1199,7 +1199,7 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase..."
         ]
       }
@@ -1315,10 +1315,10 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin...",
-          "warn: Git sync: Push rejected — .personal/ content:"
+          "warn: Git sync: Push rejected — .personal/ content"
         ]
       },
       {
@@ -1332,7 +1332,7 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin...",
           "warn: Git sync: Push rejected — secret detected"
@@ -1351,7 +1351,7 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin...",
           "warn: Git sync: Push rejected — secret detected",
@@ -1406,7 +1406,7 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -1432,16 +1432,16 @@
         },
         "dialogs": [],
         "logs": [
-          "warn: Git sync: Kept 1 file(s) before cleaning up a stopped operation",
+          "warn: Git sync: Kept files before cleaning up a stopped operation",
           "log: Git sync: Detected stale rebase, aborting...",
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pull stopped mid-rebase, resolving conflicts...",
-          "log: Git sync: Conflict detected in 1 files (round 1)",
-          "log: Git sync: Taking the server version of 1 file(s)...",
+          "log: Git sync: Conflict detected",
+          "log: Git sync: Taking the server version",
           "log: Git sync: Continuing rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -1459,7 +1459,7 @@
         "logs": [
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -1485,15 +1485,15 @@
         },
         "dialogs": [],
         "logs": [
-          "warn: Git sync: Kept 1 file(s) before cleaning up a stopped operation",
+          "warn: Git sync: Kept files before cleaning up a stopped operation",
           "log: Git sync: Detected stale MERGE_HEAD, aborting...",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pull stopped mid-rebase, resolving conflicts...",
-          "log: Git sync: Conflict detected in 1 files (round 1)",
-          "log: Git sync: Taking the server version of 1 file(s)...",
+          "log: Git sync: Conflict detected",
+          "log: Git sync: Taking the server version",
           "log: Git sync: Continuing rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -1615,9 +1615,9 @@
         "logs": [
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
-          "log: Git sync: Ignored 1 large file(s) on this computer:",
+          "log: Git sync: Ignored large files on this computer",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -1636,7 +1636,7 @@
           "log: Git sync: Declared .gitignore merge=union in .git/info/attributes",
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase...",
           "log: Git sync: Pushing to origin..."
         ]
@@ -1655,7 +1655,7 @@
           "log: Git sync: Detected SSH remote URL, migrating to HTTPS...",
           "log: Git sync: Fetching from origin...",
           "log: Git sync: Reset legacy sparse checkout to full checkout (no config found)",
-          "log: Git sync: Local commit hash: <HASH>",
+          "log: Git sync: Local commit",
           "log: Git sync: Pulling with rebase..."
         ]
       }

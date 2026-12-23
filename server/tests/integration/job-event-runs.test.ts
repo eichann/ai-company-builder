@@ -522,7 +522,7 @@ describe('S2–S4: how it ends (owner memo §4-4)', () => {
     const { job, occ } = await eventOccurrence()
     const run = (await claim(occ)).body.data.run
     operation(run.id, 'put-1', 'unknown')
-    db.prepare("UPDATE ai_runs SET state = 'waiting_reconcile' WHERE company_id = ? AND id = ?").run(CO, run.id)
+    db.prepare("UPDATE ai_runs SET state = 'waiting_reconcile', device_id = NULL, claim_expires_at = NULL, failure_class = 'unknown-result' WHERE company_id = ? AND id = ?").run(CO, run.id)
     vi.setSystemTime(Date.now() + 31 * MINUTE)
     try {
       tick()
@@ -567,7 +567,7 @@ describe('S5 / S6: reconciling and 「もう一度」 — who (D11)', () => {
     expect(await as('ej-alice', 'POST', `/ai-runs/${run.id}/retry`)).toMatchObject({ status: 404, body: { code: 'RUN_NOT_FOUND' } })
     // Alice finds it among hers, with what is unknown.
     const mine = (await as('ej-alice', 'GET', '/me/job-occurrences')).body.data.occurrences
-    expect(mine).toEqual([expect.objectContaining({ id: occ, jobId: job, name: '面談のあとの報告書', state: 'needs_person', unknownOperations: [{ key: 'put-1', kind: 'drive-put' }] })])
+    expect(mine).toEqual([expect.objectContaining({ id: occ, jobId: job, name: '面談のあとの報告書', state: 'needs_person', unknownOperations: [{ key: 'put-1', kind: 'drive-put', updatedAt: expect.any(String) }] })])
     expect((await reconcile('ej-alice', job, occ)).status).toBe(200)
     expect(opOf(run.id, 'put-1').state).toBe('done')
     expect(runOf(run.id).state).toBe('waiting_reconcile')
@@ -673,7 +673,7 @@ describe('S5 / S6: reconciling and 「もう一度」 — who (D11)', () => {
   it('S6: the responsible person’s view of the job carries what she may press; a time job’s responsible person gets none of it', async () => {
     const { job, occ } = await unknownAfterUndo()
     const listed = (await as('ej-alice', 'GET', `/jobs/${job}/occurrences`)).body.data.occurrences
-    expect(listed).toEqual([expect.objectContaining({ id: occ, retry: { allowed: false, why: 'JOB_RESULT_UNKNOWN' }, unknownOperations: [{ key: 'put-1', kind: 'drive-put' }] })])
+    expect(listed).toEqual([expect.objectContaining({ id: occ, retry: { allowed: false, why: 'JOB_RESULT_UNKNOWN' }, unknownOperations: [{ key: 'put-1', kind: 'drive-put', updatedAt: expect.any(String) }] })])
   })
 })
 

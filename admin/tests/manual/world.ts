@@ -190,6 +190,20 @@ export function world(): Routes {
     [`GET ${API}/client-activity`]: ok(clientActivity),
     [`GET ${API}/invitations`]: ok(invitations),
     [`GET ${API}/home`]: ok(home()),
+    // 所属 (who belongs where), read by 「メンバー」 and 「部署」: the same people as the departments' members above.
+    [`GET ${API}/department-memberships`]: ok({
+      members: members.map((m) => ({ userId: m.userId, departmentIds: departments.filter((d) => belongs[d.id].some((b) => b.userId === m.userId)).map((d) => d.id) })),
+      withoutDepartment: [],
+      mayChange: departments.map((d) => ({ departmentId: d.id, add: true })),
+    }),
+    // 「使う記録」's company values (詳しい設定) and who sees a mail: never changed in 検証A社.
+    [`GET ${API}/record-switch-defaults`]: ok({
+      defaults: { tasks: 'on', meetings: 'on', messages: 'on', replyRequests: 'on', decisions: 'on', projects: 'on' },
+      canEdit: true, updatedAt: null, updatedBy: null, updatedByName: null,
+    }),
+    [`GET ${API}/mail-visibility`]: ok({ level: 'parties_notice', updatedAt: null, updatedByName: null }),
+    // 会社が必須にする仕事 (「使う機能」): none in 検証A社.
+    [`GET ${API}/required-work`]: ok({ work: [] }),
     ...perDepartment,
   }
 }

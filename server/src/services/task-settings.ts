@@ -22,6 +22,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
 import { hasFullAccess, requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
+import { logId, logWarn } from '../lib/error-log'
 
 export const TASK_SETTINGS_FORBIDDEN = 'Only owners and admins can change the task settings'
 export const DEPARTMENT_MEMBERS_FORBIDDEN = 'Only owners, admins and this department\'s managers can change who belongs to it'
@@ -72,7 +73,7 @@ export function createTaskSettingsService(deps: TaskSettingsDeps) {
     try { parsed = JSON.parse(stored.settings) } catch { parsed = null }
     const result = parseTaskSettings(parsed)
     if ('error' in result) {
-      console.warn(`[task-settings] stored settings of company ${companyId} are invalid; using the defaults`)
+      logWarn('task-settings', 'stored settings are invalid; using the defaults', { company: logId(companyId) })
       return defaultTaskSettings()
     }
     const settings = result.value

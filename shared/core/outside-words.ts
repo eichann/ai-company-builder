@@ -48,6 +48,8 @@ export const outsideWords = (s: string) => ({
   unreadable: `${s} から読めませんでした`,
   currentUnreadable: `${s} から今の値を読めませんでした`,
   currentUnreadableNothingChanged: `${s} から今の値を読めませんでした（何も変えていません）`,
+  /** Followed by when to try again (plugin-operation-sending.ts `writeUnsettled`). */
+  writeUnsettled: `前の変更が ${s} に届いたかを確かめています（今回の変更は送っていません）`,
   changedFirst: `${s} 側で先に変わっていました。最新の値を見てからもう一度お試しください`,
   changedAfterApproval: `承認のあとで ${s} の値が変わったため、書いていません。もう一度お願いしてください`,
   changedSinceNoUndo: `${s} 側でそのあとに変わっているため、書き戻せません`,
@@ -74,7 +76,7 @@ export function restoreDoneExamples(connectors: readonly string[]): string {
 
 /** The bell's notice to owners / admins after a restore (`company_restored`). */
 export const companyRestoredText = (connectors: readonly string[]) =>
-  `会社のデータをバックアップから戻したため、定期の仕事と AI を止めました。戻す前にもう済んでいた仕事（${restoreDoneExamples(connectors)}）がないか確かめてから、管理画面で「定期の仕事」と「AI の緊急停止」を元に戻してください`
+  `会社のデータをバックアップから戻したため、自動の仕事と AI を止めました。戻す前にもう済んでいた仕事（${restoreDoneExamples(connectors)}）がないか確かめてから、管理画面で「自動の仕事」と「AI の緊急停止」を元に戻してください`
 
 /** The emergency stop's reason after a restore (shown on the admin console's stop page; ≤ 500 characters). */
 export const restoreStopReason = (connectors: readonly string[]) =>

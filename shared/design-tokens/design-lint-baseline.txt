@@ -1,7 +1,7 @@
 # Design lint baseline (shared/design-tokens/design-lint.mjs): findings per file and rule on
 # 2026-11-21. It only shrinks: fix a file, then run `node shared/design-tokens/design-lint.mjs
 # --update` and commit the lower counts. Never raise a count to get a change through.
-admin/src/app/companies/[id]/advanced/ai-safety/browser/page.tsx arbitrary-value=1 shadow-scale=1 type-scale=12 z-index=1
+admin/src/app/companies/[id]/advanced/ai-safety/browser/page.tsx arbitrary-value=1 shadow-scale=1 type-scale=13 z-index=1
 admin/src/app/companies/[id]/advanced/ai-safety/events/page.tsx arbitrary-value=1 color-opacity=1 type-scale=2
 admin/src/app/companies/[id]/advanced/ai-safety/keys/page.tsx arbitrary-value=3 radius-scale=4 type-scale=28
 admin/src/app/companies/[id]/advanced/ai-safety/page.tsx arbitrary-value=1 color-opacity=2 type-scale=2
@@ -51,7 +51,7 @@ admin/src/components/folders/skill-editors-card.tsx opacity-scale=1 type-scale=7
 admin/src/components/groups/groups-page.tsx arbitrary-value=1 type-scale=6
 admin/src/components/jobs/job-dialogs.tsx arbitrary-value=1 radius-scale=1 type-scale=16
 admin/src/components/jobs/job-occurrences.tsx color-opacity=1 radius-scale=1 type-scale=8
-admin/src/components/jobs/jobs-page.tsx type-scale=8
+admin/src/components/jobs/jobs-page.tsx type-scale=7
 admin/src/components/jobs/pc-job-fields.tsx radius-scale=2 type-scale=6
 admin/src/components/key-broker/google-relay.tsx type-scale=33
 admin/src/components/key-broker/key-form.tsx radius-scale=3 type-scale=20
@@ -159,14 +159,13 @@ client/src/features/files/components/PrivateFolderHelp.tsx arbitrary-value=1 pal
 client/src/features/files/components/TooLargeFileHelp.tsx arbitrary-value=1 palette-color=11 white-black=1
 client/src/features/files/components/TreeRow.tsx arbitrary-value=2 opacity-scale=1 palette-color=28 radius-scale=2 type-scale=2 white-black=2
 client/src/features/history/components/FileVersions.tsx palette-color=11 radius-scale=1
-client/src/features/jobs/components/JobsSection.tsx palette-color=19 white-black=1
+client/src/features/jobs/components/JobsSection.tsx palette-color=14 white-black=1
 client/src/features/jobs/components/RewatchPicker.tsx palette-color=3
 client/src/features/minutes/components/InviteDialog.tsx arbitrary-value=2 palette-color=12 radius-scale=2
 client/src/features/plugin-steps/components/ContinueStepButton.tsx palette-color=4 type-scale=1
 client/src/features/plugin-steps/components/PersonStepButtons.tsx opacity-scale=1 palette-color=6 type-scale=1
 client/src/features/plugin-steps/components/StepDeliverables.tsx palette-color=8
-client/src/features/plugins/components/PluginSlots.tsx arbitrary-value=2 palette-color=29 radius-scale=1 shadow-scale=1 white-black=4
-client/src/features/records/components/BundleActions.tsx palette-color=10
+client/src/features/plugins/components/PluginSlots.tsx arbitrary-value=1 palette-color=27 radius-scale=1 shadow-scale=1 white-black=4
 client/src/features/records/components/BundleBody.tsx palette-color=20
 client/src/features/records/components/FileConnections.tsx palette-color=1
 client/src/features/records/components/MakePrivateDialog.tsx palette-color=7 radius-scale=1

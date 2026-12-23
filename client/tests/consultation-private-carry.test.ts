@@ -1,5 +1,5 @@
 // Audit F17 (2026-12-17): reading another consultation's words carries what that consultation read from private folders.
-// One rule (`carryFromConsultation`, private-read-guard.ts) and every tool that hands another consultation's words to the AI
+// One rule (`moveWords`, private-mark.ts) and every tool that hands another consultation's words to the AI
 // reports to it — listed below by tool name, so a new reading tool without a scenario fails (types and the run-time list).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -11,11 +11,12 @@ import { HANDOFF_HEADINGS } from '../electron/handoff/contract'
 import { ConsultationReferences } from '../electron/consultations/service'
 import { referenceSchemas, type ReferenceToolName } from '../electron/consultations/tools'
 import { createTomariHandedResultsTool, TOMARI_HANDED_RESULTS_TOOL } from '../electron/features/tomari/handed-results-tool'
-import { carryFromConsultation, createPrivateReadState, forgetPrivateReads, hasReadPrivate, privateReadStateFor } from '../electron/private-read-guard'
+import { createPrivateReadState, forgetPrivateReads, hasReadPrivate, privateReadStateFor } from '../electron/private-read-guard'
+import { createPrivateMarkBook } from '../electron/private-mark'
 import { emptyTomariState, type TomariRequestEntry } from '../shared/tomari-file'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
-test('the rule: a consultation that read a private folder carries; any other carries only for a member who may read one (an unmarked one is never known clean)', () => {
+test('非公開を読んだ相談の言葉を運ぶと、印も一緒に運ぶ。印の無い相談を「読んでいない」とは扱わない（#1271）— the rule: a consultation that read a private folder carries; any other carries only for a member who may read one (an unmarked one is never known clean)', () => {
   const reading = privateReadStateFor('f17-reading')
   reading.seeded = true
   reading.folders.add('経理/給与')
@@ -24,7 +25,7 @@ test('the rule: a consultation that read a private folder carries; any other car
   try {
     const ask = (id: string, mayReadPrivate: boolean, carried?: () => boolean) => {
       const state = createPrivateReadState()
-      carryFromConsultation(state, id, { mayReadPrivate: () => mayReadPrivate, ...(carried ? { carried } : {}) })
+      createPrivateMarkBook(carried ? { finishing: carried } : {}).moveWords('co', id, state, () => mayReadPrivate)
       return hasReadPrivate(state)
     }
     assert.equal(ask('f17-reading', false), true)
@@ -35,7 +36,7 @@ test('the rule: a consultation that read a private folder carries; any other car
     assert.equal(ask('f17-clean', false, () => true), true, 'とまり\'s finishing carries it')
     assert.equal(ask('f17-clean', false, () => { throw new Error('x') }), true, 'a throw counts as read')
     const state = createPrivateReadState()
-    carryFromConsultation(state, 'f17-unknown', { mayReadPrivate: () => { throw new Error('x') } })
+    createPrivateMarkBook().moveWords('co', 'f17-unknown', state, () => { throw new Error('x') })
     assert.equal(hasReadPrivate(state), true)
   } finally {
     forgetPrivateReads('f17-reading'); forgetPrivateReads('f17-clean')

@@ -24,6 +24,7 @@ import { atomicWrite } from '../../chat-history-store'
 import fs from 'node:fs'
 import { tomariTurnNotice } from '../../../shared/tomari-asked'
 import type { TomariListedRequest } from '../../../shared/tomari-requests'
+import { safeLog, type SafeLog } from '../../app-log'
 
 /** At most this many とまり Mac notifications a day per company on this PC (design D11: 「会社の1日に3回まで」). */
 export const TOMARI_TURN_PER_DAY = 3
@@ -147,13 +148,13 @@ export interface TomariDesktopDeps {
   store: TomariNotifiedStore
   now?: () => number
   local?: (nowMs: number) => string
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 export function createTomariDesktop(deps: TomariDesktopDeps) {
   const now = deps.now ?? (() => Date.now())
   const local = deps.local ?? localNow
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   let record: TomariNotified | null = null
   const current = (): TomariNotified => {
     if (record === null) {

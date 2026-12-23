@@ -7,6 +7,7 @@
 // nothing (its log is written once). Any answer of the server settles the end — only "no answer" is retried. No
 // Electron; the timers are injected for the tests.
 import type { BrowserLinesAnswer } from './lines-api'
+import { safeLog, logId, type SafeLog } from '../../app-log'
 
 export interface PendingEnd {
   /** One end per run (`bf_…` / `bo_…`): a second `keep` of the same run replaces the first. */
@@ -24,7 +25,7 @@ export interface PendingEndsDeps {
   clearTimer?: (handle: unknown) => void
   /** The waits between tries (the last one repeats). */
   delaysMs?: readonly number[]
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /** 2 s, 5 s, 15 s, 30 s, then every minute: a short network drop is over within the first tries. */
@@ -39,7 +40,7 @@ export function createPendingEnds(deps: PendingEndsDeps = {}) {
   })
   const clearTimer = deps.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>))
   const delays = deps.delaysMs && deps.delaysMs.length > 0 ? deps.delaysMs : PENDING_END_DELAYS_MS
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   interface Kept { end: PendingEnd; tries: number; timer: unknown; sending: Promise<void> | null }
   const kept = new Map<string, Kept>()
   /** Moves on every sign-out: an end whose first try began before it is never kept after it (Codex review). */
@@ -55,7 +56,7 @@ export function createPendingEnds(deps: PendingEndsDeps = {}) {
   function attempt(k: Kept): Promise<void> {
     if (k.sending) return k.sending
     if (now() >= k.end.until) {
-      log.warn(`[browser] the end of run ${k.end.runId} never reached the server; its own time is over (the server frees the domain)`)
+      log.warn('[browser] the end of a run never reached the server; its own time is over (the server frees the domain)', { run: logId(k.end.runId) })
       drop(k)
       return Promise.resolve()
     }

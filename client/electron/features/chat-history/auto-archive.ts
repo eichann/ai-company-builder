@@ -16,6 +16,7 @@
 import type { ChatSession } from '../../../shared/chat-history'
 import { isAppStarted } from '../../../shared/chat-history-summary'
 import { keepsItselfLive } from '../../chat-history-archive'
+import { safeLog, logErrorKind, type SafeLog } from '../../app-log'
 
 export const APP_STARTED_AFTER_MS = 10_000
 export const MEMBER_UNTOUCHED_MS = 14 * 24 * 60 * 60_000
@@ -62,7 +63,7 @@ export interface AutoArchiveDeps {
   quiet(): boolean
   now?: () => number
   timers?: Timers
-  log?: Pick<Console, 'info' | 'warn'>
+  log?: Pick<SafeLog, 'info' | 'warn'>
 }
 
 /** The last sweep that put something away (a one-line notice in the list: 「終わった相談 N 件をしまいました」). */
@@ -83,7 +84,7 @@ const realTimers: Timers = {
 export function createAutoArchive(deps: AutoArchiveDeps) {
   const now = deps.now ?? Date.now
   const timers = deps.timers ?? realTimers
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   // `<sender>:<pane>` → what that pane's tabs hold; `<sender>` → its page (a reload makes a new page: its old panes go).
   const holders = new Map<string, Holder>()
   const pages = new Map<string, string>()
@@ -190,14 +191,14 @@ export function createAutoArchive(deps: AutoArchiveDeps) {
     }
     if (total) {
       notices.set(companyId, { id: `${started.toString(36)}-${total}`, moved: total })
-      log.info(`[chat-history] swept ${total} in ${Math.round(now() - started)} ms`)
+      log.info('[chat-history] swept', { conversations: total, ms: Math.round(now() - started) })
     }
     return total
   }
 
   async function sweepAll(): Promise<void> {
     for (const companyId of [...known]) {
-      try { await sweep(companyId) } catch (error) { log.warn('[chat-history] Sweep deferred:', error instanceof Error ? error.message : error) }
+      try { await sweep(companyId) } catch (error) { log.warn('[chat-history] Sweep deferred', { error: logErrorKind(error) }) }
     }
   }
 
@@ -223,7 +224,7 @@ export function createAutoArchive(deps: AutoArchiveDeps) {
         const session = live.get(id)
         return !!session && appStarted(companyId, session) && due(companyId, session, at) && keptBecause(companyId, session) === null
       })
-      try { await move(companyId, ready.slice(0, SWEEP_BATCH)) } catch (error) { log.warn('[chat-history] Put-away deferred:', error instanceof Error ? error.message : error) }
+      try { await move(companyId, ready.slice(0, SWEEP_BATCH)) } catch (error) { log.warn('[chat-history] Put-away deferred', { error: logErrorKind(error) }) }
     }
     scheduleRelease()
   }

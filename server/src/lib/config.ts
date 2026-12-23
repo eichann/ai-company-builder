@@ -75,6 +75,26 @@ export function manualAdminDir(): string {
 /** Lifetime of a broker token in minutes (clamped to 15–60 by shared/core/key-broker.ts; default 30). */
 export const BROKER_TOKEN_TTL_MINUTES = Number(process.env.BROKER_TOKEN_TTL_MINUTES) || 30
 
+/**
+ * The deployment's cloud runner key (クラウド実行 Level 1, `X-ACB-Runner-Key`): set on the server and in the runner's Worker,
+ * never in a sandbox the AI reads. Unset (or shorter than 32 characters): no runner is taken. Read at each call.
+ */
+export function cloudRunnerKey(): string | null {
+  const key = process.env.CLOUD_RUNNER_KEY?.trim() ?? ''
+  return key.length >= 32 ? key : null
+}
+
+/**
+ * The member runners' Worker (クラウド実行, runner/cloudflare): its URL and ACB's Ed25519 signing key (PKCS#8 DER, base64;
+ * the Worker holds the public key). Both set: the dispatch starts runners; either missing: cloud runs are not set up.
+ */
+export function cloudRunnerSetup(): { url: string; signingKey: string; acbOrigin: string } | null {
+  const url = process.env.CLOUD_RUNNER_URL?.trim() ?? ''
+  const signingKey = process.env.CLOUD_RUNNER_SIGNING_KEY?.trim() ?? ''
+  if (!/^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/?$/.test(url) || signingKey.length < 40 || cloudRunnerKey() === null) return null
+  return { url, signingKey, acbOrigin: publicUrl() }
+}
+
 /** The relay's largest request body in MB (default 100; key-broker.md). */
 export const BROKER_MAX_REQUEST_MB = Number(process.env.BROKER_MAX_REQUEST_MB) || 100
 

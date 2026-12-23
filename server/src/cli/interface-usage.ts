@@ -29,7 +29,7 @@ import Database from 'better-sqlite3'
 import { readFileSync } from 'fs'
 import { interfaceImpact, interfaceUsage, type InterfacePeekUse } from '../../shared/core/interface-usage'
 import { parsePluginManifest } from '../../shared/core/plugins'
-import { canonicalInterface, FIELD_KINDS, type FieldKind, type InterfaceDef } from '../../shared/core/record-types'
+import { FIELD_KINDS, type FieldKind, type InterfaceDef } from '../../shared/core/record-types'
 import { diskPluginShelf } from '../adapters/plugin-shelf'
 import { sqliteCompanyData } from '../adapters/sqlite/company-data'
 import type { PluginShelfScan } from '../ports/plugins'
@@ -38,7 +38,7 @@ import { currentTypes } from '../services/record-index'
 const NAME_RE = /^[a-z][a-z0-9_]{0,39}$/
 
 /**
- * A proposal's JSON read strictly into interfaces, keyed by their current names (`request` read as `work`…), or null
+ * A proposal's JSON read strictly into interfaces, keyed by their names (one entry each), or null
  * (the reason is never echoed: it may hold anything).
  */
 export function readProposal(text: string): Record<string, InterfaceDef> | null {
@@ -66,10 +66,8 @@ export function readProposal(text: string): Record<string, InterfaceDef> | null 
       }
     }
     if (d.finishes !== undefined && d.finishes !== true) return null
-    // Keyed by the name every check asks (an old name read as its new one); one interface written twice is refused.
-    const key = canonicalInterface(name)
-    if (Object.prototype.hasOwnProperty.call(out, key)) return null
-    out[key] = { label: d.label, fields, ...(options ? { options } : {}), ...(d.finishes ? { finishes: true as const } : {}) }
+    if (Object.prototype.hasOwnProperty.call(out, name)) return null
+    out[name] = { label: d.label, fields, ...(options ? { options } : {}), ...(d.finishes ? { finishes: true as const } : {}) }
   }
   return out
 }
@@ -110,7 +108,7 @@ export function interfaceUsageReport(dbPath: string, shelf: PluginShelfScan, opt
         for (const t of u.claimedBy) lines.push(`  ${name} claimed-by ${t} records ${n(t)}`)
         for (const l of u.links) lines.push(`  ${name} linked-by ${l.type}.${l.link}`)
         for (const w of u.who) lines.push(`  ${name} who ${w.field} ${w.type}.${w.action}`)
-        for (const p of peeks.filter(x => canonicalInterface(x.interface) === name)) lines.push(`  ${name} peek ${p.plugin}@${p.version}`)
+        for (const p of peeks.filter(x => x.interface === name)) lines.push(`  ${name} peek ${p.plugin}@${p.version}`)
       }
       for (const p of unread) lines.push(`  plugin ${p} not on the shelf: its peek is unknown`)
       if (options.proposal) {

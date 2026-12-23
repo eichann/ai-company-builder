@@ -30,12 +30,13 @@ import {
 import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '../../../../shared/types/outbound-mail'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
+import { safeLog, logCode, type SafeLog, logAnswerCode } from '../../app-log'
 
 export interface OutboundMailDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** Per request (default 60 s: a send re-reads the calendar and the contacts' connector, then sends). */
   timeoutMs?: number
   /** 「開いて確かめる」 hands the saved PDF to the OS viewer. */
@@ -58,7 +59,7 @@ type Data = { draft?: OutboundMailView; outcome?: 'sent' | 'unknown'; message?: 
 
 export function createOutboundMailApi(deps: OutboundMailDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   /**
    * 「開いて確かめる」: the bytes the server will send, fetched with the session, checked (a PDF whose
@@ -82,7 +83,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
     }
     if (!res.ok) {
       const json = (await res.json().catch(() => null)) as { error?: unknown; code?: unknown } | null
-      log.warn(`[outbound-mail] attachment: answered ${res.status}${typeof json?.code === 'string' ? ` ${json.code}` : ''}`)
+      log.warn('[outbound-mail] attachment: answered', { status: res.status, code: logAnswerCode(typeof json?.code === 'string' ? json.code : null) })
       return {
         success: false, offline: res.status >= 500, error: typeof json?.error === 'string' && res.status < 500 ? json.error : refused.error,
         // ATTACHMENT_GONE: the card reads the draft again (its list then says which file to attach again).
@@ -141,7 +142,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       })
     } catch {
       // A send whose answer is lost is not known to have failed: the card says so and asks the server again.
-      log.warn(`[outbound-mail] ${label}: the server could not be reached`)
+      log.warn('[outbound-mail] the server could not be reached', { method: logCode(method), op: logCode(label.replace(/^\//, '').replace(/\s+/g, '_')) })
       return { success: false, offline: true, code: null, error: OUTBOUND_MAIL_OFFLINE_TEXT }
     }
     const json = (await res.json().catch(() => null)) as { data?: Data; error?: unknown; code?: unknown; needsGoogleConsent?: unknown; draft?: OutboundMailView; alreadySent?: unknown } | null
@@ -155,7 +156,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       }
     }
     const code = typeof json?.code === 'string' ? json.code : null
-    log.warn(`[outbound-mail] ${label}: answered ${res.status}${code ? ` ${code}` : ''}`)
+    log.warn('[outbound-mail] answered', { method: logCode(method), op: logCode(label.replace(/^\//, '').replace(/\s+/g, '_')), status: res.status, code: logAnswerCode(code) })
     return {
       success: false, offline: res.status >= 500 && !SAID_BY_SERVER.has(code ?? ''), code,
       error: typeof json?.error === 'string' && (res.status < 500 || SAID_BY_SERVER.has(code ?? '')) ? json.error : `サーバーでエラーが起きました（HTTP ${res.status}）。`,

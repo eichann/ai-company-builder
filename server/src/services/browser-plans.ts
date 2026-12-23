@@ -49,6 +49,7 @@ import { hasFullAccess, type Member } from './access'
 import type { BrowserSiteGrants } from './browser-site-grants'
 import type { BrowserDeviceGate } from './browser-devices'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { safeLog, type SafeLog } from '../lib/error-log'
 
 export interface BrowserPlanDeps {
   companyData: CompanyDataSource
@@ -73,7 +74,7 @@ export interface BrowserPlanDeps {
    * its type grant, so 使わない / 見るだけ on the admin's 「使える人」 stops this path's plans and permits as well.
    */
   siteGrants: Pick<BrowserSiteGrants, 'allows'>
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /** The words people (and the app) see. */
@@ -195,7 +196,7 @@ function parseInput(body: unknown): Parsed | null {
 
 export function createBrowserPlanService(deps: BrowserPlanDeps) {
   const { companyData, transactions, clock, monotonic, ids, tokenDigest, catalog, executionLookup, memberships } = deps
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   // The approved combinations, each checked: its declaration hashes to its row's hash and parses.
   let combinations: Combination[] | null = null
@@ -206,10 +207,10 @@ export function createBrowserPlanService(deps: BrowserPlanDeps) {
       const fine = isMap(row) && typeof row.declaration === 'string' && typeof row.declarationHash === 'string' && typeof row.checkerHash === 'string'
         && Number.isSafeInteger(row.factsVersion) && (row.status === 'approved' || row.status === 'retired' || row.status === 'pending')
         && (row.minAppVersion === null || (typeof row.minAppVersion === 'string' && parseClientVersion(row.minAppVersion) !== null))
-      if (!fine || hashCanonical(row.declaration) !== row.declarationHash) { log.warn('[browser-plans] an approved combination does not match its hash; left out'); continue }
+      if (!fine || hashCanonical(row.declaration) !== row.declarationHash) { log.warn('browser-plans', 'an approved combination does not match its hash; left out'); continue }
       const parsed = parsePluginManifest(row.declaration)
       if (!parsed.ok || !parsed.value.browser || parsed.value.id !== row.connector || parsed.value.version !== row.version) {
-        log.warn('[browser-plans] an approved combination does not parse; left out')
+        log.warn('browser-plans', 'an approved combination does not parse; left out')
         continue
       }
       combinations.push({ row, label: parsed.value.label, browser: parsed.value.browser })

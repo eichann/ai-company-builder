@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { logInfo } from '../../lib/error-log'
 
 /**
  * Folder permissions (scopes, rules, department managers), push rejections and private folders (server.md, private-folders.md).
@@ -265,7 +266,7 @@ export function migrateRuleAndManagerCompanies(conn: Database.Database): {
     const done = { rulesBackfilled, rulesRemoved, managersBackfilled, managersRemoved }
     if (Object.values(done).some(n => n > 0)) {
       // Counts only: no company, folder or user is named.
-      console.log(`[db] company_id on rules/managers: ${rulesBackfilled} rules and ${managersBackfilled} managers backfilled, ${rulesRemoved} rules and ${managersRemoved} managers without a parent removed`)
+      logInfo('db', 'company_id on rules/managers: backfilled, and those without a parent removed', { rulesBackfilled, managersBackfilled, rulesRemoved, managersRemoved })
     }
     return done
   })()
@@ -341,7 +342,7 @@ export function migrateDepartmentRuleSubject(conn: Database.Database): { rebuilt
       BEGIN SELECT RAISE(ABORT, 'a department rule names a department of the same company'); END;
     `)
   })()
-  if (rebuilt) console.log('[db] scope_rules rebuilt for department rules')
+  if (rebuilt) logInfo('db', 'scope_rules rebuilt for department rules')
   return { rebuilt }
 }
 
@@ -380,6 +381,6 @@ export function migrateGroupRuleSubject(conn: Database.Database): { rebuilt: boo
       BEGIN SELECT RAISE(ABORT, 'a group rule names a group of the same company'); END;
     `)
   })()
-  if (rebuilt) console.log('[db] scope_rules rebuilt for group rules')
+  if (rebuilt) logInfo('db', 'scope_rules rebuilt for group rules')
   return { rebuilt }
 }

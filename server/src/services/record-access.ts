@@ -61,6 +61,8 @@ export function listedUserIds(row: ListedRow): string[] {
   return [...candidates].filter(id => listIncludes(subjects, id))
 }
 import type { Member } from './access'
+import type { Role } from '../../shared/core/roles'
+import { subjectsInclude, subjectUserIds } from '../../shared/core/who-subjects'
 
 /**
  * Is the member in this audience (null = no audience: everyone is)? Owners and admins always. An audience
@@ -69,13 +71,13 @@ import type { Member } from './access'
 export function inAudience(audience: RecordAudience | null | undefined, member: { userId: string; role: string }): boolean {
   // `== null`: a row built without the field has none (as with `members`); the type makes it required.
   if (audience == null || FULL_ACCESS_ROLES.has(member.role)) return true
-  return audience.subjects.some(s => s.type === 'everyone')
-    || listIncludes(audience.subjects.flatMap((s): ListSubject[] => (s.type === 'everyone' ? [] : [{ type: s.type, id: s.id, memberIds: s.memberIds }])), member.userId)
+  // The one matching rule of the "who" vocabulary (shared/core/who-subjects.ts).
+  return subjectsInclude(audience.subjects, member.userId)
 }
 
 /** Everyone an audience names now (its people, its groups' and departments'), owners and admins not added. */
 export function audienceUserIds(audience: RecordAudience | null | undefined): string[] {
-  return [...new Set((audience?.subjects ?? []).flatMap(s => (s.type === 'user' ? [s.id] : [...(s.memberIds ?? [])])))]
+  return subjectUserIds(audience?.subjects ?? [])
 }
 
 /**
@@ -132,6 +134,10 @@ export const MAIL_DERIVED_TYPES: readonly string[] = ['reply_request']
 export const asksRule = (type: string): boolean => CONCERNED_TYPES.has(type) || type === MAIL_RECEIPT_TYPE || MAIL_DERIVED_TYPES.includes(type)
 
 export interface RecordReader {
+  /** Whom it reads for (`readable-row.ts` checks a checked row is made for them). */
+  readonly member: Member
+  /** Built with `BY_PLACE`: it answers about a place, never about what may be shown (`readable-row.ts` refuses it). */
+  readonly placeOnly: boolean
   record(row: RecordAccessRow): boolean
   /**
    * Readable only as a reduced view (`ConcernedCheck.stub`): `record` says false for it, so a road that does not ask
@@ -178,6 +184,8 @@ export function recordReader(member: Member, scopes: ScopeWithRules[], concerned
   // rule like the concerned types, so a road without it reads no interaction at all (default deny, not by place).
   const asks = (r: RecordAccessRow): boolean => asksRule(r.type)
   return {
+    member: { companyId: member.companyId, userId: member.userId, role: member.role },
+    placeOnly: concerned === BY_PLACE,
     record: r => inAudience(r.audience, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
     stub: r => concerns !== null && !!concerns.stub && asks(r) && inAudience(r.audience, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
     prime: rows => {
@@ -211,7 +219,7 @@ export function primed<T extends RecordAccessRow>(reader: RecordReader, rows: T[
  * For "who should hear of a change" (services/record-signal.ts).
  */
 export function recordReaders(
-  companyId: string, row: RecordAccessRow, members: Array<{ userId: string; role: string }>, scopes: ScopeWithRules[],
+  companyId: string, row: RecordAccessRow, members: Array<{ userId: string; role: Role }>, scopes: ScopeWithRules[],
   concerned?: ConcernedReading | typeof BY_PLACE,
 ): string[] {
   // With an audience or of a concerned type: asked one by one (owner-only and members-only keep their own rule there too).
@@ -232,7 +240,7 @@ export function readsRecordNow(
     records: { byIds(ids: string[]): Array<RecordAccessRow & { removedAt: string | null }>; settings(): { enabled: boolean } }
     scopes: { listWithRules(): ScopeWithRules[] }
   },
-  member: Member, recordId: string, roleOf: (companyId: string, userId: string) => string | null,
+  member: Member, recordId: string, roleOf: (companyId: string, userId: string) => Role | null,
   concerned?: ConcernedReading,
 ): boolean {
   // The company's records switched off: nothing of a record is answered, as the record routes refuse (Codex round 2).

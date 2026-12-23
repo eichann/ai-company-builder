@@ -33,7 +33,7 @@ export function followUpFirstMessage(c: { id: string; title: string }, version: 
     '     - 決められない・スレッドが読めない → reply_request__hand_over（note にわけ）。check_reply は、必ずこのどれか 1 つの操作で終えてください（何もせずに終えると、私には押すものがないまま「AI が確かめている」に残ります）。',
     '   - none：何もせずに終える。',
     '3. 下書きの作り方（draft / follow_up。check_reply で私が返す必要があるときは a・b のあと hand_over）：',
-    ...replyDraftSteps('返事か催促'),
+    ...replyDraftSteps('返事か催促', c.id),
     '',
     '自動で進めるときの決まり：',
     ...(version !== null
@@ -57,7 +57,7 @@ export const followUp = {
   dueIsTheAisTurn: () => false,
   tools: {
     recordTools: [
-      'inbox_read', 'calendar_free_slots', 'mail_recipients', 'mail_draft_create', 'reply_request__finish_prep', 'reply_request__hand_over', 'reply_request__ai_close',
+      'inbox_read', 'calendar_free_slots', 'reply_context', 'mail_recipients', 'mail_draft_create', 'reply_request__finish_prep', 'reply_request__hand_over', 'reply_request__ai_close',
       'reply_request__await_reply', 'reply_request__set_wait_until',
     ],
     recordToolEndings: [],

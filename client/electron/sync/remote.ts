@@ -13,6 +13,7 @@
 //
 // ensurePromisorConfig repairs repositories that already lost the config.
 
+import { safeLog, logErrorKind } from '../app-log'
 import fs from 'fs'
 import type { SimpleGit } from 'simple-git'
 import type { SyncLogger } from './types'
@@ -52,9 +53,9 @@ export async function setRemoteUrl(git: SimpleGit, url: string, name = 'origin')
  * reopen of an existing clone: point it at the company's URL, and repair a
  * partial clone that lost its promisor config.
  */
-export async function configureOrigin(git: SimpleGit, url: string, log: SyncLogger = console): Promise<'added' | 'updated' | 'unchanged'> {
+export async function configureOrigin(git: SimpleGit, url: string, log: SyncLogger = safeLog): Promise<'added' | 'updated' | 'unchanged'> {
   const change = await setRemoteUrl(git, url)
-  await ensurePromisorConfig(git, log).catch(e => log.warn('Git setup: promisor config check failed:', e))
+  await ensurePromisorConfig(git, log).catch(e => log.warn('Git setup: promisor config check failed', { error: logErrorKind(e) }))
   return change
 }
 
@@ -82,7 +83,7 @@ export async function hasPromisorPacks(git: SimpleGit): Promise<boolean> {
  * removal). Only for a repository that has promisor packs and an origin URL;
  * a full clone is never touched. Returns true when something was restored.
  */
-export async function ensurePromisorConfig(git: SimpleGit, log: SyncLogger = console): Promise<boolean> {
+export async function ensurePromisorConfig(git: SimpleGit, log: SyncLogger = safeLog): Promise<boolean> {
   const promisor = await configValue(git, ['--type=bool', '--get', 'remote.origin.promisor'])
   const filter = await configValue(git, ['--get', 'remote.origin.partialclonefilter'])
   if (promisor === 'true' && filter) return false
@@ -97,7 +98,7 @@ export async function ensurePromisorConfig(git: SimpleGit, log: SyncLogger = con
     await git.raw(['config', 'remote.origin.partialclonefilter', 'blob:none'])
     restored.push('remote.origin.partialclonefilter=blob:none')
   }
-  log.warn(`Git: partial clone had lost its promisor config, restored ${restored.join(', ')}`)
+  log.warn('Git: partial clone had lost its promisor config, restored', { keys: restored.length })
   return true
 }
 

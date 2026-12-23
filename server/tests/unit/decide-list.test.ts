@@ -99,9 +99,14 @@ function put(type: string, state: string, fields: Record<string, string>, opts: 
 }
 const link = (source: string, name: string, target: string, co = 'a') =>
   conn.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, ?, 0, ?)').run(co, source, name, target)
-const run = (id: string, recordId: string, state: string, userId = 'u-alice', opts: { kind?: string; gen?: number; at?: string; step?: string } = {}) =>
-  conn.prepare('INSERT INTO ai_runs (company_id, id, subject_kind, record_id, step, user_id, state, generation, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run('a', id, opts.kind ?? 'record', recordId, opts.step ?? 'prep', userId, state, opts.gen ?? 1, opts.at ?? TS, opts.at ?? TS)
+/** A run in `state`, with the columns that state has (shared/core/ai-run-machine.ts `AI_RUN_SHAPES`: the database refuses others). */
+const run = (id: string, recordId: string, state: string, userId = 'u-alice', opts: { kind?: string; gen?: number; at?: string; step?: string } = {}) => {
+  const failure = ({ retry_later: 'temporary', waiting_setup: 'permission', waiting_person: 'bad-input', waiting_reconcile: 'unknown-result' } as Record<string, string>)[state] ?? null
+  conn.prepare(`INSERT INTO ai_runs (company_id, id, subject_kind, record_id, step, user_id, state, generation, device_id, failure_class, retry_at, closed_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run('a', id, opts.kind ?? 'record', recordId, opts.step ?? 'prep', userId, state, opts.gen ?? 1, state === 'running' ? 'device-test-0001' : null, failure,
+      state === 'retry_later' ? TS : null, state === 'done' ? TS : null, opts.at ?? TS, opts.at ?? TS)
+}
 
 const list = (userId: string, co = 'a') => service.list(m(userId, co))
 const strip = (a: DecideListAnswer) => ({ ...a, checkedAt: '' })
@@ -173,9 +178,9 @@ describe('the kinds from the records', () => {
     const bobs = put('task', 'preparing', { assignee: 'u-alice' })
     run('run-b', bobs, 'waiting_person', 'u-bob')
     expect(list('u-alice').items).toEqual([])
-    conn.prepare("UPDATE ai_runs SET state = 'waiting_setup' WHERE id = 'run-a'").run()
+    conn.prepare("UPDATE ai_runs SET state = 'waiting_setup', device_id = NULL, failure_class = 'permission' WHERE id = 'run-a'").run()
     expect(list('u-alice').items.map(i => i.recordId)).toEqual([mine])
-    conn.prepare("UPDATE ai_runs SET closed_at = ? WHERE id = 'run-a'").run(TS)
+    conn.prepare("UPDATE ai_runs SET state = 'done', closed_at = ? WHERE id = 'run-a'").run(TS)
     expect(list('u-alice').items).toEqual([])
   })
 
@@ -337,7 +342,7 @@ describe('頼まれごと (`handed`): only for an app that asks', () => {
     expect(JSON.stringify(service.list(m('u-alice'), { handed: false }))).toBe(before)
   })
 
-  it('her turn in a task someone else, a 定期の仕事 or an AI run made, with its due; not what she or her AI in a conversation made', () => {
+  it('her turn in a task someone else, a 自動の仕事 or an AI run made, with its due; not what she or her AI in a conversation made', () => {
     const bobs = put('task', 'in_progress', { assignee: 'u-alice', requested_by: 'u-bob', due: '2026-12-09' }, { entries: [made('u-bob')] })
     const job = put('task', 'todo', { assignee: 'u-alice' }, { entries: [made('acb:job', 'external')], place: { owner: 'u-alice' } })
     const byRun = put('task', 'todo', { assignee: 'u-alice', requested_by: 'u-alice' }, { entries: [made('u-alice', 'ai')] })
@@ -410,7 +415,7 @@ describe('another type\'s work that first comes to her (design 型の型の入�
 label: 商談のやること
 version: 1
 storage: server
-implements: [request]
+implements: [work]
 fields:
   requested_by: { label: 始めた人, kind: person, source: server }
   assignee:     { label: 担当, kind: person, source: server }

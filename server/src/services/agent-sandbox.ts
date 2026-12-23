@@ -23,6 +23,7 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { MembershipRepository } from '../ports/memberships'
 import { requireFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
+import { logId, logWarn } from '../lib/error-log'
 
 export const AGENT_SANDBOX_FORBIDDEN = 'Only owners and admins can manage the AI sandbox'
 const HISTORY_LIMIT = 20
@@ -54,7 +55,7 @@ export function createAgentSandboxService(deps: AgentSandboxDeps) {
     try { parsed = JSON.parse(stored.settings) } catch { parsed = null }
     const result = parseAgentSandboxSettings(parsed)
     if ('error' in result) {
-      console.warn(`[agent-sandbox] stored setting for ${companyId} is invalid; using the defaults`)
+      logWarn('agent-sandbox', 'stored setting is invalid; using the defaults', { company: logId(companyId) })
       return { ...defaults(), updatedAt: stored.updatedAt, updatedBy: stored.updatedBy }
     }
     return { ...result.value, updatedAt: stored.updatedAt, updatedBy: stored.updatedBy }

@@ -3,6 +3,7 @@
 // check the frame's files are served with — listed for that company now, the folder equal to its
 // fingerprint — so a plugin turned off, stopped (no longer listed) or not matching shows no slot.
 import { test } from 'node:test'
+import { APP_UI_VERSION } from '../shared/plugin-bridge-ops'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -41,7 +42,7 @@ test('a package\'s declaration gives the four slots; anything this app cannot sh
   assert.deepEqual(s, {
     plugin: REF, label: '見本の番組企画',
     tab: { label: '番組', icon: 'FilmSlate', entry: 'ui/index.html' },
-    peek: { implements: 'request', stateGroup: 'mine' },
+    peek: { implements: 'work', stateGroup: 'mine' },
     recordSections: [{ type: 'program_plan', label: '構成', entry: 'ui/plan.html' }, { type: 'task', label: '番組のメモ', entry: 'ui/plan.html' }],
     fileActions: [{ label: '企画の資料にする', entry: 'ui/attach.html', kinds: ['pdf', 'markdown'] }],
   })
@@ -52,10 +53,42 @@ test('a package\'s declaration gives the four slots; anything this app cannot sh
   assert.equal(screensOfPackage({ ...REF, id: 'other' }, MANIFEST, ALL_FILES), null)
   // A frame entry missing from the verified files.
   assert.equal(screensOfPackage(REF, MANIFEST, new Set([...ALL_FILES].filter(p => p !== 'ui/attach.html'))), null)
-  // A bridge version this app does not speak, a declaration that does not parse, contract 1.
-  assert.equal(screensOfPackage(REF, MANIFEST.replace('bridge: 1', 'bridge: 2'), ALL_FILES), null)
-  assert.equal(screensOfPackage(REF, MANIFEST.replace('kinds: [pdf, markdown]', 'kinds: [exe]'), ALL_FILES), null)
+  // A connector, contract 1, no `ui`.
+  assert.equal(screensOfPackage(REF, `${MANIFEST}\nservice: crm\n`, ALL_FILES), null)
+  assert.equal(screensOfPackage(REF, `${MANIFEST}\nbrowser: { site: x }\n`, ALL_FILES), null)
+  assert.equal(screensOfPackage(REF, MANIFEST.replace('contract: 2', 'contract: 1'), ALL_FILES), null)
   assert.equal(screensOfPackage(REF, MANIFEST.replace(/\nui:[\s\S]*$/, '\n'), ALL_FILES), null)
+})
+
+test('a word this app does not know hides nothing: the bridge\'s version, the contract\'s, a new key anywhere', () => {
+  const s = screensOfPackage(REF, MANIFEST, ALL_FILES)
+  for (const [from, to] of [
+    ['bridge: 1', 'bridge: 4'], ['bridge: 1', 'bridge: 1\n  app: 1'], ['bridge: 1', 'bridge: 1\n  later: { a: 1 }'], ['contract: 2', 'contract: 4'],
+    ['contract: 2', 'contract: 2\nlater: [1]'], ['\nui:', '\nroles:\n  someone: { later: true }\nui:'],
+  ]) {
+    assert.ok(MANIFEST.includes(from), from)
+    assert.deepEqual(screensOfPackage(REF, MANIFEST.replace(from, to), ALL_FILES), s, to)
+  }
+})
+
+test('a place this app cannot show stays, without a frame: a later ui.app, a place written another way, a file outside ui/', () => {
+  const s = screensOfPackage(REF, MANIFEST, ALL_FILES)!
+  const without = <P extends { entry: string | null }>(p: P) => ({ ...p, entry: null })
+  assert.deepEqual(screensOfPackage(REF, MANIFEST.replace('bridge: 1', `bridge: 1\n  app: ${APP_UI_VERSION + 1}`), ALL_FILES), {
+    ...s, tab: without(s.tab!), recordSections: s.recordSections.map(without), fileActions: s.fileActions.map(without),
+  })
+  // Only the place that cannot be read is without its frame.
+  const outside = screensOfPackage(REF, MANIFEST.replace('entry: ui/index.html', 'entry: steps/x.md'), ALL_FILES)!
+  assert.deepEqual([outside.tab, outside.recordSections], [without(s.tab!), s.recordSections])
+  for (const entry of ['ui/../plugin.yaml', 'https://example.com/a.html', 'plugin.yaml']) {
+    assert.equal(screensOfPackage(REF, MANIFEST.replace('entry: ui/index.html', `entry: ${entry}`), ALL_FILES)?.tab?.entry, null, entry)
+  }
+  // `ui` itself, or a place with no name to put it under: the plugin's own name, on a tab.
+  const named = { label: s.label, icon: 'PuzzlePiece', entry: null }
+  assert.deepEqual(screensOfPackage(REF, MANIFEST.replace(/\nui:[\s\S]*$/, '\nui: later\n'), ALL_FILES), { ...s, tab: named, peek: null, recordSections: [], fileActions: [] })
+  for (const ui of ['record_sections: later', 'file_actions: [{ label: 見る, entry: ui/a.html, kinds: [hologram] }]', `app: ${APP_UI_VERSION + 1}\n  sidebar: { entry: ui/a.html }`, `app: ${APP_UI_VERSION + 1}\n  peek: { implements: work, state_group: mine }`]) {
+    assert.deepEqual(screensOfPackage(REF, MANIFEST.replace(/\nui:[\s\S]*$/, `\nui:\n  bridge: 1\n  ${ui}\n`), ALL_FILES)?.tab, named, ui)
+  }
 })
 
 function world() {

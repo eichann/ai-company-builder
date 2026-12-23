@@ -1,5 +1,5 @@
 /**
- * A scheduled job's PC run (定期の仕事, placement `a`, B PR 5a-2, `.claude/rules/jobs.md` "The app's runner"):
+ * A scheduled job's PC run (自動の仕事, placement `a`, B PR 5a-2, `.claude/rules/jobs.md` "The app's runner"):
  * a kind of 「AI の番」 made from the server's answers, like a business plugin's step (`plugin.ts`). The
  * server lists the member's occurrences to claim (`GET /me/job-turns`), the claim answers what it runs (the
  * check, the pinned procedure, the grant); this module is pure: the parser of those answers (through the
@@ -11,9 +11,13 @@
 import type { OUTSIDE_WORK_RUN_STEP } from '../../../shared/core/ai-runs'
 import { JOB_START_LINE } from '../automatic-start'
 import {
-  JOB_PC_STEP, JOB_SET_CHECK_KIND, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, OCCURRENCE_ID_RE, jobDeliveryFileId, jobDeliveryHowTo, jobDeliveryTools, jobDeliveryUpdateHowTo, jobRunRouteAllowed, parseJobAcceptedPlace, parseJobDefinition,
-  type JobCheck, type JobDeliveryPlace, type JobGrant, type JobProcedure,
+  JOB_PC_STEP, JOB_SET_CHECK_KIND, JOB_STEP_CHECK_KIND, jobStepRouteAllowed, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, JOB_TASK_SUMMARY_MAX, JOB_TASK_TITLE_MAX, OCCURRENCE_ID_RE, jobDeliveryFileId, jobDeliveryHowTo, jobDeliveryTools, jobDeliveryUpdateHowTo, jobRunRouteAllowed, parseJobAcceptedPlace, parseJobDefinition,
+  type JobCheck, type JobDeliveryPlace, type JobGrant, type JobProcedure, type JobStepRun,
 } from '../../../shared/core/jobs'
+import { STEP_FILE_RE } from '../../../shared/core/plugin-flow-declaration'
+import { PLUGIN_VERSION_RE } from '../../../shared/core/plugin-declaration'
+import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
+import { stepRunMayWrite } from '../../../shared/core/plugin-step-runs'
 import { OUTSIDE_TITLE_NOTE, outsideTitle } from '../../../shared/core/outside-text'
 import { jobOperationKindText } from '../../../shared/core/job-words'
 import type { AiTurnCandidate } from './types'
@@ -54,10 +58,18 @@ export interface QueuedJobTurn {
   /** A `new_files` check in the shared folder: the previous occurrence's commit, and this one's first claim's. */
   sinceCommit?: string | null
   checkedCommit?: string | null
-  procedure: JobProcedure
+  /** What it runs: a Skill's procedure (every job before schema 7), or a business plugin's step started by `when:` (`step`). */
+  procedure?: JobProcedure
+  /**
+   * Schema 7 (`plugin_step`): the step, the procedure's text pinned by its fingerprint, and where the text is now (the
+   * installed version's file): this app reads it from the package it keeps and runs it only when the text is the one pinned.
+   */
+  step?: QueuedJobStep
   grant: JobGrant
   /** Only in a claim's answer for a `new_meetings` check: what it found (the only minutes the run may read). */
   meetings?: Array<{ id: string; title: string; at: string }>
+  /** クラウド実行 Level 2–3: an `auto` job's turn (the server says so): its run confirms steps and may go on in the cloud. */
+  cloudContinue?: true
   /** The deliverable place outside its responsible person chose (the grant's `deliverTo` with its id); absent: none. */
   deliverTo?: JobDeliveryPlace
   /** How often an owner / admin sent the occurrence back with 「もう一度」 (jobs.md, B PR 5b); absent: never. */
@@ -66,6 +78,28 @@ export interface QueuedJobTurn {
   madeBefore?: Array<{ kind: string; ref: { kind: string; id: string } | null; file?: { id: string; name: string } }>
   /** How many in all when `madeBefore` names only some (the server's cap, or this app's trim). */
   madeBeforeTotal?: number
+}
+
+/** A timed plugin step's turn (schema 7): the step as the person accepted it, and where its text is on this PC now. */
+export type QueuedJobStep = JobStepRun & { version: string; file: string }
+
+/** A plugin step's frame (schema 7): only the check, the run and the grant come from the server (the one parser's pairing). */
+const STEP_FRAME = { schema: 7, trigger: { every: 'day', at: '09:00', businessDaysOnly: false } } as const
+
+/** A timed plugin step's turn, checked by the one parser (schema 7); null: not one this app runs. */
+function parseStepTurn(t: Record<string, unknown>): Pick<QueuedJobTurn, 'check' | 'step' | 'grant'> | null {
+  // Nothing of another kind of turn rides on a step's (an event, a set watch, a place outside, meetings, the cloud).
+  if ((t.kind !== undefined && t.kind !== 'time') || (t.source !== undefined && t.source !== null) || t.procedure !== undefined) return null
+  if (t.deliverTo !== undefined || t.meetings !== undefined || t.cloudContinue !== undefined || t.madeBefore !== undefined) return null
+  const s = (typeof t.step === 'object' && t.step !== null ? t.step : null) as Record<string, unknown> | null
+  if (!s || typeof s.version !== 'string' || !PLUGIN_VERSION_RE.test(s.version) || typeof s.file !== 'string' || !STEP_FILE_RE.test(s.file)) return null
+  const { version, file, ...run } = s
+  const parsed = parseJobDefinition({
+    ...STEP_FRAME, name: '自動の仕事', actingUser: 'u', check: t.check, run, placement: 'a',
+    missed: { policy: 'latest_only', expiresAfterMinutes: 60 }, grant: t.grant,
+  })
+  if (!parsed.ok || parsed.definition.run.kind !== 'plugin_step' || parsed.definition.run.procedure.source !== 'plugin') return null
+  return { check: parsed.definition.check, step: { ...parsed.definition.run, version, file }, grant: parsed.definition.grant }
 }
 
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
@@ -103,6 +137,15 @@ export function parseJobTurn(v: unknown): QueuedJobTurn | null {
   if (!str(t.occurrenceId, 40) || !OCCURRENCE_ID_RE.test(t.occurrenceId) || !str(t.jobId, 40) || !str(t.name, 200)) return null
   if (!iso(t.dueAt) || !iso(t.expiresAt) || !iso(t.checkSince) || (t.state !== 'due' && t.state !== 'running')) return null
   if (t.checkUntil !== undefined && !iso(t.checkUntil)) return null
+  // Schema 7: a business plugin's step started by `when:` (its check `plugin_step`, named only by this app on its claim).
+  if (typeof t.check === 'object' && t.check !== null && (t.check as { kind?: unknown }).kind === JOB_STEP_CHECK_KIND) {
+    const stepTurn = parseStepTurn(t)
+    if (!stepTurn) return null
+    return {
+      occurrenceId: t.occurrenceId, jobId: t.jobId, name: t.name, dueAt: t.dueAt, expiresAt: t.expiresAt, state: t.state, ...stepTurn,
+      checkSince: t.checkSince, ...(typeof t.checkUntil === 'string' ? { checkUntil: t.checkUntil } : {}),
+    }
+  }
   const commit = (v: unknown) => v === undefined || v === null || (typeof v === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v))
   if (!commit(t.sinceCommit) || !commit(t.checkedCommit)) return null
   // Stage 4b-2: an event occurrence names the record its event happened to; any other kind is not a turn this app runs.
@@ -117,7 +160,7 @@ export function parseJobTurn(v: unknown): QueuedJobTurn | null {
   if (event && source && source.meetingId !== undefined && !set) return null
   if (set && (!source || !str(source.meetingId, 80) || !RECORD_ID.test(source.meetingId))) return null
   const parsed = parseJobDefinition({
-    ...(set ? SET_FRAME : event ? EVENT_FRAME : TIME_FRAME), name: '定期の仕事', actingUser: 'u',
+    ...(set ? SET_FRAME : event ? EVENT_FRAME : TIME_FRAME), name: '自動の仕事', actingUser: 'u',
     check: t.check, run: { kind: 'procedure', procedure: t.procedure }, placement: 'a',
     missed: { policy: event ? 'skip' : 'latest_only', expiresAfterMinutes: 60 }, grant: t.grant,
   })
@@ -167,6 +210,7 @@ export function parseJobTurn(v: unknown): QueuedJobTurn | null {
     check, checkSince: t.checkSince, ...(typeof t.checkUntil === 'string' ? { checkUntil: t.checkUntil } : {}),
     ...(typeof t.sinceCommit === 'string' ? { sinceCommit: t.sinceCommit } : {}), ...(typeof t.checkedCommit === 'string' ? { checkedCommit: t.checkedCommit } : {}), procedure: parsed.definition.run.procedure, grant, ...(meetings ? { meetings } : {}),
     ...(deliverTo ? { deliverTo } : {}),
+    ...(t.cloudContinue === true ? { cloudContinue: true as const } : {}),
     ...(typeof t.retries === 'number' && Number.isInteger(t.retries) && t.retries > 0 && t.retries < 1_000_000 ? { retries: t.retries } : {}),
     ...(made && made.length > 0 ? { madeBefore: made, ...(madeTotal ? { madeBeforeTotal: madeTotal } : {}) } : {}),
   }
@@ -213,6 +257,8 @@ const JOB_RECORD_TOOLS: ReadonlyArray<{ name: string; group: 'records' | 'outbou
   { name: 'mail_draft_show', group: 'outbound_draft', route: 'GET /outbound/:messageId' },
 ]
 export const JOB_REPORT_TOOL = 'job_report'
+/** クラウド実行 Level 2–3: an `auto` job's run confirms one meeting's note on ACB (what a continuation reads back). */
+export const JOB_STEP_TOOL = 'job_step'
 
 const BUILTIN: Record<string, readonly string[]> = {
   files_read: ['Read', 'Glob', 'Grep'],
@@ -222,16 +268,64 @@ const BUILTIN: Record<string, readonly string[]> = {
 /** The run's ceiling (the chat server's least-privilege filter, `AiTurnToolCeiling`): never more than the grant. */
 export interface JobToolAccess {
   allowsRecordTool(name: string): boolean
+  /** The types records_create may make (a timed plugin step's: what it declares); absent: as its tools allow. */
+  createTypes?: readonly string[]
+  /** Checked at each call with its input (a timed plugin step's records_create: only its declared types). */
+  allowsRecordCall?(name: string, input: unknown): boolean
   builtinTools: string[]
 }
 
-export function jobToolAccess(grant: JobGrant, check: JobCheck, deliverTo?: JobDeliveryPlace): JobToolAccess {
+/** The app's record tools a timed plugin step's run may get, each with the one AI route it calls (the server's list). */
+const JOB_STEP_RECORD_TOOLS: ReadonlyArray<{ name: string; route: string }> = [
+  { name: 'records_types', route: 'GET /types' },
+  { name: 'records_my_turn', route: 'GET /my-turn' },
+  { name: 'records_query', route: 'POST /query' },
+  { name: 'records_get', route: 'GET /item/:recordId' },
+  { name: 'records_history', route: 'GET /item/:recordId/history' },
+  { name: 'records_link_file', route: 'POST /item/:recordId/file-links' },
+  { name: 'records_unlink_file', route: 'POST /item/:recordId/file-links/remove' },
+  { name: 'approvals_list', route: 'GET /approvals' },
+  { name: 'approvals_show', route: 'GET /approvals/:approvalId' },
+  { name: 'mail_recipients', route: 'POST /outbound-recipients' },
+  { name: 'mail_draft_create', route: 'POST /outbound' },
+  { name: 'mail_draft_update', route: 'PUT /outbound/:messageId' },
+  { name: 'mail_draft_show', route: 'GET /outbound/:messageId' },
+]
+
+/**
+ * A timed plugin step's ceiling (schema 7): the routes the server lets its run reach (`jobStepRouteAllowed`, at every call),
+ * and of the writes only what the step declares (`stepRunMayWrite`, the server's gate): creates of its `creates`, its
+ * `actions` (`<type>__<action>`), a decision when it creates one. No plugin operation, no file or web tool (no place to
+ * write, nothing outside), and `job_report` to end it.
+ */
+export function jobStepToolAccess(step: Pick<JobStepRun, 'tools' | 'actions' | 'creates'>): JobToolAccess {
+  const routed = new Set(JOB_STEP_RECORD_TOOLS.filter(t => jobStepRouteAllowed(step, t.route)).map(t => t.name))
+  const createTypes = step.creates.filter(t => !SERVICE_OWNED_TYPES.includes(t) && stepRunMayWrite(step, { kind: 'create', type: t }))
+  if (jobStepRouteAllowed(step, 'POST /item') && createTypes.length > 0) routed.add('records_create')
+  if (jobStepRouteAllowed(step, 'POST /decisions') && stepRunMayWrite(step, { kind: 'create', type: 'decision' })) routed.add('decisions_record')
+  if (jobStepRouteAllowed(step, 'POST /item/:recordId/actions/:action')) {
+    // Its declared actions only (the route is the records tool's: none without it).
+    for (const a of step.actions) {
+      const [type, action] = a.split('.')
+      if (type && action) routed.add(`${type}__${action}`)
+    }
+  }
+  routed.add(JOB_REPORT_TOOL)
+  const allowsRecordTool = (name: string) => routed.has(name)
+  const allowsRecordCall = (name: string, input: unknown) => allowsRecordTool(name)
+    && (name !== 'records_create' || createTypes.includes((input as { type?: unknown } | null)?.type as string))
+  return { allowsRecordTool, allowsRecordCall, createTypes, builtinTools: [] }
+}
+
+export function jobToolAccess(grant: JobGrant, check: JobCheck, deliverTo?: JobDeliveryPlace, cloudContinue = false): JobToolAccess {
   // The meeting check's meetings, or a set watch's one meeting (the server checks which at every call).
   const minutes = check.kind === 'new_meetings' || check.kind === JOB_SET_CHECK_KIND
   const allowed = new Set(JOB_RECORD_TOOLS
     .filter(t => grant.tools.includes(t.group) && jobRunRouteAllowed(grant, t.route, () => minutes))
     .map(t => t.name))
   allowed.add(JOB_REPORT_TOOL)
+  // クラウド実行 Level 2–3: an 「自動」 job's run keeps each meeting's note (the server takes it from this claim only).
+  if (cloudContinue) allowed.add(JOB_STEP_TOOL)
   // A set watch's run folder (4b-4 PR5): made by the app, the only place its run writes.
   if (check.kind === JOB_SET_CHECK_KIND) allowed.add(PROPOSAL_FOLDER_TOOL)
   // The deliverable place's own tools (its connector declares them), only once its responsible person chose it.
@@ -287,7 +381,7 @@ export function jobFirstMessage(input: { name: string; found: JobFound; procedur
   return [
     JOB_START_LINE,
     '',
-    `定期の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
+    `自動の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
     '',
     ...foundLines,
     '',
@@ -318,6 +412,36 @@ export function jobFirstMessage(input: { name: string; found: JobFound; procedur
     AUTOMATIC_NO_SHELL_RULE,
     `- ${input.deadline} までに終えてください。それを過ぎると止まります。`,
     '',
-    `終わったら、必ず ${JOB_REPORT_TOOL} を1回呼んで、私へのやることの名前（title、80文字まで）と、作ったもの・確かめてほしいことの短い説明（summary、300文字まで）を渡してください。やることはそのときに作られます。${JOB_REPORT_TOOL} が断ったときは、やることは作られていません。作ったとは言わず、そのとおり伝えてください。`,
+    `終わったら、必ず ${JOB_REPORT_TOOL} を1回呼んで、私へのやることの名前（title、${JOB_TASK_TITLE_MAX}文字まで）と、作ったもの・確かめてほしいことの短い説明（summary、${JOB_TASK_SUMMARY_MAX}文字まで）を渡してください。やることはそのときに作られます。${JOB_REPORT_TOOL} が断ったときは、やることは作られていません。作ったとは言わず、そのとおり伝えてください。`,
+  ].join('\n')
+}
+
+/**
+ * A timed plugin step's first message (schema 7): the job, the procedure (the plugin's file, checked against the pinned text),
+ * what it may write, and how it ends — `job_report` closes the occurrence; it makes no やること of its own (what the step makes
+ * is made through its tools, within what it declares).
+ */
+export function jobStepFirstMessage(input: { name: string; procedure: string; step: Pick<JobStepRun, 'tools' | 'creates' | 'actions'>; deadline: string }): string {
+  const { step } = input
+  return [
+    JOB_START_LINE,
+    '',
+    `自動の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
+    '',
+    '手順書（業務プラグインの手順）:',
+    '-----',
+    input.procedure.trim(),
+    '-----',
+    '',
+    '自動で進めるときの決まり：',
+    '- 使えるのはこの手順に許された道具だけです。使えない道具や足りない情報があっても止まらず、最後の説明にまとめてください。',
+    step.creates.length > 0 ? `- 作ってよい記録の種類は ${step.creates.map(t => `「${t}」`).join('・')} だけです。` : '- この手順では記録を作れません。',
+    ...(step.actions.length > 0 ? [`- 進めてよい操作は ${step.actions.map(a => `「${a}」`).join('・')} だけです。`] : []),
+    '- この仕事ではファイルを保存できません。',
+    step.tools.includes('outbound_draft') ? '- 送る・承認するは人がします。メールは下書きまでにしてください。' : '- 送る・承認するは人がします。',
+    AUTOMATIC_NO_SHELL_RULE,
+    `- ${input.deadline} までに終えてください。それを過ぎると止まります。`,
+    '',
+    `終わったら、必ず ${JOB_REPORT_TOOL} を1回呼んで、したことの短い名前（title、${JOB_TASK_TITLE_MAX}文字まで）と、作ったもの・確かめてほしいことの短い説明（summary、${JOB_TASK_SUMMARY_MAX}文字まで）を渡してください。これでこの回が終わります（やることは新しく作られません）。${JOB_REPORT_TOOL} が断ったときは、終わったとは言わず、そのとおり伝えてください。`,
   ].join('\n')
 }

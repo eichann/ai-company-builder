@@ -1,0 +1,20 @@
+name: 見られる人に入っていない人には、一覧にも中身にも数にも出ない
+kind: counterexample
+why: 法人営業の案件を、経理の加藤は見ない（M2 必須）。画面（枠）から聞いても同じ
+steps:
+  - { as: u-tamura, list: deal, expect: { status: 200, total: 3 } }
+  - { as: u-kato, list: deal, expect: { status: 200, total: 0 } }
+  - { as: u-kato, count: deal, expect: { status: 200, total: 0 } }
+  - { as: u-kato, count: deal, state: open, expect: { status: 200, total: 0 } }
+  - { as: u-kato, read: deal-000001, expect: { status: 404, code: RECORD_NOT_FOUND } }
+  - { as: u-kato, read: customer-000001, expect: { status: 404, code: RECORD_NOT_FOUND } }
+  - { as: u-kato, screen: { op: records.query, args: { type: deal } }, expect: { status: 200, total: 0 } }
+  - { as: u-kato, screen: { op: records.query, args: { type: deal, countOnly: true } }, expect: { status: 200, total: 0 } }
+  # 画面からは、見えない記録もない記録も同じ一つの断り（どちらか分からない）。
+  - { as: u-kato, screen: { op: records.get, args: { recordId: "{record:deal-000001}" } }, expect: { status: 403, code: PLUGIN_BRIDGE_REFUSED } }
+  - { as: u-kato, screen: { op: records.get, args: { recordId: deal-999999 } }, expect: { status: 403, code: PLUGIN_BRIDGE_REFUSED } }
+  # 見えない記録へのお願いも、記録がないときと同じ答え（あるかどうかも分からない）。
+  - { as: u-kato, operation: update_deal, record: deal-000001, fields: { next_step: 見てはいけない }, expect: { status: 404 } }
+  - { sink: writes, expect: { writes: 0 } }
+approved:
+  - { by: オーナー, on: 2026-12-19, fingerprint: "sha256:f2c1c40c01607942740196901de7af0c85b6e388ecf764a08f74a7f1f768b103" }

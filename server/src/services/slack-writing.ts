@@ -29,7 +29,7 @@ import { WRITING_SAMPLE_TEXT_MAX, type WritingAudience, type WritingSample } fro
 import type { CompanyDataSource } from '../ports/company-data'
 import type { AcbSendsOf, SentHistoryRead, SentHistoryState, SentSamplesReader, SentSamplesRead, ThreadParty } from '../ports/sent-samples'
 import type { SlackDataSource } from '../ports/slack'
-import { sentByAcb } from './acb-sends'
+import { sentByAcb } from './mail'
 import type { SlackClient, SlackResult } from './slack-client'
 import { slackFeaturesOf, SLACK_FEATURE_SCOPES, SLACK_OWN_SEARCH_DAYS, SLACK_OWN_SEARCH_PAGES } from './slack-client'
 import { historyScope, SLACK_CHANNEL_RE, SLACK_TS_RE, slackTeamOf } from './slack-chat'
@@ -154,6 +154,8 @@ export function createSlackSentSamples(deps: SlackWritingDeps): SentSamplesReade
   }
 
   async function historyPage(companyId: string, userId: string, who: { me: string; teamId: string }, q: { afterDay: string; page: number }): Promise<SentHistoryRead> {
+    // UTC on purpose: these days only bound how far back the one allowed search reaches, and slack-client.ts
+    // (`ownSearchProblem`) checks the same bound in UTC — the two must move together. No day here is shown to anyone.
     const today = new Date(deps.nowMs()).toISOString().slice(0, 10)
     const earliest = new Date(Date.parse(`${today}T00:00:00Z`) - SLACK_OWN_SEARCH_DAYS * DAY_MS).toISOString().slice(0, 10)
     const afterDay = /^\d{4}-\d{2}-\d{2}$/.test(q.afterDay) && q.afterDay > earliest && q.afterDay <= today ? q.afterDay : earliest

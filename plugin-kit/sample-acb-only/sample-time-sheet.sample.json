@@ -1,0 +1,18 @@
+{
+  "viewer": "u-aoyama",
+  "people": [
+    { "id": "u-aoyama", "name": "青山（担当）", "role": "member" },
+    { "id": "u-kitano", "name": "北野（担当）", "role": "member" },
+    { "id": "u-mori", "name": "森（まとめ役・管理者）", "role": "admin", "deptManager": true }
+  ],
+  "roles": { "job_lead": ["u-mori"] },
+  "settings": {},
+  "records": [
+    { "id": "job-000001", "type": "job", "title": "みほん物流 配車の割り振り", "state": "building", "fields": { "lead": "u-aoyama", "start_date": "2026-12-01" } },
+    { "id": "job-000002", "type": "job", "title": "かくう旅館 予約の問い合わせ", "state": "done", "fields": { "lead": "u-kitano", "start_date": "2026-10-20" } },
+    { "id": "work_entry-000001", "type": "work_entry", "title": "配車係への聞き取り", "state": "recorded", "fields": { "member": "u-aoyama", "hours": 3, "work_date": "2026-12-01" }, "links": { "job": "job-000001" } },
+    { "id": "work_entry-000002", "type": "work_entry", "title": "配車表の画面を作る", "state": "recorded", "fields": { "member": "u-aoyama", "hours": 6.5, "work_date": "2026-12-08" }, "links": { "job": "job-000001" } },
+    { "id": "work_entry-000003", "type": "work_entry", "title": "聞き取り", "state": "recorded", "fields": { "member": "u-kitano", "hours": 2, "work_date": "2026-10-20" }, "links": { "job": "job-000002" } },
+    { "id": "work_entry-000004", "type": "work_entry", "title": "聞き取り", "state": "recorded", "fields": { "member": "u-kitano", "hours": 1.5, "work_date": "2026-10-27" }, "links": { "job": "job-000002" } }
+  ]
+}

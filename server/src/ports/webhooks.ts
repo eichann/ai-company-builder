@@ -111,6 +111,20 @@ export interface WebhookRepository {
   expire(before: string): number
   /** Events newest first: a page, or one outside id. */
   events(page: OutsideEventPage): OutsideEventRow[]
+  // An event's state is moved only here (structure scan 2026-12-18 §1): outside works ask, never write outside_events.
+  /**
+   * In the caller's transaction: mark the event routed to `workId` — only while it is still `received` (a
+   * compare-and-set: false when another tick took it).
+   */
+  markRouted(eventId: string, workId: string): boolean
+  /** Mark an event that cannot start a work (no usable subject): never looked at again. */
+  markUnroutable(eventId: string): void
+  /**
+   * Events of these types on the connector that came after `enabledAt` but happened outside before it (the outside's
+   * `occurred_at`): marked `before-start`, never looked at again (outside-works.md "From an event to a work": a kind
+   * starts from when it was turned on). A compare-and-set on `received`; the number marked.
+   */
+  markBeforeStart(connectorId: string, types: readonly string[], enabledAt: string): number
   /** When each endpoint last took an event. */
   lastReceived(): Record<string, string>
   /** The cursor of a declared poll's next page (null: from the start). */

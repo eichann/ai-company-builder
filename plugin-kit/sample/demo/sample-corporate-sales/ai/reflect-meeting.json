@@ -1,0 +1,8 @@
+{
+  "kind": "acb-kit/ai-output",
+  "recorded": { "from": "手書き", "on": "2026-12-20" },
+  "record": "deal-000001",
+  "action": "finish_after_meeting",
+  "args": { "next_step": "見積もりを2案にして金曜までに送る" },
+  "says": "会議の要約から: 先方は月額を抑えたい一方、受発注の入力が減るなら席を増やしたいとのこと。標準と席多めの2案で見積もりを出すのがよさそうです。"
+}

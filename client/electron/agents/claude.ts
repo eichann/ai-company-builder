@@ -1,3 +1,4 @@
+import { logCode, logId, logInfo, logWarn } from '../app-log'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { referenceSchemas, referenceDescriptions, type ReferenceToolName } from '../consultations/tools'
 import { COMPANY_FILES_SERVER, COMPANY_FILE_TOOL_NAMES, companyFileDescriptions, companyFileSchemas, companyFileToolId } from '../company-files/tools'
@@ -24,7 +25,7 @@ import type { AgentConnection, AgentEvent, AgentHostConfig } from './connection'
 import { fromClaudeRateLimitInfo } from '../../shared/rate-limits'
 import { agentProgressFromSdkMessage } from '../../shared/agent-progress'
 import type { PermissionMode } from '../../shared/permission-mode'
-import { decideReservedWrite, decideToolWrite, realPathOf } from '../write-guard'
+import { decideReservedWrite, decideToolWrite, keepBeforePersonalWrite, notePersonalWrite, realPathOf } from '../write-guard'
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import nodePath from 'node:path'
 
@@ -67,7 +68,7 @@ import { categorizeTool } from '../../shared/agent-events'
 import { AGENT_STOP_MESSAGES } from '../../shared/agent-stop'
 import { DANGEROUS_COMMANDS } from '../../shared/dangerous-commands'
 import { claudeManagedSandboxPresent } from './claude-managed-settings'
-import { CLAUDE_READER_BUILTIN_TOOLS, CLAUDE_SUBAGENT_TOOLS, claudeReaderAgent, readOnlySubagentRefusal, subagentLaunchInput } from './claude-subagents'
+import { CLAUDE_READER_BUILTIN_TOOLS, CLAUDE_SUBAGENT_TOOLS, claudeReaderAgent, CONSULTATION_SUBAGENTS, readOnlySubagentRefusal, SUBAGENT_CAP_REFUSAL, subagentLaunchInput, toolResultIds } from './claude-subagents'
 import { READER_SUBAGENT } from '../../shared/agents/subagents'
 import { BLOCKED_READ_MESSAGE, CLAUDE_SANDBOX_UNAVAILABLE_RE, SANDBOX_MESSAGES, claudeSandboxOptions, deniedFileToolPlace, parseSandboxViolation, skillWriteRefusalContext, sandboxConcern, sandboxRefusalContext } from '../../shared/agents/sandbox-policy'
 
@@ -115,6 +116,12 @@ export const CLAUDE_READ_ONLY_DENIED: readonly string[] = [
 export const CLAUDE_FILE_WRITE_TOOLS: readonly string[] = ['Write', 'Edit', 'MultiEdit']
 export const CLAUDE_FILES_ONLY_TOOLS: readonly string[] = [...CLAUDE_READ_ONLY_TOOLS, ...CLAUDE_FILE_WRITE_TOOLS]
 export const CLAUDE_FILES_ONLY_DENIED: readonly string[] = CLAUDE_READ_ONLY_DENIED.filter(name => !CLAUDE_FILE_WRITE_TOOLS.includes(name))
+/**
+ * Claude Code's own browser integrations, which sit outside ACB's guards (its Chrome extension drives the member's real
+ * Chrome with their own sign-ins). Denied for the whole session of a turn held to the app's MCP servers (`appMcpOnly`),
+ * a second layer under `strictMcpConfig`: a server the CLI adds by itself may not count as "configured".
+ */
+export const CLAUDE_OWN_BROWSER_SERVERS: readonly string[] = ['mcp__claude-in-chrome', 'mcp__Claude_Browser', 'mcp__computer-use']
 const UNATTENDED_REFUSAL = 'この自動の作業では、この道具は使えません。決められた道具だけで進め、できないことは最後にまとめて伝えてください。'
 
 /**
@@ -312,7 +319,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       return CLAUDE_LOGIN_REJECTED_WORDS
     },
     signInAccepted: turn => config.claudeLogin?.accepted(turn.startedAt),
-    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders }) {
+    createChatModel({ workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references: givenReferences, companyFiles: givenCompanyFiles, review: givenReview, appCommands: givenAppCommands, records, webResearch: givenWebResearch, browserRequest: givenBrowserRequest, browserInspect: givenBrowserInspect, secondOpinion: givenSecondOpinion, writeGuard, privateReads, askUser: givenAskUser, onEvent, steering: givenSteering, onPromptSuggestion: givenSuggestion, toolEventContext, sandbox, turnEnv, toolStop, unattended, standingInstructions, contextCompaction: givenCompaction, ownTools, skillFolders, appMcpOnly }) {
       // An unattended step (ai-turns.md) gets only its record tools: nothing else the app adds, nobody to ask.
       const references = unattended ? undefined : givenReferences
       const companyFiles = unattended ? undefined : givenCompanyFiles
@@ -350,13 +357,23 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       const stopReason = (toolName: string): string | undefined => {
         const kind = toolStop?.(categorizeTool(toolName))
         if (!kind) return undefined
-        console.log(`[hooks] Refused, stopped by an administrator: ${toolName}`)
+        logInfo('hooks', 'refused, stopped by an administrator', { tool: logCode(toolName) })
         return AGENT_STOP_MESSAGES.toolRefused(kind === 'all' ? null : kind)
       }
       const stoppedVerdict = (toolName: string): ToolVerdict<object> | undefined => {
         const reason = stopReason(toolName)
         return reason ? verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }, 'stopped') : undefined
       }
+      // This consultation's running sub-agents (claude-subagents.ts `CONSULTATION_SUBAGENTS`, one for the app: a
+      // connection is made per request); a launch's slot is freed when its call ends (the hooks below, or its result
+      // in the messages), and whatever this turn held when its query ends.
+      const subagents = CONSULTATION_SUBAGENTS.forTurn(appSessionId)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const subagentEndHook = async (input: any) => {
+        subagents.release(input.tool_use_id)
+        return { continue: true }
+      }
+      const subagentEnds = [{ matcher: CLAUDE_SUBAGENT_TOOLS.join('|'), hooks: [subagentEndHook] }]
       // PreToolUse decision: request UI approval for dangerous patterns (works even in
       // bypassPermissions). Each answer carries the decision it stands for (the action log).
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -370,7 +387,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         // A read-only turn's sub-agents: only its read-only helper, and only read tools inside it (claude-subagents.ts).
         const subagentRefused = readerTools ? readOnlySubagentRefusal(input, readerTools) : undefined
         if (subagentRefused) {
-          console.log(`[hooks] Refused a sub-agent call in a read-only turn: ${input.tool_name}`)
+          logInfo('hooks', 'refused a sub-agent call in a read-only turn', { tool: logCode(String(input.tool_name)) })
           return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: subagentRefused } }, 'guard-denied')
         }
         // Background subagents outlive the turn, but the SDK closes the hook
@@ -380,6 +397,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         // synchronously instead, here and never isolated (claude-subagents.ts
         // `subagentLaunchInput`). (Bash's own run_in_background is unaffected.)
         if (CLAUDE_SUBAGENT_TOOLS.includes(String(input.tool_name))) {
+          // At most SUBAGENTS_AT_ONCE at once in this consultation (claude-subagents.ts `subagentSlots`); taken here,
+          // with no await before it, so launches asked together are counted one by one.
+          if (!subagents.take(input.tool_use_id)) {
+            logInfo('hooks', 'refused a sub-agent launch: the most at once are running')
+            return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: SUBAGENT_CAP_REFUSAL } }, 'guard-denied')
+          }
           return verdict({
             continue: true,
             hookSpecificOutput: {
@@ -394,7 +417,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         // match the spelling only — a secret place reached through another case, a link, `..` or a
         // search root is refused here, where the path really lands (audit #6, agent-sandbox.md).
         if (enforced && sandbox && deniedFileToolPlace(sandbox.resolved, String(input.tool_name), input.tool_input, { home: sandbox.home, cwd: toolCwd, realPath: osRealPath })) {
-          console.log(`[hooks] Blocked a file tool in a place the company sandbox keeps unread: ${input.tool_name}`)
+          logInfo('hooks', 'blocked a file tool in a place the company sandbox keeps unread', { tool: logCode(String(input.tool_name)) })
           return verdict({
             continue: true,
             hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: BLOCKED_READ_MESSAGE },
@@ -406,7 +429,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         let guarded = decideToolWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
         if (!guarded.deny) guarded = await decideReservedWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
         if (guarded.deny) {
-          console.log(`[hooks] Blocked write to read-only folder: ${input.tool_name} ${guarded.path}`)
+          logInfo('hooks', 'blocked a write to a read-only folder', { tool: logCode(String(input.tool_name)) })
           return verdict({
             continue: true,
             hookSpecificOutput: {
@@ -430,7 +453,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
               ? await config.requestToolApproval(String(input.tool_name), input.tool_input ?? {}, input.tool_use_id || crypto.randomUUID(), appSessionId, privateConfirmMessage(decision))
               : { approved: false }
             if (!answer.approved) {
-              console.log(`[hooks] Member declined a write after private reads: ${input.tool_name}`)
+              logInfo('hooks', 'member declined a write after private reads', { tool: logCode(String(input.tool_name)) })
               return verdict({
                 continue: true,
                 hookSpecificOutput: {
@@ -444,11 +467,19 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             confirmedPrivate = true
           }
         }
+        // A `.personal` file (never synced): its current version is kept before the AI changes it, or the call is refused.
+        // Asked right before the call is let through (after the member's answer to any question: they may have saved meanwhile).
+        const keepFirst = async (): Promise<ToolVerdict<object> | null> => {
+          const kept = await keepBeforePersonalWrite(writeGuard, String(input.tool_name), input.tool_input, toolCwd)
+          if (!kept.deny) return null
+          logInfo('hooks', 'refused a write whose current version could not be kept', { tool: logCode(String(input.tool_name)) })
+          return verdict({ continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: kept.message } }, 'guard-denied', kept.code)
+        }
         if (input.tool_name === 'Bash') {
           const cmd = String(input.tool_input?.command || '')
           for (const pattern of DANGEROUS_PATTERNS) {
             if (pattern.test(cmd)) {
-              console.log(`[hooks] Dangerous pattern detected: ${cmd}`)
+              logInfo('hooks', 'dangerous command pattern detected')
 
               // If UI approval is available, ask the user
               if (config.requestToolApproval) {
@@ -462,10 +493,12 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
                   appSessionId,
                 )
                 if (result.approved) {
-                  console.log(`[hooks] User approved dangerous command: ${cmd}`)
+                  logInfo('hooks', 'member approved a dangerous command')
                   // Stopped while the member was deciding.
                   const stoppedMeanwhile = stoppedVerdict(input.tool_name)
                   if (stoppedMeanwhile) return stoppedMeanwhile
+                  const notKept = await keepFirst()
+                  if (notKept) return notKept
                   return verdict({
                     continue: true,
                     hookSpecificOutput: {
@@ -477,7 +510,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
               }
 
               // Auto-deny if no UI approval available or user denied
-              console.log(`[hooks] Blocked dangerous command: ${cmd}`)
+              logInfo('hooks', 'blocked a dangerous command')
               return verdict({
                 continue: true,
                 hookSpecificOutput: {
@@ -489,6 +522,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
             }
           }
         }
+        const notKept = await keepFirst()
+        if (notKept) return notKept
         // The member just confirmed this very call: do not ask twice.
         if (confirmedPrivate) {
           const stoppedMeanwhile = stoppedVerdict(String(input.tool_name))
@@ -516,6 +551,8 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           noteToolResult(privateReads.context, privateReads.state, String(input.tool_name), input.tool_response)
         }
         recordToolEnd(toolEvents, input)
+        // A `.personal` file the AI just wrote: that version is its own (not kept again before its next write).
+        if (input.hook_event_name === 'PostToolUse') notePersonalWrite(writeGuard, String(input.tool_name), input.tool_input, typeof input.cwd === 'string' && input.cwd ? input.cwd : workingDirectory)
         // A command the sandbox refused: the AI relays the company's sentence instead of retrying.
         if (enforced && sandbox && input.hook_event_name === 'PostToolUseFailure') {
           const read = sandboxConcern(sandbox.resolved, String(input.tool_name), input.tool_input, sandbox.home) === 'read'
@@ -562,6 +599,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         if (result.approved) {
           const stoppedMeanwhile = stopReason(toolName)
           if (stoppedMeanwhile) return verdict({ behavior: 'deny' as const, message: stoppedMeanwhile }, 'stopped')
+          // The member may have saved a `.personal` file while deciding: kept again right before it runs.
+          const kept = await keepBeforePersonalWrite(writeGuard, toolName, toolInput, workingDirectory)
+          if (kept.deny) return verdict({ behavior: 'deny' as const, message: kept.message }, 'guard-denied', kept.code)
           return verdict({ behavior: 'allow' as const, updatedInput: toolInput }, 'member-allowed')
         }
         return verdict({
@@ -588,7 +628,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         : undefined
 
       if (existingCliSessionId) {
-        console.log(`[chat-server] Resuming Claude CLI session: ${existingCliSessionId} (app session: ${appSessionId})`)
+        logInfo('chat-server', 'resuming Claude CLI session', { cliSession: logId(existingCliSessionId), appSession: logId(appSessionId) })
       }
 
       const resolvedModel = claudeCliModel(modelId)
@@ -675,6 +715,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
         const withPreset = !!standingInstructions && !unattended
         const readOnly = ownTools === 'read'
         const filesOnly = ownTools === 'files'
+        // A business plugin step's consultation (chat-server.ts): the app's MCP servers only, so a site is reached through
+        // ACB's browser operation or not at all — never a browser tool the member installed (trial 12/23, hole 18).
+        const appServersOnly = !!appMcpOnly && !unattended
         const ownDenied = readOnly ? CLAUDE_READ_ONLY_DENIED.filter(name => !readerTools || !CLAUDE_SUBAGENT_TOOLS.includes(name)) : filesOnly ? CLAUDE_FILES_ONLY_DENIED : []
         // `--add-dir` folders: an unattended step's read places only; an ordinary consultation's department folders, whose
         // Skills (and commands, subagents) Claude Code then lists (plugins.md "Department Skills in a consultation"); a
@@ -716,6 +759,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           ...(readerTools ? { agents: { [READER_SUBAGENT]: claudeReaderAgent(readerTools) } } : {}),
           // Its own read and file-writing tools only (a finishing held to its folder): the same, with Write / Edit.
           ...(filesOnly && !unattended ? { strictMcpConfig: true, tools: [...CLAUDE_FILES_ONLY_TOOLS] } : {}),
+          // A step's consultation keeps its own tools but no MCP server except the app's (the member's connectors,
+          // `.mcp.json`, a plugin's): a browser tool of theirs would open a site outside ACB's guards.
+          ...(appServersOnly ? { strictMcpConfig: true } : {}),
           // A set watch's pinned Skill copy lives outside the company folder: its reads are allowed there (the write guard's
           // `readOutside` still checks each one, links followed).
           ...(addedFolders.length > 0 ? { additionalDirectories: addedFolders } : {}),
@@ -739,8 +785,10 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // before 2.1.94 refuses at start (「unknown option」, measured on 2.1.76), where an unknown setting is ignored.
           // Not in an unattended step: nobody reads it there, and the screen drops an empty one.
           settings: {
-            ...(webResearch || sandboxed || unattended || ownDenied.length > 0 ? { permissions: { deny: [...new Set([
+            ...(webResearch || sandboxed || unattended || ownDenied.length > 0 || appServersOnly ? { permissions: { deny: [...new Set([
               ...(webResearch ? CLAUDE_BUILTIN_WEB_TOOLS : []),
+              // Held to the app's MCP servers: the CLI's own browser integrations too.
+              ...(appServersOnly ? CLAUDE_OWN_BROWSER_SERVERS : []),
               // Only its own read tools (とまり): the rest denied too, a second layer under the allowlist.
               ...ownDenied,
               ...(sandboxed && enforced ? enforced.permissionsDeny : []),
@@ -767,19 +815,19 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           ...(onEvent ? { agentProgressSummaries: true } : {}),
           // Both observers watch the same Query: usage/progress events, and
           // steering + prompt suggestions (each wraps the iterator the provider reads);
-          // the action log closes this query's open calls when it ends.
-          ...(onEvent || onQueryCreated || toolEvents || (compaction && compactionWindow) ? {
-            onQueryCreated: (query: unknown) => {
-              if (compaction && compactionWindow) watchClaudeCompaction(query, compactionWindow, compaction)
-              if (onEvent) tapSdkMessages(query, message => {
-                const event = claudeAgentEvent(message)
-                if (event) onEvent(event)
-              })
-              onQueryCreated?.(query as object)
-              // Refusals by permission rules run no hook: read them from the messages.
-              if (toolEvents) tapQuery(query as object, createDeniedCallWatcher(toolEvents), () => toolEvents.close())
-            },
-          } : {}),
+          // the action log closes this query's open calls when it ends; the sub-agent slots free a launch at its
+          // result and this turn's launches when the query ends.
+          onQueryCreated: (query: unknown) => {
+            tapQuery(query as object, message => { for (const id of toolResultIds(message)) subagents.release(id) }, () => subagents.end())
+            if (compaction && compactionWindow) watchClaudeCompaction(query, compactionWindow, compaction)
+            if (onEvent) tapSdkMessages(query, message => {
+              const event = claudeAgentEvent(message)
+              if (event) onEvent(event)
+            })
+            onQueryCreated?.(query as object)
+            // Refusals by permission rules run no hook: read them from the messages.
+            if (toolEvents) tapQuery(query as object, createDeniedCallWatcher(toolEvents), () => toolEvents.close())
+          },
           // Off unless the renderer can show it; the member's own
           // `promptSuggestionEnabled: false` (user settings) still wins in the CLI.
           ...(onPromptSuggestion ? { promptSuggestions: true, onPromptSuggestion: (suggestion: string) => onPromptSuggestion(suggestion) } : {}),
@@ -815,9 +863,9 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           },
           hooks: {
             PreToolUse: [{ hooks: [preToolUseHook] }],
-            ...(privateReads || toolEvents ? { PostToolUse: [{ hooks: [postToolUseHook] }] } : {}),
-            ...(toolEvents || sandboxed ? { PostToolUseFailure: [{ hooks: [postToolUseHook] }] } : {}),
-            ...(toolEvents ? { PermissionDenied: [{ hooks: [postToolUseHook] }] } : {}),
+            PostToolUse: [...(privateReads || toolEvents ? [{ hooks: [postToolUseHook] }] : []), ...subagentEnds],
+            PostToolUseFailure: [...(toolEvents || sandboxed ? [{ hooks: [postToolUseHook] }] : []), ...subagentEnds],
+            PermissionDenied: [...(toolEvents ? [{ hooks: [postToolUseHook] }] : []), ...subagentEnds],
           },
           ...(canUseToolFn ? { canUseTool: canUseToolFn } : {}),
         })
@@ -865,7 +913,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
       // onUnavailable decides — stop with a plain sentence, or run this turn without it.
       const sandboxStartFailed = (error: unknown) => primary.state.sandboxUnavailable || CLAUDE_SANDBOX_UNAVAILABLE_RE.test(error instanceof Error ? error.message : String(error ?? ''))
       const sandboxFallback = async (params: Parameters<ReturnType<typeof claudeCode>['doStream']>[0]) => {
-        console.warn('[agent-sandbox] Claude Code could not start the sandbox; following the company setting:', sandbox?.onUnavailable)
+        logWarn('agent-sandbox', 'Claude Code could not start the sandbox; following the company setting', { onUnavailable: logCode(sandbox?.onUnavailable) })
         if (sandbox?.onUnavailable !== 'record-only') {
           return { stream: new ReadableStream<StreamPart>({ start(c) { c.enqueue({ type: 'stream-start', warnings: [] }); c.enqueue({ type: 'error', error: new Error(SANDBOX_MESSAGES.startFailedStop) }); c.close() } }) }
         }
@@ -891,7 +939,7 @@ export function createClaudeConnection(config: ClaudeConnectionConfig, createMod
           // turn in 'default' (nothing has reached the user yet).
           const fallback = async () => {
             autoUnsupportedClis.add(claudePath)
-            console.warn(`[chat-server] ${claudePath} does not support --permission-mode auto; falling back to default`)
+            logWarn('chat-server', 'the Claude CLI does not support --permission-mode auto; falling back to default')
             const retry = createNative('default')
             const result = await retry.model.doStream(params)
             return { ...result, stream: relay(result.stream, retry.state, cliNotice) }

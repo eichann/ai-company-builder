@@ -1,6 +1,6 @@
 /**
- * Event-triggered jobs (出来事で動く定期の仕事, stage 4a, `.claude/rules/jobs.md` "Event-triggered jobs"; owner memo
- * 「出来事で動く定期の仕事」 §3 / §10 / §11 / §12). **No AI here**: an event makes an occurrence, and the server's runner
+ * Event-triggered jobs (出来事で動く自動の仕事, stage 4a, `.claude/rules/jobs.md` "Event-triggered jobs"; owner memo
+ * 「出来事で動く自動の仕事」 §3 / §10 / §11 / §12). **No AI here**: an event makes an occurrence, and the server's runner
  * makes its やること (services/job-occurrences.ts) as for a time slot.
  *
  * - **The scan** (`scan`, run by the clock inside `makeOccurrences`): each approved, active, accepted event job reads,
@@ -36,11 +36,13 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData } from '../ports/company-data'
 import type { JobOccurrenceRow, JobRow } from '../ports/jobs'
 import type { Transactions } from '../ports/transactions'
-import type { Member } from './access'
+import { memberNow, type Member } from './access'
 import { CHAIN_STOP_REMINDED, companyNow } from './notifications'
 import { recordReader } from './record-access'
 import { currentTypes } from './record-index'
 import { isSetWatchDefinition, setGuardRefusal, setOccurrenceShown, setWatchEvent, setWatchKindKnown, setWatchMarkKey, setWatchMarked, setWatchReviewKeyToo, setWatchRowsOf, type MinutesReviewId } from './job-set-watch'
+import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
+import type { Role } from '../../shared/core/roles'
 
 /** Ledger rows of a watched record the scan reads per job and clock tick (the rest next tick, from the cursor). */
 export const EVENT_ROWS_PER_TICK = 500
@@ -50,7 +52,7 @@ const DROPPED_ROWS_CHECKED = 5000
 /**
  * How long a chain stays stopped before its one reminder (jobs.md "A stopped chain"): 3 days. A stop on a Friday evening
  * comes back on Monday evening — after a weekend nobody reads the bell, not before — and a daily chain has not been
- * silently off for a whole week. One reminder only: after it the stop stays shown in 「定期の仕事」 as before.
+ * silently off for a whole week. One reminder only: after it the stop stays shown in 「自動の仕事」 as before.
  */
 export const CHAIN_STOP_REMIND_AFTER_MS = 3 * 24 * 60 * 60_000
 
@@ -61,7 +63,7 @@ export interface JobEventDeps {
   transactions: Transactions
   clock: Clock
   ids: IdGenerator
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   timeZoneOf: (companyId: string) => string
   /** A business plugin step's states that run as 「AI の番」 (absent: the type's own AI-only states alone). */
   aiStepStates?: AiStepStates
@@ -75,7 +77,7 @@ export interface JobEventDeps {
    * theirs — unless the company marked the job as required (F20, record-switch-work.ts). Absent → yes.
    */
   meetingsRunFor?: (companyId: string, userId: string, jobId: string) => boolean
-  log?: (message: string) => void
+  log?: LogLine
 }
 
 class CursorMoved extends Error {
@@ -157,16 +159,13 @@ export function recordTriggerProblems(handle: CompanyData, aiStepStates: AiStepS
 
 export function createJobEvents(deps: JobEventDeps) {
   const { transactions, clock, ids } = deps
-  const log = deps.log ?? ((message: string) => console.log(message))
+  const log = deps.log ?? logInfo
   /** Jobs whose scan failed last time: logged once while it keeps failing. */
   const failing = new Set<string>()
   /** Jobs whose reminder check failed last time (logged once while it keeps failing). */
   const remindFailing = new Set<string>()
 
-  const memberOf = (companyId: string, userId: string): Member | null => {
-    const role = deps.roleOf(companyId, userId)
-    return role === null ? null : { companyId, userId, role }
-  }
+  const memberOf = (companyId: string, userId: string): Member | null => memberNow(deps.roleOf, companyId, userId)
 
   /**
    * Whether a change of the job's watched record is its event (the parts that need the record), at the event: the
@@ -247,7 +246,7 @@ export function createJobEvents(deps: JobEventDeps) {
         remindFailing.delete(job.id)
       } catch (error) {
         if (failing.has(job.id)) continue
-        if (!remindFailing.has(job.id)) log(`[job-events] company ${handle.companyId} job ${job.id} reminder failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+        if (!remindFailing.has(job.id)) log('job-events', 'reminder failed', { company: logId(handle.companyId), job: logId(job.id), error: logErrorName(error) })
         remindFailing.add(job.id)
       }
     }
@@ -298,7 +297,7 @@ export function createJobEvents(deps: JobEventDeps) {
 
   /**
    * The clock's part for one company (`makeOccurrences`): the event occurrences of every event job, bounded per tick.
-   * `stopped`: the company's 「定期の仕事をすべて止める」. The number made; `told` gets who was told.
+   * `stopped`: the company's 「自動の仕事をすべて止める」. The number made; `told` gets who was told.
    */
   function scan(handle: CompanyData, stopped: boolean, told: Set<string>): number {
     const companyId = handle.companyId
@@ -318,7 +317,7 @@ export function createJobEvents(deps: JobEventDeps) {
         // while it keeps failing (error name only), and the next tick tries again.
         if (!(error instanceof CursorMoved) && !failing.has(job.id)) {
           failing.add(job.id)
-          log(`[job-events] company ${companyId} job ${job.id} scan failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+          log('job-events', 'scan failed', { company: logId(companyId), job: logId(job.id), error: logErrorName(error) })
         }
       }
     }
@@ -345,7 +344,7 @@ export function createJobEvents(deps: JobEventDeps) {
         dropUntilNow(handle, job.id, 'PAUSED_EVENT', told)
         if (setWatch) handle.jobs.startSetCursor(job.id, stamp)
       })
-      log(`[job-events] company ${handle.companyId} job ${job.id}: changed by an older build; events before now are not run`)
+      log('job-events', 'changed by an older build; events before now are not run', { company: logId(handle.companyId), job: logId(job.id) })
       return false
     }
     // A stale gap this job saw lifted already (its stamps match: its cursor began after the older build lifted it — a job
@@ -393,7 +392,7 @@ export function createJobEvents(deps: JobEventDeps) {
     // line taken out above, its cursor follows now (compare-and-set), so what was completed meanwhile never runs late once the
     // kind is back (owner decision, the safe side of 4b-4 PR2's open question).
     if (!setWatchKindKnown(handle, line)) {
-      if (!failing.has(`${job.id}:kind`)) log(`[job-events] company ${handle.companyId} job ${job.id}: its record kind is no longer known; nothing is read`)
+      if (!failing.has(`${job.id}:kind`)) log('job-events', 'its record kind is no longer known; nothing is read', { company: logId(handle.companyId), job: logId(job.id) })
       failing.add(`${job.id}:kind`)
       transactions.run(() => { handle.jobs.moveEventCursor(job.id, at.seen, Math.max(at.seen, handle.jobs.ledgerSeqNow()), t.stamp) })
       return 0

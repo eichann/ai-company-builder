@@ -5,7 +5,8 @@
 export const contentStoreSchema = `
     -- The content store (中身の箱, records.md "The content store"): texts that easily
     -- hold personal data (titles, summaries, long_text fields, notes, reasons), one row
-    -- per distinct text of a record (id = sha256(record id, hash)[:32]). records,
+    -- per distinct text of a record (id = sha256(record id, hash)[:32]); a meeting's
+    -- findings have rows of their own (adapters/sqlite/meeting-findings.ts). records,
     -- record_state and record_ledger hold only references (acb-content:<id>:<hash>).
     -- Never rewritten (trigger in migrateRecordContents): erasing clears the text once,
     -- with erased_at / erased_reason; the hash and the row stay. Who reads it is who

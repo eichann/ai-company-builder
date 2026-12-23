@@ -6,6 +6,7 @@
  *
  * The adapter (adapters/upstream-https.ts) never logs headers or bodies.
  */
+import type { SecretsPlaced } from './opened-secret'
 
 export interface UpstreamRequest {
   /** The exact host name (from the key's destinations); TLS is verified against it. */
@@ -19,13 +20,12 @@ export interface UpstreamRequest {
    */
   headers: Record<string, string>
   /**
-   * The headers (names, any case) the caller put a key in — the service's own credential header, whatever its name
-   * (a plugin's or a relay service's `header`); empty when the request carries none (a key in a form body is the
-   * caller's to check). Staging's practice redirect refuses a request when any of these, or a usual credential
-   * header, holds a value that is not a practice key (`practice-real-secret`): a real key never reaches the practice
-   * copy, whichever header it travels in.
+   * Where the caller's credentials went (ports/opened-secret.ts `withSecretHeader` / `formWithSecrets` /
+   * `noSecrets`): written down by the function that put each one in, never listed by hand. Staging's practice redirect
+   * refuses a request when one of them is not a practice key, or shows up in a header it was not put in
+   * (`practice-real-secret`): a real key never reaches the practice copy, whichever header it travels in (#1280).
    */
-  credentialHeaders: readonly string[]
+  secrets: SecretsPlaced
   /** The request body, streamed; null for none. */
   body: AsyncIterable<Uint8Array> | null
   /** Hosts the company allowed to resolve to private addresses (explicit exception). */

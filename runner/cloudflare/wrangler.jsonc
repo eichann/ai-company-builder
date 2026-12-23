@@ -1,0 +1,48 @@
+// The cloud runner, Level 1 (runner/cloudflare/src/worker.ts). Trial name: acb-runner-l1 (workers.dev only).
+//
+// Local:   npx wrangler@4.176.0 dev            (Docker builds the sandbox image; .dev.vars holds the secret)
+// Deploy:  npx wrangler@4.176.0 deploy         (then: wrangler secret put RUNNER_CREDENTIAL_ROOT and CLOUD_RUNNER_KEY, piped, never typed on screen)
+// Remove:  npx wrangler@4.176.0 delete
+//
+// Caps: one container per member (one Durable Object per runner id), size `basic` (set in code: DO-managed containers
+// refuse instance_type / max_instances here), at most RUNNER_MAX_ACTIVE members at once, daily runs and AI minutes per
+// member, 120 minutes per run, a container is destroyed at each run's end and sleeps after 3 idle minutes.
+{
+  "name": "acb-runner-l1",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    // ACB's API origin (every token must name it; the runner calls only it).
+    "ACB_ORIGIN": "http://localhost:8787",
+    // ACB's Ed25519 public key, raw 32 bytes in base64. Public on purpose (it can only check signatures).
+    "ACB_PUBLIC_KEY": "",
+    "RUNNER_MAX_ACTIVE": "1",
+    "RUNNER_DAILY_RUNS": "10",
+    "RUNNER_DAILY_MINUTES": "120",
+    "RUNNER_QUOTA_WAIT_MINUTES": "60"
+  },
+  "secrets": {
+    "required": ["RUNNER_CREDENTIAL_ROOT", "CLOUD_RUNNER_KEY"]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "MEMBER_RUNNER", "class_name": "MemberRunner" },
+      { "name": "CAPS", "class_name": "RunnerCaps" }
+    ]
+  },
+  "containers": [
+    {
+      "class_name": "MemberRunner",
+      "scheduling_policy": "durable_object",
+      "images": { "sandbox": { "dockerfile": "./Dockerfile" } }
+    }
+  ],
+  "exports": {
+    "MemberRunner": { "type": "durable-object", "storage": "sqlite" },
+    "RunnerCaps": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "observability": { "enabled": true }
+}

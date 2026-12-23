@@ -363,8 +363,23 @@ test('a scheduling reply: her calendar through calendar_free_slots first; only c
     assert.match(m, /書く前に calendar_free_slots で私のカレンダーを確かめる/)
     assert.match(m, /chosen が返ったら[^\n]*schedule: \{ date, start, end \}/)
     assert.match(m, /proposals が返ったら[^\n]*schedule は付けない/)
-    assert.match(m, /read: false[^\n]*（要確認：日程）[^\n]*prep_summary にカレンダーを読めなかった理由/)
+    assert.match(m, /read: false[^\n]*（要確認：日程）[^\n]*カレンダーを読めなかった理由/)
+    // M04 (audit 12-17): the reason goes in the field of the operation that ends the run — check_reply ends with
+    // hand_over, whose field is `note`; `prep_summary` belongs to finish_prep alone.
+    assert.match(m, /read: false[^\n]*finish_prep なら prep_summary、hand_over なら note/)
     // The always-draft rule stays.
     assert.match(m, /必ず下書きを作ってから渡す/)
+  }
+})
+
+test('カレンダーを読めなかった理由は、その回を終える操作の欄に書く（finish_prep は prep_summary、hand_over は note）', () => {
+  for (const m of [
+    inboxTriageFirstMessage({ id: 'interaction-aaaaaaaa', title: '打ち合わせの日程' }, 3),
+    followUpFirstMessage({ id: 'reply_request-aaaaaaaa', title: '打ち合わせの日程' }, 3),
+  ]) {
+    const line = m.split('\n').find(l => l.includes('read: false'))
+    assert.ok(line, m)
+    assert.match(line, /finish_prep なら prep_summary、hand_over なら note/)
+    assert.doesNotMatch(line, /、prep_summary にカレンダーを読めなかった理由/)
   }
 })

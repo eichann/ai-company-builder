@@ -9,9 +9,14 @@ import {
   type OperationUse, type PluginCall, type PluginEvent, type PluginWork, type PluginManifest, type PluginStatePoint, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
   type SimilarRule,
 } from './plugin-declaration'
+import { computeProblems } from './plugin-compute-declaration'
+import { sheetsProblems } from './plugin-sheets-declaration'
+import { handedTypes, handsProblems } from './plugin-hands-declaration'
 import { parsePluginManifest } from './plugin-manifest'
+import { MAPPING_SECTIONS, moneyPropertyProblems } from './plugin-mapping'
 import { workContextProblems } from './plugin-work-context'
 import { isMoneyField, parseTypeFile, type TypeDefinition } from './record-types'
+import { isYamlMap, parseYamlLite } from './yaml-lite'
 
 /**
  * A whole package as found on the shelf: the declaration and the type files
@@ -28,6 +33,10 @@ export function validatePluginPackage(input: {
   steps?: Record<string, string>
   /** Contract 2: the paths of the files under `ui/` (`ui/index.html`, `ui/app.js`…). */
   ui?: readonly string[]
+  /** Contract 2: `functions/<file>.js` → its text (the 業務の関数 `compute` names). */
+  functions?: Record<string, string>
+  /** Whether the reader holds a type's `rules` (`TypeParseOptions`); without it a type with rules is refused. */
+  typeRules?: boolean
 }): PluginParsed<PluginPackage> {
   const m = parsePluginManifest(input.manifest)
   if (!m.ok) return m
@@ -39,6 +48,7 @@ export function validatePluginPackage(input: {
     const why = manifest.role === 'connector' ? 'つなぎ先のプラグインには' : `contract: ${manifest.contract} の包みには`
     if (stepFiles.length > 0) errors.push(`${why}手順書（steps/）は置けません`)
     if (uiFiles.length > 0) errors.push(`${why}画面（ui/）は置けません`)
+    if (Object.keys(input.functions ?? {}).length > 0) errors.push(`${why}業務の関数（functions/）は置けません`)
   }
   if (manifest.role === 'connector') {
     if (Object.keys(input.types).length > 0) errors.push('つなぎ先のプラグインは型（types/）を持ちません。型は業務のプラグインが持ちます')
@@ -52,7 +62,7 @@ export function validatePluginPackage(input: {
   for (const name of manifest.types) {
     const text = input.types[name]
     if (text === undefined) { errors.push(`型「${name}」のファイル types/${name}.md がありません`); continue }
-    const t = parseTypeFile(name, text)
+    const t = parseTypeFile(name, text, { rules: input.typeRules })
     if (!t.ok) errors.push(...t.errors.map(e => `types/${name}.md: ${e}`))
     else if (t.definition.storage !== 'server') errors.push(`型「${name}」: 取り込んだ記録はファイルを作らないため、storage は server です`)
     else owned[name] = t.definition
@@ -78,10 +88,40 @@ export function validatePluginPackage(input: {
           if (roleOfWho(w) !== null && !declaredRole(manifest, w)) errors.push(`型「${tname}」の操作「${aname}」の who「${w}」は、このプラグインの roles にない役割です`)
         }
       }
+      for (const w of t.createWho ?? []) {
+        if (roleOfWho(w) !== null && !declaredRole(manifest, w)) errors.push(`型「${tname}」の create_who「${w}」は、このプラグインの roles にない役割です`)
+      }
+      for (const [rname, r] of Object.entries(t.rules ?? {})) {
+        if (r.okBy?.startsWith('role:') && !declaredRole(manifest, r.okBy)) errors.push(`型「${tname}」の決まり「${rname}」の ok_by「${r.okBy}」は、このプラグインの roles にない役割です`)
+      }
     }
-    errors.push(...flowProblems(manifest, owned, stepFiles, uiFiles), ...useProblems(manifest, owned))
+    errors.push(...flowProblems(manifest, owned, stepFiles, uiFiles), ...useProblems(manifest, owned), ...handsProblems(manifest.hands, owned, manifest.uses))
+    // The types a 業務の関数 reads are those handed to the screens (every type of the plugin when `hands.bridge` is not written).
+    const bridgeTypes = manifest.hands?.bridge !== undefined ? new Set(handedTypes(manifest, 'bridge').keys()) : null
+    errors.push(...computeProblems(manifest.compute, manifest.ui?.bridge ?? null, manifest.types, bridgeTypes, input.functions ?? {}))
+    errors.push(...sheetsProblems(manifest.sheets, owned))
+    if (input.mapping != null) errors.push(...mappingMoneyProblems(manifest, owned, input.mapping))
   }
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned } }
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { manifest, types: owned, ...(Object.keys(input.functions ?? {}).length > 0 ? { functions: { ...input.functions } } : {}) } }
+}
+
+/**
+ * The one mapping rule a package can be checked against without its connector (#1268): no field that is not money
+ * on the outside property a money field reads (`moneyPropertyProblems`). The whole mapping is checked
+ * against the combined use (`parsePluginMapping`); one that does not read is left to that check.
+ */
+function mappingMoneyProblems(manifest: PluginManifest, owned: Record<string, TypeDefinition>, text: string): string[] {
+  const yaml = parseYamlLite(text)
+  if (!yaml.ok || !isYamlMap(yaml.value)) return []
+  const errors: string[] = []
+  for (const [oname, o] of Object.entries(yaml.value)) {
+    const recordType = MAPPING_SECTIONS.includes(oname) ? null : manifest.uses?.objects[oname]?.recordType ?? null
+    const type = recordType !== null && Object.prototype.hasOwnProperty.call(owned, recordType) ? owned[recordType] : undefined
+    if (!type || !isYamlMap(o) || !isYamlMap(o.fields)) continue
+    const fields = Object.fromEntries(Object.entries(o.fields).flatMap(([f, r]) => isYamlMap(r) && typeof r.from === 'string' ? [[f, { from: r.from }]] : []))
+    errors.push(...moneyPropertyProblems(oname, type, fields))
+  }
+  return errors
 }
 
 /** `role:<name>` naming a role the business plugin declares (contract 2). */
@@ -130,7 +170,15 @@ function flowProblems(manifest: PluginManifest, owned: Record<string, TypeDefini
   }
   const named = new Set<string>()
   for (const [name, step] of Object.entries(manifest.steps)) {
-    point(`手順「${name}」`, step.for)
+    if (step.for) point(`手順「${name}」`, step.for)
+    for (const a of step.actions ?? []) {
+      const [type, action] = a.split('.')
+      const t = typeOf(type)
+      if (!t || !Object.prototype.hasOwnProperty.call(t.actions, action)) errors.push(`手順「${name}」の actions「${a}」は、このプラグインの types にも本体の型にもない操作です`)
+    }
+    // A person's step running by itself hands over what it made as one やること, and only then counts as done.
+    if (step.creates && step.start === 'person' && step.tools.includes('records') && !step.creates.includes('task')) errors.push(`手順「${name}」の creates に task も書いてください（自動で進んだ時は、用意した物を「やること」にまとめて渡します）`)
+    for (const c of step.creates ?? []) if (!typeOf(c)) errors.push(`手順「${name}」の creates「${c}」は、このプラグインの types にも本体の型にもありません`)
     // The plugin's own procedure is always there, also when a company may use its Skill instead.
     if (!stepFiles.includes(step.procedure.default)) errors.push(`手順「${name}」の手順書 ${step.procedure.default} が包みにありません`)
     named.add(step.procedure.default)

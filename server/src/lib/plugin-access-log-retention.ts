@@ -1,23 +1,24 @@
 /**
- * The access log's retention (services/plugin-calls.ts `cleanupAccessLog`,
+ * The access log's retention (services/plugins/plugin-calls.ts `cleanupAccessLog`,
  * plugins.md "Contract 3"): once a few seconds after the server starts, then every
  * day, so a year's limit holds for a connector nobody reads through any more. One
  * run per server, each company through its own handle. Timers are unref'd; a failed
  * run is logged (counts only, never an id) and the next one tries again.
  */
 import type { RetentionSchedule } from './agent-event-retention'
+import { logError, logInfo, type LogLine } from './error-log'
 
 export function scheduleAccessLogRetention(
   cleanup: () => { deleted: number },
-  options: { initialDelayMs?: number; intervalMs?: number; log?: (message: string) => void } = {},
+  options: { initialDelayMs?: number; intervalMs?: number; log?: LogLine } = {},
 ): RetentionSchedule {
-  const log = options.log ?? ((message: string) => console.log(message))
+  const log = options.log ?? logInfo
   const run = () => {
     try {
       const { deleted } = cleanup()
-      if (deleted > 0) log(`[plugin-calls] retention: deleted ${deleted} access log row(s) a year old`)
+      if (deleted > 0) log('plugin-calls', 'retention: deleted access log rows a year old', { deleted })
     } catch (error) {
-      log(`[plugin-calls] retention failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+      logError('plugin-calls', 'retention failed', error)
     }
   }
   const first = setTimeout(run, options.initialDelayMs ?? 5_000)

@@ -94,6 +94,17 @@ describe('links follow renamed and moved files', () => {
     expect(linked('a', 'deal-srv00001')).toEqual(['営業部/提案書_v2.pptx', '経理部/見積/見積.xlsx', '営業部/残る.md'])
   })
 
+  it('a record of a type a migration keeps 「見るだけ」 follows a rename: its link moves, its content and version do not (owner decision 2026-12-13)', () => {
+    serverDeal('a', 'deal-srv00009', ['営業部/提案書.pptx'])
+    const records = source.forCompany('a').records
+    records.writeState({ recordId: 'deal-srv00009', state: 'open', fields: '{}', version: 1, updatedAt: TS }, 0)
+    // The index is never told which types are closed (ApplyInput has no such input): location follows for every record.
+    push('a', { renames: [{ from: '営業部/提案書.pptx', to: '営業部/提案書_v2.pptx' }] })
+    expect(linked('a', 'deal-srv00009')).toEqual(['営業部/提案書_v2.pptx'])
+    expect(records.states(['deal-srv00009'])[0]).toMatchObject({ version: 1, fields: '{}' })
+    expect(records.ledger('deal-srv00009')).toEqual([])
+  })
+
   it('a swap in one push maps each link once', () => {
     serverDeal('a', 'deal-srv00002', ['A.md', 'B.md'])
     push('a', { renames: [{ from: 'A.md', to: 'B.md' }, { from: 'B.md', to: 'A.md' }] })

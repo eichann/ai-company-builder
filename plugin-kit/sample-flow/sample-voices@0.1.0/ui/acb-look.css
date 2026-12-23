@@ -1,0 +1,22 @@
+/* Yours: the parts take every size, colour and width from here, and acb-kit never writes this file again.
+   A smaller place can have its own: put a class on what holds the part and set the same names there. */
+:root {
+  --acb-text: var(--font-size-body);
+  --acb-text-small: var(--font-size-small);
+  --acb-pad: var(--space-2);
+  --acb-row: 2.25rem;
+  --acb-line: var(--color-border);
+  --acb-ground: var(--color-surface-raised);
+  --acb-corner: var(--radius-card);
+  --acb-table-height: 70vh;
+  --acb-ask-width: 28rem;
+  --acb-edit-width: 28rem;
+  /* The widest a column may be, and one column's own width: --acb-col-<its key, or the name in its `width`>. */
+  --acb-col: 20rem;
+}
+/* .board { --acb-text: 18px; --acb-row: 3rem; } */
+/* The kit's older classes follow these values too, if you want it: */
+/* .acb-page { font-size: var(--acb-text); } .acb-card { border-color: var(--acb-line); border-radius: var(--acb-corner); background: var(--acb-ground); } */
+
+/* この画面の列の幅。右に相談を開いたままでも、「結果」まで横に動かさず見える。 */
+.acb-ui-batch { --acb-col-acb-on: 3.5rem; --acb-col-acb-title: 5.5rem; --acb-col-category: 5.5rem; --acb-col-section: 5.5rem; --acb-col-due: 6rem; --acb-col-acb-why: 7rem; --acb-col-look: 8rem; --acb-col-body: 8rem; --acb-col-acb-state: 5rem; }

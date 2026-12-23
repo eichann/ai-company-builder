@@ -20,6 +20,7 @@ import { createRecordSwitchWork } from '../../src/services/record-switch-work'
 import { createRecordSwitches } from '../../src/services/record-switches'
 import { createRecordSwitchNotices } from '../../src/services/record-switch-notices'
 import { RECORD_SWITCHES, type RecordSwitch } from '../../../shared/core/record-switches'
+import { insertRun } from '../helpers/run-move'
 
 const TS = '2026-12-11T00:00:00.000Z'
 const PEOPLE = ['u-owner', 'u-alice', 'u-bob']
@@ -68,7 +69,7 @@ beforeEach(() => {
   hidden = (user, kind, id) => hiddenFrom('a')(user, kind, id)
   conn.pragma('foreign_keys = OFF')
   for (const [id, step] of [['run-read', 'minutes-reading'], ['run-plugin', 'sales__after_meeting']]) {
-    h.aiRuns.insert({
+    insertRun(h.aiRuns, {
       id, subject: { kind: 'record', id: 'task-none' }, step, userId: 'u-alice', state: 'running', generation: 1, deviceId: 'device-pc-0001', conversationId: `conv-${id}`,
       claimExpiresAt: '2026-12-11T01:00:00.000Z', failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: TS, updatedAt: TS, closedAt: null,
     })

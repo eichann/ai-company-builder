@@ -11,6 +11,7 @@
  *   limited to the handle's company.
  */
 import type { AudienceSubjectRef } from './records'
+import type { PluginWriteState } from '../../shared/core/send-outcome'
 
 /** One package folder as found on the shelf (the files' text; nothing parsed yet). */
 export interface PluginPackageFiles {
@@ -24,6 +25,8 @@ export interface PluginPackageFiles {
   steps: Record<string, string>
   /** Contract 2: the paths of the files under `ui/` (their bytes count in `fingerprintV2`). */
   ui: string[]
+  /** Contract 2: `functions/<file>.js` → its text, the 業務の関数 (absent or empty: none). */
+  functions?: Record<string, string>
   /** The signature slot (`signature.yaml`) as written, or null. Not verified. */
   signature: string | null
   /** v1: sha256 over every file of the package (names and contents), hex — the fingerprint of a contract-1 package. */
@@ -133,7 +136,20 @@ export interface PluginPolicyAckRow {
   acknowledgedAt: string
 }
 
-export type PluginOperationState = 'pending' | 'sent-unknown' | 'external-ok' | 'applied' | 'observed' | 'failed'
+/** A company's batch setting of one money field (plugin_money_batches); kept values, read through `parseMoneyBatchSetting`. */
+export interface PluginMoneyBatchRow {
+  pluginId: string
+  field: string
+  /** The record type the field was on when set (a setting counts only while the field is still on it). */
+  recordType: string
+  thresholdYen: number
+  window: string
+  updatedBy: string
+  updatedAt: string
+}
+
+/** The stored words, read only by send-outcome.ts `storedWriteOutcome` (what they say happened). */
+export type PluginOperationState = PluginWriteState
 
 /** 操作の控え: one write of a typed operation, recorded before it is sent. */
 export interface PluginOperationRow {
@@ -308,11 +324,30 @@ export interface PluginRepository {
   policyAcks(pluginId: string): PluginPolicyAckRow[]
   /** Record acknowledgements (replacing a field's earlier one) and a history row (one transaction). */
   addPolicyAcks(rows: PluginPolicyAckRow[], history: PluginHistoryRow): void
+  /** The batch settings of the plugin's money fields (「見込みの金額はまとめて承認」). */
+  moneyBatches(pluginId: string): PluginMoneyBatchRow[]
+  /** Set (`row`) or clear (null) one field's batch setting and add a history row (one transaction). */
+  saveMoneyBatch(pluginId: string, field: string, row: PluginMoneyBatchRow | null, history: PluginHistoryRow): void
   insertOperation(row: PluginOperationRow): void
+  /**
+   * The same for an update of an outside object, only while no other is open on it (one at a time, kept by the
+   * database): false when another is, nothing written. It stays open until `updateOperation` moves it to `applied`,
+   * `observed` or `failed`, or `releaseOperation`.
+   */
+  insertOpenOperation(row: PluginOperationRow): boolean
+  /** The update still open on an outside object, if any. */
+  openOperation(connectionId: string, object: string, externalId: string): PluginOperationRow | null
+  /** What is known of it stays as it is, but it no longer holds up the next write to that object. */
+  releaseOperation(id: string): void
   /**
    * Move an operation on (only its state, reason, record version, undone_by,
    * replaced_by change; a create's outside id and record are set once, from null).
    */
   updateOperation(id: string, changes: Partial<Pick<PluginOperationRow, 'state' | 'reason' | 'recordVersion' | 'undoneBy' | 'replacedBy' | 'externalId' | 'recordId'>>, at: string): void
   operation(id: string): PluginOperationRow | null
+  /**
+   * Read only: the operations of one plugin on one record, newest first, at most `limit` — narrowed to that plugin and
+   * that record before they are counted (another plugin's on the same record never take a place).
+   */
+  operationsOn(pluginId: string, recordId: string, limit: number): PluginOperationRow[]
 }

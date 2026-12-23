@@ -110,12 +110,12 @@ describe('the code scan', () => {
       "def.implements.filter(i => i === 'bundle').length > 0",
       'const { implements: claimed } = def',
       'INTERFACES[link.target]?.label',
-      "INTERFACE_ALIASES['request']",
+      "RETIRED_INTERFACE_NAMES['request']",
     ]
     for (const form of forms) expect(sitesOf(`function f(def, d, r, types, t, link) { ${form} }`).bypasses.length, form).toBeGreaterThanOrEqual(1)
   })
 
-  it('flags a literal interface name compared with where one is held — old and new names alike', () => {
+  it('flags a literal interface name compared with where one is held — a retired name too', () => {
     const forms = [
       "l.target === 'counterpart'",
       "'work' !== link.target",

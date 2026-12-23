@@ -1,0 +1,194 @@
+# A business plugin repository's CI (copy to .github/workflows/ of the plugin repository).
+#
+# On a pull request: every version folder not yet released (`<id>@<version>/` without its tag) is checked by
+# the kit (acb-kit check --strict), its screens are tested in the app's frame on the fake bridge
+# (acb-kit test-ui), and its acceptance cases (acceptance/*.yaml) run against a test company on the core's real
+# server (acb-kit test). An approved case whose steps changed without a new approval entry, an approval rewritten
+# or an approved case removed (compared with the PR's base) fails the run; a case without approval runs as a proposal. Make "plugin" a required check in the branch protection: a PR that fails cannot merge.
+# --strict: a warning (「! 確かめる」) fails too. A warning accepted on purpose is let through only by an entry in
+# acb-kit.waivers.json (rule + location + reason), printed with the check; an entry without a reason or one that no
+# longer matches a warning fails the run.
+# A version folder already released (its tag `<id>@<version>` exists) may not change: a fix is a new version.
+#
+# On main: a released folder that differs from its tag fails the run; each new version is checked again,
+# tagged, and the run's summary prints the line for the operator's plugins.lock
+# (`<repo> <id>@<version> <fingerprint v2>`). Placing it on the shelf stays the operator's step.
+#
+# The core commit the kit comes from is pinned in `.acb-core-ref` (a full 40-character commit id of the public
+# core), so the same plugin commit is always checked by the same kit.
+name: plugin
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          path: plugin
+      - name: Read the pinned core commit
+        id: core
+        run: |
+          ref=$(tr -d '[:space:]' < plugin/.acb-core-ref)
+          if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error title=.acb-core-ref::.acb-core-ref には本体のコミットの id（40文字）を書いてください"
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: eichann/ai-company-builder
+          ref: ${{ steps.core.outputs.ref }}
+          path: core
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+      - name: Install the kit
+        working-directory: core
+        # client: the demo (demo/script.yaml, played by test-ui) is built from the real app's renderer.
+        run: pnpm install --frozen-lockfile --filter @ai-company-builder/plugin-kit... --filter @ai-company-builder/server... --filter @ai-company-builder/client...
+      - name: Install the browser for the screen tests
+        working-directory: core/plugin-kit
+        run: npx playwright install --with-deps chromium
+
+      - name: Folder names and released versions
+        working-directory: plugin
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          bad=0
+          for path in */; do
+            dir="${path%/}"
+            case "$dir" in *@*) ;; *) continue ;; esac
+            if ! printf '%s' "$dir" | grep -Eq '^[a-z][a-z0-9-]{0,39}@[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error title=folder name::版のフォルダ名は <id>@<major>.<minor>.<patch> にしてください（英小文字・数字・-）"
+              bad=1
+              continue
+            fi
+            if git rev-parse -q --verify "refs/tags/$dir" >/dev/null; then
+              # A released version: its folder must be exactly what was tagged.
+              if ! git diff --quiet "refs/tags/$dir" HEAD -- "$dir"; then
+                echo "::error title=released version changed::$dir はもう出した版です。直すときは新しい版のフォルダを作ってください"
+                bad=1
+              fi
+            fi
+          done
+          exit $bad
+
+      - name: Check and test the versions not yet released
+        working-directory: plugin
+        env:
+          KIT: ${{ github.workspace }}/core/plugin-kit/bin/acb-kit.mjs
+        run: |
+          set -e
+          found=0
+          for path in */; do
+            dir="${path%/}"
+            case "$dir" in *@*) ;; *) continue ;; esac
+            if git rev-parse -q --verify "refs/tags/$dir" >/dev/null; then continue; fi
+            found=1
+            echo "::group::$dir"
+            node "$KIT" check "$dir" --strict --github
+            if [ -d "tests/ui" ]; then
+              node "$KIT" test-ui "$dir" --specs tests/ui
+            else
+              node "$KIT" test-ui "$dir"
+            fi
+            echo "::endgroup::"
+          done
+          if [ "$found" = 0 ]; then echo "新しい版はありません（出した版は直していません）"; fi
+
+      # Always on a PR: removing every case is checked against the base too (an approved case may not go).
+      - name: Acceptance cases (approved examples and counter-examples) on a test company
+        working-directory: plugin
+        env:
+          KIT: ${{ github.workspace }}/core/plugin-kit/bin/acb-kit.mjs
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -e
+          base=""
+          if [ "$EVENT" = "pull_request" ]; then base="--base $BASE"; fi
+          node "$KIT" cases --cases acceptance $base
+          if [ ! -d acceptance ]; then exit 0; fi
+          for path in */; do
+            dir="${path%/}"
+            case "$dir" in *@*) ;; *) continue ;; esac
+            if git rev-parse -q --verify "refs/tags/$dir" >/dev/null; then continue; fi
+            echo "::group::$dir"
+            node "$KIT" test "$dir" --cases acceptance $base
+            echo "::endgroup::"
+          done
+
+  release:
+    needs: plugin
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          path: plugin
+      - name: Read the pinned core commit
+        id: core
+        run: |
+          ref=$(tr -d '[:space:]' < plugin/.acb-core-ref)
+          printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$' || exit 1
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: eichann/ai-company-builder
+          ref: ${{ steps.core.outputs.ref }}
+          path: core
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 9
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+      - working-directory: core
+        run: pnpm install --frozen-lockfile --filter @ai-company-builder/plugin-kit...
+      - name: Tag new versions and print the plugins.lock lines
+        working-directory: plugin
+        env:
+          KIT: ${{ github.workspace }}/core/plugin-kit/bin/acb-kit.mjs
+          REPO: ${{ github.repository }}
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "## plugins.lock の行（運用担当へ）" >> "$GITHUB_STEP_SUMMARY"
+          for path in */; do
+            dir="${path%/}"
+            printf '%s' "$dir" | grep -Eq '^[a-z][a-z0-9-]{0,39}@[0-9]+\.[0-9]+\.[0-9]+$' || continue
+            fp=$(node "$KIT" check "$dir" --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);if(!/^[0-9a-f]{64}$/.test(r.fingerprint||""))process.exit(1);console.log(r.fingerprint)})')
+            if git rev-parse -q --verify "refs/tags/$dir" >/dev/null; then
+              # The plugin job already refused a released folder that differs from its tag.
+              echo "- $dir（出した版）: \`$REPO $dir $fp\`" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            git tag -a "$dir" -m "$dir fingerprint v2 $fp"
+            git push origin "refs/tags/$dir"
+            echo "- **$dir（新しい版）**: \`$REPO $dir $fp\`" >> "$GITHUB_STEP_SUMMARY"
+          done

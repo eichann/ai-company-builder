@@ -20,6 +20,7 @@ import {
 import { SET_WATCH_OUTSIDE_TARGET, SET_WATCH_UPDATES_FILE } from '../../../shared/ai-turn-steps/set-watch'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import { implementsInterface } from '../../../../shared/core/record-types'
+import { safeLog, type SafeLog } from '../../app-log'
 
 export interface AfterMeetingDeps {
   /** The registered company folders (the renderer's path checked by name and by real location). */
@@ -32,7 +33,7 @@ export interface AfterMeetingDeps {
   cookies: () => string[]
   fetch?: typeof fetch
   now?: () => number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 const COMPANY_RE = /^[A-Za-z0-9_-]{1,100}$/
@@ -57,7 +58,7 @@ function runFolderOk(rel: unknown): rel is string {
 
 export function createAfterMeetingApi(deps: AfterMeetingDeps) {
   const now = deps.now ?? Date.now
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const doFetch = deps.fetch ?? fetch
   // One write at a time per occurrence: two presses never both pass the check.
   const queues = new Map<string, Promise<unknown>>()

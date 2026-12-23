@@ -9,7 +9,7 @@ import { roleRefName } from './plugin-roles'
 import { CLOSING_FIELDS, FIELD_POLICIES, asksFirst, moneyField, priorFieldWriters, type FieldPolicy, type PluginManifest, type PluginParsed } from './plugin-declaration'
 import { EXTERNAL_NAME_RE, strList, unknownKeys } from './plugin-declaration-rules'
 import { normalizeRepoPath } from './paths'
-import { ONTOLOGY_NAME_RE, type FieldDef, type TypeDefinition } from './record-types'
+import { ONTOLOGY_NAME_RE, isMoneyField, type FieldDef, type TypeDefinition } from './record-types'
 import { isYamlMap, parseYamlLite } from './yaml-lite'
 
 export interface MappingField {
@@ -80,6 +80,26 @@ export function mappableField(type: TypeDefinition, name: string): FieldDef | nu
   if (f && (f.source === 'server' || name === 'title' || name === 'summary')) return f
   if (!f && (name === 'title' || name === 'summary')) return { label: name, kind: 'text', source: 'file' }
   return null
+}
+
+/**
+ * The outside properties of one object that hold money (#1268): those a money field (`money: true` on its type) reads.
+ * What any ACB field writes into one leaves ACB as money — judged by the mapping and the type, never by a name.
+ */
+export function moneyProperties(type: Pick<TypeDefinition, 'fields'> | undefined, fields: Readonly<Record<string, Pick<MappingField, 'from'>>>): Set<string> {
+  return new Set(Object.entries(fields).filter(([f]) => isMoneyField(type, f)).map(([, r]) => r.from))
+}
+
+/**
+ * A field that is not money on an outside money property (`moneyProperties`): what it writes would leave ACB as an
+ * amount without being money in ACB (a fraction, text) — written back, or sent as a new record's title whatever its
+ * `write` says. Refused when a mapping is saved or checked and when a package is checked (`validatePluginPackage`).
+ */
+export function moneyPropertyProblems(objectName: string, type: Pick<TypeDefinition, 'fields'> | undefined, fields: Readonly<Record<string, Pick<MappingField, 'from'>>>): string[] {
+  const reader = new Map(Object.entries(fields).filter(([f]) => isMoneyField(type, f)).map(([f, r]) => [r.from, f]))
+  return Object.entries(fields)
+    .filter(([f, r]) => !isMoneyField(type, f) && reader.has(r.from))
+    .map(([f, r]) => `「${objectName}」の欄「${f}」: 外の項目「${r.from}」は、お金の欄「${reader.get(r.from)}」の金額です。お金ではない欄には読み替えられません（別の項目にしてください）`)
 }
 
 /** Parse and validate a company's mapping against the package it configures. */
@@ -187,6 +207,7 @@ export function parsePluginMapping(text: string, pkg: { manifest: PluginManifest
     }
     const writtenFrom = Object.values(fields).filter(f => f.write).map(f => f.from)
     if (new Set(writtenFrom).size !== writtenFrom.length) err(`「${oname}」: 同じ外の項目に2つの欄から書き戻すことはできません`)
+    for (const m of moneyPropertyProblems(oname, type, fields)) err(m)
 
     const links: Record<string, { fromAssociation: string }> = {}
     const interfaceLinks: string[] = []

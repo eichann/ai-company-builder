@@ -27,6 +27,7 @@ import {
   RELAY_ID_RE, RELAY_MAX_CHARS, RELAY_QUOTE_MAX_CHARS, relayAuthorized, relayMaySteer, relayMessageId, relayMessageText, relaySteerPartId, relayTargetRefusal,
   type RelayAuthority, type RelayDelivery, type RelayMark, type RelayOffer, type RelayRefusal, type RelaySource, type RelaySteerStatus,
 } from '../../../shared/relay'
+import { safeLog, type SafeLog } from '../../app-log'
 
 export type { RelayOffer }
 
@@ -119,12 +120,12 @@ export interface RelayMouthDeps {
   /** Into a running turn (owner decision 2026-12-17 A); absent = always the next turn. */
   steer?: RelaySteerPort
   newId?: () => string
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 export function createRelayMouth(deps: RelayMouthDeps) {
   const newId = deps.newId ?? (() => randomUUID())
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const live = new Map<string, Live>()
 
   const record = (relayId: string, at: Pick<Live, 'recorder' | 'requestId' | 'sessionId'>, delivery: RelayDelivery): boolean => {

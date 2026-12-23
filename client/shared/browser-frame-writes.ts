@@ -111,6 +111,11 @@ export interface BrowserWorkHooks {
    * it (its outcome is then unknown); false: every original was parked and can no longer reach the site.
    */
   detached?(originalMayHaveGone: boolean): void
+  /**
+   * A run under test (事前テスト): the window is given no way to send a held write at all (its `send` never sends), so
+   * nothing this run holds can reach the site whatever decides it.
+   */
+  trial?: true
 }
 
 /** Why a held write is refused before any frame is asked (fixed words). */
@@ -207,7 +212,7 @@ export function readHeldWrite(input: { method: string; url: string; host: string
 }
 
 /** One frame of the run as the app holds it: the server's view (its fixed fields, how many units are left). */
-export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind'> & {
+export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'button' | 'money'> & {
   /** The exact query (null: none; the server's view leaves it out then). Required here so no copy of a frame drops it. */
   query: string | null
 }
@@ -219,7 +224,70 @@ const frameWrite = (f: WorkFrame): BrowserSkillWrite => ({ method: f.method, pat
 export const workFrameOf = (f: BrowserFrameView): WorkFrame => ({
   frame: f.frame, method: f.method, path: f.path, query: typeof f.query === 'string' ? f.query : null, fields: { ...f.fields }, max: f.max, left: f.left,
   ...(Array.isArray(f.body) ? { body: [...f.body] } : {}), ...(f.bind && typeof f.bind === 'object' ? { bind: { ...f.bind } } : {}),
+  // A write the person sends from ACB, and its card's words (an older server's view has no `show`: every body field it
+  // carries is then unexplained, so the write is refused, never sent without the person seeing it).
+  ...(f.confirm === 'person' ? {
+    confirm: 'person' as const, ...(f.show && typeof f.show === 'object' ? { show: { ...f.show } } : {}),
+    ...(typeof f.button === 'string' ? { button: f.button } : {}), ...(Array.isArray(f.money) ? { money: [...f.money] } : {}),
+  } : {}),
 })
+
+/** One row of the person's card before they send (`confirm: person`): the approver's heading, the value as sent, who chose it. */
+export interface PressCardItem {
+  label: string
+  /** What is sent, as text (several values of one field joined with 「、」; an amount in yen grouped, the value sent unchanged). */
+  value: string
+  /** A value the person did not give themselves (a `show` field: the AI entered it on the page): the card marks it. */
+  byAi: boolean
+  /** An amount (`money`): shown first. Only while the rows are ordered; the card's rows never carry it. */
+  money?: true
+}
+
+/** A whole number of yen as the card shows it (「1,200 円」); anything else as sent. Never through a float. */
+export function pressMoneyText(value: string): string {
+  const m = /^(-?)(\d{1,18})$/.exec(value)
+  if (!m) return value
+  return `${m[1]}${m[2].replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')} 円`
+}
+
+/**
+ * A value the card could not show as it is sent: a nested JSON value (read as `\u0000`) or a character that is invisible
+ * or turns text around (control, zero-width, bidirectional). A line break and a tab are shown as they are.
+ */
+// eslint-disable-next-line no-control-regex -- the point is to find control characters
+const PRESS_VALUE_BAD_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
+
+/**
+ * What the person's card shows of a held write to a `confirm: person` frame: the address's open parts (which record it
+ * writes to), then every body field it carries that is bound or shown, in the order the page sent them, with the value as
+ * sent (several values joined; an empty one said so). Fixed fields (the Skill's own) and the frameworks' anti-forgery
+ * fields are left out; a field nobody can explain never gets here (the promise refused it first). Null when a value
+ * cannot be shown as it is sent (`PRESS_VALUE_BAD_RE`): such a write is refused, never pressed.
+ */
+export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'money'>, shape: HeldWriteShape): PressCardItem[] | null {
+  const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
+  const money = new Set(frame.money ?? [])
+  const items: PressCardItem[] = []
+  const segments = browserPathSegments(shape.path)
+  for (const i of browserOpenSegments(frame.path)) {
+    let seg = segments[i] ?? ''
+    try { seg = decodeURIComponent(seg) } catch { /* shown as sent */ }
+    if (PRESS_VALUE_BAD_RE.test(seg)) return null
+    items.push({ label: BROWSER_WORK_CARD_WORDS.pressTarget, value: seg, byAi: true })
+  }
+  for (const [k, values] of shape.fields) {
+    const bound = own(frame.bind, k)
+    if (!bound && !own(frame.show, k)) continue
+    const label = bound ? (frame.bind as Record<string, string>)[k] : (frame.show as Record<string, string>)[k]
+    if (values.some(v => PRESS_VALUE_BAD_RE.test(v))) return null
+    const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
+    items.push({ label, value: shown.every(v => v === '') ? BROWSER_WORK_CARD_WORDS.pressEmpty : shown.join('、'), byAi: !bound, ...(money.has(k) ? { money: true } : {}) })
+  }
+  // What changes from one application to the next first (owner 12-23: the person looks at those): amounts, then the values
+  // the person did not give (the record it writes to among them), then the person's own; the page's order within each.
+  const rank = (i: PressCardItem) => (i.money ? 0 : i.byAi ? 1 : 2)
+  return items.map((item, at) => ({ item, at })).sort((a, b) => rank(a.item) - rank(b.item) || a.at - b.at).map(({ item }) => ({ label: item.label, value: item.value, byAi: item.byAi }))
+}
 
 /**
  * What a permit carries for the run's promise (agent-browser.md "The run's promise"; the core's `browserPromiseVerdict`
@@ -673,6 +741,9 @@ export const WORK_WRITE_WHY_WORDS = {
   'stopped-before-send': '送る直前の確かめで止めました（送っていません）',
   'outside-promise': 'この作業で約束した値と違う書き込みでした（送っていません）',
   'not-allowed': '約束にない書き込みを、本人が「書かない」と答えました（送っていません）',
+  'not-pressed': '人が ACB で押して送る書き込みを、本人が［やめる］を押したか、押す時間が過ぎました（送っていません）',
+  'other-account': 'サイトに入っている人を確かめられないか、作業を始めたときと違いました（送っていません）',
+  trial: '事前テストなので、送る直前で止めました（送っていません）。作業はここで終わりです',
 } as const
 export type WorkWriteWhy = keyof typeof WORK_WRITE_WHY_WORDS
 
@@ -809,8 +880,10 @@ export type WorkStopReason = typeof WORK_STOP_REASONS[number]
  * What reading back says of a finished run (agent-browser.md "Sent is not done"): every write the site took read again and
  * holding what the run promised and sent (`matched`), something read otherwise (`differs`), or not every one could be read
  * and compared (`unconfirmed` — never a stop: the card says so). "The site answered success" alone is `unconfirmed`.
+ * `nothing-sent`: the operator said it was done but no write of the run reached the site (trial 12/23: it stopped before the
+ * send button a person was to press) — said as it is, never as "sent".
  */
-export type WorkBusiness = 'matched' | 'differs' | 'unconfirmed'
+export type WorkBusiness = 'matched' | 'differs' | 'unconfirmed' | 'nothing-sent'
 
 export type WorkEnd =
   | { kind: 'done'; business?: WorkBusiness }
@@ -833,15 +906,20 @@ export const BROWSER_WORK_WORDS = {
   offline: 'サーバーにつながらなかったため、サイトに触れませんでした。少し待ってから、もう一度頼むようユーザーに伝えてください。',
   failed: '作業をできませんでした。サイトには何も書いていません。少し待ってから、もう一度頼むようユーザーに伝えてください。',
   skill: 'その Skill は、いまブラウザ操作に使えません（承認されていない・直されて承認待ち・見つからないなど）。ユーザーに管理者へ確かめてもらってください。',
+  /** The Skill's site is not one of the company's browser sites yet (trial 12/23: the Skill was put in before the site). */
+  skillSiteNotRegistered: 'その Skill のサイトが、会社のブラウザ操作にまだ登録されていないため、この Skill はまだ使えません。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」でこのサイトを登録してもらい、そのあと「Skill の承認」で Skill を承認してもらうよう伝えてください（登録だけでは使えるようになりません）。',
+  /** The Skill (or its newest version) is not approved yet. */
+  skillNotApproved: 'その Skill は、まだ管理者に承認されていないため使えません（直した版も、承認されるまで使えません）。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」の「Skill の承認」で承認してもらうよう伝えてください。',
   skillAmbiguous: 'その名前の Skill が、全社と部署（または複数の部署）にあります。どれのことか決められないので、何もしていません。skill に Skill のパス（全社のものは .claude/skills/<名前>、部署のものは <部署のフォルダ>/.claude/skills/<名前>）を入れて頼み直してください。どれか分からなければユーザーに聞いてください。',
   tooMany: 'この返事の中で頼める書く作業は1回までです。ユーザーに結果のカードを見てもらってから、次の返事でまた頼んでください。',
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。したことと読み直した結果はカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見るよう伝えて、次の作業に進んでください。',
   doneUnconfirmed: '書き込みは送り、サイトは受け付けました。ただ、読み直して約束どおりになったかは確かめられませんでした（止まってはいません）。したことはカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   doneDiffers: '書き込みは送り、サイトは受け付けましたが、読み直すと、約束した値や送った値と違う項目がありました。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   unknown: '分からない書き込みがあります（送ったあと、サイトから答えが来ませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
+  doneNothingSent: 'ブラウザ操作の係の AI は終わったと答えましたが、この作業ではサイトに何も送っていません（送った書き込みは0件です）。サイトに入れる・申請するなどの作業なら、まだ済んでいません。済んだ・送ったと伝えず、ユーザーにそのまま伝えて、カードとサイトの画面を見てもらってください。',
   stoppedBy: {
     'not-found': '止まりました：頼まれたものがサイトで見つかりませんでした。',
-    'need-login': '止まりました：サイトのログインが必要です。開いた窓でログインしてから、もう一度頼んでください。',
+    'need-login': '止まりました：サイトのログインが切れていました。',
     'need-person': '止まりました：本人に決めてほしいことがあるので、ブラウザ操作の係の AI が止まりました。',
     blocked: '止まりました：画面が先に進めませんでした。',
     refused: '止まりました：書き込みが承認した範囲に合わなかったため、送らずに止めました。',
@@ -868,9 +946,13 @@ export const BROWSER_WORK_WORDS = {
    * In place of the footer when the card asks the member to decide (its question is never in these words). Only said for a
    * run that wrote nothing (`workStopNext`): a new request starts that work over from the site's own state.
    */
-  askedFooter: 'この作業では、サイトにまだ何も書いていません。カードに、人に決めてほしいことと［そのまま進める］［やめる］を出しました。ユーザーの返事を待ってください。ユーザーが［そのまま進める］を押すと、決まった言葉とカードの番号（bo_… か bf_…）が届きます。そのときは同じ頼みをもう一度、decision にそのカードの番号を入れて頼んでください。［やめる］なら、続けないでください。',
+  askedFooter: 'この作業では、サイトにまだ何も書いていません。カードに、人に決めてほしいことと［そのまま進める］［やめる］を出しました。ユーザーの返事を待ってください。ユーザーが［そのまま進める］を押すと、「同じ頼みをもう一度進めてください」という決まった言葉が届きます。そのときは同じ頼みを、同じ site・skill・task（同じ言葉）でもう一度してください（decision は入れなくてかまいません。押されたカードはアプリが見つけます）。［やめる］なら、続けないでください。',
+  /** In place of the footer when the card offers ［開いてログインする］ and goes on after it (`resume`: a run that wrote nothing). */
+  loginFooter: 'この作業では、サイトにまだ何も書いていません。カードに［開いてログインする］を出しました。ユーザーの返事を待ってください。ユーザーがログインして ACB の画面に戻ると、「続きから進めてください」という決まった言葉が届きます。そのときは同じ頼みをもう一度してください（decision は入れません）。',
+  /** A login stop after a write was held: the card offers the window only; the member asks again (no going on by itself). */
+  loginAgainFooter: 'カードに［開いてログインする］を出しました。この作業はもうサイトに書いているので、続きからは再開しません。ユーザーにカードを見て、ログインしてからもう一度頼むよう伝えてください（済んだことも書いてもらってください）。',
   /** A `decision` that names no stopped card the member answered here (or one already used, or of another site or Skill). */
-  badDecision: 'decision のカードの番号は、ユーザーが［そのまま進める］を押したカードのものではありません（もう使った、別のサイトや Skill のもの、時間が過ぎたなど）。何もしていません。ユーザーにカードで答えてもらうか、新しく頼み直してください。',
+  badDecision: 'decision のカードの番号は、ユーザーが［そのまま進める］を押した、または［開いてログインする］から戻ったカードのものではありません（もう使った、別のサイトや Skill のもの、時間が過ぎたなど）。何もしていません。ユーザーにカードで答えてもらうか、新しく頼み直してください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
 } as const
 const WW = BROWSER_WORK_WORDS
@@ -880,10 +962,10 @@ const WW = BROWSER_WORK_WORDS
  * the chat AI's own `items` by number, and the Skill's `after_read` patterns that could not be read (company-reviewed text,
  * shown as written) — never anything of the page, nor the operator's question (`asked` only says the card asks one).
  */
-export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked = false): string {
+export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false): string {
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
-  const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : WW.doneUnconfirmed) : ''
-  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown] : [WW.stoppedBy[end.why], asked ? WW.askedFooter : WW.stoppedFooter]
+  const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'nothing-sent' ? WW.doneNothingSent : WW.doneUnconfirmed) : ''
+  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown] : [WW.stoppedBy[end.why], asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
   if (headings.length > 0) lines.push(WW.unread(headings))
   return lines.join('\n')
 }
@@ -930,6 +1012,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   summary: 'ブラウザ操作の係の AI のまとめ（係の AI がページを読んで書いたもので、確かめた事実ではありません。相談の AI には渡していません）',
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。',
   doneUnconfirmed: '送りました（サイトは受け付けました）。済んだかは、読み直して確かめられませんでした。サイトの画面で確かめてください。',
+  doneNothingSent: 'サイトには何も送っていません。AI は終わったと答えましたが、送るところまで行っていません。サイトの画面で確かめてください。',
   doneDiffers: '送りました（サイトは受け付けました）が、読み直すと違う項目があります。サイトの画面で確かめてください。',
   /** The row of a value the run promised (the person's own, or approved on a card). */
   promised: '約束した値',
@@ -942,6 +1025,16 @@ export const BROWSER_WORK_CARD_WORDS = {
   askAllow: '書いてよい',
   askDeny: '書かない',
   askGone: '答えを受け取れませんでした（作業が終わったか、時間が過ぎました）。',
+  /** The person's card before a write they send from ACB (`confirm: person`). */
+  // The card is itself the confirmation (owner decision §8-3): one press sends, so the card says what pressing does.
+  pressHeadline: (verb: string) => `${verb}準備ができました。中身を確かめて、押してください。押すまで送りません。`,
+  pressNote: '押すと、このカードの中身のままサイトに送ります（中身が変わっていたら送りません）。送ったあとは、ACB からは取り消せません。',
+  pressByAi: 'あなたが入れた値ではありません',
+  pressTarget: '書く先',
+  pressEmpty: '（空）',
+  pressCancel: 'やめる',
+  pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',
+  pressFailed: '押したことを ACB に記録できませんでした。サイトには送っていません。少し待ってから、もう一度押してください。',
   unknown: '分からない書き込みがあります。もう一度は送りません。下の「手でやること」を見て、サイトの画面で確かめてください。',
   /** After a stop's fixed reason: what the card then shows (nothing sent at all, or the sent and not sent apart). */
   stoppedNothingSent: 'サイトには何も書いていません。',
@@ -996,7 +1089,8 @@ const CW = BROWSER_WORK_CARD_WORDS
  */
 export function workStopNext(end: WorkEnd, question: string | null, held = 0): BrowserStopNext | null {
   if (end.kind !== 'stopped') return null
-  if (end.why === 'need-login') return { kind: 'login' }
+  // Only a run that wrote nothing goes on after the login: a new run starts the work over from the site's own state.
+  if (end.why === 'need-login') return held === 0 ? { kind: 'login', resume: true } : { kind: 'login' }
   const q = end.why === 'need-person' ? stopQuestion(question) : null
   if (q === null) return null
   return held === 0 ? { kind: 'decide', question: q } : { kind: 'question', question: q }
@@ -1024,8 +1118,11 @@ export interface AfterReadResult {
  * how many) was read again at an address that came from it, every value compared there — promised, else sent — reads as
  * it should, and nothing promised was missing; `differs` when anything compared reads otherwise; else `unconfirmed`
  * (nothing written, nothing read, a write no address came from, a promised field not shown, nothing to compare).
+ * `sent`: the run's writes that reached the site whatever its answer (`done`, `unknown`, `site-refused`); none →
+ * `nothing-sent`.
  */
-export function workBusinessOf(done: number, reads: readonly AfterReadResult[]): WorkBusiness {
+export function workBusinessOf(done: number, reads: readonly AfterReadResult[], sent: number = done): WorkBusiness {
+  if (sent === 0) return 'nothing-sent'
   let differs = false
   let short = done === 0
   for (let i = 0; i < done; i++) {
@@ -1132,7 +1229,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
     title: CW.resultTitle,
     state,
     // A stop: its fixed reason once, then whether anything was sent at all (no write held: nothing reached the site).
-    headline: input.end.kind === 'done' ? (business === 'matched' ? CW.done : business === 'differs' ? CW.doneDiffers : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
+    headline: input.end.kind === 'done' ? (business === 'matched' ? CW.done : business === 'differs' ? CW.doneDiffers : business === 'nothing-sent' ? CW.doneNothingSent : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
       : `${WW.stoppedBy[input.end.why]}${input.writes.length === 0 ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
     checks,
@@ -1175,4 +1272,124 @@ export function workRefusedWriteLine(method: string, url: string, host: string):
 export function workEndAfterRefusals(end: WorkEnd, outcomes: readonly BrowserRunWriteOutcome[]): WorkEnd {
   if (end.kind !== 'stopped' || !outcomes.includes('refused')) return end
   return end.why === 'blocked' || end.why === 'need-person' || end.why === 'not-found' ? { kind: 'stopped', why: 'refused' } : end
+}
+
+// ── 事前テスト (design memo 「段14 事前テスト」 12-23; shared/core/browser-trial.ts) ─────────────────────────────────────
+
+/**
+ * Why the server would have refused the first write, in the member's words (never the code itself). A code not listed here
+ * gets the general sentence.
+ */
+const TRIAL_REFUSED_WHY: Readonly<Record<string, string>> = {
+  BROWSER_FRAME_MISMATCH: '書き込みが、承認された送り先の枠に合いませんでした。',
+  BROWSER_FRAME_USED_UP: 'この送り先に書ける回数を使い切っていました。',
+  BROWSER_WRITE_IN_DOUBT: '前に同じ送り先へ送った書き込みの結果が分からないままです。カードで答えてから、もう一度試してください。',
+  BROWSER_PROMISE_BROKEN: 'この作業で約束した値と違う値を送ろうとしていました。',
+  BROWSER_PROMISE_CHECK_MISSING: '書き込みの中身を確かめられませんでした。',
+  BROWSER_PROMISE_REQUIRED: '書き込みの中身を確かめられませんでした。',
+  BROWSER_TYPE_NOT_GRANTED: 'このサイトを AI に変えてもらう許可（変えてよい）がありません。管理者に相談してください。',
+  BROWSER_NOT_ALLOWED: 'このサイトは、会社の設定でいま書き込みに使えません。管理者に相談してください。',
+  BROWSER_AI_STOPPED: 'AI の動きが止められています。',
+  BROWSER_SKILL_CHANGED: 'Skill が直されました。直した版が承認されてから、もう一度試してください。',
+  BROWSER_SKILL_NOT_APPROVED: 'この Skill は、まだ承認されていません。',
+  BROWSER_DEVICE_ELSEWHERE: '始めた PC と違う PC から確かめようとしました。',
+  BROWSER_DEVICE_NOT_REGISTERED: 'この PC は、ブラウザ操作に使えるようになっていません。',
+  'other-account': 'サイトに入っている人を確かめられないか、作業を始めたときと違いました。',
+}
+
+/** Why the run ended before a write fit a frame (the app's stop, or the server's end reason), in the member's words. */
+const TRIAL_STOPPED_WHY: Readonly<Record<string, string>> = {
+  'need-login': 'サイトのログインが必要でした。開いた窓でログインしてから、もう一度試してください。',
+  'no-write': '送り先の枠に合う書き込みまで、たどり着きませんでした。',
+  time: '時間切れになりました。',
+  expired: '時間切れになりました。',
+  'no-answer': '送る直前まで着きましたが、サーバーから確かめの答えを受け取れませんでした。少し待ってから、もう一度試してください。',
+}
+
+export const BROWSER_TRIAL_WORDS = {
+  /** The plan card's first sentence of a run under test (before anything happens). */
+  planFirst: '事前テストです。送る直前まで通して止め、サイトには何も送りません。',
+  /** The result card's title. */
+  title: '事前テストの結果',
+  /** The write row's value: it was never sent. */
+  notSent: '送っていません（事前テスト）',
+  /** The card's headings a `confirm: person` write would show the person (labels only). */
+  cardHeadings: 'ACB で押す画面に出る項目',
+  headline: {
+    would_permit: '本番なら、ここで送れる状態でした。サイトには何も送っていません。',
+    would_ask: '本番なら、送る前に「書いてよいか」を本人に聞く書き込みでした。サイトには何も送っていません。',
+    refused: (why: string) => `本番なら、ここで止まります：${why}サイトには何も送っていません。`,
+    stopped: (why: string) => `送る直前まで行けませんでした：${why}サイトには何も送っていません。`,
+    unknown: 'サイトの窓とのつながりが途中で切れたため、結果は分かりません。サイトの画面で、何も入っていないことを確かめてください。',
+  },
+  refusedGeneral: 'サーバーが、この書き込みを認めませんでした。',
+  stoppedGeneral: '作業が途中で終わりました。',
+  /** The consultation AI's fixed words, by outcome (never a value, a code or the page's text). */
+  forAi: {
+    would_permit: '事前テストが済みました：本番なら送れる状態でした（サイトには何も送っていません）。結果はカードとして相談に出しました。',
+    would_ask: '事前テストが済みました：本番なら、送る前に本人に「書いてよいか」を聞く書き込みでした（サイトには何も送っていません）。結果はカードとして相談に出しました。',
+    refused: '事前テストが済みました：本番ならサーバーが止める書き込みでした（サイトには何も送っていません）。理由はカードとして相談に出しました。ユーザーにカードを見てもらってください。',
+    stopped: '事前テストは、送る直前まで行けずに終わりました（サイトには何も送っていません）。理由はカードとして相談に出しました。ユーザーにカードを見てもらってください。',
+    unknown: '事前テストの結果は分かりません（サイトの窓とのつながりが途中で切れました）。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
+  },
+  /** `trial` asked without a Skill (only a company Skill can be tested). */
+  needsSkill: '事前テストは、会社や部署の Skill を使う作業でだけできます。skill に Skill の名前かパスを入れて頼み直してください。',
+  /** A 事前テスト's card named by a request that is not one: it goes on only as a 事前テスト. */
+  /** A real request (no card named) right after the member pressed ［そのまま進める］ on a 事前テスト's card (once). */
+  decisionTrialPressed: 'ユーザーが［そのまま進める］を押したのは、事前テストのカードです。続けるなら、同じ頼みに trial: true を入れてもう一度頼んでください（サイトには何も送りません）。本番で書くなら、ユーザーに確かめてから、もう一度頼んでください。何もしていません。',
+  decisionTrial: 'このカードは事前テストのものです。続けるときも事前テストとしてだけ続けられます（サイトには何も送りません）。同じ頼みに trial: true を入れて、decision にカードの番号を入れて頼み直してください。本番で書くなら、decision を入れずに新しく頼んでください。',
+} as const
+
+/** What one run under test came to, as the card and the AI are told it (the server's result, read with its own shape). */
+export interface WorkTrialSeen {
+  outcome: 'would_permit' | 'would_ask' | 'refused' | 'stopped' | 'unknown'
+  code: string | null
+  card: readonly string[] | null
+}
+
+/** The result card's headline for a run under test. */
+export function workTrialHeadline(t: WorkTrialSeen): string {
+  const TW = BROWSER_TRIAL_WORDS
+  if (t.outcome === 'refused') return TW.headline.refused((t.code !== null ? TRIAL_REFUSED_WHY[t.code] : undefined) ?? TW.refusedGeneral)
+  if (t.outcome === 'stopped') return TW.headline.stopped((t.code !== null ? TRIAL_STOPPED_WHY[t.code] : undefined) ?? TW.stoppedGeneral)
+  return TW.headline[t.outcome]
+}
+
+/**
+ * The result card of a run under test: its headline, the write it stopped at (the frame's line, never the page's address)
+ * marked as not sent, and for a write the person would press in ACB the card's headings (labels the Skill declares).
+ */
+export function workTrialCard(t: WorkTrialSeen, line: string | null): BrowserCard {
+  const TW = BROWSER_TRIAL_WORDS
+  const sections: BrowserCardSection[] = []
+  if (line !== null) sections.push({ heading: CW.writes, rows: [{ label: `1. ${line}`, value: read(TW.notSent) }] })
+  if (t.card && t.card.length > 0) sections.push({ heading: TW.cardHeadings, rows: t.card.map(h => ({ label: h, value: read('（本番では、ここに送る値が出ます）') })) })
+  return {
+    title: TW.title,
+    state: t.outcome === 'would_permit' ? 'all_ok' : t.outcome === 'refused' ? 'ng' : 'not_read',
+    headline: workTrialHeadline(t),
+    sections,
+    checks: [],
+    notes: t.outcome === 'unknown' && line !== null ? [CW.byHand(line)] : [],
+  }
+}
+
+/** A trial result as the server answered it, read with its own shape (anything else: null). */
+export function workTrialSeenOf(v: unknown): WorkTrialSeen | null {
+  const r = v as Record<string, unknown> | null
+  if (!r || typeof r !== 'object') return null
+  const outcomes = ['would_permit', 'would_ask', 'refused', 'stopped', 'unknown'] as const
+  const outcome = outcomes.find(o => o === r.outcome)
+  if (!outcome) return null
+  const code = typeof r.code === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(r.code) ? r.code : null
+  const card = Array.isArray(r.card) && r.card.length <= 64 && r.card.every(h => typeof h === 'string' && h.length <= 200) ? r.card as string[] : null
+  return { outcome, code, card }
+}
+
+/**
+ * The way the window sends a held write for a write run's hooks (`BrowserBrowseSurface.enter`): a run under test gets one
+ * that never sends (the shell's own guard: nothing it holds can reach the site, whatever decides it).
+ */
+export function workWindowSend<S extends (...a: never[]) => Promise<BrowserWriteOutcome>>(work: Pick<BrowserWorkHooks, 'trial'>, send: S): S | (() => Promise<BrowserWriteOutcome>) {
+  return work.trial ? () => Promise.resolve<BrowserWriteOutcome>({ sent: false, stage: 'prepare' }) : send
 }

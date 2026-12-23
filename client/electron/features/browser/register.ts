@@ -15,6 +15,7 @@ import { buildAiSwitch, type BrowserAiSwitch } from './ai-switch'
 import type { CarriedCombination } from './combination'
 import type { BrowserPreviewRequest, BrowserPreviewResult } from './preview'
 import type { BrowserApiAnswer } from './runner'
+import { safeLog, type SafeLog, logAnswerCode } from '../../app-log'
 
 export interface BrowserRegistrationRequest {
   companyId: string
@@ -54,7 +55,7 @@ export interface BrowserRegistrationDeps {
   /** The context now; the answer says whether it still holds (sign-in, company setting, the turn). */
   context(scope: { companyId: string; signal?: AbortSignal }): () => boolean
   now(): number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 const notMade = (why: BrowserRegistrationFailure): BrowserRegistrationResult => ({ outcome: 'not-made', why })
@@ -116,7 +117,7 @@ export async function registerBrowserPlan(request: BrowserRegistrationRequest, d
     ...(request.conversationId ? { conversationId: request.conversationId } : {}),
   }).catch((): BrowserApiAnswer => ({ kind: 'no-answer' }))
   if (answer.kind === 'refused') {
-    (deps.log ?? console).warn(`[browser] the server did not take a plan (${answer.code ?? 'no code'})`)
+    (deps.log ?? safeLog).warn('[browser] the server did not take a plan', { code: logAnswerCode(answer.code) })
     return notMade('refused')
   }
   if (answer.kind !== 'ok') return notMade('failed')

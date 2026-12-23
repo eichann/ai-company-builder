@@ -1,0 +1,25 @@
+# 見本のメンターの手配: 業務の関数（compute）の見本。研修の依頼に合うメンターの候補を、決まったルールで点数順に出す。
+# ACB の中だけ（つなぎ先なし）。名前もデータも架空です。
+id: sample-mentor-match
+label: 見本のメンターの手配
+version: 0.1.0
+kind: official
+contract: 2
+description: 研修の依頼に合うメンターの候補を出す（見本）
+types: [mentor]
+
+compute:
+  mentor_candidates:
+    label: メンターの候補
+    description: 得意な分野・空いている時間・評価から点数をつけ、上位3名を理由つきで出す
+    input:
+      skill: { kind: text, label: 必要な分野 }
+      hours: { kind: number, label: 必要な時間 }
+    reads: [mentor]
+    output:
+      candidates: { kind: list, of: { mentor: record, score: number, reason: text } }
+    function: functions/mentor-candidates.js
+
+ui:
+  bridge: 3
+  tab: { label: メンターの候補, icon: Users, entry: ui/index.html }

@@ -5,6 +5,7 @@
  */
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
+import { findPrivateScope } from '../../../shared/core/permissions'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
@@ -16,8 +17,9 @@ import type { EngineContext } from './context'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
 import { bad, conflict, featureOffRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import type { ActorInput } from './types'
-import { NOTE_MAX, provenance } from './values'
-import { followLinkName, followWords, NAMED_PERSON_CANNOT_READ, PLACE_NOT_FOR_TYPE, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
+import { NOTE_MAX } from '../../../shared/core/record-values'
+import { provenance } from './values'
+import { followLinkName, followWords, NAMED_PERSON_CANNOT_READ, PLACE_NOT_FOR_TYPE, placeWithin, PRIVATE_NOT_FOR_TYPE, WIDER_THAN_BUNDLE } from './bundle-place'
 import { linksNeedAudience } from './audience'
 import { placeOfRow } from './service-writer'
 import { listLedgerValue } from './members'
@@ -54,7 +56,7 @@ export function recordLinking(ctx: EngineContext) {
       const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
       if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
       if (serviceStateOnly(row.type)) return refuse('forbidden', STATE_CHANGED_BY_SERVICE.error, { code: STATE_CHANGED_BY_SERVICE.code })
-      const off = featureOffRefusal(ctx.deps.featureOff, member.companyId, row.type)
+      const off = featureOffRefusal(ctx.deps, member.companyId, row.type)
       if (off) return off
       const types = currentTypes(records)
       const def = types.get(row.type)?.definition
@@ -127,6 +129,11 @@ export function recordLinking(ctx: EngineContext) {
           // A business plugin's record is never owner-only (other records take their readers from it).
           if (!placed && 'personalOwner' in from && records.typeVersions().some(t => t.name === row.type && t.source === 'plugin')) {
             return bad(PLACE_NOT_FOR_TYPE.error, PLACE_NOT_FOR_TYPE.code)
+          }
+          // Nor in a private folder (`PRIVATE_NOT_FOR_TYPE`): narrowed into one, it is refused the same.
+          if (!placed && 'folder' in from && from.folder && findPrivateScope(scopes, from.folder)
+            && records.typeVersions().some(t => t.name === row.type && t.source === 'plugin')) {
+            return bad(PRIVATE_NOT_FOR_TYPE.error, PRIVATE_NOT_FOR_TYPE.code)
           }
           if (!placed && 'personalOwner' in from) narrowTo = { folder: null, personalOwner: from.personalOwner }
           else if (!placed && 'folder' in from) narrowTo = { folder: from.folder ?? null, personalOwner: null }

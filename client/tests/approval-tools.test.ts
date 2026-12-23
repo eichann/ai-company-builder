@@ -15,7 +15,7 @@ import { PLUGIN_OPERATION_PART_TYPE } from '../shared/plugin-operations'
 import type { PluginAiTools } from '../../shared/types/plugins'
 
 const TOKEN = 'acb_rec_co.' + 'b'.repeat(64)
-const APPROVAL_TYPE = { name: 'approval', label: '承認のお願い', version: 2, implements: ['request'], storage: 'server', fields: {}, links: {}, states: ['pending'], initial: 'pending', final: [], actions: {} }
+const APPROVAL_TYPE = { name: 'approval', label: '承認のお願い', version: 2, implements: ['work'], storage: 'server', fields: {}, links: {}, states: ['pending'], initial: 'pending', final: [], actions: {} }
 const PLUGINS: PluginAiTools = {
   plugins: [{
     id: 'hubspot', label: 'HubSpot', operations: [

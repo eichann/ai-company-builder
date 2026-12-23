@@ -7,6 +7,7 @@
 // cannot be reached the folders are still listed from the local trees (every
 // clone has all trees; reading them downloads nothing), without sizes.
 
+import { logError } from '../app-log'
 import type { SimpleGit } from 'simple-git'
 
 export interface FolderNode {
@@ -75,7 +76,7 @@ export async function folderSizesView(git: SimpleGit, fetchSizes: FetchFolderSiz
     try {
       return { ...(await fetchSizes(folder, measure)), offline: false }
     } catch (error) {
-      console.warn('[folder-sizes] server unavailable, listing local trees:', error instanceof Error ? error.message : error)
+      logError('folder-sizes', 'server unavailable, listing local trees', error)
     }
   }
   return {

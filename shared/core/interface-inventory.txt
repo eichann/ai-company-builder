@@ -1,37 +1,34 @@
 *	code	client/shared/link-drop.ts	linkTakes	# a record dropped on a link fits an interface link when its type claims the link's interface
 *	code	client/src/features/plugins/model.ts	peekItems	# a plugin tab's peek lists the member's items whose type claims the interface its ui.peek names
-*	code	server/src/cli/interface-usage.ts	interfaceUsageReport	# lists installed peeks under the interface they name, written old or new (canonicalInterface)
-*	code	server/src/cli/interface-usage.ts	readProposal	# a proposal keyed by the canonical name (an old name read as its new one); one interface written twice refused
-*	code	server/src/services/minutes.ts	typesImplementing	# the types in force claiming bundle / counterpart: the まとまり kinds a meeting may be filed under
+*	code	server/src/services/minutes.ts	typesImplementing	# the types in force claiming bundle / actor: the まとまり kinds a meeting may be filed under
 *	code	server/src/services/record-engine/act.ts	prepare	# an action's record links: a target fits an interface link when its type claims the interface
 *	code	server/src/services/record-engine/bundle-place.ts	followLinkRefusal	# a parent link's refusal names the interface by its label (interfaceDef)
 *	code	server/src/services/record-engine/bundle-place.ts	parentFits	# a place_follows parent fits its link when its type claims the link's interface
 *	code	server/src/services/record-engine/links.ts	interfaceLinkMisses	# a create's interface link takes only live, readable records whose type claims the interface (else BAD_LINK)
 *	code	server/src/services/record-engine/links.ts	interfaceLinkRefusal	# an interface link's BAD_LINK refusal names the interface by its label (interfaceDef)
+*	code	server/src/services/record-engine/migration-writer.ts	linkRows	# a migrated record's interface link takes only live records whose type claims the interface (else bad-link)
 *	code	server/src/services/record-engine/record-links.ts	recordLink	# linking a record later: the target fits an interface link when its type claims the interface
-*	code	server/src/services/records.ts	query	# POST /records/query { implements }: the types claiming the asked interface
-*	code	shared/core/interface-usage.ts	has	# a proposal keeps an interface when it has the canonical name
-*	code	shared/core/interface-usage.ts	interfaceImpact	# each claim checked against the proposal (interfaceProblems), names made canonical
-*	code	shared/core/interface-usage.ts	interfaceInventoryLines	# code places listed under the interface's canonical name
-*	code	shared/core/interface-usage.ts	interfaceUsage	# every interface listed, claims and links grouped under the canonical name
-*	code	shared/core/interface-usage.ts	interfaceWho	# a who-entry's interface named canonically
+*	code	server/src/services/records.ts	runQuery	# POST /records/query { implements } (and a count or sum through queryAll): the types claiming the asked interface
+*	code	shared/core/interface-usage.ts	interfaceImpact	# each claim checked against the proposal (interfaceProblems), names as written
+*	code	shared/core/interface-usage.ts	interfaceUsage	# every interface listed, claims and links grouped under their name
 *	code	shared/core/plugin-flow-declaration.ts	parseUi	# a plugin's ui.peek.implements must be an interface (isInterfaceName; the message lists interfaceNames)
+*	code	shared/core/record-query.ts	parseRecordQuery	# a query's implements naming a retired interface is refused with the new name (interfaceNameProblem)
 *	code	shared/core/record-types.ts	compareTypeDefinitions	# a new version that stops claiming an interface is a breaking change
-*	code	shared/core/record-types.ts	implementsInterface	# the accessor: a claim matches under its canonical name (old names read as new)
-*	code	shared/core/record-types.ts	interfaceDef	# the accessor: an interface's promise under its canonical name
+*	code	shared/core/record-types.ts	interfaceDef	# the accessor: an interface's promise by its name
+*	code	shared/core/record-types.ts	interfaceNameProblem	# the parser's refusal: a retired name (RETIRED_INTERFACE_NAMES) is answered with the name to write instead, anything else with the list
 *	code	shared/core/record-types.ts	interfaceProblems	# a definition keeps an interface's promise (fields, options, final states); against a proposal for interfaceImpact
-*	code	shared/core/record-types.ts	isInterfaceName	# the accessor: a name (or an old name) is an interface
-*	code	shared/core/record-types.ts	linkPersonOk	# `who: link:<interface link>.<field>` is valid only when the interface promises that person field
-*	code	shared/core/record-types.ts	misnamedFieldHint	# a field kept under the interface's old name written with its new one (actor_kind for counterpart_kind) is pointed out
-*	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: implements and links' interface must be interfaces, each claim keeps its promise; hand_to only on a request
+*	code	shared/core/record-types.ts	linkPersonKnown	# `who: link:<interface link>.<field>` is valid only when the interface promises that person field
+*	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: implements and links' interface must be interfaces, each claim keeps its promise; hand_to only on a work
 actor	code	client/shared/record-drop.ts	droppedRecordSummary	# a dropped record's summary lists its linked counterparts
 actor	code	client/shared/thing-words.ts	thingKindOf	# a counterpart record is called 相手 in the app's words
 actor	code	server/src/services/identities.ts	actorTypes	# 名寄せ: the types whose records are matched by email / domain (identity groups), and which of them carry the mark 「自動でまとめる」
-actor	code	server/src/services/outbound-mail.ts	counterpartLink	# a mail draft's 相手: the first live, readable linked record whose type claims counterpart
-actor	code	server/src/services/plugin-operation-similar.ts	counterpartsOf	# similar records of a plugin operation are searched through linked counterparts
+actor	code	server/src/services/mail/outbound-mail.ts	counterpartLink	# a mail draft's 相手: the first live, readable linked record whose type claims counterpart
+actor	code	server/src/services/mail/reply-context.ts	isCounterpart	# 返事の下調べ: the counterpart of a reply is a record the 連絡 links whose type claims actor (any link name)
+actor	code	server/src/services/plugins/plugin-operation-similar.ts	counterpartsOf	# similar records of a plugin operation are searched through linked counterparts
 actor	code	server/src/services/record-find.ts	hubOf	# a counterpart hub in 探す counts the bundles it is linked to
 actor	code	server/src/services/record-find.ts	isHubType	# a counterpart is a hub in 探す
 actor	code	server/src/services/record-find.ts	sameActor	# a counterpart hub in 探す goes on from the other readable counterpart records of its identity
+actor	code	server/src/services/records.ts	liveActors	# POST /records/query { actor }: the start and its 名寄せ must be live, readable records of a type claiming actor
 actor	code	shared/core/record-types.ts	autoMatchesIdentity	# whether a counterpart type's records are matched automatically (auto_match, else yes for the old spelling)
 actor	code	shared/core/record-types.ts	validateTypeDefinition	# the parser: auto_match only on a type claiming counterpart
 actor	field	counterpart_kind	choice
@@ -65,15 +62,19 @@ bundle	code	client/src/app/AppShell.tsx	recordCard	# a bundle card opened is rem
 bundle	code	client/src/features/search/model.ts	paletteItems	# a palette hit of a bundle is remembered as a bundle (recent looks)
 bundle	code	server/src/services/approvals.ts	recordDecision	# the approval's decision links the bundle when the approved record is one
 bundle	code	server/src/services/approvals.ts	request	# an approval request is linked to its record under bundle when that record is one
+bundle	code	server/src/services/approvals.ts	requestAction	# an OK request is linked to its record under bundle when that record is one
 bundle	code	server/src/services/approvals.ts	sameAs	# 「同じものがある」 links the existing record under bundle when it is one
 bundle	code	server/src/services/bundle-kinds.ts	businessBundles	# a department's 束ねる種類: an enabled business plugin's type claiming bundle
 bundle	code	server/src/services/decisions.ts	fits	# a decision's bundle link takes any record whose type claims bundle
 bundle	code	server/src/services/decisions.ts	record	# a decision's bad bundle link is refused naming the bundle interface's label
 bundle	code	server/src/services/insights.ts	bundleTypesOf	# 気づき's bundle_stalled reads the open records of every type claiming bundle whose owner is the member
 bundle	code	server/src/services/insights.ts	recordsFor	# 気づき marks each record of a type claiming bundle for the rules (InsightRecord.bundle)
-bundle	code	server/src/services/outbound-mail.ts	readable	# a mail draft's source of kind bundle must be a record whose type claims bundle
-bundle	code	server/src/services/plugin-roles.ts	bundleOf	# a record's まとまり for business roles: itself when it claims bundle, else its bundle link
-bundle	code	server/src/services/plugin-roles.ts	setBundleOverride	# a role override is set only on a readable record of the plugin whose type claims bundle
+bundle	code	server/src/services/mail/outbound-mail.ts	readable	# a mail draft's source of kind bundle must be a record whose type claims bundle
+bundle	code	server/src/services/mail/reply-context.ts	gather	# 返事の下調べ: the counterpart's まとまり are the records of types claiming bundle that link it
+bundle	code	server/src/services/mail/reply-context.ts	isBundle	# 返事の下調べ: the まとまり a 連絡 is filed under is a record it links whose type claims bundle
+bundle	code	server/src/services/operations/records-tools.ts	onRecord	# a role is held for a まとまり (its own override): approvals.status names its holders
+bundle	code	server/src/services/plugins/plugin-roles.ts	bundleOf	# a record's まとまり for business roles: itself when it claims bundle, else its bundle link
+bundle	code	server/src/services/plugins/plugin-roles.ts	setBundleOverride	# a role override is set only on a readable record of the plugin whose type claims bundle
 bundle	code	server/src/services/record-engine/act.ts	prepare	# an action setting a bundle's owner: the new 責任者 must read it (OWNER_CANNOT_READ)
 bundle	code	server/src/services/record-engine/create.ts	aiPlacement	# the AI's new まとまり without a place goes to the member's department
 bundle	code	server/src/services/record-engine/create.ts	create	# a new bundle gets the creator as owner when none is named; a named owner must read it

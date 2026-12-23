@@ -25,6 +25,7 @@ import type { RoleConnector } from '../ports/connector-roles'
 import type { SlackChangeRow, SlackDataSource } from '../ports/slack'
 import { requireFullAccess, type Member } from './access'
 import { slackAppSealContext, type BrokerVault } from './broker-vault'
+import { secretNotYetSealed, type OpenedSecret } from '../ports/opened-secret'
 import type { MemberOAuth } from './member-oauth'
 import { slackEscape } from './slack-chat'
 import { ok, refuse, type Outcome } from './outcome'
@@ -229,9 +230,10 @@ export function createSlackConnector(deps: SlackConnectorDeps) {
         return refuse('unavailable', 'サーバーに鍵の金庫が用意されていないため、登録できません。運用担当者に確かめてください。', { code: 'BROKER_OFF' })
       }
       let botUserId = before?.botUserId ?? null
-      let botToken: string | null = null
+      let botToken: OpenedSecret | null = null
       if (given('botToken')) {
-        botToken = (body.botToken as string).trim()
+        // A token the admin is registering: checked at Slack, then sealed.
+        botToken = secretNotYetSealed((body.botToken as string).trim())
         const bot = await slack.identify(botToken)
         if (!bot || bot.teamId !== teamId) {
           return refuse('bad-request', 'このボットのトークンは、このワークスペースで使えませんでした。保存していません。', { code: 'BOT_TOKEN_REJECTED' })

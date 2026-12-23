@@ -47,6 +47,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { ServiceRecordWriter } from './record-engine'
 import { companyNow } from './notifications'
 import { currentTypes } from './record-index'
+import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
 
 /** Per company and run: tasks moved at most, records looked at per notice kind at most. */
 export const CLOCK_LIMITS = Object.freeze({ moves: 50, notices: 500 })
@@ -78,6 +79,12 @@ export interface ServerClockDeps {
   securitySweep?: (companyId: string) => Promise<number>
   /** Google Drive's retention (google-drive.md): expired overwrite contents and old reads removed. Runs whether records are on or not. */
   driveSweep?: (companyId: string) => void
+  /**
+   * The company spreadsheets' copies (services/sheet-copies.ts `sweep`): rows of records that went away or no longer go
+   * to every member are emptied. Started, not awaited (its outside calls never hold the clock up); runs whether records
+   * are on or not.
+   */
+  sheetSweep?: (companyId: string) => void
   /** Sends a stopped process left `sending` → `unknown` (outbound-mail.md "A send left half-done"): the number settled. */
   interruptedSends?: (companyId: string) => number
   /**
@@ -85,6 +92,11 @@ export interface ServerClockDeps {
    * outside. Run for every company first, records on or off. The number made or expired.
    */
   makeOccurrences?: (companyId: string) => number
+  /**
+   * Cloud jobs (クラウド実行 Level 1): after the company's occurrences, reserve the ones its members' own cloud runners take
+   * now and ask the starts without waiting for them — fast, nothing awaited. The number reserved.
+   */
+  dispatchCloud?: (companyId: string) => number
   /** Holding tickets past their expiry (private-folders.md "Access removed: holding tickets"): the number expired. Every company. */
   expireHoldingTickets?: (companyId: string) => number
   /** 「ブラウザ操作」 recordings past their 30 days (agent-browser.md "Recording"): the number deleted. Every company. */
@@ -103,7 +115,7 @@ export interface ServerClockDeps {
   startJobRunner?: () => void
   /** Let the event loop serve requests between companies. */
   yieldNow: () => Promise<void>
-  log?: (message: string) => void
+  log?: LogLine
   limits?: { moves: number; notices: number }
 }
 
@@ -120,6 +132,8 @@ export interface ClockRun {
   alerts: number
   /** Scheduled jobs' occurrences made or expired. */
   occurrences: number
+  /** Cloud jobs' occurrences handed to their members' own runners (deliveries reserved). */
+  cloudReserved: number
   /** Sends left `sending` by a stopped process, made `unknown`. */
   interrupted: number
   /** Holding tickets past their expiry, closed. */
@@ -134,7 +148,7 @@ export interface ClockRun {
 
 export function createServerClock(deps: ServerClockDeps) {
   const limits = deps.limits ?? CLOCK_LIMITS
-  const log = deps.log ?? ((message: string) => console.log(message))
+  const log = deps.log ?? logInfo
   let running = false
   let jobsRunning = false
 
@@ -190,6 +204,7 @@ export function createServerClock(deps: ServerClockDeps) {
     if (deps.routeOutsideEvents) await deps.routeOutsideEvents(companyId)
     if (deps.securitySweep) run.alerts += await deps.securitySweep(companyId)
     deps.driveSweep?.(companyId)
+    deps.sheetSweep?.(companyId)
     const handle = deps.companyData.forCompany(companyId)
     if (!handle.records.settings().enabled) return
     if (deps.interruptedSends) run.interrupted += deps.interruptedSends(companyId)
@@ -212,9 +227,10 @@ export function createServerClock(deps: ServerClockDeps) {
         for (const companyId of deps.companyIds()) {
           try {
             run.occurrences += deps.makeOccurrences(companyId)
+            if (deps.dispatchCloud) run.cloudReserved += deps.dispatchCloud(companyId)
           } catch (error) {
             run.failedCompanies++
-            log(`[server-clock] company ${companyId} jobs failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+            log('server-clock', 'company jobs failed', { company: logId(companyId), error: logErrorName(error) })
           }
           await deps.yieldNow()
         }
@@ -232,7 +248,7 @@ export function createServerClock(deps: ServerClockDeps) {
      * jobs' part (`ran: false`).
      */
     async runOnce(): Promise<ClockRun> {
-      const run: ClockRun = { ran: false, moved: 0, notices: 0, expired: 0, mailRead: 0, meetingsFound: 0, alerts: 0, occurrences: 0, interrupted: 0, ticketsExpired: 0, holdingSwept: 0, recordingsDeleted: 0, draftsDeleted: 0, failedCompanies: 0 }
+      const run: ClockRun = { ran: false, moved: 0, notices: 0, expired: 0, mailRead: 0, meetingsFound: 0, alerts: 0, occurrences: 0, cloudReserved: 0, interrupted: 0, ticketsExpired: 0, holdingSwept: 0, recordingsDeleted: 0, draftsDeleted: 0, failedCompanies: 0 }
       // Scheduled jobs first, with their own guard: a pass whose slow work (mail, calendar) still hangs
       // never keeps a later run from making occurrences or starting the runner.
       await jobsPass(run)
@@ -246,7 +262,7 @@ export function createServerClock(deps: ServerClockDeps) {
           } catch (error) {
             // One company's failure never stops the others (no content in the log).
             run.failedCompanies++
-            log(`[server-clock] company ${companyId} failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+            log('server-clock', 'company failed', { company: logId(companyId), error: logErrorName(error) })
           }
           await deps.yieldNow()
         }
@@ -257,7 +273,7 @@ export function createServerClock(deps: ServerClockDeps) {
               if (deps.companyData.forCompany(companyId).records.settings().enabled) run.meetingsFound += await deps.pollMeetings(companyId, deps.yieldNow)
             } catch (error) {
               run.failedCompanies++
-              log(`[server-clock] company ${companyId} meetings failed: ${error instanceof Error ? error.name : 'unknown error'}`)
+              log('server-clock', 'company meetings failed', { company: logId(companyId), error: logErrorName(error) })
             }
             await deps.yieldNow()
           }
@@ -266,7 +282,12 @@ export function createServerClock(deps: ServerClockDeps) {
         running = false
       }
       if (run.moved + run.notices + run.expired + run.mailRead + run.meetingsFound + run.alerts + run.occurrences + run.interrupted + run.ticketsExpired + run.holdingSwept + run.recordingsDeleted + run.draftsDeleted + run.failedCompanies > 0) {
-        log(`[server-clock] moved ${run.moved}, notices ${run.notices}, expired ${run.expired}, mail read ${run.mailRead}, meetings ${run.meetingsFound}, alerts ${run.alerts}, occurrences ${run.occurrences}${run.interrupted ? `, interrupted sends ${run.interrupted}` : ''}${run.ticketsExpired ? `, holding tickets expired ${run.ticketsExpired}` : ''}${run.holdingSwept ? `, holding items expired or removed ${run.holdingSwept}` : ''}${run.recordingsDeleted ? `, browser recordings deleted ${run.recordingsDeleted}` : ''}${run.draftsDeleted ? `, Skill drafts deleted ${run.draftsDeleted}` : ''}${run.failedCompanies ? `, ${run.failedCompanies} company(ies) failed` : ''}`)
+        log('server-clock', 'ran', {
+          moved: run.moved, notices: run.notices, expired: run.expired, mailRead: run.mailRead, meetings: run.meetingsFound, alerts: run.alerts,
+          occurrences: run.occurrences, interruptedSends: run.interrupted || null, holdingTicketsExpired: run.ticketsExpired || null,
+          holdingItemsSwept: run.holdingSwept || null, browserRecordingsDeleted: run.recordingsDeleted || null,
+          skillDraftsDeleted: run.draftsDeleted || null, failedCompanies: run.failedCompanies || null,
+        })
       }
       return run
     },

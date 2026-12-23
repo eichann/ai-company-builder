@@ -61,7 +61,7 @@ steps:
 ui:
   bridge: 1
   tab: { label: 案件, icon: Briefcase, entry: ui/index.html }
-  peek: { implements: request, state_group: mine }
+  peek: { implements: work, state_group: mine }
   record_sections:
     - { type: deal, label: 提案の材料, entry: ui/deal.html }
 

@@ -24,9 +24,9 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import {
-  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb,
+  acbToExternal, approverFor, checkMappingAgainstProperties, closingMoveFields, combineUse, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen,
   mappingPlaceProblems, newMappingProblems, parsePluginManifest, parsePluginMapping, pluginAvailableTo, typeNameLayerProblem, validatePluginPackage,
-  type PluginMapping, type PluginPackage,
+  type AcbValue, type PluginMapping, type PluginPackage,
 } from '../../../shared/core/plugins'
 
 const FIXTURES = join(__dirname, '../fixtures/plugins')
@@ -192,10 +192,19 @@ describe('operations that reach people outside the company are never automatic',
 
 describe('types (§8-2, §8-3)', () => {
   it('a type name does not carry its layer or the plugin name', () => {
-    for (const bad of ['pack_deal', 'core_deal', 'company_deal', 'deal_custom', 'industry_deal', 'sample_crm_deal', 'crm_deal']) {
+    for (const bad of ['pack_deal', 'core_deal', 'company_deal', 'deal_custom', 'industry_deal', 'sample_crm_deal', 'sample_crm']) {
       expect(typeNameLayerProblem(bad, 'sample-crm'), bad).not.toBeNull()
     }
+    // The plugin's whole id is what is refused: `crm_deal` in a plugin called `crm` stays refused.
+    expect(typeNameLayerProblem('crm_deal', 'crm')).not.toBeNull()
     for (const ok of ['deal', 'company', 'sales_deal', 'customer']) expect(typeNameLayerProblem(ok, 'sample-crm'), ok).toBeNull()
+  })
+
+  it('one word in common with the plugin id is fine; only the whole id in the name is refused (owner decision 2026-12-22)', () => {
+    expect(typeNameLayerProblem('supply_request', 'equip-request')).toBeNull()
+    expect(typeNameLayerProblem('crm_deal', 'sample-crm')).toBeNull()
+    expect(typeNameLayerProblem('request_equip', 'equip-request')).toBeNull()
+    expect(typeNameLayerProblem('equip_request_line', 'equip-request')).not.toBeNull()
     expect(manifestErrors(SALES.manifest.replace('types: [deal, customer]', 'types: [pack_deal]')).join()).toContain('置き場所')
   })
 
@@ -418,11 +427,101 @@ describe('translating values', () => {
     expect(acbToExternal(p, p.mapping, 'deal', { amount: '100' }).ok).toBe(false)
   })
 
+  it('お金の欄は円の整数だけを外へ書く：端数の金額は何も送らずに断る（#1268）', () => {
+    const typeName = p.manifest.objects.deal.recordType
+    const deal = p.types[typeName]
+    const money = { ...p, types: { ...p.types, [typeName]: { ...deal, fields: { ...deal.fields, amount: { ...deal.fields.amount, money: true as const } } } } }
+    expect(acbToExternal(money, p.mapping, 'deal', { amount: 1000.5 }).ok).toBe(false)
+    expect(acbToExternal(money, p.mapping, 'deal', { next_step: 'x', amount: 1000.5 }).ok).toBe(false)
+    expect(acbToExternal(money, p.mapping, 'deal', { amount: 1000 })).toEqual({ ok: true, properties: { amount: '1000' } })
+    expect(acbToExternal(p, p.mapping, 'deal', { amount: 1000.5 }).ok, 'a number field without the money mark keeps any number').toBe(true)
+    // A request kept from before this check is read again with it at approval (plugin-operation-approvals.ts).
+    const kept = [{ field: 'amount', after: 3000.5 }, { field: 'next_step', after: 'x' }]
+    expect(moneyNotWholeYen(money.types[typeName], p.mapping.objects.deal.fields, kept)).toEqual(['amount'])
+    expect(moneyNotWholeYen(money.types[typeName], p.mapping.objects.deal.fields, [{ field: 'amount', after: 3000 }, { field: 'amount', after: null }])).toEqual([])
+    expect(moneyNotWholeYen(p.types[typeName], p.mapping.objects.deal.fields, kept)).toEqual([])
+  })
+
+  it('外の仕組みの空白だけの金額は 0 円と読まない', () => {
+    const r = externalToAcb(p, p.mapping, 'deal', { amount: '   ' })
+    expect(r.values.amount).toBeUndefined()
+    expect(r.problems.join()).toContain('amount')
+  })
+
   it('an outside value the mapping does not know is left out and reported without the value', () => {
     const r = externalToAcb(p, p.mapping, 'deal', { kakudo: 'secret-tier-xyz', owner_id: '999' })
     expect(r.values).toEqual({})
     expect(r.problems).toHaveLength(2)
     expect(r.problems.join()).not.toContain('secret-tier-xyz')
+  })
+})
+
+describe('対応表を通しても、端数のある金額は外へ送れない', () => {
+  // The hole #1323 left: the money field reads the outside amount (write: false) and a text field writes the same
+  // outside property. Money-ness is the mapping's (the field that reads the property is `money: true`), not a name.
+  const p = crm()
+  const typeName = p.manifest.objects.deal.recordType
+  const deal = p.types[typeName]
+  const money = { ...p, types: { ...p.types, [typeName]: { ...deal, fields: { ...deal.fields, amount: { ...deal.fields.amount, money: true as const } } } } }
+  const SHARED = 'deal:\n  visible_to_folder: null\n  fields:\n    amount: { from: amount, write: false }\n    next_step: { from: amount, write: true }\n'
+  /** A mapping in force from before this check (saved before it existed): built by hand, as parse now refuses it. */
+  const inForce: PluginMapping = {
+    ...p.mapping,
+    objects: { deal: { ...p.mapping.objects.deal, fields: { ...p.mapping.objects.deal.fields, amount: { from: 'amount', write: false, values: null, people: null }, next_step: { from: 'amount', write: true, values: null, people: null } } } },
+  }
+
+  it('外のお金の項目へ書く値は、どの欄からでも円の整数だけ（何も送らずに断る）', () => {
+    for (const v of ['1000.5', '100000', 1000.5] as AcbValue[]) {
+      const r = acbToExternal(money, inForce, 'deal', { next_step: v })
+      expect(r.ok ? [] : r.errors.join(), String(v)).toContain('円の整数')
+    }
+    expect(acbToExternal(money, inForce, 'deal', { next_step: null })).toEqual({ ok: true, properties: { amount: '' } })
+    // Without the money mark on the field that reads it, the property is not money: text goes out as before.
+    expect(acbToExternal(p, inForce, 'deal', { next_step: '1000.5' }).ok).toBe(true)
+  })
+
+  it('承認の時にもう一度確かめる：外のお金の項目へ書く変更は、欄がお金でなくても端数なら送らない', () => {
+    const fields = inForce.objects.deal.fields
+    expect(moneyNotWholeYen(money.types[typeName], fields, [{ field: 'next_step', property: 'amount', after: '1000.5' }])).toEqual(['next_step'])
+    expect(moneyNotWholeYen(money.types[typeName], fields, [{ field: 'next_step', property: 'amount', after: 1000 }])).toEqual([])
+    expect(moneyNotWholeYen(p.types[typeName], fields, [{ field: 'next_step', property: 'amount', after: '1000.5' }])).toEqual([])
+    // Judged by the property the request writes, not by how the mapping reads that field now.
+    expect(moneyNotWholeYen(money.types[typeName], p.mapping.objects.deal.fields, [{ field: 'next_step', property: 'amount', after: '1000.5' }])).toEqual(['next_step'])
+  })
+
+  it('お金でない欄から外のお金の項目へ書き戻す対応表は、保存・確かめる時に断る', () => {
+    const r = parsePluginMapping(SHARED, money)
+    expect(r.ok ? [] : r.errors.join()).toContain('「deal」の欄「next_step」')
+    expect(r.ok ? [] : r.errors.join()).toContain('お金の欄「amount」')
+    // Whatever `write` says: a new record's title is sent from its field even with write: false (codex round 1).
+    for (const line of ['next_step: { from: amount, write: false }', 'title: { from: amount, write: false }']) {
+      const r2 = parsePluginMapping(SHARED.replace('next_step: { from: amount, write: true }', line), money)
+      expect(r2.ok ? [] : r2.errors.join(), line).toContain('お金の欄「amount」')
+    }
+    // Not money on the type: the pairing is the company's choice, as before.
+    expect(parsePluginMapping(SHARED, p).ok).toBe(true)
+  })
+
+  it('外へ送る直前に、送る値そのものを確かめる：お金の項目は円の整数の文字か空だけ（件名・対応の印・取り消しも）', () => {
+    const notYen = (written: Record<string, string>) => moneyPropertiesNotWholeYen(money, p.mapping, 'deal', written)
+    expect(notYen({ amount: '1000.5', dealname: 'x' })).toEqual(['amount'])
+    for (const v of ['１０００', '1,000', '1000円', ' 1000', 'op_123', '1e3', '99999999999999999']) expect(notYen({ amount: v }), v).toEqual(['amount'])
+    for (const v of ['1000', '-500', '0', '']) expect(notYen({ amount: v }), v).toEqual([])
+    // Not money on the type: anything goes out as before.
+    expect(moneyPropertiesNotWholeYen(p, p.mapping, 'deal', { amount: '1000.5' })).toEqual([])
+  })
+
+  it('プラグインの包みを確かめる時（棚に置く・入れる）にも、同じ対応表を断る', () => {
+    const files = {
+      ...CRM_SALES,
+      types: { ...CRM_SALES.types, deal: CRM_SALES.types.deal.replace('amount:     { label: 金額, kind: number, source: server }', 'amount:     { label: 金額, kind: number, source: server, money: true }') },
+      mapping: CRM_SALES.mapping.replace('next_step:  { from: next_step, write: true }', 'next_step:  { from: amount, write: true }').replace('amount:     { from: amount, write: true }', 'amount:     { from: amount, write: false }'),
+    }
+    expect(files.types.deal).toContain('money: true')
+    expect(files.mapping).toContain('next_step:  { from: amount, write: true }')
+    const r = validatePluginPackage(files)
+    expect(r.ok ? [] : r.errors.join()).toContain('お金の欄「amount」')
+    expect(validatePluginPackage({ ...files, mapping: CRM_SALES.mapping }).ok).toBe(true)
   })
 })
 

@@ -186,6 +186,22 @@ describe('what a record token can reach', () => {
     expect((db.prepare("SELECT revoked_at FROM record_ai_tokens WHERE id = 'rt-run-tok'").get() as { revoked_at: string | null }).revoked_at).toBeNull()
   })
 
+  it('社員1人の AI のすべてを止めると、その人の相談のトークンは断られ、ほかの人と種類だけの停止は今までどおり（F3）', async () => {
+    const bobs = await tokenFor('u-bob', 'read')
+    const owners = await tokenFor('u-owner', 'read')
+    const stop = (id: string, user: string, tool: string | null) => db.prepare("INSERT INTO agent_stops (id, company_id, user_id, tool, reason, stopped_at, stopped_by) VALUES (?, ?, ?, ?, '', ?, 'u-owner')").run(id, CO, user, tool, ts())
+    const release = (id: string) => db.prepare("UPDATE agent_stops SET released_at = ?, released_by = 'u-owner' WHERE id = ?").run(ts(), id)
+    stop('rt-bob', 'u-bob', null)
+    try {
+      expect(await ai(bobs.token, 'GET', '/my-turn')).toMatchObject({ status: 403, body: { code: 'ACB_STOPPED', error: '管理者が AI の動きを止めています。再開されるまで使えません。' } })
+      expect((await ai(owners.token, 'GET', '/my-turn')).status).toBe(200)
+    } finally { release('rt-bob') }
+    expect((await ai(bobs.token, 'GET', '/my-turn')).status).toBe(200)
+    // A kind stop does not refuse the token: the record tools are ACB's own, stopped only with the whole AI.
+    stop('rt-bob-web', 'u-bob', 'web')
+    try { expect((await ai(bobs.token, 'GET', '/my-turn')).status).toBe(200) } finally { release('rt-bob-web') }
+  })
+
   it('not after it is revoked, not for someone who left, not while the AI is stopped, never with a session', async () => {
     const a = await tokenFor('u-bob', 'read')
     expect((await session('u-bob', 'DELETE', `/me/record-tokens/${a.tokenId}`)).status).toBe(200)

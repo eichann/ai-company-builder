@@ -1,6 +1,6 @@
 /**
  * Shapes this build does not know (jobs.md "Shapes this build does not know", stage 4-0 of event-triggered jobs;
- * owner memo 「出来事で動く定期の仕事」 §3-11, §10-7, §11). Event-triggered jobs (4a) store `schema: 2`, which this build knows; the tests stand in a later `schema: 6` for what a newer build may store (since stage 4b-1 this build knows schema 3, schema 4 — a member's proposal — since PR A of member proposals, and schema 5 — the set watch — since 4b-4 PR1). A stored
+ * owner memo 「出来事で動く自動の仕事」 §3-11, §10-7, §11). Event-triggered jobs (4a) store `schema: 2`, which this build knows; the tests stand in a later `schema: 8` for what a newer build may store (since stage 4b-1 this build knows schema 3, schema 4 — a member's proposal — since PR A of member proposals, schema 5 — the set watch — since 4b-4 PR1, and schema 6 — a cloud job — since クラウド実行 Level 1, schema 7 — a plugin step started by `when:` — since its first PR). A stored
  * version this build cannot read (fail closed), or an admin tab or an app from before that stays open: none of them may run,
  * retry, claim, approve, accept or edit what it does not understand, and none may crash on it.
  *
@@ -45,6 +45,9 @@ import { randomIds } from '../../src/adapters/system'
 import { hashCanonical } from '../../src/lib/content-hash'
 import { canonicalJson } from '../../../shared/core/fixed-content'
 import { isEventOccurrenceSlot, JOB_PC_STEP, jobConsentCanonical, parseJobOccurrenceKinds, parseJobSchemasHeader, storedJobDefinition, type JobDefinition } from '../../../shared/core/jobs'
+import { triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
+import { collectLines } from '../helpers/log-output'
+import { insertRun } from '../helpers/run-move'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -88,8 +91,8 @@ function pcJob(item: string): Json {
     grant: { tools: ['records'], creates: ['task'], routes: ['GET /minutes/:recordId/text'], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: { minutes: 30, runsPerDay: 1 } },
   }
 }
-/** The same job in the shape a build after this one would store (`schema: 6`, a trigger of its own): a shape this server does not know. */
-const asSchema2 = (d: Json): Json => ({ ...d, schema: 6, trigger: { kind: 'future', when: 'something' } })
+/** The same job in the shape a build after this one would store (`schema: 8`, a trigger of its own): a shape this server does not know. */
+const asSchema2 = (d: Json): Json => ({ ...d, schema: 8, trigger: { kind: 'future', when: 'something' } })
 
 /** Made, approved, accepted (schema 1). */
 async function approvedJob(definition: Json): Promise<string> {
@@ -104,7 +107,7 @@ async function approvedJob(definition: Json): Promise<string> {
 }
 
 /**
- * Version 2 of the job written as a later build would (schema 6), approved and accepted, the job active: what a
+ * Version 2 of the job written as a later build would (schema 8), approved and accepted, the job active: what a
  * server rolled back to this build finds in its database.
  */
 function storeSchema2(job: string, definition: Json, opts: { approve?: boolean } = {}) {
@@ -113,7 +116,7 @@ function storeSchema2(job: string, definition: Json, opts: { approve?: boolean }
   const at = new Date().toISOString()
   const approve = opts.approve !== false
   db.prepare(`INSERT INTO ai_job_versions (company_id, job_id, version, schema, definition, fingerprint, consent_fingerprint, acting_user_id, created_by, created_at,
-      approved_by, approved_at, accepted_by, accepted_at) VALUES (?, ?, 2, 6, ?, ?, ?, 'js-alice', 'js-owner', ?, ?, ?, ?, ?)`)
+      approved_by, approved_at, accepted_by, accepted_at) VALUES (?, ?, 2, 8, ?, ?, ?, 'js-alice', 'js-owner', ?, ?, ?, ?, ?)`)
     .run(CO, job, text, hashCanonical(text), consent, new Date(Date.now() - 3 * 24 * 60 * MINUTE).toISOString(),
       approve ? 'js-owner' : null, approve ? new Date(Date.now() - 3 * 24 * 60 * MINUTE).toISOString() : null, approve ? 'js-alice' : null, approve ? at : null)
   if (approve) {
@@ -147,7 +150,7 @@ function publishSkill(): string {
 function occurrences(logged: string[] = []) {
   return createJobOccurrences({
     companyData, transactions: sqliteTransactions(db), clock, ids: randomIds, timeZoneOf: () => 'Asia/Tokyo', holidaysOf: () => [], roleOf,
-    jobs: services.jobs, writer: { check: () => null, create: () => { throw new Error('must not make a やること') } }, log: (line) => logged.push(line),
+    jobs: services.jobs, writer: { check: () => null, create: () => { throw new Error('must not make a やること') } }, log: collectLines(logged),
   })
 }
 
@@ -172,7 +175,7 @@ describe('a stored version of a shape this server does not know', () => {
   it('is read as nothing: the parser of stored versions knows schemas 1, 2 and 3 only, exactly as stored', () => {
     const d = serverJob()
     expect(storedJobDefinition({ schema: 1, definition: canonicalJson(d) })).toEqual(d)
-    expect(storedJobDefinition({ schema: 6, definition: canonicalJson(asSchema2(d)) })).toBeNull()
+    expect(storedJobDefinition({ schema: 8, definition: canonicalJson(asSchema2(d)) })).toBeNull()
     // The column and the text must agree; a text that is no definition is nothing too.
     expect(storedJobDefinition({ schema: 1, definition: canonicalJson(asSchema2(d)) })).toBeNull()
     expect(storedJobDefinition({ schema: 1, definition: 'not json' })).toBeNull()
@@ -222,14 +225,14 @@ describe('a stored version of a shape this server does not know', () => {
     storeSchema2(job, asSchema2(serverJob()), { approve: false })
     expect(await call('js-owner', 'POST', `/jobs/${job}/approve`, { version: 2 })).toMatchObject({ status: 409, body: { code: 'JOB_SCHEMA_UNKNOWN' } })
     // Nor written over, even by a screen that says it reads schema 4: this server cannot read what it would replace.
-    expect(await call('js-owner', 'PUT', `/jobs/${job}`, { definition: serverJob({ name: '上書き' }) }, { 'X-ACB-Job-Schemas': '1,2,3,4,5,6' })).toMatchObject({ status: 409, body: { code: 'JOB_SCHEMA_UNKNOWN' } })
+    expect(await call('js-owner', 'PUT', `/jobs/${job}`, { definition: serverJob({ name: '上書き' }) }, { 'X-ACB-Job-Schemas': '1,2,3,4,5,6,7,8' })).toMatchObject({ status: 409, body: { code: 'JOB_SCHEMA_UNKNOWN' } })
     expect(db.prepare('SELECT latest_version FROM ai_jobs WHERE company_id = ? AND id = ?').get(CO, job)).toEqual({ latest_version: 2 })
     storeSchema2Approved(job)
     expect(await call('js-alice', 'POST', `/me/jobs/${job}/accept`, { version: 2 })).toMatchObject({ status: 409, body: { code: 'JOB_SCHEMA_UNKNOWN' } })
     expect(await call('js-owner', 'POST', `/jobs/${job}/pause`)).toMatchObject({ status: 200 })
     expect(await call('js-owner', 'POST', `/jobs/${job}/resume`)).toMatchObject({ status: 409, body: { code: 'JOB_SCHEMA_UNKNOWN' } })
     // An admin announcing schema 4 still gets no definition: this server cannot vouch for a shape it does not know.
-    for (const headers of [{}, { 'X-ACB-Job-Schemas': '1,2,3,4,5,6' }]) {
+    for (const headers of [{}, { 'X-ACB-Job-Schemas': '1,2,3,4,5,6,7,8' }]) {
       const list = await call('js-owner', 'GET', '/jobs', undefined, headers)
       expect(list.status).toBe(200)
       const view = list.body.data.jobs.find((j: Json) => j.id === job)
@@ -259,10 +262,10 @@ function storeSchema2Approved(job: string) {
 }
 
 describe('a definition goes to a client only in a shape it announced', () => {
-  /** A server of a later build (it knows schema 6), with the same rules (a fixture: no schema 6 exists in this build). */
+  /** A server of a later build (it knows schema 8), with the same rules (a fixture: no schema 8 exists in this build). */
   const later = () => createJobService({
     companyData, memberships: sqliteMembershipRepository(db), transactions: sqliteTransactions(db), clock, ids: randomIds,
-    skillTree: async () => null, hasCompanyFolder: () => false, knownSchemas: [1, 2, 3, 4, 5, 6],
+    skillTree: async () => null, hasCompanyFolder: () => false, knownSchemas: [1, 2, 3, 4, 5, 6, 7, 8],
   })
 
   it('the header is read as schema 1 plus what it names; nothing readable means schema 1', () => {
@@ -277,32 +280,54 @@ describe('a definition goes to a client only in a shape it announced', () => {
     const s = later()
     const old = s.get(owner(), job)
     expect(old.ok && old.value.versions?.[0]).toMatchObject({ version: 2, definition: null, needsUpdate: true })
-    const newer = s.get(owner(), job, [1, 2, 3, 4, 5, 6])
-    expect(newer.ok && newer.value.versions?.[0]).toMatchObject({ version: 2, definition: { schema: 6 } })
+    const newer = s.get(owner(), job, [1, 2, 3, 4, 5, 6, 7, 8])
+    expect(newer.ok && newer.value.versions?.[0]).toMatchObject({ version: 2, definition: { schema: 8 } })
     expect(newer.ok && newer.value.versions?.[0].needsUpdate).toBeUndefined()
     expect(await s.approve(owner(), job, { version: 2 })).toMatchObject({ ok: false, body: { code: 'JOB_NEEDS_NEWER_SCREEN' } })
     expect(await s.update(owner(), job, { definition: serverJob({ name: '上書き' }) })).toMatchObject({ ok: false, body: { code: 'JOB_NEEDS_NEWER_SCREEN' } })
     expect(db.prepare('SELECT latest_version FROM ai_jobs WHERE company_id = ? AND id = ?').get(CO, job)).toEqual({ latest_version: 2 })
-    expect(await s.approve(owner(), job, { version: 2 }, [1, 2, 3, 4, 5, 6])).toMatchObject({ ok: true })
+    expect(await s.approve(owner(), job, { version: 2 }, [1, 2, 3, 4, 5, 6, 7, 8])).toMatchObject({ ok: true })
     // Approved now: its trigger is not handed to an older screen (it would read `trigger.at`), the acceptance not taken from one.
     const listed = s.list(owner())
     const view = listed.ok ? listed.value.jobs.find(j => j.id === job) : null
     expect(view).toMatchObject({ needsUpdate: true })
     expect(view?.trigger).toBeUndefined()
     expect(await s.accept(alice(), job, { version: 2 }, undefined, true)).toMatchObject({ ok: false, body: { code: 'JOB_NEEDS_NEWER_SCREEN' } })
-    expect(await s.accept(alice(), job, { version: 2 }, [1, 2, 3, 4, 5, 6], true)).toMatchObject({ ok: true })
+    expect(await s.accept(alice(), job, { version: 2 }, [1, 2, 3, 4, 5, 6, 7, 8], true)).toMatchObject({ ok: true })
   })
 
   it('schema 1 is answered exactly as stored, header or not (byte for byte as before)', async () => {
     const job = await approvedJob(serverJob())
     const stored = (db.prepare('SELECT definition FROM ai_job_versions WHERE company_id = ? AND job_id = ? AND version = 1').get(CO, job) as Json).definition
-    for (const headers of [{}, { 'X-ACB-Job-Schemas': '1' }, { 'X-ACB-Job-Schemas': '1,2,3,4,5,6' }]) {
+    for (const headers of [{}, { 'X-ACB-Job-Schemas': '1' }, { 'X-ACB-Job-Schemas': '1,2,3,4,5,6,7,8' }]) {
       const one = await call('js-owner', 'GET', `/jobs/${job}`, undefined, headers)
       expect(canonicalJson(one.body.data.versions[0].definition)).toBe(stored)
       expect(one.body.data.versions[0].needsUpdate).toBeUndefined()
       expect(one.body.data.needsUpdate).toBeUndefined()
       expect(one.body.data.trigger).toEqual(serverJob().trigger)
     }
+  })
+  it('a plugin step\'s time job (schema 7) is the server\'s to make: no screen creates or rewrites one, whatever it announces', async () => {
+    const made = triggeredStepJob({
+      pluginId: 'sample-flow', stepName: 'morning', procedure: { source: 'plugin', fingerprint: 'b'.repeat(64) }, actingUser: 'js-alice',
+      step: {
+        label: '朝の見直し', when: { kind: 'time', time: { every: 'day', at: '08:00', businessDaysOnly: true } }, missed: { policy: 'latest_only', expiresAfterMinutes: 120 },
+        start: 'ai_turn', procedure: { default: 'steps/x.md', overridable: false }, tools: ['records'], connectorRoles: [], actions: [], creates: ['task'],
+      },
+    })
+    if (!made.ok) throw new Error(made.problems.join())
+    const all = { 'X-ACB-Job-Schemas': '1,2,3,4,5,6,7' }
+    expect(await call('js-owner', 'POST', '/jobs', { definition: made.definition }, all)).toMatchObject({ status: 409, body: { code: 'JOB_STEP_SERVER_ONLY' } })
+    const job = await approvedJob(serverJob())
+    expect(await call('js-owner', 'PUT', `/jobs/${job}`, { definition: made.definition }, all)).toMatchObject({ status: 409, body: { code: 'JOB_STEP_SERVER_ONLY' } })
+    expect(db.prepare('SELECT latest_version FROM ai_jobs WHERE company_id = ? AND id = ?').get(CO, job)).toEqual({ latest_version: 1 })
+    // One the server made is not turned into another shape by a screen either.
+    const text = canonicalJson(made.definition)
+    db.prepare(`INSERT INTO ai_job_versions (company_id, job_id, version, schema, definition, fingerprint, consent_fingerprint, acting_user_id, created_by, created_at)
+      VALUES (?, ?, 2, 7, ?, ?, ?, 'js-alice', 'js-owner', ?)`).run(CO, job, text, hashCanonical(text), hashCanonical(jobConsentCanonical(made.definition)), new Date().toISOString())
+    db.prepare('UPDATE ai_jobs SET latest_version = 2 WHERE company_id = ? AND id = ?').run(CO, job)
+    expect(await call('js-owner', 'PUT', `/jobs/${job}`, { definition: serverJob({ name: '別の形' }) }, all)).toMatchObject({ status: 409, body: { code: 'JOB_STEP_SERVER_ONLY' } })
+    expect(db.prepare('SELECT latest_version FROM ai_jobs WHERE company_id = ? AND id = ?').get(CO, job)).toEqual({ latest_version: 2 })
   })
 })
 
@@ -428,7 +453,7 @@ describe('4-0.1\'s event occurrences as 4a reads them', () => {
     const at = new Date().toISOString()
     const runOf = (occ: string) => {
       const id = `run-${occ.slice(-8)}`
-      companyData.forCompany(CO).aiRuns.insert({
+      insertRun(companyData.forCompany(CO).aiRuns, {
         id, subject: { kind: 'occurrence', id: occ }, step: JOB_PC_STEP, userId: 'js-alice', state: 'running', generation: 1, deviceId: 'device-alice-1',
         conversationId: 'conv-ev', claimExpiresAt: new Date(Date.now() + 10 * MINUTE).toISOString(), failureClass: null, failureCode: null, retryAt: null,
         attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,

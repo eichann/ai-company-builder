@@ -31,7 +31,7 @@ import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
 import { hashCanonical } from '../../src/lib/content-hash'
 import { canonicalJson } from '../../../shared/core/fixed-content'
-import { jobConsentCanonical, type JobDefinition } from '../../../shared/core/jobs'
+import { JOB_SCHEMAS, jobConsentCanonical, type JobDefinition } from '../../../shared/core/jobs'
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
@@ -66,7 +66,7 @@ function serverJob(over: Record<string, unknown> = {}): Json {
   }
 }
 /** A shape this build does not know (the next schema number). */
-const LATER_SCHEMA = 6
+const LATER_SCHEMA = Math.max(...JOB_SCHEMAS) + 1
 /** A stored version of a shape this build does not know: an event job run by the PC's AI under the next schema. */
 const as4b1 = (d: Json): Json => ({ ...d, schema: LATER_SCHEMA, placement: 'a', trigger: { kind: 'record', type: 'task', event: 'state', to: 'done', startRecord: 'task-0000000000000001', ai: true } })
 

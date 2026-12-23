@@ -1,0 +1,9 @@
+name: OK が要る金額は会社の決まりの記録から読み、承認者だけが直せる
+kind: example
+why: 金額の決まりが変わっても新しい版を出さずに済み、頼む側は変えられないこと
+steps:
+  - { as: u-sakai, compute: amount_check, input: { amount: 30000 }, expect: { answer: { level: standard, limit: 30000 } } }
+  - { as: u-sakai, compute: amount_check, input: { amount: 30001 }, expect: { answer: { level: over, limit: 30000 } } }
+  - { as: u-sakai, act: set_limit, record: order_rule-000001, args: { limit: 90000 }, expect: { status: 403 } }
+  - { as: u-hara, act: set_limit, record: order_rule-000001, args: { limit: 90000 }, expect: { status: 200 } }
+  - { as: u-sakai, compute: amount_check, input: { amount: 58000 }, expect: { answer: { level: standard, limit: 90000 } } }

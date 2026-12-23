@@ -1,5 +1,5 @@
 /**
- * 「返事の下書きを、わたしの書き方に合わせる」 on the server (services/writing-samples.ts, google-writing.ts;
+ * 「返事の下書きを、わたしの書き方に合わせる」 on the server (services/mail/writing-samples.ts, google-writing.ts;
  * shared/core/writing-style.ts). What it protects:
  * - the core asks the role, never a tool: only the connector serving `mail` / `chat` in the member's company now,
  *   and only when it declares the capability `sent_samples` — another registered connector, one serving another
@@ -17,11 +17,12 @@
  *   someone's workspace is not known, the reads stop at their limit, and a refusal of the permission ends the making.
  */
 import { describe, expect, it, vi } from 'vitest'
+import { memberSaid, sendOutcomeOf, type SendOutcome } from '../../shared/core/send-outcome'
 import { resolveRole, type RoleCandidate, type RoleServing } from '../../shared/core/connector-roles'
 import { audienceOfAddresses, createGoogleSentSamples, ownWords } from '../../src/services/google-writing'
-import { createWritingSamples } from '../../src/services/writing-samples'
+import { createWritingSamples } from '../../src/services/mail/writing-samples'
 import { createSlackSentSamples, notASample, parseSlackRef, slackSampleText } from '../../src/services/slack-writing'
-import { createAcbSends, sentByAcb } from '../../src/services/acb-sends'
+import { createAcbSends, sentByAcb } from '../../src/services/mail/acb-sends'
 import type { AcbSend } from '../../src/ports/sent-samples'
 import type { MailMessage, MailReader, MailSummary } from '../../src/ports/mail'
 import type { SentSamplesReader } from '../../src/ports/sent-samples'
@@ -44,6 +45,12 @@ const mailServing = (capabilities: string[] = ['sent_samples']): RoleServing => 
 function reader(over: Partial<SentSamplesReader> = {}): SentSamplesReader & { sent: ReturnType<typeof vi.fn> } {
   const sent = vi.fn(async () => ({ ok: true as const, samples: [{ text: 'お疲れさまです。', at: null, audience: 'inside' as const }] }))
   return { readable: async () => true, recentSent: sent, audienceOf: () => 'outside', ...over, sent } as never
+}
+
+/** What a provider's answer of each stored word looks like (finishSend takes the checked outcome). */
+const OUTCOME_OF: Record<'sent' | 'unknown' | 'not-sent' | 'refused', SendOutcome> = {
+  sent: sendOutcomeOf({ ok: true }), unknown: sendOutcomeOf({ ok: false, kind: 'unknown' }),
+  'not-sent': sendOutcomeOf({ ok: false, kind: 'not-sent' }), refused: sendOutcomeOf({ ok: false, kind: 'refused' }),
 }
 
 describe('the core asks the role, never a tool', () => {
@@ -360,7 +367,7 @@ describe('what ACB sent as the member, from the real repository (acb-sends.ts)',
       if (canonical) h.fixedPayloads.insert({ ownerKind: 'outbound_message', ownerId: messageId, version: 1, canonical, hash: HASH, createdAt: TS })
       const sendId = `send-${n}`
       expect(h.outbound.startSend({ id: sendId, messageId, version: 1, hash: HASH, by, startedAt: TS, outcome: 'sending', reason: null, providerMessageId: null, finishedAt: null })).toBe(true)
-      if (outcome !== 'sending') h.outbound.finishSend(sendId, outcome, null, id, TS)
+      if (outcome !== 'sending') h.outbound.finishSend(sendId, OUTCOME_OF[outcome], null, id, TS)
     }
     return { companyData, send }
   }
@@ -401,7 +408,7 @@ describe('what ACB sent as the member, from the real repository (acb-sends.ts)',
   it('「送られていた」 settled by the person keeps no Gmail id: excluded around its start', async () => {
     const { companyData, send } = await world()
     send('co-a', 'u-sato', { channel: 'email' }, 'unknown', null)
-    companyData.forCompany('co-a').outbound.resolveSend('send-1', 'sent', TS)
+    companyData.forCompany('co-a').outbound.resolveSend('send-1', memberSaid(true), TS)
     const sends = createAcbSends({ companyData })('mail')('co-a', 'u-sato', 0)
     expect(sends).toEqual([{ id: null, place: null, startedAt: TS }])
     expect(sentByAcb(sends, { id: 'anything', place: 'th-x', atMs: Date.parse(TS) + 3_600_000 })).toBe(true)

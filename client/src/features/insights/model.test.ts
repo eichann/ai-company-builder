@@ -161,3 +161,15 @@ test('「確かめられていないもの」: off line since the server\'s last
   assert.equal(view.checked, '11/27 14:05 に確かめました')
   assert.equal(view.unreached, true)
 })
+
+// found but held for a later review (the day's or the review's limit: `pending`) is not 「nothing」 —
+// the quiet head row says what is true for each state of the answer.
+test('the quiet head row never says 「気になることはありません」 while found ones wait for a later review', () => {
+  const quiet = (over: Partial<InsightsState>) => insightsPanelView(state([], over), NONE, TODAY)!.headline
+  assert.equal(quiet({}), 'いまは気になることはありません')
+  assert.equal(quiet({ pending: 2 }), 'いま出すものはありません。前回の確認で、出すのを待っているものがあります')
+  assert.equal(quiet({ pending: 2, unreached: true }), 'いま出すものはありません。前回の確認で、出すのを待っているものがあります')
+  assert.equal(quiet({ unreached: true }), '気になることは見つかっていません')
+  assert.equal(quiet({ checkedAt: '', pending: 2 }), 'まだ確かめられていません')
+  assert.equal(quiet({ pending: 2, watching: [] }), '見張っている種類がありません')
+})

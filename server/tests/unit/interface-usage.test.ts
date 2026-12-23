@@ -13,7 +13,7 @@ const parse = (name: string, text: string): TypeDefinition => {
   if (!r.ok) throw new Error(r.errors.join(' / '))
   return r.definition
 }
-// A business plugin's 案件: claims bundle; and a 顧客 claiming counterpart.
+// A business plugin's 案件: claims bundle; and a 顧客 claiming actor.
 const deal = parse('deal', `---
 label: 案件
 version: 1
@@ -32,7 +32,7 @@ const customer = parse('customer', `---
 label: 顧客
 version: 1
 storage: server
-implements: [counterpart]
+implements: [actor]
 fields:
   counterpart_kind: { label: x, kind: choice, source: server, options: [company, person, school] }
   domain: { label: x, kind: text, source: server }
@@ -99,7 +99,7 @@ describe('interfaceImpact', () => {
   })
 
   it('an interface dropped: its claiming types, the links targeting it and installed peeks', () => {
-    const peeks = [{ plugin: 'program', version: '0.2.0', interface: 'request' }, { plugin: 'program', version: '0.2.0', interface: 'bundle' }]
+    const peeks = [{ plugin: 'program', version: '0.2.0', interface: 'work' }, { plugin: 'program', version: '0.2.0', interface: 'bundle' }]
     const r = interfaceImpact(types, proposed(i => { delete i.work }), peeks)
     expect(r.broken.map(b => b.type)).toEqual(['approval', 'interaction', 'reply_request', 'task'])
     expect(r.links).toEqual([])
@@ -115,49 +115,26 @@ describe('interfaceImpact', () => {
   })
 })
 
-describe('the old names (design 2026-12-13: request → work, counterpart → actor, prepared → artifact)', () => {
-  it('legacy claims, interface links and link:<link>.<field> who-entries validate and answer under the new name', () => {
-    // The core types still say implements: [request], interface: counterpart / prepared, hand_to (never rewritten).
+describe('one name per interface (owner decision 2026-12-18: the old names retired)', () => {
+  it('the core types claim and link only the current names, and an old name is no interface for any accessor', () => {
     const task = core.find(t => t.name === 'task')!
-    expect(task.implements).toContain('request')
-    expect(implementsInterface(task, 'work') && implementsInterface(task, 'request')).toBe(true)
-    for (const n of ['work', 'request', 'actor', 'counterpart', 'artifact', 'prepared']) expect(isInterfaceName(n), n).toBe(true)
-    expect(interfaceDef('counterpart')).toBe(INTERFACES.actor)
-    expect(interfaceProblems('request', task)).toEqual([])
-    // A stored link to `counterpart` compared with a new version saying `actor` is not breaking — both ways.
-    const next = { ...task, version: task.version + 1, implements: task.implements.map(i => (i === 'request' ? 'work' : i)), links: { ...task.links, counterpart: { ...task.links.counterpart, target: 'actor' } } }
-    expect(compareTypeDefinitions(task, next).breaking).toEqual([])
-    expect(compareTypeDefinitions(next, { ...task, version: next.version + 1 }).breaking).toEqual([])
+    expect(task.implements).toEqual(['work'])
+    expect(task.links.counterpart.target).toBe('actor')
+    expect(task.links.prepared.target).toBe('artifact')
+    for (const def of core) for (const i of def.implements) expect(isInterfaceName(i), `${def.name} ${i}`).toBe(true)
+    for (const old of ['request', 'counterpart', 'prepared']) {
+      expect(isInterfaceName(old), old).toBe(false)
+      expect(interfaceDef(old), old).toBeUndefined()
+      expect(implementsInterface({ implements: [old] }, old === 'work' ? 'work' : old === 'counterpart' ? 'actor' : 'artifact'), old).toBe(false)
+    }
+    expect(interfaceDef('actor')).toBe(INTERFACES.actor)
+    expect(interfaceProblems('work', task)).toEqual([])
     const u = interfaceUsage(core)
     expect(u.work.claimedBy).toContain('task')
     expect(u.actor.links).toContainEqual({ type: 'task', link: 'counterpart' })
     expect(Object.keys(u)).not.toContain('request')
-  })
-
-  it('a type written with the new names parses and is read the same as one with the old', () => {
-    const newCustomer = parse('customer', `---
-label: 顧客
-version: 1
-storage: server
-implements: [actor]
-auto_match: true
-fields:
-  counterpart_kind: { label: x, kind: choice, source: server, options: [company, person, school] }
-  domain: { label: x, kind: text, source: server }
-  email: { label: x, kind: text, source: server }
-states: [active]
-initial: active
-final: []
-actions: {}
----
-`)
-    expect(newCustomer.implements).toEqual(['actor'])
-    expect(implementsInterface(newCustomer, 'counterpart')).toBe(true)
-    expect(interfaceUsage([customer, newCustomer]).actor.claimedBy).toEqual(['customer', 'customer'])
-    // The new name changes what is written: not breaking, but a change (a higher version). It says whether its
-    // records are matched automatically, which the old name read as yes (design 2026-12-13 §9-5).
-    const change = compareTypeDefinitions(customer, newCustomer)
-    expect(change.breaking).toEqual([])
-    expect(change.versionProblem).not.toBeNull()
+    // A link moved from one interface to another is breaking (there is no second name for the same one).
+    const next = { ...task, version: task.version + 1, links: { ...task.links, counterpart: { ...task.links.counterpart, target: 'bundle' } } }
+    expect(compareTypeDefinitions(task, next).breaking).toContainEqual(expect.stringContaining('counterpart'))
   })
 })

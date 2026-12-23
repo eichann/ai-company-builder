@@ -8,12 +8,13 @@ import { ABSENCES_OFFLINE_TEXT, type AbsenceAddInput, type AbsenceAddResult, typ
 import { isAbsenceDate } from '../../../../shared/core/absences'
 import type { AbsenceCreated, MemberAbsencesView } from '../../../../shared/types/absences'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { safeLog, logLabel, type SafeLog, type Fixed, logAnswerCode } from '../../app-log'
 
 export interface AbsencesDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
 }
 
@@ -26,7 +27,7 @@ type Answer = { status: number; json: Record<string, unknown> | null }
 
 export function createAbsencesApi(deps: AbsencesDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   async function call(companyId: string, path: string, method: 'GET' | 'POST' | 'DELETE', body?: unknown): Promise<Answer | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')
@@ -44,13 +45,13 @@ export function createAbsencesApi(deps: AbsencesDeps) {
     }
   }
 
-  function failure(what: string, r: Answer | null): AbsenceFailure {
+  function failure<W extends string>(what: Fixed<W>, r: Answer | null): AbsenceFailure {
     if (!r) {
-      log.warn(`[absences] ${what}: the server could not be reached`)
+      log.warn('[absences] the server could not be reached', { op: logLabel(what) })
       return OFFLINE
     }
     const code = typeof r.json?.code === 'string' ? r.json.code : null
-    log.warn(`[absences] ${what}: answered ${r.status}${code ? ` ${code}` : ''}`)
+    log.warn('[absences] answered', { op: logLabel(what), status: r.status, code: logAnswerCode(code) })
     return {
       success: false, offline: r.status >= 500, code,
       error: typeof r.json?.error === 'string' && r.status < 500 ? r.json.error : `サーバーでエラーが起きました（HTTP ${r.status}）。`,

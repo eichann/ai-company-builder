@@ -175,7 +175,8 @@ afterEach(() => {
   db.prepare('UPDATE records SET audience_id = NULL WHERE company_id = ?').run(CO)
   db.prepare('DELETE FROM plugin_audiences WHERE company_id = ?').run(CO)
   db.prepare('DELETE FROM record_audiences WHERE company_id = ?').run(CO)
-  db.prepare("UPDATE record_state SET state = 'withdrawn' WHERE company_id = ? AND record_id LIKE 'approval-%'").run(CO)
+  // Open requests only: a decided one stays as it is (an approval moves only as its machine allows, the database too).
+  db.prepare("UPDATE record_state SET state = 'withdrawn' WHERE company_id = ? AND record_id LIKE 'approval-%' AND state IN ('pending', 'sent_back')").run(CO)
 })
 
 let writer: Json
@@ -205,6 +206,18 @@ describe('until someone chooses', () => {
     const asked = await asksNewDeal('pa-boss2', '選ぶ前の案件')
     expect(asked.status).toBe(202)
     expect(audienceOf(asked.body.data.approval.id)).toBeNull()
+  })
+
+  it('a first choice while the package is off the shelf is refused (its types are not known); nothing is stored', () => {
+    const find = services.pluginShelf.find
+    try {
+      services.pluginShelf.find = (co: string, plugin: string, v: string) => (plugin === P ? null : find(co, plugin, v))
+      expect(save(people('pa-member'))).toMatchObject({ ok: false, body: { code: 'PLUGIN_PACKAGE_NOT_ON_SHELF' } })
+      expect(chosenId()).toBeNull()
+      expect(linked().every(l => l.audience_id === null)).toBe(true)
+    } finally {
+      services.pluginShelf.find = find
+    }
   })
 })
 

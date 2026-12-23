@@ -631,7 +631,7 @@ test('受注予定日 in the update proposals: a real day "YYYY-MM-DD" only', ()
   assert.ok('items' in parseUpdateProposals(file('来年の春', '係数表'), 'meeting-abc123', null), 'a coefficient sheet line of that name keeps its own rule')
 })
 
-test('H10 金額 and 計上月 in the update proposals: a number and months; plain digits are made the number, anything else is told to the AI', () => {
+test('H10 更新の案でも、金額は数だけ・月は年つきで扱う（#1268）— 金額 and 計上月 in the update proposals: a number and months; plain digits are made the number, anything else is told to the AI', () => {
   const file = (項目: string, 値: unknown, 書き先 = 'hubspot') => JSON.stringify({ 版: 1, 会議: 'meeting-abc123', 更新案: [{ 書き先, 取引: '1', 項目, 値 }] })
   assert.deepEqual(parseUpdateProposals(file('金額', '1,200,000'), 'meeting-abc123', null), { items: [{ 書き先: 'hubspot', 取引: '1', 項目: '金額', 値: 1200000 }] })
   for (const [項目, 値] of [['金額', '30万円'], ['金額', '10⁵円'], ['金額', '1000.5'], ['計上月', '2027-12'], ['計上月', 300000], ['確度', 3]] as const) {
@@ -641,6 +641,16 @@ test('H10 金額 and 計上月 in the update proposals: a number and months; pla
   for (const [項目, 値] of [['金額', '未定'], ['計上月', 300000], ['粗利', '未定']] as const) {
     assert.ok('items' in parseUpdateProposals(file(項目, 値, '係数表'), 'meeting-abc123', null), `a coefficient sheet line keeps the general shape: ${項目}`)
   }
+})
+
+test('更新の案の金額と計上月の金額は円の整数だけ：端数の数は AI に直してもらう（#1268）— a fraction is never whole yen', () => {
+  const file = (項目: string, 値: unknown, 書き先 = 'hubspot') => JSON.stringify({ 版: 1, 会議: 'meeting-abc123', 更新案: [{ 書き先, 取引: '1', 項目, 値 }] })
+  for (const [項目, 値] of [['金額', 1000.5], ['計上月', [{ 月: '2027-12', 金額: 0.5 }]]] as const) {
+    const r = parseUpdateProposals(file(項目, 値), 'meeting-abc123', null)
+    assert.ok('problem' in r && r.problem.includes('円の整数'), `${項目}: told to write whole yen`)
+  }
+  assert.ok('items' in parseUpdateProposals(file('計上月', [{ 月: '2027-12', 金額: 300000 }]), 'meeting-abc123', null))
+  assert.ok('items' in parseUpdateProposals(file('金額', 0.5, '係数表'), 'meeting-abc123', null), 'a coefficient sheet line keeps any number')
 })
 
 test('the first message names the trigger of its line: a completed 「議事録を確認する」, or (4b-4 A3) the meeting its AI finished reading', () => {

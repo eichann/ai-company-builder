@@ -231,7 +231,7 @@ describe('「済んだメールを Gmail でもアーカイブする」: opt-in,
     expect(inboxOf(SATO, thread)).toBe(true)
   })
 
-  it('the guard reads what is sent: an INBOX-label body beside other bytes, or one written out as another label, is refused with nothing sent', async () => {
+  it('外への確認は、実際に送る中身（文字にした後のバイト）を見る（#1279）— the guard reads what is sent: an INBOX-label body beside other bytes, or one written out as another label, is refused with nothing sent', async () => {
     const { thread, id } = deliver(SATO, '2026-11-06T23:30:00.000Z', '守るもの（バイト）')
     const before = fake.requests.length
     const wider = new TextEncoder().encode(JSON.stringify({ removeLabelIds: ['INBOX'], addLabelIds: ['TRASH'] }))

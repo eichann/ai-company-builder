@@ -1,0 +1,6 @@
+{
+  "name": "acb-plugin",
+  "private": true,
+  "type": "module",
+  "description": "Only so tests/ui/*.spec.ts load as ES modules, like the kit's fixtures they import (../../../core/plugin-kit/ui-test/fixtures). No dependencies: the kit brings them."
+}

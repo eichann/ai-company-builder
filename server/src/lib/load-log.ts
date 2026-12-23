@@ -19,6 +19,7 @@
  */
 import { monitorEventLoopDelay } from 'perf_hooks'
 import { takeServerLoadCounters, type ServerLoadCounters } from './request-log'
+import { logAmount, logLine, logLineText, type LineSink, type LogSafe } from './error-log'
 
 const RESOLUTION_MS = 10
 export const LOAD_LOG_INTERVAL_MS = 60_000
@@ -35,25 +36,33 @@ export interface LoadSample {
 
 const lagMs = (ns: number) => Math.max(0, ns / 1e6 - RESOLUTION_MS)
 
-export function loadLine(s: LoadSample): string {
+/** The line's parts: the period, then numbers with their units. */
+export function loadParts(s: LoadSample) {
   const cpuPercent = s.elapsedMs > 0 ? ((s.cpu.user + s.cpu.system) / 1000 / s.elapsedMs) * 100 : 0
   const { busyMs } = s.counters
-  return [
-    '[load]',
-    `${Math.round(s.elapsedMs / 1000)}s`,
-    `req=${s.counters.requests}`,
-    `cpu=${cpuPercent.toFixed(1)}%`,
-    `loop_p50=${lagMs(s.loop.p50).toFixed(1)}ms`,
-    `loop_p99=${lagMs(s.loop.p99).toFixed(1)}ms`,
-    `loop_max=${lagMs(s.loop.max).toFixed(1)}ms`,
-    `rss=${Math.round(s.rssBytes / (1024 * 1024))}MB`,
-    `db=${Math.round(busyMs.db)}ms`,
-    `git=${Math.round(busyMs.git)}ms`,
-    `ext=${Math.round(busyMs.ext)}ms`,
-  ].join(' ')
+  const head: LogSafe[] = [logAmount(s.elapsedMs / 1000, 's')]
+  return {
+    head,
+    fields: {
+      req: s.counters.requests,
+      cpu: logAmount(cpuPercent, '%', 1),
+      loop_p50: logAmount(lagMs(s.loop.p50), 'ms', 1),
+      loop_p99: logAmount(lagMs(s.loop.p99), 'ms', 1),
+      loop_max: logAmount(lagMs(s.loop.max), 'ms', 1),
+      rss: logAmount(s.rssBytes / (1024 * 1024), 'MB'),
+      db: logAmount(busyMs.db, 'ms'),
+      git: logAmount(busyMs.git, 'ms'),
+      ext: logAmount(busyMs.ext, 'ms'),
+    },
+  }
 }
 
-export function startLoadLog(print: (line: string) => void = line => console.log(line), intervalMs = LOAD_LOG_INTERVAL_MS): () => void {
+export function loadLine(s: LoadSample): string {
+  const { head, fields } = loadParts(s)
+  return logLineText('load', head, fields)
+}
+
+export function startLoadLog(print: LineSink = logLine, intervalMs = LOAD_LOG_INTERVAL_MS): () => void {
   const loop = monitorEventLoopDelay({ resolution: RESOLUTION_MS })
   loop.enable()
   takeServerLoadCounters() // the first period starts now
@@ -72,7 +81,8 @@ export function startLoadLog(print: (line: string) => void = line => console.log
     }
     startedAt = now
     loop.reset()
-    print(loadLine(sample))
+    const { head, fields } = loadParts(sample)
+    print('load', head, fields)
   }, intervalMs)
   timer.unref?.()
   return () => {

@@ -141,7 +141,7 @@ describe('an owner-only record is its owner’s alone', () => {
       expect(ok(service.query(m(who), { type: 'task' }))).toMatchObject({ total: 1, records: [{ id: shared.id }] })
       expect(ok(service.query(m(who), { type: 'task', countOnly: true })).total).toBe(1)
       expect(ok(service.query(m(who), { text: '予約' })).total).toBe(1)
-      expect(ok(service.query(m(who), { implements: 'request', state: ['in_progress', 'todo'] })).total).toBe(1)
+      expect(ok(service.query(m(who), { implements: 'work', state: ['in_progress', 'todo'] })).total).toBe(1)
     }
     // The owner sees both; their 「あなたの番」 has both (the shared one is assigned to them).
     expect(ok(service.query(m('u-alice'), { type: 'task' })).total).toBe(2)

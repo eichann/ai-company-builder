@@ -27,6 +27,7 @@ import type { Member } from './access'
 import type { GoogleClient } from './google-client'
 import type { DriveViewUse } from './google-drive'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { logWarn } from '../lib/error-log'
 
 /** The limits, read per use (lib/config.ts `driveViewLimits`, which documents each). */
 export interface DriveViewLimits {
@@ -148,7 +149,7 @@ export function createDriveViewService(deps: DriveViewDeps) {
         durationMs: Math.min(Math.max(0, s.lastAtMs - s.openedAtMs), 7 * 24 * 60 * 60 * 1000),
       })
     } catch {
-      console.warn('[google-drive] a viewing session could not be recorded')
+      logWarn('google-drive', 'a viewing session could not be recorded')
     }
   }
 

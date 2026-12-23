@@ -52,7 +52,7 @@ export {
   SCOPE_REPO_GITIGNORE,
   SERVER_GIT_IDENTITY,
 } from './scope-repo'
-import { logError } from '../error-log'
+import { logError, logId } from '../error-log'
 export type { PushPolicy } from '../push-check/policy'
 
 /**
@@ -96,7 +96,7 @@ export function configureAllBareRepos(reposDir: string): { total: number; failed
       configureBareRepo(join(reposDir, name))
     } catch (error) {
       failed++
-      logError('git-server', 'failed to configure a repository', error, { repository: name })
+      logError('git-server', 'failed to configure a repository', error, { repository: logId(name) })
     }
   }
   // Private folders' scope repositories (<companyId>.scopes/<repoId>.git)
@@ -106,7 +106,7 @@ export function configureAllBareRepos(reposDir: string): { total: number; failed
       configureBareRepo(repo)
     } catch (error) {
       failed++
-      logError('git-server', 'failed to configure a scope repository', error, { repository: basename(repo) })
+      logError('git-server', 'failed to configure a scope repository', error, { repository: logId(basename(repo)) })
     }
   }
   return { total, failed }

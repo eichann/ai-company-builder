@@ -14,6 +14,7 @@
  * Pure (shared/core): the server, the app and the admin console use this one copy.
  */
 import { CONNECTOR_ROLES, isConnectorRole } from './connector-roles'
+import type { PluginStep } from './plugin-declaration'
 import { isValidFolderName } from './names'
 import { foldAsciiCase } from './paths'
 
@@ -47,6 +48,36 @@ export function automaticStepCeiling<S extends { tools: readonly string[]; conne
     ...step,
     tools: step.tools.filter(t => !OUTBOUND_STEP_TOOLS.includes(t)),
     connectorRoles: step.connectorRoles.filter(connectorRoleOnlyReads),
+  }
+}
+
+/** What a run of a step asks to write (`pluginStepWrite` in ai-turn-routes.ts reads it off the route). */
+export type StepRunWrite =
+  /** `type`: the record's — read off its id until the server has looked at the record (`recordId`). */
+  | { kind: 'action'; type: string | null; action: string; recordId?: string }
+  | { kind: 'create'; type: string }
+  /** A file linked to a record, or taken off. */
+  | { kind: 'files' }
+  | { kind: 'mail-draft' }
+  /** Decided where it is done (a connector's operation, a connector role). */
+  | { kind: 'own-gate' }
+  /** Anything else: no step's. */
+  | { kind: 'other' }
+
+/**
+ * May a run of this step, with no person there, write this: what the step declares (`actions`, `creates`), within its
+ * `tools`. One rule for the server, which decides, and the app, which offers the tools. A step that declares nothing
+ * keeps what the app offered it: its own type's actions and creates of any type.
+ */
+export function stepRunMayWrite(step: Pick<PluginStep, 'for' | 'tools' | 'actions' | 'creates'>, write: StepRunWrite): boolean {
+  switch (write.kind) {
+    case 'action': return step.tools.includes('records') && write.type !== null
+      && (step.actions ? step.actions.includes(`${write.type}.${write.action}`) : write.type === step.for?.type)
+    case 'create': return step.tools.includes('records') && (!step.creates || step.creates.includes(write.type))
+    case 'files': return step.tools.includes('records')
+    case 'mail-draft': return step.tools.includes('outbound_draft')
+    case 'own-gate': return true
+    default: return false
   }
 }
 

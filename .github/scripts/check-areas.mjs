@@ -41,6 +41,7 @@ const AREAS = {
     ...walk('client/tests/ui').filter(f => f.endsWith('.ts')),
     'client/src/main.tsx',
   ],
+  kit: [...list('plugin-kit/tests', f => f.endsWith('.test.ts')), 'plugin-kit/bin/acb-kit.mjs', 'plugin-kit/src/cli.ts', 'plugin-kit/ui-test/smoke.spec.ts'],
 }
 
 // Imports that are not source (styles, assets, Vite's `?raw` / `?url`) and
@@ -99,5 +100,22 @@ for (const modelDir of ['model/browser-plan', 'model/drive-view']) {
     failed = true
     console.error(`::error::changed-areas.sh: area 'model' does not list files the model copies; a PR changing them would skip the model. Add them to MODEL:\n  ${uncoveredCited.join('\n  ')}`)
   }
+}
+// "Plugin kit" is a required check: it must run on every PR that touches a plugin contract or the bridge, not only on
+// the files its tests happen to import today. Every tracked file named like one (the server's operations door and route,
+// the app's bridge helpers, host and frame, the shared plugin declarations and bridge types) must be in area `kit`.
+const kitCovered = new Set(execFileSync('bash', ['.github/scripts/changed-areas.sh', '--files', 'kit'], { cwd: root, encoding: 'utf-8' }).split('\n'))
+const PLUGIN_CONTRACT = /(^|\/)(plugin-bridge[^/]*|bridge-host[^/]*|bridge-ipc[^/]*|PluginFrame[^/]*)\.tsx?$|^shared\/(core|types)\/plugins?[-.][^/]*\.ts$|^(server\/src|client\/(shared|src|electron))\/.*plugins?\/.*bridge[^/]*\.tsx?$|^server\/src\/services\/operations\/[^/]+\.ts$/
+const contractFiles = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf-8' }).split('\n')
+  .filter(f => PLUGIN_CONTRACT.test(f) && !/(^|\/)tests?\//.test(f) && !f.startsWith('plugin-kit/'))
+const uncoveredContracts = contractFiles.filter(f => !kitCovered.has(f)).sort()
+console.log(`kit: ${contractFiles.length} plugin contract / bridge files${uncoveredContracts.length ? `, ${uncoveredContracts.length} not covered` : ''}`)
+if (contractFiles.length === 0 || !contractFiles.includes('server/src/services/operations/door.ts')) {
+  failed = true
+  console.error('::error::check-areas.mjs: no plugin contract files found (did the bridge move? update PLUGIN_CONTRACT)')
+}
+if (uncoveredContracts.length > 0) {
+  failed = true
+  console.error(`::error::changed-areas.sh: area 'kit' does not list plugin contract / bridge files; a PR changing them would skip the required "Plugin kit" check. Add them to KIT:\n  ${uncoveredContracts.join('\n  ')}`)
 }
 process.exit(failed ? 1 : 0)

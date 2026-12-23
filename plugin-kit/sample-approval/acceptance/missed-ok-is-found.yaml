@@ -1,0 +1,8 @@
+name: OK が要る金額を「要らない」と書いて進めても、見つかる
+kind: counterexample
+why: サーバーは欄の値そのものを止めないので、あとから必ず見つかること
+steps:
+  - { as: u-sakai, compute: missed_ok, input: {}, expect: { answer: { found: [] } } }
+  - { as: u-sakai, act: set_amount, record: purchase-000001, args: { amount: 58000, level: standard }, expect: { status: 200 } }
+  - { as: u-sakai, act: proceed, record: purchase-000001, expect: { status: 200, state: writing } }
+  - { as: u-hara, compute: missed_ok, input: {}, expect: { answer: { found: [{ purchase: "{record:purchase-000001}", amount: 58000 }] } } }

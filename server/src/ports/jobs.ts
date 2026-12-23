@@ -1,5 +1,5 @@
 /**
- * Scheduled jobs (定期の仕事, `.claude/rules/jobs.md`), behind the company handle (`CompanyData.jobs`;
+ * Scheduled jobs (自動の仕事, `.claude/rules/jobs.md`), behind the company handle (`CompanyData.jobs`;
  * adapters/sqlite/jobs.ts). Every method is limited to the handle's company: another company's job id
  * is not found and nothing of it changes. Versions are append-only: there is no method that rewrites a
  * version's definition (and a trigger refuses it), only one that adds a version and ones that mark a
@@ -211,7 +211,7 @@ export interface JobRepository {
    * read (a stop or another resume came first; nothing written).
    */
   resume(jobId: string, from: JobPauseSnapshot, to: Extract<JobState, 'draft' | 'active'>, at: string): boolean
-  /** 「定期の仕事をすべて止める」. */
+  /** 「自動の仕事をすべて止める」. */
   stopped(): boolean
   setStopped(stopped: boolean, by: string, at: string): void
 
@@ -382,6 +382,12 @@ export interface JobRepository {
   /** The content of every candidate of the company past its time is deleted (the proposal records stay). How many. */
   dropExpiredCandidates(now: string): number
   proposal(proposalId: string): JobProposalRow | null
+  /** The job the server made for a business plugin's step started by `when:` (schema 7), or null. */
+  stepJob(pluginId: string, step: string): string | null
+  /** Point a plugin's step at its job (a retired one is replaced by the new job). */
+  setStepJob(pluginId: string, step: string, jobId: string): void
+  /** Every plugin step with its job. */
+  stepJobs(): Array<{ pluginId: string; step: string; jobId: string }>
   /** The proposal a job was made from, or null (a job an owner / admin made). */
   proposalOfJob(jobId: string): JobProposalRow | null
   /** The proposal `proposerId` made of `candidateId`, or null: a submit's idempotency. */

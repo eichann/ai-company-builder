@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
-import type { MembershipRepository, MembershipRow } from '../../ports/memberships'
+import type { MembershipRepository } from '../../ports/memberships'
 import type { ReaderChangeGate } from '../../ports/holding'
+import { parseRole } from '../../../shared/core/roles'
 
 /**
  * `gate` (the composition root's, lib/reader-change-gate.ts): joining, a role change and a
@@ -14,7 +15,8 @@ export function sqliteMembershipRepository(conn: Database.Database, gate?: Reade
       const row = conn.prepare(`
         SELECT role FROM memberships WHERE user_id = ? AND company_id = ?
       `).get(userId, companyId) as { role: string } | undefined
-      return row ? row.role : null
+      // A word that is not a role (a row older than the database's own check) is no membership: nothing is allowed on it.
+      return row ? parseRole(row.role) : null
     },
 
     joinedAt(companyId, userId) {
@@ -25,12 +27,14 @@ export function sqliteMembershipRepository(conn: Database.Database, gate?: Reade
     },
 
     listByCompany(companyId) {
-      return conn.prepare(`
+      // A row whose word is not a role is left out, as roleOf answers it: no membership.
+      return (conn.prepare(`
         SELECT m.id, m.user_id, m.company_id, m.role, m.created_at
         FROM memberships m
         WHERE m.company_id = ?
         ORDER BY m.created_at ASC
-      `).all(companyId) as MembershipRow[]
+      `).all(companyId) as Array<{ id: string; user_id: string; company_id: string; role: string; created_at: string }>)
+        .flatMap(r => { const role = parseRole(r.role); return role ? [{ ...r, role }] : [] })
     },
 
     companyIdsOf(userId) {

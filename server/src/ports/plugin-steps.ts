@@ -37,6 +37,8 @@ export interface PluginStepRepository {
   setStepSkill(pluginId: string, step: string, skill: string | null, at: string, by: string): void
   /** The step a member's consultation was started from (a `start: person` step), or null. */
   consultationStep(userId: string, conversationId: string): { recordId: string; pluginId: string; step: string } | null
+  /** A member's consultations bound to a plugin's steps on a record, newest first (at most `limit`). */
+  consultationsOn(userId: string, recordId: string, pluginId: string, limit: number): Array<{ conversationId: string; step: string }>
   /** Bind a member's consultation to a step for good: false when it is bound already (nothing changed). */
   bindConsultation(row: { userId: string; conversationId: string; recordId: string; pluginId: string; step: string; at: string }): boolean
   /** The company's settings of a plugin's steps: step → setting (steps never set are absent). */
@@ -47,7 +49,7 @@ export interface PluginStepRepository {
   request(row: { recordId: string; pluginId: string; step: string; at: string; meetingId: string | null }): void
   /**
    * A meeting asked for a step whose Skill a set watch takes over (4b-4 §3 ④, PR4): the request is written already closed by
-   * that job (`done_by_job`, 「定期の仕事が受け持つため」) — kept as the record that the meeting asked, never anyone's turn.
+   * that job (`done_by_job`, 「自動の仕事が受け持つため」) — kept as the record that the meeting asked, never anyone's turn.
    */
   requestTakenByJob(row: { recordId: string; pluginId: string; step: string; at: string; meetingId: string | null; jobId: string }): void
   /** The record's open request for a step (not answered by a finished run), or null. */

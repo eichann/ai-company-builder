@@ -28,10 +28,11 @@ import {
 } from '../lib/company-files'
 import { COMPANY_FILES_LIMITS as LIMITS } from '../../shared/types/company-files'
 import { logError } from '../lib/error-log'
+import type { Role } from '../../shared/core/roles'
 
 export const companyFilesRoute = new Hono()
 
-type Member = { companyId: string; userId: string; role: string }
+type Member = { companyId: string; userId: string; role: Role }
 
 /** Integer query parameter within [min, max]; `fallback` when absent; null when invalid. */
 function intParam(raw: string | undefined, fallback: number, min: number, max: number): number | null {

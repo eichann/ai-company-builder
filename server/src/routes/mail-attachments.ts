@@ -5,7 +5,7 @@
  */
 import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { ATTACHMENT_BODY_MAX } from '../services/outbound-mail'
+import { ATTACHMENT_BODY_MAX } from '../services/mail'
 import type { Outcome } from '../services/outcome'
 import { refusal } from './respond'
 

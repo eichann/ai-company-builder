@@ -40,7 +40,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordCandidateFilter, RecordRepository, RecordStateFieldsRow } from '../ports/records'
 import type { Member } from './access'
 import { linkAllowed, recordReader, type ConcernedReading } from './record-access'
-import { memberReads, seenWorkFrom } from './message-work'
+import { memberReads, seenWorkFrom } from './mail'
 import { currentTypes } from './record-index'
 
 /** The core's approval type (decide-list.md: `approval` ④). */

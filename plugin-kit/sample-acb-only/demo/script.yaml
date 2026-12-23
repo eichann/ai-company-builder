@@ -1,0 +1,13 @@
+# 見本の案件の作業時間のデモの台本（ACB の中だけの形）: acb-kit export-demo で1枚の HTML になり、test-ui でも走る。
+title: 見本の案件の作業時間 — 合計を見て次の段へ
+plugin: sample-time-sheet
+steps:
+  - title: 案件ごとの合計
+    say: 担当の青山さんがタブを開くと、案件ごとに作業の時間の合計が出ています。
+    as: u-aoyama
+    screen: タブ「作業時間」
+    shows: [{ text: 作業 9.5 時間, in: みほん物流 配車の割り振り }, { text: 作業 3.5 時間, in: かくう旅館 予約の問い合わせ }]
+  - title: 次の段へ
+    say: 画面ができたので、青山さんが［確かめに入る］を押します。
+    press: { button: 確かめに入る, in: みほん物流 配車の割り振り }
+    then: [{ text: 確かめている, in: みほん物流 配車の割り振り }]

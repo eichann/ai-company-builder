@@ -26,13 +26,22 @@ function saved(result: ChatSaveResult): ChatSession {
 }
 function fixture(t: TestContext, options: ChatHistoryStoreOptions = {}) {
   const dir = makeTempDir('acb-archive-test-')
-  const store = new ChatHistoryStore(dir, { writeDelayMs: 0, ...options })
+  const stores: ChatHistoryStore[] = []
+  /** Another store on the same folder (the app started again): its writes are waited for before the folder goes too. */
+  const reopen = (opened: ChatHistoryStoreOptions = {}) => {
+    const reopened = new ChatHistoryStore(dir, opened)
+    stores.push(reopened)
+    return reopened
+  }
+  const store = reopen({ writeDelayMs: 0, ...options })
+  // A store writes in the background (a save 250 ms later, a load's repair at once): every one is flushed before the
+  // folder is removed, or a write landing meanwhile leaves the folder not empty (ENOTEMPTY, Linux CI 2026-12-19).
   t.after(async () => {
-    await store.flush().catch(() => {})
+    for (const s of stores) await s.flush().catch(() => {})
     fs.rmSync(dir, { recursive: true, force: true })
   })
   const archive = path.join(dir, company, 'archive')
-  return { dir, store, file: path.join(dir, `${company}.json`), archive, body: (id: string) => path.join(archive, 'sessions', `${id}.json`) }
+  return { dir, store, reopen, file: path.join(dir, `${company}.json`), archive, body: (id: string) => path.join(archive, 'sessions', `${id}.json`) }
 }
 /** Every file under `dir` as text, joined (to look for words that must not be anywhere). */
 function everything(dir: string): string {
@@ -62,7 +71,7 @@ test('putting away moves the whole consultation to the archive; the live file ke
 })
 
 test('an older app (downgrade) sees only the live ones, loses none, and the archive is there again after', async t => {
-  const { dir, store, file } = fixture(t)
+  const { reopen, store, file } = fixture(t)
   store.save(company, session('a')); store.save(company, session('b'))
   await store.archive(company, ['a'])
   await store.flush()
@@ -72,7 +81,7 @@ test('an older app (downgrade) sees only the live ones, loses none, and the arch
   old.sessions.push(session('made-by-old'))
   fs.writeFileSync(file, JSON.stringify(old))
   // Back on this version: everything is there.
-  const again = new ChatHistoryStore(dir, { writeDelayMs: 0 })
+  const again = reopen({ writeDelayMs: 0 })
   assert.deepEqual(again.summaries(company).map(s => s.id).sort(), ['b', 'made-by-old'])
   assert.equal(again.get(company, 'a')?.title, '相談 a')
   await again.archiveReady(company)
@@ -168,7 +177,7 @@ test('relay targets (the live list) leave a consultation put away out; reading i
 })
 
 test('a crash at each step of a move loses nothing, and the check after startup tidies up (I1, I2)', async t => {
-  const { dir, store, file, body, archive } = fixture(t)
+  const { reopen, dir, store, file, body, archive } = fixture(t)
   for (const id of ['tmp', 'placed', 'differs', 'noindex']) store.save(company, session(id))
   await store.flush()
   const disk = new ArchiveDisk(dir, company, () => {})
@@ -184,7 +193,7 @@ test('a crash at each step of a move loses nothing, and the check after startup 
   fs.rmSync(path.join(archive, 'index.jsonl'), { force: true })
   fs.rmSync(path.join(archive, 'text'), { recursive: true, force: true })
 
-  const restarted = new ChatHistoryStore(dir, { writeDelayMs: 0 })
+  const restarted = reopen({ writeDelayMs: 0 })
   // Every consultation is readable whole before the check.
   for (const id of ['tmp', 'placed', 'differs', 'noindex']) assert.equal(restarted.get(company, id)?.messages.length, 2, id)
   await restarted.reconcileArchive(company)
@@ -213,13 +222,13 @@ test('putting away over an older archived copy that differs keeps that copy asid
 })
 
 test('index and text lost: the first archive question rebuilds both from the bodies (no check needed first)', async t => {
-  const { dir, store, archive } = fixture(t)
+  const { reopen, store, archive } = fixture(t)
   store.save(company, session('a', '本文だけのことば'))
   await store.archive(company, ['a'])
   await store.flush()
   fs.rmSync(path.join(archive, 'index.jsonl'))
   fs.rmSync(path.join(archive, 'text'), { recursive: true })
-  const fresh = new ChatHistoryStore(dir)
+  const fresh = reopen()
   assert.deepEqual((await fresh.searchArchived(company, '本文だけ')).hits.map(s => s.id), ['a'])
 })
 
@@ -261,7 +270,7 @@ test('put away, brought back, changed and put away again: the old words no longe
 })
 
 test('a deletion: the tombstone first, then nothing of it anywhere — body, copies kept aside, index, text, .bak (I6)', async t => {
-  const { dir, store, file, archive } = fixture(t)
+  const { reopen, store, file, archive } = fixture(t)
   store.save(company, session('gone', 'ひみつのことば'))
   store.save(company, session('kept'))
   await store.archive(company, ['gone'])
@@ -289,7 +298,7 @@ test('a deletion: the tombstone first, then nothing of it anywhere — body, cop
   assert.equal(everything(archive).includes('相談 gone'), false)
   assert.equal(fs.readFileSync(file, 'utf8').includes('ひみつのことば'), false)
   assert.equal(fs.readFileSync(`${file}.bak`, 'utf8').includes('ひみつのことば'), false)
-  assert.equal(new ChatHistoryStore(dir).get(company, 'gone'), null)
+  assert.equal(reopen().get(company, 'gone'), null)
 })
 
 test('the archive is cleared only after the tombstone is on disk; the check after startup finishes it (delete order)', async t => {
@@ -312,6 +321,17 @@ test('the archive is cleared only after the tombstone is on disk; the check afte
   store.flushSync()
   for (let i = 0; i < 40 && fs.existsSync(body('gone')); i++) await new Promise(resolve => setTimeout(resolve, 100))
   assert.equal(fs.existsSync(body('gone')), false)
+})
+
+test('flush waits for a deletion\'s clearing of the archive too: nothing of it is left, nothing still writing', async t => {
+  const { store, body, archive } = fixture(t)
+  store.save(company, session('gone', 'ひみつのことば'))
+  await store.archive(company, ['gone'])
+  await store.flush()
+  store.delete(company, 'gone')
+  await store.flush()
+  assert.equal(fs.existsSync(body('gone')), false)
+  assert.equal(everything(archive).includes('ひみつのことば'), false)
 })
 
 test('a quit that overtakes a deletion write still clears the deleted words from .bak', async t => {
@@ -369,7 +389,7 @@ test('a search gives the main thread back between pieces of a month file and can
 })
 
 test('reading the live list never touches the archive (startup path, I4)', async t => {
-  const { dir, store } = fixture(t)
+  const { reopen, store } = fixture(t)
   store.save(company, session('a')); store.save(company, session('b'))
   await store.archive(company, ['a'])
   await store.flush()
@@ -378,7 +398,7 @@ test('reading the live list never touches the archive (startup path, I4)', async
     const original = fs[name] as (...args: unknown[]) => unknown
     t.mock.method(fs, name, (...args: unknown[]) => { reads.push(String(args[0])); return original(...args) })
   }
-  const fresh = new ChatHistoryStore(dir)
+  const fresh = reopen()
   fresh.list(company); fresh.summaries(company); fresh.search(company, '相談'); fresh.get(company, 'b')
   assert.deepEqual(reads.filter(p => p.includes(`${path.sep}archive`)), [])
 })
@@ -420,11 +440,11 @@ test('a record\'s consultation is chosen among live and archived together, by to
 })
 
 test('until the archive\'s index is read, the merged list is refused rather than answered without it', async t => {
-  const { dir, store } = fixture(t)
+  const { reopen, store } = fixture(t)
   store.save(company, session('a'))
   await store.archive(company, ['a'])
   await store.flush()
-  const fresh = new ChatHistoryStore(dir)
+  const fresh = reopen()
   assert.throws(() => fresh.summariesWithArchived(company), /いまは調べられません/)
   await fresh.archiveReady(company)
   assert.deepEqual(fresh.summariesWithArchived(company).map(s => s.id), ['a'])

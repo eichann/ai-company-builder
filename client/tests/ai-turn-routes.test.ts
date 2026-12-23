@@ -41,8 +41,9 @@ function sampleInput(name: string, schema: { shape: Record<string, ZodTypeAny> }
 
 const json = (status: number, data: unknown) => new Response(JSON.stringify(status < 300 ? { data } : data), { status })
 
-for (const step of AI_TURN_STEPS.values()) {
-  test(`${step.step}: every tool calls only the routes the server grants the step`, async () => {
+// A server that takes 「会議で分かったこと」 with the end of a reading, and one from before it.
+for (const meetingFindings of [true, undefined]) for (const step of AI_TURN_STEPS.values()) {
+  test(`${step.step}${meetingFindings ? '' : ' (older server)'}: every tool calls only the routes the server grants the step`, async () => {
     const calls: Array<{ method: string; path: string }> = []
     const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input))
@@ -51,7 +52,7 @@ for (const step of AI_TURN_STEPS.values()) {
       if (!url.pathname.startsWith('/api/records-ai/')) return json(404, { code: 'NOT_FOUND' })
       const path = url.pathname.slice('/api/records-ai'.length)
       calls.push({ method, path })
-      if (path === '/types') return json(200, { types: coreTypeDefinitions().map(definition => ({ definition })) })
+      if (path === '/types') return json(200, { types: coreTypeDefinitions().map(definition => ({ definition })), meetingFindings })
       if (path === '/plugins') return json(200, { plugins: [] })
       if (/^\/minutes\/[^/]+\/text$/.test(path)) {
         return json(200, { recordId: ID('meeting'), version: 1, header: '【h】', text: 't', footer: '【f】', truncated: false, docVersion: 'v', meeting: { title: 'm', at: null }, folder: null, attendees: [], externalAttendees: 0, bundle: null, candidates: [], noBundle: false, instructionLike: [] })
@@ -66,7 +67,8 @@ for (const step of AI_TURN_STEPS.values()) {
     const tools = (await createRecordTools(access!, undefined, { toolProviders: recordToolProviders({ privateFolders: { readable: () => [] } } as never, { companyId: 'co', companyRoot: null }) }))!
     const allowed = (c: { method: string; path: string }) => {
       const m = matchAiRoute(c.method, c.path)
-      return m !== null && aiTurnRouteAllowed(step.step, m.route, m.params)
+      // The run's own record is the one the tool was given (a `run-record` grant; the server binds it to the run).
+      return m !== null && aiTurnRouteAllowed(step.step, m.route, m.params, m.params.recordId ?? null)
     }
     for (const c of calls) assert.ok(allowed(c), `turn start: ${c.method} ${c.path}`)
     for (const name of step.tools.recordTools) {

@@ -101,6 +101,23 @@ export type MeetingAutoReadResult =
   | { success: true; setting: MeetingAutoReadSetting }
   | { success: false; error: string }
 
+/** 「会議で分かったこと」 as its card shows it: only what the server answered this member, never decided here by who they are. */
+export interface MeetingFindingsView {
+  items: Array<{ id: string; text: string; /** null = erased. */ quote: string | null; /** As the AI read it; null = not known, or not shown to this member. */ saidBy: string | null }>
+  /** What was hidden; null for someone who is not told that anything is. `text` only for the one who hid it. */
+  hidden: Array<{ id: string; mine: boolean; by: string; text: string | null }> | null
+  /** Goes back with a press; null = this member hides nothing. */
+  version: string | null
+}
+
+/** `findings` null: nothing to show (an older server, or a meeting this member is not one of the people of), quietly. */
+export type MeetingFindingsResult =
+  | { success: true; findings: MeetingFindingsView | null }
+  /** `changed`: the list was not the one looked at any more; it is read again. */
+  | { success: false; error: string; changed?: true }
+
+export type MeetingFindingsPressKind = 'hide' | 'put-back'
+
 /**
  * Said on `window` (detail: the company id) when the member changed the setting in Settings: the
  * 「議事録が届きました」 block reads it again, so its suggestion never outlives a choice (Codex review).
@@ -190,7 +207,7 @@ export const MINUTES_ID_RE = /^(?:meeting|minutes)-[0-9a-z]{6,32}$/
 /** The 決まったこと lines of the minutes first message (only while 決めたこと is on). */
 const MINUTES_DECISION_LINES = [
   '   - 決まったこと：decisions_record。置き場所（folder）は minutes_read の答えの folder にし（答えの folder が null の、出席者だけの会議なら folder は付けない）、links の meeting にこの会議の id、quote に根拠の議事録の文をそのまま入れてください（key は付けない）。その件だけの一回限りの判断（特別な値引きなど）は exception: true にしてください。',
-  '     拾うのは、決める立場の人が「こうする」と言ったことと、誰かが言ってほかの人が反対しなかったことの両方です。said_by に誰が言ったか（議事録の呼び方のまま）、objection に反対が出たか（none・raised・unknown）を入れてください。「次回決めよう」「検討しよう」のような保留や、「たぶん A 社」のような見込みは残さないでください。残したものは「決めたことの案」で、決める立場の人が「そうです」と確かめるまでは決めたことではありません。',
+  '     拾うのは、はっきり合意したことです：決める立場の人が「こうする」と言い切ったこと、一人が言って相手が「はい」「それで」「承知しました」と受けたこと、誰かが言い切ってほかの人が反対しなかったこと。日にち・時間・場所・やり方だけでなく、避けること・入れないこと・だれが負担するかの合意も拾います。要約やほかの所に書いた合意も、ここから省かないでください。1件には1つの話だけを書きます：別の話はまとめずに分け、同じ話の細かい決めごとはその1件に入れます。希望・好み・考えを聞いただけのこと（「〜がいい」「できれば」「〜したい」に、受ける返事がはっきり無いもの）、事情や事実、「いったん」「考えます」「確かめます」と言って決まらずに終わったことは、合意ではありません：残さず、要約など会議のまとめの方へ。だれか一人がいつまでに何をするかだけの約束は宿題です。said_by に誰が言ったか（議事録の呼び方のまま）、objection に反対が出たか（none・raised・unknown）を入れてください。「次回決めよう」「検討しよう」のような保留や、「たぶん A 社」のような見込みは残さないでください。残したものは「決めたことの案」で、決める立場の人が「そうです」と確かめるまでは決めたことではありません。',
 ]
 
 /**
@@ -212,7 +229,7 @@ export function minutesFirstMessage(notice: Pick<MinutesNotice, 'id' | 'title' |
     '3. 議事録から次のものを作ってください。どれにも、根拠になった議事録の文をそのまま引用して添えてください。',
     '   - 宿題：タスク（records_create）。担当は出席したメンバーの id だけにし、links の meeting にこの会議の id を入れ、quote にその宿題の根拠になった議事録の文をそのまま写してください（6〜300字）。key（「task:1」などの通し番号）は付けないでください。会社の設定によっては「案」（state: proposed）として作られます。案は足すか要らないかを人が決めるので、そのままにしてください。',
     ...decisionLines,
-    '   - お礼メール：mail_draft_create（meetingId にこの会議の id）で下書きだけ。宛先は mail_recipients の候補からだけ選んでください。',
+    `   - お礼メール：書く前に reply_context { recordId: ${notice.id} } で相手と件の会社の記録を読み（下調べ。判断のためだけに使い、本文には書かない）、mail_draft_create（meetingId にこの会議の id、basis に使った ref・確かめられなかったこと・書かなかったこと）で下書きだけ。本文で言い切ってよいのは会議で相手と話したことだけ（記録の文を写すと断られます）。宛先は mail_recipients の候補からだけ選んでください。`,
     '   同じ根拠（同じ引用）の案がもうあれば、新しくは作られずにそれが返ります（答えに reused と「同じ根拠の案がもうあります」）。そのときはそのことを伝え、もう一度作らないでください。件名が似た案があるときは両方残り、答えに similar が付きます（「似ている案があります」として人が決めます）。',
     '4. 案件などのまとまりへの反映（欄の変化や商談の記録）は、そのまとまりの業務の手順が受け持ちます。ここではしないでください。まとまりがつながっていないときは、どのまとまりの会議かを私が「やること」の「あなたの番」（または画面のカード）で選びます。分からないことは私に聞いてください。',
     '5. 送った・承認された・更新したとは、結果がそうなっているときだけ言ってください。メールを送ることと承認は、人が画面で行います。',

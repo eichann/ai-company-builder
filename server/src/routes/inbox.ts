@@ -1,7 +1,7 @@
 /**
  * The inbox (来た連絡, `.claude/rules/inbox.md`): a member's session, mounted
  * at /api/companies/:companyId. Rules and the no-leak answers:
- * services/inbox.ts. Messages come in through the connectors (no route here
+ * services/mail/inbox.ts. Messages come in through the connectors (no route here
  * takes a message); a member reads only their own.
  *
  *   GET  /inbox-settings                      any member: the intake settings in force (+ canEdit)
@@ -16,7 +16,7 @@
  *   GET  /inbox/items/:recordId/contact       「連絡」1枚: the contact, its 返事のお願い and やること as the member reads them
  *   POST /inbox/items/:recordId/finish        { interaction, replyRequest } the 返事のお願い's end + 「済んだ」, both or neither
  *   POST /inbox/items/:recordId/finish/undo   { interaction?, replyRequest } that finish taken back, both or neither
- *                                             (inbox.md "One contact"; services/contact-threads.ts)
+ *                                             (inbox.md "One contact"; services/mail/contact-threads.ts)
  *   POST /inbox/items/:recordId/drafts/:draftId/restore  { expectedVersion } ［戻す］: a reply draft the flow put away
  *                                             as out of date, back in 下書き (inbox.md "One flow, one card")
  */

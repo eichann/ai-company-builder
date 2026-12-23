@@ -104,6 +104,19 @@ export function sqliteWebhookRepository(conn: Database.Database, companyId: stri
             AND r.enabled_at < outside_events.received_at AND outside_events.type IN (SELECT value FROM json_each(r.start_on))))`)
         .run(companyId, before, companyId, companyId).changes
     },
+    markRouted(eventId, workId) {
+      return conn.prepare(`UPDATE outside_events SET state = 'routed', routed_work_id = ? WHERE company_id = ? AND id = ? AND state = 'received'`)
+        .run(workId, companyId, eventId).changes === 1
+    },
+    markBeforeStart(connectorId, types, enabledAt) {
+      if (types.length === 0) return 0
+      return conn.prepare(`UPDATE outside_events SET state = 'before-start' WHERE company_id = ? AND plugin_id = ? AND state = 'received'
+          AND received_at > ? AND occurred_at < ? AND type IN (SELECT value FROM json_each(?))`)
+        .run(companyId, connectorId, enabledAt, enabledAt, JSON.stringify(types)).changes
+    },
+    markUnroutable(eventId) {
+      conn.prepare(`UPDATE outside_events SET state = 'unroutable' WHERE company_id = ? AND id = ? AND state = 'received'`).run(companyId, eventId)
+    },
     events(page) {
       const plugin = page.pluginId ?? null
       if (page.externalId !== undefined) {

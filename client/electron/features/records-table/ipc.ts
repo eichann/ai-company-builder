@@ -9,12 +9,13 @@ import type { RecordQueryResult, RecordTypeView } from '../../../../shared/types
 import { RECORD_VIEWS_OFFLINE_TEXT } from '../../../shared/record-views'
 import { columnsOf, kindsOf, OPEN_ONLY_TOO_MANY_STATES, openStatesOf, RECORDS_TABLE_MAX_OFFSET, RECORDS_TABLE_PAGE, rowOf, type RecordsTablePage, type RecordsTableQuery } from '../../../shared/records-table'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { safeLog, type SafeLog } from '../../app-log'
 
 export interface RecordsTableDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
 }
 
@@ -25,7 +26,7 @@ type Answer = { status: number; json: { data?: unknown; code?: unknown } | null 
 
 export function createRecordsTableApi(deps: RecordsTableDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   async function call(path: string, method: 'GET' | 'POST', body?: unknown): Promise<Answer> {
     const base = deps.baseUrl().replace(/\/+$/, '')

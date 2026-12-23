@@ -5,9 +5,14 @@
  * reads (contract, actors, the fixed endpoints, `available_to`). Parsing is in
  * `plugin-manifest.ts`; the overview and owner rules are in `plugins.ts`.
  */
+import type { WhoSubject } from './who-subjects'
 import { AI_RUN_FAILURE_CLASSES, type AiRunFailureClass } from './ai-runs'
 import { isMoneyField, type ActionVia, type NoteRule, type TypeDefinition } from './record-types'
 import type { PluginBrowser } from './plugin-browser-declaration'
+import type { PluginHands } from './plugin-hands-declaration'
+import type { PluginCompute } from './plugin-compute-declaration'
+import type { PluginSheet } from './plugin-sheets-declaration'
+import type { JobMissed, PluginStepWhen } from './triggers'
 
 /**
  * Who may run a plugin operation, besides the record type's person fields
@@ -221,7 +226,7 @@ export const CALL_TEXT_INPUT_MAX = 2000
 /** A text input's closed list of values (`choices`): at most this many, each this long at most. */
 export const CALL_INPUT_CHOICES_MAX = 50
 export const CALL_INPUT_CHOICE_LENGTH_MAX = 100
-/** What an outside error code means to ACB (`errors.map`): the core's own failure classes, each with its place to go (`failureDestination`). */
+/** What an outside error code means to ACB (`errors.map`): the core's own failure classes, each with its place to go (a run's `finish`, shared/core/ai-run-machine.ts `nextRun`). */
 export const CALL_FAILURE_KINDS = AI_RUN_FAILURE_CLASSES
 export type CallFailureKind = AiRunFailureClass
 /** What an outside status means to ACB (`result.map`). */
@@ -579,15 +584,53 @@ export type PluginStepProcedurePin =
  * no conditions or expressions. The procedure is pinned per work at its first
  * run (`PluginStepProcedurePin`).
  */
-export interface PluginStep {
+export type PluginStep = PluginStepCommon & (
+  /** Started by a record's state (`for`). */
+  | { for: PluginStatePoint; when?: undefined; missed?: undefined }
+  /**
+   * Started by a time of day (`when`, design memo 「きっかけで動く手順」): `start: ai_turn` only, run for the step's one
+   * responsible person, an occurrence missed by `missed` at most (its default `STEP_TIME_MISSED_DEFAULT`, filled in when read).
+   */
+  | { for?: undefined; when: PluginStepWhen; missed: JobMissed }
+)
+
+/** A step started by a record's state (`for`): every state-driven part of the core (the AI's turn, a person's step) reads only these. */
+export type StateStep = PluginStep & { for: PluginStatePoint }
+export function isStateStep(step: PluginStep): step is StateStep {
+  return step.for !== undefined
+}
+
+/** Whether a step starts by a time or an event (`when`) rather than by a record's state. */
+export function isTriggeredStep(step: PluginStep): step is PluginStep & { when: PluginStepWhen; missed: JobMissed } {
+  return step.when !== undefined
+}
+
+export interface PluginStepCommon {
   label: string
-  for: PluginStatePoint
   start: PluginStepStart
   procedure: PluginStepProcedure
   /** Names from `PLUGIN_STEP_TOOLS`: the most the step gets, also when a company Skill is its procedure. */
   tools: string[]
   /** Connector roles the step uses (`mail.send`, `calendar.read`…), resolved against the core's list of roles when it runs. */
   connectorRoles: string[]
+  /**
+   * What a run of the step with no person there may do to records: these actions (`<type>.<action>`) and creates of
+   * these types, nothing else (a file's link to a record stays with the `records` tool). Absent = the step's own type's actions, and creates of any type (what the app offered
+   * before a step could say). A consultation a person starts from the step is not narrowed by them.
+   */
+  actions?: string[]
+  creates?: string[]
+  /**
+   * The company Skills with a browser declaration the step uses (`browser_skills`, by name; `start: person` steps only). The
+   * Skill's `browser.yaml` says the site and its writes; absent = the step names none.
+   */
+  browserSkills?: string[]
+  /**
+   * `runs_as`: who runs or uses the step, in the "who" vocabulary (shared/core/who-subjects.ts; `role` of the plugin's
+   * `roles`, or `user`) — a hint the FDE / AI writes while building. The admin's choice is pre-filled from the people it
+   * names (a `when:` step's 動かす人, a browser step's 使える人), never granted by it. Absent = no suggestion (the admin picks).
+   */
+  runsAs?: WhoSubject[]
 }
 
 /**
@@ -596,7 +639,10 @@ export interface PluginStep {
  * bridge of version `bridge`; the core draws the peek, approvals and sending.
  */
 export interface PluginUi {
+  /** The set of server operations the screen may call (shared/types/plugin-bridge.ts). */
   bridge: number
+  /** What the screen needs of the app itself (its `ui.*` calls, places and file kinds), a number the app compares with its own; null: not written (1). */
+  app: number | null
   /** A left tab: its label and icon drawn by the core, its content the frame at `entry`. */
   tab: { label: string; icon: string; entry: string } | null
   /** The peek over the tab, drawn by the core: which records it lists. */
@@ -712,6 +758,12 @@ export interface PluginManifest {
   steps: Record<string, PluginStep>
   ui: PluginUi | null
   upgrade: PluginUpgrade | null
+  /** Contract 2, business plugins: what it hands to each entrance (plugin-hands-declaration.ts). Absent: not written. */
+  hands?: PluginHands
+  /** Contract 2, business plugins: its 業務の関数 by name (plugin-compute-declaration.ts). Absent: not written. */
+  compute?: Record<string, PluginCompute>
+  /** Contract 2, business plugins: the sheets the core copies records into (plugin-sheets-declaration.ts). Absent: not written. */
+  sheets?: Record<string, PluginSheet>
 }
 
 export type PluginParsed<T> = { ok: true; value: T } | { ok: false; errors: string[] }
@@ -730,7 +782,7 @@ export function comparePluginVersions(a: string, b: string): number {
 export type CommonPart = Pick<PluginManifest, 'id' | 'label' | 'version' | 'kind' | 'contract' | 'description' | 'availableTo'>
 
 /** The parts only a contract-2 business plugin has (empty for contract 1 and connectors). */
-export type FlowPart = Pick<PluginManifest, 'roles' | 'settings' | 'steps' | 'ui' | 'upgrade'>
+export type FlowPart = Pick<PluginManifest, 'roles' | 'settings' | 'steps' | 'ui' | 'upgrade' | 'hands' | 'compute'>
 export const noFlow = (): FlowPart => ({ roles: {}, settings: {}, steps: {}, ui: null, upgrade: null })
 
 /** `role:<name>` in an operation's `who` (contract 2): a role the business plugin declares. */
@@ -760,4 +812,6 @@ export interface PluginPackage {
   manifest: PluginManifest
   /** A business plugin: the types it owns. A connector: none. */
   types: Record<string, TypeDefinition>
+  /** A business plugin's 業務の関数 files (`functions/<name>.js` → text), checked with the declaration. Absent: none. */
+  functions?: Record<string, string>
 }

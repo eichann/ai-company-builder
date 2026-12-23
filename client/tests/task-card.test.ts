@@ -81,13 +81,20 @@ test('what the AI prepared is apart from the other links; a run with an unknown 
     record: task('todo', { assignee: ME, requested_by: BOSS }),
     links: [{ name: 'prepared', direction: 'out', record: draft }, { name: 'bundle', direction: 'out', record: bundle }, { name: 'files', direction: 'out', path: '営業/見積.xlsx', broken: false }],
   }
-  const runs = [{ id: 'run-1', recordId: 'task-0000aa', needsPerson: true, label: '外への操作の結果が分かりません', operations: [{ key: 'mail-send-1', kind: 'outbound', state: 'unknown', ref: null, updatedAt: '' }] }] as unknown as AiRunView[]
+  const runs = [{ id: 'run-1', recordId: 'task-0000aa', needsPerson: true, label: '外への操作の結果が分かりません', operations: [{ key: 'mail-send-1', kind: 'outbound', state: 'unknown', ref: null, updatedAt: '2026-12-21T01:00:00.000Z' }] }] as unknown as AiRunView[]
   const c = taskCardOf({ me: ME, detail, def: defs.get('task'), defs, entries: [], people, runs })
   assert.deepEqual(c.prepared.map(p => p.id), ['outbound_message-01'])
   assert.deepEqual(c.links.map(l => l.record?.id), [])
   assert.equal(c.bundle?.id, 'deal-0001ab')
   assert.deepEqual(c.files, [{ path: '営業/見積.xlsx', broken: false }])
-  assert.deepEqual(c.runs, [{ runId: 'run-1', label: '外への操作の結果が分かりません', canRetry: false, unknown: [{ key: 'mail-send-1', kind: 'outbound' }] }])
+  assert.deepEqual(c.runs, [{ runId: 'run-1', label: '外への操作の結果が分かりません', canRetry: false, unknown: [{ key: 'mail-send-1', kind: 'outbound', seen: '2026-12-21T01:00:00.000Z' }] }])
+})
+
+test('what the member says about an unknown result names the attempt the card showed', async () => {
+  const bodies: string[] = []
+  const api = createTasksApi({ baseUrl: () => 'https://acb.test', cookies: () => ['s=1'], log: { warn: () => {} }, fetch: (async (_u: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response('{}') }) as unknown as typeof fetch })
+  assert.equal((await api.reconcile('co1', 'run-1', 'k', false, '2026-12-21T01:00:00.000Z')).success, true)
+  assert.deepEqual(bodies, [JSON.stringify({ done: false, seen: '2026-12-21T01:00:00.000Z' })])
 })
 
 test('a run id or operation key that could reshape the URL never reaches the server', async () => {
@@ -256,4 +263,22 @@ test('経緯 says 「件名を直しました（「前」→「後」）」, by 
     'AI が（本人の頼みで）件名を直しました（「A社 見積書」→「A社 見積書（150万円）」）',
     '佐藤：件名を直しました（「見積書」→「A社 見積書」）',
   ])
+})
+
+// Owner decision 2026-12-19 (4): a 「見てもらう」 with no file attached is still allowed; the card says so in one line.
+test('ファイルを添えない見てもらうは、確かめ中のカードに一行だけ出る（添えたとき・確かめ中でないときは出ない）', () => {
+  const handOver = (version: number, attachments: unknown[]) => ({
+    version, action: 'request_review', actorId: ME, actorKind: 'human', at: '2026-11-05T02:00:00.000Z', note: '', fromState: 'in_progress', toState: 'review', changes: [], attachments,
+  })
+  const file = { link: 'files', path: '営業部/見積書.md', commit: 'c'.repeat(40) }
+  const reviewing = task('review', { assignee: ME, requested_by: BOSS, reviewer: BOSS })
+  assert.equal(card(reviewing, { entries: [handOver(5, [])] as unknown as LedgerEntry[] }).noFileHanded, true)
+  // The newest hand-over decides: files attached this time.
+  assert.equal(card(reviewing, { entries: [handOver(5, []), handOver(7, [file])] as unknown as LedgerEntry[] }).noFileHanded, false)
+  assert.equal(card(reviewing, { entries: [handOver(5, [file]), handOver(7, [])] as unknown as LedgerEntry[] }).noFileHanded, true)
+  // A later hand-over without files, taken back by an undo: the one in force is the earlier one, with its file.
+  const undo = { version: 9, action: 'undo', actorId: ME, actorKind: 'human', at: '2026-11-05T03:00:00.000Z', note: '', fromState: 'review', toState: 'review', changes: [], attachments: [], reversesVersion: 7 }
+  assert.equal(card(reviewing, { entries: [handOver(5, [file]), handOver(7, []), undo] as unknown as LedgerEntry[] }).noFileHanded, false)
+  // Sent back (not being looked at): nothing to say.
+  assert.equal(card(task('in_progress', { assignee: ME, requested_by: BOSS }), { entries: [handOver(5, [])] as unknown as LedgerEntry[] }).noFileHanded, false)
 })

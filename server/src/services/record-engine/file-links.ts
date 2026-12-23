@@ -18,7 +18,8 @@ import { linkLedgerValue, MAX_LINK_TARGETS } from './links'
 import { bad, conflict, FILE_NOT_LINKABLE, fileLinksUnavailable, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
 import { linksShown, scrubLedger } from './personal-links'
 import type { ActorInput, VerifiedDriveFile } from './types'
-import { NOTE_MAX, provenance } from './values'
+import { NOTE_MAX } from '../../../shared/core/record-values'
+import { provenance } from './values'
 
 /** A Drive link needs the connector's check of the linker's own pick (the route's, never a body). */
 const DRIVE_NOT_CHECKED = {
@@ -48,7 +49,7 @@ export function fileLinking(ctx: EngineContext) {
     const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => reader.record(r)) : undefined
     if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
     if (serviceStateOnly(row.type)) return refuse('forbidden', STATE_CHANGED_BY_SERVICE.error, { code: STATE_CHANGED_BY_SERVICE.code })
-    const off = featureOffRefusal(ctx.deps.featureOff, member.companyId, row.type)
+    const off = featureOffRefusal(ctx.deps, member.companyId, row.type)
     if (off) return off
     const def = currentTypes(records).get(row.type)?.definition
     if (!def) return conflict('この記録の型の定義がありません', 'TYPE_UNKNOWN')

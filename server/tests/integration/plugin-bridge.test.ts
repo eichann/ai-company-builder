@@ -50,6 +50,8 @@ const ACTIONS = `actions:
   set_next:    { label: 次のアクションを決める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin, run] }
   win:         { label: 受注にする, from: [open], to: won, who: [assignee] }
   pick_stage:  { label: 段階を選ぶ, from: [open], who: [assignee, ai], args: { stage: choice }, via: [plugin] }
+  fix_some:    { label: 一部だけ直す, from: [open], who: [assignee, owner, ai], args: { next_step: text, close_date: date, owner: person }, optional: [next_step, close_date, owner], notify: [assignee], via: [screen, plugin] }
+  fix_words:   { label: 言葉を直す, from: [open], who: [assignee], args: { next_step: text, close_date: date }, optional: [next_step, close_date], via: [plugin] }
   hold:        { label: 止める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin] }
 ---`
 
@@ -70,7 +72,7 @@ function putFlow(version: string, opts: { ui: boolean }): void {
 }
 
 const bridge = (m: Json, op: string, args: Json, at: { pluginId?: string; version?: string } = {}) =>
-  services.pluginBridge.call(m, { pluginId: at.pluginId ?? 'sample-flow', version: at.version ?? '0.2.0', op, args })
+  services.operationsDoor.bridge(m, { pluginId: at.pluginId ?? 'sample-flow', version: at.version ?? '0.2.0', op, args })
 const versionOf = (id: string) => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
 const approvalCount = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'approval'").get(CO) as Json).n as number
 async function call(user: string, path: string, body: unknown) {
@@ -83,6 +85,10 @@ beforeAll(async () => {
   shelfDir = makeTempDir('acb-pb-shelf-')
   putFlow('0.2.0', { ui: true })
   putFlow('0.3.0', { ui: false })
+  // A later version whose 「受注にする」 also takes a stage, which may be left out (「back to the version before」 below).
+  putFlow('0.4.0', { ui: true })
+  const later = join(shelfDir, 'sample-flow@0.4.0', 'types', 'deal.md')
+  writeFileSync(later, readFileSync(later, 'utf8').replace('version: 2', 'version: 3').replace('to: won, who: [assignee] }', 'to: won, who: [assignee], args: { stage: choice }, optional: [stage] }'))
   process.env.PLUGINS_DIR = shelfDir
   vi.spyOn(console, 'log').mockImplementation(() => {})
 
@@ -94,6 +100,8 @@ beforeAll(async () => {
   app = new Hono()
   app.route('/api/companies/:companyId', (await import('../../src/routes/plugin-bridge')).pluginBridgeRoute)
   app.route('/api/companies/:companyId', (await import('../../src/routes/records')).recordsRoute)
+  // The consultation AI's route, compared with the door at the end of this file.
+  app.route('/api/records-ai', (await import('../../src/routes/records-ai')).recordsAiRoute)
   const loaded = await services.pluginShelf.load()
   expect(loaded.loaded, JSON.stringify(loaded.refused)).toEqual(expect.arrayContaining(['sample-flow@0.2.0', 'sample-flow@0.3.0']))
 
@@ -157,16 +165,38 @@ describe("the company's grant", () => {
   })
 })
 
+describe('a screen of bridge 1', () => {
+  it('cannot call the ops of bridge 2, even with their right arguments (an older app shows it and would refuse them)', async () => {
+    const before = (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n
+    for (const [op, args] of [
+      ['records.count', { type: 'deal' }], ['records.sum', { type: 'deal', field: 'amount' }], ['people.names', { ids: [member.userId] }],
+      ['me.roles', {}], ['records.create', { type: 'deal', title: '作らない', requestId: 'req-bridge1-0001' }],
+      ['records.made_files', { recordId: deal }],
+    ] as const) expect(await bridge(member, op, args), op).toEqual(REFUSED)
+    expect((db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n).toBe(before)
+  })
+})
+
 describe("the operation's scope", () => {
   it("only the plugin's own types: another type's record is the same answer as a missing one", async () => {
     expect(await bridge(member, 'records.query', { type: 'task' })).toEqual(REFUSED)
-    expect(await bridge(member, 'records.query', { type: 'deal', implements: 'request' })).toEqual(REFUSED)
+    expect(await bridge(member, 'records.query', { type: 'deal', implements: 'work' })).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'BAD_REQUEST' } })
     expect(await bridge(member, 'records.get', { recordId: task })).toEqual(REFUSED)
     expect(await bridge(member, 'records.get', { recordId: 'deal-0000000000000000' })).toEqual(REFUSED)
     expect(await bridge(member, 'records.act', { recordId: task, action: 'complete', expectedVersion: 1 })).toEqual(REFUSED)
     const got = await bridge(member, 'records.get', { recordId: deal })
     expect(got.ok, JSON.stringify(got)).toBe(true)
     expect(got.value.value.record.id).toBe(deal)
+  })
+
+  it("a record's links reach only records of the plugin's types: a linked record of another type is left out", async () => {
+    const linked = services.recordEngine.create(member, { kind: 'human' }, { type: 'task', title: '案件のやること', fields: { assignee: member.userId }, links: { bundle: [deal] } })
+    expect(linked.ok, JSON.stringify(linked)).toBe(true)
+    const core = services.records.detailNow(member, deal)
+    expect(core.value.links.map((l: Json) => l.record?.id), 'the core screen shows the link').toContain(linked.value.record.id)
+    const got = await bridge(member, 'records.get', { recordId: deal })
+    expect(got.ok, JSON.stringify(got)).toBe(true)
+    expect(got.value.value.links.map((l: Json) => l.record?.id)).not.toContain(linked.value.record.id)
   })
 
   it("an action only where its type's via names plugin; the default does not", async () => {
@@ -382,7 +412,21 @@ describe('the ledger', () => {
     const r = await call(member.userId, `/api/companies/${CO}/plugin-bridge`, { pluginId: 'sample-flow', version: '0.3.0', op: 'records.get', args: { recordId: deal } })
     expect(r).toEqual({ status: 403, body: { error: 'この画面からはできない操作です', code: 'PLUGIN_BRIDGE_REFUSED' } })
     const bad = await call(member.userId, `/api/companies/${CO}/plugin-bridge`, { pluginId: 'sample-flow', version: '0.2.0', op: 'files.read', args: {} })
-    expect(bad.status).toBe(400)
+    expect(bad).toEqual({ status: 400, body: { error: 'unknown op', code: 'UNKNOWN_OP' } })
+    const large = (args: Json) => call(member.userId, `/api/companies/${CO}/plugin-bridge`, { pluginId: 'sample-flow', version: '0.2.0', op: 'approvals.request', args })
+    const TOO_LARGE = { status: 413, body: { error: 'args too large', code: 'BAD_REQUEST' } }
+    expect(await large({ recordId: deal, operation: 'update_deal', input: { note: 'x'.repeat(64_000) } })).toEqual(TOO_LARGE)
+    // The whole request over its limit is refused before it is read: not even the op is told.
+    expect(await call(member.userId, `/api/companies/${CO}/plugin-bridge`, { pluginId: 'sample-flow', version: '0.2.0', op: 'files.read', args: { x: 'x'.repeat(300_000) } })).toEqual(TOO_LARGE)
+    // No arguments, another shape, and a key a plain object would drop.
+    const raw = async (args: string) => {
+      const res: Response = await app.request(`/api/companies/${CO}/plugin-bridge`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: `{"pluginId":"sample-flow","version":"0.2.0","op":"me.roles"${args}}` })
+      return { status: res.status, body: await res.json() as Json }
+    }
+    for (const args of ['', ',"args":null', ',"args":[]']) expect(await raw(args)).toEqual({ status: 400, body: { error: 'args must be an object', code: 'BAD_REQUEST' } })
+    expect(await raw(',"args":{"__proto__":{"a":1}}')).toEqual({ status: 400, body: { error: 'unknown keys', code: 'BAD_REQUEST' } })
+    // The widest arguments within the limit pass the size check.
+    expect((await large({ recordId: deal, operation: 'nope', input: { note: 'あ'.repeat(63_000) } })).status).toBe(403)
   })
 })
 
@@ -397,5 +441,219 @@ describe('via holds for every caller', () => {
     // A consultation (no run) is the core's screen: `hold` lists it.
     const r = await services.recordEngine.act(member, { kind: 'ai', source: 'claude-code' }, deal, 'hold', { expectedVersion: v, args: { next_step: 'y' } })
     expect(r.ok, JSON.stringify(r)).toBe(true)
+  })
+})
+
+/**
+ * The consultation AI (⑤: routes/records-ai.ts, a record token of the member's turn) and the door (here its bridge,
+ * with a plugin that hands every field) for the same member and the same records (design 組み直し 12/20 §3-6,
+ * step 2). What is the same is pinned as the same; each difference is pinned by name, so moving ⑤ onto the door
+ * (planned right after step 3) shows, case by case, which difference it keeps and which it ends.
+ */
+describe('⑤ 相談の AI と口の答えを並べる（同じ人・同じ記録で、同じ所と違う所）', () => {
+  let token: string
+  let rec: string
+  const ai = async (method: string, path: string, body?: unknown) => {
+    currentUser.id = null
+    const res: Response = await app.request(`/api/records-ai${path}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+    return { status: res.status, body: await res.json().catch(() => null) as Json }
+  }
+  beforeAll(async () => {
+    const issued = await call(member.userId, `/api/companies/${CO}/me/record-tokens`, { conversationId: 'conv-compare', agent: 'claude-code', scope: 'act', memberTurn: true })
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201)
+    token = issued.body.data.token
+    const made = services.recordEngine.create(member, { kind: 'human' }, { type: 'deal', title: '並べる案件', fields: { assignee: member.userId, owner: colleague.userId, stage: 'proposal' } })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    rec = made.value.record.id
+  })
+
+  it('同じ：1件を読むと、同じ記録の同じ中身（版・状態・欄）', async () => {
+    const viaAi = await ai('GET', `/item/${rec}`)
+    const viaDoor = await bridge(member, 'records.get', { recordId: rec })
+    expect(viaAi.status, JSON.stringify(viaAi.body)).toBe(200)
+    expect(viaDoor.ok, JSON.stringify(viaDoor)).toBe(true)
+    const pick = (r: Json) => ({ id: r.id, type: r.type, title: r.title, state: r.state, version: r.version, fields: r.fields })
+    expect(pick(viaDoor.value.value.record)).toEqual(pick(viaAi.body.data.record))
+    expect(viaDoor.value.value.record).toMatchObject({ id: rec, state: 'open', version: 1, fields: { assignee: member.userId, owner: colleague.userId, stage: 'proposal' } })
+  })
+
+  it('同じ：一覧で読むと、同じ記録が同じ数だけ', async () => {
+    const viaAi = await ai('POST', '/query', { type: 'deal' })
+    const viaDoor = await bridge(member, 'records.query', { type: 'deal' })
+    expect(viaDoor.ok, JSON.stringify(viaDoor)).toBe(true)
+    expect(viaDoor.value.value.total).toBe(viaAi.body.data.total)
+    expect(viaDoor.value.value.records.map((r: Json) => r.id).sort()).toEqual(viaAi.body.data.records.map((r: Json) => r.id).sort())
+    expect(viaDoor.value.value.records.map((r: Json) => r.id)).toEqual(expect.arrayContaining([deal, rec]))
+  })
+
+  it('違う①：⑤は会社の記録なら型を問わず読める。口はプラグインの型だけ（範囲の付け方が違う）', async () => {
+    expect((await ai('GET', `/item/${task}`)).status).toBe(200)
+    expect(await bridge(member, 'records.get', { recordId: task })).toEqual(REFUSED)
+  })
+
+  it('違う②：名前は、⑤は答えの中の社員の ID すべてに付ける。口は名前を聞く操作だけで、橋の版2から', async () => {
+    const viaAi = await ai('GET', `/item/${rec}`)
+    expect(Object.keys(viaAi.body.data.people ?? {}).sort()).toEqual([colleague.userId, member.userId].sort())
+    // This screen speaks bridge 1: no names from the door at all. On bridge 2 the door names only the ids asked that
+    // sit in a handed person field of a record the person reads (operations-handed.test.ts, people.names).
+    expect(await bridge(member, 'people.names', { ids: [member.userId, colleague.userId] })).toEqual(REFUSED)
+    const viaDoor = await bridge(member, 'records.get', { recordId: rec })
+    expect(viaDoor.ok, JSON.stringify(viaDoor)).toBe(true)
+    expect('people' in viaDoor.value.value, 'the door adds no names to a read').toBe(false)
+  })
+
+  it('違う③：同じ操作でも、⑤は「本体の画面」、口（橋）は「プラグイン」として via で分かれる', async () => {
+    // pick_stage: via [plugin] — the door's, not ⑤'s.
+    const v = versionOf(rec)
+    expect((await ai('POST', `/item/${rec}/actions/pick_stage`, { expectedVersion: v, args: { stage: 'quote' } })).body.code).toBe('NOT_VIA')
+    const viaDoor = await bridge(member, 'records.act', { recordId: rec, action: 'pick_stage', expectedVersion: v, args: { stage: 'quote' } })
+    expect(viaDoor.ok, JSON.stringify(viaDoor)).toBe(true)
+    // win: no via (so screen and run) and `who` without ai — ⑤ is refused as an AI, the door as not via plugin.
+    const w = versionOf(rec)
+    expect((await ai('POST', `/item/${rec}/actions/win`, { expectedVersion: w })).body.code).toBe('NOT_ALLOWED')
+    expect(await bridge(member, 'records.act', { recordId: rec, action: 'win', expectedVersion: w })).toEqual(REFUSED)
+    expect(versionOf(rec)).toBe(w)
+    // hold: via [screen, plugin] — ⑤ is the core's screen (a consultation, no run), so it may; a run may not (above).
+    expect((await ai('POST', `/item/${rec}/actions/hold`, { expectedVersion: w, args: { next_step: '待つ' } })).status).toBe(200)
+    // set_next: via [screen, plugin, run], who [assignee, ai] — both may, and the ledger tells them apart: the AI in
+    // that conversation, or the person through the plugin.
+    expect((await ai('POST', `/item/${rec}/actions/set_next`, { expectedVersion: w + 1, args: { next_step: '電話' } })).status).toBe(200)
+    expect((await bridge(member, 'records.act', { recordId: rec, action: 'set_next', expectedVersion: w + 2, args: { next_step: '訪問' } })).ok).toBe(true)
+    const h = services.recordEngine.history(member, rec)
+    expect(h.ok, JSON.stringify(h)).toBe(true)
+    const [byDoor, byAi] = h.value.entries.filter((e: Json) => e.action === 'set_next').slice(-2).reverse()
+    expect({ kind: byAi.actorKind, cause: byAi.cause }).toEqual({ kind: 'ai', cause: 'ai' })
+    expect({ kind: byDoor.actorKind, cause: byDoor.cause }).toEqual({ kind: 'human', cause: 'plugin' })
+  })
+
+  it('違う④：無い記録の断りの形が違う。⑤は理由の符号（RECORD_NOT_FOUND）、口は範囲の外と同じ1つの断り', async () => {
+    expect((await ai('GET', '/item/deal-0000000000000000')).body.code).toBe('RECORD_NOT_FOUND')
+    expect(await bridge(member, 'records.get', { recordId: 'deal-0000000000000000' })).toEqual(REFUSED)
+  })
+})
+
+describe('an action whose arguments may be left out (`optional`)', () => {
+  const act = (action: string, args: Json, who: Json = member) => bridge(who, 'records.act', { recordId: mine, action, expectedVersion: versionOf(mine), args })
+  const fields = async () => (await bridge(member, 'records.get', { recordId: mine })).value.value.record.fields as Json
+  let mine: string
+  beforeAll(async () => {
+    const made = services.recordEngine.create(member, { kind: 'human' }, {
+      type: 'deal', title: '一部だけ直す案件', fields: { assignee: member.userId, next_step: '電話する', close_date: '2026-12-25', owner: colleague.userId },
+    })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    mine = made.value.record.id
+  })
+
+  it('what is left out keeps its value, and is in neither the ledger nor the notice of the change', async () => {
+    db.prepare('DELETE FROM notifications WHERE company_id = ?').run(CO)
+    // The 責任者 changes it; the assignee is told.
+    const r = await act('fix_some', { close_date: '2027-01-15' }, colleague)
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.value.entry.changes).toEqual([{ field: 'close_date', before: '2026-12-25', after: '2027-01-15' }])
+    const stored = db.prepare('SELECT changes FROM record_ledger WHERE record_id = ? ORDER BY version DESC LIMIT 1').get(mine) as { changes: string }
+    expect(JSON.parse(stored.changes).map((c: Json) => c.field)).toEqual(['close_date'])
+    expect(await fields()).toMatchObject({ next_step: '電話する', close_date: '2027-01-15', owner: colleague.userId })
+    const told = db.prepare('SELECT * FROM notifications WHERE company_id = ? AND record_id = ?').all(CO, mine) as Json[]
+    expect(told.map(n => n.user_id)).toEqual([member.userId])
+    for (const n of told) for (const left of ['電話する', '次のアクション', 'next_step', '責任者']) expect(JSON.stringify(n)).not.toContain(left)
+  })
+
+  it('nothing given at all is refused and nothing is written; `null` is no way to empty a field', async () => {
+    const v = versionOf(mine)
+    for (const args of [{}, null]) expect(await (args ? act('fix_some', args) : bridge(member, 'records.act', { recordId: mine, action: 'fix_some', expectedVersion: v }))).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'ARG_REQUIRED' } })
+    expect(await act('fix_some', { next_step: null })).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'ARG_REQUIRED' } })
+    expect(await act('fix_some', { close_date: 'いつか' })).toMatchObject({ ok: false, body: { code: 'BAD_VALUE' } })
+    expect(versionOf(mine)).toBe(v)
+  })
+
+  it('the same words again, with the rest left out, change nothing: no entry, no new version', async () => {
+    const v = versionOf(mine)
+    const r = await act('fix_words', { next_step: (await fields()).next_step })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.value.entry).toBeNull()
+    expect(versionOf(mine)).toBe(v)
+  })
+
+  it('an action that says nothing of it needs every argument, as before', async () => {
+    const v = versionOf(mine)
+    expect(await act('hold', {})).toMatchObject({ ok: false, kind: 'bad-request', body: { code: 'ARG_REQUIRED' } })
+    expect(versionOf(mine)).toBe(v)
+  })
+
+  it('who may do it is the same: another member who reads the record is refused', async () => {
+    expect(await act('fix_some', { next_step: '横から' }, owner)).toMatchObject({ ok: false, kind: 'forbidden' })
+  })
+
+  it('back to the version before: the type keeps the later definition, and its old way of working still passes', async () => {
+    const at = async (version: string) => {
+      const r = await services.plugins.install(owner, 'sample-flow', { version, keyId: null })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      const on = await services.plugins.setEnabled(owner, 'sample-flow', { enabled: true })
+      expect(on.ok, JSON.stringify(on)).toBe(true)
+    }
+    const winArgs = () => (JSON.parse((db.prepare("SELECT definition FROM record_types WHERE company_id = ? AND name = 'deal' ORDER BY version DESC LIMIT 1").get(CO) as Json).definition)).actions.win.args as Json
+    await at('0.4.0')
+    await at('0.2.0')
+    expect(winArgs()).toEqual({ stage: 'choice' })
+    // As the version before calls it: the record only moves.
+    const r = await services.recordEngine.act(member, { kind: 'human' }, mine, 'win', { expectedVersion: versionOf(mine) })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.entry.changes.map((c: Json) => c.field)).toEqual(['state'])
+  })
+})
+
+/** The type in force from here on: `field` marked `on_create: refuse`, as a later version of the plugin's type says it. */
+async function markNotOnCreate(company: string, field: string): Promise<void> {
+  const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+  const { canonicalTypeJson } = await import('../../../shared/core/record-types')
+  const records = sqliteCompanyData(db).forCompany(company).records
+  const def = services.records.typeOf({ companyId: company, userId: member.userId, role: 'member' }, 'deal')
+  const next = { ...def, version: def.version + 1, fields: { ...def.fields, [field]: { ...def.fields[field], onCreate: 'refuse' } } }
+  records.insertTypeVersion({ name: 'deal', version: next.version, definition: canonicalTypeJson(next), source: 'plugin', commitSha: null, createdAt: ts() })
+}
+
+// The gate: server/src/services/record-engine/create.ts
+describe('作る時に入れられない欄（on_create: refuse）は、どの入口から作っても断る', () => {
+  const deals = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'deal'").get(CO) as Json).n as number
+  const body = (fields: Json) => ({ type: 'deal', title: '作る時の欄', folder: '企画部', fields: { assignee: member.userId, ...fields } })
+  const NO = { code: 'FIELD_NOT_ON_CREATE', error: expect.stringContaining('段階') }
+  let token: string
+  const ways: Record<string, (fields: Json) => Promise<{ status: number; body: Json }>> = {
+    '本体の画面': fields => call(member.userId, `/api/companies/${CO}/records/item`, body(fields)),
+    '相談の AI': async fields => {
+      currentUser.id = null
+      const res: Response = await app.request('/api/records-ai/item', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body(fields)) })
+      return { status: res.status, body: await res.json() as Json }
+    },
+    '直接の呼び出し（owner でも）': async fields => { const r = services.recordEngine.create(owner, { kind: 'human' }, body(fields)); return { status: r.ok ? 201 : 400, body: r.ok ? {} : r.body } },
+  }
+  beforeAll(async () => {
+    db.prepare('INSERT INTO departments (id, company_id, name, folder, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('pb-d-plan', CO, '企画部', '企画部', ts(), ts())
+    const issued = await call(member.userId, `/api/companies/${CO}/me/record-tokens`, { conversationId: 'conv-on-create', agent: 'claude-code', scope: 'act', memberTurn: true })
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201)
+    token = issued.body.data.token
+  })
+
+  it('印の前は入れられる（今ある型は変わらない）。印の後は、値でも空でも作成ごと断り、入れなければ作れる', async () => {
+    for (const [way, make] of Object.entries(ways)) { const r = await make({ stage: 'proposal' }); expect(r.status, `${way} ${JSON.stringify(r.body)}`).toBe(201) }
+    await markNotOnCreate(CO, 'stage')
+    const before = deals()
+    for (const [way, make] of Object.entries(ways)) {
+      for (const stage of ['proposal', null]) {
+        const r = await make({ stage })
+        expect(r.status, way).toBe(400)
+        expect(r.body, way).toMatchObject(NO)
+      }
+    }
+    expect(deals()).toBe(before)
+    for (const [way, make] of Object.entries(ways)) expect((await make({ next_step: '電話' })).status, way).toBe(201)
+  })
+
+  it('作った後は、型の操作で入れられる', async () => {
+    await markNotOnCreate(CO, 'stage')
+    const made = services.recordEngine.create(member, { kind: 'human' }, body({}))
+    const r = await bridge(member, 'records.act', { recordId: made.value.record.id, action: 'pick_stage', expectedVersion: 1, args: { stage: 'quote' } })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.value.value.record.fields.stage).toBe('quote')
   })
 })

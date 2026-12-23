@@ -67,6 +67,7 @@ import { emptyFindings, renderReport, type Findings } from './report'
 import { instructionFileAllowed, reservedAncestorOf, reservedPrefixOf, skillFileAllowed, type WriteGate } from './policy'
 import type { SkillEditing } from '../../../shared/core/skill-files'
 import { compareTypeDefinitions, parseTypeFile, typeNameOfPath } from '../../../shared/core/record-types'
+import { companyFileProblems, compareCompanyParts, coreTypeOf } from '../../../shared/core/core-type-extension'
 
 export interface PushCheckContext {
   /** ACB_PUSHER_ROLE as git-http set it (undefined when absent). */
@@ -287,7 +288,8 @@ const TYPE_UNREADABLE = '内容を確認できませんでした'
  * "path<TAB>reason" lines for type definitions (`.acb/types/<name>.md`) the
  * net diff changes in a way that removes or renames something (a field,
  * state, action, link…): refused for everyone, owner/admin included, until a
- * migration tool exists (ontology 0.18-3). Only definitions that read before
+ * migration tool exists (ontology 0.18-3); and what a company may not add to a
+ * core type (`companyFileProblems`). Only definitions that read before
  * and after are compared; deletions and unreadable YAML are the index's
  * business (it keeps the definition in force and reports it). A git failure
  * rejects the changed definitions (fails closed).
@@ -300,24 +302,35 @@ async function checkTypeChanges(ref: RefUpdate): Promise<string> {
   for (let i = 0; i + 1 < tokens.length; i += 2) {
     const meta = tokens[i].split(' ')
     const path = tokens[i + 1]
-    if (!RECORD_TYPE_FILE_RE.test(path) || meta[4] !== 'M') continue
+    // A new file matters for a core type only (what a company may add to one); any other new definition has nothing before it.
+    if (!RECORD_TYPE_FILE_RE.test(path) || !(meta[4] === 'M' || (meta[4] === 'A' && coreTypeOf(typeNameOfPath(path) as string)))) continue
     pairs.push({ path, oldSha: meta[2], newSha: meta[3] })
   }
   if (!r.ok) return captured(pairs.map(p => `${utf8Bytes(cleanControl(p.path))}\t${utf8Bytes(TYPE_UNREADABLE)}`).join('\n'))
   if (pairs.length === 0) return ''
   let blobs: Map<string, Buffer>
   try {
-    blobs = await readBlobs([...new Set(pairs.flatMap(p => [p.oldSha, p.newSha]))])
+    blobs = await readBlobs([...new Set(pairs.flatMap(p => [p.oldSha, p.newSha]))].filter(sha => !/^0+$/.test(sha)))
   } catch {
     return captured(pairs.map(p => `${utf8Bytes(cleanControl(p.path))}\t${utf8Bytes(TYPE_UNREADABLE)}`).join('\n'))
   }
   const out: string[] = []
   for (const p of pairs) {
     const name = typeNameOfPath(p.path) as string
-    const before = parseTypeFile(name, (blobs.get(p.oldSha) as Buffer).toString('utf8'))
+    const old = blobs.get(p.oldSha)
+    const before = old ? parseTypeFile(name, old.toString('utf8')) : null
     const after = parseTypeFile(name, (blobs.get(p.newSha) as Buffer).toString('utf8'))
-    if (!before.ok || !after.ok) continue
-    const breaking = compareTypeDefinitions(before.definition, after.definition).breaking
+    if (!after.ok) continue
+    const prev = before?.ok ? before.definition : null
+    const core = coreTypeOf(name)
+    if (core) {
+      // What the index would refuse as a whole never lands: a name once there could not be corrected (that is a removal).
+      const refused = companyFileProblems(core, prev, after.definition)
+      if (refused.length > 0) { out.push(`${utf8Bytes(cleanControl(p.path))}\t${utf8Bytes(refused.slice(0, 3).join('、'))}`); continue }
+    }
+    if (!prev) continue
+    // A core type's file: only the company's own part (its copy of the core's part may be an older one).
+    const breaking = (core ? compareCompanyParts(core, prev, after.definition) : compareTypeDefinitions(prev, after.definition)).breaking
     if (breaking.length > 0) {
       out.push(`${utf8Bytes(cleanControl(p.path))}\t${utf8Bytes(`消す・名前を変える変更はまだできません: ${breaking.slice(0, 3).join('、')}`)}`)
     }

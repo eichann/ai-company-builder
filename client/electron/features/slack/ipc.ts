@@ -11,13 +11,14 @@ import { SLACK_OFFLINE_TEXT, isSlackSignInUrl, slackErrorText, type MySlack, typ
 import { SLACK_FEATURES } from '../../../../shared/core/slack'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
+import { safeLog, logCode, type SafeLog } from '../../app-log'
 
 export interface SlackDeps {
   baseUrl: () => string
   cookies: () => string[]
   shell: Pick<DesktopShell, 'openExternal'>
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 const FEATURES: readonly SlackFeature[] = SLACK_FEATURES
@@ -29,7 +30,7 @@ const isMySlack = (v: unknown): v is MySlack =>
 
 export function createSlackApi(deps: SlackDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   async function send(companyId: string, method: string, rest: string, body?: unknown): Promise<{ res: Response; json: unknown } | null> {
     const base = deps.baseUrl()
@@ -42,7 +43,7 @@ export function createSlackApi(deps: SlackDeps) {
       })
       return { res, json: await res.json().catch(() => null) }
     } catch {
-      log.warn(`[slack] ${method}: the server could not be reached`)
+      log.warn('[slack] the server could not be reached', { method: logCode(method) })
       return null
     }
   }
@@ -52,7 +53,7 @@ export function createSlackApi(deps: SlackDeps) {
     if (!r) return offline
     const data = (r.json as { data?: unknown } | null)?.data
     if (r.res.ok && isMySlack(data)) return { success: true, data }
-    log.warn(`[slack] ${method}${rest ? ` ${rest}` : ''}: answered ${r.res.status}`)
+    log.warn('[slack] answered', { method: logCode(method), status: r.res.status })
     return { success: false, offline: false, error: slackErrorText(r.res.status, r.json) }
   }
 
@@ -68,7 +69,7 @@ export function createSlackApi(deps: SlackDeps) {
       if (!r) return offline
       const url = (r.json as { data?: { authorizeUrl?: unknown } } | null)?.data?.authorizeUrl
       if (!r.res.ok || !isSlackSignInUrl(url)) {
-        log.warn(`[slack] POST connect: answered ${r.res.status}`)
+        log.warn('[slack] POST connect: answered', { status: r.res.status })
         return { success: false, offline: false, error: r.res.ok ? 'Slack の画面を開けませんでした。' : slackErrorText(r.res.status, r.json) }
       }
       try {

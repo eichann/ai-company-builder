@@ -12,7 +12,7 @@
 import { MINUTES_ACTOR, MINUTES_REVIEW_KEY, MINUTES_REVIEW_KIND } from '../../shared/core/core-types'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { TokenDigest } from '../ports/key-broker'
-import { logError } from '../lib/error-log'
+import { logError, logId, logCode } from '../lib/error-log'
 import type { RecordChange, ServiceRecordWriter } from './record-engine'
 import { meetingOutputId } from './meeting-outputs'
 
@@ -59,7 +59,7 @@ export function createMinutesReview(deps: MinutesReviewDeps) {
     })
     if (!r.ok) {
       // `exists`: made meanwhile (two readings at once) — the one there is the answer.
-      if (r.reason !== 'exists') logError('minutes', 'review task not made', undefined, { companyId, reason: r.reason })
+      if (r.reason !== 'exists') logError('minutes', 'review task not made', undefined, { companyId: logId(companyId), reason: logCode(r.reason) })
       return null
     }
     return id
@@ -73,7 +73,7 @@ export function createMinutesReview(deps: MinutesReviewDeps) {
         if (change.type !== 'meeting' || change.entry.toState !== READ || change.entry.fromState === READ) return
         ensure(companyId, change.entry.recordId)
       } catch (e) {
-        logError('minutes', 'review task failed', e, { companyId })
+        logError('minutes', 'review task failed', e, { companyId: logId(companyId) })
       }
     },
   }

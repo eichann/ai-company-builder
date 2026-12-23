@@ -6,6 +6,8 @@
  * declares; anything else gets one answer (403 `NOT_IN_STEP`) that names
  * nothing, and nothing is asked outside.
  *
+ * The gate: server/src/services/plugins/plugin-ai-tools.ts (`createPluginRunGate`).
+ *
  * Guards (each mutation-checked):
  * - a step without `plugin_operations` calls no operation;
  * - another plugin's operation (one not installed here — another company's —
@@ -35,6 +37,7 @@ import { serve, type ServerType } from '@hono/node-server'
 import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubspot'
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { insertRun } from '../helpers/run-move'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -90,6 +93,27 @@ steps:
     start: ai_turn
     procedure: { default: steps/plain.md }
     tools: [records]
+  tidy:
+    label: やることを整える
+    for: { type: task, state: todo }
+    start: ai_turn
+    procedure: { default: steps/tidy.md }
+    tools: [records]
+  tags:
+    label: 印だけ付ける
+    for: { type: task, state: todo }
+    start: ai_turn
+    procedure: { default: steps/tags.md }
+    tools: [records]
+    actions: [task.set_tags]
+  said:
+    label: 書いた物だけ
+    for: { type: deal, state: open }
+    start: ai_turn
+    procedure: { default: steps/said.md }
+    tools: [records]
+    actions: [task.set_due]
+    creates: [task]
 `
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -119,7 +143,7 @@ function runOf(step: string): string {
   const id = `rg-run-${runs.size + 1}`
   runs.set(step, id)
   const at = ts()
-  companyData.forCompany(CO).aiRuns.insert({
+  insertRun(companyData.forCompany(CO).aiRuns, {
     id, subject: { kind: 'record', id: recordOf('1000000001') }, step, userId: member.userId, state: 'running', generation: 1, deviceId: 'device-rg-0001',
     conversationId: `conv-${id}`, claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null,
     retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
@@ -154,7 +178,7 @@ beforeAll(async () => {
   expect(manifest).toContain('who: [role:deal_reviewer]\n    via: [screen]')
   writeFileSync(join(pkg, 'plugin.yaml'), manifest + ROLES + STEPS)
   mkdirSync(join(pkg, 'steps'))
-  for (const s of ['work', 'ask', 'plain']) writeFileSync(join(pkg, 'steps', `${s}.md`), `# ${s}\n`)
+  for (const s of ['work', 'ask', 'plain', 'tidy', 'tags', 'said']) writeFileSync(join(pkg, 'steps', `${s}.md`), `# ${s}\n`)
   Object.assign(process.env, {
     BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir, ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_HUBSPOT_URL: `http://127.0.0.1:${port}`,
   })
@@ -171,6 +195,7 @@ beforeAll(async () => {
   app = new Hono()
   app.route('/api/companies/:companyId', (await import('../../src/routes/records')).recordsRoute)
   app.route('/api/records-ai', (await import('../../src/routes/records-ai')).recordsAiRoute)
+  app.route('/api/records-ai/inbox', (await import('../../src/routes/records-ai-inbox')).recordsAiInboxRoute)
   const loaded = await services.pluginShelf.load()
   expect(loaded.loaded, JSON.stringify(loaded.refused)).toContain('sample-sales@0.1.0')
 
@@ -498,8 +523,155 @@ describe("the server scopes a built-in step's token to its routes (shared/core/a
       expect([relaxed.status, relaxed.body?.code]).toEqual([403, 'NOT_IN_STEP'])
     }
     expect((await ask(triage, 'GET', '/types', null)).status).toBe(200)
+    // 「返事の下調べ」: the run's own record only (the server binds it to the run, not to what the AI names).
+    const own = await ask(triage, 'GET', `/inbox/reply-context/${recordOf('1000000001')}`, NEW_BUILD)
+    expect(own.body?.code).not.toBe('NOT_IN_STEP')
+    const other = await ask(triage, 'GET', '/inbox/reply-context/interaction-other0001', NEW_BUILD)
+    expect([other.status, other.body?.code]).toEqual([403, 'NOT_IN_STEP'])
     // A consultation, and a business plugin's step (its C4 gate decides): not scoped by the table.
     expect((await ask(null, 'POST', '/query', NEW_BUILD, { type: 'task' })).status).toBe(200)
     expect((await ask(runOf('sample-sales__work'), 'POST', '/query', NEW_BUILD, { type: 'task' })).status).toBe(200)
+  })
+})
+
+describe("a step's run with nobody there writes only the records its step may", () => {
+  const send = async (runId: string | null, method: string, path: string, body?: unknown) => {
+    const token = await tokenFor(runId)
+    currentUser.id = null
+    const res: Response = await app.request(`/api/records-ai${path}`, {
+      method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(body ?? {}),
+    })
+    return { status: res.status, body: await res.json().catch(() => null) as Json }
+  }
+  const make = (runId: string | null, type = 'task') => send(runId, 'POST', '/item', { type, title: '見積もりを確かめる', personal: true })
+  const task = async () => {
+    const r = await make(null)
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    return r.body.data.record.id as string
+  }
+  const due = async (runId: string | null, id: string) => {
+    const version = (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version
+    return send(runId, 'POST', `/item/${id}/actions/set_due`, { expectedVersion: version, args: { due: '2026-11-20' } })
+  }
+  const count = () => (db.prepare('SELECT COUNT(*) AS n FROM records WHERE company_id = ?').get(CO) as Json).n as number
+  const REFUSED = { status: 403, body: { code: 'NOT_IN_STEP' } }
+
+  it('says nothing: its own type\'s actions, creates of any type; another type\'s action is refused, saying what to do', async () => {
+    const id = await task()
+    expect((await due(runOf('sample-sales__tidy'), id)).status).toBe(200)
+    const refused = await due(runOf('sample-sales__plain'), id)
+    expect(refused).toMatchObject(REFUSED)
+    // The AI is told to leave it to its person, so the reason reaches them in what the run hands over.
+    expect(refused.body.error).toContain('担当の人へのお願い')
+    // The same answer for a record that is not there: it tells nothing.
+    expect(await send(runOf('sample-sales__plain'), 'POST', '/item/task-000000000000/actions/set_due', { expectedVersion: 1, args: {} })).toEqual(refused)
+    expect((await make(runOf('sample-sales__plain'))).status).toBe(201)
+    expect((await send(runOf('sample-sales__plain'), 'POST', '/decisions', { title: '価格を決めた', why: '会議で決めた', source: '11月の会議', folder: '営業部' })).status).toBe(201)
+  })
+
+  it('a connector\'s create is still decided by its own gate: an approval request with the step\'s approvals', async () => {
+    const body = { title: '新しい案件（株式会社ドア）', fields: { next_step: '初回の打合せ' } }
+    expect((await send(runOf('sample-sales__ask'), 'POST', '/plugins/sample-sales/create/create_deal', body)).status).toBe(202)
+    expect(await send(runOf('sample-sales__work'), 'POST', '/plugins/sample-sales/create/create_deal', body)).toMatchObject(REFUSED)
+  })
+
+  it('writing the record\'s fields through a connector operation is not stopped here: refreshed, and an update asked for', async () => {
+    const deal = recordOf('1000000001')
+    const operation = (step: string, name: string, body: unknown = {}) => send(runOf(step), 'POST', `/plugins/sample-sales/records/${deal}/operations/${name}`, body)
+    expect((await operation('sample-sales__work', 'refresh_deal')).status).toBe(200)
+    const { version } = db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, deal) as Json
+    const asked = await operation('sample-sales__ask', 'update_deal', { expectedVersion: version, fields: { next_step: '見積の送付' }, note: '打ち合わせにもとづく' })
+    expect(asked, JSON.stringify(asked.body)).toMatchObject({ status: 202 })
+  })
+
+  it('says what: those actions and types only, another type\'s included; nothing of its own type left out', async () => {
+    const said = runOf('sample-sales__said')
+    expect((await due(said, await task())).status).toBe(200)
+    // Its own type is not enough once it says.
+    expect(await due(runOf('sample-sales__tags'), await task())).toMatchObject(REFUSED)
+    expect((await send(runOf('sample-sales__tags'), 'POST', `/item/${await task()}/actions/set_tags`, { expectedVersion: 1, args: { tags: ['至急でない'] } })).status).toBe(200)
+    expect((await make(said)).status).toBe(201)
+    const before = count()
+    expect(await make(said, 'project')).toMatchObject(REFUSED)
+    expect(await send(said, 'POST', '/decisions', { title: '価格を決めた' })).toMatchObject(REFUSED)
+    expect(count()).toBe(before)
+  })
+
+  it('no records tool: no write of records at all; what no step has a tool for is refused; mail drafts need their own', async () => {
+    const id = await task()
+    const ask = runOf('sample-sales__ask')
+    const before = count()
+    for (const r of [await due(ask, id), await make(ask), await send(ask, 'POST', `/item/${id}/file-links`, { path: '営業部/a.md' })]) expect(r).toMatchObject(REFUSED)
+    const said = runOf('sample-sales__said')
+    // With the records tool a file's link is the route's own to answer.
+    for (const path of ['file-links', 'file-links/remove']) expect((await send(said, 'POST', `/item/${id}/${path}`, { path: '営業部/a.md' })).body?.code).not.toBe('NOT_IN_STEP')
+    expect(await send(said, 'POST', '/inbox/items/interaction-000000000000/judgement', {})).toMatchObject(REFUSED)
+    expect(await send(said, 'POST', `/item/${id}/undo`, { version: 1, expectedVersion: 1 })).toMatchObject(REFUSED)
+    expect(await send(said, 'POST', '/outbound', {})).toMatchObject(REFUSED)
+    expect(count()).toBe(before)
+  })
+
+  it('a consultation is not narrowed, also one a person started from a step that says what it may do', async () => {
+    const conv = 'conv-rg-consult'
+    companyData.forCompany(CO).pluginSteps.bindConsultation({ userId: member.userId, conversationId: conv, recordId: recordOf('1000000001'), pluginId: 'sample-sales', step: 'said', at: ts() })
+    try {
+      expect(companyData.forCompany(CO).pluginSteps.consultationStep(member.userId, conv)).toMatchObject({ step: 'said' })
+      const id = await task()
+      const r = await send(null, 'POST', `/item/${id}/actions/set_tags`, { expectedVersion: 1, args: { tags: ['確かめる'] } })
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      expect((await send(null, 'POST', '/item', { type: 'project', title: '新しい企画', folder: '営業部' })).status).toBe(201)
+    } finally { db.prepare('DELETE FROM plugin_step_consultations WHERE conversation_id = ?').run(conv) }
+  })
+
+  it('a token issued without its run is still held to the run claimed now in its conversation, until the run waits for a person', async () => {
+    const runId = runOf('sample-sales__said')
+    const row = db.prepare('SELECT * FROM ai_runs WHERE id = ?').get(runId) as Json
+    // The conversation `send(null)` uses.
+    db.prepare("UPDATE ai_runs SET conversation_id = 'conv-rg-consult' WHERE id = ?").run(runId)
+    try {
+      expect(await make(null, 'project')).toMatchObject(REFUSED)
+      expect((await make(null)).status).toBe(201)
+      db.prepare("UPDATE ai_runs SET state = 'waiting_person', device_id = NULL, claim_expires_at = NULL, failure_class = 'bad-input', failure_code = 'UNFINISHED' WHERE id = ?").run(runId)
+      expect((await send(null, 'POST', '/item', { type: 'project', title: '続きの企画', folder: '営業部' })).status).toBe(201)
+    } finally {
+      const cols = Object.keys(row).filter(k => k !== 'id' && k !== 'company_id')
+      db.prepare(`UPDATE ai_runs SET ${cols.map(k => `${k} = @${k}`).join(', ')} WHERE id = @id`).run(row)
+    }
+  })
+
+  it('the type is the stored record\'s, not what its id reads like', async () => {
+    const id = await task()
+    db.prepare("UPDATE records SET type = 'deal' WHERE company_id = ? AND id = ?").run(CO, id)
+    try { expect(await due(runOf('sample-sales__tidy'), id)).toMatchObject(REFUSED) } finally { db.prepare("UPDATE records SET type = 'task' WHERE company_id = ? AND id = ?").run(CO, id) }
+    expect((await due(runOf('sample-sales__tidy'), id)).status).toBe(200)
+  })
+
+  it('the plugin switched off while the body comes in: refused, nothing written', async () => {
+    const id = await task()
+    const token = await tokenFor(runOf('sample-sales__tidy'))
+    currentUser.id = null
+    const version = () => (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version as number
+    const before = version()
+    const body = new ReadableStream<Uint8Array>({
+      async pull(out) {
+        expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: false })).ok).toBe(true)
+        out.enqueue(new TextEncoder().encode(JSON.stringify({ expectedVersion: before, args: { due: '2026-11-20' } })))
+        out.close()
+      },
+    }, { highWaterMark: 0 })
+    try {
+      const res: Response = await app.request(new Request(`http://localhost/api/records-ai/item/${id}/actions/set_due`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Idempotency-Key': crypto.randomUUID() }, body, duplex: 'half',
+      } as RequestInit))
+      expect({ status: res.status, body: await res.json() }).toMatchObject(REFUSED)
+      expect(version()).toBe(before)
+    } finally { expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: true })).ok).toBe(true) }
+  })
+
+  it('a stopped or switched-off plugin\'s run writes nothing; a core step\'s run is not its business', async () => {
+    const said = runOf('sample-sales__said')
+    expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: false })).ok).toBe(true)
+    try { expect(await make(said)).toMatchObject(REFUSED) } finally { expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: true })).ok).toBe(true) }
+    expect(await services.pluginRunGate.runWriteRefusal(member, { runId: runOf('minutes-reading'), conversationId: 'conv-core' }, { kind: 'create', type: 'task' })).toBeNull()
   })
 })

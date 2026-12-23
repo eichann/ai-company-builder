@@ -23,6 +23,7 @@ import {
 } from '../../../../shared/core/writing-style'
 import type { WritingHistoryPage, WritingSamplesView, WritingSourcesView, WritingStyleKey } from '../../../../shared/types/writing-style'
 import { writingStyleForAi, type WritingStyleStatus } from '../../../shared/writing-style'
+import { safeLog, type SafeLog } from '../../app-log'
 
 /** Ids that go into a file name or the server URL: no separators, dots or encoded characters. */
 const ID = /^[A-Za-z0-9_-]{1,100}$/
@@ -71,7 +72,7 @@ export interface WritingStylesDeps {
   /** False while an administrator has stopped the AI (agent-stop.md): nothing is summarized. */
   aiAllowed?: () => boolean
   now?: () => number
-  log?: Pick<Console, 'info' | 'warn'>
+  log?: Pick<SafeLog, 'info' | 'warn'>
 }
 
 const NOTE = {
@@ -109,7 +110,7 @@ const empty = (): KeptFile => ({ version: 1, enabled: false, styles: {}, note: n
 
 export function createWritingStyles(deps: WritingStylesDeps) {
   const now = deps.now ?? (() => Date.now())
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   /** Bumped by 「消す」: a build started before it saves nothing (its summaries would come back). */
   const generation = new Map<string, number>()
   /** When a stale summary's making was last started from a thread read, per account and company (memory only). */
@@ -305,7 +306,7 @@ export function createWritingStyles(deps: WritingStylesDeps) {
         }
         return { ...k, styles: next, note, dismissed: full ? [] : k.dismissed }
       })
-      log.info(`[writing-style] made ${made} summaries`)
+      log.info('[writing-style] made summaries', { summaries: made })
     })().catch(() => { log.warn('[writing-style] making the summaries failed') })
       .finally(() => {
         building.delete(key)
@@ -449,9 +450,9 @@ export function createWritingStyles(deps: WritingStylesDeps) {
 export type WritingStyles = ReturnType<typeof createWritingStyles>
 
 /** The server's two routes, with the member's session (the session stays in main). */
-export function createWritingSourcesApi(deps: { baseUrl: () => string; cookies: () => string[]; fetch?: typeof fetch; timeoutMs?: number; log?: Pick<Console, 'warn'> }): WritingSourcesPort {
+export function createWritingSourcesApi(deps: { baseUrl: () => string; cookies: () => string[]; fetch?: typeof fetch; timeoutMs?: number; log?: Pick<SafeLog, 'warn'> }): WritingSourcesPort {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   async function get(companyId: string, rest: string, init: { method?: 'GET' | 'PUT'; body?: unknown; base?: string } = {}):
   Promise<{ status: number; data: unknown; code: string | null; retryAfterSeconds: number | null } | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')

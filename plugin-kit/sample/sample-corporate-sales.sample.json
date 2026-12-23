@@ -1,0 +1,24 @@
+{
+  "viewer": "u-tamura",
+  "people": [
+    { "id": "u-tamura", "name": "田村（営業）", "role": "member" },
+    { "id": "u-ogawa", "name": "小川（営業の責任者）", "role": "member", "deptManager": true },
+    { "id": "u-ishii", "name": "石井（管理者）", "role": "admin" },
+    { "id": "u-mori", "name": "森（営業）", "role": "member" },
+    { "id": "u-kato", "name": "加藤（経理）", "role": "member" }
+  ],
+  "roles": { "sales_manager": ["u-ogawa"] },
+  "settings": { "approval_amount": 1000000, "reply_within": "2d" },
+  "records": [
+    { "id": "customer-000001", "type": "customer", "title": "みほん商事株式会社", "state": "active", "fields": { "counterpart_kind": "company", "domain": "mihon-shoji.example" } },
+    { "id": "customer-000002", "type": "customer", "title": "さんぷる工業株式会社", "state": "active", "fields": { "counterpart_kind": "company", "domain": "sample-kogyo.example" } },
+    { "id": "deal-000001", "type": "deal", "title": "みほん商事 新規導入", "state": "open", "fields": { "assignee": "u-tamura", "owner": "u-tamura", "purpose": "受発注の手作業を減らす", "confidence": "b", "next_step": "見積もりを送る", "amount": 1200000 }, "links": { "customer": "customer-000001" } },
+    { "id": "deal-000002", "type": "deal", "title": "さんぷる工業 追加の席", "state": "after_meeting", "fields": { "assignee": "u-tamura", "owner": "u-ogawa", "purpose": "営業部への展開", "amount": 300000 }, "links": { "customer": "customer-000002" } },
+    { "id": "deal-000003", "type": "deal", "title": "みほん商事 研修", "state": "won", "fields": { "assignee": "u-mori", "owner": "u-mori", "amount": 500000 }, "links": { "customer": "customer-000001" } }
+  ],
+  "real": {
+    "connector": "connectors/sample-hub@0.1.0",
+    "audience": ["u-tamura", "u-ogawa", "u-mori"],
+    "outsidePeople": { "owners": { "75123001": "u-tamura", "75123002": "u-ogawa", "75123003": "u-mori" } }
+  }
+}

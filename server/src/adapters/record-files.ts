@@ -4,6 +4,8 @@ import { withCompanyLock } from '../lib/company-lock'
 import { companyRepoPath } from '../lib/config'
 import { gitAsync } from '../lib/git-exec'
 import { existingPaths } from '../lib/repo-paths'
+import { resolveSharedBranch } from '../lib/repo-folders'
+import { existsSync } from 'fs'
 import { privateRepoPath } from '../lib/private-folders'
 import { readRecordFiles } from '../lib/record-files'
 import type { RecordFileRepo, RecordFileSource, RecordFileWriter } from '../ports/record-files'
@@ -42,4 +44,25 @@ export function gitRecordFileWriter(): RecordFileWriter {
       }
     },
   }
+}
+
+/**
+ * The git blob id of `path` in `repo` at `at` — a commit, or `'now'`: the shared branch's tip (the OK of 「見てもらう」,
+ * services/record-engine/reviewed-files.ts). Null when no file is there; throws when git cannot tell (no repository, no
+ * shared branch, git failing), so the OK is refused rather than given on a guess.
+ */
+export async function gitBlobAt(companyId: string, repo: RecordFileRepo, path: string, at: string): Promise<string | null> {
+  if (path === '' || path.includes('\n') || (at !== 'now' && !/^[0-9a-f]{40,64}$/.test(at))) return null
+  const dir = repoPath(companyId, repo)
+  if (!existsSync(dir)) throw new Error('No repository')
+  let rev = at
+  if (at === 'now') {
+    const ref = await resolveSharedBranch(dir)
+    if (!ref) throw new Error('No shared branch')
+    rev = (await gitAsync(['-C', dir, 'rev-parse', ref], { timeoutMs: TIMEOUTS.local })).trim()
+  }
+  // `<sha> <type> <size>`, or `<object> missing` (a path not there, or a commit the repository lacks).
+  const line = (await gitAsync(['-C', dir, 'cat-file', '--batch-check'], { input: `${rev}:${path}\n`, timeoutMs: TIMEOUTS.local })).split('\n')[0]
+  const [sha, type] = line.split(' ')
+  return type === 'blob' && /^[0-9a-f]{40,64}$/.test(sha) ? sha : null
 }

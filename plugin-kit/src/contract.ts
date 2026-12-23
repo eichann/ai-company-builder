@@ -1,0 +1,74 @@
+/**
+ * The only door from the kit into the core: the public contracts a business plugin is written against.
+ *
+ * - `shared/core` — the one copy of the package rules the shelf, the server and the app apply
+ *   (`validatePluginPackage`, type definitions, settings, fingerprint v2).
+ * - `shared/types` — the bridge's ops and its one refusal, the record answers a screen receives.
+ * - `client/shared/plugin-bridge*` — how the app reads a frame's message and which CSP the frame gets.
+ * - `client/shared/ai-turn-steps/plugin.ts` — the first message and the tool ceiling of a step the AI does (run-step).
+ *
+ * Nothing else of the core is imported by the kit's code (tests/boundary.test.ts), and nothing of the
+ * core imports the kit. When the core changes one of these, the kit follows by type errors and by
+ * tests/server-contract.test.ts (the fake bridge against the server's real gate).
+ */
+export {
+  validatePluginPackage, parsePluginManifest, settingValueProblem, PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath,
+} from '../../shared/core/plugins'
+export type { PluginManifest, PluginPackage, PluginSetting, OperationUse } from '../../shared/core/plugin-declaration'
+export { roleOfWho, PLUGIN_ACTORS, isTriggeredStep } from '../../shared/core/plugin-declaration'
+export { combineUse } from '../../shared/core/plugin-package'
+export { stepRunNameProblems } from '../../shared/core/plugin-run-step-name'
+export { PLUGIN_STEP_TOOLS, PLUGIN_BRIDGE_VERSIONS } from '../../shared/core/plugin-flow-declaration'
+export { handedTypes, HAND_ENTRANCES, CREATE_PLACES } from '../../shared/core/plugin-hands-declaration'
+export type { HandedType, HandedCreate, PluginHands } from '../../shared/core/plugin-hands-declaration'
+export { aiTurnStates, viaOf, reachOf, reaches, callOf, VIA_READING, isMoneyField, RECORD_TITLE_ARG, actionWho, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, normalizeRecordTitle, setsRecordTitle, implementsInterface, parseTagsValue } from '../../shared/core/record-types'
+export { RECORD_TITLE_CHANGE, ledgerCause, type LedgerEntry } from '../../shared/core/record-ledger'
+export { countRows, sumRows } from '../../shared/core/record-aggregates'
+export { parseRecordQuery, queryProblem } from '../../shared/core/record-query'
+export { checkValue, notOnCreate, NOTE_MAX } from '../../shared/core/record-values'
+export { computeInputOf, computeInputProblem, computeAnswerProblem, runTable, COMPUTE_LIMITS, COMPUTE_TOO_MANY_TEXT, FUNCTION_FILE_RE, rowsWithinLimits } from '../../shared/core/plugin-compute-declaration'
+export type { PluginCompute, ComputeInput, ComputeRows, ComputeRow } from '../../shared/core/plugin-compute-declaration'
+export { runCompute, functionExpression, COMPUTE_ENGINE_LIMITS } from '../../shared/core/plugin-compute-run'
+export type { ComputeEngine, ComputeEngineResult, ComputeRun } from '../../shared/core/plugin-compute-run'
+export { compareTypeDefinitions } from '../../shared/core/record-types'
+export type { TypeDefinition, ActionDef, ActionVia, FieldDef, FieldKind } from '../../shared/core/record-types'
+export { loosenedRules, offeringOnly, okByLabel, okNeededBy, ruleRefusal, rulesBrokenBy, rulesUnmetBy, shownRulesOnly, unmetRules } from '../../shared/core/type-rules'
+export type { BrokenRule, RuleGap, TypeRule } from '../../shared/core/type-rules'
+export { CREATE_NOT_ALLOWED, DUPLICATE_RECORD, shownUniqueOnly, UNIQUE_DEFAULT_SAY, uniqueKeysOf } from '../../shared/core/type-create'
+export type { UniqueKey } from '../../shared/core/type-create'
+export { validateTypeDefinition, FIELD_KINDS, ACTION_ACTORS, ACTION_VIA, interfaceNames, interfaceDef } from '../../shared/core/record-types'
+export { coreTypeDefinitions } from '../../shared/core/core-types'
+export { RECORD_ID_RE } from '../../shared/core/records'
+export { parseYamlLite } from '../../shared/core/yaml-lite'
+export { TYPE_LAYER_WORDS, carriesPluginId } from '../../shared/core/plugin-declaration-rules'
+export { canonicalJson } from '../../shared/core/fixed-content'
+export { pluginFingerprintV2, PLUGIN_SIGNATURE_FILE } from '../../shared/core/plugin-fingerprint'
+export { PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, PLUGIN_BRIDGE_V4_OPS, bridgeSpeaks, bridgeVersionOf } from '../../shared/types/plugin-bridge'
+export type { PluginBridgeOp } from '../../shared/types/plugin-bridge'
+export type { RecordSummary, RecordDetail, RecordLinkView, RecordQueryResult } from '../../shared/types/records'
+export { bridgeArgKeys, bridgeArgsProblem, bridgeArgsRefusal } from '../../shared/types/plugin-bridge-args'
+export { APP_UI_VERSION, BRIDGE_ERROR, BRIDGE_LOCAL_OPS, parseBridgeCall } from '../../client/shared/plugin-bridge-ops'
+export type { PluginBridgeAnswer, BridgeCall } from '../../client/shared/plugin-bridge-ops'
+export { pluginFrameCsp, bridgeHello, parseBridgeMessage, BRIDGE_HELLO_TYPE } from '../../client/shared/plugin-bridge'
+export type { BridgeFrameContext } from '../../client/shared/plugin-bridge'
+// What the app passes from the consultation's AI to a screen: the demo shows only that.
+export { MARKS_SHAPE, readMarkInput } from '../../client/shared/screen-events'
+export { parsePluginStepTurns, parsePluginStepsOn, parseProcedurePin, pluginStepFirstMessage, pluginStepToolAccess } from '../../client/shared/ai-turn-steps/plugin'
+export type { PluginStepToolAccess, QueuedPluginStep } from '../../client/shared/ai-turn-steps/plugin'
+export type { PluginAiOperation, PluginAiTools } from '../../shared/types/plugins'
+export { isSystemOnly } from '../../shared/core/record-types'
+export { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES, SLOT_FIELDS } from '../../shared/core/core-types'
+export { featuresFrom, toolAllowed } from '../../shared/core/features'
+export { recordTypeViewOnly, typeRetirementsFrom } from '../../shared/core/type-retirement'
+export { stepRunMayWrite } from '../../shared/core/plugin-step-runs'
+
+import { BRIDGE_LOCAL_OPS as LOCAL } from '../../client/shared/plugin-bridge-ops'
+import { PLUGIN_BRIDGE_OPS as SERVER } from '../../shared/types/plugin-bridge'
+/** Every op a screen may call: the server's, and the app's own. */
+export const BRIDGE_OPS: readonly string[] = [...SERVER, ...LOCAL]
+export {
+  RUN_EVENTS_VERSION, RUN_EVENT_KINDS, RUN_EVENT_ENVELOPE, RUN_OPS, CONFIRM_ACTIONS, mayWrite, parseRunEvent, parseRunOpArgs, runEventForScreen, runEventKindSpec, runEventKindsFor, runEventsContract, runEventsProblems,
+} from '../../shared/core/run-events'
+export type { RunEvent, RunEventKind, RunEventOf, RunEventKindSpec, RunEventWriter, ParsedRunEvent, RunOp } from '../../shared/core/run-events'
+/** A value as the record engine keeps it (the demo's outside window reads the practice company's writes in it). */
+export type { LedgerValue } from '../../shared/core/record-ledger'

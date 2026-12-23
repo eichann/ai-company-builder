@@ -7,7 +7,7 @@
 export const TASK_V7_TEXT = `---
 label: タスク
 version: 7
-implements: [request]
+implements: [work]
 storage: server
 fields:
   title:        { label: 件名, kind: text, source: file }
@@ -28,8 +28,8 @@ links:
   files:        { label: 関係するファイル, target: file, cardinality: many }
   related:      { label: 関係するタスク, target: task, cardinality: many }
   bundle:       { label: まとまり, interface: bundle, cardinality: one, inverse: tasks }
-  counterpart:  { label: 相手, interface: counterpart, cardinality: one, inverse: tasks }
-  prepared:     { label: AIが用意したもの, interface: prepared, cardinality: many, inverse: tasks }
+  counterpart:  { label: 相手, interface: actor, cardinality: one, inverse: tasks }
+  prepared:     { label: AIが用意したもの, interface: artifact, cardinality: many, inverse: tasks }
   meeting:      { label: もとの会議, target: meeting, cardinality: one, inverse: tasks }
 states: [todo, in_progress, review, waiting, done, cancelled, preparing, declined, awaiting_acceptance]
 initial: todo
@@ -74,7 +74,7 @@ fields:
   source_ref:   { label: 元への目印, kind: text, source: server }
   needs_reply:  { label: 返事が要る, kind: boolean, source: server }
 links:
-  counterpart:  { label: 相手, interface: counterpart, cardinality: one, inverse: interactions }
+  counterpart:  { label: 相手, interface: actor, cardinality: one, inverse: interactions }
   tasks:        { label: 関係するタスク, target: task, cardinality: many }
   bundle:       { label: まとまり, interface: bundle, cardinality: one, inverse: interactions }
 states: [received, handled]
@@ -92,7 +92,7 @@ actions:
 export const REPLY_REQUEST_V1_TEXT = `---
 label: 返事のお願い
 version: 1
-implements: [request, prepared, outside_event]
+implements: [work, artifact, outside_event]
 storage: server
 fields:
   requested_by:  { label: 作った人, kind: person, source: server }
@@ -113,8 +113,8 @@ fields:
 links:
   interaction:   { label: もとの連絡, target: interaction, cardinality: one, inverse: reply_requests }
   bundle:        { label: まとまり, interface: bundle, cardinality: one, inverse: reply_requests }
-  counterpart:   { label: 相手, interface: counterpart, cardinality: one, inverse: reply_requests }
-  prepared:      { label: AIが用意したもの, interface: prepared, cardinality: many, inverse: reply_requests }
+  counterpart:   { label: 相手, interface: actor, cardinality: one, inverse: reply_requests }
+  prepared:      { label: AIが用意したもの, interface: artifact, cardinality: many, inverse: reply_requests }
 states: [preparing, open, waiting_reply, checking, closed, dropped]
 initial: preparing
 final: [closed, dropped]
@@ -146,7 +146,7 @@ actions:
 export const INTERACTION_V5_TEXT = `---
 label: やりとり
 version: 5
-implements: [outside_event, request]
+implements: [outside_event, work]
 storage: server
 fields:
   occurred_at:  { label: いつ, kind: datetime, source: server }
@@ -166,7 +166,7 @@ fields:
   due:          { label: 期限, kind: date, source: server }
   intake_reason: { label: 受け取ったわけ, kind: choice, options: [to, multiple_to, shared, cc, bulk, automated], option_labels: { to: 宛先（To）があなた, multiple_to: 宛先（To）が何人も, shared: 共有の受付アドレス, cc: CC だけ, bulk: メルマガ・一斉送信, automated: 自動で送られたもの }, source: server }
 links:
-  counterpart:  { label: 相手, interface: counterpart, cardinality: one, inverse: interactions }
+  counterpart:  { label: 相手, interface: actor, cardinality: one, inverse: interactions }
   tasks:        { label: 関係するタスク, target: task, cardinality: many }
   bundle:       { label: まとまり, interface: bundle, cardinality: one, inverse: interactions }
 states: [received, handled, unsure, unclaimed, excluded]
@@ -193,7 +193,7 @@ actions:
 export const INTERACTION_V6_TEXT = `---
 label: やりとり
 version: 6
-implements: [outside_event, request]
+implements: [outside_event, work]
 storage: server
 fields:
   occurred_at:  { label: いつ, kind: datetime, source: server }
@@ -214,7 +214,7 @@ fields:
   intake_reason: { label: 受け取ったわけ, kind: choice, options: [to, multiple_to, shared, cc, bulk, automated], option_labels: { to: 宛先（To）があなた, multiple_to: 宛先（To）が何人も, shared: 共有の受付アドレス, cc: CC だけ, bulk: メルマガ・一斉送信, automated: 自動で送られたもの }, source: server }
   settled_by:   { label: 済んだとした人, kind: person, source: server }
 links:
-  counterpart:  { label: 相手, interface: counterpart, cardinality: one, inverse: interactions }
+  counterpart:  { label: 相手, interface: actor, cardinality: one, inverse: interactions }
   tasks:        { label: 関係するタスク, target: task, cardinality: many }
   bundle:       { label: まとまり, interface: bundle, cardinality: one, inverse: interactions }
 states: [received, handled, unsure, unclaimed, excluded]
@@ -242,7 +242,7 @@ actions:
 export const INTERACTION_V7_TEXT = `---
 label: やりとり
 version: 7
-implements: [outside_event, request]
+implements: [outside_event, work]
 storage: server
 fields:
   occurred_at:  { label: いつ, kind: datetime, source: server }
@@ -263,7 +263,7 @@ fields:
   intake_reason: { label: 受け取ったわけ, kind: choice, options: [to, multiple_to, shared, cc, bulk, automated], option_labels: { to: 宛先（To）があなた, multiple_to: 宛先（To）が何人も, shared: 共有の受付アドレス, cc: CC だけ, bulk: メルマガ・一斉送信, automated: 自動で送られたもの }, source: server }
   settled_by:   { label: 済んだとした人, kind: person, source: server }
 links:
-  counterpart:  { label: 相手, interface: counterpart, cardinality: one, inverse: interactions }
+  counterpart:  { label: 相手, interface: actor, cardinality: one, inverse: interactions }
   tasks:        { label: 関係するタスク, target: task, cardinality: many }
   bundle:       { label: まとまり, interface: bundle, cardinality: one, inverse: interactions }
 states: [received, handled, unsure, unclaimed, excluded, replied]

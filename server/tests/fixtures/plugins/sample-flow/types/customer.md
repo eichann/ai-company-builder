@@ -1,7 +1,7 @@
 ---
 label: 顧客
 version: 3
-implements: [counterpart]
+implements: [actor]
 storage: server
 fields:
   title:  { label: 会社名, kind: text, source: file }

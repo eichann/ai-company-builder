@@ -65,6 +65,7 @@ import type { BrowserDeviceGate } from './browser-devices'
 import type { BrowserSiteGrants } from './browser-site-grants'
 import { BROWSER_LINE_TIMES, createBrowserLineSteps, type BrowserLineWritesContent } from './browser-line-steps'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
+import { safeLog, type SafeLog } from '../lib/error-log'
 
 export interface BrowserLineDeps {
   companyData: CompanyDataSource
@@ -87,7 +88,7 @@ export interface BrowserLineDeps {
   siteGrants: Pick<BrowserSiteGrants, 'allows' | 'memberLeft'>
   /** Tell these members their notices changed (push channel). */
   noticesChanged?: (companyId: string, userIds: string[]) => void
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 export const BROWSER_LINE_WORDS = {
@@ -197,7 +198,7 @@ export function browserLineServerWrites(writes: readonly CoreLineWrite[], read: 
 
 export function createBrowserLineService(deps: BrowserLineDeps) {
   const { companyData, transactions, clock, monotonic, ids, tokenDigest, executionLookup, memberships } = deps
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const steps = createBrowserLineSteps({ companyData, clock, monotonic, ids })
   const repo = (companyId: string): BrowserLineRepository => companyData.forCompany(companyId).browserLines
 
@@ -209,20 +210,20 @@ export function createBrowserLineService(deps: BrowserLineDeps) {
     opened = { maps: [], lines: [] }
     const file = deps.opened.file()
     if (!isMap(file) || file.format !== 1 || file.provisional !== true || !Array.isArray(file.maps) || !Array.isArray(file.lines)) {
-      if (file !== null) log.warn('[browser-lines] the opened list is not of a known shape; no line is accepted')
+      if (file !== null) log.warn('browser-lines', 'the opened list is not of a known shape; no line is accepted')
       return opened
     }
     for (const m of file.maps as unknown[]) {
       const fine = isMap(m) && typeof m.site === 'string' && typeof m.version === 'string' && typeof m.mapHash === 'string' && typeof m.readersHash === 'string'
         && HASH_RE.test(m.readersHash) && !browserMapProblem(m.map) && (m.map as BrowserMap).site === m.site && (m.map as BrowserMap).version === m.version
         && hashCanonical(canonicalJson(m.map)) === m.mapHash
-      if (!fine) { log.warn('[browser-lines] a map of the opened list does not match its hash; left out'); continue }
+      if (!fine) { log.warn('browser-lines', 'a map of the opened list does not match its hash; left out'); continue }
       opened.maps.push(m as unknown as BrowserOpenedMapRow)
     }
     // A map version listed more than once: every copy left out (independent review L2: also a third one).
     const mapKey = (x: BrowserOpenedMapRow) => `${x.site}\n${x.version}`
     const twice = new Set(opened.maps.map(mapKey).filter((k, i, all) => all.indexOf(k) !== i))
-    if (twice.size > 0) log.warn('[browser-lines] a map version is listed twice; every copy left out')
+    if (twice.size > 0) log.warn('browser-lines', 'a map version is listed twice; every copy left out')
     opened.maps = opened.maps.filter(x => !twice.has(mapKey(x)))
     const rows: LoadedLine[] = []
     for (const l of file.lines as unknown[]) {
@@ -232,20 +233,20 @@ export function createBrowserLineService(deps: BrowserLineDeps) {
         && !browserOpenedLineProblem(l.line, mapRow.map)
         && isMap(l.line) && l.line.name === l.name && l.line.version === l.version && isMap(l.line.read) && l.line.read.site === l.site
         && (l.grantsFrom === undefined || (Array.isArray(l.grantsFrom) && l.grantsFrom.every(h => typeof h === 'string' && HASH_RE.test(h))))
-      if (!fine) { log.warn('[browser-lines] a line of the opened list does not open against its map; left out'); continue }
+      if (!fine) { log.warn('browser-lines', 'a line of the opened list does not open against its map; left out'); continue }
       const row = l as unknown as BrowserOpenedLineRow
       const meaning = hashCanonical(browserLineMeaning(row.line, mapRow.map))
       const mechanics = hashCanonical(browserLineMechanics(row.line, mapRow.map, { mapHash: mapRow.mapHash, readersHash: mapRow.readersHash }))
-      if (meaning !== row.meaningHash || mechanics !== row.mechanicsHash) { log.warn('[browser-lines] a line of the opened list does not match its hashes; left out'); continue }
+      if (meaning !== row.meaningHash || mechanics !== row.mechanicsHash) { log.warn('browser-lines', 'a line of the opened list does not match its hashes; left out'); continue }
       rows.push({ row, map: mapRow.map, mapRow })
     }
     const id = (x: LoadedLine) => `${x.row.site}\n${x.row.name}\n${x.row.version}\n${x.row.mapVersion}`
     for (const x of rows) {
-      if (rows.filter(y => id(y) === id(x)).length > 1) { log.warn('[browser-lines] a line is listed twice under one version; left out'); continue }
+      if (rows.filter(y => id(y) === id(x)).length > 1) { log.warn('browser-lines', 'a line is listed twice under one version; left out'); continue }
       // A grant carries over only from another row of the same line and meaning (a reviewed "compatible", Q15).
       const from = x.row.grantsFrom ?? []
       if (!from.every(h => h !== x.row.mechanicsHash && rows.some(y => y.row.site === x.row.site && y.row.name === x.row.name && y.row.meaningHash === x.row.meaningHash && y.row.mechanicsHash === h))) {
-        log.warn('[browser-lines] a line carries grants from no row of the same meaning; left out')
+        log.warn('browser-lines', 'a line carries grants from no row of the same meaning; left out')
         continue
       }
       opened.lines.push(x)
@@ -316,7 +317,7 @@ export function createBrowserLineService(deps: BrowserLineDeps) {
   }
 
   /**
-   * The gate for a plan of writes (approve, claim, every permit): the line's gate at level 「入力・保存まで」 — an approved
+   * The gate for a plan of writes (approve, claim, every permit): the line's gate at level 「変えてよい」 — an approved
    * row exactly (the PC registration adds its check in `gate`, the one seam) —, and the row's line must write exactly as
    * many times as the plan holds: a plan whose line writes nothing (an inspection's row) or writes otherwise is never
    * approved, claimed or permitted, whatever a row in the database says.
@@ -419,7 +420,7 @@ export function createBrowserLineService(deps: BrowserLineDeps) {
      * POST /browser-line-plans { line, values, conversationId?, account? }: without `account`, an inspection of an approved
      * line that writes nothing (the gate at level 「見るだけ」; a line that writes is refused, `BROWSER_LINE_WRITES_NOT_YET`);
      * with `account` (the site's marker as the app read it, a plain id), a **plan of writes** of an approved line that writes
-     * (the gate at level 「入力・保存まで」), made `draft`: the writes and every lock derived here from the line, its map and the
+     * (the gate at level 「変えてよい」), made `draft`: the writes and every lock derived here from the line, its map and the
      * values (C11). Values: where they come from (§16-4; which / when and every person's value confirmed one by one).
      */
     create(member: Member, body: unknown, deviceKey?: string): Outcome<BrowserLinePlanView> {

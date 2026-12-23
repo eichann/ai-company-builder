@@ -6,7 +6,7 @@ import { createDriveTools, type DrivePicking } from '../features/google/drive'
 import { createInboxTools } from '../features/inbox/tools'
 import { createFreeSlotsTools } from '../features/calendar/free-slots-tool'
 import { createTaskWaitTools } from '../features/ai-turns/task-wait-tools'
-import { createJobReportTools } from '../features/ai-turns/job-report-tool'
+import { createJobReportTools, createJobStepTools } from '../features/ai-turns/job-report-tool'
 import { createOutsideWorkTools } from '../features/ai-turns/outside-work-tools'
 import type { PathGuard } from '../features/ports'
 import type { PrivateFolderGuards } from '../features/private-folders/guards'
@@ -21,6 +21,9 @@ import type { TurnTools } from '../../shared/turn-tools'
 import type { HeldOutsideWork } from '../../shared/ai-turn-steps/outside-work'
 import { askProposalProvider } from './ask-proposal-tool'
 import { handProposalProvider } from './hand-proposal-tool'
+import { workProposalProvider } from './work-proposal-tool'
+import { paragraphProposalProvider } from './paragraph-proposal-tool'
+import type { ParagraphRewrites } from '../features/plugins/paragraph-rewrites'
 
 export interface RecordToolProviderDeps {
   /** Google Drive (google-drive.md): only where the app can show Google Picker. */
@@ -29,6 +32,8 @@ export interface RecordToolProviderDeps {
   privateFolders: Pick<PrivateFolderGuards, 'readable'>
   /** A scheduled job's run held for this consultation: its `job_report` (main's claim); null for any other consultation. */
   jobReport?: (conversationId: string) => ((result: unknown) => Promise<string | null>) | null
+  /** An `auto` job's run held for this consultation (クラウド実行 Level 2–3): its `job_step`; null otherwise. */
+  jobStep?: (conversationId: string) => ((input: { meetingId: string; note: string }) => Promise<string | null>) | null
   /** A scheduled job's run held for this consultation: its write area (drive_put reads only from there); null otherwise. */
   jobWriteArea?: (conversationId: string) => JobWriteArea | null
   /** A set watch's run held for this consultation (4b-4 PR5): its `proposal_folder` and `job_report`; null otherwise. */
@@ -49,6 +54,8 @@ export interface RecordToolProviderDeps {
   writingStyle?: (companyId: string) => ((key: WritingStyleKey | null | undefined) => string | null) | null
   /** A Drive put of a consultation made a new file (`DriveToolsDeps.onPutDone`): とまり records what it made. Absent: nobody. */
   driveMade?: (companyId: string, conversationId: string, put: { fileId: string; putId: string; fromPrivate: boolean }) => void
+  /** 「段落の書き換え案」 (features/plugins/paragraph-rewrites.ts): a step's made file's paragraph, proposed as a card. Absent: none. */
+  paragraphRewrites?: Pick<ParagraphRewrites, 'read' | 'propose'>
 }
 
 /** The turn the tools are for: its company and the consultation's company folder. */
@@ -136,9 +143,17 @@ export function recordToolProviders(deps: RecordToolProviderDeps, turn: RecordTo
   // Handing a record to another member (担当を替える, 見てもらう …) is the member's press on the 「渡す案」 card (owner decision
   // 2026-12-01: the server refuses the AI's, `AI_HANDS_BY_CARD`); offered only in a turn the member started (the provider asks).
   if (turn.onAppCard) providers.push(handProposalProvider(turn.companyId, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
+  // A task cut out of the talk (「任せる案」, shared/core/works.ts): the member's ［任せる］ makes the one 任せた仕事; offered only in a turn
+  // the member started (the provider asks).
+  if (turn.onAppCard) providers.push(workProposalProvider(turn.companyId, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
+  // A paragraph of what a plugin's step made (提案書…): the AI proposes, the member's press on the card rewrites it (段10).
+  if (turn.onAppCard && deps.paragraphRewrites) providers.push(paragraphProposalProvider(turn.companyId, deps.paragraphRewrites, { conversationId: turn.conversationId ?? null, onAppCard: turn.onAppCard }))
   // A scheduled job's run (jobs.md): its one report, only in the consultation main holds the run for.
   const report = turn.conversationId ? deps.jobReport?.(turn.conversationId) ?? null : null
   if (report) providers.push(() => Promise.resolve(createJobReportTools(report)))
+  // An `auto` job's run (クラウド実行 Level 2–3): one meeting's note at a time, kept on ACB for whoever continues the run.
+  const step = turn.conversationId ? deps.jobStep?.(turn.conversationId) ?? null : null
+  if (step) providers.push(() => Promise.resolve(createJobStepTools(step)))
   // A set watch's run (4b-4 PR5): its folder and its judgement, only in the consultation main holds that run for.
   const setTools = turn.conversationId ? deps.jobSetTools?.(turn.conversationId) ?? null : null
   if (setTools) providers.push(() => Promise.resolve(setTools))

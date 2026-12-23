@@ -11,16 +11,22 @@ import { sqliteConnectorRepository } from './connectors'
 import { sqliteDepartmentRepository } from './departments'
 import { sqliteGoogleDriveRepository } from './google-drive'
 import { sqliteFixedPayloadRepository } from './fixed-payloads'
+import { sqliteSheetCopyRepository } from './sheet-copies'
+import { sqliteOkWaiverRepository } from './ok-waivers'
 import { sqliteGroupRepository, sqlitePermissionHistoryRepository } from './groups'
 import { sqliteHoldingItemRepository, sqliteHoldingTicketRepository } from './holding'
 import { sqliteInvitationRepository } from './invitations'
 import { sqliteJobRepository } from './jobs'
+import { sqliteRecordLedgerReader } from './record-ledger-read'
 import { sqliteNotificationRepository } from './notifications'
 import { sqliteOutboundMailRepository } from './outbound-mail'
 import { sqlitePluginRepository } from './plugins'
 import { sqliteRecordRepository } from './records'
+import { sqliteRecordMigrationRepository } from './record-migrations'
 import { sqliteScopeRepository } from './scopes'
 import { sqliteSecondOpinionSettingRepository } from './second-opinion'
+import { sqliteMeetingFindingsRepository } from './meeting-findings'
+import { insertOwnContent } from './record-contents'
 import { sqliteMailVisibilityRepository } from './mail-visibility'
 import { sqliteSecurityAlertRepository } from './security-alerts'
 import { sqliteSkillUseRepository } from './skill-uses'
@@ -90,15 +96,20 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         holdingItems: sqliteHoldingItemRepository(conn, companyId),
         orphanedScopes: gitOrphanedScopeReader(conn, companyId),
         records: sqliteRecordRepository(conn, companyId),
+        meetingFindings: sqliteMeetingFindingsRepository(conn, companyId, c => insertOwnContent(conn, companyId, c)),
+        recordMigrations: sqliteRecordMigrationRepository(conn, companyId),
         plugins: sqlitePluginRepository(conn, companyId),
         connectors: sqliteConnectorRepository(conn, companyId),
         googleDrive: sqliteGoogleDriveRepository(conn, companyId),
         outbound: sqliteOutboundMailRepository(conn, companyId),
         fixedPayloads: sqliteFixedPayloadRepository(conn, companyId),
+        sheetCopies: sqliteSheetCopyRepository(conn, companyId),
+        okWaivers: sqliteOkWaiverRepository(conn, companyId),
         notifications: sqliteNotificationRepository(conn, companyId),
         tasks: sqliteTaskSettingsRepository(conn, companyId),
         aiRuns: sqliteAiRunRepository(conn, companyId),
-        jobs: sqliteJobRepository(conn, companyId),
+        jobs: sqliteJobRepository(conn, companyId, sqliteRecordLedgerReader(conn, companyId)),
+        ledger: sqliteRecordLedgerReader(conn, companyId),
         skillUses: sqliteSkillUseRepository(conn, companyId),
         insights: sqliteInsightRepository(conn, companyId),
         tomariCounts: sqliteTomariCountRepository(conn, companyId),

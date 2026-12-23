@@ -58,7 +58,7 @@ export const setWatchSkillNames = (definition: JobDefinition): string[] => [...n
  * The Skills the company's set watches take over from business plugin steps now (4b-4 §3 ④, PR4): each Skill name of the approved
  * version of every set watch not retired — active or paused, accepted or not (a paused one may be resumed, and its approval
  * already closed the steps' requests) — with the job that takes it (the first by id). A business plugin step whose Skill is one
- * of these is never chosen, switched to start by itself, asked or claimed (services/plugin-steps.ts). One copy: the approval's
+ * of these is never chosen, switched to start by itself, asked or claimed (services/plugins/plugin-steps.ts). One copy: the approval's
  * own refusal (`JOB_SET_WATCH_STEP_SKILL`) and the scan's `plugin_step_exclusive` name the same Skills (`setWatchSkillNames`).
  */
 export function skillsTakenBySetWatches(handle: CompanyData): ReadonlyMap<string, string> {
@@ -374,7 +374,7 @@ export function setWatchTaskInput(handle: CompanyData, definition: JobDefinition
     ...(summary ? { summary } : {}),
     personalOwner: definition.actingUser, fields: { assignee: definition.actingUser, due: companyNow(Date.parse(madeAt), occ.timeZone).slice(0, 10) },
     links: { meeting: [meetingId] },
-    actor: { ...JOB_ACTOR, runId }, note: '定期の仕事から作りました', quiet: true,
+    actor: { ...JOB_ACTOR, runId }, note: '自動の仕事から作りました', quiet: true,
   }
 }
 

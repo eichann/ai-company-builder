@@ -14,6 +14,7 @@ import {
 } from '../../../shared/core/jobs'
 import { MINUTES_QUOTE_MAX, MINUTES_QUOTE_MIN, quoteAppearsIn } from '../../../shared/core/minutes'
 import { isValidFolderName } from '../../../shared/core/names'
+import { parseYearMonth, parseYen, yenFromDigits } from '../../../shared/core/money'
 import { outsideTitle } from '../../../shared/core/outside-text'
 import { AUTOMATIC_NO_SHELL_RULE } from './plugin'
 
@@ -123,30 +124,31 @@ export function isDayValue(v: unknown): v is string {
     && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v
 }
 /**
- * The one place that decides what kind of value an item takes (H10, 2026-12-17: the editor chose by 項目 while the checks did
- * not, so a 金額 written as text showed an empty field and was still applied). Only the outside system's fixed items have a
- * fixed kind — `day` 受注予定日, `money` 金額 (a number), `months` 計上月 (`[{ 月, 金額 }]`), `text` 確度・次のアクション・商談の記録;
- * a coefficient sheet line is named by its company and keeps the file's general shape (`any`: the editor follows the value).
+ * What kind of value an item takes (H10, 2026-12-17: the editor chose by 項目 while the checks did not, so a 金額 written as
+ * text showed an empty field and was still applied) — `day` a calendar day, `money` whole yen (`Yen`), `months` 計上月
+ * (`[{ 月: YearMonth, 金額: Yen }]`), `text`, `any` (the file's general shape: the editor follows the value).
  */
 export type SetItemValueKind = 'day' | 'money' | 'months' | 'text' | 'any'
-export function setItemValueKind(target: unknown, item: unknown): SetItemValueKind {
-  if (target !== SET_WATCH_OUTSIDE_TARGET) return 'any'
-  if (item === SET_WATCH_CLOSE_DATE) return 'day'
-  if (item === '金額') return 'money'
-  if (item === '計上月') return 'months'
-  if (item === '確度' || item === '次のアクション' || item === '商談の記録') return 'text'
-  return 'any'
+/**
+ * The outside system's fixed items and the kind of value each takes: the one definition the AI's file check, the card's
+ * check, its editor and its new item read. An item added to `SET_WATCH_OUTSIDE_ITEMS` does not compile until it has a kind
+ * here. A coefficient sheet line is named by its company and keeps the general shape (`any`).
+ */
+export const SET_WATCH_OUTSIDE_FIELDS: Readonly<Record<typeof SET_WATCH_OUTSIDE_ITEMS[number], SetItemValueKind>> = {
+  確度: 'text', 金額: 'money', 計上月: 'months', 次のアクション: 'text', [SET_WATCH_CLOSE_DATE]: 'day', 商談の記録: 'text', 取引を作る: 'any',
 }
-/** A value of the item's kind (`any`: always). */
+export function setItemValueKind(target: unknown, item: unknown): SetItemValueKind {
+  if (target !== SET_WATCH_OUTSIDE_TARGET || typeof item !== 'string' || !Object.prototype.hasOwnProperty.call(SET_WATCH_OUTSIDE_FIELDS, item)) return 'any'
+  return SET_WATCH_OUTSIDE_FIELDS[item as typeof SET_WATCH_OUTSIDE_ITEMS[number]]
+}
+/** A value of the item's kind (`any`: always): money is whole yen, each month of 計上月 has its year and whole yen. */
 export function setItemValueFits(kind: SetItemValueKind, v: unknown): boolean {
   if (kind === 'day') return isDayValue(v)
-  if (kind === 'money') return typeof v === 'number' && Number.isFinite(v)
-  if (kind === 'months') return Array.isArray(v)
+  if (kind === 'money') return parseYen(v) !== null
+  if (kind === 'months') return Array.isArray(v) && v.every(x => typeof x === 'object' && x !== null && parseYearMonth((x as Record<string, unknown>).月) !== null && parseYen((x as Record<string, unknown>).金額) !== null)
   if (kind === 'text') return typeof v === 'string'
   return true
 }
-const MONEY_TEXT_RE = /^-?(?:\d{1,3}(?:,\d{3})+|\d+)$/
-const WIDE_DIGITS: Record<string, string> = { '０': '0', '１': '1', '２': '2', '３': '3', '４': '4', '５': '5', '６': '6', '７': '7', '８': '8', '９': '9', '，': ',', '－': '-' }
 /**
  * A value made the item's kind when it plainly is one: a 金額 written as whole yen in digits — ASCII or full-width, commas
  * between thousands, 円 at the end (「100,000」「１００，０００円」) — becomes that number. Anything else (decimals, 万, other
@@ -154,10 +156,7 @@ const WIDE_DIGITS: Record<string, string> = { '０': '0', '１': '1', '２': '2'
  */
 export function normalizeSetItemValue<T>(kind: SetItemValueKind, v: T): T | number {
   if (kind !== 'money' || typeof v !== 'string') return v
-  const t = v.trim().replace(/[０-９，－]/g, c => WIDE_DIGITS[c]).replace(/円$/, '')
-  if (!MONEY_TEXT_RE.test(t)) return v
-  const n = Number(t.replace(/,/g, ''))
-  return Number.isSafeInteger(n) ? n : v
+  return yenFromDigits(v) ?? v
 }
 export const SET_WATCH_UPDATE_TARGETS = [SET_WATCH_OUTSIDE_TARGET, '係数表'] as const
 /** The largest update proposals' file read (a few dozen short items). */
@@ -168,21 +167,19 @@ export interface SetUpdateItem { 書き先: typeof SET_WATCH_UPDATE_TARGETS[numb
 
 // eslint-disable-next-line no-control-regex
 const ONE_LINE = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max && !/[\u0000-\u001f\u007f\u2028\u2029]/.test(v)
-const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
-
 function updateValue(v: unknown): v is SetUpdateValue {
   if (typeof v === 'string') return v.length <= 2000
   if (typeof v === 'number') return Number.isFinite(v)
   return Array.isArray(v) && v.length > 0 && v.length <= 24 && v.every(x => typeof x === 'object' && x !== null && !Array.isArray(x)
-    && Object.keys(x).length === 2 && typeof (x as Record<string, unknown>).月 === 'string' && MONTH_RE.test((x as Record<string, string>).月)
+    && Object.keys(x).length === 2 && parseYearMonth((x as Record<string, unknown>).月) !== null
     && typeof (x as Record<string, unknown>).金額 === 'number' && Number.isFinite((x as Record<string, number>).金額))
 }
 
 /** What the AI is told when a value is not of its item's kind (words it can act on). */
 const VALUE_KIND_ASK: Record<Exclude<SetItemValueKind, 'any'>, string> = {
   day: `「${SET_WATCH_CLOSE_DATE}」の「値」は日付 "YYYY-MM-DD"（例："2026-12-15"）にしてください。`,
-  money: '「{項目}」の「値」は数（例：300000）にしてください。文や単位は書けません。',
-  months: '「{項目}」の「値」は [{ "月": "YYYY-MM", "金額": 数 }] にしてください。',
+  money: '「{項目}」の「値」は円の整数（例：300000）にしてください。文・単位・小数は書けません。',
+  months: '「{項目}」の「値」は [{ "月": "YYYY-MM", "金額": 円の整数 }] にしてください。',
   text: '「{項目}」の「値」は文（"…"）にしてください。',
 }
 
@@ -289,7 +286,7 @@ export function setWatchFirstMessage(input: SetWatchMessageInput): string {
   return [
     JOB_START_LINE,
     '',
-    `定期の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
+    `自動の仕事「${input.name}」を、次の手順書どおりに進めてください。`,
     '',
     // The server's second line (4b-4 A3) names the meeting itself as the record: the trigger was its first reading by the AI.
     input.recordId === input.meetingId

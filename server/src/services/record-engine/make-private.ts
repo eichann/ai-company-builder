@@ -9,6 +9,7 @@
  * not read, a members-only one whose list is wider) stops the whole move — nothing is left seen by
  * people who can no longer see the 案件. Never the reverse here, never undone (`place.*` changes).
  */
+import type { RecordChange } from './types'
 import type { LedgerEntry } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import { FULL_ACCESS_ROLES, findPrivateScope, type ScopeWithRules } from '../../../shared/core/permissions'
@@ -25,7 +26,8 @@ import { followLinkName, placeWithin } from './bundle-place'
 import type { EngineContext } from './context'
 import { bad, conflict, featureOffRefusal, FOLDER_NOT_PLACEABLE } from './refusals'
 import type { ActorInput } from './types'
-import { NOTE_MAX, provenance } from './values'
+import { NOTE_MAX } from '../../../shared/core/record-values'
+import { provenance } from './values'
 import { implementsInterface } from '../../../shared/core/record-types'
 
 /** The ledger action of moving a まとまり (and its やること) into its own private folder. */
@@ -85,7 +87,7 @@ export interface MakePrivatePlan {
 const departmentOf = (folder: string | null): string | null => (folder === null ? null : folder.split('/')[0])
 
 export function makingPrivate(ctx: EngineContext) {
-  const { deps, companyData, transactions, clock, open, canRead, placeFolder, stateOf, summaryOf, changed } = ctx
+  const { deps, companyData, transactions, clock, open, canRead, placeFolder, stateOf, summaryOf, changed, wrote } = ctx
 
   /** The まとまり as this member may make it private, with its linked やること; else the refusal. */
   function load(member: Member, recordId: string): Outcome<never> | {
@@ -96,7 +98,7 @@ export function makingPrivate(ctx: EngineContext) {
     const { records, reader } = opened
     const row = RECORD_ID_RE.test(recordId) ? records.byIds([recordId]).find(r => r.removedAt === null && reader.record(r)) : undefined
     if (!row) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-    const off = featureOffRefusal(deps.featureOff, member.companyId, row.type)
+    const off = featureOffRefusal(deps, member.companyId, row.type)
     if (off) return off
     const types = currentTypes(records)
     const def = types.get(row.type)?.definition
@@ -155,10 +157,12 @@ export function makingPrivate(ctx: EngineContext) {
    * May this member change this やること's place to the まとまり's folder (else the whole move stops)? Only a
    * true narrowing: the member reads it, it is placed by a folder (a members-only list is never turned into a
    * folder), and everyone who will read it there already reads it (`within`: no participant gains a やること
-   * they could not see before — one in another private folder, say).
+   * they could not see before — one in another private folder, say). Never a business plugin's record: it is
+   * never in a private folder (`PRIVATE_NOT_FOR_TYPE`, owner decision 2026-12-22).
    */
-  const narrowable = (reader: RecordReader, t: RecordRow, within: (t: RecordRow) => boolean) =>
+  const narrowable = (reader: RecordReader, t: RecordRow, within: (t: RecordRow) => boolean, records: RecordRepository) =>
     t.path === null && t.members === null && reader.record(t) && within(t)
+    && !records.typeVersions().some(v => v.name === t.type && v.source === 'plugin')
 
   return {
     /**
@@ -201,7 +205,7 @@ export function makingPrivate(ctx: EngineContext) {
       const within = (t: RecordRow) => placeWithin(member.companyId, scopes, roleOf, planned, t)
       const toNarrow = tasks.filter(t => !placeWithin(member.companyId, scopes, roleOf, t, planned))
       const skip = new Set([row.id, ...tasks.map(t => t.id), ...others.map(r => r.id)])
-      const blocked = toNarrow.some(t => !narrowable(reader, t, within))
+      const blocked = toNarrow.some(t => !narrowable(reader, t, within, records))
         || [...others, ...linkedTo(records, toNarrow.map(t => t.id), skip)].some(r => !placeWithin(member.companyId, scopes, roleOf, r, planned))
         || !placeWithin(member.companyId, scopes, roleOf, planned, row)
       const def = currentTypes(records).get(row.type)!.definition
@@ -272,7 +276,7 @@ export function makingPrivate(ctx: EngineContext) {
         return conflict(MAKE_PRIVATE_REFUSALS.linkedRecordsWider.error, MAKE_PRIVATE_REFUSALS.linkedRecordsWider.code)
       }
       const within = (t: RecordRow) => placeWithin(member.companyId, scopes, roleOf, newPlace, t)
-      if (wider.some(t => !narrowable(reader, t, within))) {
+      if (wider.some(t => !narrowable(reader, t, within, records))) {
         return conflict(MAKE_PRIVATE_REFUSALS.linkedNotMovable.error, MAKE_PRIVATE_REFUSALS.linkedNotMovable.code)
       }
       const named = [...namedPeople(records, row), ...wider.flatMap(t => namedPeople(records, t))]
@@ -292,6 +296,7 @@ export function makingPrivate(ctx: EngineContext) {
       })
       const entry = entryOf(row, current.version + 1, current.state, row.typeVersion)
       const STOP = new Error('stale')
+      const narrowed: RecordChange[] = []
       try {
         transactions.run(() => {
           if (!records.writeState({ recordId: row.id, state: current.state, fields: JSON.stringify(current.fields), version: entry.version, updatedAt: at }, expected)) throw STOP
@@ -305,6 +310,7 @@ export function makingPrivate(ctx: EngineContext) {
             if (!records.writeState({ recordId: t.id, state: s.state, fields: JSON.stringify(s.fields), version: e.version, updatedAt: at }, s.version)) throw STOP
             records.setPlace(t.id, { folder, personalOwner: null }, at)
             records.appendLedger(e)
+            narrowed.push({ type: t.type, entry: e, fields: s.fields })
           }
         })
       } catch (err) {
@@ -313,6 +319,9 @@ export function makingPrivate(ctx: EngineContext) {
       }
       changed(member.companyId, row.id)
       for (const t of wider) changed(member.companyId, t.id)
+      // Who reads them changed: their followers hear it too (a copy in a company spreadsheet is cleared).
+      wrote(member.companyId, { type: row.type, entry, fields: current.fields })
+      for (const c of narrowed) wrote(member.companyId, c)
       return ok({ record: summaryOf(records, row.id, reader), entry, narrowed: wider.length })
     },
   }

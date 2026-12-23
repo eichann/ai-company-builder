@@ -27,6 +27,15 @@ done < <(
     '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs'
 )
 
+# Files added since BASE (not renamed): the app's config holds them to the typed rules that the
+# existing code does not meet yet (client/eslint.config.mjs, NEW_FILES).
+added=()
+while IFS= read -r f; do
+  added+=("$f")
+done < <(
+  git -c core.quotePath=false diff --name-only --diff-filter=A "$base" HEAD -- '*.ts' '*.tsx'
+)
+
 if [ "${#changed[@]}" -eq 0 ]; then
   echo "No changed JS/TS files since $base; nothing to lint."
   exit 0
@@ -41,12 +50,18 @@ for pkg in "${packages[@]}"; do
     esac
   done
   [ "${#files[@]}" -eq 0 ] && continue
+  new_files=""
+  for f in ${added[@]+"${added[@]}"}; do
+    case "$f" in
+      "$pkg"/*) new_files+="${f#"$pkg"/}"$'\n' ;;
+    esac
+  done
 
   echo "::group::eslint $pkg (${#files[@]} file(s))"
   printf '  %s\n' "${files[@]}"
   # --no-warn-ignored: files excluded by the package's config (build output,
   # generated files) are silently skipped instead of producing a warning.
-  if ! (cd "$pkg" && pnpm exec eslint --no-warn-ignored "${files[@]}"); then
+  if ! (cd "$pkg" && LINT_NEW_FILES="$new_files" pnpm exec eslint --no-warn-ignored "${files[@]}"); then
     status=1
   fi
   echo "::endgroup::"

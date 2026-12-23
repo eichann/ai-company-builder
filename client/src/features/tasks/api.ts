@@ -170,8 +170,8 @@ export function retryTaskRun(companyId: string, runId: string, writes: TaskRunWr
   return writes.retryTaskRun(companyId, runId)
 }
 
-export function reconcileTaskRun(companyId: string, runId: string, key: string, done: boolean, writes: TaskRunWrites = window.electronAPI): Promise<TaskWriteResult> {
-  return writes.reconcileTaskRun(companyId, runId, key, done)
+export function reconcileTaskRun(companyId: string, runId: string, key: string, done: boolean, seen: string, writes: TaskRunWrites = window.electronAPI): Promise<TaskWriteResult> {
+  return writes.reconcileTaskRun(companyId, runId, key, done, seen)
 }
 
 /** `companyPath`: inside the company folder (`営業/見積.xlsx`), never a local path. */

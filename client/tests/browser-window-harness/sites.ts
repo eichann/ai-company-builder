@@ -522,6 +522,14 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
       if (host === 'helper.test' && url.startsWith('/recaptcha/anchor')) { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(CAPTCHA_ANCHOR); return }
       if (host === 'helper.test' && url.startsWith('/recaptcha/api.js')) { res.setHeader('content-type', 'text/javascript'); res.end('window.helperApi = true'); return }
       if (host === 'helper-parts.test' && url.startsWith('/recaptcha/frame.js')) { res.setHeader('content-type', 'text/javascript'); res.setHeader('access-control-allow-origin', '*'); res.end('window.helperPart = true'); return }
+      // A company account screen (「ログインの時に移る先」): its form sends to itself, then back to the site.
+      if (host === 'idp.test' && url === '/login/submit' && req.method === 'POST') { res.writeHead(302, { location: 'https://op.test/after-login' }); res.end(); return }
+      if (host === 'idp.test' && url === '/login/api') { res.end('idp-ok'); return }
+      if (host === 'idp.test') {
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end('<!doctype html><meta charset="utf-8"><title>idp</title><form method="post" action="/login/submit"><input name="pw" value="secret-pw-9999"></form>')
+        return
+      }
       if (url === '/worker.js') { res.setHeader('content-type', 'text/javascript'); res.end(WORKER); return }
       if (url.startsWith('/redirect-evil')) { res.writeHead(302, { location: 'https://evil.test/redirected' }); res.end(); return }
       if (url === '/file.csv') { res.setHeader('content-type', 'text/csv'); res.setHeader('content-disposition', 'attachment; filename="file.csv"'); res.end('a,b'); return }

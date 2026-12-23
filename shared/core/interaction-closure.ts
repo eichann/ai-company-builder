@@ -1,7 +1,7 @@
 /**
  * How one of the member's incoming messages was closed, read from its own ledger (inbox.md "返事が要る"): the one copy of
  * "the AI closed it as 「返事は要らない」 by itself", used by 「AI が済ませたもの」 (`decide-list.ts` `aiDoneOf`, the list)
- * and by the server's 「返事が要る」 (`services/inbox.ts` `needsReply`, the write), so the list never offers the button on
+ * and by the server's 「返事が要る」 (`services/mail/inbox.ts` `needsReply`, the write), so the list never offers the button on
  * a message the write would refuse and the write never trusts the list. And the one history rule that keeps the AI from
  * undoing a person's 「返事が要る」 (`actionRefusedByHistory`, consulted by the record engine).
  *

@@ -1,0 +1,7 @@
+name: AI が空にした係を人が書いて、一緒に決められる
+kind: example
+why: はっきりしない物だけを人が見れば済むこと
+steps:
+  - { as: u-mizuno, act: decide, record: voice-000011, args: { category: trouble, section: publicity, due: '2026-12-28', decided_on: '2026-12-22' }, expect: { status: 200, state: handling } }
+  - { as: u-mizuno, act: decide, record: voice-000006, args: { category: praise, section: publicity, due: '2026-12-28', decided_on: '2026-12-22' }, expect: { status: 200, state: handling } }
+  - { as: u-mizuno, act: replied, record: voice-000006, expect: { status: 200, state: replied } }

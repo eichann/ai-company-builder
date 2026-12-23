@@ -26,6 +26,7 @@ import type { SimpleGit } from 'simple-git'
 import { literalPathspecs } from '../../shared/git-pathspec'
 import { isOfficeLockFile, lockNameKey, lockNamesFor } from '../../shared/office-lock-files'
 import type { SyncLogger } from './types'
+import { logErrorKind } from '../app-log'
 
 /** How sync tells a live lock from one a crash left. Every answer may be "unknown" (null): the lock then counts. */
 export interface OfficeLockProbe {
@@ -170,7 +171,7 @@ export function removeLockFiles(repoPath: string, open: readonly OpenFile[], log
     try {
       fs.unlinkSync(abs(repoPath, lock))
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log.warn('Git sync: Could not remove an office lock file:', (error as NodeJS.ErrnoException).code)
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log.warn('Git sync: Could not remove an office lock file', { error: logErrorKind(error) })
     }
   }
 }

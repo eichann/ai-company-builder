@@ -16,7 +16,7 @@ import { normalizeEmail } from '../../shared/core/mail'
 import { WRITING_SAMPLE_TEXT_MAX, type WritingAudience, type WritingSample } from '../../shared/core/writing-style'
 import type { MailReader } from '../ports/mail'
 import type { AcbSendsOf, SentSamplesReader, ThreadParty } from '../ports/sent-samples'
-import { sentByAcb } from './acb-sends'
+import { sentByAcb } from './mail'
 
 /** How far back the Sent label is read (a year: someone who rarely writes still has 20). */
 export const SENT_SAMPLES_LOOKBACK_MS = 365 * 24 * 60 * 60 * 1000

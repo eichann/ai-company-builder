@@ -1,18 +1,23 @@
 // Over ~300 lines on purpose: the card's presses and a 案件's やること shown beside it share the card's read and reload.
 import { FEATURE_OFF_DETAIL, FEATURE_OFF_NOTE } from '../../../../../shared/core/features'
-import { useState, type ReactNode } from 'react'
+import { TYPE_RETIREMENT_WORDS, type TypeRetirementReason } from '../../../../../shared/core/type-retirement'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { CircleNotch } from '@phosphor-icons/react'
 import type { MakePrivateOffer, RecordCardView, RecordViewSummary, RemovableLink } from '../../../../shared/record-views'
-import { CALM, ONLY_YOU } from '../../../../shared/thing-words'
+import { CALM, ONLY_YOU, SET_ASIDE_WORDS } from '../../../../shared/thing-words'
 import { bundleDoneWords, incomingNeedsReply, meetingSeenWords, type BundleAction } from '../../../../shared/record-details'
 import { consultationLinks, type ConsultPress, type LinkedConsultation } from '../../../shared/ui/consultationLinks'
 import { LinkedColumn, type LinkedDrop } from '../../../shared/ui/LinkedColumn'
 import { LinkDropNotice } from '../../../shared/ui/LinkDropNotice'
 import { useLinkDrop } from '../../../shared/hooks/useLinkDrop'
 import { SeenBy } from '../../../shared/ui/ThingIcon'
-import { Chip, FieldsFold, HistoryFold, RecordPage } from '../../../shared/ui/RecordPage'
+import { Chip, FieldsFold, HistoryFold, RecordPage, SMALL_BUTTON } from '../../../shared/ui/RecordPage'
+import { Callout } from '../../../shared/ui/primitives'
 import { ProjectParticipants } from './ProjectParticipants'
-import { MakePrivateDialog } from './MakePrivateDialog'
+import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog'
+
+/** The server's 「この変更をすると、あなたはこの記録を見られなくなります」 (record-engine refusals `WOULD_LOSE_SIGHT`). */
+const LOSE_SIGHT_CODE = 'WOULD_LOSE_SIGHT'
 import { actOnRecord, shareRecord, undoRecordChange, unlinkRecord } from '../api'
 import { ShareWider } from '../../../shared/ui/ShareWider'
 import { ownOnlyLinked, shareWithLinked, type ShareFolder, type ShareTarget } from '../../../../shared/share-wider'
@@ -33,6 +38,9 @@ import { unlinkTypedFile } from '../../../shared/ipc/drive-links'
 import { droppedText, driveFilesNote, mayCarryLink } from '../../../../shared/drive-links'
 import type { TaskDriveLinkOptions } from '../../../../shared/tasks'
 import type { LinkedGroupExtra, LinkedRow } from '../../../shared/ui/LinkedColumn'
+
+// Read when 「非公開にする」 is pressed.
+const MakePrivateDialog = lazy(() => import('./MakePrivateDialog').then(m => ({ default: m.MakePrivateDialog })))
 
 interface Props {
   companyId: string
@@ -126,6 +134,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   const [notice, setNotice] = useState<{ text: string; undo: { recordId: string; version: number } | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [losingSight, setLosingSight] = useState<{ message: string; go: () => Promise<void> } | null>(null)
   // A file, folder, record or consultation dropped on 「つながっているもの」 is linked (owner decision 2026-11-03).
   const linkDrop = useLinkDrop({ companyId, rootPath, targetWord: result?.success ? result.card.record.typeLabel : '記録', onChanged: reload })
   // A 案件・プロジェクト with a file link: ［Google Drive のファイルをつなぐ］ as on the task card (owner decision 2026-11-13).
@@ -135,6 +144,10 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
     return <div className="h-full flex items-center justify-center gap-2 text-xs text-gray-400"><CircleNotch size={14} className="animate-spin" />{CALM.loading}</div>
   }
   if (!result.success) {
+    // Not reached (no answer): the calm line and ［もう一度］, as the records table says it; an answer (gone, not allowed) as it is.
+    if (result.offline) {
+      return <div className="h-full flex items-center justify-center px-6"><Callout tone="offline" role="alert" action={<button type="button" className={SMALL_BUTTON} onClick={reload}>もう一度</button>}>{result.error}</Callout></div>
+    }
     return <div className="h-full flex items-center justify-center px-6 text-center text-sm text-gray-500 dark:text-zinc-400" role="alert">{result.error}</div>
   }
   const changed = (text: string, undo: { recordId: string; version: number } | null) => { setError(null); setNotice({ text, undo }); reload() }
@@ -156,7 +169,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   }
   // A 来た連絡's ［済んだ］ / ［取り込まない］ / ［対応済みにする］, a 返事のお願い's ［終わりにする］ / ［もう返した］, at the version
   // shown (a run of the AI that wrote meanwhile makes it refused: the card reads again); 取り消す undoes that one entry.
-  const DONE_WORDS = { settle: '済んだにしました', handle: '対応済みにしました', drop: 'やることにしなかった一覧に移しました', close: '終わりにしました', replied_elsewhere: '「もう返した」で終わりにしました' } as const
+  const DONE_WORDS = { settle: '済んだにしました', handle: '対応済みにしました', drop: SET_ASIDE_WORDS.done, close: '終わりにしました', replied_elsewhere: '「もう返した」で終わりにしました' } as const
   // The ones that end it (its tab and automatic consultations close); 取り込まない only moves it aside.
   const ENDING_ACTIONS = new Set<keyof typeof DONE_WORDS>(['settle', 'handle', 'close', 'replied_elsewhere'])
   const act = async (action: keyof typeof DONE_WORDS) => {
@@ -176,6 +189,18 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
     setBusy(true)
     const r = await actOnRecord(companyId, card.record.id, a.action, card.version, input)
     setBusy(false)
+    // A change after which the member no longer sees it: the server asks once, in its words; ［やめる］ changes nothing.
+    if (!r.success && r.code === LOSE_SIGHT_CODE) {
+      const version = card.version
+      setLosingSight({ message: r.error, go: async () => {
+        setLosingSight(null)
+        const again = await actOnRecord(companyId, card.record.id, a.action, version, { ...input, loseSight: true })
+        if (!again.success) { setError(again.error); reload(); return }
+        // Gone from what the member sees: its tab ends like any record they no longer read.
+        onEnded?.(card.record.id)
+      } })
+      return null
+    }
     // The refusal is said where it was pressed (its window, or beside the buttons); the card reads again.
     if (!r.success) { reload(); return r.error }
     changed(bundleDoneWords(a, card.record.type), { recordId: card.record.id, version: card.version + 1 })
@@ -272,13 +297,13 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
     : null
   const word = card.record.typeLabel || 'プロジェクト'
   const makePrivateDialog = privateOffer && makingPrivate && onMakePrivate && card.version !== undefined
-    ? <MakePrivateDialog title={card.record.title} word={word} offer={privateOffer} onClose={() => setMakingPrivate(false)}
+    ? <Suspense fallback={null}><MakePrivateDialog title={card.record.title} word={word} offer={privateOffer} onClose={() => setMakingPrivate(false)}
       onConfirm={async () => {
         const failure = await onMakePrivate({ id: card.record.id, title: card.record.title, version: card.version!, word }, privateOffer)
         if (!failure) changed('参加者だけが見られるようにしました', null)
         else reload()
         return failure
-      }} />
+      }} /></Suspense>
     : null
   // 「部署・全社に出す」 from the 「あなただけ」 badge (records.md "Owner-only records"): a まとまり or a 決めたこと the AI made for
   // the member alone. Its linked records of the member's alone follow only when chosen (off at first); each is its own share.
@@ -311,7 +336,12 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
       onDrop: e => { if (linkDrop.accepts(e) || !driveExtra) linkDrop.drop(card.record.id, e); else linkDriveText(droppedText(e.dataTransfer)) },
       notice: <LinkDropNotice notice={linkDrop.notice} busy={linkDrop.busy} /> }} onUnlink={(link, label) => void unlink(link, label)}
     consult={consultationLinks(consultations, onConsult && (press => onConsult({ id: card.record.id, title: card.record.title }, press)))} />
-  if (!workable) return <>{makePrivateDialog}{cardBody}</>
+  const dialogs = <>
+    {makePrivateDialog}
+    <ConfirmDialog isOpen={losingSight !== null} title="この記録が見られなくなります" message={losingSight?.message ?? ''}
+      confirmText="変える" cancelText="やめる" danger onConfirm={() => { void losingSight?.go() }} onCancel={() => setLosingSight(null)} />
+  </>
+  if (!workable) return <>{dialogs}{cardBody}</>
   // The やること finished beside it: the next one takes its place (or, the last, the side closes); the 案件 reads again.
   const peekEnded = (taskId: string, undo?: () => Promise<string | null>) => {
     const title = detail.groups.flatMap(g => g.tasks).find(t => t.id === taskId)?.title ?? 'やること'
@@ -326,7 +356,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   }
   return (
     <>
-      {makePrivateDialog}
+      {dialogs}
       {/* One shape with or without the side, so showing it never redraws the 案件 (the row keeps the focus). */}
       <div className="flex h-full min-h-0">
         <div className="min-w-0 flex-1 overflow-y-auto">{cardBody}</div>
@@ -406,7 +436,7 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
   return (
     <RecordPage testId="record-card" kind={record.thing} name={record.typeLabel} title={record.title} chips={chips} from={from} actions={actions || shareOwn || ask ? <>{actions}{shareOwn}{ask}</> : null}
       seenBy={seenByOwn ?? (card.viewers ? <SeenBy who={detail?.kind === 'meeting' ? meetingSeenWords(detail.attendees.length, card.viewers) : card.viewers.text} /> : record.personal ? <SeenBy who={ONLY_YOU} /> : null)}
-      top={card.featureOff || ai ? <>{card.featureOff && <FeatureOffBand />}{ai && <AiBand ai={ai} onShowHistory={() => setHistoryOpen(true)} />}</> : null}
+      top={card.featureOff || ai ? <>{card.featureOff && <FeatureOffBand retired={card.retired ?? null} />}{ai && <AiBand ai={ai} onShowHistory={() => setHistoryOpen(true)} />}</> : null}
       bottomLast={detail?.kind === 'meeting'}
       bottom={<><HistoryFold lines={card.history} open={historyOpen} onToggle={setHistoryOpen} /><FieldsFold fields={card.fields} /></>}
       links={<LinkedColumn rows={rows} notice={notes} drop={drop} extras={[...(driveExtra ? [driveExtra] : []), ...(consult.extra ? [consult.extra] : [])]} first={record.thing === 'bundle' ? 'task' : undefined} />}>
@@ -418,11 +448,13 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
   )
 }
 
-function FeatureOffBand() {
+/** 「見るだけ」: a feature that is off, or a type a migration keeps so (records.md "Retired types"), each in its own words. */
+function FeatureOffBand({ retired }: { retired: TypeRetirementReason | null }) {
+  const words = retired ? TYPE_RETIREMENT_WORDS[retired] : { note: FEATURE_OFF_NOTE, detail: FEATURE_OFF_DETAIL }
   return (
     <p data-testid="feature-off" role="note" className="mb-3 rounded-md bg-gray-100 px-3 py-2 text-small leading-relaxed text-gray-700 dark:bg-zinc-800 dark:text-zinc-300">
-      <span className="font-medium">{FEATURE_OFF_NOTE}</span>
-      <span className="block text-small text-gray-500 dark:text-zinc-400">{FEATURE_OFF_DETAIL}</span>
+      <span className="font-medium">{words.note}</span>
+      <span className="block text-small text-gray-500 dark:text-zinc-400">{words.detail}</span>
     </p>
   )
 }

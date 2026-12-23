@@ -26,13 +26,14 @@ import { DRIVE_OVERWRITE_REFUSALS, type DriveOverwriteDecisionResult, type Drive
 import type { DriveTrustedFolder } from '../../../../shared/types/google-drive'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
+import { safeLog, logCode, type SafeLog } from '../../app-log'
 
 export interface GoogleDeps {
   baseUrl: () => string
   cookies: () => string[]
   shell: Pick<DesktopShell, 'openExternal'>
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 const FEATURES: readonly GoogleFeature[] = GOOGLE_FEATURES
@@ -48,7 +49,7 @@ const isMyGoogleRelay = (v: unknown): v is MyGoogleRelay =>
 
 export function createGoogleApi(deps: GoogleDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   async function send(companyId: string, method: string, rest: string, body?: unknown): Promise<{ res: Response; json: unknown } | null> {
     const base = deps.baseUrl()
@@ -61,7 +62,7 @@ export function createGoogleApi(deps: GoogleDeps) {
       })
       return { res, json: await res.json().catch(() => null) }
     } catch {
-      log.warn(`[google] ${method}: the server could not be reached`)
+      log.warn('[google] the server could not be reached', { method: logCode(method) })
       return null
     }
   }
@@ -71,7 +72,7 @@ export function createGoogleApi(deps: GoogleDeps) {
     if (!r) return offline
     const data = (r.json as { data?: unknown } | null)?.data
     if (r.res.ok && isMyGoogle(data)) return { success: true, data }
-    log.warn(`[google] ${method}${rest ? ` ${rest}` : ''}: answered ${r.res.status}`)
+    log.warn('[google] answered', { method: logCode(method), status: r.res.status })
     return { success: false, offline: false, error: googleErrorText(r.res.status, r.json) }
   }
 
@@ -80,7 +81,7 @@ export function createGoogleApi(deps: GoogleDeps) {
     if (!r) return offline
     const data = (r.json as { data?: unknown } | null)?.data
     if (r.res.ok && isMyGoogleRelay(data)) return { success: true, data }
-    log.warn(`[google] GET relay: answered ${r.res.status}`)
+    log.warn('[google] GET relay: answered', { status: r.res.status })
     return { success: false, offline: false, error: googleErrorText(r.res.status, r.json) }
   }
 
@@ -92,7 +93,7 @@ export function createGoogleApi(deps: GoogleDeps) {
     const r = await send(companyId, 'PUT', '/features', { feature: GOOGLE_RELAY_SERVICE_FEATURE[service], on })
     if (!r) return offline
     if (!r.res.ok) {
-      log.warn(`[google] PUT features: answered ${r.res.status}`)
+      log.warn('[google] PUT features: answered', { status: r.res.status })
       return { success: false, offline: false, error: googleErrorText(r.res.status, r.json) }
     }
     return relayView(companyId)
@@ -109,7 +110,7 @@ export function createGoogleApi(deps: GoogleDeps) {
     if (!r) return offline
     const data = (r.json as { data?: unknown } | null)?.data
     if (r.res.ok && isMyGoogle(data)) return { success: true, data }
-    log.warn(`[google] PUT features: answered ${r.res.status}`)
+    log.warn('[google] PUT features: answered', { status: r.res.status })
     return { success: false, offline: false, error: googleErrorText(r.res.status, r.json) }
   }
 
@@ -118,7 +119,7 @@ export function createGoogleApi(deps: GoogleDeps) {
     if (!r) return offline
     const url = (r.json as { data?: { authorizeUrl?: unknown } } | null)?.data?.authorizeUrl
     if (!r.res.ok || !isGoogleSignInUrl(url)) {
-      log.warn(`[google] POST connect: answered ${r.res.status}`)
+      log.warn('[google] POST connect: answered', { status: r.res.status })
       return { success: false, offline: false, error: r.res.ok ? 'Google の画面を開けませんでした。' : googleErrorText(r.res.status, r.json) }
     }
     try {
@@ -159,7 +160,7 @@ export function createGoogleApi(deps: GoogleDeps) {
           && typeof (f as DriveTrustedFolder).folderName === 'string' && Array.isArray((f as DriveTrustedFolder).outsideDomains) && typeof (f as DriveTrustedFolder).createdAt === 'string'),
       }
     }
-    log.warn(`[google] GET drive trusted folders: answered ${r.res.status}`)
+    log.warn('[google] GET drive trusted folders: answered', { status: r.res.status })
     return { success: false, offline: false, error: googleErrorText(r.res.status, r.json) }
   }
 
@@ -169,7 +170,7 @@ export function createGoogleApi(deps: GoogleDeps) {
     if (!r) return offline
     // Already gone counts as done: the folder asks again either way.
     if (r.res.ok || r.res.status === 404) return { success: true }
-    log.warn(`[google] DELETE drive trusted folder: answered ${r.res.status}`)
+    log.warn('[google] DELETE drive trusted folder: answered', { status: r.res.status })
     return { success: false, offline: false, error: googleErrorText(r.res.status, r.json) }
   }
 
@@ -186,7 +187,7 @@ export function createGoogleApi(deps: GoogleDeps) {
     }
     if (r.res.ok && j.data?.state === 'declined') return { success: true, state: 'declined' }
     if (r.res.ok && j.data?.state === 'unknown') return { success: true, state: 'unknown' }
-    log.warn(`[google] POST drive overwrite: answered ${r.res.status}`)
+    log.warn('[google] POST drive overwrite: answered', { status: r.res.status })
     const code = typeof j.code === 'string' ? j.code : null
     return { success: false, offline: false, code, error: (code && DRIVE_OVERWRITE_REFUSALS[code]) || googleErrorText(r.res.status, r.json) }
   }

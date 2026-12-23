@@ -51,7 +51,7 @@ const AI = { kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-1
 
 /** A business plugin's 案件 (a まとまり) and 顧客 (a 相手), as corporate-sales has them. */
 const DEAL_TYPE = '---\nlabel: 案件\nversion: 1\nstorage: server\nimplements: [bundle]\nfields:\n  owner: { label: 責任者, kind: person, source: server }\n  purpose: { label: なんのため, kind: text, source: server }\nlinks:\n  customer: { label: 顧客, target: customer, cardinality: one }\nstates: [open, won]\nfinal: [won]\n---\n'
-const CUSTOMER_TYPE = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
+const CUSTOMER_TYPE = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [actor]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
 /** Another line of work's まとまり (企画): a bundle link takes it as it takes a 案件. */
 const PLAN_TYPE = '---\nlabel: 企画\nversion: 1\nstorage: server\nimplements: [bundle]\nfields:\n  owner: { label: 責任者, kind: person, source: server }\n  purpose: { label: なんのため, kind: text, source: server }\nstates: [planning, aired]\nfinal: [aired]\n---\n'
 

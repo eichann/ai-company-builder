@@ -8,12 +8,13 @@ import { isRecordSwitch, isRecordSwitchValue } from '../../../../shared/core/rec
 import type { MyRecordSwitches } from '../../../../shared/types/record-switches'
 import { RECORD_SWITCHES_OFFLINE_TEXT, RECORD_SWITCHES_UNSUPPORTED_TEXT, type RecordSwitchesFailure, type RecordSwitchesResult } from '../../../shared/record-switches'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { safeLog, logLabel, type SafeLog, type Fixed, logAnswerCode } from '../../app-log'
 
 export interface RecordSwitchesDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
 }
 
@@ -39,7 +40,7 @@ const isSwitches = (data: unknown): data is MyRecordSwitches => {
 
 export function createRecordSwitchesApi(deps: RecordSwitchesDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   async function call(companyId: string, method: 'GET' | 'PUT', body?: unknown): Promise<Answer | null> {
     const base = deps.baseUrl().replace(/\/+$/, '')
@@ -57,14 +58,14 @@ export function createRecordSwitchesApi(deps: RecordSwitchesDeps) {
     }
   }
 
-  function answer(what: string, r: Answer | null): RecordSwitchesResult {
+  function answer<W extends string>(what: Fixed<W>, r: Answer | null): RecordSwitchesResult {
     if (r && r.status === 200 && isSwitches(r.json?.data)) return { success: true, switches: r.json.data }
     if (!r) {
-      log.warn(`[record-switches] ${what}: the server could not be reached`)
+      log.warn('[record-switches] the server could not be reached', { op: logLabel(what) })
       return OFFLINE
     }
     const code = typeof r.json?.code === 'string' ? r.json.code : null
-    log.warn(`[record-switches] ${what}: answered ${r.status}${code ? ` ${code}` : ''}`)
+    log.warn('[record-switches] answered', { op: logLabel(what), status: r.status, code: logAnswerCode(code) })
     // An older server: the path is not there (its 404 for an unknown path).
     if (r.status === 404 && (code === 'NOT_FOUND' || code === null)) return { success: false, offline: false, code, error: RECORD_SWITCHES_UNSUPPORTED_TEXT, unsupported: true }
     return {

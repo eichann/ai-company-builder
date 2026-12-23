@@ -1,3 +1,4 @@
+// これを外すと起きる事故：非公開フォルダを読んだ相談の言葉が、尋ねられずに会社の公開の場所や外へ出る（#1271・#1285）
 /**
  * Private content → public places (permission plan §1.3 D5).
  *
@@ -95,8 +96,12 @@ export function carryPrivateReads(state: PrivateReadState): void {
   state.folders.add(CARRIED_PRIVATE_READ)
 }
 
-export function hasReadPrivate(state: PrivateReadState | undefined): boolean {
-  return !!state && state.folders.size > 0
+/**
+ * Whether this conversation's own state is marked. Another consultation is asked through private-mark.ts (`markOf`):
+ * one not seen in this run is never 「読んでいない」 for that.
+ */
+export function hasReadPrivate(state: PrivateReadState): boolean {
+  return state.folders.size > 0
 }
 
 const conversations = new Map<string, PrivateReadState>()
@@ -114,28 +119,6 @@ export function privateReadStateFor(appSessionId: string): PrivateReadState {
 /** The state of one conversation if this run tracks it (never creates one). */
 export function privateReadStateIfAny(appSessionId: string): PrivateReadState | undefined {
   return conversations.get(appSessionId)
-}
-
-/**
- * A turn read words of another consultation of the member (its original text or memo — `read_consultation` —, its last
- * answer — とまり's `tomari_handed_results`; audit F17, 2026-12-17): what that consultation read from private folders
- * comes along as the carried mark, so this conversation asks before a public write or a send as that one would. The one
- * place every such read reports to (chat-server.ts `onConsultationRead`). Carried when that consultation is marked in
- * this run or carries the mark itself (`carried`: とまり's finishing; a throw counts as read) — and, since an unmarked one
- * is never known to be clean (a consultation not opened since the app started, or reopened: the stored history keeps no
- * tool inputs, so its seeding is lossy — Codex review), whenever the member may read a private folder at all
- * (`mayReadPrivate`; fails closed). A member who reads none is never asked.
- */
-export function carryFromConsultation(state: PrivateReadState, otherId: string | null, opts: { carried?: (conversationId: string) => boolean; mayReadPrivate: () => boolean }): void {
-  // null: words came from a consultation that cannot be named now (the record of it did not read) — as one not known.
-  let reads = otherId !== null && hasReadPrivate(conversations.get(otherId))
-  if (!reads && otherId !== null && opts.carried) {
-    try { reads = opts.carried(otherId) } catch { reads = true }
-  }
-  if (!reads) {
-    try { reads = opts.mayReadPrivate() } catch { reads = true }
-  }
-  if (reads) carryPrivateReads(state)
 }
 
 /** Forget a conversation (new chat / tab closed / history deleted). */
@@ -489,7 +472,7 @@ const REACHES_UNSEEN = /[*?[\]$`~]|\.\.|(^|[\s;&|(])(cd|pushd|find|grep\s+-[a-zA
  * conversation is marked, `decidePrivateTurn` decides instead. A member who reads no private folder is never asked.
  */
 export function decidePrivateCommand(ctx: PrivateReadContext | undefined, state: PrivateReadState | undefined, command: string, cwd: string | undefined, agentLabel: string): PrivateWriteDecision {
-  if (!ctx || hasReadPrivate(state)) return { ask: false }
+  if (!ctx || (!!state && hasReadPrivate(state))) return { ask: false }
   const folders = ctx.getPrivateFolders()
   if (folders && folders.length === 0) return { ask: false }
   const reads = !folders
@@ -515,7 +498,7 @@ export function privateCommandMessage(command: string, agentLabel: string): stri
  * cannot be held: the member is asked before the turn, `privateUnheldMessage`).
  */
 export function privateFoldersToHold(ctx: PrivateReadContext | undefined, state: PrivateReadState | undefined): string[] | null {
-  if (!ctx || hasReadPrivate(state)) return []
+  if (!ctx || (!!state && hasReadPrivate(state))) return []
   const folders = ctx.getPrivateFolders()
   if (!folders) return null
   const root = ctx.root.replace(/[\\/]+$/, '')

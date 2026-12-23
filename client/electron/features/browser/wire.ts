@@ -25,6 +25,7 @@ import { registerBrowserPlan, type BrowserRegistrationResult } from './register'
 import { createBrowserRunRecords } from './run-records'
 import { createBrowserRunner } from './runner'
 import type { BrowserOperatorRequest } from '../../../shared/browser-operator'
+import { type SafeLog } from '../../app-log'
 
 export interface BrowserPlansWireDeps<E> {
   aiSwitch?: BrowserAiSwitch
@@ -50,7 +51,7 @@ export interface BrowserPlansWireDeps<E> {
   cliPath(): string
   parentEnv(): Readonly<Record<string, string | undefined>>
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /**

@@ -40,9 +40,9 @@ import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from '../../sh
 
 const dir = process.env.BROWSER_TEST_DIR!
 const [port, evilPort, udpPort] = (process.env.BROWSER_TEST_PORTS ?? '').split(',').map(Number)
-const TRUSTED = ['op.test', 'assets.test', 'evil.test', 'helper.test', 'helper-parts.test']
+const TRUSTED = ['op.test', 'assets.test', 'evil.test', 'helper.test', 'helper-parts.test', 'idp.test']
 app.commandLine.appendSwitch('host-rules', [
-  ...['op.test', 'assets.test', 'untrusted.test', 'helper.test', 'helper-parts.test'].map(h => `MAP ${h} 127.0.0.1:${port}`),
+  ...['op.test', 'assets.test', 'untrusted.test', 'helper.test', 'helper-parts.test', 'idp.test'].map(h => `MAP ${h} 127.0.0.1:${port}`),
   `MAP evil.test 127.0.0.1:${evilPort}`,
 ].join(', '))
 app.setPath('userData', path.join(dir, 'userData'))
@@ -203,6 +203,7 @@ async function run() {
   result.humanAgain = await js(`fetch('/human-again', { method: 'POST', body: 'h' }).then(r => r.status, () => 'refused')`)
 
   result.helpers = await helperScenarios(win, js)
+  result.signIns = await signInScenarios(win, site, js)
   result.runner = await runnerScenarios(win, site, sites, js, partition)
   result.recording = await recordingScenarios(win, shell, site, js)
   result.browse = await browseScenarios(win, sites)
@@ -234,7 +235,7 @@ async function run() {
   result.cookiesAfter = (await ses.cookies.get({})).length
 
   // A window a run opens again is shown without taking the keyboard from the app's window (agent-browser.md "The window a
-  // run needs"); 「開いてログイン」's window takes it.
+  // run needs"); 「開いてログインする」's window takes it.
   // A shell that shows its windows (the main one here keeps them hidden).
   result.focus = await focusScenario(createBrowserWindowShell({ log: { warn() {} }, loginHelpers }), site)
 
@@ -1079,6 +1080,64 @@ async function helperScenarios(win: BrowserShellWindow, js: (code: string) => Pr
   return out
 }
 
+/**
+ * A site's sign-in page (「ログインの時に移る先」): in `human` mode the main page moves there under its paths and the site
+ * takes it back; the AI does not start while the window is there; in `ai` mode nothing reaches it; a recording ends
+ * before the window reaches it, having observed nothing of it.
+ */
+async function signInScenarios(win: BrowserShellWindow, site: BrowserSiteSetting, js: (code: string) => Promise<unknown>) {
+  const out: Record<string, unknown> = {}
+  const page = win.webContents
+  const hooks = { stopped: () => false, pageRead: () => true, sessionRequest: () => ({ allow: false as const, reason: 'none' }) }
+  win.updateSite({ ...site, signIns: [{ host: 'idp.test', pathPrefixes: ['/login/'] }] } as BrowserSiteSetting)
+  await wait(300)
+  await page.loadURL('https://op.test/after-login').catch(() => {})
+  await wait(300)
+  await js(`location.href = 'https://idp.test/login/start'; 1`)
+  await wait(1500)
+  out.humanOnIdp = page.getURL()
+  out.signingIn = win.run.signingIn?.() ?? null
+  out.enterOnIdp = await win.run.enterAi(hooks)
+  out.humanFetch = await js(`fetch('/login/api').then(r => r.text(), () => 'refused')`)
+  await js(`document.forms[0].submit(); 1`).catch(() => {})
+  await wait(1500)
+  out.backOnSite = page.getURL()
+  out.enterOnSite = await win.run.enterAi(hooks)
+  await js(`location.href = 'https://idp.test/login/again?ai=1'; 1`)
+  await wait(1200)
+  out.aiUrl = page.getURL()
+  await js(`fetch('https://idp.test/login/api?ai=1', { mode: 'no-cors' }).catch(() => {}); 1`)
+  await wait(500)
+  await win.run.leaveAi()
+  await js(`location.href = 'https://idp.test/other/?outside=1'; 1`)
+  await wait(1200)
+  out.outsidePathUrl = page.getURL()
+  // A recording on the site, then the move to the sign-in page.
+  const recorded: unknown[] = []
+  const ended: string[] = []
+  await win.record.start({ observe: o => recorded.push(o), ended: r => ended.push(r) })
+  await js(`location.href = 'https://idp.test/login/rec'; 1`)
+  await wait(1500)
+  await js(`document.forms[0].submit(); 1`).catch(() => {})
+  await wait(1500)
+  out.recordingEnded = ended
+  out.recordingActive = win.record.active()
+  out.recorded = recorded
+  await win.record.stop()
+  // On the sign-in page, the admin removes it: the window goes back to the site; meanwhile neither the AI nor a recording.
+  await page.loadURL('https://op.test/after-login').catch(() => {})
+  await wait(300)
+  await js(`location.href = 'https://idp.test/login/removed'; 1`)
+  await wait(1500)
+  out.onIdpBeforeRemoval = page.getURL()
+  win.updateSite(site)
+  await wait(1500)
+  out.afterRemoval = page.getURL()
+  await page.loadURL('https://op.test/').catch(() => {})
+  await wait(300)
+  return out
+}
+
 const PLAN_A = 'bp_00000000000000000000000000000a0a'
 const PLAN_B = 'bp_00000000000000000000000000000b0b'
 const PLAN_C = 'bp_00000000000000000000000000000c0c'
@@ -1090,12 +1149,14 @@ const PLAN_H = 'bp_00000000000000000000000000000202'
 /**
  * A sandboxed frame the page makes while the AI operates (opaque origin, possibly a process of its own —
  * DevTools Fetch on the page does not see such a frame), whose script at once tries a write and a read
- * of the operated host (agent-browser.md "Login helpers").
+ * of the operated host (agent-browser.md "Login helpers"). The page keeps what became of both
+ * (`__frameRequests`): the frame may load late, so the scene waits for that answer, never for a time.
  */
 const SANDBOXED_FRAME = `(() => {
   const f = document.createElement('iframe')
+  window.__frameRequests = new Promise(resolve => addEventListener('message', e => { if (e.source === f.contentWindow) resolve(e.data) }))
   f.setAttribute('sandbox', 'allow-scripts')
-  f.srcdoc = '<script>fetch("https://op.test/line/frame-write", { method: "POST", body: "x", mode: "no-cors" }).catch(() => {}); fetch("https://op.test/line/frame-read", { mode: "no-cors" }).catch(() => {})<' + '/script>'
+  f.srcdoc = '<script>const ask = (path, init) => fetch("https://op.test" + path, { mode: "no-cors", ...init }).then(() => "sent", () => "refused"); Promise.all([ask("/line/frame-write", { method: "POST", body: "x" }), ask("/line/frame-read")]).then(([write, read]) => parent.postMessage({ write, read }, "*"))<' + '/script>'
   document.body.append(f)
   return 1
 })()`
@@ -1166,6 +1227,7 @@ async function runnerScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   let stopped = false
   let monoJump = 0
   let beforeRead: (() => Promise<void>) | null = null
+  let beforeLeave: (() => Promise<void>) | null = null
   // The window as the runner gets it; the harness may act once, right before the run's own first read
   // (after the facts were read again through the read session).
   const window = {
@@ -1174,6 +1236,12 @@ async function runnerScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
       async request(r: { method: string; path: string }) {
         if (r.method === 'GET' && beforeRead) { const act = beforeRead; beforeRead = null; await act() }
         return win.run.request(r)
+      },
+      // A scene may hold the window in ai mode until what it watches has happened.
+      async leaveAi() {
+        const act = beforeLeave
+        beforeLeave = null
+        try { await act?.() } finally { await win.run.leaveAi() }
       },
     } satisfies BrowserRunSurface,
     preview: win.preview,
@@ -1259,15 +1327,22 @@ async function runnerScenarios(win: BrowserShellWindow, site: BrowserSiteSetting
   // A script left in the page makes a sandboxed frame once the window is in ai mode (right before the run's
   // first read): the run stops before the permit.
   const frameFacts = () => ({ main: page.mainFrame.processId, frames: page.mainFrame.framesInSubtree.filter(f => f !== page.mainFrame).map(f => ({ origin: f.origin, processId: f.processId })) })
+  // Both requests of the frame are answered before the window leaves ai mode: in `human` mode a page's requests are
+  // allowed, so a frame that loaded only after the run would reach the site and say nothing about the ai-mode rule.
+  const makeFrame = async (name: string) => {
+    beforeLeave = async () => { out[name] = await Promise.race([js('window.__frameRequests'), wait(30_000).then(() => 'the frame never asked')]) }
+    // The run goes on at once: the frame counts from the moment it is made, loaded or not.
+    await js(SANDBOXED_FRAME)
+  }
   await page.loadURL('https://op.test/line/episode/show/101').catch(() => {})
   await wait(300)
   await plan(PLAN_G, { change: { template: '307' } })
-  beforeRead = async () => { await js(SANDBOXED_FRAME); await wait(500); out.sandboxedFrame = frameFacts() }
+  beforeRead = async () => { await makeFrame('frameRequestsBeforeRead'); out.sandboxedFrame = frameFacts() }
   out.frameBeforeRead = await runPlan(PLAN_G)
   // The same frame made while the permit is asked: the last check before the request leaves stops it.
   await page.loadURL('https://op.test/line/episode/show/101').catch(() => {})
   await wait(300)
-  await plan(PLAN_H, { change: { template: '308' } }, { onPermit: async () => { await js(SANDBOXED_FRAME); await wait(500) } })
+  await plan(PLAN_H, { change: { template: '308' } }, { onPermit: () => makeFrame('frameRequestsAtPermit') })
   out.frameAtPermit = await runPlan(PLAN_H)
   out.frameAtPermitReports = servers[PLAN_H].state.reports
   out.records = records.map(r => `${r.planId.slice(-1)}:${r.state}`)

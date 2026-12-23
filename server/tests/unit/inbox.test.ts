@@ -1,5 +1,5 @@
 /**
- * The inbox (来た連絡, `.claude/rules/inbox.md`): services/inbox.ts over the
+ * The inbox (来た連絡, `.claude/rules/inbox.md`): services/mail/inbox.ts over the
  * real SQLite handle and the engine's service writer, with a fake mail
  * connector registered for the core `mail` role (no Google, no Slack).
  *
@@ -51,7 +51,7 @@ import type { InboxSource } from '../../src/ports/inbox'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createServiceRecordWriter, type RecordChange, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
-import { createInboxService, NEEDS_REPLY_NOTE, REPLY_NOT_PICKED_NOTE, SOURCE_GONE_CLOSED_NOTE, SOURCE_GONE_NOTE, type InboxService } from '../../src/services/inbox'
+import { createInboxService, NEEDS_REPLY_NOTE, REPLY_NOT_PICKED_NOTE, SOURCE_GONE_CLOSED_NOTE, SOURCE_GONE_NOTE, type InboxService } from '../../src/services/mail/inbox'
 import type { ThreadUnavailableReason } from '../../shared/types/threads'
 import { createOwnAiMakes } from '../../src/services/own-ai-makes'
 import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
@@ -59,7 +59,7 @@ import { createServerClock } from '../../src/services/server-clock'
 import { createDecideListService } from '../../src/services/decide-list'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 
-const CUSTOMER_TYPE = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [counterpart]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
+const CUSTOMER_TYPE = '---\nlabel: 顧客\nversion: 1\nstorage: server\nimplements: [actor]\nfields:\n  counterpart_kind: { label: 会社か人か, kind: choice, options: [company, person], source: server }\n  domain: { label: ドメイン, kind: text, source: server }\n  email: { label: メール, kind: text, source: server }\nstates: [active]\n---\n'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { noticeKind, repliedDoneOf } from '../../src/services/notifications'
 import { recordReader } from '../../src/services/record-access'
@@ -71,6 +71,7 @@ import type { IncomingMessage } from '../../../shared/types/inbox'
 import type { ConnectorRole } from '../../../shared/core/connector-roles'
 import type { ConnectedNotifier } from '../../../shared/core/notification-senders'
 import { concernedOver } from '../helpers/concerned'
+import { insertRun } from '../helpers/run-move'
 
 const TS = '2026-11-02T00:00:00.000Z'
 const ROLES: Record<string, string> = { 'u-owner': 'owner', 'u-admin': 'admin' }
@@ -320,6 +321,25 @@ describe('who a message belongs to', () => {
     const again = inbox.claim(m('u-alice'), row.id, { expectedVersion: 2 })
     expect(again.ok).toBe(false)
     if (!again.ok) expect(again.body.code).toBe('NOT_UNCLAIMED')
+  })
+
+  it('部署の番は新しい順に 200 件まで：読める行に絞っても順番は変わらない — the department\'s list keeps the newest first when more than 200 wait', () => {
+    settings({ sharedAddresses: [{ address: 'info@acme.example', folder: '営業部' }] })
+    for (let i = 0; i < 201; i++) inbox.receive('a', 'u-alice', mail({ to: [{ address: 'info@acme.example' }] }))
+    const newestFirst = handle().records.candidates({ types: ['interaction'], states: ['unclaimed'] }, 500).map(r => r.id)
+    // `byIds` promises no order (SQLite may answer by its index): here it answers oldest first.
+    const reversing = {
+      forCompany: (co: string) => {
+        const h = source.forCompany(co)
+        return { ...h, records: Object.assign(Object.create(h.records), { byIds: (ids: string[]) => h.records.byIds(ids).reverse() }) }
+      },
+    } as typeof source
+    const lone = createInboxService({
+      companyData: reversing, concerned: concernedOver(reversing), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs }, ids: { newId: () => 'x', newToken: () => 'x' }, transactions: sqliteTransactions(conn),
+      writer: { create: () => { throw new Error('no') }, transition: () => { throw new Error('no') }, retitle: () => { throw new Error('no') } },
+      resolveAddress: () => ({ ok: true, value: { person: [], company: [] } }), roleOf: (_co: string, u: string) => (MEMBERS.includes(u) ? ROLES[u] ?? 'member' : null), memberAddresses: () => [], taskSettings: () => defaultTaskSettings(),
+    })
+    expect(ok(lone.department(m('u-bob'))).records.map(r => r.id)).toEqual(newestFirst.slice(0, 200))
   })
 
   it('a department message taken by Bob: another reader\'s AI cannot set it aside or hand it on (audit B-M4)', async () => {
@@ -811,7 +831,7 @@ describe('a member\'s own 「使う記録」 (tasks.md "Each member\'s record sw
   /** The run of their AI's turn on a message. */
   const triage = () => {
     conn.pragma('foreign_keys = OFF')
-    handle().aiRuns.insert({
+    insertRun(handle().aiRuns, {
       id: 'run-triage', subject: { kind: 'record', id: 'task-none' }, step: 'inbox-triage', userId: 'u-alice', state: 'running', generation: 1, deviceId: 'device-pc-0001', conversationId: 'conv-1',
       claimExpiresAt: TS, failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: TS, updatedAt: TS, closedAt: null,
     })
@@ -1018,6 +1038,15 @@ describe('B4: a task as the outcome', () => {
     // Not from a message, or a person's own create: no due is made up.
     expect(fieldsOf(ok(engine.createByAi(m('u-alice'), AI_ACTOR, { type: 'task', title: 'メモ', fields: { assignee: 'u-alice' } })).record.id).due).toBeUndefined()
     expect(fieldsOf(ok(engine.create(m('u-alice'), AI_ACTOR, { type: 'task', title: '手で', personal: true, fields: { assignee: 'u-alice' }, links: { interaction: [row.id] } })).record.id).due).toBeUndefined()
+  })
+
+  it('a type whose 期限 is not given at creation (on_create: refuse) is made from a message with none filled in', () => {
+    const def = parseTypeFile('visit', `---\nlabel: 訪問\nversion: 1\nimplements: [work]\nstorage: server\nfields:\n${[['assignee', 'person'], ['requested_by', 'person'], ['next_actor', 'person'], ['waiting_on', 'text']].map(([n, k]) => `  ${n}: { label: ${n}, kind: ${k}, source: server }\n`).join('')}  due: { label: 期限, kind: date, source: server, on_create: refuse }\nlinks:\n  interaction: { label: もとの連絡, target: interaction, cardinality: one, origin: true }\nstates: [open]\ninitial: open\n---\n`)
+    if (!def.ok) throw new Error(def.errors.join('\n'))
+    handle().records.insertTypeVersion({ name: 'visit', version: 1, definition: canonicalTypeJson(def.definition), source: 'file', commitSha: null, createdAt: '2026-11-01T00:00:00.000Z' })
+    inbox.receive('a', 'u-alice', mail())
+    const made = ok(engine.createByAi(m('u-alice'), { kind: 'ai', source: 'claude-code', conversationId: 'conv-1' }, { type: 'visit', title: '訪問する', personal: true, links: { interaction: [interactions()[0].id] } }))
+    expect(fieldsOf(made.record.id).due).toBeUndefined()
   })
 
   it('a 返事のお願い links the 相手 found now (名寄せ), when the message had none', () => {
@@ -1524,7 +1553,7 @@ describe('notification mails of connected services (owner FB #18)', () => {
     nowMs += 60 * 60_000
     mailbox['u-alice'] = messages.map(x => ({ ...x, occurredAt: new Date(nowMs - 30 * 60_000).toISOString() }))
     const logged: string[] = []
-    const spy = vi.spyOn(console, 'info').mockImplementation((line: string) => { logged.push(line) })
+    const spy = vi.spyOn(console, 'log').mockImplementation((line: string) => { logged.push(line) })
     try { await inbox.poll('a', 'u-alice') } finally { spy.mockRestore() }
     return { titles: handle().records.byIds(interactions().map(r => r.id)).map(r => r.title).sort(), logged }
   }
@@ -1536,7 +1565,7 @@ describe('notification mails of connected services (owner FB #18)', () => {
     // A person at google.com is a person: still taken in.
     expect(titles).toEqual(['ご相談'])
     expect(handle().inbox.messagesOf(interactions()[0].id)).toHaveLength(1)
-    expect(logged).toEqual(['[inbox] notification mails of connected services left out: google_meet=1 google_calendar=2'])
+    expect(logged).toEqual(['[inbox] notification mails of a connected service left out service=google_meet count=1', '[inbox] notification mails of a connected service left out service=google_calendar count=2'])
     // Counts only: no subject, address or id in the log.
     expect(logged.join('')).not.toMatch(/定例|打ち合わせ|tanaka|gemini|@/)
   })
@@ -1555,7 +1584,7 @@ describe('notification mails of connected services (owner FB #18)', () => {
     slackReads.add('u-alice')
     r = await pollWith(mail({ from: SLACK, subject: 'もう一つのメンション' }))
     expect(r.titles).toEqual(['新しいメンション'])
-    expect(r.logged).toEqual(['[inbox] notification mails of connected services left out: slack=1'])
+    expect(r.logged).toEqual(['[inbox] notification mails of a connected service left out service=slack count=1'])
   })
 
   it('a Slack grant does not count while Slack is not the company\'s chat connector', async () => {
@@ -1569,7 +1598,7 @@ describe('notification mails of connected services (owner FB #18)', () => {
     pluginNotifiers = [{ service: 'plugin:hubspot', from: ['@hubspot.com'], sender: [] }]
     r = await pollWith(mail({ from: HUBSPOT, subject: '取引が更新されました' }), mail({ from: { address: 'sales@nothubspot.com' }, subject: '別の会社' }))
     expect(r.titles).toEqual(['タスクの期限', '別の会社'])
-    expect(r.logged).toEqual(['[inbox] notification mails of connected services left out: plugin:hubspot=1'])
+    expect(r.logged).toEqual(['[inbox] notification mails of a connected service left out service=plugin:hubspot count=1'])
   })
 
   it('a chat message is never matched, and receive() alone (Slack\'s events, our replies) is unchanged', async () => {

@@ -3,6 +3,7 @@ import { boundedShelfPrompt } from '../shared/skill-shelf'
 import { chosenSkillInstruction, type ChosenSkill } from '../shared/chosen-skill'
 import { JOB_PC_STEP } from '../../shared/core/jobs'
 import { aiTurnStepAllowsRecordCall, aiTurnStepAllowsRecordTool, aiTurnStepCreateTypes, aiTurnStepDefinition, isAiTurnStep } from '../shared/ai-turn-steps/registry'
+import { pluginStepSiteInstruction } from '../shared/ai-turn-steps/plugin'
 import { REFERENCE_INSTRUCTIONS, type ReferenceTools } from './consultations/tools'
 import { narrowCreateTypes, type RecordTools } from './records/tools'
 import { JOB_PROPOSAL_CREATE_TOOL } from './records/job-proposal-tools'
@@ -48,8 +49,9 @@ import { createAgentConnection, type AgentHost } from './agents/registry'
 import { AGENTS, isAgentId, modelHasLargeContext, type AgentId, type OwnTools } from '../shared/agents/registry'
 import { createFileSystemTools } from './chat-tools'
 import type { WriteArea, WriteGuard } from './write-guard'
-import { carryFromConsultation, carryPrivateReads, forgetPrivateReads, hasReadPrivate, privateReadStateIfAny, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
+import { carryPrivateReads, forgetPrivateReads, hasReadPrivate, privateReadStateIfAny, noteCompanyFileResult, privateFolderOfPath, privateReadStateFor, createPrivateReadState, seedFromMessages, type PrivateReadContext } from './private-read-guard'
 import type { PrivateMarks } from './private-marks-store'
+import { createPrivateMarkBook } from './private-mark'
 import { RATE_LIMITS_PART_TYPE, type RateLimitSnapshot } from '../shared/rate-limits'
 import { AGENT_PROGRESS_PART_TYPE } from '../shared/agent-progress'
 import { subagentInstruction } from '../shared/agents/subagents'
@@ -58,8 +60,11 @@ import { turnToolEvents } from './agents/tool-events'
 import { FILE_LINKED_PART_TYPE, taskTopicInstructions, taskTopicOf } from '../shared/consultation-task'
 import { RECORD_TOOLS_MISSING_PART_TYPE, recordToolsMissingInstructions, type RecordToolsMissingReason } from '../shared/record-tools-missing'
 import { REPLY_PAGE_FOLDER, replyPageFolderOf, replyStyleInstruction } from '../shared/reply-style'
-import { droppedRecordIdsOf, droppedRecordsContext, recordTopicInstructions, withTextBeforeLatestUserMessage } from '../shared/record-drop'
-import { TOPIC_RECORD_RE } from '../shared/task-consult'
+import { screenContextText } from '../shared/screen-context'
+import { SCREEN_EVENT_PART_TYPE } from '../shared/screen-events'
+import { parseScreenContext } from '../shared/plugin-bridge-ops'
+import { SCREEN_MARK_INSTRUCTIONS, isPluginRef, withScreenMarkTool } from './records/screen-mark'
+import { droppedRecordIdsOf, droppedRecordsContext, readableTopicInstructions, withTextBeforeLatestUserMessage } from '../shared/record-drop'
 import { isTodayFolderPath } from '../shared/today-folder'
 import { linkOnTheWay } from './file-guards'
 import { skillLoadedBy, type AgentToolEvent, type SkillUseSighting } from '../shared/agent-events'
@@ -68,6 +73,7 @@ import type { ChatRequestOptions, GenerateTitleRequest, GenerateTitleResponse, P
 import crypto from 'crypto'
 import net from 'net'
 import { documentImageInstruction } from '../shared/document-images'
+import { logCode, logError, logId, logInfo, logWarn } from './app-log'
 
 /**
  * What an unattended step may use (ai-turns.md "Only the step's tools"): its record tools, its
@@ -147,7 +153,7 @@ export interface ChatServerConfig extends AgentHost {
    * The consultations whose words the app itself put into this conversation, outside any tool of its turn (とまり's
    * hand-off and 「伝える」 into a consultation; the handed consultations' titles and questions in とまり's 「渡した仕事の今」).
    * Asked at every turn and again when words are pushed into a running one; each reports to the one rule
-   * (`carryFromConsultation`), as a tool that read another consultation does. A throw: as words from a consultation not
+   * (private-mark.ts `moveWords`), as a tool that read another consultation does. A throw: as words from a consultation not
    * known. Absent: none.
    */
   wordsFrom?: (companyId: string, conversationId: string, messages: unknown) => readonly string[]
@@ -157,6 +163,11 @@ export interface ChatServerConfig extends AgentHost {
    * known; one on write is logged (the mark holds in memory). Absent: in memory only (tests).
    */
   privateMarks?: Pick<PrivateMarks, 'read' | 'mark'>
+  /**
+   * What the screen's plugin reads of a record now, asked of the server as that plugin (its bridge's `records.get`):
+   * only its field names; null: the plugin may not read it. Without it the AI gets no mark tool (screen-events.ts).
+   */
+  pluginRecordRead?: (companyId: string, plugin: { pluginId: string; version: string }, recordId: string) => Promise<{ fields: string[] } | null>
   createRecordTools?: (request: { companyId: string; conversationId: string; agent: string; actions: boolean; requireRun?: boolean; memberTurn?: boolean; renewExpired?: boolean; companyRoot?: string; department?: string | null; largeContext?: boolean; jobProposals?: boolean; ownWords?: OwnWords | null; memberMessageId?: string | null; onAppCard?: AppCardSink; onConsultationRead?: (consultationId: string) => void }, signal: AbortSignal) => Promise<RecordTools | { unavailable: RecordToolsMissingReason | 'no-run' } | null>
   /**
    * The consultation's topic as stored (chat history): the task its new files are linked to
@@ -209,7 +220,7 @@ export interface ChatServerConfig extends AgentHost {
    * 「ブラウザ操作」's read-only inspection (browser-request/inspect-tool.ts; agent-browser.md "The inspection in the chat"):
    * undefined while the switch is off. `onCard` puts the inspection's card into the reply (a reference; main holds the card).
    */
-  createBrowserInspect?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null }) => BrowserInspectTools | undefined
+  createBrowserInspect?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink }) => BrowserInspectTools | undefined
   prepareRecovery?: (company: string, id: string, messages: UIMessage[]) => { context: string; usedMemo: boolean }
   onRecovery?: (company: string, id: string, recovery: HandoffRecovery) => void
   persistAgentSession?: (company: string, id: string, session: AgentSession) => void
@@ -422,7 +433,7 @@ export function createAskUser(
       result = 'choices' in response ? { answers: response.choices }
         : { cancelled: 'cancelled' in response && response.reason ? response.reason : signal.aborted ? 'aborted' : 'cancelled' }
     } catch (error) {
-      console.warn('[chat-server] choice prompt failed:', error instanceof Error ? error.message : 'unknown')
+      logError('chat-server', 'choice prompt failed', error)
       result = { cancelled: 'unavailable' }
     }
     const record: ChoicePromptRecord = { id, questions, ...('answers' in result ? { answers: result.answers } : { cancelled: result.cancelled }) }
@@ -450,6 +461,12 @@ async function listenOnFreePort(fetch: (request: Request) => Response | Promise<
 
 export async function startChatServer(config: ChatServerConfig) {
   const authToken = crypto.randomUUID()
+  // Whether another consultation read a private folder, and the one way its words come into a conversation
+  // (private-mark.ts): this run's memory, the mark kept on this PC and とまり's finishing, asked in one place.
+  const privateMarkBook = createPrivateMarkBook({
+    ...(config.privateMarks ? { kept: config.privateMarks } : {}),
+    ...(config.carriesPrivateReads ? { finishing: config.carriesPrivateReads } : {}),
+  })
   const app = new Hono()
 
   // Plan usage limits per agent (shared/rate-limits.ts): the account's, not a
@@ -509,6 +526,8 @@ export async function startChatServer(config: ChatServerConfig) {
       skillDepartments: requestedSkillDepartments,
       skill: requestedSkill,
       droppedRecordIds: requestedDroppedRecords,
+      screenContext: requestedScreen,
+      screenVia: requestedScreenVia,
       replyStyle,
       ownWordsMarks,
     }: ChatRequestOptions & {
@@ -626,7 +645,7 @@ export async function startChatServer(config: ChatServerConfig) {
         } catch (e) {
           // Held in memory until it is kept: the next turn tries again, and closing the tab does not forget it.
           privateState.unkept = true
-          console.warn('[chat-server] Could not keep the private-read mark:', e instanceof Error ? e.message : String(e))
+          logError('chat-server', 'could not keep the private-read mark', e)
         }
       }
     }
@@ -642,17 +661,9 @@ export async function startChatServer(config: ChatServerConfig) {
       if (carried) carryPrivateReads(privateState)
     }
     // Every tool that reads another consultation's words reports it here (audit F17): its private-read mark comes along.
-    const onConsultationRead = (consultationId: string | null) => carryFromConsultation(privateState, consultationId, {
-      ...(companyId && (config.carriesPrivateReads || config.privateMarks) ? {
-        carried: (id: string) => {
-          if (config.carriesPrivateReads?.(companyId, id)) return true
-          // Kept marks that cannot be read: not known — the rule's last step (`mayReadPrivate`) decides.
-          try { return config.privateMarks?.read(companyId, id).marked ?? false } catch { return false }
-        },
-      } : {}),
-      // Unknown private folders (offline, no context) count as some: fails closed.
-      mayReadPrivate: () => { const folders = privateContext?.getPrivateFolders(); return folders === undefined || folders.length > 0 },
-    })
+    // Unknown private folders (offline, no context) count as some: fails closed.
+    const mayReadPrivate = () => { const folders = privateContext?.getPrivateFolders(); return folders === undefined || folders.length > 0 }
+    const onConsultationRead = (consultationId: string | null) => privateMarkBook.moveWords(companyId || null, consultationId, privateState, mayReadPrivate)
     // Words the app put here from other consultations (とまり's hand-off, relays, 「渡した仕事の今」): the same rule, every
     // turn, whatever agent runs it — and again when words are pushed into this turn while it runs (`wordsArrived`).
     const carryWordsFrom = () => {
@@ -719,6 +730,8 @@ export async function startChatServer(config: ChatServerConfig) {
           const ref: BrowserInspectionRef = { id: planId, companyId, conversationId: appSessionId || null, planId, at: new Date().toISOString() }
           injector.push(appCardPart(BROWSER_INSPECTION_CARD, ref))
         },
+        // The app's other cards a browser tool draws (「手順ができました」: features/browser/show/company-skill.ts).
+        onAppCard: part => injector.push(part),
       })
       : undefined
     // 「確認をお願いする」 (review/tools.ts): the AI hands its work to the member and
@@ -778,6 +791,12 @@ export async function startChatServer(config: ChatServerConfig) {
       ? await Promise.resolve().then(() => config.stepWriteArea!(companyId, appSessionId)).then(area => ({ area }), () => ({ failed: true as const }))
       : { area: null }
     const stepArea = writeGuard && 'area' in stepLookup ? stepLookup.area : null
+    // A person's consultation of a business plugin step (its first turn binds it; later ones the server lists): only the
+    // app's MCP servers (agents/connection.ts `appMcpOnly`), so a site is reached through ACB's browser operation or not at
+    // all, and the AI is told which (trial 12/23, hole 18). An unattended step is held tighter already. A lookup that
+    // failed counts as a step's (fails closed, as for the job proposal tools below).
+    const stepConsultation = !aiTurnStep && (!!requestedPluginStep || !('area' in stepLookup) || stepLookup.area !== null)
+    if (stepConsultation) turnPrompt += pluginStepSiteInstruction(!!browserInspect?.work)
     if (writeGuard && stepArea) {
       writeGuard = typeof stepArea === 'string' ? { ...writeGuard, writeArea: { folder: stepArea } }
         // A scheduled job's run: its grant's write area and, for its file reads, its read places (jobs.md).
@@ -859,10 +878,11 @@ export async function startChatServer(config: ChatServerConfig) {
     const topicAtStart = records && !aiTurnStep ? topicOf() : null
     const topicTask = topicAtStart ? await records!.readTask(topicAtStart) : null
     if (topicTask) turnPrompt += taskTopicInstructions(topicTask, todayFolder)
-    else if (records && !aiTurnStep) {
-      // A topic that is not a やること (案件, 会議…): one line naming it, never its contents (record-drop.ts).
+    else if (records && !aiTurnStep && !topicAtStart) {
+      // A topic that is not a やること (案件, 会議…; a やること not read now is named nothing): one line naming it, never its
+      // contents, and only when the member reads it now (record-drop.ts).
       const topicId = (() => { try { return companyId && appSessionId ? config.consultationTopic?.(companyId, appSessionId)?.topicRecordId : undefined } catch { return undefined } })()
-      if (topicId && TOPIC_RECORD_RE.test(topicId)) turnPrompt += recordTopicInstructions(topicId)
+      turnPrompt += await readableTopicInstructions(topicId, async id => (await records.readDroppedRecord(id)) !== null)
     }
     // Records dropped on the input (record-drop.ts): read now, once, with the member's token; the summary goes
     // with this message only (it stays in the agent's own session; later turns are told to use records_get).
@@ -874,6 +894,25 @@ export async function startChatServer(config: ChatServerConfig) {
         return records!.readDroppedRecord(id, about)
       })))
       : null
+    // What the plugin screen on view says it shows (screen-context.ts): ids and field names the member reads now, a
+    // member's message only (never an unattended step's turn, whatever the request says).
+    const screenText = records && !aiTurnStep ? await screenContextText(requestedScreen, id => records.readScreenRecord(id)) : null
+    // The screen's marks (screen-events.ts): a tool for the member's own message about the screen on view only (never a
+    // step's run or its consultation, first message or later — `stepLookup` knows the consultation's step), with the plugin's own read asked of the server before a mark goes back.
+    const markSaid = screenText && records && companyId && config.pluginRecordRead && !requestedPluginStep && requestedStep === undefined
+      && 'area' in stepLookup && !stepLookup.area
+      ? parseScreenContext(requestedScreen) : null
+    const markVia = isPluginRef(requestedScreenVia) ? requestedScreenVia : null
+    const turnRecords = records && markSaid?.ok && markVia && companyId && config.pluginRecordRead
+      ? withScreenMarkTool(records, {
+        said: markSaid.value,
+        member: id => records.readScreenRecord(id),
+        plugin: id => config.pluginRecordRead!(companyId, markVia, id),
+        consultId: `consult-${crypto.randomUUID()}`,
+        emit: data => injector.push({ type: SCREEN_EVENT_PART_TYPE, data, transient: true }),
+      })
+      : records
+    if (turnRecords !== records) turnPrompt += SCREEN_MARK_INSTRUCTIONS
     const onFileCreated = (records || config.fileCreated) && !aiTurnStep && companyId && appSessionId
       ? (companyPath: string) => {
         try { config.fileCreated?.(companyId, appSessionId, companyPath) } catch { /* who made a file is a nicety */ }
@@ -921,10 +960,10 @@ export async function startChatServer(config: ChatServerConfig) {
       // This agent / computer cannot take the sandbox (Windows, an agent without it):
       // the company decides — no AI, or record only (owner decision: record only first).
       if (sandboxDecision.onUnavailable === 'stop') {
-        console.warn(`[agent-sandbox] ${authMode} cannot run the sandbox here; the company setting stops the AI`)
+        logWarn('agent-sandbox', 'cannot run the sandbox here; the company setting stops the AI', { agent: logCode(authMode) })
         return c.json({ error: SANDBOX_MESSAGES.unavailableStop }, 403)
       }
-      console.warn(`[agent-sandbox] ${authMode} cannot run the sandbox here; recording only this turn`)
+      logWarn('agent-sandbox', 'cannot run the sandbox here; recording only this turn', { agent: logCode(authMode) })
     }
     if (sandboxDecision?.mode === 'enforce') finalSystemPrompt = (finalSystemPrompt || '') + SANDBOX_INSTRUCTIONS
     // Sub-agents (chat-and-agents.md "Sub-agents"): when to split reading into helpers, by the turn's own tools. A turn
@@ -971,7 +1010,7 @@ export async function startChatServer(config: ChatServerConfig) {
     // settings off) and the API key keep everything in the system message as before.
     const standingSlot = connection.ownsConversation && !aiTurnStep
     const turnSystem = standingSlot ? turnPrompt.trim() : `${finalSystemPrompt || ''}${turnPrompt}`
-    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records, webResearch: webResearch?.tools, browserRequest, browserInspect, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, ...(skillFolders?.length ? { skillFolders } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
+    const modelRequest = { ...(standingSlot && finalSystemPrompt ? { standingInstructions: finalSystemPrompt } : {}), workingDirectory, appSessionId, modelId, effort, resumeId: existingCliSessionId, references, companyFiles: companyFiles?.tools, review, appCommands, records: turnRecords, webResearch: webResearch?.tools, browserRequest, browserInspect, secondOpinion, writeGuard, privateReads, askUser, onEvent, steering: turn?.steering, onPromptSuggestion: turn?.onPromptSuggestion, toolEventContext, sandbox, turnEnv, toolStop: turnStop?.toolStopped, ...(skillFolders?.length ? { skillFolders } : {}), ...(stepConsultation ? { appMcpOnly: true } : {}), ...(shelf?.rootMarker ? { projectRootMarker: shelf.rootMarker } : {}), ...(aiTurnStep ? { unattended: { builtinTools: aiTurnStep.builtinTools, ...(stepArea && typeof stepArea === 'object' && stepArea.readOutside ? { readDirs: [stepArea.readOutside] } : {}) } } : {}) }
     let usedMemo = false
     const recoveryEvent = (status: HandoffRecovery['status']) => {
       if (companyId && appSessionId) config.onRecovery?.(companyId, appSessionId, { status, usedMemo, at: new Date().toISOString() })
@@ -1022,7 +1061,7 @@ export async function startChatServer(config: ChatServerConfig) {
       }
       if (lastUserIdx >= 0) {
         finalMessages = [finalMessages[lastUserIdx]]
-        console.log(`[chat-server] Resume mode: sending only latest user message (trimmed ${modelMessages.length} → 1)`)
+        logInfo('chat-server', 'resume mode: sending only the latest user message', { trimmedFrom: modelMessages.length })
       }
     } else if (!connection.ownsConversation) {
       const prunedMessages = pruneMessages({
@@ -1037,17 +1076,18 @@ export async function startChatServer(config: ChatServerConfig) {
         ? prunedMessages.slice(-MAX_CONTEXT_MESSAGES)
         : prunedMessages
 
-      console.log(`[chat-server] Messages: ${modelMessages.length} → ${prunedMessages.length} (pruned) → ${finalMessages.length} (windowed)`)
+      logInfo('chat-server', 'messages', { all: modelMessages.length, pruned: prunedMessages.length, windowed: finalMessages.length })
     } else {
-      console.log(`[chat-server] Messages: ${modelMessages.length} (no pruning in CLI mode)`)
+      logInfo('chat-server', 'messages (no pruning in CLI mode)', { all: modelMessages.length })
     }
 
     // The dropped records' summary goes in the latest user message, before the member's words.
     if (droppedContext) finalMessages = withTextBeforeLatestUserMessage(finalMessages, droppedContext)
+    if (screenText) finalMessages = withTextBeforeLatestUserMessage(finalMessages, screenText)
 
     // Inject images into the last user message (sent via transport body)
     if (images && images.length > 0) {
-      console.log(`[chat-server] Injecting ${images.length} image(s) into model messages`)
+      logInfo('chat-server', 'injecting images into model messages', { images: images.length })
       for (let i = finalMessages.length - 1; i >= 0; i--) {
         if (finalMessages[i].role === 'user') {
           const userContent = finalMessages[i].content
@@ -1108,7 +1148,7 @@ export async function startChatServer(config: ChatServerConfig) {
       let own: string | undefined
       if (appSessionId) { try { own = connection.afterSafetyRefusal?.(appSessionId) } catch { own = undefined } }
       refused = { words: own ?? SAFETY_REFUSAL_WORDS }
-      console.warn(`[chat-server] Turn refused by the provider's safety system (${own ? 'conversation starts afresh' : 'general words'})`)
+      logWarn('chat-server', 'turn refused by the provider\'s safety system', { conversationStartsAfresh: Boolean(own) })
       return refused.words
     }
     // The provider no longer accepts the agent's sign-in (a revoked or expired login, an account removed from the
@@ -1121,7 +1161,7 @@ export async function startChatServer(config: ChatServerConfig) {
       try { words = connection.signInRejected?.(error, signInTurn) } catch { words = undefined }
       if (!words) return undefined
       signInRejected = { words }
-      console.warn('[chat-server] Turn failed: the provider does not accept the sign-in')
+      logWarn('chat-server', 'turn failed: the provider does not accept the sign-in')
       return words
     }
     const errorWords = (error: unknown): string | undefined => refusalWords(error) ?? signInWords(error)
@@ -1136,7 +1176,7 @@ export async function startChatServer(config: ChatServerConfig) {
       // A command that failed shows its own text (bounded), not the connection's error words (ui-stream-limits.ts).
       experimental_transform: toolFailuresAsText,
       onStepFinish: ({ finishReason, usage, toolCalls, providerMetadata }) => {
-        console.log(`[chat-server] Step finished: reason=${finishReason}, tokens=${usage.totalTokens}, tools=${toolCalls.length}`)
+        logInfo('chat-server', 'step finished', { reason: logCode(finishReason), tokens: usage.totalTokens, tools: toolCalls.length })
         if (!connection.ownsConversation && appSessionId) agentSessionMap.set(appSessionId, { providerId: authMode, id: appSessionId, modelId })
         const metadata = connection.readMetadata(providerMetadata)
         if (metadata.sessionId && appSessionId) {
@@ -1153,7 +1193,8 @@ export async function startChatServer(config: ChatServerConfig) {
         release()
         // A refused sign-in's words may carry the CLI's account details: logged by kind only.
         const words = errorWords(error)
-        console.error('[chat-server] Stream error:', signInRejected && words === signInRejected.words ? 'the provider refused the sign-in' : error instanceof Error ? error.message : 'unknown')
+        if (signInRejected && words === signInRejected.words) logWarn('chat-server', 'stream error: the provider refused the sign-in')
+        else logError('chat-server', 'stream error', error)
       },
     }) } catch (error) { release(); throw error }
 
@@ -1166,7 +1207,7 @@ export async function startChatServer(config: ChatServerConfig) {
     return limitedUIMessageStreamResponse(result, {
       ownsConversation: connection.ownsConversation,
       inject: injector,
-      label: toolDisplayTransform(acbToolDisplays(records), companyRootPath || workingDirectory || undefined),
+      label: toolDisplayTransform(acbToolDisplays(turnRecords), companyRootPath || workingDirectory || undefined),
       onError: error => errorWords(error) ?? (error instanceof Error ? error.message : 'AIとの接続でエラーが発生しました。'),
     })
   }
@@ -1240,7 +1281,7 @@ ${transcript}
       }
       return c.json({ title } satisfies GenerateTitleResponse)
     } catch (e) {
-      console.error('[chat-server] generate-title failed:', e)
+      logError('chat-server', 'generate-title failed', e)
       return c.json({ error: 'Generation failed' }, 500)
     }
   })
@@ -1275,7 +1316,7 @@ ${transcript}
     if (reads?.unkept) reads.onMarked?.()
     if (!reads?.unkept) forgetPrivateReads(id)
     chatTurns.forget(id)
-    console.log(`[chat-server] Session cleared: ${id} (found: ${deleted})`)
+    logInfo('chat-server', 'session cleared', { session: logId(id), found: deleted })
     return c.json({ success: true })
   })
 
@@ -1292,7 +1333,7 @@ ${transcript}
     ? await listenOnFreePort(app.fetch, 3300, 3400)
     : await listenOnFreePort(app.fetch, config.listenPort, config.listenPort + 1)
 
-  console.log(`[chat-server] Started on http://127.0.0.1:${port}`)
+  logInfo('chat-server', 'started on 127.0.0.1', { port })
 
   // `turns.abort` / `abortAll` stop running turns from the main process (monitoring M2);
   // `runningCount` lets automatic sync wait while the AI works.

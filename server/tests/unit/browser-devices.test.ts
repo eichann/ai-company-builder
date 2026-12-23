@@ -70,7 +70,7 @@ const newKey = () => `v1.${randomBytes(32).toString('base64url')}`
 function build() {
   data = sqliteCompanyData(conn)
   dev = createBrowserDeviceService({ companyData: data, transactions: sqliteTransactions(conn), clock, ids, tokenDigest: sha256TokenDigest, accounts: { byIds: ids => new Map(ids.map(id => [id, { name: `Name ${id}`, email: `${id}@example.com` }])) } })
-  sites = createBrowserSiteGrants({ companyData: data, clock, memberships: sqliteMembershipRepository(conn), browserPolicy: () => policy })
+  sites = createBrowserSiteGrants({ companyData: data, transactions: sqliteTransactions(conn), clock, memberships: sqliteMembershipRepository(conn), browserPolicy: () => policy })
   svc = createBrowserLineService({
     companyData: data, transactions: sqliteTransactions(conn), clock, monotonic, ids, tokenDigest: sha256TokenDigest,
     opened: { file: () => opened }, catalog: fileBrowserConnectorCatalog(), executionLookup: sqliteBrowserLineExecutionLookup(conn),

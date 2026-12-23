@@ -15,6 +15,7 @@ import { chmodSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { textOf } from '../helpers/opened-secret'
 
 const currentUser = vi.hoisted(() => ({ id: 'ok-owner' as string | null }))
 
@@ -133,7 +134,7 @@ describe('own keys (「自分の鍵」)', () => {
     const row = db.prepare("SELECT * FROM broker_keys WHERE scope = 'user' AND owner_user_id = 'ok-bob'").get()
     expect(row).toMatchObject({ service: 'openai', last4: FAKE_A.slice(-4) })
     expect(JSON.parse(row.destinations).hosts).toEqual(['api.openai.com'])
-    expect(await services.brokerVault.reveal(CO, row.id)).toBe(FAKE_A)
+    expect(textOf(await services.brokerVault.reveal(CO, row.id))).toBe(FAKE_A)
     // The admin sees it (last 4) with the member as the one who registered it.
     const admin = services.keyBroker.get(owner).value
     expect(admin.keys.find((k: Json) => k.id === row.id)).toMatchObject({ scope: 'user', ownerUserId: 'ok-bob', last4: FAKE_A.slice(-4) })
@@ -150,7 +151,7 @@ describe('own keys (「自分の鍵」)', () => {
     expect(r.status).toBe(200)
     expect(svc(r.json.data, 'openai').key).toMatchObject({ id, displayName: 'ボブの鍵', last4: FAKE_B.slice(-4), status: 'disabled' })
     expect(db.prepare("SELECT COUNT(*) AS n FROM broker_keys WHERE owner_user_id = 'ok-bob'").get().n).toBe(1)
-    expect(await services.brokerVault.reveal(CO, id)).toBe(FAKE_B)
+    expect(textOf(await services.brokerVault.reveal(CO, id))).toBe(FAKE_B)
     services.keyBroker.update(owner, id, { status: 'active' })
   })
 

@@ -1,5 +1,5 @@
 /**
- * 「定期の仕事」's form (jobs.md "The screens"): what the page lets an owner / admin choose, turned into a
+ * 「自動の仕事」's form (jobs.md "The screens"): what the page lets an owner / admin choose, turned into a
  * definition the shared parser (`parseJobDefinition`, the server's own) accepts — never a second copy of its
  * rules. Two kinds: the server's operation (a やること for the responsible person, placement `e`, no AI) and,
  * since B PR 5a-2, a PC job (placement `a`): a Skill as the procedure, a check before the AI (new files in a
@@ -8,8 +8,8 @@
  * parser check the rest.
  */
 import {
-  JOB_EVENT_PC_EXPIRES_DEFAULT_MINUTES, JOB_MINUTES_ROUTE, JOB_NAME_MAX, JOB_PROPOSAL_ORIGIN, JOB_PROPOSAL_SCHEMA, JOB_READ_SKILLS_MAX, JOB_SET_CHECK_KIND,
-  JOB_SCHEMAS, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, isRecordTrigger, jobPinnedDepartmentSkills, jobSetWatchLine, isSetTrigger, knownJobDefinition, JOB_OUTBOUND_ROUTES, JOB_TASK_TITLE_MAX, JOB_TITLE_WORDS_MAX, parseJobDefinition,
+  JOB_CLOUD_SCHEMA, JOB_EVENT_PC_EXPIRES_DEFAULT_MINUTES, JOB_MINUTES_ROUTE, JOB_NAME_MAX, JOB_PROPOSAL_ORIGIN, JOB_PROPOSAL_SCHEMA, JOB_READ_SKILLS_MAX, JOB_SET_CHECK_KIND,
+  JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, isRecordTrigger, jobPinnedDepartmentSkills, jobSetWatchLine, isSetTrigger, knownJobDefinition, JOB_OUTBOUND_ROUTES, JOB_TASK_TITLE_MAX, JOB_TITLE_WORDS_MAX, parseJobDefinition,
   type JobDefinition, type JobDefinitionResult, type JobDoneMark, type JobGrant, type JobSetTrigger, type JobSkillPin, type JobWeekday,
 } from '../../../shared/core/jobs'
 import { BUILTIN_CONNECTORS, type DeliveryPlaceKind } from '../../../shared/core/builtin-connectors'
@@ -27,18 +27,15 @@ import { DELIVERABLE_FOLDER_MAX } from '../../../shared/core/plugin-step-runs'
  * AI) since stage 4b-3, with the form that makes and reads it back. Schema 4 (a job a member proposed from the AI chat, jobs.md
  * "Member proposals") since PR B: the form reads it back exactly (`jobEditForm`) and keeps it schema 4 with its responsible
  * person fixed; this console never makes a new one (only a member's proposal does). Schema 5 (a set watch, 4b-4 PR7): the form
- * makes it from an opened combination only and reads it back exactly (`setWatchFromForm`, `jobEditForm`).
+ * makes it from an opened combination only and reads it back exactly (`setWatchFromForm`, `jobEditForm`). Schema 6 (a job allowed
+ * to run in the cloud, クラウド実行 Level 1): a time PC job of a shelf Skill checking new meetings, with 「クラウドで動かす」 chosen
+ * (`cloudFromForm`); its approval shows where, whose subscription, what it reads, its limits and how it stops (`jobCloudLines`).
  */
-export const ADMIN_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5]
+export const ADMIN_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6]
 
-/**
- * A definition this console's form reads: a shape the core knows and this console announces. A set watch (schema 5, 4b-4
- * PR7) is read here by its trigger's kind: the core's `knownJobDefinition` answers time and record triggers only, and the
- * set watch's words are said by `jobSetTriggerText`, which never describes a combination that is not opened as the opened one.
- */
+/** A definition this console's form reads: a shape the core knows (`knownJobDefinition`, a set watch's too) and this console announces. */
 function adminReadsDefinition(d: unknown): JobDefinition | null {
   const known = knownJobDefinition(d)
-    ?? ((JOB_SCHEMAS as readonly number[]).includes(JOB_SET_WATCH_SCHEMA) && d && typeof d === 'object' && (d as { schema?: unknown }).schema === JOB_SET_WATCH_SCHEMA && isSetTrigger((d as { trigger?: unknown }).trigger) ? d as JobDefinition : null)
   return known !== null && ADMIN_JOB_SCHEMAS.includes(known.schema) ? known : null
 }
 
@@ -103,6 +100,11 @@ export interface JobForm {
   skillName: string
   /** A shelf Skill's item id (a company without it). */
   shelfItem: string
+  /**
+   * A time PC job of a shelf Skill checking new meetings may run in the responsible person's own cloud runner instead of their
+   * PC (schema 6): then it reads those meetings' minutes only and makes its one やること — nothing else is offered.
+   */
+  cloud: boolean
   /** A time PC job's check (an event PC job is always checked on its watched やること: `source_record`). */
   checkKind: 'new_files' | 'new_meetings'
   /** `new_files`: the place looked at (also read). */
@@ -169,7 +171,7 @@ export function emptyJobForm(actingUser: string): JobForm {
     name: '', actingUser, proposal: false, kind: 'task', when: 'time', setCombo: 0, skillPlace: '', readSkills: '', eventTo: 'done', eventFrom: '', startRecord: '', followMadeTask: true, every: 'week', hour: '09', minute: '00', businessDaysOnly: true, weekday: 'mon', businessDaysBefore: 0,
     monthDay: 1, ifHoliday: 'before', taskTitle: '', dueBusinessDays: 1, missedPolicy: 'latest_only', expiresAfterMinutes: 720,
     limits: NEW_JOB_LIMITS,
-    skillName: '', shelfItem: '', checkKind: 'new_files', checkPath: '', titleWords: '', doneMark: 'none', readPaths: '', readsOrder: [], readRecords: true, mailDrafts: false, writePlace: '', writeFolder: '',
+    skillName: '', shelfItem: '', cloud: false, checkKind: 'new_files', checkPath: '', titleWords: '', doneMark: 'none', readPaths: '', readsOrder: [], readRecords: true, mailDrafts: false, writePlace: '', writeFolder: '',
     deliverTo: '',
   }
 }
@@ -214,6 +216,8 @@ export const JOB_VERSION_HIDDEN = 'この版には、あなたが見られない
  */
 export function switchJobForm(prev: JobForm, change: Partial<Pick<JobForm, 'when' | 'kind'>>, newJob: boolean): JobForm {
   const next = { ...prev, ...change }
+  // Only a time PC job may run in the cloud: switching away leaves the PC (never a hidden cloud choice that saves another job).
+  if (next.kind !== 'pc' || next.when !== 'time') next.cloud = false
   // A set watch is always a department Skill on the responsible person's PC (schema 5): 「すること」 is not offered.
   if (next.when === 'set') next.kind = 'pc'
   if (next.kind === 'pc' && prev.kind !== 'pc') next.limits = { ...prev.limits, minutes: Math.max(prev.limits.minutes, 15) }
@@ -327,7 +331,7 @@ export function formFromDefinition(d: JobDefinition): JobForm {
   if (d.run.kind === 'operation') return { ...common, kind: 'task', taskTitle: d.run.title, dueBusinessDays: d.run.dueBusinessDays }
   const checkPath = d.check.kind === 'new_files' ? d.check.path : ''
   return {
-    ...common, ...pcFieldsOf(d, checkPath),
+    ...common, ...pcFieldsOf(d, checkPath), cloud: d.schema === JOB_CLOUD_SCHEMA,
     checkKind: d.check.kind === 'new_meetings' ? 'new_meetings' : 'new_files', checkPath,
     titleWords: d.check.kind === 'new_meetings' ? d.check.titleWords.join('、') : '',
   }
@@ -445,6 +449,7 @@ export function definitionFromForm(form: JobForm, shelfSkillName?: string): JobD
     schema: 1, name: f.name.normalize('NFC').trim(), actingUser: f.actingUser, trigger,
     missed: { policy: f.missedPolicy, expiresAfterMinutes: f.expiresAfterMinutes },
   }
+  if (f.cloud && f.kind === 'pc' && !f.proposal) return cloudFromForm(f, common, shelfSkillName)
   if (f.kind === 'task') {
     return parseJobDefinition({
       ...common,
@@ -465,6 +470,22 @@ export function definitionFromForm(form: JobForm, shelfSkillName?: string): JobD
   })
 }
 
+/**
+ * A job allowed to run in the cloud (schema 6, クラウド実行 Level 1): the time job's trigger and wait, a shelf Skill, the new
+ * meetings check with its words — and nothing else the form offers: its grant is the one shape the core opens (the found
+ * meetings' minutes, its one やること), on the responsible person's own subscription.
+ */
+function cloudFromForm(f: JobForm, common: Record<string, unknown>, shelfSkillName?: string): JobDefinitionResult {
+  if (!f.shelfItem) return { ok: false, problems: ['run.CLOUD_SHELF_SKILL_ONLY'] }
+  return parseJobDefinition({
+    ...common, schema: JOB_CLOUD_SCHEMA,
+    check: { kind: 'new_meetings', titleWords: words(f.titleWords) },
+    run: { kind: 'procedure', procedure: procedureOf(f, shelfSkillName) },
+    placement: 'cloud', subscription: 'member',
+    grant: { tools: ['records'], creates: ['task'], routes: [JOB_MINUTES_ROUTE], reads: { paths: [], calls: [] }, writes: { area: 'none' }, outbound: 'none', limits: f.limits },
+  })
+}
+
 /** Why a version is not given the edit form (`jobEditForm`): it holds what the form's fields cannot say. */
 export const JOB_FORM_CANNOT_EDIT = 'この版は、管理画面の入力欄では直せない内容（できることの細かい決まりなど）を含むため、ここでは直せません。'
 
@@ -478,7 +499,7 @@ export const JOB_FORM_CANNOT_EDIT = 'この版は、管理画面の入力欄で�
  */
 export function jobEditForm(d: JobDefinition): JobForm | null {
   const form = formFromDefinition(d)
-  if (d.schema !== 3 && d.schema !== JOB_PROPOSAL_SCHEMA && d.schema !== JOB_SET_WATCH_SCHEMA) return form
+  if (d.schema !== 3 && d.schema !== JOB_PROPOSAL_SCHEMA && d.schema !== JOB_SET_WATCH_SCHEMA && d.schema !== JOB_CLOUD_SCHEMA) return form
   const shelfName = d.run.kind === 'procedure' && d.run.procedure.source === 'shelf_skill' ? d.run.procedure.skill : undefined
   const back = definitionFromForm(form, shelfName)
   return back.ok && pinless(back.definition) === pinless(d) ? form : null
@@ -500,7 +521,7 @@ function pinless(x: JobDefinition): string {
 /** What to tell the person about the parser's problem codes (never the value). */
 export function jobProblemText(problems: string[]): string {
   // A server that does not know this kind of job yet (the rollback floor answering schema 3).
-  if (problems.includes('schema.UNKNOWN')) return 'この種類の定期の仕事は、いまのサーバーではまだ作れません（サーバーの更新が必要です）。'
+  if (problems.includes('schema.UNKNOWN')) return 'この種類の自動の仕事は、いまのサーバーではまだ作れません（サーバーの更新が必要です）。'
   if (problems.includes('name.BAD')) return `名前を入れてください（${JOB_NAME_MAX}文字まで、改行なし）。`
   if (problems.includes('run.title.BAD')) return `作るやることの名前を入れてください（${JOB_TASK_TITLE_MAX}文字まで、改行なし）。`
   if (problems.includes('actingUser.BAD') || problems.includes('actingUser.NOT_MEMBER')) return '責任者を選んでください（この会社のメンバー）。'
@@ -511,6 +532,9 @@ export function jobProblemText(problems: string[]): string {
     return '出来事で動く仕事の「すること」と「確かめること」の組み合わせが正しくありません。「すること」を選び直してください。'
   }
   if (problems.includes('check.doneMark.BAD')) return '「済みの印」を選び直してください。'
+  if (problems.includes('missed.CLOUD_EXPIRES_BEFORE_A_NIGHT')) return 'クラウドで動かす仕事は夜だけ動くため、「動けないとき」の期限は1日以上にしてください。'
+  if (problems.includes('run.CLOUD_SHELF_SKILL_ONLY')) return 'クラウドで動かす仕事は、会社の Skill の棚から手順の Skill を選んでください。'
+  if (problems.some(p => p.includes('CLOUD_'))) return 'クラウドで動かせるのは、決まった時刻に、責任者が出た新しい会議の議事録を読んでやることを1つ作る仕事だけです。'
   if (problems.includes('grant.creates.EVENT_NEEDS_TASK')) return '出来事で AI が動く仕事は、終わったときに責任者のやることを1つ作ります。作れるものに「やること」が要ります。'
   if (problems.includes('trigger.NOT_OPENED')) return '「これから来る、条件に合うもの全部」は、使えるようになっている条件の中から選んでください。'
   if (problems.includes('grant.reads.skills.BAD') || problems.some(p => p.startsWith('grant.reads.skills.'))) {
@@ -567,4 +591,50 @@ export function setWatchOverlaps(d: JobDefinition, jobId: string | null, jobs: R
       .map(j => j.name),
     steps: steps.filter(s => s.skill !== null && names.includes(s.skill)).map(s => ({ plugin: s.plugin, step: s.step })),
   }
+}
+
+/**
+ * Where a member accepts their own 自動の仕事 in the app: the app's own label, said as the app shows it today (it is renamed
+ * with the app, not here — design memo 12-23 §9 「言葉の係」).
+ */
+export const APP_MY_JOBS = '「設定」→「仕事」→「自分の自動の仕事」'
+
+/**
+ * 「今あなたがすること」 (design memo 12-23 §3-1, PR 10): the things on the 自動の仕事 screen only the owner / admin reading it can
+ * move, each with the one press that moves it — read off the jobs list the server answers, never a second copy of its rules
+ * (the server still decides every press). Waiting on someone else (a member's 受け取る) is not here: that row says who.
+ * Order: what stopped first (the company's stop, a job the server stopped, an event job's stopped chain), then approvals (a
+ * member's proposal too: the same approval as its 「届いた案」 row, which stays the place to read it and to return it), then the
+ * viewer's own 受け取る.
+ */
+export type AdminJobToDo =
+  | { kind: 'company-stopped' }
+  | { kind: 'server-stopped'; job: AdminToDoJob }
+  | { kind: 'chain-stopped'; job: AdminToDoJob; why: string }
+  | { kind: 'approve'; job: AdminToDoJob }
+  | { kind: 'accept'; job: AdminToDoJob }
+  | { kind: 'accept-in-app'; job: AdminToDoJob }
+
+type AdminToDoJob = {
+  id: string; name: string; state: string; approvedVersion: number | null; latestVersion: number; pausedReason: string | null
+  you?: { mustAccept: boolean }; deliverTo?: unknown; chainStopped?: { why: string } | null
+  proposal?: { state: string } | null
+}
+
+export function adminJobToDo<J extends AdminToDoJob>(jobs: readonly J[], companyStopped: boolean, systemPauses: readonly string[]): AdminJobToDo[] {
+  const live = jobs.filter(j => j.state !== 'retired')
+  const out: AdminJobToDo[] = companyStopped ? [{ kind: 'company-stopped' }] : []
+  for (const job of live) if (job.state === 'paused' && job.pausedReason !== null && systemPauses.includes(job.pausedReason)) out.push({ kind: 'server-stopped', job })
+  for (const job of live) if (job.chainStopped) out.push({ kind: 'chain-stopped', job, why: job.chainStopped.why })
+  // Every version waiting for approval, as the rows offered it: `needsUpdate` describes the shown (approved) version, not the
+  // newest draft, so the approval dialog — which reads the newest version — decides whether this console can approve it.
+  for (const job of live) {
+    if (job.approvedVersion === null || job.latestVersion > job.approvedVersion) out.push({ kind: 'approve', job })
+  }
+  for (const job of live) {
+    if (job.you?.mustAccept !== true) continue
+    // A place outside to choose, or the viewer's own proposal: accepted in the app (jobs.md "Member proposals").
+    out.push(job.deliverTo || job.proposal ? { kind: 'accept-in-app', job } : { kind: 'accept', job })
+  }
+  return out
 }

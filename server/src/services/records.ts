@@ -11,12 +11,14 @@
  */
 import type { RecordSwitch } from '../../shared/core/record-switches'
 import { findPrivateScope, type ScopeWithRules } from '../../shared/core/permissions'
-import { aiTurnStates, implementsInterface, normalizeTag, noTurnStates, ONTOLOGY_NAME_RE, type FieldKind } from '../../shared/core/record-types'
-import { driveLinkFileId, fileLinkKind, fileLinkPath, fileLinkShown, localLinkPath, RECORD_ID_RE } from '../../shared/core/records'
+import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
+import { driveLinkFileId, fileLinkKind, fileLinkShown, localLinkPath, RECORD_ID_RE } from '../../shared/core/records'
+import { isOrderedField, parseRecordQuery, queryProblem } from '../../shared/core/record-query'
 import { pathKey } from '../../shared/core/paths'
 import { turnsOf } from '../../shared/core/record-turns'
 import { enteredByWaitOver, SERVICE_STATE_TYPES, TASK_WAIT_OVER_STEP, WAIT_OVER, waitCameBack } from '../../shared/core/core-types'
-import { featuresFrom, typeIsViewOnly, type CompanyFeatures } from '../../shared/core/features'
+import { featuresFrom, type CompanyFeatures } from '../../shared/core/features'
+import { recordTypeViewOnly, type TypeRetirements } from '../../shared/core/type-retirement'
 import type {
   RecordDetail, RecordFieldValue, RecordIndexProblem, RecordLinkView, RecordQueryResult, RecordSettings, RecordSummary, RecordTopic, RecordTopicsResult, RecordTypeView,
 } from '../../shared/types/records'
@@ -27,12 +29,14 @@ import type { RecordFileRepo, RecordFileSource } from '../ports/record-files'
 import type { RecordAccessRow, RecordCandidateFilter, RecordLinkRow, RecordRepository, RecordRow } from '../ports/records'
 import type { Member } from './access'
 import { requireFullAccess } from './access'
-import { logError } from '../lib/error-log'
+import { logError, logId } from '../lib/error-log'
 import { ok, refuse, type Outcome } from './outcome'
 import { keepPrimed, linkAllowed, recordReader, type KeepRow, type RecordReader, type ConcernedReading } from './record-access'
-import { MAIL_STUB_FIELDS, MAIL_STUB_NOTICE, mailStubFields, mailStubTitle } from '../../shared/core/mail-visibility'
-import { currentTypes, type CurrentType, type RecordIndexer } from './record-index'
+import { MAIL_STUB_FIELDS } from '../../shared/core/mail-visibility'
+import { whoAndWhenOnlySummary } from './readable-row'
+import { currentTypes, unusedTypeParts, type CurrentType, type RecordIndexer } from './record-index'
 import { SOURCE_FIELD_NAMES, sourceFieldsView } from './source-fields'
+import type { Role } from '../../shared/core/roles'
 
 export const RECORDS_DISABLED = { error: 'この会社では記録の機能が有効になっていません', code: 'RECORDS_DISABLED' }
 export const RECORD_NOT_FOUND = { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }
@@ -41,7 +45,6 @@ const ADMIN_ONLY = 'Only owners and admins can manage the company map'
 /** Rows read from SQL before the caller's read access is applied (a count beyond it is not exact). */
 export const MAX_CANDIDATES = 20000
 /** Field kinds a query may compare by range or sort by (stored values order correctly as text or number). */
-const ORDERED_KINDS: readonly FieldKind[] = ['date', 'datetime', 'number']
 /** Records reached per hop of a link traversal. */
 const MAX_NEIGHBOURS = 2000
 
@@ -88,10 +91,20 @@ export interface RecordServiceDeps {
    */
   features?: (companyId: string) => CompanyFeatures
   /**
+   * The types a migration keeps 「見るだけ」 in the company now, and why (`services/type-retirement.ts`, records.md
+   * "Retired types"): like a feature that is off, and told to the app with the definitions. Absent → none.
+   */
+  retirements?: (companyId: string) => TypeRetirements
+  /**
    * The member's role now (null = no longer a member): read again after an await before answering
    * (second authorization review #3). Without it the role the request started with stands.
    */
-  roleOf?: (companyId: string, userId: string) => string | null
+  roleOf?: (companyId: string, userId: string) => Role | null
+  /**
+   * The 相手 records the caller is told are one with these (名寄せ, services/identities.ts `sameActor`: their group as the
+   * caller sees it — live, readable, tied through readable members only). For `actor` queries; absent → the record alone.
+   */
+  sameActor?: (member: Member, recordIds: string[], leaveOut: ReadonlySet<string>) => string[]
 }
 
 /**
@@ -118,7 +131,7 @@ async function missingPaths(files: Pick<RecordFileSource, 'existing'>, companyId
     try {
       found = await files.existing(companyId, g.repo, g.paths.filter(p => p !== g.prefix).map(inside))
     } catch (err) {
-      logError('records', 'Checking linked files failed', err, { company: companyId })
+      logError('records', 'Checking linked files failed', err, { company: logId(companyId) })
     }
     if (found === null) continue
     for (const p of g.paths) {
@@ -131,137 +144,6 @@ async function missingPaths(files: Pick<RecordFileSource, 'existing'>, companyId
 }
 
 type Scalar = RecordFieldValue
-const isScalar = (v: unknown): v is Scalar => v === null || ['string', 'number', 'boolean'].includes(typeof v)
-
-interface ParsedQuery {
-  type?: string
-  implements?: string
-  state?: string[]
-  fields: Array<{ name: string; values: Scalar[] }>
-  /** `{ contains: tag }` on a tags field. */
-  contains: Array<{ name: string; tag: string }>
-  /** `{ gte?, lt? }` on a date / datetime / number field. */
-  ranges: Array<{ name: string; gte?: string | number; lt?: string | number }>
-  /** Order by a date / datetime / number field (empty values last); default: most recently changed first. */
-  sort?: { field: string; order: 'asc' | 'desc' }
-  /** Records in a final state they entered at or after this time (ISO). */
-  finishedSince?: string
-  /** Records whose outgoing link `name` holds `id` (e.g. a task's `bundle`). */
-  link?: { name: string; id: string }
-  linkedTo?: { id: string; hops: 1 | 2 }
-  /** Records linking to this company path (a file or folder). */
-  linkedToFile?: string
-  /** Only these records (1–200 ids; the app's 「議事録を確認する」 rows read their meetings' times in one query). */
-  ids?: string[]
-  text?: string
-  limit: number
-  offset: number
-  countOnly: boolean
-  includeOldConnection: boolean
-}
-
-function parseQuery(body: unknown): ParsedQuery | string {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'The query must be an object'
-  const b = body as Record<string, unknown>
-  const known = ['type', 'implements', 'state', 'fields', 'linkedTo', 'linkedToFile', 'link', 'ids', 'sort', 'finishedSince', 'text', 'limit', 'offset', 'countOnly', 'includeOldConnection']
-  for (const k of Object.keys(b)) if (!known.includes(k)) return `Unknown query key: ${k}`
-  const q: ParsedQuery = { fields: [], contains: [], ranges: [], limit: 50, offset: 0, countOnly: b.countOnly === true, includeOldConnection: false }
-  if (b.type !== undefined) {
-    if (typeof b.type !== 'string' || !ONTOLOGY_NAME_RE.test(b.type)) return 'type must be a type name'
-    q.type = b.type
-  }
-  if (b.implements !== undefined) {
-    if (typeof b.implements !== 'string' || !ONTOLOGY_NAME_RE.test(b.implements)) return 'implements must be an interface name'
-    q.implements = b.implements
-  }
-  if (b.state !== undefined) {
-    if (!Array.isArray(b.state) || b.state.length === 0 || b.state.length > 20 || !b.state.every(s => typeof s === 'string' && ONTOLOGY_NAME_RE.test(s))) return 'state must be a list of state names'
-    q.state = b.state as string[]
-  }
-  if (b.fields !== undefined) {
-    if (typeof b.fields !== 'object' || b.fields === null || Array.isArray(b.fields)) return 'fields must be an object'
-    const entries = Object.entries(b.fields as Record<string, unknown>)
-    if (entries.length > 10) return 'At most 10 field filters'
-    for (const [name, v] of entries) {
-      if (!ONTOLOGY_NAME_RE.test(name)) return 'Field names are lower-case English'
-      let values: unknown[]
-      if (typeof v === 'object' && v !== null && !Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, 'contains')) {
-        if (Object.keys(v).length !== 1) return `Field ${name}: { contains: tag } alone`
-        const tag = normalizeTag((v as { contains: unknown }).contains)
-        if (tag === null) return `Field ${name}: contains takes one tag (1–40 characters)`
-        q.contains.push({ name, tag })
-        continue
-      }
-      if (typeof v === 'object' && v !== null && !Array.isArray(v) && ('gte' in v || 'lt' in v)) {
-        const r = v as Record<string, unknown>
-        if (Object.keys(r).some(k => k !== 'gte' && k !== 'lt')) return `Field ${name}: { gte?, lt? } alone`
-        const bound = (x: unknown) => x === undefined || (typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && x.length >= 1 && x.length <= 40)
-        if (!bound(r.gte) || !bound(r.lt)) return `Field ${name}: gte / lt take a date, date and time, or number`
-        q.ranges.push({ name, ...(r.gte !== undefined ? { gte: r.gte as string | number } : {}), ...(r.lt !== undefined ? { lt: r.lt as string | number } : {}) })
-        continue
-      }
-      if (isScalar(v)) values = [v]
-      else if (typeof v === 'object' && v !== null && Array.isArray((v as { in?: unknown }).in)) values = (v as { in: unknown[] }).in
-      else return `Field ${name}: a value or { in: [...] }`
-      if (values.length === 0 || values.length > 50 || !values.every(isScalar)) return `Field ${name}: 1–50 plain values`
-      if (values.some(x => typeof x === 'string' && x.length > 200)) return `Field ${name}: value too long`
-      q.fields.push({ name, values: values as Scalar[] })
-    }
-  }
-  if (b.linkedTo !== undefined) {
-    const l = b.linkedTo as { id?: unknown; hops?: unknown }
-    if (typeof l !== 'object' || l === null || typeof l.id !== 'string' || !RECORD_ID_RE.test(l.id)) return 'linkedTo.id must be a record id'
-    if (l.hops !== undefined && l.hops !== 1 && l.hops !== 2) return 'linkedTo.hops is 1 or 2'
-    q.linkedTo = { id: l.id, hops: (l.hops as 1 | 2 | undefined) ?? 1 }
-  }
-  if (b.linkedToFile !== undefined) {
-    if (q.linkedTo) return 'linkedTo and linkedToFile cannot be used together'
-    const p = typeof b.linkedToFile === 'string' && b.linkedToFile.length <= 1000 ? fileLinkPath(b.linkedToFile) : null
-    if (!p) return 'linkedToFile must be a path inside the company folder'
-    q.linkedToFile = p
-  }
-  if (b.ids !== undefined) {
-    if (q.linkedTo || q.linkedToFile) return 'ids cannot be used with linkedTo or linkedToFile'
-    if (!Array.isArray(b.ids) || b.ids.length === 0 || b.ids.length > 200 || !b.ids.every(id => typeof id === 'string' && RECORD_ID_RE.test(id))) return 'ids must be a list of 1–200 record ids'
-    q.ids = [...new Set(b.ids as string[])]
-  }
-  if (b.link !== undefined) {
-    const l = b.link as { name?: unknown; id?: unknown }
-    if (typeof l !== 'object' || l === null || typeof l.name !== 'string' || !ONTOLOGY_NAME_RE.test(l.name) || typeof l.id !== 'string' || !RECORD_ID_RE.test(l.id)) {
-      return 'link: { name: link name, id: record id }'
-    }
-    q.link = { name: l.name, id: l.id }
-  }
-  if (b.sort !== undefined) {
-    const so = b.sort as { field?: unknown; order?: unknown }
-    if (typeof so !== 'object' || so === null || typeof so.field !== 'string' || !ONTOLOGY_NAME_RE.test(so.field)) return 'sort: { field, order?: asc | desc }'
-    if (so.order !== undefined && so.order !== 'asc' && so.order !== 'desc') return 'sort.order is asc or desc'
-    q.sort = { field: so.field, order: (so.order as 'asc' | 'desc' | undefined) ?? 'asc' }
-  }
-  if (b.finishedSince !== undefined) {
-    if (typeof b.finishedSince !== 'string' || b.finishedSince.length > 40 || Number.isNaN(Date.parse(b.finishedSince))) return 'finishedSince must be a date and time'
-    q.finishedSince = new Date(b.finishedSince).toISOString()
-  }
-  if (b.text !== undefined) {
-    if (typeof b.text !== 'string') return 'text must be a string'
-    const t = b.text.normalize('NFC').trim()
-    if (t.length > 100) return 'text: at most 100 characters'
-    if (t !== '') q.text = t
-  }
-  if (b.includeOldConnection !== undefined) {
-    if (typeof b.includeOldConnection !== 'boolean') return 'includeOldConnection must be true or false'
-    q.includeOldConnection = b.includeOldConnection
-  }
-  if (b.limit !== undefined) {
-    if (typeof b.limit !== 'number' || !Number.isInteger(b.limit) || b.limit < 1 || b.limit > 200) return 'limit is 1–200'
-    q.limit = b.limit
-  }
-  if (b.offset !== undefined) {
-    if (typeof b.offset !== 'number' || !Number.isInteger(b.offset) || b.offset < 0 || b.offset > 10000) return 'offset is 0–10000'
-    q.offset = b.offset
-  }
-  return q
-}
 
 /**
  * `old`: records imported through an earlier connection of an outside system
@@ -277,16 +159,9 @@ export function recordSummaries(records: RecordRepository, rows: RecordRow[], ol
     const s = states.get(r.id)
     let fields: Record<string, Scalar> = {}
     try { fields = s ? JSON.parse(s.fields) as Record<string, Scalar> : {} } catch { fields = {} }
-    // 「送ったことだけ」 (outbound-mail.md "Who reads a sent mail"): the same record, reduced — who, when, the channel.
-    if (reduced?.(r)) {
-      return [r.id, {
-        id: r.id, type: r.type, typeVersion: r.typeVersion, title: mailStubTitle(r.type), summary: '', path: null,
-        state: s?.state ?? null, fields: mailStubFields(fields), version: s?.version ?? 0, updatedAt: s && s.updatedAt > r.updatedAt ? s.updatedAt : r.updatedAt,
-        reduced: true as const, reducedNotice: MAIL_STUB_NOTICE,
-        ...(r.personalOwner !== null ? { personal: true as const } : {}),
-        ...(r.members !== null ? { membersOnly: true as const } : {}),
-      } satisfies RecordSummary]
-    }
+    // 「送ったことだけ」 (outbound-mail.md "Who reads a sent mail"): who, when, the channel — built new from the allowed
+    // fields only (readable-row.ts), never this row with fields taken away.
+    if (reduced?.(r)) return [r.id, whoAndWhenOnlySummary(r, s)]
     fields = sources.project(r, fields)
     return [r.id, {
       id: r.id, type: r.type, typeVersion: r.typeVersion, title: r.title, summary: r.summary, path: r.path,
@@ -330,6 +205,11 @@ export function firstShown(records: RecordRepository, ids: readonly string[], ke
  * answer's own order, before the read check decides what is shown. The same budget the query always had.
  */
 export const SCAN_CAP = MAX_CANDIDATES
+/**
+ * The candidates a whole read (a count or a sum) may read, so that records the caller cannot read rarely decide
+ * whether it is complete (it stops at SCAN_CAP readable ones), while one answer's memory stays bounded.
+ */
+const WHOLE_SCAN_CAP = MAX_CANDIDATES * 10
 /** Candidates handed to a primed read check at once (`readableCandidates`). */
 const PRIME_PAGE = 500
 
@@ -403,7 +283,7 @@ function parseFields(raw: string | undefined): Record<string, Scalar> {
 }
 
 /**
- * Records of every type implementing `request` that wait for one of
+ * Records of every type implementing `work` that wait for one of
  * `userIds` — `next_actor` is them, or nobody is next and they are the
  * `assignee` — in a state that is neither final nor the AI's turn, with whom
  * each waits for. Only records `keep` accepts (the caller's read check),
@@ -462,6 +342,10 @@ export function typedLinkView(viewerId: string, source: { personalOwner: string 
   }
 }
 
+/** Ledger rows read per step of `changesAfter` (≤ 200: one query's ids), and at most per call. */
+const CHANGES_BATCH = 200
+const CHANGES_SCAN = 2000
+
 export function createRecordService(deps: RecordServiceDeps) {
   const { companyData, clock, indexer } = deps
   /** Whom the member covers today (services/absences.ts, the one resolution point); none without it. */
@@ -481,10 +365,12 @@ export function createRecordService(deps: RecordServiceDeps) {
   }
   const handleOf = (member: Member) => companyData.forCompany(member.companyId)
   const featuresOf = (member: Member): CompanyFeatures => deps.features?.(member.companyId) ?? featuresFrom(null)
-  /** Whether a type's records are 「見るだけ」 for this member's company now (read once per answer). */
+  const retiredOf = (member: Member): TypeRetirements => deps.retirements?.(member.companyId) ?? {}
+  /** Whether a type's records are 「見るだけ」 for this member's company now — its feature off or the type retired (read once per answer). */
   const viewOnlyOf = (member: Member) => {
     const f = featuresOf(member)
-    return (type: string) => typeIsViewOnly(type, f)
+    const retired = retiredOf(member)
+    return (type: string) => recordTypeViewOnly(type, f, retired)
   }
   /** Records of an earlier connection of an outside system (plugins.md "Connections"). */
   const oldConnectionIds = (member: Member): Set<string> => new Set(handleOf(member).plugins.oldConnectionRecordIds())
@@ -604,6 +490,138 @@ export function createRecordService(deps: RecordServiceDeps) {
     return { detail, filePaths }
   }
 
+  /** A records query as the member reads it now: a page of it, or (`whole`) every record it finds (`queryAll`). */
+  function runQuery(member: Member, body: unknown, whole: boolean): Outcome<RecordQueryResult> {
+    const records = handleOf(member).records
+    if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
+    const q = parseRecordQuery(body)
+    if (typeof q === 'string') return refuse('bad-request', q)
+    const types = currentTypes(records)
+    const filter: RecordCandidateFilter = {}
+    if (q.type) filter.types = [q.type]
+    if (q.implements) {
+      const implementing = [...types].filter(([, t]) => implementsInterface(t.definition, q.implements!)).map(([n]) => n)
+      filter.types = filter.types ? filter.types.filter(t => implementing.includes(t)) : implementing
+    }
+    // A source's value is shown only to the source's readers: never a predicate (records.md "Values from a source").
+    // A whole read (a count or a sum) never compares or orders by one either: its answer would tell what is not shown.
+    const sourceField = [...q.fields, ...(whole ? [...q.ranges, ...q.contains, ...(q.sort ? [{ name: q.sort.field }] : [])] : [])].find(f => SOURCE_FIELD_NAMES.has(f.name))
+    if (sourceField) return refuse('bad-request', `Field ${sourceField.name} cannot be searched`)
+    if (q.type && types.has(q.type)) {
+      const problem = queryProblem(q, types.get(q.type)!.definition)
+      if (problem !== null) return refuse('bad-request', problem)
+    }
+    if (q.contains.length > 0) {
+      // Only types whose field of that name holds tags (a text field that happens to look like a list is never searched).
+      const withTags = [...types].filter(([, t]) => q.contains.every(c => t.definition.fields[c.name]?.kind === 'tags')).map(([n]) => n)
+      filter.types = filter.types ? filter.types.filter(t => withTags.includes(t)) : withTags
+      filter.contains = q.contains
+    }
+    // Ranges and sorting: only types whose field of that name is ordered (date, date and time, number).
+    const orderedFields = [...q.ranges.map(r => r.name), ...(q.sort ? [q.sort.field] : [])]
+    if (orderedFields.length > 0) {
+      const fit = [...types].filter(([, t]) => orderedFields.every(n => isOrderedField(t.definition, n))).map(([n]) => n)
+      filter.types = filter.types ? filter.types.filter(t => fit.includes(t)) : fit
+      if (q.ranges.length > 0) filter.ranges = q.ranges
+      if (q.sort) filter.sort = q.sort
+    }
+    if (q.finishedSince) {
+      // Final states differ per type: the pairs (type, final state); a type without any is never finished.
+      const finals = [...types].flatMap(([n, t]) => t.definition.final.map(s => ({ type: n, state: s })))
+      const withFinal = new Set(finals.map(f => f.type))
+      filter.types = (filter.types ?? [...types.keys()]).filter(t => withFinal.has(t))
+      filter.finishedSince = { since: q.finishedSince, finals }
+    }
+    if (q.state) filter.states = q.state
+    if (q.fields.length > 0) filter.fields = q.fields
+    if (q.text) filter.text = q.text
+    // Only these records — read access is applied below as for every query, so an id the caller cannot read is simply absent.
+    if (q.ids) filter.ids = q.ids
+
+    const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
+    /** The linked records were cut (more than `MAX_NEIGHBOURS`, or the scan budget spent): 「続きあり」. */
+    let linksCut = false
+    /** The rows of these ids the member reads: where a query starts from (linkedTo, actor, link). */
+    const readable = (ids: string[]) => records.byIds(ids).filter(r => reader.record(r))
+    const liveActors = (ids: string[]) => readable(ids).filter(r => r.removedAt === null && implementsInterface(types.get(r.type)?.definition, 'actor'))
+    if (q.linkedTo) {
+      const start = readable([q.linkedTo.id])
+      if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      const hop1 = linkedReadable(records, reader, start)
+      const reached = new Map(hop1.rows.map(r => [r.id, r]))
+      linksCut = hop1.more
+      if (q.linkedTo.hops === 2) {
+        const hop2 = linkedReadable(records, reader, hop1.rows)
+        for (const r of hop2.rows) reached.set(r.id, r)
+        linksCut ||= hop2.more
+      }
+      reached.delete(q.linkedTo.id)
+      filter.ids = [...reached.keys()]
+    }
+    if (q.actor) {
+      // A 相手 across 案件 (design 2026-12-13 §4-2): what links to it or to any record of its 名寄せ the caller is told
+      // about — each start a live, readable 相手 (else the missing record's answer, as linkedTo), each record found
+      // readable as every answer here; an unreadable one is neither listed nor counted.
+      const start = liveActors([q.actor])
+      if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      // Records of an earlier connection neither join the group nor tie two others (as 探す's hub), unless asked for;
+      // one named itself answers nothing (it is left out of every default query too).
+      const leaveOut: ReadonlySet<string> = q.includeOldConnection ? new Set() : oldConnectionIds(member)
+      if (leaveOut.has(q.actor)) return ok({ total: 0, records: [] })
+      const others = (deps.sameActor?.(member, [q.actor], leaveOut) ?? []).filter(id => id !== q.actor)
+      const group = [...start, ...liveActors(others)]
+      const linked = linkedReadable(records, reader, group)
+      linksCut = linked.more
+      const groupIds = new Set(group.map(r => r.id))
+      filter.ids = linked.rows.map(r => r.id).filter(id => !groupIds.has(id))
+    }
+    if (q.linkedToFile) {
+      // Only for a file the caller reads; a link into a private folder counts only from inside that folder
+      // (linkAllowed). Otherwise the answer is the same empty one as for a file nothing links to.
+      const path = q.linkedToFile
+      if (!reader.file(path)) return ok({ total: 0, records: [] })
+      const target = { scopeId: findPrivateScope(handleOf(member).scopes.listWithRules(), path)?.id ?? null }
+      const linksTo = records.fileLinksTo([path])
+      const sourceIds = [...new Set(linksTo.map(l => l.sourceId))]
+      // A `.personal/` path counts only where the caller made the link (records.md "Links into .personal/"); cut after
+      // the read check, so an unreadable source never takes a readable one's place.
+      const first = firstShown(records, sourceIds, r => reader.record(r) && linkAllowed(r, target)
+        && linksTo.some(l => l.sourceId === r.id && fileLinkShown(member.userId, r, l)), MAX_NEIGHBOURS)
+      filter.ids = first.rows.map(r => r.id)
+      linksCut = first.more
+    }
+    // By a link (a task's bundle): the target must be one the member reads, as linkedTo; a link that
+    // may not be followed (public → private) never matches.
+    let linkTarget: RecordAccessRow | undefined
+    if (q.link) {
+      linkTarget = readable([q.link.id])[0]
+      if (!linkTarget) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
+      filter.link = q.link
+    }
+    if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [], ...(linksCut ? { more: true as const } : {}) })
+
+    const old = oldConnectionIds(member)
+    // 「送ったことだけ」 is found only by what it shows (outbound-mail.md "Who reads a sent mail"): never by its subject's
+    // words or a field it does not show, so neither a hit nor a count tells what was hidden.
+    // (A typed text never finds one: the candidates were matched on the title and summary it does not show.)
+    const stubFound = !q.text
+      && [...q.fields, ...q.contains, ...q.ranges].every(f => MAIL_STUB_FIELDS.includes(f.name))
+      && (!q.sort || MAIL_STUB_FIELDS.includes(q.sort.field))
+    // The whole budget is read for `total`: an exact count of what the caller reads, or — the budget spent — 「続きあり」
+    // (`more`) with `total` only what was found within it. Counts and limits after the rule.
+    // A whole read (a count or a sum) reads every candidate and stops only past `SCAN_CAP` readable ones, so records the
+    // caller cannot read never decide whether the answer is complete (operations rule 1).
+    const { rows: visible, capped, more: beyond } = readableCandidates(records, filter, keepPrimed(reader,
+      r => (reader.record(r) || (stubFound && reader.stub(r))) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget))),
+    whole ? SCAN_CAP : Infinity, whole ? WHOLE_SCAN_CAP : SCAN_CAP)
+    // A whole read is not complete past SCAN_CAP readable records, nor past its own (larger) candidate budget.
+    const more = (whole ? beyond : capped) || linksCut ? { more: true as const } : {}
+    if (q.countOnly && !whole) return ok({ total: visible.length, records: [], ...more })
+    const page = whole ? visible : visible.slice(q.offset, q.offset + q.limit)
+    const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old, r => !reader.record(r) && reader.stub(r), reader)
+    return ok({ total: visible.length, records: page.map(r => byId.get(r.id)).filter((s): s is RecordSummary => !!s), ...more })
+  }
+
   /** What `member` may read now (read once per answer). */
   function readView(member: Member): ReadView {
     const records = handleOf(member).records
@@ -632,7 +650,12 @@ export function createRecordService(deps: RecordServiceDeps) {
       const allowed = requireFullAccess(member, ADMIN_ONLY)
       if (!allowed.ok) return allowed
       if (!enabled(member)) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      return ok({ problems: handleOf(member).records.problems(500) })
+      const records = handleOf(member).records
+      // What of a company's own part is not in force, worked out now: a core update makes no push that would store it.
+      const unused = unusedTypeParts(records).flatMap(t => t.unused.map((u): RecordIndexProblem => ({
+        repo: 'company', path: `.acb/types/${t.type}.md`, kind: 'type_part_unused', detail: u.reason, foundAt: t.storedAt,
+      })))
+      return ok({ problems: [...unused, ...records.problems(500)] })
     },
 
     /** `{ full: true }`: forget what was indexed and read every repository again. */
@@ -661,7 +684,7 @@ export function createRecordService(deps: RecordServiceDeps) {
     },
 
     /** Every current definition as written (an interface's old or new name alike: records.md "Interface names"). */
-    types(member: Member, runId?: string): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[] }> {
+    types(member: Member, runId?: string): Outcome<{ types: RecordTypeView[]; features: CompanyFeatures; onlyWhenAsked?: RecordSwitch[]; retiredTypes?: TypeRetirements; meetingFindings: true }> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const versions = new Map<string, number[]>()
@@ -672,125 +695,64 @@ export function createRecordService(deps: RecordServiceDeps) {
       // 「使う機能」 rides along (an older app ignores it): the app's tools and screens follow it.
       // So do the kinds the member's AI makes only when they ask (「使う記録」), when there is one.
       const onlyWhenAsked = deps.onlyWhenAsked?.(member, runId) ?? []
-      return ok({ types, features: featuresOf(member), ...(onlyWhenAsked.length > 0 ? { onlyWhenAsked } : {}) })
+      // The types a migration keeps 「見るだけ」, and why, ride along too (an older app ignores them; the server refuses any change anyway).
+      const retiredTypes = retiredOf(member)
+      return ok({
+        types, features: featuresOf(member),
+        // This server takes 「会議で分かったこと」 with the end of a reading: a newer app asks its AI for them only then.
+        meetingFindings: true,
+        ...(onlyWhenAsked.length > 0 ? { onlyWhenAsked } : {}),
+        ...(Object.keys(retiredTypes).length > 0 ? { retiredTypes } : {}),
+      })
     },
 
     query(member: Member, body: unknown): Outcome<RecordQueryResult> {
-      const records = handleOf(member).records
-      if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
-      const q = parseQuery(body)
-      if (typeof q === 'string') return refuse('bad-request', q)
-      const types = currentTypes(records)
-      const filter: RecordCandidateFilter = {}
-      if (q.type) filter.types = [q.type]
-      if (q.implements) {
-        const implementing = [...types].filter(([, t]) => implementsInterface(t.definition, q.implements!)).map(([n]) => n)
-        filter.types = filter.types ? filter.types.filter(t => implementing.includes(t)) : implementing
-      }
-      // A source's value is shown only to the source's readers: never a predicate (records.md "Values from a source").
-      const sourceField = q.fields.find(f => SOURCE_FIELD_NAMES.has(f.name))
-      if (sourceField) return refuse('bad-request', `Field ${sourceField.name} cannot be searched`)
-      if (q.type && types.has(q.type)) {
-        const def = types.get(q.type)!.definition
-        for (const f of q.fields) {
-          if (def.fields[f.name]?.source !== 'server') return refuse('bad-request', `Field ${f.name} is not a server field of ${q.type}`)
-          if (def.fields[f.name].kind === 'tags') return refuse('bad-request', `Field ${f.name} holds tags: use { contains: tag }`)
-        }
-        if (q.state && !q.state.every(s => def.states.includes(s))) return refuse('bad-request', `Unknown state of ${q.type}`)
-      }
-      if (q.contains.length > 0) {
-        // Only types whose field of that name holds tags (a text field that happens to look like a list is never searched).
-        const withTags = [...types].filter(([, t]) => q.contains.every(c => t.definition.fields[c.name]?.kind === 'tags')).map(([n]) => n)
-        if (q.type && types.has(q.type) && !withTags.includes(q.type)) {
-          return refuse('bad-request', `contains: ${q.contains.map(c => c.name).join(', ')} must be tags fields of ${q.type}`)
-        }
-        filter.types = filter.types ? filter.types.filter(t => withTags.includes(t)) : withTags
-        filter.contains = q.contains
-      }
-      // Ranges and sorting: only types whose field of that name is ordered (date, date and time, number).
-      const orderedFields = [...q.ranges.map(r => r.name), ...(q.sort ? [q.sort.field] : [])]
-      if (orderedFields.length > 0) {
-        const fit = [...types].filter(([, t]) => orderedFields.every(n => t.definition.fields[n]?.source === 'server' && ORDERED_KINDS.includes(t.definition.fields[n].kind))).map(([n]) => n)
-        if (q.type && types.has(q.type) && !fit.includes(q.type)) return refuse('bad-request', `${orderedFields.join(', ')} must be date, date-and-time or number fields of ${q.type}`)
-        filter.types = filter.types ? filter.types.filter(t => fit.includes(t)) : fit
-        if (q.ranges.length > 0) filter.ranges = q.ranges
-        if (q.sort) filter.sort = q.sort
-      }
-      if (q.finishedSince) {
-        // Final states differ per type: the pairs (type, final state); a type without any is never finished.
-        const finals = [...types].flatMap(([n, t]) => t.definition.final.map(s => ({ type: n, state: s })))
-        const withFinal = new Set(finals.map(f => f.type))
-        filter.types = (filter.types ?? [...types.keys()]).filter(t => withFinal.has(t))
-        filter.finishedSince = { since: q.finishedSince, finals }
-      }
-      if (q.state) filter.states = q.state
-      if (q.fields.length > 0) filter.fields = q.fields
-      if (q.text) filter.text = q.text
-      // Only these records — read access is applied below as for every query, so an id the caller cannot read is simply absent.
-      if (q.ids) filter.ids = q.ids
-
-      const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
-      /** The linked records were cut (more than `MAX_NEIGHBOURS`, or the scan budget spent): 「続きあり」. */
-      let linksCut = false
-      if (q.linkedTo) {
-        const start = records.byIds([q.linkedTo.id]).filter(r => reader.record(r))
-        if (start.length === 0) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-        const hop1 = linkedReadable(records, reader, start)
-        const reached = new Map(hop1.rows.map(r => [r.id, r]))
-        linksCut = hop1.more
-        if (q.linkedTo.hops === 2) {
-          const hop2 = linkedReadable(records, reader, hop1.rows)
-          for (const r of hop2.rows) reached.set(r.id, r)
-          linksCut ||= hop2.more
-        }
-        reached.delete(q.linkedTo.id)
-        filter.ids = [...reached.keys()]
-      }
-      if (q.linkedToFile) {
-        // Only for a file the caller reads; a link into a private folder counts only from inside that folder
-        // (linkAllowed). Otherwise the answer is the same empty one as for a file nothing links to.
-        const path = q.linkedToFile
-        if (!reader.file(path)) return ok({ total: 0, records: [] })
-        const target = { scopeId: findPrivateScope(handleOf(member).scopes.listWithRules(), path)?.id ?? null }
-        const linksTo = records.fileLinksTo([path])
-        const sourceIds = [...new Set(linksTo.map(l => l.sourceId))]
-        // A `.personal/` path counts only where the caller made the link (records.md "Links into .personal/"); cut after
-        // the read check, so an unreadable source never takes a readable one's place.
-        const first = firstShown(records, sourceIds, r => reader.record(r) && linkAllowed(r, target)
-          && linksTo.some(l => l.sourceId === r.id && fileLinkShown(member.userId, r, l)), MAX_NEIGHBOURS)
-        filter.ids = first.rows.map(r => r.id)
-        linksCut = first.more
-      }
-      // By a link (a task's bundle): the target must be one the member reads, as linkedTo; a link that
-      // may not be followed (public → private) never matches.
-      let linkTarget: RecordAccessRow | undefined
-      if (q.link) {
-        linkTarget = records.byIds([q.link.id]).find(r => reader.record(r))
-        if (!linkTarget) return refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
-        filter.link = q.link
-      }
-      if (filter.types?.length === 0 || filter.ids?.length === 0) return ok({ total: 0, records: [], ...(linksCut ? { more: true as const } : {}) })
-
-      const old = oldConnectionIds(member)
-      // 「送ったことだけ」 is found only by what it shows (outbound-mail.md "Who reads a sent mail"): never by its subject's
-      // words or a field it does not show, so neither a hit nor a count tells what was hidden.
-      // (A typed text never finds one: the candidates were matched on the title and summary it does not show.)
-      const stubFound = !q.text
-        && [...q.fields, ...q.contains, ...q.ranges].every(f => MAIL_STUB_FIELDS.includes(f.name))
-        && (!q.sort || MAIL_STUB_FIELDS.includes(q.sort.field))
-      // The whole budget is read for `total`: an exact count of what the caller reads, or — the budget spent — 「続きあり」
-      // (`more`) with `total` only what was found within it. Counts and limits after the rule.
-      const { rows: visible, capped } = readableCandidates(records, filter, keepPrimed(reader,
-        r => (reader.record(r) || (stubFound && reader.stub(r))) && (q.includeOldConnection || !old.has(r.id)) && (!linkTarget || linkAllowed(r, linkTarget))), Infinity)
-      const more = capped || linksCut ? { more: true as const } : {}
-      if (q.countOnly) return ok({ total: visible.length, records: [], ...more })
-      const page = visible.slice(q.offset, q.offset + q.limit)
-      const byId = recordSummaries(records, records.byIds(page.map(r => r.id)), old, r => !reader.record(r) && reader.stub(r), reader)
-      return ok({ total: visible.length, records: page.map(r => byId.get(r.id)).filter((s): s is RecordSummary => !!s), ...more })
+      return runQuery(member, body, false)
     },
 
     /**
-     * 「あなたの番」 (4-4): records of every type implementing `request` that
+     * Every record of a query the member reads now, not a page (`limit` / `offset` / `countOnly` do not apply), for a
+     * count or a sum (services/operations, `records.count` / `records.sum`). `complete` is false when the scan budget
+     * ran out or the linked records were cut: then `records` is not all of them, and nothing may be counted as a whole.
+     */
+    queryAll(member: Member, body: unknown): Outcome<{ records: RecordSummary[]; complete: boolean }> {
+      const r = runQuery(member, body, true)
+      return r.ok ? ok({ records: r.value.records, complete: r.value.more !== true }) : r
+    },
+
+    /**
+     * Which records of `type` the member reads now changed after delivery number `afterSeq` (the ledger's own order:
+     * a change written later is never numbered before one already told), newest version each, oldest change first.
+     * Reads at most `CHANGES_SCAN` ledger rows a call; `afterSeq` null: none, only where the next call starts. `cursor`
+     * is where the next call starts; `more` while rows up to the number taken at the start are left.
+     */
+    changesAfter(member: Member, type: string, afterSeq: number | null, want: number): Outcome<{ records: RecordSummary[]; cursor: number; more: boolean }> {
+      const handle = handleOf(member)
+      if (!handle.records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
+      const upTo = handle.ledger.seqNow()
+      if (afterSeq === null) return ok({ records: [], cursor: upTo, more: false })
+      let cursor = Math.min(afterSeq, upTo)
+      const told = new Map<string, RecordSummary>()
+      for (let read = 0; read < CHANGES_SCAN && told.size < want && cursor < upTo; read += CHANGES_BATCH) {
+        const rows = handle.ledger.changedOfType(type, cursor, upTo, CHANGES_BATCH)
+        if (rows.length === 0) { cursor = upTo; break }
+        // As the member reads them now (the query's own read check, at most 200 ids a query).
+        const r = runQuery(member, { type, ids: rows.map(x => x.recordId) }, true)
+        if (!r.ok) return r
+        const now = new Map(r.value.records.map(x => [x.id, x]))
+        for (const x of rows) { const seen = now.get(x.recordId); if (seen) { told.delete(x.recordId); told.set(x.recordId, seen) } }
+        cursor = rows[rows.length - 1].seq
+      }
+      return ok({ records: [...told.values()], cursor, more: cursor < upTo })
+    },
+
+    /** The current definition of a type in the member's company, or null (its field kinds, which hold money). */
+    typeOf(member: Member, type: string): TypeDefinition | null {
+      return currentTypes(handleOf(member).records).get(type)?.definition ?? null
+    },
+
+    /**
+     * 「あなたの番」 (4-4): records of every type implementing `work` that
      * wait for the member — `next_actor` is them, or nobody is next and they
      * are the `assignee` — in a state that is not final. The type does not
      * matter: a new kind of request appears here without changing this.

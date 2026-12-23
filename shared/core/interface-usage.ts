@@ -5,9 +5,8 @@
  * peeks; the inventory test (`server/tests/unit/interface-inventory.test.ts`) feeds it the core types and
  * the code's call sites and compares `interfaceInventoryLines` with `interface-inventory.txt`.
  *
- * Everything is keyed by the interface's name first — its name now (`canonicalInterface`), whatever older
- * name a definition, a plugin or the code still writes — so a later rename of an interface (design
- * 2026-12-13, Work / Actor / Artifact: `INTERFACE_ALIASES`) is a change of data here, not of these functions.
+ * Everything is keyed by the interface's name first, as written: since 2026-12-18 there is one name per interface
+ * (the retired ones are refused by the parser and were rewritten in stored definitions: `RETIRED_INTERFACE_NAMES`).
  *
  * What leans on an interface besides a type claiming it (`implements`):
  * - a link whose target is the interface (`targetIsInterface`);
@@ -19,7 +18,7 @@
  * A **known** list, not a proof: code that reads only a promised field's name (`identity.ts` reading
  * `domain`) is not found.
  */
-import { canonicalInterface, interfaceNames, interfaceProblems, linkPersonWho, type InterfaceDef, type TypeDefinition } from './record-types'
+import { interfaceNames, interfaceProblems, linkPersonWho, type InterfaceDef, type TypeDefinition } from './record-types'
 
 /** One type's link that targets an interface. */
 export interface InterfaceLinkUse { type: string; link: string }
@@ -55,7 +54,7 @@ function interfaceWho(def: TypeDefinition): Array<InterfaceWhoUse & { interface:
     for (const w of whoEntries(a)) {
       const lp = linkPersonWho(w)
       const l = lp ? def.links[lp.link] : undefined
-      if (lp && l?.targetIsInterface) out.push({ type: def.name, action, link: lp.link, field: lp.field, interface: canonicalInterface(l.target) })
+      if (lp && l?.targetIsInterface) out.push({ type: def.name, action, link: lp.link, field: lp.field, interface: l.target })
     }
   }
   return out
@@ -70,8 +69,8 @@ export function interfaceUsage(types: Types): Record<string, InterfaceUsage> {
   const of = (name: string) => (out[name] ??= { claimedBy: [], links: [], who: [] })
   for (const name of interfaceNames()) of(name)
   for (const def of types) {
-    for (const i of def.implements) of(canonicalInterface(i)).claimedBy.push(def.name)
-    for (const [link, l] of Object.entries(def.links)) if (l.targetIsInterface) of(canonicalInterface(l.target)).links.push({ type: def.name, link })
+    for (const i of def.implements) of(i).claimedBy.push(def.name)
+    for (const [link, l] of Object.entries(def.links)) if (l.targetIsInterface) of(l.target).links.push({ type: def.name, link })
     for (const { interface: i, ...use } of interfaceWho(def)) of(i).who.push(use)
   }
   for (const u of Object.values(out)) {
@@ -100,17 +99,17 @@ export interface InterfaceImpact {
  * who-entries that would point at nothing, and peeks of installed plugins. What keeps working is not listed.
  */
 export function interfaceImpact(types: Types, proposed: Readonly<Record<string, InterfaceDef>>, peeks: readonly InterfacePeekUse[] = []): InterfaceImpact {
-  const has = (name: string) => Object.prototype.hasOwnProperty.call(proposed, canonicalInterface(name))
+  const has = (name: string) => Object.prototype.hasOwnProperty.call(proposed, name)
   const out: InterfaceImpact = { broken: [], links: [], who: [], peeks: [] }
   for (const def of types) {
     for (const i of def.implements) {
       const problems = interfaceProblems(i, def, proposed)
-      if (problems.length > 0) out.broken.push({ type: def.name, interface: canonicalInterface(i), problems })
+      if (problems.length > 0) out.broken.push({ type: def.name, interface: i, problems })
     }
-    for (const [link, l] of Object.entries(def.links)) if (l.targetIsInterface && !has(l.target)) out.links.push({ type: def.name, link, interface: canonicalInterface(l.target) })
+    for (const [link, l] of Object.entries(def.links)) if (l.targetIsInterface && !has(l.target)) out.links.push({ type: def.name, link, interface: l.target })
     for (const w of interfaceWho(def)) if (!has(w.interface) || proposed[w.interface].fields[w.field] !== 'person') out.who.push(w)
   }
-  for (const p of peeks) if (!has(p.interface)) out.peeks.push({ ...p, interface: canonicalInterface(p.interface) })
+  for (const p of peeks) if (!has(p.interface)) out.peeks.push(p)
   sortBy(out.broken, x => `${x.type}\t${x.interface}`)
   sortBy(out.links, x => `${x.type}.${x.link}`)
   sortBy(out.who, x => `${x.type}.${x.action}.${x.link}.${x.field}`)
@@ -156,6 +155,6 @@ export function interfaceInventoryLines(interfaces: Readonly<Record<string, Inte
     for (const l of u.links) lines.add(`${name}\tlinked-by\t${l.type}.${l.link}`)
     for (const w of u.who) lines.add(`${name}\twho\t${w.field}\t${w.type}.${w.action}`)
   }
-  for (const c of code) lines.add(`${c.interface === VARIABLE_INTERFACE ? c.interface : canonicalInterface(c.interface)}\tcode\t${c.file}\t${c.where}`)
+  for (const c of code) lines.add(`${c.interface}\tcode\t${c.file}\t${c.where}`)
   return [...lines].sort()
 }

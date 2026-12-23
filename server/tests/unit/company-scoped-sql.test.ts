@@ -30,6 +30,7 @@ const SRC = resolve(__dirname, '../../src')
 const CONTROL_PLANE_TABLES: Record<string, string> = {
   companies: 'the registry of companies itself: a row is a company (its id is the company condition)',
   memberships: 'who belongs where: the sign-in check looks a user up across companies before a company is chosen',
+  ai_cloud_runner_removals: 'runners whose member left: it must outlive the company and names nobody, so it holds the runner number and times only',
   ssh_keys: 'per user, unused since R1 (still created by db/schema/company.ts)',
 }
 
@@ -75,6 +76,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   holding_files: ['adapters/sqlite/holding.ts'],
   orphaned_scopes: ['adapters/orphaned-scopes.ts'],
   // The company map (records.md). record-contents.ts: the startup move of older texts into the content store.
+  meeting_findings: ['adapters/sqlite/meeting-findings.ts'],
   record_settings: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts'],
   record_types: ['adapters/sqlite/records.ts'],
   records: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts'],
@@ -87,6 +89,10 @@ const HANDLE_TABLES: Record<string, string[]> = {
   record_ledger: ['adapters/sqlite/records.ts', 'adapters/sqlite/record-contents.ts', 'adapters/sqlite/record-ledger-write.ts'],
   record_ledger_seq: ['adapters/sqlite/record-ledger-write.ts'],
   record_ai_tokens: ['adapters/sqlite/records.ts'],
+  // Moving records to new types (records.md "Moving records to new types").
+  record_migration_runs: ['adapters/sqlite/record-migrations.ts'],
+  record_migration_made: ['adapters/sqlite/record-migrations.ts'],
+  record_migration_destinations: ['adapters/sqlite/record-migrations.ts'],
   // The content store (records.md "The content store"): written through the records adapter, erased by the eraser.
   record_contents: ['adapters/sqlite/record-contents.ts'],
   // Execution runs of 「AI の番」 (records.md "Execution runs").
@@ -224,6 +230,7 @@ const HANDLE_TABLES: Record<string, string[]> = {
   browser_line_locks: ['adapters/sqlite/browser-lines.ts'],
   browser_line_grants: ['adapters/sqlite/browser-lines.ts'],
   browser_site_grants: ['adapters/sqlite/browser-lines.ts'],
+  browser_site_grant_history: ['adapters/sqlite/browser-lines.ts'],
   browser_shape_notices: ['adapters/sqlite/browser-lines.ts'],
   browser_shape_report_counts: ['adapters/sqlite/browser-lines.ts'],
   // The PCs used for 「ブラウザ操作」 (agent-browser.md "This PC's registration").
@@ -247,6 +254,8 @@ const HANDLE_TABLES: Record<string, string[]> = {
   outside_works: ['adapters/sqlite/outside-works.ts'],
   outside_poll_cursors: ['adapters/sqlite/webhooks.ts'],
   outside_poll_runs: ['adapters/sqlite/webhooks.ts'],
+  // An event's state has one owner (structure scan 2026-12-18 §1): outside works mark it through the webhooks port.
+  outside_events: ['adapters/sqlite/webhooks.ts'],
   outside_work_writes: ['adapters/sqlite/outside-works.ts'],
   outside_work_routes: ['adapters/sqlite/outside-works.ts'],
   // The ids a work's later reads may take (outside-works.md "Reads around a work").
@@ -262,9 +271,10 @@ const HANDLE_FACTORIES = [
   'sqliteSkillShelfRepository',
   'sqliteGroupRepository', 'sqlitePermissionHistoryRepository',
   'sqliteHoldingTicketRepository', 'sqliteHoldingItemRepository',
-  'sqliteJobRepository',
+  'sqliteJobRepository', 'sqliteRecordLedgerReader',
   'sqliteInsightRepository',
   'sqliteTomariCountRepository',
+  'sqliteRecordMigrationRepository',
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
   // lane A ▼
   'sqliteWebhookRepository',
@@ -295,10 +305,16 @@ const BY_TOKEN = 'the company is not known before the token: this lookup is what
 
 /** file → statements without a company condition (normalized whitespace; each occurrence listed). */
 const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
+  'adapters/sqlite/member-runners.ts': [
+    ['DELETE FROM ai_cloud_member_disconnects WHERE runner_id = ?', 'the runner confirmed: its mark names no company, and a runner number is one member\'s only (random, unique)'],
+  ],
   'adapters/sqlite/agent-events.ts': [
     ['SELECT ${COLUMNS} FROM agent_events WHERE ${w.sql}${cursor} ORDER BY at DESC, seq DESC LIMIT ?', BUILT_WHERE],
     ["SELECT strftime('%Y-%m-%d', at, ?) AS day, user_id, category, ${denied} AS denied, COUNT(*) AS n FROM agent_events WHERE ${w.sql} GROUP BY day, user_id, category, denied ORDER BY day ASC, user_id ASC, category ASC", BUILT_WHERE],
     ['SELECT DISTINCT company_id FROM agent_events', 'the retention job lists the companies it then prunes one at a time (ids only)'],
+  ],
+  'adapters/sqlite/sheet-copies.ts': [
+    ['SELECT 1 FROM sheet_destinations WHERE spreadsheet_id = ? AND tab_id = ? AND ended_at IS NULL', 'a tab of a file is one place whichever company chose it (the unique index spans companies): before an admin adds or keeps ACB\'s tab, only yes or no is read, never which company or what'],
   ],
   'adapters/sqlite/webhooks.ts': [
     ['SELECT company_id FROM webhook_endpoints WHERE id = ?', 'a webhook delivery brings only its endpoint id (unguessable, `wh_` + 256 bits): this lookup is what finds the company (control plane, webhooks.md)'],
@@ -306,6 +322,10 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
   ],
   'adapters/sqlite/browser-plans.ts': [
     ['SELECT company_id, id FROM browser_executions WHERE secret_hash = ?', 'a browser execution\'s report brings only its secret: this lookup by the secret\'s hash is what finds the company (control plane)'],
+  ],
+  'adapters/sqlite/cloud-deliveries.ts': [
+    ['SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE pass_hash = ?', 'a cloud runner\'s claim brings only its one-time pass: this lookup by the pass\'s hash is what finds the company (control plane, クラウド実行 Level 1)'],
+    ['SELECT ${COLUMNS} FROM ai_cloud_deliveries WHERE run_token_hash = ?', 'a cloud runner\'s call brings only its run\'s pass: this lookup by the pass\'s hash is what finds the company (control plane, クラウド実行 Level 1)'],
   ],
   'adapters/sqlite/browser-lines.ts': [
     ['SELECT company_id, id FROM browser_line_executions WHERE secret_hash = ?', 'a write of an opened line reports with its secret only: this lookup by the secret\'s hash is what finds the company (control plane)'],
@@ -338,6 +358,9 @@ const UNSCOPED: Record<string, Array<[sql: string, reason: string]>> = {
     ['UPDATE scope_rules SET company_id = (SELECT s.company_id FROM scopes s WHERE s.id = scope_rules.scope_id) WHERE company_id IS NULL', MIGRATION],
     ['DELETE FROM department_managers WHERE company_id IS NULL AND department_id NOT IN (SELECT id FROM departments)', MIGRATION],
     ['UPDATE department_managers SET company_id = (SELECT d.company_id FROM departments d WHERE d.id = department_managers.department_id) WHERE company_id IS NULL', MIGRATION],
+  ],
+  'db/schema/member-runners.ts': [
+    ['SELECT company_id, user_id FROM (SELECT company_id, user_id FROM ai_cloud_deliveries UNION SELECT company_id, user_id FROM ai_cloud_quota_waits) AS used WHERE NOT EXISTS (SELECT 1 FROM memberships m WHERE m.company_id = used.company_id AND m.user_id = used.user_id)', MIGRATION],
   ],
   'db/schema/outbound-mail.ts': [
     ['SELECT COUNT(*) AS n FROM outbound_mails WHERE receipt_id IS NOT NULL', MIGRATION],

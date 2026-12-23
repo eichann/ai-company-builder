@@ -140,6 +140,8 @@ interface World {
     browserLineExecution: string
     /** A frames run of the other company's member, open, with a write permitted (agent-browser.md "Writes within frames"). */
     browserFrameRun: string
+    /** An application of the other company's member, drafted (services/browser-requests.ts). */
+    browserRequest: string
     /** A PC registration of the other company's member, pending (agent-browser.md "This PC's registration"). */
     browserDevice: string
     /** A 「ブラウザ操作」 recording the other company's member sent (agent-browser.md "Recording"). */
@@ -191,6 +193,9 @@ const REVISE_INPUT = {
   readRecords: false, mailDrafts: false, minutes: 15, missed: { policy: 'skip', expiresAfterMinutes: 1440 },
 }
 const OTHER_PROPOSAL = `jp.${'e'.repeat(32)}`
+/** A 任せた仕事 of the other company, asked by this company's owner (who is also there): the cross axis's worst case. */
+const OTHER_WORK = `wk_${'e'.repeat(32)}`
+const NO_SUCH_WORK = `wk_${'0'.repeat(32)}`
 const OTHER_PLAN = `bp_${'e'.repeat(32)}`
 const OTHER_EXECUTION = `bx_${'e'.repeat(32)}`
 const NO_SUCH_LINE_PLAN = `bl_${'0'.repeat(32)}`
@@ -198,6 +203,8 @@ const NO_SUCH_LINE_EXECUTION = `bw_${'0'.repeat(32)}`
 const OTHER_LINE_PLAN = `bl_${'e'.repeat(32)}`
 const NO_SUCH_FRAME_RUN = `bf_${'0'.repeat(32)}`
 const OTHER_FRAME_RUN = `bf_${'e'.repeat(32)}`
+const OTHER_REQUEST = `br_${'e'.repeat(32)}`
+const NO_SUCH_REQUEST = `br_${'0'.repeat(32)}`
 const OTHER_LINE_EXECUTION = `bw_${'e'.repeat(32)}`
 const NO_SUCH_DEVICE = `bd_${'0'.repeat(32)}`
 const OTHER_DEVICE = `bd_${'e'.repeat(32)}`
@@ -253,6 +260,8 @@ const MATRIX: Row[] = [
   r('DELETE /api/companies/:companyId/members/:userId', w => ({ path: `${C(w)}/members/pm-nobody` }), [200, 200, 403, 403, 403, 401],
     'removing someone who is not a member changes nothing'),
   r('GET /api/companies/:companyId/client-activity', w => ({ path: `${C(w)}/client-activity` }), [200, 200, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/shape', w => ({ path: `${C(w)}/shape` }), [200, 200, 403, 403, 404, 401],
+    'the company\'s shape for an FDE (services/plugins/company-shape.ts): owners and admins only'),
 
   // Departments
   r('GET /api/companies/:companyId/departments', w => ({ path: `${C(w)}/departments` }), MEMBERS),
@@ -276,9 +285,10 @@ const MATRIX: Row[] = [
   r('PATCH /api/companies/:companyId/groups/:groupId', w => ({ path: `${C(w)}/groups/no-such-group`, body: { name: 'x' } }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/groups/:groupId/members', w => ({ path: `${C(w)}/groups/no-such-group/members`, body: { userIds: [] } }), [404, 404, 403, 403, 404, 401]),
   r('DELETE /api/companies/:companyId/groups/:groupId', w => ({ path: `${C(w)}/groups/no-such-group` }), [404, 404, 403, 403, 404, 401]),
-  // 定期の仕事 (jobs.md): owner/admin manage; a member lists the jobs they are responsible for (none here), and
+  // 自動の仕事 (jobs.md): owner/admin manage; a member lists the jobs they are responsible for (none here), and
   // anyone else's job answers like a missing one; accept is the responsible person's only.
   r('GET /api/companies/:companyId/jobs', w => ({ path: `${C(w)}/jobs` }), MEMBERS),
+  r('GET /api/companies/:companyId/automations', w => ({ path: `${C(w)}/automations` }), MEMBERS),
   r('GET /api/companies/:companyId/jobs/:jobId', w => ({ path: `${C(w)}/jobs/${NO_SUCH_JOB}` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/jobs/:jobId/occurrences', w => ({ path: `${C(w)}/jobs/${NO_SUCH_JOB}/occurrences` }), [404, 404, 404, 404, 404, 401]),
   // 「もう一度」 (B PR 5b): owner / admin only — a member and a manager are refused before anything is read.
@@ -299,6 +309,18 @@ const MATRIX: Row[] = [
   // 4b-4 PR3: a correction of a set watch's judgement — the occurrence's responsible person only (anyone else: the one 404).
   r('POST /api/companies/:companyId/me/job-occurrences/:occurrenceId/feedback', w => ({ path: `${C(w)}/me/job-occurrences/${NO_SUCH_OCC}/feedback`, body: { kind: 'too_early' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/job-run-claims', w => ({ path: `${C(w)}/job-run-claims`, body: {} }), [400, 400, 400, 400, 404, 401], 'no occurrence'),
+  // クラウド実行 Level 2–3 (cloud-continue.test.ts): a PC run's confirmed step and its hand-over — the run's own member only
+  // (anyone else's or a missing run: the one 404; no cloud set up on this server: the hand-over is refused before any run is
+  // read, the same for every run) —, an occurrence's progress (its responsible person only), the company's cloud limits.
+  r('POST /api/companies/:companyId/job-runs/:runId/steps', w => ({ path: `${C(w)}/job-runs/no-such-run/steps`, body: { generation: 1, key: 'meeting-1', note: 'x' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/job-runs/:runId/handover', w => ({ path: `${C(w)}/job-runs/no-such-run/handover`, body: { generation: 1 } }), [409, 409, 409, 409, 404, 401], 'no cloud runner on this server'),
+  r('GET /api/companies/:companyId/me/job-occurrences/:occurrenceId/progress', w => ({ path: `${C(w)}/me/job-occurrences/${NO_SUCH_OCC}/progress` }), [404, 404, 404, 404, 404, 401]),
+  // 「自分の契約をつなぐ」: every member, their own runner only (no runner set up on this server: said as not set up / 503).
+  r('GET /api/companies/:companyId/me/cloud-runner', w => ({ path: `${C(w)}/me/cloud-runner` }), MEMBERS),
+  r('DELETE /api/companies/:companyId/me/cloud-runner', w => ({ path: `${C(w)}/me/cloud-runner` }), [503, 503, 503, 503, 404, 401], 'no cloud runner on this server'),
+  r('POST /api/companies/:companyId/me/cloud-runner/connect', w => ({ path: `${C(w)}/me/cloud-runner/connect` }), [503, 503, 503, 503, 404, 401], 'no cloud runner on this server'),
+  r('GET /api/companies/:companyId/cloud-limits', w => ({ path: `${C(w)}/cloud-limits` }), [200, 200, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/cloud-limits', w => ({ path: `${C(w)}/cloud-limits`, body: {} }), [200, 200, 403, 403, 404, 401]),
   // Member proposals (jobs.md "Member proposals"): every member proposes (owner decision Q2) — their own candidates and
   // proposals only (anyone else's: the one 404); owners / admins list and return them; the AI's routes take a record token.
   r('GET /api/companies/:companyId/me/job-set-watch-skills', w => ({ path: `${C(w)}/me/job-set-watch-skills` }), MEMBERS),
@@ -308,6 +330,16 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/me/job-candidates/:candidateId/revise', w => ({ path: `${C(w)}/me/job-candidates/${NO_SUCH_CANDIDATE}/revise`, body: {} }), [400, 400, 400, 400, 404, 401], 'no fingerprint'),
   r('POST /api/companies/:companyId/me/job-candidates/:candidateId/submit', w => ({ path: `${C(w)}/me/job-candidates/${NO_SUCH_CANDIDATE}/submit`, body: {} }), [400, 400, 400, 400, 404, 401], 'no fingerprint'),
   r('GET /api/companies/:companyId/me/job-proposals', w => ({ path: `${C(w)}/me/job-proposals` }), MEMBERS),
+  // 「任せた仕事」 (routes/works.ts): every member's own; anyone else's is the one 404; the session only.
+  r('POST /api/companies/:companyId/phone/ops/:name', w => ({ path: `${C(w)}/phone/ops/works.stop`, body: { workId: NO_SUCH_WORK } }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works` }), MEMBERS),
+  r('GET /api/companies/:companyId/me/work-start', w => ({ path: `${C(w)}/me/work-start` }), MEMBERS),
+  r('POST /api/companies/:companyId/me/works', w => ({ path: `${C(w)}/me/works`, body: {} }), [400, 400, 400, 400, 404, 401], 'no title'),
+  r('POST /api/companies/:companyId/me/work-withdraw', w => ({ path: `${C(w)}/me/work-withdraw`, body: {} }), [400, 400, 400, 400, 404, 401], 'no title'),
+  r('GET /api/companies/:companyId/me/works/:workId', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/works/:workId/confirm', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/confirm`, body: { version: 1 } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/works/:workId/drop', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/drop`, body: { version: 1 } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/works/:workId/stop', w => ({ path: `${C(w)}/me/works/${NO_SUCH_WORK}/stop` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/job-proposals/:proposalId/withdraw', w => ({ path: `${C(w)}/me/job-proposals/${NO_SUCH_PROPOSAL}/withdraw` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/job-proposals', w => ({ path: `${C(w)}/job-proposals` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/job-proposals/:proposalId/return', w => ({ path: `${C(w)}/job-proposals/${NO_SUCH_PROPOSAL}/return`, body: {} }), [400, 400, 403, 403, 404, 401], 'no reason'),
@@ -385,6 +417,12 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/agent-browser/overrides/:userId', w => ({ path: `${C(w)}/agent-browser/overrides/${USER.member}`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   // A registered domain's 「詳しい設定」 (redesign step ②; agent-browser.md "A domain's parts and login helpers"): owner/admin.
   r('PUT /api/companies/:companyId/agent-browser/site-parts', w => ({ path: `${C(w)}/agent-browser/site-parts`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
+  // Refused 「外部の読み込み先」: a member who may use the domain reports (no domain → 403 for all), owner/admin list and decide.
+  r('POST /api/companies/:companyId/agent-browser/blocked-hosts', w => ({ path: `${C(w)}/agent-browser/blocked-hosts`, body: { x: 1 } }), [403, 403, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/agent-browser/blocked-hosts', w => ({ path: `${C(w)}/agent-browser/blocked-hosts` }), [200, 200, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/agent-browser/blocked-hosts/decide', w => ({ path: `${C(w)}/agent-browser/blocked-hosts/decide`, body: { x: 1 } }), [400, 400, 403, 403, 404, 401]),
+  // A registered domain's sign-in providers (「ログインの時に移る先」): owner/admin.
+  r('PUT /api/companies/:companyId/agent-browser/sign-ins', w => ({ path: `${C(w)}/agent-browser/sign-ins`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   // 「もう一方の AI に聞く」 (chat-and-agents.md "Asking the other AI"): owner/admin, like the other AI settings.
   r('GET /api/companies/:companyId/second-opinion', w => ({ path: `${C(w)}/second-opinion` }), [200, 200, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/second-opinion', w => ({ path: `${C(w)}/second-opinion`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
@@ -605,6 +643,9 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/approvals/:approvalId/send-back', w => ({ path: `${C(w)}/approvals/approval-nosuch001/send-back`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/approvals/:approvalId/withdraw', w => ({ path: `${C(w)}/approvals/approval-nosuch001/withdraw`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/approvals/:approvalId/same-as', w => ({ path: `${C(w)}/approvals/approval-nosuch001/same-as`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/approval-batches', w => ({ path: `${C(w)}/approval-batches` }), [200, 200, 200, 200, 404, 401]),
+  r('POST /api/companies/:companyId/approval-batches/:key/approve', w => ({ path: `${C(w)}/approval-batches/day:2026-12-21/approve`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/approval-batches/:key/send-back', w => ({ path: `${C(w)}/approval-batches/day:2026-12-21/send-back`, body: {} }), [400, 400, 400, 400, 404, 401]),
   // 「管理する人に頼む」 (approvals.md "Skills asked to be shared"): any member asks and reads their own; the files only for whoever may approve.
   r('GET /api/companies/:companyId/skill-asks', w => ({ path: `${C(w)}/skill-asks` }), [200, 200, 200, 200, 404, 401]),
   r('POST /api/companies/:companyId/skill-asks', w => ({ path: `${C(w)}/skill-asks`, body: {} }), [400, 400, 400, 400, 404, 401]),
@@ -665,6 +706,9 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/google/minutes-folder', w => ({ path: `${C(w)}/google/minutes-folder`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/me/minutes/check', w => ({ path: `${C(w)}/me/minutes/check`, body: {} }), [403, 403, 403, 403, 404, 401], 'Google is not set up in this company: GOOGLE_STOPPED, nothing is read (no folder is needed since 2026-11-04)'),
   r('GET /api/companies/:companyId/me/minutes/item/:recordId/text', w => ({ path: `${C(w)}/me/minutes/item/minutes-nosuch01/text` }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/me/minutes/item/:recordId/findings', w => ({ path: `${C(w)}/me/minutes/item/meeting-nosuch01/findings` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/minutes/item/:recordId/findings/hide', w => ({ path: `${C(w)}/me/minutes/item/meeting-nosuch01/findings/hide`, body: { version: 'v', finding: 'all' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/me/minutes/item/:recordId/findings/put-back', w => ({ path: `${C(w)}/me/minutes/item/meeting-nosuch01/findings/put-back`, body: { version: 'v', finding: 'all' } }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/minutes/item/:recordId/bundle', w => ({ path: `${C(w)}/me/minutes/item/meeting-nosuch01/bundle`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/minutes/item/:recordId/no-bundle', w => ({ path: `${C(w)}/me/minutes/item/meeting-nosuch01/no-bundle`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/me/minutes/item/:recordId/bundle-question', w => ({ path: `${C(w)}/me/minutes/item/meeting-nosuch01/bundle-question` }), [404, 404, 404, 404, 404, 401]),
@@ -679,6 +723,7 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/me/minutes/auto-read', w => ({ path: `${C(w)}/me/minutes/auto-read`, body: { mode: 'sometimes' } }), [400, 400, 400, 400, 404, 401], 'the caller\'s own setting; a bad mode is refused before anything is written'),
   r('GET /api/companies/:companyId/me/minutes/bundle-questions', w => ({ path: `${C(w)}/me/minutes/bundle-questions` }), MEMBERS, 'only the member\'s own meetings are answered'),
   r('GET /api/records-ai/minutes/:recordId/text', () => ({ path: '/api/records-ai/minutes/minutes-nosuch01/text' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  r('POST /api/records-ai/minutes/:recordId/finish', () => ({ path: '/api/records-ai/minutes/meeting-nosuch01/finish', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/minutes/:recordId/bundle', () => ({ path: '/api/records-ai/minutes/meeting-nosuch01/bundle', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   // The member's own notices (notifications.md): any member, their own only (no user id in the path).
   r('GET /api/companies/:companyId/me/notifications', w => ({ path: `${C(w)}/me/notifications` }), MEMBERS),
@@ -711,6 +756,9 @@ const MATRIX: Row[] = [
   // The outsider owns another company: an owner / admin anywhere reads the guide (it is the same for every company).
   r('GET /manual-admin', () => ({ path: '/manual-admin' }), [301, 301, 404, 404, 301, 401], 'the administrator guide, for owners and admins of any company; anyone else signed in gets the 404 of a path that names nothing; /manual-admin → /manual-admin/index.html'),
   r('GET /manual-admin/*', () => ({ path: '/manual-admin/index.html' }), [200, 200, 404, 404, 200, 401], 'the administrator guide (built from manual-admin/ for this test): owners and admins of this or another company (the outsider owns one); a member or 部署の管理役 gets 404, as for a page that does not exist; none without a session'),
+  // The phone page (routes/phone.ts): any signed-in account opens its files (what it shows is each company's own, by session).
+  r('GET /m', () => ({ path: '/m' }), [200, 200, 200, 200, 200, 401], 'the phone page, for any signed-in account; none without a session'),
+  r('GET /m/*', () => ({ path: '/m/phone.js' }), [200, 200, 200, 200, 200, 401], 'the phone page\'s fixed files, for any signed-in account; none without a session'),
   r('GET /api/google-picker', () => ({ path: '/api/google-picker' }), [200, 200, 200, 200, 200, 200], 'public: the static Picker page; it holds no secret (the pick ticket is in the URL fragment)'),
   r('POST /api/google-picker/config', () => ({ path: '/api/google-picker/config', body: {} }), [410, 410, 410, 410, 410, 410], 'public: the one-time pick ticket is the proof; no ticket, nothing'),
   r('POST /api/google-picker/result', () => ({ path: '/api/google-picker/result', body: {} }), [410, 410, 410, 410, 410, 410], 'public: the one-time pick ticket is the proof; no ticket, nothing'),
@@ -800,6 +848,7 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/inbox/items/:recordId/finish/undo', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/finish/undo`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/inbox/items/:recordId/drafts/:draftId/restore', w => ({ path: `${C(w)}/inbox/items/interaction-nosuch01/drafts/outbound_message-nosuch01/restore`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/records-ai/inbox/items/:recordId', () => ({ path: '/api/records-ai/inbox/items/interaction-nosuch01' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
+  r('GET /api/records-ai/inbox/reply-context/:recordId', () => ({ path: '/api/records-ai/inbox/reply-context/interaction-nosuch01' }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/inbox/items/:recordId/judgement', () => ({ path: '/api/records-ai/inbox/items/interaction-nosuch01/judgement', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   r('POST /api/records-ai/inbox/items/:recordId/reply-check', () => ({ path: '/api/records-ai/inbox/items/interaction-nosuch01/reply-check', body: {} }), [401, 401, 401, 401, 401, 401], 'a session is not a record token'),
   // A plugin screen's bridge (plugin-frame.md): any member's session; a plugin nobody granted is the bridge's one 403.
@@ -812,7 +861,18 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/plugins/:pluginId/package/:version', w => ({ path: `${C(w)}/plugins/no-such-plugin/package/0.1.0` }), [404, 404, 404, 404, 404, 401]),
   // Business roles (plan C3, plugin-roles.md): the company's assignment is owner/admin; a まとまり's override
   // also its department's manager (the plugin and the まとまり are looked up first: 404 for everyone here).
+  r('GET /api/companies/:companyId/plugins/:pluginId/step-jobs', w => ({ path: `${C(w)}/plugins/no-such-plugin/step-jobs` }), [404, 404, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', w => ({ path: `${C(w)}/plugins/no-such-plugin/step-jobs/morning`, body: { userId: 'u' } }), [404, 404, 403, 403, 404, 401]),
+  r('DELETE /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', w => ({ path: `${C(w)}/plugins/no-such-plugin/step-jobs/morning` }), [404, 404, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/plugins/:pluginId/roles', w => ({ path: `${C(w)}/plugins/no-such-plugin/roles` }), [404, 404, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/plugins/:pluginId/money-batches', w => ({ path: `${C(w)}/plugins/no-such-plugin/money-batches` }), [404, 404, 403, 403, 404, 401]),
+  r('PUT /api/companies/:companyId/plugins/:pluginId/money-batches/:field', w => ({ path: `${C(w)}/plugins/no-such-plugin/money-batches/amount`, body: {} }), [404, 404, 403, 403, 404, 401]),
+  // The company spreadsheets a business's sheets are copied into (services/sheet-copies.ts): owner / admin only.
+  r('GET /api/companies/:companyId/plugins/:pluginId/sheets', w => ({ path: `${C(w)}/plugins/no-such-plugin/sheets` }), [404, 404, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/check', w => ({ path: `${C(w)}/plugins/no-such-plugin/sheets/forecast/check`, body: { link: 'https://docs.google.com/spreadsheets/d/abc/edit' } }), [404, 404, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/approve', w => ({ path: `${C(w)}/plugins/no-such-plugin/sheets/forecast/approve`, body: { link: 'https://docs.google.com/spreadsheets/d/abc/edit', groups: [] } }), [404, 404, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/end', w => ({ path: `${C(w)}/plugins/no-such-plugin/sheets/forecast/end`, body: {} }), [404, 404, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/plugins/:pluginId/sheet-places/:destinationId/empty', w => ({ path: `${C(w)}/plugins/no-such-plugin/sheet-places/no-such-place/empty`, body: {} }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role', w => ({ path: `${C(w)}/plugins/no-such-plugin/roles/approver`, body: {} }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role/bundles/:recordId', w => ({ path: `${C(w)}/plugins/no-such-plugin/roles/approver/bundles/deal-nosuch01`, body: {} }), [404, 404, 404, 404, 404, 401]),
   // A business plugin's steps (plan C5, plugin-steps.md): the company's Skill per step is owner/admin; a member's
@@ -822,6 +882,7 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/plugins/:pluginId/step-settings/:step', w => ({ path: `${C(w)}/plugins/no-such-plugin/step-settings/work`, body: {} }), [404, 404, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/me/plugin-step-turns', w => ({ path: `${C(w)}/me/plugin-step-turns` }), MEMBERS),
   r('GET /api/companies/:companyId/me/plugin-steps/records/:recordId', w => ({ path: `${C(w)}/me/plugin-steps/records/deal-nosuch01` }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/me/plugin-steps/records/:recordId/made-files', w => ({ path: `${C(w)}/me/plugin-steps/records/deal-nosuch01/made-files` }), [200, 200, 200, 200, 404, 401], 'none listed: the same empty list whether the record exists or not'),
   r('POST /api/companies/:companyId/me/plugin-steps/consultations', w => ({ path: `${C(w)}/me/plugin-steps/consultations`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/me/plugin-steps/consultations/:conversationId', w => ({ path: `${C(w)}/me/plugin-steps/consultations/conv-none` }), MEMBERS),
   r('POST /api/companies/:companyId/me/plugin-steps/records/:recordId/:pluginId/:step/start', w => ({ path: `${C(w)}/me/plugin-steps/records/deal-nosuch01/no-such-plugin/work/start`, body: {} }), [404, 404, 404, 404, 404, 401]),
@@ -840,6 +901,18 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/browser-type-grants', w => ({ path: `${C(w)}/browser-type-grants` }), [200, 200, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/browser-type-grants/:userId', w => ({ path: `${C(w)}/browser-type-grants/${USER.member}`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   r('POST /api/browser-executions/report', () => ({ path: '/api/browser-executions/report', body: { result: 'succeeded' } }), [401, 401, 401, 401, 401, 401], 'the execution secret, never a session'),
+  // クラウド実行 Level 1: the cloud runner's own route — its key, its id and a pass, never a session (cloud-runner.test.ts).
+  r('POST /api/cloud-runner/claim', () => ({ path: '/api/cloud-runner/claim', body: {} }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('GET /api/cloud-runner/stop', () => ({ path: '/api/cloud-runner/stop' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('POST /api/cloud-runner/renew', () => ({ path: '/api/cloud-runner/renew', body: { generation: 1 } }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('GET /api/cloud-runner/skill', () => ({ path: '/api/cloud-runner/skill' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('GET /api/cloud-runner/minutes/:meetingId', () => ({ path: '/api/cloud-runner/minutes/meeting-0000000000000000' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('POST /api/cloud-runner/finish', () => ({ path: '/api/cloud-runner/finish', body: {} }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('GET /api/cloud-runner/run', () => ({ path: '/api/cloud-runner/run' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('POST /api/cloud-runner/quota-wait', () => ({ path: '/api/cloud-runner/quota-wait', body: { generation: 1 } }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('GET /api/cloud-runner/files', () => ({ path: '/api/cloud-runner/files?path=x' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('GET /api/cloud-runner/file', () => ({ path: '/api/cloud-runner/file?path=x' }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
+  r('POST /api/cloud-runner/steps', () => ({ path: '/api/cloud-runner/steps', body: { generation: 1, key: 'meeting-1', note: 'x' } }), [401, 401, 401, 401, 401, 401], 'the runner\'s key and pass, never a session'),
   // Plans of opened lines (agent-browser.md "Plans of opened lines on the server"): as the old path's — a plan and its
   // execution are their member's own, grants and the shape notices' list owner/admin's, the report the secret's.
   r('POST /api/companies/:companyId/browser-line-plans', w => ({ path: `${C(w)}/browser-line-plans`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
@@ -864,7 +937,10 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/browser-devices', w => ({ path: `${C(w)}/browser-devices`, body: { label: 'x' } }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/browser-devices-me', w => ({ path: `${C(w)}/browser-devices-me` }), [400, 400, 400, 400, 404, 401]),
   r('DELETE /api/companies/:companyId/browser-devices-me', w => ({ path: `${C(w)}/browser-devices-me` }), [400, 400, 400, 400, 404, 401]),
+  r('GET /api/companies/:companyId/browser-readiness', w => ({ path: `${C(w)}/browser-readiness` }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/browser-readiness/ask', w => ({ path: `${C(w)}/browser-readiness/ask`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/browser-devices', w => ({ path: `${C(w)}/browser-devices` }), [200, 200, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/browser-devices-enable', w => ({ path: `${C(w)}/browser-devices-enable`, body: { deviceIds: [NO_SUCH_DEVICE] } }), [409, 409, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-devices/:deviceId/enable', w => ({ path: `${C(w)}/browser-devices/${NO_SUCH_DEVICE}/enable` }), [404, 404, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-devices/:deviceId/revoke', w => ({ path: `${C(w)}/browser-devices/${NO_SUCH_DEVICE}/revoke` }), [404, 404, 403, 403, 404, 401]),
   // 「ブラウザ操作」 recordings (agent-browser.md "Recording"): any member sends (the PC check comes first: no caller here
@@ -899,9 +975,21 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/promise', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/promise`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/promise-add', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/promise-add`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/permit', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/permit`, body: { frame: 1 } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/presses', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/presses`, body: {} }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/presses/:press/press', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/presses/1/press`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/report', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/report`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/confirm', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/confirm`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/end', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/end` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/trial-check', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/trial-check`, body: { frame: 1 } }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/browser-trials', w => ({ path: `${C(w)}/browser-trials` }), [400, 400, 400, 400, 404, 401]),
+  // One application as one operation (services/browser-requests.ts): the member's own only; a malformed body first.
+  r('POST /api/companies/:companyId/browser-requests', w => ({ path: `${C(w)}/browser-requests`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('GET /api/companies/:companyId/browser-requests/:id', w => ({ path: `${C(w)}/browser-requests/${NO_SUCH_REQUEST}` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-request-presses', w => ({ path: `${C(w)}/browser-request-presses`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/browser-request-presses/press', w => ({ path: `${C(w)}/browser-request-presses/press`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/browser-requests/:id/settle', w => ({ path: `${C(w)}/browser-requests/${NO_SUCH_REQUEST}/settle`, body: { result: 'done' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/requests/:id/admit', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/requests/${NO_SUCH_REQUEST}/admit` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/requests/:id/read-back', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/requests/${NO_SUCH_REQUEST}/read-back`, body: { result: 'same' } }), [404, 404, 404, 404, 404, 401]),
   // Outside works (outside-works.md): a person starts one (body first), its responsible member or an owner / admin looks;
   // the AI's read / write take a record token; reading the events list is owners' / admins'.
   r('POST /api/companies/:companyId/plugins/:pluginId/outside-works', w => ({ path: `${C(w)}/plugins/no-such-plugin/outside-works`, body: {} }), [400, 400, 400, 400, 404, 401]),
@@ -1025,6 +1113,9 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/plugins/:pluginId/create/:operation', (w, id) => ({ path: `${C(w)}/plugins/${id}/create/create_deal`, body: { title: '乗っ取り', fields: {} } }), w => w.other.plugin, 'no-such-plugin'),
   x('POST /api/companies/:companyId/plugins/:pluginId/operations/:operationId/recreate', (w, id) => ({ path: `${C(w)}/plugins/other-sales/operations/${id}/recreate`, body: { confirm: true } }), w => w.other.operation, 'no-such-op'),
   x('GET /api/companies/:companyId/me/minutes/item/:recordId/text', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/text` }), w => w.other.record, 'minutes-nosuch01'),
+  x('GET /api/companies/:companyId/me/minutes/item/:recordId/findings', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/findings` }), w => w.other.record, 'meeting-nosuch01'),
+  x('POST /api/companies/:companyId/me/minutes/item/:recordId/findings/hide', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/findings/hide`, body: { version: 'v', finding: 'all' } }), w => w.other.record, 'meeting-nosuch01'),
+  x('POST /api/companies/:companyId/me/minutes/item/:recordId/findings/put-back', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/findings/put-back`, body: { version: 'v', finding: 'all' } }), w => w.other.record, 'meeting-nosuch01'),
   x('POST /api/companies/:companyId/me/minutes/item/:recordId/bundle', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/bundle`, body: { bundleId: id } }), w => w.other.record, 'meeting-nosuch01'),
   x('POST /api/companies/:companyId/me/minutes/item/:recordId/no-bundle', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/no-bundle`, body: {} }), w => w.other.record, 'meeting-nosuch01'),
   x('POST /api/companies/:companyId/me/minutes/item/:recordId/read-request', (w, id) => ({ path: `${C(w)}/me/minutes/item/${id}/read-request`, body: {} }), w => w.other.record, 'meeting-nosuch01'),
@@ -1071,6 +1162,9 @@ const CROSS: CrossRow[] = [
   x('GET /api/companies/:companyId/jobs/:jobId', (w, id) => ({ path: `${C(w)}/jobs/${id}` }), w => w.other.job, NO_SUCH_JOB),
   x('GET /api/companies/:companyId/jobs/:jobId/occurrences', (w, id) => ({ path: `${C(w)}/jobs/${id}/occurrences` }), w => w.other.job, NO_SUCH_JOB),
   x('POST /api/companies/:companyId/me/job-occurrences/:occurrenceId/feedback', (w, id) => ({ path: `${C(w)}/me/job-occurrences/${id}/feedback`, body: { kind: 'too_early' } }), () => OTHER_OCC, NO_SUCH_OCC),
+  x('GET /api/companies/:companyId/me/job-occurrences/:occurrenceId/progress', (w, id) => ({ path: `${C(w)}/me/job-occurrences/${id}/progress` }), () => OTHER_OCC, NO_SUCH_OCC),
+  x('POST /api/companies/:companyId/job-runs/:runId/steps', (w, id) => ({ path: `${C(w)}/job-runs/${id}/steps`, body: { generation: 1, key: 'meeting-1', note: 'x' } }), w => w.other.aiRun),
+  x('POST /api/companies/:companyId/job-runs/:runId/handover', (w, id) => ({ path: `${C(w)}/job-runs/${id}/handover`, body: { generation: 1 } }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/jobs/:jobId/occurrences/:occurrenceId/retry', (w, id) => ({ path: `${C(w)}/jobs/${id}/occurrences/${OTHER_OCC}/retry` }), w => w.other.job, NO_SUCH_JOB),
   x('POST /api/companies/:companyId/jobs/:jobId/occurrences/:occurrenceId/operations/:key/reconcile', (w, id) => ({ path: `${C(w)}/jobs/${id}/occurrences/${OTHER_OCC}/operations/k1/reconcile`, body: { done: true } }), w => w.other.job, NO_SUCH_JOB),
   x('PUT /api/companies/:companyId/jobs/:jobId', (w, id) => ({ path: `${C(w)}/jobs/${id}`, body: { definition: { schema: 1 } } }), w => w.other.job, NO_SUCH_JOB),
@@ -1078,6 +1172,10 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/jobs/:jobId/pause', (w, id) => ({ path: `${C(w)}/jobs/${id}/pause` }), w => w.other.job, NO_SUCH_JOB),
   x('POST /api/companies/:companyId/jobs/:jobId/resume', (w, id) => ({ path: `${C(w)}/jobs/${id}/resume` }), w => w.other.job, NO_SUCH_JOB),
   x('POST /api/companies/:companyId/me/jobs/:jobId/accept', (w, id) => ({ path: `${C(w)}/me/jobs/${id}/accept`, body: { version: 1 } }), w => w.other.job, NO_SUCH_JOB),
+  x('GET /api/companies/:companyId/me/works/:workId', (w, id) => ({ path: `${C(w)}/me/works/${id}` }), () => OTHER_WORK, NO_SUCH_WORK),
+  x('POST /api/companies/:companyId/me/works/:workId/confirm', (w, id) => ({ path: `${C(w)}/me/works/${id}/confirm`, body: { version: 1 } }), () => OTHER_WORK, NO_SUCH_WORK),
+  x('POST /api/companies/:companyId/me/works/:workId/drop', (w, id) => ({ path: `${C(w)}/me/works/${id}/drop`, body: { version: 1 } }), () => OTHER_WORK, NO_SUCH_WORK),
+  x('POST /api/companies/:companyId/me/works/:workId/stop', (w, id) => ({ path: `${C(w)}/me/works/${id}/stop` }), () => OTHER_WORK, NO_SUCH_WORK),
   x('GET /api/companies/:companyId/me/job-candidates/:candidateId', (w, id) => ({ path: `${C(w)}/me/job-candidates/${id}` }), () => OTHER_CANDIDATE, NO_SUCH_CANDIDATE),
   x('POST /api/companies/:companyId/me/job-candidates/:candidateId/discard', (w, id) => ({ path: `${C(w)}/me/job-candidates/${id}/discard` }), () => OTHER_CANDIDATE, NO_SUCH_CANDIDATE),
   x('POST /api/companies/:companyId/me/job-candidates/:candidateId/revise', (w, id) => ({ path: `${C(w)}/me/job-candidates/${id}/revise`, body: { fingerprint: 'sha256:f', input: REVISE_INPUT } }), () => OTHER_CANDIDATE, NO_SUCH_CANDIDATE),
@@ -1123,13 +1221,24 @@ const CROSS: CrossRow[] = [
   // lane B ▲
   // lane C ▼
   x('GET /api/companies/:companyId/plugins/:pluginId/package/:version', (w, id) => ({ path: `${C(w)}/plugins/${id}/package/0.1.0` }), w => w.other.plugin, 'no-such-plugin'),
+  x('GET /api/companies/:companyId/plugins/:pluginId/step-jobs', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-jobs` }), w => w.other.plugin, 'no-such-plugin'),
+  x('PUT /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-jobs/morning`, body: { userId: 'u' } }), w => w.other.plugin, 'no-such-plugin'),
+  x('DELETE /api/companies/:companyId/plugins/:pluginId/step-jobs/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-jobs/morning` }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/plugins/:pluginId/roles', (w, id) => ({ path: `${C(w)}/plugins/${id}/roles` }), w => w.other.plugin, 'no-such-plugin'),
+  x('GET /api/companies/:companyId/plugins/:pluginId/money-batches', (w, id) => ({ path: `${C(w)}/plugins/${id}/money-batches` }), w => w.other.plugin, 'no-such-plugin'),
+  x('PUT /api/companies/:companyId/plugins/:pluginId/money-batches/:field', (w, id) => ({ path: `${C(w)}/plugins/${id}/money-batches/amount`, body: { thresholdYen: 1000, window: 'day' } }), w => w.other.plugin, 'no-such-plugin'),
+  x('GET /api/companies/:companyId/plugins/:pluginId/sheets', (w, id) => ({ path: `${C(w)}/plugins/${id}/sheets` }), w => w.other.plugin, 'no-such-plugin'),
+  x('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/check', (w, id) => ({ path: `${C(w)}/plugins/${id}/sheets/forecast/check`, body: { link: 'https://docs.google.com/spreadsheets/d/abc/edit' } }), w => w.other.plugin, 'no-such-plugin'),
+  x('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/approve', (w, id) => ({ path: `${C(w)}/plugins/${id}/sheets/forecast/approve`, body: { link: 'https://docs.google.com/spreadsheets/d/abc/edit', groups: [] } }), w => w.other.plugin, 'no-such-plugin'),
+  x('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/end', (w, id) => ({ path: `${C(w)}/plugins/${id}/sheets/forecast/end`, body: {} }), w => w.other.plugin, 'no-such-plugin'),
+  x('POST /api/companies/:companyId/plugins/:pluginId/sheet-places/:destinationId/empty', (w, id) => ({ path: `${C(w)}/plugins/${id}/sheet-places/no-such-place/empty`, body: {} }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role', (w, id) => ({ path: `${C(w)}/plugins/${id}/roles/approver`, body: { userIds: [] } }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role/bundles/:recordId', (w, id) => ({ path: `${C(w)}/plugins/other-sales/roles/approver/bundles/${id}`, body: { userIds: [] } }), w => w.other.record, 'deal-nosuch01'),
   x('GET /api/companies/:companyId/plugins/:pluginId/step-skills', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-skills` }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/step-skills/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-skills/work`, body: { skill: null } }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/step-settings/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-settings/work`, body: { autoStart: false } }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/me/plugin-steps/records/:recordId', (w, id) => ({ path: `${C(w)}/me/plugin-steps/records/${id}` }), w => w.other.record, 'deal-nosuch01'),
+  x('GET /api/companies/:companyId/me/plugin-steps/records/:recordId/made-files', (w, id) => ({ path: `${C(w)}/me/plugin-steps/records/${id}/made-files` }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/me/plugin-steps/records/:recordId/:pluginId/:step/start', (w, id) => ({ path: `${C(w)}/me/plugin-steps/records/${id}/other-sales/work/start`, body: {} }), w => w.other.record, 'deal-nosuch01'),
   x('GET /api/companies/:companyId/browser-plans/:planId', (w, id) => ({ path: `${C(w)}/browser-plans/${id}` }), w => w.other.browserPlan, NO_SUCH_PLAN),
   x('POST /api/companies/:companyId/browser-plans/:planId/approve', (w, id) => ({ path: `${C(w)}/browser-plans/${id}/approve`, body: { contentHash: `sha256:${'a'.repeat(64)}` } }), w => w.other.browserPlan, NO_SUCH_PLAN),
@@ -1156,12 +1265,21 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/promise', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/promise`, body: { values: [], binds: [], decisions: [] } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/promise-add', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/promise-add`, body: { frame: 1, fields: ['a'], targets: [], binds: [] } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/permit', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/permit`, body: { frame: 1 } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/presses', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/presses`, body: { frame: 1, fingerprint: 'a'.repeat(64) } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/presses/:press/press', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/presses/1/press`, body: { pressToken: 'a'.repeat(64), fingerprint: 'a'.repeat(64) } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/report', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/report`, body: { write: 1, result: 'done' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/confirm', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/confirm`, body: { write: 1, answer: 'not_done' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/end', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/end` }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/trial-check', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/trial-check`, body: { frame: 1, request: { method: 'POST', path: '/a', fields: {} } } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('GET /api/companies/:companyId/browser-requests/:id', (w, id) => ({ path: `${C(w)}/browser-requests/${id}` }), w => w.other.browserRequest, NO_SUCH_REQUEST),
+  x('POST /api/companies/:companyId/browser-requests/:id/settle', (w, id) => ({ path: `${C(w)}/browser-requests/${id}/settle`, body: { result: 'done' } }), w => w.other.browserRequest, NO_SUCH_REQUEST),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/requests/:id/admit', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/requests/${OTHER_REQUEST}/admit` }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/requests/:id/read-back', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/requests/${OTHER_REQUEST}/read-back`, body: { result: 'same' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-line-executions/:executionId/permit', (w, id) => ({ path: `${C(w)}/browser-line-executions/${id}/permit`, body: { index: 1 } }), w => w.other.browserLineExecution, NO_SUCH_LINE_EXECUTION),
   x('POST /api/companies/:companyId/browser-line-executions/:executionId/confirm', (w, id) => ({ path: `${C(w)}/browser-line-executions/${id}/confirm`, body: { index: 1, result: 'done' } }), w => w.other.browserLineExecution, NO_SUCH_LINE_EXECUTION),
   x('PUT /api/companies/:companyId/browser-site-grants/:userId', (w, id) => ({ path: `${C(w)}/browser-site-grants/${id}`, body: { host: 'shop.example.com', level: 'write' } }), w => w.other.member, 'pm-nobody'),
+  // Another company's PC in a 「まとめて使えるようにする」: the same answer as a PC that exists nowhere.
+  xBody('POST /api/companies/:companyId/browser-devices-enable', (w, id) => ({ path: `${C(w)}/browser-devices-enable`, body: { deviceIds: [id] } }), w => w.other.browserDevice, NO_SUCH_DEVICE),
   x('POST /api/companies/:companyId/browser-devices/:deviceId/enable', (w, id) => ({ path: `${C(w)}/browser-devices/${id}/enable` }), w => w.other.browserDevice, NO_SUCH_DEVICE),
   x('POST /api/companies/:companyId/browser-devices/:deviceId/revoke', (w, id) => ({ path: `${C(w)}/browser-devices/${id}/revoke` }), w => w.other.browserDevice, NO_SUCH_DEVICE),
   x('GET /api/companies/:companyId/browser-recordings/:recordingId', (w, id) => ({ path: `${C(w)}/browser-recordings/${id}` }), w => w.other.browserRecording, NO_SUCH_RECORDING),
@@ -1193,6 +1311,10 @@ const CROSS: CrossRow[] = [
  * other route with a parameter beyond the company must have a CROSS row.
  */
 const NOT_OBJECT_IDS: Record<string, string> = {
+  'POST /api/companies/:companyId/phone/ops/:name': 'an operation\'s name from the operations list (services/operations/registry.ts), not an object; the works it names in the body are checked as GET /me/works/:workId is (its CROSS rows)',
+  'POST /api/companies/:companyId/approval-batches/:key/approve': 'a window key (day:2026-12-21), not an object: each item is read through this company\'s approvals (approval-batches.test.ts)',
+  'POST /api/companies/:companyId/approval-batches/:key/send-back': 'a window key (day:2026-12-21), not an object: each item is read through this company\'s approvals (approval-batches.test.ts)',
+  'GET /api/cloud-runner/minutes/:meetingId': 'the cloud runner: the company, member and occurrence come from its pass, and only a meeting its turn found is read (cloud-runner.test.ts)',
   'GET /api/companies/:companyId/me/writing-sources/:connectorId/history': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
   'GET /api/companies/:companyId/me/writing-sources/:connectorId/samples': 'a connector name: only the connector serving a role in this company now, read with the caller\'s own permission (writing-samples.test.ts)',
   'GET /api/companies/:companyId/me/plugin-steps/consultations/:conversationId': "the caller's own consultation id, looked up only among their own bindings in this company; anyone else's is null (plugin-steps.test.ts)",
@@ -1229,6 +1351,7 @@ const NOT_OBJECT_IDS: Record<string, string> = {
   'GET /api/records-ai/approvals/:approvalId': 'the AI\'s routes: the company comes from the record token, never from the URL (approvals.test.ts)',
   'GET /api/records-ai/google/drive/puts/:putId': 'the AI\'s routes: the company comes from the record token, never from the URL (another member\'s put: tests/integration/google-drive.test.ts)',
   'GET /api/records-ai/minutes/:recordId/text': 'the AI\'s routes: the company comes from the record token, never from the URL (another company\'s minutes: tests/integration/minutes.test.ts)',
+  'POST /api/records-ai/minutes/:recordId/finish': 'the AI\'s routes: the company comes from the record token, never from the URL',
   'POST /api/records-ai/minutes/:recordId/bundle': 'the AI\'s routes: the company comes from the record token, never from the URL',
 
   // Lanes (server.md "Lane markers"): add only right under your lane's ▼.
@@ -1241,6 +1364,7 @@ const NOT_OBJECT_IDS: Record<string, string> = {
   // lane B ▼
   'GET /api/records-ai/identities/records/:recordId': 'the AI\'s routes: the company comes from the record token, never from the URL (tests/unit/identities.test.ts)',
   'GET /api/records-ai/inbox/items/:recordId': 'the AI\'s routes: the company comes from the record token, never from the URL (tests/unit/inbox.test.ts)',
+  'GET /api/records-ai/inbox/reply-context/:recordId': 'the AI\'s routes: the company comes from the record token, never from the URL (tests/unit/reply-context.test.ts)',
   'POST /api/records-ai/inbox/items/:recordId/judgement': 'the AI\'s routes: the company comes from the record token, never from the URL (tests/unit/inbox.test.ts)',
   'POST /api/records-ai/inbox/items/:recordId/reply-check': 'the AI\'s routes: the company comes from the record token, never from the URL (tests/unit/inbox.test.ts)',
   // lane B ▲
@@ -1442,7 +1566,7 @@ async function seed(): Promise<World> {
   db.prepare(`INSERT INTO connector_grants (company_id, user_id, provider, grant_id, account_email, scopes, refresh_token_sealed, status, status_reason, created_at, updated_at)
     VALUES (?, ?, 'google', 'g-other-1', 'other@example.com', '[]', NULL, 'stopped', 'admin', ?, ?)`).run(other, otherMember, expires, expires)
 
-  // A mail draft of the other company's member (rows as services/outbound-mail.ts writes them).
+  // A mail draft of the other company's member (rows as services/mail/outbound-mail.ts writes them).
   db.prepare("INSERT INTO records (company_id, id, type, path, title, created_at, updated_at) VALUES (?, 'outbound_message-other00000001', 'outbound_message', NULL, '他社のメール', ?, ?)")
     .run(other, expires, expires)
   db.prepare("INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, 'outbound_message-other00000001', 'draft', ?, 1, ?)")
@@ -1473,8 +1597,8 @@ async function seed(): Promise<World> {
   db.prepare("INSERT INTO member_group_members (company_id, group_id, user_id, added_at, added_by) VALUES (?, 'group-other-1', ?, ?, ?)")
     .run(other, otherMember, expires, USER.outsider)
   // An execution run of the other company's member, waiting for reconciliation (rows as services/ai-runs.ts writes them).
-  db.prepare(`INSERT INTO ai_runs (company_id, id, record_id, step, user_id, state, generation, created_at, updated_at)
-    VALUES (?, 'run-other-1', 'deal-other001', 'task-prep', ?, 'waiting_reconcile', 1, ?, ?)`).run(other, otherMember, expires, expires)
+  db.prepare(`INSERT INTO ai_runs (company_id, id, record_id, step, user_id, state, generation, failure_class, created_at, updated_at)
+    VALUES (?, 'run-other-1', 'deal-other001', 'task-prep', ?, 'waiting_reconcile', 1, 'unknown-result', ?, ?)`).run(other, otherMember, expires, expires)
   db.prepare(`INSERT INTO ai_run_operations (company_id, run_id, key, fingerprint, kind, state, generation, created_at, updated_at)
     VALUES (?, 'run-other-1', 'k1', 'f', 'plugin-operation', 'unknown', 1, ?, ?)`).run(other, expires, expires)
   // A 「ブラウザ操作」 plan of the other company's member, claimed, and its permitted execution holding its target
@@ -1501,6 +1625,9 @@ async function seed(): Promise<World> {
     VALUES (?, ?, ?, 'shop.example.test', 'adhoc', ?, 'open', 'card', ?, ?, '2100-01-01T00:00:00.000Z')`).run(other, OTHER_FRAME_RUN, otherMember, `sha256:${'a'.repeat(64)}`, expires, expires)
   db.prepare(`INSERT INTO browser_frames (company_id, run_id, idx, method, path, fields, max, used) VALUES (?, ?, 1, 'POST', '/api/orders/register', '{}', 2, 1)`).run(other, OTHER_FRAME_RUN)
   db.prepare(`INSERT INTO browser_frame_writes (company_id, run_id, seq, frame_idx, state, permitted_at) VALUES (?, ?, 1, 1, 'permitted', '2100-01-01T00:00:00.000Z')`).run(other, OTHER_FRAME_RUN)
+  // An application of the other company's member, drafted (rows as adapters/sqlite/browser-frames.ts writes them).
+  db.prepare(`INSERT INTO browser_requests (company_id, id, user_id, origin, capability, item, host, pages, version, payload_digest, parts, state, page_states, created_at)
+    VALUES (?, ?, ?, 'origin-other', 'submit', 'line-1', 'shop.example.test', 1, 1, ?, ?, 'drafted', '["none"]', ?)`).run(other, OTHER_REQUEST, otherMember, `hmac:${'a'.repeat(64)}`, JSON.stringify([`hmac:${'b'.repeat(64)}`]), expires)
   // A PC registration of the other company's member, pending (rows as adapters/sqlite/browser-devices.ts writes them).
   db.prepare(`INSERT INTO browser_devices (company_id, id, user_id, key_hash, label, state, requested_at) VALUES (?, ?, ?, ?, 'other PC', 'pending', ?)`)
     .run(other, OTHER_DEVICE, otherMember, '9'.repeat(64), expires)
@@ -1521,7 +1648,7 @@ async function seed(): Promise<World> {
     VALUES (?, 'shelf-other-1', ?, '[]', 0, 0, 0, ?, ?)`).run(other, 'a'.repeat(64), expires, otherMember)
   // A scheduled job of the other company, approved and accepted, its member responsible (rows as adapters/sqlite/jobs.ts writes them).
   db.prepare(`INSERT INTO ai_jobs (company_id, id, name, state, acting_user_id, latest_version, approved_version, approved_fingerprint, accepted_version, accepted_consent,
-    created_by, created_at, updated_at) VALUES (?, ?, '他社の定期の仕事', 'active', ?, 1, 1, 'sha256:f', 1, 'sha256:c', ?, ?, ?)`).run(other, OTHER_JOB, otherMember, USER.outsider, expires, expires)
+    created_by, created_at, updated_at) VALUES (?, ?, '他社の自動の仕事', 'active', ?, 1, 1, 'sha256:f', 1, 'sha256:c', ?, ?, ?)`).run(other, OTHER_JOB, otherMember, USER.outsider, expires, expires)
   db.prepare(`INSERT INTO ai_job_versions (company_id, job_id, version, schema, definition, fingerprint, consent_fingerprint, acting_user_id, created_by, created_at, approved_by, approved_at)
     VALUES (?, ?, 1, 1, '{}', 'sha256:f', 'sha256:c', ?, ?, ?, ?, ?)`).run(other, OTHER_JOB, otherMember, USER.outsider, expires, USER.outsider, expires)
   // One of its occurrences (rows as adapters/sqlite/jobs.ts writes them, B PR 3b).
@@ -1533,6 +1660,9 @@ async function seed(): Promise<World> {
     .run(other, OTHER_CANDIDATE, USER.owner, expires, '2999-01-01T00:00:00.000Z')
   db.prepare(`INSERT INTO ai_job_proposals (company_id, id, job_id, proposer_id, candidate_id, submitted_version, submitted_fingerprint, state, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 1, 'sha256:f', 'submitted', ?, ?)`).run(other, OTHER_PROPOSAL, OTHER_JOB, USER.owner, OTHER_CANDIDATE, expires, expires)
+  // A draft 任せた仕事 of the other company asked there by this company's owner (a row as adapters/sqlite/works.ts writes it).
+  db.prepare(`INSERT INTO ai_works (company_id, id, user_id, title, goal, inputs, done_when, checker_id, place, kind, source, state, version, created_at, updated_at)
+    VALUES (?, ?, ?, '他社の仕事', '他社の目的', '[]', '他社の条件', ?, 'auto', 'company', 'phone', 'draft', 1, ?, ?)`).run(other, OTHER_WORK, USER.owner, USER.owner, expires, expires)
   // A holding ticket and a receiving item of the other company's member (rows as adapters/sqlite/holding.ts writes them).
   db.prepare(`INSERT INTO holding_tickets (id, company_id, user_id, scope_id, repo_id, folder_path, cause, state, created_at, updated_at, expires_at, by_user)
     VALUES ('holding-ticket-other-1', ?, ?, ?, NULL, '機密', 'readers', 'open', ?, ?, '2999-01-01T00:00:00.000Z', ?)`).run(other, otherMember, otherPf.scopeId, expires, expires, USER.outsider)
@@ -1606,6 +1736,7 @@ async function seed(): Promise<World> {
       browserLinePlan: OTHER_LINE_PLAN,
       browserLineExecution: OTHER_LINE_EXECUTION,
       browserFrameRun: OTHER_FRAME_RUN,
+      browserRequest: OTHER_REQUEST,
       browserDevice: OTHER_DEVICE,
       browserRecording: OTHER_RECORDING,
       browserSkillDraft: OTHER_DRAFT,

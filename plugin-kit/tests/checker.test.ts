@@ -1,0 +1,334 @@
+/**
+ * Each checker rule against one sample that breaks it (the kit's sample with one change), and the sample
+ * itself passing with no error. A rule removed from the checker fails its test here.
+ */
+import { strict as assert } from 'node:assert'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+import { checkFolder, uiCalls, type Finding, type RuleId } from '../src/checker'
+import { APP_UI_VERSION } from '../src/contract'
+import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
+
+const roots: string[] = []
+after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
+
+/** The sample copied to a temp folder with `edits` applied: file → [from, to] pairs (or the whole new text). */
+function variant(edits: Record<string, Array<[string | RegExp, string]> | string>, dataEdit?: (d: Record<string, unknown>) => void) {
+  const root = mkdtempSync(join(tmpdir(), 'acb-kit-'))
+  roots.push(root)
+  const dir = join(root, 'sample-corporate-sales@0.1.0')
+  cpSync(SAMPLE_DIR, dir, { recursive: true })
+  for (const [file, change] of Object.entries(edits)) {
+    const path = join(dir, file)
+    if (typeof change === 'string') { writeFileSync(path, change); continue }
+    let text = readFileSync(path, 'utf8')
+    for (const [from, to] of change) {
+      const before = text
+      text = text.replace(from, to)
+      assert.notEqual(text, before, `edit did not apply to ${file}: ${String(from)}`)
+    }
+    writeFileSync(path, text)
+  }
+  const data = JSON.parse(readFileSync(SAMPLE_DATA, 'utf8'))
+  dataEdit?.(data)
+  const dataPath = join(root, 'sample.json')
+  writeFileSync(dataPath, JSON.stringify(data))
+  return checkFolder(dir, dataPath)
+}
+
+const errors = (fs: Finding[], rule: RuleId) => fs.filter(f => f.rule === rule && f.severity === 'error')
+const warnings = (fs: Finding[], rule: RuleId) => fs.filter(f => f.rule === rule && f.severity === 'warning')
+
+test('the kit sample passes with no error', () => {
+  const r = checkFolder(SAMPLE_DIR, SAMPLE_DATA)
+  assert.deepEqual(r.findings.filter(f => f.severity === 'error'), [])
+  assert.match(r.fingerprint ?? '', /^[0-9a-f]{64}$/)
+})
+
+test('package: the core validator refuses a broken declaration', () => {
+  const r = variant({ 'plugin.yaml': [[/^contract: 2$/m, 'contract: 9']] })
+  assert.ok(errors(r.findings, 'package').length > 0)
+  assert.equal(r.manifest, null)
+})
+
+test('create_who と unique: 宣言のない役割は package で止め、同じ物は1つだけは info で言う', () => {
+  const at = (lines: string) => variant({ 'types/deal.md': [['actions:\n', `${lines}actions:\n`]] })
+  const undeclared = at('create_who: [role:nobody]\n')
+  assert.match(errors(undeclared.findings, 'package').map(f => f.message).join('\n'), /create_who「role:nobody」は、このプラグインの roles にない役割です/)
+  const ok = at('create_who: [role:sales_manager, ai]\nunique:\n  one_purpose: { fields: [purpose, next_step] }\n')
+  assert.deepEqual(ok.findings.filter(f => f.severity === 'error'), [])
+  assert.deepEqual(ok.findings.filter(f => f.rule === 'unique').map(f => [f.severity, f.where]), [['info', 'types/deal.md: unique.one_purpose']])
+  // A key on a field that is not the server's, or of a kind not compared by value, is the type check's refusal.
+  assert.ok(errors(at('unique:\n  by_title: { fields: [title] }\n').findings, 'package').length > 0)
+})
+
+test('package: a mapping that writes a non-money field into the outside amount the money field reads', () => {
+  const r = variant({
+    'mapping.yaml': [
+      ['next_step:  { from: hs_next_step, write: true }', 'next_step:  { from: amount, write: true }'],
+      ['amount:     { from: amount, write: true }', 'amount:     { from: amount, write: false }'],
+    ],
+  })
+  assert.ok(errors(r.findings, 'package').some(f => f.message.includes('「deal」の欄「next_step」') && f.message.includes('お金の欄「amount」')), JSON.stringify(r.findings))
+})
+
+test('package: a folder name that is not <id>@<version>', () => {
+  const r = variant({ 'plugin.yaml': [[/^version: 0\.1\.0$/m, 'version: 0.2.0']] })
+  assert.ok(errors(r.findings, 'package').some(f => f.message.includes('sample-corporate-sales@0.2.0')))
+})
+
+test('dead-end: a state no action leaves', () => {
+  // Without take_back and the AI's two actions nothing leaves after_meeting.
+  const r = variant({ 'types/deal.md': [[/^ {2}finish_after_meeting:.*\n/m, ''], [/^ {2}cannot_reflect:.*\n/m, ''], [/^ {2}take_back:.*\n/m, '']] })
+  assert.ok(errors(r.findings, 'dead-end').some(f => f.where.includes('after_meeting')))
+})
+
+test('ai-turn-no-human: an AI turn nobody can take back', () => {
+  const r = variant({ 'types/deal.md': [[/^ {2}take_back:.*\n/m, '']] })
+  assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('after_meeting')))
+})
+
+test('ai-turn-no-human: an ai_turn step on a type with no assignee or next actor', () => {
+  const r = variant({ 'plugin.yaml': [['for: { type: deal, state: after_meeting }', 'for: { type: customer, state: active }']] })
+  assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('reflect_meeting')))
+})
+
+test('step-name: a step whose run name the app would silently skip (over 40 characters with the plugin id) is stopped', () => {
+  const named = (step: string) => variant({ 'plugin.yaml': [['  reflect_meeting:\n', `  ${step}:\n`]] }).findings.filter(f => f.rule === 'step-name')
+  // `sample-corporate-sales__reflect_meeting` is 39: it runs.
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'step-name'), [])
+  assert.deepEqual(named('reflect_meeting1'), [])
+  const long = named('reflect_meeting12')
+  assert.deepEqual(long.map(f => [f.severity, f.where]), [['error', 'plugin.yaml: steps.reflect_meeting12']])
+  assert.match(long[0].message, /41 文字/)
+})
+
+test('step-records: a step that uses records says what it may do when it runs by itself', () => {
+  const say = (step: string) => variant({ 'plugin.yaml': [['    tools: [records]\n', `    tools: [records]\n    ${step}\n`]] }).findings.filter(f => f.rule === 'step-records' && f.where.endsWith('reflect_meeting'))
+  // Not said: told, never stopped (a plugin in use says nothing).
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'step-records').map(f => f.severity), ['info', 'info'])
+  assert.deepEqual(say('actions: [deal.finish_after_meeting]\n    creates: []'), [])
+  // A person's action (`who`), and one the AI may take but not in a run (`via`).
+  assert.deepEqual(say('actions: [deal.reopen]\n    creates: []').map(f => f.severity), ['error'])
+  const noRun = variant({ 'plugin.yaml': [['    tools: [records]\n', '    tools: [records]\n    actions: [deal.set_next]\n']], 'types/deal.md': [['args: { next_step: text }, via: [screen, plugin, run] }', 'args: { next_step: text }, via: [screen, plugin] }']] })
+  assert.ok(errors(noRun.findings, 'step-records').some(f => f.message.includes('deal.set_next')))
+})
+
+test('role-unassigned: a role the flow uses that nobody in the sample holds', () => {
+  const r = variant({}, d => { d.roles = { sales_manager: [] } })
+  assert.ok(errors(r.findings, 'role-unassigned').some(f => f.message.includes('sales_manager')))
+})
+
+test('setting-unread: a setting nothing mentions is called out', () => {
+  const r = variant({ 'plugin.yaml': [['settings:\n', 'settings:\n  unused_knob: { label: 使わない設定, kind: boolean, default: false }\n']] })
+  const w = warnings(r.findings, 'setting-unread').find(f => f.where.includes('unused_knob'))
+  assert.ok(w)
+  assert.match(w.message, /どこにも出てきません/)
+})
+
+test('ui-op: a screen calling an op the bridge does not have', () => {
+  const r = variant({ 'ui/index.js': [["window.acb.call('records.query'", "window.acb.call('records.delete'"]] })
+  assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('records.delete')))
+})
+
+test('ui-app: up to the app\'s own number is told (an older app shows no screen of it), a later one is an error', () => {
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'ui-app'), [])
+  for (let n = 1; n <= APP_UI_VERSION; n++) {
+    const r = variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${n}`]] }).findings
+    assert.equal(errors(r, 'ui-app').length, 0, `app: ${n}`)
+    assert.equal(warnings(r, 'ui-app').length, 1, `app: ${n}`)
+  }
+  // 1 is the unwritten default: the way out is to leave it out.
+  assert.match(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app')[0].message, /消してください/)
+  assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${APP_UI_VERSION + 1}`]] }).findings, 'ui-app').length, 1)
+})
+
+/** The sample as a screen of bridge 1 (its 業務の関数 needs bridge 3, so it goes too). */
+const BRIDGE_1: Array<[string | RegExp, string]> = [['bridge: 3', 'bridge: 1'], [/# 業務の関数（表）[\s\S]*?\n(?=steps:)/, '']]
+
+test('ui-op: an op of bridge 2 on a screen of bridge 1 (an older app would show the screen and refuse the call)', () => {
+  const call = "window.acb.call('me.roles', {}); window.acb.call('records.query'"
+  const one = variant({ 'ui/index.js': [["window.acb.call('records.query'", call]], 'plugin.yaml': BRIDGE_1 })
+  assert.ok(errors(one.findings, 'ui-op').some(f => f.message.includes('me.roles') && f.message.includes('bridge: 2')), JSON.stringify(one.findings))
+  const two = variant({ 'ui/index.js': [["window.acb.call('records.query'", call]], 'plugin.yaml': [...BRIDGE_1, ['bridge: 1', 'bridge: 2']] })
+  assert.ok(!errors(two.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(two.findings))
+})
+
+test('ui-op: a bridge-2 op through an optional call, or in a second ops comment, is flagged too', () => {
+  const optional = variant({ 'ui/index.js': [["window.acb.call('records.query'", "window.acb.call?.('me.roles', {}); window.acb.call('records.query'"]], 'plugin.yaml': BRIDGE_1 })
+  assert.ok(errors(optional.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(optional.findings))
+  const twice = variant({ 'ui/index.js': [["window.acb.call('records.query'", "// acb-kit ops: records.query\n// acb-kit ops: me.roles\nwindow.acb.call(OPS[0], {}); window.acb.call('records.query'"]], 'plugin.yaml': BRIDGE_1 })
+  assert.ok(errors(twice.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(twice.findings))
+})
+
+test('ui-op: an op with _ in its name (records.made_files, records.request_ok) is read whole from an ops comment', () => {
+  const r = variant({ 'ui/index.js': [["window.acb.call('records.query'", "// acb-kit ops: records.query, records.request_ok\nwindow.acb.call(OPS[0], {}); window.acb.call('records.query'"]], 'plugin.yaml': BRIDGE_1 })
+  const ui = errors(r.findings, 'ui-op')
+  assert.ok(ui.some(f => f.message.includes('「records.request_ok」')), JSON.stringify(ui))
+  assert.ok(!ui.some(f => f.message.includes('「records.request」')), JSON.stringify(ui))
+})
+
+test('ui-op: a screen running an action that is not via plugin', () => {
+  const r = variant({ 'ui/index.js': [["action: 'meeting_held'", "action: 'reopen'"]] })
+  assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('reopen')))
+})
+
+test('ui-op: an approval for an operation not open to screens', () => {
+  const r = variant({ 'ui/deal.js': [["operation: 'update_deal'", "operation: 'refresh_deal'"]] })
+  assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('refresh_deal')))
+})
+
+test('ui-op: a query of a type that is not the plugin\'s', () => {
+  const r = variant({ 'ui/index.js': [["{ type: 'deal'", "{ type: 'meeting'"]] })
+  assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('meeting')))
+})
+
+test('ui-network: fetch and an outside script', () => {
+  const r = variant({
+    'ui/index.js': [['async function load() {', "async function load() {\n  await fetch('/api/records')"]],
+    'ui/index.html': [['<script src="./index.js"></script>', '<script src="./index.js"></script>\n<script src="https://cdn.example.com/x.js"></script>']],
+  })
+  const found = errors(r.findings, 'ui-network')
+  assert.ok(found.some(f => f.where.startsWith('ui/index.js')))
+  assert.ok(found.some(f => f.where.startsWith('ui/index.html')))
+})
+
+/** The sample with this code in its screen. */
+const withCode = (code: string) => variant({ 'ui/index.js': [['async function load() {', `${code}\nasync function load() {`]] })
+
+test('ui-silent: 印刷・保存・確かめの窓は、画面の中で何も起きないので、代わりのやり方と一緒に直すところになる', () => {
+  for (const [code, says] of [
+    ['window.print()', '印刷'], ["b.addEventListener('click', window.print)", '印刷'], ['const p = () => print()', '印刷'],
+    ["if (confirm('消しますか')) load()", '<dialog>'], ["window.alert('済みました')", '<dialog>'], ["const v = prompt('名前')", '<dialog>'],
+    ["a.download = 'x.csv'", 'コピー'], ["a.setAttribute('download', 'x.csv')", 'コピー'], ['a.href = URL.createObjectURL(file)', 'コピー'],
+  ]) {
+    const found = errors(withCode(code).findings, 'ui-silent')
+    assert.equal(found.length, 1, code)
+    assert.match(found[0].where, /^ui\/index\.js:\d+$/)
+    assert.ok(found[0].message.includes(says), `${code}: ${found[0].message}`)
+  }
+  const html = variant({ 'ui/index.html': [['</body>', '<a href="./x.csv" download>保存</a></body>']] })
+  assert.equal(errors(html.findings, 'ui-silent').length, 1)
+})
+
+test('ui-silent: 自分で作った confirm、ほかの物の confirm、文の中の言葉、読むだけの download は言わない', () => {
+  for (const code of [
+    'function confirm(text) { return text }\nconfirm(1)', 'const { confirm } = window.parts || {}\nif (confirm) confirm(1)', 'const o = { confirm() { return 1 } }\no.confirm(1)',
+    "const say = 'window.print() と confirm(1) は使えません'", '// window.print()', 'const fingerprint = x => x\nfingerprint(1)', "if (a.download === 'x') load()",
+  ]) assert.deepEqual(withCode(code).findings.filter(f => f.rule === 'ui-silent'), [], code)
+})
+
+test('ui-silent: 関数の中や引数に同じ名前がある時は、どちらか決められないので知らせるだけにする', () => {
+  for (const code of ["async function ask(confirm) { return confirm('x') }", "function a() {\n  const confirm = () => 1\n  return confirm\n}\nconst b = () => confirm('x')"]) {
+    assert.deepEqual(withCode(code).findings.filter(f => f.rule === 'ui-silent').map(f => f.severity), ['info'], code)
+  }
+})
+
+test('ui-silent: 同梱のライブラリの中の呼び出しは、知らせるだけで直すところにしない', () => {
+  const at = (path: string, code: string) => variant({ [path]: code }).findings.filter(f => f.rule === 'ui-silent').map(f => [f.severity, f.where])
+  assert.deepEqual(at('ui/chart.min.js', 'x.download = 1'), [['info', 'ui/chart.min.js:1']])
+  assert.deepEqual(at('ui/chart.js', '/*! Chart 4 | MIT */\nx.download = 1'), [['info', 'ui/chart.js:2']])
+  assert.deepEqual(at('ui/print.js', 'window.print()'), [['error', 'ui/print.js:1']])
+  // Minified with no name saying so; the FDE's own line in the same file is still theirs.
+  assert.deepEqual(at('ui/all.js', `${'var a=1;'.repeat(200)}window.print()\nwindow.print()`), [['error', 'ui/all.js:2'], ['info', 'ui/all.js:1']])
+})
+
+test('sample-data: a record in a state its type does not have', () => {
+  const r = variant({}, d => { (d.records as Array<Record<string, unknown>>)[2].state = 'archived' })
+  assert.ok(errors(r.findings, 'sample-data').length > 0)
+})
+
+test('uiCalls reads literal ops and names a dynamic one', () => {
+  const calls = uiCalls('ui/a.js', "acb.call('records.get', { recordId })\nacb.call(op, {})")
+  assert.equal(calls[0].op, 'records.get')
+  assert.equal(calls[1].op, null)
+})
+
+test('the kit sample passes --strict (no warning either): the plugin-repo CI starts green', () => {
+  const r = checkFolder(SAMPLE_DIR, SAMPLE_DATA)
+  assert.deepEqual(r.findings.filter(f => f.severity !== 'info'), [])
+})
+
+test('dead-end: a loop of states nothing enters from the start is unreachable', () => {
+  const r = variant({ 'types/deal.md': [
+    ['states: [open, after_meeting, won, lost]', 'states: [open, after_meeting, won, lost, parked, waiting]'],
+    [/^ {2}reopen:/m, '  park:                 { label: 寝かせる, from: [waiting], to: parked, who: [assignee] }\n  unpark:               { label: 起こす, from: [parked], to: waiting, who: [assignee] }\n  reopen:'],
+  ] })
+  const w = warnings(r.findings, 'dead-end').map(f => f.where)
+  assert.ok(w.some(x => x.endsWith('parked')) && w.some(x => x.endsWith('waiting')), JSON.stringify(w))
+})
+
+test('ai-turn-no-human: a person action that does not move the record on does not count', () => {
+  const r = variant({ 'types/deal.md': [[/^ {2}take_back:.*$/m, '  take_back:            { label: 自分で反映する, from: [after_meeting], who: [assignee], args: { next_step: text }, via: [screen, plugin] }']] })
+  assert.ok(errors(r.findings, 'ai-turn-no-human').some(f => f.where.includes('after_meeting')))
+})
+
+test('ui-network / ui-op: comments are not code, quoted keys and refused query keys are read', () => {
+  const r = variant({ 'ui/index.js': [
+    ['async function load() {', "// fetch() is not used here; acb.call('records.delete') neither\nasync function load() {"],
+    ["action: 'meeting_held'", '"action":"reopen"'],
+    ["{ type: 'deal', state", "{ type: 'deal', implements: 'bundle', state"],
+  ] })
+  assert.deepEqual(errors(r.findings, 'ui-network'), [])
+  const ops = errors(r.findings, 'ui-op').map(f => f.message)
+  assert.ok(!ops.some(m => m.includes('records.delete')))
+  assert.ok(ops.some(m => m.includes('reopen')))
+  assert.ok(ops.some(m => m.includes('implements')))
+})
+
+test('sample-data: a record section with no record of its type, and roles not written as a list', () => {
+  const r = variant({}, d => {
+    d.records = (d.records as Array<{ type: string }>).filter(x => x.type !== 'deal')
+    d.roles = { sales_manager: 'u-ogawa' }
+  })
+  const msgs = errors(r.findings, 'sample-data').map(f => f.message)
+  assert.ok(msgs.some(m => m.includes('案件の進み')))
+  assert.ok(msgs.some(m => m.includes('sales_manager')))
+})
+
+test('procedure-tool and waiting-states: a version folder is checked for them too', () => {
+  const r = variant({
+    'steps/reflect-meeting.md': [[/$/, '\n`mail_draft_create` で下書きする\n']],
+    'types/deal.md': [[/^(  [a-z_]+: \{ label: [^\n]*?), who:/m, '$1, approval: prior, who:']],
+  })
+  assert.equal(errors(r.findings, 'procedure-tool').length, 1, JSON.stringify(r.findings))
+  assert.equal(warnings(r.findings, 'prior-on-action').length, 1, JSON.stringify(r.findings))
+})
+
+test('open-create: a field or a first state only a role may give later, which anyone may give when making the record', () => {
+  const role: [string, string] = ['who: [assignee], args: { confidence: choice }', 'who: [role:sales_manager, dept_manager], args: { confidence: choice }']
+  const at = (r: { findings: Finding[] }) => warnings(r.findings, 'open-create').map(f => f.where)
+  const open = variant({ 'types/deal.md': [role] })
+  assert.deepEqual(at(open), ['types/deal.md: fields'])
+  assert.match(warnings(open.findings, 'open-create')[0].message, /confidence.*on_create: refuse/)
+  // Marked, or also set by the person whose record it is: nothing to say.
+  assert.deepEqual(at(variant({ 'types/deal.md': [role, [/(confidence: *\{[^\n]*source: server)/, '$1, on_create: refuse']] })), [])
+  assert.deepEqual(at(variant({ 'types/deal.md': [[role[0], role[1].replace('dept_manager', 'assignee')]] })), [])
+  assert.deepEqual(at(variant({ 'types/deal.md': [[role[0], `${role[1]}, ok_from: [assignee]`]] })), [])
+  // Only the people who may give it later may make the record (`create_who`): nothing to say; anyone else among the makers: said.
+  assert.deepEqual(at(variant({ 'types/deal.md': [role, ['initial: open\n', 'initial: open\ncreate_who: [role:sales_manager]\n']] })), [])
+  assert.deepEqual(at(variant({ 'types/deal.md': [role, ['initial: open\n', 'initial: open\ncreate_who: [anyone]\n']] })), ['types/deal.md: fields'])
+  // A state only the manager moves it to, offered as a first state.
+  const won = variant({ 'types/deal.md': [['initial: open\n', 'initial: open\ncreate_states: [after_meeting]\n'], ["to: after_meeting, who: [assignee, ai]", 'to: after_meeting, who: [role:sales_manager]']] })
+  assert.ok(at(won).includes('types/deal.md: create_states'), JSON.stringify(won.findings))
+})
+
+test('package: a screen\'s create may not name a field that is not given at creation', () => {
+  const r = variant({
+    'types/deal.md': [[/(confidence: *\{[^\n]*source: server)/, '$1, on_create: refuse']],
+    'plugin.yaml': [['\nui:\n', '\nhands:\n  bridge:\n    deal: { create: { fields: [confidence], place: company } }\n\nui:\n']],
+  })
+  assert.ok(errors(r.findings, 'package').some(f => f.message.includes('on_create')), JSON.stringify(r.findings))
+})
+
+const HIGH_NEEDS = (need: string): [string, string] => ['actions:\n', `rules:\n  high_first: { when: { confidence: b }, need: ${need}, say: 確度を上げるには、足りない欄を入れてください }\nactions:\n`]
+
+test('type-rule: 決まりの書き間違いは本体の検査が断り、正しければ何も言わない', () => {
+  const wrong = variant({ 'types/deal.md': [HIGH_NEEDS('{ budget: true }')] })
+  assert.match(errors(wrong.findings, 'package').map(f => f.message).join(), /決まり「high_first」の need の「budget」は、この型の欄/)
+  const right = variant({ 'types/deal.md': [HIGH_NEEDS('{ close_date: { filled: true } }')] })
+  assert.deepEqual(right.findings.filter(f => f.severity === 'error'), [])
+  assert.deepEqual(warnings(right.findings, 'type-rule'), [])
+})

@@ -2,7 +2,7 @@
 // its sections is the one shown). Only today's panel draws it; a frame with tabs (段5) lists the same data.
 import { useState, type ReactNode } from 'react'
 import {
-  ArrowsClockwise, CalendarCheck, CaretDown, CaretRight, CloudArrowDown, FileX, GoogleLogo, Globe, Key,
+  ArrowsClockwise, CalendarCheck, CaretDown, CaretRight, CloudArrowDown, CloudArrowUp, FileX, GoogleLogo, Globe, Key,
   LockKey, Microphone, PlugsConnected, Robot, ShieldCheck, SlackLogo, SquaresFour, UserSwitch, Wrench,
 } from '@phosphor-icons/react'
 import { groupOf, type SettingsGroup, type SettingsSectionId } from '../sections'
@@ -17,16 +17,18 @@ const ICONS: Record<SettingsSectionId, ReactNode> = {
   slack: <SlackLogo size={16} />,
   browser: <Globe size={16} />,
   ownkeys: <LockKey size={16} />,
+  cloud: <CloudArrowUp size={16} />,
   absences: <UserSwitch size={16} />,
   sync: <CloudArrowDown size={16} />,
   autosync: <ArrowsClockwise size={16} />,
   gitignore: <FileX size={16} />,
   envkeys: <Key size={16} />,
   aienv: <ShieldCheck size={16} />,
+  browsertools: <Wrench size={16} />,
 }
 
 /** Sections shown one step in under サービスの一覧 (each service's own page). */
-const UNDER_LIST: ReadonlySet<SettingsSectionId> = new Set(['google', 'slack', 'browser', 'ownkeys'])
+const UNDER_LIST: ReadonlySet<SettingsSectionId> = new Set(['google', 'slack', 'browser', 'ownkeys', 'cloud'])
 
 interface Props {
   groups: SettingsGroup[]

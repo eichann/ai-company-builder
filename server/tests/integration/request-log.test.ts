@@ -108,25 +108,56 @@ describe('request log', () => {
     const gitFailure = () => Object.assign(
       new Error(`Command failed: git ls-tree main 営業部/${SECRET_FOLDER} (exit 128)\nfatal: Not a valid object name 営業部/${SECRET_FOLDER}`),
       { code: 128, stderr: `fatal: 営業部/${SECRET_FOLDER}` })
-    vi.spyOn(services.companyFiles, 'build').mockRejectedValue(gitFailure())
-    vi.spyOn(services.departments, 'list').mockRejectedValue(gitFailure())
-    vi.spyOn(services.privateFolders, 'create').mockRejectedValue(gitFailure())
-    const base = `/api/companies/${co}`
-    const requests: Array<[string, string, unknown?]> = [
-      ['GET', `${base}/files/tree`],
-      ['GET', `${base}/departments`],
-      ['POST', `${base}/private-folders`, { parentPath: '営業部', name: SECRET_FOLDER, force: true }],
+    const spies = [
+      vi.spyOn(services.companyFiles, 'build').mockRejectedValue(gitFailure()),
+      vi.spyOn(services.departments, 'list').mockRejectedValue(gitFailure()),
+      vi.spyOn(services.privateFolders, 'create').mockRejectedValue(gitFailure()),
     ]
-    for (const [method, path, body] of requests) {
-      printed.length = 0
-      const res = await send(method, path, body)
-      const all = printed.join('\n')
-      expect(all, path).not.toContain(SECRET_FOLDER)
-      expect(all, path).not.toContain('Command failed')
-      const errorLine = printed.find(l => !l.startsWith('[http] '))
-      expect(errorLine, path).toBeDefined()
-      expect(errorLine, path).toContain(`exit=128 request=${res.headers.get('X-Request-Id')}`)
+    try {
+      const base = `/api/companies/${co}`
+      const requests: Array<[string, string, unknown?]> = [
+        ['GET', `${base}/files/tree`],
+        ['GET', `${base}/departments`],
+        ['POST', `${base}/private-folders`, { parentPath: '営業部', name: SECRET_FOLDER, force: true }],
+      ]
+      for (const [method, path, body] of requests) {
+        printed.length = 0
+        const res = await send(method, path, body)
+        const all = printed.join('\n')
+        expect(all, path).not.toContain(SECRET_FOLDER)
+        expect(all, path).not.toContain('Command failed')
+        const errorLine = printed.find(l => !l.startsWith('[http] '))
+        expect(errorLine, path).toBeDefined()
+        expect(errorLine, path).toContain(`exit=128 request=${res.headers.get('X-Request-Id')}`)
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore()
     }
+  })
+
+  it('本物の git が失敗しても、フォルダ名・ファイル名・置き場所の道のりはログに出ない（#1278）— 出るのはエラーの種類と request id だけ', async () => {
+    const { mkdirSync, renameSync, rmdirSync } = await import('fs')
+    const { join } = await import('path')
+    const { REPOS_DIR } = await import('../../src/lib/config')
+    const repo = join(REPOS_DIR, `${co}.git`)
+    const FILE = '評価シート_ZQX1278.md'
+    // The repository broken (an empty folder where it was): git runs, and fails naming what it was asked for.
+    renameSync(repo, `${repo}.away`)
+    mkdirSync(repo)
+    try {
+      printed.length = 0
+      const q = encodeURIComponent
+      await send('GET', `/api/companies/${co}/files/content?path=${q(`営業部/${SECRET_FOLDER}/${FILE}`)}`)
+      const made = await send('POST', `/api/companies/${co}/departments`, { name: SECRET_FOLDER, folder: SECRET_FOLDER })
+      expect(made.status).toBe(500)
+    } finally {
+      rmdirSync(repo)
+      renameSync(`${repo}.away`, repo)
+    }
+    const all = printed.join('\n')
+    // git really failed (its exit code), and the line says so without git's words.
+    expect(all).toMatch(/^\[departments\] failed to create a department: Error exit=\d+ request=/m)
+    for (const leaked of [SECRET_FOLDER, FILE, 'ZQX1278', REPOS_DIR, `${co}.git`, 'fatal:', 'Command failed']) expect(all, leaked).not.toContain(leaked)
   })
 
   it('a department change that fails answers a fixed text, never git\'s (audit 2026-12-05 軽3)', async () => {

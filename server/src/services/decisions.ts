@@ -50,6 +50,7 @@ import { ASSIGNEE_CANNOT_READ, listReadsSources, restrictedPlaceOf, type ActorIn
 import { currentTypes } from './record-index'
 import { RECORDS_DISABLED, recordSummaries } from './records'
 import { implementsInterface, interfaceDef } from '../../shared/core/record-types'
+import type { Role } from '../../shared/core/roles'
 
 export interface DecisionServiceDeps {
   /** Who reads an approval request or a draft (record-access.ts `CONCERNED_TYPES`); without it nobody does here. */
@@ -59,7 +60,7 @@ export interface DecisionServiceDeps {
   tokenDigest: TokenDigest
   ids: IdGenerator
   /** A member's role (null: not a member) — who on a list reads the decision's other sources. */
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   /**
    * 「使う機能」 決めたこと is on (records.md "Features on and off"). Off: nothing is recorded,
    * by a person or the AI (409 FEATURE_OFF); earlier decisions stay readable. Absent → on.

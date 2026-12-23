@@ -20,6 +20,8 @@
  * (kind, source, target, cardinality, storage), is refused until a migration
  * tool exists (`compareTypeDefinitions`).
  */
+import { parseTypeRules, type TypeRule } from './type-rules'
+import { parseCreateWho, parseUniqueKeys, type UniqueKey } from './type-create'
 import { isYamlMap, parseYamlLite, splitFrontmatter, type YamlValue } from './yaml-lite'
 
 /** Type, field, link, state, action and argument names: English, lower case. */
@@ -114,6 +116,51 @@ export const DEFAULT_ACTION_VIA: readonly ActionVia[] = ['screen', 'run']
 export const viaOf = (a: { via?: ActionVia[] }): readonly ActionVia[] => a.via ?? DEFAULT_ACTION_VIA
 
 /**
+ * A call, as the two things a `via` word decides together (design 組み直し 12/20 §3-4): where it comes from
+ * (どこから: the core's own screens and the member's consultation, a plugin's screen, an unattended run) and who makes
+ * it (a person, or an AI). Entrances are not places: the phone page is the core's, a plugin step's AI or the person's
+ * AI over MCP will each be read as a place and a maker here, in one table, never by a new `via` meaning.
+ */
+export const CALL_PLACES = ['core', 'plugin', 'run'] as const
+export type CallPlace = typeof CALL_PLACES[number]
+export interface Call { from: CallPlace; by: 'person' | 'ai' }
+/** 上限: the most a place lets in — the person only (`person`), or the AI too (`ai`). */
+export type CallCeiling = 'person' | 'ai'
+
+/**
+ * How each `via` word reads: the place it opens, and that place's ceiling. A reading only — the YAML, the stored
+ * definitions and their meaning are unchanged (tests/unit/call-reach.test.ts compares it with the old rule).
+ */
+export const VIA_READING: { readonly [V in ActionVia]: { readonly from: CallPlace; readonly upto: CallCeiling } } = {
+  // The core's screens (a person's session) and the member's own consultation AI.
+  screen: { from: 'core', upto: 'ai' },
+  // A plugin's screen, through its bridge: the person using it.
+  plugin: { from: 'plugin', upto: 'person' },
+  // An unattended run (「AI の番」, a plugin step's run, a job): its AI.
+  run: { from: 'run', upto: 'ai' },
+}
+
+/** The places an action / operation opens (its `via`, else the default), each with its ceiling. */
+export function reachOf(a: { via?: ActionVia[] }): ReadonlyMap<CallPlace, CallCeiling> {
+  return new Map(viaOf(a).map(v => [VIA_READING[v].from, VIA_READING[v].upto] as const))
+}
+
+/** May this call run it: its place is opened, and the maker is within that place's ceiling. */
+export function reaches(a: { via?: ActionVia[] }, call: Call): boolean {
+  const upto = reachOf(a).get(call.from)
+  return upto !== undefined && (call.by === 'person' || upto === 'ai')
+}
+
+/**
+ * The call an actor makes: through a plugin's screen when the door marked it so, an AI bound to a run from that run,
+ * anything else from the core (a person's session, the member's consultation).
+ */
+export const callOf = (actor: { kind: 'human' | 'ai'; runId?: string | null; via?: unknown }): Call => ({
+  from: actor.via ? 'plugin' : actor.kind === 'ai' && actor.runId ? 'run' : 'core',
+  by: actor.kind === 'ai' ? 'ai' : 'person',
+})
+
+/**
  * Parse a `via` list: a non-empty list of `ACTION_VIA` without repeats. A string is the
  * problem (Japanese, naming `where`).
  */
@@ -148,6 +195,13 @@ export interface FieldDef {
    * definitions compare equal); removing it is a breaking change.
    */
   money?: true
+  /**
+   * YAML `on_create: refuse` (source server): the field is never given when a record is made — by a screen, the core's
+   * screens, an AI or a direct call — so only what sets it later (a type's action, under its `who`) decides it. What the server fills
+   * itself (a まとまり's 責任者, who asked) and what its services copy from an outside system are not calls and stay.
+   * Absent = may be given (left out, so stored definitions compare equal); taking it away is a breaking change.
+   */
+  onCreate?: 'refuse'
 }
 
 /** Whether `field` of the type holds money (`money: true`). */
@@ -195,10 +249,16 @@ export interface ActionDef {
   /** Keep the ledger entry as a decision (判断の記録, §13.2 案 Y). */
   decision: boolean
   approval: ApprovalTier
-  /** Arguments; each names a server field of the same kind, which the action sets. */
+  /** Arguments; each names a server field of the same kind, which the action sets. All required, but for `optional`. */
   args: Record<string, FieldKind>
   /**
-   * For a type implementing `request`: the person field or argument whose
+   * YAML `optional`: arguments a call may leave out. A field left out keeps its value and is in no ledger entry; `null`
+   * is refused as for any argument (leaving out is never emptying), and so is a call that gives nothing at all
+   * (`givesNothing`). Absent = every argument is required (left out of the definition then).
+   */
+  optional?: string[]
+  /**
+   * For a type implementing `work`: the person field or argument whose
    * value becomes `next_actor` (whose turn it is next). A copy, not an expression.
    */
   handTo: string | null
@@ -311,6 +371,16 @@ export interface TypeDefinition {
    */
   autoMatch?: boolean
   actions: Record<string, ActionDef>
+  /**
+   * YAML `rules`: what must hold of a record's values, whichever way they are written (type-rules.ts). Absent = none
+   * (left out of the definition then, so stored definitions compare equal). Adding, changing or dropping one is not
+   * breaking; the kit's upgrade-test says what it lets through or stops.
+   */
+  rules?: Record<string, TypeRule>
+  /** YAML `create_who`: who may make a record of the type (type-create.ts). Absent = whoever reads it, as before. */
+  createWho?: string[]
+  /** YAML `unique`: combinations of fields no two records hold alike (type-create.ts). Absent = none. */
+  unique?: Record<string, UniqueKey>
 }
 
 /**
@@ -375,6 +445,25 @@ export function normalizeRecordTitle(value: unknown): { title: string } | { erro
  */
 export function titleOnOneLine(value: string): string {
   return value.replace(new RegExp(`${TAG_FORBIDDEN_RE.source}+`, 'g'), ' ')
+}
+
+/** Whether a call may leave the argument `name` of `action` out (`optional`): the field then stays as it is. */
+export function mayLeaveOut(action: Pick<ActionDef, 'optional'>, name: string): boolean {
+  return action.optional?.includes(name) ?? false
+}
+
+/** The action as one call uses it: without the arguments it left out. What a call does (`isCorrection`) is read from this. */
+export function asGiven<A extends Pick<ActionDef, 'args' | 'optional'>>(action: A, given: Readonly<Record<string, unknown>>): A {
+  return action.optional ? { ...action, args: Object.fromEntries(Object.entries(action.args).filter(([n]) => !mayLeaveOut(action, n) || given[n] !== undefined)) } : action
+}
+
+/** What a call that gives none of the arguments is told, when every one may be left out and the action does nothing else. */
+export const NOTHING_GIVEN = { error: '直すものを1つは入れてください', code: 'ARG_REQUIRED' } as const
+
+/** Whether a call of an action that only sets fields gives none of them: every argument may be left out, and all were. */
+export function givesNothing(action: Pick<ActionDef, 'to' | 'args' | 'optional'>, given: Readonly<Record<string, unknown>>): boolean {
+  const names = Object.keys(action.args)
+  return action.to === null && names.length > 0 && names.every(n => mayLeaveOut(action, n) && given[n] === undefined)
 }
 
 /** How many actions the AI may run at the member's request in one conversation turn (one record token). */
@@ -484,6 +573,23 @@ export function linkPersonWho(w: string): { link: string; field: string } | null
   return m ? { link: m[1], field: m[2] } : null
 }
 
+/** `link:<name>.<field>` (decision version 6): a person field the linked interface requires. */
+function linkPersonKnown(w: string, links: TypeDefinition['links']): boolean {
+  const lp = linkPersonWho(w)
+  const l = lp && Object.prototype.hasOwnProperty.call(links, lp.link) ? links[lp.link] : undefined
+  return !!lp && !!l && l.targetIsInterface === true && interfaceDef(l.target)?.fields[lp.field] === 'person'
+}
+
+/** Whether a `who` entry names something a type with these fields and links has (or an actor / role every type may name). Pure. */
+export function whoEntryKnown(w: string, def: Pick<TypeDefinition, 'fields' | 'links'>): boolean {
+  if ((ACTION_ACTORS as readonly string[]).includes(w) || ROLE_REF_RE.test(w)) return true
+  if (Object.prototype.hasOwnProperty.call(def.fields, w) && def.fields[w].kind === 'person') return true
+  // `link:<name>` (task version 13): who reads the record that record link points to.
+  const link = linkWhoName(w)
+  if (link !== null) return Object.prototype.hasOwnProperty.call(def.links, link) && def.links[link].target !== 'file'
+  return linkPersonKnown(w, def.links)
+}
+
 /**
  * What an interface asks of a type that claims it (`implements`): server
  * fields of these kinds, a choice field offering at least these options, and
@@ -508,9 +614,10 @@ export interface InterfaceDef {
  * 2026-11-01 night). Core types link to an interface, never to a business
  * plugin's type by name (`shared/core/core-types.ts`).
  *
- * Three were renamed on 2026-12-13 (design 「型の型の入れ替え：Work・Actor・Artifact」 §9): the old
- * names stay readable for good through `INTERFACE_ALIASES` — stored definitions, plugin files and
- * the wire keep the name they were written with, and the core types still say the old ones.
+ * Three were renamed on 2026-12-13 (design 「型の型の入れ替え：Work・Actor・Artifact」 §9) and the old names
+ * retired on 2026-12-18 (owner decision 「全部最新の型の型にする」): nothing reads `request` / `counterpart` /
+ * `prepared` as an interface any more — the parser refuses them naming the new one (`RETIRED_INTERFACE_NAMES`), and
+ * the server rewrote every stored definition once (`migrateRetiredInterfaceNames`).
  *
  * - `work` (was `request`) = 「仕事」, what 「あなたの番」 collects regardless of the type. Its
  *   `requested_by` stays in the promise; it is shown as 「始めた人」 (`fieldLabel`): work may be
@@ -522,7 +629,7 @@ export interface InterfaceDef {
  *   (`purpose`) and whether it is finished (final states).
  * - `actor` (was `counterpart`) = 「相手（人・法人）」: who the company deals with outside — a 顧客,
  *   a guest, a 受講企業, an applicant. Its display name is the record's title;
- *   `counterpart_kind` (the field keeps its name) says company or person; `domain` / `email` are
+ *   `counterpart_kind` (the field keeps its name: design §5-2) says company or person; `domain` / `email` are
  *   the keys later matching (名寄せ) uses (either may be empty).
  * - `outside_event` = 「外で起きたこと」 (owner decision 2026-11-01 「流れを測れる
  *   記録」): a record of something that happened outside ACB — a mail or call
@@ -562,44 +669,41 @@ export const INTERFACES: Record<string, InterfaceDef> = {
 }
 
 /**
- * Old interface names read as the new ones (design 2026-12-13 §9-2, Work / Actor / Artifact). Stored
- * definitions, plugin files and the wire keep the name they were written with; every question about an
- * interface goes through `canonicalInterface`, so this table and the keys of `INTERFACES` are the whole
- * rename — no caller changes. Both names work everywhere, in any file and on the wire (an app older than
- * this table is refused by the server's minimum app version, not served a translation). Never remove an
- * entry: an old name may come back in an old file at any time.
+ * The interface names retired on 2026-12-18 (owner decision 「全部最新の型の型にする」) and the name to write instead.
+ * **Nothing reads a definition through this table**: the parser refuses an old name with a sentence naming the new
+ * one (`interfaceNameProblem`), and the server's one-time migration of stored definitions
+ * (`migrateRetiredInterfaceNames`) rewrote them. An old name never means the new one anywhere.
  */
-export const INTERFACE_ALIASES: Record<string, string> = { request: 'work', counterpart: 'actor', prepared: 'artifact' }
+export const RETIRED_INTERFACE_NAMES: Readonly<Record<string, string>> = Object.freeze({ request: 'work', counterpart: 'actor', prepared: 'artifact' })
 
-/** The name interface `name` is kept under in `INTERFACES` (itself unless it is an old name). */
-export function canonicalInterface(name: string): string {
-  return Object.prototype.hasOwnProperty.call(INTERFACE_ALIASES, name) ? INTERFACE_ALIASES[name] : name
-}
-
-/** The old name interface `name` had before the rename (itself when it was not renamed): the alias table read backwards. */
-export function legacyInterfaceName(name: string): string {
-  const old = Object.keys(INTERFACE_ALIASES).find(k => INTERFACE_ALIASES[k] === name)
-  return old ?? name
+/**
+ * Why `name` is not an interface a definition may name, or null when it is one: a retired name says what to write
+ * instead; anything else lists the interfaces there are. `where` is how the sentence starts.
+ */
+export function interfaceNameProblem(name: unknown, where = '共通の型'): string | null {
+  if (isInterfaceName(name)) return null
+  const now = typeof name === 'string' && Object.prototype.hasOwnProperty.call(RETIRED_INTERFACE_NAMES, name) ? RETIRED_INTERFACE_NAMES[name] : null
+  if (now !== null) return `${where}「${String(name)}」は名前が「${now}」に変わりました。「${now}」と書いてください`
+  return `${where}「${String(name)}」はありません（${interfaceNames().join(' / ')}）`
 }
 
 /**
  * Whether a type claims interface `name` — **the one place code asks it** (records.md "Interface
  * inventory"). Every question about an interface goes through here, `interfaceDef`, `isInterfaceName`
- * and `interfaceNames` — never through an `implements` list or `INTERFACES` itself — so an old name read
- * as a new one (`INTERFACE_ALIASES`) works everywhere at once. The places that call them are listed in
+ * and `interfaceNames` — never through an `implements` list or `INTERFACES` itself — so a change of the
+ * set is a change in one place. The places that call them are listed in
  * `shared/core/interface-inventory.txt` (`server/tests/unit/interface-inventory.test.ts` fails on an
  * unlisted one and on any other read).
  */
 export function implementsInterface(def: { readonly implements?: readonly string[] } | null | undefined, name: string): boolean {
   const claimed = def?.implements
   if (claimed === undefined) return false
-  const wanted = canonicalInterface(name)
-  return claimed.some(i => canonicalInterface(i) === wanted)
+  return claimed.includes(name)
 }
 
 /**
  * Whether records of this type are matched automatically (名寄せ, design 2026-12-13 §9-5): its `auto_match` as
- * written, else true — a type claiming `actor` (or its old name `counterpart`) is matched unless it says
+ * written, else true — a type claiming `actor` is matched unless it says
  * `auto_match: false` (owner decision 2026-12-14). A type that is no `actor` never is. Whether two records are put
  * together is then `identity.ts` `autoMatchAllowed` — both sides marked.
  */
@@ -608,14 +712,14 @@ export function autoMatchesIdentity(def: Pick<TypeDefinition, 'implements' | 'au
   return def.autoMatch ?? true
 }
 
-/** Whether `name` is an interface of `INTERFACES`, under its name or an old one (the parser's and the plugin declarations' check). */
+/** Whether `name` is an interface of `INTERFACES` (the parser's and the plugin declarations' check; a retired name is none). */
 export function isInterfaceName(name: unknown): name is string {
-  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(INTERFACES, canonicalInterface(name))
+  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(INTERFACES, name)
 }
 
 /** Interface `name`'s promise (its label, fields…), or undefined for a name that is none. */
 export function interfaceDef(name: string): InterfaceDef | undefined {
-  return isInterfaceName(name) ? INTERFACES[canonicalInterface(name)] : undefined
+  return isInterfaceName(name) ? INTERFACES[name] : undefined
 }
 
 /** Every interface's name (the parser's messages). */
@@ -639,31 +743,31 @@ export function fieldLabel(def: Pick<TypeDefinition, 'implements' | 'fields'> | 
 }
 
 /**
- * A field kept under the interface's old name (`counterpart_kind`) written with its new one (`actor_kind`) by
- * mistake (agy review 2026-12-13 6-4): the hint, or ''. The fields keep their names; only the interface was renamed.
+ * A promised field written with the interface's own name in front of what follows the field's first word
+ * (`actor_kind` for actor's `counterpart_kind`, agy review 2026-12-13 6-4): the hint, or ''. The fields kept their
+ * names when the interfaces were renamed (design §5-2).
  */
-function misnamedFieldHint(key: string, fname: string, def: Pick<TypeDefinition, 'fields'>): string {
-  const old = legacyInterfaceName(key)
-  if (old === key || !fname.startsWith(`${old}_`)) return ''
-  const guessed = `${key}_${fname.slice(old.length + 1)}`
-  return Object.prototype.hasOwnProperty.call(def.fields, guessed) ? `（「${guessed}」ではなく「${fname}」です。共通の型の名前が変わっても、欄の名前は前のままです）` : ''
+function misnamedFieldHint(name: string, fname: string, def: Pick<TypeDefinition, 'fields'>): string {
+  const cut = fname.indexOf('_')
+  if (cut < 0) return ''
+  const guessed = `${name}_${fname.slice(cut + 1)}`
+  return guessed !== fname && Object.prototype.hasOwnProperty.call(def.fields, guessed) ? `（「${guessed}」ではなく「${fname}」です。共通の型の名前が変わっても、欄の名前は前のままです）` : ''
 }
 
 /**
  * Why a definition does not keep the promise of interface `name` (empty =
  * it does): the parser's check of `implements`. `interfaces`: the set to check
- * against — `INTERFACES` (through `interfaceDef`, old names included) unless a
+ * against — `INTERFACES` (through `interfaceDef`) unless a
  * proposed change is being weighed (`interfaceImpact`, `shared/core/interface-usage.ts`).
  */
 export function interfaceProblems(name: string, def: Pick<TypeDefinition, 'fields' | 'final'>, interfaces?: Readonly<Record<string, InterfaceDef>>): string[] {
-  const key = canonicalInterface(name)
-  const i = interfaces === undefined ? interfaceDef(name) : Object.prototype.hasOwnProperty.call(interfaces, key) ? interfaces[key] : undefined
+  const i = interfaces === undefined ? interfaceDef(name) : Object.prototype.hasOwnProperty.call(interfaces, name) ? interfaces[name] : undefined
   if (!i) return [`共通の型「${name}」はありません`]
   const out: string[] = []
   for (const [fname, kind] of Object.entries(i.fields)) {
     const f = def.fields[fname]
     if (!f || f.kind !== kind || f.source !== 'server') {
-      out.push(`共通の型「${name}」には欄「${fname}」（kind: ${kind}, source: server）が要ります${f ? '' : misnamedFieldHint(key, fname, def)}`)
+      out.push(`共通の型「${name}」には欄「${fname}」（kind: ${kind}, source: server）が要ります${f ? '' : misnamedFieldHint(name, fname, def)}`)
       continue
     }
     const need = i.options?.[fname]
@@ -702,27 +806,34 @@ export const STATE_LABEL_MAX_LENGTH = 40
 /** Names a field may not take: the record's own keys and the index columns. */
 const RESERVED_FIELD_NAMES = new Set(['id', 'type', 'links', 'state', 'version', 'title', 'summary', 'path'])
 
+/**
+ * `rules`: whether the reader knows what to do with a type's `rules`. A reader that does not hold them must not take a
+ * type that has them (its company would believe them held), so without this the key is refused like any unknown one.
+ */
+export interface TypeParseOptions { rules?: boolean }
+// `rules`, `create_who` and `unique` alike: a reader that does not hold them must not take a type that has them.
+
 export type TypeParseResult = { ok: true; definition: TypeDefinition } | { ok: false; errors: string[] }
 
 const isStr = (v: YamlValue | undefined): v is string => typeof v === 'string' && v.trim() !== ''
 const list = (v: YamlValue | undefined): YamlValue[] | null => (v === undefined || v === null ? [] : Array.isArray(v) ? v : typeof v === 'string' ? [v] : null)
 
 /** Parse and validate one definition file. `name` is the file name without `.md`. */
-export function parseTypeFile(name: string, text: string): TypeParseResult {
+export function parseTypeFile(name: string, text: string, opts: TypeParseOptions = {}): TypeParseResult {
   const fm = splitFrontmatter(text)
   if (!fm) return { ok: false, errors: ['先頭に「---」で囲んだ定義がありません'] }
   const yaml = parseYamlLite(fm.yaml, fm.yamlFirstLine)
   if (!yaml.ok) return { ok: false, errors: [`${yaml.line} 行目: ${yaml.error}`] }
-  return validateTypeDefinition(name, yaml.value)
+  return validateTypeDefinition(name, yaml.value, opts)
 }
 
 /** Validate a parsed definition (also used for the core types shipped with the server). */
-export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseResult {
+export function validateTypeDefinition(name: string, raw: YamlValue, opts: TypeParseOptions = {}): TypeParseResult {
   const errors: string[] = []
   const err = (m: string) => { if (errors.length < 50) errors.push(m) }
   if (!ONTOLOGY_NAME_RE.test(name)) err(`型の名前「${name}」は英小文字・数字・_ で書いてください`)
   if (!isYamlMap(raw)) return { ok: false, errors: ['定義は「項目名: 値」の形で書いてください'] }
-  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'auto_match', 'actions', 'description'])
+  const known = new Set(['label', 'version', 'implements', 'storage', 'fields', 'links', 'states', 'initial', 'final', 'create_states', 'proposal_states', 'place_follows', 'state_labels', 'auto_match', 'actions', 'description', ...(opts.rules ? ['rules', 'create_who', 'unique'] : [])])
   for (const k of Object.keys(raw)) if (!known.has(k)) err(`知らない項目「${k}」があります`)
 
   if (!isStr(raw.label)) err('label（画面に出す名前）を書いてください')
@@ -739,7 +850,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       if (!ONTOLOGY_NAME_RE.test(fname)) { err(`欄の名前「${fname}」は英小文字・数字・_ で書いてください`); continue }
       if (RESERVED_FIELD_NAMES.has(fname) && fname !== 'title' && fname !== 'summary') { err(`「${fname}」は欄の名前に使えません`); continue }
       if (!isYamlMap(f)) { err(`欄「${fname}」は { label, kind, source } の形で書いてください`); continue }
-      for (const k of Object.keys(f)) if (!['label', 'kind', 'source', 'options', 'option_labels', 'target', 'money'].includes(k)) err(`欄「${fname}」に知らない項目「${k}」があります`)
+      for (const k of Object.keys(f)) if (!['label', 'kind', 'source', 'options', 'option_labels', 'target', 'money', 'on_create'].includes(k)) err(`欄「${fname}」に知らない項目「${k}」があります`)
       const kind = f.kind
       if (!FIELD_KINDS.includes(kind as FieldKind)) { err(`欄「${fname}」の kind は ${FIELD_KINDS.join(' / ')} のどれかです`); continue }
       const source = f.source ?? 'server'
@@ -769,6 +880,11 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
         else if (f.money && (kind !== 'number' || source !== 'server')) err(`欄「${fname}」の money: true は kind: number, source: server の欄だけに書けます`)
         else if (f.money) def.money = true
       }
+      if (f.on_create !== undefined) {
+        if (f.on_create !== 'refuse') err(`欄「${fname}」の on_create は refuse だけです（作る時に入れられない欄にします。書かなければ入れられます）`)
+        else if (source !== 'server') err(`欄「${fname}」の on_create は source: server の欄だけに書けます`)
+        else def.onCreate = 'refuse'
+      }
       fields[fname] = def
     }
   }
@@ -787,7 +903,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       if (l.interface !== undefined) {
         // An interface target: any type implementing it. Named explicitly, so an unknown one is an error (a type target is only a label).
         if (l.target !== undefined) { err(`つながり「${lname}」には target か interface のどちらか一方を書いてください`); continue }
-        if (!isInterfaceName(l.interface)) { err(`つながり「${lname}」の interface「${String(l.interface)}」という共通の型はありません（${interfaceNames().join(' / ')}）`); continue }
+        if (!isInterfaceName(l.interface)) { err(interfaceNameProblem(l.interface, `つながり「${lname}」の interface の共通の型`) ?? ''); continue }
         target = l.interface
         toInterface = true
       } else {
@@ -877,20 +993,17 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
   if (!implementsRaw) err('implements は共通の型の名前の並びで書いてください')
   else {
     for (const i of implementsRaw) {
-      if (!isInterfaceName(i)) { err(`共通の型「${String(i)}」はありません（${interfaceNames().join(' / ')}）`); continue }
-      // One interface under its old and its new name (records.md "Interface names") would be claimed twice.
-      const twice = implementsList.find(j => j !== i && canonicalInterface(j) === canonicalInterface(i))
-      if (twice !== undefined) { err(`共通の型「${twice}」と「${String(i)}」は同じものです。どちらか1つにしてください`); continue }
+      if (!isInterfaceName(i)) { err(interfaceNameProblem(i) ?? ''); continue }
       implementsList.push(i)
       for (const problem of interfaceProblems(i, { fields, final })) err(problem)
     }
   }
 
   let autoMatch: boolean | undefined
-  // Present means said: an empty `auto_match:` is no answer (it would read as the old name's default).
+  // Present means said: an empty `auto_match:` is no answer (it would read as the default).
   if (raw.auto_match !== undefined) {
     if (typeof raw.auto_match !== 'boolean') err('auto_match は true か false で書いてください')
-    else if (!implementsInterface({ implements: implementsList }, 'actor')) err('auto_match（自動でまとめる印）は、共通の型 actor（もとの名前 counterpart）を持つ型だけに書けます')
+    else if (!implementsInterface({ implements: implementsList }, 'actor')) err('auto_match（自動でまとめる印）は、共通の型 actor を持つ型だけに書けます')
     else autoMatch = raw.auto_match
   }
 
@@ -902,7 +1015,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
     for (const [aname, a] of Object.entries(rawActions)) {
       if (!ONTOLOGY_NAME_RE.test(aname)) { err(`操作の名前「${aname}」は英小文字・数字・_ で書いてください`); continue }
       if (!isYamlMap(a)) { err(`操作「${aname}」は { label, from, to, who } の形で書いてください`); continue }
-      const allowed = ['label', 'from', 'to', 'who', 'who_fallback', 'notify', 'attach', 'note', 'history_line', 'decision', 'approval', 'args', 'hand_to', 'ok_from', 'who_unless', 'links', 'via', 'ai_on_request']
+      const allowed = ['label', 'from', 'to', 'who', 'who_fallback', 'notify', 'attach', 'note', 'history_line', 'decision', 'approval', 'args', 'hand_to', 'ok_from', 'who_unless', 'links', 'via', 'ai_on_request', 'optional']
       for (const k of Object.keys(a)) if (!allowed.includes(k)) err(`操作「${aname}」に知らない項目「${k}」があります（式・連鎖・自動実行は書けません）`)
       if (!isStr(a.label)) err(`操作「${aname}」に label を書いてください`)
       let from: string[] | null = null
@@ -940,15 +1053,8 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       const who = list(a.who)
       // `role:<name>` (plan C3): a business role, held by whom the company assigns (plugin-roles.ts);
       // a plugin package may name only roles it declares (validatePluginPackage).
-      // `link:<name>` (task version 13): who reads the record that record link points to.
-      const linkWhoOk = (w: string) => { const l = linkWhoName(w); return l !== null && links[l] !== undefined && links[l].target !== 'file' }
-      // `link:<name>.<field>` (decision version 6): a person field the linked interface requires.
-      const linkPersonOk = (w: string) => {
-        const lp = linkPersonWho(w)
-        const l = lp ? links[lp.link] : undefined
-        return !!lp && !!l && l.targetIsInterface === true && interfaceDef(l.target)?.fields[lp.field] === 'person'
-      }
-      const entryOk = (w: unknown) => typeof w === 'string' && (personFields.has(w) || (ACTION_ACTORS as readonly string[]).includes(w) || ROLE_REF_RE.test(w) || linkWhoOk(w) || linkPersonOk(w))
+      const linkPersonOk = (w: string) => linkPersonKnown(w, links)
+      const entryOk = (w: unknown) => typeof w === 'string' && whoEntryKnown(w, { fields, links })
       const whoOk = !!who && who.length > 0 && who.every(entryOk)
       if (!whoOk) err(`操作「${aname}」の who は人の欄の名前か ${ACTION_ACTORS.join(' / ')} か role:<役割の名前> か link:<記録へのつながりの名前> か link:<共通の型へのつながり>.<その人の欄> で書いてください`)
       // `who_fallback` (decision version 6): who may act only while none of `who`'s own people — its
@@ -975,9 +1081,19 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       }
       let handTo: string | null = null
       if (a.hand_to !== undefined && a.hand_to !== null) {
-        if (!implementsInterface({ implements: implementsList }, 'work')) err(`操作「${aname}」の hand_to は共通の型 work（もとの名前 request）を持つ型だけに書けます`)
+        if (!implementsInterface({ implements: implementsList }, 'work')) err(`操作「${aname}」の hand_to は共通の型 work を持つ型だけに書けます`)
         else if (typeof a.hand_to !== 'string' || !(personFields.has(a.hand_to) || args[a.hand_to] === 'person')) err(`操作「${aname}」の hand_to は人の欄か人の引数の名前で書いてください`)
         else handTo = a.hand_to
+      }
+      let optional: string[] | undefined
+      if (a.optional !== undefined && a.optional !== null) {
+        const o = Array.isArray(a.optional) ? a.optional : null
+        if (!o || o.length === 0 || !o.every(n => typeof n === 'string' && Object.prototype.hasOwnProperty.call(args, n))) err(`操作「${aname}」の optional は、省いてよい引数の名前の並びです（args に書いた名前から選びます）`)
+        // Left out, the work would be handed to (or the notice sent to) whoever was in the field before.
+        else if (o.some(n => n === a.hand_to || (notifyOk && notify.includes(n)))) err(`操作「${aname}」の optional に、hand_to・notify に使う引数は書けません（省くと、前からいる人に渡ったり知らせたりするため）`)
+        // `hand_to` writes the next person itself: left out, it would change all the same.
+        else if (a.hand_to && o.includes('next_actor')) err(`操作「${aname}」に hand_to があるときは、optional に next_actor は書けません（hand_to が次の人を決めるため、省いても変わります）`)
+        else optional = [...new Set(o as string[])]
       }
       let okFrom: string[] | undefined
       if (a.ok_from !== undefined && a.ok_from !== null) {
@@ -1045,6 +1161,7 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
         approval: approval as ApprovalTier,
         args,
         handTo,
+        ...(optional ? { optional } : {}),
         ...(okFrom ? { okFrom } : {}),
         ...(whoUnless ? { whoUnless } : {}),
         ...(whoFallback ? { whoFallback } : {}),
@@ -1055,6 +1172,10 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
     }
   }
   if (Object.keys(actions).length > 0 && states.length === 0) err('操作があるときは states を書いてください')
+
+  const rules = opts.rules ? parseTypeRules(raw.rules, fields, isDateValue, err) : undefined
+  const createWho = opts.rules ? parseCreateWho(raw.create_who, err) : undefined
+  const unique = opts.rules ? parseUniqueKeys(raw.unique, fields, err) : undefined
 
   if (errors.length > 0) return { ok: false, errors }
   return {
@@ -1076,6 +1197,9 @@ export function validateTypeDefinition(name: string, raw: YamlValue): TypeParseR
       ...(placeFollows ? { placeFollows } : {}),
       ...(autoMatch !== undefined ? { autoMatch } : {}),
       actions,
+      ...(rules ? { rules } : {}),
+      ...(createWho ? { createWho } : {}),
+      ...(unique ? { unique } : {}),
     },
   }
 }
@@ -1108,14 +1232,20 @@ export function compareTypeDefinitions(prev: TypeDefinition, next: TypeDefinitio
     else if (g.kind !== f.kind || g.source !== f.source || g.target !== f.target) breaking.push(`欄「${n}」の種類・置き場所を変える`)
     else if (f.options && !f.options.every(o => g.options?.includes(o))) breaking.push(`欄「${n}」の選択肢を消す`)
     else if (f.money && !g.money) breaking.push(`欄「${n}」のお金の印（money: true）を外す`)
+    else if (f.onCreate && !g.onCreate) breaking.push(`欄「${n}」の作る時に入れられない印（on_create: refuse）を外す`)
   }
   for (const [n, l] of Object.entries(prev.links)) {
     const m = next.links[n]
     if (!m) breaking.push(`つながり「${n}」を消す（名前を変える）`)
-    else if ((m.targetIsInterface ? canonicalInterface(m.target) !== canonicalInterface(l.target) : m.target !== l.target) || !!m.targetIsInterface !== !!l.targetIsInterface || m.cardinality !== l.cardinality) breaking.push(`つながり「${n}」の相手・数を変える`)
+    else if (m.target !== l.target || !!m.targetIsInterface !== !!l.targetIsInterface || m.cardinality !== l.cardinality) breaking.push(`つながり「${n}」の相手・数を変える`)
   }
   for (const s of prev.states) if (!next.states.includes(s)) breaking.push(`状態「${s}」を消す（名前を変える）`)
   for (const a of Object.keys(prev.actions)) if (!(a in next.actions)) breaking.push(`操作「${a}」を消す（名前を変える）`)
+  // The version before, gone back to, still calls it with the argument left out (the type keeps the later definition).
+  for (const [n, a] of Object.entries(prev.actions)) for (const arg of a.optional ?? []) {
+    const now = next.actions[n]
+    if (now && arg in now.args && !mayLeaveOut(now, arg)) breaking.push(`操作「${n}」の省いてよい引数「${arg}」を必須にする`)
+  }
   for (const i of prev.implements) if (!implementsInterface(next, i)) breaking.push(`共通の型「${i}」をやめる`)
   if (prev.storage !== next.storage) breaking.push('記録の置き場所（storage）を変える')
   // Adding it only narrows what is made next (a version bump, like any change); dropping it or

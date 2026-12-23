@@ -1,3 +1,4 @@
+// これを外すと起きる事故：確かめた値と実際に送る中身がずれて、許していない書き込みが Google に届く（#1279）
 /**
  * The Google client (milestone 4 G3, `.claude/rules/google-connector.md`):
  * the ONE place in the server that talks to Google — the OAuth token,
@@ -32,6 +33,7 @@
  * (adapters/upstream-practice.ts); a client secret or token that is not a
  * practice value is never sent (`practice-real-secret`).
  */
+import type { SendFailureKind } from '../../shared/core/send-outcome'
 import { checkUpstreamPath } from '../../shared/core/upstream-path'
 import { GOOGLE_API_HOSTS, GOOGLE_AUTHORIZE_PATH, GOOGLE_SCOPE, calendarCallAllowed, docsCallAllowed, driveMetadataCallAllowed, gmailCallAllowed, googleCallFeature, googleCompanyFeatureOn, isPracticeGoogleSecret, type GoogleApi, type GoogleFeature } from '../../shared/core/google'
 import { isDriveId, isDrivePickerTokenScope } from '../../shared/core/google-drive'
@@ -40,7 +42,8 @@ import type { ConnectorGrantRow, ConnectorRepository } from '../ports/connectors
 import type { Clock } from '../ports/clock'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import { googleClientSealContext, grantSealContext, type BrokerVault } from './broker-vault'
-import { logError } from '../lib/error-log'
+import { formWithSecrets, isPracticeKeyOf, secretNotYetSealed, withSecretHeader, type OpenedSecret } from '../ports/opened-secret'
+import { logError, logId, logCode } from '../lib/error-log'
 import { readLimited } from '../lib/read-limited'
 
 const HEADERS_TIMEOUT_MS = 30_000
@@ -148,7 +151,7 @@ export type GoogleResult =
      * rate-limited / server-error: 429 (or a 403 usage limit, `GOOGLE_RATE_LIMIT_REASONS`) / 5xx after the retries a read gets;
      * unknown: a write whose answer was lost — it may have been applied (never re-send blindly).
      */
-    kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error' | 'unknown'
+    kind: SendFailureKind
     reason: GoogleStopReason | UpstreamFailure | 'answer-too-large' | 'refused' | 'rate-limited' | 'server-error'
     status?: number
     /** Google's short error code (`insufficientPermissions`, `notFound`, `PERMISSION_DENIED`), never its message. */
@@ -188,15 +191,15 @@ export type GoogleMediaResult =
   }
   | {
     ok: false
-    kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error'
+    kind: Exclude<SendFailureKind, 'unknown'>
     reason: GoogleStopReason | UpstreamFailure | 'refused' | 'rate-limited' | 'server-error'
     status?: number
     googleReason?: string
   }
 
 export interface GoogleTokens {
-  accessToken: string
-  refreshToken: string | null
+  accessToken: OpenedSecret
+  refreshToken: OpenedSecret | null
   scopes: string
   expiresInSeconds: number
 }
@@ -259,35 +262,32 @@ function googleReasonOf(json: unknown): string | undefined {
   return pick && /^[A-Za-z_]{1,60}$/.test(pick) ? pick : undefined
 }
 
-function form(values: Record<string, string>): Uint8Array {
-  return new TextEncoder().encode(new URLSearchParams(values).toString())
-}
 
 export function createGoogleClient(deps: GoogleClientDeps) {
   /** company|user|grantId → access token (memory only). */
-  const accessTokens = new Map<string, { token: string; expiresAtMs: number; scopes: string }>()
+  const accessTokens = new Map<string, { token: OpenedSecret; expiresAtMs: number; scopes: string }>()
   const cacheKey = (companyId: string, userId: string, grantId: string) => `${companyId}|${userId}|${grantId}`
 
   /** The company's client id and secret, or why not (practice: never a real secret). */
-  async function clientCredentials(companyId: string): Promise<{ clientId: string; secret: string } | { stop: GoogleStopReason }> {
+  async function clientCredentials(companyId: string): Promise<{ clientId: string; secret: OpenedSecret } | { stop: GoogleStopReason }> {
     if (!deps.brokerVault.status().enabled) return { stop: 'vault-off' }
     const handle = deps.companyData.forCompany(companyId).connectors
     const client = handle.client()
     const sealed = handle.clientSecret()
     if (!client || !sealed) return { stop: 'not-configured' }
     const secret = await deps.brokerVault.openConnector(googleClientSealContext(companyId), sealed)
-    if (deps.practiceGoogle && !isPracticeGoogleSecret(secret)) return { stop: 'practice-real-secret' }
+    if (deps.practiceGoogle && !isPracticeKeyOf('google', secret)) return { stop: 'practice-real-secret' }
     return { clientId: client.clientId, secret }
   }
 
   /** POST to Google's token / revoke endpoint (form body; never retried; nothing logged). */
-  async function postForm(path: '/token' | '/revoke', values: Record<string, string>): Promise<{ status: number; json: unknown } | { failure: UpstreamFailure | 'answer-too-large' }> {
-    const body = form(values)
+  async function postForm(path: '/token' | '/revoke', values: Record<string, string>, secrets: Record<string, OpenedSecret>): Promise<{ status: number; json: unknown } | { failure: UpstreamFailure | 'answer-too-large' }> {
+    // The client secret and the tokens go in the form body, each written down where it went.
+    const { body, secrets: placed } = formWithSecrets(values, secrets)
     const sent = await deps.upstream.send({
       host: GOOGLE_API_HOSTS.oauth, method: 'POST', path,
       headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(body.byteLength), accept: 'application/json', 'accept-encoding': 'identity' },
-      // The client secret is in the form body, checked for the practice copy by the caller (`clientFor`).
-      credentialHeaders: [],
+      secrets: placed,
       body: (async function* () { yield body })(),
       allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
     })
@@ -297,7 +297,8 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     return { status: sent.response.status, json: parseJson(bytes) ?? null }
   }
 
-  function tokensOf(json: unknown): GoogleTokens | null {
+  /** The token endpoint's answer, as text (the picker's token is handed to the member's app as it is). */
+  function answeredTokens(json: unknown): { accessToken: string; refreshToken: string | null; scopes: string; expiresInSeconds: number } | null {
     if (!json || typeof json !== 'object') return null
     const j = json as Record<string, unknown>
     if (typeof j.access_token !== 'string' || j.access_token === '') return null
@@ -307,6 +308,12 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       scopes: typeof j.scope === 'string' ? j.scope : '',
       expiresInSeconds: typeof j.expires_in === 'number' && j.expires_in > 0 ? j.expires_in : 3600,
     }
+  }
+
+  /** The token endpoint's answer, its tokens as credentials that go into requests only through ports/opened-secret.ts. */
+  function tokensOf(json: unknown): GoogleTokens | null {
+    const t = answeredTokens(json)
+    return t && { ...t, accessToken: secretNotYetSealed(t.accessToken), refreshToken: t.refreshToken === null ? null : secretNotYetSealed(t.refreshToken) }
   }
 
   /** The switches that apply to every member call, in order; null when all are on. */
@@ -348,7 +355,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
   }
 
   /** A usable access token for the member's active grant (refreshing it when needed). */
-  async function accessTokenFor(companyId: string, userId: string, grant: ConnectorGrantRow): Promise<{ token: string } | { stop: GoogleStopReason } | { failure: UpstreamFailure | 'answer-too-large' }> {
+  async function accessTokenFor(companyId: string, userId: string, grant: ConnectorGrantRow): Promise<{ token: OpenedSecret } | { stop: GoogleStopReason } | { failure: UpstreamFailure | 'answer-too-large' }> {
     const key = cacheKey(companyId, userId, grant.grantId)
     const cached = accessTokens.get(key)
     if (cached && cached.expiresAtMs > deps.clock.nowMs()) return { token: cached.token }
@@ -359,10 +366,8 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     const creds = await clientCredentials(companyId)
     if ('stop' in creds) return creds
     const refreshToken = await deps.brokerVault.openConnector(grantSealContext('google', companyId, stored.grantId), stored.sealed)
-    if (deps.practiceGoogle && !isPracticeGoogleSecret(refreshToken)) return { stop: 'practice-real-secret' }
-    const answer = await postForm('/token', {
-      grant_type: 'refresh_token', refresh_token: refreshToken, client_id: creds.clientId, client_secret: creds.secret,
-    })
+    if (deps.practiceGoogle && !isPracticeKeyOf('google', refreshToken)) return { stop: 'practice-real-secret' }
+    const answer = await postForm('/token', { grant_type: 'refresh_token', client_id: creds.clientId }, { refresh_token: refreshToken, client_secret: creds.secret })
     if ('failure' in answer) return answer
     if (answer.status === 400 || answer.status === 401) {
       const reason = googleReasonOf(answer.json)
@@ -399,9 +404,9 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     for (const k of [...accessTokens.keys()]) if (k.startsWith(prefix)) accessTokens.delete(k)
   }
 
-  async function revoke(token: string): Promise<boolean> {
-    if (deps.practiceGoogle && !isPracticeGoogleSecret(token)) return false
-    const answer = await postForm('/revoke', { token })
+  async function revoke(token: OpenedSecret): Promise<boolean> {
+    if (deps.practiceGoogle && !isPracticeKeyOf('google', token)) return false
+    const answer = await postForm('/revoke', {}, { token })
     return !('failure' in answer) && answer.status === 200
   }
 
@@ -442,10 +447,10 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       const creds = await clientCredentials(companyId)
       if ('stop' in creds) return { ok: false, reason: creds.stop }
       if (deps.practiceGoogle && !isPracticeGoogleSecret(code)) return { ok: false, reason: 'practice-real-secret' }
+      // The one-time code from the member's browser and ACB's own verifier go as they are (the code was checked above).
       const answer = await postForm('/token', {
-        grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirectUri,
-        client_id: creds.clientId, client_secret: creds.secret,
-      })
+        grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirectUri, client_id: creds.clientId,
+      }, { client_secret: creds.secret })
       if ('failure' in answer) return { ok: false, reason: answer.failure }
       if (answer.status < 200 || answer.status >= 300) return { ok: false, reason: googleReasonOf(answer.json) ?? `status-${answer.status}` }
       const tokens = tokensOf(answer.json)
@@ -453,11 +458,11 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     },
 
     /** Which account an access token belongs to (OpenID userinfo). */
-    async userInfo(accessToken: string): Promise<GoogleUserInfo | null> {
-      if (deps.practiceGoogle && !isPracticeGoogleSecret(accessToken)) return null
+    async userInfo(accessToken: OpenedSecret): Promise<GoogleUserInfo | null> {
+      if (deps.practiceGoogle && !isPracticeKeyOf('google', accessToken)) return null
+      const { headers, secrets } = withSecretHeader({ accept: 'application/json', 'accept-encoding': 'identity' }, 'authorization', accessToken, 'Bearer {key}')
       const sent = await deps.upstream.send({
-        host: GOOGLE_API_HOSTS.userinfo, method: 'GET', path: '/oauth2/v3/userinfo',
-        headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json', 'accept-encoding': 'identity' }, credentialHeaders: ['authorization'],
+        host: GOOGLE_API_HOSTS.userinfo, method: 'GET', path: '/oauth2/v3/userinfo', headers, secrets,
         body: null, allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
       })
       if (!sent.ok || sent.response.status !== 200) return null
@@ -497,17 +502,18 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       const creds = await clientCredentials(companyId)
       if ('stop' in creds) return { ok: false, reason: creds.stop }
       const refreshToken = await deps.brokerVault.openConnector(grantSealContext('google', companyId, stored.grantId), stored.sealed)
-      if (deps.practiceGoogle && !isPracticeGoogleSecret(refreshToken)) return { ok: false, reason: 'practice-real-secret' }
+      if (deps.practiceGoogle && !isPracticeKeyOf('google', refreshToken)) return { ok: false, reason: 'practice-real-secret' }
       const answer = await postForm('/token', {
-        grant_type: 'refresh_token', refresh_token: refreshToken, client_id: creds.clientId, client_secret: creds.secret, scope: GOOGLE_SCOPE.driveFile,
-      })
+        grant_type: 'refresh_token', client_id: creds.clientId, scope: GOOGLE_SCOPE.driveFile,
+      }, { refresh_token: refreshToken, client_secret: creds.secret })
       const host = GOOGLE_API_HOSTS.oauth
       if ('failure' in answer) {
         deps.record(companyId, userId, { operation: 'drive.picker.token', api: 'oauth', host, status: null, ok: false })
         return { ok: false, reason: answer.failure }
       }
       connectors.touchGrant('google', userId, deps.clock.now())
-      const tokens = answer.status >= 200 && answer.status < 300 ? tokensOf(answer.json) : null
+      // Handed to the member's app as text (the Picker in the app sends it to Google itself), never put into a request here.
+      const tokens = answer.status >= 200 && answer.status < 300 ? answeredTokens(answer.json) : null
       const narrow = tokens !== null && isDrivePickerTokenScope(tokens.scopes)
       deps.record(companyId, userId, { operation: 'drive.picker.token', api: 'oauth', host, status: answer.status, ok: narrow })
       if (!tokens) return { ok: false, reason: answer.status === 400 || answer.status === 401 ? 'token-refused' : 'token-unavailable' }
@@ -577,7 +583,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
 
         const sent = await deps.upstream.send({
           host, method: 'GET', path,
-          headers: { authorization: `Bearer ${token.token}`, accept: '*/*', 'accept-encoding': 'identity', range: `bytes=${req.start}-${req.end}` }, credentialHeaders: ['authorization'],
+          ...withSecretHeader({ accept: '*/*', 'accept-encoding': 'identity', range: `bytes=${req.start}-${req.end}` }, 'authorization', token.token, 'Bearer {key}'),
           body: null, allowPrivateHosts: [], signal: controller.signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
         })
         connectors.touchGrant('google', userId, deps.clock.now())
@@ -614,7 +620,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
           continue
         }
         const googleReason = googleReasonOf(parseJson(bytes))
-        logError('google', 'call refused', undefined, { companyId, operation: req.operation, status, reason: googleReason ?? 'none' })
+        logError('google', 'call refused', undefined, { companyId: logId(companyId), operation: logCode(req.operation), status, reason: logCode(googleReason ?? 'none') })
         const why = googleReason ? { googleReason } : {}
         if (isRateLimited(status, googleReason)) return { ok: false, kind: 'rate-limited', reason: 'rate-limited', status, ...why }
         if (status >= 500) return { ok: false, kind: 'server-error', reason: 'server-error', status, ...why }
@@ -668,13 +674,18 @@ export function createGoogleClient(deps: GoogleClientDeps) {
         if ('failure' in token) return { ok: false, kind: 'not-sent', reason: token.failure }
 
         if (req.beforeSend && !req.beforeSend()) return notSent('call-not-allowed')
-        const headers: Record<string, string> = { authorization: `Bearer ${token.token}`, accept: 'application/json', 'accept-encoding': 'identity' }
-        if (body) { headers['content-type'] = contentType; headers['content-length'] = String(body.byteLength) }
+        const plain: Record<string, string> = { accept: 'application/json', 'accept-encoding': 'identity' }
+        if (body) { plain['content-type'] = contentType; plain['content-length'] = String(body.byteLength) }
+        const { headers, secrets } = withSecretHeader(plain, 'authorization', token.token, 'Bearer {key}')
         const sent = await deps.upstream.send({
-          host, method: req.method, path, headers, credentialHeaders: ['authorization'],
+          host, method: req.method, path, headers, secrets,
           body: body ? (async function* () { yield body })() : null,
           allowPrivateHosts: [], signal: req.signal ?? new AbortController().signal, headersTimeoutMs: HEADERS_TIMEOUT_MS,
+          // The caller's last check once more after the host was resolved (no await between it and the request).
+          ...(req.beforeSend ? { beforeRequest: () => (req.beforeSend!() ? null : 'call-not-allowed') } : {}),
         })
+        // Refused by that check: nothing left ACB, the same answer as the check before (not recorded, not touched).
+        if (!sent.ok && sent.reason === 'stopped') return notSent('call-not-allowed')
         connectors.touchGrant('google', userId, deps.clock.now())
         let failure: GoogleResult
         let retryAfterMs: number | null = null
@@ -705,7 +716,7 @@ export function createGoogleClient(deps: GoogleClientDeps) {
           const googleReason = googleReasonOf(json)
           // Google's short code is the only way to see in production why a call was refused: the action
           // log keeps the operation and status, the message is never kept (it can quote a file's name).
-          logError('google', 'call refused', undefined, { companyId, operation: req.operation, status, reason: googleReason ?? 'none' })
+          logError('google', 'call refused', undefined, { companyId: logId(companyId), operation: logCode(req.operation), status, reason: logCode(googleReason ?? 'none') })
           if (isRateLimited(status, googleReason)) {
             failure = { ok: false, kind: 'rate-limited', reason: 'rate-limited', status, ...(googleReason ? { googleReason } : {}) }
             const ra = Number(sent.response.headers.find(([n]) => n === 'retry-after')?.[1])

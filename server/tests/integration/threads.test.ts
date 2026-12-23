@@ -26,6 +26,7 @@ import { createFakeGoogle, type FakeGoogle } from '../fakes/google/fake-google'
 import { GOOGLE_SEED } from '../fakes/google/seed'
 import { createFakeSlack, defaultSlackSeed, type FakeSlack } from '../fakes/slack/fake-slack'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { insertRun } from '../helpers/run-move'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -382,7 +383,7 @@ describe('the member\'s AI reads the thread with its record token (B4 / B5)', ()
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const runOf = (id: string, step: string, recordId: string) => {
       const at = new Date().toISOString()
-      sqliteCompanyData(db).forCompany(CO).aiRuns.insert({
+      insertRun(sqliteCompanyData(db).forCompany(CO).aiRuns, {
         id, subject: { kind: 'record', id: recordId }, step, userId: 'th-sato', state: 'running', generation: 1, deviceId: 'device-th-0001', conversationId: `conv-${id}`,
         claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null, retryAt: null, attempts: 0,
         pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
@@ -505,7 +506,7 @@ describe('a Slack reply into the thread', () => {
   })
 
   for (const [n, after] of [[1, '500'], [2, 'dropped'], [3, 'garbled']] as const) {
-    it(`Slack took the reply but its answer was lost (${after}): 「届いたか分かりません」, posted once — never posted again — and the person settles it`, async () => {
+    it(`Slack が受け取った後に答えが消えても、二度と送らない（#1279）— Slack took the reply but its answer was lost (${after}): 「届いたか分かりません」, posted once — never posted again — and the person settles it`, async () => {
       const root = `179340090${n}.000100`
       expect(services.inbox.receive(CO, 'th-sato', {
         channel: 'chat', messageId: `${SLACK_CHANNEL}:${root}`, references: [], threadRef: `slack:${SLACK_CHANNEL}:${root}`, sourceRef: `slack:${SLACK_CHANNEL}:${root}`,
@@ -815,5 +816,124 @@ describe('a meeting time the AI chose for a reply goes with the draft to the cal
       expect(r.ok === false && r.body.code, JSON.stringify(bad)).toBe('MAIL_INVALID')
     }
     expect((db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'outbound_message'").get(CO) as Json).n).toBe(before)
+  })
+})
+
+/**
+ * 「返事の下調べ」 and the draft (owner decision 2026-12-18): the server checks every AI draft against the records about
+ * what it answers, on every way one is made or changed (each path below — a mail reply, a Slack reply, a new version of
+ * either), keeps what the AI looked up with the version, and shows it only to its author. A person's draft is theirs.
+ */
+describe('返事の下書きは調べてから書く（サーバーの確かめ）', () => {
+  const sato = { companyId: CO, userId: 'th-sato', role: 'member' as const }
+  const aiActor = { kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-basis' }
+  /** Internal: what the member's own やること about the message says (never to be pasted into the reply). */
+  const INTERNAL = '値引きは二割までなら社長の了承なしで出せると営業部で決めている'
+  let task: string
+  let chatTask: string
+  const drafts = () => (db.prepare("SELECT COUNT(*) AS n FROM records WHERE company_id = ? AND type = 'outbound_message'").get(CO) as Json).n
+  async function threadRef(interactionId: string): Promise<string> {
+    const rec = await person('th-sato', 'POST', '/outbound-recipients', { interactionId })
+    return rec.body.data.recipients.find((r: Json) => r.source === 'thread' && r.email === CLIENT).ref
+  }
+  const madeTask = (interactionId: string) => {
+    const made = services.recordEngine.create(sato, { kind: 'human' }, { type: 'task', title: INTERNAL, personal: true, links: { interaction: [interactionId] } })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    return (made as { ok: true; value: { record: { id: string } } }).value.record.id
+  }
+  beforeAll(async () => {
+    await allowGoogle('th-sato', ['mail', 'inbox', 'minutes'])
+    task = madeTask(mailInteraction)
+    chatTask = madeTask(chatInteraction)
+  })
+
+  it('社内の記録の文がそのまま入った下書きは断る（メールの返事・Slack の返事・直した版、どの道でも） — refused on every path, nothing written', async () => {
+    const copied = `ご連絡ありがとうございます。${INTERNAL.slice(0, 20)}ので、ご安心ください。`
+    const before = drafts()
+    const mail = await services.outboundMail.create(sato, aiActor, { interactionId: mailInteraction, toRefs: [await threadRef(mailInteraction)], subject: 'Re: 見積について', body: copied })
+    expect(mail.ok === false && mail.body.code, JSON.stringify(mail)).toBe('DRAFT_COPIES_RECORD')
+    expect(mail.ok === false && String(mail.body.error)).toContain('言い換える')
+    const slack = await services.outboundMail.create(sato, aiActor, { interactionId: chatInteraction, body: copied })
+    expect(slack.ok === false && slack.body.code).toBe('DRAFT_COPIES_RECORD')
+    // A record's id in the words is refused too (meaningless outside, and the company's own).
+    const named = await services.outboundMail.create(sato, aiActor, { interactionId: chatInteraction, body: `${chatTask} の件、確認します。` })
+    expect(named.ok === false && named.body.code).toBe('DRAFT_COPIES_RECORD')
+    expect(drafts()).toBe(before)
+    // The same words said in its own way go.
+    const fine = await services.outboundMail.create(sato, aiActor, { interactionId: mailInteraction, toRefs: [await threadRef(mailInteraction)], subject: 'Re: 見積について', body: 'お見積りの件、社内で確認のうえ改めてご連絡します。' })
+    expect(fine.ok, JSON.stringify(fine)).toBe(true)
+    const chat = await services.outboundMail.create(sato, aiActor, { interactionId: chatInteraction, body: '確認して返します。' })
+    expect(chat.ok, JSON.stringify(chat)).toBe(true)
+    // A new version by the AI is checked again (mail and Slack), and refused with the draft unchanged.
+    for (const d of [fine, chat]) {
+      if (!d.ok) continue
+      const again = await services.outboundMail.update(sato, aiActor, d.value.draft.id, { expectedVersion: d.value.draft.version, body: copied })
+      expect(again.ok === false && again.body.code).toBe('DRAFT_COPIES_RECORD')
+      expect((await person('th-sato', 'GET', `/outbound/${d.value.draft.id}`)).body.data.draft.version).toBe(d.value.draft.version)
+    }
+  })
+
+  it('返事のお願い・やることから調べたものも、連絡への下書きの確かめに入る — what the turn looked up from its own record counts too', async () => {
+    // The やること made from the message is filed under a project the message itself does not name.
+    const project = services.recordEngine.create(sato, { kind: 'human' }, { type: 'project', title: '社内だけの値引き交渉プロジェクト（上限二割）', personal: true })
+    expect(project.ok, JSON.stringify(project)).toBe(true)
+    const projectId = (project as { ok: true; value: { record: { id: string } } }).value.record.id
+    const linked = services.recordEngine.create(sato, { kind: 'human' }, { type: 'task', title: '先方へ回答する', personal: true, links: { interaction: [mailInteraction], bundle: [projectId] } })
+    expect(linked.ok, JSON.stringify(linked)).toBe(true)
+    const r = await services.outboundMail.create(sato, aiActor, { interactionId: mailInteraction, toRefs: [await threadRef(mailInteraction)], subject: 'Re: 見積について', body: '社内だけの値引き交渉プロジェクトの件で' })
+    expect(r.ok === false && r.body.code, JSON.stringify(r)).toBe('DRAFT_COPIES_RECORD')
+  })
+
+  it('本人が自分で書いた下書きは確かめない（本人の言葉） — a person\'s own draft is theirs', async () => {
+    const own = await person('th-sato', 'POST', '/outbound', { interactionId: chatInteraction, body: `社内メモ：${INTERNAL}` })
+    expect(own.status, own.text).toBe(201)
+    // No basis is shown for a draft nobody's AI wrote.
+    expect(own.body.data.draft.basis).toBeUndefined()
+  })
+
+  it('調べたことは下書きと一緒に残り、本人にだけ見える（読めるものだけ・本文には入らない） — the basis is kept and shown to its author only', async () => {
+    const made = await services.outboundMail.create(sato, aiActor, {
+      interactionId: mailInteraction, toRefs: [await threadRef(mailInteraction)], subject: 'Re: 見積について', body: 'お見積りは来週お送りします。',
+      basis: { sources: [task, 'task-notlookedup01'], unconfirmed: ['送る日（社内でまだ決まっていない）'], leftOut: ['値引きの上限（社内の決まり）'] },
+    })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    if (!made.ok) return
+    const d = made.value.draft as Json
+    // Only a source the look-up answered for her (a made-up id is dropped).
+    expect(d.basis).toEqual({ lookedUp: true, sources: [{ id: task, kind: 'task', title: INTERNAL }], unconfirmed: ['送る日（社内でまだ決まっていない）'], leftOut: ['値引きの上限（社内の決まり）'] })
+    // The body is what the AI wrote: nothing of the basis is in what would be sent.
+    expect(d.body).toBe('お見積りは来週お送りします。')
+    const row = db.prepare('SELECT basis_json FROM outbound_mail_versions WHERE company_id = ? AND message_id = ?').get(CO, d.id) as Json
+    expect(JSON.parse(row.basis_json).sources).toEqual([{ id: task, kind: 'task' }])
+    // A version that gives none keeps the one before (her AI's, and her own edit too).
+    const byAi = await services.outboundMail.update(sato, aiActor, d.id, { expectedVersion: d.version, body: 'お見積りは来週お送りいたします。' })
+    expect(byAi.ok && (byAi.value.draft as Json).basis.sources.map((s: Json) => s.id), JSON.stringify(byAi)).toEqual([task])
+    const edited = await person('th-sato', 'PUT', `/outbound/${d.id}`, { expectedVersion: d.version + 1, body: 'お見積りは来週中にお送りします。' })
+    expect(edited.status, edited.text).toBe(200)
+    expect(edited.body.data.draft.basis.sources.map((s: Json) => s.id)).toEqual([task])
+    // A source she can no longer read: left out, and the AI's own lines with it (they may tell of it).
+    db.prepare('UPDATE records SET removed_at = ? WHERE company_id = ? AND id = ?').run(new Date().toISOString(), CO, task)
+    expect((await person('th-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.basis).toEqual({ lookedUp: true, sources: [], unconfirmed: [], leftOut: [] })
+    db.prepare('UPDATE records SET removed_at = NULL WHERE company_id = ? AND id = ?').run(CO, task)
+    // Retention takes it with the body, and nothing is shown once the body is gone.
+    ;(await import('../../src/adapters/sqlite/company-data')).sqliteCompanyData(db).forCompany(CO).outbound.markBodyDeleted(d.id, new Date().toISOString())
+    expect((db.prepare('SELECT COUNT(*) AS n FROM outbound_mail_versions WHERE company_id = ? AND message_id = ? AND basis_json IS NOT NULL').get(CO, d.id) as Json).n).toBe(0)
+    // Also when a column was left behind (an older build cleaned the body without knowing it).
+    db.prepare('UPDATE outbound_mail_versions SET basis_json = ? WHERE company_id = ? AND message_id = ?').run(JSON.stringify({ sources: [], unconfirmed: ['のこり'], leftOut: [] }), CO, d.id)
+    expect((await person('th-sato', 'GET', `/outbound/${d.id}`)).body.data.draft.basis).toBeUndefined()
+  })
+
+  it('記録を調べずに書いた AI の下書きは、カードでそう分かる — an AI draft without a look-up says so', async () => {
+    const made = await services.outboundMail.create(sato, aiActor, { interactionId: chatInteraction, body: '承知しました。' })
+    expect(made.ok && made.value.draft.basis).toEqual({ lookedUp: false, sources: [], unconfirmed: [], leftOut: [] })
+  })
+
+  it('basis の形がおかしいときは断る（何も作らない） — a malformed basis is refused', async () => {
+    const before = drafts()
+    for (const basis of [{ sources: ['../x'] }, { unconfirmed: ['a\nb'] }, { other: 1 }, 'x']) {
+      const r = await services.outboundMail.create(sato, aiActor, { interactionId: chatInteraction, body: 'はい。', basis })
+      expect(r.ok === false && r.body.code, JSON.stringify(basis)).toBe('MAIL_INVALID')
+    }
+    expect(drafts()).toBe(before)
   })
 })

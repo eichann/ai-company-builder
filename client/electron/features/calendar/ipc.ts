@@ -9,12 +9,13 @@
 
 import { CALENDAR_OFFLINE_TEXT, calendarErrorText, isCalendarToday, isCalendarUpcoming, type CalendarTodayOptions, type CalendarTodayResult, type CalendarUpcomingResult } from '../../../shared/calendar'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { safeLog, type SafeLog } from '../../app-log'
 
 export interface CalendarDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /** `today`: the read shared between the task list and 「確かめること」 (main.ts, `services/calendar-today-reads.ts`). */
@@ -25,7 +26,7 @@ const invalid = { success: false, offline: false, error: '入力が正しくあ�
 
 export function createCalendarApi(deps: CalendarDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   return {
     async today(companyId: string): Promise<CalendarTodayResult> {
       const base = deps.baseUrl()
@@ -43,7 +44,7 @@ export function createCalendarApi(deps: CalendarDeps) {
       }
       const data = (json as { data?: unknown } | null)?.data
       if (res.ok && isCalendarToday(data)) return { success: true, data }
-      log.warn(`[calendar] GET today: answered ${res.status}`)
+      log.warn('[calendar] GET today: answered', { status: res.status })
       return { success: false, offline: false, error: calendarErrorText(res.status) }
     },
     /**
@@ -67,7 +68,7 @@ export function createCalendarApi(deps: CalendarDeps) {
       }
       const data = (json as { data?: unknown } | null)?.data
       if (res.ok && isCalendarUpcoming(data)) return { success: true, data }
-      log.warn(`[calendar] GET upcoming: answered ${res.status}`)
+      log.warn('[calendar] GET upcoming: answered', { status: res.status })
       return { success: false, offline: false, status: res.status }
     },
   }

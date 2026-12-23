@@ -12,6 +12,7 @@ import {
   localTagSuggestions, parseTagSuggestions, TAG_SUGGEST_SYSTEM, tagSuggestInput, tagSuggestMessage,
   type TagSuggestions,
 } from '../../../shared/tag-suggest'
+import { safeLog, logErrorName, type SafeLog } from '../../app-log'
 
 /** The one text call: the relay's base URL (`…/api/broker/anthropic`) and the token stand in for the key. */
 export interface TagSuggestCall {
@@ -30,7 +31,7 @@ export interface TagSuggestDeps {
   aiAllowed?: () => boolean
   generate?: (call: TagSuggestCall) => Promise<string>
   timeoutMs?: number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /** The broker token's name for this job (one token per company, reused while it lasts). */
@@ -50,7 +51,7 @@ async function generateWithAiSdk(call: TagSuggestCall): Promise<string> {
 
 export function createTagSuggester(deps: TagSuggestDeps) {
   const generate = deps.generate ?? generateWithAiSdk
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   return {
     async suggest(companyId: string, title: unknown, tags: unknown): Promise<TagSuggestions> {
       const input = tagSuggestInput(title, tags)
@@ -72,7 +73,7 @@ export function createTagSuggester(deps: TagSuggestDeps) {
         return { source: 'ai', tags: parseTagSuggestions(text, input.tags) }
       } catch (error) {
         // Never the title, the tags or the token: only that it fell back.
-        log.warn(`[tasks] tag suggestion: ${controller.signal.aborted ? 'no answer in time' : (error as Error)?.name ?? 'failed'}; the app's own matching instead`)
+        log.warn(controller.signal.aborted ? '[tasks] tag suggestion: no answer in time; the app\'s own matching instead' : '[tasks] tag suggestion failed; the app\'s own matching instead', { error: logErrorName(error) })
         return local
       } finally {
         clearTimeout(timer)

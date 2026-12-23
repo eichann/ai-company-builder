@@ -13,3 +13,32 @@ export function migrateRecordLedgerVia(conn: Database.Database): void {
   const cols = new Set((conn.prepare('PRAGMA table_info(record_ledger)').all() as Array<{ name: string }>).map(c => c.name))
   if (!cols.has('via')) conn.exec('ALTER TABLE record_ledger ADD COLUMN via TEXT')
 }
+
+/**
+ * A 業務の関数's confirmed answer (ports/compute.ts `ComputeConfirmation`): the answer the screen showed and the
+ * server computed again, kept with what it was confirmed for — the record an action changed or a create made, or
+ * the approval request — written in that write's own transaction (ports/transactions.ts `HeldInWrite`), never apart
+ * from it. Separate from fixed_payloads (an approved content unchanged since approval is another promise). Append-only (nothing updates or deletes a row but the company's removal). The answer is data
+ * like the record's own and is never logged.
+ */
+export const computeConfirmationSchema = `
+    CREATE TABLE IF NOT EXISTS compute_confirmations (
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      plugin_id TEXT NOT NULL,
+      plugin_version TEXT NOT NULL,
+      name TEXT NOT NULL,
+      -- The values it was computed on, as canonical JSON.
+      input TEXT NOT NULL,
+      -- The answer as canonical JSON (at most 64 KB: shared/core/plugin-compute-declaration.ts COMPUTE_LIMITS).
+      answer TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      op TEXT NOT NULL CHECK (op IN ('act', 'create', 'approval')),
+      -- The record changed or made, or the approval request.
+      target TEXT NOT NULL,
+      -- The record's version the write made (NULL: an approval request).
+      target_version INTEGER,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_compute_confirmations_target ON compute_confirmations(company_id, target);
+`

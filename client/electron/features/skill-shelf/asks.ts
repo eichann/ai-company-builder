@@ -24,6 +24,7 @@ import type { PathGuard } from '../ports'
 import { sha256Hex } from './client'
 import { moveToBackup, readSkillFolder, readSkillFolderBound } from './store'
 import { HARD_LINK_MESSAGE, MOVED_MESSAGE } from '../../verified-files'
+import { logError, logWarn } from '../../app-log'
 
 export interface SkillAskIpcDeps {
   paths: PathGuard
@@ -118,7 +119,7 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
       const unshown = files ? skillShareShowProblem(files) : null
       return { success: true, mayShare, place: at.place, name: at.name, ask, changedSince, askRefusal: unshown ? skillShareShowText(unshown) : null }
     } catch (error) {
-      console.error('Skill ask state error:', error instanceof Error ? error.message : 'unknown')
+      logError('skill-shelf', 'skill ask state failed', error)
       return { success: false, error: SKILL_ASK_UNREADABLE }
     }
   })
@@ -139,7 +140,7 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
       if (!r) return { success: false, error: SKILL_ASK_OFFLINE }
       return r.status >= 200 && r.status < 300 ? { success: true } : { success: false, error: refusalText(r) }
     } catch (error) {
-      console.error('Skill ask error:', error instanceof Error ? error.message : 'unknown')
+      logError('skill-shelf', 'skill ask failed', error)
       return { success: false, error: SKILL_ASK_UNREADABLE }
     }
   })
@@ -217,11 +218,11 @@ export function registerSkillAskIpc(ipc: IpcRegistrar, deps: SkillAskIpcDeps): v
         takeBack(root, rel, kept, deps.now?.() ?? new Date())
         return { success: false, error: refusalText(done), approved, code: codeOf(done) }
       }
-      if (!done || done.status !== 200) console.warn('Skill place: the placement was not recorded on the server')
+      if (!done || done.status !== 200) logWarn('skill-shelf', 'the placement was not recorded on the server', { status: done?.status ?? null })
       if (fs.existsSync(path.join(root, '.git'))) deps.makeShared(root, `${rel}/`)
       return { success: true }
     } catch (error) {
-      console.error('Skill place error:', error instanceof Error ? error.message : 'unknown')
+      logError('skill-shelf', 'skill place failed', error)
       return { success: false, error: SKILL_PLACE_FAILED, approved }
     }
   })

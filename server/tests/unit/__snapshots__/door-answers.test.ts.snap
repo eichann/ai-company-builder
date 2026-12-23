@@ -1,0 +1,1994 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > a work through the bridge 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "UNKNOWN_OP",
+      "error": "unknown op",
+    },
+    "kind": "bad-request",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > act 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "entry": {
+          "changes": [
+            {
+              "after": "b",
+              "before": "a",
+              "field": "stage",
+            },
+            {
+              "after": "task-000001",
+              "before": "",
+              "field": "links.task",
+            },
+            {
+              "after": "open",
+              "before": "open",
+              "field": "state",
+            },
+          ],
+        },
+        "record": {
+          "fields": {
+            "amount": 300,
+            "owner": "u-me",
+            "score": 2,
+            "stage": "a",
+          },
+          "id": "deal-000001",
+          "path": null,
+          "state": "open",
+          "summary": "",
+          "title": "deal deal-000001",
+          "type": "deal",
+          "typeVersion": 1,
+          "updatedAt": "2026-12-20T00:00:00.000Z",
+          "version": 1,
+        },
+      },
+    },
+  },
+  "wrote": [
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"go","body":{"expectedVersion":1,"args":{"x":1}}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > act not via plugin 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"nope","body":{"expectedVersion":1}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > act on a record of another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > act with the engine's own refusal 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "VERSION_CONFLICT",
+      "error": "先に変わりました",
+    },
+    "kind": "conflict",
+    "ok": false,
+  },
+  "wrote": [
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"conflict","body":{"expectedVersion":1}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > act, the grant taken away meanwhile 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"go","body":{"expectedVersion":1}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > act, the member removed meanwhile 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"go","body":{"expectedVersion":1}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > act, the package off the shelf meanwhile 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [
+    "act {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"id":"deal-000001","action":"go","body":{"expectedVersion":1}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > an unknown op 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "UNKNOWN_OP",
+      "error": "unknown op",
+    },
+    "kind": "bad-request",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > approval request 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 202,
+      "value": {
+        "approval": {
+          "id": "ap1",
+        },
+        "existing": false,
+        "outcome": "approval-requested",
+      },
+    },
+  },
+  "wrote": [
+    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"pluginId":"p","target":"deal-000001","operation":"svc_update","body":{"a":1}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > approval request for a gone operation 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [
+    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"pluginId":"p","target":null,"operation":"svc_gone","body":{}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > approval request not via plugin 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > approval request on the old version (whole card) 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 202,
+      "value": {
+        "approval": {
+          "card": "as seen now",
+          "id": "ap1",
+        },
+        "existing": false,
+        "outcome": "approval-requested",
+      },
+    },
+  },
+  "wrote": [
+    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"0.9.0"}},"pluginId":"p","target":"deal-000001","operation":"svc_update","body":{}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > approval request, the member removed meanwhile 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [
+    "requestApproval {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"pluginId":"p","target":null,"operation":"svc_update","body":{}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > approvals of a missing record 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > approvals of a record of another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > approvals of a record, every field 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "approvals": [
+          {
+            "askedAt": "2026-12-20T02:00:00.000Z",
+            "at": "2026-12-20T03:00:00.000Z",
+            "byName": "name of u-other",
+            "id": "ap2",
+            "input": {
+              "fields": {
+                "secret": "t",
+                "stage": "b",
+              },
+            },
+            "note": "確かめました",
+            "operation": "svc_update",
+            "state": "approved",
+            "waitingFor": [],
+          },
+          {
+            "askedAt": "2026-12-20T01:00:00.000Z",
+            "id": "ap1",
+            "input": {
+              "fields": {
+                "amount": 900,
+              },
+            },
+            "operation": "svc_update",
+            "state": "pending",
+            "waitingFor": [
+              "name of u-other",
+            ],
+          },
+        ],
+        "approvers": {
+          "helper": [],
+          "lead": [
+            "name of u-me",
+            "name of u-other",
+          ],
+        },
+      },
+    },
+  },
+  "wrote": [
+    "approvalsOn {"as":"u-me","pluginId":"p","operations":["svc_update","svc_gone","svc_delete"],"recordId":"deal-000001"}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > approvals of a record, hands written (no values, no words) 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "approvals": [
+          {
+            "askedAt": "2026-12-20T02:00:00.000Z",
+            "at": "2026-12-20T03:00:00.000Z",
+            "byName": "name of u-other",
+            "id": "ap2",
+            "input": null,
+            "operation": "svc_update",
+            "state": "approved",
+            "waitingFor": [],
+          },
+          {
+            "askedAt": "2026-12-20T01:00:00.000Z",
+            "id": "ap1",
+            "input": null,
+            "operation": "svc_update",
+            "state": "pending",
+            "waitingFor": [
+              "name of u-other",
+            ],
+          },
+        ],
+        "approvers": {
+          "helper": [],
+          "lead": [
+            "name of u-me",
+            "name of u-other",
+          ],
+        },
+      },
+    },
+  },
+  "wrote": [
+    "approvalsOn {"as":"u-me","pluginId":"p","operations":["svc_update","svc_gone","svc_delete"],"recordId":"deal-000001"}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes of a type not handed 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes on a bridge-1 screen 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes since a cursor 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "changed": [
+          {
+            "id": "deal-000001",
+            "type": "deal",
+            "version": 1,
+          },
+          {
+            "id": "deal-000002",
+            "type": "deal",
+            "version": 1,
+          },
+        ],
+        "cursor": "7@co/p/u-me/deal",
+        "more": false,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes with a cursor given for another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes with a cursor given to another person 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes with a cursor not given by the server 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes with a cursor not sealed 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes, first call (only where to start) 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "changed": [],
+        "cursor": "7@co/p/u-me/deal",
+        "more": false,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > changes, more left 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "changed": [
+          {
+            "id": "deal-000001",
+            "type": "deal",
+            "version": 1,
+          },
+          {
+            "id": "deal-000002",
+            "type": "deal",
+            "version": 1,
+          },
+        ],
+        "cursor": "7@co/p/u-me/deal",
+        "more": true,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > correct of a missing record 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > correct on a bridge-3 screen 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > correct, a field not handed (nothing asked) 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > correct, a field that needs approval 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "APPROVAL_REQUIRED",
+      "error": "承認が要ります",
+      "fields": [
+        "amount",
+      ],
+    },
+    "kind": "conflict",
+    "ok": false,
+  },
+  "wrote": [
+    "runUpdate {"actor":{"kind":"human","via":{"plugin":"p","version":"1.1.0"}},"pluginId":"p","recordId":"deal-000001","operation":"svc_update","body":{"expectedVersion":7,"fields":{"amount":1}}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > correct, a handed field 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "operation": {
+          "id": "op-00000001",
+          "state": "applied",
+          "undoable": true,
+        },
+        "record": {
+          "id": "deal-000001",
+          "version": 8,
+        },
+      },
+    },
+  },
+  "wrote": [
+    "runUpdate {"actor":{"kind":"human","via":{"plugin":"p","version":"1.1.0"}},"pluginId":"p","recordId":"deal-000001","operation":"svc_update","body":{"expectedVersion":7,"fields":{"stage":"b"}}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > correct, every field (no hands) 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "operation": {
+          "id": "op-00000001",
+          "state": "applied",
+          "undoable": true,
+        },
+        "record": {
+          "id": "deal-000001",
+          "version": 8,
+        },
+      },
+    },
+  },
+  "wrote": [
+    "runUpdate {"actor":{"kind":"human","via":{"plugin":"p","version":"1.2.0"}},"pluginId":"p","recordId":"deal-000001","operation":"svc_update","body":{"expectedVersion":7,"fields":{"secret":"t"}}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > correct, removed meanwhile 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [
+    "runUpdate {"actor":{"kind":"human","via":{"plugin":"p","version":"1.1.0"}},"pluginId":"p","recordId":"deal-000001","operation":"svc_update","body":{"expectedVersion":7,"fields":{"stage":"b"}}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > correct, the grant taken away meanwhile 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [
+    "runUpdate {"actor":{"kind":"human","via":{"plugin":"p","version":"1.1.0"}},"pluginId":"p","recordId":"deal-000001","operation":"svc_update","body":{"expectedVersion":7,"fields":{"stage":"b"}}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > correct, the package off the shelf meanwhile 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [
+    "runUpdate {"actor":{"kind":"human","via":{"plugin":"p","version":"1.1.0"}},"pluginId":"p","recordId":"deal-000001","operation":"svc_update","body":{"expectedVersion":7,"fields":{"stage":"b"}}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > count by a field not handed 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > count by a handed field 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "groups": [
+          {
+            "count": 1,
+            "value": "a",
+          },
+          {
+            "count": 1,
+            "value": "b",
+          },
+        ],
+        "total": 2,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > count on a bridge-1 screen 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > create as declared 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "record": {
+          "fields": {
+            "stage": "a",
+          },
+          "id": "deal-68ec1cab85c695b68f017689",
+          "path": null,
+          "state": "open",
+          "summary": "",
+          "title": "新しい案件",
+          "type": "deal",
+          "typeVersion": 1,
+          "updatedAt": "2026-12-20T00:00:00.000Z",
+          "version": 1,
+        },
+      },
+    },
+  },
+  "wrote": [
+    "checkPlace {"type":"deal","title":"新しい案件","fields":{"stage":"a"},"links":{"task":["task-000001"]},"place":"company"}",
+    "create {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"body":{"type":"deal","title":"新しい案件","fields":{"stage":"a"},"links":{"task":["task-000001"]},"place":"company"},"id":"deal-68ec1cab85c695b68f017689"}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > create under a parent of another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > create under a readable parent 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "record": {
+          "fields": {
+            "note": "n",
+          },
+          "id": "task-e3feed61959e79b64a042756",
+          "path": null,
+          "state": "open",
+          "summary": "",
+          "title": "子",
+          "type": "task",
+          "typeVersion": 1,
+          "updatedAt": "2026-12-20T00:00:00.000Z",
+          "version": 1,
+        },
+      },
+    },
+  },
+  "wrote": [
+    "checkPlace {"type":"task","title":"子","fields":{"note":"n"},"links":{"deal":"deal-000001"},"state":"open"}",
+    "create {"actor":{"kind":"human","via":{"plugin":"p","version":"1.0.0"}},"body":{"type":"task","title":"子","fields":{"note":"n"},"links":{"deal":"deal-000001"},"state":"open"},"id":"task-e3feed61959e79b64a042756"}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > create with a field not declared 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > create with a folder on a company place 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > create, the grant taken away meanwhile 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [
+    "checkPlace {"type":"deal","title":"x","fields":{},"links":{},"place":"company"}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > get a handed record 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "links": [
+          {
+            "direction": "out",
+            "name": "task",
+            "record": {
+              "fields": {
+                "note": "n1",
+              },
+              "id": "task-000001",
+              "path": null,
+              "state": "open",
+              "summary": "",
+              "title": "task task-000001",
+              "type": "task",
+              "typeVersion": 1,
+              "updatedAt": "2026-12-20T00:00:00.000Z",
+              "version": 1,
+            },
+          },
+        ],
+        "record": {
+          "fields": {
+            "amount": 300,
+            "owner": "u-me",
+            "score": 2,
+            "stage": "a",
+          },
+          "id": "deal-000001",
+          "path": null,
+          "state": "open",
+          "summary": "",
+          "title": "deal deal-000001",
+          "type": "deal",
+          "typeVersion": 1,
+          "updatedAt": "2026-12-20T00:00:00.000Z",
+          "version": 1,
+        },
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > get a missing record 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > get a record of another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > get on the old version 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "links": [],
+        "record": {
+          "fields": {
+            "amount": 300,
+            "owner": "u-me",
+            "score": 2,
+            "secret": "s1",
+            "stage": "a",
+          },
+          "id": "deal-000001",
+          "path": null,
+          "state": "open",
+          "summary": "",
+          "title": "deal deal-000001",
+          "type": "deal",
+          "typeVersion": 1,
+          "updatedAt": "2026-12-20T00:00:00.000Z",
+          "version": 1,
+        },
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > history of a handed record 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "entries": [
+          {
+            "at": "2026-12-27T00:00:00.000Z",
+            "by": "person",
+            "byName": "name of u-me",
+            "changes": [
+              {
+                "after": "a",
+                "before": null,
+                "field": "stage",
+              },
+            ],
+            "fields": [
+              "stage",
+            ],
+            "from": [
+              "deal-000002",
+            ],
+            "id": "op7",
+            "note": null,
+            "operation": "svc_update",
+            "targets": [
+              {
+                "label": "外の道具",
+                "place": "outside",
+                "result": "done",
+              },
+              {
+                "place": "acb",
+                "result": "done",
+              },
+            ],
+            "undoable": true,
+          },
+          {
+            "at": "2026-12-26T00:00:00.000Z",
+            "by": "person",
+            "byName": null,
+            "changes": [
+              {
+                "after": 3,
+                "before": 1,
+                "field": "score",
+              },
+            ],
+            "fields": [
+              "score",
+            ],
+            "from": [],
+            "id": "op6",
+            "note": null,
+            "operation": "svc_update",
+            "targets": [
+              {
+                "label": "外の道具",
+                "place": "outside",
+                "result": "done",
+              },
+              {
+                "place": "acb",
+                "result": "done",
+              },
+            ],
+            "undoable": false,
+          },
+          {
+            "at": "2026-12-25T00:00:00.000Z",
+            "by": "person",
+            "byName": null,
+            "changes": [],
+            "fields": [
+              "amount",
+            ],
+            "from": [],
+            "id": "op5",
+            "note": null,
+            "operation": "svc_update",
+            "targets": [
+              {
+                "label": "外の道具",
+                "place": "outside",
+                "result": "failed",
+              },
+              {
+                "place": "acb",
+                "result": "skipped",
+              },
+            ],
+            "undoable": false,
+          },
+          {
+            "at": "2026-12-22T00:00:00.000Z",
+            "by": "person",
+            "byName": null,
+            "changes": [],
+            "fields": [
+              "stage",
+            ],
+            "from": [],
+            "id": "op2",
+            "note": null,
+            "operation": "svc_update",
+            "targets": [
+              {
+                "label": "外の道具",
+                "place": "outside",
+                "result": "done",
+              },
+              {
+                "place": "acb",
+                "result": "failed",
+              },
+            ],
+            "undoable": false,
+          },
+          {
+            "at": "2026-12-21T00:00:00.000Z",
+            "by": "ai",
+            "byName": "name of u-me",
+            "changes": [
+              {
+                "after": "a",
+                "before": null,
+                "field": "stage",
+              },
+            ],
+            "fields": [
+              "stage",
+            ],
+            "from": [
+              "deal-000002",
+            ],
+            "id": "op1",
+            "note": "会議で決まったため",
+            "operation": "svc_update",
+            "targets": [
+              {
+                "label": "外の道具",
+                "place": "outside",
+                "result": "done",
+              },
+              {
+                "place": "acb",
+                "result": "done",
+              },
+            ],
+            "undoable": true,
+          },
+        ],
+        "sheets": [
+          {
+            "label": "係数表（p・deal-000001）",
+            "status": "behind",
+          },
+        ],
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > history of a missing record 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > history of a record of another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > history on a bridge-1 screen 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > linked of a missing record 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > linked of a record of another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > linked on a bridge-2 screen 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > linked, held to the handed types (no file, no field) 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "items": [
+          {
+            "at": "2026-12-20T00:00:00.000Z",
+            "id": "task-000001",
+            "kind": "task",
+            "kindLabel": "やること",
+            "state": "open",
+            "stateLabel": "進行中",
+            "title": "task task-000001",
+          },
+        ],
+        "more": false,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > linked, only the plugin types (no file, no field) 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "items": [
+          {
+            "at": "2026-12-20T00:00:00.000Z",
+            "id": "task-000001",
+            "kind": "task",
+            "kindLabel": "やること",
+            "state": "open",
+            "stateLabel": "進行中",
+            "title": "task task-000001",
+          },
+        ],
+        "more": false,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > me 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "id": "u-me",
+        "name": "name of u-me",
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > me, no longer a member 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > names 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "people": {
+          "u-me": "name of u-me",
+          "u-other": "name of u-other",
+        },
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > no longer a member 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > phone: a record 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > phone: confirm 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "id": "wk1",
+        "state": "waiting",
+      },
+    },
+  },
+  "wrote": [
+    "works.confirm wk1 {"version":1,"place":"cloud"}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > phone: drop 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "id": "wk1",
+        "state": "dropped",
+      },
+    },
+  },
+  "wrote": [
+    "works.drop wk1 {"version":1}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > phone: no args 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "as": "u-me",
+        "view": "mine",
+        "works": [],
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > phone: no longer a member 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > phone: request 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "as": "u-me",
+        "id": "wk1",
+      },
+    },
+  },
+  "wrote": [
+    "works.create {"title":"競合を調べて","goal":"競合を調べて\\n詳しく","inputs":[],"doneWhen":"一覧がある","due":null,"checker":null,"place":"auto","kind":"company","ref":"r1","source":"phone","conversationId":null,"confirm":false}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > phone: request with a source 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > phone: stop 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "id": "wk1",
+        "state": "stopped",
+      },
+    },
+  },
+  "wrote": [
+    "works.stop wk1",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > phone: works check 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "as": "u-me",
+        "view": "check",
+        "works": [],
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > phone: works mine 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "as": "u-me",
+        "view": "mine",
+        "works": [],
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > query a handed type 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "asked": [
+          "type",
+        ],
+        "records": [
+          {
+            "fields": {
+              "amount": 300,
+              "owner": "u-me",
+              "score": 2,
+              "stage": "a",
+            },
+            "id": "deal-000001",
+            "path": null,
+            "state": "open",
+            "summary": "",
+            "title": "deal deal-000001",
+            "type": "deal",
+            "typeVersion": 1,
+            "updatedAt": "2026-12-20T00:00:00.000Z",
+            "version": 1,
+          },
+          {
+            "fields": {
+              "amount": 500,
+              "owner": "u-other",
+              "score": 5,
+              "stage": "b",
+            },
+            "id": "deal-000002",
+            "path": null,
+            "state": "open",
+            "summary": "",
+            "title": "deal deal-000002",
+            "type": "deal",
+            "typeVersion": 1,
+            "updatedAt": "2026-12-20T00:00:00.000Z",
+            "version": 1,
+          },
+        ],
+        "total": 2,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > query a type not handed 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > query filtering by a field not handed 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > query linked to a readable record, one hop 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "asked": [
+          "linkedTo",
+          "type",
+        ],
+        "records": [
+          {
+            "fields": {
+              "note": "n1",
+            },
+            "id": "task-000001",
+            "path": null,
+            "state": "open",
+            "summary": "",
+            "title": "task task-000001",
+            "type": "task",
+            "typeVersion": 1,
+            "updatedAt": "2026-12-20T00:00:00.000Z",
+            "version": 1,
+          },
+        ],
+        "total": 1,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > query linked to a record of another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > query linked two hops 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > query on the old version (every field) 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "asked": [
+          "fields",
+          "type",
+        ],
+        "records": [
+          {
+            "fields": {
+              "amount": 300,
+              "owner": "u-me",
+              "score": 2,
+              "secret": "s1",
+              "stage": "a",
+            },
+            "id": "deal-000001",
+            "path": null,
+            "state": "open",
+            "summary": "",
+            "title": "deal deal-000001",
+            "type": "deal",
+            "typeVersion": 1,
+            "updatedAt": "2026-12-20T00:00:00.000Z",
+            "version": 1,
+          },
+          {
+            "fields": {
+              "amount": 500,
+              "owner": "u-other",
+              "score": 5,
+              "secret": "s2",
+              "stage": "b",
+            },
+            "id": "deal-000002",
+            "path": null,
+            "state": "open",
+            "summary": "",
+            "title": "deal deal-000002",
+            "type": "deal",
+            "typeVersion": 1,
+            "updatedAt": "2026-12-20T00:00:00.000Z",
+            "version": 1,
+          },
+        ],
+        "total": 2,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > query sorting by a field not handed 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > roles 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "roles": [
+          "lead",
+        ],
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > sum a choice 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > sum a plain number 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "count": 2,
+        "total": 7,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > sum money 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "count": 2,
+        "groups": [
+          {
+            "count": 1,
+            "total": 500,
+            "value": "b",
+          },
+          {
+            "count": 1,
+            "total": 300,
+            "value": "a",
+          },
+        ],
+        "total": 800,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > the grant ended right after it was checked 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > the grant gone 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > trail of a handed record 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "entries": [
+          {
+            "action": "set_secret",
+            "at": "2026-12-20T02:00:00.000Z",
+            "by": "ai",
+            "byName": null,
+            "changes": [
+              {
+                "after": 3,
+                "before": 1,
+                "field": "score",
+              },
+            ],
+            "from": [],
+            "note": null,
+            "version": 2,
+          },
+          {
+            "action": "set_stage",
+            "at": "2026-12-20T01:00:00.000Z",
+            "by": "plugin",
+            "byName": "name of u-me",
+            "changes": [
+              {
+                "after": "a",
+                "before": null,
+                "field": "stage",
+              },
+            ],
+            "from": [
+              "deal-000002",
+            ],
+            "note": "会議で決まったため",
+            "version": 1,
+          },
+        ],
+        "more": false,
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > trail of a missing record 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > trail of a record of another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > undo of a missing record 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > undo the last change 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "operation": {
+          "id": "op-00000002",
+          "state": "applied",
+          "undoable": false,
+        },
+        "record": {
+          "id": "deal-000001",
+          "version": 9,
+        },
+      },
+    },
+  },
+  "wrote": [
+    "undoLast {"pluginId":"p","operationId":"op-00000001","last":{"recordId":"deal-000001","call":{"from":"plugin","by":"person"},"via":{"plugin":"p","version":"1.1.0"}}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > undo, changed since 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "CHANGED_SINCE",
+      "error": "このあとに変わったため、元に戻せません",
+    },
+    "kind": "conflict",
+    "ok": false,
+  },
+  "wrote": [
+    "undoLast {"pluginId":"p","operationId":"op-moved-on","last":{"recordId":"deal-000001","call":{"from":"plugin","by":"person"},"via":{"plugin":"p","version":"1.1.0"}}}",
+  ],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > undo, not of this record 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [
+    "undoLast {"pluginId":"p","operationId":"op-not-here","last":{"recordId":"deal-000001","call":{"from":"plugin","by":"person"},"via":{"plugin":"p","version":"1.1.0"}}}",
+  ],
+}
+`;

@@ -39,6 +39,7 @@ import {
   type BrowserWriteOutcome,
 } from '../../../shared/browser-runner'
 import { buildAiSwitch, type BrowserAiSwitch } from './ai-switch'
+import { safeLog, logErrorName, type SafeLog } from '../../app-log'
 
 /** The per-step states kept on this PC (run-records.ts). */
 export interface BrowserRunRecords {
@@ -102,7 +103,7 @@ export interface BrowserRunnerDeps {
   now(): number
   /** A monotonic clock in ms (default `performance.now()`): a sleep stops it, a clock set back does not move it. */
   monoMs?(): number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /**
    * The windows a run holds now (`<company>\0<host>`), shared with the new path's write runner (generalization PR 5c) so
    * one window never serves two runs at once; default: this runner's own.
@@ -128,7 +129,7 @@ const REPORT_WORDS: Partial<Record<BrowserRunReason, string>> = { 'window-closed
 const sha256 = (text: string) => `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`
 
 export function createBrowserRunner(deps: BrowserRunnerDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const mono = deps.monoMs ?? (() => performance.now())
   const busyWindows = deps.busyWindows ?? new Set<string>()
   const runningPlans = new Set<string>()
@@ -345,7 +346,7 @@ export function createBrowserRunner(deps: BrowserRunnerDeps) {
         if (sameTargetState(after.view.state, expected)) return await settle('succeeded')
         return await settle('unknown', 'other-state')
       } catch (error) {
-        log.warn(`[browser] a run ended unexpectedly (${error instanceof Error ? error.name : 'unknown'})`)
+        log.warn('[browser] a run ended unexpectedly', { error: logErrorName(error) })
         // Before the permit was asked nothing can have left: give it back. After: it may have.
         if (at.phase === 'before-permit') return giveBack('error')
         return await settle('unknown', 'no-answer')

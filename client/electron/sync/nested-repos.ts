@@ -5,6 +5,7 @@ import { literalPathspec, literalPathspecs } from '../../shared/git-pathspec'
 import { diskKey } from '../../../shared/core/paths'
 import { readExcludeBlock, writeExcludeBlock, type ExcludeBlock } from './local-excludes'
 import type { BackupReason } from '../../shared/backup-reasons'
+import { type SafeLog } from '../app-log'
 
 /** Paths per git call (the argument list stays far below any OS limit). */
 const GIT_PATHS_BATCH = 200
@@ -299,7 +300,7 @@ export async function backUpBeforeServerOverwrite(options: {
   /** Prefix for paths laid out and listed in the backup (a private folder's path). */
   backupPrefix?: string
   now: Date
-  log: Pick<Console, 'log' | 'warn'>
+  log: Pick<SafeLog, 'log' | 'warn'>
   /**
    * `repos` are files kept on this computer (large files), not folders.
    * Recorded with reason LARGE_FILE_OVERWRITE_REASON instead.
@@ -390,6 +391,6 @@ export async function backUpBeforeServerOverwrite(options: {
     fs.mkdirSync(path.dirname(dest), { recursive: true })
     fs.cpSync(path.join(repoPath, file), dest, { verbatimSymlinks: true })
   }
-  log.log(`Git sync: Backed up ${files.length} ${options.files ? 'large file(s) kept on this computer' : 'file(s) of excluded nested repositories'} before a teammate's version replaces them: ${backupPath}`)
+  log.log(options.files ? 'Git sync: Backed up large files kept on this computer before a teammate\'s version replaces them' : 'Git sync: Backed up files of excluded nested repositories before a teammate\'s version replaces them', { files: files.length })
   return { files: files.map(f => `${prefix}${f}`), repos: repos.map(r => `${prefix}${r}`), backupPath }
 }

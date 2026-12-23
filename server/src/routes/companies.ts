@@ -7,13 +7,14 @@ import { MAX_COMPANY_NAME_LENGTH } from '../services/companies'
 import type { CompanyRow } from '../ports/companies'
 import { DEFAULT_COMPANY_FOLDER_KIND, parseCompanyFolderKind, storedCompanyFolderKind } from '../../shared/core/company-folder'
 import { isStartingShape, STARTING_SHAPE_IDS } from '../../shared/core/record-use'
-import { refusal } from './respond'
+import { answerNoStore, refusal } from './respond'
 import { changedOwnStanding, companyAdmin, companyMember, serviceBody, signedIn } from './guards'
+import { ROLES } from '../../shared/core/roles'
 
 export const companiesRoute = new Hono()
 const { companies } = services
 
-const ROLE = z.enum(['owner', 'admin', 'member'])
+const ROLE = z.enum(ROLES)
 const CreateCompanyBody = z.object({ name: z.string().refine(v => v.trim().length > 0), slug: z.unknown().optional(), folderKind: z.unknown().optional(), startingShape: z.unknown().optional() })
 /** `folderKind` other than 'git' / 'none' (shared/core/company-folder.ts). */
 const INVALID_FOLDER_KIND = { error: 'folderKind must be git or none', code: 'INVALID_FOLDER_KIND' }
@@ -34,6 +35,10 @@ companiesRoute.get('/', signedIn, (c) => {
     data: companies.listForUser(user.id).map(row => ({ ...companyView(row), role: row.role })),
   })
 })
+
+// The company's shape for an FDE (会社の形): owners and admins; no names, ids of the outside or keys
+// (services/plugins/company-shape.ts, shared/types/company-shape.ts).
+companiesRoute.get('/:companyId/shape', companyMember, (c) => answerNoStore(c, services.plugins.shape(c.var.member)))
 
 // Get a specific company
 companiesRoute.get('/:companyId', companyMember, (c) => {

@@ -18,6 +18,8 @@ import { join } from 'path'
 import { randomBytes } from 'crypto'
 import type { UpstreamClient, UpstreamRequest } from '../../src/ports/upstream'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { testSecret } from '../helpers/opened-secret'
+import { withSecretHeader } from '../../src/ports/opened-secret'
 
 // lib/config reads BROKER_KEK_FILE when first imported: loaded in beforeAll, after it is set.
 let practiceUpstreamsFrom: typeof import('../../src/lib/config').practiceUpstreamsFrom
@@ -160,9 +162,14 @@ describe('the practice HubSpot (staging only)', () => {
     // A real key saved while the redirect was off is never sent once it is on.
     const { practiceUpstream } = await import('../../src/adapters/upstream-practice')
     const way = practiceUpstream(realWayOut, (practiceUpstreamsFrom(staging()) as { upstreams: never[] }).upstreams)
-    const sent = await way.send({ host: 'api.hubapi.com', method: 'GET', path: '/crm/objects/2026-03/deals', headers: { authorization: `Bearer ${REAL}` }, credentialHeaders: ['authorization'], body: null, allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: 5000 })
-    expect(sent).toEqual({ ok: false, reason: 'practice-real-secret' })
+    const deals = (key: string) => ({ host: 'api.hubapi.com', method: 'GET', path: '/crm/objects/2026-03/deals', ...withSecretHeader({}, 'authorization', testSecret(key), 'Bearer {key}'), body: null, allowPrivateHosts: [], signal: new AbortController().signal, headersTimeoutMs: 5000 })
+    expect(await way.send(deals(REAL))).toEqual({ ok: false, reason: 'practice-real-secret' })
     expect(atPractice.length - before).toBe(1)
+    // The same request with the practice key goes there.
+    const control = await way.send(deals(FAKE_HUBSPOT))
+    expect(control.ok).toBe(true)
+    if (control.ok) for await (const chunk of control.response.body) void chunk
+    expect(atPractice.length - before).toBe(2)
     // Off staging the same real key is accepted (no practice copy).
     const prod = await servicesFor({ ...staging(), NODE_ENV: 'production' })
     expect((await prod.keyBroker.create(owner, { service: 'hubspot', displayName: `R-${randomBytes(3).toString('hex')}`, secret: REAL, audience: everyone })).ok).toBe(true)

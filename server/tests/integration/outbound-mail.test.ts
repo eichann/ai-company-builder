@@ -19,6 +19,7 @@
  * - no access or refresh token in any answer, log line or table; no subject, body or address
  *   in any log line.
  */
+import { openChatReplyToSend, openMailToSend, type ChatReplyToSend, type MailToSend } from '../../src/services/approved-content'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chmodSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -31,6 +32,7 @@ import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubsp
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { withRecordText } from '../helpers/record-text'
 import { holdPoints } from '../helpers/hold'
+import { sendOutcomeOf } from '../../../shared/core/send-outcome'
 import { ALREADY_SENT_OLD_APP_TEXT, awaitReplyDefault } from '../../../shared/core/mail'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
@@ -589,7 +591,7 @@ describe('outbound mail', () => {
 
 describe('retention (fake clock)', () => {
   it('the body is deleted 30 days after sent / discarded; the hash, recipients, subject and Gmail id stay', async () => {
-    const { createOutboundMailService } = await import('../../src/services/outbound-mail')
+    const { createOutboundMailService } = await import('../../src/services/mail/outbound-mail')
     const { createFixedPayloads } = await import('../../src/services/fixed-payloads')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
@@ -803,6 +805,20 @@ describe('返事を待つ: a new mail we send first waits for their answer (outb
     }
     expect(sentCount()).toBe(sentBefore)
     expect(stateOf(d.id).state).toBe('draft')
+  })
+
+  it('Gmail が送信を断っても、件名・本文・宛先は全社共通のログに出ない（#1278）— 出るのは決まった文と id とコードだけ', async () => {
+    const SUBJECT = '値上げのご相談ZQX1278'
+    const BODY = '社外秘の見積もり本文ZQX1278'
+    const d = await draft({ subject: SUBJECT, body: BODY })
+    const from = logLines.length
+    const sentBefore = sentCount()
+    google.faults.failOn('/gmail/v1/users', 1, 403, 'insufficientPermissions')
+    await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash })
+    expect(sentCount()).toBe(sentBefore)
+    const lines = logLines.slice(from).join('\n')
+    expect(lines).toMatch(/\[google\] call refused: no error object .*status=403 reason=insufficientPermissions/)
+    for (const marker of [SUBJECT, BODY, GOOGLE_SEED.customerSuzuki, 'suzuki@']) expect(lines, marker).not.toContain(marker)
   })
 
   it('nothing waits when the send fails', async () => {
@@ -1080,7 +1096,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     expect(bytesOf(d.id, sha(drop))).toBeNull()
     expect(bytesOf(d.id, sha(keep))).not.toBeNull()
     // 30 days later the rest goes with the body; the name, size and sha256 stay.
-    const { createOutboundMailService } = await import('../../src/services/outbound-mail')
+    const { createOutboundMailService } = await import('../../src/services/mail/outbound-mail')
     const { createFixedPayloads } = await import('../../src/services/fixed-payloads')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
@@ -1111,7 +1127,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       db.prepare('UPDATE outbound_mail_versions SET created_at = ? WHERE company_id = ? AND message_id = ?').run(new Date(Date.now() - days * DAY).toISOString(), CO, id)
     const deletedAt = (co: string, id: string) => (db.prepare('SELECT bytes_deleted_at FROM outbound_mail_attachments WHERE company_id = ? AND message_id = ?').all(co, id) as Json[]).map(r => r.bytes_deleted_at)
     async function retentionAt(nowMs: number) {
-      const { createOutboundMailService } = await import('../../src/services/outbound-mail')
+      const { createOutboundMailService } = await import('../../src/services/mail/outbound-mail')
       const { createFixedPayloads } = await import('../../src/services/fixed-payloads')
       const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
       const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
@@ -1161,8 +1177,8 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
         if (kind !== 'discardedAfter') {
           expect(outbound.startSend({ id: `send-${kind}-${d.id}`, messageId: d.id, version: v.version, hash: v.hash, by: 'm-sato', startedAt: new Date(now - 91 * DAY).toISOString() })).toBe(true)
           if (kind === 'unknown') expect(outbound.interruptSend(`send-${kind}-${d.id}`, new Date(now - 90 * DAY).toISOString())).toBe(true)
-          if (kind === 'sentUnfinished') expect(outbound.finishSend(`send-${kind}-${d.id}`, 'sent', null, 'gm-x', new Date(now - DAY).toISOString())).toBe(true)
-          if (kind === 'notSent') expect(outbound.finishSend(`send-${kind}-${d.id}`, 'not-sent', 'x', null, new Date(now - 91 * DAY).toISOString())).toBe(true)
+          if (kind === 'sentUnfinished') expect(outbound.finishSend(`send-${kind}-${d.id}`, sendOutcomeOf({ ok: true }), null, 'gm-x', new Date(now - DAY).toISOString())).toBe(true)
+          if (kind === 'notSent') expect(outbound.finishSend(`send-${kind}-${d.id}`, sendOutcomeOf({ ok: false, kind: 'not-sent' }), 'x', null, new Date(now - 91 * DAY).toISOString())).toBe(true)
         }
         sendFixtures[kind] = { id: d.id, file }
       }
@@ -1485,7 +1501,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   // The service with its awaits (the sender's account, the recipients' source, Gmail) held open on
   // purpose, on the same database as the routes: each race happens in a fixed order. Every point stops
   // before its port answers (tests/helpers/hold.ts `stopBefore` / `pass`).
-  const { held, pass, stopBefore } = holdPoints<'sender' | 'contacts' | 'send' | 'replier' | 'post' | 'posted'>()
+  const { held, pass, stopBefore } = holdPoints<'sender' | 'contacts' | 'send' | 'replier' | 'post' | 'answer' | 'posted'>()
   const posted: string[] = []
   /** How Slack answers the next posts (a lost answer posts, then says nothing; `throws` too); none left = posted, answered. */
   const chatAnswers: Array<'unknown' | 'server-error' | 'throws' | 'refused' | 'not-sent' | 'rate-limited'> = []
@@ -1501,9 +1517,11 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   /** The service's clock: the real one unless a test sets `at` (the daily send limit's days). */
   const clockAt = { ms: null as number | null }
   const clock = { nowMs: () => clockAt.ms ?? Date.now(), now: () => new Date(clockAt.ms ?? Date.now()).toISOString() }
+  /** The service's fixed content (承認した中身の版), for a test that writes a version past the service's own checks. */
+  const store = { fixed: null as Json }
 
   beforeAll(async () => {
-    const { createOutboundMailService } = await import('../../src/services/outbound-mail')
+    const { createOutboundMailService } = await import('../../src/services/mail/outbound-mail')
     const { createFixedPayloads } = await import('../../src/services/fixed-payloads')
     const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
     const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
@@ -1518,7 +1536,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     service = createOutboundMailService({
       dailySendLimit: 300,
       companyData, concerned: concernedOver(companyData), transactions, clock, ids: randomIds, writer, roleOf: () => world.role,
-      payloads: createFixedPayloads({ companyData, clock: systemClock }),
+      payloads: (store.fixed = createFixedPayloads({ companyData, clock: systemClock })),
       digest: text => createHash('sha256').update(text).digest('hex'),
       members: () => [
         { userId: 'm-sato', email: EMAILS['m-sato'], name: NAMES['m-sato'] },
@@ -1528,7 +1546,8 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       bundleContacts: stopBefore('contacts', async () => ({ ok: true, contacts: CONTACTS, still: () => contactsRight.now })),
       mail: {
         senderAccount: stopBefore('sender', async () => ({ ok: true, account: EMAILS['m-sato'] })),
-        send: async (_co: string, _user: string, raw: string, options?: { beforeSend?: () => boolean }) => {
+        send: async (co: string, _user: string, mail: MailToSend, options?: { beforeSend?: () => boolean }) => {
+          const { raw } = openMailToSend(mail, co)
           await pass('send')
           // As Gmail's adapter does: asked right before it leaves, after the token's refresh.
           if (options?.beforeSend && !options.beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
@@ -1539,8 +1558,13 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       },
       chat: {
         replierAccount: stopBefore('replier', async () => ({ ok: true, account: EMAILS['m-sato'] })),
-        reply: async (_co: string, _user: string, _ref: unknown, text: string) => {
+        reply: async (co: string, _user: string, reply: ChatReplyToSend, options?: { beforeSend?: () => boolean }) => {
+          const { text } = openChatReplyToSend(reply, co)
           await pass('post')
+          // As Slack's adapter does: asked right before it leaves, after the mentions and the token.
+          if (options?.beforeSend && !options.beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
+          // Past the last check: Slack has the request and is about to answer.
+          await pass('answer')
           const how = chatAnswers.shift()
           if (how === 'refused' || how === 'not-sent' || how === 'rate-limited') return { ok: false, kind: how, reason: how === 'not-sent' ? 'no-grant' : how }
           posted.push(text)
@@ -1834,6 +1858,48 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     expect(sendsOf(d.id)).toEqual([])
   })
 
+  describe('承認した中身（approved-content.ts）: 承認した版だけが出ていき、出ていった版は後からたどれる', () => {
+    it('承認の後に下書きを直したら、送る前に止まって承認をやり直す — 送信の行の後に別の道が新しい版を書いても、送る直前の再確認で何も出ていかない', async () => {
+      const d = await draft('承認の後の直し')
+      const before = sent.length
+      const at = held('send')
+      const sending = service.send(sato, d.id, { hash: d.hash })
+      await at.arrived
+      // A road that forgot the send row's lock writes a new version while the token refreshes (the service refuses edits;
+      // this goes past it on purpose): the approved version is no longer the newest.
+      expect(store.fixed.fix(CO, 'outbound_message', d.id, JSON.stringify({ from: EMAILS['m-sato'], to: [CONTACTS[0].email], cc: [], subject: '別の中身', body: '承認していない本文' }))).not.toBeNull()
+      at.release()
+      const r = await sending
+      expect(r.ok).toBe(false)
+      expect(r.body.code).toBe('CONTENT_CHANGED')
+      expect(sent.length).toBe(before)
+      expect(sendsOf(d.id)).toEqual([{ outcome: 'not-sent' }])
+      expect(stateOf(d.id).state).toBe('draft')
+    })
+
+    it('送った版は後からたどれる — 直してから送ると、送信の記録は送った版と指紋を指し、その版の中身が実際に出たものと同じ', async () => {
+      const d = await draft('版をたどる')
+      const edited = await service.update(sato, human, d.id, { expectedVersion: d.version, body: '直した後の本文です' })
+      expect(edited.ok, JSON.stringify(edited)).toBe(true)
+      const v2 = edited.value.draft
+      expect(v2.version).toBeGreaterThan(d.version)
+      // The old version's hash is no longer approvable…
+      expect((await service.send(sato, d.id, { hash: d.hash })).body.code).toBe('CONTENT_CHANGED')
+      // …the new one goes.
+      const before = sent.length
+      expect((await service.send(sato, d.id, { hash: v2.hash })).value.outcome).toBe('sent')
+      const row = db.prepare("SELECT version, hash, outcome FROM outbound_sends WHERE company_id = ? AND message_id = ? AND outcome = 'sent'").get(CO, d.id) as Json
+      expect(row).toEqual({ version: v2.version, hash: v2.hash, outcome: 'sent' })
+      const leftVersion = db.prepare("SELECT canonical, hash FROM fixed_payloads WHERE company_id = ? AND owner_kind = 'outbound_message' AND owner_id = ? AND version = ?").get(CO, d.id, row.version) as Json
+      expect(leftVersion.hash).toBe(row.hash)
+      expect(JSON.parse(leftVersion.canonical).body).toBe('直した後の本文です')
+      expect(sent.length).toBe(before + 1)
+      const message = sent[sent.length - 1]
+      const bodyPart = message.split('\r\n\r\n').slice(1).join('')
+      expect(Buffer.from(bodyPart.replace(/\r\n/g, ''), 'base64').toString('utf8')).toBe('直した後の本文です'.replace(/\n/g, '\r\n'))
+    })
+  })
+
   it('a Slack reply edited while 返事を送る is checked: CONTENT_CHANGED, nothing posted; unchanged, it posts once', async () => {
     const thread = `C0RACE:${Math.floor(Date.now() / 1000)}.000200`
     expect(services.inbox.receive(CO, 'm-sato', {
@@ -1858,6 +1924,29 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     const r = await service.send(sato, d.id, { hash: now.hash })
     expect(r.ok, JSON.stringify(r)).toBe(true)
     expect(posted).toEqual(['直した返事です。'])
+  })
+
+  it('Slack の返事も、承認の後に別の道で中身が変わったら、投稿の直前に止まって何も出ていかない', async () => {
+    const thread = `C0LATE:${Math.floor(Date.now() / 1000)}.000300`
+    expect(services.inbox.receive(CO, 'm-sato', {
+      channel: 'chat', messageId: thread, references: [], threadRef: `slack:${thread}`, sourceRef: `slack:${thread}`,
+      occurredAt: new Date().toISOString(), subject: null, from: { address: 'slack:U0ONE' }, to: [{ address: 'slack-member:m-sato', memberId: 'm-sato' }],
+    })).toBe('created')
+    const interactionId = (db.prepare('SELECT interaction_id FROM inbox_messages WHERE company_id = ? AND message_id = ?').get(CO, thread) as Json).interaction_id
+    const made = await service.create(sato, human, { interactionId, body: '承認した返事です。' })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    const d = made.value.draft
+    const before = posted.length
+    const at = held('post')
+    const pending = service.send(sato, d.id, { hash: d.hash })
+    await at.arrived
+    // Past the send row's lock on purpose (a road that forgot it), while the mentions and the token are awaited.
+    expect(store.fixed.fix(CO, 'outbound_message', d.id, JSON.stringify({ from: EMAILS['m-sato'], thread: { channel: 'C0LATE', ts: '1.000300' }, body: '承認していない返事' }))).not.toBeNull()
+    at.release()
+    const r = await pending
+    expect(r.body.code).toBe('CONTENT_CHANGED')
+    expect(posted.length).toBe(before)
+    expect(sendsOf(d.id)).toEqual([{ outcome: 'not-sent' }])
   })
 
   describe('a half-sent chat reply is never posted twice nor left stuck — the same rule as mail (outbound-mail.md "A send left half-done")', () => {
@@ -1911,7 +2000,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     })
 
     for (const kind of ['unknown', 'server-error', 'throws'] as const) {
-      it(`Slack's answer lost after posting (${kind}): 「届いたか分かりません」, posted once, not again by a press or by another reply on the thread; only 「送られていなかった」 lets it go again`, async () => {
+      it(`Slack の答えが分からない時は送り直さない。「送られていなかった」と確かめた時だけもう一度送れる（#1279）— Slack's answer lost after posting (${kind}): 「届いたか分かりません」, posted once, not again by a press or by another reply on the thread; only 「送られていなかった」 lets it go again`, async () => {
         const body = `答えが返らなかった返事（${kind}）`
         const d = await slackDraft(body)
         const heard = replies.length
@@ -1996,7 +2085,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         const d = await slackDraft(body)
         const heard = replies.length
         // Posted, Slack's answer still on its way — or Slack about to refuse it.
-        const at = held(late === 'posted' ? 'posted' : 'post')
+        const at = held(late === 'posted' ? 'posted' : 'answer')
         if (late === 'refused') chatAnswers.push('refused')
         const pending = service.send(sato, d.id, { hash: d.hash })
         await at.arrived
@@ -2034,8 +2123,8 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         const id = `outbound_message-seed${String(seeded++).padStart(10, '0')}`
         outbound.insertMail({ messageId: id, authorId: user, fromEmail: 'seed@a-corp.example', meetingId: null, bundleId: null, createdAt: at, finishedAt: at, bodyDeletedAt: null })
         expect(outbound.startSend({ id: `seed-${id}`, messageId: id, version: 1, hash: `sha256:${'0'.repeat(64)}`, by: user, startedAt: at })).toBe(true)
-        if (i % 3 === 1) outbound.finishSend(`seed-${id}`, 'not-sent', 'x', null, at)
-        if (i % 3 === 2) outbound.finishSend(`seed-${id}`, 'sent', null, `gseed${i}`, at)
+        if (i % 3 === 1) outbound.finishSend(`seed-${id}`, sendOutcomeOf({ ok: false, kind: 'not-sent' }), 'x', null, at)
+        if (i % 3 === 2) outbound.finishSend(`seed-${id}`, sendOutcomeOf({ ok: true }), null, `gseed${i}`, at)
       }
     }
     let refusedDraft: Json
@@ -2413,7 +2502,7 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
       expect(await shown('m-kato', receipt)).toBe('none')
     })
 
-    it('their reply is its recipients\' alone (F01): a party it did not reach reads at most that it was sent, under every level, its 返事待ち too', async () => {
+    it('返事の中身は、それが届いた人だけが読める。届いていない当事者には「送ったこと」まで（#1270 F01）— their reply is its recipients\' alone (F01): a party it did not reach reads at most that it was sent, under every level, its 返事待ち too', async () => {
       // Their reply reaches 佐藤 (its reporter) and 加藤 (its CC); 田中 was on the sent mail's CC only. Its own message, so
       // the test does not lean on the one above (a second reply of the same people changes nothing there).
       const answered = services.inbox.receive(CO, 'm-sato', {
@@ -2440,7 +2529,7 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
       expect(await shown('m-tanaka', receipt)).toBe('full')
     })
 
-    it('a reply that did not reach the sender: the 「やりとり」 is a stub for them, their own 返事待ち stays theirs to finish (F01, Codex review)', async () => {
+    it('送った人に届いていない返事は、その人には「やりとり」の見出しだけ（#1270 F01）— a reply that did not reach the sender: the 「やりとり」 is a stub for them, their own 返事待ち stays theirs to finish (F01, Codex review)', async () => {
       setLevel('parties_notice')
       const refs = (await ai(satoToken, 'POST', '/outbound-recipients', { meetingId: meeting })).body.data.recipients as Json[]
       const made = await ai(satoToken, 'POST', '/outbound', {
@@ -2466,6 +2555,47 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
       expect(his.body.data.record).toMatchObject({ reduced: true, title: 'メールを送りました' })
       expect(await shown('m-sato', rr3)).toBe('full')
       expect(await shown('m-tanaka', rr3)).toBe('stub')
+    })
+
+    it('返信が合流しても、受け取っていない人には本文が見えない（#1270 F01）— 田中, a party their reply did not reach: the card, the thread, the inbox and the record answer give her nothing of it, and no log line names it', async () => {
+      setLevel('parties_notice')
+      // Their reply joins the sent mail's 「やりとり」: it reaches 佐藤 (its reporter) and 加藤 (its CC), not 田中 (on the sent
+      // mail's CC only). Its own message, so the test stands alone.
+      expect(services.inbox.receive(CO, 'm-sato', {
+        channel: 'email', messageId: `<answer-${Math.random()}@a-corp.example>`, references: [ownId], sourceRef: 'gmail:answer-joined',
+        occurredAt: new Date().toISOString(), subject: `Re: ${subjectWord}のお返事のお願い`, from: { address: GOOGLE_SEED.customerSuzuki },
+        to: [{ address: EMAILS['m-sato'] }], cc: [{ address: EMAILS['m-kato'] }],
+      })).toBe('continued')
+      const tanaka = memberOf('m-tanaka')
+      const logsBefore = logLines.length
+      // The 「連絡」 card, the inbox's item and the original thread: the same answer as a record that does not exist.
+      expect(services.contactThreads.view(tanaka, receipt2).ok).toBe(false)
+      expect(services.contactThreads.view(tanaka, rr).ok).toBe(false)
+      const inboxItem = services.inbox.item(tanaka, receipt2)
+      expect(inboxItem.ok).toBe(false)
+      expect(JSON.stringify(inboxItem)).not.toContain(subjectWord)
+      const thread = await services.threads.thread(tanaka, receipt2)
+      expect(thread.ok === false && thread.body.code).toBe('THREAD_NOT_FOUND')
+      // The record answer is the who-and-when-only row: exactly the allowed keys and fields, nothing of their words.
+      const item = await person('m-tanaka', 'GET', `/records/item/${receipt2}`)
+      expect(item.status, item.text).toBe(200)
+      const shown = item.body.data.record
+      expect(shown).toMatchObject({ reduced: true, title: 'メールを送りました', summary: '', path: null })
+      expect(Object.keys(shown.fields).every((k: string) => ['requested_by', 'assignee', 'sent_at', 'channel', 'occurred_at'].includes(k)), JSON.stringify(shown.fields)).toBe(true)
+      for (const text of [item.text, JSON.stringify(thread), JSON.stringify(services.contactThreads.view(tanaka, receipt2))]) {
+        expect(text).not.toContain(subjectWord)
+        expect(text).not.toContain(GOOGLE_SEED.customerSuzuki)
+      }
+      // Nothing of it reached a log line while she asked.
+      const logs = logLines.slice(logsBefore).join('\n')
+      expect(logs).not.toContain(subjectWord)
+      expect(logs).not.toContain(GOOGLE_SEED.customerSuzuki)
+      // Who it reached reads the card and finds the thread (the same roads, not a refusal of everything).
+      const kato = services.contactThreads.view(memberOf('m-kato'), receipt2)
+      expect(kato.ok, JSON.stringify(kato)).toBe(true)
+      expect(JSON.stringify(kato)).toContain(subjectWord)
+      const katoThread = await services.threads.thread(memberOf('m-kato'), receipt2)
+      expect(katoThread.ok, JSON.stringify(katoThread)).toBe(true)
     })
 
     it('「初めての相手」 counts only the sends the asker reads in full: a hidden send never shows through', async () => {

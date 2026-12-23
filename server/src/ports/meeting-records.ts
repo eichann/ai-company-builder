@@ -9,6 +9,7 @@
  * Nothing read is stored or logged by the provider: the caller keeps opaque
  * ids only.
  */
+import type { SendFailureKind } from '../../shared/core/send-outcome'
 
 export interface MeetingAttendee {
   /** Lower-case address as the provider gave it (never logged). */
@@ -50,7 +51,7 @@ export interface MeetArtifactDoc {
 export interface MeetingReadFailure {
   ok: false
   /** not-sent: nothing left ACB (a switch, no permission, no connector); refused: 4xx; unreadable: an answer of the wrong shape. */
-  kind: 'not-sent' | 'refused' | 'rate-limited' | 'server-error' | 'unknown' | 'unreadable'
+  kind: SendFailureKind | 'unreadable'
   reason: string
   status?: number
   googleReason?: string
@@ -68,6 +69,8 @@ export interface MeetingRecordsReader {
   meetEvents(companyId: string, userId: string, from: Date, to: Date): Promise<MeetEvent[]>
   /** One event of the member's calendar (null when it is not there any more). */
   event(companyId: string, userId: string, eventId: string): Promise<MeetEvent | null>
+  /** Is the event marked private in the member's calendar now, whether or not it still has its online meeting? (Not there: no.) */
+  eventIsPrivate(companyId: string, userId: string, eventId: string): Promise<boolean>
   /** The record of the meeting that started near the event (null when none yet). */
   conferenceFor(companyId: string, userId: string, event: MeetEvent): Promise<string | null>
   /** The record's generated documents (notes first). */

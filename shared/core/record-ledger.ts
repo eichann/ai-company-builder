@@ -34,10 +34,11 @@ export type ActorKind = 'human' | 'ai' | 'external'
 /**
  * A file attached to an action: the version handed over (0.18-1) — a company file at a commit, or
  * (every company, owner decision 2026-11-13) a Google Drive file linked to the record, at the revision
- * and with the fingerprint of the content ACB read when it was linked.
+ * and with the fingerprint of the content ACB read when it was linked. `blob`: the git blob id of the company file at that
+ * commit (kept since 2026-12-19; an entry from before has none and is looked up from its commit).
  */
 export type LedgerAttachment =
-  | { link: string; path: string; commit: string }
+  | { link: string; path: string; commit: string; blob?: string }
   | { link: string; kind: 'drive'; fileId: string; revisionId: string; sha256: string }
 
 /**

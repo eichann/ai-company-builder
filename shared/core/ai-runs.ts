@@ -38,8 +38,15 @@ export type AiRunState = typeof AI_RUN_STATES[number]
  * (the record's 「AI の番」, record tokens, the route scope, the minutes' read-back); every other kind
  * is refused there (`.claude/rules/ai-turns.md` "Execution runs on the server").
  */
-export const AI_RUN_SUBJECT_KINDS = ['record', 'occurrence', 'outside-work'] as const
+export const AI_RUN_SUBJECT_KINDS = ['record', 'occurrence', 'outside-work', 'work'] as const
 export type AiRunSubjectKind = typeof AI_RUN_SUBJECT_KINDS[number]
+
+/**
+ * The step of a 任せた仕事's run on its member's own cloud runner (概念の棚卸し 12-21 2-1, owner decision 3): subject kind `work`,
+ * id the work's. The run core holds it (claim, generation, lease, failure places); the work keeps only the request — what it is
+ * for, when it is done, who checks, its one line and its result — and answers whether a run may take it (services/works).
+ */
+export const WORK_CLOUD_RUN_STEP = 'work-cloud'
 
 /**
  * The step of an outside work's run on its responsible member's PC (outside-works.md "The responsible member's PC"):
@@ -76,16 +83,6 @@ export type AiRunOperationState = 'in_progress' | 'done' | 'unknown' | 'not_done
 
 export const AI_RUN_FAILURE_CLASSES = ['temporary', 'permission', 'bad-input', 'unknown-result'] as const
 export type AiRunFailureClass = typeof AI_RUN_FAILURE_CLASSES[number]
-
-/** Where a failure of each class goes (the owner's table, 現行の仕様 §5-2). */
-export function failureDestination(cls: AiRunFailureClass): AiRunState {
-  switch (cls) {
-    case 'temporary': return 'retry_later'
-    case 'permission': return 'waiting_setup'
-    case 'bad-input': return 'waiting_person'
-    case 'unknown-result': return 'waiting_reconcile'
-  }
-}
 
 /** Wait before the next try after the `attempt`-th temporary failure in a row: 5, 10, 20 … minutes, at most 60. */
 export function retryDelayMs(attempt: number): number {
@@ -169,7 +166,9 @@ export function parseAiRunProcedure(raw: string | null | undefined): AiRunProced
   }
 }
 
-export const AI_RUN_STEP_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/
+/** A run's step name is at most this many characters (the plugin steps' `<pluginId>__<step>` included). */
+export const AI_RUN_STEP_MAX = 40
+export const AI_RUN_STEP_RE = new RegExp(`^[a-z0-9][a-z0-9_-]{0,${AI_RUN_STEP_MAX - 1}}$`)
 
 /** What a person sees for each state (plain Japanese, no machinery). */
 export const AI_RUN_STATE_LABELS: Record<AiRunState, string> = {

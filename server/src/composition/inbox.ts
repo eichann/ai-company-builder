@@ -9,6 +9,7 @@
  * line in composition.ts.
  */
 import type Database from 'better-sqlite3'
+import { createReplyContextService } from '../services/mail'
 import type { ConnectedNotifier } from '../../shared/core/notification-senders'
 import type { TaskSettings } from '../../shared/core/task-settings'
 import type { AccountDirectory } from '../ports/accounts'
@@ -18,17 +19,18 @@ import type { InboxSource } from '../ports/inbox'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Transactions } from '../ports/transactions'
 import { createIdentityService } from '../services/identities'
-import { createInboxService, type InboxDeps } from '../services/inbox'
-import { createAcbSends, sentByAcb, ACB_SEND_WINDOW_AFTER_MS, ACB_SEND_WINDOW_BEFORE_MS } from '../services/acb-sends'
+import { createInboxService, type InboxDeps } from '../services/mail'
+import { createAcbSends, sentByAcb, ACB_SEND_WINDOW_AFTER_MS, ACB_SEND_WINDOW_BEFORE_MS } from '../services/mail'
 import type { IncomingMessage } from '../../shared/types/inbox'
-import { createPluginBridge, type PluginBridgeDeps } from '../services/plugin-bridge'
-import type { PluginShelf } from '../services/plugin-shelf'
+import { createOperationsDoor, type OperationsDoorDeps } from '../services/operations'
+import type { PluginShelf } from '../services/plugins'
 import type { SlackSignal } from '../services/slack-events'
 import type { RecordEngine, ServiceRecordWriter } from '../services/record-engine'
-import { createContactThreads } from '../services/contact-threads'
-import { createReplySchedules } from '../services/reply-schedules'
+import { createContactThreads } from '../services/mail'
+import { createReplySchedules } from '../services/mail'
 import type { CalendarReader, CalendarWriter } from '../ports/calendar'
 import type { ConcernedReading } from '../services/record-access'
+import type { Role } from '../../shared/core/roles'
 
 /** What 「連絡」1枚 asks of the record engine (built before this lane). */
 export type ContactEngine = Pick<RecordEngine, 'actTogether' | 'undoTogether' | 'whoMay'>
@@ -47,7 +49,7 @@ export interface InboxLaneDeps {
   contactEngine: ContactEngine
   /** Who reads an approval request or a draft (services/record-access.ts `CONCERNED_TYPES`). */
   concerned: ConcernedReading
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
   taskSettings: (companyId: string) => TaskSettings
   /** 「使う機能」 受信の振り分け・返事のお願い is on (records.md "Features on and off"). */
   inboxOn?: InboxDeps['enabled']
@@ -66,8 +68,8 @@ export interface InboxLaneDeps {
   calendarReader?: CalendarReader
   /** Whether ACB may put an event on this member's own calendar now (her grant holds the write permission). */
   calendarWritable?: InboxDeps['calendarWritable']
-  /** A plugin screen's bridge (plan 4b B6, plugin-frame.md): what it reaches, all as the member. */
-  bridge: PluginBridgeDeps
+  /** The business operations' one door (the plugin screen's bridge today): what it reaches, all as the member. */
+  bridge: OperationsDoorDeps
   /** Whether the member's own grant of a core connector reads now (notification mails, inbox.md). */
   connectorReadsFor?: InboxDeps['connectorReadsFor']
   /** The member's own 自動で進める (after their own reply: their AI checks the tasks from that message). */
@@ -192,9 +194,11 @@ export function wireInboxLane(deps: InboxLaneDeps) {
   deps.onSlackSignal?.(signal => {
     try { inbox.receive(signal.companyId, signal.userId, slackSignalMessage(signal)) } catch { /* never fails Slack's answer */ }
   })
-  // A plugin screen's bridge (plan 4b B6 「橋の関所」, plugin-frame.md).
-  const pluginBridge = createPluginBridge(deps.bridge)
+  // The one door of the business operations (services/operations/door.ts; the plugin screen's bridge calls it).
+  const operationsDoor = createOperationsDoor(deps.bridge)
   // 「連絡」1枚 (inbox.md "One contact"): the contact and its 返事のお願い read, finished and taken back together.
   const contactThreads = createContactThreads({ companyData: deps.companyData, engine: deps.contactEngine, concerned: deps.concerned })
-  return { identities, inbox, pluginBridge, contactThreads, replySchedules }
+  // 「返事の下調べ」 (owner decision 2026-12-18): what the AI reads about the counterpart before it drafts a reply.
+  const replyContext = createReplyContextService({ companyData: deps.companyData, concerned: deps.concerned, clock: deps.clock })
+  return { identities, inbox, operationsDoor, contactThreads, replySchedules, replyContext }
 }

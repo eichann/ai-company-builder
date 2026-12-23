@@ -1,3 +1,4 @@
+// これを外すと起きる事故：後から決まった人だけが入れるはずの欄（決めた人・承認した日など）に、記録を作る人が最初から値を入れてしまい、決まりを通っていない記録が残る（#1417）
 /** Creating a record that lives on the server (records.md "The state engine"). */
 import { SERVICE_OWNED_TYPES } from '../../../shared/core/core-types'
 import { canReadPrivateScope, findPrivateScope, FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
@@ -7,8 +8,9 @@ import { fileLinkPath, newRecordId, RECORD_ID_RE } from '../../../shared/core/re
 import { isSameOrAncestorPath, normalizeRepoPath, pathKey } from '../../../shared/core/paths'
 import type { RecordSummary } from '../../../shared/types/records'
 import type { RecordLinkRow, RecordMemberSet } from '../../ports/records'
+import type { HeldInWrite } from '../../ports/transactions'
 import type { Member } from '../access'
-import { ok, refuse, type Outcome } from '../outcome'
+import { ok, refuse, type Outcome, type Refusal } from '../outcome'
 import { currentTypes } from '../record-index'
 import { RECORDS_DISABLED } from '../records'
 import { acceptanceOf, MESSAGE_SOURCE_TYPES, messageOriginLinks, proposalOf, SLOT_FIELDS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
@@ -17,8 +19,13 @@ import { applyAcceptance } from './acceptance'
 import type { EngineContext } from './context'
 import { interfaceLinkMisses, interfaceLinkRefusal } from './links'
 import { AI_ASKS_BY_CARD, ASSIGNEE_CANNOT_READ, outsideTypeAudience, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, FILE_NOT_LINKABLE, fileLinksUnavailable, FOLDER_NOT_PLACEABLE, featureOffRefusal, LINK_TARGET_NOT_FOUND, PLACE_REQUIRED, AI_PLACE_REQUIRED, AI_PLUGIN_PLACE_REQUIRED, AI_FROM_MESSAGE_OWN_ONLY, runFenceRefusal, TYPE_CREATED_BY_SERVICE } from './refusals'
+import { placeFromMessageForAi, writtenPlaceOf, type AiPlacementFromMessage } from './ai-placement'
+import { readsRecord, rulesRefusal, writerOk } from './type-rules'
+import { mayAct } from './act'
+import { CREATE_NOT_ALLOWED } from '../../../shared/core/type-create'
 import type { ActorInput } from './types'
-import { checkValue, provenance } from './values'
+import { checkValue, notOnCreate } from '../../../shared/core/record-values'
+import { provenance } from './values'
 import { MEETING_OUTPUT_KEY_MAX } from '../../../shared/core/meeting-outputs'
 import { slotQuote } from '../../../shared/core/source-slot-candidates'
 import { decideSlot, similarInSlot, slotScope } from '../source-slot-candidates'
@@ -28,11 +35,11 @@ import { inAudience } from '../record-access'
 import { placeOfRow } from './service-writer'
 import { coreStepCreateTypes } from '../../../shared/core/ai-runs'
 import { aiMayPlace, defaultBundleFolder, type MadePlace } from '../../../shared/core/bundle-place'
-import { followLinkMisses, followLinkName, followLinkRefusal, followWords, linkedParent, PLACE_NOT_FOR_TYPE, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
+import { followLinkMisses, followLinkName, followLinkRefusal, followWords, linkedParent, PLACE_NOT_FOR_TYPE, placeWithin, PRIVATE_NOT_FOR_TYPE, WIDER_THAN_BUNDLE } from './bundle-place'
 import { notInStep } from '../not-in-step'
 
 export function creating(ctx: EngineContext) {
-  const { deps, companyData, transactions, clock, open, canRead, placeFolder, changed, tell, summaryOf } = ctx
+  const { deps, companyData, transactions, clock, open, canRead, placeFolder, quietly, tell, summaryOf } = ctx
   /**
    * What the member's AI makes, placed as the member would expect (records.md "Where the AI puts
    * a request", owner decision 2026-11-03): a request about the member alone → owner-only with
@@ -79,7 +86,8 @@ export function creating(ctx: EngineContext) {
     const noAssignee = said === undefined || said === null
     const someoneElse = typeof said === 'string' && said !== member.userId
     const personalAllowed = !opened.records.typeVersions().some(t => t.name === def.name && t.source === 'plugin')
-    if (noAssignee) fields.assignee = member.userId
+    // (Never a field the type says is not given at creation: the AI said nothing of it, so nothing is added.)
+    if (noAssignee && !def.fields.assignee.onCreate) fields.assignee = member.userId
     if (rest.personal === true) return { ...rest, fields }
     if (rest.personal === undefined && !placeSaid && !someoneElse && personalAllowed) return { ...rest, personal: true, fields }
     if (placeSaid || forParent) return { ...rest, fields }
@@ -198,7 +206,7 @@ export function creating(ctx: EngineContext) {
     const b = body as Record<string, unknown>
     const opened = open(member)
     const def = opened && typeof b.type === 'string' ? currentTypes(opened.records).get(b.type)?.definition : undefined
-    if (!opened || !def || !implementsInterface(def, 'work') || def.fields.due?.source !== 'server' || def.fields.due.kind !== 'date') return body
+    if (!opened || !def || !implementsInterface(def, 'work') || def.fields.due?.source !== 'server' || def.fields.due.kind !== 'date' || def.fields.due.onCreate) return body
     if (b.fields !== undefined && (typeof b.fields !== 'object' || b.fields === null || Array.isArray(b.fields))) return body
     const fields = (b.fields ?? {}) as Record<string, unknown>
     if (fields.due !== undefined && fields.due !== null) return body
@@ -218,6 +226,18 @@ export function creating(ctx: EngineContext) {
     const at = occurred ?? clock.now()
     const due = deps.replyGuideline?.(member.companyId, at) ?? replyTarget(at, DEFAULT_TASK_SETTINGS.reply).date
     return { ...b, fields: { ...fields, due } }
+  }
+
+  /**
+   * `create_who` (type-create.ts) of a type, judged as an action's `who` on a record not made yet: `dept_manager` manages
+   * the folder it is put in; `role:<name>` is held on the まとまり it is made in (its `bundle` link), else company-wide.
+   */
+  function mayCreate(type: string, who: string[], member: Member, actor: ActorInput, folder: string | null, links: readonly RecordLinkRow[]): boolean {
+    const manages = folder !== null && deps.managedFolders(member.companyId, member.userId).some(f => isSameOrAncestorPath(f, folder))
+    // No まとまり: an id no record has, which plugin-roles reads as the company's own assignment.
+    const bundle = links.find(l => l.name === 'bundle' && l.targetId !== null)?.targetId ?? ''
+    const holds = (role: string) => ctx.roles()?.holdsOnRecord(member.companyId, type, bundle, role, member.userId) === true
+    return mayAct(who, member, actor, {}, manages, holds, false)
   }
 
   const api = {
@@ -274,8 +294,12 @@ export function creating(ctx: EngineContext) {
     /**
      * A record that lives on the server (types with storage `server` or
      * `either`; a company's own file-backed type is created by writing its file).
+     *
+     * `chosen.id` (a plugin screen's declared create, services/operations): the record's id, derived from the screen's
+     * own request id so that the same request again finds this record instead of making a second one. An id already
+     * taken makes nothing (`ID_TAKEN`): the write's transaction refuses it.
      */
-    create(member: Member, actor: ActorInput, body: unknown): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
+    create(member: Member, actor: ActorInput, body: unknown, chosen?: { id: string }, held?: HeldInWrite<Refusal>): Outcome<{ record: RecordSummary; entry: LedgerEntry | null; reused?: true; note?: string; similar?: { id: string; title: string }; placed?: { personal: boolean; folder: string | null; membersOnly?: true } }> {
       const opened = open(member)
       if (!opened) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const { records, reader } = opened
@@ -286,7 +310,7 @@ export function creating(ctx: EngineContext) {
       if (!def) return bad('Unknown type', 'TYPE_UNKNOWN')
       if (SERVICE_OWNED_TYPES.includes(def.name)) return bad(TYPE_CREATED_BY_SERVICE.error, TYPE_CREATED_BY_SERVICE.code)
       // A feature turned off makes nothing new (「使う機能」: a `project` while プロジェクト is off).
-      const off = featureOffRefusal(deps.featureOff, member.companyId, def.name)
+      const off = featureOffRefusal(deps, member.companyId, def.name)
       if (off) return off
       if (def.storage === 'file') return bad('Records of this type are files: create the file', 'FILE_RECORD')
       // One rule for a title, here and in 「件名を直す」 (task version 16): NFC, trimmed, 1–200 characters, one line.
@@ -362,7 +386,9 @@ export function creating(ctx: EngineContext) {
         if (def.name === 'task' && name === TASK_KIND_FIELD) return bad(`${name} is set by the server`, 'BAD_VALUE')
         // Money (`money: true`) is written only through an approval request (plugins.md "Money"), never by a create.
         if (f.money) return bad(`「${f.label}」はお金の欄です。承認のお願いを通してだけ書けます`, 'MONEY_NEEDS_APPROVAL')
-        const v = checkValue(f.kind, value, f.options, isMember)
+        // Decided later only, by what the type lets set it (`on_create: refuse`): given in any way, nothing is made.
+        if (f.onCreate) { const no = notOnCreate(f); return bad(no.error, no.code) }
+        const v = checkValue(f, value, isMember)
         if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
         fields[name] = v
       }
@@ -387,7 +413,11 @@ export function creating(ctx: EngineContext) {
       const links: RecordLinkRow[] = []
       const rawLinks = (b.links ?? {}) as Record<string, unknown>
       if (typeof rawLinks !== 'object' || rawLinks === null || Array.isArray(rawLinks)) return bad('links must be an object')
-      let id = newRecordId(def.name, deps.ids.newToken().slice(0, 16))
+      if (chosen !== undefined && !(RECORD_ID_RE.test(chosen.id) && chosen.id.startsWith(`${def.name}-`))) return bad('id: a record id of this type', 'BAD_ID')
+      let id = chosen?.id ?? newRecordId(def.name, deps.ids.newToken().slice(0, 16))
+      // A chosen id already there (removed or not, whoever's): nothing is made. Nothing here awaits, so no second create
+      // can come between this check and the write.
+      if (chosen !== undefined && records.find(id) !== null) return bad('This record was already made', 'ID_TAKEN')
       for (const [name, value] of Object.entries(rawLinks)) {
         const l = def.links[name]
         if (!l) return bad(`${name} is not a link of ${def.name}`)
@@ -431,11 +461,15 @@ export function creating(ctx: EngineContext) {
       // Made by the AI from a message that came in (records.md "What the AI makes from a message", owner decisions #712
       // 2026-11-20 and 2026-12-13): the member's own (本人だけ), whatever the AI said or its parent's place would give —
       // received mail is the recipient's alone, and only the member widens it afterwards (「部署に出す」). One check, on
-      // what it links: a record of the message's kinds (`MESSAGE_SOURCE_TYPES`), however the link is named or typed.
+      // what it links: a record of the message's kinds (`MESSAGE_SOURCE_TYPES`), however the link is named or typed. The
+      // place is `placeFromMessageForAi`'s alone (ai-placement.ts), and it is what is written below, whatever came between.
+      let fromMessage: AiPlacementFromMessage | null = null
       if (actor.kind === 'ai' && links.some(l => l.targetId !== null) && records.byIds(links.flatMap(l => (l.targetId ? [l.targetId] : [])))
         .some(r => MESSAGE_SOURCE_TYPES.includes(r.type))) {
-        if (isPluginType || members !== null || folder !== null || companySaid) return bad(AI_FROM_MESSAGE_OWN_ONLY.error, AI_FROM_MESSAGE_OWN_ONLY.code)
-        personalOwner = member.userId
+        fromMessage = placeFromMessageForAi(member, { pluginType: isPluginType, members, folder, companySaid })
+        if (fromMessage === null) return bad(AI_FROM_MESSAGE_OWN_ONLY.error, AI_FROM_MESSAGE_OWN_ONLY.code)
+        // So that nothing below gives it a parent's, a meeting's or a default place; the place written is decided once, below.
+        personalOwner = fromMessage.owner
       }
       // Made from a members-only meeting: members-only too — the meeting's list and the people named
       // here (records.md "Members-only records"); never placed wider by the system.
@@ -519,9 +553,22 @@ export function creating(ctx: EngineContext) {
           return bad(r.error, r.code)
         }
       }
+      // Made from a received message: written exactly where `placeFromMessageForAi` decided, nothing above can widen it.
+      if (fromMessage !== null) {
+        ({ folder, personalOwner, members } = writtenPlaceOf(fromMessage, member))
+        memberSets = []
+      }
       // Owner-only in the end (the AI's default, an owner-only meeting): its owner's alone, outside any audience.
       const audience = personalOwner === null ? ruled : null
       const place = { id: '', type: def.name, scopeId: null, path: null, folder, personalOwner, members, memberSets, audience }
+      // A business plugin's record, wherever its folder came from (given, its parent's, a message's): never a private one.
+      if (isPluginType && folder !== null && findPrivateScope(companyData.forCompany(member.companyId).scopes.listWithRules(), folder)) {
+        return bad(PRIVATE_NOT_FOR_TYPE.error, PRIVATE_NOT_FOR_TYPE.code)
+      }
+      // Who may make one (`create_who`, type-create.ts), now that its place is known: an action's who, the record not made yet.
+      if (def.createWho && !mayCreate(def.name, def.createWho, member, actor, folder, links)) {
+        return refuse('forbidden', actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, { code: CREATE_NOT_ALLOWED.code })
+      }
       if (typeof fields.assignee === 'string' && !canRead(member.companyId, fields.assignee, place)) {
         return bad(ASSIGNEE_CANNOT_READ, 'ASSIGNEE_CANNOT_READ')
       }
@@ -538,7 +585,11 @@ export function creating(ctx: EngineContext) {
       const meetingId = def.links.meeting?.target === 'meeting' ? links.find(l => l.name === 'meeting' && l.targetId)?.targetId ?? null : null
       if (itemKey !== null && !meetingId) return bad('key: only for a record linked to its meeting (links.meeting)', 'KEY_NEEDS_MEETING')
       if (quote !== null && !meetingId) return bad('quote: only for a record linked to its meeting (links.meeting)', 'QUOTE_NEEDS_MEETING')
-      if (quote !== null && def.fields[SLOT_FIELDS.basis]?.source === 'server' && fields[SLOT_FIELDS.basis] === undefined) fields[SLOT_FIELDS.basis] = quote
+      const basis = def.fields[SLOT_FIELDS.basis]
+      if (quote !== null && basis?.source === 'server' && fields[SLOT_FIELDS.basis] === undefined) {
+        if (basis.onCreate) { const no = notOnCreate(basis); return bad(no.error, no.code) }
+        fields[SLOT_FIELDS.basis] = quote
+      }
       let similar: { id: string; title: string } | null = null
       let slotNote: string | null = null
       if (meetingId && actor.kind === 'ai' && personalOwner === null) {
@@ -582,10 +633,16 @@ export function creating(ctx: EngineContext) {
         recordId: id, version: 1, action: 'create', fromState: null, toState: initial, actorId: member.userId, actorKind: actor.kind,
         actorSource: actor.source ?? null, at, note: '', changes, attachments: [], decision: null, isDecision: false,
         typeVersion: def.version, reversesVersion: null, ...provenance(actor),
+        // Made from a plugin's screen (its declared create, services/operations): the ledger names the plugin, as for an action.
+        ...(actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
       }
       const fenced = transactions.run(() => {
-        // The run's fence again, in the write's transaction (the route awaited the place check since the token's).
-        const refusal = runFenceRefusal(deps, member, actor)
+        // The run's fence again, in the write's transaction (the route awaited the place check since the token's), and
+        // what the caller holds in it.
+        const gives = (f: string) => def.fields[f]?.source === 'server' && !def.fields[f].money && !def.fields[f].onCreate && f !== SLOT_FIELDS.apartBy
+        const refusal = runFenceRefusal(deps, member, actor) ?? held?.check()
+          ?? rulesRefusal(records, { type: def.name, before: null, after: fields, by: actor, gives, roleLabel: r => ctx.roles()?.labelOnType(member.companyId, def.name, r) ?? null,
+            writerOks: writerOk(ctx, member, actor, null, { type: def.name, id: null, place: folder ?? '' }), recordId: null, readable: readsRecord(records, reader) })
         if (refusal) return refusal
         records.upsert({
           id, type: def.name, typeVersion: def.version, scopeId: null, path: null, folder, personalOwner, members, audience,
@@ -596,12 +653,13 @@ export function creating(ctx: EngineContext) {
         records.replaceLinks(id, links)
         if (!records.writeState({ recordId: id, state: initial, fields: JSON.stringify(fields), version: 1, updatedAt: at }, 0)) throw new Error('record id taken')
         records.appendLedger(entry)
+        held?.keep(id)
         return null
       })
       if (fenced) return fenced
       // While it is the AI's turn nobody is told: the person hears when the AI hands it over. A proposal (案) tells nobody either.
       if (initial === null || !noTurnStates(def).has(initial)) tell(member, [fields.next_actor, fields.assignee], { type: def.name, entry, fields })
-      else changed(member.companyId, id)
+      else quietly(member.companyId, { type: def.name, entry, fields })
       return ok({
         record: summaryOf(records, id, reader), entry, placed: { personal: personalOwner !== null, folder, ...(members !== null ? { membersOnly: true as const } : {}) },
         ...(similar ? { similar, ...(slotNote ? { note: slotNote } : {}) } : {}),

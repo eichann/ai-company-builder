@@ -55,6 +55,7 @@ import type { ChatSessionSummary } from '../../../shared/chat-history'
 import type { HiddenStartOwner, HiddenStarts } from '../chat/hidden-starts'
 import { consultationsOfMatter } from './consultations-tool'
 import type { TomariMemberStore, TomariStore } from './store'
+import { safeLog, logErrorKind, type SafeLog } from '../../app-log'
 
 export interface TomariHandoffsDeps {
   store: Pick<TomariStore, 'read'>
@@ -63,7 +64,7 @@ export interface TomariHandoffsDeps {
   changed?: (companyId: string) => void
   now?: () => number
   newId?: () => string
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** A handed consultation finished (T12's memo is made again then: design §4-4). */
   finished?: (handle: TomariMemberStore) => void
   /** Runs `tick` every `ms` while anything is followed (a timer); returns its stop. Absent = the owner calls `tick`. */
@@ -90,7 +91,7 @@ export interface TomariHandoffsDeps {
    */
   handedTo?: (companyId: string, conversationId: string) => void
   /** A consultation read a private folder in this run (private-read-guard's mark; I16c). A throw counts as read. */
-  readPrivate?: (conversationId: string) => boolean
+  readPrivate?: (companyId: string, conversationId: string) => boolean
   /**
    * The member's agent can be held to a folder without a shell (`dropsOwnTools`): only then does a finishing start
    * without a press (D-N5). Absent or a throw: it cannot.
@@ -193,7 +194,7 @@ const personOf = (handle: TomariMemberStore) => `${handle.userId}\u0000${handle.
 export function createTomariHandoffs(deps: TomariHandoffsDeps) {
   const now = deps.now ?? (() => Date.now())
   const newId = deps.newId ?? randomUUID
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   /** This run's requests being followed, by person × company × request. */
   const jobs = new Map<string, Job>()
   const keyOf = (handle: TomariMemberStore, requestId: string) => `${personOf(handle)}\u0000${requestId}`
@@ -253,9 +254,9 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     return added
   }
 
-  const readsPrivate = (sessionId: string | null): boolean => {
+  const readsPrivate = (companyId: string, sessionId: string | null): boolean => {
     if (!sessionId || !deps.readPrivate) return false
-    try { return deps.readPrivate(sessionId) } catch { return true }
+    try { return deps.readPrivate(companyId, sessionId) } catch { return true }
   }
 
   /**
@@ -263,7 +264,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
    * while this run still knows it (its tab may close before the finishing is decided; I16c).
    */
   function notePrivate(handle: TomariMemberStore, requestId: string, sessionId: string | null): void {
-    if (!readsPrivate(sessionId)) return
+    if (!readsPrivate(handle.companyId, sessionId)) return
     const view = handle.read()
     const groupId = view?.state.requests.find(r => r.id === requestId)?.messageId
     const group = groupId ? view?.state.groups.find(g => g.id === groupId) : undefined
@@ -321,7 +322,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
         // Where the words come from is kept first: not kept, not started.
         if (deps.handedTo) {
           try { deps.handedTo(job.handle.companyId, conversationId) } catch (e) {
-            log.warn('[tomari] Hand-off not started: its source could not be kept:', e instanceof Error ? e.message : String(e))
+            log.warn('[tomari] Hand-off not started: its source could not be kept', { error: logErrorKind(e) })
             return null
           }
         }
@@ -502,7 +503,7 @@ export function createTomariHandoffs(deps: TomariHandoffsDeps) {
     const read = materialsOf(handle, finished, requests)
     if (!requestId || !read || read.materials.length === 0) return false
     const f = group.finish
-    const readPrivate = f.readPrivate || read.sessions.some(readsPrivate)
+    const readPrivate = f.readPrivate || read.sessions.some(id => readsPrivate(handle.companyId, id))
     const message = tomariFinishMessage({
       text: f.text, words: f.words, folder: f.folder, enforced, materials: read.materials, missing: f.members.length - finished.length,
     })

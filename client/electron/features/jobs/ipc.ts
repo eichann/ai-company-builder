@@ -1,4 +1,4 @@
-// Settings → 「定期の仕事」 (jobs.md "The screens", PR 4): the scheduled jobs the member is responsible for,
+// Settings → 「自動の仕事」 (jobs.md "The screens", PR 4): the scheduled jobs the member is responsible for,
 // read and changed with the member's **session** (the server decides who may accept, pause, resume).
 //   jobs:mine     the member's jobs: what waits for their 「受け取る」, whether they run it
 //   jobs:accept   accept the version shown (its fingerprint: the server refuses another); a version that puts its
@@ -22,12 +22,13 @@ import {
 import { RECORD_ID_RE } from '../../../../shared/core/records'
 import type { JobSetReportView, JobView } from '../../../../shared/types/jobs'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { safeLog, logLabel, type SafeLog, type Fixed, logAnswerCode } from '../../app-log'
 
 export interface JobsDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
   /**
    * The member chooses the exact place of this connector and kind (their own pick, e.g. a Drive folder in Google
@@ -85,7 +86,7 @@ export function parseMyJobOccurrence(v: unknown): MyJobOccurrence | null {
   for (const u of list(o.unknownOperations)) {
     const x = (typeof u === 'object' && u !== null ? u : {}) as Record<string, unknown>
     if (typeof x.key !== 'string' || !OPERATION_KEY.test(x.key)) continue
-    unknownOperations.push({ key: x.key, kind: typeof x.kind === 'string' && SHORT_KIND.test(x.kind) ? x.kind : 'other' })
+    unknownOperations.push({ key: x.key, kind: typeof x.kind === 'string' && SHORT_KIND.test(x.kind) ? x.kind : 'other', ...(typeof x.updatedAt === 'string' ? { seen: x.updatedAt } : {}) })
   }
   const madeBefore: MyJobOccurrence['madeBefore'] = []
   for (const m of list(o.madeBefore)) {
@@ -96,7 +97,7 @@ export function parseMyJobOccurrence(v: unknown): MyJobOccurrence | null {
   return {
     ...(report ? { report } : {}),
     id: o.id, jobId: o.jobId,
-    name: typeof o.name === 'string' && o.name.length > 0 && o.name.length <= 200 ? o.name : '定期の仕事',
+    name: typeof o.name === 'string' && o.name.length > 0 && o.name.length <= 200 ? o.name : '自動の仕事',
     dueSlot: typeof o.dueSlot === 'string' && o.dueSlot.length <= 40 ? o.dueSlot : '',
     state: (JOB_OCCURRENCE_STATES as readonly unknown[]).includes(o.state) ? o.state as JobOccurrenceState : null,
     outcomeCode: code(o.outcomeCode), retry, unknownOperations, madeBefore,
@@ -129,7 +130,7 @@ export function parseSetReport(v: unknown): JobSetReportView | null {
 
 export function createJobsApi(deps: JobsDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   async function call(path: string, method: 'GET' | 'POST', body?: unknown, root = ''): Promise<Answer | null> {
     const base = deps.baseUrl().replace(/\/+$/, '') + root
@@ -153,13 +154,13 @@ export function createJobsApi(deps: JobsDeps) {
     }
   }
 
-  function failure(what: string, r: Answer | null): JobsFailure {
+  function failure<W extends string>(what: Fixed<W>, r: Answer | null): JobsFailure {
     if (!r) {
-      log.warn(`[jobs] ${what}: the server could not be reached`)
+      log.warn('[jobs] the server could not be reached', { op: logLabel(what) })
       return OFFLINE
     }
     const code = typeof r.json?.code === 'string' ? r.json.code : null
-    log.warn(`[jobs] ${what}: answered ${r.status}${code ? ` ${code}` : ''}`)
+    log.warn('[jobs] answered', { op: logLabel(what), status: r.status, code: logAnswerCode(code) })
     return {
       success: false, offline: r.status >= 500, code,
       error: typeof r.json?.error === 'string' && r.status < 500 ? r.json.error : `サーバーでエラーが起きました（HTTP ${r.status}）。`,
@@ -192,10 +193,14 @@ export function createJobsApi(deps: JobsDeps) {
   function toAccept(detail: JobView, why: 'accept' | 'place'): MyJob['toAccept'] {
     const v = detail.versions?.find(x => x.version === detail.approvedVersion)
     // A shape this app does not show (a server that ignored the header) is shown as one it cannot show (stage 4b-0.5).
-    return v ? { version: v.version, fingerprint: v.fingerprint, definition: appReadsJobDefinition(v.definition), why } : null
+    if (!v) return null
+    const definition = appReadsJobDefinition(v.definition)
+    // Hidden because this app cannot read its shape (the server's word, or one it sent anyway) — never a place's reason.
+    const needsUpdate = v.needsUpdate === true || (v.definition !== null && definition === null)
+    return { version: v.version, fingerprint: v.fingerprint, definition, why, needsUpdate }
   }
 
-  async function act(what: string, companyId: unknown, jobId: unknown, path: (id: string) => string, body?: unknown): Promise<JobActionResult> {
+  async function act<W extends string>(what: Fixed<W>, companyId: unknown, jobId: unknown, path: (id: string) => string, body?: unknown): Promise<JobActionResult> {
     if (typeof companyId !== 'string' || !COMPANY_ID.test(companyId) || !isJobId(jobId)) return BAD_INPUT
     const r = await call(`${company(companyId)}${path(jobId)}`, 'POST', body)
     if (!ok(r)) return failure(what, r)
@@ -300,9 +305,9 @@ export function createJobsApi(deps: JobsDeps) {
       return act('retry occurrence', companyId, jobId, id => `/jobs/${id}/occurrences/${occurrenceId}/retry`)
     },
     /** 「後始末」: whether the run's outside operation was made. Reconciling never starts the occurrence again (the server's rule). */
-    async reconcileOccurrence(companyId: unknown, jobId: unknown, occurrenceId: unknown, key: unknown, done: unknown): Promise<JobActionResult> {
-      if (!isOccurrenceId(occurrenceId) || typeof key !== 'string' || !OPERATION_KEY.test(key) || typeof done !== 'boolean') return BAD_INPUT
-      return act('reconcile occurrence', companyId, jobId, id => `/jobs/${id}/occurrences/${occurrenceId}/operations/${encodeURIComponent(key)}/reconcile`, { done })
+    async reconcileOccurrence(companyId: unknown, jobId: unknown, occurrenceId: unknown, key: unknown, done: unknown, seen?: unknown): Promise<JobActionResult> {
+      if (!isOccurrenceId(occurrenceId) || typeof key !== 'string' || !OPERATION_KEY.test(key) || typeof done !== 'boolean' || (seen !== undefined && typeof seen !== 'string')) return BAD_INPUT
+      return act('reconcile occurrence', companyId, jobId, id => `/jobs/${id}/occurrences/${occurrenceId}/operations/${encodeURIComponent(key)}/reconcile`, { done, ...(seen !== undefined ? { seen } : {}) })
     },
     /** The member's outside works (server outside-works.md): ids, states and the server's words only, at most 100. */
     async outsideWorks(companyId: unknown): Promise<MyOutsideWorksResult> {
@@ -348,5 +353,5 @@ export function registerJobsIpc(ipc: IpcRegistrar, deps: JobsDeps) {
   ipc.handle('jobs:closeOutsideWork', (_event, companyId, workId) => api.closeOutsideWork(companyId, workId))
   ipc.handle('jobs:retryOccurrence', (_event, companyId, jobId, occurrenceId) => api.retryOccurrence(companyId, jobId, occurrenceId))
   ipc.handle('jobs:feedback', (_event, companyId, occurrenceId, kind) => api.feedback(companyId, occurrenceId, kind))
-  ipc.handle('jobs:reconcileOccurrence', (_event, companyId, jobId, occurrenceId, key, done) => api.reconcileOccurrence(companyId, jobId, occurrenceId, key, done))
+  ipc.handle('jobs:reconcileOccurrence', (_event, companyId, jobId, occurrenceId, key, done, seen) => api.reconcileOccurrence(companyId, jobId, occurrenceId, key, done, seen))
 }

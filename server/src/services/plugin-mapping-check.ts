@@ -22,8 +22,9 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorWire } from '../ports/connector-wire'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { installsAsPrepared, withNow, type PluginConnector } from './plugin-connector'
-import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, type PluginService } from './plugins'
+import { installsAsPrepared, withNow, type PluginConnector } from './plugins/plugin-connector'
+import { PLUGIN_NOT_FOUND, PLUGINS_FORBIDDEN, type PluginService } from './plugins/plugins'
+import type { Role } from '../../shared/core/roles'
 
 export interface PluginMappingCheckDeps {
   companyData: CompanyDataSource
@@ -32,7 +33,7 @@ export interface PluginMappingCheckDeps {
   connector: PluginConnector
   /** How the outside system's property list reads (ports/connector-wire.ts `propertyList`). */
   wire: ConnectorWire
-  roleOf: (companyId: string, userId: string) => string | null
+  roleOf: (companyId: string, userId: string) => Role | null
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)

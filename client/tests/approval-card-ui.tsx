@@ -10,6 +10,9 @@
 // `?openLarge=1`: something opens a record's tab (［大きく開く（タブ）］), the ids asked for in `#opened`.
 // `?kind=skill`: 「管理する人に頼む」 — a Skill to share in 営業部; 「承認して置く」 / 「断る」 shown in `#sent` (`&place=fail`: approved, placing failed;
 // `&opened=unplaced`: the card opened afresh on one approved and not placed).
+// `?kind=ok`: an OK asked for an action on a record (a rule): the rule's field, money and the state on top with the rule's
+// words, a field the rule speaks of that does not change, and the other changes folded (`&ruleChanged=1`: a rule written
+// otherwise since the request).
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { UIMessage } from 'ai'
@@ -66,12 +69,27 @@ const skillView: ApprovalView = {
     ],
   },
 }
+const okView: ApprovalView = {
+  ...updateView, pluginId: 'sales-flow', operation: 'win', operationLabel: '受注にする', systemLabel: '法人営業', recordTitle: '研修導入（見本商事）',
+  changes: [
+    { field: 'next_step', label: '次のアクション', before: '見積を送る', after: '契約書を送る', beforeShown: '見積を送る', afterShown: '契約書を送る', changePercent: null, mark: null },
+    { field: 'state', label: '状態', before: 'open', after: 'won', beforeShown: '（名前のない状態）', afterShown: '受注', changePercent: null, mark: 'state' },
+    { field: 'discount', label: '割引', before: 10, after: 18, beforeShown: '10', afterShown: '18', changePercent: 80, mark: 'rule' },
+    { field: 'amount', label: '金額', before: 1500000, after: 1350000, beforeShown: '1,500,000円', afterShown: '1,350,000円', changePercent: -10, mark: 'money', diffShown: '−150,000円' },
+    { field: 'memo', label: 'メモ', before: '', after: '先方の稟議は来週', beforeShown: '（空）', afterShown: '先方の稟議は来週', changePercent: null, mark: null },
+  ],
+  basis: { meetingId: null, meetingTitle: null, quote: null }, precedents: { total: 0, items: [] },
+  okRequest: { says: params.get('ruleChanged') === '1' ? [] : ['割引が 15% を超えるので、営業の責任者の OK が要ります'] },
+  glance: params.get('ruleChanged') === '1'
+    ? { reasons: [], rulesChanged: true, steady: [] }
+    : { reasons: ['割引が 15% を超えるので、営業の責任者の OK が要ります'], rulesChanged: false, steady: [{ field: 'segment', label: '区分', shown: '大企業' }] },
+}
 // `?manual=1`: the user manual's picture (manual/README.md): a fictional system name, nothing real.
 const manualView: ApprovalView = { ...updateView, pluginId: 'customer-ledger', operationLabel: '案件の金額を顧客台帳に書き戻す', systemLabel: '顧客台帳' }
 /** Approved, as the server now says, placed or not (`viewerMayPlace` is the server's: shown whenever the card opens). */
 const skillAfter = (v: ApprovalView, placed: boolean): ApprovalView => (v.skill ? { ...v, skill: { ...v.skill, placed, viewerMayPlace: !placed } } : v)
 const firstView = params.get('kind') === 'skill'
-  ? (params.get('opened') === 'unplaced' ? skillAfter({ ...skillView, state: 'approved', viewerMayApprove: false, outcome: { at: '2026-11-05T07:05:00.000Z', by: 'u-abe', onBehalfOf: null, note: 'よい', resultOperationId: null } }, false) : skillView) : params.get('kind') === 'create' ? createView : params.get('manual') === '1' ? manualView : updateView
+  ? (params.get('opened') === 'unplaced' ? skillAfter({ ...skillView, state: 'approved', viewerMayApprove: false, outcome: { at: '2026-11-05T07:05:00.000Z', by: 'u-abe', onBehalfOf: null, note: 'よい', resultOperationId: null } }, false) : skillView) : params.get('kind') === 'create' ? createView : params.get('kind') === 'ok' ? okView : params.get('manual') === '1' ? manualView : updateView
 // `?change=1`: the second version the server holds after `__acbChangeContent()` — another amount, another hash.
 const changedView: ApprovalView = {
   ...firstView, version: 2, hash: `sha256:${'7d2a'.repeat(16)}`,
@@ -156,10 +174,10 @@ function Preview() {
     },
   })
   const ref: ApprovalCardRef = { id: 'card-1', companyId: 'co-preview', conversationId: 'conv-1', approvalId: view.id, origin: approver ? 'shown' : 'requested', at: '2026-11-05T06:41:00.000Z' }
-  // `?card=job`: a 「定期の仕事の案」 card instead (the same unknown-answer handling).
+  // `?card=job`: a 「自動の仕事の案」 card instead (the same unknown-answer handling).
   const jobRef = { id: 'jp-card-1', companyId: 'co-preview', conversationId: 'conv-1', candidateId: JOB_CANDIDATE_ID, at: '2026-11-20T01:30:00.000Z' }
   const parts = (params.get('card') === 'job'
-    ? [{ type: 'text', text: '定期の仕事の案を作りました。' }, { type: JOB_PROPOSAL_PART_TYPE, id: 'job-proposal-card-1', data: jobRef }]
+    ? [{ type: 'text', text: '自動の仕事の案を作りました。' }, { type: JOB_PROPOSAL_PART_TYPE, id: 'job-proposal-card-1', data: jobRef }]
     : [{ type: 'text', text: '承認のお願いを出しました。' }, { type: APPROVAL_PART_TYPE, id: 'approval-card-1', data: ref },
       // `&twice=1`: the same request shown by a second card (the AI showed it again).
       ...(params.get('twice') === '1' ? [{ type: APPROVAL_PART_TYPE, id: 'approval-card-2', data: { ...ref, id: 'card-2' } }] : [])]) as UIMessage['parts']

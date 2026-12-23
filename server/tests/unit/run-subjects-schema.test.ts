@@ -18,6 +18,8 @@ import { readFileSync } from 'fs'
 import { describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { initDatabase } from '../../src/db'
+import { startRun } from '../../shared/core/ai-run-machine'
+import type { AiRunRow } from '../../src/ports/ai-runs'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 
 const BEFORE = readFileSync(new URL('../fixtures/app-schema-before-run-subjects.sql', import.meta.url), 'utf8')
@@ -54,9 +56,10 @@ function frozen(): Database.Database {
 function withRuns(conn: Database.Database) {
   conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('co-a', 'A', 'a', 'u', TS, TS)
   const run = conn.prepare(`INSERT INTO ai_runs (company_id, id, record_id, step, user_id, state, generation, device_id, conversation_id,
-    claim_expires_at, attempts, created_at, updated_at, closed_at, procedure) VALUES (?, ?, ?, ?, 'u-alice', ?, ?, NULL, 'conv', NULL, 0, ?, ?, ?, ?)`)
-  run.run('co-a', 'run-open', 'task-0001', 'task-wait-over', 'waiting_reconcile', 2, TS, TS, null, '{"step":"task-wait-over","app":null,"plugins":[]}')
-  run.run('co-a', 'run-done', 'meeting-0001', 'minutes-reading', 'done', 1, TS, TS, TS, null)
+    claim_expires_at, failure_class, attempts, created_at, updated_at, closed_at, procedure) VALUES (?, ?, ?, ?, 'u-alice', ?, ?, NULL, 'conv', NULL, ?, 0, ?, ?, ?, ?)`)
+  // As the server writes them (a waiting run keeps its failure: shared/core/ai-run-machine.ts AI_RUN_SHAPES).
+  run.run('co-a', 'run-open', 'task-0001', 'task-wait-over', 'waiting_reconcile', 2, 'unknown-result', TS, TS, null, '{"step":"task-wait-over","app":null,"plugins":[]}')
+  run.run('co-a', 'run-done', 'meeting-0001', 'minutes-reading', 'done', 1, null, TS, TS, TS, null)
   const op = conn.prepare(`INSERT INTO ai_run_operations (company_id, run_id, key, fingerprint, kind, state, generation, ref_kind, ref_id,
     status, reconciled_by, created_at, updated_at) VALUES ('co-a', ?, ?, 'fp', 'record-create', ?, 1, NULL, NULL, NULL, NULL, ?, ?)`)
   op.run('run-open', 'k-unknown', 'unknown', TS, TS)
@@ -116,7 +119,7 @@ describe('upgrading the run tables to subjects (B PR 2, option A)', () => {
     for (const o of before.objects) if (o.name !== 'ai_runs') expect(now.objects).toContainEqual(o)
     expect(now.objects.find(o => o.name === 'ai_runs')?.sql).toContain("subject_kind TEXT NOT NULL DEFAULT 'record'")
     expect(now.objects.filter(o => !before.objects.some(b => b.name === o.name)).map(o => o.name).sort())
-      .toEqual(['ai_run_events', 'idx_ai_runs_open_subject', 'sqlite_autoindex_ai_run_events_1'])
+      .toEqual(['ai_run_events', 'ai_runs_shape_v1_insert', 'ai_runs_shape_v1_update', 'idx_ai_runs_open_subject', 'sqlite_autoindex_ai_run_events_1'])
     expect(now.eventKeys).toContainEqual(expect.objectContaining({ table: 'ai_runs', from: 'run_id', on_delete: 'CASCADE' }))
     expect(now.events.map(c => c.name)).toEqual(['company_id', 'run_id', 'seq', 'at', 'event', 'generation', 'state_after', 'code'])
   })
@@ -145,11 +148,10 @@ describe('one open run per subject and step, by the new index alone', () => {
     conn.exec('DROP INDEX idx_ai_runs_open')
     conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('co-a', 'A', 'a', 'u', TS, TS)
     const runs = sqliteCompanyData(conn).forCompany('co-a').aiRuns
-    const row = (id: string, kind: 'record' | 'occurrence') => ({
-      id, subject: { kind, id: 'task-0001' }, step: 'task-prep', userId: 'u-alice', state: 'running' as const, generation: 1, deviceId: 'dev-1',
-      conversationId: 'conv', claimExpiresAt: null, failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null,
-      stepsVersion: null, procedure: null, createdAt: TS, updatedAt: TS, closedAt: null,
-    })
+    const row = (id: string, kind: 'record' | 'occurrence') => startRun<AiRunRow>({
+      id, subject: { kind, id: 'task-0001' }, step: 'task-prep', userId: 'u-alice', conversationId: 'conv', pluginVersion: null,
+      stepsVersion: null, procedure: null, createdAt: TS,
+    }, { deviceId: 'dev-1', expiresAt: null }, TS)
     runs.insert(row('run-record', 'record'))
     runs.insert(row('run-occurrence', 'occurrence'))
     expect(runs.openRun({ kind: 'record', id: 'task-0001' }, 'task-prep')?.id).toBe('run-record')

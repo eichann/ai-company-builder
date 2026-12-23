@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { composeVoicePrompt, DEFAULT_VOICE_INSTRUCTIONS, validateVoiceInstructions, VOICE_INSTRUCTIONS_MAX_LENGTH, type VoicePromptSettings } from '../shared/voice-prompt'
+import { logWarn } from './app-log'
 
 // The member's 「整え方の指示」 for voice polishing, kept in this PC's userData
 // (never in the company folder, so it is not synced). Only an edited value is
@@ -17,7 +18,7 @@ export function createVoicePromptStore(file: string) {
       if (typeof parsed?.instructions !== 'string' || parsed.instructions.length > VOICE_INSTRUCTIONS_MAX_LENGTH || parsed.instructions.includes('\0')) throw new Error('invalid')
       return parsed.instructions
     } catch {
-      console.warn('[voice] ignoring an unreadable voice prompt setting; using the default')
+      logWarn('voice', 'ignoring an unreadable voice prompt setting; using the default')
       return null
     }
   }

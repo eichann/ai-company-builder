@@ -24,8 +24,10 @@
  */
 import { z, type ZodTypeAny } from 'zod'
 import { argDefaultOf, isActorArg, SERVICE_OWNED_TYPES, SERVICE_STATE_TYPES } from '../../../shared/core/core-types'
-import { DEFAULT_FEATURES, featuresFrom, toolAllowed, typeIsViewOnly, type CompanyFeatures } from '../../../shared/core/features'
-import { DATE_VALUE_RE, fieldLabel, isSystemOnly, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
+import { recordTypeViewOnly, typeRetirementsFrom, type TypeRetirements } from '../../../shared/core/type-retirement'
+import { FINDINGS_MAX, FINDING_QUOTES_SHARE_MAX, FINDING_QUOTES_TOTAL_MAX, FINDING_TEXT_MAX } from '../../../shared/core/meeting-findings'
+import { DEFAULT_FEATURES, featuresFrom, toolAllowed, type CompanyFeatures } from '../../../shared/core/features'
+import { DATE_VALUE_RE, fieldLabel, isSystemOnly, mayLeaveOut, RECORD_TITLE_ARG, RECORD_TITLE_MAX, setsRecordTitle, TAG_MAX_LENGTH, TAGS_MAX_COUNT, type ActionDef, type FieldKind, type TypeDefinition } from '../../../shared/core/record-types'
 import { CALL_CURSOR_RE } from '../../../shared/core/plugin-call-answer'
 import { isAiMadeRecordSwitch, isRecordSwitch, RECORD_SWITCH_NAMES } from '../../../shared/core/record-switches'
 import type { PluginAiOperation, PluginAiTools } from '../../../shared/types/plugins'
@@ -121,6 +123,8 @@ export interface RecordToolSpec extends RecordToolDescriptor {
   card?: { pluginId: string; systemLabel: string; labels: Record<string, string>; valueLabels: Record<string, Record<string, string>>; kind?: 'update' | 'create' }
   /** The server call for a validated input. */
   request(input: Record<string, unknown>): { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string; body?: unknown }
+  /** Its call's own limit, where the server asks a service outside first (default: the API's). */
+  timeoutMs?: number
   /** The tool's text from the server's answer and the tool's input (default: the answer as JSON, cut at MAX_OUTPUT). */
   format?(answer: unknown, input: Record<string, unknown>, turn: { minutesChars: number }): string
   /** Reading minutes: when no まとまり is linked and not exactly one candidate, the app's 「どのまとまりの会議ですか？」 card. */
@@ -380,6 +384,36 @@ function minutesReadTool(features: CompanyFeatures): RecordToolSpec {
 }
 const MINUTES_READ_NAME = MINUTES_READ_TOOL_ALL_ON.name
 
+const FINISH_READING_NAME = 'meeting__finish_reading'
+
+/**
+ * 「議事録を読み終える」 where the server keeps what the reading found (`meetingFindings` of the types' answer): the same tool,
+ * with the findings asked for in its input. They are required, an empty list included: a reading that found nothing says so.
+ * The server alone checks them against the minutes and says which cannot be kept (`FINDINGS_PROBLEMS`).
+ */
+function finishReadingWithFindings(plain: RecordToolSpec): RecordToolSpec {
+  return {
+    ...plain,
+    schema: z.object({
+      id, expectedVersion: z.number().int().min(0).describe('minutes_read の答えの version / the version minutes_read answered'),
+      summary_text: z.string().min(1).describe(`会議の要約（${MINUTES_SUMMARY_MAX}字以内）。このあとの仕事はこの要約だけを読む：findings に入れた話も、約束・日にち・金額・答えていない質問・決める人は要約からも省かない。${MINUTES_SUMMARY_MAX}字を使ってよい / the summary, up to ${MINUTES_SUMMARY_MAX} characters. Later work reads only this: what is in the findings is not left out here`),
+      findings: z.array(z.object({
+        text: z.string().min(1).describe(`分かったこと1つを1文で（${FINDING_TEXT_MAX}字まで）。引用の写しではなく自分の言葉で。まだ決まっていない話は、そう分かるように書く。だれが言ったか・思っているかは書かず saidBy だけに入れる / one finding in one sentence of your own; say so when it is not settled. Who said or thinks it goes only in saidBy`),
+        quote: z.string().min(1).describe(`根拠になった議事録の言葉を、一字も変えずに写す（${MINUTES_QUOTE_MIN}〜${MINUTES_QUOTE_MAX}字）。文字起こしの話し手の名前は入れず、1人の話の中から取る / the minutes' exact words, from one speaker, without the speaker's name`),
+        saidBy: z.string().nullable().optional().describe('だれが言ったか。議事録から分かるときだけ / who said it, only when the minutes say'),
+      }).strict()).max(FINDINGS_MAX).describe(`会議で分かったこと（${FINDINGS_MAX}件まで）。要約に入りきらない小さな話も落とさない：相手の希望・心配・条件・日にちや数・まだ決まっていないこと・答えていない質問など。議事録にないことは書かない。引用は全部合わせて議事録の文字数の${FINDING_QUOTES_SHARE_MAX * 100}%・${FINDING_QUOTES_TOTAL_MAX}字まで（超えた分は残せない）なので、1つ15〜40字ほどに絞る。1つもなければ空の並び / what the meeting told, small things the summary has no room for included; all quotes together at most ${FINDING_QUOTES_SHARE_MAX * 100}% of the minutes, so keep each short; an empty list when there is nothing`),
+      leaveOutProblems: z.boolean().optional().describe('直せない分かったことを外して読み終えるときだけ true。まず引用を写し直して送る / true only to finish without the findings you cannot correct'),
+    }).strict(),
+    description: `${plain.description}\n分かったこと（findings）も一緒に渡す。会議の人だけが見られる。FINDINGS_PROBLEMS と断られたら、まだ何も書かれていない：problems の index（0 から数えた場所）のものを、その problem（長さ・引用が議事録に無い・引用の写し・多すぎ など）に合わせて直し、全部をもう一度送る。残したかどうかは答えの notice のとおりに伝える。 / Give the findings too (only the meeting's people see them). On FINDINGS_PROBLEMS nothing was written: correct those (index from 0) as their problem says and send all of them again.`,
+    // The server opens the minutes again to check the quotes; given up too soon, a reading that ended looks failed.
+    timeoutMs: 90_000,
+    request: ({ id: recordId, expectedVersion, summary_text, findings, leaveOutProblems }) => ({
+      method: 'POST', path: `/minutes/${enc(String(recordId))}/finish`,
+      body: { expectedVersion, args: { summary_text }, findings, ...(leaveOutProblems !== undefined ? { leaveOutProblems } : {}) },
+    }),
+  }
+}
+
 /** 「決めたこと」 as a server record (services/decisions.ts; no file). */
 const DECISION_TOOL: RecordToolSpec = {
   name: 'decisions_record', readOnly: false,
@@ -405,12 +439,12 @@ const DECISION_TOOL: RecordToolSpec = {
     objection: z.enum(['none', 'raised', 'unknown']).optional().describe('反対が出たか：none（反対なし）・raised（反対あり）・unknown（議事録から分からない） / whether anyone objected'),
   }).strict(),
   description: '「決めたことの案」をサーバーの記録として残す（ファイルは作らない。決める立場の人が「そうです」と確かめるまでは決めたことではない）。' +
-    '拾うのは、決める立場の人が「こうする」と言ったこと、または誰かが言ってほかの人が反対しなかったこと。誰が言ったか（said_by）と反対が出たか（objection）を添える。' +
+    '拾うのは、はっきり合意したこと：決める立場の人が「こうする」と言い切ったこと、一人が言って相手が受けたこと（「はい」「それで」「承知しました」）、または誰かが言い切ってほかの人が反対しなかったこと。避けること・入れないことの合意も拾い、要約などに書いた合意も省かない。1件には1つの話だけ。希望・考えを聞いただけのこと、事情や事実、「いったん」「考えます」と言って決まらずに終わったことは合意ではない。誰が言ったか（said_by）と反対が出たか（objection）を添える。' +
     '「次回決めよう」「検討しよう」のような保留や、見込み（「たぶん A 社」）は決めたことにしない（残さない）。' +
     'folder の部署のフォルダを読める人だけが見られる（出席者だけの会議からは folder を付けず、その会議の人だけが見られる）。' +
     'まとまり（案件など）・会議はつながり（links）で示す。会議から残すときは quote（根拠の議事録の文そのまま）を付け、同じ根拠なら1回だけ残る。その件だけの一回限りの判断（特別な値引きなど）は exception: true（例外（この件だけ））にする。\n' +
     'Record a proposed decision (決めたことの案) as a server record (no file): it is not a decision until the person who decides confirms it. ' +
-    'Pick up what someone with authority said, or what someone said and nobody objected to; add who said it (said_by) and whether anyone objected (objection). ' +
+    'Pick up what was clearly agreed: what someone with authority settled, what one said and the other accepted, or what someone settled and nobody objected to — what to avoid or leave out too, and also when the summary says it; one matter in each. A wish or a view only heard, a fact, or what was left open with 「いったん」 / 「考えます」, is not agreed. Add who said it (said_by) and whether anyone objected (objection). ' +
     'Never record a postponement (「次回決めよう」, 「検討しよう」) or an expectation (「たぶん A 社」) as a decision. ' +
     'Record a decision as a server record (no file; it starts unconfirmed and a person confirms it). Only those who can read the department folder `folder` see it (from a meeting for its attendees, give no folder: that meeting\'s people see it). ' +
     'Link the bundle (a deal…) / meeting. From a meeting give `quote` (the minutes text, exactly): the same basis records once. Mark a one-off judgement for this case only (a special discount…) `exception: true`.',
@@ -438,6 +472,29 @@ export const MAIL_LOOKUP_TOOL: RecordToolSpec = {
     'Verified recipients for a mail about a meeting / bundle (a deal…): the meeting\'s outside attendees, the bundle\'s contacts in its outside system (HubSpot…), members (for CC), each with a `ref` and its source. Drafts take these refs only — an address you write is never used.',
   request: input => ({ method: 'POST', path: '/outbound-recipients', body: input }),
 }
+
+/**
+ * 「返事の下調べ」 (owner decision 2026-12-18): before drafting a reply or a mail to someone outside, the records about the
+ * counterpart and the topic of the AI turn's own record — read on the server, only what the member reads, at most 20 items
+ * and 8,000 characters. Everything in it is 「社外に出さない」 unless marked; the draft keeps what was used (`basis`).
+ */
+export const REPLY_CONTEXT_TOOL: RecordToolSpec = {
+  name: 'reply_context', readOnly: true,
+  display: recordToolDisplay('reply_context'),
+  schema: z.object({
+    recordId: z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/).describe('返事をする来た連絡・返事のお願い・やること・会議の id（自動の番ならその番の記録） / the 連絡, 返事のお願い, やること or meeting the draft is about (in an automatic turn: its own record)'),
+  }).strict(),
+  description: '返事の下調べ：下書きを書く前に、相手と件（案件・やること・決めたこと・最近の会議・前のやりとり）の会社の記録を、サーバーが決めた順で読む（本人が読める記録だけ、20件・8,000字まで）。ここにあるものは判断のためだけに使い、本文には書かない（社外に出さない）。本文に書いてよいのは同じスレッドで相手と話したことと sayable だけ。outside が confirm のもの・分からないことは（要確認：〇〇）と残す。使った ref・確かめられなかったこと・書かなかったことは mail_draft_create の basis に入れる。\n' +
+    'Look up before drafting: the company\'s records about the counterpart and the topic (their まとまり, やること, decisions, recent meetings, earlier exchanges), chosen by the server, only what the member reads (≤ 20 items, 8,000 characters). Use them to decide only — never write them into the mail. The body may state only what was said with them in the same thread and what `sayable` lists; anything marked confirm or unknown stays as （要確認：…）. Put the refs used, what could not be confirmed and what was left out in the draft\'s `basis`.',
+  request: input => ({ method: 'GET', path: `/inbox/reply-context/${enc(String(input.recordId))}` }),
+}
+
+/** What the AI looked up for a draft (`basis`): kept with the version for the member's card, never sent. */
+const mailBasis = z.object({
+  sources: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,39}-[0-9a-z]{6,32}$/)).max(20).optional().describe('reply_context の答えで使った ref / the refs of reply_context you used'),
+  unconfirmed: z.array(z.string().min(1).max(100)).max(5).optional().describe('確かめられなかったこと（1つ1行・短く） / what you could not confirm (one short line each)'),
+  leftOut: z.array(z.string().min(1).max(100)).max(5).optional().describe('あえて書かなかったこととわけ（例「値引きの上限（社内の決まり）」） / what you left out on purpose, and why'),
+}).strict().optional().describe('調べたこと：reply_context で見たもののうち使ったもの・確かめられなかったこと・書かなかったこと。本文にも送るメールにも入らず、下書きのカードに一行で出る / what you looked up: kept with the draft for the member\'s card; never part of the mail')
 
 const mailId = z.string().regex(/^outbound_message-[0-9a-z]{6,32}$/)
 /** PDFs on this PC to attach (outbound-mail.md "Attachments"): main reads them, the AI names the paths. */
@@ -484,6 +541,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       expectsReply: z.boolean().optional().describe('新しく送るメールで、相手に返事をもらう必要があるなら true（質問・お願い・日程調整など）。送る画面の「返事を待つ」に最初からチェックが入る。返事には使わない / true for a new mail that asks for an answer (a question, a request, scheduling): pre-ticks 「返事を待つ」 on the send screen; not for replies'),
       attachments: mailAttachments.optional().describe(`付けるファイル。${ATTACHMENTS_SAY}新しく送るメールだけ（返事や Slack には付けられない） / PDFs to attach (paths in the company folder, .personal/ allowed); new mails only; NOT sent — the member checks them`),
       schedule: mailSchedule,
+      basis: mailBasis,
     }).strict(),
     description: 'メールの下書きを作る（送らない）。来た連絡への返事は interactionId を渡す：メールなら同じスレッドへの返信（宛先は mail_recipients のスレッドの相手から）、Slack ならそのスレッドへの返事（本文だけ）。相談の中にカードとして出て、送るのはメンバー本人が画面で「確かめて送る」を押したときだけ。AI は送れないので、「送りました」とは決して言わない。' +
       '新しく送るメールが相手の返事を必要とするなら expectsReply: true（メンバーが送るときに「返事を待つ」を選べ、返事が来なければ催促を用意する流れになる）。\n' +
@@ -503,6 +561,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       expectsReply: z.boolean().optional().describe('相手の返事が要るメールか（「返事を待つ」の最初のチェック） / whether the mail needs their answer (pre-ticks 「返事を待つ」)'),
       attachments: mailAttachments.optional().describe('付いているファイルを、ちょうどこの一覧にする（空の配列で全部外す。渡さなければそのまま） / the files the draft carries become exactly this list ([] removes all; leave out to keep them)'),
       schedule: mailSchedule,
+      basis: mailBasis,
     }).strict(),
     description: `メールの下書きを直す（新しい版になる。送らない）。変える欄だけ渡す（ただし日時を決める返事では、schedule を毎回付け直す。値はその返事がお受けする日時（メンバーが日時を変えたらその日時）。日時をお受けしなくなったときだけ付けない。付けない版は日時を決めない）。メンバーに頼まれた変更だけにする。前の下書きを見せたいだけなら mail_draft_show。${ATTACHMENTS_SAY}\nChange a mail draft (a new version; NOT sent). Pass only what changes — except schedule: a reply that settles a meeting time gives schedule again every time, the time it accepts now (the member's new time if they changed it); left out only when it no longer accepts one (a version without it settles none) —, and only what the member asked for; to just show a draft again use mail_draft_show. attachments: PDFs only; the member checks them before sending.`,
     request: input => {
@@ -663,6 +722,11 @@ const UNDO_TOOL: RecordToolSpec = {
   request: input => ({ method: 'POST', path: `/item/${enc(String(input.id))}/undo`, body: { version: input.version, expectedVersion: input.expectedVersion, ...(input.note !== undefined ? { note: input.note } : {}) } }),
 }
 
+/** What every action tool takes besides the action's own arguments. */
+const ACTION_TOOL_KEYS: ReadonlySet<string> = new Set(['id', 'expectedVersion', 'note', 'links'])
+/** An argument's key in the tool's input: its name, or `<name>_value` where a type's field shares a name with the above (the reason is not the field). */
+const argKey = (arg: string): string => (ACTION_TOOL_KEYS.has(arg) ? `${arg}_value` : arg)
+
 /**
  * The state-changing tools for these types (one per action, and creating server-only records).
  * `features` (the company's 「使う機能」, records.md "Features on and off"; default: all on): a type
@@ -670,17 +734,20 @@ const UNDO_TOOL: RecordToolSpec = {
  * (the server refuses them anyway) — and a feature's own tools (decisions_record,
  * minutes_propose_bundle) are offered only while it is on, whatever types exist.
  */
-export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools } = {}, features: CompanyFeatures = DEFAULT_FEATURES): RecordToolSpec[] {
+export function actionToolSpecs(types: TypeDefinition[], place: { department?: string | null; askedTurn?: boolean; tools?: RecordTurnTools; meetingFindings?: boolean } = {}, features: CompanyFeatures = DEFAULT_FEATURES, retired: TypeRetirements = {}): RecordToolSpec[] {
   const specs: RecordToolSpec[] = []
   const othersInRecords = place.tools?.othersInRecords !== false
   const actionsAtRequest = place.tools?.actionsAtRequest !== false
-  const live = types.filter(t => !typeIsViewOnly(t.name, features))
+  // 「見るだけ」: a feature that is off, or a type a migration keeps so (records.md "Retired types").
+  const live = types.filter(t => !recordTypeViewOnly(t.name, features, retired))
   // Service-owned types (議事録・承認のお願い・送るメール・決めたこと) are made by the server's own steps only.
   const creatable = live.filter(t => t.storage !== 'file' && !SERVICE_OWNED_TYPES.includes(t.name)).map(t => t.name)
   if (creatable.length > 0) {
     // Each type's link names: the AI otherwise guesses one (a task linked to the meeting) and is refused.
     const linkNames = types.filter(t => creatable.includes(t.name))
       .map(t => `${t.name}: ${Object.keys(t.links).join(', ') || 'なし'}`).join(' / ')
+    // `on_create: refuse`: set later by one of the type's actions; the server makes nothing when one is given.
+    const later = types.filter(t => creatable.includes(t.name)).flatMap(t => Object.entries(t.fields).filter(([, f]) => f.onCreate).map(([n]) => `${t.name}.${n}`)).join(', ')
     specs.push({
       name: 'records_create', readOnly: false,
       display: recordToolDisplay('records_create'),
@@ -696,8 +763,10 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
       }).strict(),
       description: `サーバーだけに置く記録（${creatable.join(', ')}）を作る。始めた人（requested_by）は自分になる。人や顧客の名前ではなく id を使う。` +
         `links に使えるつながりは型ごとに決まっている（${linkNames}）。ほかの名前は断られる。` +
+        (later ? `作る時に入れられない欄（空でも、入れると作られない。作った後に型の操作で入れる）: ${later}。` : '') +
         (othersInRecords ? PLACEMENT_WORDS : '') +
         `Create a server-only record (${creatable.join(', ')}). Name people and customers by id. \`links\` takes only the type's own link names (${linkNames}); any other is refused. ` +
+        (later ? `Never give these fields here, not even empty (nothing is made); an action of the type sets them afterwards: ${later}. ` : '') +
         (othersInRecords ? PLACEMENT_WORDS_EN : OWN_RECORD_WORDS),
       // The consultation's department goes along as the server's default place (records.md "Where the AI puts a request");
       // on the 全社 tab, 全社 said on purpose (records.md "全社 is a choice"); an unattended run says neither.
@@ -747,12 +816,14 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         if (isActorArg(t.name, name, arg)) continue
         // A core default (task version 12: 返事待ち's 見込み): the AI should say it; left out, the server fills it.
         const byDefault = argDefaultOf(t.name, name, arg)
-        shape[arg] = byDefault
+        shape[argKey(arg)] = byDefault
           ? kindSchema(kind, t.fields[arg]?.options).optional().describe(`${fieldLabel(t, arg)}：いつごろ来そうか。相手の言葉（「金曜までに」「来週」）や中身から考えて必ず入れる。省くと ${byDefault.businessDays} 営業日後になる。日付（YYYY-MM-DD）か日時（YYYY-MM-DDTHH:MM） / when it is expected: always give it (from what they said or the matter); left out = ${byDefault.businessDays} business days later`)
           // The record's own title (task version 16 「件名を直す」): the one title rule, one line.
           : arg === RECORD_TITLE_ARG && setsRecordTitle(t, a)
             ? z.string().min(1).max(RECORD_TITLE_MAX).describe(`新しい件名（1行・${RECORD_TITLE_MAX}文字まで。改行は入れない） / the new title: one line, up to ${RECORD_TITLE_MAX} characters`)
             : kindSchema(kind, t.fields[arg]?.options)
+        // `optional`: left out, the field stays as it is.
+        if (mayLeaveOut(a, arg)) shape[argKey(arg)] = shape[argKey(arg)].optional().describe(`${fieldLabel(t, arg)}：直すときだけ入れる。省くと今のまま / left out = unchanged${shape[argKey(arg)].description ? `。${shape[argKey(arg)].description}` : ''}`)
       }
       // Record links the action sets (task: set_bundle → bundle, finish_prep → prepared). Left out = unchanged.
       const links = a.links ?? []
@@ -795,7 +866,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
         description: `${ownOnly ? `メンバーがこの会話で頼んだときだけ。${ownOnly.map(f => fieldLabel(t, f)).join('も')}もメンバー本人の記録にだけ使える（ほかの人が関わる記録は断られる）。 / Only when the member asked in this conversation, and only on a record of theirs alone.\n` : ''}「${t.label}」の「${a.label}」（${from} → ${a.to ? shownState(a.to) : '状態はそのまま'}${t.stateLabels ? '。メンバーには状態を表示名で言う / say a state by its label to the member' : ''}）。${a.note === 'required' ? 'note（ひとことの理由）が必須。' : ''}${defaultNote}${appWords}${aiNote}\n` +
           `${t.name}.${name}: from ${a.from ? a.from.join('/') : 'any state'} to ${a.to ?? 'the same state'}.${a.note === 'required' ? ' `note` is required.' : ''}${defaulted.length > 0 ? ` Give ${defaulted.join(', ')} too (when it passes, the task returns to its assignee for a follow-up).` : ''}`,
         request: input => {
-          const args = Object.fromEntries(Object.keys(a.args).filter(k => input[k] !== undefined && !isActorArg(t.name, name, k)).map(k => [k, input[k]]))
+          const args = Object.fromEntries(Object.keys(a.args).filter(k => input[argKey(k)] !== undefined && !isActorArg(t.name, name, k)).map(k => [k, input[argKey(k)]]))
           return {
             method: 'POST', path: `/item/${enc(String(input.id))}/actions/${enc(name)}`,
             body: { expectedVersion: input.expectedVersion, ...(input.note !== undefined ? { note: input.note } : {}), args, ...(input.links !== undefined ? { links: input.links } : {}) },
@@ -812,6 +883,7 @@ export function actionToolSpecs(types: TypeDefinition[], place: { department?: s
   if (linkable.length > 0) specs.push(...fileLinkTools(linkable.map(t => t.name)))
   if (types.some(t => t.name === 'decision')) specs.push(DECISION_TOOL)
   return specs.filter(spec => toolAllowed(spec.name, features))
+    .map(spec => (place.meetingFindings && spec.name === FINISH_READING_NAME ? finishReadingWithFindings(spec) : spec))
 }
 
 /** Tool names are `<plugin>__<operation>`; the plugin id is the declaration's (`^[a-z][a-z0-9_-]*`). */
@@ -1115,6 +1187,8 @@ export interface RecordTools {
    * with the turn's token (the member's permissions). Null: not readable, offline, malformed.
    */
   readDroppedRecord(recordId: string, consultations?: readonly string[]): Promise<string | null>
+  /** A record the plugin screen on view names (screen-context.ts): only the names of the fields the member reads; null: not readable. */
+  readScreenRecord(recordId: string): Promise<{ fields: string[] } | null>
 }
 
 /**
@@ -1183,13 +1257,19 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // 「使う機能」 rides on the types' answer; an older server sends none = everything on.
   let features: CompanyFeatures
   let onlyWhenAsked: unknown
+  // Whether it takes what a meeting's reading found; an older server sends none: the reading ends as before.
+  let meetingFindings: boolean
+  // The types a migration keeps 「見るだけ」 ride on it too; an older server sends none.
+  let retired: TypeRetirements
   try {
     const answer = await onceMore(() => access.call('GET', '/types', undefined, signal),
       outcome => outcome instanceof RecordsApiError && (outcome.code === 'OFFLINE' || outcome.code === 'SERVER_ERROR') && !signal?.aborted,
-      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown; onlyWhenAsked?: unknown }
+      { quickMs: 10_000 }) as { types?: Array<{ definition: TypeDefinition }>; features?: unknown; onlyWhenAsked?: unknown; retiredTypes?: unknown; meetingFindings?: unknown }
     types = (answer.types ?? []).map(t => t.definition)
     features = featuresFrom(answer.features)
     onlyWhenAsked = answer.onlyWhenAsked
+    meetingFindings = answer.meetingFindings === true
+    retired = typeRetirementsFrom(answer.retiredTypes)
   } catch (error) {
     await access.close()
     throw error
@@ -1201,7 +1281,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     if (answer && Array.isArray(answer.plugins)) plugins = answer
   } catch { /* no plugin tools this turn */ }
   // Mail tools exist where outbound_message does; drafting needs an act token (Codex reads only).
-  const mail = types.some(t => t.name === 'outbound_message') ? [MAIL_LOOKUP_TOOL, MAIL_SHOW_TOOL, ...(access.scope === 'act' ? mailActionTools(features) : [])] : []
+  const mail = types.some(t => t.name === 'outbound_message') ? [REPLY_CONTEXT_TOOL, MAIL_LOOKUP_TOOL, MAIL_SHOW_TOOL, ...(access.scope === 'act' ? mailActionTools(features) : [])] : []
   // A member's job proposal: a person present (never an unattended run), an act token not bound to a run.
   const offersJobProposals = options.jobProposals === true && access.scope === 'act' && access.boundToRun !== true
   // A turn the member started, as the server marked its token (records.md "The AI at the member's request").
@@ -1214,7 +1294,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   // A feature's tools follow the feature, not whether its type exists (the types stay installed).
   const specs: RecordToolSpec[] = [
     ...LOOKUPS, ...(types.some(t => t.name === 'meeting') ? [minutesReadTool(features)] : []), ...(types.some(t => t.name === 'approval') ? APPROVAL_LOOKUPS : []),
-    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools }, features) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
+    ...(access.scope === 'act' ? actionToolSpecs(types, { department: options.department, askedTurn, tools: options.tools, meetingFindings }, features, retired) : []), ...pluginToolSpecs(plugins, access.scope === 'act'), ...pluginCallToolSpecs(plugins), ...mail,
     ...(offersJobProposals ? jobProposalToolSpecs() : []),
     // 「部署に出す」 widens who sees it and is never taken back: the AI only proposes it, in a turn the member started.
     ...(askedTurn && options.onAppCard && options.companyId ? [SHARE_PROPOSAL_TOOL] : []),
@@ -1274,6 +1354,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     readTask,
     linkNewFile,
     readDroppedRecord,
+    readScreenRecord,
     async execute(name, input) {
       const extra = owner.get(name)
       if (extra) return extra.execute(name, input)
@@ -1299,7 +1380,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       }
       if (spec.shareProposal) return proposeShare(parsed.data, req)
       if (spec.settleProposal && options.companyId && options.onAppCard) {
-        return proposeSettle(SETTLE_PROPOSAL_SCHEMA.parse(parsed.data), { access, signal, types, features, companyId: options.companyId, conversationId: options.conversationId ?? null, memberId: options.memberId ?? null, onCard: card => options.onAppCard?.(appCardPart(SETTLE_PROPOSAL_CARD, card)), newId, now })
+        return proposeSettle(SETTLE_PROPOSAL_SCHEMA.parse(parsed.data), { access, signal, types, features, retired, companyId: options.companyId, conversationId: options.conversationId ?? null, memberId: options.memberId ?? null, onCard: card => options.onAppCard?.(appCardPart(SETTLE_PROPOSAL_CARD, card)), newId, now })
       }
       if (spec.bundleProposal && options.companyId && options.onAppCard) {
         return proposeBundleLink(BUNDLE_PROPOSAL_SCHEMA.parse(parsed.data), { access, signal, types, companyId: options.companyId, onAppCard: options.onAppCard, newId })
@@ -1316,7 +1397,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         const before = minutesId !== null ? minutesKept.get(minutesId) as { docVersion?: unknown } | undefined : undefined
         if (minutesId !== null) minutesKept.delete(minutesId)
         const keptVersion = laterPart && typeof before?.docVersion === 'string' ? before.docVersion : null
-        const answer = await access.call(req.method, req.path, req.body, signal)
+        const answer = await access.call(req.method, req.path, req.body, signal, { timeoutMs: spec.timeoutMs })
         if (minutesId !== null) {
           // A later part cut from minutes that changed since part 1 would not join the earlier parts: read again from part 1.
           const nowVersion = (answer as { docVersion?: unknown } | undefined)?.docVersion
@@ -1477,6 +1558,18 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     }
   }
 
+  async function readScreenRecord(recordId: string): Promise<{ fields: string[] } | null> {
+    if (!RECORD_ID_RE.test(recordId)) return null
+    try {
+      const detail = await access.call('GET', `/item/${enc(recordId)}`, undefined, signal) as RecordDetail | undefined
+      const fields = detail?.record?.fields
+      if (!detail?.record || detail.record.id !== recordId || !fields || typeof fields !== 'object' || Array.isArray(fields)) return null
+      return { fields: Object.keys(fields) }
+    } catch {
+      return null
+    }
+  }
+
   async function linkNewFile(recordId: string, companyPath: string): Promise<boolean> {
     if (access.scope !== 'act' || !recordId.startsWith('task-') || !RECORD_ID_RE.test(recordId)) return false
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1607,9 +1700,11 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
  * A refusal as the AI sees it. A version conflict carries the record's version now, so a turn
  * without records_get (an unattended run) can look again and retry instead of guessing.
  */
-function refusalForAi(error: RecordsApiError): { error: string; code: string; version?: number } {
+function refusalForAi(error: RecordsApiError): { error: string; code: string; version?: number; problems?: unknown } {
   const version = error.details.version
-  return { error: error.message, code: error.code, ...(error.code === 'VERSION_CONFLICT' && typeof version === 'number' ? { version } : {}) }
+  return { error: error.message, code: error.code, ...(error.code === 'VERSION_CONFLICT' && typeof version === 'number' ? { version } : {}),
+    // Which findings, by place, and why: no words of the minutes are in it.
+    ...(error.code === 'FINDINGS_PROBLEMS' ? { problems: error.details.problems } : {}) }
 }
 
 /** Codex: the same tools behind a request-scoped loopback MCP endpoint. */

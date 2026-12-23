@@ -16,7 +16,7 @@ import { ok, refuse, type Outcome, type Refusal } from './outcome'
 export type AiTurnCheck = 'yes' | 'not-ai-turn' | 'not-found' | 'disabled'
 
 /**
- * A business plugin's steps as runs (plan C5, services/plugin-steps.ts; bound
+ * A business plugin's steps as runs (plan C5, services/plugins/plugin-steps.ts; bound
  * once by the plugins lane): a run named `<pluginId>__<step>` is claimable
  * when the record is at the step for the member (instead of a type's AI-only
  * action), and its claim carries the procedure the work is pinned to.
@@ -95,12 +95,12 @@ export type RecordRunSubjects = ReturnType<typeof createRecordRunSubjects>
 
 /**
  * The run's subjects by kind (B PR 5a): a record's run asks the records' resolver, a job occurrence's
- * the jobs' (services/job-runs.ts). A kind with no resolver is not found, and its hooks do nothing —
+ * the jobs' (services/job-runs.ts), an outside work's and a 任せた仕事's their own services'. A kind with no resolver is not found, and its hooks do nothing —
  * except `routeRefusal`, which refuses (a run of an unknown kind reaches no route).
  */
-export function runSubjectsByKind(byKind: { record: RunSubjects<Refusal>; occurrence?: RunSubjects<Refusal>; outsideWork?: RunSubjects<Refusal> }): RunSubjects<Refusal> {
+export function runSubjectsByKind(byKind: { record: RunSubjects<Refusal>; occurrence?: RunSubjects<Refusal>; outsideWork?: RunSubjects<Refusal>; work?: RunSubjects<Refusal> }): RunSubjects<Refusal> {
   const of = (kind: string): RunSubjects<Refusal> | undefined => (kind === 'record' ? byKind.record : kind === 'occurrence' ? byKind.occurrence
-    : kind === 'outside-work' ? byKind.outsideWork : undefined)
+    : kind === 'outside-work' ? byKind.outsideWork : kind === 'work' ? byKind.work : undefined)
   return {
     resolve(member, subject, step) {
       const s = of(subject.kind)

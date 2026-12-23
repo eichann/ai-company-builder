@@ -1,5 +1,5 @@
 /**
- * Integration Test: scheduled jobs' occurrences — the clock and the server's operation (定期の仕事の回,
+ * Integration Test: scheduled jobs' occurrences — the clock and the server's operation (自動の仕事の回,
  * B PR 3b, jobs.md "The clock" / "The runner" / "Notices"). No AI runs anywhere here.
  *
  * Guards (each mutation-checked, listed in jobs.md):
@@ -46,6 +46,7 @@ import { sqliteMembershipRepository } from '../../src/adapters/sqlite/membership
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import { randomIds } from '../../src/adapters/system'
 import { JOB_ACTOR } from '../../../shared/core/jobs'
+import { collectLines } from '../helpers/log-output'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', aiRunsRoute)
@@ -92,7 +93,7 @@ function occurrencesService(): JobOccurrences {
   return createJobOccurrences({
     companyData, transactions, clock, ids: randomIds, timeZoneOf: () => 'Asia/Tokyo', holidaysOf: () => [], roleOf, jobs: jobService,
     writer: { check: (co, input) => writer.check(co, input), create: (co, input) => writer.create(co, input) },
-    noticesChanged: (_, users) => pushed.push(users), log: line => logged.push(line),
+    noticesChanged: (_, users) => pushed.push(users), log: collectLines(logged),
   })
 }
 const logged: string[] = []
@@ -208,7 +209,7 @@ describe('the clock makes occurrences', () => {
     expect(occ.runDue(CO)).toBe(0)
     expect(tasksOf()).toEqual([])
     const bell = services.notifications.list(alice())
-    expect(bell.ok && bell.value.items.map(i => [i.kind, i.text])).toEqual([['job_expired', '定期の仕事「週の報告」の11月16日 09:00の回は、期限までに動かなかったため見送りました']])
+    expect(bell.ok && bell.value.items.map(i => [i.kind, i.text])).toEqual([['job_expired', '自動の仕事「週の報告」の11月16日 09:00の回は、期限までに動かなかったため見送りました']])
     // Bob is neither responsible nor an admin: nothing.
     const bobs = services.notifications.list({ companyId: CO, userId: 'u-bob', role: 'member' })
     expect(bobs.ok && bobs.value.items).toEqual([])
@@ -571,7 +572,7 @@ describe('held, skipped and paused: nothing made', () => {
     expect(noticesOf('job_skipped').map(n => n.user_id)).toEqual(['u-alice', 'u-owner'])
     expect(tasksOf()).toEqual([])
     const bell = services.notifications.list(alice())
-    expect(bell.ok && bell.value.items.map(i => i.text)).toEqual(['定期の仕事「週の報告」の11月16日 09:00の回は、責任者が不在のため見送りました（代わりの人は動かしません）'])
+    expect(bell.ok && bell.value.items.map(i => i.text)).toEqual(['自動の仕事「週の報告」の11月16日 09:00の回は、責任者が不在のため見送りました（代わりの人は動かしません）'])
   })
 })
 

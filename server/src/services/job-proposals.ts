@@ -1,5 +1,5 @@
 /**
- * A member proposes a time job from the AI chat (「AIへの相談」から定期の仕事, owner memo 2026-11-22 第1〜5版, `.claude/rules/jobs.md`
+ * A member proposes a time job from the AI chat (「AIへの相談」から自動の仕事, owner memo 2026-11-22 第1〜5版, `.claude/rules/jobs.md`
  * "Member proposals"; PR A, the server). The definitions, approval and acceptance stay services/jobs.ts's.
  *
  * - **A candidate** (案の候補, `POST /api/records-ai/job-proposals-ai/candidates`, the member's AI): the server builds a schema-4 definition
@@ -34,36 +34,36 @@ import type { CompanyData, CompanyDataSource } from '../ports/company-data'
 import type { JobCandidateRow, JobProposalRow } from '../ports/jobs'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Transactions } from '../ports/transactions'
-import { hasFullAccess, type Member } from './access'
+import { memberNow, hasFullAccess, type Member } from './access'
 import { companyTimeToUtc } from './job-occurrences'
 import { HIDDEN_JOB_NAME, JOBS_FORBIDDEN, versionRow, type JobService } from './jobs'
 import { companyNow } from './notifications'
 import { ok, refuse, type Outcome } from './outcome'
 import { recordReader } from './record-access'
 
-const NOT_IN_RUN = () => refuse('forbidden', '定期の仕事や「AI の番」で動いている AI は、定期の仕事の案を作れません。', { code: 'JOB_PROPOSAL_NOT_IN_RUN' })
-const BAD_INPUT = (problems: string[]) => refuse('bad-request', '定期の仕事の案の内容に正しくないところがあります。', { code: 'BAD_JOB_CANDIDATE', problems })
-const BAD_DEFINITION = (problems: string[]) => refuse('bad-request', '定期の仕事の内容に正しくないところがあります。', { code: 'BAD_JOB_DEFINITION', problems })
+const NOT_IN_RUN = () => refuse('forbidden', '自動の仕事や「AI の番」で動いている AI は、自動の仕事の案を作れません。', { code: 'JOB_PROPOSAL_NOT_IN_RUN' })
+const BAD_INPUT = (problems: string[]) => refuse('bad-request', '自動の仕事の案の内容に正しくないところがあります。', { code: 'BAD_JOB_CANDIDATE', problems })
+const BAD_DEFINITION = (problems: string[]) => refuse('bad-request', '自動の仕事の内容に正しくないところがあります。', { code: 'BAD_JOB_DEFINITION', problems })
 const BAD_BODY = (what: string) => refuse('bad-request', `Body must be ${what}`, { code: 'BAD_REQUEST' })
 /** One answer for a place that is not there and one the member may not read (or write): never which. */
 const PLACE_REFUSED = () => refuse('conflict', '選んだ場所は、あなたが読めない（置けない）か、ありません。あなたが使えるフォルダから選んでください。', { code: 'JOB_CANDIDATE_PLACE' })
 const PLACE_NOT_FOUND = () => refuse('not-found', 'その場所はありません。', { code: 'JOB_PLACE_NOT_FOUND' })
 const SKILL_MISSING = () => refuse('conflict', 'その Skill はまだありません。先に Skill を作ってから、もう一度頼んでください。', { code: 'JOB_SKILL_MISSING' })
-const CANDIDATES_FULL = () => refuse('conflict', '定期の仕事の案の候補が多すぎます。しばらくたってから（24時間で消えます）、もう一度ためしてください。', { code: 'JOB_CANDIDATES_LIMIT' })
-const CANDIDATE_NOT_FOUND = () => refuse('not-found', '定期の仕事の案が見つかりません（24時間たつと消えます）。もう一度 AI に頼んでください。', { code: 'JOB_CANDIDATE_NOT_FOUND' })
+const CANDIDATES_FULL = () => refuse('conflict', '自動の仕事の案の候補が多すぎます。しばらくたってから（24時間で消えます）、もう一度ためしてください。', { code: 'JOB_CANDIDATES_LIMIT' })
+const CANDIDATE_NOT_FOUND = () => refuse('not-found', '自動の仕事の案が見つかりません（24時間たつと消えます）。もう一度 AI に頼んでください。', { code: 'JOB_CANDIDATE_NOT_FOUND' })
 const FINGERPRINT_CHANGED = () => refuse('conflict', '画面に出ていた内容と違います。読み直してから、もう一度ためしてください。', { code: 'JOB_VERSION_FINGERPRINT' })
 const GRANT_EXCEEDS = () => refuse('conflict', 'あなたの今の権限では、この案の範囲に足りません。AI にもう一度頼んでください。', { code: 'JOB_GRANT_EXCEEDS' })
 const WAITING_FULL = () => refuse('conflict', `管理者の確認を待っている案が${JOB_PROPOSALS_WAITING_MAX}つあります。どれかが決まるか、取り下げてから出してください。`, { code: 'JOB_PROPOSALS_WAITING_LIMIT' })
 const TODAY_FULL = () => refuse('conflict', `今日はもう${JOB_PROPOSALS_PER_DAY}回出しました。あした、もう一度出してください。`, { code: 'JOB_PROPOSALS_DAY_LIMIT' })
 const DISCARDED = () => refuse('gone', 'この案はやめました。出したいときは、もう一度 AI に頼んでください。', { code: 'JOB_CANDIDATE_DISCARDED' })
 const ALREADY_SUBMITTED = () => refuse('conflict', 'この案はもう管理者に出しました。やめるときは「取り下げる」を押してください。', { code: 'JOB_CANDIDATE_SUBMITTED' })
-const PROPOSAL_NOT_FOUND = () => refuse('not-found', '定期の仕事の案が見つかりません。', { code: 'JOB_PROPOSAL_NOT_FOUND' })
+const PROPOSAL_NOT_FOUND = () => refuse('not-found', '自動の仕事の案が見つかりません。', { code: 'JOB_PROPOSAL_NOT_FOUND' })
 const NEEDS_NEWER_SCREEN = () => refuse('conflict', `${JOB_NEEDS_NEWER_SCREEN}。`, { code: 'JOB_NEEDS_NEWER_SCREEN' })
 const NO_COMPANY_FOLDER = () => refuse('conflict', 'この会社は全社フォルダを使っていないため、会議のあとの見張りは作れません。', { code: 'JOB_SKILL_NOT_HERE' })
 /** The words of services/jobs.ts's own `DEPARTMENT_SKILL_MISSING`: one answer for a Skill not there and one the member does not read. */
 const DEPARTMENT_SKILL_MISSING = () => refuse('conflict', '部署の Skill が見つかりません。部署のフォルダの .claude/skills/ に置いて同期してから、もう一度ためしてください。', { code: 'JOB_SKILL_MISSING' })
 /** One set watch per responsible person (jobs.md "The set watch (schema 5)"): the approval refuses a second; said before it. */
-const SET_WATCH_TAKEN = () => refuse('conflict', 'あなたには、同じ形（これから来る、条件に合うもの全部）の定期の仕事がもう動いています。1人に1つだけです。', { code: 'JOB_SET_WATCH_ONE_PER_PERSON' })
+const SET_WATCH_TAKEN = () => refuse('conflict', 'あなたには、同じ形（これから来る、条件に合うもの全部）の自動の仕事がもう動いています。1人に1つだけです。', { code: 'JOB_SET_WATCH_ONE_PER_PERSON' })
 /** A set watch's candidate (schema 5): made from 「見張りを足す」's choices, never changed by a revise. */
 const NOT_REVISABLE = () => refuse('conflict', 'この案は、ここでは直せません。', { code: 'JOB_CANDIDATE_NOT_REVISABLE' })
 const DECIDED = (state: string) => refuse('conflict', state === 'approved' ? 'この案はもう承認されました。' : 'この案はもう決まっています。', { code: 'JOB_PROPOSAL_DECIDED', state })
@@ -84,7 +84,7 @@ export interface JobProposalDeps {
   /** The git tree id of a company Skill now, or null. */
   skillTree: (companyId: string, name: string) => Promise<string | null>
   hasCompanyFolder: (companyId: string) => boolean
-  /** A Skill of the Skill shelf as `who` reads it (services/skill-shelf.ts `jobSkill`). Absent → no shelf. */
+  /** A Skill of the Skill shelf as `who` reads it (services/plugins/skill-shelf.ts `jobSkill`). Absent → no shelf. */
   shelfSkill?: (who: Member, itemId: string) => { name: string; current: string | null; readable: boolean } | null
   /** Is `path` an existing folder of the company (its repository, a private folder's, or — without the shared folder — a department's place)? */
   placeExists: (companyId: string, path: string) => Promise<boolean>
@@ -139,9 +139,8 @@ export function createJobProposals(deps: JobProposalDeps) {
 
   /** The member as they are now (role) and their reader over the scopes now; null once they are not a member. */
   function currentReader(member: Member): { member: Member; reader: ReturnType<typeof recordReader> } | null {
-    const role = memberships.roleOf(member.companyId, member.userId)
-    if (role === null) return null
-    const now = { ...member, role }
+    const now = memberNow((c, u) => memberships.roleOf(c, u), member.companyId, member.userId)
+    if (now === null) return null
     return { member: now, reader: recordReader(now, companyData.forCompany(member.companyId).scopes.listWithRules()) }
   }
 

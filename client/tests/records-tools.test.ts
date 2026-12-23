@@ -37,14 +37,14 @@ const TASK = TYPES.find(t => t.name === 'task')!
 
 interface Seen { url: string; method: string; headers: Record<string, string>; body?: string }
 
-function fakeServer(scope: 'read' | 'act') {
+function fakeServer(scope: 'read' | 'act', types = TYPES) {
   const seen: Seen[] = []
   const fetch = (async (url: string, init: RequestInit) => {
     seen.push({ url, method: init.method ?? 'GET', headers: init.headers as Record<string, string>, body: init.body as string | undefined })
     const json = (status: number, data: unknown) => new Response(JSON.stringify({ success: true, data }), { status })
     if (url.endsWith('/me/record-tokens')) return json(201, { token: 'acb_rec_co.' + 'a'.repeat(64), tokenId: 'tok-1', scope, expiresAt: 'x' })
     if (url.includes('/me/record-tokens/')) return json(200, { revoked: true })
-    if (url.endsWith('/api/records-ai/types')) return json(200, { types: TYPES.map(definition => ({ definition, source: 'core', versions: [1] })) })
+    if (url.endsWith('/api/records-ai/types')) return json(200, { types: types.map(definition => ({ definition, source: 'core', versions: [1] })) })
     return json(200, { ok: true })
   }) as unknown as typeof globalThis.fetch
   const api = createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => ['better-auth.session_token=SECRET.sig'], fetch })
@@ -106,6 +106,16 @@ test('service-owned types: records_create never offers them, approvals / message
   assert.ok(!read!.specs.some(s => s.name === 'decisions_record'))
 })
 
+test('records_create tells the AI which fields a type sets only later (`on_create: refuse`), and says nothing when there is none', async () => {
+  const words = async (types: typeof TYPES) => {
+    const access = await fakeServer('act', types).api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' })
+    return (await createRecordTools(access!))!.specs.find(s => s.name === 'records_create')!.description
+  }
+  const later = TYPES.map(t => (t.name === 'task' ? { ...t, fields: { ...t.fields, checked_by: { label: '確かめた人', kind: 'text', source: 'server', onCreate: 'refuse' } } as typeof t.fields } : t))
+  assert.match(await words(later), /作る時に入れられない欄.*task\.checked_by。/)
+  assert.doesNotMatch(await words(TYPES), /作る時に入れられない欄|Never give these fields/)
+})
+
 test('decisions_record: a decision of a meeting for its attendees goes without a folder (the server refuses one there)', async () => {
   const act = await createRecordTools((await fakeServer('act').api.openTurn('co', { conversationId: 'c', agent: 'claude-code', scope: 'act' }))!)
   const decision = act!.specs.find(s => s.name === 'decisions_record')!
@@ -127,6 +137,10 @@ test('decisions_record (decision version 6): who said it and whether anyone obje
   // The minutes' first message says the same.
   const first = minutesFirstMessage({ id: 'meeting-abcdef123456', title: '定例', meetingAt: null })
   for (const words of ['反対しなかった', 'said_by', 'objection', '次回決めよう', 'たぶん A 社', '決めたことの案']) assert.ok(first.includes(words), words)
+  // What was clearly agreed, also when the summary says it already; a wish only heard is not agreed.
+  for (const text of [decision.description, first]) for (const words of ['はっきり合意したこと', '避けること・入れないこと', '希望', '決まらずに終わったこと', '合意では']) assert.ok(text.includes(words), words)
+  assert.match(first, /要約やほかの所に書いた合意も、ここから省かない/)
+  assert.match(decision.description, /要約などに書いた合意も省かない/)
 })
 
 test('a tool refuses what its schema refuses before calling the server (a required note)', async () => {
@@ -710,4 +724,30 @@ test('the kinds the member turned off (「使う記録」) are told to the AI; n
   assert.doesNotMatch(plain, /使う記録/)
   assert.equal(await instructions({ onlyWhenAsked: ['unknown', 3] }), plain)
   assert.match(await instructions({ onlyWhenAsked: ['tasks', 'decisions'] }), /やること・決めたことをオフ.*頼んだときだけ/)
+})
+
+test('an argument a type lets be left out (`optional`) is optional for the AI too, and left out of the request; the others are asked for', () => {
+  const visit = structuredClone(TYPES.find(t => t.name === 'task')!)
+  visit.name = 'visit'
+  const fix = structuredClone(visit.actions.wait)
+  visit.actions = { fix: { ...fix, who: ['ai'], args: { waiting_on: 'text', due: 'date' }, optional: ['due'] } }
+  const spec = actionToolSpecs([visit]).find(s => s.name === 'visit__fix')!
+  const given = { id: 'visit-abcdef12', expectedVersion: 1, waiting_on: '返事' }
+  assert.equal(spec.schema.safeParse(given).success, true)
+  assert.deepEqual((spec.request(given) as { body: { args: unknown } }).body.args, { waiting_on: '返事' })
+  assert.equal(spec.schema.safeParse({ id: 'visit-abcdef12', expectedVersion: 1, due: '2026-12-25' }).success, false)
+})
+
+test('a type\'s own field called `note` is not the action\'s reason: each has its own key, and the reason never lands in the field', () => {
+  const visit = structuredClone(TYPES.find(t => t.name === 'task')!)
+  visit.name = 'visit'
+  visit.actions = { fix: { ...structuredClone(visit.actions.wait), who: ['ai'], note: 'required', args: { note: 'text', waiting_on: 'text' }, optional: ['note'] } }
+  const spec = actionToolSpecs([visit]).find(s => s.name === 'visit__fix')!
+  const given = { id: 'visit-abcdef12', expectedVersion: 1, waiting_on: '返事', note: '理由' }
+  assert.equal(spec.schema.safeParse(given).success, true)
+  const sent = (input: Record<string, unknown>) => (spec.request(input) as { body: { note?: unknown; args: unknown } }).body
+  assert.deepEqual([sent(given).note, sent(given).args], ['理由', { waiting_on: '返事' }])
+  assert.deepEqual(sent({ ...given, note_value: '欄の値' }).args, { note: '欄の値', waiting_on: '返事' })
+  // The reason stays required.
+  assert.equal(spec.schema.safeParse({ ...given, note: undefined }).success, false)
 })

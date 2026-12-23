@@ -22,6 +22,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { MANUAL_MANIFEST, parseManualManifest, type ManualManifest } from '../../../../shared/core/manual'
+import { safeLog, logErrorKind, type SafeLog } from '../../app-log'
 
 export interface ManualSiteDeps {
   /** The server's address (config.json); its origin is used. */
@@ -31,7 +32,7 @@ export interface ManualSiteDeps {
   /** Where copies are kept (`<userData>/manual`). */
   cacheRoot: string
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** How long one request may take (default 8 s; then the kept copy is shown). */
   timeoutMs?: number
 }
@@ -74,7 +75,7 @@ async function readManifest(dir: string): Promise<ManualManifest | null> {
 
 export function createManualSite(deps: ManualSiteDeps) {
   const fetchImpl = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const timeoutMs = deps.timeoutMs ?? 8_000
   let queue: Promise<unknown> = Promise.resolve()
 
@@ -183,7 +184,7 @@ export function createManualSite(deps: ManualSiteDeps) {
       return await refreshInto(origin, site)
     } catch (err) {
       // Offline, signed out, or the server answered something else: what was kept for this server, if anything.
-      log.warn(`[manual] Could not refresh the manual (${err instanceof RefreshFailed ? err.message : err instanceof Error ? err.name : 'error'})`)
+      log.warn('[manual] Could not refresh the manual', { error: logErrorKind(err) })
       const kept = await readManifest(site)
       if (kept) return { kind: 'copy', dir: site, manifest: kept }
       return err instanceof SignedOut ? { kind: 'signed-out' } : { kind: 'none' }

@@ -2,17 +2,16 @@
 // ［もう一度始める］ once it is finished) and the rest in 「…」 (［やめる］ …; なんのため・責任者・期限 are corrected in
 // their tiles, BundleBody), each from its type and only where the member's place allows it
 // (`bundleActionsOf`, decided in main). The server decides every press.
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { CheckCircle } from '@phosphor-icons/react'
-import { BUNDLE_ENDS_HINT, bundleMenuActions, type BundleAction, type BundleActions as Actions } from '../../../../shared/record-details'
+import { BUNDLE_ENDS_HINT, bundleCannotAskHint, bundleMenuActions, type BundleAction, type BundleActions as Actions } from '../../../../shared/record-details'
 import { MoreMenu } from '../../../shared/ui/MoreMenu'
 import { MAIN_BUTTON } from '../../../shared/ui/RecordPage'
-import { Dialog, DialogFooter, DialogTitle } from '../../../shared/ui/Dialog'
-import { Button } from '../../../shared/ui/primitives'
 
-const FIELD = 'w-full rounded-small border border-gray-300 bg-transparent px-2 py-1 text-small dark:border-zinc-600'
+// Read when an action that asks something is pressed (the window is not part of what the app loads at start).
+const BundleActionDialog = lazy(() => import('./BundleActionDialog').then(m => ({ default: m.BundleActionDialog })))
 
-export interface BundleActInput { note?: string; args?: Record<string, string> }
+export interface BundleActInput { note?: string; args?: Record<string, string | number | boolean> }
 
 interface Props {
   actions: Actions
@@ -38,55 +37,8 @@ export function BundleActions({ actions, busy, onAct, extra = [] }: Props) {
   const more = bundleMenuActions(actions)
   return <>
     {main && <button type="button" disabled={busy} onClick={() => void press(main)} className={MAIN_BUTTON}>{main.ends && <CheckCircle size={13} weight="fill" />}{main.title}</button>}
-    <MoreMenu compact items={[...more.map(a => ({ label: a.title, ...(a.ends ? { hint: BUNDLE_ENDS_HINT } : {}), onClick: () => { void press(a) } })), ...extra]} />
-    {error && <p role="alert" className="basis-full text-small text-red-600 dark:text-red-400">{error}</p>}
-    {open && <BundleActionDialog action={open} people={actions.people} busy={busy} onClose={() => setOpen(null)} onAct={onAct} />}
+    <MoreMenu compact items={[...more.map(a => ({ label: a.title, ...(a.cannotAsk ? { hint: bundleCannotAskHint(a.cannotAsk), disabled: true } : a.ends ? { hint: BUNDLE_ENDS_HINT } : {}), onClick: () => { void press(a) } })), ...extra]} />
+    {error && <p role="alert" className="basis-full text-small text-danger-text">{error}</p>}
+    {open && <Suspense fallback={null}><BundleActionDialog action={open} people={actions.people} busy={busy} onClose={() => setOpen(null)} onAct={onAct} /></Suspense>}
   </>
-}
-
-/** What an action asks for: its values (prefilled with what the record holds now) and a reason where the type offers one. */
-function BundleActionDialog({ action, people, busy, onClose, onAct }: { action: BundleAction; people: Actions['people']; busy: boolean; onClose: () => void; onAct: Props['onAct'] }) {
-  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(action.args.map(x => [x.name, x.kind === 'date' ? (x.value ?? '').slice(0, 10) : x.value ?? ''])))
-  const [note, setNote] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const ready = action.args.every(x => (values[x.name] ?? '').trim() !== '') && !(action.noteRequired && !note.trim())
-  const run = async () => {
-    const input: BundleActInput = {
-      ...(action.args.length > 0 ? { args: Object.fromEntries(action.args.map(x => [x.name, values[x.name].trim()])) } : {}),
-      ...(note.trim() ? { note: note.trim() } : {}),
-    }
-    const failure = await onAct(action, input)
-    if (failure) setError(failure)
-    else onClose()
-  }
-  return (
-    <Dialog onClose={onClose} label={action.title} size="sm" className="text-body">
-        <DialogTitle>{action.title}</DialogTitle>
-        <div className="mt-3 space-y-3">
-          {action.ends && <p className="text-small text-gray-600 dark:text-zinc-300">{BUNDLE_ENDS_HINT}</p>}
-          {action.args.map(x => (
-            <label key={x.name} className="block space-y-1">
-              <span className="text-small text-gray-600 dark:text-zinc-300">{x.label}</span>
-              {x.kind === 'person' ? (
-                <select aria-label={x.label} value={values[x.name] ?? ''} onChange={e => setValues(v => ({ ...v, [x.name]: e.target.value }))} className={FIELD}>
-                  <option value="">選んでください</option>
-                  {people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-              ) : (
-                <input aria-label={x.label} type={x.kind === 'date' ? 'date' : 'text'} value={values[x.name] ?? ''} onChange={e => setValues(v => ({ ...v, [x.name]: e.target.value }))} className={FIELD} />
-              )}
-            </label>
-          ))}
-          {(action.noteRequired || action.noteOffered) && (
-            <textarea aria-label="理由" value={note} onChange={e => setNote(e.target.value)} rows={2}
-              placeholder={action.noteRequired ? '理由（経緯に残ります）' : '理由（なくてもかまいません。経緯に残ります）'} className={FIELD} />
-          )}
-          {error && <p role="alert" className="text-small text-red-600 dark:text-red-400">{error}</p>}
-        </div>
-        <DialogFooter>
-          <Button onClick={onClose}>やめておく</Button>
-          <Button variant="primary" disabled={busy || !ready} onClick={() => void run()}>{action.title}</Button>
-        </DialogFooter>
-    </Dialog>
-  )
 }

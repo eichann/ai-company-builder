@@ -9,7 +9,8 @@
  * - a note is required where the type says so;
  * - state and ledger are written together, with before/after for the state
  *   and every server field changed; a stale `expectedVersion` changes nothing;
- * - an undo is a new entry, refused when something changed since;
+ * - an undo is a new entry, refused when something changed since, and for a field matched with an outside system
+ *   (the gate `server/src/services/record-engine/undo.ts`; with the real routes: integration/plugin-operations.test.ts);
  * - any version of a record can be replayed from the ledger;
  * - the engine tells exactly whom the action names (never the actor, never
  *   another company), and writes the milestone line only on milestones;
@@ -25,7 +26,7 @@ import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import { applyRecordChanges, ensureCoreTypes } from '../../src/services/record-index'
-import { createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
+import { createExternalRecordWriter, createRecordEngine, type RecordEngine } from '../../src/services/record-engine'
 import { createRecordService, type RecordService } from '../../src/services/records'
 import type { Member } from '../../src/services/access'
 import { replayRecordState } from '../../../shared/core/record-ledger'
@@ -39,6 +40,8 @@ let service: RecordService
 let notified: Array<[string, string[]]>
 let lines: Array<{ companyId: string; path: string; line: string }>
 let tick = 0
+/** The company's time zone the engine is told (a test may move it). */
+let zone = 'Asia/Tokyo'
 const at = () => `2026-11-01T00:${String(Math.floor(tick / 60)).padStart(2, '0')}:${String(tick++ % 60).padStart(2, '0')}.000Z`
 
 const PEOPLE = ['u-owner', 'u-alice', 'u-bob', 'u-carol', 'u-mallory']
@@ -109,6 +112,7 @@ function newTask(co = 'a', extra: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   tick = 0
+  zone = 'Asia/Tokyo'
   notified = []
   lines = []
   conn = new Database(':memory:')
@@ -128,6 +132,7 @@ beforeEach(() => {
     isMember: (_c, userId) => PEOPLE.includes(userId),
     roleOf: (_c, userId) => (userId === 'u-owner' ? 'owner' : PEOPLE.includes(userId) ? 'member' : null),
     notify: (companyId, userIds) => notified.push([companyId, userIds]),
+    timeZoneOf: () => zone,
   })
   service = createRecordService({ companyData: source, clock, indexer: { schedule: async () => {} } })
   company('a')
@@ -223,6 +228,28 @@ describe('duty 3: state and ledger together', () => {
     expect(undone.record.fields.due).toBe('2026-11-08')
     expect(source.forCompany('a').records.ledger(t.id)).toHaveLength(4)
   })
+
+  it('外のサービスとも合わせた欄は、その前の ACB だけの変更も取り消せない（値が同じに戻っていても）', async () => {
+    const t = newTask()
+    ok(await act(m('u-bob'), t.id, 'set_due', { expectedVersion: 1, args: { due: '2026-11-08' } }))
+    ok(await act(m('u-bob'), t.id, 'set_due', { expectedVersion: 2, args: { due: '2026-11-15' } }))
+    // The outside system moves it away and back: what ACB holds is again what version 3 wrote.
+    const outside = createExternalRecordWriter({
+      companyData: source, transactions: sqliteTransactions(conn), clock: { now: at, nowMs: () => Date.parse(TS) },
+      ids: { newId: () => 'x', newToken: () => '0'.repeat(16) }, isMember: () => true, roleOf: () => 'member', notify: () => {},
+    })
+    for (const due of ['2026-11-20', '2026-11-15']) {
+      expect(outside.apply('a', {
+        recordId: t.id, type: 'task', folder: null, audience: null, title: null, fields: { due }, links: {}, action: 'sample.import', source: 'sample',
+        receipt: { plugin: 'sample', pluginVersion: '0.1.0', fingerprint: 'f', mappingVersion: 1, connectionId: 'c', accountId: '1', object: 'thing', externalId: '1', externalUpdatedAt: null, operationId: null, kind: 'observed' },
+      })).toMatchObject({ ok: true, changed: true })
+    }
+    expect(undo(m('u-bob'), t.id, { version: 3, expectedVersion: 5 })).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'NOT_UNDOABLE' } })
+    expect(source.forCompany('a').records.ledger(t.id)).toHaveLength(5)
+    // A change of another field is still taken back.
+    ok(await act(m('u-bob'), t.id, 'start', { expectedVersion: 5 }))
+    expect(undo(m('u-bob'), t.id, { version: 6, expectedVersion: 6 }).ok).toBe(true)
+  })
 })
 
 describe('replaying a record’s past (§13.11)', () => {
@@ -267,6 +294,14 @@ describe('duties 4 and 5: whom to tell, the milestone line', () => {
     // reopen is not a milestone
     expect(lines).toEqual([{ companyId: 'a', path: '営業部/メモ/提案書.md', line: expect.stringMatching(/^2026-11-01 閉じる（u-alice）：不要になった$/) }])
   })
+
+  it('履歴の行の日付は会社の日付（UTC の日付ではない、#766）', async () => {
+    // 2026-11-01T00:00Z is still 10月31日 in Los Angeles: a company there files it under its own day.
+    zone = 'America/Los_Angeles'
+    index('a', { '.acb/types/memo.md': MEMO_TYPE, '営業部/メモ/提案書.md': '---\nid: memo-memo0001\ntype: memo\n---\n# 提案書のメモ\n' })
+    ok(await act(m('u-alice'), 'memo-memo0001', 'close', { expectedVersion: 0, note: '不要になった' }))
+    expect(lines.map(l => l.line)).toEqual([expect.stringMatching(/^2026-10-31 閉じる/)])
+  })
 })
 
 describe('attachments and decisions', () => {
@@ -299,7 +334,7 @@ describe('attachments and decisions', () => {
 describe('「あなたの番」 across types implementing request', () => {
   it('collects every request type waiting for the member, not final ones, not others’', async () => {
     // A second type implementing request (a company's own): the list needs no change for it.
-    const consent = `---\nlabel: 承認\nversion: 1\nimplements: [request]\nstorage: server\nfields:\n  requested_by: { label: 依頼, kind: person, source: server }\n  assignee: { label: 担当, kind: person, source: server }\n  next_actor: { label: 次, kind: person, source: server }\n  waiting_on: { label: 待ち, kind: text, source: server }\n  due: { label: 期限, kind: date, source: server }\nstates: [asked, approved]\nfinal: [approved]\nactions:\n  approve: { label: 承認する, from: [asked], to: approved, who: [assignee] }\n---\n`
+    const consent = `---\nlabel: 承認\nversion: 1\nimplements: [work]\nstorage: server\nfields:\n  requested_by: { label: 依頼, kind: person, source: server }\n  assignee: { label: 担当, kind: person, source: server }\n  next_actor: { label: 次, kind: person, source: server }\n  waiting_on: { label: 待ち, kind: text, source: server }\n  due: { label: 期限, kind: date, source: server }\nstates: [asked, approved]\nfinal: [approved]\nactions:\n  approve: { label: 承認する, from: [asked], to: approved, who: [assignee] }\n---\n`
     sqliteTransactions(conn).run(() => applyRecordChanges(source.forCompany('a').records, {
       repoKey: 'company', scopeId: null, prefix: '', full: false, tip: 'a'.repeat(40), at: at(), scopes: [], changes: [{ path: '.acb/types/consent.md', text: consent }],
     }))

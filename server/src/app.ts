@@ -6,6 +6,8 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
+import { ClosedAtWrite } from './services/record-engine/refusals'
+import { refusal } from './routes/respond'
 import { auth, authDb } from './lib/auth'
 import { crossSiteRefused, serverAuthSettings } from './lib/auth-settings'
 import { meRoute } from './routes/me'
@@ -23,6 +25,8 @@ import { skillEditorsRoute } from './routes/skill-editors'
 import { groupsRoute } from './routes/groups'
 import { jobsRoute } from './routes/jobs'
 import { jobProposalsAiRoute, jobProposalsRoute } from './routes/job-proposals'
+import { worksRoute } from './routes/works'
+import { phoneOpsRoute, phonePageRoute } from './routes/phone'
 import { privateFoldersRoute } from './routes/private-folders'
 import { holdingReviewRoute } from './routes/holding-review'
 import { clientActivityMiddleware } from './routes/client-activity-middleware'
@@ -30,6 +34,7 @@ import { appVersionGate } from './routes/app-version-gate'
 import { agentEventsRoute } from './routes/agent-events'
 import { agentSandboxRoute } from './routes/agent-sandbox'
 import { agentBrowserRoute } from './routes/agent-browser'
+import { browserBlockedHostsRoute } from './routes/browser-blocked-hosts'
 import { secondOpinionRoute } from './routes/second-opinion'
 import { mailVisibilityRoute } from './routes/mail-visibility'
 import { taskSettingsRoute } from './routes/task-settings'
@@ -39,6 +44,7 @@ import { absencesRoute } from './routes/absences'
 import { viewersRoute } from './routes/viewers'
 import { recordsRoute } from './routes/records'
 import { aiRunsRoute } from './routes/ai-runs'
+import { cloudRunnerRoute } from './routes/cloud-runner'
 import { skillUsesRoute } from './routes/skill-uses'
 import { insightsRoute } from './routes/insights'
 import { decideRoute } from './routes/decide'
@@ -87,6 +93,7 @@ import { browserRecordingsRoute } from './routes/browser-recordings'
 import { browserSkillDraftsRoute } from './routes/browser-skill-drafts'
 import { browserSkillsRoute } from './routes/browser-skills'
 import { browserFramesRoute } from './routes/browser-frames'
+import { browserReadinessRoute } from './routes/browser-readiness'
 import { outsideWorksRoute, recordsAiOutsideWorksRoute } from './routes/outside-works'
 // lane C ▲
 import { requestLog } from './lib/request-log'
@@ -141,6 +148,9 @@ export const NOT_FOUND = { error: 'Not found', code: 'NOT_FOUND' } as const
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse()
+  // The closed-type gate refused a write inside its transaction (records.md "Retired types"): nothing was written;
+  // the answer is the refusal it carries (409 TYPE_RETIRED / TYPE_MIGRATING / TYPE_MIGRATION_WITHDRAWN).
+  if (err instanceof ClosedAtWrite) return refusal(c, err.refusal)
   logError('http', 'Unhandled error in a request', err)
   return c.json(INTERNAL_ERROR, 500)
 })
@@ -226,16 +236,22 @@ app.route('/api/companies/:companyId', permissionsRoute)
 app.route('/api/companies/:companyId', permissionRulesRoute)
 app.route('/api/companies/:companyId', skillEditorsRoute)
 app.route('/api/companies/:companyId', groupsRoute)
-// 定期の仕事 (jobs.md): definitions and approval only.
+// 自動の仕事 (jobs.md): definitions and approval only.
 app.route('/api/companies/:companyId', jobsRoute)
 // A member's proposal of a time job (jobs.md "Member proposals"): the session's routes.
 app.route('/api/companies/:companyId', jobProposalsRoute)
+// 「任せた仕事」 (routes/works.ts): the member's session only.
+app.route('/api/companies/:companyId', worksRoute)
+// The phone page (routes/phone.ts): its three files and its one door to the 任せた仕事 operations, session only.
+app.route('/api/companies/:companyId', phoneOpsRoute)
+app.route('/m', phonePageRoute)
 app.route('/api/companies/:companyId', privateFoldersRoute)
 // The holding place, the review (private-folders.md "Holding: review"): the folder's managers take in or discard.
 app.route('/api/companies/:companyId', holdingReviewRoute)
 app.route('/api/companies/:companyId', agentEventsRoute)
 app.route('/api/companies/:companyId', agentSandboxRoute)
 app.route('/api/companies/:companyId', agentBrowserRoute)
+app.route('/api/companies/:companyId', browserBlockedHostsRoute)
 app.route('/api/companies/:companyId', secondOpinionRoute)
 app.route('/api/companies/:companyId', mailVisibilityRoute)
 app.route('/api/companies/:companyId', taskSettingsRoute)
@@ -276,6 +292,8 @@ app.route('/api/records-ai/job-proposals-ai', jobProposalsAiRoute)
 app.route('/api/records-ai', recordsAiRoute)
 app.route('/api/google-picker', googlePickerPageRoute)
 app.route('/api/broker', brokerRelayRoute)
+// The cloud runner's own route (クラウド実行 Level 1): not under a company — its pass names the delivery.
+app.route('/api/cloud-runner', cloudRunnerRoute)
 app.route('/api/git', gitRoute)
 app.route('/api/git-http', gitHttpRoute)
 app.route('/api', invitationsRoute)
@@ -329,6 +347,7 @@ app.route('/api/companies/:companyId', browserSkillsRoute)
 app.route('/api', browserLineReportRoute)
 app.route('/api/companies/:companyId', browserRunsRoute)
 app.route('/api/companies/:companyId', browserFramesRoute)
+app.route('/api/companies/:companyId', browserReadinessRoute)
 // Outside works (outside-works.md): a read and one draft pinned to one outside subject.
 app.route('/api/companies/:companyId', outsideWorksRoute)
 app.route('/api/records-ai/outside-works', recordsAiOutsideWorksRoute)

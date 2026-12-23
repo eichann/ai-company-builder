@@ -7,6 +7,7 @@
  */
 import type { DriveFolderSharing, DrivePickMode, DrivePickPurpose, DrivePickRefusedWhy, DrivePutAs } from '../core/google-drive'
 import type { SkillUse } from '../core/skill-uses'
+import type { DrivePutWriteState } from '../core/send-outcome'
 
 export type { DriveFolderSharing, DrivePickMode, DrivePickPurpose, DrivePickRefusedWhy } from '../core/google-drive'
 
@@ -140,7 +141,7 @@ export interface DriveReadAnswer {
 }
 
 /** done: in Drive; unknown: sent, the answer was lost and ACB could not find it yet (never re-sent). */
-export type DrivePutState = 'sending' | 'done' | 'unknown'
+export type DrivePutState = DrivePutWriteState
 
 /** The receipt of one put (操作の控え): never content, never a local path. */
 export interface DrivePutView {

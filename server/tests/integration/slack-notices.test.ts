@@ -35,6 +35,7 @@ import { createSlackNotices, noticeDmText } from '../../src/services/slack-notic
 import type { Member } from '../../src/services/access'
 import { createFakeSlack, type FakeSlack } from '../fakes/slack/fake-slack'
 import { fakeUpstream } from '../helpers/fake-upstream'
+import { captureLogOutput, collectLines, type LogOutput } from '../helpers/log-output'
 
 const TS = '2026-11-01T00:00:00.000Z'
 // bob signs in to Slack as U0ONE, alice as U0TWO (the fake's seed: one@ / two@div.example).
@@ -50,6 +51,7 @@ let oauth: MemberOAuth
 let connector: SlackConnector
 let pending: Array<Promise<number>>
 let warnings: string[]
+let output: LogOutput
 
 const m = (userId: string): Member => ({ companyId: 'c1', userId, role: userId === 'u-admin' ? 'admin' : 'member' })
 
@@ -69,6 +71,7 @@ beforeEach(async () => {
   records.setEnabled(true, 'u-admin', TS)
   ensureCoreTypes(records, TS)
 
+  output = captureLogOutput()
   fake = createFakeSlack()
   pending = []
   warnings = []
@@ -83,7 +86,7 @@ beforeEach(async () => {
   const operatorStopped = async () => false
   oauth = createMemberOAuth({
     companyData: source, brokerVault, accounts, clock: systemClock, ids: randomIds, tokenDigest: sha256TokenDigest, isMember,
-    redirectUri: p => `https://acb.example/api/oauth/${p}/callback`, log: { warn: w => warnings.push(w) },
+    redirectUri: p => `https://acb.example/api/oauth/${p}/callback`, log: { warn: collectLines(warnings) },
   })
   const client = createSlackClient({
     companyData: source, slackData, brokerVault, upstream: fakeUpstream(fake.app), hmac: nodeHmacSigner, clock: systemClock, isMember,
@@ -93,7 +96,8 @@ beforeEach(async () => {
     companyData: source, slackData, brokerVault, slack: client, memberOAuth: oauth, accounts, clock: systemClock, ids: randomIds,
     redirectUri: () => 'https://acb.example/api/oauth/slack/callback', eventsUrl: c => `https://acb.example/api/slack/events/${c}`, operatorStopped, isMember,
   })
-  const slackNotices = createSlackNotices({ companyData: source, sendNoticeDm: connector.sendNoticeDm, log: { warn: w => warnings.push(w) } })
+  // Its own log is the server's (lib/error-log.ts), captured: 「ログに出るもの」 below reads it.
+  const slackNotices = createSlackNotices({ companyData: source, sendNoticeDm: connector.sendNoticeDm })
   const shared = { companyData: source, transactions: sqliteTransactions(conn), clock: systemClock, ids: randomIds }
   const notices = createNotificationService({
     ...shared, roleOf, accounts, push: () => {},
@@ -107,7 +111,7 @@ beforeEach(async () => {
   ok(await connector.saveApp(m('u-admin'), { teamId: a.teamId, clientId: a.clientId, clientSecret: a.clientSecret, signingSecret: a.signingSecret, botToken: a.botToken }))
 })
 
-afterEach(() => conn.close())
+afterEach(() => { output.stop(); conn.close() })
 
 async function allow(userId: string, as: string, features: string[] = ['read', 'notices']) {
   const started = ok(await connector.connect(m(userId), { features }))
@@ -183,6 +187,19 @@ describe('notice DMs (あなたの番)', () => {
     ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } }))
     expect(await dms()).toEqual([])
     expect(warnings).toEqual([])
+  })
+
+  it('Slack が DM を断っても、やることの件名・目的は全社共通のログに出ない（#1278）— 出るのは会社の id と Slack の理由のコードだけ', async () => {
+    const TITLE = '解雇予定者リストの確認ZQX1278'
+    const PURPOSE = '人事の内部事情ZQX1278'
+    // The company bot's token stops working at Slack (revoked there): the DM is refused.
+    fake.seed.apps[0].botToken = 'xoxb-fake-div-bot-revoked'
+    output.clear()
+    ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: TITLE, fields: { assignee: 'u-bob', purpose: PURPOSE } }))
+    expect(await dms()).toEqual([])
+    const lines = output.text()
+    expect(lines).toMatch(/\[slack\] notice DM not sent company=c1 reason=\S+/)
+    for (const marker of [TITLE, PURPOSE, 'ZQX1278', 'xoxb-']) expect(lines, marker).not.toContain(marker)
   })
 
   it('the company\'s Slack off: none', async () => {

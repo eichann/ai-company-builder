@@ -45,6 +45,7 @@ import { buildAiSwitch, type BrowserAiSwitch } from './ai-switch'
 import type { BrowserLinesAnswer, BrowserLineWritesApi } from './lines-api'
 import type { BrowserAccountMarker, BrowserReadRunInput, BrowserReadRunResult, BrowserThingAddress } from './read-line-runner'
 import type { BrowserRunRecords } from './runner'
+import { safeLog, logErrorName, type SafeLog } from '../../app-log'
 
 /** The member's open window of the site as a write run uses it. */
 export interface BrowserWriteRunWindow {
@@ -90,7 +91,7 @@ export interface BrowserWriteRunnerDeps {
   read(input: BrowserReadRunInput): Promise<BrowserReadRunResult>
   /** The emergency stop for the company's AI (`browserAiStopped`). */
   stopped(companyId: string): boolean
-  /** The member's current valid policy lets the site be written now (on, listed, level 「入力・保存まで」). */
+  /** The member's current valid policy lets the site be written now (on, listed, level 「変えてよい」). */
   allowed(companyId: string, host: string): boolean
   window(companyId: string, host: string): BrowserWriteRunWindow | null
   /** Captures the context now (sign-in, company, setting generation, the switch); the answer says whether it still holds. */
@@ -98,7 +99,7 @@ export interface BrowserWriteRunnerDeps {
   records: BrowserRunRecords
   now(): number
   monoMs?(): number
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** The windows a run holds now, shared with the old path's runner (one window, one run at a time on both paths). */
   busyWindows?: Set<string>
 }
@@ -166,7 +167,7 @@ function parsePermit(v: unknown, index: number): { validMs: number; createdTarge
 }
 
 export function createBrowserWriteRunner(deps: BrowserWriteRunnerDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const mono = deps.monoMs ?? (() => performance.now())
   const busyWindows = deps.busyWindows ?? new Set<string>()
   const runningPlans = new Set<string>()
@@ -421,7 +422,7 @@ export function createBrowserWriteRunner(deps: BrowserWriteRunnerDeps) {
         }
         return result('succeeded', null, { executionId: execution.executionId })
       } catch (error) {
-        log.warn(`[browser] a write run ended unexpectedly (${error instanceof Error ? error.name : 'unknown'})`)
+        log.warn('[browser] a write run ended unexpectedly', { error: logErrorName(error) })
         // Write `step` may have left once its permit was asked; before any permit nothing can have.
         const s = states[step - 1]
         if (step === 0 || s === 'pending' || s === 'done') return giveBack('error')

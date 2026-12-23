@@ -1,5 +1,5 @@
 /**
- * 「連絡」1枚 (inbox.md "One contact", owner decision 2026-11-28 「5番」): services/contact-threads.ts over the real
+ * 「連絡」1枚 (inbox.md "One contact", owner decision 2026-11-28 「5番」): services/mail/contact-threads.ts over the real
  * SQLite handle, the real engine (act / undo / actTogether / undoTogether) and the inbox's follow-ups.
  *
  * Guards:
@@ -21,8 +21,8 @@ import type { CompanyDataSource } from '../../src/ports/company-data'
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createRecordEngine, createServiceRecordWriter, type RecordEngine, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
-import { createInboxService, type InboxService } from '../../src/services/inbox'
-import { CONTACT_READ_LIMIT, createContactThreads, type ContactThreads } from '../../src/services/contact-threads'
+import { createInboxService, type InboxService } from '../../src/services/mail/inbox'
+import { CONTACT_READ_LIMIT, createContactThreads, type ContactThreads } from '../../src/services/mail/contact-threads'
 import type { Member } from '../../src/services/access'
 import { defaultTaskSettings } from '../../../shared/core/task-settings'
 import { AI_ASKED_PER_TURN } from '../../../shared/core/record-types'

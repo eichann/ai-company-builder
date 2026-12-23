@@ -239,6 +239,15 @@ Object.assign(window, {
     getBrowserSites: async () => ({ sites: params.get('browser') ? [{ host: 'manager.example.net', ...(params.get('browser') === 'kept' ? { kept: true } : params.get('browser') === 'observe' ? { notKeptBySandbox: true } : {}) }] : [] }),
     onBrowserChanged: () => () => {},
     openBrowserSite: async (_companyId: string, host: string) => { (window as unknown as { browserOpened: string[] }).browserOpened = [...((window as unknown as { browserOpened?: string[] }).browserOpened ?? []), host]; return { ok: true } },
+    // `?readiness=ask` (`askFails`: the ask is not kept): the site's next thing is the admins' part (［管理者に頼む］ records the ask on the window).
+    getBrowserSiteReadiness: async () => (params.get('readiness')?.startsWith('ask')
+      ? { kind: 'next' as const, words: 'このサイトを AI に変えてもらう許可（変えてよい）が、まだありません。管理者に付けてもらってください。', ask: true }
+      : { kind: 'quiet' as const }),
+    askAdminsForBrowserSite: async (_companyId: string, host: string) => {
+      ;(window as unknown as { askedFor?: string }).askedFor = host
+      if (params.get('readiness') === 'askFails') return { ok: false, message: '管理者へのお願いを残せませんでした。少し待ってから、もう一度押してください。' }
+      return { ok: true, message: '管理者にお願いしました。使えるようになったら、もう一度頼んでください。' }
+    },
     clearBrowserLogin: async () => (params.get('browser') === 'clearFails' ? { ok: false, message: 'ログインを消せませんでした。もう一度お試しください。' } : { ok: true }),
     // 「係の道具」: this PC's tool set (`?toolsetFails=1` fails the save); what was saved is kept on the window.
     getBrowserOperatorToolset: async () => (window as unknown as { browserToolset?: BrowserOperatorToolset }).browserToolset ?? 'current',
@@ -286,6 +295,26 @@ Object.assign(window, {
     ...(MANUAL && params.get('slack') === 'connected' ? {
       getSlackStatus: async () => ({ success: true, data: { available: true, reason: null, connected: true, status: 'active', features: ['read', 'notices'], featuresOff: [], practice: false, seen: ['read', 'notices'] } }),
     } : {}),
+    // 「クラウドで動かす」: not connected until ［クラウドに自分の契約をつなぐ］ was pressed (main would open the runner's page);
+    // the press is counted on the window (`cloudConnectPressed`), and the next read answers connected.
+    // `cloudDisconnectPressed`: disconnected, the cloud not reached yet. `?cloud=unanswered`: the cloud does not answer.
+    getCloudRunnerStatus: async () => {
+      const w = window as unknown as { cloudConnectPressed?: number; cloudDisconnectPressed?: number }
+      const none = { setUp: true, connected: false, cli: null, expiresAt: null, quotaWaitUntil: null, lastRunAt: null, removing: false }
+      if (w.cloudDisconnectPressed) return { success: true, data: { ...none, removing: true } }
+      if (params.get('cloud') === 'unanswered') return { success: false, offline: false, error: 'いまは確かめられませんでした。', unanswered: true }
+      return { success: true, data: w.cloudConnectPressed ? { ...none, connected: true, cli: 'claude', expiresAt: '2027-01-20T00:00:00.000Z' } : none }
+    },
+    disconnectCloudRunner: async () => {
+      const w = window as unknown as { cloudDisconnectPressed?: number }
+      w.cloudDisconnectPressed = (w.cloudDisconnectPressed ?? 0) + 1
+      return { success: true, removed: false }
+    },
+    connectCloudRunner: async () => {
+      const w = window as unknown as { cloudConnectPressed?: number }
+      w.cloudConnectPressed = (w.cloudConnectPressed ?? 0) + 1
+      return { success: true }
+    },
     getWorkSwitches: async () => ({ success: true, switches: mySwitches() }),
     ...recordSwitchesApi(params),
     // とまり's settings on this PC (T14): kept as main would; `?tomari=off` the agent answered auto compaction is turned off,
@@ -316,7 +345,7 @@ Object.assign(window, {
       autoRead = { mode, chosen: true }
       return { success: true, setting: autoRead }
     },
-    // 「AI から定期の仕事を提案してもらう」: this PC's own setting (on).
+    // 「AI から自動の仕事を提案してもらう」: this PC's own setting (on).
     getJobRepeatAsk: async () => ({ success: true, on: repeatAskOn }),
     setJobRepeatAsk: async (_companyId: string, on: boolean) => { repeatAskOn = on; return { success: true, on } },
     setWorkSwitch: async (_companyId: string, which: 'readIncoming' | 'autoRun' | 'aiCompletes' | 'insights', on: boolean) => {
@@ -343,7 +372,7 @@ Object.assign(window, {
     getAgentEnvPassthrough: async () => ['CRM_BASE_URL'],
     // As main does: a secret-looking name (…_TOKEN) is refused, the others kept.
     setAgentEnvPassthrough: async (names: string[]) => ({ names: names.filter(n => !n.endsWith('_TOKEN')), invalid: [], denied: names.filter(n => n.endsWith('_TOKEN')) }),
-    // ?manual=1: settings →「定期の仕事」 (chapter 26).
+    // ?manual=1: settings →「自動の仕事」 (chapter 26).
     ...(MANUAL ? {
       getMyJobs: async () => ({ success: true, jobs: manualJobs() }),
       getMyJobProposals: async () => ({ success: true, supported: true, proposals: [{

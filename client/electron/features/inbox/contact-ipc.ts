@@ -17,12 +17,13 @@ import {
 } from '../../../shared/contact-card'
 import { needsReplyResultOf, type NeedsReplyAnswer } from '../../../shared/decide-inbox'
 import type { IpcRegistrar } from '../../ipc/registrar'
+import { safeLog, logLabel, type SafeLog, type Fixed, logAnswerCode } from '../../app-log'
 
 export interface ContactDeps {
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   timeoutMs?: number
   /** A write of the company was sent (answered or not): shared reads on their way are not joined. */
   changed?: (companyId: string) => void
@@ -61,7 +62,7 @@ function undoBody(v: unknown): ContactUndoRequest | null {
 
 export function createContactApi(deps: ContactDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   async function call(companyId: string, method: 'GET' | 'POST', path: string, body?: unknown): Promise<Answer> {
     const base = deps.baseUrl().replace(/\/+$/, '')
@@ -81,14 +82,14 @@ export function createContactApi(deps: ContactDeps) {
     }
   }
 
-  function refusal(what: string, a: Answer): ContactRefusal {
+  function refusal<W extends string>(what: Fixed<W>, a: Answer): ContactRefusal {
     if (!a) {
-      log.warn(`[inbox] contact ${what}: the server could not be reached`)
+      log.warn('[inbox] contact: the server could not be reached', { op: logLabel(what) })
       return { success: false, offline: true, gone: false, code: null, part: null, error: CONTACT_OFFLINE_TEXT }
     }
     const code = typeof a.json?.code === 'string' ? a.json.code : null
     const part = a.json?.part === 'interaction' || a.json?.part === 'replyRequest' ? a.json.part : null
-    log.warn(`[inbox] contact ${what} answered ${a.status}${code ? ` ${code}` : ''}`)
+    log.warn('[inbox] contact: answered', { op: logLabel(what), status: a.status, code: logAnswerCode(code) })
     const error = typeof a.json?.error === 'string' && a.status < 500 ? a.json.error : `サーバーでエラーが起きました（HTTP ${a.status}）。`
     return { success: false, offline: a.status >= 500, gone: a.status === 404, code, part, error }
   }

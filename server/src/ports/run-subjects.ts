@@ -12,6 +12,7 @@
  */
 import type { AiRunSubjectKind } from '../../shared/core/ai-runs'
 import type { PluginStepProcedurePin } from '../../shared/core/plugins'
+import type { Role } from '../../shared/core/roles'
 
 /**
  * The kinds of subject a run can have (`AI_RUN_SUBJECT_KINDS`): `record` — what
@@ -38,13 +39,18 @@ export interface RunSubject {
    * refuses an occurrence of another kind. Absent: `time` only (every app before 4-0).
    */
   readonly kinds?: readonly string[]
+  /**
+   * Only on a cloud runner's claim of a continuation (クラウド実行 Level 2–3, services/jobs/cloud-runs.ts): it takes the run the
+   * occurrence holds, never a new one. Any other claim of an occurrence the cloud continues is refused (`claiming`).
+   */
+  readonly continuing?: boolean
 }
 
 /** The member a run is claimed for (services/access.ts `Member`). */
 export interface RunSubjectMember {
   companyId: string
   userId: string
-  role: string
+  role: Role
 }
 
 /** What a claim may start from: the procedure it is pinned to (a business plugin step's; null for a core step). */

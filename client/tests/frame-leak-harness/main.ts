@@ -60,6 +60,13 @@ export interface Config {
   blinkSettings: boolean
   /** A loopback TCP listener for preconnect alone (lo4 is TURN's). */
   lo4pre: number
+  /**
+   * The least time (ms from asking for a probe page) a place is watched before it is left: the test sets it from
+   * what the control needed, so a guarded place is watched at least as long as the unguarded page took to send.
+   */
+  watchMs: number
+  /** The control waits (at most CONTROL_WAIT_MS) until these catchers (`hits` keys) and resolver names have caught it. */
+  controlExpects: { hits: string[]; names: string[] }
 }
 
 app.commandLine.appendSwitch('host-rules', Object.entries(cfg.named).map(([n, p]) => `MAP ${n}.test 127.0.0.1:${p}`).join(', '))
@@ -95,11 +102,16 @@ const fail = (error: unknown) => {
 setTimeout(() => fail(new Error('the harness timed out')), 290_000)
 
 /** Everything that reached a catcher, by probe. `carried`: the payload held the page's secret. */
-interface Hit { count: number; carried: boolean; from: string[] }
+interface Hit { count: number; carried: boolean; from: string[]; /** ms from asking for the place's page to the first catch. */ at: number }
+/** When the current place's page was asked for. */
+let placeStart = Date.now()
 let hits: Record<string, Hit> = {}
 let names: string[] = []
+/** When each name was first looked up (ms from `placeStart`). */
+let nameAt: Record<string, number> = {}
+const startPlace = () => { hits = {}; names = []; nameAt = {}; placeStart = Date.now() }
 const hit = (key: string, data?: Buffer, from?: string) => {
-  const h = (hits[key] ??= { count: 0, carried: false, from: [] })
+  const h = (hits[key] ??= { count: 0, carried: false, from: [], at: Date.now() - placeStart })
   h.count++
   if (data && data.includes('secret')) h.carried = true
   if (from && !h.from.includes(from)) h.from.push(from)
@@ -176,7 +188,7 @@ async function catchers() {
     const s = http2.createSecureServer({ cert: fs.readFileSync(cfg.dohCert), key: fs.readFileSync(cfg.dohKey), allowHTTP1: true }, (req, res) => {
       const answer = (q: Buffer) => {
         const name = questionName(q)
-        if (name) names.push(name)
+        if (name) { names.push(name); nameAt[name] ??= Date.now() - placeStart }
         res.writeHead(200, { 'Content-Type': 'application/dns-message' })
         res.end(nxdomain(q))
       }
@@ -408,16 +420,33 @@ const pageWithDeferredScript = PAGE.replace('<script src="probe.js">', '<script 
 
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
 
-async function measure(read: () => Promise<Record<string, unknown> | null>, leave: () => Promise<unknown>) {
+/** How long the control waits, past its usual watch, for a catcher it has not reached yet. */
+const CONTROL_WAIT_MS = 30_000
+/** The control's expected catchers and names that have not caught it yet. */
+const controlMissing = () => [
+  ...cfg.controlExpects.hits.filter(k => !hits[k]),
+  ...cfg.controlExpects.names.filter(n => !(n in nameAt)),
+]
+
+/**
+ * Reads the page's result, watches the catchers, then leaves the page. `control`: also waits (bounded) until every
+ * catcher the guard tests rely on has caught the unguarded page, so a slow machine shows as a later time, not a miss.
+ * `readAt` / `watched`: ms from asking for the page to its result, and to leaving it.
+ */
+async function measure(read: () => Promise<Record<string, unknown> | null>, leave: () => Promise<unknown>, control = false) {
   let r: Record<string, unknown> | null = null
   for (let i = 0; i < 150 && !(r && r.done); i++) { await wait(100); r = await Promise.race([read().catch(() => null), wait(1000).then(() => null)]) }
   stage += ' (page read)'
+  const readAt = Date.now() - placeStart
   // ICE checks repeat for seconds; gathering and TURN allocation take a little (4 s missed the control's ICE check
   // to loopback once in four runs on a busy machine).
   await wait(6000)
+  while (Date.now() - placeStart < cfg.watchMs) await wait(100)
+  if (control) for (const limit = Date.now() + CONTROL_WAIT_MS; controlMissing().length > 0 && Date.now() < limit;) await wait(100)
+  const watched = Date.now() - placeStart
   const left = await Promise.race([leave().catch(e => String(e)), wait(2000).then(() => 'no answer')])
   await wait(2000)
-  return { page: r, left }
+  return { page: r, left, readAt, watched }
 }
 
 /**
@@ -463,13 +492,13 @@ async function placePlugin(win: BrowserWindow) {
   partial.servedEarly = await servedEarly
   partial.exitsClosed = await exitsClosed
   await wait(200)
-  hits = {}; names = []
+  startPlace()
   const frame = await pluginFrame(win, 'index.html')
   const out = await measure(
     async () => (await frame()?.executeJavaScript('window.__r || null')) ?? null,
     async () => frame()?.executeJavaScript('window.__leave()'),
   )
-  return { ...out, frameUrl: frame()?.url ?? win.webContents.mainFrame.frames.map(f => f.url).join(','), hits, names: [...names] }
+  return { ...out, frameUrl: frame()?.url ?? win.webContents.mainFrame.frames.map(f => f.url).join(','), hits, names: [...names], nameAt }
 }
 
 /** Waits for the DNS routes' outcomes, then for their lookups. */
@@ -608,7 +637,6 @@ function guardRoom(contents: WebContents, own: string) {
  */
 async function placeRoom(win: BrowserWindow, noWebRtc: boolean, control = false) {
   await prepareRoom()
-  hits = {}; names = []
   const preload = path.join(dir, 'room-preload.js')
   fs.writeFileSync(preload, `require('electron').contextBridge.executeInMainWorld({ func: () => { for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceTransport']) delete globalThis[k] } })\n`)
   const view = new WebContentsView({ webPreferences: { partition: control ? CONTROL_PARTITION : ROOM_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webviewTag: false, navigateOnDragDrop: false, ...(noWebRtc ? { preload } : {}) } })
@@ -616,13 +644,14 @@ async function placeRoom(win: BrowserWindow, noWebRtc: boolean, control = false)
   if (!control) guardRoom(view.webContents, page)
   win.contentView.addChildView(view)
   view.setBounds({ x: 420, y: 0, width: 400, height: 300 })
+  startPlace()
   await view.webContents.loadURL(page).catch(() => {})
   const js = (code: string) => view.webContents.executeJavaScript(code, true)
-  const out = await measure(async () => js('window.__r || null'), async () => js('window.__leave()'))
+  const out = await measure(async () => js('window.__r || null'), async () => js('window.__leave()'), control)
   const url = view.webContents.getURL()
   win.contentView.removeChildView(view)
   view.webContents.close()
-  return { ...out, frameUrl: url, hits, names: [...names] }
+  return { ...out, frameUrl: url, hits, names: [...names], nameAt }
 }
 
 /** WebRTC in a child frame's realm (about:blank): the preload's removal of the constructors, with and without subframes. */
@@ -758,7 +787,9 @@ async function run() {
   if (cfg.places.includes('room')) partial.room = result.room = await placeRoom(win, false)
   stage = 'room2'
   if (cfg.places.includes('room2')) result.room2 = await placeRoom(win, true)
-  // Before the control: after the unguarded control page, no lookup reached the catcher for the rest of the run (measured).
+  // The control page runs in a harness run of its own (the test's first): after it, no lookup reached the catcher for
+  // the rest of the run (measured), and at the end of a full run, after the DNS routes' burst, its own TURN name and
+  // TURN over TCP to the LAN address once never reached their catchers (macos-15 runner, 2026-12-18).
   // `dns`: every DNS place; `dnsctl`: the session without guards only (the control run, without the Blink settings).
   if (cfg.places.includes('dns') || cfg.places.includes('dnsctl')) {
     const dns: Record<string, unknown> = {}

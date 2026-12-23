@@ -70,12 +70,12 @@
  *   plugin-fingerprint.ts            fingerprint v2 and the signature slot (signature.yaml)
  *   plugin-package.ts                validatePluginPackage, combineUse
  *   plugin-mapping.ts                the mapping: parsePluginMapping, checkMappingAgainstProperties
- *   plugin-policies.ts               approverFor, effectiveFieldPolicy, effectiveOperationPolicy, closingMoveFields
- *   plugin-values.ts                 externalToAcb, acbToExternal
+ *   plugin-policies.ts               approverFor, effectiveFieldPolicy, effectiveOperationPolicy, closingMoveFields, closingFieldsOf, notAuto
+ *   plugin-values.ts                 externalToAcb, acbToExternal, moneyNotWholeYen, moneyPropertiesNotWholeYen
  */
 export {
   CREATE_CONTENT_SLOTS, FIELD_POLICIES, asksFirst, moneyField, writeAsksFirst, PLUGIN_ACTORS, PLUGIN_CONTRACT, PLUGIN_CONTRACTS, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_ENDPOINTS, ROLE_WHO_PREFIX, roleOfWho, PLUGIN_ID_RE, PLUGIN_VERSION_RE, CLOSING_FIELDS,
-  comparePluginVersions, pluginAvailableTo,
+  comparePluginVersions, isStateStep, isTriggeredStep, pluginAvailableTo,
   type ConnectorUse, type CreateContentSlot, type FieldPolicy, type OperationKind, type OperationReach, type OperationUse, type PluginEndpoint,
   type PluginEndpointName, type PluginKind, type PluginManifest, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
   PLUGIN_SETTING_KINDS, PLUGIN_STEP_STARTS, SIMILAR_BY, noFlow,
@@ -86,7 +86,7 @@ export {
   type PluginActCall, type PluginCall, type PluginCallInput, type PluginCallListing, type PluginCallRequest, type PluginCalling, type PluginCursor, type PluginDataField,
   type PluginDocumentCall, type PluginEvent, type PluginPoll, type PluginReadCall, type PluginReturn, type PluginReturnList, type PluginSearchCall, type PluginWork, type WorkUse,
   WORK_CONTEXT_LIMITS_MAX, WORK_CONTEXT_MAX, WORK_CONTEXT_PARTS, WORK_CONTEXT_SOURCES_MAX, WORK_READ_SOURCE, type WorkContextPart, type WorkContextSource, type WorkContextUse,
-  type PluginRole, type PluginRoleDeclaration, type PluginStatePoint, type PluginStep, type PluginStepProcedure, type PluginStepProcedurePin, type PluginStepStart, type PluginUi, type PluginUpgrade, type UndoKind,
+  type PluginRole, type PluginRoleDeclaration, type PluginStatePoint, type PluginStep, type PluginStepProcedure, type PluginStepProcedurePin, type PluginStepStart, type StateStep, type PluginUi, type PluginUpgrade, type UndoKind,
 } from './plugin-declaration'
 export {
   CONNECTOR_ROLE_NAME_RE, FLOW_KEYS, PLUGIN_BRIDGE_VERSIONS, PLUGIN_PEEK_STATE_GROUPS, PLUGIN_STEP_TOOLS, STEP_FILE_RE, UI_ENTRY_RE,
@@ -99,7 +99,7 @@ export {
 export { SETTING_DURATION_RE, settingDurationMinutes, settingValueProblem } from './plugin-settings'
 export { BUSINESS_V3_KEYS, CONNECTOR_V3_KEYS } from './plugin-call-declaration'
 export { CALL_CURSOR_RE, CALL_OUTSIDE_FOOTER, CALL_OUTSIDE_HEADER, CALL_TEXT_MAX, citeLink, keepDeclared, LOGGED_POINTERS_MAX, pointersOf, type KeptEntry, type KeptValue } from './plugin-call-answer'
-export { TYPE_LAYER_WORDS, checkPluginPathTemplate, typeNameLayerProblem } from './plugin-declaration-rules'
+export { TYPE_LAYER_WORDS, carriesPluginId, checkPluginPathTemplate, typeNameLayerProblem } from './plugin-declaration-rules'
 export { parsePluginManifest } from './plugin-manifest'
 export {
   BROWSER_BODY_ENCODINGS, BROWSER_CHECKER_RE, BROWSER_DECLARATION_LIMITS, BROWSER_DELIVERS, BROWSER_EFFECTS, BROWSER_FIELD_KINDS, BROWSER_WRITE_METHODS,
@@ -116,7 +116,8 @@ export {
   newMappingProblems, parsePluginMapping,
   type ExternalPropertyInfo, type MappingField, type MappingObject, type PluginMapping,
 } from './plugin-mapping'
-export { approverFor, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy } from './plugin-policies'
-export { acbToExternal, externalToAcb, type AcbValue, type ExternalProperties } from './plugin-values'
+export { approverFor, closingFieldsOf, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy, notAuto } from './plugin-policies'
+export type { PolicyPlugin, WriteValues } from './plugin-policies'
+export { acbToExternal, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, type AcbValue, type ExternalProperties } from './plugin-values'
 export { companyExtensionConflicts, withCompanyChoices } from './plugin-type-upgrade'
 export { PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath } from './plugin-package-paths'

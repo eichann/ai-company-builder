@@ -37,14 +37,19 @@ import { ok, refuse, type Outcome } from './outcome'
 
 export const TOMARI_COUNTS_FORBIDDEN = 'Only owners and admins can see the tomari counts'
 export const BAD_TOMARI_COUNTS = { error: 'とまりの数の形が正しくありません。', code: 'BAD_TOMARI_COUNTS' } as const
-export const TOMARI_OFF = { error: 'とまりはいまオフになっています。設定で「気づきを出す」をオンにすると使えます。', code: 'TOMARI_OFF' } as const
+/**
+ * The report's own condition, not とまり's (audit 12-17 M06): とまり itself is shown by the member's 「とまりを使う」 on their
+ * PC (client/shared/tomari-gate.ts), which the server cannot see; its counts are taken only from a member whose
+ * 「気づきを出す」 is on. The words say that, never that とまり is off.
+ */
+export const TOMARI_COUNTS_NOT_TAKEN = { error: 'とまりの数は、「気づきを出す」がオンの人からだけ受け取ります。', code: 'TOMARI_COUNTS_NOT_TAKEN' } as const
 export const TOMARI_COUNT_DAY_CLOSED = { error: 'この日のとまりの数は、もう受け付けていません。', code: 'TOMARI_COUNT_DAY_CLOSED' } as const
 
 export interface TomariCountServiceDeps {
   companyData: CompanyDataSource
   clock: Clock
-  /** The member's own switch 「気づき」 (services/work-switches.ts `isOn(…, 'insights')`): とまり comes with it. */
-  tomariOn(companyId: string, userId: string): boolean
+  /** Whether this member's counts are taken: their own switch 「気づき」 (services/work-switches.ts `isOn(…, 'insights')`). */
+  countsTaken(companyId: string, userId: string): boolean
   timeZoneOf(companyId: string): string
 }
 
@@ -56,7 +61,7 @@ export function createTomariCountService(deps: TomariCountServiceDeps) {
     report(member: Member, body: unknown): Outcome<TomariCountReportAnswer> {
       const report = parseTomariCountReport(body)
       if (!report) return refuse('bad-request', BAD_TOMARI_COUNTS.error, { code: BAD_TOMARI_COUNTS.code })
-      if (!deps.tomariOn(member.companyId, member.userId)) return refuse('conflict', TOMARI_OFF.error, { code: TOMARI_OFF.code })
+      if (!deps.countsTaken(member.companyId, member.userId)) return refuse('conflict', TOMARI_COUNTS_NOT_TAKEN.error, { code: TOMARI_COUNTS_NOT_TAKEN.code })
       const open = tomariReportDays(today(member.companyId))
       if (report.day < open.from || report.day > open.to) {
         return refuse('conflict', TOMARI_COUNT_DAY_CLOSED.error, { code: TOMARI_COUNT_DAY_CLOSED.code })

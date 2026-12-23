@@ -38,8 +38,11 @@ import {
   DRIVE_READ_PDF_MAX_BYTES, DRIVE_READ_TEXT_MAX, DRIVE_TEXT_FOOTER, DRIVE_TEXT_HEADER, driveAudience, driveAudienceUnion, type DriveAudience, driveDocFetchesOutside, driveFolderReachesOutside, drivePutForm, driveRevisionOf, isDriveId, isDrivePickMode,
   type DrivePermissionLike,
 } from '../../shared/core/google-drive'
+import { mayHaveLeft, sendOutcomeOf, storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
+import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import { INSTRUCTION_LIKE_WORDS } from '../../shared/core/instruction-like'
 import { neutralizeOutsideText, outsideTextFlags } from '../../shared/core/outside-text'
+import type { AgentStopPolicy } from '../../shared/types/agent-stop'
 import type { DriveAiStatus, DriveOverwriteConfirmation, DriveOverwriteDecision, DriveTrustedFolder, DriveOwnFile, DriveOwnFiles, DrivePick, DrivePickerPageConfig, DrivePickTicketStarted, DrivePickTicketState, DrivePicksResult, DrivePutAnswer, DrivePutView, DriveReadAnswer, DriveUpdatableFile } from '../../shared/types/google-drive'
 import type { Clock, IdGenerator, MonotonicWait } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -50,6 +53,7 @@ import { cleanExportText } from './google-meetings'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { recordReader } from './record-access'
 import { actorGone, credentialGone } from './record-engine/types'
+import { logCode, safeLog, type SafeLog, logId, type LogSafeText } from '../lib/error-log'
 
 export interface GoogleDriveDeps {
   companyData: CompanyDataSource
@@ -66,7 +70,7 @@ export interface GoogleDriveDeps {
   /** The clock those waits run on (monotonic: never the server clock port, which a setting of the system's time moves). */
   wait: MonotonicWait
   /** Where the document checks' diagnostics go (default: console); never a file id, name, text or token. */
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   /** sha256 of bytes, lower-case hex (composition: node's crypto). */
   sha256(bytes: Uint8Array): string
   /** The membership now (a pick ticket's member must still be one when the page uses it). */
@@ -79,6 +83,13 @@ export interface GoogleDriveDeps {
    * lookups sends nothing. Absent → not asked.
    */
   runFence?: (member: Member, run: { id: string; generation: number }) => Refusal | null
+  /**
+   * The emergency stop in force for the member (the company's and their own, merged: `agentStops.policyFor`), judged by
+   * `aiStopCovers`: path `drive-put` (the whole AI, 書き込み, Web or 外部の MCP) for the AI's put, before anything and again
+   * right before each write leaves (`beforeSend`), a consultation's and a run's alike; path `drive-read` (the whole AI,
+   * Web or 外部の MCP) for its read of a file and its lookup of a put, before Google is asked.
+   */
+  aiStops(who: { companyId: string; userId: string }): AgentStopPolicy
 }
 
 /**
@@ -220,6 +231,12 @@ function googleRefusal(r: Extract<GoogleResult, { ok: false }>, noAccess: string
   return refuse('unavailable', 'Google Drive とやりとりできませんでした。少し待ってからもう一度お試しください。', { code: 'GOOGLE_UNAVAILABLE' })
 }
 
+/** Google refused this member the file (no usable permission of theirs, not shared with them, gone): not a passing fault. */
+function driveRefusedToMember(r: Extract<GoogleResult, { ok: false }>): boolean {
+  if (r.kind === 'refused') return r.status === 401 || r.status === 403 || r.status === 404
+  return r.kind === 'not-sent' && ['no-grant', 'grant-revoked', 'grant-stopped', 'scope-not-granted', 'token-refused', 'feature-off', 'not-member'].includes(r.reason)
+}
+
 function pickView(p: DrivePickRow): DrivePick {
   return { id: p.fileId, kind: p.kind, name: p.name, mimeType: p.mimeType, pickedAt: p.pickedAt, expiresAt: p.expiresAt }
 }
@@ -247,9 +264,9 @@ function multipart(boundaryId: string, metadata: unknown, mimeType: string, byte
 }
 
 /** A time Google answered, as it may appear in a log line: only an RFC 3339 UTC timestamp, else a fixed word. */
-function logStamp(v: string | null): string {
-  if (v === null) return 'unread'
-  return isLogStamp(v) ? v : 'unusual'
+function logStamp(v: string | null): LogSafeText {
+  if (v === null) return logCode('unread')
+  return isLogStamp(v) ? logId(v) : logCode('unusual')
 }
 const isLogStamp = (v: string) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/.test(v)
 
@@ -334,7 +351,8 @@ const DOC_NEEDS_READ = 'このファイルは、前に置いたあとに Google 
 const DOC_NO_BASELINE_NEEDS_READ = 'このファイルは前に置いたときの控えがなく、Google Drive で直されていないか確かめられないため、このままでは上書きしません。drive_read で今の中身を読み、直しがあれば取り込んでから、もう一度 updateFileId で上書きしてください（新しいファイルにはしないでください）。'
 const DOC_READ_AGAIN = '読んだあとにも Google Drive で直されています。もう一度 drive_read で今の中身を読み、直しを取り込んでから上書きしてください。'
 /** A press refused for one of these may be pressed again; any other refusal closes the confirmation. */
-const PRESS_AGAIN = new Set(['GOOGLE_UNAVAILABLE', 'GOOGLE_CONSENT_NEEDED', 'GOOGLE_STOPPED', 'GOOGLE_FEATURE_OFF', 'DRIVE_PUT_IN_PROGRESS', 'DRIVE_FOLDER_SHARING_BUSY', 'DRIVE_FILE_SHARING_BUSY', 'DRIVE_GOOGLE_BUSY'])
+// `ACB_STOPPED`: the member's AI stopped (the whole AI or 書き込み) — the card waits for the stop to be released.
+const PRESS_AGAIN = new Set(['ACB_STOPPED', 'GOOGLE_UNAVAILABLE', 'GOOGLE_CONSENT_NEEDED', 'GOOGLE_STOPPED', 'GOOGLE_FEATURE_OFF', 'DRIVE_PUT_IN_PROGRESS', 'DRIVE_FOLDER_SHARING_BUSY', 'DRIVE_FILE_SHARING_BUSY', 'DRIVE_GOOGLE_BUSY'])
 /** An expired confirmation's content goes at once; its row stays this long (so a late press hears 「時間がたった」). */
 const CONFIRMATIONS_KEPT_AFTER_MS = 7 * 24 * 60 * 60 * 1000
 /**
@@ -344,7 +362,7 @@ const CONFIRMATIONS_KEPT_AFTER_MS = 7 * 24 * 60 * 60 * 1000
  */
 export const PUT_INTERRUPTED_AFTER_MS = 15 * 60_000
 /** A scheduled job's run found its folder pick gone (it renews with every put; 90 days without one end it). */
-const JOB_FOLDER_LAPSED = '責任者が選んだ置き先のフォルダが使えなくなっています（90日のあいだ何も置かれなかったか、選び直しが要ります）。この回では置けません。もう一度置こうとせず、置けなかったことを報告してください。責任者が「定期の仕事」の「置き先を選び直す」で選び直すと、次の回から置けます。'
+const JOB_FOLDER_LAPSED = '責任者が選んだ置き先のフォルダが使えなくなっています（90日のあいだ何も置かれなかったか、選び直しが要ります）。この回では置けません。もう一度置こうとせず、置けなかったことを報告してください。責任者が設定の「自分の自動の仕事」の「置き先を選び直す」で選び直すと、次の回から置けます。'
 /** No live view pick of this video for this member and Google account (google-drive.md "Viewing a video"). */
 const VIEW_NOT_PICKED = 'この動画は、まだ ACB で再生できるよう選ばれていません（最後に再生してから90日たったときも、選び直しが要ります）。資料の動画のところから、もう一度選んでください。'
 const VIEW_TICKET_BAD = 'purpose view needs mode files and exactly one Drive id in fileIds'
@@ -364,8 +382,16 @@ const DOC_CHANGED_WHILE_ASKING = '確かめてもらっている間に、Google 
 
 export function createGoogleDriveService(deps: GoogleDriveDeps) {
   const { companyData, google, clock, ids } = deps
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const handle = (companyId: string) => companyData.forCompany(companyId)
+  /**
+   * The AI stopped now for this member (`shared/core/agent-stop.ts`): its put (`drive-put`: the whole AI, 書き込み, Web or
+   * 外部の MCP), or its read of a file or lookup of a put (`drive-read`: the whole AI, Web or 外部の MCP).
+   */
+  const aiStopped = (member: Member, path: 'drive-put' | 'drive-read') => path === 'drive-put'
+    ? aiStopCovers(deps.aiStops(member), 'drive-put')
+    : aiStopCovers(deps.aiStops(member), 'drive-read')
+  const AI_STOPPED = refuse('forbidden', AI_STOPPED_WORDS, { code: 'ACB_STOPPED' })
   const drive = (companyId: string, userId: string, req: Omit<GoogleRequest, 'api' | 'scope'>) =>
     google.request(companyId, userId, { api: 'drive', scope: GOOGLE_SCOPE.driveFile, ...req })
 
@@ -562,7 +588,8 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     if (row.mimeType !== DRIVE_DOC_MIME || row.state !== 'done' || !row.fileId) return
     type Step = 'no-upload-time' | 'export-failed' | 'export-differs' | 'no-revision' | 'still-settling' | 'not-me'
       | 'base-revision-gone' | 'revision-count' | 'file-unread' | 'file-not-me' | 'outside-window'
-    const drop = (step: Step, detail = '') => log.warn(`[google-drive] document baseline not kept: ${step}${detail}`)
+    type Detail = { reads?: number; revisions?: number; notTheMembers?: number; newestTheMembers?: boolean; new?: number; upload?: LogSafeText; file?: LogSafeText; newestRevision?: LogSafeText }
+    const drop = (step: Step, detail: Detail = {}) => log.warn('google-drive', 'document baseline not kept', { step: logCode(step), ...detail })
     const fileId = row.fileId
     const uploadMs = uploadedAt ? Date.parse(uploadedAt) : NaN
     if (!uploadedAt || Number.isNaN(uploadMs)) return drop('no-upload-time')
@@ -592,7 +619,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     let reads = 1
     for (;;) {
       if (reads >= DOC_BASELINE_MAX_READS || monoMs() + timing.gapMs - answeredAtMs > timing.budgetMs) {
-        return drop('still-settling', ` (reads: ${reads})`)
+        return drop('still-settling', { reads })
       }
       await sleepUntil(monoMs() + timing.gapMs)
       const again = await snapshot()
@@ -611,18 +638,18 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     // an update refuses any new revision), or, for a document continued after people's edits, read by the AI (and
     // confirmed by the member when someone else's). So an accepted colleague's revision stays accepted for later updates.
     const startAt = previousRevision !== null ? revisions.findIndex(r => r.id === previousRevision) : -1
-    if (previousRevision !== null && startAt < 0) return drop('base-revision-gone', ` (revisions: ${revisions.length})`)
+    if (previousRevision !== null && startAt < 0) return drop('base-revision-gone', { revisions: revisions.length })
     const foreign = revisions.slice(startAt + 1).filter(r => !r.me).length
-    if (foreign > 0) return drop('not-me', ` (revisions: ${revisions.length}, not the member's: ${foreign}, the newest the member's: ${revisions[revisions.length - 1].me})`)
+    if (foreign > 0) return drop('not-me', { revisions: revisions.length, notTheMembers: foreign, newestTheMembers: revisions[revisions.length - 1].me })
     const newest = revisions[revisions.length - 1]
     // (d) Exactly one new revision: ACB's upload. Post-import processing moves a time, it adds no revision (real Google).
     let fresh = revisions.length
     if (previousRevision !== null) {
       const at = revisions.findIndex(r => r.id === previousRevision)
-      if (at < 0) return drop('base-revision-gone', ` (revisions: ${revisions.length})`)
+      if (at < 0) return drop('base-revision-gone', { revisions: revisions.length })
       fresh = revisions.length - 1 - at
     }
-    if (fresh !== 1) return drop('revision-count', ` (revisions: ${revisions.length}, new: ${fresh})`)
+    if (fresh !== 1) return drop('revision-count', { revisions: revisions.length, new: fresh })
     if (!file.me) return drop('file-not-me')
     // (e) Both times after the upload answer and within the window (a time not in RFC 3339 UTC form is outside).
     const inWindow = (t: string | null) => {
@@ -630,7 +657,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       return !Number.isNaN(ms) && ms >= uploadMs && ms - uploadMs <= DOC_BASELINE_WINDOW_MS
     }
     if (!inWindow(file.at) || !inWindow(newest.at)) {
-      return drop('outside-window', ` upload=${logStamp(uploadedAt)} file=${logStamp(file.at)} newest-revision=${logStamp(newest.at)} revisions=${revisions.length}`)
+      return drop('outside-window', { upload: logStamp(uploadedAt), file: logStamp(file.at), newestRevision: logStamp(newest.at), revisions: revisions.length })
     }
     const baseline: DriveDocBaseline = { fingerprint: first, revision: newest.id as string, revisionAt: newest.at as string, at: uploadedAt }
     handle(companyId).googleDrive.setDocBaseline(row.id, baseline)
@@ -721,6 +748,51 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     if (ids.length === 0) return false
     const reader = recordReader(member, h.scopes.listWithRules())
     return h.records.byIds(ids).some(r => reader.record(r))
+  }
+
+  /**
+   * Whether the member's own `drive.file` permission opens this file through ACB: a live pick of it, a file their own put
+   * made (ACB created it), or their own link of it to a record they still read. Null otherwise; the name known to ACB.
+   */
+  function ownOpening(member: Member, fileId: string): { knownName: string } | null {
+    const h = handle(member.companyId).googleDrive
+    const live = h.pick(member.userId, fileId, clock.now())
+    const pick = live?.kind === 'file' ? live : null
+    if (pick) return { knownName: pick.name }
+    const put = h.putOfFile(member.userId, fileId)
+    if (put) return { knownName: put.name }
+    return linkedReadable(member, fileId) ? { knownName: '' } : null
+  }
+
+  /**
+   * A file's version as the member's own token reads it now: Drive's `headRevisionId` (a binary file) or `version:<n>` (a
+   * Google document), and the sha256 over the bytes ACB read (Docs / Slides / Sheets exported as `read` does, others
+   * downloaded, ≤ 10 MB) — null when that failed or the type cannot be read. Nothing of the content is kept.
+   */
+  async function fixedVersion(member: Member, fileId: string): Promise<
+    | { kind: 'read'; revisionId: string | null; name: string | null; mimeType: string | null; sha256: string | null; contentRefused: boolean }
+    | { kind: 'gone' }
+    | { kind: 'failed'; failure: Extract<GoogleResult, { ok: false }> }> {
+    const m = await drive(member.companyId, member.userId, {
+      method: 'GET', path: `/drive/v3/files/${fileId}`,
+      query: { fields: 'id,name,mimeType,trashed,headRevisionId,version', supportsAllDrives: 'true' },
+      operation: 'drive.files.get',
+    })
+    if (!m.ok) return { kind: 'failed', failure: m }
+    const f = isObj(m.json) ? m.json : {}
+    if (f.trashed === true || f.id !== fileId) return { kind: 'gone' }
+    const mimeType = str(f.mimeType)
+    const how = mimeType ? DRIVE_READ_AS[mimeType] : undefined
+    let sha256: string | null = null
+    let contentRefused = false
+    if (how) {
+      const r = how.how === 'export'
+        ? await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}/export`, query: { mimeType: how.mime }, binary: true, operation: 'drive.files.export' })
+        : await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}`, query: { alt: 'media', supportsAllDrives: 'true' }, binary: true, operation: 'drive.files.download' })
+      if (r.ok && r.bytes && r.bytes.byteLength <= DRIVE_READ_PDF_MAX_BYTES) sha256 = deps.sha256(r.bytes)
+      contentRefused = !r.ok && driveRefusedToMember(r)
+    }
+    return { kind: 'read', revisionId: driveRevisionOf(f.headRevisionId, f.version), name: str(f.name), mimeType, sha256, contentRefused }
   }
 
   /** A successful read or link of a picked file renews the member's own pick for another 7 days (never anyone else's). */
@@ -1061,38 +1133,42 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
      */
     async linkable(member: Member, fileId: unknown): Promise<Outcome<DriveLinkableFile>> {
       if (!isDriveId(fileId)) return refuse('bad-request', 'fileId must be a Drive id')
-      const h = handle(member.companyId).googleDrive
-      const live = h.pick(member.userId, fileId, clock.now())
-      // A live pick of a file, or a file the member's own put made (ACB created it, so drive.file opens it).
-      const pick = live?.kind === 'file' ? live : null
-      const put = pick ? null : h.putOfFile(member.userId, fileId)
-      // A file the member already linked elsewhere (google-drive.md "How long a pick lasts") may be linked again.
-      const linked = !pick && !put && linkedReadable(member, fileId)
-      if (!pick && !put && !linked) {
+      const opens = ownOpening(member, fileId)
+      if (!opens) {
         return refuse('forbidden', 'Google Drive で選んだファイルだけをつなげます。もう一度選んでください。', { code: 'DRIVE_NOT_PICKED' })
       }
-      const knownName = pick?.name ?? put?.name ?? ''
       const noAccess = 'このファイルを Google Drive から開けませんでした（消されたか、見られなくなった可能性があります）。'
-      const m = await drive(member.companyId, member.userId, {
-        method: 'GET', path: `/drive/v3/files/${fileId}`,
-        query: { fields: 'id,name,mimeType,trashed,headRevisionId,version', supportsAllDrives: 'true' },
-        operation: 'drive.files.get',
-      })
-      if (!m.ok) return googleRefusal(m, noAccess)
-      const f = isObj(m.json) ? m.json : {}
-      if (f.trashed === true || f.id !== fileId) return refuse('forbidden', noAccess, { code: 'DRIVE_NO_ACCESS' })
-      const mimeType = str(f.mimeType)
-      const revisionId = driveRevisionOf(f.headRevisionId, f.version)
-      const how = mimeType ? DRIVE_READ_AS[mimeType] : undefined
-      let sha256: string | null = null
-      if (how) {
-        const r = how.how === 'export'
-          ? await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}/export`, query: { mimeType: how.mime }, binary: true, operation: 'drive.files.export' })
-          : await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}`, query: { alt: 'media', supportsAllDrives: 'true' }, binary: true, operation: 'drive.files.download' })
-        if (r.ok && r.bytes && r.bytes.byteLength <= DRIVE_READ_PDF_MAX_BYTES) sha256 = deps.sha256(r.bytes)
-      }
+      const read = await fixedVersion(member, fileId)
+      if (read.kind === 'failed') return googleRefusal(read.failure, noAccess)
+      if (read.kind === 'gone') return refuse('forbidden', noAccess, { code: 'DRIVE_NO_ACCESS' })
       // Not renewed here: only once the record step took the link (`linked`, from the route).
-      return ok({ fileId, revisionId, name: (str(f.name) ?? knownName).normalize('NFC').slice(0, 300), mimeType, sha256 })
+      return ok({ fileId, revisionId: read.revisionId, name: (read.name ?? opens.knownName).normalize('NFC').slice(0, 300), mimeType: read.mimeType, sha256: read.sha256 })
+    },
+
+    /**
+     * A file handed over with 「見てもらう」, opened now by the member who is giving the OK (records' reviewed-files.ts):
+     * with **their own** `drive.file` permission — their live pick of it, a file their own put made, or their own link of
+     * it to a record they still read (`linkable`'s rule) — its revision and the sha256 of its content as `linkable` reads
+     * them. `cannot-open`: none of those, no usable Google permission, or Google refusing them the file (trashed, not
+     * shared with them); `busy`: Google out of reach or stopped (nothing can be told now). Nothing is kept or renewed.
+     */
+    async versionNow(member: Member, fileId: string): Promise<{ kind: 'opened'; revisionId: string | null; sha256: string | null } | { kind: 'cannot-open' } | { kind: 'busy' }> {
+      if (!isDriveId(fileId) || !ownOpening(member, fileId)) return { kind: 'cannot-open' }
+      const read = await fixedVersion(member, fileId)
+      if (read.kind === 'gone') return { kind: 'cannot-open' }
+      if (read.kind === 'failed') return driveRefusedToMember(read.failure) ? { kind: 'cannot-open' } : { kind: 'busy' }
+      if (read.contentRefused) return { kind: 'cannot-open' }
+      // A binary file's revision read again after its bytes: a new revision in between would pair the old id with new
+      // bytes. (A Google document's `version:<n>` moves with the export itself; its content decides alone.)
+      if (read.revisionId && !read.revisionId.startsWith('version:')) {
+        const again = await drive(member.companyId, member.userId, {
+          method: 'GET', path: `/drive/v3/files/${fileId}`, query: { fields: 'id,headRevisionId,version', supportsAllDrives: 'true' }, operation: 'drive.files.get',
+        })
+        if (!again.ok) return driveRefusedToMember(again) ? { kind: 'cannot-open' } : { kind: 'busy' }
+        const g = isObj(again.json) ? again.json : {}
+        if (driveRevisionOf(g.headRevisionId, g.version) !== read.revisionId) return { kind: 'busy' }
+      }
+      return { kind: 'opened', revisionId: read.revisionId, sha256: read.sha256 }
     },
 
     /**
@@ -1188,6 +1264,8 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
      * token opens it; owner decision 2026-11-13), as outside text (or a PDF's bytes). Never another member's put.
      */
     async read(member: Member, body: unknown, conversationId?: string): Promise<Outcome<DriveReadAnswer>> {
+      // Only the AI reads here (its record token): nothing asked of Google while its outside calls are stopped.
+      if (aiStopped(member, 'drive-read')) return AI_STOPPED
       if (!isObj(body) || !isDriveId(body.fileId)) return refuse('bad-request', 'fileId must be a Drive id')
       const fileId = body.fileId
       const h = handle(member.companyId).googleDrive
@@ -1267,6 +1345,8 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
      * job's run, jobs.md "A deliverable place outside"): only into that one folder — checked here at every call.
      */
     async put(member: Member, actor: DriveActor, body: unknown, scope?: DriveJobScope, confirmed?: DriveOverwriteConfirmationRow): Promise<Outcome<DrivePutAnswer>> {
+      // A file put into Drive is a write: the member's AI stopped for writes (or as a whole) puts nothing (12/19).
+      if (actor.kind === 'ai' && aiStopped(member, 'drive-put')) return AI_STOPPED
       if (!isObj(body)) return refuse('bad-request', 'Body must be a JSON object')
       if (!isDriveId(body.folderId)) return refuse('bad-request', 'folderId must be a Drive id')
       const form = drivePutForm(body.kind, body.as)
@@ -1291,7 +1371,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       }
       // A scheduled job's run: the one folder its responsible person chose, nothing else.
       if (scope && body.folderId !== scope.folderId) {
-        return refuse('forbidden', 'この定期の仕事が置けるのは、責任者が選んだフォルダだけです。', { code: 'DRIVE_FOLDER_NOT_GRANTED' })
+        return refuse('forbidden', 'この自動の仕事が置けるのは、責任者が選んだフォルダだけです。', { code: 'DRIVE_FOLDER_NOT_GRANTED' })
       }
 
       const h = handle(member.companyId)
@@ -1317,7 +1397,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         }
         // A job's run updates only what runs of the same job made (never a file of a consultation or another job).
         if (scope && (!target.runId || !scope.sameJob(target.runId))) {
-          return refuse('forbidden', 'この定期の仕事が上書きできるのは、この仕事が前に置いたファイルだけです。新しいファイルとして置いてください。', { code: 'DRIVE_FILE_NOT_THIS_JOB' })
+          return refuse('forbidden', 'この自動の仕事が上書きできるのは、この仕事が前に置いたファイルだけです。新しいファイルとして置いてください。', { code: 'DRIVE_FILE_NOT_THIS_JOB' })
         }
         // A file a decision or an attachment rests on keeps its revision: never overwritten (Drive may drop old revisions).
         if (h.records.driveFileFixed(updateFileId as string)) {
@@ -1342,7 +1422,11 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
         if (e.folderId !== row.folderId || e.name !== row.name || e.sha256 !== row.sha256 || e.mimeType !== row.mimeType || e.updatedFileId !== row.updatedFileId) {
           return refuse('conflict', 'この requestKey は別のファイルに使われています。', { code: 'DRIVE_PUT_KEY_REUSED' })
         }
-        if (e.state === 'sending') return refuse('conflict', 'このファイルはいま Google Drive に置いているところです。', { code: 'DRIVE_PUT_IN_PROGRESS' })
+        if (e.state === 'sending') {
+          // It may be in Drive already: a run's key keeps it as unknown (`effect`), never as "nothing happened".
+          const effect = WriteEffect.ofSend(storedWriteOutcome('drive-put', e.state), { kind: 'drive-put', id: e.id })
+          return { ...refuse('conflict', 'このファイルはいま Google Drive に置いているところです。', { code: 'DRIVE_PUT_IN_PROGRESS' }), ...(effect ? { effect } : {}) }
+        }
         // done, or unknown (looked up again; never re-sent).
         return ok({ drivePut: putView(await reconcile(member.companyId, e)), existing: true })
       }
@@ -1402,6 +1486,8 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
           if (fence.refused) return false
         }
         if (actorGone(actor)) { fence.refused = credentialGone(); return false }
+        // A stop of the member's writes pressed while the folder, the file or the sharing was looked up.
+        if (actor.kind === 'ai' && aiStopped(member, 'drive-put')) { fence.refused = AI_STOPPED; return false }
         return true
       }
 
@@ -1504,7 +1590,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
             continued = 'confirmed'
           } else if (part !== 'none') {
             // Which part differed is logged (never the file, its text or names): what real Google does is still to confirm.
-            if (part !== null) log.warn(`[google-drive] document update refused: changed since the baseline (${part})`)
+            if (part !== null) log.warn('google-drive', 'document update refused: changed since the baseline', { part: logCode(part) })
             // Continuing a document people changed (owner decision 2026-11-14, option ア) is a consultation's: the AI read
             // it there, and a person can be asked there. A scheduled job's run (nobody reads for it, nobody to ask) and
             // anything else keep the refusal.
@@ -1641,7 +1727,7 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
           ...(targetId !== null && hasComments ? { commentsMayMove: true } : {}), ...(continued ? { continued } : {}),
         })
       }
-      if (r.kind === 'unknown' || r.kind === 'server-error') {
+      if (mayHaveLeft(sendOutcomeOf(r))) {
         // It may be in Drive: never sent again; looked up by the put's id now and on every later read.
         h.googleDrive.settlePut(id, { state: 'unknown', fileId: null, revisionId: null, link: null, reason: 'answer-lost', finishedAt: null })
         if (targetId !== null) h.googleDrive.declineOpenOverwriteConfirmations(targetId)
@@ -1701,6 +1787,8 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
 
     /** GET /api/records-ai/google/drive/puts/:putId: the member's own put (an unknown one is looked up again). */
     async putState(member: Member, putId: string, scope?: Pick<DriveJobScope, 'folderId'>): Promise<Outcome<DrivePutAnswer>> {
+      // Only the AI looks a put up here (its record token): a lookup asks Google, so it stops with the AI's outside calls.
+      if (aiStopped(member, 'drive-read')) return AI_STOPPED
       const row = /^drive-put-[A-Za-z0-9_-]{1,80}$/.test(putId) ? handle(member.companyId).googleDrive.put(member.userId, putId) : null
       // A job's run: only receipts of its own folder (another one is not there for it — nothing answered, Google not asked).
       if (!row || (scope && row.folderId !== scope.folderId)) return refuse('not-found', 'Not found', { code: 'DRIVE_PUT_NOT_FOUND' })
@@ -1725,7 +1813,13 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
       if (row.state === 'declined') {
         return body.action === 'decline' ? ok({ state: 'declined' }) : refuse('conflict', 'この上書きは、やめにしてあります。続けるときは、AI にもう一度頼んでください。', { code: 'DRIVE_CONFIRMATION_DECLINED' })
       }
-      if (row.state === 'written') return refuse('conflict', 'この上書きは、もう済んでいます。', { code: 'DRIVE_CONFIRMATION_DONE' })
+      if (row.state === 'written') {
+        // `written` = pressed and sent, never sent again; whether it is in Drive is the put's to say (its answer may be lost).
+        const sent = repo.putOfRequest(member.userId, row.requestKey)
+        const now = sent ? await reconcile(member.companyId, sent) : null
+        if (now && now.state !== 'done') return ok({ state: 'unknown', drivePut: putView(now), recordId: null })
+        return refuse('conflict', 'この上書きは、もう済んでいます。', { code: 'DRIVE_CONFIRMATION_DONE' })
+      }
       const BUSY = refuse('conflict', 'いま上書きしているところです。', { code: 'DRIVE_CONFIRMATION_BUSY' })
       if (body.action === 'decline') {
         // Only while nobody's press is being written (a decline never reports a write it did not stop).

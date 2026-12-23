@@ -12,8 +12,11 @@ import { ArrowsClockwise } from '@phosphor-icons/react'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { ErrorState, ListSkeleton } from '@/components/app/states'
 import { AcknowledgeDialog, ImportReportView, MappingEditor, type AckRequest } from '@/components/business/mapping-editor'
+import { MoneyBatchesSection } from '@/components/business/money-batches'
+import { SheetCopiesSection } from '@/components/business/sheet-copies'
 import { RolesSection } from '@/components/business/roles'
 import { StepRunsSection } from '@/components/business/step-runs'
+import { StepJobsSection } from '@/components/business/step-jobs'
 import { StepSkillsSection } from '@/components/business/step-skills'
 import { AudienceFields, AudienceSection, audienceKey, isChosen, subjectsOf, useReaderLookups } from '@/components/business/business-audience'
 import { BusinessOverview } from '@/components/business/business-overview'
@@ -113,7 +116,12 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
   const uses = pkg?.connector ?? null
   // Only a use with records has a mapping and an import; a use of calls alone only reads (no 取り込み・書き戻し).
   const mapped = uses !== null && exchangesRecords(uses)
-  const [version, setVersion] = useState<string>(install?.version ?? latest?.version ?? '')
+  // A version no longer usable (not on the shelf) is not among current.versions: start from the newest usable one,
+  // or the select shows that one while saving would send the unusable version back (12/20, 法人営業 0.4.1 → 0.4.3).
+  const usableInstalled = install && current.versions.some((v) => v.version === install.version) ? install.version : undefined
+  const [chosenVersion, setVersion] = useState<string>(usableInstalled ?? latest?.version ?? '')
+  // What is shown is what is saved: a choice no longer among the versions falls back to a usable one.
+  const version = current.versions.some((v) => v.version === chosenVersion) ? chosenVersion : (usableInstalled ?? latest?.version ?? '')
   // 仕事: a kind of work an event starts, as the version declares it (an older server does not say: shown when it uses a connector).
   const startsWorks = uses !== null && (pkg?.works === undefined || pkg.works.some((w) => w.startOn.length > 0))
   const tabs = businessTabs(mapped && !!install, startsWorks, audienceKey(companyId, current) !== null)
@@ -245,10 +253,16 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
 
       {tab === 'people' && <AudienceSection business={current} nameOf={nameOf} onChanged={detail.reload} />}
 
-      {tab === 'roles' && (install ? <RolesSection pluginId={item.id} members={members} nameOf={nameOf} /> : <NotYet />)}
+      {tab === 'roles' && (install ? (
+        <>
+          <RolesSection pluginId={item.id} members={members} nameOf={nameOf} />
+          <MoneyBatchesSection pluginId={item.id} nameOf={nameOf} />
+        </>
+      ) : <NotYet />)}
 
       {tab === 'steps' && (install ? (
         <>
+          <StepJobsSection pluginId={item.id} members={members} nameOf={nameOf} />
           <StepSkillsSection pluginId={item.id} />
           <StepRunsSection pluginId={item.id} />
         </>
@@ -289,6 +303,7 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
         <>
           {versionCard}
           {connectorCard}
+          {install && <SheetCopiesSection pluginId={item.id} nameOf={nameOf} />}
           {install && (
             install.enabled ? (
               <SettingsCard title="危険な操作" danger>

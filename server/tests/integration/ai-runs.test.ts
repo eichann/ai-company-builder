@@ -45,6 +45,7 @@ import { recordsRoute } from '../../src/routes/records'
 import { recordsAiRoute } from '../../src/routes/records-ai'
 import { aiRunsRoute } from '../../src/routes/ai-runs'
 import { services } from '../../src/composition'
+import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 
 const app = new Hono()
 app.route('/api/companies/:companyId', recordsRoute)
@@ -436,7 +437,7 @@ describe('a write the caller may no longer see the answer of still holds its key
     // What answerFor gives someone who lost the record while the write went out: the missing-record answer, and the effect apart.
     const exec = async () => {
       sent++
-      return { status: 404, body: { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }, effect: { state: 'done' as const, ref: { kind: 'plugin-operation', id: 'op-sent-1' } } }
+      return { status: 404, body: { error: '記録が見つかりません', code: 'RECORD_NOT_FOUND' }, effect: WriteEffect.ofSend(storedWriteOutcome('plugin-write', 'applied'), { kind: 'plugin-operation', id: 'op-sent-1' }) ?? undefined }
     }
     const request = { method: 'POST', path: '/x', body: { a: 1 } }
     expect(await services.aiRuns.keyed(caller, 'write-1', request, 'plugin-operation', exec)).toMatchObject({ status: 404 })
@@ -494,6 +495,127 @@ describe('「結果が分からない」 blocks resuming until reconciled', () =
     expect((await claim('u-bob', id, 'device-aaaa')).status).toBe(200)
     await services.aiRuns.keyed({ ...caller, generation: 2 }, 'k1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', async () => { sends++; return { status: 200, body: {} } })
     expect(sends).toBe(2)
+  })
+})
+
+describe('a write sent with no answer yet is 分からない, never done (concept audit 12-21 §2-2)', () => {
+  const opRow = (runId: string, key: string) => db.prepare('SELECT state, generation, ref_id FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND key = ?').get(CO, runId, key) as Json
+
+  it('a plugin write answered while still `pending` holds the key for a person: never replayed as done, never sent again', async () => {
+    const id = await preparingTask('送ったが返事がまだ')
+    const run = (await claim('u-bob', id, 'device-pend')).body.data.run
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: run.generation }
+    const request = { method: 'POST', path: '/x', body: { deal: 1 } }
+    let sends = 0
+    const exec = async () => { sends++; return { status: 200, body: { data: { operation: { id: 'op-pending-1', state: 'pending' } } } } }
+    await services.aiRuns.keyed(caller, 'write-pending', request, 'plugin-operation', exec)
+    expect(opRow(run.id, 'write-pending')).toMatchObject({ state: 'unknown' })
+    expect(await services.aiRuns.keyed(caller, 'write-pending', request, 'plugin-operation', exec)).toMatchObject({ status: 409, body: { code: 'OPERATION_RESULT_UNKNOWN' } })
+    expect(sends).toBe(1)
+  })
+
+  /** gen 1's call left in flight, the run taken over, a person said "not done", gen 2 sends the same key again (in flight). */
+  async function secondAttemptInFlight(title: string) {
+    const id = await preparingTask(title)
+    const a = (await claim('u-bob', id, 'device-gen1')).body.data.run
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: a.id, generation: 1 }
+    const request = { method: 'POST', path: '/x', body: { meeting: 2 } }
+    let answerFirst!: (v: { status: number; body: unknown }) => void
+    let failFirst!: (e: Error) => void
+    const first = services.aiRuns.keyed(caller, 'log-2', request, 'plugin-operation', () => new Promise((resolve, reject) => { answerFirst = resolve; failFirst = reject }))
+    later(6 * MINUTE)
+    expect(await claim('u-bob', id, 'device-gen2')).toMatchObject({ status: 409, body: { code: 'RUN_NEEDS_RECONCILE' } })
+    expect((await session('u-bob', 'POST', `/ai-runs/${a.id}/operations/log-2/reconcile`, { done: false })).body.data.run.state).toBe('open')
+    expect(await claim('u-bob', id, 'device-gen2')).toMatchObject({ status: 200, body: { data: { run: { generation: 2 } } } })
+    let answerSecond!: (v: { status: number; body: unknown }) => void
+    const second = services.aiRuns.keyed({ ...caller, generation: 2 }, 'log-2', request, 'plugin-operation', () => new Promise(resolve => { answerSecond = resolve }))
+    expect(opRow(a.id, 'log-2')).toMatchObject({ state: 'in_progress', generation: 2 })
+    return { runId: a.id, first, second, answerFirst, failFirst, answerSecond }
+  }
+
+  it('the first attempt’s late answer does not settle the second attempt’s key (a late "done" stays gen 1’s)', async () => {
+    const t = await secondAttemptInFlight('遅れた返事は前の試み')
+    t.answerFirst({ status: 201, body: { data: { record: { id: 'rec-from-gen-1' } } } })
+    await t.first
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'in_progress', generation: 2, ref_id: null })
+    t.answerSecond({ status: 201, body: { data: { record: { id: 'rec-from-gen-2' } } } })
+    await t.second
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'done', generation: 2, ref_id: 'rec-from-gen-2' })
+  })
+
+  it('the first attempt’s late refusal or failure does not free or mark the second attempt’s key', async () => {
+    const t = await secondAttemptInFlight('遅れた失敗は前の試み')
+    t.answerFirst({ status: 400, body: { error: 'x' } })
+    await t.first
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'in_progress', generation: 2 })
+    t.answerSecond({ status: 502, body: null })
+    await t.second
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'unknown', generation: 2 })
+  })
+
+  it('the first attempt’s late error does not mark the second attempt’s key unknown', async () => {
+    const t = await secondAttemptInFlight('遅れた例外は前の試み')
+    t.failFirst(new Error('connection reset'))
+    await expect(t.first).rejects.toThrow('connection reset')
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'in_progress', generation: 2 })
+    t.answerSecond({ status: 201, body: { data: { record: { id: 'rec-gen-2' } } } })
+    await t.second
+    expect(opRow(t.runId, 'log-2')).toMatchObject({ state: 'done', generation: 2 })
+  })
+})
+
+describe('nothing outside is written twice within a run (found beside #1383)', () => {
+  const opRow = (runId: string, key: string) => db.prepare('SELECT state, updated_at FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND key = ?').get(CO, runId, key) as Json
+  const start = async (title: string, device: string) => {
+    const id = await preparingTask(title)
+    const run = (await claim('u-bob', id, device)).body.data.run
+    return { id, run, caller: { companyId: CO, userId: 'u-bob', role: 'member' as const, runId: run.id as string, generation: 1 } }
+  }
+
+  it('while an outside write waits for its answer, a reworded one of the same kind is not sent; one inside ACB still goes', async () => {
+    const { caller } = await start('返事待ちの間の言い直し', 'device-inflight')
+    let sends = 0
+    let answerFirst!: (v: { status: number; body: unknown }) => void
+    const first = services.aiRuns.keyed(caller, 'note-1', { method: 'POST', path: '/x', body: { note: '商談の記録' } }, 'plugin-operation', () => {
+      sends++
+      return new Promise(resolve => { answerFirst = resolve })
+    })
+    const reworded = () => services.aiRuns.keyed(caller, 'note-2', { method: 'POST', path: '/x', body: { note: '商談の記録です' } }, 'plugin-operation', async () => { sends++; return { status: 200, body: {} } })
+    expect(await reworded()).toMatchObject({ status: 409, body: { code: 'OPERATION_IN_PROGRESS' } })
+    expect(sends).toBe(1)
+    expect(await services.aiRuns.keyed(caller, 'task-1', { method: 'POST', path: '/item', body: {} }, 'record-create', async () => ({ status: 201, body: {} }))).toMatchObject({ status: 201 })
+    // Answered: the next one goes (its key was not used up by the refusal).
+    answerFirst({ status: 200, body: { data: { operation: { id: 'op-n1', state: 'applied' } } } })
+    await first
+    expect(await reworded()).toMatchObject({ status: 200 })
+    expect(sends).toBe(2)
+    // The same for a key a person said did not happen: it may run again, but not beside one still waited for.
+    db.prepare("UPDATE ai_run_operations SET state = 'not_done' WHERE company_id = ? AND run_id = ? AND key = 'note-2'").run(CO, caller.runId)
+    db.prepare("UPDATE ai_run_operations SET state = 'in_progress' WHERE company_id = ? AND run_id = ? AND key = 'note-1'").run(CO, caller.runId)
+    expect(await reworded()).toMatchObject({ status: 409, body: { code: 'OPERATION_IN_PROGRESS' } })
+    expect(sends).toBe(2)
+  })
+
+  it('a person’s 「届いていなかった」 about an earlier attempt does not free the one after it', async () => {
+    const { id, run, caller } = await start('古い画面からの答え', 'device-stale')
+    const lost = async (generation: number) => {
+      await services.aiRuns.keyed({ ...caller, generation }, 'k', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', async () => ({ status: 500, body: null }))
+      await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation, outcome: 'done' })
+    }
+    const say = (body: Json) => session('u-bob', 'POST', `/ai-runs/${run.id}/operations/k/reconcile`, body)
+    await lost(1)
+    // What the screen showed the person.
+    const shown = (await session('u-bob', 'GET', `/ai-runs/${run.id}`)).body.data.run.operations[0].updatedAt as string
+    later(MINUTE)
+    expect((await say({ done: false, seen: shown })).status).toBe(200)
+    expect((await claim('u-bob', id, 'device-stale')).status).toBe(200)
+    await lost(2)
+    // The same screen, still open elsewhere, pressed late: it is about the first attempt.
+    expect(await say({ done: false, seen: shown })).toMatchObject({ status: 409, body: { code: 'OPERATION_CHANGED' } })
+    expect(opRow(run.id, 'k').state).toBe('unknown')
+    expect(await say({ done: false, seen: 1 })).toMatchObject({ status: 400 })
+    // What it shows now, and an app that does not say (released ones): as before.
+    expect((await say({ done: true, seen: opRow(run.id, 'k').updated_at })).status).toBe(200)
   })
 })
 
@@ -750,7 +872,7 @@ describe('the emergency stop and runs with no person present (agent-stop.md "Run
     } finally { release() }
   })
 
-  it('a running run’s token reaches nothing while the member’s AI is stopped (nothing written, no operation key taken); a consultation’s token and a kind stop leave it; released, it works', async () => {
+  it('a running run’s token reaches nothing while the member’s AI is stopped (nothing written, no operation key taken); a kind stop leaves it (a consultation’s token is refused too, F3); released, it works', async () => {
     const id = await preparingTask('走っている間に止める')
     const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
     const token = await runToken('u-bob', run)
@@ -765,9 +887,16 @@ describe('the emergency stop and runs with no person present (agent-stop.md "Run
       expect(await ai(token, 'POST', '/item', { type: 'task', title: '止めた間の作成', fields: { assignee: 'u-bob' } }, 'stop-create-1')).toMatchObject(STOPPED)
       expect(await ledger(id)).toEqual(before)
       expect(opsOf()).toBe(0)
-      // Someone present: the consultation's token is the app's to stop.
-      expect((await ai(consult, 'GET', `/item/${id}`)).status).toBe(200)
+      // The member's consultation token stops with their whole AI too (F3: before, the app alone stopped it).
+      expect(await ai(consult, 'GET', `/item/${id}`)).toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
     } finally { release() }
+
+    // The company's stop of the whole AI: the run's token gets the run's answer (503 AI_STOPPED), as for the member's own.
+    const releaseAll = stop({})
+    try {
+      expect(await ai(token, 'GET', `/item/${id}`)).toMatchObject(STOPPED)
+      expect(await ai(consult, 'GET', `/item/${id}`)).toMatchObject({ status: 403, body: { code: 'ACB_STOPPED' } })
+    } finally { releaseAll() }
 
     // A kind stop refuses new claims only; the run's record calls are the AI's own tools, not that kind.
     const releaseWeb = stop({ tool: 'web' })
@@ -795,5 +924,123 @@ describe('the emergency stop and runs with no person present (agent-stop.md "Run
     try {
       expect((await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'done' })).body.data.run.state).toBe('done')
     } finally { releaseBob() }
+  })
+})
+
+/**
+ * The claim (実行の権利) is held only while its lease is unexpired and its generation is the run's — also when nobody
+ * claimed the run again (Codex on #1311, owner 2026-12-19). A late call of a holder whose lease ran out is refused with
+ * the plain `RUN_SUPERSEDED` (the app's "lost the claim": stop, do not finish again) and changes nothing: the run stays
+ * as an expiry leaves it, for the next claim (or a job's clock) to take over like any expired run.
+ */
+describe('実行の権利が切れた後は、だれも引き受け直していなくても受け取らない', () => {
+  /** The run as stored: its row, its operations and its events (what a late call must leave alone). */
+  const runRow = (runId: string) => ({
+    run: db.prepare('SELECT * FROM ai_runs WHERE company_id = ? AND id = ?').get(CO, runId),
+    operations: db.prepare('SELECT * FROM ai_run_operations WHERE company_id = ? AND run_id = ? ORDER BY key').all(CO, runId),
+    events: db.prepare('SELECT * FROM ai_run_events WHERE company_id = ? AND run_id = ? ORDER BY rowid').all(CO, runId),
+  })
+
+  it('実行の権利が切れた後の完了は受け取らない', async () => {
+    const id = await preparingTask('眠っていた PC の完了')
+    const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
+    const before = runRow(run.id)
+    const entries = await ledger(id)
+    later(6 * MINUTE)
+    // Nobody claimed it again: still refused, done and failed alike, and nothing changes.
+    expect(await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'done' })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
+    expect(await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'failed', failure: { class: 'temporary' } })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
+    expect(runRow(run.id)).toEqual(before)
+    expect(await ledger(id)).toEqual(entries)
+    // The run is as an expiry left it: the next claim takes it over (a new generation), and that one may finish.
+    const again = await claim('u-bob', id, 'device-aaaa')
+    expect(again).toMatchObject({ status: 200, body: { data: { run: { generation: 2 } } } })
+    expect((await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 2, outcome: 'done' })).body.data.run.state).toBe('done')
+  })
+
+  it('an operation still in flight when a late finish is refused is taken over as an expiry’s: it waits for a person', async () => {
+    const id = await preparingTask('送った答えを待つ間に切れた')
+    const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
+    const caller = { companyId: CO, userId: 'u-bob', role: 'member', runId: run.id, generation: 1 }
+    let answer!: (v: { status: number; body: unknown }) => void
+    const inFlight = services.aiRuns.keyed(caller, 'send-1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', () => new Promise(resolve => { answer = resolve }))
+    later(6 * MINUTE)
+    const before = runRow(run.id)
+    expect(await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'done' })).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
+    // The refused finish touched nothing (the send is still in flight); the takeover is what makes it unknown.
+    expect(runRow(run.id)).toEqual(before)
+    expect(await claim('u-bob', id, 'device-aaaa')).toMatchObject({ status: 409, body: { code: 'RUN_NEEDS_RECONCILE', run: { state: 'waiting_reconcile' } } })
+    answer({ status: 200, body: {} })
+    await inFlight
+  })
+
+  /**
+   * Every call of the service, sorted into the holder's (acting on the run under its claim: refused once the lease ran
+   * out) and the rest, each with why. A new call fails here until it is sorted — and a holder's gets a case below.
+   */
+  const NOT_THE_HOLDERS: Record<string, string> = {
+    claim: 'makes a claim (an expired run is taken over there)',
+    claimOccurrence: 'makes a claim',
+    claimOutsideWork: 'makes a claim',
+    claimCloud: 'makes a claim (the cloud runner, クラウド実行 Level 1)',
+    claimCloudWork: 'makes a claim (a 任せた仕事, by the cloud runner)',
+    endOf: 'a person stopped the work itself: its open run is closed, whoever holds it',
+    retry: 'a person’s 「もう一度」 (an expired run may be given back)',
+    reconcile: 'a person says what happened outside',
+    reconcileFor: 'a person says what happened outside',
+    askedAgain: 'a person asks for the step anew',
+    list: 'reads',
+    get: 'reads',
+    claimedNow: 'asks whether a live claim holds',
+    stoppedOn: 'asks whether the run stopped',
+    runStopped: 'asks the emergency stop (the fence is asked first)',
+    routeRefusal: 'a token’s route scope (the fence is asked first)',
+  }
+  it('every call that acts under the claim refuses an expired, unreclaimed run (the list of paths)', async () => {
+    const id = await preparingTask('全部の経路で切れた権利を断る')
+    const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
+    const token = await runToken('u-bob', run)
+    const bob = { companyId: CO, userId: 'u-bob', role: 'member' as const }
+    later(6 * MINUTE)
+    const holders: Record<string, () => Promise<unknown>> = {
+      renew: async () => (await session('u-bob', 'POST', `/ai-runs/${run.id}/renew`, { generation: 1 })).body.code,
+      finish: async () => {
+        const codes = [
+          (await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'done' })).body.code,
+          (await session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'failed', failure: { class: 'permission' } })).body.code,
+        ]
+        return codes.every(c => c === 'RUN_SUPERSEDED') ? 'RUN_SUPERSEDED' : codes
+      },
+      bindable: async () => (await session('u-bob', 'POST', '/me/record-tokens', { conversationId: run.conversationId, agent: 'claude-code', scope: 'act', run: { id: run.id, generation: 1 } })).body.code,
+      fence: async () => (await ai(token, 'POST', `/item/${id}/actions/set_tags`, { expectedVersion: 1, args: { tags: ['遅い'] } })).body.code,
+      writeFence: async () => services.aiRuns.writeFence(bob, { id: run.id, generation: 1 })?.body.code,
+      // クラウド実行 Level 2: an expired claim hands nothing over (and never reaches the continuation's reservation).
+      handOver: async () => {
+        const handed = services.aiRuns.handOver(bob, run.id, { generation: 1 }, () => { throw new Error('reserved for an expired claim') })
+        return handed.ok ? 'handed' : handed.body.code
+      },
+      keyed: async () => {
+        let sent = 0
+        const a = await services.aiRuns.keyed({ ...bob, runId: run.id, generation: 1 }, 'late-1', { method: 'POST', path: '/x', body: {} }, 'plugin-operation', async () => { sent++; return { status: 200, body: {} } })
+        return sent === 0 ? (a.body as Json).code : 'sent'
+      },
+    }
+    expect(Object.keys(services.aiRuns).sort()).toEqual([...Object.keys(holders), ...Object.keys(NOT_THE_HOLDERS)].sort())
+    const entries = await ledger(id)
+    const before = runRow(run.id)
+    for (const [path, act] of Object.entries(holders)) expect([path, await act()]).toEqual([path, 'RUN_SUPERSEDED'])
+    expect(runRow(run.id)).toEqual(before)
+    expect(await ledger(id)).toEqual(entries)
+  })
+
+  it('the lease ends at its expiry to the millisecond: a finish one before it is taken, one at it is refused', async () => {
+    const at = async (offsetMs: number) => {
+      const id = await preparingTask(`期限ちょうどの完了 ${offsetMs}`)
+      const run = (await claim('u-bob', id, 'device-aaaa')).body.data.run
+      vi.setSystemTime(Date.parse(run.claimExpiresAt) + offsetMs)
+      return session('u-bob', 'POST', `/ai-runs/${run.id}/finish`, { generation: 1, outcome: 'done' })
+    }
+    expect((await at(-1)).body.data.run.state).toBe('done')
+    expect(await at(0)).toMatchObject({ status: 409, body: { code: 'RUN_SUPERSEDED' } })
   })
 })

@@ -40,6 +40,7 @@ import { readVerifiedDir, readVerifiedFile } from '../../verified-files'
 import { backupStamp } from '../../../shared/editor-disk-state'
 import { sha256Hex, type ShelfClient, type ShelfFile } from './client'
 import type { BackupReason } from '../../../shared/backup-reasons'
+import { safeLog, logErrorKind, logId, type SafeLog } from '../../app-log'
 
 export interface SkillShelfDeps {
   /** `<userData>/skill-shelf`. */
@@ -49,7 +50,7 @@ export interface SkillShelfDeps {
   client: Pick<ShelfClient, 'list' | 'content'>
   /** What this company's working folder holds changed (the Skills panel reads again). */
   onChanged?: (companyId: string, root: string) => void
-  log?: Pick<Console, 'warn' | 'info'>
+  log?: Pick<SafeLog, 'warn' | 'info'>
   now?: () => number
 }
 
@@ -325,7 +326,7 @@ function sweepStaging(root: string, departmentFolders: Iterable<string>): void {
 }
 
 export function createSkillShelfStore(deps: SkillShelfDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const now = deps.now ?? Date.now
   /** company → its working folder. */
   const attached = new Map<string, string>()
@@ -400,7 +401,7 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
 
   function removeItem(root: string, item: ManagedItem): void {
     for (const rel of item.paths) if (!item.taken.includes(rel)) removeTarget(root, rel)
-    log.info(`[skill-shelf] ${item.name}: removed`)
+    log.info('[skill-shelf] removed', { item: logId(item.id) })
   }
 
   /** Bring one delivered Skill or rule file up to its version. Answers the new entry, or the old one (last good copy) when it cannot. */
@@ -414,7 +415,7 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
     const stale = targets.filter((_, i) => states[i] !== entry.version)
     const got = stale.length > 0 ? await deps.client.content(companyId, entry) : undefined
     if (got && !got.ok) {
-      log.warn(`[skill-shelf] ${entry.name}: not updated (${got.reason})`)
+      log.warn('[skill-shelf] not updated', { item: logId(entry.id) })
       return { item: had }
     }
     // The fetch took a while: the member may have made something there meanwhile.
@@ -430,10 +431,10 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
           if (entry.kind === 'skill') putFolder(root, rel, got.files)
           else putFile(root, rel, got.files[0])
         }
-        log.info(`[skill-shelf] ${entry.name}: placed`)
+        log.info('[skill-shelf] placed', { item: logId(entry.id) })
       } catch (error) {
         // Still managed: guarded, removable, and tried again by the next sync.
-        log.warn(`[skill-shelf] ${entry.name}: could not be written (${error instanceof Error ? error.message : 'unknown'})`)
+        log.warn('[skill-shelf] could not be written', { item: logId(entry.id), error: logErrorKind(error) })
       }
     }
     return { item }
@@ -443,7 +444,7 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
     if (had?.version === entry.version && had.text !== undefined) return had
     const got = await deps.client.content(companyId, entry)
     if (!got.ok) {
-      log.warn(`[skill-shelf] the instruction text was not updated (${got.reason})`)
+      log.warn('[skill-shelf] the instruction text was not updated')
       return had
     }
     return { id: entry.id, kind: entry.kind, name: entry.name, department: entry.department, version: entry.version, paths: [], taken: [], text: Buffer.from(got.files[0].bytes).toString('utf8') }
@@ -454,7 +455,7 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
     if (!user || attached.get(companyId) !== root) return
     const listed = await deps.client.list(companyId)
     if (!listed.ok) {
-      log.warn(`[skill-shelf] ${companyId}: keeping what is here (${listed.reason})`)
+      log.warn('[skill-shelf] keeping what is here', { company: logId(companyId) })
       return
     }
     lastListed.set(companyId, new Set(listed.items.map(i => i.id)))
@@ -469,7 +470,7 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
     for (const item of previous.items) {
       if (delivered.has(item.id) && wanted.get(item.id) === item.paths.join('\n')) { kept.push(item); continue }
       try { removeItem(root, item) } catch (error) {
-        log.warn(`[skill-shelf] ${item.name}: could not be removed (${error instanceof Error ? error.message : 'unknown'})`)
+        log.warn('[skill-shelf] could not be removed', { item: logId(item.id), error: logErrorKind(error) })
         kept.push(item)
       }
     }
@@ -504,7 +505,7 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
         if (placed.item) next.items.push(placed.item)
         if (placed.clash) next.clashes.push({ id: entry.id, targets: placed.clash, version: entry.version })
       } catch (error) {
-        log.warn(`[skill-shelf] ${entry.name}: could not be written (${error instanceof Error ? error.message : 'unknown'})`)
+        log.warn('[skill-shelf] could not be written', { item: logId(entry.id), error: logErrorKind(error) })
         if (had) next.items.push(had)
       }
     }
@@ -514,7 +515,7 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
         preparedParent(root, SHELF_ROOT_MARKER)
         if (!fs.existsSync(path.join(root, SHELF_ROOT_MARKER))) fs.writeFileSync(path.join(root, SHELF_ROOT_MARKER), '')
       } catch (error) {
-        log.warn(`[skill-shelf] the folder mark could not be written (${error instanceof Error ? error.message : 'unknown'})`)
+        log.warn('[skill-shelf] the folder mark could not be written', { error: logErrorKind(error) })
       }
     }
 
@@ -526,7 +527,7 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
   function sync(companyId: string, root: string): Promise<void> {
     lastAsked.set(companyId, now())
     const next = chain.then(() => run(companyId, root)).catch((error: unknown) => {
-      log.warn(`[skill-shelf] ${companyId}: the sync failed (${error instanceof Error ? error.message : 'unknown'})`)
+      log.warn('[skill-shelf] the sync failed', { company: logId(companyId), error: logErrorKind(error) })
     })
     chain = next
     return next
@@ -686,7 +687,7 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
           clashes: manifest.clashes.filter(c => c.id !== held.id),
           released: manifest.released.filter(r => r !== held),
         })
-        log.info(`[skill-shelf] a Skill went back to the company's version${backup ? ' (the member\'s kept in .backups)' : ''}`)
+        log.info(backup ? '[skill-shelf] a Skill went back to the company\'s version (the member\'s kept in .backups)' : '[skill-shelf] a Skill went back to the company\'s version')
         deps.onChanged?.(companyId, root)
         return { ok: true, backup, id: held.id }
       })
@@ -738,7 +739,7 @@ export function createSkillShelfStore(deps: SkillShelfDeps) {
         // The folders that held them, deepest first, when nothing else is left in them.
         const folders = [...new Set(paths.flatMap(p => p.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))))]
         for (const folder of folders.sort((a, b) => b.length - a.length)) { try { fs.rmdirSync(path.join(root, rel, folder)) } catch { /* not empty */ } }
-        log.info(`[skill-shelf] files left out of a Skill were kept in .backups${kept === 'some' ? ' (some could not be moved)' : ''}`)
+        log.info(kept === 'some' ? '[skill-shelf] files left out of a Skill were kept in .backups (some could not be moved)' : '[skill-shelf] files left out of a Skill were kept in .backups')
         return kept
       })
       chain = result.then(() => undefined, () => undefined)

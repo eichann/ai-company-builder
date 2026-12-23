@@ -51,7 +51,7 @@ export function undoRecordChange(companyId: string, recordId: string, version: n
  */
 export type RecordActions = ElectronPort<'actOnTask'>
 
-export function actOnRecord(companyId: string, recordId: string, action: string, expectedVersion: number, extra: { note?: string; args?: Record<string, string | null> } = {}, writes: RecordActions = window.electronAPI) {
+export function actOnRecord(companyId: string, recordId: string, action: string, expectedVersion: number, extra: { note?: string; args?: Record<string, string | number | boolean | null>; loseSight?: true } = {}, writes: RecordActions = window.electronAPI) {
   return writes.actOnTask(companyId, recordId, { action, expectedVersion, ...extra })
 }
 

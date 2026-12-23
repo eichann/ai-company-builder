@@ -1,7 +1,7 @@
 /**
  * The Skill shelf (「会社の Skill」, plugins.md "The Skill shelf"): Skills, AI instruction texts and
  * rule files of a company without the shared company folder. Any member; what each may see and
- * change is the service's rule (services/skill-shelf.ts). A company with the folder: 409
+ * change is the service's rule (services/plugins/skill-shelf.ts). A company with the folder: 409
  * SKILL_SHELF_NOT_HERE. Contract: shared/types/skill-shelf.ts. Mounted at /api/companies/:companyId.
  */
 import { Hono } from 'hono'

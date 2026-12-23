@@ -12,6 +12,7 @@
 import type { MeetingBundleQuestionResult, MinutesActionResult, MinutesNotice, MinutesNoticesResult } from '../../../shared/minutes-app'
 import { MEETING_BUNDLE_NOT_CHOOSABLE_TEXT, MINUTES_OFFLINE_TEXT, type LinkBundleOptions } from '../../../shared/minutes-app'
 import type { AiTurnReads } from '../../services/turn-reads'
+import { safeLog, type SafeLog } from '../../app-log'
 
 export interface MinutesCheckerDeps {
   baseUrl: () => string
@@ -32,7 +33,7 @@ export interface MinutesCheckerDeps {
   /** Keep the company's push channel open, so its records signals arrive. */
   watchSignals?: (companyId: string) => void
   fetch?: typeof fetch
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
   setInterval?: (fn: () => void, ms: number) => unknown
   clearInterval?: (handle: unknown) => void
   /** Per request (default 30 s: a check reads the calendar and Meet). */
@@ -66,7 +67,7 @@ function noticeOf(r: unknown): MinutesNotice | null {
 
 export function createMinutesChecker(deps: MinutesCheckerDeps) {
   const doFetch = deps.fetch ?? fetch
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const every = deps.setInterval ?? ((fn: () => void, ms: number) => { const t = setInterval(fn, ms); t.unref?.(); return t })
   const stopEvery = deps.clearInterval ?? ((h: unknown) => clearInterval(h as ReturnType<typeof setInterval>))
 
@@ -137,7 +138,7 @@ export function createMinutesChecker(deps: MinutesCheckerDeps) {
         if (r === 'discarded') continue
         if (!r || r.status !== 200) {
           // Off line, records off, an older server: keep what was shown.
-          if (r) log.warn(`[minutes] ai-turn: answered ${r.status}`)
+          if (r) log.warn('[minutes] ai-turn: answered', { status: r.status })
           return
         }
         const records = (r.body?.data as { records?: unknown[] } | undefined)?.records ?? []
@@ -158,7 +159,7 @@ export function createMinutesChecker(deps: MinutesCheckerDeps) {
     const record = (item?.body?.data as { record?: { state?: unknown; version?: unknown } } | undefined)?.record
     if (!record || record.state !== 'reading' || typeof record.version !== 'number') return
     const r = await call(companyId, 'POST', `/records/item/${encodeURIComponent(recordId)}/actions/retry`, { expectedVersion: record.version })
-    if (!r || r.status >= 300) log.warn(`[minutes] retry: answered ${r?.status ?? 'nothing'}`)
+    if (!r || r.status >= 300) log.warn('[minutes] retry: answered', { status: r?.status })
   }
 
   /** One check: grant → the server looks at the calendar → stale ones back → the notices. */
@@ -173,7 +174,7 @@ export function createMinutesChecker(deps: MinutesCheckerDeps) {
       const r = await call(companyId, 'POST', '/me/minutes/check')
       if (!r) return { success: false, error: MINUTES_OFFLINE_TEXT }
       if (r.status !== 200) {
-        log.warn(`[minutes] check: answered ${r.status}`)
+        log.warn('[minutes] check: answered', { status: r.status })
         return { success: false, error: memberText(r.body, `議事録を確かめられませんでした（サーバーの応答 ${r.status}）。`) }
       }
       const data = r.body?.data as { checked?: unknown; message?: unknown; stale?: unknown } | undefined
@@ -271,7 +272,7 @@ export function createMinutesChecker(deps: MinutesCheckerDeps) {
       const r = await call(companyId, 'POST', `/me/minutes/item/${encodeURIComponent(minutesId)}/bundle`, { bundleId, ...at })
       if (!r) return { success: false, error: MINUTES_OFFLINE_TEXT }
       if (r.status >= 300) {
-        log.warn(`[minutes] bundle: answered ${r.status}`)
+        log.warn('[minutes] bundle: answered', { status: r.status })
         return { success: false, error: memberText(r.body, `つなげませんでした（サーバーの応答 ${r.status}）。`) }
       }
       return { success: true }
@@ -283,7 +284,7 @@ export function createMinutesChecker(deps: MinutesCheckerDeps) {
       const r = await call(companyId, 'POST', `/me/minutes/item/${encodeURIComponent(minutesId)}/no-bundle`, {})
       if (!r) return { success: false, error: MINUTES_OFFLINE_TEXT }
       if (r.status >= 300) {
-        log.warn(`[minutes] no bundle: answered ${r.status}`)
+        log.warn('[minutes] no bundle: answered', { status: r.status })
         return { success: false, error: memberText(r.body, `できませんでした（サーバーの応答 ${r.status}）。`) }
       }
       return { success: true }

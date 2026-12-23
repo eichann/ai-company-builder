@@ -1,0 +1,15 @@
+name: メンターの候補は、分野・空き時間・評価の決まりで点数順に3名まで、お休み中の人を除いて出る
+kind: example
+why: 手配の判断を、毎回同じ決まりで説明できること（同じ依頼にはいつも同じ候補と理由）
+steps:
+  - as: u-kimura
+    compute: mentor_candidates
+    input: { skill: 営業研修, hours: 6 }
+    expect:
+      answer:
+        candidates:
+          - { mentor: "{record:mentor-000001}", score: 100, reason: 営業研修が得意・空き 10 時間・評価 5 }
+          - { mentor: "{record:mentor-000002}", score: 86, reason: 営業研修が得意・空きが 4 時間で足りない・評価 4 }
+          - { mentor: "{record:mentor-000003}", score: 50, reason: 営業研修は専門外・空き 20 時間・評価 5 }
+  # 渡す値の種類が違えば、何を直すかを言って断る（計算しない）。
+  - { as: u-kimura, compute: mentor_candidates, input: { skill: 営業研修, hours: "6" }, expect: { status: 400, code: COMPUTE_INPUT } }

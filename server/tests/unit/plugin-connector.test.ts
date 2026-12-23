@@ -1,5 +1,5 @@
 /**
- * The connector's calls (services/plugin-connector.ts, `.claude/rules/plugins.md`
+ * The connector's calls (services/plugins/plugin-connector.ts, `.claude/rules/plugins.md`
  * "The connector"): only declared calls with a plain outside id; reads retried
  * with a capped backoff (Retry-After honoured), writes never re-sent — a lost
  * answer to a write is `unknown`, never "failed" or "done"; the precheck runs
@@ -10,9 +10,10 @@ import { describe, expect, it } from 'vitest'
 import { parsePluginManifest } from '../../shared/core/plugins'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { withNow, createPluginConnector } from '../../src/services/plugin-connector'
+import { withNow, createPluginConnector } from '../../src/services/plugins/plugin-connector'
 import type { UpstreamClient, UpstreamRequest } from '../../src/ports/upstream'
-import type { ActivePlugin } from '../../src/services/plugins'
+import type { ActivePlugin } from '../../src/services/plugins/plugins'
+import { testSecret } from '../helpers/opened-secret'
 
 const KEY = 'pat-fake-NOT-REAL-connector-0123'
 const manifest = (() => {
@@ -42,8 +43,8 @@ function world(script: Scripted[]) {
   }
   const connector = createPluginConnector({
     upstream,
-    reveal: async () => KEY,
-    credential: () => ({ header: 'authorization', value: k => `Bearer ${k}` }),
+    reveal: async () => testSecret(KEY),
+    credential: () => ({ header: 'authorization', format: 'Bearer {key}' }),
     sleep: async ms => { waits.push(ms); clock += ms },
     nowMs: () => clock,
   })
@@ -76,8 +77,8 @@ describe('the connector', () => {
     let allowed = true
     const connector = createPluginConnector({
       upstream: { async send(req) { sent.push(req); return { ok: false, reason: 'refused' } } },
-      reveal: async () => { await Promise.resolve(); allowed = false; return KEY },
-      credential: () => ({ header: 'authorization', value: k => `Bearer ${k}` }),
+      reveal: async () => { await Promise.resolve(); allowed = false; return testSecret(KEY) },
+      credential: () => ({ header: 'authorization', format: 'Bearer {key}' }),
       sleep: async () => {}, nowMs: () => 1,
     })
     const r = await connector.call('co', plugin, { endpoint: 'get', object: 'deal', id: '1000000001', query: {} }, async () => (allowed ? null : 'not-allowed'))
@@ -98,8 +99,8 @@ describe('the connector', () => {
           return { ok: true, response: { status: 200, headers: [], body: (async function* () { yield new TextEncoder().encode('{}') })(), viaPrivateAddress: false } }
         },
       },
-      reveal: async () => KEY,
-      credential: () => ({ header: 'authorization', value: k => `Bearer ${k}` }),
+      reveal: async () => testSecret(KEY),
+      credential: () => ({ header: 'authorization', format: 'Bearer {key}' }),
       sleep: async () => {}, nowMs: () => 1,
     })
     const r = await connector.call('co', plugin, { endpoint: 'update', object: 'deal', id: '1000000001', body: { properties: {} } }, withNow(async () => null, () => (allowed ? null : 'not-allowed')))
@@ -164,7 +165,7 @@ describe('the connector', () => {
         return { ok: true, response: { status: 200, headers: [], body: (async function* () { yield new TextEncoder().encode('{}') })(), viaPrivateAddress: false } }
       },
     }
-    const connector = createPluginConnector({ upstream, reveal: async () => KEY, credential: () => null, sleep: async () => {}, nowMs: () => 1 })
+    const connector = createPluginConnector({ upstream, reveal: async () => testSecret(KEY), credential: () => null, sleep: async () => {}, nowMs: () => 1 })
     const call = { method: 'GET' as const, path: '/threads/{id}', id: 'T-1', actor: { member: 'acb_member_u1', email: null } }
     expect(await connector.callDeclared('co', inbox, { ...call, lastCheck: () => (moved ? 'work-moved' : null) }, go)).toEqual({ ok: false, kind: 'not-sent', reason: 'stopped' })
     expect(sent).toHaveLength(0)

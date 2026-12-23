@@ -38,7 +38,7 @@ const NOT_THE_SHARED_LOG = (file: string) => file.startsWith('cli/') || file ===
  * to `logError` (checked below): their error argument is not printed.
  */
 const LOG_ERROR_SHAPED: Record<string, { wiredIn: string; wiring: RegExp }> = {
-  'services/outside-works.ts': { wiredIn: 'composition.ts', wiring: /log: \(message, err, context\) => logError\('outside-works', message, err, context\)/ },
+  'services/outside-works.ts': { wiredIn: 'composition.ts', wiring: /log: \(what, err, fields\) => logError\('outside-works', what, err, fields\)/ },
 }
 
 const sourceFiles = serverSourceFiles().filter(f => !NOT_THE_SHARED_LOG(relative(SERVER_SRC, f)))
@@ -59,7 +59,7 @@ function namesOnlyTheKind(id: ts.Identifier): boolean {
   const p = id.parent
   if (ts.isPropertyAccessExpression(p) && p.expression === id && p.name.text === 'name') return true
   if (ts.isBinaryExpression(p) && p.left === id && p.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) return true
-  if (ts.isCallExpression(p) && ts.isIdentifier(p.expression) && p.expression.text === 'errorKind') return true
+  if (ts.isCallExpression(p) && ts.isIdentifier(p.expression) && (p.expression.text === 'errorKind' || p.expression.text === 'logErrorName')) return true
   return false
 }
 
@@ -94,26 +94,39 @@ const isContentName = (name: string) => wordsOf(name).some(w => CONTENT_WORDS.ha
  */
 const REVIEWED: Record<string, string> = {
   'composition/google.ts: r.body': 'r.body.code, printed only when it matches /^[A-Z_]{1,60}$/ (a refusal code), else r.kind',
-  'index.ts: PRACTICE_UPSTREAMS.reason': 'why the operator\'s practice-upstream setting was ignored (startup, from the environment)',
-  'index.ts: r.reason': 'why a plugin package on the shelf was not used (startup, the package rules\' own sentence)',
-  'index.ts: sizeText': 'formats the push limits (bytes → "50 MB") at startup',
   'lib/request-log.ts: fields': 'the request line\'s key=value list, each value id-shaped (describeRequest)',
   'lib/request-log.ts: operationFields': 'the request line\'s db= / git= / ext= timings',
   'routes/agent-stops.ts: opened.reason': 'the push channel\'s refusal code',
   'routes/google-drive.ts: r.body': 'r.body.code, printed only when it matches /^[A-Z_]{1,60}$/ (a refusal code), else r.kind',
+  'composition.ts: fields': 'the outside works\' LogFields handed on to logError (log-safe values by type)',
+  'index.ts: broker.reason': 'BrokerStatusReason, a fixed code (not-configured, kek-insecure, …) through logCode',
+  'lib/load-log.ts: fields': 'the [load] line\'s numbers with their units (loadParts)',
+  'services/broker-key-check.ts: result.reason': 'the upstream client\'s failure code (timeout, …) through logCode',
+  'services/broker-relay.ts: result.reason': 'the upstream client\'s failure code (timeout, …) through logCode',
+  'services/browser-frames.ts: body': 'the report\'s outcome word (done / refused / not_sent) read from the body, through logCode',
+  'services/member-oauth.ts: exchanged.reason': 'the code exchange\'s refusal code, through logCode',
+  'services/member-oauth.ts: why': 'a fixed refusal code (other-account, no-refresh-token, …), through logCode',
+  'services/plugins/plugin-trust.ts: text': 'only the hours of "runs out in N h", as a number; the note itself is not printed',
+  'services/slack-notices.ts: r.reason': 'the DM sender\'s refusal code, through logCode',
+  'services/jobs/cloud-runs.ts: claimed.body ×2': 'claimed.body.code, the run core\'s refusal code (an occurrence\'s claim, a work\'s claim), printed through logCode (a code shape only)',
   'services/approvals.ts: r.body': 'String(r.body.code ?? r.kind): the decisions service\'s refusal code, never the approver\'s reason',
+  'services/works/works.ts: made.reason': 'the service writer\'s refusal code for the checker\'s やること, through logCode',
+  'services/works/works.ts: taken.reason': 'the service writer\'s refusal code for taking it back, through logCode',
   'services/approvals.ts: t.reason ×4': 'the service writer\'s refusal code (stale, assignee-cannot-read, …), never the approver\'s reason',
+  'services/mail/outbound-mail.ts: built.reason': 'approved-content.ts\'s fixed code (file-changed / not-a-mail), only to choose which fixed sentence is logged',
   'services/google-client.ts: googleReason ×2': 'Google\'s error reason, kept only when it matches /^[A-Za-z_]{1,60}$/ (googleReasonOf)',
   'services/google-client.ts: googleReasonOf ×2': 'the function that keeps only an id-shaped reason (above)',
-  'services/inbox.ts: moved.reason': 'a refusal code of the record writer',
-  'services/inbox.ts: r.reason': 'a refusal code of the record writer',
+  'services/mail/inbox-triage.ts: moved.reason': 'a refusal code of the record writer',
+  'services/mail/inbox-core.ts: r.reason': 'a refusal code of the record writer',
   'services/minutes-review.ts: r.reason': 'a refusal code of the record writer',
-  'services/outbound-mail.ts: made.reason': 'a refusal code of the record writer',
-  'services/outbound-mail.ts: moved.reason ×4': 'a refusal code of the send state\'s move',
-  'services/outbound-mail.ts: reason': 'the key of a count of interrupted sends by their code',
-  'services/plugin-calls.ts: d.reason': 'the stage of a failed call (a fixed word)',
-  'services/reply-schedules.ts: r.reason': 'a refusal code of the record writer',
-  'services/reply-schedules.ts: reason': 'CalendarWriteFailure (a fixed code)',
+  'services/mail/outbound-mail.ts: made.reason': 'a refusal code of the record writer',
+  'services/mail/outbound-mail.ts: moved.reason ×4': 'a refusal code of the send state\'s move',
+  'services/mail/outbound-mail.ts: reason': 'the key of a count of interrupted sends by their code',
+  'services/plugins/plugin-calls.ts: d.reason': 'the stage of a failed call (a fixed word)',
+  'services/sheet-copies.ts: f.reason': 'the sheet cells\' failure code (a Google stop reason, an id-shaped Google reason or status-N), through logCode',
+  'services/sheet-copies.ts: reason ×2': 'SheetCopyReason, a fixed code (audience-link, tab-gone, …), and a sweep\'s row that was not emptied: a fixed code (keeper-gone, tab-changed, …) or the sheet cells\' failure code; both through logCode',
+  'services/mail/reply-schedules.ts: r.reason': 'a refusal code of the record writer',
+  'services/mail/reply-schedules.ts: reason': 'CalendarWriteFailure (a fixed code)',
 }
 
 function contentNamesIn(list: LogCall[]): string[] {
@@ -152,8 +165,8 @@ function declaredScalar(id: ts.Identifier): boolean {
 function wholeValuesIn(list: LogCall[]): string[] {
   const keys: string[] = []
   for (const c of list) {
-    // logError's fields are typed string | number (lib/error-log.ts); a logError-shaped sink is logError.
-    if (c.text.startsWith('logError(') || (c.file in LOG_ERROR_SHAPED && /^log\??\.?\(/.test(c.text))) continue
+    // The safe logger and the sinks typed after it take LogSafe fields (lib/error-log.ts): only a raw write prints a value whole.
+    if (!/^(console\.|process\.std(out|err)\.write)/.test(c.text)) continue
     for (const e of c.printed) {
       const whole = (ts.isIdentifier(e) && !declaredScalar(e)) || ts.isObjectLiteralExpression(e) || ts.isArrayLiteralExpression(e)
       if (whole) keys.push(at(c, e))
@@ -164,9 +177,6 @@ function wholeValuesIn(list: LogCall[]): string[] {
 
 /** What each `console.*` / sink argument printed as a whole is, today. */
 const WHOLE_VALUES: Record<string, string> = {
-  'db/index.ts: dbPath': 'the database file\'s path from the server\'s own configuration (startup)',
-  'lib/load-log.ts: line': 'the default printer of the [load] line, numbers and fixed words (startLoadLog)',
-  'lib/request-log.ts: line': 'the default printer of the [http] line (requestLog)',
   'lib/push-check/entry.ts: gates': 'the push checker\'s fixed refusal line (hookErrorLine), written back to the pusher',
 }
 

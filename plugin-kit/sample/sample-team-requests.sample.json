@@ -1,0 +1,15 @@
+{
+  "viewer": "u-suzuki",
+  "people": [
+    { "id": "u-sato", "name": "佐藤（頼む人）", "role": "member" },
+    { "id": "u-suzuki", "name": "鈴木（担当）", "role": "member" },
+    { "id": "u-takahashi", "name": "高橋（取りまとめ役・管理者）", "role": "admin", "deptManager": true }
+  ],
+  "roles": { "desk_lead": ["u-takahashi"] },
+  "settings": {},
+  "records": [
+    { "id": "request-000001", "type": "request", "title": "来週の会議室をとる", "state": "open", "fields": { "requester": "u-sato", "assignee": "u-suzuki", "due": "2026-12-22" } },
+    { "id": "request-000002", "type": "request", "title": "名刺の注文", "state": "doing", "fields": { "requester": "u-sato", "assignee": "u-suzuki" } },
+    { "id": "request-000003", "type": "request", "title": "備品の棚卸し", "state": "done", "fields": { "requester": "u-takahashi", "assignee": "u-suzuki", "due": "2026-12-10", "hours": 2 } }
+  ]
+}

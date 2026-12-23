@@ -20,6 +20,11 @@ const JOB = `job.${'1'.repeat(32)}`
 const NEW_TABLES = ['ai_jobs', 'ai_job_versions', 'ai_job_occurrences', 'ai_job_settings']
 /** Tables later builds add (each its own additive `CREATE TABLE IF NOT EXISTS`): expected beside the job tables. */
 const LATER_TABLES = [
+  // 事前テスト (db/schema/browser-frames.ts `migrateBrowserFrameTrials`): a run under test and its one result.
+  'browser_frame_trials',
+  'browser_frame_trial_results',
+  // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.
+  'compute_confirmations',
   // google-drive.md "Picker and its token": the one-time pick tickets.
   'google_drive_pick_tickets',
   // google-drive.md "Continuing a document people edited": what the AI read, and an overwrite waiting for the member's press.
@@ -41,12 +46,28 @@ const LATER_TABLES = [
   // 4b-4 PR3: a set watch's judgement (fixed kinds) and the corrections of it.
   'ai_job_set_reports',
   'ai_job_set_feedback',
+  // 「きっかけで動く手順」: a business plugin's step started by when: and the one job the server made for it.
+  'ai_job_plugin_steps',
+  // クラウド実行 Level 1: a cloud job's deliveries to its member's own runner, and members waiting for their quota.
+  'ai_cloud_deliveries',
+  'ai_cloud_quota_waits',
+  // クラウド実行 Level 2–3: a company's cloud limits, and a run's confirmed steps.
+  'ai_cloud_limits',
+  // Each member's runner number, and the runner records to remove when they leave.
+  'ai_cloud_member_runners',
+  'ai_cloud_member_disconnects',
+  'ai_cloud_runner_removals',
+  'ai_job_run_steps',
   // agent-browser.md 「ブラウザ操作」: the company setting, members' own modes and the history.
   'agent_browser_settings',
   'agent_browser_overrides',
   'agent_browser_history',
   // agent-browser.md "A domain's parts and login helpers" (redesign step ②): each registered domain's 詳しい設定.
   'agent_browser_site_parts',
+  // 「外部の読み込み先」 a registered domain's pages tried to load and a member's window refused, for an admin to decide.
+  'browser_blocked_hosts',
+  // A registered domain's sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts).
+  'agent_browser_sign_ins',
   // agent-browser.md "Plans, executions, permits and locks": plans, executions, reports, target locks, type grants.
   'browser_plans',
   'browser_executions',
@@ -62,6 +83,7 @@ const LATER_TABLES = [
   'browser_line_locks',
   'browser_line_grants',
   'browser_site_grants',
+  'browser_site_grant_history',
   'browser_shape_notices',
   'browser_shape_report_counts',
   // agent-browser.md "This PC's registration": PC registrations, their history, each plan's PC.
@@ -93,6 +115,12 @@ const LATER_TABLES = [
   'browser_frame_promises',
   'browser_frame_promise_adds',
   'browser_frame_refusal_checks',
+  // browser design 12-22 §2 (`confirm: person`): a held write registered for the person's press.
+  'browser_frame_presses',
+  // 申請の1回の土台 (shared/core/browser-request.ts): one application as one operation.
+  'browser_requests',
+  'browser_request_writes',
+  'browser_request_cards',
   // private-folders.md "Access removed: holding tickets": who stopped reading which private folder.
   'holding_tickets',
   // private-folders.md "Holding: the member's upload": what members handed over with their tickets.
@@ -101,6 +129,8 @@ const LATER_TABLES = [
   // minutes.md 「届いた議事録を AI が自動で読む」: a series' 読まない, and each member's setting.
   'meeting_series_off',
   'meeting_auto_read',
+  // 「会議で分かったこと」 (services/minutes.ts `createMeetingFindings`).
+  'meeting_findings',
   // notifications.md "気づき": each member's marks on insights, and their reviews.
   'insight_marks',
   'insight_surfaces',
@@ -131,15 +161,45 @@ const LATER_TABLES = [
   'member_record_switches',
   // plugins.md "Who uses it".
   'plugin_users',
+  // records.md "Moving records to new types": a move's runs, the records made per group, where each old record went.
+  'record_migration_runs',
+  'record_migration_made',
+  'record_migration_destinations',
   // outbound-mail.md "Who reads a sent mail".
   'mail_visibility_settings',
   // outbound-mail.md "Who reads a sent mail": who a received message on a sent mail's 「やりとり」 reached.
   'inbox_message_reached',
   // inbox.md "A meeting time settled by her reply": the calendar event a reply's time became.
   'inbox_schedules',
+  // 「任せた仕事」 (shared/core/works.ts): the one record a task cut out of a consultation lives in.
+  'ai_works',
+  // クラウド実行 付録F: a 任せた仕事's turns (［続けて頼む］).
+  'ai_work_turns',
+  'ai_work_conversations',
+  // 「見込みの金額はまとめて承認」: a company's threshold and window per money field (services/plugins/plugin-money-batches.ts).
+  'plugin_money_batches',
+  // A plugin type's `unique` keys (shared/core/type-create.ts), one per type, key and values.
+  'record_unique_keys',
+  // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts).
+  'sheet_destinations',
+  'sheet_copies',
+  // 「OK を省く」 (services/ok-waivers.ts): the waivers given, the writes through them, who declined.
+  'ok_waivers',
+  'ok_waiver_uses',
+  'ok_waiver_declines',
 ]
 /** Indexes later builds add on a table that was there before. */
 const LATER_INDEXES = [
+  // shared/core/approval-machine.ts: an approval request's state moves only as its machine allows.
+  'record_state_approval_v1_update',
+  // shared/core/ai-run-machine.ts: a run's state and the columns that go with it agree.
+  'ai_runs_shape_v1_insert',
+  'ai_runs_shape_v1_update',
+  // shared/core/roles.ts: a member's and an invitation's role is owner, admin or member only.
+  'memberships_role_known_insert',
+  'memberships_role_known_update',
+  'invitations_role_known_insert',
+  'invitations_role_known_update',
   // records.md "Delivery order": a delivery number once per company.
   'idx_record_ledger_delivery',
   // jobs.md "The set watch (schema 5)" (4b-4 PR2): the ledger's rows by the state they went into, in delivery order.
@@ -155,6 +215,8 @@ const LATER_INDEXES = [
   'idx_outbound_mails_receipt',
   // outbound-mail.md "Daily send limit": a member's sends of a company day.
   'idx_outbound_sends_user_day',
+  // One open update per outside object (services/plugins/plugin-operation-sending.ts).
+  'idx_plugin_operations_open',
 ]
 /**
  * Columns later builds add to a table that was there before (each an idempotent `ALTER TABLE … ADD COLUMN`, so
@@ -177,8 +239,12 @@ const LATER_COLUMNS: Record<string, string[]> = {
   identity_members: ['marked INTEGER CHECK (marked IS NULL OR marked IN (0, 1))'],
   // outbound-mail.md "Who reads a sent mail": a sent mail's 「やりとり」.
   outbound_mails: ['receipt_id TEXT'],
+  // 「返事の下調べ」: what the AI looked up for a draft, per version (never sent).
+  outbound_mail_versions: ['basis_json TEXT'],
   // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
   inbox_messages: ['from_digest TEXT'],
+  // The outside object an update is still open on, one at a time (services/plugins/plugin-operation-sending.ts).
+  plugin_operations: ['open_on TEXT'],
 }
 
 const objects = (conn: Database.Database) => (conn.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name`).all() as Array<{ type: string; name: string; tbl_name: string; sql: string | null }>)
@@ -217,6 +283,29 @@ describe('the job tables are additive', () => {
     const fresh = new Database(':memory:')
     initDatabase(fresh)
     expect(objects(fresh)).toEqual(once)
+  })
+})
+
+describe('the column of the update still open on an outside object is additive', () => {
+  it('rows from before keep every value and hold nothing up; a second start changes nothing', () => {
+    const conn = frozen()
+    conn.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('co-a', 'A', 'a', 'u', TS, TS)
+    const cols = conn.prepare('PRAGMA table_info(plugin_operations)').all() as Array<{ name: string; type: string; notnull: number }>
+    // Two updates of one object whose answers were lost, as an earlier build could leave them.
+    for (const id of ['op-1', 'op-2']) {
+      const row: Record<string, unknown> = { company_id: 'co-a', id, operation: 'update_deal', state: 'sent-unknown', external_id: '1', fields: '{}', written: '{"a":"b"}', previous: '{"a":""}', actor_kind: 'human' }
+      const used = cols.filter(c => c.notnull === 1 || c.name in row)
+      conn.prepare(`INSERT INTO plugin_operations (${used.map(c => c.name).join(', ')}) VALUES (${used.map(() => '?').join(', ')})`)
+        .run(...used.map(c => row[c.name] ?? (c.type === 'INTEGER' ? 1 : 'x')))
+    }
+    const rows = () => conn.prepare('SELECT * FROM plugin_operations ORDER BY id').all() as Array<Record<string, unknown>>
+    const before = rows()
+    initDatabase(conn)
+    const once = rows()
+    expect(once.map(r => Object.fromEntries(Object.keys(before[0]).map(k => [k, r[k]])))).toEqual(before)
+    expect(once.map(r => r.open_on)).toEqual([null, null])
+    initDatabase(conn)
+    expect(rows()).toEqual(once)
   })
 })
 

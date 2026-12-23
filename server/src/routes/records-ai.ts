@@ -17,6 +17,7 @@
  *   GET  /minutes/:recordId/text[?paged=1] the minutes as outside text (tool minutes_read; G7, minutes.md):
  *                                         the assignee or an attendee, read now from Google with
  *                                         the member's own permission; never stored or logged
+ *   POST /minutes/:recordId/finish        (act) 「議事録を読み終える」 with what the reading found (services/minutes.ts `createMeetingFindings`)
  *   POST /minutes/:recordId/bundle        (act) refused for every token: 403 AI_LINKS_BY_CARD (kept for released apps; minutes.md)
  *
  *   GET  /plugins                         the running plugins' operations this AI may call (tools, P7)
@@ -58,15 +59,16 @@ import { services } from '../composition'
 import type { Outcome, Refusal } from '../services/outcome'
 import { RECORD_NOT_FOUND } from '../services/records'
 import type { Member } from '../services/access'
-import { aiActor, holderAgain, keyedWrite, noteEffect } from './record-ai-auth'
+import { aiActor, holderAgain, keyedWrite, noteEffect, stepRunCreateRefusal } from './record-ai-auth'
 import type { RecordTokenHolder } from '../services/record-ai-tokens'
 import { answer, refusal } from './respond'
 import { attachmentBodyLimit } from './mail-attachments'
 import { aiActs, aiReads, serviceBody } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
+import { storedWriteOutcome, WriteEffect } from '../../shared/core/send-outcome'
 
 export const recordsAiRoute = new Hono()
-const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames } = services
+const { records, recordEngine, pluginOperations, decisions, approvals, minutes, outboundMail, peopleNames, aiRuns } = services
 
 /** A look-up's answer with `people` (id → name) for the company members it names (services/people-names.ts). */
 function named<T>(c: Context, member: Member, result: Outcome<T>) {
@@ -109,6 +111,16 @@ recordsAiRoute.get('/minutes/:recordId/text', aiReads, async (c) => {
   }))
 })
 
+recordsAiRoute.post('/minutes/:recordId/finish', aiActs, serviceBody, async (c) => {
+  const h = c.var.holder
+  c.header('Cache-Control', 'no-store')
+  // The token read again after Google answered, and inside the write: revoked, fenced or stopped → nothing is kept.
+  return answer(c, await minutes.finishReading(h.member, aiActor(c, h), c.req.param('recordId'), c.var.body, () => {
+    const now = holderAgain(c, h)
+    return now instanceof Response ? null : now.member
+  }))
+})
+
 recordsAiRoute.post('/minutes/:recordId/bundle', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
   const { kind, source, conversationId, runId } = aiActor(c, h)
@@ -123,10 +135,20 @@ recordsAiRoute.post('/query', aiReads, serviceBody, async (c) => {
 recordsAiRoute.get('/item/:recordId', aiReads, async (c) => {
   const h = c.var.holder
   // The token read again after git answered: revoked, fenced or stopped meanwhile → the missing-record answer.
-  return named(c, h.member, await records.get(h.member, c.req.param('recordId'), () => {
+  const got = await records.get(h.member, c.req.param('recordId'), () => {
     const now = holderAgain(c, h, 'read')
     return now instanceof Response ? null : now.member
-  }))
+  })
+  if (!got.ok) return refusal(c, got)
+  // After the last await, read once more: the findings (「会議で分かったこと」) are for the member as they are now, and only
+  // ever in this answer to their AI, never stored by a cache (minutes.ts `findingsBeside`).
+  const now = holderAgain(c, h, 'read')
+  if (now instanceof Response) return now
+  const run = now.run
+  const findings = minutes.findingsBeside(now.member, got.value, run,
+    meetingId => run !== null && aiRuns.routeRefusal(now.member, run.id, 'GET /minutes/:recordId/text', { recordId: meetingId }) === null)
+  c.header('Cache-Control', 'no-store')
+  return c.json({ success: true, data: { ...peopleNames.withPeople(now.member, got.value), ...(findings ? { meetingFindings: findings } : {}) } }, 200)
 })
 
 recordsAiRoute.get('/item/:recordId/history', aiReads, (c) => {
@@ -137,6 +159,8 @@ recordsAiRoute.get('/item/:recordId/history', aiReads, (c) => {
 recordsAiRoute.post('/item', aiActs, serviceBody, async (c) => {
   const h = c.var.holder
   const body = c.var.body
+  const outOfStep = await stepRunCreateRefusal(c, h, (body as { type?: unknown } | null)?.type)
+  if (outOfStep) return outOfStep
   return keyedWrite(c, h, 'record-create', body, async (now) => {
     // The AI's defaults (personal for the member alone, else the consultation's department): records.md.
     const place = await recordEngine.checkPlace(now.member, body, true)
@@ -181,11 +205,11 @@ function withheld(r: Outcome<unknown>): Refusal {
   const missing: Refusal = { ok: false, kind: 'not-found', body: { error: RECORD_NOT_FOUND.error, code: RECORD_NOT_FOUND.code } }
   if (!r.ok) return r.effect ? { ...missing, effect: r.effect } : missing
   const v = (typeof r.value === 'object' && r.value !== null ? r.value : {}) as { operation?: { id?: unknown; state?: unknown }; approval?: { id?: unknown } }
-  if (v.operation && typeof v.operation.id === 'string' && v.operation.state !== 'failed') {
-    const unknown = v.operation.state === 'sent-unknown' || v.operation.state === 'pending'
-    return { ...missing, effect: { state: unknown ? 'unknown' : 'done', ref: { kind: 'plugin-operation', id: v.operation.id } } }
+  if (v.operation && typeof v.operation.id === 'string') {
+    const effect = WriteEffect.ofSend(storedWriteOutcome('plugin-write', v.operation.state), { kind: 'plugin-operation', id: v.operation.id })
+    return effect ? { ...missing, effect } : missing
   }
-  if (v.approval && typeof v.approval.id === 'string') return { ...missing, effect: { state: 'done', ref: { kind: 'approval', id: v.approval.id } } }
+  if (v.approval && typeof v.approval.id === 'string') return { ...missing, effect: WriteEffect.madeHere({ kind: 'approval', id: v.approval.id }) }
   return missing
 }
 

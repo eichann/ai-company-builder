@@ -486,7 +486,7 @@ test('the queue\'s rule alone: oldest first, within the slots, a clock turned ba
   assert.deepEqual(tomariHandoffStarts(waiting, [], 0).expired, [])
 })
 
-test('the main-window mouth: one claim from the main window; a tab gone to its own window is followed there', () => {
+test('the main-window mouth: one claim from the main window; a tab gone to its own window is followed there', async () => {
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
   const sent: unknown[] = []
@@ -503,9 +503,9 @@ test('the main-window mouth: one claim from the main window; a tab gone to its o
   const owner: HiddenStartOwner = { companyId: 'co1', title: 't', claim: id => `first for ${id}`, status: s => told.push(s.state), closed: () => told.push('closed') }
   const startId = starts.start(owner)!
   const main = { main: true }
-  assert.equal(handlers.get('chat:hiddenClaim')!({ main: false }, startId, 'conv-1'), null)
-  assert.deepEqual(handlers.get('chat:hiddenClaim')!(main, startId, 'conv-1'), { message: 'first for conv-1' })
-  assert.equal(handlers.get('chat:hiddenClaim')!(main, startId, 'conv-1'), null)
+  assert.equal(await handlers.get('chat:hiddenClaim')!({ main: false }, startId, 'conv-1'), null)
+  assert.deepEqual(await handlers.get('chat:hiddenClaim')!(main, startId, 'conv-1'), { message: 'first for conv-1' })
+  assert.equal(await handlers.get('chat:hiddenClaim')!(main, startId, 'conv-1'), null)
   assert.equal(handlers.get('chat:hiddenStatus')!({ main: false }, startId, { state: 'working', line: '' }), false)
   handlers.get('chat:hiddenStatus')!(main, startId, { state: 'working', line: '' })
   // 「別ウィンドウで開く」 takes the tab away first, then opens the window: the tab's `closed` comes first.
@@ -519,16 +519,57 @@ test('the main-window mouth: one claim from the main window; a tab gone to its o
   assert.deepEqual(told, ['working', 'unseen', 'closed'])
   // The main window closing ends one shown in no window of its own.
   const second = starts.start({ ...owner, closed: () => told.push('second closed') })!
-  handlers.get('chat:hiddenClaim')!(main, second, 'conv-2')
+  await handlers.get('chat:hiddenClaim')!(main, second, 'conv-2')
   starts.mainWindowClosed()
   assert.equal(told.at(-1), 'second closed')
   // A tab closed with no window to go to ends once the grace is over.
   const third = starts.start({ ...owner, closed: () => told.push('third closed') })!
-  handlers.get('chat:hiddenClaim')!(main, third, 'conv-3')
+  await handlers.get('chat:hiddenClaim')!(main, third, 'conv-3')
   handlers.get('chat:hiddenStatus')!(main, third, 'closed')
   assert.notEqual(told.at(-1), 'third closed')
   for (const fn of timers.splice(0)) fn()
   assert.equal(told.at(-1), 'third closed')
+})
+
+test('a claim that waits holds the start: a second claim meanwhile is refused, and a start cancelled while it waits sends nothing', async () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
+  let n = 0
+  const starts = registerHiddenStarts(ipc as never, { send: () => true, fromMainWindow: () => true, inOwnWindow: () => false, newId: () => `s${++n}` })
+  const claim = handlers.get('chat:hiddenClaim')!
+  let release: (v: string | null) => void = () => {}
+  let asked = 0
+  const owner: HiddenStartOwner = { companyId: 'co1', title: 't', claim: () => { asked++; return new Promise(r => { release = r }) }, status: () => {}, closed: () => {} }
+  const first = starts.start(owner)!
+  const waiting = claim({}, first, 'conv-1')
+  assert.equal(await claim({}, first, 'conv-2'), null)
+  assert.equal(asked, 1)
+  release('go')
+  assert.deepEqual(await waiting, { message: 'go' })
+  const second = starts.start(owner)!
+  const pending = claim({}, second, 'conv-3')
+  starts.cancel(second)
+  release('go')
+  assert.equal(await pending, null)
+  const third = starts.start(owner)!
+  const forgotten = claim({}, third, 'conv-4')
+  starts.forget(third)
+  release('go')
+  assert.equal(await forgotten, null)
+})
+
+test('a tab closed while its claim waits ends the start once the claim is over, and sends nothing', async () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ipc = { handle: (channel: string, fn: (...args: unknown[]) => unknown) => { handlers.set(channel, fn) }, on: () => {} }
+  const starts = registerHiddenStarts(ipc as never, { send: () => true, fromMainWindow: () => true, inOwnWindow: () => false, newId: () => 's1' })
+  let release: (v: string | null) => void = () => {}
+  const told: string[] = []
+  const id = starts.start({ companyId: 'co1', title: 't', claim: () => new Promise(r => { release = r }), status: () => {}, closed: () => told.push('closed') })!
+  const claiming = handlers.get('chat:hiddenClaim')!({}, id, 'conv-1')
+  assert.equal(handlers.get('chat:hiddenStatus')!({}, id, 'closed'), true)
+  release('go')
+  assert.equal(await claiming, null)
+  assert.deepEqual(told, ['closed'])
 })
 
 test('only where とまり is shown: otherwise the tool writes and starts nothing', async () => {

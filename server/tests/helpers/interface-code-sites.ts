@@ -6,7 +6,7 @@
  * Over the server, the app (renderer, main process, its shared code), the admin console and `shared/core`,
  * tests left out:
  * - `sites`: each call of an accessor (`implementsInterface`, `interfaceDef`, `isInterfaceName`,
- *   `interfaceNames`, `interfaceProblems`, `canonicalInterface`: the name, or `*` when it is not a literal),
+ *   `interfaceNames`, `interfaceProblems`: the name, or `*` when it is not a literal),
  *   each interface name written into code as a property `implements:` / `interface:` (any string literal in
  *   its value: a query, a look at a record, a link declared in code, also under a condition), and each
  *   `implements: <name>` / `interface: <name>` inside a string (the AI's instructions, YAML; quoted or not)
@@ -15,15 +15,15 @@
  *   here: the inventory lists its claims and links as facts of their own.
  * - `bypasses`: **every read** of an `implements` property (`x.implements`, `x?.implements`,
  *   `x['implements']`, `{ implements } = x`) outside the accessor and the reviewed copies in
- *   `IMPLEMENTS_READS`, and every read of `INTERFACES` / `INTERFACE_ALIASES` outside the accessors that own
- *   them — structurally, from the syntax tree, so assigning the list to a variable first, `.filter`, or a
+ *   `IMPLEMENTS_READS`, every read of `INTERFACES` outside the accessors that own it, and every read of the retired
+ *   names' table (`RETIRED_INTERFACE_NAMES`) outside the parser's sentence and the one-time migration — structurally, from the syntax tree, so assigning the list to a variable first, `.filter`, or a
  *   computed key does not get round it. (A fully dynamic key — `x[k]` with `k` computed — is not seen.)
  */
 import { readdirSync, readFileSync, statSync } from 'fs'
 import { join, relative } from 'path'
 import ts from 'typescript'
 import { VARIABLE_INTERFACE, type InterfaceCodeSite } from '../../shared/core/interface-usage'
-import { isInterfaceName } from '../../shared/core/record-types'
+import { isInterfaceName, RETIRED_INTERFACE_NAMES } from '../../shared/core/record-types'
 
 export const REPO_ROOT = join(__dirname, '../../..')
 
@@ -35,15 +35,15 @@ const IN_STRING = /\b(?:implements|interface)\s*:\s*\[?\s*["']?([a-z][a-z_]*)/g
 
 /** Accessors and where the interface's name is among their arguments (`null`: they name none — every interface). */
 const ACCESSORS: Record<string, number | null> = {
-  implementsInterface: 1, interfaceDef: 0, isInterfaceName: 0, interfaceProblems: 0, canonicalInterface: 0, interfaceNames: null,
-  legacyInterfaceName: 0,
+  implementsInterface: 1, interfaceDef: 0, isInterfaceName: 0, interfaceProblems: 0, interfaceNames: null,
 }
 
 /**
  * Where an interface's name is held as a value: a link's `target` / `interface`, a list of claims. Comparing one of
- * these with a literal interface name (`l.target === 'counterpart'`, `case 'request':`, `.includes('bundle')`) asks
- * about an interface as written — an old name and a new one would differ — so it must go through the accessor
- * (`implementsInterface`, `canonicalInterface`). Link names (`l.name === 'counterpart'`) and kinds are other words.
+ * these with a literal interface name (`l.target === 'actor'`, `case 'work':`, `.includes('bundle')`) asks about an
+ * interface around the accessor, so it must go through it (`implementsInterface`). A retired name (`'counterpart'`)
+ * compared there is flagged the same: it would be code still reading an old name. Link names (`l.name ===
+ * 'counterpart'`) and kinds are other words.
  */
 const HOLDS_INTERFACE = new Set(['target', 'interface', 'implements', 'typeImplements'])
 /** Methods whose callback is handed each element of the list they are called on. */
@@ -103,12 +103,15 @@ function heldNamesOf(sf: ts.SourceFile): HeldNames {
 }
 const EQUALITY = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken])
 
-/** Where the table and the alias list may be read: inside these accessors of `record-types.ts` only. */
+/**
+ * Where the table and the retired names may be read (`<file>\t<function>`): `INTERFACES` inside its accessors of
+ * `record-types.ts`; `RETIRED_INTERFACE_NAMES` only to say what to write instead (the parser's sentence) and in the
+ * one-time rewrite of stored definitions — never to read an old name as a new one.
+ */
 const TABLE_READERS: Record<string, readonly string[]> = {
-  INTERFACES: ['isInterfaceName', 'interfaceDef', 'interfaceNames'],
-  INTERFACE_ALIASES: ['canonicalInterface', 'legacyInterfaceName'],
+  INTERFACES: ['isInterfaceName', 'interfaceDef', 'interfaceNames'].map(f => `shared/core/record-types.ts\t${f}`),
+  RETIRED_INTERFACE_NAMES: ['shared/core/record-types.ts\tinterfaceNameProblem', 'server/src/adapters/sqlite/records.ts\trenamed', 'shared/core/record-query.ts\tparseRecordQuery'],
 }
-const TABLE_FILE = 'shared/core/record-types.ts'
 
 /**
  * The reviewed places that read an `implements` property without asking about one interface — each copies,
@@ -118,13 +121,15 @@ const TABLE_FILE = 'shared/core/record-types.ts'
 export const IMPLEMENTS_READS: Record<string, string> = {
   'shared/core/record-types.ts\timplementsInterface': 'the accessor itself',
   'shared/core/record-types.ts\tvalidateTypeDefinition': 'the parser reads the YAML key and checks each name with isInterfaceName',
+  'server/src/adapters/sqlite/records.ts\tmigrateCompanyRetiredInterfaceNames': 'the one-time rewrite of stored definitions: each claim renamed (RETIRED_INTERFACE_NAMES), never asked about',
   'shared/core/record-types.ts\tcompareTypeDefinitions': 'every claim of the earlier version must still be claimed (asked through implementsInterface)',
   'shared/core/interface-usage.ts\tinterfaceUsage': 'enumerates the claims, each name made canonical',
   'shared/core/interface-usage.ts\tinterfaceImpact': 'enumerates the claims, each checked with interfaceProblems',
   'shared/core/plugin-flow-declaration.ts\tparseUi': 'reads ui.peek.implements out of plugin.yaml and checks it with isInterfaceName',
+  'client/electron/features/plugins/screens.ts\tscreensOfPackage': 'reads ui.peek.implements out of a verified package\'s plugin.yaml (the server checked the name) and hands it to the renderer',
   'server/src/cli/interface-usage.ts\tinstalledPeeks': 'hands an installed plugin\'s peek interface to interfaceImpact',
-  'server/src/services/records.ts\tparseQuery': 'reads a query\'s implements and keeps it (the query asks implementsInterface)',
-  'server/src/services/records.ts\tquery': 'hands the query\'s implements to implementsInterface',
+  'shared/core/record-query.ts\tparseRecordQuery': 'reads a query\'s implements and keeps it (the query asks implementsInterface)',
+  'server/src/services/records.ts\trunQuery': 'hands the query\'s implements to implementsInterface',
   'client/src/features/plugins/model.ts\tpeekItems': 'hands the peek\'s interface name to implementsInterface',
   'client/electron/features/tasks/ipc.ts\tlist': 'copies each type\'s claims to the renderer (typeImplements)',
   'client/shared/link-drop.ts\ttypeWord': 'copies the claims into thingName, which asks implementsInterface',
@@ -180,7 +185,7 @@ const literalOf = (e: ts.Expression | undefined): string | null =>
   e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : null
 const interfaceLiteral = (e: ts.Expression | undefined): string | null => {
   const v = literalOf(e)
-  return v !== null && isInterfaceName(v) ? v : null
+  return v !== null && (isInterfaceName(v) || Object.prototype.hasOwnProperty.call(RETIRED_INTERFACE_NAMES, v)) ? v : null
 }
 
 export interface InterfaceCodeScan {
@@ -224,7 +229,7 @@ export function scanInterfaceCode(file: string, text: string): InterfaceCodeScan
       for (const m of n.text.matchAll(IN_STRING)) site(m[1], n)
     }
     // A literal interface name compared with where an interface's name is held, around the accessor.
-    const literalCompare = (lit: string) => bypasses.push(`${at(n)} compares an interface name with '${lit}' (${whereOf(n)}): ask implementsInterface / canonicalInterface`)
+    const literalCompare = (lit: string) => bypasses.push(`${at(n)} compares an interface name with '${lit}' (${whereOf(n)}): ask implementsInterface`)
     if (ts.isBinaryExpression(n) && EQUALITY.has(n.operatorToken.kind)) {
       const lit = interfaceLiteral(n.left) ?? interfaceLiteral(n.right)
       if (lit !== null && holds(interfaceLiteral(n.left) !== null ? n.right : n.left)) literalCompare(lit)
@@ -248,8 +253,8 @@ export function scanInterfaceCode(file: string, text: string): InterfaceCodeScan
     }
     if (ts.isIdentifier(n) && Object.prototype.hasOwnProperty.call(TABLE_READERS, n.text) && !(ts.isVariableDeclaration(n.parent) && n.parent.name === n)
       && !(ts.isImportSpecifier(n.parent) || ts.isExportSpecifier(n.parent))
-      && !(file === TABLE_FILE && TABLE_READERS[n.text].includes(whereOf(n)))) {
-      bypasses.push(`${at(n)} reads ${n.text} (use interfaceDef / isInterfaceName / interfaceNames / canonicalInterface)`)
+      && !TABLE_READERS[n.text].includes(`${file}\t${whereOf(n)}`)) {
+      bypasses.push(`${at(n)} reads ${n.text} (use interfaceDef / isInterfaceName / interfaceNames)`)
     }
     ts.forEachChild(n, visit)
   }

@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { sandboxKeepsPlaceUnread, type ResolvedSandbox } from '../../../shared/agents/sandbox-policy'
+import { safeLog, logErrorKind, type SafeLog } from '../../app-log'
 
 /**
  * What the chat server knows of an AI turn about to run: its sandbox as decided (none = undefined), its company
@@ -51,7 +52,7 @@ export function turnEnclosesKeptLogins(partitionsDir: string, turn: AiTurnFacts)
  * Anything else is removed — a link itself, never what it points to — and the answer is no. Synchronous (main hands
  * the partition to a window at once); the folders are small.
  */
-export function keptPlaceSafe(dir: string, name: string, insideCompanyFolder: (p: string) => boolean, log: Pick<Console, 'warn'>): boolean {
+export function keptPlaceSafe(dir: string, name: string, insideCompanyFolder: (p: string) => boolean, log: Pick<SafeLog, 'warn'>): boolean {
   try {
     let stat: fs.Stats
     try { stat = fs.lstatSync(dir) } catch (error) {
@@ -126,11 +127,11 @@ export interface KeptLoginsDeps {
   platformEncloses: boolean
   /** Does this path lie in a company folder, by name or where it really is (`AllowedRoots.touches`)? Absent = no. */
   insideCompanyFolder?: (p: string) => boolean
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 export function createKeptLogins(deps: KeptLoginsDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   let stopped = !deps.platformEncloses
   /** Folders whose session this run loaded (a window was opened on them). */
   const loaded = new Set<string>()
@@ -160,7 +161,7 @@ export function createKeptLogins(deps: KeptLoginsDeps) {
       loaded.delete(name)
       spent.add(name)
       try { await deps.clearSession(`persist:${name}`) } catch (error) {
-        log.warn(`[browser] a kept login's session could not be cleared (${error instanceof Error ? error.message : 'unknown'})`)
+        log.warn('[browser] a kept login\'s session could not be cleared', { error: logErrorKind(error) })
       }
     }
   }
@@ -190,7 +191,7 @@ export function createKeptLogins(deps: KeptLoginsDeps) {
         else await fs.promises.unlink(target)
       } catch (error) {
         if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-          log.warn(`[browser] a kept login could not be removed (${error instanceof Error ? error.message : 'unknown'})`)
+          log.warn('[browser] a kept login could not be removed', { error: logErrorKind(error) })
         }
       }
     }

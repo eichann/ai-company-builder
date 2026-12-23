@@ -41,17 +41,18 @@ export async function getAiDone(companyId: string, reads: AiDoneReads = window.e
 }
 
 /**
- * A row's press, by what the server listed (`putBack`): `take_up` 「決めることに戻す」 is the type's own 「やることにする」 at
+ * A row's press, by what the server listed (`putBack`): `take_up` 「やることに戻す」 is the type's own 「やることにする」 at
  * the listed version (back to 届いた; after it the AI may not set it aside again); `needs_reply` 「返事が要る」 makes a 返事のお願い
  * for that message (`inbox:needsReply`; the message is not moved, the AI does not judge the need again). The server decides
  * every press. 決めること is read again on main's own moments (the records signal the write brings): never `watchDecide` from
  * here, which would make a company watched again after a company change or the switch going off while the press ran (Codex).
  */
-export type AiDonePutBack = ElectronPort<'actOnTask' | 'markNeedsReply'>
+export type AiDonePutBack = ElectronPort<'actOnTask' | 'markNeedsReply' | 'getAutoTurnSettings'>
 
 /** What a press did: put back, a 返事のお願い made (with what its ［取り消す］ needs), or the words why not. */
 export type PutBackDone =
-  | { ok: true; kind: 'take_up' }
+  /** `aiRunsByItself`: the member's 「自動で進める」 read after the press (unreadable: false — the AI is never promised). */
+  | { ok: true; kind: 'take_up'; aiRunsByItself: boolean }
   | { ok: true; kind: 'needs_reply'; replyRequestId: string; version: number; state: 'preparing' | 'open' }
   | { ok: false; words: string }
 
@@ -69,7 +70,10 @@ export async function putBackAiDone(companyId: string, item: AiDoneItemView, wri
       return { ok: false, words: r.error }
     }
     const r = await writes.actOnTask(companyId, item.recordId, { action: item.putBack, expectedVersion: item.version })
-    return r.success ? { ok: true, kind: 'take_up' } : { ok: false, words: r.offline ? OFFLINE_WORDS : r.error }
+    if (!r.success) return { ok: false, words: r.offline ? OFFLINE_WORDS : r.error }
+    // Written already: a failed read only means the AI is not promised (never 「戻せませんでした」).
+    const auto = await (async () => writes.getAutoTurnSettings(companyId))().catch(() => null)
+    return { ok: true, kind: 'take_up', aiRunsByItself: auto?.enabled === true }
   } catch {
     return { ok: false, words: '戻せませんでした。もう一度お試しください。' }
   }

@@ -25,6 +25,7 @@ import type { Clock } from '../ports/clock'
 import type { SlackDataSource } from '../ports/slack'
 import { slackFeaturesOf, type SlackClient } from './slack-client'
 import type { SlackNames } from './slack-names'
+import { logId, safeLog, type SafeLog } from '../lib/error-log'
 
 /** Slack ends a request after 3 s and the body is small; anything bigger is not Slack. */
 export const SLACK_EVENT_MAX_BYTES = 1024 * 1024
@@ -82,7 +83,7 @@ export interface SlackEventsDeps {
   /** The sender's name (slack-names.ts); absent: no names. */
   names?: Pick<SlackNames, 'nameOf'>
   /** Warnings (reason codes and ids only); default console. */
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 /** User groups and @channel / @here / @everyone a message names (`<!subteam^S…>`, `<!here>`): ids and fixed words only. */
@@ -94,7 +95,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' && v.length <= 200 ? v : null)
 
 export function createSlackEvents(deps: SlackEventsDeps) {
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
 
   /** The member a Slack user is, in this company: only through an active grant that reads. */
   function memberOf(companyId: string, slackUserId: string): string | null {
@@ -190,7 +191,7 @@ export function createSlackEvents(deps: SlackEventsDeps) {
       const app = store.app()
       // Signed with this company's secret but about another workspace: not this company's.
       if (!app || envelope.team_id !== app.teamId) {
-        log.warn(`[slack] event for another workspace ignored company=${companyId}`)
+        log.warn('slack', 'event for another workspace ignored', { company: logId(companyId) })
         return { status: 200 }
       }
       // A stop answers 200 too: Slack would otherwise keep re-sending what is dropped on purpose.
@@ -208,7 +209,7 @@ export function createSlackEvents(deps: SlackEventsDeps) {
         try {
           deps.onSignal({ ...signal, senderName: signal.kind === 'own' ? null : senderName })
         } catch {
-          log.warn(`[slack] a signal could not be handed on company=${companyId}`)
+          log.warn('slack', 'a signal could not be handed on', { company: logId(companyId) })
         }
       }
       return { status: 200 }

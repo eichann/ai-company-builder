@@ -56,6 +56,7 @@
  */
 import type { RecipientSource, VerifiedRecipient } from '../core/mail'
 import type { SourceKind } from '../core/source-slots'
+import type { DraftBasisView } from '../core/reply-context'
 import type { OutboundChannel, OutboundMailState } from '../core/outbound-words'
 
 /** The states and where it goes (a mail, or a reply in a Slack thread): one list with their words, `core/outbound-words.ts`. */
@@ -112,6 +113,11 @@ export interface OutboundMailView {
   awaitReply?: { expected: boolean; defaultUntil: string; chosenUntil: string | null }
   /** The PDFs attached to this version, in order (empty: none; absent from an older server). */
   attachments?: MailAttachmentView[]
+  /**
+   * What the AI looked up before writing it (「返事の下調べ」, the card's one line 「調べたこと：…」): its author's alone,
+   * each source read again for them now. Absent: a person's own draft, someone else's mail, or an older server.
+   */
+  basis?: DraftBasisView
   /**
    * The meeting time this reply settles, as its AI chose it (inbox.md "A meeting time the AI chose for a reply"): put on
    * the member's calendar once she sends this very version. Absent: none (also from an older server).

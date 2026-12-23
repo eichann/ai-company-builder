@@ -1,0 +1,17 @@
+# 見本の社内の頼みごと: the kit's second sample and the start of `acb-kit create --kind acb-only`.
+# ACB only: no connector, no operations on an outside system — the records live in ACB and are the source of truth.
+# One type (頼みごと), a role that oversees, a tab that lists what is open and moves it on. Fictional names only.
+id: sample-team-requests
+label: 見本の社内の頼みごと
+version: 0.1.0
+kind: official
+contract: 2
+description: 社内の頼みごとを受けて、引き受け・終えるまでを見る（見本）
+types: [request]
+
+roles:
+  desk_lead: { label: 頼みごとの取りまとめ役, description: 頼みごとを割り振り、終わったものを開き直せる人 }
+
+ui:
+  bridge: 1
+  tab: { label: 頼みごと, icon: ClipboardList, entry: ui/index.html }

@@ -26,6 +26,7 @@ import { previewChanges } from './preview'
 import { appliedExclusions } from './sparse'
 import { openFilesAmong, type OfficeLockProbe } from './open-files'
 import type { SyncLogger } from './types'
+import { logErrorKind } from '../app-log'
 
 export type HeldBackReason = 'repository-busy' | 'unpushed' | 'local-changes' | 'in-the-way' | 'refused' | 'file-open'
 
@@ -71,7 +72,7 @@ export async function receiveIntoRepo(git: SimpleGit, repoPath: string, log: Syn
   try {
     await git.fetch(['--progress', 'origin'])
   } catch (fetchError) {
-    log.warn('Auto receive: fetch failed (may be offline):', fetchError instanceof Error ? fetchError.message : fetchError)
+    log.warn('Auto receive: fetch failed (may be offline)', { error: logErrorKind(fetchError) })
     return { kind: 'offline' }
   }
 
@@ -107,7 +108,7 @@ export async function receiveIntoRepo(git: SimpleGit, repoPath: string, log: Syn
     await git.raw(['merge', '--ff-only', '--no-edit', upstream])
   } catch (mergeError) {
     // git checks every path before writing any: nothing changed.
-    log.warn('Auto receive: fast-forward refused:', mergeError instanceof Error ? mergeError.message : mergeError)
+    log.warn('Auto receive: fast-forward refused', { error: logErrorKind(mergeError) })
     return { kind: 'held-back', reason: 'refused' }
   }
   return { kind: 'received', files: changes.length }

@@ -9,6 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test, expect, type Page } from '@playwright/test'
 import { pluginFrameCsp } from '../../shared/plugin-bridge'
+import { APP_UI_VERSION } from '../../shared/plugin-bridge-ops'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'plugins', 'slots-sample')
@@ -16,9 +17,9 @@ const BASE = '/__plugin/slots-sample/0.1.0/ui/'
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css' }
 const SHOTS = process.env.PLUGIN_SLOTS_SHOTS
 
-async function servePackage(page: Page) {
+async function servePackage(page: Page, manifest = (text: string) => text) {
   const network: string[] = []
-  await page.route('**/__fixture/slots-sample/plugin.yaml', route => route.fulfill({ status: 200, contentType: 'text/plain', body: fs.readFileSync(path.join(FIXTURE, 'plugin.yaml'), 'utf8') }))
+  await page.route('**/__fixture/slots-sample/plugin.yaml', route => route.fulfill({ status: 200, contentType: 'text/plain', body: manifest(fs.readFileSync(path.join(FIXTURE, 'plugin.yaml'), 'utf8')) }))
   await page.route('**/__plugin/**', async route => {
     const url = new URL(route.request().url())
     const name = url.pathname.startsWith(BASE) ? url.pathname.slice(BASE.length) : ''
@@ -68,6 +69,19 @@ test('the four slots show the plugin\'s screens where it declared them, and none
   await expect(tabFrame.locator('#answer')).toHaveText('企画 3 件')
   await page.mouse.move(900, 700)
   await shot(page, 'tab')
+  // Opened from an inbox row of the AI's changes: the tab's frame starts afresh, told the record (a later app's field).
+  // One opened in another company (the member switched since) is never told to this company's frame.
+  await page.getByRole('button', { name: 'ファイル' }).click()
+  await page.getByRole('button', { name: '別の会社で記録つきで開いた' }).click()
+  await expect(tabFrame.locator('#context')).toHaveText('{"slot":"tab"}')
+  await page.getByRole('button', { name: 'ファイル' }).click()
+  await page.getByRole('button', { name: '受け箱から記録つきで開く' }).click()
+  await expect(tabFrame.locator('#context')).toHaveText('{"slot":"tab","recordId":"program_plan-abc123"}')
+  // Handed once: the app letting go of the record (the member left the tab) neither restarts the frame nor tells it again.
+  await tabFrame.locator('body').evaluate(b => b.setAttribute('data-kept', 'yes'))
+  await page.getByRole('button', { name: '記録を手放す' }).click()
+  await expect(tabFrame.locator('#context')).toHaveText('{"slot":"tab","recordId":"program_plan-abc123"}')
+  await expect(tabFrame.locator('body')).toHaveAttribute('data-kept', 'yes')
 
   // ④ The file menu: the plugin's item on a PDF, not on a spreadsheet; it opens the frame with the company path.
   await page.getByRole('button', { name: 'ファイル' }).click()
@@ -95,5 +109,21 @@ test('the four slots show the plugin\'s screens where it declared them, and none
   await expect(page.getByText('企画の資料にする')).toHaveCount(0)
 
   expect(network).toEqual([])
+  expectNoPageErrors(state)
+})
+
+test('a plugin that needs a later app keeps its places, each saying that the app needs an update; no frame runs', async ({ page }) => {
+  await servePackage(page, text => text.replace('bridge: 1', `bridge: 1\n  app: ${APP_UI_VERSION + 1}`).replace(/( +- \{ type: program_plan, label: )構成(.*)/, '$&\n$1見積$2'))
+  const state = await openPreview(page, 'plugin-slots')
+  const says = 'この画面を使うには、ACB アプリの更新が要ります。'
+  await expect(page.getByRole('region', { name: '構成' })).toContainText(says)
+  await expect(page.getByRole('region', { name: '見積' })).toContainText(says)
+  await page.getByRole('button', { name: /番組/ }).click()
+  await expect(page.getByText(says)).toHaveCount(3)
+  await page.getByRole('button', { name: 'ファイル' }).click()
+  await page.getByRole('button', { name: '台本.pdf' }).click({ button: 'right' })
+  await page.getByText('企画の資料にする').click()
+  await expect(page.getByRole('dialog', { name: '企画の資料にする' })).toContainText(says)
+  await expect(page.locator('iframe')).toHaveCount(0)
   expectNoPageErrors(state)
 })

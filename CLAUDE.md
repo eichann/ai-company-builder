@@ -83,8 +83,8 @@ model/browser-plan/check     # the browser plan lifecycle model (bash + Node + n
 ```
 
 Run the tests for the files you touched, not whole suites. The development machine is shared and
-the full client, sync-harness and UI suites take many minutes; CI runs them on every PR (macOS
-runners only where a Mac matters). If you start a dev server, Vite preview or watcher, stop it when done.
+the full client, sync-harness and UI suites take many minutes; CI runs the Linux ones on PRs that
+touch their inputs and the macOS ones on main and nightly (see Workflow). If you start a dev server, Vite preview or watcher, stop it when done.
 
 Environment: copy `.env.example` to `.env`; `AUTH_SECRET` (`openssl rand -base64 32`) and
 `PUBLIC_URL` are required. `docker compose up -d` runs the full stack (`docs/self-hosting/`).
@@ -195,7 +195,8 @@ that is correct, easy to follow and easy to change. Before and while writing cod
   `toLowerCase()`. Where a spelling would land on a Mac is `diskKey`; a protected name is tested
   with `lookalikeKey`.
 - Log through the existing tagged loggers (`log.warn('Git sync: …')`, `[chat-server] …`), not
-  bare `console.log`. Never log session tokens, file contents, the AI-generated commit message, a
+  bare `console.log`. In the app's sync/, agents/ and features/ the sentence is a literal and what changes
+  goes in log-safe fields (`{ scope: logId(id), error: logErrorKind(e) }`, `client/electron/app-log.ts`). Never log session tokens, file contents, the AI-generated commit message, a
   prompt suggestion's text, or (on the server) the paths a member sends to `paths/check`.
 - Prefer dependency injection over module state (sync's `SyncDeps`, the features' ports): it is
   what lets the sync harness and IPC harness run the real code under plain Node.
@@ -237,7 +238,8 @@ Checks that already enforce part of this: `client/tests/sync-notice-text.test.ts
 
 - Branch from the latest `origin/main`; one topic per PR. Commit subjects follow the history's
   style: `type(scope): summary` (`fix(client): …`, `refactor(shared): …`, `ci: …`).
-- Open a PR and wait for **all** CI checks (`gh pr checks <n>`; make sure checks exist before
+- Open the PR as a **draft** (CI does not run on drafts), push every fix, then mark it ready for
+  review: that runs CI once. Then wait for **all** CI checks (`gh pr checks <n>`; make sure checks exist before
   reading them as green). The owner merges; don't merge, use admin overrides or enable auto-merge.
 - PR body: first a short Japanese 「概要（オーナー向け）」 (what changes for people, what does not,
   how today's users are kept safe), then English details, then "Decisions for the owner" listing
@@ -247,14 +249,23 @@ Checks that already enforce part of this: `client/tests/sync-notice-text.test.ts
   (another agent or `/code-review`) reads the diff without the author's conclusions, looking for
   leaks and removed or weakened guards.
 - After a PR is merged, remove its worktree (`git worktree remove <path>`); each is ~2 GB.
-- CI (`.github/workflows/ci.yml`): typecheck and changed-file lint always run; on PRs the other
-  jobs run only when their inputs change (`.github/scripts/changed-areas.sh`; a skipped job
-  reports success). Required for merge: Typecheck, Lint (changed files), Server tests, Client
-  tests (macOS) (aggregates a Linux and a macOS half), Sync harness (macOS); the UI, bundle, perf,
-  universal-git, admin and model (browser plan) jobs should be green
-  too. The nightly run (and a manual run) execute everything; a push to main runs the
-  Linux jobs only (typecheck, lint, Linux client half, UI, bundle, server, admin) because its PR
-  already ran the macOS ones. macOS jobs can run on a self-hosted Mac (`MAC_RUNNER`; see `ci.yml`).
+- CI (`.github/workflows/ci.yml`, owner decision 2026-12-23): on a ready (non-draft) PR, typecheck
+  and changed-file lint always run, and the Linux jobs (server, client 1/2, admin, plugin kit,
+  models, the renderer UI tests and preload check for screen changes) only when their inputs change
+  (`.github/scripts/changed-areas.sh`). **No macOS job runs on a PR**, except the sync harness when
+  the PR touches what sync loads or how a member's files are written (area `sync`: `client/electron/sync/`,
+  the sync tests, the shared files they read, file operations, backups, the app's git runner,
+  dependencies). The renderer bundle's size budget runs on main only; `docker-images.yml` runs on a
+  PR only when it changes the server, the admin console, the Docker files or the lockfile.
+  Required for merge: Typecheck, Lint (changed files), Merge gate (Linux) — the gate fails when
+  Changed paths fails or when any job its area asked for did not pass. A push to main, the
+  nightly run and a manual run execute every Linux job in `ci.yml` (each push to main starts at
+  once, in a concurrency group of its own) and every macOS job in `ci-mac.yml` ("CI (macOS)", its
+  own queue so main's Linux checks never wait for the Mac; a running Mac run is never cancelled, a
+  newer push replaces the one waiting). The sync harness is `sync-harness.yml`, called by both
+  (light soak on a PR, full on main). A server deploy needs `ci.yml` green on that commit; an app
+  release also needs `ci-mac.yml`'s "Mac gate (macOS)" green on it (a red macOS job on main is
+  fixed first). macOS jobs can run on a self-hosted Mac (`MAC_RUNNER`; see `ci-mac.yml`).
 - `docs/` holds internal notes and stays uncommitted: this is a public (AGPL) repository, and
   `.git/info/exclude` ignores `/docs/*` except the published `docs/self-hosting/` and
   `docs/images/` (a few older notes are still tracked; leave them, add no new ones). Durable

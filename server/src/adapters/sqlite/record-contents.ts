@@ -17,6 +17,7 @@
  *   its hash and the references stay (trigger `record_contents_immutable`).
  */
 import type Database from 'better-sqlite3'
+import { coreTypeOf } from '../../../shared/core/core-type-extension'
 import {
   contentExpiry, contentFieldNames, contentRef, erasedText, parseContentRef, retentionClassOf, type RetentionClass,
 } from '../../../shared/core/record-contents'
@@ -43,6 +44,23 @@ function contentId(recordId: string, hash: string): string {
   return hashCanonical(`${recordId}\u0000${hash}`).slice('sha256:'.length, 'sha256:'.length + 32)
 }
 
+/**
+ * A text with a row of its own, for a table that keeps the row's id (the meetings' findings); the id. A record's other
+ * texts are one row per distinct text, which would tie this one to whatever says the same words: erasing or expiring one
+ * would erase the other, and it could land on a row kept for good. So the id and the hash are taken over `owner` and
+ * `part`: another text with the same words never has them, nor inherits this one's expiry.
+ */
+export function insertOwnContent(
+  conn: Database.Database, companyId: string,
+  c: { recordId: string; owner: string; part: string; text: string; retention: RetentionClass; at: string },
+): string {
+  const id = contentId(c.recordId, `${c.owner}\u0000${c.part}`)
+  conn.prepare(`INSERT INTO record_contents (company_id, id, record_id, hash, text, retention_class, created_at, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(companyId, id, c.recordId, hashCanonical(`${c.owner}\u0000${c.part}\u0000${c.text}`), c.text, c.retention, c.at, contentExpiry(c.retention, c.at))
+  return id
+}
+
 export function sqliteContentStore(conn: Database.Database, companyId: string) {
   const typeCache = new Map<string, Set<string>>()
 
@@ -57,6 +75,8 @@ export function sqliteContentStore(conn: Database.Database, companyId: string) {
         Object.assign(all, def.fields ?? {})
       } catch { /* an unreadable definition adds nothing */ }
     }
+    // A core type's own fields as this build has them: its row may be missing (a company's file took the number).
+    Object.assign(all, coreTypeOf(type)?.fields ?? {})
     const out = contentFieldNames(type, all)
     typeCache.set(type, out)
     return out

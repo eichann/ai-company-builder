@@ -11,6 +11,7 @@ import { normalizePermissionMode } from '../../../shared/permission-mode'
 import type { ChatServerConfig } from '../../chat-server'
 import type { ChatHistoryStore } from '../../chat-history-store'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
+import type { AppCardPart, AppCardSink } from '../../../shared/app-card'
 import type { CompanyFilesApi } from '../../company-files/api'
 import { missingReasonOf, type RecordsApi } from '../../records/api'
 import { createRecordTools, type ExtraRecordTools } from '../../records/tools'
@@ -54,6 +55,7 @@ import { browserInspectForTurn, type BrowserBrowsePlans, type BrowserInspectPlan
 import type { BrowserSkillDraftPlans } from '../../browser-request/skill-draft-tool'
 import type { HeldOutsideWork } from '../../../shared/ai-turn-steps/outside-work'
 import { narrowedConnection, narrowedReadOnly, turnToolsOf, type TurnNarrowing } from './narrowed-turn'
+import { logId, logWarn } from '../../app-log'
 
 export interface ChatServerConfigDeps {
   config: ConfigStore
@@ -99,6 +101,11 @@ export interface ChatServerConfigDeps {
   agentPolicy: AgentPolicyStore
   /** The emergency stop (services/agent-stop.ts); absent = nothing is stopped. */
   agentStop?: Pick<AgentStop, 'prepareTurn' | 'oneShotAiAllowed'>
+  /**
+   * Before a turn decides its tools: this PC's registration asked again when it may have become usable
+   * (features/browser/ai-switch.ts `createFreshBeforeTurn`), so the browser tools reach the next turn without a restart.
+   */
+  browserFreshBeforeTurn?: (companyId: string) => Promise<void>
   /** The server's URL (its host is always reachable from the sandbox). */
   serverUrl: () => string
   /** The key broker's tokens (services/broker-token-store.ts). */
@@ -109,6 +116,8 @@ export interface ChatServerConfigDeps {
   writingStyle?: RecordToolProviderDeps['writingStyle']
   /** A scheduled job's run held for a consultation: its `job_report` (features/ai-turns/job-runs.ts); null otherwise. */
   jobReport?: (conversationId: string) => ((result: unknown) => Promise<string | null>) | null
+  /** An `auto` job's run held for this consultation (クラウド実行 Level 2–3): its `job_step`; null otherwise. */
+  jobStep?: (conversationId: string) => ((input: { meetingId: string; note: string }) => Promise<string | null>) | null
   /** An outside work's run held for a consultation (outside-work-runs.ts): the work its two tools reach; null otherwise. */
   outsideWork?: (conversationId: string) => HeldOutsideWork | null
   /** A scheduled job's run held for a consultation: where it may write (its deliverable area); null otherwise. */
@@ -159,8 +168,13 @@ export interface ChatServerConfigDeps {
   madeFiles?: { note(companyId: string, conversationId: string, companyPath: string): void }
   /** A Drive put of a consultation made a new file (records/tool-providers.ts): とまり's 「作ったもの」. */
   driveMade?: RecordToolProviderDeps['driveMade']
+  paragraphRewrites?: RecordToolProviderDeps['paragraphRewrites']
   /** The records tool created a record in a consultation (its success, by id): とまり's 「作ったもの」 (owner 2026-12-17 B). */
   recordMade?: (companyId: string, conversationId: string, recordId: unknown) => void
+  /** A card the record tools put into a consultation's reply (a business plugin's run opens a confirm for a mail draft: plugin-steps/runs.ts). */
+  cardShown?: (conversationId: string, part: AppCardPart) => void
+  /** Keep a `.personal` file's current version before the AI changes it (features/backups/ai-write-keeper.ts); false: not kept. */
+  aiWriteKeeper?: { keep(root: string, file: string): Promise<boolean>; written(file: string): void }
 }
 
 function hostOf(url: string): string | undefined {
@@ -173,6 +187,8 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
   // The tools of a conversation's turn: a narrowed one's (client/shared/turn-tools.ts), else today's.
   const toolsOf = (conversationId: string | null | undefined) => turnToolsOf(deps.narrowing, conversationId)
   const { paths, companyFolderRefusal, generation } = deps
+  const keeper = deps.aiWriteKeeper
+  const keepBeforeWrite = (root: string) => keeper ? { keepBeforeWrite: (file: string) => keeper.keep(root, file), wroteFile: (file: string) => keeper.written(file) } : {}
   return {
     // Where each turn works: main's places only (place.ts); without what it needs, no turn runs.
     ...(paths && companyFolderRefusal && generation ? { chatPlace: createChatPlaces({ paths, companyFolderRefusal, generation }) } : {}),
@@ -206,6 +222,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
           getPrivateFolders: () => [],
           getShelfPaths: () => deps.skillShelf?.managedPaths(companyId, root) ?? [],
           getInstructionAuthority: () => deps.privateFolders.authority(companyId),
+          ...keepBeforeWrite(root),
         }
       }
       const [access] = await Promise.all([
@@ -213,7 +230,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         deps.privateFolders.refreshReadable(companyId, 3000),
         deps.privateFolders.refreshAuthority(companyId, 3000),
       ])
-      if (!access) console.warn(`[write-access] ${companyId}: unknown at chat start; edits to read-only folders are not blocked in the chat`)
+      if (!access) logWarn('write-access', 'unknown at chat start; edits to read-only folders are not blocked in the chat', { company: logId(companyId) })
       // getAccess reads the live cache, so a refresh during a long chat applies at once.
       return {
         root,
@@ -223,6 +240,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         getInstructionAuthority: () => deps.privateFolders.authority(companyId),
         getPrivateFolderView: () => deps.privateFolders.guardView(root),
         getPrivateSkills: () => readLocalPrivateSkills(root),
+        ...keepBeforeWrite(root),
       }
     },
     departmentSkillFolders: input => departmentSkillFolders({ ...input, notDownloaded: notDownloadedFolders(input.companyRoot) }),
@@ -277,7 +295,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         instructions: companyFilesInstructions(notDownloaded),
       }
     },
-    createRecordTools: async ({ companyId, conversationId, agent, actions, requireRun, memberTurn, renewExpired, companyRoot, department, largeContext, jobProposals, ownWords, memberMessageId, onAppCard, onConsultationRead }, signal) => {
+    createRecordTools: async ({ companyId, conversationId, agent, actions, requireRun, memberTurn, renewExpired, companyRoot, department, largeContext, jobProposals, ownWords, memberMessageId, onAppCard: toReply, onConsultationRead }, signal) => {
+      // Every card goes to the reply as before; main hears of it too (after: a failure there never loses the card).
+      const onAppCard: AppCardSink | undefined = toReply && deps.cardShown
+        ? part => { toReply(part); try { deps.cardShown?.(conversationId, part) } catch { /* a run's confirm never stops the reply */ } }
+        : toReply
       // A turn that may only read (とまり's summing up): a read token, so nothing is written through it whatever is asked.
       const readOnly = narrowedReadOnly(deps.narrowing, conversationId, memberMessageId)
       const opened = await deps.records.openTurnFor(companyId, { conversationId, agent, scope: actions && !readOnly ? 'act' : 'read', ...(requireRun ? { requireRun } : {}), ...(memberTurn && actions && !readOnly ? { memberTurn } : {}), ...(renewExpired ? { renewExpired } : {}) })
@@ -347,7 +369,11 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
       deps.toolApprovals.cancel(appSessionId)
       deps.cancelChoicePrompts(appSessionId)
     },
-    prepareAgentStop: deps.agentStop ? companyId => deps.agentStop!.prepareTurn(companyId) : undefined,
+    // The stop's refresh and this PC's registration are asked side by side, both before the turn decides its tools.
+    prepareAgentStop: deps.agentStop || deps.browserFreshBeforeTurn ? async companyId => {
+      const [stop] = await Promise.all([deps.agentStop?.prepareTurn(companyId), deps.browserFreshBeforeTurn?.(companyId).catch(() => undefined)])
+      return stop ?? { toolStopped: () => null }
+    } : undefined,
     oneShotAiAllowed: deps.agentStop ? () => deps.agentStop!.oneShotAiAllowed() : undefined,
     onToolEvent: event => deps.agentEvents.record(event),
     toolEventPaths: () => deps.agentEvents.paths(),

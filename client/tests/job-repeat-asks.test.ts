@@ -70,7 +70,7 @@ test('the instruction: the condition first, the owner\'s question, and never a S
   assert.ok(text.indexOf('ときだけ') < text.indexOf(JOB_REPEAT_ASK_QUESTION))
   assert.ok(text.includes(`「${JOB_REPEAT_ASK_QUESTION}」`))
   assert.ok(text.includes('この指示のために Skill を使わないでください'))
-  assert.equal(JOB_REPEAT_ASK_QUESTION, 'この仕事は、これまでにも何度か同じように頼まれています。毎週（または毎日・毎月）同じ時間に、定期の仕事としてやりましょうか？')
+  assert.equal(JOB_REPEAT_ASK_QUESTION, 'この仕事は、これまでにも何度か同じように頼まれています。毎週（または毎日・毎月）同じ時間に、自動の仕事としてやりましょうか？')
   assert.equal(repeatAskInstructions(['Bad Name']), '')
 })
 

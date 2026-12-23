@@ -5,6 +5,7 @@ import type { NotificationItem } from '../../../../shared/types/notifications'
 import type { MeetingNews, NoticesState, TurnItem } from '../../../shared/notifications-app'
 import type { BrowserInboxPlans } from '../../../shared/browser-plans'
 import type { ContactView } from '../../../shared/contact-card'
+import { besideCardOf } from './workModel'
 import { contactsToRead, countText, inboxView, INBOX_NEWS_SINCE, noticeKindsForRole, settingsAfterSwitch, type InboxAction } from './model'
 
 // Type-level guard (`pnpm typecheck`): no row action may approve, send, run or confirm (a browser plan's ［任せる］ and
@@ -188,8 +189,8 @@ test('counts stop at 99+', () => {
   assert.equal(countText(100), '99+')
 })
 
-test('a returned proposal\'s notice shows its words and opens 「定期の仕事」; an arrived one opens nothing in the app', () => {
-  const returned = notice('job_proposal_returned', '', AFTER, false, { text: '出した定期の仕事の案「議事録まとめ」は差し戻されました（理由：先に話をしたい）' })
+test('a returned proposal\'s notice shows its words and opens 「自動の仕事」; an arrived one opens nothing in the app', () => {
+  const returned = notice('job_proposal_returned', '', AFTER, false, { text: '出した自動の仕事の案「議事録まとめ」は差し戻されました（理由：先に話をしたい）' })
   const arrived = notice('job_proposal', '')
   const v = inboxView(state([], [returned, arrived]))
   const row = (id: string) => v.news.find(i => i.key === `notice:${id}`)
@@ -235,6 +236,18 @@ test('a plan listed both as open and as a run is one row, its run\'s', () => {
   const v = inboxView(state([], []), [], both)
   const rows = [...v.waiting, ...v.moving].filter(i => i.key === `browser:${bp(1)}`)
   assert.deepEqual(rows.map(i => i.actionLabel), ['確かめる…'])
+})
+
+test('a write run\'s card waiting for the member\'s press is あなた待ち: its site and its button in the row, ahead of approvals, and the row only opens the card', () => {
+  const card = { cardId: `bf_${'7'.repeat(32)}`, kind: 'press' as const, host: 'ringi.example', verb: '申請する', until: null, since: '2026-11-22T00:40:00Z' }
+  const v = inboxView(state([], []), [], { ...plans(), cards: [card] })
+  const keys = v.waiting.map(i => i.key)
+  assert.ok(keys.indexOf(`browser:${card.cardId}`) >= 0 && keys.indexOf(`browser:${card.cardId}`) < keys.indexOf(`browser:${bp(1)}`), 'ahead of the plan waiting for approval')
+  const row = v.waiting.find(i => i.key === `browser:${card.cardId}`)!
+  assert.deepEqual(row.action, { kind: 'openBrowserPlan', planId: card.cardId })
+  assert.equal(row.title, 'ringi.example に出す準備ができました')
+  assert.ok(row.line.includes('［申請する］'))
+  assert.equal(v.counts.waiting, 3)
 })
 
 // 「連絡」1枚 (inbox.md "One contact", decision 5): a 来た連絡 and its 返事のお願い are one row, never a row of the 返事のお願い alone.
@@ -349,4 +362,49 @@ test('as お知らせ, a notice the server settled leaves 新着 (and a stop あ
   assert.ok(!on.newsNoticeIds.includes(settledNotice.id))
   const off = inboxView(s)
   assert.equal(off.news.find(i => i.key === 'record:task-over')?.badge.word, '片付きました')
+})
+
+test('one deal row moves on from 「AI が始めました」 to 「Nか所直しました（where）」 and opens the plugin’s screen at the deal', () => {
+  const T1 = '2026-11-26T01:00:00Z', T2 = '2026-11-26T01:04:00Z', T3 = '2026-11-26T01:05:00Z'
+  const started = notice('ai_started', 'deal-1', T1, false, { text: 'AI が「deal-1」の「商談のあとを反映する」を始めました' })
+  const first = inboxView(state([], [started])).news
+  assert.deepEqual(first.map(r => [r.key, r.badge.word, r.line, r.action.kind]), [['record:deal-1', 'AI が始めました', started.text, 'openRecord']])
+  const hs = notice('ai_changed', 'deal-1', T2, false, { aiChange: { pluginId: 'corporate-sales', operationId: 'op-1', undone: false, changed: ['金額', '確度'], place: '顧客の台帳' } })
+  const sheet = notice('ai_changed', 'deal-1', T3, false, { aiChange: { pluginId: 'corporate-sales', operationId: 'op-2', undone: false, changed: ['確度', '次のアクション'], place: '係数表' } })
+  const rows = inboxView(state([], [started, hs, sheet])).news
+  // Still one row (the same place in the list), now saying what the AI changed — each field once — and where it wrote, in that order.
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].line, '3か所直しました（顧客の台帳・係数表）')
+  assert.deepEqual(rows[0].action, { kind: 'openPluginScreen', pluginId: 'corporate-sales', recordId: 'deal-1', title: '「deal-1」' })
+  assert.equal(rows[0].unreadNoticeIds.length, 3)
+  // ［元に戻す］ here would write back only the newest change: the summed-up row offers none (the screen does, per change).
+  assert.equal(rows[0].undo, undefined)
+  // A row waiting for the member keeps what it asks for.
+  const waiting = inboxView(state([turn('deal-1', 'approval', 'pending')], [hs])).waiting
+  assert.equal(waiting[0].action.kind, 'openApprovalCard')
+})
+
+test('the AI-change summary steps aside: a newer other notice, a change written back, or a server that names no fields keep the notice’s own line', () => {
+  const change = (extra: Partial<NonNullable<NotificationItem['aiChange']>>, at = AFTER) =>
+    notice('ai_changed', 'deal-2', at, false, { text: '自動で変えました：確度 B → A', aiChange: { pluginId: 'p', operationId: `op-${++n}`, undone: false, changed: ['確度'], ...extra } })
+  const newerOther = notice('nudged', 'deal-2', LATER, false, { text: '催促が届きました' })
+  assert.equal(inboxView(state([], [change({}), newerOther])).news[0].line, '催促が届きました')
+  assert.equal(inboxView(state([], [change({ undone: true })])).news[0].line, '自動で変えました：確度 B → A')
+  assert.equal(inboxView(state([], [change({ changed: undefined })])).news[0].action.kind, 'openRecord')
+  // No place known: the count alone.
+  assert.equal(inboxView(state([], [change({})])).news[0].line, '1か所直しました')
+})
+
+test('an AI turn that ended with nothing changed is a looked-at row saying so, never 新着 nor counted', () => {
+  const over = notice('ai_started', 'deal-3', AFTER, true, { aiTurnOver: true, text: 'AI が「deal-3」を読みました。直す所はありませんでした' })
+  const v = inboxView(state([], [over]))
+  assert.deepEqual(v.seen.map(r => [r.key, r.badge.word, r.line]), [['record:deal-3', '読みました', over.text]])
+  assert.equal(v.counts.news, 0)
+})
+
+test('「受け取ってください」 opens the acceptance card beside the list, never the settings screen (UX check 12-23 ★4)', () => {
+  const n = notice('job_accept_needed', '', AFTER, false, { text: '定期の仕事「朝の確かめ」の責任者になりました。' })
+  const row = inboxView(state([], [n])).news.find(i => i.key === `notice:${n.id}`)
+  assert.deepEqual(row?.action, { kind: 'openJobAccept' })
+  assert.deepEqual(row && besideCardOf(row), { kind: 'job', id: 'waiting' })
 })

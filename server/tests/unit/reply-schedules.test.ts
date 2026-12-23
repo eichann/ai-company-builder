@@ -1,6 +1,6 @@
 /**
  * A meeting time settled by the member's own reply (owner decision 2026-12-16, `.claude/rules/inbox.md` "A meeting time
- * settled by her reply"): services/inbox.ts and services/reply-schedules.ts over the real SQLite handle, the engine and its
+ * settled by her reply"): services/mail/inbox.ts and services/mail/reply-schedules.ts over the real SQLite handle, the engine and its
  * service writer, with a fake calendar for the core role 「予定を読む・入れる」 (no Google here: google-reply-schedule.test.ts).
  *
  * Guards:
@@ -22,8 +22,8 @@ import type { CalendarBusyRead, CalendarReader, CalendarWriter, CalendarWriteFai
 import { ensureCoreTypes } from '../../src/services/record-index'
 import { createServiceRecordWriter, createRecordEngine, type RecordChange, type RecordEngine, type ServiceActor } from '../../src/services/record-engine'
 import { createIdentityService } from '../../src/services/identities'
-import { createInboxService, type InboxService } from '../../src/services/inbox'
-import { createReplySchedules, REPLY_SCHEDULE_LIMITS, type ReplySchedules } from '../../src/services/reply-schedules'
+import { createInboxService, type InboxService } from '../../src/services/mail/inbox'
+import { createReplySchedules, REPLY_SCHEDULE_LIMITS, type ReplySchedules } from '../../src/services/mail/reply-schedules'
 import { createConnectorRoles } from '../../src/services/connector-roles'
 import { noticeKind } from '../../src/services/notifications'
 import { slackSignalMessage } from '../../src/composition/inbox'
@@ -881,6 +881,22 @@ describe('a meeting time the AI chose for the reply she sent (owner decision 202
     await schedules.whenIdle()
     expect(handle().inbox.schedule(row.id)?.state).toBe('reading')
     expect(calls).toEqual([])
+  })
+
+  it('replies one after another each keep their own time: another\'s, none, or one that was no answer never carries over; her AI checks each once', async () => {
+    const eleven = { ...CHOSEN, start: '11:00', end: '11:30' }
+    const a = sentFromAcb(CHOSEN)
+    const b = sentFromAcb(eleven)
+    const none = sentFromAcb(null)
+    // A time that settled nothing (written to a colleague only) is not left for the next message, sent by ACB or seen in her mail.
+    sentFromAcb({ ...CHOSEN, start: '15:00', end: '15:30' }, { to: [{ address: 'bob@acme.example' }] })
+    const seen = answered()
+    await schedules.whenIdle()
+    const start = (id: string) => events.get(scheduleEventId('a', id))?.startMs
+    expect([a, b].map(x => start(x.id))).toEqual([SLOT_START, SLOT_START + 60 * 60_000])
+    expect(creates()).toHaveLength(2)
+    for (const x of [none, seen]) expect(handle().inbox.schedule(x.id)?.state).toBe('reading')
+    for (const x of [a, b, none, seen]) expect(ledger(x.id).filter(e => e.fromState === 'handled' && e.toState === 'replied')).toHaveLength(1)
   })
 
   it('a reply with no time (proposals, or her own edit): her AI is asked, as before', async () => {

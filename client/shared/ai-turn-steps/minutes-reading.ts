@@ -43,7 +43,7 @@ export const minutesReading = {
     // Deliberately no records_get: the run reads only its meeting (versions come from the answers).
     recordTools: [
       'minutes_read', 'meeting__start_reading', 'meeting__finish_reading', 'meeting__fail_reading',
-      'records_create', 'decisions_record', 'mail_recipients', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show',
+      'records_create', 'decisions_record', 'reply_context', 'mail_recipients', 'mail_draft_create', 'mail_draft_update', 'mail_draft_show',
     ],
     // No business plugin's operations: the まとまり's part (a deal's fields, its meeting log) is the business
     // plugin's own step once the meeting is read (plugin-steps.md "After a meeting is read"; the core names none).

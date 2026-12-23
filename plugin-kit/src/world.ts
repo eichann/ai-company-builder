@@ -1,0 +1,561 @@
+/**
+ * The sample company in memory: what the fake bridge's gate reads and writes. It answers in the server's
+ * shapes (RecordQueryResult, RecordDetail, the engine's refusals with their codes) so a screen written
+ * against it meets the same answers on staging. It is a small stand-in for the record engine, not a copy: what a
+ * query may ask and what a value may be are the server's own rules (shared/core/record-query.ts, record-values.ts);
+ * the order of an action's checks follows the engine's (missing → no such action → `via` → version → state → who
+ * (with `who_unless`) → note → arguments and their values → version; a correction that changes nothing writes
+ * nothing). Record links and decisions sent with an action, someone's OK (`ok_from`) and searches by an interface, a
+ * person across records, a file or a finish date it does not reproduce, and says so (`KIT_NOT_REPRODUCED`). What it
+ * cannot know (who really holds a role in a company, `link:` who-entries) it answers on the safe side. **Who may read a
+ * record, and which folder one may be put in, it does not ask**: everyone in the sample reads everything.
+ * tests/kit-vs-real.test.ts asks it and a real test company the same calls.
+ */
+import { sampleNow } from './sample-clock'
+import {
+  RECORD_TITLE_ARG, RECORD_TITLE_CHANGE, actionWho, callOf, checkValue, implementsInterface, isCorrection, asGiven, mayLeaveOut, givesNothing, NOTHING_GIVEN, notOnCreate, normalizeRecordTitle, NOTE_MAX, parseRecordQuery, parseTagsValue, queryProblem, reaches, roleOfWho, ruleRefusal, SLOT_FIELDS, okByLabel, okNeededBy, rulesUnmetBy, setsRecordTitle, CREATE_NOT_ALLOWED, DUPLICATE_RECORD, UNIQUE_DEFAULT_SAY, uniqueKeysOf,
+  type ActionDef, type LedgerEntry, type LedgerValue, type PluginManifest, type RecordDetail, type RecordLinkView, type RecordQueryResult, type RecordSummary, type TypeDefinition,
+} from './contract'
+import { settingValue, type SampleData, withHeld, type SampleRecord } from './sample-data'
+
+export interface Member { companyId: string; userId: string; role: string }
+export type Refusal = { ok: false; kind: 'bad-request' | 'forbidden' | 'not-found' | 'conflict' | 'too-large'; body: { error: string; code?: string } & Record<string, unknown> }
+export type Outcome<T> = { ok: true; value: T } | Refusal
+/** `consult`: the AI answering in ACB's chat (the core's own place, `via: screen`), not a step's run. */
+export interface Actor { kind: 'human' | 'ai'; via?: { plugin: string; version: string }; consult?: true }
+
+const refuse = (kind: Refusal['kind'], error: string, code?: string, extra: Record<string, unknown> = {}): Refusal =>
+  ({ ok: false, kind, body: { error, ...(code ? { code } : {}), ...extra } })
+const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
+
+/** `touched`: the order records were changed in (0: as the sample has them) — the latest first, as the server lists them. */
+interface Row { rec: SampleRecord; version: number; updatedAt: string; touched: number }
+
+export interface ApprovalRequest { id: string; operation: string; recordId: string | null; input: Record<string, unknown>; requestedBy: string; requestedAt: string; state: 'pending' }
+
+/**
+ * An OK asked from a screen for an action a type rule's `ok_by` holds (`records.request_ok`, services/approvals.ts
+ * `requestAction`): fixed to the record's version and the rules it needs; nothing is written until it is approved.
+ */
+export interface OkRequest { id: string; recordId: string; version: number; action: string; input: Record<string, unknown>; rules: string[]; requestedBy: string; actor: Actor; state: 'pending' | 'approved' | 'stale' }
+/** What one act would do, without writing (the engine's `planAct`): the OKs it needs, by rule. */
+export interface ActPlan { planned: true; oks: Array<{ rule: string; by: string }>; type: string }
+
+/** As the engine's `bad` (record-engine/refusals.ts). */
+const bad = (error: string, code = 'BAD_REQUEST') => refuse('bad-request', error, code)
+/**
+ * What the practice company does not reproduce: said so, never an answer the real one might not give. (On a test
+ * company it runs as it is: `acb-kit preview --real`, `acb-kit test`.)
+ */
+export const KIT_NOT_REPRODUCED = 'KIT_NOT_REPRODUCED'
+const notReproduced = (what: string) => refuse('conflict', `下見では${what}を再現できません。テスト会社（acb-kit preview --real）で確かめてください`, KIT_NOT_REPRODUCED)
+
+const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+export const SAMPLE_COMPANY = 'sample-company'
+
+/** Who a `who` entry names on a record of the sample company. */
+export function holdersOf(entry: string, rec: SampleRecord | null, data: SampleData): string[] {
+  if (entry === 'ai') return []
+  if (entry === 'anyone' || entry === 'viewer') return data.people.map(p => p.id)
+  if (entry === 'admin') return data.people.filter(p => p.role === 'owner' || p.role === 'admin').map(p => p.id)
+  if (entry === 'dept_manager') return data.people.filter(p => p.deptManager).map(p => p.id)
+  const role = roleOfWho(entry)
+  if (role !== null) { const held = data.roles?.[role]; return Array.isArray(held) ? [...held] : [] }
+  const v = rec?.fields?.[entry]
+  return typeof v === 'string' ? [v] : []
+}
+
+export const nameOf = (data: SampleData, id: string): string => data.people.find(p => p.id === id)?.name ?? id
+
+export function createWorld(input: { manifest: PluginManifest; types: Map<string, TypeDefinition>; data: SampleData; now?: () => string }) {
+  const { manifest, types, data } = input
+  const now = input.now ?? (() => sampleNow(data.today))
+  // One moment for the whole sample: records without `movedDaysAgo` all moved then, those with it that many days before.
+  const opened = Date.parse(now())
+  const movedAt = (r: SampleRecord) => new Date(opened - (r.movedDaysAgo ?? 0) * 86_400_000).toISOString()
+  const rows = new Map<string, Row>(data.records.map(r => [r.id, { rec: withHeld(structuredClone(r), opened), version: 1, updatedAt: movedAt(r), touched: 0 }]))
+  const approvals = new Map<string, ApprovalRequest>()
+  /** What went to the outside service in this practice company (a change written there, or written back), in order. */
+  const outsideWrites: Array<{ recordId: string; at: string; fields: Record<string, LedgerValue> }> = []
+  /** A screen's create's request key → the record it makes (the server derives the id from the key). */
+  const madeIds = new Map<string, string>()
+  let approvalSeq = 0
+  let touches = 0
+  /** Each record's 経緯 written here (the sample's own past is not: it starts empty), oldest first, as the engine keeps it. */
+  const ledger = new Map<string, LedgerEntry[]>()
+  const keep = (entry: LedgerEntry) => { ledger.set(entry.recordId, [...(ledger.get(entry.recordId) ?? []), entry]) }
+  /** An entry the engine would write for a change made here (no decision, no attachment). */
+  const entryOf = (row: Row, actor: Actor, member: Member, action: string, changes: LedgerEntry['changes'], note = '', fromState = row.rec.state): LedgerEntry => ({
+    recordId: row.rec.id, version: row.version, action, fromState, toState: row.rec.state, actorId: member.userId, actorKind: actor.kind, actorSource: null,
+    at: row.updatedAt, note, changes, attachments: [], decision: null, isDecision: false, typeVersion: types.get(row.rec.type)?.version ?? 1, reversesVersion: null,
+    proposedBy: null, conversationId: null, runId: actor.kind === 'ai' && !actor.consult ? 'kit-run' : null, ...(actor.via ? { via: actor.via } : {}),
+  })
+
+  const memberOf = (userId: string): Member | null => {
+    const p = data.people.find(x => x.id === userId)
+    return p ? { companyId: SAMPLE_COMPANY, userId: p.id, role: p.role } : null
+  }
+  const summary = (row: Row): RecordSummary => {
+    const t = types.get(row.rec.type)
+    const fields: RecordSummary['fields'] = {}
+    for (const [k, def] of Object.entries(t?.fields ?? {})) if (def.source === 'server') {
+      // A field with no value: null on a record read in from a connected service, not there on one made in ACB.
+      const v = Array.isArray(row.rec.fields?.[k]) ? JSON.stringify(row.rec.fields[k]) : row.rec.fields?.[k]
+      if (v !== undefined || manifest.uses) fields[k] = (v ?? null) as RecordSummary['fields'][string]
+    }
+    return { id: row.rec.id, type: row.rec.type, typeVersion: t?.version ?? null, title: row.rec.title, summary: '', path: null, state: row.rec.state, fields, version: row.version, updatedAt: row.updatedAt }
+  }
+  const isMember = (id: string) => data.people.some(p => p.id === id)
+  const linkIds = (rec: SampleRecord, name: string): string[] => {
+    const v = rec.links?.[name]
+    return v === undefined ? [] : Array.isArray(v) ? v : [v]
+  }
+
+  /** A query as the server's (records.ts); `whole`: every match, not a page (`queryAll`, for counts and sums). */
+  function query(_member: Member, body: unknown, whole = false): Outcome<RecordQueryResult> {
+    const q = parseRecordQuery(body)
+    if (typeof q === 'string') return refuse('bad-request', q)
+    if (q.implements || q.actor || q.linkedToFile || q.finishedSince) return notReproduced('この探し方')
+    let list = [...rows.values()]
+    if (q.type) {
+      const def = types.get(q.type)
+      if (!def) return refuse('bad-request', `Unknown type ${q.type}`)
+      const problem = queryProblem(q, def)
+      if (problem !== null) return refuse('bad-request', problem)
+      list = list.filter(r => r.rec.type === q.type)
+    }
+    const value = (r: Row, field: string) => summary(r).fields[field] ?? null
+    /** A value of another kind than the bound is in no range (as in the server's database). */
+    const within = (v: unknown, bound: unknown, hit: (order: number) => boolean) => bound === undefined || (typeof v === typeof bound && hit((v as number) < (bound as number) ? -1 : v === bound ? 0 : 1))
+    if (q.ids) list = list.filter(r => q.ids!.includes(r.rec.id))
+    if (q.state) list = list.filter(r => q.state!.includes(r.rec.state))
+    for (const f of q.fields) list = list.filter(r => f.values.includes(value(r, f.name)))
+    for (const c of q.contains) list = list.filter(r => parseTagsValue(value(r, c.name)).includes(c.tag))
+    for (const w of q.ranges) {
+      list = list.filter(r => { const v = value(r, w.name); return v !== null && within(v, w.gte, o => o >= 0) && within(v, w.lt, o => o < 0) })
+    }
+    if (q.link) {
+      const { name, id } = q.link
+      if (!rows.has(id)) return refuse('not-found', 'Record not found', 'RECORD_NOT_FOUND')
+      list = list.filter(r => linkIds(r.rec, name).includes(id))
+    }
+    if (q.linkedTo) {
+      // Both directions, one or two hops, the start itself left out (records.ts `linkedTo`).
+      const { id, hops } = q.linkedTo
+      if (!rows.has(id)) return refuse('not-found', 'Record not found', 'RECORD_NOT_FOUND')
+      const neighbours = (of: string) => [...Object.values(rows.get(of)?.rec.links ?? {}).flat(), ...linkIdsTo(of)]
+      const reached = new Set(neighbours(id))
+      if (hops === 2) for (const n of [...reached]) for (const m of neighbours(n)) reached.add(m)
+      reached.delete(id)
+      list = list.filter(r => reached.has(r.rec.id))
+    }
+    // (As SQLite's LIKE: A–Z either way.)
+    const plain = (s: string) => s.replace(/[A-Z]/g, c => c.toLowerCase())
+    if (q.text) list = list.filter(r => plain(r.rec.title).includes(plain(q.text!)))
+    // The latest changed first; by a field when asked, records without it last.
+    list.sort((a, b) => {
+      if (q.sort) {
+        const [x, y] = [value(a, q.sort.field), value(b, q.sort.field)]
+        if (x !== y) return x === null ? 1 : y === null ? -1 : (x < y ? -1 : 1) * (q.sort.order === 'desc' ? -1 : 1)
+      }
+      return b.touched - a.touched || (a.updatedAt === b.updatedAt ? 0 : a.updatedAt < b.updatedAt ? 1 : -1) || (a.rec.id < b.rec.id ? -1 : 1)
+    })
+    const total = list.length
+    if (whole) return { ok: true, value: { total, records: list.map(summary) } }
+    if (q.countOnly) return { ok: true, value: { total, records: [] } }
+    return { ok: true, value: { total, records: list.slice(q.offset, q.offset + q.limit).map(summary) } }
+  }
+  const linkIdsTo = (id: string): string[] => [...rows.values()].filter(r => Object.values(r.rec.links ?? {}).flat().includes(id)).map(r => r.rec.id)
+
+  /** A link that says where the record came from (`origin`) is not removed by hand. */
+  const madeWith = (source: Row, name: string) => (types.get(source.rec.type)?.links[name]?.origin ? { fixed: true as const, origin: true as const } : {})
+
+  function get(_member: Member, recordId: string): Outcome<RecordDetail> {
+    const row = rows.get(recordId)
+    if (!row) return refuse('not-found', 'Record not found', 'RECORD_NOT_FOUND')
+    const links: RecordLinkView[] = []
+    for (const [name, v] of Object.entries(row.rec.links ?? {})) {
+      for (const id of Array.isArray(v) ? v : [v]) { const r = rows.get(id); if (r) links.push({ name, direction: 'out', record: summary(r), ...madeWith(row, name) }) }
+    }
+    for (const other of rows.values()) {
+      for (const [name, v] of Object.entries(other.rec.links ?? {})) {
+        if ((Array.isArray(v) ? v : [v]).includes(recordId)) links.push({ name, direction: 'in', record: summary(other), ...madeWith(other, name) })
+      }
+    }
+    return { ok: true, value: { record: summary(row), links } }
+  }
+
+  /**
+   * A type's `unique` keys (shared/core/type-create.ts), as the server holds them: a write that would newly take values
+   * another record holds is refused, naming it (the sample reads every record).
+   */
+  function duplicateOf(def: TypeDefinition, recordId: string | null, before: Record<string, unknown> | null, after: Record<string, unknown>) {
+    if (!def.unique) return null
+    const had = new Set(uniqueKeysOf(def.unique, before ?? {}).map(k => `${k.name}\u0000${k.value}`))
+    for (const k of uniqueKeysOf(def.unique, after)) {
+      if (had.has(`${k.name}\u0000${k.value}`)) continue
+      const holder = [...rows.values()].find(o => o.rec.id !== recordId && o.rec.type === def.name
+        && uniqueKeysOf(def.unique, o.rec.fields ?? {}).some(h => h.name === k.name && h.value === k.value))
+      if (holder) return refuse('conflict', def.unique[k.name].say ?? UNIQUE_DEFAULT_SAY, DUPLICATE_RECORD, { key: k.name, fields: def.unique[k.name].fields, existing: holder.rec.id })
+    }
+    return null
+  }
+
+  /** A type's `rules`, as the engine refuses a write that breaks one (server/src/services/record-engine/type-rules.ts); its `unique` first. */
+  function brokenRules(def: TypeDefinition, before: Record<string, unknown> | null, after: Record<string, unknown>, gives: (field: string) => boolean, actor: Actor, recordId: string | null, okGiven: ReadonlySet<string> = new Set()) {
+    const duplicate = duplicateOf(def, recordId, before, after)
+    if (duplicate) return duplicate
+    const broken = rulesUnmetBy(def, before, after, okGiven)
+    if (broken.length === 0) return null
+    const roleLabel = (role: string) => own(manifest.roles, role)?.label ?? null
+    const { error, code, unmet } = ruleRefusal(def, broken, { gives, ai: actor.kind === 'ai', okLabel: by => okByLabel(by, roleLabel) })
+    return refuse('conflict', error, code, { unmet })
+  }
+
+  /** The engine's order of checks for an action (server/src/services/record-engine/act.ts `prepare`), on the sample. */
+  /**
+   * `plan`: every check, nothing written; the answer is the OKs the write needs (rules of `ok_by` alone are not refused).
+   * `okGiven`: the rules whose OK an approved request carries (only `approveOk` passes it).
+   */
+  async function act(member: Member, actor: Actor, recordId: string, actionName: string, body: unknown, opts: { plan?: boolean; okGiven?: ReadonlySet<string> } = {}): Promise<Outcome<unknown>> {
+    const row = rows.get(recordId)
+    if (!row) return refuse('not-found', 'Record not found', 'RECORD_NOT_FOUND')
+    const def = types.get(row.rec.type)
+    if (!def) return refuse('conflict', 'この記録の型の定義がありません', 'TYPE_UNKNOWN')
+    const action: ActionDef | undefined = own(def.actions, actionName)
+    if (!action) return refuse('not-found', 'この操作はありません', 'ACTION_NOT_FOUND')
+    // The kit's AI is a step's run, unless it answers a consultation: the core's own reading of the call.
+    const call = callOf({ ...actor, runId: actor.kind === 'ai' && !actor.consult ? 'kit-run' : null })
+    if (!reaches(action, call) || (call.from === 'plugin' && action.approval === 'prior')) {
+      return refuse('forbidden', 'この操作はここからはできません。本体の画面から行ってください', 'NOT_VIA')
+    }
+    const b = body as Record<string, unknown> | null
+    if (typeof b !== 'object' || b === null || Array.isArray(b)) return bad('The body must be an object')
+    if (!Number.isInteger(b.expectedVersion) || (b.expectedVersion as number) < 0) return bad('expectedVersion: the version you saw', 'VERSION_REQUIRED')
+    const note = b.note === undefined ? '' : b.note
+    if (typeof note !== 'string' || note.length > NOTE_MAX) return bad(`note: up to ${NOTE_MAX} characters`)
+    if (action.from && !action.from.includes(row.rec.state)) return refuse('conflict', 'いまの状態ではこの操作はできません', 'ACTION_NOT_ALLOWED_IN_STATE', { state: row.rec.state })
+    if (action.whoFallback) return notReproduced('担当がいない時だけほかの人ができる操作')
+    const allowed = actionWho(action, row.rec.fields ?? {}).some(w => holdersOf(w, row.rec, data).includes(member.userId) || (w === 'ai' && actor.kind === 'ai'))
+    if (!allowed) {
+      if (actor.kind === 'human' && (action.okFrom ?? []).some(w => row.rec.fields?.[w] === member.userId)) return notReproduced('ほかの人の OK をもらって進める操作')
+      return refuse('forbidden', 'この操作をする権限がありません', 'NOT_ALLOWED')
+    }
+    if (action.note === 'required' && note.trim() === '') return bad('この操作にはひとことのメモが要ります', 'NOTE_REQUIRED')
+    const rawArgs = (b.args ?? {}) as Record<string, unknown>
+    if (typeof rawArgs !== 'object' || Array.isArray(rawArgs)) return bad('args must be an object')
+    for (const k of Object.keys(rawArgs)) if (!(k in action.args)) return bad(`Unknown argument ${k}`)
+    const args: Record<string, string | number | boolean | null> = {}
+    let title = row.rec.title
+    for (const [name, kind] of Object.entries(action.args)) {
+      if (rawArgs[name] === undefined && mayLeaveOut(action, name)) continue
+      if (rawArgs[name] === undefined || rawArgs[name] === null) return bad(`${name} is required`, 'ARG_REQUIRED')
+      if (name === RECORD_TITLE_ARG && setsRecordTitle(def, action)) {
+        const t = normalizeRecordTitle(rawArgs[name])
+        if ('error' in t) return bad(t.error, 'BAD_VALUE')
+        title = t.title
+        continue
+      }
+      const v = checkValue({ ...def.fields[name], kind }, rawArgs[name], isMember)
+      if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
+      args[name] = v
+    }
+    const links = b.links ?? {}
+    if (typeof links !== 'object' || Array.isArray(links)) return bad('links must be an object')
+    for (const name of Object.keys(links)) if (!(action.links ?? []).includes(name)) return bad(`This action does not set the link ${name}`, 'BAD_LINK')
+    if (Object.keys(links).length > 0) return notReproduced('つながりを変える操作')
+    if (action.to === null && Object.keys(action.args).length === 0) return bad('links: the records to link', 'LINKS_REQUIRED')
+    if (givesNothing(action, rawArgs)) return bad(NOTHING_GIVEN.error, NOTHING_GIVEN.code)
+    if (b.decision !== undefined) return notReproduced('判断の根拠をつけた操作')
+    if (b.expectedVersion !== row.version) return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
+    const fromState = row.rec.state
+    const toState = action.to ?? fromState
+    const fields = { ...(row.rec.fields ?? {}) }
+    const changes: LedgerEntry['changes'] = []
+    if (toState !== fromState) changes.push({ field: 'state', before: fromState, after: toState })
+    if (title !== row.rec.title) changes.push({ field: RECORD_TITLE_CHANGE, before: row.rec.title, after: title })
+    const next: Record<string, string | number | boolean | null> = { ...args }
+    if (action.handTo && implementsInterface(def, 'work')) next.next_actor = next[action.handTo] ?? fields[action.handTo] ?? null
+    for (const [name, v] of Object.entries(next)) {
+      if ((fields[name] ?? null) !== v) changes.push({ field: name, before: fields[name] ?? null, after: v })
+      fields[name] = v
+    }
+    // Planned, nothing would change: nothing to ask an OK for (act.ts `planAct`).
+    if (opts.plan && changes.length === 0) return refuse('conflict', 'この操作では何も変わりません', 'NOTHING_CHANGES')
+    // A correction that changes nothing: no entry, no new version (act.ts).
+    if (isCorrection(asGiven(action, rawArgs)) && changes.length === 0) return { ok: true, value: { record: summary(row), entry: null } }
+    const oks = okNeededBy(def, row.rec.fields ?? {}, fields)
+    const given = opts.plan ? new Set([...(opts.okGiven ?? []), ...oks.map(o => o.rule)]) : opts.okGiven
+    const unmet = brokenRules(def, row.rec.fields ?? {}, fields, f => own(action.args, f) !== undefined, actor, row.rec.id, given)
+    if (unmet) return unmet
+    if (opts.plan) return { ok: true, value: { planned: true, oks: oks.filter(o => !(opts.okGiven ?? new Set()).has(o.rule)), type: def.name } satisfies ActPlan }
+    row.rec = { ...row.rec, title, state: toState, fields }
+    row.version++
+    row.updatedAt = now()
+    row.touched = ++touches
+    const entry: LedgerEntry = {
+      recordId, version: row.version, action: actionName, fromState, toState, actorId: member.userId, actorKind: actor.kind, actorSource: null,
+      at: row.updatedAt, note, changes, attachments: [], decision: null, isDecision: action.decision, typeVersion: def.version, reversesVersion: null,
+      proposedBy: null, conversationId: null, runId: null, ...(actor.via ? { via: actor.via } : {}),
+    }
+    // Kept as the engine keeps it: the AI of a step's run is told apart from the AI answering in a consultation.
+    keep({ ...entry, runId: actor.kind === 'ai' && !actor.consult ? 'kit-run' : null })
+    return { ok: true, value: { record: summary(row), entry } }
+  }
+
+  async function requestApproval(member: Member, _actor: Actor, _pluginId: string, recordId: string | null, operation: string, body: unknown): Promise<Outcome<unknown>> {
+    const use = own(manifest.uses?.operations, operation)
+    if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
+    const rec = recordId ? rows.get(recordId)?.rec ?? null : null
+    if (!use.who.some(w => holdersOf(w, rec, data).includes(member.userId))) return refuse('forbidden', 'この操作をする権限がありません', 'NOT_ALLOWED')
+    const input = (body ?? {}) as Record<string, unknown>
+    const row = recordId ? rows.get(recordId) : undefined
+    if (row && input.expectedVersion !== undefined && input.expectedVersion !== row.version) {
+      return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
+    }
+    const declared = own(manifest.operations, operation)
+    const recordType = types.get(row?.rec.type ?? own(manifest.objects, declared?.object ?? '')?.recordType ?? '')
+    // An operation that makes the record is held to its type's `create_who` too (plugin-operation-checks.ts).
+    if (!row && declared?.kind === 'create' && recordType?.createWho && !mayCreate(recordType.createWho, member, _actor)) {
+      return refuse('forbidden', _actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, CREATE_NOT_ALLOWED.code)
+    }
+    if (recordType && typeof input.fields === 'object' && input.fields !== null) {
+      const unmet = brokenRules(recordType, row ? row.rec.fields ?? {} : null, { ...row?.rec.fields, ...input.fields as Record<string, unknown> }, f => own(recordType.fields, f) !== undefined, _actor, row?.rec.id ?? null)
+      if (unmet) return unmet
+    }
+    // One pending request per operation, record and input: asking again answers the first (approvals.ts).
+    const same = [...approvals.values()].find(x => x.operation === operation && x.recordId === recordId && JSON.stringify(x.input) === JSON.stringify(input))
+    if (same) return { ok: true, value: { outcome: 'approval-requested', approval: card(same), existing: true } }
+    const id = `approval-${String(++approvalSeq).padStart(6, '0')}`
+    const a: ApprovalRequest = { id, operation, recordId, input, requestedBy: member.userId, requestedAt: now(), state: 'pending' }
+    approvals.set(id, a)
+    return { ok: true, value: { outcome: 'approval-requested', approval: card(a), existing: false } }
+  }
+  /** The practice company's typed writes (no outside tool here): the core's run of an update and its undo, as they answer. */
+  const operations = new Map<string, { recordId: string; operation: string; previous: Record<string, unknown>; recordVersion: number; undone: boolean }>()
+  let operationSeq = 0
+  /**
+   * 「その場で直す」 (plugin-operations.ts `run`, updates only): who and the version as for a request, then every field must be
+   * automatic (`field_policy_defaults: auto`, never money) — else `APPROVAL_REQUIRED` — and the values are written.
+   */
+  async function runUpdate(member: Member, actor: Actor, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>> {
+    const use = own(manifest.uses?.operations, operation)
+    if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
+    // Where it may be called from (the core's run checks `via`: plugin-operation-checks.ts); a read operation is not told apart here.
+    if (!reaches(use, callOf(actor))) return refuse('forbidden', 'この操作はここからはできません。本体の画面から行ってください', 'NOT_VIA')
+    const row = rows.get(recordId)
+    if (!row) return refuse('not-found', '記録が見つかりません', 'RECORD_NOT_FOUND')
+    if (!use.who.some(w => holdersOf(w, row.rec, data).includes(member.userId))) return refuse('forbidden', 'この操作をする権限がありません', 'NOT_ALLOWED')
+    const b = (body ?? {}) as { expectedVersion?: unknown; fields?: Record<string, unknown> }
+    const asked = b.fields ?? {}
+    const def = types.get(row.rec.type)
+    const prior = Object.keys(asked).filter(f => manifest.fieldPolicyDefaults[f] !== 'auto' || def?.fields[f]?.money === true)
+    if (prior.length > 0) return refuse('conflict', '承認が要る欄があります', 'APPROVAL_REQUIRED', { fields: prior })
+    if (b.expectedVersion !== row.version) return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
+    const previous = Object.fromEntries(Object.keys(asked).map(f => [f, row.rec.fields?.[f] ?? null]))
+    row.rec = { ...row.rec, fields: { ...row.rec.fields, ...asked as Record<string, string | number | boolean | null> } }
+    row.version++
+    row.updatedAt = now()
+    row.touched = ++touches
+    const changed = Object.entries(asked).filter(([f, v]) => previous[f] !== v).map(([field, after]) => ({ field, before: previous[field] as LedgerEntry['changes'][number]['before'], after: after as LedgerEntry['changes'][number]['after'] }))
+    // The engine names a plugin operation's change `<plugin>.<operation>` (plugin-operations.ts).
+    if (changed.length > 0) keep(entryOf(row, actor, member, `${pluginId}.${operation}`, changed))
+    const id = `op-${String(++operationSeq).padStart(8, '0')}`
+    operations.set(id, { recordId, operation, previous, recordVersion: row.version, undone: false })
+    outsideWrites.push({ recordId, at: row.updatedAt, fields: { ...asked as Record<string, LedgerValue> } })
+    return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
+  }
+  /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, and its last. */
+  async function undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean }): Promise<Outcome<unknown>> {
+    const op = operations.get(operationId)
+    const use = op ? own(manifest.uses?.operations, op.operation) : undefined
+    if (!op || op.recordId !== last.recordId || !use || !reaches(use, last.call as never) || !Object.keys(op.previous).every(f => last.handed(f))) {
+      return refuse('not-found', 'その操作はありません', 'OPERATION_RECORD_NOT_FOUND')
+    }
+    if (op.undone) return refuse('conflict', 'この変更はもう書き戻してあるか、書き戻しそのものです', 'NOT_UNDOABLE')
+    const row = rows.get(op.recordId)!
+    if (row.version !== op.recordVersion) return refuse('conflict', 'このあとに変わったため、元に戻せません。今の値を見て直してください', 'CHANGED_SINCE')
+    const back = Object.entries(op.previous).filter(([f, v]) => (row.rec.fields?.[f] ?? null) !== v).map(([field, after]) => ({ field, before: (row.rec.fields?.[field] ?? null) as LedgerEntry['changes'][number]['before'], after: after as LedgerEntry['changes'][number]['after'] }))
+    row.rec = { ...row.rec, fields: { ...row.rec.fields, ...op.previous as Record<string, string | number | boolean | null> } }
+    row.version++
+    row.updatedAt = now()
+    row.touched = ++touches
+    // As plugin-operation-undo.ts writes it: `<plugin>.undo`, its note naming the operation taken back (UNDO_LABEL).
+    if (back.length > 0) keep(entryOf(row, { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }, member, `${pluginId}.undo`, back, `変更前の値を書き戻す（${operationId}）`))
+    op.undone = true
+    // Written back outside too (plugin-operation-undo.ts): the outside service shows the values before again.
+    outsideWrites.push({ recordId: op.recordId, at: row.updatedAt, fields: { ...op.previous as Record<string, LedgerValue> } })
+    const id = `op-${String(++operationSeq).padStart(8, '0')}`
+    operations.set(id, { recordId: op.recordId, operation: 'undo', previous: {}, recordVersion: row.version, undone: true })
+    return { ok: true, value: { operation: { id, state: 'applied', undoable: false }, record: { id: op.recordId, version: row.version } } }
+  }
+  function mayCreate(who: string[], member: Member, actor: Actor): boolean {
+    if (actor.kind === 'ai' && !who.includes('ai')) return false
+    const people = who.filter(w => w !== 'ai')
+    if (people.length === 0) return actor.kind === 'ai'
+    return people.some(w => holdersOf(w, null, data).includes(member.userId))
+  }
+  /**
+   * A record made by a screen's declared create, as the engine's create (record-engine/create.ts) checks what the sample
+   * can know: a server type, a title by the engine's rule, server fields that are not money with values of their kind,
+   * the first state, links to records that exist; an id already there is `ID_TAKEN`. Places and audiences: none here.
+   */
+  function create(member: Member, _actor: Actor, body: unknown, chosen: { id: string }): Outcome<{ record: RecordSummary }> {
+    const b = (body ?? {}) as Record<string, unknown>
+    const def = typeof b.type === 'string' ? types.get(b.type) : undefined
+    if (!def) return bad('Unknown type', 'TYPE_UNKNOWN')
+    if (def.storage === 'file') return bad('Records of this type are files: create the file', 'FILE_RECORD')
+    const titled = normalizeRecordTitle(b.title)
+    if ('error' in titled) return bad(titled.error)
+    if (rows.has(chosen.id)) return bad('This record was already made', 'ID_TAKEN')
+    // `create_who` (type-create.ts), as the engine's `mayAct` on a record not made yet: the AI only when `ai` is listed.
+    if (def.createWho && !mayCreate(def.createWho, member, _actor)) {
+      return refuse('forbidden', _actor.kind === 'ai' ? CREATE_NOT_ALLOWED.ai : CREATE_NOT_ALLOWED.person, CREATE_NOT_ALLOWED.code)
+    }
+    const fields: Record<string, string | number | boolean | null> = {}
+    for (const [name, value] of Object.entries((b.fields ?? {}) as Record<string, unknown>)) {
+      const f = own(def.fields, name)
+      if (!f || f.source !== 'server') return bad(`${name} is not a server field of ${def.name}`)
+      if (f.money) return bad(`「${f.label}」はお金の欄です。承認のお願いを通してだけ書けます`, 'MONEY_NEEDS_APPROVAL')
+      if (f.onCreate) { const no = notOnCreate(f); return bad(no.error, no.code) }
+      const v = checkValue(f, value, isMember)
+      if (v !== null && typeof v === 'object') return bad(`${name}: ${v.error}`, 'BAD_VALUE')
+      fields[name] = v
+    }
+    // What the engine fills when nobody is named (create.ts): a まとまり's 責任者, who asks and whose turn it is.
+    if (implementsInterface(def, 'bundle') && def.fields.owner?.kind === 'person' && def.fields.owner.source === 'server') fields.owner ??= member.userId
+    if (implementsInterface(def, 'work')) { fields.requested_by ??= member.userId; fields.next_actor ??= fields.assignee ?? null }
+    const state = typeof b.state === 'string' ? b.state : def.initial
+    if (state !== def.initial && !(def.createStates ?? []).includes(state ?? '')) return bad(`state: ${[def.initial, ...(def.createStates ?? [])].filter(Boolean).join(' / ')}`, 'BAD_STATE')
+    const links: Record<string, string | string[]> = {}
+    for (const [name, v] of Object.entries((b.links ?? {}) as Record<string, unknown>)) {
+      if (!own(def.links, name)) return bad(`${name} is not a link of ${def.name}`)
+      const all = Array.isArray(v) ? v : [v]
+      if (all.length > 50) return bad('At most 50 targets per link')
+      if (!all.every(x => typeof x === 'string')) return bad(`${name}: a record id`)
+      const ids = all as string[]
+      if (!ids.every(id => rows.has(id))) return bad('つなぐ先の記録が見つかりません', 'LINK_TARGET_NOT_FOUND')
+      links[name] = Array.isArray(v) ? ids : ids[0]
+    }
+    const unmet = brokenRules(def, null, fields, f => def.fields[f]?.source === 'server' && !def.fields[f].money && !def.fields[f].onCreate && f !== SLOT_FIELDS.apartBy, _actor, null)
+    if (unmet) return unmet
+    const row: Row = { rec: { id: chosen.id, type: def.name, title: titled.title, state: state ?? '', fields, links }, version: 1, updatedAt: now(), touched: ++touches }
+    rows.set(chosen.id, row)
+    keep(entryOf(row, _actor, member, 'create', [
+      ...(row.rec.state ? [{ field: 'state', before: null, after: row.rec.state }] : []),
+      ...Object.entries(fields).filter(([, v]) => v !== null).map(([field, after]) => ({ field, before: null, after })),
+    ], '', ''))
+    return { ok: true, value: { record: summary(row) } }
+  }
+  const okRequests = new Map<string, OkRequest>()
+  const OK_BODY_KEYS = new Set(['expectedVersion', 'args', 'note'])
+  /** `records.request_ok`: an OK asked for an action (approvals.ts `requestAction`); asking the same again answers the first. */
+  async function requestOk(member: Member, actor: Actor, recordId: string, action: string, input: Record<string, unknown>): Promise<Outcome<{ outcome: 'approval-requested'; approval: { id: string }; existing: boolean }>> {
+    // Only what the request can fix: no links, files, decision or OK statement of its own.
+    if (Object.keys(input).some(k => !OK_BODY_KEYS.has(k))) return refuse('bad-request', 'OK のお願いには、値の変更だけを書けます', 'OK_REQUEST_PLAIN')
+    const plan = await act(member, actor, recordId, action, input, { plan: true })
+    if (!plan.ok) return plan
+    const { oks } = plan.value as ActPlan
+    if (oks.length === 0) return refuse('conflict', 'この変更に OK は要りません。そのまま変えられます。', 'OK_NOT_NEEDED')
+    const row = rows.get(recordId)!
+    const same = [...okRequests.values()].find(x => x.state === 'pending' && x.recordId === recordId && x.version === row.version && x.action === action && x.requestedBy === member.userId && JSON.stringify(x.input) === JSON.stringify(input))
+    if (same) return { ok: true, value: { outcome: 'approval-requested', approval: { id: same.id }, existing: true } }
+    const id = `okr-k${String(okRequests.size + 1).padStart(6, '0')}`
+    okRequests.set(id, { id, recordId, version: row.version, action, input, rules: oks.map(o => o.rule), requestedBy: member.userId, actor, state: 'pending' })
+    return { ok: true, value: { outcome: 'approval-requested', approval: { id }, existing: false } }
+  }
+  /** `records.ok_status`: the state of a request the caller made. */
+  function okStatus(member: Member, approvalId: string): Outcome<{ state: OkRequest['state'] }> {
+    const r = okRequests.get(approvalId)
+    return r && r.requestedBy === member.userId ? { ok: true, value: { state: r.state } } : refuse('not-found', 'Approval not found', 'APPROVAL_NOT_FOUND')
+  }
+  /**
+   * The one the rule names presses OK on ACB's card (the kit has no card: a test or the preview approves). The record
+   * changed since the request → stale, nothing written; else the action runs once as the requester, with the OK.
+   */
+  async function approveOk(approvalId: string): Promise<Outcome<unknown>> {
+    const r = okRequests.get(approvalId)
+    if (!r || r.state !== 'pending') return refuse('conflict', 'このお願いは、もう待っていません', 'NOT_PENDING')
+    const row = rows.get(r.recordId)
+    const requester = memberOf(r.requestedBy)
+    if (!row || row.version !== r.version || !requester) { r.state = 'stale'; return refuse('conflict', 'お願いの後で記録が変わったので、何も書きませんでした', 'APPROVAL_STALE') }
+    const done = await act(requester, r.actor, r.recordId, r.action, r.input, { okGiven: new Set(r.rules) })
+    if (done.ok) r.state = 'approved'
+    return done
+  }
+
+  const card = (a: ApprovalRequest) => ({ id: a.id, state: a.state, operation: a.operation, recordId: a.recordId, requestedBy: a.requestedBy, input: a.input })
+  async function approvalCard(_member: Member, approvalId: string): Promise<Outcome<{ approval: unknown }>> {
+    const a = approvals.get(approvalId)
+    return a ? { ok: true, value: { approval: card(a) } } : refuse('not-found', 'Approval not found', 'APPROVAL_NOT_FOUND')
+  }
+
+  return {
+    manifest, types, data, memberOf, query, get, act, requestApproval, approvalCard, create, runUpdate, undoLast, requestOk, okStatus, approveOk,
+    /** A record's 経緯 written here, oldest first (the engine's ledger; the sample's own past is not in it). */
+    ledgerOf: (recordId: string): readonly LedgerEntry[] => ledger.get(recordId) ?? [],
+    okRequests: () => [...okRequests.values()],
+    /** The writes to the outside service of one record (the demo's 「外のサービスでの見え方」 marks only these). */
+    outsideWritesOf: (recordId: string) => outsideWrites.filter(w => w.recordId === recordId).map(w => ({ ...w, fields: { ...w.fields } })),
+    /** The fields of one record whose outside write waits for someone's approval (nothing written outside yet). */
+    waitingOutside: (recordId: string): Set<string> => new Set([...approvals.values()]
+      .filter(a => a.recordId === recordId)
+      .flatMap(a => (typeof a.input.fields === 'object' && a.input.fields !== null && !Array.isArray(a.input.fields) ? Object.keys(a.input.fields) : []))),
+    /** The id of the record a screen's create makes for this request key (one per key, never one already taken). */
+    madeFor: (key: string, type: string): string => {
+      const known = madeIds.get(key)
+      if (known) return known
+      const reserved = new Set(madeIds.values())
+      let n = madeIds.size + 1
+      while (rows.has(`${type}-k${String(n).padStart(6, '0')}`) || reserved.has(`${type}-k${String(n).padStart(6, '0')}`)) n++
+      const id = `${type}-k${String(n).padStart(6, '0')}`
+      madeIds.set(key, id)
+      return id
+    },
+    /** Every record of a query (records.ts `queryAll`): the sample is read whole. */
+    all: (member: Member, body: unknown): Outcome<{ records: RecordSummary[]; complete: boolean }> => {
+      const r = query(member, body, true)
+      return r.ok ? { ok: true, value: { records: r.value.records, complete: true } } : r
+    },
+    typeOf: (_member: Member, type: string): TypeDefinition | null => types.get(type) ?? null,
+    /**
+     * Which records of `type` the member reads changed after write number `afterSeq` (the order writes were made in:
+     * the server's ledger delivery numbers), oldest change first (records.ts `changesAfter`).
+     */
+    changesAfter: (member: Member, type: string, afterSeq: number | null, want: number): Outcome<{ records: RecordSummary[]; cursor: number; more: boolean }> => {
+      if (afterSeq === null) return { ok: true, value: { records: [], cursor: touches, more: false } }
+      const r = query(member, { type }, true)
+      if (!r.ok) return r
+      const order = new Map([...rows.values()].map(x => [x.rec.id, x.touched]))
+      const after = r.value.records.filter(x => (order.get(x.id) ?? 0) > afterSeq).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+      const page = after.slice(0, want)
+      const last = page.at(-1)
+      return { ok: true, value: { records: page, cursor: last ? order.get(last.id) ?? touches : touches, more: after.length > want } }
+    },
+    /** The sample's people's names among `ids` (people-names.ts: members only). */
+    names: (_member: Member, ids: string[]): Record<string, string> =>
+      Object.fromEntries(ids.flatMap(id => { const p = data.people.find(x => x.id === id); return p ? [[id, p.name]] : [] })),
+    holdsRole: (_companyId: string, _pluginId: string, role: string, userId: string): boolean => (data.roles?.[role] ?? []).includes(userId),
+    approvals: () => [...approvals.values()],
+    /**
+     * The requests of these operations about one record, newest first (services/approvals.ts `onRecord`). The practice
+     * company keeps no mapping: a request waits for the department managers (the core's rule when nothing names one).
+     */
+    approvalsOn: (member: Member, _pluginId: string, operations: readonly string[], recordId: string) => [...approvals.values()]
+      .filter(a => a.recordId === recordId && operations.includes(a.operation))
+      .map(a => ({
+        id: a.id, operation: a.operation, state: a.state, askedAt: a.requestedAt, requestedBy: a.requestedBy,
+        asked: Object.entries(isPlain(a.input.fields) ? a.input.fields : {}).map(([field, after]) => ({ field, after: after as string | number | boolean | null })),
+        waitingFor: holdersOf('dept_manager', null, data).filter(id => id !== a.requestedBy).sort(),
+        outcome: null as { by: string; at: string; note: string | null } | null,
+      }))
+      // Only to the request's people, as the core's card (approval-access.ts `involvedIn`): who asked, who may approve, an owner / admin.
+      .filter(a => a.requestedBy === member.userId || a.waitingFor.includes(member.userId) || member.role === 'owner' || member.role === 'admin')
+      .reverse(),
+    record: (id: string) => rows.get(id)?.rec ?? null,
+    setting: (name: string) => settingValue(data, manifest, name),
+  }
+}
+
+export type World = ReturnType<typeof createWorld>

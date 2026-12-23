@@ -24,9 +24,10 @@ import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorChangeRow, ConnectorGrantRow, ConnectorProvider, ConnectorRepository } from '../ports/connectors'
 import type { TokenDigest } from '../ports/key-broker'
-import { logError } from '../lib/error-log'
+import { logError, logId, logCode, safeLog, type SafeLog } from '../lib/error-log'
 import type { Member } from './access'
 import { grantSealContext, type BrokerVault } from './broker-vault'
+import type { OpenedSecret } from '../ports/opened-secret'
 
 export const PENDING_MINUTES = 10
 
@@ -42,8 +43,8 @@ export function oauthCallbackPath(provider: ConnectorProvider): string {
 }
 
 export interface OAuthTokens {
-  accessToken: string
-  refreshToken: string | null
+  accessToken: OpenedSecret
+  refreshToken: OpenedSecret | null
   /** Space-separated, as the provider reports them. */
   scopes: string
 }
@@ -73,9 +74,9 @@ export interface OAuthProviderDescriptor {
    * (Google: verified, the company's domain). The service then requires it to
    * be the member's own ACB email.
    */
-  identify(companyId: string, accessToken: string): Promise<{ ok: true; email: string } | { ok: false; message: string; why: string }>
+  identify(companyId: string, accessToken: OpenedSecret): Promise<{ ok: true; email: string } | { ok: false; message: string; why: string }>
   /** Revokes a token at the provider (best effort). */
-  revoke(token: string): Promise<boolean>
+  revoke(token: OpenedSecret): Promise<boolean>
   /** The provider's report of granted scopes → the allowed ones only. */
   normalizeScopes(granted: string): string[]
   featuresOf(scopes: readonly string[]): string[]
@@ -97,12 +98,12 @@ export interface MemberOAuthDeps {
   /** `<PUBLIC_URL>/api/oauth/<provider>/callback`, read per call. */
   redirectUri(provider: ConnectorProvider): string
   /** Warnings (reason codes and ids only); default console. */
-  log?: Pick<Console, 'warn'>
+  log?: Pick<SafeLog, 'warn'>
 }
 
 export function createMemberOAuth(deps: MemberOAuthDeps) {
   const { companyData, brokerVault, accounts, clock, ids } = deps
-  const log = deps.log ?? console
+  const log = deps.log ?? safeLog
   const providers = new Map<ConnectorProvider, OAuthProviderDescriptor>()
   const connectorsOf = (companyId: string): ConnectorRepository => companyData.forCompany(companyId).connectors
 
@@ -119,7 +120,7 @@ export function createMemberOAuth(deps: MemberOAuthDeps) {
   }
 
   /** The member's stored refresh token, opened (only an active grant of this provider). */
-  async function openRefreshToken(provider: ConnectorProvider, companyId: string, userId: string): Promise<{ grantId: string; token: string } | null> {
+  async function openRefreshToken(provider: ConnectorProvider, companyId: string, userId: string): Promise<{ grantId: string; token: OpenedSecret } | null> {
     if (!brokerVault.status().enabled) return null
     const stored = connectorsOf(companyId).refreshToken(provider, userId)
     if (!stored) return null
@@ -158,7 +159,7 @@ export function createMemberOAuth(deps: MemberOAuthDeps) {
           try {
             await p.revoke(await brokerVault.openConnector(grantSealContext(provider, companyId, stored.grantId), stored.sealed))
           } catch (err) {
-            logError(provider, 'revoking a stopped grant at the provider failed', err, { company: companyId })
+            logError(provider, 'revoking a stopped grant at the provider failed', err, { company: logId(companyId) })
           }
         }
       })()
@@ -285,21 +286,21 @@ export function createMemberOAuth(deps: MemberOAuthDeps) {
 
       let verifier: string
       try {
-        verifier = await brokerVault.openConnector({ purpose: 'acb-oauth-pending', companyId, id: pending.stateHash }, pending.verifier)
+        verifier = await brokerVault.openSigningKey({ purpose: 'acb-oauth-pending', companyId, id: pending.stateHash }, pending.verifier)
       } catch (err) {
-        logError(p.id, 'a pending start could not be opened', err, { company: companyId })
+        logError(p.id, 'a pending start could not be opened', err, { company: logId(companyId) })
         return refused(p.pages.failed)
       }
       const exchanged = await p.exchangeCode(companyId, query.code, verifier, deps.redirectUri(p.id))
       if (!exchanged.ok) {
-        log.warn(`[${p.id}] code exchange refused: ${exchanged.reason} company=${companyId}`)
+        log.warn(p.id, 'code exchange refused', { reason: logCode(exchanged.reason), company: logId(companyId) })
         return refused(p.pages.failed)
       }
       const tokens = exchanged.tokens
       // Whatever is refused below: the tokens just issued are revoked, so nothing lingers.
       const refuseAndRevoke = async (message: string, why: string): Promise<CallbackPage> => {
         await p.revoke(tokens.refreshToken ?? tokens.accessToken).catch(() => false)
-        log.warn(`[${p.id}] permission refused: ${why} company=${companyId} user=${pending.userId}`)
+        log.warn(p.id, 'permission refused', { why: logCode(why), company: logId(companyId), user: logId(pending.userId) })
         return refused(message)
       }
       const who = await p.identify(companyId, tokens.accessToken)

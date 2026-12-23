@@ -1,5 +1,5 @@
 /**
- * Who reads a sent mail, per company (services/mail-visibility.ts; outbound-mail.md "Who reads a sent mail"), behind
+ * Who reads a sent mail, per company (services/mail/mail-visibility.ts; outbound-mail.md "Who reads a sent mail"), behind
  * the company handle: every method is limited to the handle's company.
  */
 import type { MailVisibility } from '../../shared/core/mail-visibility'

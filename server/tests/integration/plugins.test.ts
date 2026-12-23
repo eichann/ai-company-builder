@@ -125,6 +125,10 @@ beforeAll(async () => {
   putBusinessPackage('crm-sales@0.1.0')
   putBusinessPackage('crm-sales@0.2.0', '0.2.0')
   putBusinessPackage('other-sales@0.1.0')
+  // A business plugin whose deal is only one per next step (`unique`), for the switch-on refused below.
+  cpSync(join(FIXTURES, 'sample-crm-sales'), join(shelfDir, 'uniq-sales@0.1.0'), { recursive: true })
+  writeFileSync(join(shelfDir, 'uniq-sales@0.1.0/plugin.yaml'), readFileSync(join(shelfDir, 'uniq-sales@0.1.0/plugin.yaml'), 'utf8').replace('id: sample-crm-sales', 'id: uniq-sales').replace('connector: sample-crm >= 0.1.0', 'connector: crm-hub >= 0.1.0') + '\navailable_to: [pl-uniq]\n')
+  writeFileSync(join(shelfDir, 'uniq-sales@0.1.0/types/deal.md'), readFileSync(join(shelfDir, 'uniq-sales@0.1.0/types/deal.md'), 'utf8').replace('version: 2', 'version: 3').replace('\nfields:', '\nunique:\n  one_next: { fields: [next_step] }\nfields:'))
 
   const dbModule = await import('../../src/db')
   dbModule.initDatabase()
@@ -465,6 +469,34 @@ describe('the relay uses the key of the connection the plugin manages (staging: 
     expect((await services.plugins.install(owner, 'crm-hub', { version: '0.1.0', keyId: hubKey })).ok).toBe(true)
     expect(await relay(oldToken, 'GET', '/crm/objects/2026-03/deals/1')).toMatchObject({ status: 200, forwarded: true })
     expect(sent.at(-1)!.authorization).toBe(`Bearer ${SECRET}`)
+  })
+})
+
+describe('a first switch-on refused because records share a new unique key (type-create.ts)', () => {
+  const FOURTH = 'pl-uniq'
+  const fourth = { companyId: FOURTH, userId: 'pl-uniq-owner', role: 'owner' }
+  it('stays off, nothing of the version stored, and the page says why until it is turned on or off', async () => {
+    db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(FOURTH, FOURTH, FOURTH, 'x', ts(), ts())
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('m-pl-uniq', fourth.userId, FOURTH, 'owner', ts(), ts())
+    const text = readFileSync(join(FIXTURES, 'sample-crm-sales/types/deal.md'), 'utf8')
+    const parsed = parseTypeFile('deal', text, { rules: true })
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    db.prepare("INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, 'deal', 2, ?, 'plugin', NULL, ?)").run(FOURTH, canonicalTypeJson(parsed.definition), ts())
+    for (const id of ['deal-same-1', 'deal-same-2']) {
+      db.prepare("INSERT INTO records (company_id, id, type, type_version, title, created_at, updated_at) VALUES (?, ?, 'deal', 2, '見本', ?, ?)").run(FOURTH, id, ts(), ts())
+      db.prepare("INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, 'open', ?, 1, ?)").run(FOURTH, id, JSON.stringify({ next_step: '電話する' }), ts())
+    }
+    const installed = await services.plugins.install(fourth, 'uniq-sales', { version: '0.1.0', keyId: null })
+    expect(installed.ok).toBe(true)
+    expect(installed.value.plugin.install).toMatchObject({ enabled: false, problem: 'unique-overlap' })
+    expect(installed.value.history[0]).toMatchObject({ action: 'enable-refused', change: { overlaps: [{ type: 'deal', key: 'one_next', count: 2 }] } })
+    expect(db.prepare("SELECT MAX(version) AS v FROM record_types WHERE company_id = ? AND name = 'deal'").get(FOURTH)).toEqual({ v: 2 })
+    // Turned on by hand: the same refusal, said there.
+    expect(await services.plugins.setEnabled(fourth, 'uniq-sales', { enabled: true })).toMatchObject({ ok: false, body: { code: 'TYPE_UNIQUE_OVERLAP' } })
+    // Once the records are told apart, it turns on, and the reason is gone.
+    db.prepare('UPDATE record_state SET fields = ? WHERE company_id = ? AND record_id = ?').run(JSON.stringify({ next_step: '会う' }), FOURTH, 'deal-same-2')
+    expect((await services.plugins.setEnabled(fourth, 'uniq-sales', { enabled: true })).value.plugin.install).toMatchObject({ enabled: true })
+    expect((await services.plugins.setEnabled(fourth, 'uniq-sales', { enabled: false })).value.plugin.install).toMatchObject({ enabled: false, problem: 'off' })
   })
 })
 

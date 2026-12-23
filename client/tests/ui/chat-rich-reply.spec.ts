@@ -297,10 +297,16 @@ test.describe('in the chat', () => {
     await send(page, '色つきで')
     await reply(page, fence('acb-html', '<style>.c { color: rgb(1, 2, 3) } @media (prefers-color-scheme: dark) { .c { color: rgb(250, 251, 252) } }</style><p class="c">色の段落</p>'))
     await finish(page)
-    const colour = () => page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1').locator('.c').evaluate(el => getComputedStyle(el).color)
-    await expect.poll(colour).toBe('rgb(1, 2, 3)')
+    // Each drawing replaces the frame (the still one by the moving one once written, the light one by the dark one), so
+    // a frame read while the next is swapped in is gone mid-read: the colour is read once the one frame left is that theme's.
+    const colour = async (scheme: 'light' | 'dark') => {
+      await expect.poll(async () => [await frames(page).count(), await frames(page).and(page.locator(`[style*="color-scheme: ${scheme}"][style*="visibility: visible"]`)).count()]).toEqual([1, 1])
+      return page.frameLocator('iframe[data-rich-reply-frame]').locator('.c').evaluate(el => getComputedStyle(el).color)
+    }
+    await drawnOnce(page)
+    expect(await colour('light')).toBe('rgb(1, 2, 3)')
     await chat(page, c => c.toggleTheme())
-    await expect.poll(colour).toBe('rgb(250, 251, 252)')
+    expect(await colour('dark')).toBe('rgb(250, 251, 252)')
     expect(await page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1').locator('html').evaluate(el => el.classList.contains('dark'))).toBe(true)
     await expect(page.locator('[data-rich-reply]')).toHaveAttribute('data-rich-reply-state', 'frame')
     await expect(frames(page)).toHaveCount(1)

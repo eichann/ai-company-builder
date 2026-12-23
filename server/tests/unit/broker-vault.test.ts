@@ -19,6 +19,7 @@ import {
   BrokerDisabledError, createBrokerVault, googleClientSealContext, grantSealContext, slackAppSealContext,
 } from '../../src/services/broker-vault'
 import type { BrokerKeyRow } from '../../src/ports/key-broker'
+import { textOf } from '../helpers/opened-secret'
 
 const FAKE_KEY = 'fake-test-key-NOT-REAL-vault-0123456789'
 
@@ -57,8 +58,8 @@ describe('the broker vault', () => {
     expect(dump).not.toContain('NOT-REAL')
     const listed = JSON.stringify(w.brokerKeys.list('c1'))
     expect(listed).not.toMatch(/ciphertext|wrapped|nonce/)
-    expect(await w.vault.reveal('c1', 'k1')).toBe(FAKE_KEY)
-    expect(await w.vault.reveal('c1', 'missing')).toBeNull()
+    expect(textOf(await w.vault.reveal('c1', 'k1'))).toBe(FAKE_KEY)
+    expect(textOf(await w.vault.reveal('c1', 'missing'))).toBeNull()
   })
 
   it('a sealed row copied into another company does not open there', async () => {
@@ -82,8 +83,8 @@ describe('the broker vault', () => {
     expect(after.ciphertext).toBe(before.ciphertext)
     expect(w.brokerKeys.find('c1', 'k1')!.kekId).toBe(after.kekId)
     const onlyNew = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(newKek) } })
-    expect(await onlyNew.reveal('c1', 'k1')).toBe(FAKE_KEY)
-    expect(await onlyNew.reveal('c2', 'k2')).toBe(FAKE_KEY)
+    expect(textOf(await onlyNew.reveal('c1', 'k1'))).toBe(FAKE_KEY)
+    expect(textOf(await onlyNew.reveal('c2', 'k2'))).toBe(FAKE_KEY)
   })
 
   it('a key replaced while the re-wrap ran keeps its new secret, and the re-wrap says it failed', async () => {
@@ -98,7 +99,7 @@ describe('the broker vault', () => {
     } }
     const rotating = createBrokerVault({ brokerKeys: racing, brokerCipher: { enabled: true, cipher: localSecretCipher(randomBytes(32), [w.kek]) } })
     expect(await rotating.rewrapAll()).toEqual({ rewrapped: 0, current: 0, failed: 1 })
-    expect(await w.vault.reveal('c1', 'k1')).toBe('fake-replacement-NOT-REAL-000000')
+    expect(textOf(await w.vault.reveal('c1', 'k1'))).toBe('fake-replacement-NOT-REAL-000000')
   })
 
   it('a new KEK: rewrapAll also keeps webhook endpoints\' signing secrets (current and previous) readable', async () => {
@@ -117,8 +118,8 @@ describe('the broker vault', () => {
     const onlyNew = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(newKek) } })
     const [now] = secrets.all().filter(s => s.which === 'current')
     const [before] = secrets.all().filter(s => s.which === 'previous')
-    expect(await onlyNew.openConnector(ctx, now.sealed)).toBe('whsec_current-NOT-REAL')
-    expect(await onlyNew.openConnector(ctx, before.sealed)).toBe('whsec_previous-NOT-REAL')
+    expect(await onlyNew.openSigningKey(ctx, now.sealed)).toBe('whsec_current-NOT-REAL')
+    expect(await onlyNew.openSigningKey(ctx, before.sealed)).toBe('whsec_previous-NOT-REAL')
     expect(now.sealed.ciphertext).toBe(current.ciphertext)
   })
 
@@ -171,9 +172,13 @@ describe('the broker vault', () => {
     const onlyNew = createBrokerVault({ brokerKeys: w.brokerKeys, brokerCipher: { enabled: true, cipher: localSecretCipher(newKek) } })
     const opened: string[] = []
     for (const s of w.sources.connectorSecrets.all()) {
-      opened.push(await onlyNew.openConnector(s.kind === 'google-client' ? googleClientSealContext(s.companyId) : grantSealContext(s.provider, s.companyId, s.grantId), s.sealed))
+      opened.push(textOf(await onlyNew.openConnector(s.kind === 'google-client' ? googleClientSealContext(s.companyId) : grantSealContext(s.provider, s.companyId, s.grantId), s.sealed)))
     }
-    for (const s of w.sources.slackSecrets.all()) opened.push(await onlyNew.openConnector(slackAppSealContext(s.companyId, s.which), s.sealed))
+    for (const s of w.sources.slackSecrets.all()) {
+      opened.push(s.which === 'signing-secret'
+        ? await onlyNew.openSigningKey({ purpose: 'acb-slack-app', companyId: s.companyId, id: 'signing-secret' }, s.sealed)
+        : textOf(await onlyNew.openConnector(slackAppSealContext(s.companyId, s.which), s.sealed)))
+    }
     expect(opened.sort()).toEqual(['google-client-NOT-REAL', 'google-refresh-NOT-REAL', 'slack-bot-NOT-REAL', 'slack-client-NOT-REAL', 'slack-signing-NOT-REAL', 'slack-user-NOT-REAL'])
     expect(w.sources.connectorSecrets.all().map(s => s.sealed.ciphertext)).toEqual(before.map(s => s.sealed.ciphertext))
     // The stopped grant holds no token, before or after.

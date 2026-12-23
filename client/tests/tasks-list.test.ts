@@ -107,10 +107,10 @@ test('「いつごろ来そうか」 chips: 明日 (the next business day), 3日
 
 test('each item carries the interfaces its type implements (a plugin\'s peek lists by them, A6)', () => {
   const items = classifyTasks(src({
-    typeImplements: { task: ['request'] },
+    typeImplements: { task: ['work'] },
     myTurn: [rec('task-req001', 'todo'), rec('meeting-ab1234', 'read', {}, { type: 'meeting' })],
   }))
-  assert.deepEqual(items.find(i => i.id === 'task-req001')?.implements, ['request'])
+  assert.deepEqual(items.find(i => i.id === 'task-req001')?.implements, ['work'])
   assert.equal(items.find(i => i.id === 'meeting-ab1234')?.implements, undefined)
 })
 
@@ -634,4 +634,17 @@ test('a meeting the member could not read when its 「議事録を確認する�
   assert.ok(later.success)
   assert.equal(world.detailReads, reads + 1)
   assert.equal(later.data.items.find(i => i.id === 'task-rv0002')?.meetingAt, '2026-11-24T01:00:00.000Z')
+})
+
+// records.md "Audiences": the yes to 「…を変えると、あなたはこの記録を見られなくなります」 goes to the server only as `true`,
+// and the server's question comes back with its code (the screen asks with it).
+test('the yes to losing sight is sent only as true; the question comes back with its code', async () => {
+  const h = harness({ 'POST /api/companies/co1/records/item/task-abc123/actions/hand_over': { status: 409, body: { code: 'WOULD_LOSE_SIGHT', error: '「担当の営業」を変えると、あなたはこの記録を見られなくなります。' } } })
+  const r = await h.api.act('co1', 'task-abc123', { action: 'hand_over', expectedVersion: 1 })
+  assert.deepEqual(r, { success: false, offline: false, code: 'WOULD_LOSE_SIGHT', error: '「担当の営業」を変えると、あなたはこの記録を見られなくなります。' })
+  assert.equal(h.requests.at(-1)?.body?.loseSight, undefined)
+  await h.api.act('co1', 'task-abc123', { action: 'hand_over', expectedVersion: 1, loseSight: true })
+  assert.equal(h.requests.at(-1)?.body?.loseSight, true)
+  await h.api.act('co1', 'task-abc123', { action: 'hand_over', expectedVersion: 1, loseSight: 'yes' } as never)
+  assert.equal(h.requests.at(-1)?.body?.loseSight, undefined)
 })

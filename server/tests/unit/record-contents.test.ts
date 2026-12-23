@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { createHash } from 'crypto'
 import { initDatabase, migrateRecordContents } from '../../src/db'
+import { restoreCompanyRows } from '../../src/adapters/sqlite/company-archive'
 import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
 import { sqliteRecordContentEraser } from '../../src/adapters/sqlite/record-contents'
 import { sqliteTransactions } from '../../src/adapters/sqlite/transactions'
@@ -96,7 +97,7 @@ beforeEach(() => {
   const writer = createServiceRecordWriter(base)
   decisions = createDecisionService({ companyData: source, writer, ids, tokenDigest: { digest: (t: string) => createHash('sha256').update(t).digest('hex') } })
   erasure = createRecordContentErasure({
-    eraser: sqliteRecordContentEraser(conn), companyData: source, transactions: sqliteTransactions(conn), clock, companyIds: () => ['a', 'b'],
+    eraser: sqliteRecordContentEraser(conn), companyData: source, transactions: sqliteTransactions(conn), clock, companyIds: () => ['a', 'b'], writer,
   })
   company('a')
   company('b')
@@ -250,5 +251,86 @@ describe('the content store', () => {
     expect(() => conn.prepare("UPDATE record_contents SET text = 'changed' WHERE company_id = 'a' AND id = ?").run(c.id)).toThrow(/never rewritten/)
     erasure.eraseContents('a', [c.id], 'request')
     expect(() => conn.prepare("UPDATE record_contents SET erased_at = NULL, text = 'back' WHERE company_id = 'a' AND id = ?").run(c.id)).toThrow()
+  })
+})
+
+describe('a meeting\'s findings in the content store (「会議で分かったこと」)', () => {
+  const MEETING = 'meeting-a000000001'
+  const QUOTE = '来期の予算で二百万円まで確保できる見込みです'
+  const reading = (at = now) => ({ version: 3, docVersion: 'notes:1', readBy: 'u-alice', at })
+  const findings = (co = 'a') => source.forCompany(co).meetingFindings
+  const dump = () => JSON.stringify((conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(t => conn.prepare(`SELECT * FROM "${t.name}"`).all()))
+  const approval = (id: string, meetingId: string | null, quote: string) => source.forCompany('a').fixedPayloads.insert({
+    ownerKind: 'approval', ownerId: id, version: 1, canonical: JSON.stringify({ kind: 'plugin_operation', basis: { meetingId, quote } }), hash: `sha256:${'0'.repeat(64)}`, createdAt: TS,
+  })
+  const holds = (id: string) => source.forCompany('a').fixedPayloads.latest('approval', id)?.canonical !== null
+
+  beforeEach(() => {
+    conn.prepare("INSERT INTO records (company_id, id, type, title, created_at, updated_at) VALUES ('a', ?, 'meeting', '', ?, ?)").run(MEETING, TS, TS)
+    findings().add(MEETING, reading(), [
+      { id: 'fnd-1', text: '予算は二百万円まで', quote: QUOTE, speaker: '鈴木 一郎' },
+      { id: 'fnd-2', text: '来期に始めたい', quote: QUOTE, speaker: '鈴木 一郎' },
+    ])
+  })
+
+  it('erasing one finding leaves the others, although their words and speaker are the same', () => {
+    const r = erasure.eraseFinding('a', 'fnd-1', 'request')
+    expect(r?.erased).toHaveLength(3)
+    expect(findings().list(MEETING).map(f => [f.id, f.text, f.quote, f.speaker])).toEqual([
+      ['fnd-1', null, null, null], ['fnd-2', '来期に始めたい', QUOTE, '鈴木 一郎'],
+    ])
+    // Another company's operator command reaches nothing of it.
+    expect(erasure.eraseFinding('b', 'fnd-2', 'request')).toBeNull()
+  })
+
+  it('the quote and the speaker go after three years, the statement stays; a record\'s own text with the same words keeps its own time', () => {
+    now = '2028-01-01T00:00:00.000Z'
+    const task = ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '予算の確認', fields: { purpose: QUOTE } })).record.id
+    now = '2029-11-01T01:00:00.000Z'
+    expect(erasure.eraseExpired().erased).toHaveLength(4)
+    expect(findings().list(MEETING).map(f => [f.text, f.quote, f.speaker])).toEqual([['予算は二百万円まで', null, null], ['来期に始めたい', null, null]])
+    expect(erasure.list('a', task).every(c => c.erasedAt === null && c.expiresAt === null)).toBe(true)
+  })
+
+  it('erasing a finding or its whole meeting clears the approvals holding its words, and no other', () => {
+    approval('approval-same', MEETING, QUOTE)
+    approval('approval-cut', MEETING, '二百万円まで確保できる見込み')
+    approval('approval-other-words', MEETING, '次回は来週の火曜日にします')
+    approval('approval-other-meeting', 'meeting-a000000002', QUOTE)
+    // A particle any sentence holds is no copy; the same words without a meeting are the operator's to look at.
+    approval('approval-particle', MEETING, 'の')
+    approval('approval-no-meeting', null, QUOTE)
+    const one = erasure.eraseFinding('a', 'fnd-1', 'request')
+    expect([one?.approvalsCleared.sort(), one?.toCheck.sort()]).toEqual([['approval-cut', 'approval-same'], ['approval-no-meeting', 'approval-other-words', 'approval-particle']])
+    expect(['approval-particle', 'approval-no-meeting'].map(holds)).toEqual([true, true])
+    expect(['approval-same', 'approval-cut', 'approval-other-words', 'approval-other-meeting'].map(holds)).toEqual([false, false, true, true])
+    expect(erasure.eraseRecord('a', MEETING, 'request').toCheck).toEqual(['approval-no-meeting'])
+    expect(['approval-other-words', 'approval-other-meeting'].map(holds)).toEqual([false, true])
+    for (const id of ['approval-other-meeting', 'approval-no-meeting']) expect(erasure.eraseApproval('a', id)).toBe(1)
+    for (const words of [QUOTE, '鈴木 一郎', '予算は二百万円まで', '来期に始めたい']) expect(dump()).not.toContain(words)
+  })
+
+  it('once the quote has expired nobody can tell which approvals copied it: none is cleared by guess, those quoting the meeting are named', () => {
+    approval('approval-same', MEETING, QUOTE)
+    now = '2029-11-01T01:00:00.000Z'
+    erasure.eraseExpired()
+    expect(erasure.eraseFinding('a', 'fnd-1', 'request')).toMatchObject({ approvalsCleared: [], toCheck: ['approval-same'] })
+    expect(holds('approval-same')).toBe(true)
+  })
+
+  it('a company\'s archive carries the findings with their words, so a restored meeting still shows them', () => {
+    const rows = JSON.parse(JSON.stringify(source.forCompany('a').archive.exportRows()))
+    const fresh = new Database(':memory:')
+    initDatabase(fresh)
+    expect(restoreCompanyRows(fresh, 'a', rows).ok).toBe(true)
+    expect(sqliteCompanyData(fresh).forCompany('a').meetingFindings.list(MEETING)).toEqual(findings().list(MEETING))
+  })
+
+  it('a finding is never rewritten, and goes with its company', () => {
+    expect(() => conn.prepare("UPDATE meeting_findings SET quote_content = text_content WHERE id = 'fnd-1'").run()).toThrow(/never rewritten/)
+    conn.pragma('foreign_keys = ON')
+    conn.prepare("DELETE FROM companies WHERE id = 'a'").run()
+    expect(conn.prepare('SELECT COUNT(*) AS n FROM meeting_findings').get()).toEqual({ n: 0 })
+    expect(dump()).not.toContain(QUOTE)
   })
 })

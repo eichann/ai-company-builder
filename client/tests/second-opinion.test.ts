@@ -186,7 +186,7 @@ function tools(root: string, over: Partial<SecondOpinionToolsOptions> = {}) {
     messages: [user('見積書 v2 を作って', { appInstruction: { kind: 'task', recordId: 'r', title: 't' } }), ai('作りました'), user('Codex はどう言ってる？')],
     root, notDownloaded: () => ['資料'], budget: createSecondOpinionBudget(), signal: new AbortController().signal,
     run: async (target, request) => { runs.push({ target, material: request.material as Record<string, unknown> }); return { answer: '1つ気になりました。①交通費' } },
-    onAnswer: record => answers.push(record), log: () => {},
+    onAnswer: record => answers.push(record), log: { log: () => {} },
     ...over,
   })!
   return { tools: created, runs, answers }
