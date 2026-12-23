@@ -44,11 +44,11 @@ import {
   type BrowserRecordingObservation, type BrowserRecordingObserver, type BrowserRecordSurface,
 } from '../shared/browser-recorder'
 import {
-  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
 } from '../shared/browser-browse'
 import {
-  BROWSE_CLICKED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browseSelectScript,
+  BROWSE_CLICKED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browseSelectScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
 } from '../shared/browser-browse-script'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { settlePage } from './features/browser/page-settle'
@@ -1308,6 +1308,16 @@ export function createBrowserWindowShell(options: {
                 const focused = await inWorld(browseFocusScript(action.ref))
                 if (focused === 'moved') return refused('moved')
                 if (focused !== true) return failed()
+              }
+              // A date field takes no typing: the date the words name, in the field's own form; words that name no whole
+              // date put nothing in, and say so (never typed as they are, which would leave it empty unseen).
+              const dateKind = readBrowserDateKind(await inWorld(BROWSE_DATE_KIND_SCRIPT))
+              if (dateKind) {
+                const value = dateFieldValue(dateKind, action.text)
+                if (value === null) return result({ outcome: 'ok', typed: { result: 'date-not-understood' } })
+                if ((await inWorld(browsePutDateScript(value))) !== true) return failed()
+                typed = value
+                break
               }
               if (!(await pageDebugger.command('Input.insertText', { text: action.text }))) return failed()
               typed = action.text

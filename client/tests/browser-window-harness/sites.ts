@@ -43,6 +43,12 @@ const BROWSE_PAGE = `<!doctype html><meta charset="utf-8"><title>events</title>
  * whose click handler saves by fetch (a write the gate must hold back however the press reached it); a tree item whose
  * label is data (never a run-log label) and a visible file input with a tabindex (never listed: no file chooser).
  */
+/** A form's date questions: a real date field (takes no typing) and one split into year, month and day boxes. */
+const DATE_PAGE = `<!doctype html><meta charset="utf-8"><title>dates</title>
+<input id="day" type="date" aria-label="希望日">
+<input id="y" type="text" aria-label="年" maxlength="4"><input id="m" type="text" aria-label="月" maxlength="2"><input id="d" type="text" aria-label="日" maxlength="2">
+<script>document.getElementById('day').addEventListener('change', e => { window.__heard = e.target.value })</script>`
+
 const TREE_PAGE = `<!doctype html><meta charset="utf-8"><title>folders</title>
 <style>#tree { cursor: pointer; list-style: none } #card { cursor: pointer; border: 1px solid #888; width: 200px }</style>
 <div id="side"><ul id="tree"><li data-f="1"><span>▸</span><span>キャンペーン</span></li><li data-f="2"><span>▸</span><span>未分類</span></li><li data-f="3"><span>▸</span><span>アーカイブ</span></li></ul></div>
@@ -512,6 +518,11 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
       if (host === 'op.test' && url === '/verify') {
         res.setHeader('content-type', 'text/html; charset=utf-8')
         res.end(VERIFY_PAGE)
+        return
+      }
+      if (host === 'op.test' && url === '/browse-date') {
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end(DATE_PAGE)
         return
       }
       if (host === 'op.test' && url === '/browse-tree') {

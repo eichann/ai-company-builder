@@ -527,7 +527,26 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (!el || !el.isConnected || roleOf(el) === 'password') return null
     return { value: String(el.isContentEditable ? el.innerText : el.value) }
   }
-  window.__acbAim = { at: aimAt, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue }
+  // A date field (date, month, time, datetime-local) takes no typing, only a value in its own form: which kind the field
+  // being typed into is (null: not one), and the value put in as a person's choice is (the native setter, then input and
+  // change, so a page that keeps its own copy of the value hears it).
+  const DATE_KINDS = ['date', 'month', 'time', 'datetime-local']
+  const dateKind = () => {
+    const el = typing
+    if (!el || !el.isConnected || el.tagName.toLowerCase() !== 'input') return null
+    const t = (el.getAttribute('type') || '').toLowerCase()
+    return DATE_KINDS.includes(t) && el.type === t ? t : null
+  }
+  const putDate = value => {
+    const el = typing
+    if (!dateKind()) return false
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    set.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+    return true
+  }
+  window.__acbAim = { at: aimAt, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue, dateKind, putDate }
   const text = document.body ? String(document.body.innerText || '') : ''
   // A sign-in page: any password field at all — uncapped, hidden or not, in an open shadow root or a same-origin frame (the
   // operator is stopped before the screen is taken: browserPageAsksSignIn). Bounded walk; a frame that cannot be read is skipped.
@@ -677,6 +696,21 @@ export const BROWSE_CLICKED_SCRIPT = `(() => {
   const a = window.__acbAim
   return a ? JSON.stringify(a.clicked()) : null
 })()`
+
+/** The kind of date field being typed into (`"date"` … as JSON), or null when it is not one. */
+export const BROWSE_DATE_KIND_SCRIPT = `(() => {
+  const a = window.__acbAim
+  const k = a && a.dateKind ? a.dateKind() : null
+  return k ? JSON.stringify(k) : null
+})()`
+
+/** Puts a date field's value (in its own form, from `dateFieldValue`): true when it went in. */
+export function browsePutDateScript(value: string): string {
+  return `(() => {
+  const a = window.__acbAim
+  return !!(a && a.putDate && a.putDate(${JSON.stringify(value)}))
+})()`
+}
 
 /** The value of the field just typed into (`{ value }` as JSON); null when it is gone (or a password field: never read). */
 export const BROWSE_TYPED_VALUE_SCRIPT = `(() => {
