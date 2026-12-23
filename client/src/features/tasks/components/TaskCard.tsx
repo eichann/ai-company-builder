@@ -109,6 +109,8 @@ interface Props {
    * it may press through this card — 完了にする and 要らない at the card's version, with the card's notice and ［取り消す］.
    */
   renderJobPart?: (ctx: JobPartContext) => ReactNode
+  /** On 「議事録を確認する」, above the proposals: what the meeting still asks the member (which 案件 it belongs to). */
+  renderMeetingQuestion?: (meetingId: string) => ReactNode
   /**
    * The name of the meeting it links is shown beside its date-only title (owner memo 「4b-4 挟む部分」 S1 T4 / N1, S11 #1):
    * from this card's own read, which carries a linked record only while the member reads it — never stored or copied.
@@ -145,7 +147,7 @@ type Notice =
  * behind 「…」; what the AI prepared, the source, 経緯 and 「つながっているもの」. What is offered
  * comes from the type; the server decides every action.
  */
-export function TaskCard({ companyId, rootPath, recordId, knownVersion, renderPrepared, renderSource, renderSections, shareFolders = [], onConsult, onNudge, consultations = [], tagsInUse = [], team, onChanged, onEnded, bundleKind = null, bundleFolder = null, bundlePlaces, onLoaded, createTodayFile, onDetachConsultation, notDownloadedFolderOf, sharedFolder = true, renderJobPart, meetingBesideTitle = false }: Props) {
+export function TaskCard({ companyId, rootPath, recordId, knownVersion, renderPrepared, renderSource, renderSections, shareFolders = [], onConsult, onNudge, consultations = [], tagsInUse = [], team, onChanged, onEnded, bundleKind = null, bundleFolder = null, bundlePlaces, onLoaded, createTodayFile, onDetachConsultation, notDownloadedFolderOf, sharedFolder = true, renderJobPart, renderMeetingQuestion, meetingBesideTitle = false }: Props) {
   const { result, reload, personalHere, localHere } = useTaskCard(companyId, recordId, onLoaded, rootPath, knownVersion)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
@@ -292,8 +294,8 @@ export function TaskCard({ companyId, rootPath, recordId, knownVersion, renderPr
     })
   }
   // 「議事録を確認する」: the meeting's summary, the AI's proposals and its decisions, each pressed on its own record.
-  const review = card.review && <MinutesReview companyId={companyId} review={card.review} busy={busy}
-    onAct={(id, action, at, note) => change(async () => { const r = await actOnTask(companyId, id, { action, expectedVersion: at, ...(note ? { note } : {}) }); return r.success ? null : r.error })} />
+  const review = card.review && <>{renderMeetingQuestion?.(card.review.meetingId)}<MinutesReview companyId={companyId} review={card.review} busy={busy}
+    onAct={(id, action, at, note) => change(async () => { const r = await actOnTask(companyId, id, { action, expectedVersion: at, ...(note ? { note } : {}) }); return r.success ? null : r.error })} /></>
   // 「タグ」: who may set tags edits them in place (AI suggestions inside); a typed 案件 name offers ［案件につなぐ］.
   const tagField = <TagField companyId={companyId} title={card.record.title} tags={card.tags} tagsInUse={tagsInUse} canEdit={card.canSetTags} busy={busy}
     onSet={tags => runSteps([{ action: 'set_tags', args: { tags } }])}

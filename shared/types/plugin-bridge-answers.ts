@@ -56,7 +56,13 @@ export interface RecordHistoryEntry {
   from: string[]
   /** The outside system first, then ACB's record. */
   targets: [{ place: 'outside'; label: string; result: WriteResult }, { place: 'acb'; result: WriteResult }]
+  /** The whole change goes back now with ［元に戻す］ (records.undo without `fields`): the undo's own rule, the outside value asked at the press. */
   undoable: boolean
+  /**
+   * Each field of it that goes back on its own (records.undo with `fields: [field]`), by the same rule: a field changed
+   * since, or one that needs approval to go back, is left out. Added later: absent from an older server.
+   */
+  undoableFields?: string[]
 }
 /** Where the record's newest version stands in one of the plugin's company spreadsheets (services/sheet-copies.ts `statusOf`). */
 export interface RecordSheetStatus {

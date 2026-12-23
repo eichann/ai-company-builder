@@ -6,7 +6,7 @@
 // member whose Google cannot open the minutes is told another attendee can press it; ［招待する］
 // says what the invited will see and that it cannot be undone before anything is sent; the
 // consultation opens only from the card's button; linking a 案件 says who will see part of it and
-// links only on ［つなぐ］ (from the question's ［はい］ too); one meeting is one row; the card keeps its order and says
+// links only on ［つなぐ］ (the question's ［はい］ says it beside itself and links in one press, on the inbox's row too); one meeting is one row; the card keeps its order and says
 // each thing once (「ごちゃついてる」, 2026-11-05); 「やることを足す」 makes the meeting's task and a close one
 // is only a quiet line — ［まとめる］ puts the new one away with its note and opens the earlier one,
 // ［元に戻す］ undoes that entry, ［このまま］ keeps both. 「届いた議事録を AI が自動で読む」 (4b-4 A2b): a
@@ -207,18 +207,81 @@ test('a read meeting says each thing once: one 案件 element, the chip without 
   expectNoPageErrors(state)
 })
 
-test('the question\'s ［はい］ says who will see part of it and links only on ［つなぐ］', async ({ page }) => {
+test('the question says who will see part of it beside ［はい］, which links by itself; another one chosen still asks first', async ({ page }) => {
   const { state, card } = await readCard(page, { bundle: 'suggest' })
   const field = card.getByRole('group', { name: '『B社 研修導入』の会議ですか？' })
-  await field.getByRole('button', { name: 'はい' }).click()
-  await expect(page.getByText('案件につなぐと、この会議の内容の一部（次のアクションなど）が営業部のみんなに見えます。')).toBeVisible()
-  await expect(page.locator('#log')).not.toContainText('link ')
+  await expect(field).toContainText('案件につなぐと、この会議の内容の一部（次のアクションなど）が営業部のみんなに見えます。')
+  // 「案件はない」 is one step further, at the end of the chooser.
+  await expect(field.getByRole('button', { name: '案件はない（社内の会議など）' })).toHaveCount(0)
+  await field.getByRole('button', { name: 'ちがう／選ぶ' }).click()
+  const chooser = page.getByRole('dialog', { name: '案件につなぐ' })
+  await expect(chooser.getByRole('button', { name: '案件はない（社内の会議など）' })).toBeVisible()
+  await chooser.getByRole('button', { name: 'B社 研修導入' }).click()
   await page.getByRole('button', { name: 'やめる' }).click()
   await expect(page.locator('#log')).not.toContainText('link ')
   await field.getByRole('button', { name: 'はい' }).click()
-  await page.getByRole('button', { name: 'つなぐ', exact: true }).click()
   await expect(page.locator('#log')).toContainText('link meeting-teirei01=deal-bsha0001')
 
+  expectNoPageErrors(state)
+})
+
+for (const plain of ['', '1']) {
+  test(`the question is on the meeting's inbox row while the department shows its task list, and one ［はい］ there links it${plain && ' (「お知らせ」)'}`, async ({ page }) => {
+    const state = await openPreview(page, 'meetings', { ask: '1', bundle: 'suggest', plain })
+    const row = page.locator('[data-inbox-row="record:meeting-teirei01"]').first() // the preview draws 確認したもの below too
+    const field = row.getByRole('group', { name: '『B社 研修導入』の会議ですか？' })
+    // Who will see part of it is said before the press, and nothing was opened to get here.
+    await expect(field).toContainText('案件につなぐと、この会議の内容の一部（次のアクションなど）が営業部のみんなに見えます。')
+    await expect(row).toContainText('読み終わりました')
+    await expect(page.getByTestId('record-card')).toHaveCount(0)
+    await field.getByRole('button', { name: 'はい' }).click()
+    await expect(page.locator('#log')).toHaveText('link meeting-teirei01=deal-bsha0001')
+    await expect(row).toContainText('「B社 研修導入」につなぎました')
+    await expect(row.getByRole('button', { name: 'はい' })).toHaveCount(0)
+    expectNoPageErrors(state)
+  })
+}
+
+test('on the row: 「案件はない」 is in the chooser, and a 案件 linked meanwhile is never replaced (said, the question stays)', async ({ page }) => {
+  const state = await openPreview(page, 'meetings', { ask: '1', bundle: 'suggest', plain: '1', taken: '1' })
+  const row = page.locator('[data-inbox-row="record:meeting-teirei01"]')
+  await row.getByRole('button', { name: 'はい' }).click()
+  await expect(row.getByRole('alert')).toBeVisible()
+  await expect(page.locator('#log')).not.toContainText('link ')
+  await row.getByRole('button', { name: 'ちがう／選ぶ' }).click()
+  // Another one has other people: who they are is said first, and ［やめる］ links nothing.
+  await page.getByRole('dialog', { name: '案件につなぐ' }).getByRole('button', { name: 'B社 研修導入' }).click()
+  await expect(page.getByRole('dialog', { name: '「B社 研修導入」につなぐ' })).toContainText('が営業部のみんなに見えます。')
+  await page.getByRole('button', { name: 'やめる' }).click()
+  await expect(page.locator('#log')).not.toContainText('link ')
+  await row.getByRole('button', { name: 'ちがう／選ぶ' }).click()
+  await page.getByRole('dialog', { name: '案件につなぐ' }).getByRole('button', { name: '案件はない（社内の会議など）' }).click()
+  await expect(page.locator('#log')).toContainText('nobundle meeting-teirei01')
+  await expect(row.getByRole('button', { name: 'はい' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('on 「お知らせ」 the row is seen by being shown: the question under it stays as it is, in its place (never read or drawn again)', async ({ page }) => {
+  const state = await openPreview(page, 'meetings', { ask: '1', bundle: 'suggest', plain: '1' })
+  const yes = page.locator('[data-inbox-row="record:meeting-teirei01"]').getByRole('button', { name: 'はい' })
+  await yes.waitFor()
+  // Seen on this PC (what being shown does), after which the row used to be made anew.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('meeting-banners-closed:co') ?? '')).toContain('meeting-teirei01')
+  await expect(page.locator('[data-inbox-row]').first()).toHaveAttribute('data-inbox-row', 'record:meeting-teirei01')
+  await expect(yes).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as { __acbMeetings: { questionReads: () => number } }).__acbMeetings.questionReads())).toBe(1)
+  expectNoPageErrors(state)
+})
+
+test('who will see it could not be read: no ［はい］ until ［もう一度確かめる］ says it; another one can still be chosen', async ({ page }) => {
+  const state = await openPreview(page, 'meetings', { ask: '1', bundle: 'suggest', plain: '1', viewers: 'fail' })
+  const field = page.getByRole('group', { name: '『B社 研修導入』の会議ですか？' })
+  await expect(field).toContainText('だれに見えるかを確かめられませんでした')
+  await expect(field.getByRole('button', { name: 'はい' })).toHaveCount(0)
+  await expect(field.getByRole('button', { name: 'ちがう／選ぶ' })).toBeVisible()
+  await field.getByRole('button', { name: 'もう一度確かめる' }).click()
+  await expect(field).toContainText('が営業部のみんなに見えます。')
+  await expect(field.getByRole('button', { name: 'はい' })).toBeVisible()
   expectNoPageErrors(state)
 })
 

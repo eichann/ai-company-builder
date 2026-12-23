@@ -328,12 +328,12 @@ test('the likely 案件 are offered before anything is typed; one press on one l
   expectNoPageErrors(state)
 })
 
-test('「『…』の会議ですか？」: はい links the suggested まとまり; ちがう／選ぶ opens the chooser instead', async ({ page }) => {
+test('「『…』の会議ですか？」 under its row says who will see it: はい links the suggested まとまり; ちがう／選ぶ opens the chooser instead', async ({ page }) => {
   const state = await openPreview(page, 'tasks-list')
-  const row = page.getByRole('region', { name: 'このあと' }).getByTestId('task-row').filter({ hasText: 'E社 打ち合わせ' })
-  await expect(row).toContainText('『E社 研修導入』の会議ですか？')
+  const row = page.getByRole('region', { name: 'このあと' }).getByRole('group', { name: '『E社 研修導入』の会議ですか？' })
+  await expect(row).toContainText('が営業部のみんなに見えます。')
   await row.getByRole('button', { name: 'ちがう／選ぶ' }).click()
-  const dialog = page.getByRole('dialog', { name: 'どの案件の会議ですか？' })
+  const dialog = page.getByRole('dialog', { name: '案件につなぐ' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: '閉じる' }).click()
   await expect(page.locator('#acted')).toHaveText('')

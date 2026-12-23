@@ -40,8 +40,11 @@ describe('お金の欄を外へ書く道は、どれも人の承認を通る（�
     expect(attached).toMatch(/if \(policy !== 'auto'\) return [^\n]*approvalRequired\(\)/)
     const create = between(text('services/plugins/plugin-operations.ts'), 'async createRecord(member: Member', 'return sendNewRecord(')
     expect(create).toMatch(/if \(policy !== 'auto'\) return [^\n]*approvalRequired\(\)/)
+    // The undo's checks (one copy, shared with the history's ［元に戻す］) refuse it, and the undo goes through them before it sends.
+    const undoChecks = between(text('services/plugins/plugin-operation-undo.ts'), 'function check(', 'async function undo(')
+    expect(undoChecks).toMatch(/if \(policy\.prior\.length \+ policy\.off\.length > 0\) return no\(conflict\([^\n]*'APPROVAL_REQUIRED'/)
     const undo = between(text('services/plugins/plugin-operation-undo.ts'), 'async function undo(', 'await sending.sendAndSettle(')
-    expect(undo).toMatch(/if \(policy\.prior\.length \+ policy\.off\.length > 0\) return conflict\([^\n]*'APPROVAL_REQUIRED'/)
+    expect(undo).toMatch(/const checked = check\(/)
     // The split itself is the core's one copy (the kit's practice company applies it too).
     const checks = strip(readFileSync(resolve(SRC, '../../shared/core/plugin-policies.ts'), 'utf8'))
     expect(checks).toMatch(/if \(p === 'prior' \|\| \(p === 'auto' && closing\.includes\(f\)\)\) prior\.push\(f\)/)

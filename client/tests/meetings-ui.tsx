@@ -16,6 +16,8 @@
 // member who is not one of the meeting's people, admins included), a failed read. Absent: nothing.
 // `?clock=1`: the server's clock asked 定例ミーティング for 鈴木さん, its organiser, not started yet (`?clock=taken`: a
 // press then answers 409 MEETING_NOT_WAITING, someone's reading having started meanwhile).
+// `?ask=1`: 定例ミーティング was read and 「どの案件の会議か」 waits (`&bundle=suggest`: one is suggested), in a department that shows
+// its task list; `&plain=1`: the rows as the new 受け箱's 「お知らせ」 draws them; `&taken=1`: someone linked one meanwhile; `&viewers=fail`: who will see it cannot be read the first time.
 const CLOCK = new URLSearchParams(location.search).get('clock')
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -25,8 +27,10 @@ import { coreTypeDefinitions } from '../../shared/core/core-types'
 import type { MeetingArrival } from '../../shared/types/minutes'
 import type { RecordSummary } from '../../shared/types/records'
 import type { NotificationItem } from '../../shared/types/notifications'
-import { useMeetingArrivals } from '../src/features/minutes/hooks/useMeetingArrivals'
-import { useMeetingInboxRows } from '../src/features/minutes/hooks/useMeetingInboxRows'
+import { useMinutesSlots } from '../src/features/minutes/hooks/useMinutesSlots'
+import { DEFAULT_FEATURES } from '../../shared/core/features'
+import type { TaskListItem } from '../shared/tasks'
+import { MeetingQuestion } from '../src/app/MeetingQuestion'
 import { InboxList } from '../src/features/inbox/components/InboxList'
 import { inboxView } from '../src/features/inbox/model'
 import { sectionsOf } from '../src/features/inbox/workModel'
@@ -36,7 +40,7 @@ import { renderMeetingPanel } from '../src/app/meetingCard'
 import { renderRecordBundleField } from '../src/app/recordBundleField'
 import { recordDetailOf } from '../shared/record-details'
 import { summaryView } from '../shared/record-views'
-import { MEETING_NO_ACCESS_TEXT, MINUTES_OFFLINE_TEXT } from '../shared/minutes-app'
+import { MEETING_BUNDLE_NOT_CHOOSABLE_TEXT, MEETING_NO_ACCESS_TEXT, MINUTES_OFFLINE_TEXT } from '../shared/minutes-app'
 import type { MeetingFindingsView } from '../shared/minutes-app'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
 
@@ -60,6 +64,12 @@ const meetings: Meeting[] = MANUAL ? [
   { id: 'meeting-mensetu1', title: '採用面接', at: today(10), state: ME === 'u-suzuki' ? 'skipped' : 'arrived', version: ME === 'u-suzuki' ? 2 : 1, by: ME === 'u-suzuki' ? 'u-abe' : null, series: false, members: ['u-abe', 'u-suzuki'] },
 ]
 if (CLOCK) Object.assign(meetings[0], { state: 'asked', by: 'u-suzuki', clockAsked: true, organiser: 'u-suzuki' })
+const ASK = params.get('ask') === '1'
+const PLAIN = params.get('plain') === '1'
+if (ASK) meetings[0].state = 'read'
+let answered = false
+let questionReads = 0
+let viewerReads = 0
 const flood = Number(params.get('flood') ?? 0)
 for (let n = 0; n < flood; n++) {
   meetings.push({ id: `meeting-flood${String(n).padStart(3, '0')}`, title: `とても長い名前の部長会議 その${n}（会議室③・オンライン併用）`, at: today(9), state: 'arrived', version: 1, by: null, series: false, members: ['u-abe'] })
@@ -208,16 +218,24 @@ installElectronAPI({
   },
   getTaskProposals: async (_c, id) => ({ success: true, proposals: [...outputs(find(id)).filter(r => r.type === 'task'), putAway].map(r => ({ id: r.id, kind: 'task' as const, title: r.title, state: r.state === 'dismissed' ? 'dismissed' as const : 'proposed' as const, version: 1, assignee: String(r.fields.assignee), assigneeName: people[String(r.fields.assignee)], due: null,
     basis: null, addedBy: null, addedByName: null, similarTo: null, may: { adopt: true, dismiss: true, proposeAgain: true, keepApart: true } })) }),
-  getMeetingBundleQuestion: async (_c, id) => ({ success: true, title: find(id).title, canChoose: true, noBundle: params.get('bundle') === 'declined',
+  getMeetingBundleQuestion: async (_c, id) => (questionReads++, { success: true, title: find(id).title, canChoose: true, noBundle: params.get('bundle') === 'declined',
     suggested: params.get('bundle') === 'suggest' ? { id: 'deal-bsha0001', title: 'B社 研修導入' } : null }),
-  declineMinutesBundle: async (_c, id) => { say(`nobundle ${id}`); return { success: true } },
+  declineMinutesBundle: async (_c, id) => { say(`nobundle ${id}`); answered = true; return { success: true } },
   getBundleChoices: async () => ({ success: true, bundles: [{ id: 'deal-bsha0001', title: 'B社 研修導入', typeLabel: '案件' }] }),
-  getViewers: async () => ({ success: true, answer: { records: { 'deal-bsha0001': { kind: 'department', text: '営業部のみんな', count: 6 } }, files: {} } }),
-  linkMinutesBundle: async (_c, id, bundleId) => { say(`link ${id}=${bundleId}`); return { success: true } },
+  getViewers: async () => params.get('viewers') === 'fail' && viewerReads++ === 0 ? { success: false, offline: true, code: null, error: 'つながりません' } : ({ success: true, answer: { records: { 'deal-bsha0001': { kind: 'department', text: '営業部のみんな', count: 6 } }, files: {} } }),
+  linkMinutesBundle: async (_c, id, bundleId, opts) => {
+    // As main does: an answer to a question read earlier is sent only while none is linked.
+    if (params.get('taken') === '1' && opts?.onlyWhileUnlinked) return { success: false, error: MEETING_BUNDLE_NOT_CHOOSABLE_TEXT }
+    say(`link ${id}=${bundleId}`)
+    answered = true
+    return { success: true }
+  },
+  getMinutesNotices: async () => ({ available: false, notices: [] }),
   onMinutesChanged: changed.subscribe,
   onRecordsChanged: changed.subscribe,
 })
 ;(window as unknown as { __acbMeetings: unknown }).__acbMeetings = {
+  questionReads: () => questionReads,
   finish: (id: string) => move(id, { state: 'read' }),
   // Main's next answers to the card; `reread` says the meetings may have changed (the card reads again).
   cardAnswer: (kind: 'fail' | 'off' | 'throw' | null) => { cardAnswer = kind },
@@ -238,11 +256,16 @@ const arrivedNotices = (read: ReadonlySet<string>): NotificationItem[] => meetin
 }))
 
 function Preview() {
-  const { arrivals, reload } = useMeetingArrivals('co')
   useCommandHandler('record.open', ({ recordId }) => say(`open ${recordId}`))
   const [open, setOpen] = useState<string | null>(null)
+  // 「お知らせ」: shown is seen, kept in its place in this look (useInboxSlot's `shownOnScreen`).
+  const [looked, setLooked] = useState<ReadonlySet<string>>(new Set())
   const [read, setRead] = useState<ReadonlySet<string>>(new Set())
-  const rows = useMeetingInboxRows({ companyId: 'co', items: arrivals.available ? arrivals.items : [], aiTurns: null, decisionsOn: true, onView: m => setOpen(m.id), onChanged: reload })
+  const [, listRead] = useState(0)
+  // The list's 「どの案件の会議か」 item (`classifyTasks`), gone once answered.
+  const taskItems = ASK && !answered ? [{ id: meetings[0].id, type: 'meeting', title: meetings[0].title, turn: 'mine', needsBundle: true, ...(params.get('bundle') === 'suggest' ? { suggestedBundle: { id: 'deal-bsha0001', title: 'B社 研修導入' } } : {}) } as TaskListItem] : []
+  const slots = useMinutesSlots({ companyId: 'co', features: DEFAULT_FEATURES, taskItems, reloadTasks: () => listRead(n => n + 1), aiTurnItems: null, tasksShown: true, bundleWord: '案件', openRecord: setOpen, recordsOn: true, showMeetingTable: () => {} })
+  const rows = { rows: slots.inboxMeetings, markSeen: slots.inboxMeetingSeen, toast: slots.meetingToast, suggestion: slots.meetingSuggestion }
   const notices = arrivedNotices(read)
   const view = inboxView({ available: true, myTurn: { total: 0, items: [] }, notices: { available: true, unread: notices.filter(x => !x.read).length, items: notices } }, rows.rows, undefined, PREVIEW_NEWS_SINCE)
   const see = (ids: readonly string[]) => setRead(r => new Set([...r, ...ids]))
@@ -251,11 +274,12 @@ function Preview() {
       {/* The inbox's list as the bottom panel shows it (the meetings' rows since 2026-11-26), and the log. */}
       <aside style={{ width: 520 }} className="flex h-screen min-w-0 shrink-0 flex-col overflow-y-auto border-r" aria-label="受け箱">
         {(['new', 'seen'] as const).map(filter => (
-          <InboxList key={filter} sections={sectionsOf(view, filter, new Set())} totals={view.counts} filter={filter} meetingButtons={id => rows.rows.find(r => r.id === id)?.actions ?? []}
+          <InboxList key={filter} sections={sectionsOf(view, filter, looked)} totals={view.counts} filter={filter} meetingButtons={id => rows.rows.find(r => r.id === id)?.actions ?? []}
             onOpen={i => { see(i.unreadNoticeIds); if (i.meetingNews && i.meetingId) rows.markSeen(i.meetingId); if (i.meetingId) setOpen(i.meetingId) }}
             onSeen={i => { see(i.unreadNoticeIds); if (i.meetingNews && i.meetingId) rows.markSeen(i.meetingId) }}
             onButton={(i, b) => { see(i.unreadNoticeIds); b.run() }} onUndo={() => {}} undone={new Set()} onAllSeen={() => { see(view.newsNoticeIds); view.newsMeetingIds.forEach(rows.markSeen) }}
-            meetingNote={rows.suggestion} error={null} />
+            meetingQuestion={id => <MeetingQuestion key={id} companyId="co" meetingId={id} word="案件" onAnswered={title => slots.questionAnswered(id, title)} />}
+            {...(PLAIN ? { plain: true, freshKeys: looked, onShown: i => { see(i.unreadNoticeIds); if (i.meetingNews && i.meetingId) rows.markSeen(i.meetingId); setLooked(l => new Set(l).add(i.key)) } } : {})} meetingNote={rows.suggestion} error={null} />
         ))}
         <pre id="log" className="p-2 text-caption" />
         {rows.toast}
@@ -265,7 +289,7 @@ function Preview() {
           renderBundleField={f => renderRecordBundleField('co', f, MANUAL ? { type: 'project', name: 'プロジェクト', source: 'core' } : { type: 'deal', name: '案件', source: 'plugin' }, '営業部')}
           renderMeeting={(r, parts) => renderMeetingPanel('co', r.id, {
             parts, members: MANUAL ? [{ id: 'u-boss', name: '木下部長' }, { id: 'u-nakamura', name: '中村' }] : Object.entries(people).filter(([id]) => id !== ME).map(([id, name]) => ({ id, name })),
-            onConsult: m => say(`consult ${m.id}`), onChanged: reload,
+            onConsult: m => say(`consult ${m.id}`), onChanged: slots.changed,
           })} />}
         {!open && <button type="button" className="m-4 text-small text-link" onClick={() => setOpen('meeting-teirei01')}>定例ミーティングを開く</button>}
       </section>

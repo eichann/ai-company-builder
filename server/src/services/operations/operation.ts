@@ -81,7 +81,7 @@ export interface ReadTools {
   /** The plugin's roles the caller holds. */
   roles(): Outcome<{ roles: string[] }>
   /** The plugin's writes to the outside system on a record of the scope: where each went, when, and how it ended. */
-  history(recordId: string): Outcome<RecordHistoryAnswer>
+  history(recordId: string): Promise<Outcome<RecordHistoryAnswer>>
   /** A record of the scope's own 経緯, as the reader is shown it: the handed fields' and the state's changes, newest first. */
   trail(recordId: string): Outcome<RecordTrailAnswer>
   /** Which records of a handed type the caller reads changed after the cursor: ids and versions only, oldest change first. */

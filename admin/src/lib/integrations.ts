@@ -293,7 +293,7 @@ export function mappingToYaml(doc: YamlMap): string {
 /**
  * What an AI run with nobody there may write outside (the mapping's `unattended`, design 「確かめて1回押す」 §6):
  * `prepare` (the default: it prepares, a person's one press writes) or `auto-fields` (the automatic fields are written
- * by it too). Read as written; the server decides with the same section (shared/core/plugin-mapping.ts).
+ * by it too), or `listed` (only the fields the mapping lists; written as text). Read as written; the server decides with the same section (shared/core/plugin-mapping.ts).
  */
 export type UnattendedChoice = 'prepare' | 'auto-fields'
 export const UNATTENDED_LABELS: Record<UnattendedChoice, string> = {
@@ -301,9 +301,11 @@ export const UNATTENDED_LABELS: Record<UnattendedChoice, string> = {
   'auto-fields': '「自動で書き戻す」の欄は、人がいなくても書き戻す',
 }
 
-export function unattendedOf(text: string): UnattendedChoice {
+export function unattendedOf(text: string): UnattendedChoice | { listed: string[] } {
   const parsed = parseYamlLite(text)
-  return parsed.ok && isYamlMap(parsed.value) && parsed.value.unattended === 'auto_fields' ? 'auto-fields' : 'prepare'
+  const said = parsed.ok && isYamlMap(parsed.value) ? parsed.value.unattended : undefined
+  if (Array.isArray(said)) return { listed: said.map(String) }
+  return said === 'auto_fields' ? 'auto-fields' : 'prepare'
 }
 
 /** The mapping text with the unattended choice set (the default, `prepare`, is left unwritten). Comments are not kept. */

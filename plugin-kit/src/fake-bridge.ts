@@ -35,7 +35,7 @@ import {
 import type { Actor, ActPlan, Member, Outcome, Refusal, World } from './world'
 import { RUN_OPS, ledgerCause, parseRunOpArgs, type RunEvent, type RunOp } from './contract'
 import { DOCUMENT_MAX_BYTES, DOCUMENT_NOT_READ_TEXT, DOCUMENT_TEXT_KINDS, consultOpenWith, documentVersionWith, isPersonalPath, paragraphsWith, type DocumentAnswer, type Sha256Hex } from './contract'
-import { FULL_ACCESS_ROLES, OUTSIDE_FALLBACK, type ApprovalStatusLine, type ChangesAnswer, type LinkedHeading, type OutsideWriteAnswer, type RecordHistoryAnswer, type RecordHistoryEntry, type RecordTrailEntry } from './contract'
+import { OUTSIDE_FALLBACK, type ApprovalStatusLine, type ChangesAnswer, type LinkedHeading, type OutsideWriteAnswer, type RecordHistoryAnswer, type RecordHistoryEntry, type RecordTrailEntry } from './contract'
 import type { RunPlayer } from './run-player'
 import type { ConsultChannel } from './demo-consult'
 
@@ -393,7 +393,8 @@ const GATE: Record<PluginBridgeOp, Handler> = {
         note: entry && entry.changes.every(c => valueShown(c.field)) && fields.length === o.fields.length ? entry.note : null,
         from: [],
         targets: [{ place: 'outside', label: ctx.outsideLabel, result: 'done' }, { place: 'acb', result: 'done' }],
-        undoable: o.operation !== 'undo' && !o.undone && (o.actorId === ctx.member.userId || FULL_ACCESS_ROLES.has(ctx.member.role)),
+        // The undo's own rule (world.ts `undoableOf`), as the server's history asks plugin-operation-undo.ts `undoableOn`.
+        ...((g) => ({ undoable: g.undoable, undoableFields: g.fields.filter(f => fields.includes(f)) }))(ctx.world.undoableOf(o.id, { recordId: detail.record.id, call: { from: 'plugin', by: 'person' }, handed: isHanded })),
       }
     })
     const answer: RecordHistoryAnswer = { entries, sheets: [] }

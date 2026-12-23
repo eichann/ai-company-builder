@@ -2,6 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { MeetingArrivalView } from '../../../shared/minutes-app'
+import { meetingNewsOfTurn, type MeetingNewsRow } from '../../../shared/notifications-app'
 import { invitedText, meetingBanner, meetingRecordRows, meetingRecordsShown, meetingNewsOf, mergeMeetingRows, MEETING_CARD_LOAD_FAILED, MEETING_EXPIRES_SOON_MS, nextMeetingCardLoad, offeredSets, readingWords, type MeetingBanner, type MeetingCardLoad } from './model'
 
 const NOW = new Date(2026, 10, 4, 13, 0).getTime()
@@ -34,6 +35,13 @@ test('one meeting is one inbox row: an arrival also in the list\'s turns is merg
   assert.deepEqual(rows.map(x => [x.id, x.stage, x.actions.map(a => a.label)]), [
     ['m1', 'stopped', ['読まない', '自分で読み取る', 'もう一度']], ['m2', 'arrived', ['AI に読ませる']], ['m3', 'ask', ['はい']],
   ])
+})
+
+test('a read meeting whose 〇〇 is still asked keeps its own row and carries the question', () => {
+  const read: MeetingNewsRow = { id: 'm1', title: 'm1', stage: 'read', line: '読み終わりました：決めたこと1', meetingAt: null, expiresSoon: false, seen: true, actions: [] }
+  const turn = { ...meetingNewsOfTurn({ id: 'm1', title: 'm1', kind: 'bundle', text: '『A社』の会議ですか？', needsPerson: true, ai: null }), actions: [] }
+  const [row, ...rest] = mergeMeetingRows([read], [turn])
+  assert.deepEqual([rest.length, row.stage, row.line, row.asks], [0, 'read', '読み終わりました：決めたこと1', true])
 })
 
 test('「あと1日で読めなくなります」 only on a meeting still waiting to be read, from its second day (the server drops it after 3)', () => {

@@ -4,9 +4,9 @@ import { useMemo, useState } from 'react'
 import type { AiTurnItemsView } from '../../../../shared/ai-turns'
 import type { MeetingArrivalView, MinutesNotice } from '../../../../shared/minutes-app'
 import { meetingNewsOfTurn, meetingTurns, type MeetingNewsRow, type RowButton } from '../../../../shared/notifications-app'
-import { meetingBundleWords, type TaskListItem } from '../../../../shared/tasks'
+import type { TaskListItem } from '../../../../shared/tasks'
 import type { CompanyFeatures } from '../../../../../shared/core/features'
-import { declineMeetingBundle, skipMinutes } from '../api'
+import { skipMinutes } from '../api'
 import { meetingRecordRows, meetingRecordsShown, mergeMeetingRows } from '../model'
 import { MEETING_RECORDS_DESTINATION } from '../destinations'
 import { MeetingRecordsList } from '../components/MeetingRecordsList'
@@ -29,8 +29,6 @@ interface Args {
   tasksShown: boolean
   /** The department's kind's name (「案件」): the questions never say 「まとまり」. */
   bundleWord: string
-  /** はい on a suggested まとまり (the tasks feature's link). */
-  linkBundle: (companyId: string, meetingId: string, bundleId: string) => Promise<unknown>
   openRecord: (recordId: string) => void
   /** Records are on for the company (the task list's answer; true while it is not read yet). */
   recordsOn: boolean
@@ -43,7 +41,7 @@ interface Args {
   shown?: boolean
 }
 
-export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, aiTurnItems, tasksShown, bundleWord, linkBundle, openRecord, recordsOn, showMeetingTable, shown = true }: Args) {
+export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, aiTurnItems, tasksShown, bundleWord, openRecord, recordsOn, showMeetingTable, shown = true }: Args) {
   // Received minutes: main checks while Google may read the member's minutes; the
   // AI turn runner reads them, the task list shows them in 「AI の番」.
   const minutes = useMinutesNotices(companyId)
@@ -51,9 +49,9 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
   const meetings = useMeetingArrivals(companyId)
   const askedMeetings = useMemo(() => new Set(meetings.arrivals.items.filter(m => m.byYou && m.status === 'asked').map(m => m.recordId)), [meetings.arrivals])
   const aiTurnMinutes = useMemo(() => minutes.available ? minutes.notices : NO_NOTICES, [minutes.available, minutes.notices])
-  // 「どのまとまりの会議ですか？」 chosen from the title bar (where the department shows no task list) or the list.
-  const [choosingBundle, setChoosingBundle] = useState<{ id: string; title: string } | null>(null)
-  // Bumped when a まとまり is chosen there, so an open meeting card reads again.
+  // 「どのまとまりの会議ですか？」 answered on a row or on 「議事録を確認する」: what the row says since (meeting → the まとまり's name).
+  const [linkedTo, setLinkedTo] = useState<ReadonlyMap<string, string>>(new Map())
+  // Bumped then, so an open meeting card reads again.
   const [bundleRev, setBundleRev] = useState(0)
 
   // 「議事録が届きました」 only while 会議と議事録 is on (the server answers none while it is off, too).
@@ -70,17 +68,11 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
     skip: async (recordId: string) => { const r = await skipMinutes(companyId, recordId); return r && !r.success ? r.error : null },
   } : undefined
 
-  const meetingWords = meetingBundleWords(bundleWord)
-  // A department without the task list: its meetings (received minutes, a まとまり to choose) are inbox rows too.
-  const listMeetings = tasksShown || !companyId ? [] : meetingTurns(taskItems, aiTurnItems?.items ?? [], bundleWord)
+  // The question of a read meeting is on its inbox row, whatever the department shows; the received minutes are rows only
+  // where there is no task list for them.
+  const listMeetings = !companyId ? [] : meetingTurns(taskItems, aiTurnItems?.items ?? [], bundleWord).filter(m => !tasksShown || m.kind === 'bundle')
   const turnRows: MeetingNewsRow[] = !companyId ? [] : listMeetings.map(m => {
     const actions: RowButton[] = []
-    if (m.kind === 'bundle') {
-      const s = m.suggestedBundle
-      if (s) actions.push({ label: 'はい', run: () => void linkBundle(companyId, m.id, s.id).then(() => reloadTasks()) })
-      actions.push({ label: s ? 'ちがう／選ぶ' : meetingWords.choose, run: () => setChoosingBundle({ id: m.id, title: m.title }) })
-      actions.push({ label: meetingWords.none, run: () => void declineMeetingBundle(companyId, m.id).then(() => reloadTasks()) })
-    }
     if (m.kind === 'minutes' && m.ai?.state !== 'running' && minutes.available && taskItems.find(i => i.id === m.id)?.state === 'received') {
       actions.push({ label: '自分で読み取る', run: () => readMinutes(m.id) })
       actions.push({ label: '今は読まない', run: () => void skipMinutes(companyId, m.id).then(() => reloadTasks()) })
@@ -90,7 +82,8 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
     return { ...meetingNewsOfTurn(m), actions }
   })
   // One meeting is one row (owner: 「同じ会議が受け箱に2行出ない」): the arrival's row, a stop from the list winning its look.
-  const inboxMeetings = shown ? mergeMeetingRows(arrivalRows.rows, turnRows) : []
+  const inboxMeetings = (shown ? mergeMeetingRows(arrivalRows.rows, turnRows) : [])
+    .map(r => { const to = r.stage === 'read' && linkedTo.get(r.id); return to ? { ...r, line: `「${to}」につなぎました` } : r })
   // 「会議の記録」 (the destination frame's list column): the same arrivals, newest first.
   const recordRows = useMemo(() => meetingRecordRows(meetings.arrivals.items), [meetings.arrivals])
   const recordsShown = !!companyId && meetingRecordsShown({ recordsOn, meetingsOn: features.meetings, read: meetings.read, available: meetings.arrivals.available })
@@ -112,9 +105,12 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
     changed,
     /** A meeting's card is drawn again after a まとまり was chosen for it. */
     cardKey: (recordId: string) => recordId.startsWith('meeting-') || recordId.startsWith('minutes-') ? `${recordId}:${bundleRev}` : recordId,
-    choosingBundle,
-    bundleChosen: () => setBundleRev(n => n + 1),
-    closeBundleChooser: () => setChoosingBundle(null),
+    /** The question was answered away from the meeting's card (`title`: linked to it; null: 〇〇はない). */
+    questionAnswered: (meetingId: string, title: string | null) => {
+      if (title !== null) setLinkedTo(m => new Map(m).set(meetingId, title))
+      setBundleRev(n => n + 1)
+      reloadTasks()
+    },
     /**
      * 「会議の記録」: its declaration, whether it has a place — none while the member does not see 会議 (「使う記録」; the
      * frame only orders) — and its list (a row opens the meeting in a tab).

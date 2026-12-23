@@ -122,7 +122,7 @@ export function meetingNewsOf(item: MeetingArrivalView, banner: MeetingBanner | 
 
 /**
  * One row per meeting: the arrivals' rows first; a meeting also in the task list's turns (a department without the list)
- * keeps the arrival's look unless the list says this PC's AI stopped on it, and gains the list's buttons it lacks.
+ * keeps the arrival's look (with the question, when one waits) unless the list says this PC's AI stopped on it, and gains the list's buttons it lacks.
  */
 export function mergeMeetingRows<R extends MeetingNews & { actions: Array<{ label: string }> }>(arrivals: readonly R[], turns: readonly R[]): R[] {
   const out = new Map<string, R>(arrivals.map(r => [r.id, r]))
@@ -133,7 +133,7 @@ export function mergeMeetingRows<R extends MeetingNews & { actions: Array<{ labe
     // One way to set it aside: the arrival's ［読まない］ (with its 元に戻す) wins over the list's ［今は読まない］.
     const skips = a.actions.some(x => x.label === '読まない')
     const extra = t.actions.filter(x => !a.actions.some(y => y.label === x.label) && !(skips && x.label === '今は読まない'))
-    out.set(t.id, { ...base, actions: [...a.actions, ...extra] })
+    out.set(t.id, { ...base, ...(t.asks ? { asks: true as const } : {}), actions: [...a.actions, ...extra] })
   }
   return [...out.values()]
 }
