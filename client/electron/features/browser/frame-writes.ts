@@ -283,6 +283,17 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'trial' }, 'not-sent')
       return fail
     }
+    // The site's account (a Skill's `account_marker`): asked before the person is asked anything for this write (a question
+    // or a press that would be refused anyway is not asked for: owner 12-23, fewer presses), again after the read before it,
+    // and once more inside the permit's `ready` (it may change while a card waits). Another account or none readable: this
+    // write is refused and nothing more of the run is sent.
+    const otherAccount = async () => {
+      if (!deps.sameAccount || (await deps.sameAccount().catch(() => false))) return false
+      locked = true
+      keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
+      return true
+    }
+    if (await otherAccount()) return fail
     // The run's promise: the core's rule before any permit (the server asks the same with the check this write carries).
     const promise = deps.promise?.() ?? null
     let check: BrowserPermitCheck | undefined
@@ -334,15 +345,6 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // A write the person sends from ACB (`confirm: person`): the held write registered, the card shown and the person's
     // ［申請する］ taken by the server, before any permit; the permit then names that press with the fingerprint made again
     // from the write held now. A press the card's wait counts as a question (the send's own wait does not run meanwhile).
-    // The site's account is asked before the person is asked to press too (a press that would be refused anyway is not asked
-    // for: owner 12-23, fewer presses); and again right before the permit (it may change while the card waits).
-    const otherAccount = async () => {
-      if (!deps.sameAccount || (await deps.sameAccount().catch(() => false))) return false
-      locked = true
-      keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
-      return true
-    }
-    if (frame.confirm === 'person' && (await otherAccount())) return fail
     let pressRef: { seq: number; fingerprint: string } | undefined
     const pressPort = frame.confirm === 'person' ? (deps.press?.() ?? null) : null
     if (frame.confirm === 'person') {
@@ -382,6 +384,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       // The permit, after the write session is prepared (its seconds never eat into the permit's 5).
       ready: async () => {
         if (closed || locked || over || !deps.going()) return false
+        if (deps.sameAccount && !(await deps.sameAccount().catch(() => false))) { locked = true; return false }
         askedMono = monoMs()
         askedWall = now()
         // The press's fingerprint made again from the write held now (never the one the card was made from).
