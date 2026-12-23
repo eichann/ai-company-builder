@@ -105,9 +105,10 @@ export function wirePluginsLane(deps: PluginsLaneDeps) {
   deps.recordEngine.useRoles(pluginRoles.resolver)
   deps.approvals.useRoles(pluginRoles.resolver)
   // A plugin operation's `who` (C4 follow-up): `role:<name>` is held on the operation's record; a
-  // delegate stands in for an absent holder, as in the engine (plugin-roles.md "Absence").
-  deps.pluginOperations.useRoles((companyId, pluginId, recordId, role, userId) =>
-    [userId, ...deps.actsFor(companyId, userId)].some(u => pluginRoles.holdsForPlugin(companyId, pluginId, recordId, role, u)))
+  // delegate stands in for an absent holder, as in the engine (plugin-roles.md "Absence") — but never gives the holder's
+  // own OK of an `ok_by` rule (`direct`), as the engine's `writerOk` asks the holder alone.
+  deps.pluginOperations.useRoles((companyId, pluginId, recordId, role, userId, direct) =>
+    [userId, ...(direct === true ? [] : deps.actsFor(companyId, userId))].some(u => pluginRoles.holdsForPlugin(companyId, pluginId, recordId, role, u)))
   // C4 「業務×操作の関所」: a step's run uses only the connector roles its step declares
   // (its operations are gated in plugin-operation-checks.ts, through the plugins service).
   const pluginRunGate = createPluginRunGate({ companyData: deps.companyData, shelf: deps.pluginShelf, runStepOf, occurrenceStepOf: (companyId, runId) => pluginSteps.stepJobs.stepOfRunNow(companyId, runId), clock: deps.clock })

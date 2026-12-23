@@ -73,6 +73,8 @@ const READS: Record<string, () => Array<Record<string, unknown>>> = {
   'changes.since': () => [{ type: 'deal' }, { type: 'deal', cursor: changesStart }, { type: 'customer' }],
   // The member's own mails about a record (outbound-mail.test.ts has the rest): none here, and the same refusal for one they cannot read.
   'records.mails': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
+  // The outside page (plugin-pages.test.ts has the building of it): this sample brings nothing in, so none for any record.
+  'outside.page': () => [...shown.map(recordId => ({ recordId })), { recordId: hidden }],
   'records.count': () => [
     { type: 'deal' }, { type: 'deal', by: 'stage' }, { type: 'deal', by: 'assignee', state: ['open'] }, { type: 'deal', fields: { stage: 'proposal' } },
     { type: 'deal', by: 'confidence' }, { type: 'deal', fields: { purpose: 'x' } }, { type: 'customer' },
@@ -106,7 +108,7 @@ beforeAll(async () => {
   shelfDir = makeTempDir('acb-oh-shelf-')
   const dir = join(shelfDir, 'sample-flow@0.5.0')
   cpSync(join(FIXTURES, 'sample-flow'), dir, { recursive: true })
-  const yaml = readFileSync(join(dir, 'plugin.yaml'), 'utf8').replace('version: 0.2.0', 'version: 0.5.0').replace('\nupgrade:', `${HANDS}\nupgrade:`).replace('  bridge: 1\n', '  bridge: 4\n')
+  const yaml = readFileSync(join(dir, 'plugin.yaml'), 'utf8').replace('version: 0.2.0', 'version: 0.5.0').replace('\nupgrade:', `${HANDS}\nupgrade:`).replace('  bridge: 1\n', '  bridge: 4\n  app: 3\n')
   writeFileSync(join(dir, 'plugin.yaml'), yaml)
   const dealFile = join(dir, 'types', 'deal.md')
   writeFileSync(dealFile, readFileSync(dealFile, 'utf8').replace(/\nfinal: \[won, lost\]\n---/, `\nfinal: [won, lost]\n${ACTIONS}`))

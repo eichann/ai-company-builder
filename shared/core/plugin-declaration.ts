@@ -5,6 +5,7 @@
  * reads (contract, actors, the fixed endpoints, `available_to`). Parsing is in
  * `plugin-manifest.ts`; the overview and owner rules are in `plugins.ts`.
  */
+import type { PluginPages } from './plugin-pages'
 import type { WhoSubject } from './who-subjects'
 import { AI_RUN_FAILURE_CLASSES, type AiRunFailureClass } from './ai-runs'
 import { isMoneyField, type ActionVia, type NoteRule, type TypeDefinition } from './record-types'
@@ -69,8 +70,14 @@ export const PLUGIN_CONTRACT_V2 = 2
  * nothing runs these yet. `plugin-call-declaration.ts` holds its rules.
  */
 export const PLUGIN_CONTRACT_V3 = 3
+/**
+ * Contract 4: contract 3 plus a connector's `pages` (plugin-pages.ts: where an object is shown on the service's own
+ * web screen). A server before it does not use such a package at all, so a member is never sent to a page it did
+ * not check.
+ */
+export const PLUGIN_CONTRACT_V4 = 4
 /** The contracts this build understands. A declaration naming another is not used. */
-export const PLUGIN_CONTRACTS: readonly number[] = [PLUGIN_CONTRACT, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3]
+export const PLUGIN_CONTRACTS: readonly number[] = [PLUGIN_CONTRACT, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_CONTRACT_V4]
 
 export type PluginKind = 'official' | 'company'
 /**
@@ -724,6 +731,8 @@ export interface PluginManifest {
   polls?: Record<string, PluginPoll>
   /** Contract 3, a combined use only: the business plugin's kinds of work pinned to one outside subject. */
   works?: Record<string, PluginWork>
+  /** Contract 4: a connector's pages on the service's web screen, or the combined use's (its objects only). */
+  pages?: PluginPages
   /** A business plugin's recommended field policies (a connector has none). */
   fieldPolicyDefaults: Record<string, FieldPolicy>
   /** A business plugin: how it uses its connector; null = it works inside ACB only. */

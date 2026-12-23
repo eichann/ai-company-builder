@@ -7,7 +7,7 @@ import type { CalendarTodayResult } from '../../../shared/calendar'
 import type { TaskCardResult } from '../../../shared/task-card'
 import type { TagSuggestions } from '../../../shared/tag-suggest'
 import { privateBundleFolderNames } from './model'
-import type { ArchiveCursor, ArchivedTasksResult, BundleChoicesResult, BundleCreateInput, BundleKindsAnswer, RecordLinkInput, TaskActInput, TaskCreateInput, TaskListResult, TaskProposalsResult, TaskWriteResult } from '../../../shared/tasks'
+import type { ArchiveCursor, ArchivedTasksResult, BundleChoice, BundleChoicesResult, BundleCreateInput, BundleKindsAnswer, RecordLinkInput, TaskActInput, TaskCreateInput, TaskListResult, TaskProposalsResult, TaskWriteResult } from '../../../shared/tasks'
 
 /** Reading the member's own meetings today (no attendee address ever comes back). */
 export type CalendarReads = ElectronPort<'getCalendarToday'>
@@ -112,6 +112,8 @@ export type TaskFileWrites = ElectronPort<'linkFileToTask' | 'unlinkFileFromTask
 export type CompanyFileReads = ElectronPort<'gitListFiles'>
 /** 「どのまとまりの会議ですか？」: the まとまり to choose from, and linking the chosen one (nothing goes outside). */
 export type MeetingBundleReads = ElectronPort<'getBundleChoices'>
+/** 「どの〇〇の会議ですか？」 of one meeting: the likely ones the server finds. */
+export type LikelyBundleReads = ElectronPort<'getMeetingBundleQuestion'>
 /** What each department makes as its 束ねるもの and the names (案件, 番組, the company's 「プロジェクト」). */
 export type BundleKindReads = ElectronPort<'getBundleKinds'>
 export type MeetingBundleWrites = ElectronPort<'linkMinutesBundle' | 'declineMinutesBundle'>
@@ -201,6 +203,11 @@ export function getBundleKinds(companyId: string, reads: BundleKindReads = windo
 
 export function getBundleChoices(companyId: string, text?: string, reads: MeetingBundleReads = window.electronAPI): Promise<BundleChoicesResult> {
   return reads.getBundleChoices(companyId, text)
+}
+
+export async function getLikelyBundles(companyId: string, meetingId: string, reads: LikelyBundleReads = window.electronAPI): Promise<BundleChoice[]> {
+  const r = await reads.getMeetingBundleQuestion(companyId, meetingId)
+  return r?.success ? r.likely ?? [] : []
 }
 
 export function linkMeetingBundle(companyId: string, meetingId: string, bundleId: string, writes: MeetingBundleWrites = window.electronAPI) {

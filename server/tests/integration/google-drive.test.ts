@@ -278,6 +278,10 @@ describe('a copy of a picked file for a browser write (design 「ブラウザの
     const doc = await copy('m-sato', GOOGLE_SEED.pastProposalDoc)
     expect(doc.status, doc.text).toBe(200)
     expect(doc.body.data).toMatchObject({ name: '過去の提案書（株式会社テスト）.pdf', mimeType: 'application/pdf' })
+    // The name the pick list gave it (before the added extension) comes too, so the app hides it from the browser AI; a
+    // file whose pick name is its name sends none.
+    expect(doc.body.data.knownNames).toEqual(['過去の提案書（株式会社テスト）'])
+    expect(pdf.body.data.knownNames).toBeUndefined()
     expect(Buffer.from(doc.body.data.bytesBase64, 'base64').subarray(0, 5).toString()).toBe('%PDF-')
     // Asked of Google as a PDF export, never as the text export the AI reads.
     expect(google.requests.some(r => r.path.endsWith(`/files/${GOOGLE_SEED.pastProposalDoc}/export`) && new URLSearchParams(r.search).get('mimeType') === 'application/pdf')).toBe(true)

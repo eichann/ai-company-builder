@@ -116,6 +116,7 @@ const BRIDGE_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
   // Bridge 3: a 業務の関数 by name, on plain values (each value's kind is the server's to check against the declaration).
   'compute.run': { required: ['name'], checks: { name: isName, input: fieldValues } },
   // Bridge 4: a person's step as a run (shared/core/run-events.ts `RUN_OPS`).
+  'outside.page': { required: ['recordId'], checks: { recordId: isRecordId } },
   'runs.start': { required: ['recordId', 'step', 'requestId'], checks: { recordId: isRecordId, step: isName, requestId: v => typeof v === 'string' && REQUEST_ID_RE.test(v) } },
   'runs.list': { required: ['recordId'], checks: { recordId: isRecordId } },
   // Bridge 4: what a screen reads around a record.

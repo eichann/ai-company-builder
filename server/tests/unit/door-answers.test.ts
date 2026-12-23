@@ -56,7 +56,7 @@ const MAIL_VIEW = {
 
 function world() {
   const log: string[] = []
-  const state = { listed: true, member: true, shelved: true, stale: false, endGrantAfterCheck: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false }
+  const state = { listed: true, member: true, shelved: true, stale: false, endGrantAfterCheck: false, revokeOnWrite: false, demoteOnWrite: false, unshelveOnWrite: false, demoteOnPage: false, pageMoved: false, uiApp: 3 }
   const records = new Map<string, RecordSummary>([
     ['deal-000001', rec('deal-000001', 'deal', { stage: 'a', amount: 300, score: 2, owner: 'u-me', secret: 's1' })],
     ['deal-000002', rec('deal-000002', 'deal', { stage: 'b', amount: 500, score: 5, owner: 'u-other', secret: 's2' })],
@@ -73,6 +73,10 @@ function world() {
   const manifest = (version: string) => version === '1.0.0' ? current
     : version === '1.1.0' ? { ...current, ui: { bridge: 4 } }
       : version === '1.2.0' ? { ...current, ui: { bridge: 4 }, types: ['deal', 'task'], hands: undefined }
+        // 3.0.0: a bridge-4 screen of the app part `state.uiApp` says (outside.page needs OUTSIDE_PAGE_NEEDS_UI_APP).
+        : version === '3.0.0' ? { ...current, ui: { bridge: 4, app: state.uiApp } }
+        // 3.1.0: a bridge-1 screen that names app part 3 (only its bridge keeps outside.page from it).
+        : version === '3.1.0' ? { ...current, ui: { bridge: 1, app: 3 } }
         : { role: 'business', ui: { bridge: 1 }, types: ['deal'], roles: {}, uses: { operations: { 'svc_update': { via: ['plugin'] } } } }
   // Bridge 4 (records.mails): 2.0.0 has a step that drafts mail, 2.1.0 only one that does not.
   const manifestOf = (version: string) => version.startsWith('2.')
@@ -86,7 +90,8 @@ function world() {
   const deps: OperationsDoorDeps = {
     listed: async () => (state.listed ? [{ id: 'p', version: '1.0.0', fingerprint: 'f1', use: 'current' }, { id: 'p', version: '0.9.0', fingerprint: 'f0', use: 'pinned' },
       { id: 'p', version: '1.1.0', fingerprint: 'f11', use: 'pinned' }, { id: 'p', version: '1.2.0', fingerprint: 'f12', use: 'pinned' },
-      { id: 'p', version: '2.0.0', fingerprint: 'f2', use: 'pinned' }, { id: 'p', version: '2.1.0', fingerprint: 'f3', use: 'pinned' }] : []),
+      { id: 'p', version: '2.0.0', fingerprint: 'f2', use: 'pinned' }, { id: 'p', version: '2.1.0', fingerprint: 'f3', use: 'pinned' },
+      { id: 'p', version: '3.0.0', fingerprint: 'f30', use: 'pinned' }, { id: 'p', version: '3.1.0', fingerprint: 'f31', use: 'pinned' }] : []),
     // The grant can end right after a check of it (before the next await resolves): only a check with no await
     // between it and the read sees that.
     listedNow: () => { const now = state.listed; if (state.endGrantAfterCheck) queueMicrotask(() => { state.listed = false }); return now },
@@ -120,6 +125,12 @@ function world() {
         return { ok: true, value: { records: [...records.values()].filter(r => r.type === type), cursor: 7, more: afterSeq < 3 } }
       },
       typeOf: (_m, type) => (fresh('type'), type === 'deal' ? DEAL : type === 'task' ? TASK : type === 'memo' ? MEMO : null),
+    },
+    // The page of the deals the plugin brought in (the core's building of it is tested on the real one).
+    // Any record's: the door's own checks (its type, the reading, the screen's app part) are what refuse.
+    outsidePage: async (_c, _p, id) => {
+      if (state.demoteOnPage) state.member = false
+      return id === 'task-000001' ? null : { url: `https://app.example.com/deal/${id}`, still: () => !state.pageMoved }
     },
     names: (_m, ids) => (fresh('names'), Object.fromEntries(ids.filter(i => i.startsWith('u-')).map(i => [i, `name of ${i}`]))),
     holdsRole: (_c, _p, role) => (fresh('roles'), role === 'lead'),
@@ -245,6 +256,15 @@ const CALLS: Record<string, Call> = {
   'get a handed record': { via: 'bridge', op: 'records.get', args: { recordId: 'deal-000001' } },
   'get a record of another type': { via: 'bridge', op: 'records.get', args: { recordId: 'memo-000001' } },
   'get a missing record': { via: 'bridge', op: 'records.get', args: { recordId: 'deal-000009' } },
+  'outside page of a record': { via: 'bridge', version: '3.0.0', op: 'outside.page', args: { recordId: 'deal-000001' } },
+  'outside page of a record of another type': { via: 'bridge', version: '3.0.0', op: 'outside.page', args: { recordId: 'memo-000001' } },
+  'outside page of a record with none': { via: 'bridge', version: '3.0.0', op: 'outside.page', args: { recordId: 'task-000001' } },
+  'outside page of a record not read': { via: 'bridge', version: '3.0.0', op: 'outside.page', args: { recordId: 'deal-000009' } },
+  'outside page, the member removed meanwhile': { via: 'bridge', version: '3.0.0', op: 'outside.page', args: { recordId: 'deal-000001' }, before: s => { s.demoteOnPage = true } },
+  'outside page, the connection changed meanwhile': { via: 'bridge', version: '3.0.0', op: 'outside.page', args: { recordId: 'deal-000001' }, before: s => { s.pageMoved = true } },
+  // App 0.9.0 is part 2: it relays a server op unread and would hand the URL to the screen.
+  'outside page on a screen for an app that would hand it the URL': { via: 'bridge', version: '3.0.0', op: 'outside.page', args: { recordId: 'deal-000001' }, before: s => { s.uiApp = 2 } },
+  'outside page on a bridge-1 screen': { via: 'bridge', version: '3.1.0', op: 'outside.page', args: { recordId: 'deal-000001' } },
   'get on the old version': { via: 'bridge', version: '0.9.0', op: 'records.get', args: { recordId: 'deal-000001' } },
   'count by a handed field': { via: 'bridge', op: 'records.count', args: { type: 'deal', by: 'stage' } },
   'count by a field not handed': { via: 'bridge', op: 'records.count', args: { type: 'deal', by: 'secret' } },
