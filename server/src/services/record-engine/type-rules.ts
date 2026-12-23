@@ -179,7 +179,7 @@ export function okGiving(ctx: Pick<EngineContext, 'deps' | 'roles' | 'open'>) {
       if (!now || !opened) return false
       // The record gone or not read by them now: no.
       const row = opened.records.byIds([recordId])[0]
-      if (!row || row.removedAt !== null || !opened.reader.record(row)) return false
+      if (!row || !readsRecord(opened.records, opened.reader)(row.id)) return false
       if (row.personalOwner !== null || row.members !== null) return false
       return writerOk(ctx, now, { kind: 'human' }, null, { type: row.type, id: row.id, place: row.path ?? row.folder ?? '' })(by)
     },
