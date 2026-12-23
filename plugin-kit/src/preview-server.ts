@@ -4,6 +4,7 @@
  * fake bridge over the sample company. Only on 127.0.0.1. Every call is logged and shown beside the frame,
  * so a refused call is seen while the screen is written (and fails `acb-kit test-ui`).
  */
+import { createHash } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { bridgeHello, pluginFrameCsp, type BridgeFrameContext } from './contract'
 import { packageFunctions } from './compute-engine'
@@ -134,7 +135,7 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
   }) : undefined
   // ACB's consult as the screen meets it (what it shows, the consult AI's tool results): nothing is asked in the preview.
   const consult = createConsultChannel({ now: () => Date.now() })
-  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions), consult, outsideLabel: loaded.outsideLabel, ...(runs ? { runs } : {}) })
+  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions), consult, outsideLabel: loaded.outsideLabel, sha256: text => createHash('sha256').update(text, 'utf8').digest('hex'), ...(runs ? { runs } : {}) })
   const slots = slotsOf(loaded)
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   /** The sample's 「きょう」, before a screen's own scripts: a file under its folder, the only place its policy lets a script be. */

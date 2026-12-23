@@ -42,6 +42,11 @@ export interface Kit {
    * screen reads it: it is then in `records.history` as the AI's write (`by: 'ai'`), the way the app tells it.
    */
   aiWrote(recordId: string, operation: string, fields: Record<string, string | number | boolean | null>, as?: string): Promise<void>
+  /**
+   * A file a step's run made for a record on the person's PC (a `.personal/` md・txt・html path; default: the viewer's):
+   * `records.made_files` lists it and `documents.read` answers its paragraphs, as the app does. Again: the file changed.
+   */
+  madeFile(recordId: string, path: string, text: string, as?: string): void
 }
 
 export function pluginUnderTest(): { dir: string; data: string } {
@@ -85,6 +90,7 @@ export async function watch(page: Page, server: PreviewServer): Promise<Kit> {
       if (!data) throw new Error('印は { recordId, fields: [欄], mark: look / check / changed } です')
       server.consult.emit({ kind: 'consult_show', consultId: 'consult-kit-marks', shape: MARKS_SHAPE, data }, server.bridge.viewer)
     },
+    madeFile(recordId, path, text, as) { server.bridge.madeFile(recordId, path, text, as) },
     async aiWrote(recordId, operation, fields, as = server.bridge.viewer) {
       const { world } = server
       const member = world.memberOf(as)

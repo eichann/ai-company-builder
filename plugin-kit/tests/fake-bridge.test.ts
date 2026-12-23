@@ -3,6 +3,7 @@
  * reaches the frame in the app's shape, and every call is logged for the screen tests.
  */
 import { strict as assert } from 'node:assert'
+import { createHash } from 'node:crypto'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -195,4 +196,43 @@ test('records.history names a step\'s AI write as the AI\'s (by: ai), the way a 
   const [e] = (r.value.value as { entries: Array<{ by: string; changes: unknown[] }> }).entries
   assert.equal(e.by, 'ai')
   assert.deepEqual(e.changes, [{ field: 'next_step', before: '見積もりを送る', after: 'AI が書いた' }])
+})
+
+// What a step made on the person's PC (records.made_files + documents.read, 係 C3), as the app answers it.
+const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
+const MADE = '.personal/提案書/2027-01-12_たたき台.md'
+const DOC = '# 提案書\n\n先方の状況と課題\n\n\n進め方の日程\r\n\r\n先方の状況と課題\n'
+
+test('records.made_files lists only the viewer\'s own made files of a record they read; documents.read answers in the app\'s own split', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world, { sha256 })
+  b.madeFile('deal-000001', MADE, DOC)
+  b.madeFile('deal-000001', '.personal/提案書/森さんの.md', '森さんの', 'u-mori')
+  const listed = await b.call('records.made_files', { recordId: 'deal-000001' })
+  assert.ok(listed.ok)
+  assert.deepEqual(listed.value.value, { files: [{ path: MADE }] })
+  assert.equal((await b.call('records.made_files', { recordId: 'deal-zzzzzz' })).ok, false)
+  const read = await b.onFrameMessage({ id: 1, op: 'documents.read', args: { recordId: 'deal-000001', path: MADE } })
+  // The app's own answer for the same text (client/electron/features/plugins/documents.ts): ids, paragraphs and version.
+  const { paragraphsOf, documentVersion } = await import('../../client/electron/features/plugins/documents')
+  assert.deepEqual(read, { id: 1, ok: true, data: { path: MADE, version: documentVersion(DOC), paragraphs: paragraphsOf(DOC) } })
+  assert.equal((read as { data: { paragraphs: Array<{ id: string }> } }).data.paragraphs.length, 4)
+})
+
+test('documents.read refuses, in the app\'s one answer, a path not listed for the record, another person\'s file, and any read with no hash (the page\'s demo)', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world, { sha256 })
+  b.madeFile('deal-000001', '.personal/森さんの.md', '森さんの', 'u-mori')
+  const notRead = (id: number) => ({ id, ok: false, error: { code: 'NOT_AVAILABLE', message: 'この文書は、いまは読めません。' } })
+  assert.deepEqual(await b.onFrameMessage({ id: 1, op: 'documents.read', args: { recordId: 'deal-000001', path: '.personal/森さんの.md' } }), notRead(1))
+  b.madeFile('deal-000001', MADE, DOC)
+  assert.deepEqual(await b.onFrameMessage({ id: 2, op: 'documents.read', args: { recordId: 'deal-000002', path: MADE } }), notRead(2))
+  const demo = createFakeBridge(world)
+  demo.madeFile('deal-000001', MADE, DOC)
+  assert.deepEqual(await demo.onFrameMessage({ id: 3, op: 'documents.read', args: { recordId: 'deal-000001', path: MADE } }), notRead(3))
+  // A made file outside `.personal/`, or not a text kind, is the test's mistake.
+  assert.throws(() => b.madeFile('deal-000001', '営業部/提案書.md', 'x'), /\.personal/)
+  assert.throws(() => b.madeFile('deal-000001', '.personal/提案書.pdf', 'x'), /\.personal/)
 })

@@ -33,6 +33,7 @@ import {
 } from './contract'
 import type { Actor, ActPlan, Member, Outcome, Refusal, World } from './world'
 import { RUN_OPS, ledgerCause, parseRunOpArgs, type RunEvent, type RunOp } from './contract'
+import { DOCUMENT_MAX_BYTES, DOCUMENT_NOT_READ_TEXT, DOCUMENT_TEXT_KINDS, documentVersionWith, isPersonalPath, paragraphsWith, type DocumentAnswer, type Sha256Hex } from './contract'
 import { FULL_ACCESS_ROLES, OUTSIDE_FALLBACK, type ApprovalStatusLine, type ChangesAnswer, type LinkedHeading, type OutsideWriteAnswer, type RecordHistoryAnswer, type RecordHistoryEntry, type RecordTrailEntry } from './contract'
 import type { RunPlayer } from './run-player'
 import type { ConsultChannel } from './demo-consult'
@@ -64,6 +65,8 @@ interface GateContext {
   outsideLabel: string
   creates: ReadonlyMap<string, HandedCreate>
   runFunction: RunFunction | null
+  /** The files this member's run of the plugin's step made for a record (paths in their `.personal/`), oldest first. */
+  madeFiles: (userId: string, recordId: string) => string[]
 }
 /** Runs a 業務の関数's file on its values and rows (the kit's QuickJS in Node, the page's own script in the demo). */
 export type RunFunction = (c: PluginCompute, input: Record<string, unknown> | undefined, rows: ComputeRows) => Promise<ComputeRun>
@@ -138,6 +141,8 @@ async function confirmAt(ctx: GateContext, computed: unknown): Promise<Refusal |
 const TRAIL_SHOWN = 50
 /** The most writes `records.history` tells (records-tools.ts HISTORY_SHOWN). */
 const HISTORY_SHOWN = 50
+/** A made document of a kind the app reads as text. */
+const isDocumentKind = (path: string) => DOCUMENT_TEXT_KINDS.some(k => path.toLowerCase().endsWith(k))
 
 /** One `changes.since` answer's most (server: records-tools.ts `CHANGES_PAGE`). */
 const CHANGES_PAGE = 200
@@ -175,8 +180,11 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   // No step runs in the kit: a record the screen reads has nothing made yet (the server's answer then).
   'records.made_files': (ctx, a) => {
     if (Object.keys(a).some(k => k !== 'recordId')) return refused()
-    if (!recordOf(ctx, a.recordId)) return refused()
-    return { ok: true, value: { status: 200, value: { files: [] } } }
+    // A record the screen reads; the files the caller's own run of this plugin's step made for it (paths only:
+    // operations/records-made_files.ts — the content stays on the person's PC, read with `documents.read`).
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    return { ok: true, value: { status: 200, value: { files: ctx.madeFiles(ctx.member.userId, detail.record.id).map(path => ({ path })) } } }
   },
   'records.act': async (ctx, a) => {
     const { recordId, action, computed, ...body } = a
@@ -540,7 +548,7 @@ export function opListOf(op: string): OpList | null {
 /** The consult's ops (ACB's chat beside the screen): answered only with a consult channel attached. */
 const CONSULT_OPS: readonly string[] = ['screen.context', 'consult.events']
 
-export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer; consult?: ConsultChannel; runFunction?: RunFunction; outsideLabel?: string | null } = {}) {
+export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer; consult?: ConsultChannel; runFunction?: RunFunction; outsideLabel?: string | null; sha256?: Sha256Hex } = {}) {
   const manifest = world.manifest
   const handedToScreen = handedTypes(manifest, 'bridge')
   const pluginTypes = new Set(handedToScreen.keys())
@@ -554,6 +562,9 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
   const granted = manifest.role === 'business' && manifest.ui !== null && Number.isInteger(bridge) && bridge >= 1 && bridge <= PLUGIN_BRIDGE_VERSION
   const log: BridgeLogEntry[] = []
   let viewer = opts.viewer ?? world.data.viewer
+  /** What a step's run made on a person's PC: userId → recordId → path → text (`kit.madeFile`; the app reads the real file). */
+  const made = new Map<string, Map<string, Map<string, string>>>()
+  const madeFiles = (userId: string, recordId: string) => [...(made.get(userId)?.get(recordId)?.keys() ?? [])]
 
   /** One server op as the gate answers it (the shape server/src/services/operations/door.ts `bridge` returns). */
   async function call(name: string, given: Record<string, unknown>): Promise<Answer> {
@@ -569,7 +580,7 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     const member = world.memberOf(viewer)
     if (!member) return refused()
     const actor: Actor = { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }
-    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, outsideLabel: opts.outsideLabel ?? OUTSIDE_FALLBACK, creates, runFunction: opts.runFunction ?? null }, args)
+    return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, outsideLabel: opts.outsideLabel ?? OUTSIDE_FALLBACK, creates, runFunction: opts.runFunction ?? null, madeFiles }, args)
   }
 
   /**
@@ -700,11 +711,10 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
       return envelope.id === null ? null : { id: envelope.id, ok: false, error: { code: envelope.code, message: envelope.message } }
     }
     const c = envelope.call
-    // A document is read on the person's PC (`documents.read`): the preview has none, so it is refused.
-    if (c.to === 'documents') {
-      log.push({ at, op: c.op, ok: false, code: 'NOT_AVAILABLE' })
-      return { id: envelope.id, ok: false, error: { code: 'NOT_AVAILABLE', message: '下見では文書を読めません。アプリで確かめてください。' } }
-    }
+    // A document is read on the person's PC (`documents.read`, the app's features/plugins/documents.ts): only a path the
+    // door lists for the record now (`records.made_files`, compared exactly), answered in the app's own split. Every
+    // refusal is the one answer, as the app's. With no hash handed in (the page's demo), there is nothing to read.
+    if (c.to === 'documents') return { id: envelope.id, ...said(await readDocument(c.args), c.op) }
     if (c.to === 'app') {
       // screen.context and consult.events are the app's own now (#1473): kept for the consultation and answered from it
       // (with a channel); with no one to keep them, unknown — as the app's host says it.
@@ -716,8 +726,33 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runs?: R
     return { id: envelope.id, ...said(await serverCall(c.op, c.args), c.op) }
   }
 
+  async function readDocument(args: { recordId: string; path: string }): Promise<PluginBridgeAnswer> {
+    const notRead: PluginBridgeAnswer = { ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: DOCUMENT_NOT_READ_TEXT } }
+    if (!opts.sha256) return notRead
+    const listed = await call('records.made_files', { recordId: args.recordId })
+    const files = listed.ok ? (listed.value.value as { files: Array<{ path: string }> }).files : []
+    if (!files.some(f => f.path === args.path)) return notRead
+    const text = made.get(viewer)?.get(args.recordId)?.get(args.path)
+    if (text === undefined || new TextEncoder().encode(text).length > DOCUMENT_MAX_BYTES) return notRead
+    const answer: DocumentAnswer = { path: args.path, version: documentVersionWith(opts.sha256, text), paragraphs: paragraphsWith(opts.sha256, text) }
+    return { ok: true, data: answer }
+  }
+
   return {
     call, serverCall, onFrameMessage, log,
+    /**
+     * A file a step's run made for a record on `userId`'s PC (default: the viewer), as the app would find it: a text kind
+     * under `.personal/` (anything else is a test's mistake and throws). Listed by `records.made_files`, read by
+     * `documents.read`; written again, it is the file changed (a paragraph rewritten).
+     */
+    madeFile(recordId: string, path: string, text: string, userId: string = viewer) {
+      if (!isPersonalPath(path) || !isDocumentKind(path)) throw new Error(`作った物は .personal/ の下の文書（md・txt・html）にしてください: ${path}`)
+      const mine = made.get(userId) ?? new Map<string, Map<string, string>>()
+      const files = mine.get(recordId) ?? new Map<string, string>()
+      files.set(path, text)
+      mine.set(recordId, files)
+      made.set(userId, mine)
+    },
     /** Look through another person's eyes (the preview's 「この人で見る」). */
     viewAs(userId: string) { if (world.memberOf(userId)) viewer = userId },
     /** The OK the type rule names, pressed (ACB's approval card; the kit has none): the latest waiting one, or this one. */
