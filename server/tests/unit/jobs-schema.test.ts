@@ -231,6 +231,8 @@ const LATER_INDEXES = [
   'idx_outbound_sends_user_day',
   // One open update per outside object (services/plugins/plugin-operation-sending.ts).
   'idx_plugin_operations_open',
+  // One outside operation per approval (services/plugins/plugin-operation-approvals.ts).
+  'idx_plugin_operations_approval',
 ]
 /**
  * Columns later builds add to a table that was there before (each an idempotent `ALTER TABLE … ADD COLUMN`, so
@@ -261,7 +263,7 @@ const LATER_COLUMNS: Record<string, string[]> = {
   // inbox.md "A meeting time settled by her reply": who wrote each mail that came in.
   inbox_messages: ['from_digest TEXT'],
   // The outside object an update is still open on, one at a time (services/plugins/plugin-operation-sending.ts).
-  plugin_operations: ['open_on TEXT'],
+  plugin_operations: ['open_on TEXT', 'approval_id TEXT'],
 }
 
 const objects = (conn: Database.Database) => (conn.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name`).all() as Array<{ type: string; name: string; tbl_name: string; sql: string | null }>)

@@ -356,7 +356,7 @@ export function createOperationSending(
   async function sendNewRecord(
     member: Member, actor: OperationActor, plugin: ActivePlugin, operation: string, op: PluginOperation,
     input: { fields: Record<string, AcbValue>; properties: Record<string, string> }, precheck: Precheck,
-    how: { note: string; decision?: boolean; approvedBy: string | null; author?: () => OperationWrite['author'] }, expectedAccount?: string,
+    how: { note: string; decision?: boolean; approvedBy: string | null; author?: () => OperationWrite['author']; approvalId?: string | null }, expectedAccount?: string,
   ): Promise<Outcome<RunAnswer>> {
     // What is written grows by the correlation property below: the rules are asked again of all of it before sending.
     let sent: Record<string, string> = input.properties
@@ -373,7 +373,12 @@ export function createOperationSending(
     })
     sent = { ...input.properties, [op.correlationProperty as string]: row0.id }
     row0.written = JSON.stringify(sent)
-    companyData.forCompany(member.companyId).plugins.insertOperation(row0)
+    // An approval's create starts at most once (plugin-operation-approvals `startFor`): one started before is answered.
+    if (how.approvalId) {
+      const start = companyData.forCompany(member.companyId).plugins.startApprovedOperation({ ...row0, approvalId: how.approvalId }, false)
+      if (!start.started) return deps.answerFor(member, start.existing!, false)
+      row0.approvalId = how.approvalId
+    } else companyData.forCompany(member.companyId).plugins.insertOperation(row0)
     const settled = await sendCreate(member.companyId, plugin, row0, null, rulesNow(member.companyId, plugin, precheck, unmet), { note: how.note || undefined, decision: how.decision })
     const stopped = refusedByRules(settled, unmet)
     if (stopped) return stopped
