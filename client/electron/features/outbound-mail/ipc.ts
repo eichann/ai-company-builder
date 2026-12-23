@@ -177,7 +177,10 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       const read = () => request(companyId, messageId, 'GET', '')
       const now = await read()
       if (!now.success || !deps.madePdfs) return now
-      const draft = await deps.madePdfs.refresh(companyId, now.draft, { read, attach: input => request(companyId, messageId, 'POST', '/attachments', input) })
+      const draft = await deps.madePdfs.refresh(companyId, now.draft, {
+        read, attach: input => request(companyId, messageId, 'POST', '/attachments', input),
+        remove: (sha256, version) => this.removeAttachment(companyId, messageId, sha256, version),
+      })
       return { ...now, draft: marked(companyId, draft) }
     },
     recipients: (companyId: string, messageId: string) => request(companyId, messageId, 'GET', '/recipients', undefined, false),
@@ -206,7 +209,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       // Nothing is made here: the card reads the draft again (`get`), which makes the new PDF, and shows it before another press.
       // `asOfShown`: the files this very card says are as of their time (another card may not have said so).
       if (asOfShown !== undefined && asOfShown !== null && !isShownAttachments(asOfShown)) return BAD
-      if (attachmentsShown && await deps.madePdfs?.moved(companyId, attachmentsShown.filter(a => !asOfShown?.includes(a)))) return { success: false, offline: false, code: DOCUMENT_CHANGED, error: DOCUMENT_CHANGED_TEXT }
+      if (attachmentsShown && await deps.madePdfs?.moved(companyId, attachmentsShown, asOfShown ?? [])) return { success: false, offline: false, code: DOCUMENT_CHANGED, error: DOCUMENT_CHANGED_TEXT }
       return request(companyId, messageId, 'POST', '/send', {
         hash, ...(awaitReply ? { awaitReply: { until: awaitReply.until } } : {}), ...(attachmentsShown && attachmentsShown.length > 0 ? { attachmentsShown: [...attachmentsShown] } : {}),
         ...(resendReason ? { resendReason } : {}),

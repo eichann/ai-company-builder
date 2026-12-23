@@ -16,7 +16,7 @@ import { installElectronAPI } from './ui/fixtures/electron-api'
 useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュー株式会社', rootPath: '/preview', departments: [], createdAt: new Date() } })
 
 const GONE = new URLSearchParams(location.search).get('gone') === '1'
-const version = (n: number, made?: { at: string; asOf?: true }): OutboundMailView => ({
+const version = (n: number, made?: { at: string; remade?: true; asOf?: true }): OutboundMailView => ({
   id: 'outbound_message-0123456789abcdef', state: 'draft', version: n, hash: `sha256:${String(n).repeat(64)}`, channel: 'email', interactionId: null, from: 'sato@kensho-a.example', byMe: true,
   to: [{ ref: `r${'1'.repeat(24)}`, email: 'suzuki@a-corp.example', name: '鈴木 一郎', source: 'calendar', firstTime: false }], cc: [], subject: '提案書のご送付', body: '鈴木様\n\n提案書をお送りします。\n',
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null, lastChangedBy: 'ai', updatedAt: '2026-12-24T05:05:00Z',
@@ -35,7 +35,7 @@ installElectronAPI({
   },
   sendOutboundMail: async (_companyId, _messageId, hash, _awaitReply, _shown, _reason, _unfilled, asOfShown) => {
     if (now.version === 2 && !now.attachments![0].made!.asOf) {
-      now = GONE ? version(2, { at: at(14, 5), asOf: true }) : version(3, { at: at(15, 30) })
+      now = GONE ? version(2, { at: at(14, 5), asOf: true }) : version(3, { at: at(15, 30), remade: true })
       return { success: false, offline: false, code: DOCUMENT_CHANGED, error: DOCUMENT_CHANGED_TEXT }
     }
     if (now.attachments![0].made!.asOf && !asOfShown?.includes(now.attachments![0].sha256)) return { success: false, offline: false, code: DOCUMENT_CHANGED, error: DOCUMENT_CHANGED_TEXT }

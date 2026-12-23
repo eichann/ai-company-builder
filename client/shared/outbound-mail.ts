@@ -114,10 +114,11 @@ export const MAIL_WORDS = {
   /** A file from a folder only some members read; never the folder's name. */
   attachmentOrigin: { private: '限られた人だけが見られる資料です', unknown: '限られた資料かどうか確かめられませんでした' },
   /** A PDF this app made from a document, and when; `asOf`: the document changed or went since, and no new one could be made. */
-  attachmentMade: ({ at, asOf }: { at: string; asOf?: true }) => {
+  attachmentMade: ({ at, remade, asOf }: { at: string; remade?: true; asOf?: true }) => {
     const d = new Date(at)
     const when = `${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
-    return asOf ? `${when} に作った PDF です。もとの資料から作り直せなかったため、このときのままです。` : `資料から作った PDF（${when}）`
+    return asOf ? `${when} に作った PDF です。もとの資料から作り直せなかったため、このときのままです。`
+      : remade ? `資料が変わったので PDF を作り直しました（${when}）` : `資料から作った PDF（${when}）`
   },
   attachmentsChecking: '付いているファイルを確かめています。もとの資料が変わっていれば、PDF を作り直します。',
   alreadySentOpen: '開く',

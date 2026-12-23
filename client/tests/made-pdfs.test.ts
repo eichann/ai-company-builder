@@ -43,7 +43,7 @@ async function world() {
   const frames = createDocFrames({ paths: roots, notDownloaded: () => [], log: quiet })
   const w = {
     html, printed: 0, broken: 0, origin: undefined as AttachmentOrigin | undefined, clock: new Date(2026, 11, 24, 14, 5),
-    sends: [] as unknown[], attached: [] as MailAttachInput[], beforeAttach: () => {}, draft: null as unknown as OutboundMailView,
+    sends: [] as unknown[], attached: [] as MailAttachInput[], beforeAttach: () => {}, oldServer: false, removeFails: false, draft: null as unknown as OutboundMailView,
   }
   const shell = {
     // The page and its picture, as a real printing asks for them; the PDF holds what was served.
@@ -70,7 +70,14 @@ async function world() {
         const bytes = Buffer.from(input.contentBase64, 'base64')
         const file = { name: input.name, size: bytes.byteLength, sha256: sha(bytes), bytesDeleted: false, ...(input.origin ? { origin: input.origin } : {}) }
         const version = w.draft.version + 1
-        w.draft = { ...w.draft, version, hash: hashOf(version), attachments: w.draft.attachments!.map(a => (a.sha256 === input.replaces ? file : a)) }
+        w.draft = { ...w.draft, version, hash: hashOf(version), attachments: w.oldServer ? [...w.draft.attachments!, file] : w.draft.attachments!.map(a => (a.sha256 === input.replaces ? file : a)) }
+      }
+      if (init.method === 'DELETE') {
+        const [, sha256, expected] = /attachments\/([0-9a-f]{64})\?expectedVersion=(\d+)$/.exec(url)!
+        if (w.removeFails) return answer(500, {})
+        if (Number(expected) !== w.draft.version) return answer(409, { error: 'x', code: 'VERSION_CONFLICT' })
+        const version = w.draft.version + 1
+        w.draft = { ...w.draft, version, hash: hashOf(version), attachments: w.draft.attachments!.filter(a => a.sha256 !== sha256) }
       }
       return answer(200, { data: { draft: w.draft } })
     }) as unknown as typeof globalThis.fetch
@@ -115,7 +122,7 @@ test('a document changed since — its text or a picture of its page — is made
     const draft = await open()
     assert.match(text(draft), /12万円/)
     assert.deepEqual(draft.attachments!.map(a => a.name), ['提案書.pdf', '別紙.pdf'])
-    assert.deepEqual(draft.attachments![0].made, { at: w.clock.toISOString() })
+    assert.deepEqual(draft.attachments![0].made, { at: w.clock.toISOString(), remade: true })
     assert.deepEqual(Object.keys(w.attached[0]).sort(), ['contentBase64', 'expectedVersion', 'name', 'replaces'])
     assert.equal(w.attached[0].replaces, first.sha256)
     fs.writeFileSync(path.join(path.dirname(w.html), 'logo.png'), 'logo-2')
@@ -203,5 +210,32 @@ test('a colleague\'s mail, and one no longer a draft, are never remade', async (
     w.draft = { ...w.draft, byMe: true, state: 'sent' }
     await open()
     assert.equal(w.printed, 0)
+  } finally { done() }
+})
+
+test('a server that does not know `replaces` and only adds: the old PDF is taken off, and nothing is sent while both are there', async () => {
+  const { w, open, send, text, first, restart, done } = await world()
+  try {
+    w.oldServer = true
+    w.removeFails = true
+    fs.writeFileSync(w.html, '<p>12万円</p>')
+    const both = await open()
+    assert.equal(both.attachments!.length, 3)
+    assert.equal((await send(both)).success, false)
+    // Not even when the document is gone, the app started again, and the card says each PDF is as of its time.
+    fs.rmSync(w.html)
+    restart()
+    const gone = await open()
+    assert.equal((await send({ ...gone, attachments: gone.attachments!.map(a => ({ ...a, made: { at: 't', asOf: true as const } })) })).success, false)
+    assert.deepEqual(w.sends, [])
+
+    fs.writeFileSync(w.html, '<p>12万円</p>')
+    w.removeFails = false
+    const now = await open()
+    assert.equal(now.attachments!.some(a => a.sha256 === first.sha256), false)
+    assert.deepEqual(now.attachments!.map(a => a.name), ['別紙.pdf', '提案書.pdf'])
+    assert.match(text({ ...now, attachments: [...now.attachments!].reverse() }), /12万円/)
+    assert.equal(w.printed, 1)
+    assert.equal((await send(now)).success, true)
   } finally { done() }
 })

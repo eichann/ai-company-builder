@@ -26,7 +26,7 @@ test('the PDF is made again as the card opens, and once more when the document c
 
   await send(card)
   await expect(card).toContainText('まだ送っていません')
-  await expect(card).toContainText('資料から作った PDF（12月24日 15:30）')
+  await expect(card).toContainText('資料が変わったので PDF を作り直しました（12月24日 15:30）')
   await expect(page.getByLabel('送った版')).toHaveCount(0)
 
   await send(card)

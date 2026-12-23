@@ -144,10 +144,10 @@ export interface MailAttachmentView {
   /** The file came from a folder only some members read (`private`), or the app could not tell (`unknown`). Never a name. */
   origin?: AttachmentOrigin
   /**
-   * Said by the app on the computer that made this PDF from a document, never by the server: when it was made, and
-   * `asOf` when the document has changed or gone since and a new PDF could not be made (it is as of that time).
+   * Said by the app on the computer that made this PDF from a document, never by the server: when it was made,
+   * `remade` when it was made again because the document changed, and `asOf` when the document has changed or gone since and a new PDF could not be made (it is as of that time).
    */
-  made?: { at: string; asOf?: true }
+  made?: { at: string; remade?: true; asOf?: true }
 }
 
 export interface MailRecipientsView {
