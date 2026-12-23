@@ -395,11 +395,20 @@ test('a site\'s next thing: this app\'s own words for what the server named; ［
       next = { condition: c, who: 'admin', words: 'x' }
       assert.deepEqual(await device.readiness(CO, 'forms.example.test'), { kind: 'quiet' }, c)
     }
+    // The consultation's 「やって見せてください」 reads the answer as the server gave it: this PC's own part too, with who.
+    next = { condition: 'pc-not-registered', who: 'you', words: 'この PC を登録してください。' }
+    assert.deepEqual(await device.readinessAnswer(CO, 'forms.example.test'), { ready: false, next, checkedAt: 'x' })
+    next = { condition: 'pc-not-registered', who: 'someone', words: 'x' }
+    assert.equal(await device.readinessAnswer(CO, 'forms.example.test'), null, 'an unknown who is no answer')
+    next = { condition: 'pc-not-registered', who: 'you', words: 'x'.repeat(301) }
+    assert.equal(await device.readinessAnswer(CO, 'forms.example.test'), null, 'an over-long sentence is no answer')
     next = null
     assert.deepEqual(await device.readiness(CO, 'forms.example.test'), { kind: 'ready' })
+    assert.deepEqual(await device.readinessAnswer(CO, 'forms.example.test'), { ready: true, checkedAt: 'x' })
     // A name that is not a site's is never put in an address.
     const before = server.seen.length
     assert.deepEqual(await device.readiness(CO, 'a/b?c'), { kind: 'quiet' })
+    assert.equal(await device.readinessAnswer(CO, 'a/b?c'), null)
     assert.equal((await device.askAdmins(CO, 'a/b')).ok, false)
     assert.equal(server.seen.length, before)
     assert.deepEqual(await device.askAdmins(CO, 'forms.example.test'), { ok: true, message: '管理者にお願いしました。' })

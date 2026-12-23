@@ -357,7 +357,7 @@ export function browserInspectForTurn(
       site: input.site, task: input.task, skill: input.skill, said: input.said, values: input.values, items: input.items, decision: input.decision, trial: input.trial, onCard: turn.onCard,
     }), browses.domains(turn.companyId))
     // The member's own Skill draft from their own recordings: beside the write task it is made for.
-    if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId, { conversationId: turn.conversationId, ...(turn.onAppCard ? { onAppCard: turn.onAppCard } : {}) })
+    if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId, { conversationId: turn.conversationId, signal: turn.signal, ...(turn.onAppCard ? { onAppCard: turn.onAppCard } : {}) })
   }
   if (!writes || !writes.writeAvailable()) return tools
   return {

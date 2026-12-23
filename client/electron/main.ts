@@ -195,10 +195,11 @@ import { developerAssetHostsOn } from '../shared/browser-operation'
 import { createFreshBeforeTurn, createRegisteredPcSwitch } from './features/browser/ai-switch'
 import { createBrowserDevice, createBrowserDeviceKey } from './features/browser/device'
 import { registerBrowserDeviceIpc } from './features/browser/device-ipc'
-import { createBrowserRecordings, createBrowserRecordingsHttp } from './features/browser/recording'
+import { createBrowserRecordings, createBrowserRecordingsHttp, type BrowserRecordingSettled } from './features/browser/recording'
 import { createBrowserSkillDraftsHttp } from './features/browser/skill-drafts'
 import { registerBrowserRecordingIpc } from './features/browser/recording-ipc'
 import { createCompanySkill, registerCompanySkillIpc } from './features/browser/show/company-skill'
+import { createShowExample, registerShowExampleIpc } from './features/browser/show/example'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
 import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
@@ -1241,12 +1242,15 @@ const browserAiSwitch = createRegisteredPcSwitch({ registered: () => browserDevi
 // 「記録する」 (agent-browser.md "Recording"): the member records the work once in the site's window and sends it to the
 // company. In main's memory only; it needs this PC allowed (the switch above) and the site in the policy; this PC's key
 // goes only on the send.
+// Where a recording's end goes: the consultation's waiting 「やって見せてください」, bound once it is built (just below).
+let recordingSettled: (companyId: string, outcome: BrowserRecordingSettled) => void = () => {}
 const browserRecordings = createBrowserRecordings({
   windows: browser,
   userId: session.userId,
   mayRecord: browserAiSwitch,
   api: createBrowserRecordingsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
   changed: companyId => appWindow.send('browser:changed', { companyId }),
+  settled: (companyId, outcome) => recordingSettled(companyId, outcome),
 })
 registerBrowserRecordingIpc(ipc, { recordings: browserRecordings, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 // 「手順ができました」 → ［会社で使えるようにする］ (features/browser/show): the AI draws the card, the person presses it from any
@@ -1256,7 +1260,16 @@ const companySkill = createCompanySkill({
   baseUrl: getServerApiUrl, cookies: session.cookies, draft: (companyId, draftId) => browserSkillDraftsHttp.get(companyId, draftId),
   newId: () => randomUUID(), now: () => new Date().toISOString(),
 })
-registerCompanySkillIpc(ipc, { companySkill, showsCompany: (event, companyId) => chatWindows.showsConsultation(event, companyId, null) })
+registerCompanySkillIpc(ipc, { companySkill, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) })
+// 「やって見せてください」 (features/browser/show): the AI draws the card and waits; the person shows the work in the site's
+// window and sends it from the card; the recording is the one Settings shows (one per member and company).
+const showExample = createShowExample({
+  readiness: (companyId, host) => browserDevice.readinessAnswer(companyId, host),
+  sites: companyId => browser.sites(companyId).sites.map(s => s.host), recordings: browserRecordings,
+  newId: () => randomUUID(), now: () => new Date().toISOString(),
+})
+recordingSettled = (companyId, outcome) => showExample.settled(companyId, outcome)
+registerShowExampleIpc(ipc, { showExample, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) })
 const browserPlans = wireBrowserPlans(ipc, {
   aiSwitch: browserAiSwitch,
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
@@ -1691,7 +1704,7 @@ app.whenReady().then(async () => {
       browserWorks: { available: browserWorks.available, work: input => browserWorks.work(input) },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):
       // the session only, beside `browser_work`.
-      browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input) },
+      browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input), askExample: input => showExample.offer(input) },
       browserWrites,
       agentStop: agentControl.stop,
       // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).

@@ -62,7 +62,7 @@ const W = BROWSER_RECORDING_MAIN_WORDS
 
 /** The server's answer to a send. */
 export type BrowserRecordingSendAnswer =
-  | { kind: 'ok'; draft: { made: boolean; note: string | null } | null }
+  | { kind: 'ok'; draft: { made: boolean; note: string | null; draftId: string | null } | null }
   | { kind: 'refused'; message: string | null }
   | { kind: 'no-answer' }
 
@@ -97,7 +97,8 @@ export function createBrowserRecordingsHttp(deps: BrowserRecordingsHttpDeps) {
           const data = json?.data as Record<string, unknown> | undefined
           if (!data || !('draftId' in data)) return { kind: 'ok', draft: null }
           const note = typeof data.draftNote === 'string' && data.draftNote.length <= 200 ? data.draftNote : null
-          return { kind: 'ok', draft: { made: typeof data.draftId === 'string', note } }
+          const draftId = typeof data.draftId === 'string' && /^bd_[0-9a-f]{32}$/.test(data.draftId) ? data.draftId : null
+          return { kind: 'ok', draft: { made: draftId !== null, note, draftId } }
         }
         // The server's sentence is plain Japanese for the member; anything else is not shown.
         if (res.status >= 400 && res.status < 500) return { kind: 'refused', message: typeof json?.error === 'string' && json.error.length <= 200 ? json.error : null }
@@ -125,7 +126,15 @@ export interface BrowserRecordingsDeps {
   now?: () => number
   /** The member's recording in this company changed by itself (the window closed): the screen asks again. */
   changed: (companyId: string) => void
+  /**
+   * A recording ended, once: sent (with the member's own draft the server made from it, or null), or dropped without
+   * sending (discarded, the window closed, signed out). The consultation's 「やって見せてください」 waits on it
+   * (features/browser/show/example.ts).
+   */
+  settled?: (companyId: string, outcome: BrowserRecordingSettled) => void
 }
+
+export type BrowserRecordingSettled = { kind: 'sent'; draftId: string | null } | { kind: 'dropped' }
 
 interface Session {
   userId: string
@@ -137,6 +146,8 @@ interface Session {
   content: BrowserRecordingContent | null
   message: string | null
   sending: boolean
+  /** Ended while its send was in flight: settled with what the server answered, once the send returns. */
+  settleAfterSend?: boolean
 }
 
 /** HMAC-SHA256 under 32 random bytes made now: only this recording's symbols come from it. */
@@ -156,8 +167,13 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
     const user = deps.userId()
     return user ? sessions.get(keyOf(user, companyId)) ?? null : null
   }
-  const discard = (s: Session, note: string | null) => {
-    if (sessions.get(keyOf(s.userId, s.companyId)) === s) sessions.delete(keyOf(s.userId, s.companyId))
+  const discard = (s: Session, note: string | null, outcome: BrowserRecordingSettled = { kind: 'dropped' }) => {
+    if (sessions.get(keyOf(s.userId, s.companyId)) === s) {
+      sessions.delete(keyOf(s.userId, s.companyId))
+      // Mid-send the server may already have taken it: the send's return says which (never 「捨てた」 for a sent one).
+      if (s.sending) s.settleAfterSend = true
+      else deps.settled?.(s.companyId, outcome)
+    }
     if (note) notes.set(keyOf(s.userId, s.companyId), note)
     void s.surface?.stop().catch(() => {})
   }
@@ -265,10 +281,17 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       s.sending = true
       s.message = null
       let result: BrowserRecordingSendAnswer
-      try { result = await deps.api.send(companyId, { domain: s.host, content: s.content }) } finally { s.sending = false }
-      if (current(companyId) !== s) return answer(companyId)
+      try { result = await deps.api.send(companyId, { domain: s.host, content: s.content }) } catch { result = { kind: 'no-answer' } } finally { s.sending = false }
+      if (current(companyId) !== s) {
+        if (s.settleAfterSend) {
+          s.settleAfterSend = false
+          deps.settled?.(s.companyId, result.kind === 'ok' ? { kind: 'sent', draftId: result.draft?.draftId ?? null } : { kind: 'dropped' })
+        }
+        return answer(companyId)
+      }
       if (result.kind === 'ok') {
-        discard(s, !result.draft ? W.sent : result.draft.made ? W.sentWithDraft : result.draft.note ? W.sentWithoutDraft(result.draft.note) : W.sent)
+        discard(s, !result.draft ? W.sent : result.draft.made ? W.sentWithDraft : result.draft.note ? W.sentWithoutDraft(result.draft.note) : W.sent,
+          { kind: 'sent', draftId: result.draft?.draftId ?? null })
         return answer(companyId)
       }
       s.message = result.kind === 'refused' && result.message ? W.refused(result.message) : W.sendFailed
