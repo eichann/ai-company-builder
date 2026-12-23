@@ -26,7 +26,12 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
     setBusy(true)
     try {
       const r = await showExample(card.companyId, card.conversationId, call, port)
-      if (r.ok) { setView(r.view); setMessage(null); after?.(r) } else setMessage(r.message)
+      if (r.ok) { setView(r.view); setMessage(null); after?.(r) } else {
+        setMessage(r.message)
+        // What main holds now (the recording may have ended elsewhere): the card follows it.
+        const now = await showExample(card.companyId, card.conversationId, { kind: 'get' }, port).catch(() => null)
+        if (now?.ok) setView(now.view)
+      }
     } catch {
       setMessage(W.failed)
     } finally {

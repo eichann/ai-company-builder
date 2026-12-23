@@ -108,6 +108,21 @@ test('dropped (the window closed), or not yet after the wait: the AI is told so;
   void again
 })
 
+test('a second ask while the first reads what is missing is busy; a send of a recording no longer there never says sent', async () => {
+  const w = world()
+  const first = w.ask()
+  assert.equal(await w.ask(), AI.busy)
+  await tick()
+  assert.equal(w.cards.length, 1)
+  await w.show.press(CO, { kind: 'decline' })
+  assert.equal(await first, AI.dropped)
+  // A card left in review after its recording was thrown away in Settings.
+  await w.show.press(CO, { kind: 'start', host: HOST }); w.typed()
+  await w.show.press(CO, { kind: 'stop' })
+  await w.recordings.discard(CO)
+  assert.deepEqual(await w.show.press(CO, { kind: 'send' }), { ok: false, message: W.gone })
+})
+
 test('only one of the member\'s own sites gets a card', async () => {
   const w = world()
   assert.equal(await w.ask('other.example.test'), AI.notASite('other.example.test'))
