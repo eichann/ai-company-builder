@@ -544,6 +544,7 @@ export const MAIL_ACTION_TOOLS: RecordToolSpec[] = [
       basis: mailBasis,
     }).strict(),
     description: 'メールの下書きを作る（送らない）。来た連絡への返事は interactionId を渡す：メールなら同じスレッドへの返信（宛先は mail_recipients のスレッドの相手から）、Slack ならそのスレッドへの返事（本文だけ）。相談の中にカードとして出て、送るのはメンバー本人が画面で「確かめて送る」を押したときだけ。AI は送れないので、「送りました」とは決して言わない。' +
+      '分からないこと・決まっていないことは、本文に（要確認：〇〇）の形で残す（ほかの書き方にしない。送る前にメンバーが入れる欄になる）。' +
       '新しく送るメールが相手の返事を必要とするなら expectsReply: true（メンバーが送るときに「返事を待つ」を選べ、返事が来なければ催促を用意する流れになる）。\n' +
       'Create a mail draft (NOT sent). To answer an incoming message pass interactionId: a mail replies in its thread (recipients from mail_recipients\' thread), a Slack message gets a reply in its thread (body only). It appears as a card; only the member sends it from the card. Never say it was sent. ' +
       'For a new mail that needs their answer set expectsReply: true (the member may then choose 「返事を待つ」 when sending; silence leads to a follow-up draft). ' +

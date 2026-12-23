@@ -1359,6 +1359,119 @@ exports[`口の答えは、口の作りを変えても同じ（入口ごとの�
 }
 `;
 
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > outside page of a record 1`] = `
+{
+  "answer": {
+    "ok": true,
+    "value": {
+      "status": 200,
+      "value": {
+        "url": "https://app.example.com/deal/deal-000001",
+      },
+    },
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > outside page of a record not read 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > outside page of a record of another type 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > outside page of a record with none 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > outside page on a bridge-1 screen 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > outside page on a screen for an app that would hand it the URL 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > outside page, the connection changed meanwhile 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
+exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > outside page, the member removed meanwhile 1`] = `
+{
+  "answer": {
+    "body": {
+      "code": "PLUGIN_BRIDGE_REFUSED",
+      "error": "この画面からはできない操作です",
+    },
+    "kind": "forbidden",
+    "ok": false,
+  },
+  "wrote": [],
+}
+`;
+
 exports[`口の答えは、口の作りを変えても同じ（入口ごとの答えの写し） > phone: a record 1`] = `
 {
   "answer": {

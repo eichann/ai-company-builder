@@ -119,6 +119,11 @@ export interface NotificationServiceDeps {
    * built from the stored names and counts while the member is an owner / admin, else null (not shown). Absent → never shown.
    */
   browserShapeNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
+  /**
+   * 「ブラウザ操作」: the member's registered PC was made usable (`browser_pc_ready`, services/browser-devices.ts
+   * `readyNoticeText`): its words for the member now, or null (not shown). Absent → never shown.
+   */
+  browserPcReadyNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** 「OK を省く」 (`ok_waiver`, services/ok-waivers.ts `noticeText`): its words for the member now, or null (not shown). Absent → never shown. */
   okWaiverNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** The member's role in the company, or null (a notice goes only to someone who reads the record). */
@@ -1112,6 +1117,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       // Its return, to the proposer: `job_proposal_returned:<proposal id>`.
       const returnedNotice = (r: NotificationRow) => deps.jobProposalReturnedOf?.(member, (r.dedupeKey ?? '').split(':')[1] ?? '') ?? null
       const shapeNotice = (r: NotificationRow) => deps.browserShapeNoticeOf?.(member, r.dedupeKey) ?? null
+      const pcReadyNotice = (r: NotificationRow) => deps.browserPcReadyNoticeOf?.(member, r.dedupeKey) ?? null
       // 「OK を省く」: asked once per row (the filter and the words read the same answer).
       const waiverTexts = new Map<string, string | null>()
       const waiverNotice = (r: NotificationRow) => {
@@ -1158,6 +1164,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'job_proposal') return r.recordId === '' && proposalNotice(r) !== null
         if (r.kind === 'job_proposal_returned') return r.recordId === '' && returnedNotice(r) !== null
         if (r.kind === 'browser_shape_changed') return r.recordId === '' && shapeNotice(r) !== null
+        if (r.kind === 'browser_pc_ready') return r.recordId === '' && pcReadyNotice(r) !== null
         if (r.kind === 'ok_waiver') return r.recordId === '' && waiverNotice(r) !== null
         // After a restore (deployment.md): only while the member is an owner / admin (they alone can resume).
         if (r.kind === 'company_restored') return r.recordId === '' && hasFullAccess(member.role)
@@ -1254,6 +1261,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         }
         if (r.kind === 'browser_shape_changed') {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: shapeNotice(r) as string, createdAt: r.createdAt, read }
+        }
+        if (r.kind === 'browser_pc_ready') {
+          return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: pcReadyNotice(r) as string, createdAt: r.createdAt, read }
         }
         if (r.kind === 'job_proposal_returned') {
           const p = returnedNotice(r) as { name: string; reason: string }
