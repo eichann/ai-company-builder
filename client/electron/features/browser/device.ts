@@ -18,6 +18,7 @@ import path from 'node:path'
 import { BROWSER_DEVICE_HEADER, BROWSER_DEVICE_STATES, normalizeBrowserDeviceLabel, parseBrowserDeviceKey, BROWSER_DEVICE_WORDS, type BrowserDeviceState } from '../../../../shared/core/browser-device'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { BROWSER_PC_WORDS, type BrowserAskResult, type BrowserPcResult, type BrowserPcView, type BrowserSiteReadinessView } from '../../../shared/browser-device'
+import type { BrowserReadinessView } from '../../../../shared/types/browser-readiness'
 import { BROWSER_READINESS_CONDITIONS, BROWSER_READINESS_WORDS, type BrowserReadinessCondition } from '../../../../shared/core/browser-readiness'
 import type { SecretBox } from '../../services/api-key-store'
 import type { SafeLog } from '../../app-log'
@@ -156,6 +157,11 @@ export interface BrowserDevice {
   withdraw(companyId: string): Promise<BrowserPcResult>
   /** One site's 準備の1枚 for AI writes from this PC (`GET /browser-readiness?host=`), as Settings shows it. */
   readiness(companyId: string, host: string): Promise<BrowserSiteReadinessView>
+  /**
+   * The same read as the server answered it, every condition with who does it (this PC's own included), for the
+   * consultation's 「やって見せてください」 (features/browser/show/example.ts); null = no answer.
+   */
+  readinessAnswer(companyId: string, host: string): Promise<BrowserReadinessView | null>
   /** ［管理者に頼む］ for that site (`POST /browser-readiness/ask`): the server decides what is asked and of whom. */
   askAdmins(companyId: string, host: string): Promise<BrowserAskResult>
   /** Ask the server again (the policy answered); at most once a minute per company, and only once this PC has a key. */
@@ -288,6 +294,17 @@ export function createBrowserDevice(deps: BrowserDeviceDeps): BrowserDevice {
       const key = deps.key.header()
       const r = await call('GET', companyId, `/browser-readiness?host=${encodeURIComponent(host)}`, key ? { key } : {})
       return r.kind === 'ok' ? readinessOf(r.value) : { kind: 'quiet' }
+    },
+    async readinessAnswer(companyId, host) {
+      if (!isBrowserDomain(host)) return null
+      const key = deps.key.header()
+      const r = await call('GET', companyId, `/browser-readiness?host=${encodeURIComponent(host)}`, key ? { key } : {})
+      if (r.kind !== 'ok' || !r.value || typeof r.value !== 'object') return null
+      const v = r.value as { ready?: unknown; next?: { who?: unknown; words?: unknown } }
+      if (v.ready === true) return v as BrowserReadinessView
+      const who = v.next?.who
+      return v.ready === false && (who === 'you' || who === 'admin' || who === 'maker' || who === 'person') &&
+        typeof v.next?.words === 'string' && v.next.words.length <= 300 ? v as BrowserReadinessView : null
     },
     async askAdmins(companyId, host) {
       if (!isBrowserDomain(host)) return { ok: false, message: BROWSER_PC_WORDS.askFailed }

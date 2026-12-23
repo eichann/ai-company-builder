@@ -6,7 +6,7 @@ import { registerVoiceInput } from './voice-input'
 import { app, BrowserWindow, ipcMain, powerSaveBlocker, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import path from 'path'
 import os from 'node:os'
-import { existsSync } from 'node:fs'
+import fs, { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'url'
 
@@ -195,10 +195,11 @@ import { developerAssetHostsOn } from '../shared/browser-operation'
 import { createFreshBeforeTurn, createRegisteredPcSwitch } from './features/browser/ai-switch'
 import { createBrowserDevice, createBrowserDeviceKey } from './features/browser/device'
 import { registerBrowserDeviceIpc } from './features/browser/device-ipc'
-import { createBrowserRecordings, createBrowserRecordingsHttp } from './features/browser/recording'
+import { createBrowserRecordings, createBrowserRecordingsHttp, type BrowserRecordingSettled } from './features/browser/recording'
 import { createBrowserSkillDraftsHttp } from './features/browser/skill-drafts'
 import { registerBrowserRecordingIpc } from './features/browser/recording-ipc'
 import { createCompanySkill, registerCompanySkillIpc } from './features/browser/show/company-skill'
+import { createShowExample, registerShowExampleIpc } from './features/browser/show/example'
 import { lstepConnector } from '../connectors/lstep'
 import { lstepReadLines } from '../connector-maps/lstep'
 import { LINES as LSTEP_LINES } from '../browser-lines/lstep'
@@ -207,6 +208,8 @@ import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { wireBrowserWork } from './features/browser/work'
+import { createRunAttachments } from './features/browser/attach-files'
+import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
 import { readBrowserSkillSteps } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
@@ -1194,7 +1197,11 @@ const screenPluginBridge = createPluginBridgeApi({ ...pluginBridgeDeps, timeoutM
 // disk"): any other browser session an earlier build kept on disk goes first; kept ones are judged from the policy.
 removeLeftoverBrowserPartitions(userDataDir())
 const lstep = lstepConnector()
-const browserShell = createBrowserWindowShell()
+// A write run's stand-ins (design 「ブラウザの添付」 12-23): main's own folder, emptied at start (a run cut by a crash
+// leaves none behind); the window puts nothing but a stand-in from here into a page.
+const browserStandInRoot = () => path.join(userDataDir(), 'browser-attach')
+try { fs.rmSync(browserStandInRoot(), { recursive: true, force: true }) } catch { /* emptied at the next start */ }
+const browserShell = createBrowserWindowShell({ standInRoot: browserStandInRoot })
 const browserPartitionsDir = () => path.join(userDataDir(), 'Partitions')
 const keptLogins = createKeptLogins({
   partitionsDir: browserPartitionsDir,
@@ -1241,12 +1248,15 @@ const browserAiSwitch = createRegisteredPcSwitch({ registered: () => browserDevi
 // 「記録する」 (agent-browser.md "Recording"): the member records the work once in the site's window and sends it to the
 // company. In main's memory only; it needs this PC allowed (the switch above) and the site in the policy; this PC's key
 // goes only on the send.
+// Where a recording's end goes: the consultation's waiting 「やって見せてください」, bound once it is built (just below).
+let recordingSettled: (companyId: string, outcome: BrowserRecordingSettled) => void = () => {}
 const browserRecordings = createBrowserRecordings({
   windows: browser,
   userId: session.userId,
   mayRecord: browserAiSwitch,
   api: createBrowserRecordingsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
   changed: companyId => appWindow.send('browser:changed', { companyId }),
+  settled: (companyId, outcome) => recordingSettled(companyId, outcome),
 })
 registerBrowserRecordingIpc(ipc, { recordings: browserRecordings, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 // 「手順ができました」 → ［会社で使えるようにする］ (features/browser/show): the AI draws the card, the person presses it from any
@@ -1256,7 +1266,16 @@ const companySkill = createCompanySkill({
   baseUrl: getServerApiUrl, cookies: session.cookies, draft: (companyId, draftId) => browserSkillDraftsHttp.get(companyId, draftId),
   newId: () => randomUUID(), now: () => new Date().toISOString(),
 })
-registerCompanySkillIpc(ipc, { companySkill, showsCompany: (event, companyId) => chatWindows.showsConsultation(event, companyId, null) })
+registerCompanySkillIpc(ipc, { companySkill, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) })
+// 「やって見せてください」 (features/browser/show): the AI draws the card and waits; the person shows the work in the site's
+// window and sends it from the card; the recording is the one Settings shows (one per member and company).
+const showExample = createShowExample({
+  readiness: (companyId, host) => browserDevice.readinessAnswer(companyId, host),
+  sites: companyId => browser.sites(companyId).sites.map(s => s.host), recordings: browserRecordings,
+  newId: () => randomUUID(), now: () => new Date().toISOString(),
+})
+recordingSettled = (companyId, outcome) => showExample.settled(companyId, outcome)
+registerShowExampleIpc(ipc, { showExample, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) })
 const browserPlans = wireBrowserPlans(ipc, {
   aiSwitch: browserAiSwitch,
   fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)),
@@ -1302,6 +1321,7 @@ const browserBrowses = wireBrowserBrowse({
 // Its write task on a registered domain (agent-browser.md "Writes within frames, in the app", step ⑤b): the chat's
 // `browser_work`, the server's frames run (a company Skill's approved declaration, or the plan the member approves on the
 // card), the operator in the member's window with every page write held and sent once. The card through the write card's IPC.
+const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
 const browserWorks = wireBrowserWork({
   aiSwitch: browserAiSwitch,
   userId: session.userId,
@@ -1322,6 +1342,17 @@ const browserWorks = wireBrowserWork({
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
   // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
   onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
+  // The files a write run sends: read from the company folder, how many may read a private folder's file from the server.
+  attachments: (companyId, companyRoot) => {
+    fs.mkdirSync(browserStandInRoot(), { recursive: true, mode: 0o700 })
+    return createRunAttachments({
+      companyRoot, tempRoot: browserStandInRoot(),
+      readers: async () => {
+        const mine = await browserPrivateFolders.mine(companyId)
+        return mine.success ? mine.folders.map(f => ({ path: f.path, viewerCount: f.viewerCount })) : null
+      },
+    })
+  },
 })
 // Its read-only inspection (agent-browser.md "The inspection in the chat"): the chat's `browser_inspect`, the read runner
 // over the member's own window and the card's IPC — the same switch and context as the plans; the site's map and lines are
@@ -1691,7 +1722,7 @@ app.whenReady().then(async () => {
       browserWorks: { available: browserWorks.available, work: input => browserWorks.work(input) },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):
       // the session only, beside `browser_work`.
-      browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input) },
+      browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input), askExample: input => showExample.offer(input) },
       browserWrites,
       agentStop: agentControl.stop,
       // This PC made usable while the app was open: the next turn has the browser tools (gap 22 of 12/23).
