@@ -41,6 +41,8 @@ async function opened(page: Page): Promise<{ server: PreviewServer; frame: Frame
 
 test('部品と塊で書いて組み立てた画面が、枠の中で外へつながずに開き、値をその場で直すと操作が届いて、直すボタンに戻る', async ({ page }) => {
   const { server, frame, problems } = await opened(page)
+  // A frame comes due before React draws (a busy machine): the screen's next frame runs before its update is on the page.
+  await frame.evaluate(() => { window.requestAnimationFrame = (cb: FrameRequestCallback) => { cb(performance.now()); return 0 } })
   try {
     await frame.getByRole('button', { name: '次のアクションを直す' }).click()
     const box = frame.getByRole('textbox', { name: '次のアクション' })

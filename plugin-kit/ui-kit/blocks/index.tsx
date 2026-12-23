@@ -62,8 +62,13 @@ export function EditInPlace({ name, value, shown, long, options, big, empty = 'ã
   const [busy, setBusy] = React.useState(false)
   const back = React.useRef<HTMLButtonElement>(null)
   const field = React.useRef<HTMLInputElement & HTMLTextAreaElement>(null)
-  React.useEffect(() => { if (editing) field.current?.focus() }, [editing])
-  const close = (refocus = true) => { setEditing(false); if (refocus) requestAnimationFrame(() => back.current?.focus()) }
+  // Back to the value's button once it is drawn again: after React's commit, not on a frame that may come before it.
+  const goBack = React.useRef(false)
+  React.useEffect(() => {
+    if (editing) field.current?.focus()
+    else if (goBack.current) { goBack.current = false; back.current?.focus() }
+  }, [editing])
+  const close = (refocus = true) => { goBack.current = refocus; setEditing(false) }
   // While a save is on its way the editor stays open: a save that came back later must not close a new edit or overwrite it.
   const cancel = () => { if (!busy) close() }
   const save = async (next: string) => {
