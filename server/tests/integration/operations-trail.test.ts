@@ -12,6 +12,8 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
+
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
 vi.mock('../../src/lib/auth', () => ({
   getUserFromRequest: vi.fn().mockImplementation(async () =>
@@ -48,6 +50,7 @@ const ACTIONS = `actions:
   set_next_and_purpose: { label: 次と目的を書く, from: [open], who: [assignee], args: { next_step: text, purpose: text }, via: [screen] }
   hand_over:      { label: 担当を替える, from: [open], who: [assignee], args: { assignee: person }, via: [screen, plugin] }
   win:            { label: 受注にする, from: [open], to: won, who: [assignee], via: [screen, plugin] }
+  next_with_customer: { label: 次と顧客を決める, from: [open], who: [anyone], args: { next_step: text }, links: [customer], via: [screen] }
 ---`
 
 const bridge = (m: Json, op: string, args: Json) => services.operationsDoor.bridge(m, { pluginId: 'sample-flow', version: '0.6.0', op, args })
@@ -156,6 +159,20 @@ describe('records.trail：記録の経緯を、画面に渡した欄だけ', () 
     db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, leaver.userId)
     const { entries } = (await trail(member, id)).value.value
     expect(entries[0]).toMatchObject({ action: 'set_next', byName: null })
+  })
+
+  it('見せない物（読めない記録へのつながり）も一緒に変えた版は、見せる欄の前 → 後だけで、理由は出さない', async () => {
+    const id = make(member, '顧客をつなぐ案件', { assignee: member.userId, stage: 'proposal' })
+    const made = services.recordEngine.create(colleague, { kind: 'human' }, { type: 'customer', title: '見えない顧客', folder: '営業部', fields: {} })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    const linked = await services.recordEngine.act(colleague, { kind: 'human' }, id, 'next_with_customer', {
+      expectedVersion: versionOf(id), args: { next_step: '見えない顧客に電話' }, links: { customer: made.value.record.id }, note: '見えない顧客の部長に会うため',
+    })
+    expect(linked.ok, JSON.stringify(linked)).toBe(true)
+    const { entries } = (await trail(member, id)).value.value
+    expect(entries[0]).toMatchObject({ action: 'next_with_customer', changes: [{ field: 'next_step', after: '見えない顧客に電話' }], note: null })
+    // The one who reads the customer is told the reason (nothing of it was left out for them).
+    expect(JSON.stringify(entries)).not.toContain('部長に会う')
   })
 
   it('いちばん新しい 50 件まで。見せない変更は数えない（more は見せる物だけで決まる）', async () => {

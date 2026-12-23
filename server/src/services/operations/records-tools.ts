@@ -42,6 +42,8 @@ export interface ShownEntry {
   note: string; changes: LedgerChange[]; from: readonly string[]
   /** Who made it and when, and with which action (as the 経緯 keeps them): `records.trail` tells of these. */
   at: string; action: string; actorId: string; cause: LedgerCause
+  /** Nothing of its changes was left out for this reader (a hidden link target, a source value): its reason may be passed on. */
+  whole: boolean
 }
 
 /** How many of a record's writes a screen is told of (the newest it may see). */
@@ -368,7 +370,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
             // Of the handed fields only, both values as the 経緯 shows them to this reader.
             changes: entry ? entry.changes.filter(c => valueShown(c.field)).map(c => ({ field: c.field, before: c.before, after: c.after })) : [],
             // Free text may speak of any field it changed: only when every field it changed (or asked) is handed.
-            note: entry && entry.changes.every(c => valueShown(c.field)) && fields.length === namesOf(o.fields)?.length ? entry.note : null,
+            note: entry && entry.whole && entry.changes.every(c => valueShown(c.field)) && fields.length === namesOf(o.fields)?.length ? entry.note : null,
             // A source record only when this screen may open it too (its types, read now).
             from: entry ? entry.from.filter(r => recordOf(r) !== null) : [],
             targets: [{ place: 'outside', label: on.value.outside, result: outside }, { place: 'acb', result: acb }],
@@ -407,7 +409,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
           version, at: e.at, action: e.action, by: e.cause,
           byName: people.includes(e.actorId) && Object.prototype.hasOwnProperty.call(names, e.actorId) ? names[e.actorId] : null,
           changes: changes.map(c => ({ field: c.field, before: c.before, after: c.after })),
-          note: changes.length === e.changes.length ? e.note : null,
+          note: e.whole && changes.length === e.changes.length ? e.note : null,
           from: e.from.filter(r => recordOf(r) !== null),
         })),
         more: told.length > kept.length,

@@ -337,7 +337,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
    * 「その場で直す」 (plugin-operations.ts `run`, updates only): who and the version as for a request, then every field must be
    * automatic (`field_policy_defaults: auto`, never money) — else `APPROVAL_REQUIRED` — and the values are written.
    */
-  async function runUpdate(member: Member, actor: Actor, _pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>> {
+  async function runUpdate(member: Member, actor: Actor, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>> {
     const use = own(manifest.uses?.operations, operation)
     if (!use) return refuse('not-found', 'この操作はありません', 'OPERATION_NOT_FOUND')
     // Where it may be called from (the core's run checks `via`: plugin-operation-checks.ts); a read operation is not told apart here.
@@ -357,13 +357,14 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     row.updatedAt = now()
     row.touched = ++touches
     const changed = Object.entries(asked).filter(([f, v]) => previous[f] !== v).map(([field, after]) => ({ field, before: previous[field] as LedgerEntry['changes'][number]['before'], after: after as LedgerEntry['changes'][number]['after'] }))
-    if (changed.length > 0) keep(entryOf(row, actor, member, operation, changed))
+    // The engine names a plugin operation's change `<plugin>.<operation>` (plugin-operations.ts).
+    if (changed.length > 0) keep(entryOf(row, actor, member, `${pluginId}.${operation}`, changed))
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
     operations.set(id, { recordId, operation, previous, recordVersion: row.version, undone: false })
     return { ok: true, value: { operation: { id, state: 'applied', undoable: true }, record: { id: recordId, version: row.version } } }
   }
   /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, and its last. */
-  async function undoLast(member: Member, _pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean }): Promise<Outcome<unknown>> {
+  async function undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean }): Promise<Outcome<unknown>> {
     const op = operations.get(operationId)
     const use = op ? own(manifest.uses?.operations, op.operation) : undefined
     if (!op || op.recordId !== last.recordId || !use || !reaches(use, last.call as never) || !Object.keys(op.previous).every(f => last.handed(f))) {
@@ -377,7 +378,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     row.version++
     row.updatedAt = now()
     row.touched = ++touches
-    if (back.length > 0) keep(entryOf(row, { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }, member, 'undo', back))
+    // As plugin-operation-undo.ts writes it: `<plugin>.undo`, its note naming the operation taken back (UNDO_LABEL).
+    if (back.length > 0) keep(entryOf(row, { kind: 'human', via: { plugin: manifest.id, version: manifest.version } }, member, `${pluginId}.undo`, back, `変更前の値を書き戻す（${operationId}）`))
     op.undone = true
     const id = `op-${String(++operationSeq).padStart(8, '0')}`
     operations.set(id, { recordId: op.recordId, operation: 'undo', previous: {}, recordVersion: row.version, undone: true })

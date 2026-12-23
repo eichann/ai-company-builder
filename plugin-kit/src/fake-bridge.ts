@@ -335,6 +335,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   'records.history': (ctx, a) => (recordOf(ctx, a.recordId) ? { ok: true, value: { status: 200, value: { entries: [], sheets: [] } } } : refused()),
   // The record's own 経緯 as records-tools.ts `trail` tells it: the changes written here (the sample's past is not), the
   // handed fields' and the state's only, newest first; everyone in the sample reads every record, so a person is named.
+  // `from` is always empty here: the practice company keeps no change's sources (the server gives those the screen may open).
   'records.trail': (ctx, a) => {
     if (Object.keys(a).some(k => k !== 'recordId')) return refused()
     const detail = recordOf(ctx, a.recordId)

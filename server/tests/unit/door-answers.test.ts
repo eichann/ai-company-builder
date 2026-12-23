@@ -181,11 +181,11 @@ function world() {
     // Its 経緯's entries as the reader is shown them (values of a field the screen is not handed among them).
     shownEntries: (m, recordId) => (fresh('ledger'), readable(m, recordId) ? new Map([
       // A source the screen may open (a deal), one of a type it is not given (a memo), one it cannot read.
-      [1, { note: '会議で決まったため', changes: [{ field: 'stage', before: null, after: 'a' }], from: ['deal-000002', 'memo-000001', 'meeting-000001'], at: '2026-12-20T01:00:00.000Z', action: 'set_stage', actorId: 'u-me', cause: 'plugin' as const }],
+      [1, { note: '会議で決まったため', changes: [{ field: 'stage', before: null, after: 'a' }], from: ['deal-000002', 'memo-000001', 'meeting-000001'], at: '2026-12-20T01:00:00.000Z', action: 'set_stage', actorId: 'u-me', cause: 'plugin' as const, whole: true }],
       // Its reason may speak of the field the screen is not handed.
-      [2, { note: '内緒の欄が x になったため', changes: [{ field: 'secret', before: 'ひみつ', after: 'x' }, { field: 'score', before: 1, after: 3 }, { field: 'place.folder', before: '', after: '人事/内緒' }], from: [], at: '2026-12-20T02:00:00.000Z', action: 'set_secret', actorId: 'x-gone', cause: 'ai' as const }],
+      [2, { note: '内緒の欄が x になったため', changes: [{ field: 'secret', before: 'ひみつ', after: 'x' }, { field: 'score', before: 1, after: 3 }, { field: 'place.folder', before: '', after: '人事/内緒' }], from: [], at: '2026-12-20T02:00:00.000Z', action: 'set_secret', actorId: 'x-gone', cause: 'ai' as const, whole: true }],
       // Only a field the screen is not handed and the title line: not told at all.
-      [4, { note: '題名を直した', changes: [{ field: 'secret', before: 'x', after: 'y' }, { field: 'record.title', before: '旧', after: '新（内緒の名前）' }], from: [], at: '2026-12-20T04:00:00.000Z', action: 'rename', actorId: 'u-me', cause: 'person' as const }],
+      [4, { note: '題名を直した', changes: [{ field: 'secret', before: 'x', after: 'y' }, { field: 'record.title', before: '旧', after: '新（内緒の名前）' }], from: [], at: '2026-12-20T04:00:00.000Z', action: 'rename', actorId: 'u-me', cause: 'person' as const, whole: true }],
     ]) : null),
     // The requests about a record the member reads (services/approvals.ts `onRecord`): one decided, one waiting.
     approvalsOn: (m, pluginId, operations, recordId) => {
