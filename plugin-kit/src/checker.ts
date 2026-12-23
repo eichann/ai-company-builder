@@ -14,8 +14,9 @@
  *                       back (no `plugin_operations`, or a `when:` step): ACB and the outside service then disagree (info;
  *                       written-back.ts).
  * - `step-name`         a step whose run name (`<plugin id>__<step>`) is too long (shared/core `stepRunNameProblems`): ACB refuses the version.
- * - `outside-no-approvals` a step the AI runs by itself that writes outside without `approvals`: such a run only
- *                       prepares (an approval request), so it would prepare nothing and be refused (warning).
+ * - `outside-no-approvals` a step the AI runs by itself, without `approvals`, whose AI may use an operation of the
+ *                       connector: one that moves money always asks, and the run cannot use it (warning); what else
+ *                       asks depends on the connector and the company's mapping (info). A step that uses none: nothing.
  * - `step-records`      a step that uses records but does not say what it may do to them when it runs by itself
  *                       (a notice only); an action it says that the AI of such a run cannot take.
  * - `role-unassigned`   a role the flow uses that nobody in the sample company holds (approvals and turns
@@ -241,10 +242,17 @@ export function flowFindings(manifest: PluginManifest, types: Record<string, Typ
     for (const said of stepRunNameProblems({ id: manifest.id, steps: { [sname]: null } })) {
       out.push({ rule: 'step-name', severity: 'error', where, message: `${said}。ACB はこの版を入れられません。手順の名前（steps の見出し）を短くしてください` })
     }
-    // A run with nobody there only prepares a write outside (an approval request, unless the company chose
-    // `unattended: auto_fields`): without `approvals` it can prepare nothing, and such a write is refused.
+    // A run with nobody there, without `approvals`: a write automatic for a person is prepared for that person to
+    // check; what always asks is not its to use. The plugin alone knows only money for sure (the rest is the connector's
+    // and the company's mapping's).
     if (step.start === 'ai_turn' && step.tools.includes('plugin_operations') && !step.tools.includes('approvals')) {
-      out.push({ rule: 'outside-no-approvals', severity: 'warning', where, message: `手順「${step.label}」は人がいない回につなぎ先へ書き込みますが、tools に approvals がありません。人がいない回の書き込みは、人が確かめて押すまでの準備（承認のお願い）になるので、approvals が無いと何も準備できずに断られます。tools に approvals を足してください（会社が「人がいなくても書き戻す」を選んだ欄だけは、無くても書けます）` })
+      const used = Object.entries(manifest.uses?.operations ?? {}).filter(([, u]) => u.who.includes('ai'))
+      const money = used.filter(([, u]) => u.movesMoney).map(([n]) => n)
+      if (money.length > 0) {
+        out.push({ rule: 'outside-no-approvals', severity: 'warning', where, message: `手順「${step.label}」は人がいない回に進みますが、tools に approvals がないので、お金の動く操作（${money.join('、')}）を使えません。使うなら tools に approvals を足してください` })
+      } else if (used.length > 0) {
+        out.push({ rule: 'outside-no-approvals', severity: 'info', where, message: `手順「${step.label}」が人がいない回に書き込むものは、人が確かめて押すまでの準備になります。いつも承認が要る操作（新しく作る・社外の人に届くなど）と、会社の設定で承認が要る欄は、tools に approvals がないこの手順では使えません` })
+      }
     }
     const unsaid = step.tools.includes('records') ? (['actions', 'creates'] as const).filter(k => step[k] === undefined) : []
     if (unsaid.length > 0) {
