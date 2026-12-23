@@ -38,6 +38,13 @@ const SPREADSHEET_ID_RE = /^[A-Za-z0-9_-]{10,200}$/
 
 const LINK_RE = /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{10,200})(?:[/?#].*)?$/
 
+/**
+ * Google's answer to a tab id the file does not hold: 400 `INVALID_ARGUMENT` (「Invalid dataFilter[0]: No grid with id」),
+ * not an empty list. The rest of the request is fixed here, so nothing else in it can be called invalid; a file that is
+ * not a Google spreadsheet is `FAILED_PRECONDITION` and stays a refusal.
+ */
+const TAB_NOT_THERE: ReadonlySet<string> = new Set(['INVALID_ARGUMENT', 'badRequest'])
+
 const cellValue = (c: SheetCell) => ('number' in c ? { userEnteredValue: { numberValue: c.number } } : { userEnteredValue: { stringValue: c.text } })
 
 export function createGoogleSheetCells(deps: {
@@ -78,7 +85,7 @@ export function createGoogleSheetCells(deps: {
         },
         operation: 'sheets.copy.read',
       })
-      if (!r.ok) return r
+      if (!r.ok) return r.kind === 'refused' && TAB_NOT_THERE.has(r.reason) ? { ok: true, rows: null } : r
       const ranges = (r.json as { valueRanges?: unknown } | null)?.valueRanges
       if (!Array.isArray(ranges) || ranges.length === 0) return { ok: true, rows: null }
       const values = (ranges[0] as { valueRange?: { values?: unknown } })?.valueRange?.values

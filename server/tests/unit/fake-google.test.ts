@@ -11,6 +11,7 @@ import {
   createFakeGoogle, FAKE_ACCESS_TOKEN_PREFIX, FAKE_REFRESH_TOKEN_PREFIX, GOOGLE_SCOPES, MILESTONE4_SCOPES,
   type FakeClient, type FakeGoogle, type FakeGoogleOptions,
 } from '../fakes/google/fake-google'
+import { DRIVE_PERMISSIONS_FIELDS } from '../../../shared/core/google'
 import { defaultGoogleSeed, GOOGLE_SEED as S } from '../fakes/google/seed'
 
 const REDIRECT = 'http://localhost:3001/api/oauth/google/callback'
@@ -184,6 +185,14 @@ describe('fake Google: APIs', () => {
     // A write needs valueInputOption (400 like Google); an unknown spreadsheet is 404.
     expect((await api(range(S.practiceSheet, '案件!A1'), sheetsToken, { method: 'PUT', body: { values: [['1']] } })).status).toBe(400)
     expect((await api('/v4/spreadsheets/nosuchsheet0000000000', sheetsToken)).status).toBe(404)
+    // A batchUpdate with one bad request changes nothing; a cell takes exactly one kind of value, and `fields` is required.
+    const batch = (requests: unknown[]) => api(`/v4/spreadsheets/${S.practiceSheet}:batchUpdate`, sheetsToken, { method: 'POST', body: { requests } })
+    const cell = (userEnteredValue: unknown, fields: string | undefined = 'userEnteredValue') => ({ updateCells: { start: { sheetId: 0, rowIndex: 0, columnIndex: 0 }, rows: [{ values: [{ userEnteredValue }] }], ...(fields ? { fields } : {}) } })
+    const rowsBefore = fake.spreadsheet(S.practiceSheet)!.sheets[0].rows
+    for (const bad of [cell({ stringValue: 'x', numberValue: 1 }), cell({ stringValue: 5 }), cell({ stringValue: 'x' }, ''), { appendCells: { sheetId: 99, rows: [], fields: '*' } }, { addProtectedRange: { protectedRange: { range: { sheetId: 99 } } } }]) {
+      expect((await batch([cell({ stringValue: '書き換え' }), bad])).status).toBe(400)
+      expect(fake.spreadsheet(S.practiceSheet)!.sheets[0].rows).toEqual(rowsBefore)
+    }
     // Deletions work in the fake, so a relay that let one through would be caught by its tests.
     expect((await api(`/v4/spreadsheets/${S.practiceSheet}:batchUpdate`, sheetsToken, { method: 'POST', body: { requests: [{ deleteSheet: { sheetId: 1 } }] } })).status).toBe(200)
     expect(fake.spreadsheet(S.practiceSheet)!.sheets.map(sh => sh.title)).toEqual(['案件'])
@@ -199,12 +208,14 @@ describe('fake Google: APIs', () => {
     make({ seed })
     const metadata = (await grant({ scope: `openid email ${GOOGLE_SCOPES.spreadsheets} ${GOOGLE_SCOPES.driveMetadataReadonly}` })).access_token
     const sheetsOnly = (await grant({ scope: `openid email ${GOOGLE_SCOPES.spreadsheets}` })).access_token
-    const list = async (id: string, token: string) => api(`/drive/v3/files/${id}/permissions?supportsAllDrives=true`, token)
+    const list = async (id: string, token: string) => api(`/drive/v3/files/${id}/permissions?supportsAllDrives=true&fields=${encodeURIComponent(DRIVE_PERMISSIONS_FIELDS)}`, token)
     // Seeded sharing is answered as it is (a domain); without it, one user per named person.
     expect((await (await list(domainShared, metadata)).json()).permissions).toMatchObject([
-      { type: 'user', role: 'owner', emailAddress: S.member }, { type: 'domain', role: 'writer', domain: S.internalDomain },
+      { type: 'user', emailAddress: S.member }, { type: 'domain', domain: S.internalDomain },
     ])
-    expect((await (await list(S.practiceSheet, metadata)).json()).permissions).toEqual([{ kind: 'drive#permission', id: 'perm-0', type: 'user', role: 'owner', emailAddress: S.member }])
+    expect((await (await list(S.practiceSheet, metadata)).json()).permissions).toEqual([{ type: 'user', emailAddress: S.member }])
+    // Without `fields`: no address and no domain, so a caller that forgets them fails here as on Google.
+    expect((await (await api(`/drive/v3/files/${domainShared}/permissions`, metadata)).json()).permissions[1]).toEqual({ kind: 'drive#permission', id: 'perm-1', type: 'domain', role: 'writer' })
     // Without a Drive scope: 403; a sheet the account cannot open: 404.
     expect((await list(domainShared, sheetsOnly)).status).toBe(403)
     fake.signIn({ email: S.colleague })

@@ -45,7 +45,9 @@ function cellsAs(token: string) {
         method: req.method, headers: { authorization: `Bearer ${token}`, ...(req.body ? { 'content-type': 'application/json' } : {}) },
         ...(req.body ? { body: JSON.stringify(req.body) } : {}),
       })
-      return res.ok ? { ok: true, json: await res.json() } : { ok: false, kind: 'refused', reason: `http-${res.status}` }
+      const json = await res.json() as { error?: { status: string; errors?: Array<{ reason: string }> } }
+      // The short code the Google client gives for a refusal (services/google-client.ts).
+      return res.ok ? { ok: true, json } : { ok: false, kind: 'refused', reason: json.error?.errors?.[0]?.reason ?? json.error?.status ?? 'none' }
     },
   })
 }
@@ -75,9 +77,13 @@ describe('the core\'s sheet calls on the practice Google', () => {
     expect(await cells.readCells(who, SHEET, tabId, 4)).toEqual({ ok: true, rows: [
       ['ACB の番号', '名前', '確度', '金額'], ['r-1', '研修導入', '中', 1200000], ['r-2', '新人研修', '中', 600000],
     ] })
-    // A reader reads the tab (a POST that only reads) but cannot write it.
+    // A write with one bad request in it changes nothing (batchUpdate is all or nothing), and a second tab of the name is refused.
+    expect((await cells.addTab(who, SHEET, tabId + 1, 'ACB：係数表', () => true)).ok).toBe(false)
+    expect(fake.spreadsheet(SHEET)!.sheets.map(sh => [sh.title, sh.rows.length])).toEqual([['係数表', 1], ['ACB：係数表', 3]])
+    // A reader reads the tab (a POST that only reads) but cannot write it, nor read who opens the file.
     const reader = cellsAs(await sheetsToken(S.colleague))
     expect((await reader.readCells({ ...who, userId: 'u2' }, SHEET, tabId, 4)).ok).toBe(true)
     expect((await reader.writeCells({ ...who, userId: 'u2' }, SHEET, tabId, [{ at: 'append', cells: [{ text: 'x' }] }], () => true)).ok).toBe(false)
+    expect(await reader.audience({ ...who, userId: 'u2' }, SHEET, [])).toEqual({ ok: false, kind: 'refused', reason: 'insufficientFilePermissions' })
   })
 })
