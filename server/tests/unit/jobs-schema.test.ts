@@ -26,6 +26,8 @@ const LATER_TABLES = [
   // 送らない試し of a draft (the same `migrateBrowserFrameTrials`): which draft a run under test came from, and its one result.
   'browser_frame_run_drafts',
   'browser_draft_trial_results',
+  // A real run of the member's own draft (`migrateBrowserFrameDraftRuns`): which draft its frames came from.
+  'browser_frame_draft_runs',
   // A browser flow's approval (db/schema/browser-skills.ts): over exactly its steps' Skill approvals.
   'browser_flow_approvals',
   // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.
@@ -98,9 +100,15 @@ const LATER_TABLES = [
   // agent-browser.md "Recording": the recordings members sent.
   'browser_recordings',
   'browser_skill_drafts',
+  // Which drafts are one line of work, for an admin's decision on a request (kept after a draft goes).
+  'browser_skill_draft_recordings',
   'browser_skill_requests',
   // agent-browser.md "A Skill's browser declaration and its approval": which version of a Skill's declaration is approved.
   'browser_skill_approvals',
+  // Who changed a Skill's steps, what each member saw, the steps an approval saw (`migrateBrowserSkillTextVersions`).
+  'browser_skill_text_editors',
+  'browser_skill_text_seen',
+  'browser_skill_approval_steps',
   // agent-browser.md "The operator's window tools": the operator's runs and their log.
   'browser_runs',
   'browser_run_log',

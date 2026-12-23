@@ -48,7 +48,8 @@ const ACTIONS = `actions:
   set_next:    { label: 次のアクションを決める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin, run] }
 ---`
 
-const bridge = (m: Json, op: string, args: Json) => services.operationsDoor.bridge(m, { pluginId: 'sample-flow', version: '0.5.0', op, args })
+// As the app sends a call a person pressed for (a screen of ui.app 3: a change without the mark is refused, door-answers.test.ts).
+const bridge = (m: Json, op: string, args: Json) => services.operationsDoor.bridge(m, { pluginId: 'sample-flow', version: '0.5.0', op, args, pressed: true })
 
 /** A `changes.since` cursor taken before the unseen changes (set in the case below). */
 let changesStart = ''

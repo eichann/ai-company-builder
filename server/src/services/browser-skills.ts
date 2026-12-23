@@ -13,9 +13,16 @@
  *   authenticated it and the push checker accepted it, or the shelf's publisher): that counts as approving it (`edited`,
  *   who is kept). A change by anyone else (「Skill を直せる人」) waits, and owners / admins are told. An approval taken back
  *   stays taken back whoever edits next.
- * - **Only the other files changed** (the steps' text, site notes): nothing is blocked; the next run shows the per-run
- *   card once even when pre-approved (`textChanged` / `needsRunCard`, until step ⑤ calls `runCardShown`), and owners /
- *   admins are told 「手順が直りました」 once per version.
+ * - **Only the other files changed** (the steps' text, site notes): nothing is blocked. Owners / admins are told
+ *   「手順が直りました」 once per version (`textChanged`: the folder moved since the approval itself, `approved_files`, so a
+ *   change before the first run is told too) and see it in the list until someone approves again; the admin page shows
+ *   today's steps, who changed them when, and the steps the approval saw (`steps`). A run of a pre-approved Skill shows
+ *   its card for the text alone **only** when the text moved since the approval and the version holds somebody else's
+ *   text (owner decision 2026-12-23, review of #1653): whose text a version holds is kept at the sync and carried from the
+ *   version before it (`textOfAfter`), so a change stays known under a later one; owners / admins' text alone and the
+ *   member's own count as theirs, anything else — an unknown version too — as somebody else's. Then once **per member**
+ *   and version (`textSeen`): one person's press never speaks for the others. Anything else runs with no card. The card still comes once after an approval
+ *   nobody has seen run yet (`filesSeen` null), and on every run of a `per_run` Skill.
  * - **The frames** (`approvedFrames`, for step ⑤'s permit): built by the server from the approved declaration it read,
  *   re-checked on every call (a few git reads): the declaration valid, its domain registered by the company now, the
  *   approval in force for this very hash. Anything else is a refusal with a fixed code.
@@ -32,13 +39,13 @@ import {
   type BrowserSkillDeclaration, type BrowserSkillFrames, type BrowserSkillPlace, type BrowserSkillProblem,
 } from '../../shared/core/browser-skill'
 import { CONTENT_HASH_RE } from '../../shared/core/fixed-content'
-import { browserSkillStepsSeal, browserSkillStepsText, type BrowserSkillStepsSeal } from '../../shared/core/browser-skill-steps'
+import { browserSkillStepsSeal, browserSkillStepsText, type BrowserSkillStepFile, type BrowserSkillStepsSeal } from '../../shared/core/browser-skill-steps'
 import { isValidFolderName, isValidSkillName } from '../../shared/core/names'
 import {
-  BROWSER_SKILL_APPROVAL_MODES, type BrowserSkillApprovalMode, type BrowserSkillStatus, type BrowserSkillsView, type BrowserSkillView,
+  BROWSER_SKILL_APPROVAL_MODES, type BrowserSkillApprovalMode, type BrowserSkillStatus, type BrowserSkillStepsView, type BrowserSkillsView, type BrowserSkillView,
 } from '../../shared/types/browser-skills'
 import type { AccountDirectory } from '../ports/accounts'
-import type { BrowserSkillApprovalRepository, BrowserSkillApprovalRow, BrowserSkillContent, BrowserSkillLanded, BrowserSkillSource } from '../ports/browser-skills'
+import type { BrowserSkillApprovalRepository, BrowserSkillApprovalRow, BrowserSkillContent, BrowserSkillLanded, BrowserSkillSource, BrowserSkillTextOf } from '../ports/browser-skills'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { MembershipRepository } from '../ports/memberships'
@@ -125,9 +132,12 @@ export interface BrowserSkillApproved {
   mode: BrowserSkillApprovalMode
   /** The approval row this answer rests on (hand it to `stillApproved` inside the caller's transaction). */
   approval: number
-  /** The Skill's other files changed since the approver or the last run's card saw them. */
+  /** The Skill's other files changed since the approval (owners / admins are told). */
   textChanged: boolean
-  /** The run must show the per-run card: `per_run`, or the text changed. */
+  /**
+   * The run must show the per-run card: `per_run`; an approval no run has shown yet; or, for this member, a text somebody
+   * else changed on a Skill that leaves values open, not yet pressed by them.
+   */
   needsRunCard: boolean
 }
 
@@ -158,6 +168,34 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
   /** May the member use this Skill? The company's: as before; a department's: only while they read its place. */
   const mayUse = (member: Member, place: BrowserSkillPlace) => place.department === null || deps.readsPath(member, place.path)
 
+  /**
+   * Whose text a version holds after `userId` landed it on top of `prior` (the version before: `approved` when it was the
+   * approved text, or a new Skill): an owner / admin on top of the approved text or of owners / admins' → `admins`; on
+   * top of one member's → still that member's (their change is still in it); a member on top of the approved text,
+   * owners / admins' or their own → theirs; anything else holds several people's → `mixed`.
+   */
+  const textOfAfter = (prior: BrowserSkillTextOf | 'approved', userId: string, byAdmin: boolean): BrowserSkillTextOf => {
+    if (prior === 'mixed') return 'mixed'
+    if (byAdmin) return prior === 'approved' ? 'admins' : prior
+    return prior === 'approved' || prior === 'admins' || prior === `user:${userId}` ? `user:${userId}` : 'mixed'
+  }
+  /** The folder version the approval itself saw (a row made before `approved_files`: what `files_seen` kept). */
+  const approvedFilesOf = (a: BrowserSkillApprovalRow): string | null => a.approvedFiles ?? a.filesSeen
+  /** The folder moved since the approval itself. */
+  const movedSinceApproval = (a: BrowserSkillApprovalRow, files: string): boolean => {
+    const at = approvedFilesOf(a)
+    return at !== null && at !== files
+  }
+  /** The step files of a folder version, or null (cannot be read now; never a reason to stop what called it). */
+  async function stepFilesOf(companyId: string, content: Pick<BrowserSkillContent, 'path' | 'files'>): Promise<BrowserSkillStepFile[] | null> {
+    try {
+      return await deps.source.stepFiles(companyId, content)
+    } catch (err) {
+      logError('browser-skills', 'Reading a Skill\'s steps failed', err, { company: logId(companyId) })
+      return null
+    }
+  }
+
   /** The approval in force for this hash: the skill's latest row, this hash, not revoked. */
   const inForce = (latest: BrowserSkillApprovalRow | null, hash: string): BrowserSkillApprovalRow | null =>
     latest && latest.declarationHash === hash && latest.revokedAt === null ? latest : null
@@ -166,7 +204,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     if (j.problem) return 'invalid'
     if (!latest || latest.declarationHash !== j.hash) return 'waiting'
     if (latest.revokedAt !== null) return 'revoked'
-    if (latest.filesSeen !== null && latest.filesSeen !== j.content.files) return 'text_changed'
+    if (movedSinceApproval(latest, j.content.files)) return 'text_changed'
     return latest.mode === 'pre_approved' ? 'pre_approved' : 'approved'
   }
 
@@ -221,7 +259,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
   /** 「手順が直りました」 once per folder version (the notice's dedupe key), when an approval in force has not seen this version. */
   function noticeTextChanged(companyId: string, j: Judged, except: string | null): void {
     const approval = inForce(repo(companyId).latest(j.place.path), j.hash)
-    if (!approval || approval.filesSeen === null || approval.filesSeen === j.content.files) return
+    if (!approval || !movedSinceApproval(approval, j.content.files)) return
     tell(companyId, `${BROWSER_SKILL_NOTICE_PREFIX}text:${keyName(j.place)}:${keyPart(j.place, j.content.files)}`, except)
   }
 
@@ -230,13 +268,21 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
    * `by`: who, with their role at that time. `current`: the Skill as the server reads it now — a landing that is no longer
    * what is there (a later push or publish, read in another order) changes nothing: the later one is judged on its own.
    */
-  function landed(companyId: string, by: { userId: string; role: string }, content: BrowserSkillLanded, current: BrowserSkillContent | null): void {
+  function landed(companyId: string, by: { userId: string; role: string }, content: BrowserSkillLanded, current: BrowserSkillContent | null, steps: BrowserSkillStepFile[] | null): void {
     if (!current || current.files !== content.files || current.path !== content.path) return
     const j = judge(companyId, content)
     if (!j) return
     const r = repo(companyId)
     const path = j.place.path
     const latest = r.latest(path)
+    // Who landed this folder version, with their role then, and whose text it holds — carried from the version before it,
+    // so somebody else's change stays known under a later one (review of #1653). The first landing of a version is kept.
+    const prior: BrowserSkillTextOf | 'approved' = content.previousFiles === null
+      || (latest !== null && latest.revokedAt === null && approvedFilesOf(latest) === content.previousFiles)
+      ? 'approved'
+      : r.textEditor(path, content.previousFiles)?.textOf ?? 'mixed'
+    const textOf = textOfAfter(prior, by.userId, hasFullAccess(by.role))
+    r.noteTextEditor(path, content.files, { userId: by.userId, byAdmin: hasFullAccess(by.role), at: deps.clock.now(), textOf })
     if (latest && latest.declarationHash === j.hash) {
       // The declaration is the approved one (or the revoked one): only the other files may have moved.
       if (latest.revokedAt === null) noticeTextChanged(companyId, j, by.userId)
@@ -265,6 +311,14 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
         // Not counted as seen: the first run of a declaration changed this way shows the card once, also when pre-approved
         // (the change may have been written by the admin's AI; independent review).
         approvedBy: by.userId, approvedAt: deps.clock.now(), filesSeen: null,
+        // The admin approves the declaration they changed, never somebody else's step text in the same version (independent
+        // review of #1653): unless the text is owners / admins' alone, the files and steps the approval saw stay those of the
+        // approval before it, so the text still counts as changed and each member gets the card once.
+        ...(textOf === 'admins' || latest === null
+          ? { approvedFiles: content.files, steps }
+          // An approval an older server kept has no files: the folder before this change stands in, so a member's text in
+          // it still counts as changed (review of #1652).
+          : { approvedFiles: approvedFilesOf(latest) ?? content.previousFiles, steps: r.approvedSteps(latest.seq) }),
       })
       return
     }
@@ -292,6 +346,16 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     setImmediate(() => {
       work().catch(err => logError('browser-skills', what, err, { company: logId(companyId) }))
     })
+  }
+
+  /**
+   * A text-only change shows this member the run's card (owner decision 2026-12-23, review of #1653): the version holds
+   * somebody else's text — anything but owners / admins' alone or this member's own (a version not known counts as
+   * somebody else's) — and this member has not pressed a card for this version yet.
+   */
+  function textCardFor(member: Pick<Member, 'userId'>, r: BrowserSkillApprovalRepository, path: string, files: string): boolean {
+    const textOf = r.textEditor(path, files)?.textOf ?? 'mixed'
+    return textOf !== 'admins' && textOf !== `user:${member.userId}` && !r.textSeen(path, files, member.userId)
   }
 
   const service = {
@@ -330,10 +394,11 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       const content = j.content
       if (j.problem) return refuse('conflict', BROWSER_SKILL_PROBLEM_WORDS[j.problem], { code: j.problem === 'not-registered' ? 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED' : 'BROWSER_SKILL_BAD_DECLARATION' })
       if (j.hash !== declarationHash || content.files !== files) return refuse('conflict', W.changed, { code: 'BROWSER_SKILL_CHANGED' })
-      // Approving is approving the version as a whole, as the page showed it: its files count as seen.
+      // Approving is approving the version as a whole, as the page showed it: its files count as seen, and its steps are kept.
+      const steps = await stepFilesOf(member.companyId, content)
       repo(member.companyId).insert({
         skillPath: j.place.path, declarationHash: j.hash, mode: mode as BrowserSkillApprovalMode, how: 'approved',
-        approvedBy: member.userId, approvedAt: deps.clock.now(), filesSeen: content.files,
+        approvedBy: member.userId, approvedAt: deps.clock.now(), filesSeen: content.files, approvedFiles: content.files, steps,
       })
       return ok(viewOf(member.companyId, j))
     },
@@ -353,9 +418,11 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       if (!j) return notFound()
       if (j.problem) return refuse('conflict', BROWSER_SKILL_PROBLEM_WORDS[j.problem], { code: j.problem === 'not-registered' ? 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED' : 'BROWSER_SKILL_BAD_DECLARATION' })
       if (j.hash !== `sha256:${deps.sha256(declaration)}`) return refuse('conflict', W.changed, { code: 'BROWSER_SKILL_CHANGED' })
+      const steps = await stepFilesOf(member.companyId, j.content)
       return ok((mode: BrowserSkillApprovalMode) => {
         repo(member.companyId).insert({
           skillPath: j.place.path, declarationHash: j.hash, mode, how: 'approved', approvedBy: member.userId, approvedAt: deps.clock.now(), filesSeen: null,
+          approvedFiles: j.content.files, steps,
         })
       })
     },
@@ -418,14 +485,17 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
         const problem = j.problem ?? 'not-object'
         return refuse('conflict', BROWSER_SKILL_PROBLEM_WORDS[problem], { code: problem === 'not-registered' ? 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED' : 'BROWSER_SKILL_BAD_DECLARATION' })
       }
-      const approval = inForce(repo(member.companyId).latest(j.place.path), j.hash)
+      const r = repo(member.companyId)
+      const approval = inForce(r.latest(j.place.path), j.hash)
       if (!approval) return refuse('conflict', W.notApproved, { code: 'BROWSER_SKILL_NOT_APPROVED' })
-      // `filesSeen` null: approved by an owner / admin's own change, not yet run — the card once, nobody told.
-      const textChanged = approval.filesSeen !== null && approval.filesSeen !== content.files
+      const textChanged = movedSinceApproval(approval, content.files)
       if (textChanged) noticeTextChanged(member.companyId, j, null)
       return ok({
         skill: j.place.path, declarationHash: j.hash, files: content.files, frames: browserSkillFrames(j.declaration), mode: approval.mode, approval: approval.seq,
-        textChanged, needsRunCard: approval.mode === 'per_run' || approval.filesSeen !== content.files,
+        textChanged,
+        // `filesSeen` null: an approval no run has shown yet (an owner / admin's own change, a request approved) — the card once.
+        needsRunCard: approval.mode === 'per_run' || approval.filesSeen === null
+          || (textChanged && textCardFor(member, r, j.place.path, content.files)),
       })
     },
 
@@ -452,15 +522,47 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       return read === null ? null : browserSkillStepsSeal(browserSkillStepsText(read), deps.sha256)
     },
 
-    /** Step ⑤: the per-run card was shown for this version (`files` as `approvedFrames` gave it); false when the approval moved. */
-    runCardShown(member: Pick<Member, 'companyId'>, skill: string, declarationHash: string, files: string): boolean {
+    /**
+     * Step ⑤: this member pressed the per-run card for this version (`files` as `approvedFrames` gave it); false when the
+     * approval moved. The first card after an approval counts for the approval (`filesSeen`); the version counts as seen
+     * for this member alone (`textSeen`): the others still get their own card when theirs is due.
+     */
+    runCardShown(member: Pick<Member, 'companyId' | 'userId'>, skill: string, declarationHash: string, files: string): boolean {
       const place = browserSkillPlaceOf(skill)
       if (!place) return false
       const r = repo(member.companyId)
       const approval = inForce(r.latest(place.path), declarationHash)
       if (!approval) return false
-      r.setFilesSeen(approval.seq, files)
+      if (approval.filesSeen === null) r.setFilesSeen(approval.seq, files)
+      r.markTextSeen(place.path, files, member.userId, deps.clock.now())
       return true
+    },
+
+    /**
+     * GET /browser-skill-approvals?steps=<skill path> (owner/admin): the Skill's steps as the server reads them now, who
+     * landed this version and when, and the steps the approval in force saw (null: not kept — approved before they were).
+     */
+    async steps(member: Member, skill: unknown): Promise<Outcome<BrowserSkillStepsView>> {
+      if (!hasFullAccess(member.role)) return forbidden()
+      const place = browserSkillPlaceOf(skill)
+      if (!place) return bad()
+      const j = await readJudged(member.companyId, place)
+      if (!j) return notFound()
+      const r = repo(member.companyId)
+      const editor = r.textEditor(j.place.path, j.content.files)
+      const approval = inForce(r.latest(j.place.path), j.hash)
+      const names = deps.accounts.byIds([...(editor ? [editor.userId] : []), ...(approval ? [approval.approvedBy] : [])])
+      const shown = (files: BrowserSkillStepFile[] | null) => files === null ? null
+        : files.map(f => ({ name: f.name, text: 'text' in f ? f.text : null }))
+      return ok({
+        skill: j.place.path,
+        files: j.content.files,
+        now: shown(await stepFilesOf(member.companyId, j.content)),
+        editedBy: editor ? { name: names.get(editor.userId)?.name ?? null, wasAdmin: editor.byAdmin } : null,
+        editedAt: editor?.at ?? null,
+        textChanged: approval !== null && movedSinceApproval(approval, j.content.files),
+        atApproval: approval ? { steps: shown(r.approvedSteps(approval.seq)), approvedAt: approval.approvedAt, approvedByName: names.get(approval.approvedBy)?.name ?? null } : null,
+      })
     },
 
     /**
@@ -470,9 +572,10 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     afterPush(companyId: string, by: { userId: string; role: string }, refUpdates: string): void {
       later('Reading a push for browser Skills failed', companyId, async () => {
         for (const content of await deps.source.pushed(companyId, refUpdates)) {
+          const steps = await stepFilesOf(companyId, content)
           const current = await deps.source.read(companyId, content.path)
           // Synchronous from here: no other landing or approval runs between this read and the write.
-          landed(companyId, by, content, current)
+          landed(companyId, by, content, current, steps)
         }
       })
     },
@@ -490,8 +593,9 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       later('Reading a shelf Skill for browser Skills failed', member.companyId, async () => {
         const content = await deps.source.shelfLanded(member.companyId, { departmentId: item.departmentId, name: item.name }, versions)
         if (!content) return
+        const steps = await stepFilesOf(member.companyId, content)
         const current = await deps.source.read(member.companyId, content.path)
-        landed(member.companyId, by, content, current)
+        landed(member.companyId, by, content, current, steps)
       })
     },
 
@@ -506,7 +610,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       const skill = `${browserSkillPlaceWords(department)}の Skill「${m[3]}」`
       return m[1] === 'waiting'
         ? `ブラウザ操作：${skill}の宣言（書き込み先など）が直されました。管理画面の「Skill の承認」で確かめて承認するまで、この Skill では書き込めません`
-        : `ブラウザ操作：${skill}の手順が直りました。次に動かすときは、前もって承認していても、実行の前に確かめのカードが1回出ます`
+        : `ブラウザ操作：${skill}の手順が直りました。書いてよい送り先と回数は変わらないので、止めずに動きます。直した中身を一度確かめてください`
     },
   }
   /** A flow's approval over exactly its steps' approvals of this service (services/browser-flows.ts). */

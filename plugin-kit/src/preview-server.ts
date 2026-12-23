@@ -6,6 +6,8 @@
  */
 import { createHash } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { fileURLToPath } from 'node:url'
+import { buildSync } from 'esbuild'
 import { bridgeHello, pluginFrameCsp, type BridgeFrameContext } from './contract'
 import { packageFunctions } from './compute-engine'
 import { createFakeBridge } from './fake-bridge'
@@ -57,8 +59,11 @@ h2{font-size:13px;margin:12px 0 4px;color:#555}
 <nav><h2>画面</h2><div id="slots"></div><h2>見ている人</h2><select id="viewer"></select></nav>
 <main><iframe id="frame" sandbox="allow-scripts" allow="" referrerpolicy="no-referrer" title="プラグインの画面"></iframe></main>
 <aside><h2>橋への呼び出し</h2><div class="log" id="log"></div></aside>
-<script src="/__kit/host.js"></script>
+<script src="/__kit/turns.js"></script><script src="/__kit/host.js"></script>
 </body></html>`
+
+/** The app's own turn-taking of a screen's calls (`acbTurns`), the same file: what waits or is refused there does here too. */
+const turnsJs = () => buildSync({ entryPoints: [fileURLToPath(new URL('../../client/shared/bridge-turns.ts', import.meta.url))], bundle: true, format: 'iife', globalName: 'acbTurns', write: false }).outputFiles[0].text
 
 /** Stands for a value JSON does not carry (`HOST_JS` → `body`). */
 const NOT_CARRIED = 'acb-kit:not-carried'
@@ -66,7 +71,7 @@ const NOT_CARRIED = 'acb-kit:not-carried'
 /** The host page's script: hand the frame its one port with the app's hello, forward each message to the fake bridge. */
 const HOST_JS = `(() => {
   const frame = document.getElementById('frame')
-  let state = null, current = null, port = null
+  let state = null, current = null, port = null, turns = null
   // What JSON would change on the way to the kit is marked, so the app's own reading refuses it here too.
   const carried = v => v === null || ['string', 'boolean'].includes(typeof v) || Number.isFinite(v) || (Array.isArray(v) && Object.keys(v).length === v.length) || Object.prototype.toString.call(v) === '[object Object]'
   const marked = body => JSON.stringify(body, function (k) { return carried(this[k]) ? this[k] : '${NOT_CARRIED}' })
@@ -79,6 +84,7 @@ const HOST_JS = `(() => {
   function show(slot) {
     current = slot
     if (port) port.close()
+    if (turns) turns.close()
     port = null
     for (const b of document.querySelectorAll('button.slot')) b.setAttribute('aria-current', String(b.dataset.id === slot.id))
     frame.src = state.base + slot.entry.replace(/^ui\\//, '')
@@ -87,14 +93,20 @@ const HOST_JS = `(() => {
     if (!current || !frame.contentWindow) return
     const ch = new MessageChannel()
     port = ch.port1
-    port.onmessage = async e => {
+    if (turns) turns.close()
+    const mine = turns = acbTurns.createBridgeTurns()
+    port.onmessage = e => {
       const data = e.data
+      // The person's press, asked as the call arrives (the app's pressed.ts): pressed now, in the frame they see.
+      const pressed = navigator.userActivation?.isActive === true && document.activeElement === frame && frame.isConnected && frame.checkVisibility({ visibilityProperty: true, opacityProperty: true })
       // No arguments, written out: the app reads it as none.
       if (data && typeof data === 'object' && data.args === undefined) delete data.args
       // A value with a loop, or too much: answered as the app answers, never left waiting.
-      const reply = await post('/__kit/bridge', { data }).catch(() => ({ id: data?.id, ok: false, error: { code: 'BAD_REQUEST', message: 'args must be JSON' } }))
-      if (reply) ch.port1.postMessage(reply)
-      refreshLog()
+      mine.take(data?.op, async () => {
+        const reply = await post('/__kit/bridge', { data, pressed }).catch(() => ({ id: data?.id, ok: false, error: { code: 'BAD_REQUEST', message: 'args must be JSON' } }))
+        if (reply) ch.port1.postMessage(reply)
+        refreshLog()
+      }, () => { ch.port1.postMessage({ id: data?.id, ...acbTurns.BRIDGE_BUSY }); post('/__kit/busy', { op: String(data?.op) }).then(refreshLog) })
     }
     frame.contentWindow.postMessage(current.hello, '*', [ch.port2])
   })
@@ -171,13 +183,22 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
         res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' })
         return res.end(HOST_JS)
       }
+      if (req.method === 'GET' && url.pathname === '/__kit/turns.js') {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' })
+        return res.end(turnsJs())
+      }
+      if (req.method === 'POST' && url.pathname === '/__kit/busy') {
+        const b = (await body(req)) as { op?: unknown } | null
+        bridge.log.push({ at: new Date().toISOString(), op: String(b?.op).slice(0, 64), ok: false, code: 'BUSY' })
+        return json(res, null)
+      }
       if (req.method === 'GET' && url.pathname === '/__kit/state') {
         return json(res, { base: `${origin}${prefix}`, slots, viewer: bridge.viewer, people: loaded.data.people.map(p => ({ id: p.id, name: p.name })) })
       }
       if (req.method === 'GET' && url.pathname === '/__kit/log') return json(res, bridge.log)
       if (req.method === 'POST' && url.pathname === '/__kit/bridge') {
-        const b = (await body(req)) as { data?: unknown } | null
-        return json(res, await bridge.onFrameMessage(b?.data))
+        const b = (await body(req)) as { data?: unknown; pressed?: unknown } | null
+        return json(res, await bridge.onFrameMessage(b?.data, b?.pressed === true))
       }
       if (req.method === 'POST' && url.pathname === '/__kit/viewer') {
         const b = (await body(req)) as { userId?: unknown } | null

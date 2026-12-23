@@ -205,3 +205,179 @@ test('consult.events stays in the app: the frame\'s own marks after `after`, wit
     host.close()
   }
 })
+
+test('a screen that reads four things of each of its records gets every answer (12/23: the calls past eight were refused); far too many are told so in words', async () => {
+  const open: Array<() => void> = []
+  const host = createBridgeHost({
+    call: (op, args) => (op === 'records.act' ? Promise.resolve({ ok: true, data: 'acted' }) : new Promise(r => { open.push(() => { r({ ok: true, data: args }) }) })),
+    open: () => ({ ok: true, data: null }),
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  const got: Array<{ id: number; ok: boolean; error?: { code: string; message: string } }> = []
+  port.onmessage = (event: MessageEvent) => { got.push(event.data) }
+  const until = async (n: number) => { for (let i = 0; got.length < n && i < 200; i++) { open.splice(0).forEach(done => { done() }); await new Promise(r => setTimeout(r, 1)) } }
+  try {
+    for (let id = 0; id < 16; id++) port.postMessage({ id, op: 'records.trail', args: { recordId: REC } })
+    await until(16)
+    assert.deepEqual(got.map(a => [a.id, a.ok]), Array.from({ length: 16 }, (_, id) => [id, true]))
+
+    got.length = 0
+    for (let id = 0; id < 73; id++) port.postMessage({ id, op: 'records.trail', args: { recordId: REC } })
+    port.postMessage({ id: 100, op: 'records.act', args: {} })
+    for (let i = 0; got.length < 2 && i < 200; i++) await new Promise(r => setTimeout(r, 1))
+    // With every read still open: the one too many is told so, the press is answered.
+    assert.deepEqual(got.map(a => [a.id, a.error?.code ?? a.ok, a.error?.message]), [[72, 'BUSY', '少し待ってから、もう一度お試しください。'], [100, true, undefined]])
+  } finally {
+    port.close()
+    host.close()
+  }
+})
+
+test('［外で開く］ asks whether it was pressed as the call arrives: a press while it waits opens nothing, a press before it still does', async () => {
+  let pressed = false
+  const opened: string[] = []
+  const acts: Array<() => void> = []
+  const host = createBridgeHost({
+    call: () => new Promise(r => { acts.push(() => { r({ ok: true, data: null }) }) }),
+    open: () => ({ ok: true, data: null }),
+    pressed: () => pressed,
+    openOutside: { open: async id => { opened.push(id); return { ok: true, data: null } } },
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  const got: Array<{ id: number; ok: boolean; error?: { code: string } }> = []
+  port.onmessage = (event: MessageEvent) => { got.push(event.data) }
+  const until = async (done: () => boolean) => { for (let i = 0; !done() && i < 200; i++) await new Promise(r => setTimeout(r, 1)) }
+  const outside = (id: number) => { port.postMessage({ id, op: 'ui.open', args: { target: 'outside', recordId: REC } }) }
+  try {
+    // Every place for a press is taken, so an accepted ［外で開く］ waits.
+    for (let id = 0; id < 8; id++) port.postMessage({ id, op: 'records.act', args: {} })
+    await until(() => acts.length === 8)
+    outside(20)
+    await until(() => got.length === 1)
+    assert.deepEqual([got[0].id, got[0].error?.code], [20, 'NOT_PRESSED'])
+    pressed = true
+    outside(21)
+    port.postMessage({ id: 22, op: 'consult.events', args: { after: 0, version: 2 } })
+    await until(() => got.length === 2)
+    pressed = false
+    acts.forEach(done => { done() })
+    await until(() => got.some(a => a.id === 21))
+    assert.deepEqual([got.find(a => a.id === 21)?.ok, opened], [true, [REC]])
+  } finally {
+    port.close()
+    host.close()
+  }
+})
+
+/** A host for a screen of `pressFirst`, the person's press as `press` says, and what reached main (op and its mark). */
+function pressHost(opts: { pressFirst: boolean; press: () => boolean; call?: (op: string) => Promise<{ ok: true; data: null }> }) {
+  const sent: Array<[string, boolean]> = []
+  const opened: unknown[] = []
+  const host = createBridgeHost({
+    pressFirst: opts.pressFirst,
+    pressed: opts.press,
+    call: async (op, _args, pressed) => { sent.push([op, pressed]); return opts.call ? opts.call(op) : { ok: true, data: null } },
+    open: target => { opened.push(target); return { ok: true, data: null } },
+    openMail: () => { opened.push('mail') },
+  })
+  const f = frame()
+  host.handOver(f.target)
+  return { host, port: f.posts[0].ports[0], sent, opened }
+}
+
+test('ui.app 3 on: a call that arrives with the person\'s press is marked for main and the server; one without is sent unmarked', async () => {
+  let pressed = false
+  const h = pressHost({ pressFirst: true, press: () => pressed })
+  try {
+    await ask(h.port, { id: 1, op: 'records.act', args: {} })
+    pressed = true
+    await ask(h.port, { id: 2, op: 'records.act', args: {} })
+    await ask(h.port, { id: 3, op: 'runs.start', args: { recordId: REC, step: 'draft', requestId: 'req-00000001' } })
+    // A read right after the press carries no mark: a server from before the mark would refuse the field.
+    await ask(h.port, { id: 5, op: 'records.query', args: { type: 'deal' } })
+    // The screen cannot say it was pressed: such a message is refused and goes nowhere.
+    pressed = false
+    assert.equal((await ask(h.port, { id: 4, op: 'records.act', args: {}, pressed: true }) as { error: { code: string } }).error.code, 'BAD_REQUEST')
+    assert.deepEqual(h.sent, [['records.act', false], ['records.act', true], ['runs.start', true], ['records.query', false]])
+  } finally {
+    h.port.close()
+    h.host.close()
+  }
+})
+
+test('before ui.app 3 nothing is marked and the app\'s own ops go as they did: a released screen keeps working', async () => {
+  const h = pressHost({ pressFirst: false, press: () => true })
+  try {
+    await ask(h.port, { id: 1, op: 'records.act', args: {} })
+    assert.deepEqual(await ask(h.port, { id: 2, op: 'ui.open', args: { target: 'record', recordId: REC } }), { id: 2, ok: true, data: null })
+    assert.deepEqual(h.sent, [['records.act', false]])
+    assert.deepEqual(h.opened, [{ target: 'record', recordId: REC }])
+  } finally {
+    h.port.close()
+    h.host.close()
+  }
+})
+
+test('ui.app 3 on: the app\'s ops that change something or take the person somewhere need their press; reading and stopping never do', async () => {
+  let pressed = false
+  const h = pressHost({ pressFirst: true, press: () => pressed })
+  const code = async (id: number, op: string, args: unknown) => {
+    const a = await ask(h.port, { id, op, args }) as { ok: boolean; error?: { code: string; message: string } }
+    return a.ok ? 'ok' : a.error!.code
+  }
+  const RUN = 'run-00000001'
+  const MAIL = 'outbound_message-abc123'
+  try {
+    assert.equal(await code(1, 'ui.open', { target: 'record', recordId: REC }), 'NOT_PRESSED')
+    assert.equal(await code(2, 'ui.open_mail', { recordId: MAIL }), 'NOT_PRESSED')
+    assert.equal(await code(3, 'ui.confirm', { runId: RUN, waitId: 'w1' }), 'NOT_PRESSED')
+    assert.equal(await code(4, 'runs.answer', { runId: RUN, waitId: 'w1', choice: 'a' }), 'NOT_PRESSED')
+    assert.equal(await code(5, 'runs.open', { runId: RUN }), 'NOT_PRESSED')
+    assert.deepEqual([h.sent, h.opened], [[], []])
+    // Stopping always goes through, and reading needs no press.
+    assert.equal(await code(6, 'runs.stop', { runId: RUN }), 'ok')
+    assert.equal(await code(7, 'runs.list', { recordId: REC }), 'ok')
+    assert.deepEqual(h.sent, [['runs.stop', false], ['runs.list', false]])
+    // With the press, each goes.
+    pressed = true
+    assert.equal(await code(8, 'ui.open', { target: 'record', recordId: REC }), 'ok')
+    assert.equal(await code(9, 'runs.answer', { runId: RUN, waitId: 'w1', choice: 'a' }), 'ok')
+    // Answered by the app itself (held back above without a press): no mark goes on.
+    assert.deepEqual(h.sent.at(-1), ['runs.answer', false])
+    const refused = await ask(h.port, { id: 10, op: 'ui.open_mail', args: { recordId: MAIL } })
+    assert.equal((refused as { ok: boolean }).ok, true)
+  } finally {
+    h.port.close()
+    h.host.close()
+  }
+})
+
+test('the press is asked as a call arrives: a call queued behind others keeps it, a press while it waited does not count', async () => {
+  // What the person's press is at each arrival, in order: the 8 reads, then the change pressed, then one not.
+  const presses = [...Array(8).fill(false), true, false]
+  const acts: Array<() => void> = []
+  const h = pressHost({ pressFirst: true, press: () => presses.shift() ?? true, call: () => new Promise(r => { acts.push(() => { r({ ok: true, data: null }) }) }) })
+  const got: Array<{ id: number }> = []
+  h.port.onmessage = (event: MessageEvent) => { got.push(event.data) }
+  const until = async (done: () => boolean) => { for (let i = 0; !done() && i < 200; i++) await new Promise(r => setTimeout(r, 1)) }
+  try {
+    // Every place is taken: the next ones wait their turn.
+    for (let id = 0; id < 8; id++) h.port.postMessage({ id, op: 'records.query', args: {} })
+    await until(() => acts.length === 8)
+    h.port.postMessage({ id: 20, op: 'records.act', args: {} })
+    h.port.postMessage({ id: 21, op: 'records.act', args: {} })
+    await until(() => presses.length === 0)
+    // Pressed now (`?? true`), while both wait: it is not theirs.
+    acts.splice(0).forEach(done => { done() })
+    await until(() => h.sent.length === 10)
+    acts.splice(0).forEach(done => { done() })
+    assert.deepEqual(h.sent.slice(8), [['records.act', true], ['records.act', false]])
+  } finally {
+    h.port.close()
+    h.host.close()
+  }
+})

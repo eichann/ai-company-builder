@@ -9,6 +9,7 @@
  *     → 400 UNKNOWN_OP (no such op) · BAD_REQUEST (`error`: the argument, plugin-bridge-args.ts) · 413 (too large):
  *       what the call alone shows, before the plugin's grant or a record is looked at
  *     → 400 { error: 'Invalid request body' } (not this shape)
+ *     → 403 NOT_PRESSED: a call that changes something, from a screen of `ui.app` ≥ PRESS_NEEDS_UI_APP, without `pressed`
  *     → the op's own refusal once the bridge let it through (VERSION_CONFLICT, NOT_ALLOWED…)
  *
  * The frame never calls this itself: it has no network. `pluginId` / `version`
@@ -92,6 +93,12 @@ export const RUNS_NEED_UI_APP = 2
  * runs.*); this part is the check that keeps it from an app that would hand the URL over.
  */
 export const OUTSIDE_PAGE_NEEDS_UI_APP = 3
+/**
+ * The bridge ops that change something, so need the person's press from `PRESS_NEEDS_UI_APP` on: a copy for the app
+ * (it sends the mark only with these) and the plugin kit's practice company (it answers as the door does). The server's kinds decide (operation.ts `needsPress`), and
+ * operations-contract.test.ts holds this list equal to them.
+ */
+export const BRIDGE_OPS_NEEDING_PRESS = ['records.act', 'records.create', 'approvals.request', 'records.correct', 'records.undo', 'runs.start', 'records.request_ok'] as const
 export const PLUGIN_BRIDGE_OPS = [...PLUGIN_BRIDGE_V1_OPS, ...PLUGIN_BRIDGE_V2_OPS, ...PLUGIN_BRIDGE_V3_OPS, ...PLUGIN_BRIDGE_V4_OPS] as const
 export type PluginBridgeOp = typeof PLUGIN_BRIDGE_OPS[number]
 const OPS_BY_VERSION: readonly (readonly string[])[] = [PLUGIN_BRIDGE_V1_OPS, PLUGIN_BRIDGE_V2_OPS, PLUGIN_BRIDGE_V3_OPS, PLUGIN_BRIDGE_V4_OPS]
@@ -159,7 +166,21 @@ export interface PluginBridgeRequest {
    *   (none when the person's run of the step has made nothing). Paths only: the app reads the files on the PC.
    */
   args: Record<string, unknown>
+  /**
+   * The app saw a person press inside the screen just before this call (the app's host page judges it when the call
+   * arrives from the frame; never the screen's word). Sent only `true`, only for a screen of `ui.app` ≥ PRESS_NEEDS_UI_APP.
+   */
+  pressed?: true
 }
+/**
+ * The app's own part (`ui.app`) from which a screen's call that changes something (an operation whose kind is not a
+ * read or a computation: server/src/services/operations/operation.ts `needsPress`) must come with `pressed`: the door
+ * refuses it NOT_PRESSED otherwise. Packages written for an older app keep their behaviour. The app release that first
+ * speaks 3 must also send the mark (else this moves to the next part).
+ */
+export const PRESS_NEEDS_UI_APP = 3
+/** The door's refusal of a changing call with nobody pressing: fixed words the screen may show as they are. */
+export const NOT_PRESSED = { code: 'NOT_PRESSED', error: 'ボタンを押したときだけできます。もう一度押してください。' } as const
 
 /** The bridge's one refusal: it does not tell a plugin that is off, stopped, changed or not here from a type, record or action it may not reach. */
 export const PLUGIN_BRIDGE_REFUSED = { error: 'この画面からはできない操作です', code: 'PLUGIN_BRIDGE_REFUSED' } as const

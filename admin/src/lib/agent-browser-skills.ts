@@ -7,10 +7,10 @@ import type { BadgeVariant } from '@/components/ui/badge'
 export const SKILLS_TITLE = 'Skill の承認'
 export const SKILLS_LINK_DESCRIPTION = 'ブラウザを使う Skill の宣言（書き込み先と回数）を確かめて承認する・取り消す'
 export const SKILLS_INTRO =
-  'ブラウザを使う会社の Skill は、書いてよい送り先と回数を「宣言」に書いています。AI がこの Skill で書き込めるのは、ここで承認した宣言の範囲だけです。宣言をオーナー・管理者が直したときは、直したことが承認になります。ほかの人が直したときは、ここで承認するまで書き込めません。手順の文だけが直ったときは止めず、次の実行の前に確かめのカードが1回出ます。'
+  'ブラウザを使う会社の Skill は、書いてよい送り先と回数を「宣言」に書いています。AI がこの Skill で書き込めるのは、ここで承認した宣言の範囲だけです。宣言をオーナー・管理者が直したときは、直したことが承認になります。ほかの人が直したときは、ここで承認するまで書き込めません。手順の文だけが直ったときは止めずに動き、オーナー・管理者にお知らせが届きます。ただし、オーナー・管理者でもその実行をする本人でもない人の直しが手順の文に入っているときは、ひとりにつき1回だけ、実行の前に確かめのカードが出ます。'
 export const SKILLS_EMPTY = 'ブラウザを使う Skill はまだありません。'
 export const SKILL_PER_RUN_NOTE = '「承認する」：実行のたびに、計画のカードで［任せる］を押してもらいます。'
-export const SKILL_PRE_APPROVED_NOTE = '「前もって承認」：カードなしで動きます（自動の仕事など）。手順の文が直ったあとの最初の1回だけ、カードが出ます。'
+export const SKILL_PRE_APPROVED_NOTE = '「前もって承認」：カードなしで動きます（自動の仕事など）。宣言を直したことで承認になったときと、頼まれた手順を承認したときは、最初の1回だけカードが出ます。'
 export const SKILL_REVOKE_TITLE = 'この Skill の承認を取り消しますか？'
 export const SKILL_REVOKE_DESCRIPTION = '取り消すと、もう一度承認するまで、この Skill では書き込めません。動いている途中の実行は、次の書き込みの前に止まります。'
 
@@ -69,6 +69,20 @@ export const REQUEST_PRE_APPROVED_LABEL = '前もって承認（実行のたび�
 export const REQUEST_FIRST_RUN_NOTE = 'どちらでも、最初の1回の実行の前には確かめのカードが出ます。送る前に人が確かめる決まりの書き込みは、いつも本人が押します。'
 export const REQUEST_NOT_REGISTERED = (domain: string) => `サイト「${domain}」は、まだ会社のブラウザ操作の一覧にありません。先に一覧に足すと、使えるようにできます。`
 export const REQUEST_STEPS_SUMMARY = '手順の文（SKILL.md）を読む'
+
+// A Skill's steps on 「Skill の承認」 (GET /browser-skill-approvals?steps=): today's text, who changed it when, and the text at approval.
+export const SKILL_STEPS_SUMMARY = '手順の文を読む'
+export const SKILL_STEPS_LOAD_FAILED = '手順の文を読み込めませんでした。'
+export const SKILL_STEPS_NOW_TITLE = 'いまの手順の文'
+export const SKILL_STEPS_AT_APPROVAL_TITLE = '承認したときの手順の文'
+export const SKILL_STEPS_NOT_KEPT = '承認したときの文は残っていません（これから承認する分から残します）。'
+export const SKILL_STEPS_UNREADABLE = '手順の文を読めませんでした。'
+export const SKILL_STEPS_TOO_LARGE = '長すぎるので、ここには出していません。'
+/** Who changed the steps when (`name` null: no longer a member; `editedBy` null: not known — changed before this was kept). */
+export const stepsEditedWords = (editedBy: { name: string | null; wasAdmin: boolean } | null, at: string | null) =>
+  editedBy === null || at === null
+    ? 'いつ・だれが直したかは分かりません（記録を始める前の版です）。'
+    : `${at} に${editedBy.name ?? '（いまはメンバーでない人）'}さん${editedBy.wasAdmin ? '（オーナー・管理者）' : ''}が直しました。`
 export const REQUEST_WRITES_TITLE = '書いてよい送り先と回数'
 export const requestFromWords = (name: string | null, at: string) => `${name ?? '（いまはメンバーでない人）'}さんから・${at}`
 

@@ -42,6 +42,8 @@ async function api(path, init) {
   }
   const json = await res.json().catch(() => null)
   if (res.ok && json && json.success) return { ok: true, data: json.data }
+  // An OK whose reasons this page does not show (the PC app's card does): said for the phone, not "update the app".
+  if (json && json.code === 'OK_NEEDS_APP') return { ok: false, error: 'このお願いは、OK が要る理由を確かめてから押すものです。PC の ACB アプリで承認してください。' }
   return { ok: false, error: (json && typeof json.error === 'string' && json.error.length <= 300) ? json.error : 'うまくいきませんでした。少し待ってから、もう一度お試しください。' }
 }
 

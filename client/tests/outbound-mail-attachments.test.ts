@@ -158,7 +158,7 @@ async function turnWith(root: string | null, start?: OutboundMailView) {
   const access = await server.api.openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act' })
   const tools = await createRecordTools(access!, undefined, {
     companyId: 'co', conversationId: 'conv-1', onAppCard: p => { if (p.type === MAIL_DRAFT_PART_TYPE) cards.push(p.data) }, newId: () => 'card-1',
-    ...(root ? { readMailAttachment: (p: string) => readMailAttachment(p, root) } : {}),
+    ...(root ? { readMailAttachment: async (p: string) => readMailAttachment(p, root) } : {}),
   })
   return { tools: tools!, cards, seen: server.seen, current: server.now }
 }

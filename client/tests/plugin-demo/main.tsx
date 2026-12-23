@@ -124,11 +124,15 @@ function shownNow(): string {
 const bridge = createFakeBridge(world, { runs: player, consult: channel, runFunction: pageFunctions, viewer: data.steps[0]?.as ?? data.sample.viewer })
 setInterval(() => { void player.pump() }, 150)
 
+// Each answer takes a moment, as the server's does: a screen that asks many at once meets the app's turns here too.
+const answerAtOnce = bridge.serverCall
+bridge.serverCall = async (op, args, pressed) => { await sleep(30); return answerAtOnce(op, args, pressed) }
+
 /** The run contract's core ops (ui.confirm, consult.events…), answered by the kit's bridge where this app has none. */
 const demoStandIns = {
   names: Object.entries(RUN_OPS).filter(([, o]) => o.where === 'core').map(([name]) => name),
-  call: async (op: string, args: unknown): Promise<PluginBridgeAnswer> => {
-    const r = await bridge.onFrameMessage({ id: 0, op, args })
+  call: async (op: string, args: unknown, pressed: boolean): Promise<PluginBridgeAnswer> => {
+    const r = await bridge.onFrameMessage({ id: 0, op, args }, pressed)
     if (!r) return { ok: false, error: { code: 'FAILED', message: 'うまくいきませんでした' } }
     const { id: _id, ...answer } = r
     void _id
@@ -370,7 +374,7 @@ const api: Partial<ElectronAPI> = {
     return { success: true, screens: s ? [s] : [] }
   },
   // The server's ops (the app's ops and stand-ins never come here): the kit's gate, refusing what the server has not.
-  callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown) => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>)),
+  callPluginBridge: async (_companyId: string, _plugin: unknown, op: string, args: unknown, pressed?: true) => heard(op, await bridge.serverCall(op, (args ?? {}) as Record<string, unknown>, pressed === true)),
   // A screen's ［外で開く］: the demo has no outside service to open, so the app's fixed refusal (nothing opens, no error).
   openPluginOutside: async () => ({ ok: false, error: { code: BRIDGE_ERROR.notAvailable, message: OUTSIDE_NOT_HERE_TEXT } }),
   getRecordCard: async (_c: string, recordId: string) => { const c = recordCard(recordId); return (c ? { success: true, card: c } : { success: false, error: '（デモ）見本にない記録です' }) as never },
@@ -531,6 +535,7 @@ window.addEventListener('message', e => {
   if (m.kind === 'pressed') onPressed?.()
   if (m.kind === 'strayed') strayed = true
   if (m.kind === 'unknown-op' && typeof (m as { op?: unknown }).op === 'string') heard((m as { op: string }).op, { ok: false, error: { code: 'UNKNOWN_OP', message: '' } })
+  if (m.kind === 'busy') document.documentElement.dataset.acbDemoBusy = 'true'
   if (m.kind === 'checked') for (const w of frameWaiters) if (w.id === m.id) { frameWaiters.delete(w); w.resolve(m.missing ?? []) }
 })
 /** A send / discard in the core's mail card: the sheet step's press (or one made ahead of the script). */

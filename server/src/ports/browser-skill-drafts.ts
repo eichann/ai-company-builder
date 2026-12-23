@@ -26,7 +26,10 @@ export interface BrowserSkillDraftRow {
 export type BrowserSkillDraftChange = Pick<BrowserSkillDraftRow, 'name' | 'declaration' | 'steps' | 'version' | 'updatedAt' | 'deleteAt'>
 
 export interface BrowserSkillDraftRepository {
+  /** The draft, and which recordings it was made from (kept after the draft goes). */
   insert(row: BrowserSkillDraftRow): void
+  /** The author's drafts (gone ones included) made from at least one of these recordings, each with all its recordings. */
+  sharingRecordings(userId: string, recordingIds: readonly string[]): Array<{ draftId: string; recordings: string[] }>
   /** The author's draft, unless past its `deleteAt` at `now` or made before `since` (the author's current membership). */
   byId(userId: string, id: string, now: string, since: string): BrowserSkillDraftRow | null
   /** The author's drafts, newest change first, not past `deleteAt`, made at or after `since`. */

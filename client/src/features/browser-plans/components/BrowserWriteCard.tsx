@@ -13,6 +13,7 @@ import { putWrite } from '../writeStore'
 import { writeCardRefreshMs } from '../model'
 import { OperatorTrail } from './OperatorTrail'
 import { StopAsk } from './StopAsk'
+import { FixDraftAsk } from './FixDraftAsk'
 
 
 // Confirming and awaiting ［任せる］ are amber (the member's turn), a run in doubt is amber too (they check the site),
@@ -99,7 +100,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           <Callout tone="warning">
             <p className="text-body font-strong text-text">{WW.askHeadline}</p>
             <p className="mt-1 text-small text-text-muted">{view.ask.line}</p>
-            <ul className="mt-1 list-disc pl-5 text-body text-text">{view.ask.items.map((s, i) => <li key={i} className="break-words">{s}</li>)}</ul>
+            <ul className="mt-1 list-disc pl-5 text-body text-text">{view.ask.items.map((s, i) => <li key={i} className="whitespace-pre-wrap break-words">{s}</li>)}</ul>
           </Callout>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button variant="primary" size="sm" disabled={busy} onClick={() => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, true, ports.answers) : allowBrowserWrite(companyId, cardId, true)))}>{WW.askAllow}</Button>
@@ -139,6 +140,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
       {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
       {result && <p role="status" className="mt-1 text-body font-strong text-text">{result.headline}</p>}
       {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
+      {result && view.fixDraft && <FixDraftAsk say={say} />}
 
       {view.phase === 'confirming' && (
         <div className="mt-2">
@@ -168,6 +170,26 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
               <div key={v.name} className="flex flex-wrap gap-2 py-1">
                 <dt className="w-36 shrink-0 text-small text-text-muted">{v.label}</dt>
                 <dd className="min-w-0 flex-1 break-words text-body text-text">{v.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+
+      {/* The member's own values, whole: each label with its length, opening to the full text (line breaks kept). */}
+      {view.mine && (
+        <div data-own-values className="mt-2">
+          <p className="text-small font-strong text-text-muted">{W.ownValues}</p>
+          <dl className="mt-1">
+            {view.mine.map((v, i) => (
+              <div key={i} className="flex flex-wrap gap-2 py-1">
+                <dt className="w-36 shrink-0 text-small text-text-muted">{v.label}</dt>
+                <dd className="min-w-0 flex-1 text-body text-text">
+                  <details>
+                    <summary className="cursor-pointer text-small text-text-muted hover:text-text">{W.ownValueLength([...v.value].length)}</summary>
+                    <p className="mt-1 whitespace-pre-wrap break-words">{v.value}</p>
+                  </details>
+                </dd>
               </div>
             ))}
           </dl>

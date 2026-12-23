@@ -155,7 +155,7 @@ test('with a Skill the operator works from the person\'s words and the sealed st
     assert.equal(JSON.stringify(m).includes(AI_ADDED), false, 'the consultation AI\'s added stop condition never reaches the operator')
     assert.equal(m.request, null)
     assert.equal(m.steps, STEPS)
-    assert.deepEqual(m.person, { said: ['既存の行は変えない'], values: [{ label: '回', value: '【冬の回】' }] })
+    assert.deepEqual(m.person, { said: ['既存の行は変えない'], values: [{ number: 1, label: '回', value: '【冬の回】' }] })
     // The person's words come first, before the Skill's steps.
     const keys = Object.keys(m)
     assert.ok(keys.indexOf('person') < keys.indexOf('steps'), keys.join(','))
@@ -305,10 +305,15 @@ test('the renderer takes a stop screen only in its exact shape and beside what t
 test('the tool takes the person\'s words only in their shape', async () => {
   assert.deepEqual(workPersonOf(undefined, undefined), { said: [], values: [] })
   assert.deepEqual(workPersonOf(['既存は変えない\n登録の前で止めて\t（タブも）'], [{ label: '回', value: '' }]), { said: ['既存は変えない\n登録の前で止めて\t（タブも）'], values: [{ label: '回', value: '' }] })
+  // A long value with line breaks (a form's text area) is taken exactly as given.
+  const body = `お世話になっております。\n${'見積りの件です。'.repeat(400)}\nよろしくお願いいたします。`
+  assert.deepEqual(workPersonOf([], [{ label: 'ご相談の内容', value: body }]), { said: [], values: [{ label: 'ご相談の内容', value: body }] })
   for (const [said, values] of [
     ['x', undefined], [[''], undefined], [['a'.repeat(301)], undefined], [Array(11).fill('a'), undefined], [['a\u0000'], undefined],
     [undefined, [{ label: '', value: 'v' }]], [undefined, [{ label: 'l', value: 'v', extra: 1 }]], [undefined, [{ label: 'l', value: 1 }]],
-    [undefined, Array(17).fill({ label: 'l', value: 'v' })], [undefined, [{ label: 'a'.repeat(41), value: 'v' }]], [undefined, [{ label: 'l', value: 'v'.repeat(201) }]],
+    [undefined, Array(17).fill({ label: 'l', value: 'v' })], [undefined, [{ label: 'a'.repeat(41), value: 'v' }]], [undefined, [{ label: 'l', value: 'v'.repeat(5001) }]],
+    // Long values may come, but not without bound: all of them together at most 10000 characters.
+    [undefined, [{ label: 'a', value: 'v'.repeat(5000) }, { label: 'b', value: 'v'.repeat(5000) }, { label: 'c', value: 'v' }]],
   ] as const) assert.equal(workPersonOf(said, values), null, JSON.stringify([said, values]))
   let ran = false
   const tool = createBrowserWorkTool(async () => { ran = true; return { words: 'x' } }, [HOST])

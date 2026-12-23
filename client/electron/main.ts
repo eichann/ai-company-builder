@@ -1187,7 +1187,7 @@ const paragraphRewrites = createParagraphRewrites({
 registerParagraphRewritesIpc(ipc, paragraphRewrites)
 registerPluginBridgeIpc(ipc, {
   ...pluginBridgeDeps,
-  runs: (companyId, plugin, op, args) => pluginRuns.handle(companyId, plugin, op, args),
+  runs: (companyId, plugin, op, args, pressed) => pluginRuns.handle(companyId, plugin, op, args, pressed),
   documents: (companyId, plugin, args) => pluginDocuments.read(companyId, plugin, args),
   // A record's outside page, in the member's browser, through the guard shell:openExternal uses (bridge-ipc.ts: https only).
   openExternal: async url => {
@@ -1344,6 +1344,11 @@ const browserWorks = wireBrowserWork({
   parentEnv: () => shellEnv.env(),
   // A Skill's steps from the member's own company folder (the name is a valid Skill name; every path through the allowed roots).
   skillSteps: (companyRoot, skill) => readBrowserSkillSteps(companyRoot, skill, p => allowedRoots.validate(p)),
+  // The member's own draft's steps as the server holds them (checked against the start's seal, as a Skill's).
+  draftRead: async (companyId, draftId) => {
+    const a = await browserSkillDraftsHttp.get(companyId, draftId)
+    return a.kind === 'ok' ? a.value : null
+  },
   busyWindows: browserPlans.busyWindows,
   pendingEnds: browserPendingEnds,
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),

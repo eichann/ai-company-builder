@@ -244,6 +244,15 @@ export function browserPromiseVerdict(input: {
   return { kind: 'ask', fields: outside.sort(), targets, values: unbound.sort() }
 }
 
+/**
+ * A value as the promise, the cards and the read-back compare it: its line breaks as one (`\r\n`, `\r` → `\n`). A form
+ * sends a text area's line breaks as `\r\n` while the person gave `\n`; nothing else is changed.
+ */
+export const browserValueText = (value: string): string => value.replace(/\r\n?/g, '\n')
+
+/** What the promise's keyed digest is made of, for a promised value and a sent field alike: line breaks as one, then NFC. */
+export const browserPromiseValueKey = (value: string): string => browserValueText(value).normalize('NFC')
+
 /** How a label is compared when the app binds the person's values to a frame's `bind` (NFKC, spaces folded, A–Z folded). */
 export const browserPromiseLabelKey = (label: string): string => label.normalize('NFKC').trim().replace(/\s+/g, ' ').replace(/[A-Z]/g, c => c.toLowerCase())
 
