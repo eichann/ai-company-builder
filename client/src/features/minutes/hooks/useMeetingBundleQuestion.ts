@@ -17,8 +17,9 @@ const read = async (companyId: string, meetingId: string): Promise<AskedBundle> 
  * A meeting card's 「どのまとまりの会議ですか？」 (null while loading, or for what is no meeting), read
  * when the card opens and when its まとまり changes (`linkedId`): one taken off makes it askable again.
  * Shown only once who will see part of the meeting was asked too: ［はい］ links without a second question.
+ * `again` reads it once more (［もう一度確かめる］); what is shown stays when that fails.
  */
-export function useMeetingBundleQuestion(companyId: string, meetingId: string | null, linkedId: string | null): AskedBundle | null {
+export function useMeetingBundleQuestion(companyId: string, meetingId: string | null, linkedId: string | null): { asked: AskedBundle | null; again: () => Promise<void> } {
   const [result, setResult] = useState<AskedBundle | null>(null)
   // Read through useIpcEvent with nothing to listen to: the renderer's effect count is capped.
   const once = useCallback((listener: (at: { meetingId: string | null; linkedId: string | null }) => void) => { listener({ meetingId, linkedId }) }, [meetingId, linkedId])
@@ -26,5 +27,12 @@ export function useMeetingBundleQuestion(companyId: string, meetingId: string | 
     if (!at.meetingId) return
     void read(companyId, at.meetingId).then(setResult, () => setResult({ success: false, error: '表示できませんでした。' }))
   })
-  return result
+  return {
+    asked: result,
+    again: async () => {
+      if (!meetingId) return
+      const next = await read(companyId, meetingId).catch(() => null)
+      if (next?.success) setResult(next)
+    },
+  }
 }

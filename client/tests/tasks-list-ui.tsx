@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
 import { TaskListPanel } from '../src/features/tasks/components/TaskListPanel'
+import { MeetingQuestion } from '../src/app/MeetingQuestion'
 import { useTaskList } from '../src/features/tasks/hooks/useTaskList'
 import { addDays, companyNow } from '../src/features/tasks/model'
 import type { TaskListData, TaskListItem } from '../shared/tasks'
@@ -145,10 +146,11 @@ installElectronAPI({
   // `?byname=1`: 案件 are only found by name (the server's answer for a text; 「遅い」 answers last).
   getBundleChoices: async (_companyId, text) => (text === '遅い' && await new Promise(r => setTimeout(r, 1200)), params.get('byname') ? { success: true, ...(text ? { bundles: '株式会社サンプル 研修'.includes(text) ? [{ id: 'deal-c00009', title: '株式会社サンプル 研修', typeLabel: '案件' }] : [] } : { bundles: [], byName: ['案件'] }) } : MANUAL ? { success: true, bundles: [{ id: PROJECT.id, title: PROJECT.title, typeLabel: 'プロジェクト' }] } : { success: true, bundles: [{ id: 'deal-c00001', title: 'C社 研修導入', typeLabel: '案件' }, { id: 'deal-c00002', title: 'C社 追加', typeLabel: '案件' }] }),
   // `?likely=1`: two 案件 of the meeting's 相手, none the member's own (the server's answer).
-  getMeetingBundleQuestion: async () => ({
-    success: true, title: '', canChoose: true, noBundle: false, suggested: null,
+  getMeetingBundleQuestion: async (_companyId, meetingId) => ({
+    success: true, title: '', canChoose: true, noBundle: false, suggested: meetingId === 'meeting-00cc31' ? { id: 'deal-e00001', title: 'E社 研修導入' } : null,
     likely: params.get('likely') ? [{ id: 'deal-c00009', title: '株式会社サンプル 研修', typeLabel: '案件' }, { id: 'deal-c00010', title: '株式会社サンプル 追加の相談', typeLabel: '案件' }] : [],
   }),
+  getViewers: async () => ({ success: true, answer: { records: { 'deal-e00001': { kind: 'department', text: '営業部のみんな', count: 8 } }, files: {} } }),
   linkMinutesBundle: async (_companyId, meetingId, bundleId) => {
     acted.push(`${meetingId}:bundle ${bundleId}`)
     document.getElementById('acted')!.textContent = acted.join(',')
@@ -202,7 +204,8 @@ function Preview() {
       <div className="flex min-h-0 flex-1">
         <TaskListPanel companyId="co-preview" rootPath="/Users/me/company" askPlace={params.get('ask') === 'company' ? { kind: 'company' } : params.get('ask') === 'none' ? { kind: 'ask', choices: [{ folder: '営業部', name: '営業部' }, { folder: '開発部', name: '開発部' }] } : { kind: 'department', folder: '営業部', name: '営業部' }} list={list} aiTurns={MANUAL || STOPPED ? manualAiTurns : null} activeRecordId={opened} onOpen={setOpened}
           onConsult={t => { acted.push(`consult ${t.id}`); document.getElementById('acted')!.textContent = acted.join(',') }}
-          onShowTable={() => { acted.push('show table'); document.getElementById('acted')!.textContent = acted.join(',') }} newInbox={newInbox} />
+          onShowTable={() => { acted.push('show table'); document.getElementById('acted')!.textContent = acted.join(',') }} newInbox={newInbox}
+          renderMeetingQuestion={id => <MeetingQuestion key={id} companyId="co-preview" meetingId={id} word="案件" onAnswered={list.reload} />} />
         {opened && <div data-testid="card">カード：{opened}</div>}
       </div>
     </main>

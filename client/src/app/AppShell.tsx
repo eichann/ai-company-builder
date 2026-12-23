@@ -790,6 +790,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
           meetingActions={meetings.taskListActions}
           onShowTable={() => showRecordsTable('task')}
           newInbox={decide.taskList}
+          renderMeetingQuestion={meetingQuestion}
         />
         </div>
         </div>

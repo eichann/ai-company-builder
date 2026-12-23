@@ -228,7 +228,7 @@ test('the question says who will see part of it beside ［はい］, which links
 for (const plain of ['', '1']) {
   test(`the question is on the meeting's inbox row while the department shows its task list, and one ［はい］ there links it${plain && ' (「お知らせ」)'}`, async ({ page }) => {
     const state = await openPreview(page, 'meetings', { ask: '1', bundle: 'suggest', plain })
-    const row = page.locator('[data-inbox-row="record:meeting-teirei01"]')
+    const row = page.locator('[data-inbox-row="record:meeting-teirei01"]').first() // the preview draws 確認したもの below too
     const field = row.getByRole('group', { name: '『B社 研修導入』の会議ですか？' })
     // Who will see part of it is said before the press, and nothing was opened to get here.
     await expect(field).toContainText('案件につなぐと、この会議の内容の一部（次のアクションなど）が営業部のみんなに見えます。')
@@ -258,6 +258,30 @@ test('on the row: 「案件はない」 is in the chooser, and a 案件 linked m
   await page.getByRole('dialog', { name: '案件につなぐ' }).getByRole('button', { name: '案件はない（社内の会議など）' }).click()
   await expect(page.locator('#log')).toContainText('nobundle meeting-teirei01')
   await expect(row.getByRole('button', { name: 'はい' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('on 「お知らせ」 the row is seen by being shown: the question under it stays as it is, in its place (never read or drawn again)', async ({ page }) => {
+  const state = await openPreview(page, 'meetings', { ask: '1', bundle: 'suggest', plain: '1' })
+  const yes = page.locator('[data-inbox-row="record:meeting-teirei01"]').getByRole('button', { name: 'はい' })
+  await yes.waitFor()
+  // Seen on this PC (what being shown does), after which the row used to be made anew.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('meeting-banners-closed:co') ?? '')).toContain('meeting-teirei01')
+  await expect(page.locator('[data-inbox-row]').first()).toHaveAttribute('data-inbox-row', 'record:meeting-teirei01')
+  await expect(yes).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as { __acbMeetings: { questionReads: () => number } }).__acbMeetings.questionReads())).toBe(1)
+  expectNoPageErrors(state)
+})
+
+test('who will see it could not be read: no ［はい］ until ［もう一度確かめる］ says it; another one can still be chosen', async ({ page }) => {
+  const state = await openPreview(page, 'meetings', { ask: '1', bundle: 'suggest', plain: '1', viewers: 'fail' })
+  const field = page.getByRole('group', { name: '『B社 研修導入』の会議ですか？' })
+  await expect(field).toContainText('だれに見えるかを確かめられませんでした')
+  await expect(field.getByRole('button', { name: 'はい' })).toHaveCount(0)
+  await expect(field.getByRole('button', { name: 'ちがう／選ぶ' })).toBeVisible()
+  await field.getByRole('button', { name: 'もう一度確かめる' }).click()
+  await expect(field).toContainText('が営業部のみんなに見えます。')
+  await expect(field.getByRole('button', { name: 'はい' })).toBeVisible()
   expectNoPageErrors(state)
 })
 

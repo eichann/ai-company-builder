@@ -25,11 +25,13 @@ export interface BundleQuestion {
   note?: string
   /** ［はい］: the one the server suggests. null = done; else the reason in words. */
   yes?: () => Promise<string | null>
+  /** In place of ［はい］ while what it does could not be read (`note` says so): reads it again. */
+  again?: { label: string; press: () => Promise<string | null> }
   /** The likely ones the server finds, shown first in the chooser. */
   likely?: BundleChoice[]
   /** The chooser's button, when it says something else than ［〇〇につなぐ］. */
   pick?: string
-  /** ［〇〇はない］: beside the buttons, or one step further, at the end of the chooser, where ［はい］ is offered. */
+  /** ［〇〇はない］: beside the buttons, or one step further, at the end of the chooser, where one is suggested (`pick`). */
   none?: { label: string; press: () => Promise<string | null> }
 }
 
@@ -87,9 +89,10 @@ export function BundleField({ companyId, bundle, word, canSet, canRemove = true,
         {canSet && (
           <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
             {asked?.yes && <button type="button" disabled={off} onClick={() => void press(asked.yes!)} className={MAIN_BUTTON}>はい</button>}
+            {asked?.again && <button type="button" disabled={off} onClick={() => void press(asked.again!.press)} className={SMALL_BUTTON}>{asked.again.label}</button>}
             <button type="button" disabled={off} onClick={() => setPicking(true)} className={SMALL_BUTTON}>{bundle ? '変える' : asked?.pick ?? `${name}につなぐ`}</button>
             {!bundle && newFrom && onCreate && <button type="button" disabled={off} onClick={openMaking} className={SMALL_BUTTON}>新しい{name}にする</button>}
-            {asked?.none && !asked.yes && <button type="button" disabled={off} onClick={() => void press(asked.none!.press)} className={QUIET}>{asked.none.label}</button>}
+            {asked?.none && !asked.pick && <button type="button" disabled={off} onClick={() => void press(asked.none!.press)} className={QUIET}>{asked.none.label}</button>}
             {bundle && canRemove && <button type="button" disabled={off} onClick={() => void onRemove().then(setError)} className={QUIET}>外す</button>}
           </span>
         )}
@@ -97,7 +100,7 @@ export function BundleField({ companyId, bundle, word, canSet, canRemove = true,
       {asked?.note && <p className="mt-1 text-caption text-text-muted">{asked.note}</p>}
       {error && <p role="alert" className="mt-1 text-small text-red-600 dark:text-red-400">{error}</p>}
       {making && newFrom && onCreate && <Suspense fallback={null}><NewBundleDialog companyId={companyId} word={name} source={newFrom} {...(places ? { places, privateRights: rights } : {})} onCreate={onCreate} onPick={onSet} onClose={() => setMaking(false)} /></Suspense>}
-      {picking && <BundlePicker companyId={companyId} word={name} current={bundle?.id ?? null} likely={asked?.likely ?? NO_LIKELY} onClose={() => setPicking(false)} onChoose={onSet} {...(asked?.yes && asked.none ? { none: asked.none } : {})} />}
+      {picking && <BundlePicker companyId={companyId} word={name} current={bundle?.id ?? null} likely={asked?.likely ?? NO_LIKELY} onClose={() => setPicking(false)} onChoose={onSet} {...(asked?.pick && asked.none ? { none: asked.none } : {})} />}
     </div>
   )
 }

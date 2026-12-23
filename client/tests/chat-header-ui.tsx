@@ -766,7 +766,7 @@ export function AutoTurnList() {
   const list = useTaskList('preview-company')
   return (
     <div className="h-full min-w-0 flex-1 flex">
-      <TaskListPanel
+      <TaskListPanel renderMeetingQuestion={() => null}
         companyId="preview-company" rootPath="/tmp/acb-preview" list={list} aiTurns={view} onOpen={() => {}}
         meetingActions={{ read: () => startMinutesReading(MINUTES_NOTICE), skip: async () => null }}
       />

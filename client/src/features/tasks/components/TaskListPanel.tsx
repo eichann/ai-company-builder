@@ -62,6 +62,8 @@ interface Props {
   showCalendar?: boolean
   /** A company without the shared folder: a file dropped on a row is linked as the member's own (あなただけ). */
   localFiles?: boolean
+  /** 「『…』の会議ですか？」 with its answers, under a meeting's row (AppShell; the same one as in 受け箱). */
+  renderMeetingQuestion: (meetingId: string) => ReactNode
   /** ［表で見る］: 「記録の一覧」 in the middle (AppShell; absent = no button). */
   onShowTable?: () => void
   /**
@@ -78,7 +80,7 @@ const GROUP_TITLE: Record<ListGroup, string> = { mine: '自分の番', waiting: 
 const GROUP_HEAD = 'flex w-full items-center gap-1.5 px-2.5 pb-0.5 text-small font-semibold text-text'
 
 /** The task list tab (やること): the list; an item opens in a tab in the middle (records and files share the tabs). */
-export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecordId = null, onOpen, meetingActions, onConsult, askPlace = NO_ASK_PLACE, onCompleted, showCalendar = true, localFiles = false, onShowTable, newInbox }: Props) {
+export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecordId = null, onOpen, meetingActions, onConsult, askPlace = NO_ASK_PLACE, onCompleted, showCalendar = true, localFiles = false, renderMeetingQuestion, onShowTable, newInbox }: Props) {
   const [choosing, setChoosing] = useState<TaskListItem | null>(null)
   const [mode, setMode] = useState<ListMode>('turn')
   const [tag, setTag] = useState<string | null>(null)
@@ -164,17 +166,6 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
   }
   // A file, folder, record or consultation dropped on a task row is linked to it (owner decision 2026-11-03).
   const linkDrop = useLinkDrop({ companyId, rootPath, targetWord: 'やること', localFiles, onChanged: list.reload })
-  const yesBundle = async (item: TaskListItem, bundleId: string) => {
-    setBusy(item.id)
-    setMessage(null)
-    try {
-      const r = await linkMeetingBundle(companyId, item.id, bundleId)
-      if (!r?.success) setMessage(r?.error ?? 'できませんでした。')
-    } finally {
-      setBusy(null)
-      list.reload()
-    }
-  }
   // 「まとまりはない（社内の会議など）」: the server closes the question for good; no AI turn follows.
   const noBundle = async (item: TaskListItem) => {
     setBusy(item.id)
@@ -253,11 +244,9 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
   const row = (i: TaskListItem) => {
     const ai = i.turn === 'ai' ? aiOf(i.id) : null
     const extra: Array<{ label: string; run: () => void }> = []
-    if (i.needsBundle) {
-      // 「『…』の会議ですか？」: はい links the suggested one (the same link as choosing by hand).
-      const s = i.suggestedBundle
-      if (s) extra.push({ label: 'はい', run: () => void yesBundle(i, s.id) })
-      extra.push({ label: s ? 'ちがう／選ぶ' : meetingWords.choose, run: () => setChoosing(i) })
+    // One suggested: the question stands under the row, with who will see it.
+    if (i.needsBundle && !i.suggestedBundle) {
+      extra.push({ label: meetingWords.choose, run: () => setChoosing(i) })
       extra.push({ label: meetingWords.none, run: () => void noBundle(i) })
     }
     if (i.type === 'meeting' && i.turn === 'ai' && i.state === 'received' && meetingActions && ai?.state !== 'running') {
@@ -270,7 +259,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
     return (
       <Fragment key={i.id}>
       <TaskRow
-        item={i.needsBundle && !i.suggestedBundle ? { ...i, waitingFor: meetingWords.ask } : i} now={now} active={activeRecordId === i.id} ai={ai} busy={busy === i.id}
+        item={i.needsBundle ? { ...i, waitingFor: i.suggestedBundle ? null : meetingWords.ask } : i} now={now} active={activeRecordId === i.id} ai={ai} busy={busy === i.id}
         onOpen={onOpen}
         onFinish={i.check ? () => press(i) : null}
         onAccept={i.turn === 'acceptance' && i.type === 'task' ? () => void run(i, [{ action: 'accept' }]) : null}
@@ -281,6 +270,7 @@ export function TaskListPanel({ companyId, rootPath, list, aiTurns, activeRecord
         extra={extra}
         line={lines ? { mark: marks?.get(i.id) } : undefined}
       />
+      {i.suggestedBundle && <div className="ml-7 mr-2 mb-1 empty:hidden">{renderMeetingQuestion(i.id)}</div>}
       {dropNotice(i.id)}
       </Fragment>
     )

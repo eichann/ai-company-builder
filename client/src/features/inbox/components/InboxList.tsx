@@ -172,15 +172,17 @@ interface LineProps {
  * and the one question that keeps everything after a meeting waiting, 「どの〇〇の会議か」 (`ask`), answered where it is read.
  */
 export function NoticeLine({ item, ask, current, fresh, onOpen, onSeen, onShown, onUndo, undone }: LineProps) {
-  const seen = useWhenVisible<HTMLLIElement>(() => onShown?.(item))
+  const seen = useWhenVisible<HTMLSpanElement>(() => onShown?.(item))
   const opens = !(item.stop && item.action.kind === 'none')
   const dim = !item.asks && (item.section === 'seen' || item.section === 'moving')
   return (
-    <li ref={seen} data-inbox-row={item.key} data-inbox-line data-inbox-current={current ? '' : undefined}
+    <li data-inbox-row={item.key} data-inbox-line data-inbox-current={current ? '' : undefined}
       className={`flex min-w-0 flex-wrap items-center border-b border-[color:var(--color-border)] ${current ? 'bg-selected-bg' : ''}`}>
       <button type="button" data-work-row={item.key} aria-current={current ? 'true' : undefined} onClick={() => { if (opens) onOpen(item) }} title={item.line}
         className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
-        <span className="flex w-2 shrink-0 justify-center">{fresh ? <NewDot label="新着" /> : null}</span>
+        {/* Keyed by its unread notices: a new notice about a row already on screen is a new element, so being on screen is
+            told again and it is seen like the first (Codex review) — only this mark, so a question under the row stays. */}
+        <span key={item.unreadNoticeIds.join(',')} ref={seen} className="flex min-h-2 w-2 shrink-0 justify-center">{fresh ? <NewDot label="新着" /> : null}</span>
         <span className="flex shrink-0 text-text-subtle">{item.thing === 'notice' ? <Bell size={14} aria-hidden /> : <ThingIcon kind={item.thing} size={14} />}</span>
         <span className={`min-w-0 shrink truncate text-body ${dim ? 'text-text-muted' : 'text-text'}`}>{item.title}</span>
         {item.stop && <StatusBadge variant={toneVariant(item.badge.tone)}>{item.badge.word}</StatusBadge>}
@@ -277,9 +279,7 @@ function MoreRows({ left, onMore }: { left: number; onMore: () => void }) {
 export function InboxList({ sections, totals, redCount = true, filter, elsewhere = 0, onOpenTasks, turnNotListed, unreadNotListed = 0, more, work, notice, meetingButtons, meetingQuestion, onOpen, onSeen, onButton, onUndo, undone, onAllSeen, meetingNote, error, status, empty = false, plain = false, onShown, freshKeys }: ListProps) {
   const askOf = (item: InboxItem) => item.asks && item.meetingId ? meetingQuestion?.(item.meetingId) : undefined
   const row = (item: InboxItem) => plain
-    // Keyed by its unread notices too: a new notice about a row already on screen is a new element, so being on screen is
-    // told again and it is seen like the first (Codex review).
-    ? <NoticeLine key={`${item.key}:${item.unreadNoticeIds.join(',')}`} item={item} ask={askOf(item)} current={work?.currentKey === item.key} fresh={item.section === 'new' && (!item.seenHere || !!freshKeys?.has(item.key))}
+    ? <NoticeLine key={item.key} item={item} ask={askOf(item)} current={work?.currentKey === item.key} fresh={item.section === 'new' && (!item.seenHere || !!freshKeys?.has(item.key))}
         onOpen={onOpen} onSeen={onSeen} onShown={item.section === 'new' ? onShown : undefined} onUndo={onUndo} undone={!!item.undo && undone.has(item.undo.noticeId)} />
     : <InboxRow key={item.key} item={item} ask={askOf(item)} buttons={item.meetingId ? meetingButtons?.(item.meetingId) : undefined} current={work?.currentKey === item.key}
         onOpen={onOpen} onSeen={onSeen} onButton={onButton} onUndo={onUndo} undone={!!item.undo && undone.has(item.undo.noticeId)} />
