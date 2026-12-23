@@ -902,7 +902,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       // placed by another rule is not linked either (the two rules cannot be combined).
       // A request for a record not made yet is read by whom that record would be.
       const audienceNow = () => (payload.record ? handle.records.byIds([payload.record.id])[0]?.audience ?? null : operations.newRecordAudience(member.companyId, pluginId))
-      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: folder ?? null, personalOwner: null, members: null, audience: audienceNow() }
+      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: folder ?? null, personalOwner: null, members: null, audience: audienceNow(), typeAudience: null }
       if (meetingId !== null && linkMeeting && place.audience && audienceOfSources(handle.records.byIds([meetingId]), recordRow ?? place) === 'refused') linkMeeting = false
       const isBundle = !!recordRow && implementsInterface(currentTypes(handle.records).get(recordRow.type)?.definition, 'bundle')
       const canonical = approvalPayloadCanonical(payload)
@@ -969,7 +969,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       }
       const isBundle = implementsInterface(def, 'bundle')
       const audienceNow = () => handle.records.byIds([row.id])[0]?.audience ?? null
-      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: row.folder ?? null, personalOwner: null, members: null, audience: audienceNow() }
+      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: row.folder ?? null, personalOwner: null, members: null, audience: audienceNow(), typeAudience: null }
       return fileRequest(member, actor, {
         canonical: approvalPayloadCanonical(payload), rule: okApprover(needed.map(n => n.by)), place, audienceNow,
         work: { pluginId, bundle: isBundle ? row.id : handle.records.linksFrom([row.id]).find(l => l.name === 'bundle')?.targetId ?? null },
@@ -1000,7 +1000,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       const canonical = approvalPayloadCanonical(payload)
       const hashNow = fixedHash(canonical)
       const rule = skillShareApproverRule(ask.place)
-      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: ask.place, personalOwner: null, members: null, audience: null }
+      const place = { id: 'approval-0000000000000000', type: TYPE, scopeId: null, path: null, folder: ask.place, personalOwner: null, members: null, audience: null, typeAudience: null }
       const approver = resolveApprover(member, rule, place, { pluginId: '', bundle: null })
       if (!approver) return refuse('conflict', '確かめられる人が見つかりません。管理者に相談してください。', { code: 'NO_APPROVER' })
       const id = newRecordId(TYPE, deps.ids.newToken().slice(0, 16))

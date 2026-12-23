@@ -10,6 +10,7 @@ import type Database from 'better-sqlite3'
 import { parseAiRunProcedure } from '../../../shared/core/ai-runs'
 import { ledgerOriginOf, type ExternalReceipt, type LedgerEntry, type LedgerVia } from '../../../shared/core/record-ledger'
 import { parseSkillUses } from '../../../shared/core/skill-uses'
+import type { ResolvedWhoSubject } from '../../../shared/core/who-subjects'
 import type {
   AudienceSubjectRef, DriveLinkMeta, RecordAccessRow, RecordAudience, RecordAudienceSubject, RecordCandidateFilter, RecordLinkRow, RecordMemberSet, RecordProblemRow, RecordRepoKey, RecordRepository,
   RecordRow, RecordStateRow, RecordTypeRow,
@@ -73,6 +74,31 @@ const audienceColumn = (alias: string) => `CASE WHEN ${alias}.audience_id IS NOT
       WHEN 'department' THEN (SELECT json_group_array(d.user_id) FROM department_members d WHERE d.company_id = s.company_id AND d.department_id = s.subject_id)
       ELSE '[]' END)))
   FROM record_audience_subjects s WHERE s.company_id = ${alias}.company_id AND s.audience_id = ${alias}.audience_id))) END AS audience_json`
+/**
+ * A record's type's own audience (records.md "Audiences"), read from the newest version of its type: each subject with
+ * who it names now — a `field` the member its record's field holds, a `role` the holders its plugin gave it (none when
+ * no plugin stored the type). NULL when the type declares none. Read with the row, so the 担当 changed in a write
+ * changes who reads in that same write.
+ */
+const typeAudienceColumn = (alias: string) => `(SELECT CASE WHEN t.audience IS NOT NULL THEN (
+  SELECT json_group_array(json_object('type', json_extract(a.value, '$.type'), 'id', json_extract(a.value, '$.id'), 'memberIds', json(CASE json_extract(a.value, '$.type')
+      WHEN 'field' THEN (SELECT json_group_array(v) FROM (SELECT json_extract(st.fields, '$.' || json_extract(a.value, '$.id')) AS v FROM record_state st
+        WHERE st.company_id = ${alias}.company_id AND st.record_id = ${alias}.id) WHERE typeof(v) = 'text')
+      WHEN 'role' THEN coalesce((SELECT ra.user_ids FROM plugin_role_assignments ra
+        WHERE ra.company_id = ${alias}.company_id AND ra.plugin_id = t.plugin_id AND ra.role = json_extract(a.value, '$.id')), '[]')
+      ELSE '[]' END)))
+  FROM json_each(t.audience) a) END
+  FROM (SELECT audience, plugin_id FROM record_types WHERE company_id = ${alias}.company_id AND name = ${alias}.type ORDER BY version DESC LIMIT 1) t) AS type_audience_json`
+/** Anything unreadable names nobody (owners and admins alone), never none. */
+const typeAudienceOf = (json: string | null): ResolvedWhoSubject[] | null => {
+  if (json === null) return null
+  try {
+    const v = JSON.parse(json) as Array<{ type: unknown; id: unknown; memberIds: unknown }>
+    return v.flatMap(s => ((s.type === 'field' || s.type === 'role') && typeof s.id === 'string'
+      ? [{ type: s.type, id: s.id, memberIds: Array.isArray(s.memberIds) ? s.memberIds.filter((u): u is string => typeof u === 'string') : [] }]
+      : []))
+  } catch { return [] }
+}
 const AUDIENCE_SUBJECTS: readonly string[] = ['everyone', 'department', 'group', 'user'] satisfies RecordAudienceSubject['type'][]
 /** Anything unreadable is an audience of nobody (owners and admins alone), never none. */
 const audienceOf = (json: string | null): RecordAudience | null => {
@@ -91,14 +117,14 @@ const audienceOf = (json: string | null): RecordAudience | null => {
 
 type Row = {
   id: string; type: string; type_version: number | null; scope_id: string | null; path: string | null; folder: string | null; personal_owner: string | null
-  members_json: string | null; sets_json: string | null; audience_json: string | null; title: string; summary: string; created_at: string; updated_at: string; removed_at: string | null
+  members_json: string | null; sets_json: string | null; audience_json: string | null; type_audience_json: string | null; title: string; summary: string; created_at: string; updated_at: string; removed_at: string | null
 }
-const COLUMNS = `id, type, type_version, scope_id, path, folder, personal_owner, ${membersColumn('records')}, ${memberSetsColumn('records')}, ${audienceColumn('records')}, title, summary, created_at, updated_at, removed_at`
+const COLUMNS = `id, type, type_version, scope_id, path, folder, personal_owner, ${membersColumn('records')}, ${memberSetsColumn('records')}, ${audienceColumn('records')}, ${typeAudienceColumn('records')}, title, summary, created_at, updated_at, removed_at`
 /** `memberSets` only on a marked row that has some (absent otherwise, so a row of people reads exactly as before). */
 const withSets = (json: string | null) => { const sets = memberSetsOf(json); return sets === undefined || sets.length === 0 ? {} : { memberSets: sets } }
 const toRecord = (r: Row): RecordRow => ({
   id: r.id, type: r.type, typeVersion: r.type_version, scopeId: r.scope_id, path: r.path, folder: r.folder, personalOwner: ownerOf(r.personal_owner),
-  members: membersOf(r.members_json), ...withSets(r.sets_json), audience: audienceOf(r.audience_json), title: r.title, summary: r.summary, createdAt: r.created_at, updatedAt: r.updated_at, removedAt: r.removed_at,
+  members: membersOf(r.members_json), ...withSets(r.sets_json), audience: audienceOf(r.audience_json), typeAudience: typeAudienceOf(r.type_audience_json), title: r.title, summary: r.summary, createdAt: r.created_at, updatedAt: r.updated_at, removedAt: r.removed_at,
 })
 type LinkRow = { source_id: string; name: string; position: number; target_id: string | null; target_path: string | null; created_by: string | null; target_meta: string | null }
 /** A Drive link's kept facts (records.md "Drive and PC file links"); anything unreadable is none. */
@@ -484,8 +510,8 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         .run(companyId, id, s.type, s.id, at, by)
     }
   }
-  const accessRow = (r: { id: string; type: string; scope_id: string | null; path: string | null; folder: string | null; personal_owner: string | null; members_json: string | null; sets_json: string | null; audience_json: string | null }): RecordAccessRow =>
-    ({ id: r.id, type: r.type, scopeId: r.scope_id, path: r.path, folder: r.folder, personalOwner: ownerOf(r.personal_owner), members: membersOf(r.members_json), ...withSets(r.sets_json), audience: audienceOf(r.audience_json) })
+  const accessRow = (r: { id: string; type: string; scope_id: string | null; path: string | null; folder: string | null; personal_owner: string | null; members_json: string | null; sets_json: string | null; audience_json: string | null; type_audience_json: string | null }): RecordAccessRow =>
+    ({ id: r.id, type: r.type, scopeId: r.scope_id, path: r.path, folder: r.folder, personalOwner: ownerOf(r.personal_owner), members: membersOf(r.members_json), ...withSets(r.sets_json), audience: audienceOf(r.audience_json), typeAudience: typeAudienceOf(r.type_audience_json) })
 
   const repo: RecordRepository = {
     settings() {
@@ -543,8 +569,10 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
         .all(companyId) as Array<{ type: string; count: number }>
     },
     insertTypeVersion(row: RecordTypeRow) {
-      conn.prepare('INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(companyId, row.name, row.version, row.definition, row.source, row.commitSha, row.createdAt)
+      // `audience`: the definition's own, copied here only (migrateRecordTypeAudience), so it cannot differ from it.
+      conn.prepare(`INSERT INTO record_types (company_id, name, version, definition, source, commit_sha, created_at, plugin_id, audience)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN json_type(?, '$.audience') = 'array' THEN json_extract(?, '$.audience') END)`)
+        .run(companyId, row.name, row.version, row.definition, row.source, row.commitSha, row.createdAt, row.pluginId ?? null, row.definition, row.definition)
     },
 
     keepCoreType: (def, at) => keepCoreTypeRow(conn, companyId, def, at),
@@ -855,7 +883,7 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
       params.push(limit)
       const extra = where.map(w => ` AND ${w}`).join('')
       return (conn.prepare(`
-        SELECT r.id, r.type, r.scope_id, r.path, r.folder, r.personal_owner, ${membersColumn('r')}, ${memberSetsColumn('r')}, ${audienceColumn('r')} FROM records r
+        SELECT r.id, r.type, r.scope_id, r.path, r.folder, r.personal_owner, ${membersColumn('r')}, ${memberSetsColumn('r')}, ${audienceColumn('r')}, ${typeAudienceColumn('r')} FROM records r
         LEFT JOIN record_state s ON s.company_id = r.company_id AND s.record_id = r.id
         WHERE r.company_id = ? AND r.removed_at IS NULL${extra}
         ORDER BY ${order} LIMIT ?
@@ -868,7 +896,7 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
       params.push(limit)
       const extra = where.map(w => ` AND ${w}`).join('')
       return (conn.prepare(`
-        SELECT r.id, r.type, r.scope_id, r.path, r.folder, r.personal_owner, ${membersColumn('r')}, ${memberSetsColumn('r')}, ${audienceColumn('r')} FROM records r
+        SELECT r.id, r.type, r.scope_id, r.path, r.folder, r.personal_owner, ${membersColumn('r')}, ${memberSetsColumn('r')}, ${audienceColumn('r')}, ${typeAudienceColumn('r')} FROM records r
         LEFT JOIN record_state s ON s.company_id = r.company_id AND s.record_id = r.id
         WHERE r.company_id = ? AND r.removed_at IS NULL${extra}
         ORDER BY r.id LIMIT ?

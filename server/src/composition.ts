@@ -1428,7 +1428,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     recordUse: createRecordUse({ transactions: shared.transactions, features, recordSwitches }),
     workSwitches,
     // 見られる人 for the lists (records.md "Who can see it").
-    viewers: createViewersService({ ...repos, ...shared, concerned, hasCompanyFolder: companyFolders.has }),
+    viewers: createViewersService({ ...repos, ...shared, concerned, hasCompanyFolder: companyFolders.has, roleLabel: (companyId, type, role) => pluginsLane.pluginRoles.resolver.labelOnType(companyId, type, role) }),
     // The server clock (notifications.md "The server clock"): started once per process by index.ts.
     serverClock: createServerClock({
       // Scheduled jobs (jobs.md): occurrences first for every company, then the runner, not awaited.

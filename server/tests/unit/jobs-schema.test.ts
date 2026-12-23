@@ -222,6 +222,8 @@ const LATER_INDEXES = [
 const LATER_COLUMNS: Record<string, string[]> = {
   // records.md "Audiences".
   records: ['audience_id TEXT'],
+  // records.md "Audiences": a type's own audience and the plugin that stored it.
+  record_types: ['plugin_id TEXT', 'audience TEXT'],
   // google-drive.md "Overwriting": the file a put gave a new revision; "A Google document's own changes": its baseline.
   google_drive_puts: ['updated_file_id TEXT', 'doc_fingerprint TEXT', 'doc_revision TEXT', 'doc_revision_at TEXT', 'doc_baseline_at TEXT'],
   // records.md "Delivery order": each row's delivery number and origin mark; "The AI at the member's request": who asked.

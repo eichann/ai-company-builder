@@ -75,6 +75,19 @@ export function inAudience(audience: RecordAudience | null | undefined, member: 
   return subjectsInclude(audience.subjects, member.userId)
 }
 
+/**
+ * Is the member in a record's type's own audience (`RecordAccessRow.typeAudience`: the people its person fields hold
+ * and its plugin's role holders, owner decision 2026-12-23 案B)? Null = the type declares none. Owners and admins always
+ * (only here: 「持ち主だけ」「この人たちだけ」 still decide for them in `byPlace`); a department manager only when named.
+ */
+export function inTypeAudience(row: Pick<RecordAccessRow, 'typeAudience'>, member: { userId: string; role: string }): boolean {
+  if (row.typeAudience == null || FULL_ACCESS_ROLES.has(member.role)) return true
+  return subjectsInclude(row.typeAudience, member.userId)
+}
+
+/** Both narrowings of a record: the company-chosen audience and its type's own. */
+const withinAudiences = (r: RecordAccessRow, member: { userId: string; role: string }) => inAudience(r.audience, member) && inTypeAudience(r, member)
+
 /** Everyone an audience names now (its people, its groups' and departments'), owners and admins not added. */
 export function audienceUserIds(audience: RecordAudience | null | undefined): string[] {
   return subjectUserIds(audience?.subjects ?? [])
@@ -186,8 +199,8 @@ export function recordReader(member: Member, scopes: ScopeWithRules[], concerned
   return {
     member: { companyId: member.companyId, userId: member.userId, role: member.role },
     placeOnly: concerned === BY_PLACE,
-    record: r => inAudience(r.audience, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
-    stub: r => concerns !== null && !!concerns.stub && asks(r) && inAudience(r.audience, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
+    record: r => withinAudiences(r, member) && byPlace(r) && (concerns === null || !asks(r) || concerns.reads(r)),
+    stub: r => concerns !== null && !!concerns.stub && asks(r) && withinAudiences(r, member) && byPlace(r) && !concerns.reads(r) && concerns.stub(r),
     prime: rows => {
       if (concerns === null) return
       const of = rows.filter(asks)
@@ -223,7 +236,7 @@ export function recordReaders(
   concerned?: ConcernedReading | typeof BY_PLACE,
 ): string[] {
   // With an audience or of a concerned type: asked one by one (owner-only and members-only keep their own rule there too).
-  if (row.audience || (concerned !== BY_PLACE && asksRule(row.type))) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned).record(row)).map(m => m.userId)
+  if (row.audience || row.typeAudience != null || (concerned !== BY_PLACE && asksRule(row.type))) return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes, concerned).record(row)).map(m => m.userId)
   if (row.personalOwner !== null) return members.some(m => m.userId === row.personalOwner) ? [row.personalOwner] : []
   if (row.members != null) return members.filter(m => onList(row, m.userId)).map(m => m.userId)
   return members.filter(m => recordReader({ companyId, userId: m.userId, role: m.role }, scopes).record(row)).map(m => m.userId)

@@ -117,7 +117,7 @@ export type MigrationRefusal =
 
 export type MigrationOutcome<T> = ({ ok: true } & T) | { ok: false; reason: MigrationRefusal; detail?: string }
 
-export type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members' | 'memberSets' | 'audience'>
+export type Place = Pick<RecordAccessRow, 'id' | 'type' | 'scopeId' | 'path' | 'folder' | 'personalOwner' | 'members' | 'memberSets' | 'audience' | 'typeAudience'>
 
 /**
  * Is every member who reads `next` also a reader of `old` (new ⊆ old)? `placeWithin` answers it for a shared place;
@@ -273,7 +273,7 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
           const from = olds.find(r => r.id === placeFrom) as RecordRow
           place = {
             id, type: def.name, scopeId: from.scopeId, path: null, folder: from.folder, personalOwner: from.personalOwner,
-            members: from.members, ...(from.memberSets ? { memberSets: from.memberSets } : {}), audience: from.audience,
+            members: from.members, ...(from.memberSets ? { memberSets: from.memberSets } : {}), audience: from.audience, typeAudience: from.typeAudience,
           }
         }
         // New ⊆ old, for every old record it comes from (a person of two old rows within both).
@@ -308,7 +308,7 @@ export function createMigrationRecordWriter(deps: MigrationWriterDeps) {
           const members = place.members === null ? null : [...place.members]
           records.upsert({
             id, type: def.name, typeVersion: def.version, scopeId: place.scopeId, path: null, folder: place.folder, personalOwner: place.personalOwner,
-            members, audience: place.audience, title: title.title, summary: '', createdAt: at, updatedAt: at, removedAt: null,
+            members, audience: place.audience, typeAudience: null, title: title.title, summary: '', createdAt: at, updatedAt: at, removedAt: null,
           })
           if (members !== null) {
             records.addMembers(id, members, MIGRATION_ACTOR.id, at)

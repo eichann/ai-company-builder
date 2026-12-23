@@ -18,6 +18,7 @@ import { acceptanceOf, argDefaultOf, argDefaultValue, isActorArg, startsAiTurn }
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../shared/core/calendar'
 import { actionRefusedByHistory } from '../../../shared/core/interaction-closure'
 import { WriteEffect } from '../../../shared/core/send-outcome'
+import { withFieldValues } from '../../../shared/core/who-subjects'
 import { applyAcceptance } from './acceptance'
 import { followLinkName, followWords, placeWithin, WIDER_THAN_BUNDLE } from './bundle-place'
 import { linkAllowed, type RecordReader } from '../record-access'
@@ -26,7 +27,7 @@ import { evidenceToWrite, refId } from './evidence'
 import { checkReviewedFiles, handedFilesOf, okAttachments, withBlob, type FilePlace } from './reviewed-files'
 import { linkLedgerValue, MAX_LINK_TARGETS, withLinkTargets } from './links'
 import { linksShown, scrubLedger } from './personal-links'
-import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE } from './refusals'
+import { AI_HANDS_BY_CARD, ASSIGNEE_CANNOT_READ, MATERIAL_NOT_USABLE, OWNER_CANNOT_READ, REVIEWER_CANNOT_READ, bad, conflict, fileLinksUnavailable, OK_BY_CANNOT_READ, featureOffRefusal, runFenceRefusal, serviceStateOnly, STATE_CHANGED_BY_SERVICE, WOULD_LOSE_SIGHT } from './refusals'
 import { okWaiverFor, readsRecord, recordWaiverUses, rulesJudged, rulesRefusal, writerOk } from './type-rules'
 import { okByLabel, okNeededBy } from '../../../shared/core/type-rules'
 import { actorGone, credentialGone, type ActorInput } from './types'
@@ -742,6 +743,17 @@ export function acting(ctx: EngineContext) {
         ...(onBehalfOf ? { onBehalfOf } : {}),
         ...(call.from === 'plugin' && actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
         ...(askedTurn ? { askedBy: member.userId } : {}),
+      }
+      // A change that takes the member out of who reads it (the type's audience by its fields): asked once, by them only
+      // (an approved request's write was asked when it was requested, and is not asked again).
+      if (row.typeAudience != null && !approved) {
+        const after = { ...row, typeAudience: withFieldValues(row.typeAudience, nextFields) }
+        if (!reader.record(after)) {
+          const fed = row.typeAudience.filter(s => s.type === 'field' && current.fields[s.id] !== nextFields[s.id]).map(s => def.fields[s.id]?.label ?? s.id)
+          const labels = fed.join('・') || '見られる人'
+          if (actor.kind === 'ai') return refuse('conflict', WOULD_LOSE_SIGHT.ai(labels), { code: WOULD_LOSE_SIGHT.code })
+          if (b.loseSight !== true) return refuse('conflict', WOULD_LOSE_SIGHT.error(labels), { code: WOULD_LOSE_SIGHT.code })
+        }
       }
       // Duty 3: state and ledger together, only if nobody changed the record since `expectedVersion`.
       const expected = b.expectedVersion as number

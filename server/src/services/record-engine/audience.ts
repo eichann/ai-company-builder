@@ -10,6 +10,7 @@ import { pathKey } from '../../../shared/core/paths'
 import type { RecordAccessRow, RecordAudience, RecordLinkRow, RecordMemberSet, RecordRepository } from '../../ports/records'
 import { currentTypes } from '../record-index'
 import { followLinkName } from './bundle-place'
+import { asksRule } from '../record-access'
 
 /**
  * Types made **for** the records they link — an approval of a 案件, a 決めたこと about it, a mail of it. What they
@@ -117,6 +118,9 @@ export function inheritedAudience(
   const from = links.filter(l => l.targetId !== null && takesAudienceThrough(def, l.name))
   if (from.length === 0) return place.audience
   const rows = records.byIds([...new Set(from.map(l => l.targetId as string))])
+  // A source read only by the people its type names (its 担当, its roles: `typeAudience`): what is made from it would be
+  // read by its own place's readers, so it is not made — unless its type is read by the people it concerns anyway.
+  if (!asksRule(def.name) && rows.some(r => r.typeAudience != null)) return 'refused'
   if (strict) return audienceOfSources(rows, place)
   // A meeting read by a list and a folder at once (no writer makes one today): what is made from it takes the list
   // alone, so it is refused unless the folder is said too.
