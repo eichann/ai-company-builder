@@ -9,7 +9,7 @@ import { bridgeHello, pluginFrameCsp, type BridgeFrameContext } from './contract
 import { packageFunctions } from './compute-engine'
 import { createFakeBridge } from './fake-bridge'
 import { createRunPlayer, type RunScript } from './run-player'
-import { createConsultChannel } from './demo-consult'
+import { createConsultChannel, type ConsultChannel } from './demo-consult'
 import type { Loaded } from './load'
 import { clockScript } from './sample-clock'
 
@@ -110,7 +110,11 @@ const HOST_JS = `(() => {
   })
 })()`
 
-export interface PreviewServer { server: Server; url: string; close(): Promise<void>; bridge: ReturnType<typeof createFakeBridge>; slots: Slot[] }
+export interface PreviewServer {
+  server: Server; url: string; close(): Promise<void>; bridge: ReturnType<typeof createFakeBridge>; slots: Slot[]
+  /** ACB's consultation beside the screen, as the screen meets it (a screen test puts the consult AI's marks here). */
+  consult: ConsultChannel
+}
 
 export async function startPreviewServer(loaded: Loaded, opts: { port?: number; runs?: RunScript[] } = {}): Promise<PreviewServer> {
   const { manifest } = loaded.world
@@ -128,7 +132,7 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
   }) : undefined
   // ACB's consult as the screen meets it (what it shows, the consult AI's tool results): nothing is asked in the preview.
   const consult = createConsultChannel({ now: () => Date.now() })
-  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions), consult, ...(runs ? { runs } : {}) })
+  const bridge = createFakeBridge(loaded.world, { runFunction: packageFunctions(loaded.check.pkg.functions), consult, outsideLabel: loaded.outsideLabel, ...(runs ? { runs } : {}) })
   const slots = slotsOf(loaded)
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   /** The sample's 「きょう」, before a screen's own scripts: a file under its folder, the only place its policy lets a script be. */
@@ -203,7 +207,7 @@ export async function startPreviewServer(loaded: Loaded, opts: { port?: number; 
   const addr = server.address()
   origin = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
   return {
-    server, url: origin, bridge, slots,
+    server, url: origin, bridge, slots, consult,
     close: () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }),
   }
 }

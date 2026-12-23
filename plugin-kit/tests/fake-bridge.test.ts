@@ -138,3 +138,48 @@ test('決まりが OK を求める変更は、画面からお願いでき（#151
     assert.deepEqual((await call('records.ok_status', { approvalId: lateId }) as { data: unknown }).data, { state: 'stale' })
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test('records.history tells each write the screen made, newest first, in the server\'s shape: a screen reading another shape sees nothing', async () => {
+  // The answer is built to shared/types/plugin-bridge-answers.ts (the one copy the server answers with): before → after
+  // live in `changes`, the reason in `note`, the sources in `from` — a screen reading `e.before` or `e.sourceId` gets
+  // nothing here, as in the app (corporate-sales 0.8.0's ops.js did, and its tests on the old empty answer passed).
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world, { outsideLabel: '練習の CRM' })
+  const history = async () => {
+    const r = await b.call('records.history', { recordId: 'deal-000001' })
+    assert.ok(r.ok)
+    return r.value.value as { entries: Array<Record<string, unknown>>; sheets: unknown[] }
+  }
+  assert.deepEqual(await history(), { entries: [], sheets: [] })
+  assert.ok((await b.call('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 1, fields: { next_step: 'デモの日を決める' } })).ok)
+  assert.ok((await b.call('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { confidence: 'a' } })).ok)
+  assert.ok((await b.call('records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' })).ok)
+  const { entries, sheets } = await history()
+  assert.deepEqual(sheets, [])
+  const me = world.names(world.memberOf('u-tamura')!, ['u-tamura'])['u-tamura']
+  const done = [{ place: 'outside', label: '練習の CRM', result: 'done' }, { place: 'acb', result: 'done' }]
+  assert.deepEqual(entries.map(({ at, ...e }) => { assert.equal(typeof at, 'string'); return e }), [
+    { id: 'op-00000003', operation: 'undo', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'a', after: 'b' }], note: '変更前の値を書き戻す（op-00000002）', from: [], targets: done, undoable: false },
+    { id: 'op-00000002', operation: 'update_deal', by: 'person', byName: me, fields: ['confidence'], changes: [{ field: 'confidence', before: 'b', after: 'a' }], note: '', from: [], targets: done, undoable: false },
+    { id: 'op-00000001', operation: 'update_deal', by: 'person', byName: me, fields: ['next_step'], changes: [{ field: 'next_step', before: '見積もりを送る', after: 'デモの日を決める' }], note: '', from: [], targets: done, undoable: true },
+  ])
+  // What 0.8.0 read at the entry's top level is not there.
+  for (const e of entries) for (const k of ['before', 'after', 'reason', 'quote', 'sourceId']) assert.equal(k in e, false, k)
+})
+
+test('records.history: a field the plugin does not hand its screen is neither named nor shown, and a write of only such fields is left out', async () => {
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA)
+  world.manifest.ui!.bridge = 4
+  const b = createFakeBridge(world)
+  assert.ok((await b.call('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 1, fields: { confidence: 'a' } })).ok)
+  assert.ok((await b.call('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { next_step: 'x' } })).ok)
+  // The same company, read by a screen of a version that hands only some of the deal's fields.
+  world.manifest.hands = { bridge: { deal: { fields: ['next_step', 'assignee', 'amount'], create: null } } }
+  const r = await createFakeBridge(world).call('records.history', { recordId: 'deal-000001' })
+  assert.ok(r.ok)
+  const entries = (r.value.value as { entries: Array<{ id: string; fields: string[]; targets: Array<{ label?: string }> }> }).entries
+  assert.deepEqual(entries.map(e => [e.id, e.fields]), [['op-00000002', ['next_step']]])
+  // No connector named in the practice company: the server's own fallback word.
+  assert.equal(entries[0].targets[0].label, 'つなぎ先')
+})

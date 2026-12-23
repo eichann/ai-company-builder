@@ -17,6 +17,7 @@ import { loadPlugin } from '../src/load'
 import { startPreviewServer, type PreviewServer, type Slot } from '../src/preview-server'
 import { demoRunsFor } from '../src/demo/runs-for'
 import type { BridgeLogEntry } from '../src/fake-bridge'
+import { MARKS_SHAPE, readMarkInput, type ScreenMark } from '../src/contract'
 export { strayEmptyValues } from '../src/screen-text'
 
 /** Codes that mean the screen called the bridge wrongly (never a business answer like NOT_ALLOWED). */
@@ -31,6 +32,11 @@ export interface Kit {
   problems(): string[]
   /** Wait until the screen stops calling the bridge (quiet for 600 ms, at most 10 s). */
   settle(): Promise<void>
+  /**
+   * The consultation's AI marks fields of a record on the open screen, exactly as ACB's app hands it to a screen
+   * (`consult.events`: a `consult_show` of shape `acb_marks` with `{ recordId, fields, mark }`, client/shared/screen-events.ts).
+   */
+  mark(mark: ScreenMark): void
 }
 
 export function pluginUnderTest(): { dir: string; data: string } {
@@ -68,6 +74,11 @@ export async function watch(page: Page, server: PreviewServer): Promise<Kit> {
         if (n > 0 && Date.now() - quietSince > 600) return
         await page.waitForTimeout(100)
       }
+    },
+    mark(mark: ScreenMark) {
+      const data = readMarkInput(mark)
+      if (!data) throw new Error('印は { recordId, fields: [欄], mark: look / check / changed } です')
+      server.consult.emit({ kind: 'consult_show', consultId: 'consult-kit-marks', shape: MARKS_SHAPE, data }, server.bridge.viewer)
     },
     async open(label: string) {
       const slot = server.slots.find(s => s.label.includes(label) || s.id === label)

@@ -175,6 +175,8 @@ node ../core/plugin-kit/bin/acb-kit.mjs reference type     # plugin / type / cas
 | `documents.read` | `{ recordId, path }`（path は `records.made_files` の答えにある物） | このプラグインの手順がその案件で作った文書（本人の PC の `.personal/` にある md・txt・html、1MB まで）を読む。答えは `{ path, version, paragraphs: [{ id, text }] }`。段落は空行で分け、id は段落の中身から作るので、id が変わった段落が「変わった所」です。読めない時は、どの理由でも同じ断り（`NOT_AVAILABLE`）。下見では断られます |
 | `consult.open` | `{ recordId, path, version, paragraphId }`（`documents.read` の答えの版と段落の id） | その案件の横の「AIへの相談」を開き、その段落を出所つきの引用として入力欄の上に置く。本人が書いていた文はそのまま残り、何も送りません。画面から文は渡せません（アプリが文書を読み直して引用します）。文書が変わっていたら `DOCUMENT_CHANGED` で断ります |
 
+画面のテスト（test-ui）では、`kit.mark({ recordId, fields: ['amount'], mark: 'look' })` で、横の相談の AI が付ける印をアプリと同じ形（`acb_marks`）で画面に届けられます。ほかの形の印は、アプリでは画面に届かないので、キットでも作れません。
+
 ## 画面に渡す型と欄（hands）
 
 `plugin.yaml` に `hands` を書くと、画面（橋）に渡す型と欄を絞れます。書かなければ今までどおり、自分の型の全部の欄が渡ります。
@@ -430,7 +432,7 @@ compute:
 - `from` は、その変更が出どころとして名前を挙げた記録（会議など）の id です。その人が今読めて、この画面が開ける種類のものだけを返します。押すと `ui.open` の `record` で開けます。
 - `byName` は、その人が今その記録を読めるときだけ名前、ほかは `null` です。`by` は `person`（人）か `ai`（その人の AI）です。
 - 記録の経緯でこの人に見せない版の控えは出ません。
-- 練習用の会社には外の道具がないので、いつも `{ entries: [] }` です。
+- 練習用の会社（preview・test-ui）では、画面がそこで `records.correct`・`records.undo` で書いたものを、アプリと同じ形で返します（外の道具はすぐ受け取ったことにして、両方 `done`）。`from` はいつも `[]`、`sheets` も `[]` です。前と後は `changes` の中だけにあり、控えの1件そのものには `before`・`after` はありません。
 ## 記録の経緯：前 → 後・元に戻す・AI がしたこと（橋の4版・ui.bridge: 4）
 
 `acb.call('records.trail', { recordId })` は、その記録の経緯（だれが・いつ・どの欄を・何から何へ）を、新しい順に（最大50件）返します。
