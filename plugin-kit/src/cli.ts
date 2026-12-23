@@ -4,7 +4,8 @@
  *   acb-kit create <id> [--kind acb-only|connector] [--label 名前] [--dir .]
  *                                                    a new plugin <id>@0.1.0 and <id>.sample.json from a sample:
  *                                                    acb-only (records in ACB, no connector) or connector (default)
- *   acb-kit check <version folder> [--data f] [--json] [--strict] [--github] [--waivers f]
+ *   acb-kit check <version folder> [--data f] [--json] [--strict] [--github] [--waivers f] [--in-use]
+ *                                                    --in-use: a version already in use (what it must keep passing is a warning)
  *                                                    (warnings accepted in writing: acb-kit.waivers.json, waivers.ts)
  *   acb-kit preview <version folder> --data f [--serve] [--port n]
  *   acb-kit preview <version folder> --real [--data f] [--home d]
@@ -225,7 +226,7 @@ async function main(): Promise<number> {
     case 'check': {
       if (!pos[0]) { console.error('使い方: acb-kit check <版のフォルダ> [--data 見本.json]'); return 2 }
       const data = dataFor(pos[0], flags.data)
-      const r = checkFolder(pos[0], data)
+      const r = checkFolder(pos[0], data, { inUse: flags['in-use'] === true })
       // Screens written with the kit's parts: the source's own rules, and whether ui/ is what it builds into.
       for (const p of await (await import('./ui-build')).uiBuildFindings(pos[0])) r.findings.push({ rule: 'ui-build', severity: 'error', where: p.where, message: p.message })
       const waiverPath = typeof flags.waivers === 'string' ? flags.waivers : waiversPathFor(pos[0])

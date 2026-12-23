@@ -1,17 +1,21 @@
 /**
- * What a step's AI changes in ACB that never reaches the outside service (rule `not-written-back`, info: the sample `acb-kit create` starts from has it too). A type's
- * action changes the record in ACB only; a field goes back to the outside service (HubSpot…) only through the plugin's
- * update operation (`<plugin>__<operation>`), which a step's AI has only with `plugin_operations` in its tools — and never
- * a step started by `when:` (no person is there, so it uses no key). Seen in a trial (2026-12-23): the AI set the deal's
- * next step, ACB showed it, the outside service kept the old value, and nothing said so.
+ * An action that sets a field the mapping writes back (rule `not-written-back`). Such a field's truth is the outside
+ * service (HubSpot…): the core never changes it in ACB alone (shared/core/outside-fields.ts, design 「確かめて1回押す」
+ * §0) and refuses the action in a member's or the AI's hands. It is changed through the plugin's update operation
+ * (`<plugin>__<operation>`, a step's AI with `plugin_operations`; on a screen, a save through the operation), and an
+ * action only moves the state. Seen in a trial (2026-12-23): the AI set the deal's next step, ACB showed it, the
+ * outside service kept the old value, and nothing said so.
+ *
+ * An error, so an FDE and the AI meet it while building and not a member at work; a warning for a version already in
+ * use (`inUse`, `acb-kit check --in-use`): the running version must keep passing, and its next version fixes it.
  *
  * Only a field the mapping writes back (`write: true`) is named: a field ACB alone keeps is not a gap. Without a mapping
  * nothing is said (the company's own copy decides; the kit cannot see it).
  */
 import type { Finding } from './checker'
-import { parseYamlLite, reaches, type PluginManifest, type TypeDefinition } from './contract'
+import { parseYamlLite, type PluginManifest, type TypeDefinition } from './contract'
 
-export function writtenBackFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>, mappingText: string | null): Finding[] {
+export function writtenBackFindings(manifest: PluginManifest, types: Record<string, TypeDefinition>, mappingText: string | null, inUse = false): Finding[] {
   if (mappingText === null || !manifest.uses) return []
   // Read as written (the full check of the mapping needs the connector, which the kit does not hold here): only
   // `<object>: { fields: { <field>: { write: true } } }` matters.
@@ -29,26 +33,19 @@ export function writtenBackFindings(manifest: PluginManifest, types: Record<stri
     writes.set(type, set)
   }
   const out: Finding[] = []
-  for (const [sname, step] of Object.entries(manifest.steps)) {
-    if (step.start !== 'ai_turn' || !step.tools.includes('records')) continue
-    const byWhen = step.for === undefined || step.for === null
-    if (!byWhen && step.tools.includes('plugin_operations')) continue
-    const pressed = step.actions ?? (step.for ? Object.keys(types[step.for.type]?.actions ?? {}).map(a => `${step.for!.type}.${a}`) : [])
-    for (const a of pressed) {
-      const [type, action] = a.split('.')
-      const def = types[type]?.actions[action]
-      // Only what this step's AI can press when no person is there (who: ai, via: run).
-      if (!def || !def.who.includes('ai') || !reaches(def, { from: 'run', by: 'ai' })) continue
-      const args = def.args ?? {}
-      const lost = Object.keys(args).filter(f => writes.get(type)?.has(f))
+  for (const [type, written] of writes) {
+    const def = types[type]
+    if (!def) continue
+    for (const [action, a] of Object.entries(def.actions)) {
+      const lost = Object.keys(a.args ?? {}).filter(f => written.has(f))
       if (lost.length === 0) continue
-      const labels = lost.map(f => `「${types[type].fields[f]?.label ?? f}」`).join('・')
-      const label = types[type].actions[action].label
+      const labels = lost.map(f => `「${def.fields[f]?.label ?? f}」`).join('・')
       out.push({
-        rule: 'not-written-back', severity: 'info', where: `plugin.yaml: steps.${sname}`,
-        message: `手順「${step.label}」の AI が「${label}」で変える${labels}は ACB の中だけで変わり、つなぎ先には書き戻されません（書き戻すのはつなぎ先の操作だけです）。`
-          + (byWhen ? 'きっかけで動く手順は、つなぎ先の操作を使えません。書き戻しは、人が始める手順か画面で行ってください'
-            : 'tools に plugin_operations を足し、手順書でつなぎ先の操作を使うように書いてください'),
+        rule: 'not-written-back', severity: inUse ? 'warning' : 'error', where: `types/${type}.md: actions.${action}`,
+        message: `「${a.label}」は${labels}を変えますが、この欄はつなぎ先が正で、ACB だけでは変えられません（本体が断ります）。`
+          + 'action の args からこの欄を外して状態を動かすだけにし、欄はつなぎ先の更新の操作で変えてください'
+          + '（手順の AI は tools に plugin_operations、画面は操作を通した保存）。'
+          + (inUse ? '使っている版なのでいまは確かめるだけです。次の版で直してください。' : ''),
       })
     }
   }

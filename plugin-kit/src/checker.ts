@@ -10,9 +10,8 @@
  * - `ai-turn-no-human`  a state where the AI holds the turn with no action a person may take there
  *                       (nobody could take the work back from the AI); an `ai_turn` step on a state that
  *                       is never the AI's turn (it would never start).
- * - `not-written-back` a step's AI changing, by a type's action, a field the mapping writes back, with no way to write it
- *                       back (no `plugin_operations`, or a `when:` step): ACB and the outside service then disagree (info;
- *                       written-back.ts).
+ * - `not-written-back` a type's action setting a field the mapping writes back: the core refuses it (the outside service
+ *                       is its truth); error, a warning for a version already in use (`--in-use`; written-back.ts).
  * - `step-name`         a step whose run name (`<plugin id>__<step>`) is too long (shared/core `stepRunNameProblems`): ACB refuses the version.
  * - `step-records`      a step that uses records but does not say what it may do to them when it runs by itself
  *                       (a notice only); an action it says that the AI of such a run cannot take.
@@ -80,7 +79,7 @@ export interface CheckResult {
 }
 
 /** Check a version folder, with its sample company when given. */
-export function checkFolder(dir: string, samplePath?: string | null): CheckResult {
+export function checkFolder(dir: string, samplePath?: string | null, options: { inUse?: boolean } = {}): CheckResult {
   const pkg = readPackageFolder(dir)
   let data: SampleData | null = null
   const findings: Finding[] = []
@@ -89,7 +88,7 @@ export function checkFolder(dir: string, samplePath?: string | null): CheckResul
       findings.push({ rule: 'sample-data', severity: 'error', where: samplePath, message: `見本データを読めません: ${(e as Error).message}` })
     }
   }
-  const result = checkPackage(pkg, data)
+  const result = checkPackage(pkg, data, options)
   return { ...result, findings: [...findings, ...result.findings, ...leftOutFindings(dir, result)] }
 }
 
@@ -110,7 +109,8 @@ function leftOutFindings(dir: string, now: CheckResult): Finding[] {
     .map((l): Finding => ({ rule: 'left-out-choice', severity: l.certain ? 'warning' : 'info', where: l.where, message: `${name} から: ${l.message}` }))
 }
 
-export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckResult {
+/** `options.inUse`: the version is already in use (`acb-kit check --in-use`): what it must keep passing is said as a warning. */
+export function checkPackage(pkg: PackageFiles, data: SampleData | null, options: { inUse?: boolean } = {}): CheckResult {
   const findings: Finding[] = []
   const add = (rule: RuleId, severity: Severity, where: string, message: string) => findings.push({ rule, severity, where, message })
   for (const p of pkg.layoutProblems) add('package', 'error', pkg.folderName, p)
@@ -128,7 +128,7 @@ export function checkPackage(pkg: PackageFiles, data: SampleData | null): CheckR
   findings.push(...flowFindings(manifest, types))
   findings.push(...waitingFindings(manifest, types))
   findings.push(...procedureFindings(manifest, types, pkg.steps))
-  findings.push(...writtenBackFindings(manifest, types, pkg.mapping))
+  findings.push(...writtenBackFindings(manifest, types, pkg.mapping, options.inUse === true))
   findings.push(...createFindings(types))
   findings.push(...sheetWordFindings(manifest, types))
   findings.push(...ruleFindings(manifest, types))

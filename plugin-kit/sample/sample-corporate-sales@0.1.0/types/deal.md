@@ -20,7 +20,7 @@ initial: open
 final: [won, lost]
 actions:
   meeting_held:         { label: 打ち合わせをした, from: [open], to: after_meeting, who: [assignee, ai], via: [screen, plugin] }
-  finish_after_meeting: { label: 打ち合わせの反映を終える, from: [after_meeting], to: open, who: [ai], args: { next_step: text } }
+  finish_after_meeting: { label: 打ち合わせの反映を終える, from: [after_meeting], to: open, who: [ai] }
   take_back:            { label: 自分で反映する, from: [after_meeting], to: open, who: [assignee], via: [screen, plugin] }
   cannot_reflect:       { label: 反映できずに担当へ渡す, from: [after_meeting], to: open, who: [ai], note: required }
   set_next:             { label: 次のアクションを決める, from: [open], who: [assignee, ai], args: { next_step: text }, via: [screen, plugin, run] }

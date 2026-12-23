@@ -62,7 +62,7 @@ steps:
     for: { type: deal, state: after_meeting }
     start: ai_turn
     procedure: { default: steps/reflect-meeting.md, overridable: false }
-    tools: [records]
+    tools: [records, plugin_operations]
   prepare_proposal:
     label: 提案書を用意する
     for: { type: deal, state: open }

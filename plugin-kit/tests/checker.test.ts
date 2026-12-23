@@ -15,6 +15,13 @@ const roots: string[] = []
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
 
 /** The sample copied to a temp folder with `edits` applied: file → [from, to] pairs (or the whole new text). */
+/** The next `variant` checks the version as one already in use (`--in-use`). */
+let inUseNext = false
+function variantIn(edits: Parameters<typeof variant>[0], inUse: boolean) {
+  inUseNext = inUse
+  try { return variant(edits) } finally { inUseNext = false }
+}
+
 function variant(edits: Record<string, Array<[string | RegExp, string]> | string>, dataEdit?: (d: Record<string, unknown>) => void) {
   const root = mkdtempSync(join(tmpdir(), 'acb-kit-'))
   roots.push(root)
@@ -35,7 +42,7 @@ function variant(edits: Record<string, Array<[string | RegExp, string]> | string
   dataEdit?.(data)
   const dataPath = join(root, 'sample.json')
   writeFileSync(dataPath, JSON.stringify(data))
-  return checkFolder(dir, dataPath)
+  return checkFolder(dir, dataPath, { inUse: inUseNext })
 }
 
 const errors = (fs: Finding[], rule: RuleId) => fs.filter(f => f.rule === rule && f.severity === 'error')
@@ -116,19 +123,21 @@ test('step-records: a step that uses records says what it may do when it runs by
   assert.ok(errors(noRun.findings, 'step-records').some(f => f.message.includes('deal.set_next')))
 })
 
-test('not-written-back: a field the AI changes by an action, written back by the mapping, with no way to write it back', () => {
-  const said = (r: ReturnType<typeof variant>) => r.findings.filter(f => f.rule === 'not-written-back')
-  // The sample's state step changes 次のアクション by actions only: ACB changes, the outside deal does not.
-  const sample = said(variant({}))
-  assert.ok(sample.length > 0 && sample.every(f => f.severity === 'info' && f.where.endsWith('reflect_meeting') && /次のアクション/.test(f.message) && /plugin_operations/.test(f.message)))
-  // With the operation tool, it can write back: nothing said.
-  assert.deepEqual(said(variant({ 'plugin.yaml': [['    tools: [records]\n', '    tools: [records, plugin_operations]\n']] })), [])
+test('not-written-back: an action setting a field the mapping writes back is an error naming the fix; a warning for a version in use', () => {
+  const said = (r: ReturnType<typeof checkFolder>) => r.findings.filter(f => f.rule === 'not-written-back')
+  // The sample moves the deal's state by actions and writes its fields through the operation: nothing said.
+  assert.deepEqual(said(variant({})), [])
+  const withArg = { 'types/deal.md': [[/finish_after_meeting: \{([^}]*)\}/, 'finish_after_meeting: {$1, args: { next_step: text } }']] as Array<[RegExp, string]> }
+  const now = said(variant(withArg))
+  assert.equal(now.length, 1)
+  assert.equal(now[0].severity, 'error')
+  assert.equal(now[0].where, 'types/deal.md: actions.finish_after_meeting')
+  assert.match(now[0].message, /次のアクション/)
+  assert.match(now[0].message, /args からこの欄を外し/)
+  // A version already in use keeps passing: the same finding as a warning.
+  assert.deepEqual(said(variantIn(withArg, true)).map(f => f.severity), ['warning'])
   // A field ACB alone keeps (not written back): nothing said.
-  assert.deepEqual(said(variant({ 'mapping.yaml': [['next_step:  { from: hs_next_step, write: true }', 'next_step:  { from: hs_next_step, write: false }']] })), [])
-  // A step started by a meeting's minutes never has the operation tool: said with its own reason.
-  const when = said(variant({ 'plugin.yaml': [[/  reflect_meeting:\n[\s\S]*?tools: \[records\]\n/, '  reflect_meeting:\n    label: 打ち合わせの中身を案件に反映する\n    when: { minutes_read: { about: deal } }\n    start: ai_turn\n    procedure: { default: steps/reflect-meeting.md, overridable: false }\n    tools: [records]\n    actions: [deal.set_next]\n    creates: []\n']] }))
-  assert.equal(when.length, 1)
-  assert.match(when[0].message, /きっかけで動く手順は、つなぎ先の操作を使えません/)
+  assert.deepEqual(said(variant({ ...withArg, 'mapping.yaml': [['next_step:  { from: hs_next_step, write: true }', 'next_step:  { from: hs_next_step, write: false }']] })), [])
 })
 
 test('role-unassigned: a role the flow uses that nobody in the sample holds', () => {
