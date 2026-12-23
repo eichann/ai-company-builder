@@ -11,6 +11,8 @@ import { BrowserRecordingSection } from './BrowserRecordingSection'
 export function BrowserSection({ companyId, sites }: { companyId: string; sites: BrowserSiteView[] }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ host: string; text: string } | null>(null)
+  /** This PC's state as 「この PC」 last read it: a site's next thing is read again when it changes (registered, withdrawn). */
+  const [pcState, setPcState] = useState<string | null>(null)
 
   const act = async (host: string, action: 'open' | 'clear') => {
     setBusy(true)
@@ -41,13 +43,13 @@ export function BrowserSection({ companyId, sites }: { companyId: string; sites:
             <p className="text-small text-zinc-500 dark:text-zinc-400">
               {site.kept ? BROWSER_WORDS.loginKept : site.notKeptBySandbox ? BROWSER_WORDS.loginNotKeptBySandbox : BROWSER_WORDS.loginNotKept}
             </p>
-            <SiteReadiness companyId={companyId} host={site.host} />
+            <SiteReadiness companyId={companyId} host={site.host} pcState={pcState} />
             {message?.host === site.host && <p role="status" className="text-small text-zinc-600 dark:text-zinc-300">{message.text}</p>}
           </div>
         ))}
       </Card>
       {sites.length > 0 && <BrowserRecordingSection companyId={companyId} sites={sites} />}
-      <BrowserPcSection companyId={companyId} />
+      <BrowserPcSection companyId={companyId} onState={setPcState} />
     </div>
   )
 }
@@ -57,28 +59,31 @@ export function BrowserSection({ companyId, sites }: { companyId: string; sites:
  * and — when it is the admins' part — ［管理者に頼む］, one press that leaves the request in their inbox instead of the
  * member passing it on by word of mouth. Nothing when ready, or when the server did not answer.
  */
-function SiteReadiness({ companyId, host }: { companyId: string; host: string }) {
+function SiteReadiness({ companyId, host, pcState }: { companyId: string; host: string; pcState: string | null }) {
   const [view, setView] = useState<BrowserSiteReadinessView>({ kind: 'quiet' })
   const [asked, setAsked] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let live = true
     void getBrowserSiteReadiness(companyId, host).then(v => { if (live && v) setView(v) }).catch(() => {})
     return () => { live = false }
-  }, [companyId, host])
+  }, [companyId, host, pcState])
   if (view.kind !== 'next') return null
   const ask = () => {
     setBusy(true)
+    setFailed(null)
     void askAdminsForBrowserSite(companyId, host)
-      .then(r => setAsked(r.message))
-      .catch(() => setAsked(BROWSER_PC_WORDS.askFailed))
+      // Asked: the button goes (asking twice says nothing new). Not asked: the words say why, the button stays to try again.
+      .then(r => (r.ok ? setAsked(r.message) : setFailed(r.message)))
+      .catch(() => setFailed(BROWSER_PC_WORDS.askFailed))
       .finally(() => setBusy(false))
   }
   return (
     <div data-site-readiness className="space-y-1">
       <p className="text-small text-zinc-600 dark:text-zinc-300">{view.words}</p>
       {view.ask && asked === null && <Button size="sm" disabled={busy} onClick={ask}>{BROWSER_PC_WORDS.ask}</Button>}
-      {asked !== null && <p role="status" className="text-small text-zinc-600 dark:text-zinc-300">{asked}</p>}
+      {(asked ?? failed) !== null && <p role="status" className="text-small text-zinc-600 dark:text-zinc-300">{asked ?? failed}</p>}
     </div>
   )
 }
