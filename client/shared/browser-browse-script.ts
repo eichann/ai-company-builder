@@ -71,11 +71,23 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       if (['hidden', 'range', 'color'].includes(t)) return 'other'
       return 'textbox'
     }
+    // A tick box, radio or switch drawn on a button is one (its state is what the operator needs before pressing it).
+    if (aria === 'switch') return 'checkbox'
+    if (aria === 'checkbox' || aria === 'radio') return aria
     if (tag === 'button' || tag === 'summary') return 'button'
-    if (['link', 'button', 'tab', 'checkbox', 'radio', 'option'].includes(aria)) return aria
+    if (['link', 'button', 'tab', 'option'].includes(aria)) return aria
     if (aria === 'menuitem') return 'button'
     if (el.isContentEditable) return 'textbox'
     return 'other'
+  }
+  // Ticked or chosen, as the page says it (a native field's own state, else its aria-checked / aria-selected — the forms
+  // most sites draw themselves, Google Forms among them): true / false, or undefined when the page does not say.
+  const stateOf = el => {
+    const tag = el.tagName.toLowerCase()
+    if (tag === 'input') return !!el.checked
+    if (tag === 'option') return !!el.selected
+    const said = (el.getAttribute(roleOf(el) === 'option' ? 'aria-selected' : 'aria-checked') || '').toLowerCase()
+    return said === 'true' ? true : said === 'false' ? false : undefined
   }
   const labelOf = el => {
     const aria = el.getAttribute('aria-label')
@@ -165,7 +177,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     for (let i = Math.max(MAX_SCAN, n - SCAN_TAIL); i < n; i++) yield list[i]
   }
 
-  const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only]'
+  const sel = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=switch],[role=radio],[role=option],[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only]'
   const controls = []
   const listed = new Set()
   // A file field (role \`file\`): listed even when the page hides it behind its own button (most do), only with a name
@@ -300,7 +312,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       if (role === 'link') item.href = el.href
       if (role === 'textbox') item.value = clean(el.isContentEditable ? el.innerText : el.value)
       if (role === 'select') item.options = Array.from(el.options).slice(0, MAX_OPTIONS).map(o => clean(o.text))
-      if (role === 'checkbox' || role === 'radio') item.checked = !!el.checked
+      if (role === 'checkbox' || role === 'radio') { const on = stateOf(el); if (on !== undefined) item.checked = on }
+      if (role === 'option') { const on = stateOf(el); if (on !== undefined) item.selected = on }
     }
     const box = shownBox(c)
     if (box) item.box = box
@@ -527,7 +540,16 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (!el || !el.isConnected || roleOf(el) === 'password') return null
     return { value: String(el.isContentEditable ? el.innerText : el.value) }
   }
-  window.__acbAim = { at: aimAt, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue }
+  // A listed tick box, radio or option's state now (after a press): its role and state, null when gone or the page does not say.
+  const stateNow = ref => {
+    const el = refs[ref]
+    if (!el || !el.isConnected) return null
+    const role = roleOf(el)
+    if (role !== 'checkbox' && role !== 'radio' && role !== 'option') return null
+    const on = stateOf(el)
+    return on === undefined ? null : { role, on }
+  }
+  window.__acbAim = { at: aimAt, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue, stateNow }
   const text = document.body ? String(document.body.innerText || '') : ''
   // A sign-in page: any password field at all — uncapped, hidden or not, in an open shadow root or a same-origin frame (the
   // operator is stopped before the screen is taken: browserPageAsksSignIn). Bounded walk; a frame that cannot be read is skipped.
@@ -677,6 +699,15 @@ export const BROWSE_CLICKED_SCRIPT = `(() => {
   const a = window.__acbAim
   return a ? JSON.stringify(a.clicked()) : null
 })()`
+
+/** A pressed tick box, radio or option's state now (`{ role, on }` as JSON), or null (gone, not one, the page does not say). */
+export function browseStateScript(ref: number): string {
+  return `(() => {
+  const a = window.__acbAim
+  const s = a && a.stateNow ? a.stateNow(${JSON.stringify(ref)}) : null
+  return s ? JSON.stringify(s) : null
+})()`
+}
 
 /** The value of the field just typed into (`{ value }` as JSON); null when it is gone (or a password field: never read). */
 export const BROWSE_TYPED_VALUE_SCRIPT = `(() => {
