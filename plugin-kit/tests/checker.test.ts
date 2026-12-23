@@ -105,6 +105,14 @@ test('step-name: a step whose run name the app would silently skip (over 40 char
   assert.match(long[0].message, /41 文字/)
 })
 
+test('outside-no-approvals: a step the AI runs by itself that writes outside is told to carry approvals', () => {
+  const said = (tools: string) => variant({ 'plugin.yaml': [['    tools: [records]\n', `    tools: ${tools}\n`]] }).findings.filter(f => f.rule === 'outside-no-approvals')
+  assert.deepEqual(said('[records, plugin_operations]').map(f => [f.severity, f.where]), [['warning', 'plugin.yaml: steps.reflect_meeting']])
+  assert.deepEqual(said('[records, plugin_operations, approvals]'), [])
+  // A person's step (prepare_proposal writes outside without approvals): someone is there, nothing to say.
+  assert.deepEqual(variant({}).findings.filter(f => f.rule === 'outside-no-approvals'), [])
+})
+
 test('step-records: a step that uses records says what it may do when it runs by itself', () => {
   const say = (step: string) => variant({ 'plugin.yaml': [['    tools: [records]\n', `    tools: [records]\n    ${step}\n`]] }).findings.filter(f => f.rule === 'step-records' && f.where.endsWith('reflect_meeting'))
   // Not said: told, never stopped (a plugin in use says nothing).
