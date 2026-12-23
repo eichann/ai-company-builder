@@ -1992,6 +1992,24 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       expect(stateOf(d.id).state).toBe('draft')
     })
 
+    it('「（要確認：…）」 left in the text: refused with nothing sent, by any app; sent only with the second yes, or once it is filled in', async () => {
+      const d = await draft('次回の（要確認：日程）')
+      const before = sent.length
+      for (const leaveUnfilled of [undefined, 'yes']) {
+        const r = await service.send(sato, d.id, { hash: d.hash, leaveUnfilled })
+        expect([r.ok, r.body?.code, r.body?.error]).toEqual([false, 'UNFILLED_LEFT', '「要確認」の印（日程）が残っています。書き直してから送ってください。何も送っていません。'])
+      }
+      expect([sent.length, sendsOf(d.id), stateOf(d.id).state]).toEqual([before, [], 'draft'])
+      expect((await service.send(sato, d.id, { hash: d.hash, leaveUnfilled: true })).ok).toBe(true)
+      expect(sent.length).toBe(before + 1)
+
+      const e = await draft('本文に残った印')
+      const marked = (await service.update(sato, human, e.id, { expectedVersion: e.version, body: '【お時間：要確認】ほどいただけますか' })).value.draft
+      expect((await service.send(sato, e.id, { hash: marked.hash })).body.code).toBe('UNFILLED_LEFT')
+      const filled = (await service.update(sato, human, e.id, { expectedVersion: marked.version, body: '30分ほどいただけますか' })).value.draft
+      expect((await service.send(sato, e.id, { hash: filled.hash })).ok).toBe(true)
+    })
+
     it('送った版は後からたどれる — 直してから送ると、送信の記録は送った版と指紋を指し、その版の中身が実際に出たものと同じ', async () => {
       const d = await draft('版をたどる')
       const edited = await service.update(sato, human, d.id, { expectedVersion: d.version, body: '直した後の本文です' })
@@ -2085,6 +2103,15 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     }
     const rowsOf = (id: string) => db.prepare('SELECT outcome, reason FROM outbound_sends WHERE company_id = ? AND message_id = ? ORDER BY started_at').all(CO, id) as Json[]
     const postsOf = (body: string) => posted.filter(p => p === body).length
+
+    it('「（要確認：…）」 left in a chat reply: nothing posted without the second yes', async () => {
+      const text = '（要確認：金額）でお願いします。'
+      const d = await slackDraft(text)
+      const r = await service.send(sato, d.id, { hash: d.hash })
+      expect([r.ok, r.body?.code, postsOf(text), rowsOf(d.id)]).toEqual([false, 'UNFILLED_LEFT', 0, []])
+      expect((await service.send(sato, d.id, { hash: d.hash, leaveUnfilled: true })).ok).toBe(true)
+      expect(postsOf(text)).toBe(1)
+    })
 
     it('a double press posts the reply once', async () => {
       const d = await slackDraft('二度押しの返事です。')

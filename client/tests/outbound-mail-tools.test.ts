@@ -155,6 +155,9 @@ test('「それでも送る」: only a one-line reason leaves main; the earlier 
   const api = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch, log: { warn: () => {} } })
   await api.send('co', draft().id, HASH, null, null, '先方の別の担当者にも送るため')
   assert.deepEqual(JSON.parse(seen[0].body!), { hash: HASH, resendReason: '先方の別の担当者にも送るため' })
+  // The second yes for a place the AI left open leaves main as exactly `true`.
+  await api.send('co', draft().id, HASH, null, null, null, true)
+  assert.deepEqual(JSON.parse(seen.pop()!.body!), { hash: HASH, leaveUnfilled: true })
   for (const bad of ['', '  ', 'a\nb', 'x'.repeat(201), 3] as unknown[]) {
     assert.equal((await api.send('co', draft().id, HASH, null, null, bad as string)).success, false)
   }

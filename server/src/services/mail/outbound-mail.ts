@@ -32,6 +32,7 @@
  *
  * Never logged: subjects, bodies, addresses (only ids and fixed words).
  */
+import { marksLeft } from '../../../shared/core/unfilled-marks'
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
 import { CLOCK_ACTOR } from '../../../shared/core/core-types'
 import { CONTENT_HASH_RE } from '../../../shared/core/fixed-content'
@@ -120,6 +121,8 @@ export const MAIL_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.email.unknown
  * attachments: it echoes the hash but never lists the files). Said so that such an app's card,
  * which shows the server's sentence as is, tells the person what to do.
  */
+/** A mark for something still to be checked is in the text (shared/core/unfilled-marks.ts); whoever wrote it. */
+const unfilledText = (what: string) => `「要確認」の印${what ? `（${what}）` : ''}が残っています。書き直してから送ってください。何も送っていません。`
 export const ATTACHMENTS_NOT_SHOWN_TEXT = 'このメールにはファイル（PDF）が付いていますが、お使いのアプリでは表示できません。アプリを新しくして、付いているファイルを確かめてから送ってください。何も送っていません。'
 /**
  * The daily send limit reached (outbound-mail.md "Daily send limit"): how many sends were started today — every attempt
@@ -956,9 +959,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const shown = approveShown(deps.payloads, member.companyId, KIND, d.mail.messageId, body.hash)
     if (!shown.ok || shown.approved.version !== version) return refuse('conflict', '内容が変わりました。もう一度確かめてください。', { code: 'CONTENT_CHANGED' })
     const approved = shown.approved
-    if (d.fields.channel === 'slack') return chatSendStep(member, d, approved, resendReason)
+    if (d.fields.channel === 'slack') return chatSendStep(member, d, approved, resendReason, body.leaveUnfilled === true)
     let content: { from: string; to: string[]; cc: string[]; subject: string; body: string; reply?: MailReplyHeaders; attachments?: MailAttachment[] }
     try { content = JSON.parse(approvedText(approved, member.companyId)) as typeof content } catch { return notFound() }
+    // A place marked as not known yet never goes unless the person said to leave it, for this very content (the hash above).
+    const unfilled = [...marksLeft(content.subject), ...marksLeft(content.body)]
+    if (unfilled.length > 0 && body.leaveUnfilled !== true) return refuse('conflict', unfilledText(unfilled[0].what), { code: 'UNFILLED_LEFT' })
     // Files go only when the person was shown each one: the request names them (an app that knows no
     // attachments echoes the hash, which the server made, but cannot name files it never showed).
     const files = Array.isArray(content.attachments) ? content.attachments : []
@@ -1153,12 +1159,15 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   /** 「確かめて送る」 of a Slack reply: the member's permission to reply, the send row first, one post into the thread. */
-  async function chatSendStep(member: Member, d: NonNullable<ReturnType<typeof ownDraft>>, approved: ApprovedContent, resendReason: string | null): Promise<Outcome<MailSendAnswer>> {
+  async function chatSendStep(member: Member, d: NonNullable<ReturnType<typeof ownDraft>>, approved: ApprovedContent, resendReason: string | null, leaveUnfilled: boolean): Promise<Outcome<MailSendAnswer>> {
     const handle = companyData.forCompany(member.companyId)
     // The reply built by the gate from the approved version alone (its thread and text).
     const built = chatReplyToSend(approved)
     if (!built.ok) return notFound()
     const content = built.content
+    // As for a mail.
+    const unfilled = marksLeft(content.body)
+    if (unfilled.length > 0 && !leaveUnfilled) return refuse('conflict', unfilledText(unfilled[0].what), { code: 'UNFILLED_LEFT' })
     if (!deps.chat) return refuse('unavailable', SLACK_UNAVAILABLE, { code: 'SLACK_UNAVAILABLE', reason: 'no-connector' })
     const account = await deps.chat.replierAccount(member.companyId, member.userId)
     if (!account.ok && account.reason === 'consent-needed') return refuse('conflict', SLACK_CONSENT, { code: 'SLACK_CONSENT_NEEDED', needsSlackConsent: 'reply' })
