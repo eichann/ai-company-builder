@@ -865,6 +865,12 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/plugins/:pluginId/roles', w => ({ path: `${C(w)}/plugins/no-such-plugin/roles` }), [404, 404, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/plugins/:pluginId/money-batches', w => ({ path: `${C(w)}/plugins/no-such-plugin/money-batches` }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/plugins/:pluginId/money-batches/:field', w => ({ path: `${C(w)}/plugins/no-such-plugin/money-batches/amount`, body: {} }), [404, 404, 403, 403, 404, 401]),
+  // The company spreadsheets a business's sheets are copied into (services/sheet-copies.ts): owner / admin only.
+  r('GET /api/companies/:companyId/plugins/:pluginId/sheets', w => ({ path: `${C(w)}/plugins/no-such-plugin/sheets` }), [404, 404, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/check', w => ({ path: `${C(w)}/plugins/no-such-plugin/sheets/forecast/check`, body: { link: 'https://docs.google.com/spreadsheets/d/abc/edit' } }), [404, 404, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/approve', w => ({ path: `${C(w)}/plugins/no-such-plugin/sheets/forecast/approve`, body: { link: 'https://docs.google.com/spreadsheets/d/abc/edit', groups: [] } }), [404, 404, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/end', w => ({ path: `${C(w)}/plugins/no-such-plugin/sheets/forecast/end`, body: {} }), [404, 404, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/plugins/:pluginId/sheet-places/:destinationId/empty', w => ({ path: `${C(w)}/plugins/no-such-plugin/sheet-places/no-such-place/empty`, body: {} }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role', w => ({ path: `${C(w)}/plugins/no-such-plugin/roles/approver`, body: {} }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role/bundles/:recordId', w => ({ path: `${C(w)}/plugins/no-such-plugin/roles/approver/bundles/deal-nosuch01`, body: {} }), [404, 404, 404, 404, 404, 401]),
   // A business plugin's steps (plan C5, plugin-steps.md): the company's Skill per step is owner/admin; a member's
@@ -932,6 +938,7 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/browser-readiness', w => ({ path: `${C(w)}/browser-readiness` }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/browser-readiness/ask', w => ({ path: `${C(w)}/browser-readiness/ask`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/browser-devices', w => ({ path: `${C(w)}/browser-devices` }), [200, 200, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/browser-devices-enable', w => ({ path: `${C(w)}/browser-devices-enable`, body: { deviceIds: [NO_SUCH_DEVICE] } }), [409, 409, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-devices/:deviceId/enable', w => ({ path: `${C(w)}/browser-devices/${NO_SUCH_DEVICE}/enable` }), [404, 404, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-devices/:deviceId/revoke', w => ({ path: `${C(w)}/browser-devices/${NO_SUCH_DEVICE}/revoke` }), [404, 404, 403, 403, 404, 401]),
   // 「ブラウザ操作」 recordings (agent-browser.md "Recording"): any member sends (a body that is no recording → 400; the
@@ -1218,6 +1225,11 @@ const CROSS: CrossRow[] = [
   x('GET /api/companies/:companyId/plugins/:pluginId/roles', (w, id) => ({ path: `${C(w)}/plugins/${id}/roles` }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/plugins/:pluginId/money-batches', (w, id) => ({ path: `${C(w)}/plugins/${id}/money-batches` }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/money-batches/:field', (w, id) => ({ path: `${C(w)}/plugins/${id}/money-batches/amount`, body: { thresholdYen: 1000, window: 'day' } }), w => w.other.plugin, 'no-such-plugin'),
+  x('GET /api/companies/:companyId/plugins/:pluginId/sheets', (w, id) => ({ path: `${C(w)}/plugins/${id}/sheets` }), w => w.other.plugin, 'no-such-plugin'),
+  x('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/check', (w, id) => ({ path: `${C(w)}/plugins/${id}/sheets/forecast/check`, body: { link: 'https://docs.google.com/spreadsheets/d/abc/edit' } }), w => w.other.plugin, 'no-such-plugin'),
+  x('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/approve', (w, id) => ({ path: `${C(w)}/plugins/${id}/sheets/forecast/approve`, body: { link: 'https://docs.google.com/spreadsheets/d/abc/edit', groups: [] } }), w => w.other.plugin, 'no-such-plugin'),
+  x('POST /api/companies/:companyId/plugins/:pluginId/sheets/:sheet/end', (w, id) => ({ path: `${C(w)}/plugins/${id}/sheets/forecast/end`, body: {} }), w => w.other.plugin, 'no-such-plugin'),
+  x('POST /api/companies/:companyId/plugins/:pluginId/sheet-places/:destinationId/empty', (w, id) => ({ path: `${C(w)}/plugins/${id}/sheet-places/no-such-place/empty`, body: {} }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role', (w, id) => ({ path: `${C(w)}/plugins/${id}/roles/approver`, body: { userIds: [] } }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/roles/:role/bundles/:recordId', (w, id) => ({ path: `${C(w)}/plugins/other-sales/roles/approver/bundles/${id}`, body: { userIds: [] } }), w => w.other.record, 'deal-nosuch01'),
   x('GET /api/companies/:companyId/plugins/:pluginId/step-skills', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-skills` }), w => w.other.plugin, 'no-such-plugin'),
@@ -1264,6 +1276,8 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/browser-line-executions/:executionId/permit', (w, id) => ({ path: `${C(w)}/browser-line-executions/${id}/permit`, body: { index: 1 } }), w => w.other.browserLineExecution, NO_SUCH_LINE_EXECUTION),
   x('POST /api/companies/:companyId/browser-line-executions/:executionId/confirm', (w, id) => ({ path: `${C(w)}/browser-line-executions/${id}/confirm`, body: { index: 1, result: 'done' } }), w => w.other.browserLineExecution, NO_SUCH_LINE_EXECUTION),
   x('PUT /api/companies/:companyId/browser-site-grants/:userId', (w, id) => ({ path: `${C(w)}/browser-site-grants/${id}`, body: { host: 'shop.example.com', level: 'write' } }), w => w.other.member, 'pm-nobody'),
+  // Another company's PC in a 「まとめて使えるようにする」: the same answer as a PC that exists nowhere.
+  xBody('POST /api/companies/:companyId/browser-devices-enable', (w, id) => ({ path: `${C(w)}/browser-devices-enable`, body: { deviceIds: [id] } }), w => w.other.browserDevice, NO_SUCH_DEVICE),
   x('POST /api/companies/:companyId/browser-devices/:deviceId/enable', (w, id) => ({ path: `${C(w)}/browser-devices/${id}/enable` }), w => w.other.browserDevice, NO_SUCH_DEVICE),
   x('POST /api/companies/:companyId/browser-devices/:deviceId/revoke', (w, id) => ({ path: `${C(w)}/browser-devices/${id}/revoke` }), w => w.other.browserDevice, NO_SUCH_DEVICE),
   x('GET /api/companies/:companyId/browser-recordings/:recordingId', (w, id) => ({ path: `${C(w)}/browser-recordings/${id}` }), w => w.other.browserRecording, NO_SUCH_RECORDING),

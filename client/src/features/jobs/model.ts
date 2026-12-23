@@ -1,5 +1,7 @@
 // 「自動の仕事」 in the app: what a message says after the member's act, from the job as the server answers
 // after it (it may still not run: paused, the company's stop; a PC job runs only while the app is open).
+import type { WorkSwitchState } from '../../../../shared/core/work-switches'
+import { WORK_SWITCH_NAMES } from '../../../shared/work-switches'
 import { isSetWatchDefinition, setWatchOffer, type MyJob, type MyJobOccurrence, type MyOutsideWork } from '../../../shared/jobs'
 import { SET_WATCH_READ_SKILLS_MAX, jobProposalStateLine, jobProposalStateWord, type SetWatchChoice, type SetWatchSkill } from '../../../shared/job-proposals'
 import type { JobProposalView } from '../../../../shared/types/job-proposals'
@@ -27,9 +29,21 @@ export function placeLine(job: MyJob): string | null {
   return `できたものを置く先：${d.label}${d.name ? `「${d.name}」` : ''}${when}`
 }
 
-/** After 受け取る: what will really happen. */
-export function acceptedText(after: MyJob | null): string {
+/** A job that starts on this PC waits for the member's 「AI が自動で進める」 (client/electron/features/ai-turns/claims.ts). */
+export const startsOnThisPc = (job: MyJob) => job.placement === 'a' || job.placement === 'auto'
+
+/**
+ * After 受け取る: what will really happen. `autoRun`: the member's 「AI が自動で進める」 as read just after (null = not read:
+ * the condition is said, not judged). Off, a job starting on this PC does not run, and that is said — with the press that
+ * turns it on when the company allows it.
+ */
+export function acceptedText(after: MyJob | null, autoRun: WorkSwitchState | null = null): string {
   if (!after) return '受け取りました。'
+  if (after.waiting === null && startsOnThisPc(after) && autoRun && !autoRun.on) {
+    return autoRun.allowed
+      ? `受け取りました。ただ、いまは「${WORK_SWITCH_NAMES.autoRun}」が切れているため動きません。［自動で進めるを入れる］を押すと、次の回から動きます。`
+      : `受け取りました。ただ、会社の設定で「${WORK_SWITCH_NAMES.autoRun}」が止まっているため、いまは動きません。管理者に相談してください。`
+  }
   if (after.waiting === null && after.placement === 'a') return '受け取りました。次の回から、このアプリが開いていて「自動で進める」が入っているときに動きます。'
   if (after.waiting === null && after.placement === 'auto') return '受け取りました。次の回から、この PC で始め、PC が使えなくなったらあなたのクラウドの実行係が続きを進めます。'
   if (after.waiting === null && after.placement === 'cloud') return '受け取りました。次の回から、夜のあいだにあなたのクラウドの実行係が動かします（PC を閉じていても動きます）。'
