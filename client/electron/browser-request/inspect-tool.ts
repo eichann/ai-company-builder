@@ -26,7 +26,8 @@ import { BROWSER_CATALOG_NONE } from '../../shared/browser-tool-catalog'
 import { BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_TOOL, BROWSER_BROWSE_WORDS as BW, browseHeading } from '../../shared/browser-browse'
 import { normalizeBrowserHost } from '../../../shared/core/browser-operation'
 import type { BrowserBrowseOutcome } from '../features/browser/browse'
-import { BROWSER_WORK_LIMITS, BROWSER_WORK_TOOL, BROWSER_WORK_WORDS as KW, workHeading } from '../../shared/browser-frame-writes'
+import { BROWSER_WORK_LIMITS, BROWSER_WORK_TOOL, BROWSER_WORK_WORDS as KW, pressValueShowable, workHeading } from '../../shared/browser-frame-writes'
+import { browserValueText } from '../../../shared/core/browser-run-promise'
 import { browserSkillRef } from '../../../shared/core/browser-skill'
 import { BROWSER_ATTACH_LIMITS } from '../../shared/browser-attach'
 import { createBrowserSkillDraftTool, type BrowserSkillDraftPlans } from './skill-draft-tool'
@@ -91,7 +92,7 @@ export const browserWorkSchema = z.object({
   task: z.string().describe('サイトでしてほしい作業を一文で（1000字まで。カードに出る。Skill を使うときは係の AI には渡らない）。The task in one sentence; with a Skill it is shown on the card only.'),
   skill: z.string().optional().describe('会社の Skill を使うときだけ、その名前、または Skill のパス（全社は .claude/skills/<名前>、部署は <部署のフォルダ>/.claude/skills/<名前>）。同じ名前の Skill が全社と部署や複数の部署にあるときはパスで。The company or department Skill to follow, if any: its name, or its path when the name is not unique.'),
   said: z.array(z.string()).optional().describe('ユーザー本人がはっきり言った禁止・制約だけ、本人の言葉のまま（例：既存のものは変えない、登録の前で止めて）。10個まで、各300字まで。あなたの考えた手順や止まる条件は書かない。The prohibitions and limits the user said, in their words; never your own steps or stop conditions.'),
-  values: z.array(z.object({ label: z.string(), value: z.string() })).optional().describe('ユーザー本人が言った値（名前・日付・番号など）。16個まで、label 40字・value 200字まで。The values the user gave.'),
+  values: z.array(z.object({ label: z.string(), value: z.string() })).optional().describe('ユーザー本人が言った値（名前・日付・番号・本文など）。言われたとおりに、改行もそのまま入れる。16個まで、label 40字・value 5000字まで（合わせて10000字まで）。The values the user gave, exactly as given (line breaks kept).'),
   items: z.array(z.string()).optional().describe('読み取ってほしいものの見出し（10個まで、各40字まで）。読めなかったものは見出しで返る。'),
   decision: z.string().optional().describe('ふつうは入れない（同じ相談でユーザーが［そのまま進める］を押したカードは、アプリが見つけて続きにする）。カードの番号（bo_… / bf_…）が分かっているときだけ入れてよい。The stopped card the user answered; usually left out: the app finds the card pressed in this consultation.'),
   files: z.array(z.string()).optional().describe('サイトに添付して送るファイル（会社のフォルダからのパス。8個まで）。ユーザーが送ると言ったファイルだけ。係の AI がサイトの添付の欄に入れ、送る前にユーザーがカードでファイルを確かめて押す。係の AI にはファイルの名前と場所を伝えないので、ファイルの名前をサイトの欄に入力させたいときは、その文字を values に入れる。The company-folder files the user said to send with the write (paths from the company folder, 8 at most); the user checks each on the card before it is sent. The operator is not told their names: text to type into the site that holds a file name goes in values.'),
@@ -153,6 +154,7 @@ export function createBrowserWorkTool(
       }
       const person = workPersonOf(a.said, a.values)
       if (!person) return KW.badInput
+      if (person === 'hidden') return KW.valueHidden
       // Company paths only by their shape here (main reads each from the company folder and refuses what cannot go).
       const files = a.files === undefined ? [] : a.files
       if (!Array.isArray(files) || files.length > BROWSER_ATTACH_LIMITS.perRun || !files.every(f => personText(f, BROWSER_ATTACH_PATH_MAX))) return KW.badInput
@@ -177,16 +179,25 @@ export function createBrowserWorkTool(
 
 
 /** The person's words as the tool takes them (`said`, `values`), each as given, or null when off their shape. */
-export function workPersonOf(said: unknown, values: unknown): { said: string[]; values: Array<{ label: string; value: string }> } | null {
+export function workPersonOf(said: unknown, values: unknown): { said: string[]; values: Array<{ label: string; value: string }> } | 'hidden' | null {
   const s = said === undefined ? [] : said
   const v = values === undefined ? [] : values
   if (!Array.isArray(s) || s.length > BROWSER_WORK_LIMITS.said || !s.every(x => personText(x, BROWSER_WORK_LIMITS.saidChars))) return null
   if (!Array.isArray(v) || v.length > BROWSER_WORK_LIMITS.personValues) return null
   const out: Array<{ label: string; value: string }> = []
+  let chars = 0
   for (const x of v) {
     if (!x || typeof x !== 'object' || Array.isArray(x) || Object.keys(x).some(k => k !== 'label' && k !== 'value')) return null
-    const { label, value } = x as Record<string, unknown>
-    if (!personText(label, BROWSER_WORK_LIMITS.personLabel) || typeof value !== 'string' || value.length > BROWSER_WORK_LIMITS.personValue || PERSON_TEXT_BAD_RE.test(value)) return null
+    const { label, value: given } = x as Record<string, unknown>
+    if (typeof given !== 'string') return null
+    // A text area's line breaks as a form or a paste gives them (`\r\n`): one spelling (`\n`) from here on, once.
+    const value = browserValueText(given)
+    if (!personText(label, BROWSER_WORK_LIMITS.personLabel) || value.length > BROWSER_WORK_LIMITS.personValue || PERSON_TEXT_BAD_RE.test(value)) return null
+    // A value the cards could not show as it is (a character that hides or turns text around) is refused here, said in
+    // words, rather than after the work at the card (review of #1651).
+    if (!pressValueShowable(value)) return 'hidden'
+    chars += value.length
+    if (chars > BROWSER_WORK_LIMITS.personValuesChars) return null
     out.push({ label, value })
   }
   return { said: [...s as string[]], values: out }
