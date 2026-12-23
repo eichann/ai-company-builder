@@ -49,7 +49,6 @@ import type { PluginDetail, PluginListItem, PluginProblem } from '../../../share
 import type { PluginInstallRow, PluginInstallSeen, PluginHistoryRow } from '../../ports/plugins'
 import { requireFullAccess, type Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
-import { currentTypes } from '../record-index'
 import { createPluginAiTools } from './plugin-ai-tools'
 import { activeOf, createPluginEvaluation } from './plugin-evaluation'
 import { createPluginRelayScope } from './plugin-relay-scope'
@@ -80,7 +79,7 @@ export function createPluginService(deps: PluginServiceDeps) {
   /** The company's retired types for the type plan (`PluginServiceDeps.retiredType`). */
   const retiredIn = (companyId: string) => (type: string) => deps.retiredType?.(companyId, type) ?? false
   const evaluation = createPluginEvaluation(deps)
-  const { parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
+  const { inWordsNow, parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate } = evaluation
   const { listItem, detail } = createPluginViews({ ...deps, evaluation })
   const relayScope = createPluginRelayScope(deps)
   const aiTools = createPluginAiTools({ ...deps, evaluation })
@@ -580,10 +579,7 @@ export function createPluginService(deps: PluginServiceDeps) {
       if (!def) return []
       const sheets = Object.entries(found.pkg.manifest.sheets ?? {}).filter(([, sheet]) => sheet.type === type)
       if (sheets.length === 0) return []
-      const inForce = currentTypes(companyData.forCompany(companyId).records).get(type)?.definition.fields
-      const words: TypeDefinition = inForce
-        ? { ...def, fields: Object.fromEntries(Object.entries(def.fields).map(([f, x]) => [f, { ...x, optionLabels: inForce[f]?.optionLabels }])) }
-        : def
+      const words = inWordsNow(companyId, type, def)
       return sheets.map(([name, sheet]) => ({ pluginId: install.pluginId, name, sheet, def, words }))
     },
 

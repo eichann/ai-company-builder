@@ -11,6 +11,7 @@ import { findPrivateScope } from '../../../shared/core/permissions'
 import {
   combineUse, effectiveFieldPolicy, effectiveOperationPolicy, parsePluginMapping, withCompanyChoices, type PluginManifest, type PluginMapping, type PluginPackage,
 } from '../../../shared/core/plugins'
+import type { TypeDefinition } from '../../../shared/core/record-types'
 import type { PluginProblem } from '../../../shared/types/plugins'
 import type { PluginInstallRow } from '../../ports/plugins'
 import { AUTO_CREATE_PREFIX, type ActivePlugin, type PluginServiceDeps } from './plugin-service-common'
@@ -104,6 +105,12 @@ export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyDat
     return { problem: null, found }
   }
 
+  /** The package's type `def` with its choices' words as the type in force in the company says them, whatever its source. */
+  function inWordsNow(companyId: string, type: string, def: TypeDefinition): TypeDefinition {
+    const inForce = currentTypes(companyData.forCompany(companyId).records).get(type)?.definition.fields
+    return inForce ? { ...def, fields: Object.fromEntries(Object.entries(def.fields).map(([f, x]) => [f, { ...x, optionLabels: inForce[f]?.optionLabels }])) } : def
+  }
+
   /** `combineUse` as this company has it: the choices its own extension of a type adds count too (plugins.md "Fitting a company" ④). */
   function useFor(companyId: string, business: ShelfPackage, connector: PluginManifest): ReturnType<typeof combineUse> {
     const use = combineUse(business.pkg, connector)
@@ -182,7 +189,7 @@ export function createPluginEvaluation(deps: Pick<PluginServiceDeps, 'companyDat
     return { problem: null, active: activeOf(install, c.install, c.use, parsed.mapping) }
   }
 
-  return { parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate }
+  return { inWordsNow, parseForCompany, keyProblem, unacknowledgedAuto, packageProblem, connectorUse, useForEditing, evaluate }
 }
 
 export type PluginEvaluation = ReturnType<typeof createPluginEvaluation>
