@@ -41,6 +41,7 @@ import { createFakeBridge } from '../../../plugin-kit/src/fake-bridge'
 import { createRunPlayer, type SheetRequest } from '../../../plugin-kit/src/run-player'
 import { pageFunctions } from '../../../plugin-kit/src/demo/page-functions'
 import { clockBandText } from '../../../plugin-kit/src/demo/clock-band'
+import { aiBandBrief, aiBandFull, aiBandSource } from '../../../plugin-kit/src/demo/ai-band'
 import { createConsultChannel } from '../../../plugin-kit/src/demo-consult'
 import { RUN_OPS } from '../../../plugin-kit/src/contract'
 import type { DemoData } from '../../../plugin-kit/src/demo/data'
@@ -626,6 +627,9 @@ function Guide() {
   const [notes, setNotes] = useState<Note[]>(keptNotes)
   const [note, setNote] = useState('')
   const [more, setMore] = useState(false)
+  // The AI output band opens per step: a new step starts it folded again.
+  const [aiOpen, setAiOpen] = useState(false)
+  useEffect(() => { setAiOpen(false) }, [index])
   const context = useSyncExternalStore(watchScreenContext, screenContextNow)
   const step = data.steps[index]
   const press = step.press
@@ -783,8 +787,10 @@ function Guide() {
         {!done && clockBandText(step) !== null && <p id="clock" role="status" className="demo-bar-small">{clockBandText(step)}</p>}
         {step.ai && !done && (
           <div id="ai" className="demo-bar-ai">
-            <b className="badge">AI の出力（記録）</b>
-            <span>{step.ai.recorded.from === '手書き' ? '手で書いた見本' : 'テスト会社で動かした AI の答え'}（{step.ai.recorded.on}）を、そのまま再生しています。「{step.ai.actionLabel}」{step.ai.shown.map(([label, v]) => ` ${label}: ${String(v)}`).join('、')}{step.ai.says ? `。${step.ai.says}` : ''}</span>
+            <b className="badge" title={aiBandSource(step.ai)}>AI の出力（記録）</b>
+            {/* Folded by default (one line; the script picks what it shows with ai_shows); opened: every argument. */}
+            <span>{aiOpen ? `${aiBandSource(step.ai)}。${aiBandFull(step.ai)}` : aiBandBrief(step.ai)}</span>
+            <button type="button" id="ai-open" aria-expanded={aiOpen} className="demo-bar-link" onClick={() => setAiOpen(!aiOpen)}>{aiOpen ? 'たたむ' : '中身を見る'}</button>
           </div>
         )}
         <div className="demo-bar-line">
