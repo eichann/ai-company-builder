@@ -52,6 +52,25 @@ export interface BrowserFrameView {
    */
   body?: string[]
   bind?: Record<string, string>
+  /**
+   * `person`: a write the person sends from ACB (`confirm: person`): its permit needs their press on the card (register the
+   * held write with `POST …/presses`, the person's ［申請する］ sends `POST …/presses/:press/press`, then the permit names
+   * the press). Absent: no press (also from an older server, which never starts such a Skill).
+   */
+  confirm?: 'person'
+  /**
+   * A `confirm: person` frame's card: the body fields shown to the person under the approver's heading (`show`), and the
+   * button's words (`button`; absent: 「申請する」). Absent from an older server or a frame without them.
+   */
+  show?: Record<string, string>
+  button?: string
+  /** The `bind` / `show` fields the card shows as an amount in yen (absent: none). */
+  money?: string[]
+  /**
+   * A `confirm: person` frame's file fields and the heading the card shows each with (`files`): a permit may say, for these
+   * fields only, the sha256 of the one file the app assembled into the write (`files` of the permit). Absent: no file.
+   */
+  files?: Record<string, string>
 }
 
 export interface BrowserFrameWriteView {
@@ -79,6 +98,8 @@ export interface BrowserFrameRunView {
   host: string
   /** `skill`: frames from a company Skill's approved declaration; `adhoc`: from the plan the person approves on the card. */
   source: 'skill' | 'adhoc'
+  /** A run under test (事前テスト, shared/core/browser-trial.ts): nothing is ever permitted in it. Absent otherwise. */
+  trial?: true
   /**
    * A Skill run's Skill, by its path (`.claude/skills/<name>` or `<department>/.claude/skills/<name>`): the one the server
    * resolved a name to. A run started before department Skills holds the bare name (the company's).
@@ -172,6 +193,23 @@ export interface BrowserFramePermit {
   frame: number
   permittedAt: string
   validMs: number
+}
+
+/**
+ * A held write registered for the person's press (`POST …/browser-frame-runs/:runId/presses { frame, fingerprint }`): its
+ * number in the run and the one-time `pressToken` the card's ［申請する］ sends back — answered here only, never again (the
+ * app's main process keeps it for the card; never in an AI tool's answer or a log) — and until when it can be pressed.
+ */
+export interface BrowserFramePressRegistered {
+  press: number
+  pressToken: string
+  expiresAt: string
+}
+
+/** The answer to the person's press (`POST …/presses/:press/press { pressToken, fingerprint }`; pressing again: the same). */
+export interface BrowserFramePressed {
+  press: number
+  expiresAt: string
 }
 
 export interface BrowserFrameReportAnswer {

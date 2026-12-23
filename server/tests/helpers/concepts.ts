@@ -50,7 +50,7 @@ export const CONCEPTS: readonly Concept[] = [
   },
   // ── 記録 ──
   {
-    id: 'records', label: '記録', area: 'records', ops: ['records'],
+    id: 'records', label: '記録', area: 'records', ops: ['records', 'changes'],
     definition: '会社の型に沿った1件（案件・やること・承認のお願い…）。書くのは record-engine。',
     tables: ['records', 'record_state', 'record_links', 'record_ledger', 'record_ledger_seq', 'record_settings', 'record_types',
       'record_viewers', 'record_viewer_sets', 'record_audiences', 'record_audience_subjects', 'record_index_heads',
@@ -70,7 +70,7 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'record-switches', label: '使う機能', area: 'records',
     definition: '記録の種類ごとの「使う・使わない」（会社・人）と、必須にした仕事。',
     tables: ['company_record_switches', 'member_record_switches', 'required_work'],
-    differsFrom: { works: '「必須にした仕事」は定期の仕事・手順を止めさせない印。任せた仕事とは別。' },
+    differsFrom: { works: '「必須にした仕事」は自動の仕事・手順を止めさせない印。任せた仕事とは別。' },
   },
   {
     id: 'skill-uses', label: '相談で使った Skill', area: 'records',
@@ -81,7 +81,7 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'approvals', label: '承認のお願い', area: 'approvals', ops: ['approvals'], tables: [],
     definition: '人が［承認］を押すまで外へ何も出さないお願い（記録の型 approval、表は records）。',
     differsFrom: {
-      jobs: '定期の仕事の版の「承認」と担当者の同意は設定の OK。メンバーが「承認」と読むのはこちらだけ。',
+      jobs: '自動の仕事の版の「承認」と担当者の同意は設定の OK。メンバーが「承認」と読むのはこちらだけ。',
       'plugin-operations': 'プラグインの操作の approved_by は、承認された後に実行した記録。',
     },
   },
@@ -89,6 +89,14 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'approved-content', label: '承認した中身', area: 'approvals', tables: ['fixed_payloads'],
     definition: '承認した版の本文と指紋。送る直前にもう一度確かめる（#1296）。',
     differsFrom: { compute: '承認した版から変わっていないことを守る。業務の関数の確かめは「計算の答えが同じ」こと。' },
+  },
+  {
+    id: 'ok-waivers', label: 'OK を省く', area: 'records', tables: ['ok_waivers', 'ok_waiver_uses', 'ok_waiver_declines'],
+    definition: '型の決まりの OK を出す人が、決めた範囲の中だけ OK なしで決まるようにしたこと（足すだけ・終わるだけ）と、それで決まった書き込み。',
+    differsFrom: {
+      approvals: '承認のお願いは1件ずつ人が押す。OK を省くのは、押す人が前もって範囲を決め、その中の書き込みに承認のお願いを作らない。',
+      works: '「任せた仕事」は AI への頼みごと。OK を省くのは人の承認の手間を減らす決め。',
+    },
   },
   // ── メール ──
   {
@@ -101,10 +109,10 @@ export const CONCEPTS: readonly Concept[] = [
   },
   // ── 知らせ ──
   { id: 'notifications', label: '知らせ', area: 'notices', definition: 'メンバーへの知らせと、その受け取り方。', tables: ['notifications', 'notification_settings'] },
-  // ── 定期の仕事と AI の実行 ──
+  // ── 自動の仕事と AI の実行 ──
   {
     id: 'ai-runs', label: '実行（AIの番の実行）', area: 'jobs',
-    definition: 'AI が1回実行する単位。対象は記録の手順・定期の仕事の回・外の仕事・任せた仕事。預かり（世代）・二重防止・失敗の行き先。',
+    definition: 'AI が1回実行する単位。対象は記録の手順・自動の仕事の回・外の仕事・任せた仕事。預かり（世代）・二重防止・失敗の行き先。',
     tables: ['ai_runs', 'ai_run_operations', 'ai_run_events'],
     differsFrom: {
       works: '任せた仕事は頼みごと。その実行は ai_runs の対象 work（棚卸し 2-1）。lease_id は前の版が預かった仕事が終わるまでだけ残る。',
@@ -113,11 +121,11 @@ export const CONCEPTS: readonly Concept[] = [
     },
   },
   {
-    id: 'jobs', label: '定期の仕事と回', area: 'jobs',
+    id: 'jobs', label: '自動の仕事と回', area: 'jobs',
     definition: '決まった時刻（や出来事）で動く仕事の定義（版つき）と、その1回ぶん（回）。回の実行は ai_runs。',
     tables: ['ai_jobs', 'ai_job_versions', 'ai_job_occurrences', 'ai_job_run_steps', 'ai_job_event_cursors', 'ai_job_event_gaps',
       'ai_job_meeting_reviews', 'ai_job_set_reports', 'ai_job_set_feedback', 'ai_job_candidates', 'ai_job_proposals', 'ai_job_settings', 'ai_job_plugin_steps'],
-    differsFrom: { works: '定期の仕事は決まった時に繰り返す。任せた仕事は1回きりの頼みごと。' },
+    differsFrom: { works: '自動の仕事は決まった時に繰り返す。任せた仕事は1回きりの頼みごと。' },
   },
   {
     id: 'cloud-deliveries', label: 'クラウドへの受け渡し', area: 'jobs',
@@ -155,6 +163,12 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'google-drive', label: 'Google ドライブ', area: 'connectors', definition: 'ドライブから選んだ・読んだ・置いたもの。',
     tables: ['google_drive_picks', 'google_drive_pick_tickets', 'google_drive_view_picks', 'google_drive_doc_reads', 'google_drive_folder_trust',
       'google_drive_overwrite_confirmations', 'google_drive_puts'],
+  },
+  {
+    id: 'sheet-copies', label: '表への写し', area: 'connectors',
+    definition: '業務プラグインが宣言した欄の、記録の今の値を、会社の表の ACB 専用のタブに写すこと。写す先は管理者が認めたものだけ、控えは1回ずつ。',
+    tables: ['sheet_destinations', 'sheet_copies'],
+    differsFrom: { 'google-drive': 'ドライブに置くのはファイルそのもの。表への写しは、決まったタブの決まった行のセルだけを書く。' },
   },
   { id: 'slack', label: 'Slack', area: 'connectors', definition: 'Slack のつなぎと届いた出来事。', tables: ['slack_apps', 'slack_accounts', 'slack_events_seen', 'slack_history'] },
   {
@@ -209,11 +223,11 @@ export const CONCEPTS: readonly Concept[] = [
     id: 'browser', label: 'ブラウザ操作', area: 'browser', definition: '登録した PC のブラウザで行う操作の計画・線・枠・実行と、その許可。',
     tables: ['browser_devices', 'browser_device_history', 'browser_plan_devices', 'browser_plans', 'browser_executions', 'browser_execution_reports',
       'browser_target_locks', 'browser_type_grants', 'browser_line_plans', 'browser_line_executions', 'browser_execution_steps', 'browser_line_grants',
-      'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
+      'browser_line_locks', 'browser_line_reports', 'browser_site_grants', 'browser_site_grant_history', 'browser_shape_notices', 'browser_shape_report_counts', 'browser_frames',
       'browser_frame_runs', 'browser_frame_promises', 'browser_frame_promise_adds', 'browser_frame_made', 'browser_frame_writes',
-      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
+      'browser_frame_write_confirms', 'browser_frame_refusal_checks', 'browser_frame_presses', 'browser_frame_trials', 'browser_frame_trial_results', 'browser_requests', 'browser_request_writes', 'browser_request_cards', 'browser_write_ledger', 'browser_runs', 'browser_run_log', 'browser_run_writes',
       'browser_recordings', 'browser_skill_drafts', 'browser_skill_approvals', 'agent_browser_settings', 'agent_browser_overrides',
-      'agent_browser_history', 'agent_browser_site_parts'],
+      'agent_browser_history', 'agent_browser_site_parts', 'browser_blocked_hosts', 'agent_browser_sign_ins'],
     differsFrom: { 'ai-runs': '単発・線・枠の3系列が、許可の期限と「結果が分からない」の確認を別々に持つ（棚卸し 2-6）。' },
   },
   // ── 業務の操作の口 ──
@@ -237,8 +251,8 @@ export const CONCEPTS: readonly Concept[] = [
   // ── 予定（まだ表も操作もない） ──
   {
     id: 'run-events', label: '実行のできごと（画面向け）', area: null, tables: [],
-    definition: '実行の様子を画面へ伝える契約（尋ねる・確かめる・見せる・成果物・終わり、#1368）。runs.* が入る時に持ち主を決める。',
-    differsFrom: { 'ai-runs': 'finished で実行は終わり。ai_run_events の finished とは意味が違う（棚卸し 2-5）。' },
+    definition: '実行の様子を画面へ伝える契約（尋ねる・確かめる・見せる・成果物・終わり、#1368。AIへの相談の道具の結果と、画面がいま見せている物も運ぶ）。runs.* が入る時に持ち主を決める。',
+    differsFrom: { 'ai-runs': '実行の居場所を表す種類（run_started・run_stopped・run_resumed・run_done・run_failed）は、ai_runs の今の状態から作る。ai_run_events の finished からは作らない（棚卸し 2-5）。' },
   },
   {
     id: 'deliverables', label: '成果物', area: null, tables: [],
@@ -249,7 +263,7 @@ export const CONCEPTS: readonly Concept[] = [
 ]
 
 /** Where an operation's tools come from (its `source`) → the area that provides them. */
-export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', mail: 'operations', runs: 'plugins' }
+export const SOURCE_AREAS: Readonly<Record<string, Area>> = { records: 'records', works: 'works', compute: 'operations', approvals: 'approvals', people: 'company', mail: 'operations', runs: 'plugins' }
 
 /**
  * Files that write tables whose area is not the area of a service with the same name. Every other writer is an

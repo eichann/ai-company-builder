@@ -7,6 +7,8 @@
 // named; shoot it later from client/tests/manual/scenes.ts). Fictional data only.
 // `?frame=1`: a write run's card (`bf_…`, step ⑤b): the plan with the key values read and ［任せる］／［やめる］; after
 // ［任せる］ main's card moves on by itself (running, then the after-read card), read again by the card's polling.
+// `?press=1` (with `frame=1`): a running write run's card waiting for the person's ［申請する］ (`confirm: person`): the
+// rows as sent, an AI-entered one marked; the press goes straight to main (`window.__calls`), then the card has no press.
 import { createRoot } from 'react-dom/client'
 import type { UIMessage } from 'ai'
 import '../src/i18n'
@@ -78,6 +80,12 @@ const afterCard: BrowserCard = {
   checks: [{ label: '「前の回」と違う項目があります。意図した変更か確かめてください。', mark: 'ng', fields: ['名前'] }],
   notes: [],
 }
+const PRESS = FRAME && params.get('press') === '1'
+let pressed: boolean | null = null
+const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
+  seq: 7, line: 'POST /api/orders/register', verb: '申請する',
+  items: [{ label: '金額', value: '12,000 円', byAi: false }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }],
+} : undefined)
 const frameView = (): BrowserWriteView => ({
   title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test',
   phase: frameStep === 'ready' ? 'ready' : frameStep === 'running' ? 'running' : frameStep === 'cancelled' ? 'failed' : 'finished',
@@ -85,7 +93,9 @@ const frameView = (): BrowserWriteView => ({
   sentences: ['秋のクーポンを複製して、冬のクーポンを作ります', '書く先：/coupons に作成：1回まで'],
   card: frameStep === 'finished' ? afterCard : null, readAt: frameStep === 'finished' ? new Date().toISOString() : null,
   contentHash: frameStep === 'ready' ? HASH : null, message: null, result: null, ...(frameStep === 'ready' ? { cancellable: true } : {}),
+  ...(pressView() ? { press: pressView() } : {}),
 })
+if (PRESS) frameStep = 'running'
 
 // `?stop=decide` | `login` | `blocked`: a write task's preview that stopped (a `bo_` card), asking the operator's question,
 // the window, or nothing; `?stop=work`: a write run (`bf_`) that stopped for a decision after ［任せる］ (agent-browser.md
@@ -96,8 +106,8 @@ const STOP = params.get('stop')
 const WORK_STOP = STOP === 'work' || STOP === 'wrote'
 const STOP_ID = WORK_STOP ? `bf_${'5d'.repeat(16)}` : `bo_${'5d'.repeat(16)}`
 const QUESTION = '同じ名前のタグ「見本セミナー参加」がもうあります。そのタグを使ってよいですか？'
-const stopWhy = STOP === 'login' ? 'need-login' : STOP === 'blocked' ? 'blocked' : 'need-person'
-const stopNext: BrowserStopNext | undefined = STOP === 'login' ? { kind: 'login' } : STOP === 'decide' || STOP === 'work' ? { kind: 'decide', question: QUESTION } : undefined
+const stopWhy = STOP === 'login' || STOP === 'resume' ? 'need-login' : STOP === 'blocked' ? 'blocked' : 'need-person'
+const stopNext: BrowserStopNext | undefined = STOP === 'login' ? { kind: 'login' } : STOP === 'resume' ? { kind: 'login', resume: true } : STOP === 'decide' || STOP === 'work' ? { kind: 'decide', question: QUESTION } : undefined
 const stopTrail: BrowserOperatorTrail = [{
   phase: WORK_STOP ? 'work' : 'preview', steps: [{ action: 'click', page: '/tags', label: 'タグを作る', reason: 'タグの一覧を開くため' }], more: 0,
   end: { kind: 'stop', reason: STOP === 'blocked' ? '保存ボタンが押せないため' : QUESTION }, notes: null,
@@ -127,7 +137,7 @@ installElectronAPI({
   getBrowserWriteCard: async () => {
     if (WORK_STOP) return { ok: true, view: stoppedWork() }
     const v = frameView()
-    if (frameStep === 'running') frameStep = 'finished'
+    if (frameStep === 'running' && !PRESS) frameStep = 'finished'
     return { ok: true, view: v }
   },
   runBrowserWrite: async (_c, _id, hash) => { calls.push('runBrowserWrite'); if (hash === HASH) frameStep = 'running'; return { ok: true, view: frameView() } },
@@ -140,6 +150,7 @@ installElectronAPI({
   // The stopped card's answer is kept in main, bound to the card (agent-browser.md "The stopped card's answer").
   decideBrowserStop: async (_c, id, choice) => { calls.push(`decideBrowserStop ${id} ${choice}`); return { ok: true } },
   allowBrowserWrite: async () => { calls.push('allowBrowserWrite'); return { ok: false, message: 'x' } },
+  pressBrowserWrite: async (_c, _id, seq, yes) => { calls.push(`pressBrowserWrite ${seq} ${yes}`); pressed = yes; return { ok: true, view: frameView() } },
   getBrowserInspection: async () => (STOP ? { ok: true, view: stoppedPreview } : state === 'gone' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.gone }
     : state === 'other-window' ? { ok: false, message: BROWSER_INSPECTION_CARD_WORDS.notMainWindow } : { ok: true, view }),
 })

@@ -11,6 +11,8 @@ import { sqliteConnectorRepository } from './connectors'
 import { sqliteDepartmentRepository } from './departments'
 import { sqliteGoogleDriveRepository } from './google-drive'
 import { sqliteFixedPayloadRepository } from './fixed-payloads'
+import { sqliteSheetCopyRepository } from './sheet-copies'
+import { sqliteOkWaiverRepository } from './ok-waivers'
 import { sqliteGroupRepository, sqlitePermissionHistoryRepository } from './groups'
 import { sqliteHoldingItemRepository, sqliteHoldingTicketRepository } from './holding'
 import { sqliteInvitationRepository } from './invitations'
@@ -101,10 +103,13 @@ export function sqliteCompanyData(conn: Database.Database, options: { readerChan
         googleDrive: sqliteGoogleDriveRepository(conn, companyId),
         outbound: sqliteOutboundMailRepository(conn, companyId),
         fixedPayloads: sqliteFixedPayloadRepository(conn, companyId),
+        sheetCopies: sqliteSheetCopyRepository(conn, companyId),
+        okWaivers: sqliteOkWaiverRepository(conn, companyId),
         notifications: sqliteNotificationRepository(conn, companyId),
         tasks: sqliteTaskSettingsRepository(conn, companyId),
         aiRuns: sqliteAiRunRepository(conn, companyId),
         jobs: sqliteJobRepository(conn, companyId, sqliteRecordLedgerReader(conn, companyId)),
+        ledger: sqliteRecordLedgerReader(conn, companyId),
         skillUses: sqliteSkillUseRepository(conn, companyId),
         insights: sqliteInsightRepository(conn, companyId),
         tomariCounts: sqliteTomariCountRepository(conn, companyId),

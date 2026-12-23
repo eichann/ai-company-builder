@@ -70,7 +70,7 @@ function build() {
     tokenDigest: sha256TokenDigest, catalog: { combinations: () => rows }, executionLookup: sqliteBrowserExecutionLookup(conn),
     memberships: sqliteMembershipRepository(conn), accounts: { byIds: () => new Map() } as never,
     browserPolicy: () => policy, aiStops: () => stops, devices: anyPc, log: { warn: () => {} },
-    siteGrants: createBrowserSiteGrants({ companyData: data, clock: { now: () => iso(now), nowMs: () => now }, memberships: sqliteMembershipRepository(conn), browserPolicy: () => policy }),
+    siteGrants: createBrowserSiteGrants({ companyData: data, transactions: sqliteTransactions(conn), clock: { now: () => iso(now), nowMs: () => now }, memberships: sqliteMembershipRepository(conn), browserPolicy: () => policy }),
   })
 }
 
@@ -690,7 +690,7 @@ describe('compare-and-set', () => {
       tokenDigest: sha256TokenDigest, catalog: { combinations: () => rows }, executionLookup: sqliteBrowserExecutionLookup(conn),
       memberships: sqliteMembershipRepository(conn), accounts: { byIds: () => new Map() } as never,
       browserPolicy: () => policy, aiStops: () => stops, devices: anyPc, log: { warn: () => {} },
-      siteGrants: createBrowserSiteGrants({ companyData: data, clock: { now: () => iso(now), nowMs: () => now }, memberships: sqliteMembershipRepository(conn), browserPolicy: () => policy }),
+      siteGrants: createBrowserSiteGrants({ companyData: data, transactions: sqliteTransactions(conn), clock: { now: () => iso(now), nowMs: () => now }, memberships: sqliteMembershipRepository(conn), browserPolicy: () => policy }),
     })
   }
 

@@ -20,7 +20,7 @@ test('a site the company allowed: open it; the line says the login lasts until t
   await expect(page.getByText('manager.example.net', { exact: true })).toBeVisible()
   await expect(page.getByText(/AI はまだこの窓を操作しません/)).toHaveCount(0)
   await expect(page.getByText(/ログインはアプリを閉じるまで覚えています。アプリを開き直すと、もう一度ログインが必要です。/)).toBeVisible()
-  await page.getByRole('button', { name: '開いてログイン' }).click()
+  await page.getByRole('button', { name: '開いてログインする' }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { browserOpened?: string[] }).browserOpened)).toEqual(['manager.example.net'])
   await page.getByRole('button', { name: 'ログインを消す' }).click()
   await expect(page.getByRole('status')).toHaveText('このサイトのログインを消しました。')
@@ -59,7 +59,7 @@ test('この PC, not registered: the sentence, the usable combinations, and 「�
   await pc.getByLabel('PC の名前').fill('営業の MacBook')
   await pc.getByRole('button', { name: 'この PC を登録する' }).click()
   await expect.poll(() => page.evaluate(() => (window as unknown as { pcRegistered?: string }).pcRegistered)).toBe('営業の MacBook')
-  await expect(pc.locator('[data-pc-sentence]')).toHaveText(/管理者に「登録しました」と伝えて、使えるようにしてもらってください。/)
+  await expect(pc.locator('[data-pc-sentence]')).toHaveText(/管理画面の「ブラウザ操作に使う PC」に、この PC が出ています。/)
   await expect(pc.getByText('確認待ち')).toBeVisible()
   await expect(pc.getByRole('button', { name: '取り下げる' })).toBeVisible()
   expect(errors).toEqual([])
@@ -107,7 +107,7 @@ test('この PC: a refused registration shows the server\'s sentence and keeps t
 const toolsetSection = (page: import('@playwright/test').Page) => page.getByRole('region', { name: '係の道具' })
 
 test('係の道具: いまの形 by default, まとめた形 saved for this PC when chosen; a failed save says so and the choice stays', async ({ page }) => {
-  const { errors } = await openPreview(page, 'download-folders', { tab: 'browser', browser: '1' })
+  const { errors } = await openPreview(page, 'download-folders', { tab: 'browsertools', browser: '1' })
   const section = toolsetSection(page)
   await expect(section.getByRole('radio', { name: /いまの形/ })).toBeChecked()
   await expect(section.getByText(/AI ができることと、アプリの守りは同じです/)).toBeVisible()
@@ -120,7 +120,7 @@ test('係の道具: いまの形 by default, まとめた形 saved for this PC w
   await expect.poll(() => page.evaluate(() => (window as unknown as { browserToolset?: string }).browserToolset)).toBe('compact')
   await expect(section.getByRole('radio', { name: /まとめた形/ })).toBeChecked()
   expect(errors).toEqual([])
-  await openPreview(page, 'download-folders', { tab: 'browser', browser: '1', toolsetFails: '1' })
+  await openPreview(page, 'download-folders', { tab: 'browsertools', browser: '1', toolsetFails: '1' })
   await toolsetSection(page).getByRole('radio', { name: /まとめた形/ }).click()
   await expect(toolsetSection(page).getByRole('alert')).toHaveText('保存できませんでした。もう一度お試しください。')
   await expect(toolsetSection(page).getByRole('radio', { name: /いまの形/ })).toBeChecked()
@@ -156,4 +156,32 @@ test('記録する: start, stop, delete a line, send — only the lines left are
   await expect(rec.getByRole('status')).toHaveText('記録を送りました。管理者に「記録を送りました」と伝えてください。')
   expect(await page.evaluate(() => (window as unknown as { recordingSent?: number[] }).recordingSent)).toEqual([1, 3, 4])
   expect(errors).toEqual([])
+})
+
+test('a site whose next thing is the admins\' part: the one missing thing in plain words, and ［管理者に頼む］ asks them in one press', async ({ page }) => {
+  const { errors } = await openPreview(page, 'download-folders', { tab: 'mine', browser: '1', readiness: 'ask' })
+  await nav(page).getByRole('button', { name: 'ブラウザ操作' }).click()
+  const row = page.locator('[data-site-readiness]')
+  await expect(row).toContainText('（変えてよい）が、まだありません')
+  await row.getByRole('button', { name: '管理者に頼む' }).click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { askedFor?: string }).askedFor)).toBe('manager.example.net')
+  await expect(row.getByRole('status')).toHaveText('管理者にお願いしました。使えるようになったら、もう一度頼んでください。')
+  await expect(row.getByRole('button', { name: '管理者に頼む' })).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('a site with nothing to say shows no readiness line', async ({ page }) => {
+  await openPreview(page, 'download-folders', { tab: 'mine', browser: '1' })
+  await nav(page).getByRole('button', { name: 'ブラウザ操作' }).click()
+  await expect(page.getByText('manager.example.net', { exact: true })).toBeVisible()
+  await expect(page.locator('[data-site-readiness]')).toHaveCount(0)
+})
+
+test('an ask the server did not keep says so, and ［管理者に頼む］ stays to try again', async ({ page }) => {
+  await openPreview(page, 'download-folders', { tab: 'mine', browser: '1', readiness: 'askFails' })
+  await nav(page).getByRole('button', { name: 'ブラウザ操作' }).click()
+  const row = page.locator('[data-site-readiness]')
+  await row.getByRole('button', { name: '管理者に頼む' }).click()
+  await expect(row.getByRole('status')).toHaveText('管理者へのお願いを残せませんでした。少し待ってから、もう一度押してください。')
+  await expect(row.getByRole('button', { name: '管理者に頼む' })).toBeEnabled()
 })

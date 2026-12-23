@@ -323,12 +323,12 @@ export function driveFolderSharingText(sharing: DriveFolderSharing | undefined, 
     // A consultation's AI asks the member before each put there (google-drive.md "Asking before a put"); a job's run has
     // nobody to ask.
     return who === 'job'
-      ? 'このフォルダは社外の人も見られるため、定期の仕事はここに置けません（社外に渡すのは本人の操作です）。社内だけのフォルダを選び直してください。'
+      ? 'このフォルダは社外の人も見られるため、自動の仕事はここに置けません（社外に渡すのは本人の操作です）。社内だけのフォルダを選び直してください。'
       : 'このフォルダは社外の人も見られます。AI がここに置くときは、そのたびにメンバーに確かめます（非公開フォルダの資料は置けません）。'
   }
   if (sharing === 'unknown') {
     return who === 'job'
-      ? 'このフォルダを誰が見られるか確かめられなかったため、定期の仕事はここに置けません。社内だけのフォルダを選び直してください。'
+      ? 'このフォルダを誰が見られるか確かめられなかったため、自動の仕事はここに置けません。社内だけのフォルダを選び直してください。'
       : 'このフォルダを誰が見られるか確かめられなかったため、AI はここに置けません。社内だけのフォルダを選び直してください。'
   }
   return null

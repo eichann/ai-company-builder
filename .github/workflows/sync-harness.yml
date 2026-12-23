@@ -1,0 +1,56 @@
+name: Sync harness
+
+# The sync harness's four macOS shards, called by ci.yml (a pull request that touches what sync loads,
+# light soak) and ci-mac.yml (main, nightly and manual runs, full soak). One copy of the job, two callers:
+# the pull request's run and main's Mac run are separate workflows so that main's Linux checks never
+# wait behind a Mac (owner decision 2026-12-23).
+#
+# git:sync (client/electron/sync/) driven end to end: several members per company against a real bare
+# repository with the production pre-receive hook, scripted dialog answers, the characterization
+# recording, and a seeded randomized soak. Stays on macOS: members' company folders sit on APFS, which is
+# case- and normalization-insensitive, so git clones there with core.ignorecase /
+# core.precomposeunicode and every rename, case-variant and NFD scenario (private-folder names,
+# exclusions, conflicts) behaves as on a member's Mac; on Linux's case-sensitive file system those
+# scenarios would pass while guarding something else (folder-exclusions even skips its case-variant
+# scenario there).
+#
+# Split over 4 runners by file groups balanced by duration (.github/scripts/sync-shard.mjs;
+# private-folders.test.ts is split over two shards, and the last shard also runs any file not listed
+# there). Soak: light = one seed of each world (plain, mixed with partial clones, private folders) x 6
+# rounds; full = 3 + 2 + 2 seeds x 8 rounds.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: The macOS runner label (the self-hosted Mac, or macos-latest).
+        type: string
+        required: true
+      full-soak:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  shard:
+    name: Shard ${{ matrix.shard }}/4 (macOS)
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      - run: git --version
+      - name: Run this shard's test files
+        env:
+          SHARD: ${{ matrix.shard }}
+          SYNC_SOAK_SEEDS: ${{ inputs.full-soak && '1,2,3' || '1' }}
+          SYNC_SOAK_MIXED_SEEDS: ${{ inputs.full-soak && '101,102' || '101' }}
+          SYNC_SOAK_PRIVATE_SEEDS: ${{ inputs.full-soak && '201,202' || '201' }}
+          SYNC_SOAK_MEMBERS: '3'
+          SYNC_SOAK_ROUNDS: ${{ inputs.full-soak && '8' || '6' }}
+        run: node .github/scripts/sync-shard.mjs "$SHARD"

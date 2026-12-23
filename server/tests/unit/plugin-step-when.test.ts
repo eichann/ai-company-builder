@@ -18,7 +18,7 @@ import { isStateStep, validatePluginPackage, type PluginPackage } from '../../..
 import {
   JOB_EVENT_CHECK_KINDS, JOB_PC_CHECK_KINDS, JOB_SET_CHECK_KIND, JOB_STEP_CHECK_KIND, jobConsentCanonical, parseJobDefinition, type JobDefinition,
 } from '../../../shared/core/jobs'
-import { triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
+import { jobStepCeiling, triggeredStepJob } from '../../../shared/core/plugin-step-jobs'
 import { stepRunMayWrite } from '../../../shared/core/plugin-step-runs'
 
 const DIR = join(__dirname, '../fixtures/plugins/sample-flow')
@@ -100,6 +100,9 @@ describe('a step started by when: (the time)', () => {
     expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, web_research]'))).toMatch(/「web_research」: when の手順には書けません/)
     expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, plugin_operations]'))).toMatch(/「plugin_operations」: when の手順には書けません/)
     expect(errorsOf(`${MORNING}\nconnector_roles: [mail.read]`)).toMatch(/connector_roles: when の手順には書けません/)
+    // The PC's run is given no file tool: declared, they would pass here and then do nothing.
+    expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, files_read]'))).toMatch(/「files_read」: when の手順には書けません/)
+    expect(errorsOf(swap('tools: [records, outbound_draft]', 'tools: [records, files_write]'))).toMatch(/「files_write」: when の手順には書けません/)
     expect(errorsOf(swap('actions: []\n', ''))).toMatch(/actions）と作ってよい型（creates）を書いてください/)
     expect(errorsOf(swap('creates: [task]', ''))).toMatch(/actions）と作ってよい型（creates）を書いてください/)
     // Without records there is nothing to say.
@@ -171,5 +174,18 @@ describe('the job a when step becomes (schema 7)', () => {
   it('is checked by a kind no released app names on its claim', () => {
     const named: readonly string[] = [...JOB_PC_CHECK_KINDS, ...JOB_EVENT_CHECK_KINDS, JOB_SET_CHECK_KIND]
     expect(named).not.toContain(JOB_STEP_CHECK_KIND)
+  })
+})
+
+describe('the ceiling of a timed step\'s run (jobStepCeiling)', () => {
+  const installed = {
+    label: '朝', start: 'ai_turn' as const, procedure: { default: 'steps/a.md', overridable: false }, tools: ['records', 'outbound_draft'],
+    connectorRoles: ['mail.read'], actions: ['task.set_due', 'task.close'], creates: ['task', 'decision'],
+    when: { kind: 'time' as const, time: { every: 'day' as const, at: '08:00', businessDaysOnly: false } }, missed: { policy: 'latest_only' as const, expiresAfterMinutes: 120 },
+  }
+  it('is what both the installed step and the accepted run allow, with no connector role', () => {
+    const c = jobStepCeiling(installed, { tools: ['records'], actions: ['task.set_due'], creates: ['task'] })
+    expect(c).toMatchObject({ tools: ['records'], actions: ['task.set_due'], creates: ['task'], connectorRoles: [] })
+    expect(jobStepCeiling(installed, { tools: ['records'], actions: [], creates: [] })).toMatchObject({ actions: [], creates: [] })
   })
 })

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { checkFolder, uiCalls, type Finding, type RuleId } from '../src/checker'
+import { APP_UI_VERSION } from '../src/contract'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
 
 const roots: string[] = []
@@ -132,11 +133,16 @@ test('ui-op: a screen calling an op the bridge does not have', () => {
   assert.ok(errors(r.findings, 'ui-op').some(f => f.message.includes('records.delete')))
 })
 
-test('ui-app: a number of the app itself is not written yet (an app in use shows no screen of it)', () => {
+test('ui-app: up to the app\'s own number is told (an older app shows no screen of it), a later one is an error', () => {
   assert.deepEqual(variant({}).findings.filter(f => f.rule === 'ui-app'), [])
-  assert.equal(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app').length, 1)
-  // No app has a later number yet.
-  assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 2']] }).findings, 'ui-app').length, 1)
+  for (let n = 1; n <= APP_UI_VERSION; n++) {
+    const r = variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${n}`]] }).findings
+    assert.equal(errors(r, 'ui-app').length, 0, `app: ${n}`)
+    assert.equal(warnings(r, 'ui-app').length, 1, `app: ${n}`)
+  }
+  // 1 is the unwritten default: the way out is to leave it out.
+  assert.match(warnings(variant({ 'plugin.yaml': [['bridge: 3', 'bridge: 3\n  app: 1']] }).findings, 'ui-app')[0].message, /消してください/)
+  assert.equal(errors(variant({ 'plugin.yaml': [['bridge: 3', `bridge: 3\n  app: ${APP_UI_VERSION + 1}`]] }).findings, 'ui-app').length, 1)
 })
 
 /** The sample as a screen of bridge 1 (its 業務の関数 needs bridge 3, so it goes too). */
@@ -155,6 +161,13 @@ test('ui-op: a bridge-2 op through an optional call, or in a second ops comment,
   assert.ok(errors(optional.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(optional.findings))
   const twice = variant({ 'ui/index.js': [["window.acb.call('records.query'", "// acb-kit ops: records.query\n// acb-kit ops: me.roles\nwindow.acb.call(OPS[0], {}); window.acb.call('records.query'"]], 'plugin.yaml': BRIDGE_1 })
   assert.ok(errors(twice.findings, 'ui-op').some(f => f.message.includes('me.roles')), JSON.stringify(twice.findings))
+})
+
+test('ui-op: an op with _ in its name (records.made_files, records.request_ok) is read whole from an ops comment', () => {
+  const r = variant({ 'ui/index.js': [["window.acb.call('records.query'", "// acb-kit ops: records.query, records.request_ok\nwindow.acb.call(OPS[0], {}); window.acb.call('records.query'"]], 'plugin.yaml': BRIDGE_1 })
+  const ui = errors(r.findings, 'ui-op')
+  assert.ok(ui.some(f => f.message.includes('「records.request_ok」')), JSON.stringify(ui))
+  assert.ok(!ui.some(f => f.message.includes('「records.request」')), JSON.stringify(ui))
 })
 
 test('ui-op: a screen running an action that is not via plugin', () => {
@@ -294,8 +307,11 @@ test('open-create: a field or a first state only a role may give later, which an
   assert.deepEqual(at(variant({ 'types/deal.md': [role, [/(confidence: *\{[^\n]*source: server)/, '$1, on_create: refuse']] })), [])
   assert.deepEqual(at(variant({ 'types/deal.md': [[role[0], role[1].replace('dept_manager', 'assignee')]] })), [])
   assert.deepEqual(at(variant({ 'types/deal.md': [[role[0], `${role[1]}, ok_from: [assignee]`]] })), [])
+  // Only the people who may give it later may make the record (`create_who`): nothing to say; anyone else among the makers: said.
+  assert.deepEqual(at(variant({ 'types/deal.md': [role, ['initial: open\n', 'initial: open\ncreate_who: [role:sales_manager]\n']] })), [])
+  assert.deepEqual(at(variant({ 'types/deal.md': [role, ['initial: open\n', 'initial: open\ncreate_who: [anyone]\n']] })), ['types/deal.md: fields'])
   // A state only the manager moves it to, offered as a first state.
-  const won = variant({ 'types/deal.md': [['initial: open\n', 'initial: open\ncreate_states: [after_meeting]\n'], ["to: after_meeting, who: [assignee]", 'to: after_meeting, who: [role:sales_manager]']] })
+  const won = variant({ 'types/deal.md': [['initial: open\n', 'initial: open\ncreate_states: [after_meeting]\n'], ["to: after_meeting, who: [assignee, ai]", 'to: after_meeting, who: [role:sales_manager]']] })
   assert.ok(at(won).includes('types/deal.md: create_states'), JSON.stringify(won.findings))
 })
 

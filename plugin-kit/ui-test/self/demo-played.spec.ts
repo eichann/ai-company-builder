@@ -40,7 +40,7 @@ test('台本のボタンが画面に無ければ、手順とボタンを言っ�
   d.change('demo/script.yaml', t => t.replace('button: 確かめに入る', 'button: 確かめを始める').replace('title: 次の段へ', 'title: おしまい'))
   // The step is titled as the demo's last page is: it is still a step, not the end.
   const r = d.exportDemo()
-  expect(r.said).toMatch(/手順 2 \/ 2「おしまい」: 台本のボタン［確かめを始める］が画面にありません/)
+  expect(r.said).toMatch(/手順 2 \/ 2「おしまい」: 台本の［確かめを始める］が画面にありません/)
   expect(r).toMatchObject({ status: 1, written: false })
   const unplayed = d.exportDemo(['--no-play'])
   expect(unplayed.said).toContain('台本は通していません')

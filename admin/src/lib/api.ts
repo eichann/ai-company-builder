@@ -23,11 +23,13 @@ import {
   agentBrowserSchema,
   browserDeviceSchema,
   browserDevicesSchema,
+  browserDevicesEnabledSchema,
   browserSiteGrantsSchema,
   browserRecordingDeletedSchema,
   browserSkillRevokedSchema,
   browserSkillSchema,
   browserSkillsSchema,
+  browserBlockedHostsSchema,
   browserRecordingSchema,
   browserRecordingsSchema,
   agentStopSchema,
@@ -76,9 +78,15 @@ import {
   pluginAudienceSchema,
   pluginMappingCheckSchema,
   pluginMoneyBatchesSchema,
+  pluginSheetsSchema,
+  sheetCheckSchema,
+  sheetEmptySchema,
   pluginRolesSchema,
   pluginSchema,
   pluginStepSkillsSchema,
+  pluginStepJobsSchema,
+  stepJobSchema,
+  stepJobClearedSchema,
   webhookEndpointsSchema,
   webhookEndpointSchema,
   webhookCreatedSchema,
@@ -959,8 +967,8 @@ export const agentSandboxApi = {
 // 「ブラウザ操作」 (agent-browser.md): shapes from shared/types/agent-browser.ts. Owners/admins.
 // ---------------------------------------------------------------------------
 
-export type { AgentBrowserChange, AgentBrowserOverride, AgentBrowserSitePartsInput, AgentBrowserView } from '../../../shared/types/agent-browser'
-import type { AgentBrowserSitePartsInput } from '../../../shared/types/agent-browser'
+export type { AgentBrowserChange, AgentBrowserOverride, AgentBrowserSignInsInput, AgentBrowserSitePartsInput, AgentBrowserView } from '../../../shared/types/agent-browser'
+import type { AgentBrowserSignInsInput, AgentBrowserSitePartsInput } from '../../../shared/types/agent-browser'
 export type { BrowserOperationLevel, BrowserOperationMode, BrowserOperationSettings } from '../../../shared/core/browser-operation'
 
 import type { BrowserOperationMode, BrowserOperationSettings } from '../../../shared/core/browser-operation'
@@ -975,6 +983,9 @@ export const agentBrowserApi = {
   /** A saved site's 「詳しい設定」, whole (both lists empty: back to what the app carries). */
   setSiteParts: (companyId: string, parts: AgentBrowserSitePartsInput) =>
     getData(`/api/companies/${enc(companyId)}/agent-browser/site-parts`, agentBrowserSchema, { method: 'PUT', body: parts }),
+  /** A saved site's 「ログインの時に移る先」, whole (none: removed). */
+  setSignIns: (companyId: string, signIns: AgentBrowserSignInsInput) =>
+    getData(`/api/companies/${enc(companyId)}/agent-browser/sign-ins`, agentBrowserSchema, { method: 'PUT', body: signIns }),
 }
 
 // ---------------------------------------------------------------------------
@@ -990,6 +1001,9 @@ export const browserPcsApi = {
   /** 使えるようにする: from 確認待ち only. */
   enable: (companyId: string, deviceId: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-devices/${enc(deviceId)}/enable`, browserDeviceSchema, { method: 'POST' }),
+  /** まとめて使えるようにする: every listed PC still 確認待ち, or none (a changed one: 409, read the list again). */
+  enableMany: (companyId: string, deviceIds: string[]) =>
+    getData(`/api/companies/${enc(companyId)}/browser-devices-enable`, browserDevicesEnabledSchema, { method: 'POST', body: { deviceIds } }),
   /** 止める: final (the member registers again to use the PC again). */
   revoke: (companyId: string, deviceId: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-devices/${enc(deviceId)}/revoke`, browserDeviceSchema, { method: 'POST' }),
@@ -1019,6 +1033,21 @@ export const browserSkillsApi = {
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals`, browserSkillSchema, { method: 'POST', body }),
   revoke: (companyId: string, skill: string) =>
     getData(`/api/companies/${enc(companyId)}/browser-skill-approvals/revoke`, browserSkillRevokedSchema, { method: 'POST', body: { skill } }),
+}
+
+export type { BrowserBlockedHostItem, BrowserBlockedHostsView } from '../../../shared/types/browser-blocked-hosts'
+
+/**
+ * 「外部の読み込み先」 the members' windows refused, waiting for an owner / admin: ［追加する］ puts the host into that
+ * site's 「詳しい設定」 (a program's host also as 「プログラムも読み込む」), ［追加しない］ keeps it out for good.
+ */
+export const browserBlockedHostsApi = {
+  list: (companyId: string) => getData(`/api/companies/${enc(companyId)}/agent-browser/blocked-hosts`, browserBlockedHostsSchema),
+  /** `kind` as the row showed it: a host that became a program meanwhile is refused (its warning was not seen). */
+  decide: (companyId: string, body: { site: string; host: string; kind: 'script' | 'part'; add: boolean }) =>
+    getData(`/api/companies/${enc(companyId)}/agent-browser/blocked-hosts/decide`, browserBlockedHostsSchema, {
+      method: 'POST', body: { site: body.site, host: body.host, kind: body.kind, add: body.add },
+    }),
 }
 
 export const browserPeopleApi = {
@@ -1606,8 +1635,13 @@ export type {
   PluginProblem,
   PluginReadScopeView,
   PluginMoneyBatchesView,
+  PluginSheetsView,
+  SheetAudienceVerdict,
+  SheetDestinationView,
   PluginRolesView,
   PluginStepSkillsView,
+  PluginStepJobsView,
+  StepJobView,
 } from '../../../shared/types/plugins'
 export type { FieldPolicy } from '../../../shared/core/plugins'
 
@@ -1657,6 +1691,20 @@ export const pluginsApi = {
   /** One money field's threshold (whole yen) and window, or null to approve its changes one by one again. */
   setMoneyBatch: (companyId: string, pluginId: string, field: string, setting: { thresholdYen: number; window: 'day' | 'week' } | null) =>
     getData(`${pluginPath(companyId, pluginId)}/money-batches/${enc(field)}`, pluginMoneyBatchesSchema, { method: 'PUT', body: setting ?? { setting: null } }),
+  /** The business's sheets copied into company spreadsheets: where each is copied, and places with rows left to empty. */
+  sheets: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/sheets`, pluginSheetsSchema),
+  /** Who can open the file at `link`, read with the admin's own Google account (nothing is written). */
+  checkSheetFile: (companyId: string, pluginId: string, sheet: string, link: string) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/check`, sheetCheckSchema, { method: 'POST', body: { link } }),
+  /** Copy the sheet into the file at `link`: ACB's tab is added with its headings (the groups are those the admin saw). */
+  approveSheet: (companyId: string, pluginId: string, sheet: string, link: string, groups: string[]) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/approve`, pluginSheetsSchema, { method: 'POST', body: { link, groups } }),
+  /** Stop copying the sheet (rows already written stay until emptied). */
+  endSheet: (companyId: string, pluginId: string, sheet: string) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/end`, pluginSheetsSchema, { method: 'POST', body: {} }),
+  /** 「残った内容を消す」: rows that must leave, emptied with the pressing admin's own Google account. */
+  emptySheetPlace: (companyId: string, pluginId: string, destinationId: string) =>
+    getData(`/api/companies/${enc(companyId)}/plugins/${enc(pluginId)}/sheet-places/${enc(destinationId)}/empty`, sheetEmptySchema, { method: 'POST', body: {} }),
   /** A business plugin's steps a company may run with one of its Skills (plan C5): each step and the company's Skill. */
   stepSkills: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/step-skills`, pluginStepSkillsSchema),
   /** The company's Skill for an overridable step (null = the business's own procedure). */
@@ -1665,6 +1713,14 @@ export const pluginsApi = {
   /** How the company runs a step: 「自動で始める」 for a person's step, the deliverable folder (null = from the step's name). */
   setStepSettings: (companyId: string, pluginId: string, step: string, body: { autoStart?: boolean; deliverableFolder?: string | null }) =>
     getData(`${pluginPath(companyId, pluginId)}/step-settings/${enc(step)}`, pluginStepSkillsSchema, { method: 'PUT', body }),
+  /** A business's steps started by a time (`when:`) and who runs each (null = nobody: it never runs). */
+  stepJobs: (companyId: string, pluginId: string) => getData(`${pluginPath(companyId, pluginId)}/step-jobs`, pluginStepJobsSchema),
+  /** Who runs a timed step (they accept it on 「自動の仕事」); the server refuses one who cannot see the business's records. */
+  chooseStepJob: (companyId: string, pluginId: string, step: string, userId: string) =>
+    getData(`${pluginPath(companyId, pluginId)}/step-jobs/${enc(step)}`, stepJobSchema, { method: 'PUT', body: { userId } }),
+  /** Nobody runs it any more (its 自動の仕事 is retired). */
+  clearStepJob: (companyId: string, pluginId: string, step: string) =>
+    getData(`${pluginPath(companyId, pluginId)}/step-jobs/${enc(step)}`, stepJobClearedSchema, { method: 'DELETE' }),
 }
 
 // The Google connection (「つなぎ先」→「Google」, milestone 4 G3): shapes from shared/types/google.ts.
@@ -1786,7 +1842,7 @@ export const minutesApi = {
 }
 
 // ---------------------------------------------------------------------------
-// 「定期の仕事」 (jobs.md "The screens", PR 4): owners/admins create, edit, approve, pause and stop the
+// 「自動の仕事」 (jobs.md "The screens", PR 4): owners/admins create, edit, approve, pause and stop the
 // company's scheduled jobs; each job's occurrences. Shapes from shared/types/jobs.ts; the definition
 // is shared/core/jobs.ts's (the server parses it again, strictly).
 // ---------------------------------------------------------------------------

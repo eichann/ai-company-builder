@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createOperationsDoor } from '../../server/src/services/operations'
 import { diskPluginShelf } from '../../server/src/adapters/plugin-shelf'
+import { createTextSealer } from '../../server/src/adapters/sealed-text'
 import { createFakeBridge } from '../src/fake-bridge'
 import { packageFunctions, quickJsEngine } from '../src/compute-engine'
 import { loadPlugin } from '../src/load'
@@ -39,15 +40,20 @@ function realGate(hands?: PluginHands, bridge?: number, compute?: Record<string,
     listed: async () => [{ id: m.id, version: m.version, fingerprint, use: 'current' }],
     listedNow: () => true,
     shelf: { find: (_c: string, id: string, v: string) => (id === m.id && v === m.version ? { pkg: { manifest: m, types: check.types, functions: FUNCTIONS } } : null) } as never,
-    records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never, all: (mem, body) => world.all(mem, body), typeOf: (mem, t) => world.typeOf(mem, t) },
+    records: { query: (mem, body) => world.query(mem, body), get: (mem, id) => world.get(mem, id) as never, all: (mem, body) => world.all(mem, body), changesAfter: (mem, t, after, want) => world.changesAfter(mem, t, after, want), typeOf: (mem, t) => world.typeOf(mem, t) },
+    cursors: createTextSealer('the-contract-test-secret-0123456789', 'changes.since cursor'),
     names: (mem, ids) => world.names(mem, ids),
     holdsRole: (companyId, pluginId, role, userId) => world.holdsRole(companyId, pluginId, role, userId),
+    roleHolders: (_c, _p, role) => [...(world.data.roles?.[role] ?? [])],
     checkPlace: async () => ({ ok: true, value: null }),
     create: (mem, actor, body, chosen) => world.create(mem, actor as never, body, chosen),
     memberNow: (_c, userId) => world.memberOf(userId) as never,
     act: (mem, actor, id, action, body) => world.act(mem, actor as never, id, action, body),
     requestApproval: (mem, actor, pluginId, id, op, body) => world.requestApproval(mem, actor as never, pluginId, id, op, body),
     approvalCard: (mem, id) => world.approvalCard(mem, id),
+    approvalsOn: (mem, pluginId, ops, id) => world.approvalsOn(mem, pluginId, ops, id),
+    runUpdate: (mem, actor, pluginId, id, op, body) => world.runUpdate(mem, actor as never, pluginId, id, op, body) as never,
+    undoLast: (mem, pluginId, opId, last) => world.undoLast(mem, pluginId, opId, last) as never,
     compute: { run: quickJsEngine },
     confirmations: { keep: () => {} },
     now: NOW,
@@ -196,8 +202,8 @@ test('a screen of bridge 2 is let through as one of bridge 1; an op newer than t
     const one = atBridge(1)(make)
     assert.equal((await two('records.query', { type: 'deal' })).ok, true, make.name)
     assert.equal((await one('records.query', { type: 'deal' })).ok, true, make.name)
-    const past = atBridge(PLUGIN_BRIDGE_VERSION + 1)(make)
-    assert.equal((await past('records.query', { type: 'deal' })).ok, false, `${make.name}: a version the server does not speak`)
+    const later = atBridge(PLUGIN_BRIDGE_VERSION + 1)(make)
+    assert.equal((await later('records.query', { type: 'deal' })).ok, false, `${make.name}: a version the server does not speak`)
     // Bridge 4's op is not a bridge-3 screen's (係 C3: what a step made).
     const r4 = await atBridge(3)(make)('records.made_files', { recordId: 'deal-0000000000000001' })
     assert.equal(r4.ok ? null : r4.body.code, 'PLUGIN_BRIDGE_REFUSED', `${make.name} records.made_files at bridge 3`)
@@ -209,6 +215,77 @@ test('a screen of bridge 2 is let through as one of bridge 1; an op newer than t
       if (op !== 'records.create') assert.equal((await atBridge(2)(make)(op, args)).ok, true, `${make.name} ${op} on bridge 2`)
     }
   }
+})
+
+/** Bridge 4's reads around a record, with every field handed and with `hands` written (records-tools.ts). */
+const V4_CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
+  ['me.person', {}],
+  ['records.linked', { recordId: 'deal-000001' }],
+  ['records.linked', { recordId: 'customer-000001' }],
+  ['records.linked', { recordId: 'deal-999999' }],
+  ['approvals.status', { recordId: 'deal-000001' }],
+  ['approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 7 } } }],
+  ['approvals.status', { recordId: 'deal-000001' }],
+  ['approvals.status', { recordId: 'deal-000002' }],
+  ['approvals.status', { recordId: 'customer-000001' }],
+]
+
+test('bridge 4: what is linked, who is looking and how a record\'s requests stand answer as the server gate does', async () => {
+  for (const hands of [undefined, { bridge: { deal: { fields: ['next_step', 'assignee', 'amount'], create: null } } } satisfies PluginHands]) {
+    const real = realGate(hands, 4)
+    const kit = kitGate(hands, 4)
+    for (const [op, args] of V4_CALLS) assert.deepEqual(shape(await kit(op, args)), shape(await real(op, args)), `${hands ? 'hands' : 'every field'} ${op} ${JSON.stringify(args)}`)
+  }
+  const real = realGate(undefined, 4)
+  const linked = await real('records.linked', { recordId: 'deal-000001' })
+  assert.ok(linked.ok)
+  assert.deepEqual((linked.value.value as { items: Array<{ id: string }> }).items.map(i => i.id), ['customer-000001'])
+  await real('approvals.request', { recordId: 'deal-000001', operation: 'update_deal', input: { expectedVersion: 1, fields: { amount: 7 } } })
+  const status = await real('approvals.status', { recordId: 'deal-000001' })
+  assert.ok(status.ok)
+  assert.deepEqual((status.value.value as { approvals: Array<{ state: string; input: unknown }> }).approvals.map(a => [a.state, a.input]), [['pending', { fields: { amount: 7 } }]])
+  // Only to the request's people: the department manager asked sees it, a colleague who reads the deal does not.
+  const { world } = loadPlugin(SAMPLE_DIR, SAMPLE_DATA, NOW)
+  await world.requestApproval(world.memberOf('u-tamura')!, { kind: 'human' } as never, world.manifest.id, 'deal-000001', 'update_deal', { expectedVersion: 1, fields: { amount: 7 } })
+  assert.equal(world.approvalsOn(world.memberOf('u-ogawa')!, world.manifest.id, ['update_deal'], 'deal-000001').length, 1)
+  assert.deepEqual(world.approvalsOn(world.memberOf('u-mori')!, world.manifest.id, ['update_deal'], 'deal-000001'), [])
+  assert.equal((await realGate(undefined, 3)('me.person', {})).ok, false, 'not to a screen of bridge 3')
+})
+
+const CORRECT_CALLS: Array<[PluginBridgeOp, Record<string, unknown>]> = [
+  ['records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 1, fields: { next_step: '12/24 デモ' } }],
+  ['records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { amount: 7 } }],
+  ['records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 1, fields: { confidence: 'a' } }],
+  ['records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { confidence: 'a' } }],
+  ['records.correct', { recordId: 'deal-000001', operation: 'refresh_deal', expectedVersion: 3, fields: { next_step: 'x' } }],
+  ['records.correct', { recordId: 'deal-999999', operation: 'update_deal', expectedVersion: 1, fields: { next_step: 'x' } }],
+  ['records.undo', { recordId: 'deal-000001', operationId: 'op-00000001' }],
+  ['records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' }],
+  ['records.undo', { recordId: 'customer-000001', operationId: 'op-00000002' }],
+  ['records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' }],
+]
+
+test('bridge 4: 「その場で直す」 and ［元に戻す］ answer as the server gate does', async () => {
+  for (const hands of [undefined, { bridge: { deal: { fields: ['next_step', 'assignee', 'amount'], create: null } } } satisfies PluginHands]) {
+    const real = realGate(hands, 4)
+    const kit = kitGate(hands, 4)
+    for (const [op, args] of CORRECT_CALLS) assert.deepEqual(shape(await kit(op, args)), shape(await real(op, args)), `${hands ? 'hands' : 'every field'} ${op} ${JSON.stringify(args)}`)
+  }
+  const kit = kitGate(undefined, 4)
+  const made = await kit('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 1, fields: { next_step: '直した' } })
+  assert.deepEqual(made, { ok: true, value: { status: 200, value: { operation: { id: 'op-00000001', state: 'applied', undoable: true }, record: { id: 'deal-000001', version: 2 } } } })
+  assert.equal(((await kit('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { amount: 7 } })) as { body: { code: string } }).body.code, 'APPROVAL_REQUIRED')
+  await kit('records.correct', { recordId: 'deal-000001', operation: 'update_deal', expectedVersion: 2, fields: { confidence: 'a' } })
+  assert.equal(((await kit('records.undo', { recordId: 'deal-000001', operationId: 'op-00000001' })) as { body: { code: string } }).body.code, 'CHANGED_SINCE')
+  assert.equal((await kit('records.undo', { recordId: 'deal-000001', operationId: 'op-00000002' })).ok, true)
+  // The 経緯 names them as the engine does (plugin-operations.ts `<plugin>.<operation>`, plugin-operation-undo.ts
+  // `<plugin>.undo` with UNDO_LABEL and the operation's id): a screen that tells 戻した by its action works on both.
+  const told = await kit('records.trail', { recordId: 'deal-000001' })
+  assert.ok(told.ok)
+  const id = loadPlugin(SAMPLE_DIR, SAMPLE_DATA, NOW).world.manifest.id
+  assert.deepEqual((told.value.value as { entries: Array<{ action: string; note: string | null }> }).entries.map(e => [e.action, e.note]), [
+    [`${id}.undo`, '変更前の値を書き戻す（op-00000002）'], [`${id}.update_deal`, ''], [`${id}.update_deal`, ''],
+  ])
 })
 
 /** A table and a function, as `compute` in plugin.yaml declares them (shared/core/plugin-compute-declaration.ts). */
@@ -281,6 +358,36 @@ test('bridge 3: a 業務の関数 answers as the server gate does, and not to a 
     const two = await make(undefined, 2, COMPUTE)('compute.run', COMPUTE_CALLS[0])
     assert.equal(two.ok ? null : two.body.code, 'PLUGIN_BRIDGE_REFUSED', make.name)
   }
+})
+
+test('bridge 4: changes.since starts, tells and refuses as the server gate does', async () => {
+  const real = realGate(undefined, 4)
+  const kit = kitGate(undefined, 4)
+  // Each side's cursor is its own (the server's sealed): the answers are compared without it.
+  const told = (r: Awaited<ReturnType<typeof real>>) => {
+    const x = shape(r)
+    return x.ok ? { ...x, value: { ...(x.value as object), cursor: typeof (x.value as { cursor?: unknown }).cursor } } : x
+  }
+  const cursorOf = (r: Awaited<ReturnType<typeof real>>) => (r.ok ? (r.value.value as { cursor: string }).cursor : '')
+  const realStart = await real('changes.since', { type: 'deal' })
+  const kitStart = await kit('changes.since', { type: 'deal' })
+  assert.deepEqual(told(kitStart), told(realStart))
+  for (const make of [real, kit]) {
+    const r = await make('records.act', { recordId: 'deal-000001', action: 'set_next', expectedVersion: 1, args: { next_step: '変わったことを知らせる' } })
+    assert.ok(r.ok, JSON.stringify(r))
+  }
+  const realNext = await real('changes.since', { type: 'deal', cursor: cursorOf(realStart) })
+  const kitNext = await kit('changes.since', { type: 'deal', cursor: cursorOf(kitStart) })
+  assert.deepEqual(told(kitNext), told(realNext))
+  assert.deepEqual((realNext.ok && (realNext.value.value as { changed: Array<{ id: string }> }).changed.map(x => x.id)), ['deal-000001'])
+  const refusals: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+    [{ type: 'deal', cursor: '0' }, { type: 'deal', cursor: '0' }],
+    [{ type: 'customer', cursor: cursorOf(kitStart) }, { type: 'customer', cursor: cursorOf(realStart) }],
+    [{ type: 'meeting' }, { type: 'meeting' }],
+    [{ type: 'deal', extra: 1 }, { type: 'deal', extra: 1 }],
+  ]
+  for (const [k, r] of refusals) assert.deepEqual(shape(await kit('changes.since', k)), shape(await real('changes.since', r)), JSON.stringify(k))
+  assert.equal(shape(await real('changes.since', { type: 'deal', cursor: '0' })).ok, false)
 })
 
 test('the server shelf reads the kit sample as the kit does', async () => {

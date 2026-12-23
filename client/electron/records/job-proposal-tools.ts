@@ -1,5 +1,5 @@
 /**
- * The AI's two tools for a member's proposal of a time job (「AIへの相談」から定期の仕事, `.claude/rules/jobs.md` "Member
+ * The AI's two tools for a member's proposal of a time job (「AIへの相談」から自動の仕事, `.claude/rules/jobs.md` "Member
  * proposals" "The app (PR C)"): `job_proposal_places` (the folders the member may name) and `job_proposal_create` (a
  * candidate the server builds and pins). **Never a submit**: the candidate becomes the app's card in the reply, and only
  * the member's press there sends it to an owner / admin (session-only IPC `jobProposals:submit`). Offered only in a
@@ -45,13 +45,13 @@ const CREATE_SCHEMA = z.object({
 }).strict()
 
 const DESCRIPTION_PLACES =
-  '定期の仕事の案に入れられるフォルダ（メンバーが読める、今あるフォルダ）を、under の下について一覧する（under を省くと一番上）。write: true は置く場所にもできる。' +
+  '自動の仕事の案に入れられるフォルダ（メンバーが読める、今あるフォルダ）を、under の下について一覧する（under を省くと一番上）。write: true は置く場所にもできる。' +
   'ここに出ないフォルダは案に入れられない：メンバーが読めない・ないフォルダを頼まれたら、案を作る前に「そのフォルダは読めないので入れられません」と伝える。\n' +
   'List the folders a proposal may name (existing folders the member reads) under `under` (omit: the top). write: true = may be the deliverable place. ' +
   'A folder not listed cannot be used: if the member asks for one, say before making a candidate that it cannot be included.'
 
 const DESCRIPTION_CREATE =
-  '「毎週月曜の朝に…」のように、決まった時間に動く仕事（定期の仕事）をメンバーが頼んだときに、その案の候補を作る。サーバーが中身を決めて固定し、相談の中にアプリの確認カードが出る。' +
+  '「毎週月曜の朝に…」のように、決まった時間に動く仕事（自動の仕事）をメンバーが頼んだときに、その案の候補を作る。サーバーが中身を決めて固定し、相談の中にアプリの確認カードが出る。' +
   'これは管理者に出すことではない：出すのはメンバーがカードで「これで管理者に出す」を押したときだけで、あなた（AI）は出せない・承認もできない。「出しました」「承認されました」とは言わない。内容を変えたいときは、新しい候補を作り直す。\n' +
   '守ること：(1) 今ある Skill だけを使う。合う Skill が無ければ「先に Skill を作る必要があります」と伝えて止まる（この流れで Skill を作らない）。' +
   '(2) フォルダは job_proposal_places で出たものだけ（置く場所は write: true のもの）。読めないフォルダは入れられない。' +
@@ -93,14 +93,14 @@ export function jobProposalToolSpecs(): JobProposalToolSpec[] {
 
 /** What the consultation's AI is told once (with the record tools' instructions) when the tools are offered. */
 export const JOB_PROPOSAL_INSTRUCTIONS =
-  '\n\n## 定期の仕事の案\nメンバーが「毎週」「毎朝」のように決まった時間に動く仕事を頼んだら、job_proposal_places で使えるフォルダを確かめてから job_proposal_create で案の候補を作れます。' +
+  '\n\n## 自動の仕事の案\nメンバーが「毎週」「毎朝」のように決まった時間に動く仕事を頼んだら、job_proposal_places で使えるフォルダを確かめてから job_proposal_create で案の候補を作れます。' +
   '管理者に出すのはメンバーがカードで押したときだけです（あなたは出せません）。今ある Skill だけを使い、合う Skill が無ければ「先に Skill を作る必要があります」と伝えて止まってください。' +
   'メールは下書きまで、読めないフォルダは入れられません。\n'
 
 /** A refusal as the AI is told it: a server without member proposals (404 with no job code) said as such. */
 export function jobProposalRefusalForAi(code: string, message: string): { error: string; code: string } {
   if (code === 'HTTP_404' || code === 'NOT_FOUND') {
-    return { code: 'JOB_PROPOSALS_NOT_SUPPORTED', error: 'この会社のサーバーでは、まだ定期の仕事の案を作れません（サーバーの更新が必要です）。メンバーにそう伝えてください。' }
+    return { code: 'JOB_PROPOSALS_NOT_SUPPORTED', error: 'この会社のサーバーでは、まだ自動の仕事の案を作れません（サーバーの更新が必要です）。メンバーにそう伝えてください。' }
   }
   return { code, error: message }
 }

@@ -149,7 +149,7 @@ test('a run that opened the window waits until its first page has loaded (not pa
   assert.equal(result.whenLoadedUrl, 'https://op.test/', 'the site\'s page is there when it answers')
 })
 
-test('a window a run opens again is shown without taking the keyboard from the app; 「開いてログイン」 takes it', { skip }, () => {
+test('a window a run opens again is shown without taking the keyboard from the app; 「開いてログインする」 takes it', { skip }, () => {
   assert.equal(result.focus.appFocusedFirst, true, JSON.stringify(result.focus))
   assert.deepEqual(result.focus.inactive, { visible: true, appKeepsKeyboard: true })
   assert.deepEqual(result.focus.active, { visible: true, appKeepsKeyboard: false })
@@ -452,6 +452,8 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.equal(snap.address, '/browse')
   assert.equal(JSON.stringify(snap).includes('pw-in-page-5555'), false, 'a password field\'s value is never read')
   assert.deepEqual(snap.elements.find(e => e.role === 'password')?.value, undefined)
+  // The page script says the page has a password field (a sign-in page: the operator is stopped before its screen).
+  assert.equal((r.snapshot as { signIn?: boolean }).signIn, true)
   // Real typing and choosing work…
   assert.equal(r.typed, 'ok')
   assert.equal(r.typedValue, '山田花子')

@@ -8,8 +8,8 @@
 import { FULL_ACCESS_ROLES } from '../../shared/core/permissions'
 import { isSameOrAncestorPath } from '../../shared/core/paths'
 import {
-  PLUGIN_ID_RE, asksFirst, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy, externalToAcb,
-  type AcbValue, type FieldPolicy, type PluginManifest, type PluginOperation, type PluginStep,
+  PLUGIN_ID_RE, asksFirst, effectiveOperationPolicy, externalToAcb, notAuto,
+  type AcbValue, type FieldPolicy, type WriteValues, type PluginManifest, type PluginOperation, type PluginStep,
 } from '../../shared/core/plugins'
 import type { LedgerValue } from '../../shared/core/record-ledger'
 import { ONTOLOGY_NAME_RE, callOf, reaches } from '../../shared/core/record-types'
@@ -18,7 +18,7 @@ import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-nam
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import type { CompanyData } from '../ports/company-data'
 import type { RecordRow } from '../ports/records'
-import type { Member } from './access'
+import { memberNow, type Member } from './access'
 import { refuse, type Refusal } from './outcome'
 import { conflict, engineWho, notActive, notFound, type OperationActor, type PluginOperationDeps } from './plugins/plugin-operation-common'
 import { installsAsPrepared, withNow } from './plugins/plugin-connector'
@@ -30,13 +30,6 @@ import { CREATE_NOT_ALLOWED } from '../../shared/core/type-create'
 import { notInStep } from './not-in-step'
 import { RECORDS_DISABLED } from './records'
 
-/**
- * What a write would move, for the one value-dependent rule (a move to or from a closing stage asks
- * first, owner decision 2026-11-06): the ACB values asked (`asked`) or the raw outside values to
- * write (`raw`, an undo's stored previous values), and the record's values now.
- */
-export type WriteValues = { asked: Record<string, AcbValue>; current: Record<string, unknown> } | { raw: Record<string, unknown>; current: Record<string, unknown> }
-
 /** An operation's write as its type's rules are asked about it: the values asked, and the raw ones the outside would hold. */
 export interface OperationWrite {
   object: string
@@ -46,33 +39,6 @@ export interface OperationWrite {
   by: { kind: string }
   /** Whether the same call may carry this field too; absent: what it writes is fixed (an approved request, an undo). */
   gives?: (field: string) => boolean
-}
-
-/** The fields of this write that move to or from a closing stage, under the plugin's mapping now. */
-export function closingFieldsOf(plugin: ActivePlugin, operation: string, fields: string[], values: WriteValues): string[] {
-  if ('asked' in values) return closingMoveFields(plugin, plugin.mapping, operation, values.asked, values.current)
-  const op = plugin.manifest.operations[operation]
-  if (!op || op.kind !== 'update') return []
-  const rules = plugin.mapping.objects[op.object]?.fields ?? {}
-  const props = closingMoveProperties(plugin.mapping, op.object, values.raw, values.current)
-  return fields.filter(f => rules[f] && props.includes(rules[f].from))
-}
-
-/**
- * Fields that are not `auto` now (prior / off), for this operation and mapping. With the write's
- * values, an `auto` field whose write moves to or from a closing stage is `prior` (at least a
- * department manager approves: `approverFor`).
- */
-export function notAuto(plugin: ActivePlugin, operation: string, fields: string[], values?: WriteValues) {
-  const prior: string[] = []
-  const off: string[] = []
-  const closing = values ? closingFieldsOf(plugin, operation, fields, values) : []
-  for (const f of fields) {
-    const p = effectiveFieldPolicy(plugin, plugin.mapping, operation, f)
-    if (p === 'prior' || (p === 'auto' && closing.includes(f))) prior.push(f)
-    else if (p !== 'auto') off.push(f)
-  }
-  return { prior, off }
 }
 
 /**
@@ -201,6 +167,16 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     const row = RECORD_ID_RE.test(recordId) ? handle.records.byIds([recordId])[0] : undefined
     if (!row || row.removedAt !== null || !recordReader(member, handle.scopes.listWithRules()).record(row)) return null
     return row
+  }
+
+  /**
+   * The meeting a change rests on (「元の会議」, `basis.meetingId` as an approval request names it), with the member as
+   * their membership says now (removed or demoted while the write was awaited: by what they hold now); null: no longer
+   * a member. Whether they may name it is the writer's (record-engine/evidence.ts `meetingMaterial`), right before it writes.
+   */
+  function basisOf(member: Member, meetingId: string): { actor: Member; meetingId: string } | null {
+    const actor = memberNow(deps.roleOf, member.companyId, member.userId)
+    return actor === null ? null : { actor, meetingId }
   }
 
   /** Would the member see a record the plugin made in `folder` now? Its folder **and** the plugin's audience. */
@@ -439,7 +415,7 @@ export function createOperationChecks(deps: Pick<PluginOperationDeps, 'companyDa
     return judge(w.asked) ?? judge({ ...Object.fromEntries(unreadable.map(f => [f, null])), ...read, ...w.asked })
   }
 
-  return { readable, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
+  return { readable, basisOf, newRecordReadable, valuesOf, unmetRules, mayRunAt, mayRun, createWhoHolds, precheckFor, stepRefusal, callStepRefusal, approvalStepRefusal, recordChecks, newRecordChecks, opFor, useRoles, usePinnedSteps }
 }
 
 export type OperationChecks = ReturnType<typeof createOperationChecks>

@@ -79,7 +79,7 @@ export function JobTaskPanel({ companyId, task, busy, onComplete, onDismiss, min
   }
 
   return (
-    <section ref={loadRef} aria-label="定期の仕事から" className="space-y-2 rounded-card border border-border bg-surface-raised p-3 text-small text-text">
+    <section ref={loadRef} aria-label="自動の仕事から" className="space-y-2 rounded-card border border-border bg-surface-raised p-3 text-small text-text">
       {occurrence && <p>{setWatchJudgementText(occurrence.report)}</p>}
       {mark === 'edited' && <p role="status" className="text-warning-text">AI が読んだあとに、議事録が直されています。必要なら［作ってもらう］で作り直してください。</p>}
       {mark === 'unknown' && <p className="text-text-muted">AI が読んだあとに議事録が直されたかは、確かめられません。</p>}

@@ -1,4 +1,4 @@
-import type { ExternalReceipt, LedgerChange, LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
+import type { ExternalReceipt, LedgerChange, LedgerEntry, LedgerValue, LedgerVia } from '../../../shared/core/record-ledger'
 import { newRecordId, RECORD_ID_RE } from '../../../shared/core/records'
 import type { RecordAccessRow, RecordAudience, RecordLinkRow } from '../../ports/records'
 import { currentTypes } from '../record-index'
@@ -8,6 +8,7 @@ import type { RecordEngineDeps } from './types'
 import { checkValue } from '../../../shared/core/record-values'
 import type { TypeDefinition } from '../../../shared/core/record-types'
 import { rulesRefusal, type RuledWrite } from './type-rules'
+import { meetingMaterial, type EvidenceActor } from './evidence'
 
 /** What a connector plugin brings in or wrote out for one record (P5 / P6). */
 export interface ExternalRecordInput {
@@ -40,9 +41,15 @@ export interface ExternalRecordInput {
    */
   expectedVersion?: number
   /** P6: the member (and kind) on whose behalf the plugin wrote; default: the outside system. */
-  actor?: { id: string; kind: 'human' | 'ai'; source: string | null; conversationId: string | null; proposedBy?: 'ai' | null; runId?: string | null }
+  actor?: { id: string; kind: 'human' | 'ai'; source: string | null; conversationId: string | null; proposedBy?: 'ai' | null; runId?: string | null; via?: LedgerVia | null }
   /** P6: the operation is a decision (`decision: true`): the note is its reason, kept in the entry. */
   decision?: boolean
+  /**
+   * The meeting a decision on an update rests on (「元の会議」) and who names it, as their membership says now
+   * (access.ts `memberNow`): kept with the decision as a material only while they may name it (evidence.ts
+   * `meetingMaterial`, asked here, right before the entry is written); otherwise left out.
+   */
+  restsOn?: { actor: EvidenceActor; meetingId: string }
   /**
    * Milestone 4: write the entry even when no field changes (a meeting logged
    * on a deal in the outside system: the record's ledger notes it, with its receipt).
@@ -62,7 +69,7 @@ export type ExternalRecordResult =
  * compare-and-set on the version, tell whom the record names — and nothing
  * else: it sends nothing outside, computes nothing, writes no file.
  */
-export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'typeRetirement'>) {
+export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'companyData' | 'transactions' | 'clock' | 'ids' | 'isMember' | 'roleOf' | 'notify' | 'recordChanged' | 'recordWritten' | 'typeRetirement'>) {
   /** The values of a write the record would keep, and what is said of the others. */
   function keptValues(companyId: string, def: TypeDefinition, given: Readonly<Record<string, unknown>>): { fields: Record<string, LedgerValue>; problems: string[] } {
     const problems: string[] = []
@@ -132,6 +139,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       })
       const tellAbout = (values: Record<string, LedgerValue>, entry: LedgerEntry) => {
         try { deps.recordChanged?.(companyId, entry.recordId) } catch { /* the app's own check catches up */ }
+        try { deps.recordWritten?.(companyId, { type: def.name, entry, fields: values }) } catch { /* a follower's own failure is its own */ }
         const to = [...new Set([values.assignee, values.next_actor].filter((u): u is string => typeof u === 'string'))]
         if (to.length > 0) { try { deps.notify(companyId, to, { type: def.name, entry, fields: values }) } catch { /* the app's own check catches up */ } }
       }
@@ -204,13 +212,20 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       }
       const next = { ...now, ...fields }
       const state = s?.state ?? def.initial
+      // The meeting it rests on, judged now (no await since): one the actor may no longer name is left out.
+      const meeting = input.decision && input.restsOn
+        ? meetingMaterial(input.restsOn.actor, deps.companyData.forCompany(companyId).scopes.listWithRules(), records, row, input.restsOn.meetingId)
+        : null
+      const materials = meeting ? [meeting] : []
       const entry: LedgerEntry = {
         recordId: row.id, version: version + 1, action: input.action, fromState: state, toState: state,
         actorId: actor.id, actorKind: actor.kind, actorSource: actor.source, at, note: input.note ?? '', changes, attachments: [],
-        decision: input.decision ? { reason: input.note ?? '', materials: [], policyVersion: null, precedents: [], supersedes: null } : null,
+        decision: input.decision ? { reason: input.note ?? '', materials, policyVersion: null, precedents: [], supersedes: null } : null,
         isDecision: input.decision === true, typeVersion: row.typeVersion, reversesVersion: null,
           proposedBy: 'proposedBy' in actor && actor.kind === 'human' && actor.proposedBy === 'ai' ? 'ai' : null, conversationId: actor.conversationId, receipt: input.receipt,
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,
+          // A person's write through a plugin's screen says so, as the engine's actions do (act.ts).
+          ...('via' in actor && actor.kind === 'human' && actor.via ? { via: { plugin: actor.via.plugin, version: actor.via.version } } : {}),
       }
       const written = deps.transactions.run((): boolean | 'type-retired' | 'duplicate' => {
         if (closedNow()) return 'type-retired'

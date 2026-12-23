@@ -28,6 +28,7 @@ export const REFERENCE_MEANINGS = {
     upgrade: '途中の仕事を、この版に移してよい状態',
     hands: '画面に渡す型と欄、画面から作れる記録',
     compute: '業務の関数。決まったルールで答えを出す（画面から compute.run で呼ぶ）',
+    sheets: '会社の表に写す型と欄。管理者が認めた表の ACB 専用タブに、記録の今の値を写す',
   },
   role: { label: '画面に出す役割の名前', description: 'どんな人が持つか' },
   hands: {
@@ -44,7 +45,7 @@ export const REFERENCE_MEANINGS = {
   },
   ui: {
     bridge: '橋の版。2 で件数・合計・名前・役割・作成、3 で業務の関数が使える',
-    app: '画面が要るアプリの版（整数）。まだ書かない（書くと、今のアプリは画面を出さない）',
+    app: '画面が要るアプリの側の版（1 からの整数）。書かなければ 1 なので、1 は書かない。runs.* を使う画面は 2。その版より古いアプリには画面が出ない',
     tab: '左に出るタブの画面',
     record_sections: '記録を開いたときに中に出る画面',
     file_actions: 'ファイルの右クリックに出る項目',
@@ -65,6 +66,8 @@ export const REFERENCE_MEANINGS = {
     connector_roles: '使うつなぎ先の役目',
     actions: '自動で進む時に、AI が使える操作（<型>.<操作>）。省くと、手順の型の操作。画面（ui）のある版には、まだ書かない（今のアプリが画面を出さない）',
     creates: '自動で進む時に、AI が作ってよい型。省くと、どの型でも。画面（ui）のある版には、まだ書かない',
+    browser_skills: 'この手順が使うブラウザの手順（browser.yaml のある会社の Skill）の名前。start: person の手順だけ。サイトと書き込み先は Skill の browser.yaml に書く',
+    runs_as: 'この手順を動かす・使う人（[{ type: role, id: 役割の名前 }] か { type: user, id: … }。役割は roles に書いたもの）。会社の管理者が選ぶ時に、その人たちが先に選ばれた形で出る（決めるのは管理者）。when の手順には書いておく',
   },
   step_procedure: { default: '手順書のファイル', overridable: 'true なら、会社が自分の Skill に置き換えられる' },
   state_point: { type: '型の名前', state: 'その型の状態' },
@@ -82,6 +85,7 @@ export const REFERENCE_MEANINGS = {
   compute_table: { rows: '上から順に見て、条件が全部当たる最初の行が答え', otherwise: 'どの行にも当たらないときの答え。必ず書く' },
   compute_row: { when: '条件。input の名前: 値、または { gt: 15 } のような比べ方', then: '答え。output を全部書く', note: 'この行の理由（読む人のため）' },
   compute_when: { eq: '同じ', ne: '同じでない', gt: 'より大きい', gte: '以上', lt: 'より小さい', lte: '以下', in: '並びのどれか' },
+  sheet: { label: '管理者の画面に出す表の名前', type: '写す記録の型（このプラグインの型）', fields: '写す欄。文字・数・日付・選択の欄だけ。番号と名前の列は ACB が先頭に足す' },
   object: { record_type: 'この対象から作る記録の型。記録にしないなら {}' },
   operation: {
     who: 'だれが頼めるか。人の欄か viewer / ai / dept_manager / admin か role:<役割>',
@@ -128,6 +132,7 @@ export const REFERENCE_MEANINGS = {
     need: 'その時に要る欄と値。入っていればよいなら { filled: true }',
     say: '断られた人が読む文。どうすればよいかを書く',
     ok_by: 'when に入れる書き込みに、だれの OK が要るか。role:<このプラグインの役割>・dept_manager・admin。書いたら need は省ける',
+    skippable: 'OK を省いてよい一番外の範囲（ok_by と一緒に）。up_to に数・日付の欄は { lte: 値 }、選ぶ欄は { in: [...] }、per_day に1日の最多。OK を出す人がこの中で範囲を決めた時だけ省ける。up_to の欄を変える書き込みにも OK が要る',
   },
   field: {
     label: '画面に出す名前',
@@ -249,8 +254,8 @@ export const CONSULTATION_TOOLS: readonly string[] = [
   'drive_put', 'drive_put_check', 'drive_read', 'inbox_judge', 'inbox_read', 'inbox_reply_check',
   'job_proposal_create', 'job_proposal_places', 'job_report', 'job_step', 'minutes_link_bundle',
   'minutes_propose_bundle', 'minutes_read', 'nudge_propose', 'nudge_text_draft', 'proposal_folder',
-  'read_consultation', 'records_ai_turn', 'records_my_turn', 'records_propose_ask', 'records_propose_hand',
-  'records_propose_settle', 'records_propose_share', 'records_undo', 'reply_context', 'request_review',
+  'read_consultation', 'records_ai_turn', 'records_made_documents', 'records_my_turn', 'records_propose_ask',
+  'records_propose_hand', 'records_propose_paragraph', 'records_propose_settle', 'records_propose_share', 'records_undo', 'reply_context', 'request_review', 'screen_mark',
   'search_consultations', 'tabs_list', 'tabs_restore', 'tabs_tidy', 'web_research', 'works_propose',
 ]
 

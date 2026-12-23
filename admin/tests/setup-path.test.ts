@@ -26,7 +26,7 @@ const route = (over: Partial<OutsideWorkRouteView> = {}) => ({
 const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
   business: { id: 'care', versions: [businessPkg], install: install() },
   connector: { id: 'portal', versions: [connectorPkg], install: install({ keyId: 'k1' }) },
-  keys: [key()], readScope: { departmentIds: [], userIds: [] }, roles: null, audienceChosen: null, routes: [route()], endpoints: [], ...over,
+  keys: [key()], readScope: { departmentIds: [], userIds: [] }, roles: null, audienceChosen: null, stepJobs: null, routes: [route()], endpoints: [], ...over,
 })
 const state = (f: SetupFacts) => Object.fromEntries(setupPath(f).map((r) => [r.id, r.state]))
 
@@ -107,6 +107,18 @@ describe('動くまでの準備', () => {
     expect(progressOf(rows).total).toBe(progressOf(setupPath(facts())).total)
     expect(leftToDo(rows).map((r) => r.id)).not.toContain('roles')
     expect(state(facts({ roles: [{ name: 'a', label: '対応担当', description: null, userIds: ['u1'] }] })).roles).toBe('done')
+  })
+
+  it('a step that starts at a time: 動かす人を決める, with the way to the 「手順」 tab; done once someone is chosen; waits while the business is off', () => {
+    const rowOf = (f: SetupFacts) => setupPath(f).find((r) => r.id === 'step:morning')
+    const step = (responsible: string | null) => [{ step: 'morning', label: '朝の確かめ', responsible }]
+    expect(rowOf(facts({ stepJobs: step(null) }))).toMatchObject({ label: '自動の仕事「朝の確かめ」：動かす人を決める', state: 'todo', place: { page: 'business', tab: 'steps' } })
+    expect(rowOf(facts({ stepJobs: step('u1') }))?.state).toBe('done')
+    const off = facts({ stepJobs: step(null) })
+    off.business = { ...off.business, install: install({ enabled: false }) }
+    expect(rowOf(off)).toMatchObject({ state: 'waiting', note: '業務がオンになってから' })
+    // Not known yet (or not installed): no row, never 「済み」.
+    expect(rowOf(facts({ stepJobs: null }))).toBeUndefined()
   })
 
   it('a kind of work: done only when its route is on and nothing in the way; waits for the business and its connector', () => {

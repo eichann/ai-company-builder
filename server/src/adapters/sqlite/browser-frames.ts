@@ -4,7 +4,7 @@
  * compare-and-set; the CHECKs and triggers of db/schema/browser-frames.ts refuse anything else.
  */
 import type Database from 'better-sqlite3'
-import type { BrowserFrameRepository, FrameRow, FrameRunRow, FrameWriteRow } from '../../ports/browser-frames'
+import type { BrowserFrameRepository, BrowserRequestChange, BrowserRequestRow, FramePressRow, FrameRow, FrameRunRow, FrameTrialResultRow, FrameWriteRow } from '../../ports/browser-frames'
 
 type RunDb = {
   id: string; user_id: string; host: string; device_id: string | null; conversation_id: string | null; source: string
@@ -40,8 +40,133 @@ const toWrite = (r: WriteDb): FrameWriteRow => ({
   permittedMonoMs: r.permitted_mono_ms, permittedBoot: r.permitted_boot, settledAt: r.settled_at,
 })
 
+type PressDb = {
+  seq: number; frame_idx: number; fingerprint: string; press_token_hash: string; state: string; registered_at: string; expires_at: string
+  registered_mono_ms: number; registered_boot: string; pressed_by: string | null; pressed_at: string | null; used_write: number | null
+}
+const toPress = (r: PressDb): FramePressRow => ({
+  seq: r.seq, frameIdx: r.frame_idx, fingerprint: r.fingerprint, pressTokenHash: r.press_token_hash, state: r.state as FramePressRow['state'],
+  registeredAt: r.registered_at, expiresAt: r.expires_at, registeredMonoMs: r.registered_mono_ms, registeredBoot: r.registered_boot,
+  pressedBy: r.pressed_by, pressedAt: r.pressed_at, usedWrite: r.used_write,
+})
+
+type TrialDb = {
+  run_id: string; user_id: string; device_id: string | null; skill: string; declaration_hash: string; files: string; approval_seq: number
+  outcome: string; code: string | null; frame_idx: number | null; card: string | null; at: string
+}
+const TRIAL_COLUMNS = 'run_id, user_id, device_id, skill, declaration_hash, files, approval_seq, outcome, code, frame_idx, card, at'
+const toTrial = (r: TrialDb): FrameTrialResultRow => ({
+  runId: r.run_id, userId: r.user_id, deviceId: r.device_id, skill: r.skill, declarationHash: r.declaration_hash, files: r.files,
+  approvalSeq: r.approval_seq, outcome: r.outcome as FrameTrialResultRow['outcome'], code: r.code, frame: r.frame_idx,
+  card: r.card === null ? null : JSON.parse(r.card) as string[], at: r.at,
+})
+
+type RequestDb = {
+  id: string; user_id: string; origin: string; capability: string; item: string; host: string; pages: number; version: number; payload_digest: string
+  parts: string; state: string; press_token_hash: string | null; pressed_version: number | null; pressed_by: string | null; pressed_at: string | null
+  pressed_mono_ms: number | null; pressed_boot: string | null; press_batch: string | null; sending_run_id: string | null; admitted_at: string | null
+  page_states: string; read_back: string; end_reason: string | null; created_at: string; ended_at: string | null
+}
+const REQUEST_COLUMNS = `id, user_id, origin, capability, item, host, pages, version, payload_digest, parts, state, press_token_hash, pressed_version,
+  pressed_by, pressed_at, pressed_mono_ms, pressed_boot, press_batch, sending_run_id, admitted_at, page_states, read_back, end_reason, created_at, ended_at`
+const toRequest = (r: RequestDb): BrowserRequestRow => ({
+  id: r.id, userId: r.user_id, origin: r.origin, capability: r.capability, item: r.item, host: r.host, pages: r.pages, version: r.version,
+  payloadDigest: r.payload_digest, parts: JSON.parse(r.parts) as string[], state: r.state as BrowserRequestRow['state'], pressTokenHash: r.press_token_hash,
+  pressedVersion: r.pressed_version, pressedBy: r.pressed_by, pressedAt: r.pressed_at, pressedMonoMs: r.pressed_mono_ms, pressedBoot: r.pressed_boot,
+  pressBatch: r.press_batch, sendingRunId: r.sending_run_id, admittedAt: r.admitted_at, pageStates: JSON.parse(r.page_states) as BrowserRequestRow['pageStates'],
+  readBack: r.read_back as BrowserRequestRow['readBack'], endReason: r.end_reason, createdAt: r.created_at, endedAt: r.ended_at,
+})
+/** A change's columns (JSON for the arrays), in a fixed order. */
+const REQUEST_CHANGE_COLUMNS: ReadonlyArray<[keyof BrowserRequestChange, string]> = [
+  ['state', 'state'], ['version', 'version'], ['payloadDigest', 'payload_digest'], ['parts', 'parts'], ['pressTokenHash', 'press_token_hash'],
+  ['pressedVersion', 'pressed_version'], ['pressedBy', 'pressed_by'], ['pressedAt', 'pressed_at'], ['pressedMonoMs', 'pressed_mono_ms'],
+  ['pressedBoot', 'pressed_boot'], ['pressBatch', 'press_batch'], ['sendingRunId', 'sending_run_id'], ['admittedAt', 'admitted_at'],
+  ['pageStates', 'page_states'], ['readBack', 'read_back'], ['endReason', 'end_reason'], ['endedAt', 'ended_at'],
+]
+
 export function sqliteBrowserFrameRepository(conn: Database.Database, companyId: string): BrowserFrameRepository {
   return {
+    insertTrial(runId, createdAt) {
+      conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(companyId, runId, createdAt)
+    },
+    isTrial(runId) {
+      return conn.prepare('SELECT 1 FROM browser_frame_trials WHERE company_id = ? AND run_id = ?').get(companyId, runId) !== undefined
+    },
+    trialResult(runId) {
+      const r = conn.prepare(`SELECT ${TRIAL_COLUMNS} FROM browser_frame_trial_results WHERE company_id = ? AND run_id = ?`).get(companyId, runId) as TrialDb | undefined
+      return r ? toTrial(r) : null
+    },
+    insertTrialResult(t) {
+      return conn.prepare(`INSERT OR IGNORE INTO browser_frame_trial_results (company_id, ${TRIAL_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(companyId, t.runId, t.userId, t.deviceId, t.skill, t.declarationHash, t.files, t.approvalSeq, t.outcome, t.code, t.frame, t.card === null ? null : JSON.stringify(t.card), t.at).changes === 1
+    },
+    trialResults(skill, userId, limit) {
+      return (conn.prepare(`SELECT ${TRIAL_COLUMNS} FROM browser_frame_trial_results WHERE company_id = ? AND skill = ? AND (? IS NULL OR user_id = ?)
+        ORDER BY at DESC, rowid DESC LIMIT ?`).all(companyId, skill, userId, userId, limit) as TrialDb[]).map(toTrial)
+    },
+    request(id) {
+      const row = conn.prepare(`SELECT ${REQUEST_COLUMNS} FROM browser_requests WHERE company_id = ? AND id = ?`).get(companyId, id) as RequestDb | undefined
+      return row ? toRequest(row) : null
+    },
+    requestAt(origin, capability, item) {
+      const row = conn.prepare(`SELECT ${REQUEST_COLUMNS} FROM browser_requests WHERE company_id = ? AND origin = ? AND capability = ? AND item = ?`)
+        .get(companyId, origin, capability, item) as RequestDb | undefined
+      return row ? toRequest(row) : null
+    },
+    requestsOfOrigin(origin) {
+      return (conn.prepare(`SELECT ${REQUEST_COLUMNS} FROM browser_requests WHERE company_id = ? AND origin = ? ORDER BY created_at, id`).all(companyId, origin) as RequestDb[]).map(toRequest)
+    },
+    requestsSentBy(runId) {
+      return (conn.prepare(`SELECT ${REQUEST_COLUMNS} FROM browser_requests WHERE company_id = ? AND sending_run_id = ? ORDER BY admitted_at, id`).all(companyId, runId) as RequestDb[]).map(toRequest)
+    },
+    insertRequest(r) {
+      conn.prepare(`INSERT INTO browser_requests (company_id, id, user_id, origin, capability, item, host, pages, version, payload_digest, parts, state, page_states, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 'drafted', ?, ?)`)
+        .run(companyId, r.id, r.userId, r.origin, r.capability, r.item, r.host, r.pages, r.payloadDigest, JSON.stringify(r.parts), JSON.stringify(Array(r.pages).fill('none')), r.createdAt)
+    },
+    updateRequest(id, from, fromVersion, change) {
+      const set: string[] = []
+      const values: unknown[] = []
+      for (const [key, column] of REQUEST_CHANGE_COLUMNS) {
+        if (!(key in change)) continue
+        const v = change[key]
+        set.push(`${column} = ?`)
+        values.push(Array.isArray(v) ? JSON.stringify(v) : v)
+      }
+      if (set.length === 0) return false
+      return conn.prepare(`UPDATE browser_requests SET ${set.join(', ')} WHERE company_id = ? AND id = ? AND state = ? AND version = ?`)
+        .run(...values, companyId, id, from, fromVersion).changes === 1
+    },
+    requestWrite(runId, seq) {
+      const row = conn.prepare('SELECT request_id, page FROM browser_request_writes WHERE company_id = ? AND run_id = ? AND seq = ?').get(companyId, runId, seq) as { request_id: string; page: number } | undefined
+      return row ? { requestId: row.request_id, page: row.page } : null
+    },
+    requestCard(tokenHash) {
+      const row = conn.prepare('SELECT user_id, registered_mono_ms, registered_boot FROM browser_request_cards WHERE company_id = ? AND token_hash = ?').get(companyId, tokenHash) as
+        { user_id: string; registered_mono_ms: number; registered_boot: string } | undefined
+      return row ? { userId: row.user_id, registeredMonoMs: row.registered_mono_ms, registeredBoot: row.registered_boot } : null
+    },
+    insertRequestCard(c) {
+      conn.prepare('INSERT INTO browser_request_cards (company_id, token_hash, user_id, registered_mono_ms, registered_boot, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(companyId, c.tokenHash, c.userId, c.registeredMonoMs, c.registeredBoot, c.createdAt)
+    },
+    insertRequestWrite(runId, seq, requestId, page) {
+      conn.prepare('INSERT INTO browser_request_writes (company_id, run_id, seq, request_id, page) VALUES (?, ?, ?, ?, ?)').run(companyId, runId, seq, requestId, page)
+    },
+    presses(runId) {
+      return (conn.prepare(`SELECT seq, frame_idx, fingerprint, press_token_hash, state, registered_at, expires_at, registered_mono_ms, registered_boot,
+        pressed_by, pressed_at, used_write FROM browser_frame_presses WHERE company_id = ? AND run_id = ? ORDER BY seq`).all(companyId, runId) as PressDb[]).map(toPress)
+    },
+    insertPress(runId, p) {
+      conn.prepare(`INSERT INTO browser_frame_presses (company_id, run_id, seq, frame_idx, fingerprint, press_token_hash, state, registered_at, expires_at,
+        registered_mono_ms, registered_boot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(companyId, runId, p.seq, p.frameIdx, p.fingerprint, p.pressTokenHash, p.state, p.registeredAt, p.expiresAt, p.registeredMonoMs, p.registeredBoot)
+    },
+    setPressState(runId, seq, from, to, change = {}) {
+      return conn.prepare(`UPDATE browser_frame_presses SET state = ?, pressed_by = COALESCE(?, pressed_by), pressed_at = COALESCE(?, pressed_at),
+        used_write = COALESCE(?, used_write) WHERE company_id = ? AND run_id = ? AND seq = ? AND state = ?`)
+        .run(to, change.pressedBy ?? null, change.pressedAt ?? null, change.usedWrite ?? null, companyId, runId, seq, from).changes === 1
+    },
     run(runId) {
       const r = conn.prepare(`SELECT ${RUN_COLUMNS} FROM browser_frame_runs WHERE company_id = ? AND id = ?`).get(companyId, runId) as RunDb | undefined
       return r ? toRun(r) : null
@@ -65,11 +190,11 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
         companyId, run.id, run.userId, run.host, run.deviceId, run.conversationId, run.source, run.skill, run.declarationHash, run.files, run.approvalSeq,
         run.planHash, run.approvalTokenHash, run.state, run.approval, run.approvedAt, run.endReason, run.createdAt, run.expiresAt, run.endedAt,
       )
-      const insert = conn.prepare('INSERT INTO browser_frames (company_id, run_id, idx, method, path, query, fields, max, promise) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      for (const f of frames) insert.run(companyId, run.id, f.idx, f.method, f.path, storedFrameQuery(f.query), f.fields, f.max, f.promise)
+      const insert = conn.prepare('INSERT INTO browser_frames (company_id, run_id, idx, method, path, query, fields, max, promise, confirm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      for (const f of frames) insert.run(companyId, run.id, f.idx, f.method, f.path, storedFrameQuery(f.query), f.fields, f.max, f.promise, f.confirm)
     },
     frames(runId) {
-      return (conn.prepare('SELECT idx, method, path, query, fields, max, used, promise FROM browser_frames WHERE company_id = ? AND run_id = ? ORDER BY idx')
+      return (conn.prepare('SELECT idx, method, path, query, fields, max, used, promise, confirm FROM browser_frames WHERE company_id = ? AND run_id = ? ORDER BY idx')
         .all(companyId, runId) as FrameRow[]).map(f => ({ ...f, query: frameQueryFromStored(f.query) }))
     },
     promise(runId) {

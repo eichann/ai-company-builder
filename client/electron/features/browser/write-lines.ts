@@ -31,6 +31,7 @@ import {
   type BrowserLineWriters, type BrowserWriteCardValue, type BrowserWriteGetResult, type BrowserWriteResultView, type BrowserWriteView,
 } from '../../../shared/browser-line-writes'
 import type { BrowserPreviewSurface, BrowserRunSurface } from '../../../shared/browser-runner'
+import type { BrowserWaitingCard, BrowserWaitingListResult } from '../../../shared/browser-waiting-cards'
 import approved from '../../../../shared/browser-connectors/approved.json'
 import carried from '../../../../shared/browser-connectors/carried.json'
 import opened from '../../../../shared/browser-connectors/opened.json'
@@ -103,6 +104,10 @@ export interface BrowserWriteLinesDeps {
     confirm?(companyId: string, runId: string, answer: unknown): Promise<BrowserWriteGetResult | null>
     /** ［書いてよい］／［書かない］ about a write outside the run's promise (absent: none asked). */
     allow?(companyId: string, runId: string, allow: unknown): BrowserWriteGetResult | null
+    /** ［申請する］／［やめる］ for a write the person sends from ACB, naming the registration the card showed (absent: none asked). */
+    press?(companyId: string, runId: string, seq: unknown, pressed: unknown): Promise<BrowserWriteGetResult | null>
+    /** The signed-in member's cards of the company that wait for them now (absent: none listed). */
+    waiting?(companyId: string): BrowserWaitingCard[]
   }
   /**
    * A stopped card's fixed answer (`bo_` / `bf_`, agent-browser.md "The stopped card's answer"): ［そのまま進める］ or ［やめる］,
@@ -151,7 +156,7 @@ const MESSAGES = {
   readFailed: 'サイトを読み切れなかったので、計画を作りませんでした（サイトは何も変えていません）。',
   plan: 'この値では計画を作れません（複製元と同じ値になるなど）。相談で頼み直してください。',
   server: (code: string | null) => code === 'BROWSER_TYPE_NOT_GRANTED' ? 'この操作は、管理者からまだ任されていません。'
-    : code === 'BROWSER_NOT_ALLOWED' ? 'この会社では、いまこのサイトに書き込めません（設定の段階が「入力・保存まで」ではないなど）。'
+    : code === 'BROWSER_NOT_ALLOWED' ? 'この会社では、いまこのサイトに書き込めません（サイトの段階が「変えてよい」以上ではないなど）。'
       : code === 'BROWSER_AI_STOPPED' ? 'AI の動きが止められているため、計画を作りませんでした。'
         : code === 'BROWSER_LINE_NOT_APPROVED' || code === 'BROWSER_LINE_RETIRED' ? 'この操作は、いまは使えません（まだ許可されていない、または取り下げられています）。'
           : 'サーバーが計画を受け付けませんでした。少し待ってから、相談で頼み直してください。',
@@ -447,6 +452,24 @@ export function wireBrowserWriteLines<E extends IpcInvokeEvent>(ipc: IpcRegistra
     if (!framed) return { ok: false, message: MESSAGES.badInput }
     if ('message' in framed) return { ok: false, message: framed.message }
     return deps.frameCards!.allow ? gone(deps.frameCards!.allow(framed.companyId, framed.runId, allow)) : { ok: false, message: MESSAGES.badInput }
+  })
+
+  // ［申請する］［やめる］ on a write run's card: a write the person sends from ACB waits for it (the page's request held). Only
+  // a window showing the card's consultation presses it; no AI tool reaches this channel.
+  ipc.handle('browserLines:pressWrite', async (event, companyId, cardId, seq, pressed): Promise<BrowserWriteGetResult> => {
+    const framed = frameCard(event, companyId, cardId)
+    if (!framed) return { ok: false, message: MESSAGES.badInput }
+    if ('message' in framed) return { ok: false, message: framed.message }
+    return deps.frameCards!.press ? gone(await deps.frameCards!.press(framed.companyId, framed.runId, seq, pressed)) : { ok: false, message: MESSAGES.badInput }
+  })
+
+  // The member's cards that wait for them now (受け箱 and a business plugin's screen, automation redesign 12-23 §3-2): the
+  // site, what each waits for and until when — none of what the site showed. The main window only (its main frame): that is
+  // where 受け箱 and the plugin's screen are, and where such a card may be opened from whatever consultation made it.
+  ipc.handle('browserLines:waiting', async (event, companyId): Promise<BrowserWaitingListResult> => {
+    if (typeof companyId !== 'string' || !BROWSER_COMPANY_ID_RE.test(companyId)) return { ok: false, message: MESSAGES.badInput }
+    if (!fromCardWindow(event, companyId, null)) return { ok: false, message: MESSAGES.notMainWindow }
+    return { ok: true, cards: deps.frameCards?.waiting?.(companyId) ?? [] }
   })
 
   // ［そのまま進める］［やめる］ on a stopped card that asks to decide (a `bo_` or `bf_` card): its fixed answer, from a window

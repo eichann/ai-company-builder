@@ -47,6 +47,8 @@ export interface BrowserRunRepository {
   runningOn(host: string): BrowserRunRow | null
   /** One more step and the lease renewed, while the row runs and its steps are below `maxSteps` (compare-and-set). */
   renew(id: string, leaseUntil: string, maxSteps: number): boolean
+  /** The lease renewed without a step (the app waits for the person's answer on a card), while the row runs. */
+  keepLease(id: string, leaseUntil: string): boolean
   /** running → a final state (compare-and-set). */
   end(id: string, state: Exclude<BrowserRunState, 'running'>, reason: string | null, at: string): boolean
   /** The ids of this member's running rows. */

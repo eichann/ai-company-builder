@@ -11,16 +11,34 @@
  * 3. the answer — turned into what the frame receives the way the app's main process does
  *    (client/electron/features/plugins/bridge-ipc.ts): `{ ok, data }` or `{ ok: false, error: { code, message } }`.
  *
- * `GATE` is keyed by every op of `PLUGIN_BRIDGE_OPS`: a new op in the contract fails the kit's typecheck until
- * the fake answers it.
+ * What a screen may call is three lists, each from its contract, never written here by hand (design 「FDE の流れ全体」
+ * 2-2; `opListOf`):
+ * - the server's: the operation contract's ops a screen reaches (shared/types/operations-contract.json, surface
+ *   `bridge`). `GATE` is keyed by every one of them (`PLUGIN_BRIDGE_OPS`): a new op fails the kit's typecheck until the
+ *   fake answers it, and tests/op-lists.test.ts holds the two lists equal;
+ * - the app's: `BRIDGE_LOCAL_OPS` (client/shared/plugin-bridge-ops.ts), read by the app's own `parseBridgeMessage`;
+ * - the run's: `RUN_OPS` (shared/core/run-events.ts) — `runs.*` (the server's) answered by an attached run player
+ *   (run-player.ts) the way the run engine does (only on a record the screen reads, only a declared step of the
+ *   record's type and state, one refusal for all of that); the core's own (`ui.confirm`, `consult.events`,
+ *   `screen.context`) by the player or the consult channel.
+ * Any other name is refused `UNKNOWN_OP`, as the app and the server refuse it, and the demo's trial refuses to write
+ * a demo whose screens called one (demo/play.ts).
  */
 import {
-  offeringOnly,
+  offeringOnly, okByLabel,
+  shownRulesOnly,
   shownUniqueOnly,
-  BRIDGE_ERROR, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
+  BRIDGE_ERROR, BRIDGE_LOCAL_OPS, bridgeArgsProblem, bridgeArgsRefusal, PLUGIN_BRIDGE_OPS, PLUGIN_BRIDGE_REFUSED, PLUGIN_BRIDGE_VERSION, bridgeSpeaks, canonicalJson, computeInputOf, computeInputProblem, countRows, handedTypes, runTable, isMoneyField, parseBridgeMessage, sumRows, reaches,
   COMPUTE_TOO_MANY_TEXT, rowsWithinLimits, type ComputeRows, type ComputeRun, type HandedCreate, type PluginBridgeAnswer, type PluginCompute, type PluginBridgeOp, type RecordSummary,
 } from './contract'
-import type { Actor, Member, Outcome, Refusal, World } from './world'
+import type { Actor, ActPlan, Member, Outcome, Refusal, World } from './world'
+import { RUN_OPS, ledgerCause, parseRunOpArgs, type RunEvent, type RunOp } from './contract'
+import type { RunPlayer } from './run-player'
+import type { ConsultChannel } from './demo-consult'
+
+/** A refusal passed on to a screen as the server passes it (records-tools.ts): rules and duplicates told only of the fields handed. */
+const shownOnly = <B extends { error: string; code?: string } & Record<string, unknown>>(ctx: { world: World }, body: B, type: string | null, shows: ((field: string) => boolean) | null) =>
+  shownUniqueOnly(shownRulesOnly(body, type !== null ? ctx.world.types.get(type)?.rules : undefined, shows), shows)
 
 const QUERY_KEYS = new Set(['type', 'state', 'fields', 'linkedTo', 'link', 'sort', 'text', 'limit', 'offset', 'countOnly'])
 const ACT_KEYS = new Set(['expectedVersion', 'note', 'args', 'links', 'decision'])
@@ -113,6 +131,19 @@ async function confirmAt(ctx: GateContext, computed: unknown): Promise<Refusal |
   }
 }
 
+/** How many changes of a record's 経緯 a screen is told of (server: records-tools.ts `TRAIL_SHOWN`). */
+const TRAIL_SHOWN = 50
+
+/** One `changes.since` answer's most (server: records-tools.ts `CHANGES_PAGE`). */
+const CHANGES_PAGE = 200
+
+/** A write's answer to a screen: the one refusal for what is not its; else only the id, the state and the version. */
+function outsideWriteAnswer(_ctx: unknown, r: Outcome<unknown>): Answer {
+  if (!r.ok) return ['NOT_VIA', 'OPERATION_NOT_FOUND', 'OPERATION_RECORD_NOT_FOUND', 'RECORD_NOT_FOUND'].includes(String(r.body.code)) ? refused() : r
+  const v = r.value as { operation: { id: string; state: string; undoable: boolean } | null; record: { id: string; version: number } | null }
+  return { ok: true, value: { status: 200, value: { operation: v.operation && { id: v.operation.id, state: v.operation.state, undoable: v.operation.undoable }, record: v.record && { id: v.record.id, version: v.record.version } } } }
+}
+
 const GATE: Record<PluginBridgeOp, Handler> = {
   'records.query': (ctx, a) => {
     if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type) || Object.keys(a).some(k => !QUERY_KEYS.has(k))) return refused()
@@ -153,7 +184,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const fresh = recordOf(ctx, detail.record.id)
     if (!fresh) return refused()
     // A duplicate is told only of the fields the screen is handed, never naming the record already there.
-    if (!r.ok) return { ...r, body: shownUniqueOnly(r.body, showsOf(ctx.fieldsOf(fresh.record.type))) }
+    if (!r.ok) return { ...r, body: shownOnly(ctx, r.body, fresh.record.type, showsOf(ctx.fieldsOf(fresh.record.type))) }
     const fields = ctx.fieldsOf(fresh.record.type)
     const v = r.value as { entry?: { changes?: Array<{ field: string }> } }
     const entry = v.entry && Array.isArray(v.entry.changes)
@@ -171,10 +202,12 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     if (!use || !reaches(use, { from: 'plugin', by: 'person' })) return refused()
     let target: string | null = null
     let shows: ((field: string) => boolean) | null = ctx.narrowed ? () => false : null
+    let about: string | null = null
     if (recordId !== null && recordId !== undefined) {
       const detail = recordOf(ctx, recordId)
       if (!detail) return refused()
       target = detail.record.id
+      about = detail.record.type
       shows = showsOf(ctx.fieldsOf(detail.record.type))
       // A change of a field the screen is not handed is refused before anything (door.ts: its answers would tell the value).
       const asked = isObj(input) ? input.fields : undefined
@@ -183,7 +216,7 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     }
     const r = await ctx.world.requestApproval(ctx.member, ctx.actor, ctx.pluginId, target, operation, input ?? {})
     if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'OPERATION_NOT_FOUND')) return refused()
-    if (!r.ok) return { ...r, body: shownUniqueOnly(r.body, shows) }
+    if (!r.ok) return { ...r, body: shownOnly(ctx, r.body, about, shows) }
     const made = r.value as { approval?: { id?: unknown } }
     if (!made.approval || typeof made.approval.id !== 'string') return refused()
     const card = await ctx.world.approvalCard(ctx.member, made.approval.id)
@@ -191,6 +224,24 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     // `hands.bridge` written: the card is the core's to show; the screen gets its id only.
     if (ctx.narrowed) return { ok: true, value: { status: 202, value: { ...made, approval: { id: made.approval.id } } } }
     return { ok: true, value: { status: 202, value: { ...made, approval: card.value.approval } } }
+  },
+  // Bridge 4's 「その場で直す」 and ［元に戻す］: as door.ts answers them (records-tools.ts `outside-write`).
+  'records.correct': async (ctx, a) => {
+    const { recordId, operation, expectedVersion, fields } = a
+    if (typeof operation !== 'string' || !Number.isInteger(expectedVersion) || !isObj(fields) || Object.keys(a).some(k => !['recordId', 'operation', 'expectedVersion', 'fields'].includes(k))) return refused()
+    // The operation's `via` is the core's run to check (NOT_VIA: the one refusal), as door.ts leaves it.
+    const detail = recordOf(ctx, recordId)
+    if (!detail) return refused()
+    const handed = ctx.fieldsOf(detail.record.type)
+    if (handed !== null && !Object.keys(fields).every(f => handed.has(f))) return refused()
+    return outsideWriteAnswer(ctx, await ctx.world.runUpdate(ctx.member, ctx.actor, ctx.pluginId, detail.record.id, operation, { expectedVersion, fields }))
+  },
+  'records.undo': async (ctx, a) => {
+    if (typeof a.operationId !== 'string' || Object.keys(a).some(k => !['recordId', 'operationId'].includes(k))) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const handed = ctx.fieldsOf(detail.record.type)
+    return outsideWriteAnswer(ctx, await ctx.world.undoLast(ctx.member, ctx.pluginId, a.operationId, { recordId: detail.record.id, call: { from: 'plugin', by: 'person' }, handed: f => handed === null || handed.has(f) }))
   },
   // Bridge 2's ops: as door.ts answers them, over the sample.
   'records.count': (ctx, a) => {
@@ -229,6 +280,49 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const roles = Object.keys(ctx.world.manifest.roles).filter(r => ctx.world.holdsRole(ctx.member.companyId, ctx.pluginId, r, ctx.member.userId))
     return { ok: true, value: { status: 200, value: { roles } } }
   },
+  // Bridge 4's ops: as records-tools.ts answers them, over the sample.
+  'records.linked': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const seen = new Set<string>()
+    const items: Array<{ id: string; kind: string; kindLabel: string; title: string; at: string; state: string | null; stateLabel: string | null }> = []
+    for (const l of detail.links) {
+      const r = l.record
+      if (!r || seen.has(r.id) || !ctx.pluginTypes.has(r.type)) continue
+      seen.add(r.id)
+      const def = ctx.world.typeOf(ctx.member, r.type)
+      if (!def) continue
+      items.push({ id: r.id, kind: r.type, kindLabel: def.label, title: r.title, at: r.updatedAt, state: r.state, stateLabel: r.state !== null ? own(def.stateLabels ?? {}, r.state) ?? null : null })
+    }
+    items.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0))
+    return { ok: true, value: { status: 200, value: { items, more: (detail as { linksMore?: true }).linksMore === true } } }
+  },
+  'me.person': (ctx, a) => {
+    if (Object.keys(a).length > 0) return refused()
+    const { userId } = ctx.member
+    return { ok: true, value: { status: 200, value: { id: userId, name: own(ctx.world.names(ctx.member, [userId]), userId) ?? '' } } }
+  },
+  'approvals.status': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const lines = ctx.world.approvalsOn(ctx.member, ctx.pluginId, Object.keys(ctx.world.manifest.uses?.operations ?? {}), detail.record.id)
+    // Each declared role's holders who read the record now (records-tools.ts `approvals`).
+    const holders = Object.fromEntries(Object.keys(ctx.world.manifest.roles).map(role => [role, [...new Set(ctx.world.data.roles?.[role] ?? [])].sort().filter(userId => {
+      const as = ctx.world.memberOf(userId)
+      return !!as && recordOf({ ...ctx, member: as }, detail.record.id) !== null
+    })]))
+    const names = ctx.world.names(ctx.member, [...new Set([...lines.flatMap(l => [...l.waitingFor, ...(l.outcome ? [l.outcome.by] : [])]), ...Object.values(holders).flat()])])
+    const named = (ids: readonly string[]) => ids.flatMap(id => (own(names, id) !== undefined ? [names[id]] : []))
+    const approvals = lines.map(l => ({
+      id: l.id, operation: l.operation, state: l.state, askedAt: l.askedAt,
+      input: ctx.narrowed ? null : { fields: Object.fromEntries(l.asked.map(c => [c.field, c.after])) },
+      waitingFor: named(l.waitingFor),
+      ...(l.outcome ? { byName: own(names, l.outcome.by) ?? '', at: l.outcome.at, ...(!ctx.narrowed && l.outcome.note !== null ? { note: l.outcome.note } : {}) } : {}),
+    }))
+    return { ok: true, value: { status: 200, value: { approvers: Object.fromEntries(Object.entries(holders).map(([role, ids]) => [role, named(ids)])), approvals } } }
+  },
   // A 業務の関数 on the caller's values (door.ts `compute`): a table answers; a function is not the server's to run yet.
   'compute.run': async (ctx, a) => {
     if (Object.keys(a).some(k => !COMPUTE_KEYS.has(k)) || typeof a.name !== 'string' || (a.input !== undefined && !isObj(a.input))) return refused()
@@ -237,8 +331,77 @@ const GATE: Record<PluginBridgeOp, Handler> = {
   },
   // A run of a person's step is the person's consultation in the app (the door only lets it start); the kit has none to
   // start or list, so the fake bridge refuses, as the door does for a step it cannot reach.
+  // The practice company has no outside system: nothing was written there (a record the screen may read, else the one refusal).
+  'records.history': (ctx, a) => (recordOf(ctx, a.recordId) ? { ok: true, value: { status: 200, value: { entries: [], sheets: [] } } } : refused()),
+  // The record's own 経緯 as records-tools.ts `trail` tells it: the changes written here (the sample's past is not), the
+  // handed fields' and the state's only, newest first; everyone in the sample reads every record, so a person is named.
+  // `from` is always empty here: the practice company keeps no change's sources (the server gives those the screen may open).
+  'records.trail': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail) return refused()
+    const fields = ctx.fieldsOf(detail.record.type)
+    const shown = (field: string) => field === 'state' || (/^[a-z][a-z0-9_]*$/.test(field) && (fields === null || fields.has(field)))
+    const told = [...ctx.world.ledgerOf(detail.record.id)].reverse().flatMap(e => {
+      const changes = e.changes.filter(c => shown(c.field))
+      return changes.length > 0 ? [{ e, changes }] : []
+    })
+    const kept = told.slice(0, TRAIL_SHOWN)
+    const names = ctx.world.names(ctx.member, [...new Set(kept.map(k => k.e.actorId))])
+    const entries = kept.map(({ e, changes }) => {
+      const by = ledgerCause(e)
+      return {
+        version: e.version, at: e.at, action: e.action, by,
+        byName: by === 'system' || by === 'outside' ? null : own(names, e.actorId) ?? null,
+        changes: changes.map(c => ({ field: c.field, before: c.before, after: c.after })),
+        note: changes.length === e.changes.length ? e.note : null,
+        from: [] as string[],
+      }
+    })
+    return { ok: true, value: { status: 200, value: { entries, more: told.length > kept.length } } }
+  },
+  // The cursor holds the write's number in the order writes were made (the server's ledger delivery numbers). The
+  // server seals it (a screen sees no number and cannot make one up, and one given for another type does not open);
+  // the kit marks it with the type only, so a screen that builds or reuses one is refused here too.
+  'changes.since': (ctx, a) => {
+    if (typeof a.type !== 'string' || !ctx.pluginTypes.has(a.type) || Object.keys(a).some(k => k !== 'type' && k !== 'cursor')) return refused()
+    const marked = `kit-cursor:${a.type}:`
+    const seq = a.cursor === undefined ? null : typeof a.cursor === 'string' && a.cursor.startsWith(marked) && /^(0|[1-9]\d{0,14})$/.test(a.cursor.slice(marked.length)) ? Number(a.cursor.slice(marked.length)) : undefined
+    if (seq === undefined) return refused()
+    const r = ctx.world.changesAfter(ctx.member, a.type, seq, CHANGES_PAGE)
+    if (!r.ok) return r
+    return { ok: true, value: { status: 200, value: { changed: r.value.records.map(x => ({ id: x.id, type: x.type, version: x.version })), cursor: `${marked}${r.value.cursor}`, more: r.value.more } } }
+  },
   'runs.start': () => refused(),
   'runs.list': () => refused(),
+  // The preview has no approvals: an OK request and its state are refused (the test company and the app answer them).
+  // A type rule's OK asked from the screen (#1511, operations/records-ok_needed|request_ok|ok_status): the type must be
+  // one the screen is handed, the caller a person; the rule is named only when every field of its `when` is handed.
+  'records.ok_needed': async (ctx, a) => {
+    const r = await okPlan(ctx, a)
+    if (!r.ok) return r.body.code === 'NOTHING_CHANGES' ? { ok: true, value: { status: 200, value: { oks: [], more: false } } } : refused()
+    const def = ctx.world.typeOf(ctx.member, r.value.type)
+    const fields = ctx.fieldsOf(r.value.type)
+    const roleLabel = (role: string) => own(ctx.world.manifest.roles, role)?.label ?? null
+    const rule = (name: string) => (def?.rules && own(def.rules, name)) || null
+    const shown = r.value.oks.filter(o => { const x = rule(o.rule); return x !== null && (fields === null || [...x.when, ...x.need].every(c => fields.has(c.field))) })
+    const oks = shown.map(o => ({ rule: o.rule, label: okByLabel(o.by, roleLabel), say: rule(o.rule)?.say ?? '' }))
+    return { ok: true, value: { status: 200, value: { oks, more: shown.length < r.value.oks.length } } }
+  },
+  'records.request_ok': async (ctx, a) => {
+    if (Object.keys(a).some(k => !['recordId', 'action', 'input'].includes(k)) || typeof a.action !== 'string' || !isObj(a.input)) return refused()
+    const detail = recordOf(ctx, a.recordId)
+    if (!detail || !ctx.pluginTypes.has(detail.record.type) || ctx.actor.kind !== 'human') return refused()
+    const r = await ctx.world.requestOk(ctx.member, ctx.actor, detail.record.id, a.action, a.input)
+    if (!r.ok && (r.body.code === 'NOT_VIA' || r.body.code === 'ACTION_NOT_FOUND')) return refused()
+    if (!r.ok) return { ...r, body: shownOnly(ctx, r.body, detail.record.type, showsOf(ctx.fieldsOf(detail.record.type))) }
+    return { ok: true, value: { status: 202, value: r.value } }
+  },
+  'records.ok_status': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'approvalId') || typeof a.approvalId !== 'string') return refused()
+    const r = ctx.world.okStatus(ctx.member, a.approvalId)
+    return r.ok ? { ok: true, value: { status: 200, value: r.value } } : refused()
+  },
   'records.create': async (ctx, withComputed) => {
     const { computed, ...a } = withComputed
     if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()
@@ -276,11 +439,30 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const stop = await confirmAt(ctx, computed)
     if (stop) return stop
     const made = ctx.world.create(ctx.member, ctx.actor, { type: a.type, title: a.title, fields, links, ...place, ...(declared.state !== null ? { state: declared.state } : {}) }, { id })
-    if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: shownUniqueOnly(offeringOnly(made.body, declared.fields), showsOf(ctx.fieldsOf(a.type))) }
+    if (!made.ok) return made.body.code === 'ID_TAKEN' ? refused() : { ...made, body: shownOnly(ctx, offeringOnly(made.body, declared.fields), a.type, showsOf(ctx.fieldsOf(a.type))) }
     const fresh = recordOf(ctx, id)
     return fresh ? { ok: true, value: { status: 200, value: { record: handed(fresh.record, ctx.fieldsOf(a.type)) } } } : refused()
   },
 }
+
+/**
+ * What an action would need, for `records.ok_needed` (records-tools.ts `okNeeded`): planned on the record as it is now
+ * (its version, not the caller's), with only fields the screen is handed; any refusal but NOTHING_CHANGES tells nothing.
+ */
+async function okPlan(ctx: GateContext, a: Record<string, unknown>): Promise<Outcome<ActPlan> | Refusal> {
+  if (Object.keys(a).some(k => !['recordId', 'action', 'input'].includes(k)) || typeof a.action !== 'string' || !isObj(a.input)) return refused()
+  const detail = recordOf(ctx, a.recordId)
+  if (!detail || !ctx.pluginTypes.has(detail.record.type)) return refused()
+  const args = a.input.args
+  const fields = ctx.fieldsOf(detail.record.type)
+  if (args !== undefined && (!isObj(args) || (fields !== null && !Object.keys(args).every(f => fields.has(f))))) return refused()
+  const r = await ctx.world.act(ctx.member, ctx.actor, detail.record.id, a.action, { expectedVersion: detail.record.version, args: args ?? {} }, { plan: true })
+  if (!r.ok) return r
+  return { ok: true, value: r.value as ActPlan }
+}
+
+/** How often a screen reads a run's events again in the kit (the app's will say 2–3 s: design 2-6). */
+export const RUN_POLL_MS = 300
 
 export const STATUS: Record<Refusal['kind'], number> = { 'bad-request': 400, forbidden: 403, 'not-found': 404, conflict: 409, 'too-large': 413 }
 const NOT_AVAILABLE_TEXT = 'いまはこの画面から使えません'
@@ -303,7 +485,20 @@ export interface BridgeLogEntry {
   opened?: unknown
 }
 
-export function createFakeBridge(world: World, opts: { viewer?: string; runFunction?: RunFunction } = {}) {
+const isRunOp = (op: unknown): op is RunOp => typeof op === 'string' && Object.prototype.hasOwnProperty.call(RUN_OPS, op)
+
+/** Which of the three lists an op is on (`null`: none — refused as unknown everywhere). */
+export type OpList = 'server' | 'app' | 'run'
+export function opListOf(op: string): OpList | null {
+  if ((PLUGIN_BRIDGE_OPS as readonly string[]).includes(op)) return 'server'
+  if ((BRIDGE_LOCAL_OPS as readonly string[]).includes(op)) return 'app'
+  return isRunOp(op) ? 'run' : null
+}
+
+/** The consult's ops (ACB's chat beside the screen): answered only with a consult channel attached. */
+const CONSULT_OPS: readonly string[] = ['screen.context', 'consult.events']
+
+export function createFakeBridge(world: World, opts: { viewer?: string; runs?: RunPlayer; consult?: ConsultChannel; runFunction?: RunFunction } = {}) {
   const manifest = world.manifest
   const handedToScreen = handedTypes(manifest, 'bridge')
   const pluginTypes = new Set(handedToScreen.keys())
@@ -335,28 +530,153 @@ export function createFakeBridge(world: World, opts: { viewer?: string; runFunct
     return GATE[op]({ world, member, actor, pluginTypes, fieldsOf, narrowed: manifest.hands?.bridge !== undefined, pluginId: manifest.id, creates, runFunction: opts.runFunction ?? null }, args)
   }
 
+  /**
+   * A call the app sends on to the server (main's `plugins:bridge`): a server op through the gate, a run op of the
+   * server's (`runs.*`) through the attached run player; anything else is unknown, as the server answers it.
+   */
+  async function serverCall(op: string, args: Record<string, unknown>): Promise<PluginBridgeAnswer> {
+    if (isRunOp(op) && RUN_OPS[op].where === 'server') return opts.runs ? runCall(opts.runs, op, args) : unknown()
+    return frameAnswer(await call(op, args))
+  }
+  const unknown = (): PluginBridgeAnswer => ({ ok: false, error: { code: BRIDGE_ERROR.unknownOp, message: 'unknown op' } })
+
+  /** A record of the plugin's handed types the viewer reads now, or null. */
+  const readable = (recordId: unknown) => {
+    const member = world.memberOf(viewer)
+    if (!member || typeof recordId !== 'string') return null
+    const got = world.get(member, recordId)
+    return got.ok && pluginTypes.has(got.value.record.type) ? got.value.record : null
+  }
+  /** The viewer's own run, of a record they still read (else it is not there for them). */
+  const runOf = (player: RunPlayer, runId: unknown) => {
+    const run = player.all().find(r => r.runId === runId)
+    return run && run.by === viewer && readable(run.recordId) ? run : null
+  }
+
+  /** A run op, answered by the attached player as the run engine will (one refusal for every reason the gate says no). */
+  async function runCall(player: RunPlayer, op: RunOp, raw: Record<string, unknown>): Promise<PluginBridgeAnswer> {
+    const refuse = frameAnswer(refused())
+    const a = parseRunOpArgs(op, raw)
+    if (!granted || !a) return refuse
+    switch (op) {
+      case 'runs.start': {
+        const record = readable(a.recordId)
+        // The same request again answers the run it made, even after the record moved on.
+        const asked = record && player.requested(viewer, record.id, a.step as string, a.requestId as string)
+        if (asked) return { ok: true, data: { runId: asked, reused: true } }
+        const step = Object.prototype.hasOwnProperty.call(manifest.steps, a.step as string) ? manifest.steps[a.step as string] : undefined
+        // A declared step a person starts (never one the AI's turn runs by itself), of this record's type, in the state
+        // the step is for (the engine does not run a record that left it).
+        if (!record || !step || step.start !== 'person' || !step.for || step.for.type !== record.type || step.for.state !== record.state || !player.has(a.step as string)) return refuse
+        const r = await player.start(record.id, a.step as string, a.requestId as string, viewer)
+        return r.ok ? { ok: true, data: { runId: r.runId, ...(r.reused ? { reused: true } : {}) } } : refuse
+      }
+      case 'runs.list':
+        return readable(a.recordId) ? { ok: true, data: { runs: player.list(a.recordId as string, viewer) } } : refuse
+      case 'runs.events': {
+        const run = runOf(player, a.runId)
+        const r = run && await player.events(run.runId, viewer, a.after as number, a.version as number, 'screen')
+        return r && r.ok ? { ok: true, data: { events: r.events, state: r.state, retryAfterMs: RUN_POLL_MS } } : refuse
+      }
+      case 'runs.answer': {
+        const run = runOf(player, a.runId)
+        if (!run) return refuse
+        const r = await player.answer(run.runId, a.waitId as string, { ...(a.choice !== undefined ? { choice: a.choice as string } : {}), ...(a.text !== undefined ? { text: a.text as string } : {}) }, { by: viewer, from: 'screen' })
+        if (r.ok) return { ok: true, data: { accepted: true } }
+        return r.code === 'BAD_ANSWER'
+          ? { ok: false, error: { code: BRIDGE_ERROR.badRequest, message: '選べるもののどれかで答えてください' } }
+          : { ok: false, error: { code: 'RUN_NOT_WAITING', message: 'この問いには、もう答えられません' } }
+      }
+      case 'runs.stop': {
+        const run = runOf(player, a.runId)
+        const r = run && player.stop(run.runId, viewer)
+        return r && r.ok ? { ok: true, data: { stopped: r.stopped } } : refuse
+      }
+      case 'ui.confirm': {
+        // The core's own: it opens its sheet or nothing; the screen never learns more than whether it opened.
+        const run = runOf(player, a.runId)
+        const r = run && player.confirm(run.runId, a.waitId as string, viewer)
+        return r && r.ok ? { ok: true, data: { opened: r.opened } } : refuse
+      }
+      default: return refuse
+    }
+  }
+
+  /** A consult op (ACB's own chat): what the screen shows, and the consult AI's tool results for it. */
+  function consultCall(channel: ConsultChannel, op: RunOp, raw: Record<string, unknown>): PluginBridgeAnswer {
+    const refuse = frameAnswer(refused())
+    const a = parseRunOpArgs(op, raw)
+    if (!granted || !a) return refuse
+    if (op === 'consult.events') {
+      // The viewer's own consult, and of the records it changed only those they read.
+      const events = channel.read(a.after as number, a.version as number, viewer).flatMap<RunEvent>(e => {
+        if (e.kind !== 'consult_changed') return [e]
+        const recordIds = e.recordIds.filter(id => readable(id))
+        return recordIds.length > 0 ? [{ ...e, recordIds }] : []
+      })
+      return { ok: true, data: { events, retryAfterMs: RUN_POLL_MS } }
+    }
+    // screen.context, as the app takes it (client/shared/screen-context.ts, chat-server): always `accepted` — the screen
+    // never learns what the person can read — and what is kept is only a record the person reads, the field names the
+    // plugin hands its screen for that type, and the selected records they read. Names only: the consult AI reads the
+    // values again (design 6-3).
+    const record = a.recordId === undefined ? null : readable(a.recordId)
+    const handedHere = record ? fieldsOf(record.type) : new Set<string>()
+    const def = record ? world.typeOf(world.memberOf(viewer)!, record.type) : null
+    const names = record && def ? ((a.fields as string[] | undefined) ?? []).filter(n => Object.prototype.hasOwnProperty.call(def.fields, n) && (handedHere === null || handedHere.has(n))) : []
+    const selected = ((a.selected as string[] | undefined) ?? []).filter(id => readable(id))
+    channel.setContext({ ...(record ? { recordId: record.id } : {}), ...(names.length ? { fields: names } : {}), ...(selected.length ? { selected } : {}) })
+    return { ok: true, data: { accepted: true } }
+  }
+
   /** One message from the frame's port → the reply posted back on it (with its id), or null for none. */
   async function onFrameMessage(data: unknown): Promise<({ id: string | number } & PluginBridgeAnswer) | null> {
     const at = new Date().toISOString()
+    const msg = isObj(data) ? data : null
+    const said = (answer: PluginBridgeAnswer, op: string) => { log.push({ at, op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code }) }); return answer }
+    // The run's own ops of the core (ui.confirm, the app's own since #1519): answered by an attached player or channel, as
+    // the app answers them; with none attached, unknown (the preview has no run to open a sheet for). The consult's ops the
+    // app reads itself (screen.context, consult.events) go through its envelope below, which checks their shape first.
+    if (msg && isRunOp(msg.op) && RUN_OPS[msg.op].where === 'core' && (opListOf(msg.op) === 'run' || (opListOf(msg.op) === 'app' && !CONSULT_OPS.includes(msg.op))) && (typeof msg.id === 'string' || typeof msg.id === 'number')) {
+      const op = msg.op
+      const args = msg.args === undefined ? {} : msg.args
+      const consultOp = CONSULT_OPS.includes(op)
+      const answer = !isObj(args) ? frameAnswer(refused())
+        : consultOp ? (opts.consult ? consultCall(opts.consult, op, args) : unknown())
+          : opts.runs ? await runCall(opts.runs, op, args) : unknown()
+      return { id: msg.id, ...said(answer, op) }
+    }
     const envelope = parseBridgeMessage(data)
     if (!envelope.ok) {
       log.push({ at, op: String((data as { op?: unknown } | null)?.op ?? '?'), ok: false, code: envelope.code })
       return envelope.id === null ? null : { id: envelope.id, ok: false, error: { code: envelope.code, message: envelope.message } }
     }
     const c = envelope.call
+    // A document is read on the person's PC (`documents.read`): the preview has none, so it is refused.
+    if (c.to === 'documents') {
+      log.push({ at, op: c.op, ok: false, code: 'NOT_AVAILABLE' })
+      return { id: envelope.id, ok: false, error: { code: 'NOT_AVAILABLE', message: '下見では文書を読めません。アプリで確かめてください。' } }
+    }
     if (c.to === 'app') {
+      // screen.context and consult.events are the app's own now (#1473): kept for the consultation and answered from it
+      // (with a channel); with no one to keep them, unknown — as the app's host says it.
+      if (c.op === 'consult.events') return { id: envelope.id, ...said(opts.consult ? consultCall(opts.consult, 'consult.events', { after: c.args.after, version: c.args.version }) : unknown(), c.op) }
+      if (c.op === 'screen.context') return { id: envelope.id, ...said(opts.consult ? consultCall(opts.consult, 'screen.context', { ...(c.args.recordId !== null ? { recordId: c.args.recordId } : {}), ...(c.args.fields.length ? { fields: c.args.fields } : {}), ...(c.args.selected.length ? { selected: c.args.selected } : {}) }) : unknown(), c.op) }
       log.push({ at, op: c.op, ok: true, opened: c.args })
       return { id: envelope.id, ok: true, data: null }
     }
-    const answer = frameAnswer(await call(c.op, c.args))
-    log.push({ at, op: c.op, ok: answer.ok, ...(answer.ok ? {} : { code: answer.error.code }) })
-    return { id: envelope.id, ...answer }
+    return { id: envelope.id, ...said(await serverCall(c.op, c.args), c.op) }
   }
 
   return {
-    call, onFrameMessage, log,
+    call, serverCall, onFrameMessage, log,
     /** Look through another person's eyes (the preview's 「この人で見る」). */
     viewAs(userId: string) { if (world.memberOf(userId)) viewer = userId },
+    /** The OK the type rule names, pressed (ACB's approval card; the kit has none): the latest waiting one, or this one. */
+    approveOk(approvalId?: string) {
+      const id = approvalId ?? world.okRequests().filter(r => r.state === 'pending').at(-1)?.id
+      return id ? world.approveOk(id) : Promise.resolve({ ok: false, kind: 'conflict', body: { error: 'OK を待っているお願いはありません', code: 'NOT_PENDING' } } as Refusal)
+    },
     get viewer() { return viewer },
   }
 }

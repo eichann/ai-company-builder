@@ -490,6 +490,9 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     await expectShape('AgentBrowser', USERS.owner, 'PUT', `${base}/agent-browser/site-parts`, {
       host: 'crm.example.com', assetHosts: ['img.example.net'], scriptHosts: [], loginHelpers: [{ host: 'check.example.org', pathPrefix: '/c/', frame: true, post: false }],
     })
+    await expectShape('AgentBrowser', USERS.owner, 'PUT', `${base}/agent-browser/sign-ins`, {
+      host: 'crm.example.com', providers: [{ host: 'login.idp.example', pathPrefixes: ['/'] }],
+    })
   })
 
   it('「ブラウザ操作に使う PC」 and 「使える人」', async () => {
@@ -721,7 +724,7 @@ describe('admin API types (admin/src/lib/api.ts) match the server', () => {
     await expectShape('Success', USERS.owner, 'DELETE', `${base}/members/${USERS.newbie}`, undefined, false)
   })
 
-  it('定期の仕事 (jobs.md "The screens")', async () => {
+  it('自動の仕事 (jobs.md "The screens")', async () => {
     const job = await expectShape('Job', USERS.owner, 'POST', `${base}/jobs`, { definition: CONTRACT_JOB })
     await expectShape('Jobs', USERS.owner, 'GET', `${base}/jobs`)
     const detail = await expectShape('Job', USERS.owner, 'GET', `${base}/jobs/${job.id}`)
@@ -981,7 +984,7 @@ describe('the admin console\'s requests do what the admin means on the server', 
     db.prepare("DELETE FROM outside_works WHERE id IN ('contract-w1', 'contract-w2')").run()
   })
 
-  it('定期の仕事: the definition, the version approved, the pause and the stop reach the server as chosen', async () => {
+  it('自動の仕事: the definition, the version approved, the pause and the stop reach the server as chosen', async () => {
     const made = await A.jobsApi.create(CO, CONTRACT_JOB as Parameters<typeof A.jobsApi.create>[1])
     const stored = row('SELECT definition, fingerprint FROM ai_job_versions WHERE company_id = ? AND job_id = ? AND version = 1', CO, made.id)
     expect(JSON.parse(stored.definition)).toEqual(CONTRACT_JOB)

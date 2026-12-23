@@ -107,6 +107,19 @@ export interface BrowserOperatorImage {
 }
 
 /** The page as the operator sees it: its address, title, visible text (bounded) and usable elements. */
+/**
+ * Does the page ask for a sign-in? True when it has a password field among its elements, or the page script found a
+ * password or one-time-code field anywhere (`signIn`: beyond the elements' cap, hidden, in an open shadow root or a
+ * same-origin frame; a code field marked `one-time-code`, or a numeric or short field named or labelled as a code). The
+ * app then stops the operator **before** the page's screen is taken (`need-login`), and the person signs in themselves in
+ * the window. An e-mail-first step with neither still relies on the operator's own `need-login`.
+ */
+export const browserPageAsksSignIn = (page: Pick<BrowserPageSnapshot, 'elements' | 'signIn'>): boolean =>
+  page.signIn === true || page.elements.some(e => e.role === 'password')
+
+/** Every item number (1-based): what a stop before reading anything leaves unread. */
+export const browserAllUnread = (items: number): number[] => Array.from({ length: items }, (_, i) => i + 1)
+
 export interface BrowserPageSnapshot {
   address: string
   title: string
@@ -117,6 +130,11 @@ export interface BrowserPageSnapshot {
   viewport?: [number, number]
   /** How many usable elements the page had beyond `elements` (the cap, after the priority order); absent when none. */
   omitted?: number
+  /**
+   * The page has a password or one-time-code field somewhere, beyond the elements' cap too (hidden, in an open shadow root
+   * or a same-origin frame): a sign-in page (`browserPageAsksSignIn`). Absent: none found.
+   */
+  signIn?: true
   /**
    * The size (pixels) of the screen image the operator was sent with this page, when one was (`pageWithScreen`): a press
    * by position is given in its pixels and mapped onto `viewport`. Set by main, never by the page.
@@ -368,6 +386,7 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     truncated: v.truncated === true || (typeof v.text === 'string' && v.text.length > L.pageText), elements,
     ...(viewport ? { viewport } : {}),
     ...(omitted > 0 ? { omitted } : {}),
+    ...(v.signIn === true ? { signIn: true } : {}),
   }
 }
 

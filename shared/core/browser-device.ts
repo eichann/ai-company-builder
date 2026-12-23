@@ -53,6 +53,8 @@ export const BROWSER_DEVICE_LIMITS = {
   label: 60,
   /** Registrations not stopped, per member and company (pending or enabled). */
   livePerMember: 10,
+  /** PCs made usable with one press (「まとめて使えるようにする」): the screen lists every one of them first. */
+  enableAtOnce: 50,
 } as const
 
 const LABEL_UNSAFE_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/
@@ -73,16 +75,21 @@ export const BROWSER_DEVICE_WORDS = {
   states: { pending: '確認待ち', enabled: '使える', revoked: '止めた' } satisfies Record<BrowserDeviceState, string>,
   refusals: {
     BROWSER_DEVICE_NOT_REGISTERED: 'この PC は、ブラウザ操作に使う PC として登録されていません。設定 › ブラウザ操作 から登録できます',
-    BROWSER_DEVICE_PENDING: 'この PC は、管理者の確認を待っています。管理者に「登録しました」と伝えてください',
+    BROWSER_DEVICE_PENDING: 'この PC は、管理者の確認を待っています。管理画面の「ブラウザ操作に使う PC」に、この PC が出ています',
     BROWSER_DEVICE_REVOKED: 'この PC でのブラウザ操作は止まっています。もう一度使うには、登録し直してください',
     BROWSER_DEVICE_ELSEWHERE: '別の PC で作った計画です。その PC で開いてください（ここでは［やめる］だけできます）',
   } satisfies Record<BrowserDeviceRefusal, string>,
   badKey: 'この PC の印が正しくありません。アプリを新しくしてください',
   badLabel: 'PC の名前を 60 文字までで入れてください',
+  badBatch: `使えるようにする PC を選び直してください（一度に ${BROWSER_DEVICE_LIMITS.enableAtOnce} 台まで）`,
   tooMany: '登録できる PC の数を超えています。使わない PC の登録をやめてから、もう一度登録してください',
   notFound: 'PC の登録が見つかりません',
   stateChanged: '状態が変わりました。画面を開き直してください',
   manageForbidden: 'ブラウザ操作に使う PC を確かめられるのは、オーナーと管理者だけです',
+  /** An owner / admin's inbox, while a registration waits (services/browser-devices.ts `noticeText`). */
+  waitingNotice: (name: string, label: string) => `ブラウザ操作：${name}さんが、PC「${label}」をブラウザ操作に使う PC として登録しました。管理画面の「ブラウザ操作に使う PC」で確かめて、使えるようにしてください`,
+  /** A member whose account has no name (the notice's who). */
+  someone: 'メンバー',
 } as const
 
 /**

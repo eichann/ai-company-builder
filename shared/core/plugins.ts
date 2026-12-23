@@ -70,7 +70,7 @@
  *   plugin-fingerprint.ts            fingerprint v2 and the signature slot (signature.yaml)
  *   plugin-package.ts                validatePluginPackage, combineUse
  *   plugin-mapping.ts                the mapping: parsePluginMapping, checkMappingAgainstProperties
- *   plugin-policies.ts               approverFor, effectiveFieldPolicy, effectiveOperationPolicy, closingMoveFields
+ *   plugin-policies.ts               approverFor, effectiveFieldPolicy, effectiveOperationPolicy, closingMoveFields, closingFieldsOf, notAuto
  *   plugin-values.ts                 externalToAcb, acbToExternal, moneyNotWholeYen, moneyPropertiesNotWholeYen
  */
 export {
@@ -99,7 +99,7 @@ export {
 export { SETTING_DURATION_RE, settingDurationMinutes, settingValueProblem } from './plugin-settings'
 export { BUSINESS_V3_KEYS, CONNECTOR_V3_KEYS } from './plugin-call-declaration'
 export { CALL_CURSOR_RE, CALL_OUTSIDE_FOOTER, CALL_OUTSIDE_HEADER, CALL_TEXT_MAX, citeLink, keepDeclared, LOGGED_POINTERS_MAX, pointersOf, type KeptEntry, type KeptValue } from './plugin-call-answer'
-export { TYPE_LAYER_WORDS, checkPluginPathTemplate, typeNameLayerProblem } from './plugin-declaration-rules'
+export { TYPE_LAYER_WORDS, carriesPluginId, checkPluginPathTemplate, typeNameLayerProblem } from './plugin-declaration-rules'
 export { parsePluginManifest } from './plugin-manifest'
 export {
   BROWSER_BODY_ENCODINGS, BROWSER_CHECKER_RE, BROWSER_DECLARATION_LIMITS, BROWSER_DELIVERS, BROWSER_EFFECTS, BROWSER_FIELD_KINDS, BROWSER_WRITE_METHODS,
@@ -116,7 +116,8 @@ export {
   newMappingProblems, parsePluginMapping,
   type ExternalPropertyInfo, type MappingField, type MappingObject, type PluginMapping,
 } from './plugin-mapping'
-export { approverFor, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy } from './plugin-policies'
+export { approverFor, closingFieldsOf, closingMoveFields, closingMoveProperties, effectiveFieldPolicy, effectiveOperationPolicy, notAuto } from './plugin-policies'
+export type { PolicyPlugin, WriteValues } from './plugin-policies'
 export { acbToExternal, externalToAcb, moneyNotWholeYen, moneyPropertiesNotWholeYen, type AcbValue, type ExternalProperties } from './plugin-values'
 export { companyExtensionConflicts, withCompanyChoices } from './plugin-type-upgrade'
 export { PLUGIN_PACKAGE_DIR_RE, isPluginPackagePath } from './plugin-package-paths'

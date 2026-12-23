@@ -33,18 +33,20 @@ export function BusinessOverview({ business, connector, stopped, connectorCard }
   const connectorDetail = useQuery(uses && connector?.install && cPkg?.requiresReadScope !== false ? `plugin:${companyId}:${connector.id}` : null,
     () => pluginsApi.get(companyId, connector!.id))
   const roles = useQuery(business.install ? `plugin-roles:${companyId}:${business.id}` : null, () => pluginsApi.roles(companyId, business.id))
+  // The same key as the 「手順」 tab's list (step-jobs.tsx): one read, and a choice made there shows here at once.
+  const stepJobs = useQuery(business.install ? `plugin-step-jobs:${companyId}:${business.id}` : null, () => pluginsApi.stepJobs(companyId, business.id))
   const audience = useQuery(audienceKey(companyId, business), () => pluginsApi.audience(companyId, business.id))
   const routes = useQuery(uses ? `outside-routes:${companyId}` : null, () => outsideApi.routes(companyId))
   const endpoints = useQuery(uses && cPkg?.intake?.webhook ? `outside:${companyId}:${uses.id}` : null, () => outsideApi.endpoints(companyId, undefined, uses!.id))
 
   // A fact not read (failed, or still coming) is never taken as 「not set」: the card waits, or says it could not read.
-  const facts = [broker, connectorDetail, roles, audience, routes, endpoints]
+  const facts = [broker, connectorDetail, roles, audience, stepJobs, routes, endpoints]
   const failed = facts.find((q) => q.error && !q.data)
   const loading = facts.some((q) => q.loading)
   const mine = (routes.data?.routes ?? []).filter((r) => r.pluginId === business.id)
   const rows = setupPath({
     business, connector, keys: broker.data?.keys ?? null, readScope: connectorDetail.data?.readScope ?? null,
-    roles: roles.data?.roles ?? null, audienceChosen: audience.data?.chosen ?? null, routes: mine, endpoints: (endpoints.data?.endpoints ?? []).filter((e) => e.pluginId === uses?.id),
+    roles: roles.data?.roles ?? null, audienceChosen: audience.data?.chosen ?? null, stepJobs: stepJobs.data?.steps ?? null, routes: mine, endpoints: (endpoints.data?.endpoints ?? []).filter((e) => e.pluginId === uses?.id),
   })
   const issues = runningIssues(business, uses ? connector : null, mine)
   const made = mine.reduce((n, r) => n + r.madeToday, 0)

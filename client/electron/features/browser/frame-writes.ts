@@ -27,7 +27,7 @@
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
-  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workRefusedWriteLine, workWriteLogStep, workWriteLine,
+  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workRefusedWriteLine, workWriteLogStep, workWriteLine,
   type HeldPageWrite, type HeldPageWriteAnswer, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
 import { browserPathSegments, browserPromiseVerdict, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
@@ -36,10 +36,12 @@ import type { BrowserRunWriteOutcome, BrowserRunWriteStep } from '../../../../sh
 import { browserWriteAnswerKind } from '../../../../shared/core/browser-frame-match'
 import type { BrowserFramePermit, BrowserFramePermitRequest } from '../../../../shared/types/browser-frames'
 import type { BrowserLinesAnswer } from './lines-api'
+import { browserHeldWriteFingerprint } from '../../../../shared/core/browser-press'
+import { BROWSER_CONFIRM_BUTTON_DEFAULT } from '../../../../shared/core/browser-skill'
 
 /** The server's frames routes as one write uses them (the member's session; the permit and a sure report carry this PC's key). */
 export interface FrameWritesApi {
-  framePermit(companyId: string, runId: string, body: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck }): Promise<BrowserLinesAnswer>
+  framePermit(companyId: string, runId: string, body: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string } }): Promise<BrowserLinesAnswer>
   frameReport(companyId: string, runId: string, body: { write: number; result: 'done' | 'not_sent' | 'unknown' | 'refused'; reason?: string; created?: string; checked?: 'unchanged' }): Promise<BrowserLinesAnswer>
 }
 
@@ -56,6 +58,42 @@ export interface WriterPromise {
   digest(value: string): string
   /** `allowed` once the server took the person's 「書いてよい」; `denied` (書かない, the card's time, the run's stop); `failed` (the server did not take it). */
   ask(q: PromiseAsk): Promise<'allowed' | 'denied' | 'failed'>
+}
+
+/**
+ * What the person's card shows before a write they send from ACB (`confirm: person`; browser design 12-22 §2): the
+ * write's line, each row as sent, the button's words and the held write's fingerprint (what the press is registered for).
+ */
+export interface PressAsk { frame: number; line: string; items: PressCardItem[]; verb: string; fingerprint: string }
+
+/**
+ * The person's press as the writer uses it (the work wiring holds it): it registers the held write with the server, shows
+ * the card and waits — `pressed` with the press's number only once the server took the person's ［申請する］ for exactly
+ * that fingerprint; `denied` (［やめる］, the card's time, the run's stop); `failed` (the server did not take it). The
+ * one-time value of the registration never leaves the wiring.
+ */
+export interface WriterPress {
+  ask(q: PressAsk): Promise<{ kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }>
+  /** sha256 of bytes, as lower-case hex (the fingerprint's hash; main's crypto). */
+  sha256Hex(data: Uint8Array): string
+}
+
+/**
+ * The held write's fingerprint (`browserHeldWriteFingerprint`): its method, its address as the page sent it (path and
+ * query), its content type and its body's bytes. Made again from the held write each time it is needed, never kept. Null
+ * when it cannot be made (an unreadable body, a header with a line break): such a write is never sent.
+ */
+function heldFingerprint(held: HeldPageWrite, sha256Hex: (d: Uint8Array) => string): string | null {
+  if (held.body.kind === 'unreadable') return null
+  let address: string
+  try {
+    const u = new URL(held.url)
+    address = held.url.slice(u.origin.length).replace(/#.*$/s, '')
+  } catch { return null }
+  const body = held.body.kind === 'text' ? new TextEncoder().encode(held.body.text) : new Uint8Array(0)
+  try {
+    return browserHeldWriteFingerprint({ method: held.method, address, contentType: held.contentType, body }, sha256Hex)
+  } catch { return null }
 }
 
 /** A `Location` as an absolute address, read against the address the write went to (unreadable: as given, which is then away). */
@@ -118,6 +156,15 @@ export interface FrameWriterDeps {
   sameAccount?(): Promise<boolean>
   /** The run's promise (absent or null: none — an older server; nothing is checked and only the old reports are sent). */
   promise?: () => WriterPromise | null
+  /** The person's press for a `confirm: person` frame (absent or null: such a write is refused, never sent). */
+  press?: () => WriterPress | null
+  /**
+   * A run under test (事前テスト): the first held write that fits a frame is handed here — its frame, its shape and the
+   * promise's check (digests) — for the server's judgment, and is **never sent** (no permit, no press, no card question);
+   * the run then sends nothing more. `local`: the app's own check refused it first (the site's account is not the one the
+   * work began with, as a real run would refuse it), so the server is not asked. Absent: a real run.
+   */
+  trial?: (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: 'other-account' }) => Promise<void>
   now?: () => number
   monoMs?: () => number
 }
@@ -220,14 +267,33 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const line = workWriteLine(frame.method, frame.path, frame.query)
     h.line = line
     h.frame = frame.frame
-    // The site's account (a Skill's `account_marker`): checked before the person is asked or anything is read for this
-    // write, and again right before the permit. Another account or none readable: nothing more of the run is sent.
-    const sameAccount = async () => !deps.sameAccount || await deps.sameAccount().catch(() => false)
-    if (!(await sameAccount())) {
-      locked = true
-      keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
+    // 事前テスト: this is the write the test runs to. The server judges it as a permit would; it never leaves, and the run
+    // ends here (nothing more is held for sending). The promise's check goes with it (an unreadable one: none, so refused).
+    if (deps.trial) {
+      over = true
+      // The site's account, as a real run asks it right before a permit (Codex review): another one is a refusal of its own.
+      if (deps.sameAccount && !(await deps.sameAccount().catch(() => false))) {
+        await deps.trial({ frame: frame.frame, local: 'other-account' }).catch(() => {})
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
+        return fail
+      }
+      const promise = deps.promise?.() ?? null
+      const c = promise ? promiseCheckOf(frame, shape, promise.digest) : null
+      await deps.trial({ frame: frame.frame, request, ...(c ? { check: c } : {}) }).catch(() => {})
+      keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'trial' }, 'not-sent')
       return fail
     }
+    // The site's account (a Skill's `account_marker`): asked before the person is asked anything for this write (a question
+    // or a press that would be refused anyway is not asked for: owner 12-23, fewer presses), again after the read before it,
+    // and once more inside the permit's `ready` (it may change while a card waits). Another account or none readable: this
+    // write is refused and nothing more of the run is sent.
+    const otherAccount = async () => {
+      if (!deps.sameAccount || (await deps.sameAccount().catch(() => false))) return false
+      locked = true
+      keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'other-account' }, 'refused')
+      return true
+    }
+    if (await otherAccount()) return fail
     // The run's promise: the core's rule before any permit (the server asks the same with the check this write carries).
     const promise = deps.promise?.() ?? null
     let check: BrowserPermitCheck | undefined
@@ -276,9 +342,41 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       }
       check = c
     }
+    // A write the person sends from ACB (`confirm: person`): the held write registered, the card shown and the person's
+    // ［申請する］ taken by the server, before any permit; the permit then names that press with the fingerprint made again
+    // from the write held now. A press the card's wait counts as a question (the send's own wait does not run meanwhile).
+    let pressRef: { seq: number; fingerprint: string } | undefined
+    const pressPort = frame.confirm === 'person' ? (deps.press?.() ?? null) : null
+    if (frame.confirm === 'person') {
+      const fingerprint = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d)) : null
+      const items = pressCardItems(frame, shape)
+      // Without the run's promise nothing checked that every field is explained (the card would leave some out): refused,
+      // as is a value the card cannot show as it is sent.
+      if (!pressPort || !promise || fingerprint === null || items === null) {
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: pressPort && promise ? 'unreadable' : 'no-permit' }, 'refused')
+        return fail
+      }
+      h.asking = true
+      asking++
+      const answer = await pressPort.ask({ frame: frame.frame, line, items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
+        .catch(() => ({ kind: 'failed' as const }))
+      asking--
+      askEnded = performance.now()
+      h.asking = false
+      if (closed || locked || over || !deps.going()) {
+        keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
+        return fail
+      }
+      if (answer.kind !== 'pressed') {
+        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: answer.kind === 'denied' ? 'not-pressed' : 'no-permit' }, 'refused')
+        return fail
+      }
+      pressRef = { seq: answer.seq, fingerprint }
+    }
     // What the run promised for this frame's bound fields, as this write carries them (the card's read-back compares with it).
     const promised = promise && frame.bind ? Object.fromEntries(Object.keys(frame.bind).map(k => [k, (shape.fields.get(k) ?? [''])[0]])) : null
     if (deps.readBefore) await deps.readBefore(shape.path).catch(() => {})
+    if (await otherAccount()) return fail
     let permit: BrowserFramePermit | null = null
     let askedMono = 0
     let askedWall = 0
@@ -286,11 +384,21 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       // The permit, after the write session is prepared (its seconds never eat into the permit's 5).
       ready: async () => {
         if (closed || locked || over || !deps.going()) return false
-        if (!(await sameAccount())) { locked = true; return false }
+        if (deps.sameAccount && !(await deps.sameAccount().catch(() => false))) { locked = true; return false }
         askedMono = monoMs()
         askedWall = now()
-        const a = await deps.api.framePermit(deps.companyId, deps.runId, { frame: frame.frame, request, ...(check ? { check } : {}) }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+        // The press's fingerprint made again from the write held now (never the one the card was made from).
+        let press: { seq: number; fingerprint: string } | undefined
+        if (pressRef) {
+          const fpNow = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d)) : null
+          if (fpNow === null || fpNow !== pressRef.fingerprint) return false
+          press = { seq: pressRef.seq, fingerprint: fpNow }
+        }
+        const a = await deps.api.framePermit(deps.companyId, deps.runId, { frame: frame.frame, request, ...(check ? { check } : {}), ...(press ? { press } : {}) }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         if (a.kind === 'refused' && a.code && RUN_OVER.has(a.code)) over = true
+        // A pressed write whose permit answer was lost: the press may be used up by a permit this app never saw. Nothing
+        // more is sent in this run (never a second press for the same thing); the server's time makes its write unknown.
+        if (press && a.kind === 'no-answer') locked = true
         if (a.kind !== 'ok' || !isPermit(a.value) || a.value.frame !== frame.frame) return false
         permit = a.value
         h.write = a.value.write

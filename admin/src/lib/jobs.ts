@@ -1,5 +1,5 @@
 /**
- * 「定期の仕事」's form (jobs.md "The screens"): what the page lets an owner / admin choose, turned into a
+ * 「自動の仕事」's form (jobs.md "The screens"): what the page lets an owner / admin choose, turned into a
  * definition the shared parser (`parseJobDefinition`, the server's own) accepts — never a second copy of its
  * rules. Two kinds: the server's operation (a やること for the responsible person, placement `e`, no AI) and,
  * since B PR 5a-2, a PC job (placement `a`): a Skill as the procedure, a check before the AI (new files in a
@@ -9,7 +9,7 @@
  */
 import {
   JOB_CLOUD_SCHEMA, JOB_EVENT_PC_EXPIRES_DEFAULT_MINUTES, JOB_MINUTES_ROUTE, JOB_NAME_MAX, JOB_PROPOSAL_ORIGIN, JOB_PROPOSAL_SCHEMA, JOB_READ_SKILLS_MAX, JOB_SET_CHECK_KIND,
-  JOB_SCHEMAS, JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, isRecordTrigger, jobPinnedDepartmentSkills, jobSetWatchLine, isSetTrigger, knownJobDefinition, JOB_OUTBOUND_ROUTES, JOB_TASK_TITLE_MAX, JOB_TITLE_WORDS_MAX, parseJobDefinition,
+  JOB_SET_WATCH_OPENED, JOB_SET_WATCH_SCHEMA, isRecordTrigger, jobPinnedDepartmentSkills, jobSetWatchLine, isSetTrigger, knownJobDefinition, JOB_OUTBOUND_ROUTES, JOB_TASK_TITLE_MAX, JOB_TITLE_WORDS_MAX, parseJobDefinition,
   type JobDefinition, type JobDefinitionResult, type JobDoneMark, type JobGrant, type JobSetTrigger, type JobSkillPin, type JobWeekday,
 } from '../../../shared/core/jobs'
 import { BUILTIN_CONNECTORS, type DeliveryPlaceKind } from '../../../shared/core/builtin-connectors'
@@ -33,14 +33,9 @@ import { DELIVERABLE_FOLDER_MAX } from '../../../shared/core/plugin-step-runs'
  */
 export const ADMIN_JOB_SCHEMAS: readonly number[] = [1, 2, 3, 4, 5, 6]
 
-/**
- * A definition this console's form reads: a shape the core knows and this console announces. A set watch (schema 5, 4b-4
- * PR7) is read here by its trigger's kind: the core's `knownJobDefinition` answers time and record triggers only, and the
- * set watch's words are said by `jobSetTriggerText`, which never describes a combination that is not opened as the opened one.
- */
+/** A definition this console's form reads: a shape the core knows (`knownJobDefinition`, a set watch's too) and this console announces. */
 function adminReadsDefinition(d: unknown): JobDefinition | null {
   const known = knownJobDefinition(d)
-    ?? ((JOB_SCHEMAS as readonly number[]).includes(JOB_SET_WATCH_SCHEMA) && d && typeof d === 'object' && (d as { schema?: unknown }).schema === JOB_SET_WATCH_SCHEMA && isSetTrigger((d as { trigger?: unknown }).trigger) ? d as JobDefinition : null)
   return known !== null && ADMIN_JOB_SCHEMAS.includes(known.schema) ? known : null
 }
 
@@ -526,7 +521,7 @@ function pinless(x: JobDefinition): string {
 /** What to tell the person about the parser's problem codes (never the value). */
 export function jobProblemText(problems: string[]): string {
   // A server that does not know this kind of job yet (the rollback floor answering schema 3).
-  if (problems.includes('schema.UNKNOWN')) return 'この種類の定期の仕事は、いまのサーバーではまだ作れません（サーバーの更新が必要です）。'
+  if (problems.includes('schema.UNKNOWN')) return 'この種類の自動の仕事は、いまのサーバーではまだ作れません（サーバーの更新が必要です）。'
   if (problems.includes('name.BAD')) return `名前を入れてください（${JOB_NAME_MAX}文字まで、改行なし）。`
   if (problems.includes('run.title.BAD')) return `作るやることの名前を入れてください（${JOB_TASK_TITLE_MAX}文字まで、改行なし）。`
   if (problems.includes('actingUser.BAD') || problems.includes('actingUser.NOT_MEMBER')) return '責任者を選んでください（この会社のメンバー）。'
@@ -596,4 +591,50 @@ export function setWatchOverlaps(d: JobDefinition, jobId: string | null, jobs: R
       .map(j => j.name),
     steps: steps.filter(s => s.skill !== null && names.includes(s.skill)).map(s => ({ plugin: s.plugin, step: s.step })),
   }
+}
+
+/**
+ * Where a member accepts their own 自動の仕事 in the app: the app's own label, said as the app shows it today (it is renamed
+ * with the app, not here — design memo 12-23 §9 「言葉の係」).
+ */
+export const APP_MY_JOBS = '「設定」→「仕事」→「自分の自動の仕事」'
+
+/**
+ * 「今あなたがすること」 (design memo 12-23 §3-1, PR 10): the things on the 自動の仕事 screen only the owner / admin reading it can
+ * move, each with the one press that moves it — read off the jobs list the server answers, never a second copy of its rules
+ * (the server still decides every press). Waiting on someone else (a member's 受け取る) is not here: that row says who.
+ * Order: what stopped first (the company's stop, a job the server stopped, an event job's stopped chain), then approvals (a
+ * member's proposal too: the same approval as its 「届いた案」 row, which stays the place to read it and to return it), then the
+ * viewer's own 受け取る.
+ */
+export type AdminJobToDo =
+  | { kind: 'company-stopped' }
+  | { kind: 'server-stopped'; job: AdminToDoJob }
+  | { kind: 'chain-stopped'; job: AdminToDoJob; why: string }
+  | { kind: 'approve'; job: AdminToDoJob }
+  | { kind: 'accept'; job: AdminToDoJob }
+  | { kind: 'accept-in-app'; job: AdminToDoJob }
+
+type AdminToDoJob = {
+  id: string; name: string; state: string; approvedVersion: number | null; latestVersion: number; pausedReason: string | null
+  you?: { mustAccept: boolean }; deliverTo?: unknown; chainStopped?: { why: string } | null
+  proposal?: { state: string } | null
+}
+
+export function adminJobToDo<J extends AdminToDoJob>(jobs: readonly J[], companyStopped: boolean, systemPauses: readonly string[]): AdminJobToDo[] {
+  const live = jobs.filter(j => j.state !== 'retired')
+  const out: AdminJobToDo[] = companyStopped ? [{ kind: 'company-stopped' }] : []
+  for (const job of live) if (job.state === 'paused' && job.pausedReason !== null && systemPauses.includes(job.pausedReason)) out.push({ kind: 'server-stopped', job })
+  for (const job of live) if (job.chainStopped) out.push({ kind: 'chain-stopped', job, why: job.chainStopped.why })
+  // Every version waiting for approval, as the rows offered it: `needsUpdate` describes the shown (approved) version, not the
+  // newest draft, so the approval dialog — which reads the newest version — decides whether this console can approve it.
+  for (const job of live) {
+    if (job.approvedVersion === null || job.latestVersion > job.approvedVersion) out.push({ kind: 'approve', job })
+  }
+  for (const job of live) {
+    if (job.you?.mustAccept !== true) continue
+    // A place outside to choose, or the viewer's own proposal: accepted in the app (jobs.md "Member proposals").
+    out.push(job.deliverTo || job.proposal ? { kind: 'accept-in-app', job } : { kind: 'accept', job })
+  }
+  return out
 }

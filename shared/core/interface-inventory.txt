@@ -62,6 +62,7 @@ bundle	code	client/src/app/AppShell.tsx	recordCard	# a bundle card opened is rem
 bundle	code	client/src/features/search/model.ts	paletteItems	# a palette hit of a bundle is remembered as a bundle (recent looks)
 bundle	code	server/src/services/approvals.ts	recordDecision	# the approval's decision links the bundle when the approved record is one
 bundle	code	server/src/services/approvals.ts	request	# an approval request is linked to its record under bundle when that record is one
+bundle	code	server/src/services/approvals.ts	requestAction	# an OK request is linked to its record under bundle when that record is one
 bundle	code	server/src/services/approvals.ts	sameAs	# 「同じものがある」 links the existing record under bundle when it is one
 bundle	code	server/src/services/bundle-kinds.ts	businessBundles	# a department's 束ねる種類: an enabled business plugin's type claiming bundle
 bundle	code	server/src/services/decisions.ts	fits	# a decision's bundle link takes any record whose type claims bundle
@@ -71,6 +72,7 @@ bundle	code	server/src/services/insights.ts	recordsFor	# 気づき marks each re
 bundle	code	server/src/services/mail/outbound-mail.ts	readable	# a mail draft's source of kind bundle must be a record whose type claims bundle
 bundle	code	server/src/services/mail/reply-context.ts	gather	# 返事の下調べ: the counterpart's まとまり are the records of types claiming bundle that link it
 bundle	code	server/src/services/mail/reply-context.ts	isBundle	# 返事の下調べ: the まとまり a 連絡 is filed under is a record it links whose type claims bundle
+bundle	code	server/src/services/operations/records-tools.ts	onRecord	# a role is held for a まとまり (its own override): approvals.status names its holders
 bundle	code	server/src/services/plugins/plugin-roles.ts	bundleOf	# a record's まとまり for business roles: itself when it claims bundle, else its bundle link
 bundle	code	server/src/services/plugins/plugin-roles.ts	setBundleOverride	# a role override is set only on a readable record of the plugin whose type claims bundle
 bundle	code	server/src/services/record-engine/act.ts	prepare	# an action setting a bundle's owner: the new 責任者 must read it (OWNER_CANNOT_READ)
