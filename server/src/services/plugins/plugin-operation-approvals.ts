@@ -19,7 +19,7 @@ import {
   type OperationActor, type OperationView, type PluginOperationDeps, type Serialised,
 } from './plugin-operation-common'
 import { attachedInput, newRecordWrite, noteOf, recordInput } from './plugin-operation-inputs'
-import type { OperationRecords } from './plugin-operation-records'
+import { kindOf, type OperationRecords } from './plugin-operation-records'
 import { refusedByRules, type OperationSending } from './plugin-operation-sending'
 import type { ActivePlugin } from './plugins'
 import { RECORDS_DISABLED } from '../records'
@@ -28,11 +28,22 @@ export function createOperationApprovals(
   deps: Pick<PluginOperationDeps, 'companyData' | 'plugins' | 'importer' | 'roleOf' | 'aiStops'> & {
     checks: Pick<OperationChecks, 'recordChecks' | 'newRecordChecks' | 'readable' | 'basisOf' | 'newRecordReadable' | 'valuesOf' | 'unmetRules' | 'mayRun' | 'mayRunAt' | 'createWhoHolds' | 'precheckFor' | 'approvalStepRefusal'>
     records: Pick<OperationRecords, 'newRow' | 'view' | 'refusalNow'>
-    sending: Pick<OperationSending, 'readBeforeWrite' | 'writeUnsettled' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord'>
+    sending: Pick<OperationSending, 'readBeforeWrite' | 'writeUnsettled' | 'sendAndSettle' | 'sendCreate' | 'sendNewRecord' | 'reconcileCreate'>
     serialised: Serialised
   },
 ) {
   const { companyData, plugins, importer, checks, records, sending, serialised } = deps
+
+  /** A create an approval left `pending` becomes `sent-unknown` and is looked up outside; anything else as it stands. */
+  async function settledLeftover(companyId: string, pluginId: string, op: PluginOperationRow): Promise<PluginOperationRow> {
+    if (op.state !== 'pending' || kindOf(op) !== 'create') return op
+    const repo = companyData.forCompany(companyId).plugins
+    repo.updateOperation(op.id, { state: 'sent-unknown', reason: null }, new Date().toISOString())
+    const unknown = repo.operation(op.id)!
+    const active = await plugins.active(companyId, pluginId)
+    if (!active.ok) return unknown
+    try { return await sending.reconcileCreate(companyId, active.plugin, unknown) } catch { return repo.operation(op.id) ?? unknown }
+  }
   const { valuesOf, precheckFor } = checks
   /** The member-facing sentences naming the outside system the plugin reaches (outside-words.ts). */
   const words = (companyId: string, pluginId: string) => plugins.outsideWordsFor(companyId, pluginId)
@@ -200,6 +211,13 @@ export function createOperationApprovals(
       if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
       if (!isObj(payload) || payload.v !== 1 || payload.kind !== 'plugin_operation' || !isObj(payload.plugin)) return refuse('bad-request', 'payload: a plugin operation (v1)')
       const companyId = approver.companyId
+      // Before any other check (they would trip over what that first send itself changed outside and here): an operation
+      // this approval already started and the outside did not definitely refuse is the answer, and nothing more is sent.
+      // A create left `pending` (stopped after it left) is looked up outside now, as a lost answer is.
+      if (requestedFor.approvalId) {
+        const started = companyData.forCompany(companyId).plugins.startedOperationOf(requestedFor.approvalId)
+        if (started) return ok(records.view(companyId, await settledLeftover(companyId, payload.plugin.id, started)))
+      }
       const role = deps.roleOf(companyId, requestedFor.userId)
       if (role === null) return conflict('お願いした人がもうこの会社のメンバーではありません', 'REQUESTER_NOT_MEMBER')
       const member: Member = { companyId, userId: requestedFor.userId, role }

@@ -139,7 +139,7 @@ export interface ApprovalOperations {
     Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; still: () => string | null }>>
   /** The audience a record the plugin makes is in now (records.md "Audiences"); null = none. */
   newRecordAudience(companyId: string, pluginId: string): RecordAudience | null
-  executeApproved(approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null },
+  executeApproved(approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null },
     payload: PluginApprovalPayload, reason: string, approverNow?: () => boolean, approvedOnBehalfOf?: string | null, rulesAsAsked?: () => boolean): Promise<Outcome<PluginOperationRecordView>>
   similarRecords(member: Member, pluginId: string, operation: string, input: { title: string; meetingId: string | null }): Promise<Outcome<SimilarRecords>>
 }

@@ -344,6 +344,8 @@ export interface PluginRepository {
    * `insertOpenOperation` (an update), `existing` null and `started` false when another write is open on the object.
    */
   startApprovedOperation(row: PluginOperationRow & { approvalId: string }, open: boolean): { started: true } | { started: false; existing: PluginOperationRow | null }
+  /** The operation an approval started and the outside did not definitely refuse (not `failed`), or null. */
+  startedOperationOf(approvalId: string): PluginOperationRow | null
   /** The update still open on an outside object, if any. */
   openOperation(connectionId: string, object: string, externalId: string): PluginOperationRow | null
   /** What is known of it stays as it is, but it no longer holds up the next write to that object. */

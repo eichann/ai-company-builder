@@ -290,6 +290,10 @@ export function sqlitePluginRepository(conn: Database.Database, companyId: strin
         return insertOp(o, on)
       })()
     },
+    startedOperationOf(approvalId) {
+      const r = conn.prepare(`SELECT ${OP_COLUMNS} FROM plugin_operations WHERE company_id = ? AND approval_id = ? AND state != 'failed'`).get(companyId, approvalId) as OpRow | undefined
+      return r ? toOp(r) : null
+    },
     startApprovedOperation(o, open) {
       return conn.transaction(() => {
         const started = conn.prepare(`SELECT ${OP_COLUMNS} FROM plugin_operations WHERE company_id = ? AND approval_id = ? AND state != 'failed'`).get(companyId, o.approvalId) as OpRow | undefined

@@ -564,6 +564,19 @@ describe('a create of a record whose type needs a role\'s OK: the press of one h
       const r = await services.pluginOperations.executeApproved(m('ro-lead'), asker, own.value.payload, '確かめた')
       expect(r.ok, JSON.stringify(r)).toBe(true)
       expect(made()).toBe(n + 1)
+      // One approval makes at most one deal outside: left pending after it went out (a stop before its result was kept),
+      // pressed again it is looked up outside and answered, nothing made a second time.
+      const posts = () => fake.requests.filter(q => q.method === 'POST' && /\/deals$/.test(q.path)).length
+      const once = await services.pluginOperations.prepareApproval(m('ro-member'), { kind: 'human' }, 'sample-sales', null, 'create_deal', { title: '見本の新しい取引（一度だけ）', fields: { confidence: 'a', stage: 'proposal' }, folder: '営業部' })
+      expect(once.ok, JSON.stringify(once)).toBe(true)
+      const byApproval = { ...asker, approvalId: 'apr-roonce00000001' }
+      const p = posts()
+      expect((await services.pluginOperations.executeApproved(m('ro-lead'), byApproval, once.value.payload, '確かめた')).ok).toBe(true)
+      expect(posts()).toBe(p + 1)
+      db.prepare("UPDATE plugin_operations SET state = 'pending' WHERE company_id = ? AND approval_id = ?").run(CO, byApproval.approvalId)
+      const again = await services.pluginOperations.executeApproved(m('ro-lead'), byApproval, once.value.payload, '確かめた')
+      expect(again, JSON.stringify(again)).toMatchObject({ ok: true, value: { state: expect.stringMatching(/^(applied|external-ok)$/) } })
+      expect(posts()).toBe(p + 1)
     } finally {
       store(row.definition)
       expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
