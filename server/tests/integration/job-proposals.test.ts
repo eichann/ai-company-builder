@@ -1,5 +1,5 @@
 /**
- * Integration Test: a member proposes a time job from the AI chat (「AIへの相談」から定期の仕事, PR A, jobs.md "Member
+ * Integration Test: a member proposes a time job from the AI chat (「AIへの相談」から自動の仕事, PR A, jobs.md "Member
  * proposals"; owner memo 2026-11-22 §9 / §11 / 第5版 acceptance conditions).
  *
  * Guards (each mutation-checked, listed in jobs.md "Member proposals"):
@@ -823,7 +823,7 @@ describe('the job of a proposal: schema 4 for good, only the newest version, nev
     expect(await edit(p.jobId, 1, d => ({ ...d, actingUser: 'u-alice' }))).toMatchObject({ ok: false, body: { code: 'JOB_PROPOSAL_RESPONSIBLE_FIXED' } })
     // Also after its first approval (a later version), and also when the edit names an owner / admin.
     ok(await jobs.approve(owner, p.jobId, { version: 1, fingerprint: latestFingerprint(p.jobId) }, READS4))
-    expect(await edit(p.jobId, 1, d => ({ ...d, actingUser: 'u-admin' }))).toMatchObject({ ok: false, body: { code: 'JOB_PROPOSAL_RESPONSIBLE_FIXED', error: expect.stringContaining('新しく定期の仕事を作ってください') } })
+    expect(await edit(p.jobId, 1, d => ({ ...d, actingUser: 'u-admin' }))).toMatchObject({ ok: false, body: { code: 'JOB_PROPOSAL_RESPONSIBLE_FIXED', error: expect.stringContaining('新しく自動の仕事を作ってください') } })
     expect(db.prepare('SELECT latest_version, acting_user_id FROM ai_jobs WHERE company_id = ? AND id = ?').get(CO, p.jobId)).toEqual({ latest_version: 1, acting_user_id: who.userId })
     // Any other change of it is an ordinary edit.
     expect(ok(await edit(p.jobId, 1, d => ({ ...d, name: '名前だけ直した' })))).toMatchObject({ latestVersion: 2, actingUserId: who.userId })
@@ -866,7 +866,7 @@ describe('the proposer’s notice of a return', () => {
     expect(proposals.returnProposal(admin2, p.id, { reason: 'OTHER' })).toMatchObject({ ok: false })
     expect(returned()).toHaveLength(before + 1)
     const items = (who: Json) => (ok(services.notifications.list(who)) as Json).items.filter((i: Json) => i.kind === 'job_proposal_returned')
-    expect(items(carol)).toEqual([expect.objectContaining({ read: false, text: '出した定期の仕事の案「weekly-minutes（毎週月曜 09:00）」は差し戻されました（理由：先に Skill を直したい）。必要なら、AI にもう一度頼んでください' })])
+    expect(items(carol)).toEqual([expect.objectContaining({ read: false, text: '出した自動の仕事の案「weekly-minutes（毎週月曜 09:00）」は差し戻されました（理由：先に Skill を直したい）。必要なら、AI にもう一度頼んでください' })])
     // Anyone else holding such a row (it is never written to them) sees nothing.
     db.prepare(`INSERT INTO notifications (company_id, id, user_id, kind, record_id, record_version, action, actor_id, actor_kind, dedupe_key, created_at, read_at)
       VALUES (?, 'n-forged-returned', 'u-dave', 'job_proposal_returned', '', 0, '', 'u-admin', 'human', ?, ?, NULL)`).run(CO, `job_proposal_returned:${p.id}`, TS)
@@ -888,7 +888,7 @@ describe('the owners’ and admins’ notice', () => {
     const before = proposalNotices(p.id)
     expect(before.map(n => n.user_id)).toEqual(['u-admin', 'u-admin2', 'u-owner'])
     const items = (who: Json) => (ok(services.notifications.list(who)) as Json).items.filter((i: Json) => i.kind === 'job_proposal' && i.id === proposalNotices(p.id).find(n => n.user_id === who.userId)?.id)
-    expect(items(admin)).toEqual([expect.objectContaining({ read: false, text: expect.stringContaining('定期の仕事の案「weekly-minutes（毎週月曜 09:00）」が届いています') })])
+    expect(items(admin)).toEqual([expect.objectContaining({ read: false, text: expect.stringContaining('自動の仕事の案「weekly-minutes（毎週月曜 09:00）」が届いています') })])
     ok(services.notifications.markRead(admin, { ids: [before.find(n => n.user_id === 'u-admin').id] }))
     expect(items(admin)).toEqual([expect.objectContaining({ read: true })])
     expect(items(admin2)).toEqual([expect.objectContaining({ read: false })])

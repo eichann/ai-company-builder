@@ -5,7 +5,9 @@
  * Every company step is an owner's or an admin's (the server's `requireFullAccess`); the shelf is the operator's.
  */
 import { readFileSync } from 'node:fs'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { readCases } from './real/run-cases'
+import { BROWSER_LEVEL_WORDS } from '../../shared/core/browser-operation'
 import { browserSkillWriteLine, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS } from '../../shared/core/browser-skill'
 import { parsePluginManifest } from '../../shared/core/plugin-manifest'
 import { isTriggeredStep } from '../../shared/core/plugin-declaration'
@@ -30,31 +32,43 @@ const isSampleConnector = (id: string) => id.startsWith('sample-')
 /** A Skill by its folder's name (`.claude/skills/<name>/browser.yaml`), as 「Skill の承認」 lists it. */
 export const skillNameOf = (path: string): string => basename(dirname(path)) || path
 
-/** The list from the plugin's `plugin.yaml` text and each browser Skill's `browser.yaml` text with its Skill's name. */
-export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: string; text: string }>): GoLiveList {
+/**
+ * The list from the plugin's `plugin.yaml` text and each browser Skill's `browser.yaml` text with its Skill's name.
+ * `unapprovedCases`: the acceptance cases a person has not approved (yet, or since they changed), by their names.
+ */
+export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: string; text: string }>, unapprovedCases: readonly string[] = []): GoLiveList {
   const parsed = parsePluginManifest(manifestText)
   if (!parsed.ok) return { ok: false, problems: parsed.errors.map(e => `plugin.yaml：${e}`) }
   const m = parsed.value
   if (m.role !== 'business') return { ok: false, problems: ['業務のプラグインの版のフォルダを渡してください（つなぎ先のプラグインではなく）。'] }
-  const items: GoLiveItem[] = [
+  const items: GoLiveItem[] = []
+  // What the plugin is held to was approved by a person before it goes live (受け入れのケース; owner M2).
+  if (unapprovedCases.length > 0) {
+    items.push({
+      who: 'FDE と業務を知っている人',
+      what: `受け入れのケースのうち ${unapprovedCases.length} 件が、まだ人に認められていません。FDE が自分の PC で \`acb-kit cases approve <版のフォルダ>\` を実行し、業務を知っている人に見てもらって認めます。`,
+      details: unapprovedCases.map(n => `「${n}」`),
+    })
+  }
+  items.push(
     { who: 'ACB の運用担当者', what: `業務プラグイン「${m.label}」の版 ${m.version} を、その会社で選べるようにします。`, details: [] },
     {
       who: 'オーナーか管理者', what: `「プラグイン」で「${m.label}」をこの版で入れ、使えるようにします。`,
       details: ['役割に入る人（初めは部署の責任者）と、記録を見られる人を確かめます。'],
     },
-  ]
+  )
   // A step started by a time (`when:`, design memo 「きっかけで動く手順」): it runs only once an owner or an admin names its
   // one responsible person and that person accepts it in their ACB (the server's step jobs; nobody chosen = never runs).
   for (const [name, step] of Object.entries(m.steps ?? {})) {
     if (!isTriggeredStep(step)) continue
     const label = step.label || name
     items.push({
-      who: 'オーナーか管理者', what: `「プラグイン」の「${m.label}」で、時刻で動く手順「${label}」（${jobTriggerText(step.when.time)}）を動かす人を1人選びます。`,
+      who: 'オーナーか管理者', what: `「プラグイン」の「${m.label}」で、自動の仕事「${label}」（${jobTriggerText(step.when.time)}）を動かす人を1人選びます。`,
       details: ['選べるのは、その記録を見られる人です。選ぶまで、この手順は一度も動きません。'],
     })
     items.push({
-      who: '使う人', what: `選ばれた人が、ACB の「定期の仕事」で手順「${label}」を受け取ります。`,
-      details: ['受け取るまで動きません。動くのはその人の PC の ACB が開いているときです。', 'その人の ACB は、時刻で動く手順を受け取れる新しい版にしておきます。'],
+      who: '使う人', what: `選ばれた人が、ACB の「自分の自動の仕事」で手順「${label}」を受け取ります。`,
+      details: ['受け取るまで動きません。動くのはその人の PC の ACB が開いているときです。', 'その人の ACB は、自動の仕事を受け取れる新しい版にしておきます。'],
     })
   }
   if (m.uses) {
@@ -69,9 +83,21 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     }
   }
   const problems: string[] = []
+  // The browser procedures the steps say they use (`browser_skills`): when a step says any, the Skills given are exactly
+  // those (a version that says none is read as before). A name given twice is two Skills the company cannot tell apart.
+  const usedBy = new Map<string, string[]>()
+  for (const [name, step] of Object.entries(m.steps ?? {})) for (const skill of step.browserSkills ?? []) usedBy.set(skill, [...(usedBy.get(skill) ?? []), step.label || name])
+  const given = skills.map(s => s.name)
+  for (const name of new Set(given.filter((n, i) => given.indexOf(n) !== i))) problems.push(`Skill「${name}」が2つ渡されています。会社の中で同じ名前の Skill は区別できないので、どちらかの名前を変えてください。`)
+  if (usedBy.size > 0) {
+    for (const [name, labels] of usedBy) if (!given.includes(name)) problems.push(`手順「${labels.join('」「')}」が使う Skill「${name}」の browser.yaml も渡してください。`)
+    for (const name of new Set(given)) if (!usedBy.has(name)) problems.push(`Skill「${name}」は、どの手順も使っていません。使う手順の browser_skills に書くか、渡さないでください。`)
+  }
   const hosts = new Map<string, boolean>()
   let sample = false
   const approvals: GoLiveItem[] = []
+  /** The Skills on a real site (a sample's is recorded again first): the ones 事前テスト is asked for. */
+  const real: string[] = []
   for (const s of skills) {
     const d = parseBrowserSkillDeclaration(s.text)
     if (!d.ok) { problems.push(`${s.name}：${BROWSER_SKILL_PROBLEM_WORDS[d.problem]}`); continue }
@@ -80,7 +106,9 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
     // A deletion by its method or by a fixed method override (`_method: DELETE`), as the write line says it.
     const deletes = d.declaration.writes.some(w => w.method === 'DELETE' || w.fields._method?.toUpperCase() === 'DELETE')
     hosts.set(host, (hosts.get(host) ?? false) || deletes)
-    approvals.push({ who: 'オーナーか管理者', what: `「Skill の承認」で、Skill「${s.name}」のブラウザの手順を確かめて承認します。`, details: d.declaration.writes.map(browserSkillWriteLine) })
+    const steps = usedBy.get(s.name)
+    real.push(s.name)
+    approvals.push({ who: 'オーナーか管理者', what: `「Skill の承認」で、Skill「${s.name}」のブラウザの手順を確かめて承認します。${steps ? `手順「${steps.join('」「')}」で使います。` : ''}`, details: d.declaration.writes.map(browserSkillWriteLine) })
   }
   if (problems.length > 0) return { ok: false, problems }
   if (sample) {
@@ -95,16 +123,41 @@ export function goLiveList(manifestText: string, skills: ReadonlyArray<{ name: s
   if (hosts.size > 0) {
     items.push({
       who: 'オーナーか管理者', what: '「ブラウザ操作」を「使う」にし、次のサイトを登録します。',
-      details: [...hosts].map(([h, del]) => `${h}：${del ? '「消してよい」' : '「変えてよい」'}`),
+      details: [...hosts].map(([h, del]) => `${h}：段階は「${BROWSER_LEVEL_WORDS[del ? 'delete' : 'write']}」`),
     })
     items.push({ who: 'オーナーか管理者', what: '「ブラウザ操作を使える人」で、この手順を使う人に「変えてよい」を付けます。', details: [] })
-    items.push({ who: '使う人', what: 'ACB から、自分の PC をブラウザ操作に使う申し込みをします。', details: ['オーナーか管理者が「ブラウザ操作に使う PC」で使えるようにします。'] })
+    items.push({
+      who: '使う人', what: 'ACB から、自分の PC をブラウザ操作に使う申し込みをします。',
+      details: [
+        'オーナーか管理者が「ブラウザ操作に使う PC」で使えるようにします。',
+        // Login storage (shared/core/browser-operation.ts `browserLoginStorage`): kept on disk only under the sandbox's 囲う.
+        'サイトへのログインは、本人がアプリの「ブラウザ操作」の［開いてログインする］でします。ログイン状態は ACB を閉じると切れます。会社の「AI の囲い」が「囲う」の設定なら残ります。',
+      ],
+    })
     items.push(...approvals)
+    // 事前テスト (design memo 「段14」): the approved procedure run on the real site up to its first write, nothing sent —
+    // the last check before real use, by the person who will use it, on their own PC and login.
+    items.push({
+      who: '使う人',
+      what: `承認のあと、相談の AI に「Skill「${real.join('」「')}」を事前テストして」と頼みます。本物のサイトで送る直前まで通して止まり、サイトには何も送りません。`,
+      details: [
+        'サイトの窓でログインしてから頼みます。',
+        'カードに「本番なら、ここで送れる状態でした」と出たら準備は済みです。',
+        '「止まります」「行けませんでした」と出たら、カードの理由を FDE に伝えて直してもらい、承認からやり直します。',
+      ],
+    })
   }
   return { ok: true, items }
 }
 
 const readText = (path: string): string | null => { try { return readFileSync(path, 'utf8') } catch { return null } }
+
+/** The cases beside the version folder (`acceptance/`) a person has not approved: a case not readable counts too. */
+function unapprovedBeside(dir: string): string[] {
+  return readCases(join(dirname(resolve(dir)), 'acceptance'))
+    .filter(r => !r.parsed.ok || r.parsed.value.approval !== 'approved')
+    .map(r => (r.parsed.ok ? r.parsed.value.name : r.file))
+}
 
 /** The command: the plugin folder's `plugin.yaml`, then each given `browser.yaml`. */
 export function goLiveCommand(pos: string[]): number {
@@ -118,7 +171,7 @@ export function goLiveCommand(pos: string[]): number {
     if (text === null) { console.error(`✗ ${f} を読めません。`); return 1 }
     skills.push({ name: skillNameOf(f), text })
   }
-  const r = goLiveList(manifest, skills)
+  const r = goLiveList(manifest, skills, unapprovedBeside(dir))
   if (!r.ok) { for (const p of r.problems) console.error(`✗ ${p}`); return 1 }
   console.log('本番で使う前にやること（ACB の中で、書いてある人が行います）：')
   r.items.forEach((it, i) => {

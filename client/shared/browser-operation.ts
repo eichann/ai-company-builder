@@ -9,7 +9,8 @@ import {
   type BrowserRequest, type BrowserRequestRefusal, type BrowserSiteSetting,
 } from '../../shared/core/browser-operation'
 import { METHOD_OVERRIDE_HEADERS, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
-import type { BrowserSiteParts } from '../../shared/core/browser-site-parts'
+import { exactBrowserHost, type BrowserSiteParts } from '../../shared/core/browser-site-parts'
+import { BROWSER_BLOCKED_LIMITS, type BrowserBlockedKind, type BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
 import type { BrowserPageReadAttempt } from './browser-runner'
 
 // ---------------------------------------------------------------------------
@@ -36,7 +37,7 @@ export type BrowserActionResult = { ok: true } | { ok: false; message: string }
 
 /**
  * The window a run needs (agent-browser.md "The window a run needs"), asked before the run looks for it: `open` (it was),
- * `opened` (opened now through the same path as 「開いてログイン」, the login this app run holds), `none` (nothing to open
+ * `opened` (opened now through the same path as 「開いてログインする」, the login this app run holds), `none` (nothing to open
  * again; `loginRemoved`: the app removed the login kept on this PC for safety, which the run's words then say).
  */
 export type BrowserRunWindow = { kind: 'open' | 'opened' } | { kind: 'none'; loginRemoved: boolean }
@@ -58,7 +59,7 @@ export const BROWSER_WORDS = {
   loginRemoved: 'この PC に覚えていたサイトのログインは、安全のため消しました（会社の「AI の囲い」の設定が変わったか、囲いのない AI がこの PC で動いたため）。',
   /** An AI turn could not start because a kept login could not be removed first. */
   keptNotRemoved: 'この PC に覚えていたサイトのログインを消せなかったため、AI を始めませんでした。もう一度お試しください。',
-  open: '開いてログイン',
+  open: '開いてログインする',
   clearLogin: 'ログインを消す',
   cleared: 'このサイトのログインを消しました。',
   none: 'いま開けるサイトはありません。',
@@ -140,6 +141,27 @@ export function decideWindowRequest(state: BrowserWindowState, request: BrowserW
     if (!isReadMethod(request.method) && !state.aiGateReady) return { allow: false, reason: 'ai-unchecked-write' }
   }
   return { allow: true }
+}
+
+const BLOCKED_PART_TYPES = new Set(['image', 'stylesheet', 'font'])
+
+/**
+ * A refused request the admin could decide to allow (「外部の読み込み先」, shared/core/browser-blocked-hosts.ts), or null.
+ * Only what a domain's 「詳しい設定」 can add: a GET / HEAD of a program, a picture, a style or a font, by the window's own
+ * page, refused because its host is not listed (`host`) or not for that use (`asset-use`: a program from a host listed
+ * for pictures only). Never a fetch, a frame, a page, a write or a worker's request (no setting lets those through), never
+ * a refusal for another reason (closed, the AI's gate, a login helper's rule), never the path.
+ */
+export function blockedLoadOf(decision: BrowserWindowDecision, request: Pick<BrowserWindowRequest, 'url' | 'method' | 'resourceType' | 'fromWindow'>): BrowserBlockedLoad | null {
+  if (decision.allow || (decision.reason !== 'host' && decision.reason !== 'asset-use')) return null
+  if (!request.fromWindow || !isReadMethod(request.method)) return null
+  const kind = request.resourceType === 'script' ? 'script' : BLOCKED_PART_TYPES.has(request.resourceType) ? 'part' : null
+  if (!kind) return null
+  let url: URL
+  try { url = new URL(request.url) } catch { return null }
+  if (url.protocol !== 'https:' || url.port !== '' || url.username || url.password) return null
+  const host = exactBrowserHost(url.hostname)
+  return host ? { host, kind } : null
 }
 
 /**
@@ -328,6 +350,26 @@ export function hostForLog(url: string): string {
 }
 
 /** Refusals counted per host and reason, logged in one line each (no address, query or body). */
+/**
+ * The 「外部の読み込み先」 a window refused since the last drain (`blockedLoadOf`): each host once (a program wins over a
+ * part), at most `BROWSER_BLOCKED_LIMITS.perReport` hosts; drained with the refusal log's rhythm.
+ */
+export function createBlockedCollector() {
+  const hosts = new Map<string, BrowserBlockedKind>()
+  return {
+    add(found: BrowserBlockedLoad) {
+      if (!hosts.has(found.host) && hosts.size >= BROWSER_BLOCKED_LIMITS.perReport) return
+      if (hosts.get(found.host) !== 'script') hosts.set(found.host, found.kind)
+    },
+    /** What was collected since the last drain, then empty. */
+    drain(): BrowserBlockedLoad[] {
+      const found = [...hosts].map(([host, kind]) => ({ host, kind }))
+      hosts.clear()
+      return found
+    },
+  }
+}
+
 export function createRefusalTally() {
   const counts = new Map<string, number>()
   return {

@@ -1,3 +1,4 @@
+import { CALM } from '../../../../shared/thing-words'
 import { useEffect, useState } from 'react'
 import type { RecordCardResult, RecordViewSummary } from '../../../../shared/record-views'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
@@ -25,7 +26,7 @@ export function useRecordCard(companyId: string, recordId: string, onLoaded?: (r
         show(r)
         if (r.success && rev === 0) loadedRef.current?.(r.card.record)
       })
-      .catch(() => { if (current) show({ success: false, offline: true, error: '表示できませんでした。' }) })
+      .catch(() => { if (current) show({ success: false, offline: true, error: CALM.failed }) })
     return () => { current = false }
   }, [companyId, recordId, loadedRef, rev, show])
   return { result, reload: () => setRev(v => v + 1) }

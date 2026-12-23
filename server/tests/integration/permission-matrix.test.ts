@@ -140,6 +140,8 @@ interface World {
     browserLineExecution: string
     /** A frames run of the other company's member, open, with a write permitted (agent-browser.md "Writes within frames"). */
     browserFrameRun: string
+    /** An application of the other company's member, drafted (services/browser-requests.ts). */
+    browserRequest: string
     /** A PC registration of the other company's member, pending (agent-browser.md "This PC's registration"). */
     browserDevice: string
     /** A 「ブラウザ操作」 recording the other company's member sent (agent-browser.md "Recording"). */
@@ -201,6 +203,8 @@ const NO_SUCH_LINE_EXECUTION = `bw_${'0'.repeat(32)}`
 const OTHER_LINE_PLAN = `bl_${'e'.repeat(32)}`
 const NO_SUCH_FRAME_RUN = `bf_${'0'.repeat(32)}`
 const OTHER_FRAME_RUN = `bf_${'e'.repeat(32)}`
+const OTHER_REQUEST = `br_${'e'.repeat(32)}`
+const NO_SUCH_REQUEST = `br_${'0'.repeat(32)}`
 const OTHER_LINE_EXECUTION = `bw_${'e'.repeat(32)}`
 const NO_SUCH_DEVICE = `bd_${'0'.repeat(32)}`
 const OTHER_DEVICE = `bd_${'e'.repeat(32)}`
@@ -281,9 +285,10 @@ const MATRIX: Row[] = [
   r('PATCH /api/companies/:companyId/groups/:groupId', w => ({ path: `${C(w)}/groups/no-such-group`, body: { name: 'x' } }), [404, 404, 403, 403, 404, 401]),
   r('PUT /api/companies/:companyId/groups/:groupId/members', w => ({ path: `${C(w)}/groups/no-such-group/members`, body: { userIds: [] } }), [404, 404, 403, 403, 404, 401]),
   r('DELETE /api/companies/:companyId/groups/:groupId', w => ({ path: `${C(w)}/groups/no-such-group` }), [404, 404, 403, 403, 404, 401]),
-  // 定期の仕事 (jobs.md): owner/admin manage; a member lists the jobs they are responsible for (none here), and
+  // 自動の仕事 (jobs.md): owner/admin manage; a member lists the jobs they are responsible for (none here), and
   // anyone else's job answers like a missing one; accept is the responsible person's only.
   r('GET /api/companies/:companyId/jobs', w => ({ path: `${C(w)}/jobs` }), MEMBERS),
+  r('GET /api/companies/:companyId/automations', w => ({ path: `${C(w)}/automations` }), MEMBERS),
   r('GET /api/companies/:companyId/jobs/:jobId', w => ({ path: `${C(w)}/jobs/${NO_SUCH_JOB}` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/jobs/:jobId/occurrences', w => ({ path: `${C(w)}/jobs/${NO_SUCH_JOB}/occurrences` }), [404, 404, 404, 404, 404, 401]),
   // 「もう一度」 (B PR 5b): owner / admin only — a member and a manager are refused before anything is read.
@@ -412,6 +417,10 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/agent-browser/overrides/:userId', w => ({ path: `${C(w)}/agent-browser/overrides/${USER.member}`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   // A registered domain's 「詳しい設定」 (redesign step ②; agent-browser.md "A domain's parts and login helpers"): owner/admin.
   r('PUT /api/companies/:companyId/agent-browser/site-parts', w => ({ path: `${C(w)}/agent-browser/site-parts`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
+  // Refused 「外部の読み込み先」: a member who may use the domain reports (no domain → 403 for all), owner/admin list and decide.
+  r('POST /api/companies/:companyId/agent-browser/blocked-hosts', w => ({ path: `${C(w)}/agent-browser/blocked-hosts`, body: { x: 1 } }), [403, 403, 403, 403, 404, 401]),
+  r('GET /api/companies/:companyId/agent-browser/blocked-hosts', w => ({ path: `${C(w)}/agent-browser/blocked-hosts` }), [200, 200, 403, 403, 404, 401]),
+  r('POST /api/companies/:companyId/agent-browser/blocked-hosts/decide', w => ({ path: `${C(w)}/agent-browser/blocked-hosts/decide`, body: { x: 1 } }), [400, 400, 403, 403, 404, 401]),
   // A registered domain's sign-in providers (「ログインの時に移る先」): owner/admin.
   r('PUT /api/companies/:companyId/agent-browser/sign-ins', w => ({ path: `${C(w)}/agent-browser/sign-ins`, body: 'x' }), [400, 400, 403, 403, 404, 401]),
   // 「もう一方の AI に聞く」 (chat-and-agents.md "Asking the other AI"): owner/admin, like the other AI settings.
@@ -867,6 +876,7 @@ const MATRIX: Row[] = [
   r('PUT /api/companies/:companyId/plugins/:pluginId/step-settings/:step', w => ({ path: `${C(w)}/plugins/no-such-plugin/step-settings/work`, body: {} }), [404, 404, 403, 403, 404, 401]),
   r('GET /api/companies/:companyId/me/plugin-step-turns', w => ({ path: `${C(w)}/me/plugin-step-turns` }), MEMBERS),
   r('GET /api/companies/:companyId/me/plugin-steps/records/:recordId', w => ({ path: `${C(w)}/me/plugin-steps/records/deal-nosuch01` }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/me/plugin-steps/records/:recordId/made-files', w => ({ path: `${C(w)}/me/plugin-steps/records/deal-nosuch01/made-files` }), [200, 200, 200, 200, 404, 401], 'none listed: the same empty list whether the record exists or not'),
   r('POST /api/companies/:companyId/me/plugin-steps/consultations', w => ({ path: `${C(w)}/me/plugin-steps/consultations`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/me/plugin-steps/consultations/:conversationId', w => ({ path: `${C(w)}/me/plugin-steps/consultations/conv-none` }), MEMBERS),
   r('POST /api/companies/:companyId/me/plugin-steps/records/:recordId/:pluginId/:step/start', w => ({ path: `${C(w)}/me/plugin-steps/records/deal-nosuch01/no-such-plugin/work/start`, body: {} }), [404, 404, 404, 404, 404, 401]),
@@ -921,6 +931,8 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/browser-devices', w => ({ path: `${C(w)}/browser-devices`, body: { label: 'x' } }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/browser-devices-me', w => ({ path: `${C(w)}/browser-devices-me` }), [400, 400, 400, 400, 404, 401]),
   r('DELETE /api/companies/:companyId/browser-devices-me', w => ({ path: `${C(w)}/browser-devices-me` }), [400, 400, 400, 400, 404, 401]),
+  r('GET /api/companies/:companyId/browser-readiness', w => ({ path: `${C(w)}/browser-readiness` }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/browser-readiness/ask', w => ({ path: `${C(w)}/browser-readiness/ask`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/browser-devices', w => ({ path: `${C(w)}/browser-devices` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-devices/:deviceId/enable', w => ({ path: `${C(w)}/browser-devices/${NO_SUCH_DEVICE}/enable` }), [404, 404, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/browser-devices/:deviceId/revoke', w => ({ path: `${C(w)}/browser-devices/${NO_SUCH_DEVICE}/revoke` }), [404, 404, 403, 403, 404, 401]),
@@ -961,6 +973,16 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/report', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/report`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/confirm', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/confirm`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-frame-runs/:runId/end', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/end` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/trial-check', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/trial-check`, body: { frame: 1 } }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/browser-trials', w => ({ path: `${C(w)}/browser-trials` }), [400, 400, 400, 400, 404, 401]),
+  // One application as one operation (services/browser-requests.ts): the member's own only; a malformed body first.
+  r('POST /api/companies/:companyId/browser-requests', w => ({ path: `${C(w)}/browser-requests`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('GET /api/companies/:companyId/browser-requests/:id', w => ({ path: `${C(w)}/browser-requests/${NO_SUCH_REQUEST}` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-request-presses', w => ({ path: `${C(w)}/browser-request-presses`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/browser-request-presses/press', w => ({ path: `${C(w)}/browser-request-presses/press`, body: {} }), [400, 400, 400, 400, 404, 401]),
+  r('POST /api/companies/:companyId/browser-requests/:id/settle', w => ({ path: `${C(w)}/browser-requests/${NO_SUCH_REQUEST}/settle`, body: { result: 'done' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/requests/:id/admit', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/requests/${NO_SUCH_REQUEST}/admit` }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-frame-runs/:runId/requests/:id/read-back', w => ({ path: `${C(w)}/browser-frame-runs/${NO_SUCH_FRAME_RUN}/requests/${NO_SUCH_REQUEST}/read-back`, body: { result: 'same' } }), [404, 404, 404, 404, 404, 401]),
   // Outside works (outside-works.md): a person starts one (body first), its responsible member or an owner / admin looks;
   // the AI's read / write take a record token; reading the events list is owners' / admins'.
   r('POST /api/companies/:companyId/plugins/:pluginId/outside-works', w => ({ path: `${C(w)}/plugins/no-such-plugin/outside-works`, body: {} }), [400, 400, 400, 400, 404, 401]),
@@ -1204,6 +1226,7 @@ const CROSS: CrossRow[] = [
   x('PUT /api/companies/:companyId/plugins/:pluginId/step-skills/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-skills/work`, body: { skill: null } }), w => w.other.plugin, 'no-such-plugin'),
   x('PUT /api/companies/:companyId/plugins/:pluginId/step-settings/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-settings/work`, body: { autoStart: false } }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/me/plugin-steps/records/:recordId', (w, id) => ({ path: `${C(w)}/me/plugin-steps/records/${id}` }), w => w.other.record, 'deal-nosuch01'),
+  x('GET /api/companies/:companyId/me/plugin-steps/records/:recordId/made-files', (w, id) => ({ path: `${C(w)}/me/plugin-steps/records/${id}/made-files` }), w => w.other.record, 'deal-nosuch01'),
   x('POST /api/companies/:companyId/me/plugin-steps/records/:recordId/:pluginId/:step/start', (w, id) => ({ path: `${C(w)}/me/plugin-steps/records/${id}/other-sales/work/start`, body: {} }), w => w.other.record, 'deal-nosuch01'),
   x('GET /api/companies/:companyId/browser-plans/:planId', (w, id) => ({ path: `${C(w)}/browser-plans/${id}` }), w => w.other.browserPlan, NO_SUCH_PLAN),
   x('POST /api/companies/:companyId/browser-plans/:planId/approve', (w, id) => ({ path: `${C(w)}/browser-plans/${id}/approve`, body: { contentHash: `sha256:${'a'.repeat(64)}` } }), w => w.other.browserPlan, NO_SUCH_PLAN),
@@ -1235,6 +1258,11 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/report', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/report`, body: { write: 1, result: 'done' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/confirm', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/confirm`, body: { write: 1, answer: 'not_done' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-frame-runs/:runId/end', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/end` }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/trial-check', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/trial-check`, body: { frame: 1, request: { method: 'POST', path: '/a', fields: {} } } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('GET /api/companies/:companyId/browser-requests/:id', (w, id) => ({ path: `${C(w)}/browser-requests/${id}` }), w => w.other.browserRequest, NO_SUCH_REQUEST),
+  x('POST /api/companies/:companyId/browser-requests/:id/settle', (w, id) => ({ path: `${C(w)}/browser-requests/${id}/settle`, body: { result: 'done' } }), w => w.other.browserRequest, NO_SUCH_REQUEST),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/requests/:id/admit', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/requests/${OTHER_REQUEST}/admit` }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
+  x('POST /api/companies/:companyId/browser-frame-runs/:runId/requests/:id/read-back', (w, id) => ({ path: `${C(w)}/browser-frame-runs/${id}/requests/${OTHER_REQUEST}/read-back`, body: { result: 'same' } }), w => w.other.browserFrameRun, NO_SUCH_FRAME_RUN),
   x('POST /api/companies/:companyId/browser-line-executions/:executionId/permit', (w, id) => ({ path: `${C(w)}/browser-line-executions/${id}/permit`, body: { index: 1 } }), w => w.other.browserLineExecution, NO_SUCH_LINE_EXECUTION),
   x('POST /api/companies/:companyId/browser-line-executions/:executionId/confirm', (w, id) => ({ path: `${C(w)}/browser-line-executions/${id}/confirm`, body: { index: 1, result: 'done' } }), w => w.other.browserLineExecution, NO_SUCH_LINE_EXECUTION),
   x('PUT /api/companies/:companyId/browser-site-grants/:userId', (w, id) => ({ path: `${C(w)}/browser-site-grants/${id}`, body: { host: 'shop.example.com', level: 'write' } }), w => w.other.member, 'pm-nobody'),
@@ -1583,6 +1611,9 @@ async function seed(): Promise<World> {
     VALUES (?, ?, ?, 'shop.example.test', 'adhoc', ?, 'open', 'card', ?, ?, '2100-01-01T00:00:00.000Z')`).run(other, OTHER_FRAME_RUN, otherMember, `sha256:${'a'.repeat(64)}`, expires, expires)
   db.prepare(`INSERT INTO browser_frames (company_id, run_id, idx, method, path, fields, max, used) VALUES (?, ?, 1, 'POST', '/api/orders/register', '{}', 2, 1)`).run(other, OTHER_FRAME_RUN)
   db.prepare(`INSERT INTO browser_frame_writes (company_id, run_id, seq, frame_idx, state, permitted_at) VALUES (?, ?, 1, 1, 'permitted', '2100-01-01T00:00:00.000Z')`).run(other, OTHER_FRAME_RUN)
+  // An application of the other company's member, drafted (rows as adapters/sqlite/browser-frames.ts writes them).
+  db.prepare(`INSERT INTO browser_requests (company_id, id, user_id, origin, capability, item, host, pages, version, payload_digest, parts, state, page_states, created_at)
+    VALUES (?, ?, ?, 'origin-other', 'submit', 'line-1', 'shop.example.test', 1, 1, ?, ?, 'drafted', '["none"]', ?)`).run(other, OTHER_REQUEST, otherMember, `hmac:${'a'.repeat(64)}`, JSON.stringify([`hmac:${'b'.repeat(64)}`]), expires)
   // A PC registration of the other company's member, pending (rows as adapters/sqlite/browser-devices.ts writes them).
   db.prepare(`INSERT INTO browser_devices (company_id, id, user_id, key_hash, label, state, requested_at) VALUES (?, ?, ?, ?, 'other PC', 'pending', ?)`)
     .run(other, OTHER_DEVICE, otherMember, '9'.repeat(64), expires)
@@ -1603,7 +1634,7 @@ async function seed(): Promise<World> {
     VALUES (?, 'shelf-other-1', ?, '[]', 0, 0, 0, ?, ?)`).run(other, 'a'.repeat(64), expires, otherMember)
   // A scheduled job of the other company, approved and accepted, its member responsible (rows as adapters/sqlite/jobs.ts writes them).
   db.prepare(`INSERT INTO ai_jobs (company_id, id, name, state, acting_user_id, latest_version, approved_version, approved_fingerprint, accepted_version, accepted_consent,
-    created_by, created_at, updated_at) VALUES (?, ?, '他社の定期の仕事', 'active', ?, 1, 1, 'sha256:f', 1, 'sha256:c', ?, ?, ?)`).run(other, OTHER_JOB, otherMember, USER.outsider, expires, expires)
+    created_by, created_at, updated_at) VALUES (?, ?, '他社の自動の仕事', 'active', ?, 1, 1, 'sha256:f', 1, 'sha256:c', ?, ?, ?)`).run(other, OTHER_JOB, otherMember, USER.outsider, expires, expires)
   db.prepare(`INSERT INTO ai_job_versions (company_id, job_id, version, schema, definition, fingerprint, consent_fingerprint, acting_user_id, created_by, created_at, approved_by, approved_at)
     VALUES (?, ?, 1, 1, '{}', 'sha256:f', 'sha256:c', ?, ?, ?, ?, ?)`).run(other, OTHER_JOB, otherMember, USER.outsider, expires, USER.outsider, expires)
   // One of its occurrences (rows as adapters/sqlite/jobs.ts writes them, B PR 3b).
@@ -1691,6 +1722,7 @@ async function seed(): Promise<World> {
       browserLinePlan: OTHER_LINE_PLAN,
       browserLineExecution: OTHER_LINE_EXECUTION,
       browserFrameRun: OTHER_FRAME_RUN,
+      browserRequest: OTHER_REQUEST,
       browserDevice: OTHER_DEVICE,
       browserRecording: OTHER_RECORDING,
       browserSkillDraft: OTHER_DRAFT,

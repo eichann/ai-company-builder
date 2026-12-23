@@ -6,6 +6,7 @@
  * company, and every statement is limited to the handle's company.
  */
 
+import type { ResolvedWhoSubject } from '../../shared/core/who-subjects'
 import type { TypeDefinition } from '../../shared/core/record-types'
 import type { LedgerEventRow } from '../../shared/core/jobs'
 import type { LedgerEntry } from '../../shared/core/record-ledger'
@@ -208,7 +209,8 @@ export interface RecordAudience {
   subjects: readonly RecordAudienceSubject[]
 }
 
-export interface RecordAudienceSubject {
+/** A subject of the "who" vocabulary (shared/core/who-subjects.ts) an audience chosen by a company holds. */
+export interface RecordAudienceSubject extends ResolvedWhoSubject {
   type: 'everyone' | 'department' | 'group' | 'user'
   /** '' for `everyone`. */
   id: string
@@ -482,4 +484,9 @@ export interface RecordLedgerReader {
    * `{ seq }` (null when that row has none: written before delivery numbers), or null when there is no such row.
    */
   firstSeq(recordId: string, state: string | null): { seq: number | null } | null
+  /**
+   * Read only: the records of `type` with a row whose delivery number is in (`afterSeq`, `upToSeq`], each with its
+   * newest such number, in delivery order, at most `limit` rows read (a reader's 「前に見たときから変わった物」).
+   */
+  changedOfType(type: string, afterSeq: number, upToSeq: number, limit: number): Array<{ recordId: string; seq: number }>
 }

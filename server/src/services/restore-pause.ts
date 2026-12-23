@@ -5,7 +5,7 @@
  * keys only protect rows that exist, so the same slot or operation could be made and sent outside again.
  * Nothing automatic may run until a person has looked at the outside results:
  *
- * 1. 「定期の仕事をすべて止める」 (`ai_job_settings.stopped`) with every waiting or running occurrence
+ * 1. 「自動の仕事をすべて止める」 (`ai_job_settings.stopped`) with every waiting or running occurrence
  *    held (`COMPANY_STOPPED`, jobs.md "Held") — lifting it later holds the slot that passed meanwhile, so
  *    nothing from before is made again;
  * 2. the company-wide emergency stop of the whole AI (agent-stop.md): the server refuses every AI run's
