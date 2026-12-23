@@ -581,8 +581,10 @@ test('a copy to attach comes with the member\'s session, its bytes decoded; the 
 })
 
 test('a copy to attach has its own time limit (not a short request\'s), and a stop is told as a stop', async () => {
+  // A server that never answers (a timer keeps the test alive, as a pending socket would).
   const hang = (async (_url: string, init: RequestInit) => new Promise((_, reject) => {
-    init.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+    const alive = setTimeout(() => reject(new Error('never')), 10_000)
+    init.signal?.addEventListener('abort', () => { clearTimeout(alive); reject(new Error('aborted')) })
   })) as unknown as typeof globalThis.fetch
   const { p } = picking({ fetch: hang, seen: [] } as never, { fetch: hang, requestTimeoutMs: 5, attachCopyTimeoutMs: 60 })
   const began = Date.now()

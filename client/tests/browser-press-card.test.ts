@@ -255,7 +255,7 @@ test('a file from a folder only some people can read: the card says so in one pl
     const { writer, asked } = fileWorld({ approved: new Map([['contract', { ...COPY, readers }]]) })
     assert.equal((await writer.hold(heldParts(sent))).kind, 'fulfill')
     assert.equal(asked.length, 1)
-    assert.equal(asked[0].items[1].value.split('\n')[1], line)
+    assert.equal(asked[0].items[1].value.split('\n').at(-1), line)
     assert.equal(sent.length, 1)
   }
 })
