@@ -12,9 +12,10 @@ const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 // not change any of them (a model generation update changes this test on purpose).
 // ---------------------------------------------------------------------------
 
-test('Claude Code: UI keys → CLI model strings, defaults Opus 5.5 + medium', () => {
+test('Claude Code: UI keys → CLI model strings, defaults Opus 5.6 + medium', () => {
   assert.deepEqual(Object.fromEntries(AGENTS['claude-code'].models.map(m => [m.id, claudeCliModel(m.id)])), {
     'fable-5': 'claude-fable-5',
+    'opus-5-6': 'claude-opus-5-6[1m]',
     'opus-5-5': 'claude-opus-5-5[1m]',
     'opus-5': 'claude-opus-5[1m]',
     'opus-4-8': 'claude-opus-4-8[1m]',
@@ -22,16 +23,16 @@ test('Claude Code: UI keys → CLI model strings, defaults Opus 5.5 + medium', (
     sonnet: 'sonnet',
     haiku: 'haiku',
   })
-  assert.equal(claudeCliModel(undefined), 'claude-opus-5-5[1m]')
-  assert.equal(claudeCliModel(''), 'claude-opus-5-5[1m]')
+  assert.equal(claudeCliModel(undefined), 'claude-opus-5-6[1m]')
+  assert.equal(claudeCliModel(''), 'claude-opus-5-6[1m]')
   // An id the member's CLI knows but this table does not passes through.
   assert.equal(claudeCliModel('claude-something-new'), 'claude-something-new')
-  assert.equal(AGENTS['claude-code'].defaultModel, 'opus-5-5')
+  assert.equal(AGENTS['claude-code'].defaultModel, 'opus-5-6')
   assert.equal(AGENTS['claude-code'].defaultEffort, 'medium')
 })
 
 test('Claude Code: xhigh is demoted to high where the CLI model does not take it', () => {
-  for (const cli of ['claude-opus-5-5[1m]', 'claude-opus-5[1m]', 'claude-opus-4-8[1m]', 'claude-opus-4-7', 'claude-fable-5']) {
+  for (const cli of ['claude-opus-5-6[1m]', 'claude-opus-5-5[1m]', 'claude-opus-5[1m]', 'claude-opus-4-8[1m]', 'claude-opus-4-7', 'claude-fable-5']) {
     assert.equal(claudeCliEffort(cli, 'xhigh'), 'xhigh', cli)
   }
   for (const cli of ['claude-opus-4-6[1m]', 'claude-opus-4-5', 'sonnet', 'haiku']) {
@@ -42,8 +43,13 @@ test('Claude Code: xhigh is demoted to high where the CLI model does not take it
 })
 
 test('per-feature models are unchanged', () => {
-  // The Web reader and a second opinion: Claude on the chat's Opus; Codex on its catalog default (owner decision 2026-10-29).
-  assert.deepEqual(AGENTS['claude-code'].tasks, { chat: 'claude-opus-5-5[1m]', title: 'haiku', commitMessage: 'haiku', voice: 'haiku', writingStyle: 'haiku', tomariMemo: 'haiku', handoff: 'haiku', webReader: 'claude-opus-5-5[1m]', secondOpinion: 'claude-opus-5-5[1m]', browserOperator: 'claude-opus-5-5[1m]' })
+  // The jobs that never see the member's choice run on the model every account has, not the chat's default: a member who
+  // moved the chat to it (their organisation cannot use the default) would otherwise keep losing them (2026-12-23).
+  const claude = AGENTS['claude-code']
+  const everyAccount = claude.models.find(m => m.id === claude.fallbackModel)!.cliModel
+  for (const job of ['webReader', 'secondOpinion', 'browserOperator'] as const) assert.equal(claude.tasks[job], everyAccount, job)
+  // The Web reader and a second opinion: Claude on a strong Opus; Codex on its catalog default (owner decision 2026-10-29).
+  assert.deepEqual(AGENTS['claude-code'].tasks, { chat: 'claude-opus-5-6[1m]', title: 'haiku', commitMessage: 'haiku', voice: 'haiku', writingStyle: 'haiku', tomariMemo: 'haiku', handoff: 'haiku', webReader: 'claude-opus-5-5[1m]', secondOpinion: 'claude-opus-5-5[1m]', browserOperator: 'claude-opus-5-5[1m]' })
   assert.deepEqual(AGENTS.codex.tasks, { commitMessage: 'gpt-5.6-luna', voice: 'gpt-5.6-luna', writingStyle: 'gpt-5.6-luna', tomariMemo: 'gpt-5.6-luna', handoff: 'gpt-5.6-luna' })
   assert.deepEqual(AGENTS['api-key'].tasks, {
     chat: 'claude-sonnet-4-20250514', title: 'claude-haiku-4-5-20251001',

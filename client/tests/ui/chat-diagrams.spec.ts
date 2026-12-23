@@ -191,7 +191,7 @@ test('「返事の形」 is chosen beside the model; a new consultation starts �
   const menu = page.getByRole('menu', { name: 'モデルと考える強さ' })
   await expect(menu.getByRole('group', { name: '返事の形' }).getByRole('menuitemradio', { name: 'リッチ（図も使う）' })).toHaveAttribute('aria-checked', 'true')
   await menu.getByRole('menuitemradio', { name: 'ふつう' }).click()
-  await expect(modelSwitch(page)).toHaveAccessibleName('モデルと考える強さ：Opus 5.5・Medium')
+  await expect(modelSwitch(page)).toHaveAccessibleName('モデルと考える強さ：Opus 5.6・Medium')
   await send(page, '二回目')
   await chat(page, c => c.finish())
   await modelSwitch(page).click()
