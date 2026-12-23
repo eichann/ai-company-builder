@@ -157,7 +157,7 @@ describe('the Google cells', () => {
   it('adds ACB\'s tab with the id ACB chose and a warning only, through the relay\'s own check', async () => {
     const { sent, cells } = world([])
     let asked = 0
-    expect(await cells.addTab(who, FILE, 4242, 'ACB：係数表', () => { asked++; return true })).toEqual({ ok: true })
+    expect(await cells.addTab(who, FILE, 4242, ['ACB：係数表'], () => { asked++; return true })).toEqual({ ok: true })
     expect(asked).toBe(1)
     expect(sent).toHaveLength(1)
     const body = sent[0]!.body as { requests: Array<Record<string, { properties?: unknown; protectedRange?: { range: unknown; warningOnly: boolean } }>> }
@@ -165,7 +165,7 @@ describe('the Google cells', () => {
     expect(body.requests[1]!.addProtectedRange!.protectedRange).toMatchObject({ range: { sheetId: 4242 }, warningOnly: true })
     // The last check said no: nothing leaves.
     const w = world([])
-    expect(await w.cells.addTab(who, FILE, 4242, 'ACB：係数表', () => false)).toMatchObject({ ok: false, kind: 'not-sent' })
+    expect(await w.cells.addTab(who, FILE, 4242, ['ACB：係数表'], () => false)).toMatchObject({ ok: false, kind: 'not-sent' })
     expect(w.sent).toHaveLength(0)
   })
 
@@ -231,16 +231,42 @@ describe('the Google cells', () => {
     expect(sent).toHaveLength(0)
   })
 
+  it('adds the tab under the next name when the file uses the first; any other refusal, or a lost answer, is not tried again', async () => {
+    const taken: GoogleResult = { ok: false, kind: 'refused', reason: 'refused', status: 400, googleReason: 'INVALID_ARGUMENT' }
+    const done: GoogleResult = { ok: true, status: 200, json: { replies: [] }, text: null }
+    const names = ['ACB：係数表', 'ACB：係数表（2）', 'ACB：係数表（3）']
+    const titles = (sent: Array<{ body?: unknown }>) => sent.map(s => (s.body as { requests: Array<{ addSheet?: { properties: { sheetId: number; title: string } } }> }).requests[0].addSheet!.properties)
+    const two = world([taken, done])
+    expect(await two.cells.addTab(who, FILE, 4242, names, () => true)).toEqual({ ok: true })
+    // The id stays the same: a retry after a lost answer finds the tab whatever its name.
+    expect(titles(two.sent)).toEqual([{ sheetId: 4242, title: names[0] }, { sheetId: 4242, title: names[1] }])
+    const all = world([taken, taken, taken])
+    expect(await all.cells.addTab(who, FILE, 4242, names, () => true)).toMatchObject({ ok: false, kind: 'refused' })
+    expect(all.sent).toHaveLength(3)
+    for (const answer of [
+      { ok: false, kind: 'refused', reason: 'refused', status: 403, googleReason: 'PERMISSION_DENIED' },
+      { ok: false, kind: 'unknown', reason: 'timeout' },
+    ] as unknown as GoogleResult[]) {
+      const once = world([answer, done])
+      expect((await once.cells.addTab(who, FILE, 4242, names, () => true)).ok).toBe(false)
+      expect(once.sent).toHaveLength(1)
+    }
+  })
+
   it('reads the tab by its own id; a tab that is gone reads as null', async () => {
     const { sent, cells } = world([
       { ok: true, status: 200, json: { valueRanges: [{ valueRange: { values: [['ACB の番号', '名前'], ['r1', 'x', 5]] } }] }, text: null },
       { ok: false, kind: 'refused', reason: 'refused', status: 400, googleReason: 'INVALID_ARGUMENT' },
+      { ok: false, kind: 'refused', reason: 'refused', status: 400, googleReason: 'badRequest' },
+      { ok: true, status: 200, json: { valueRanges: [] }, text: null },
+      { ok: true, status: 200, json: {}, text: null },
       { ok: false, kind: 'refused', reason: 'refused', status: 400, googleReason: 'FAILED_PRECONDITION' },
     ])
     expect(await cells.readCells(who, FILE, 9, 4)).toEqual({ ok: true, rows: [['ACB の番号', '名前'], ['r1', 'x', 5]] })
     expect((sent[0].body as { dataFilters: unknown[] }).dataFilters).toEqual([{ gridRange: { sheetId: 9, startRowIndex: 0, startColumnIndex: 0, endColumnIndex: 4 } }])
     // Google refuses a tab id the file does not hold (400「No grid with id」); a file that is not a spreadsheet is no missing tab.
-    expect(await cells.readCells(who, FILE, 9, 4)).toEqual({ ok: true, rows: null })
+    // The same refusal in Google's older words, and an answer that holds no range.
+    for (let i = 0; i < 4; i++) expect(await cells.readCells(who, FILE, 9, 4)).toEqual({ ok: true, rows: null })
     expect((await cells.readCells(who, FILE, 9, 4)).ok).toBe(false)
   })
 
