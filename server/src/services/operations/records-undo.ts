@@ -3,8 +3,8 @@
  * operation id), written back to the values before, only while none of its fields (nor the record's state) changed since (else
  * `CHANGED_SINCE`; another field changed since is no reason)
  * and the outside still holds what ACB wrote (else `CHANGED_OUTSIDE`). The core's undo: a new write, checked as one.
- * `fields`: only these fields of it (the screen's ［元に戻す］ on one field), each judged by itself; a field sharing one
- * outside property with another of the operation goes back with it or not at all (`FIELDS_TOGETHER`). Absent: all.
+ * `fields`: only these fields of it (the screen's ［元に戻す］ on one field), each judged by itself; refused
+ * (`NOT_UNDOABLE`) when the mapping changed since so that a field may no longer stand for the property it wrote. Absent: all.
  */
 import { z } from 'zod'
 import { operation } from './operation'

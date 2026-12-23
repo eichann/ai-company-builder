@@ -378,7 +378,7 @@ compute:
 | `me.person` | `{}` | `{ id, name }`。見ている本人 |
 | `approvals.status` | `{ recordId }` | `{ approvals: [{ id, operation, state, input, waitingFor: [名前], askedAt, byName?, at?, note? }], approvers: { 役割: [名前] } }`（お願いは新しい順）。本人が ACB で見られるお願いだけ。`approvers` は、宣言した役割ごとに、その記録を読める役割の人 |
 | `records.correct` | `{ recordId, operation, expectedVersion, fields }` | `{ operation: { id, state, undoable } \| null, record: { id, version } }`。その場で直す。`uses.operations` の更新の操作（`via` に `plugin`）で、渡している欄を、見た版に対して。全部の欄が自動（`field_policy_defaults: auto`、お金の欄でない）のときだけすぐ書きます |
-| `records.undo` | `{ recordId, operationId, fields? }` | 同じ形。［元に戻す］。`fields`（欄の名前、1〜50個）を渡すと、その変更のうちその欄だけを戻します（1つの欄の［元に戻す］）。外の同じ項目に一緒に書いた欄があれば、一緒に渡さないと断られます（`FIELDS_TOGETHER`）。渡さなければ変更をまるごと戻します。`records.correct` の変更と、AI がひとりでに変えた自動の欄（だれも承認していないもの。知らせ「AI が変えました」）を前の値に戻します。戻せないのは、その欄がそのあとに変わったとき（ほかの欄が変わっただけなら戻せます）と、記録の状態が変わったときです。戻すのは、画面を押した人です |
+| `records.undo` | `{ recordId, operationId, fields? }` | 同じ形。［元に戻す］。`fields`（欄の名前、1〜50個）を渡すと、その変更のうちその欄だけを戻します（1つの欄の［元に戻す］）。その変更のあとに読み替え表が変わっていれば、欄だけでは戻せません（`NOT_UNDOABLE`）。渡さなければ変更をまるごと戻します。`records.correct` の変更と、AI がひとりでに変えた自動の欄（だれも承認していないもの。知らせ「AI が変えました」）を前の値に戻します。戻せないのは、その欄がそのあとに変わったとき（ほかの欄が変わっただけなら戻せます）と、記録の状態が変わったときです。戻すのは、画面を押した人です |
 
 - `approvals.status` の `input` は `{ fields: { 欄: 頼んだ値 } }` です。`hands.bridge` を書いた画面には `null`（中身と承認した人の言葉 `note` は ACB の画面で見ます）。
 - `waitingFor` は、今それを承認できる人（役割を持ち、その場所を読める人。頼んだ本人は入りません）の名前です。

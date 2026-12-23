@@ -395,8 +395,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   /** ［元に戻す］ (plugin-operation-undo.ts with `last`): this record's change, reachable from the screen, while its fields did not move on. */
   async function undoLast(member: Member, pluginId: string, operationId: string, last: { recordId: string; call: { from: string; by: string }; handed: (field: string) => boolean; fields?: readonly string[] }): Promise<Outcome<unknown>> {
     const op = operations.get(operationId)
-    // Only the chosen fields of it, each a field it wrote (else the one refusal); absent = all. No outside property is
-    // shared here, so FIELDS_TOGETHER never comes (the server's own test guards it).
+    // Only the chosen fields of it, each a field it wrote (else the one refusal); absent = all. No mapping here, so the
+    // server's refusal after a mapping change never comes (its own test guards it).
     const names = op ? (last.fields ? [...new Set(last.fields)] : Object.keys(op.previous)) : []
     if (op && (names.length === 0 || names.some(n => !(n in op.previous)))) return refuse('not-found', 'その操作はありません', 'OPERATION_RECORD_NOT_FOUND')
     const use = op ? own(manifest.uses?.operations, op.operation) : undefined

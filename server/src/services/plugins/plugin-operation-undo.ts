@@ -8,7 +8,7 @@
 import { FULL_ACCESS_ROLES } from '../../../shared/core/permissions'
 import { reaches, type Call } from '../../../shared/core/record-types'
 import { mayHaveLeft, sendOutcomeOf } from '../../../shared/core/send-outcome'
-import { externalToAcb, notAuto, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
+import { acbToExternal, externalToAcb, notAuto, type AcbValue, type PluginOperation } from '../../../shared/core/plugins'
 import type { PluginOperationRow } from '../../ports/plugins'
 import type { LedgerVia } from '../../../shared/core/record-ledger'
 import type { Member } from '../access'
@@ -35,8 +35,9 @@ export interface LastChangeOnly {
 }
 /** One of the operation's fields, or the record's state, changed after it (in ACB or outside, brought in): not undone over from a screen. */
 export const CHANGED_SINCE = { error: 'このあとに変わったため、元に戻せません。今の値を見て直してください', code: 'CHANGED_SINCE' } as const
-/** A chosen field was written into one outside property together with another field of the operation: both go back, or neither. */
-export const FIELDS_TOGETHER = { error: 'ほかの欄と一緒に書き込んだ欄なので、この欄だけは戻せません。一緒に戻してください', code: 'FIELDS_TOGETHER' } as const
+
+const sameRaw = (a: Record<string, string>, b: Record<string, string>) =>
+  Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => k in b && a[k] === b[k])
 
 export function createOperationUndo(
   deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer'> & {
@@ -66,17 +67,19 @@ export function createOperationUndo(
   }
   /**
    * The outside properties an undo of `names` writes back: every property the operation wrote when it is all of its
-   * fields; else each chosen field's property by the mapping now, which must be one the operation wrote (else null), and
-   * none shared with a field of the operation left out ('together').
+   * fields; else each chosen field's property — only while the mapping now writes the operation's values into exactly
+   * the properties it wrote (else null): a mapping changed since could pair a field with another's property. Two fields
+   * of one operation never share a property then (the mapping writes each property from one field), so a field alone
+   * never takes another's value back with it.
    */
-  function propsOf(plugin: ActivePlugin, op: PluginOperationRow, names: readonly string[], opFields: readonly string[]): string[] | 'together' | null {
+  function propsOf(plugin: ActivePlugin, op: PluginOperationRow, names: readonly string[], opFields: readonly string[]): string[] | null {
     const wrote = Object.keys(JSON.parse(op.written) as Record<string, string>)
     if (names.length === opFields.length) return wrote
+    const again = acbToExternal({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, JSON.parse(op.fields) as Record<string, AcbValue>)
+    if (!again.ok || !sameRaw(again.properties, JSON.parse(op.written) as Record<string, string>)) return null
     const mapped = plugin.mapping.objects[op.object]?.fields ?? {}
     const chosen = names.map(n => mapped[n]?.from)
-    if (chosen.some(p => p === undefined || !wrote.includes(p))) return null
-    const others = opFields.filter(f => !names.includes(f)).map(f => mapped[f]?.from)
-    return chosen.some(p => others.includes(p)) ? 'together' : chosen as string[]
+    return chosen.every((p): p is string => p !== undefined && wrote.includes(p)) ? chosen : null
   }
   /** The member-facing sentences naming the outside system the plugin reaches (outside-words.ts). */
   const words = (companyId: string, pluginId: string) => plugins.outsideWordsFor(companyId, pluginId)
@@ -141,11 +144,9 @@ export function createOperationUndo(
     const row = readable(member, recordId)!
     const place = placeOf(row)
     if (!mayRun(member, human, declared.who, recordId, place, plugin.pluginId)) return refuse('forbidden', 'この操作をする権限がありません', { code: 'NOT_ALLOWED' })
-    // The outside properties written back: those of the chosen fields (all of them for the whole operation). A property
-    // shared with a field left out would take that field back too: refused (FIELDS_TOGETHER).
+    // The outside properties written back: those of the chosen fields (all of them for the whole operation).
     const props = propsOf(plugin, op, names, opFields)
-    if (props === 'together') return conflict(FIELDS_TOGETHER.error, FIELDS_TOGETHER.code)
-    if (props === null) return conflict('この欄は書き戻せません', 'NOT_UNDOABLE')
+    if (props === null) return conflict('読み替え表が変わったため、この欄だけは戻せません。今の値を見て直してください', 'NOT_UNDOABLE')
     const only = (raw: Record<string, string>) => Object.fromEntries(Object.entries(raw).filter(([k]) => props.includes(k)))
     // Writing back the previous values is a move too: to or from a closing stage it is not automatic.
     const writeValues = () => ({ raw: only(JSON.parse(op.previous) as Record<string, string>), current: checks.valuesOf(member.companyId, recordId).fields })

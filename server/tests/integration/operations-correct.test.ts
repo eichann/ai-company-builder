@@ -373,18 +373,18 @@ describe('records.undo with `fields`: ［元に戻す］ on one field of a chang
     expect(await bridge(member, 'records.undo', { recordId: id, operationId: made.value.value.operation.id, fields: ['confidence'] })).toEqual(REFUSED)
     expect(writes()).toBe(before)
   })
+})
 
-  it('a field written into one outside property with another field of the change goes back with it, or not at all', async () => {
+describe('records.undo with `fields` after the mapping changed', () => {
+  it('a field the mapping now writes elsewhere than the change did is not taken back alone (it could take another field\'s value)', async () => {
     const id = recordOf('1000000002')
-    const both = await correct(member, id, { confidence: 'c', next_step: '一緒に書いた' })
+    const both = await correct(member, id, { confidence: 'a', next_step: '読み替えの前' })
     expect(both.ok, JSON.stringify(both)).toBe(true)
-    const opId = both.value.value.operation.id
-    // The mapping now reads next_step from the property confidence was written into.
-    const shared = MAPPING.replace('next_step:  { from: hs_next_step, write: true }', 'next_step:  { from: juchu_kakudo, write: false }')
-    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: shared, acknowledgeAuto: ['confidence', 'next_step', 'log_meeting'] })).ok).toBe(true)
+    const swapped = MAPPING.replace('next_step:  { from: hs_next_step, write: true }', 'next_step:  { from: description, write: true }')
+    expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: swapped, acknowledgeAuto: ['confidence', 'next_step', 'log_meeting'] })).ok).toBe(true)
     const before = writes()
     try {
-      expect(await bridge(member, 'records.undo', { recordId: id, operationId: opId, fields: ['confidence'] })).toMatchObject({ ok: false, body: { code: 'FIELDS_TOGETHER' } })
+      expect(await bridge(member, 'records.undo', { recordId: id, operationId: both.value.value.operation.id, fields: ['confidence'] })).toMatchObject({ ok: false, body: { code: 'NOT_UNDOABLE' } })
     } finally {
       expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ['confidence', 'next_step', 'log_meeting'] })).ok).toBe(true)
     }
