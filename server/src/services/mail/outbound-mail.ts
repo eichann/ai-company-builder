@@ -1407,8 +1407,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
 
   /**
    * The member's own mail of a meeting, found again when it is asked for once the meeting belongs to a まとまり: tied to that
-   * まとまり, so its screen shows the mail instead of saying there is none. `bundle` is one the member reads now
-   * (`contextOf`), and the mail is theirs. Nobody sees the mail who did not before: its place stays, and it is not tied
+   * まとまり, so its screen shows the mail instead of saying there is none. Only the まとまり the meeting itself is linked to
+   * (a person's choice), never another one the AI names. `bundle` is one the member reads now (`contextOf`), and the mail is theirs. Nobody sees the mail who did not before: its place stays, and it is not tied
    * when its place is wider than the まとまり's (a new mail about it would be placed there) nor to a second まとまり. A
    * send under way or not known is left alone (its result is written on the record version it started from).
    * Returns the row as it is afterwards; a tie that cannot be written leaves the mail as it was.
@@ -1416,6 +1416,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   function linkReused(member: Member, actor: ActorInput, mail: OutboundMailRow, bundle: RecordRow | null): OutboundMailRow {
     if (!bundle || mail.bundleId !== null || mail.authorId !== member.userId) return mail
     const handle = companyData.forCompany(member.companyId)
+    if (!mail.meetingId || !handle.records.linksFrom([mail.meetingId]).some(l => l.name === 'bundle' && l.targetId === bundle.id)) return mail
     const own = ownDraft(member, mail.messageId)
     const row = handle.records.byIds([mail.messageId]).find(r => r.removedAt === null)
     if (!own || !row || !(own.state === 'sent' || (own.state === 'draft' && acceptedSend(member.companyId, mail.messageId) === null))) return mail

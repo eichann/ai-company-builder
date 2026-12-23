@@ -1360,6 +1360,25 @@ describe('one send per source: what was already sent is shown, a reason lets it 
       expect(went.body.data?.outcome, went.text).toBe('sent')
     })
 
+    it('a まとまり the AI names that is not the meeting\'s own: the draft comes back, tied to nothing', async () => {
+      const m = meeting('別の案件を名指しされた商談')
+      const { draft } = await drafted(satoToken, { meetingId: m })
+      const naming = async () => {
+        const refs = (await ai(satoToken, 'POST', '/outbound-recipients', { meetingId: m, bundleId })).body.data.recipients as Json[]
+        const r = await ai(satoToken, 'POST', '/outbound', { meetingId: m, bundleId, toRefs: [pick(refs, 'member', EMAILS['m-owner']).ref], subject: draft.subject, body: '別の本文' })
+        expect([r.status, r.body.data?.draft.id, r.body.data?.draft.bundleId], r.text).toEqual([200, draft.id, null])
+      }
+      // The meeting belongs to none; then to another one.
+      await naming()
+      const other = services.recordEngine.create({ companyId: CO, userId: 'm-sato', role: 'member' }, { kind: 'human' }, { type: 'project', title: '会議の本当のまとまり', personal: true })
+      expect(other.ok, JSON.stringify(other)).toBe(true)
+      const otherId = (db.prepare("SELECT id FROM records WHERE company_id = ? AND type = 'project' ORDER BY created_at DESC LIMIT 1").get(CO) as Json).id as string
+      const moved = writer.transition(CO, { recordId: m, action: 'link_bundle', expectedVersion: stateOf(m).version, to: null, links: { bundle: [otherId] }, actor: { id: 'm-sato', kind: 'human', source: null } })
+      expect(moved.ok, JSON.stringify(moved)).toBe(true)
+      await naming()
+      expect(listed('m-sato')).not.toContain(draft.id)
+    })
+
     it('one already sent is listed as sent; one whose send is under way is left alone', async () => {
       const m = meeting('先に送った商談')
       const { draft } = await drafted(satoToken, { meetingId: m })
