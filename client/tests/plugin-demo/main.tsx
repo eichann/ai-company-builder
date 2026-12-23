@@ -829,6 +829,8 @@ function OutsideLook({ recordId }: { recordId: string }) {
   const [, tick] = useState(0)
   const [open, setOpen] = useState(true)
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), 400); return () => clearInterval(t) }, [])
+  // The app gives the window its own strip on the right while it is shown, so it never covers the screen (12/23 trial).
+  useEffect(() => { document.documentElement.dataset.outside = 'shown'; return () => { delete document.documentElement.dataset.outside } }, [])
   const imported = data.sample.records.find(r => r.id === recordId)
   const look = imported && data.outside.find(l => l.type === imported.type)
   if (!imported || !look) return null
