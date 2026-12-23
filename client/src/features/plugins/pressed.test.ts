@@ -12,17 +12,17 @@ const frame = (seen: boolean, connected = true): SeenFrame & { asked: CheckVisib
 const pressed = { isActive: true }
 const notPressed = { isActive: false }
 
-test('a press on a screen that is seen lets it through', () => {
+void test('a press on a screen that is seen lets it through', () => {
   assert.equal(pressedAndSeen(frame(true), pressed), true)
 })
 
-test('no press (the screen\'s load, a timer, a press that lapsed) is refused, however seen the screen is', () => {
+void test('no press (the screen\'s load, a timer, a press that lapsed) is refused, however seen the screen is', () => {
   assert.equal(pressedAndSeen(frame(true), notPressed), false)
   // An engine without the press state counts as no press, never as one.
   assert.equal(pressedAndSeen(frame(true), undefined), false)
 })
 
-test('a hidden screen is refused even right after a press; hidden counts visibility and opacity too', () => {
+void test('a hidden screen is refused even right after a press; hidden counts visibility and opacity too', () => {
   const hidden = frame(false)
   assert.equal(pressedAndSeen(hidden, pressed), false)
   assert.deepEqual(hidden.asked, [{ visibilityProperty: true, opacityProperty: true }])
