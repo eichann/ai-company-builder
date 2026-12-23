@@ -1066,7 +1066,9 @@ export async function startChatServer(config: ChatServerConfig) {
     } else if (!connection.ownsConversation) {
       const prunedMessages = pruneMessages({
         messages: modelMessages,
-        reasoning: 'none',
+        // Earlier turns' thinking is not sent again: it is signed for the exact conversation before it, which the pruning
+        // and the window below change, and current models refuse it then (400). This turn's own steps keep theirs (streamText).
+        reasoning: 'all',
         toolCalls: 'before-last-5-messages',
         emptyMessages: 'remove',
       })
