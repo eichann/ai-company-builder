@@ -1799,6 +1799,16 @@ describe('a Skill whose write the person sends from ACB (confirm: person, browse
     expect(value(frames.get(alice, run.runId)).frames[0]).toMatchObject({ show: { price: '単価', note: '備考' }, button: '注文する', money: ['price'] })
   })
 
+  it('a receipt (the number the site answers) is kept with the run\'s own frames and handed to the app; an older row has none', async () => {
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], bind: { title: 名前 }, confirm: person, receipt: { label: 受付番号, number: "R-{n}" } }\n  - { method: POST, path: "/api/orders/{n}/note", max: 1 }\n`)
+    await approveSkill('per_run')
+    const run = value(await frames.start(alice, { skill: SKILL, press: 1 }, PC))
+    expect(run.frames.map(f => f.receipt ?? null)).toEqual([{ label: '受付番号', number: 'R-{n}' }, null])
+    // Changed afterwards: the run keeps the shape it started with.
+    put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title], bind: { title: 名前 }, confirm: person, receipt: { label: 番号, number: "{x}" } }\n`)
+    expect(value(frames.get(alice, run.runId)).frames[0].receipt).toEqual({ label: '受付番号', number: 'R-{n}' })
+  })
+
   it('a field the card cannot explain is refused on a confirm: person target (the server applies the app\'s rule), never asked', async () => {
     put(`domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders/register, max: 1, body: [title, note], bind: { title: 名前 }, show: { note: 備考 }, confirm: person }\n`)
     await approveSkill('per_run')
