@@ -19,6 +19,7 @@ import { NUDGE_PROPOSAL_CARD, type NudgeProposalCardRef } from '../../../shared/
 import { HAND_PROPOSAL_CARD, type HandProposalCardRef } from '../../../shared/hand-proposals'
 import { PARAGRAPH_PROPOSAL_CARD, type ParagraphProposalCardRef } from '../../../shared/paragraph-proposals'
 import { WORK_PROPOSAL_CARD, type WorkProposalCardRef } from '../../../shared/work-proposals'
+import { COMPANY_SKILL_CARD, type CompanySkillCardRef } from '../../../shared/browser-show/company-skill-card'
 import { PluginOperationCard } from './components/PluginOperationCard'
 import { ShareProposalCard } from './components/ShareProposalCard'
 import { RelayCard } from './components/RelayCard'
@@ -56,6 +57,7 @@ const HandProposalCard = lazyCard<HandProposalCardRef>(() => import('./component
 const ParagraphProposalCard = lazyCard<ParagraphProposalCardRef>(() => import('./components/ParagraphProposalCard').then(m => m.ParagraphProposalCard))
 const WorkProposalCard = lazyCard<WorkProposalCardRef>(() => import('./components/WorkProposalCard').then(m => m.WorkProposalCard))
 const SettleProposalCard = lazyCard<SettleProposalCardRef>(() => import('./components/SettleProposalCard').then(m => m.SettleProposalCard))
+const CompanySkillCard = lazyCard<CompanySkillCardRef>(() => import('../browser-show/CompanySkillCard').then(m => m.CompanySkillCard))
 const MinutesBundleChoiceCard = lazyCard<MinutesBundleChoiceCardRef>(() => import('./components/MinutesBundleChoiceCard').then(m => m.MinutesBundleChoiceCard))
 
 function view<Card extends AppCard>(kind: AppCardKind<Card>, View: ComponentType<{ card: Card }>, Mirrored?: ComponentType<{ card: Card }>): AppCardView {
@@ -84,6 +86,7 @@ export const APP_CARD_VIEWS: readonly AppCardView[] = [
   view(HAND_PROPOSAL_CARD, HandProposalCard),
   view(WORK_PROPOSAL_CARD, WorkProposalCard),
   view(PARAGRAPH_PROPOSAL_CARD, ParagraphProposalCard),
+  view(COMPANY_SKILL_CARD, CompanySkillCard),
 ]
 
 const byPartType: ReadonlyMap<string, AppCardView> = new Map(APP_CARD_VIEWS.map(v => [v.kind.partType, v]))
