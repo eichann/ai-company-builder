@@ -775,6 +775,11 @@ export const WORK_WRITE_WORDS: Readonly<Record<BrowserRunWriteOutcome, string>> 
  */
 export const WORK_WRITE_SENDING = 'sending' as const
 export const WORK_WRITE_SENDING_WORDS = '送っている途中です（サイトの答えを待っています）'
+/**
+ * Typing that held a file's label (「ファイル1（.pdf・…）」) or 「限られたフォルダ」 was not done (fixed words): those are what the
+ * operator is told instead of a name, never a value for the site. What it types comes from the person's values as given.
+ */
+export const WORK_LABEL_NOT_TYPED = '入力しませんでした：ファイルの呼び名（ファイル1（…）など）や「限られたフォルダ」はサイトに入力できません。入力するのは values の値か、ページに合わせた文字だけです。ファイルの名前を入力しないと進めないときは、stop で理由を書いてください。'
 /** An action the app did not do because a held write was being sent (it could have made a second write). */
 export const WORK_NOT_PRESSED_WHILE_SENDING = '送っている途中なので押していません'
 export type WorkWriteState = BrowserRunWriteOutcome | typeof WORK_WRITE_SENDING
@@ -881,8 +886,8 @@ export function workMaterial(input: {
       ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
       ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
     },
-    history: input.history.map((h, i) => (h.why === 'sending'
-      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: WORK_NOT_PRESSED_WHILE_SENDING }
+    history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'label'
+      ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'label' ? WORK_LABEL_NOT_TYPED : WORK_NOT_PRESSED_WHILE_SENDING }
       : { number: i + 1, ...h })),
     writes: input.writes.map((w, i) => ({
       number: i + 1, frame: w.frame, afterAction: w.afterAction,

@@ -92,7 +92,7 @@ export const browserWorkSchema = z.object({
   values: z.array(z.object({ label: z.string(), value: z.string() })).optional().describe('ユーザー本人が言った値（名前・日付・番号など）。16個まで、label 40字・value 200字まで。The values the user gave.'),
   items: z.array(z.string()).optional().describe('読み取ってほしいものの見出し（10個まで、各40字まで）。読めなかったものは見出しで返る。'),
   decision: z.string().optional().describe('ふつうは入れない（同じ相談でユーザーが［そのまま進める］を押したカードは、アプリが見つけて続きにする）。カードの番号（bo_… / bf_…）が分かっているときだけ入れてよい。The stopped card the user answered; usually left out: the app finds the card pressed in this consultation.'),
-  files: z.array(z.string()).optional().describe('サイトに添付して送るファイル（会社のフォルダからのパス。8個まで）。ユーザーが送ると言ったファイルだけ。係の AI がサイトの添付の欄に入れ、送る前にユーザーがカードでファイルを確かめて押す。The company-folder files the user said to send with the write (paths from the company folder, 8 at most); the user checks each on the card before it is sent.'),
+  files: z.array(z.string()).optional().describe('サイトに添付して送るファイル（会社のフォルダからのパス。8個まで）。ユーザーが送ると言ったファイルだけ。係の AI がサイトの添付の欄に入れ、送る前にユーザーがカードでファイルを確かめて押す。係の AI にはファイルの名前と場所を伝えないので、ファイルの名前をサイトの欄に入力させたいときは、その文字を values に入れる。The company-folder files the user said to send with the write (paths from the company folder, 8 at most); the user checks each on the card before it is sent. The operator is not told their names: text to type into the site that holds a file name goes in values.'),
   trial: z.boolean().optional().describe('事前テストのときだけ true（skill が必要）。本物のサイトで送る直前まで通して止め、サイトには何も送らない。Skill を作った・直したあと、本番の前に確かめたいとき。A dry run up to the first write, nothing sent; only with a skill.'),
 })
 

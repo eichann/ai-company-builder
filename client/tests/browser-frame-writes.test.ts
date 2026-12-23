@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
+  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_LABEL_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, workBusinessOf,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
@@ -564,6 +564,8 @@ interface WorkWorld {
   /** The files the request names (the page then shows a file field, ref 5), and main's run files for them. */
   files?: string[]
   attachments?: (companyId: string, companyRoot: string) => RunAttachments
+  /** What the window was told to type, in order. */
+  typed: string[]
   /** The window's attach answers this (after telling the run, as when the page moved its fields meanwhile). */
   attachFails?: 'moved' | 'failed'
 }
@@ -572,7 +574,7 @@ const SCREEN_MARKER = 'ACB-SCREEN-4b9d'
 
 function workWorld(over: Partial<WorkWorld> = {}) {
   const w: WorkWorld = {
-    calls: [], answers: [], site: { requests: [], answer: ok201 }, reads: {}, images: [], materials: [], continues: 0, promises: [], checks: [], toolsets: [],
+    calls: [], typed: [], answers: [], site: { requests: [], answer: ok201 }, reads: {}, images: [], materials: [], continues: 0, promises: [], checks: [], toolsets: [],
     frameStart: body => ({ kind: 'ok', value: started({ needsApproval: true, adhoc: 'plan' in (body as object) }) }),
     runStart: () => ({ kind: 'ok', value: { runId: `bo_${'a'.repeat(32)}`, leaseMs: 120_000 } }),
     runFinish: async () => ({ kind: 'ok', value: {} }),
@@ -603,6 +605,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     async aim() { return { ok: true, role: 'textbox', logLabel: '名前' } },
     async act(action) {
       w.calls.push(`act ${action.do}`)
+      if (action.do === 'type') w.typed.push(action.text)
       // A press on the name field writes nothing and reaches the field.
       if (action.do === 'click' && 'ref' in action && action.ref === 3) return { outcome: 'ok', pressed: { role: 'textbox', name: '名前' } }
       // 保存 makes the page's write (to the frame), 自動保存 one outside it.
@@ -2449,7 +2452,7 @@ test('the work offers its files by number; an attach puts only the stand-in into
   assert.equal(finish.includes('attach'), false)
 })
 
-test('the operator never learns a file\'s name or folder, not even from the request the consultation AI wrote: only its number, type and size (independent review)', async () => {
+test('the operator never learns a file\'s name or folder from the request, the person\'s limits or the headings to read: only its number, type and size (independent review)', async () => {
   const files = runFiles()
   const { w, tool } = workWorld({
     files: ['営業/春の提案書.pdf'], attachments: files.make,
@@ -2458,7 +2461,7 @@ test('the operator never learns a file\'s name or folder, not even from the requ
   })
   await tool.execute({
     site: HOST, task: '営業/春の提案書.pdf を添付して、春の提案書.pdf として送る', said: ['春の提案書.pdf 以外は添付しない'], skill: 'coupons', files: ['営業/春の提案書.pdf'],
-    values: [{ label: '件名', value: '営業/春の提案書.pdf の件' }], items: ['春の提案書.pdf の受付番号'],
+    items: ['春の提案書.pdf の受付番号'],
   })
   assert.ok(w.materials.length > 0)
   const told = JSON.stringify(w.materials)
@@ -2467,15 +2470,37 @@ test('the operator never learns a file\'s name or folder, not even from the requ
   assert.match(told, /ファイル1（\.pdf・1 バイト） を添付して、ファイル1（\.pdf・1 バイト） として送る/)
 })
 
-test('a value that is exactly a file\'s name stays as said: it is to be typed into the page, which then learns that name anyway', async () => {
+test('what reaches the site is always what the person asked: their values go to the operator as said (a name in them too), and a file\'s label is never typed (owner 12-23)', async () => {
   const files = runFiles()
+  const label = 'ファイル1（.pdf・1 バイト）'
   const { w, tool } = workWorld({
-    files: ['営業/春の提案書.pdf'], attachments: files.make,
-    answers: [DONE_PLAIN],
+    files: ['営業/請求書_12月.pdf'], attachments: files.make,
+    answers: [
+      JSON.stringify({ do: 'type', ref: 3, text: `${label} をお送りします` }),
+      JSON.stringify({ do: 'type', ref: 3, text: '請求書_12月.pdf をお送りします' }),
+      DONE_PLAIN,
+    ],
     frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
   })
-  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/春の提案書.pdf'], values: [{ label: 'ファイル名', value: '春の提案書.pdf' }] })
-  assert.match(JSON.stringify(w.materials[0]), /"value":"春の提案書\.pdf"/)
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書_12月.pdf'], values: [{ label: '本文', value: '請求書_12月.pdf をお送りします' }] })
+  // The person's value as said, in what the operator reads.
+  assert.match(JSON.stringify(w.materials[0]), /"value":"請求書_12月\.pdf をお送りします"/)
+  // The label was not typed (told in fixed words); the person's value was.
+  assert.deepEqual(w.typed, ['請求書_12月.pdf をお送りします'])
+  const second = w.materials[1] as { history: Array<{ do: string; outcome: string; result?: string }> }
+  assert.deepEqual(second.history.map(h => [h.do, h.outcome, h.result]), [['type', 'refused', WORK_LABEL_NOT_TYPED]])
+})
+
+test('a person\'s value that itself holds the words a label is made of is typed as said', async () => {
+  const files = runFiles()
+  const value = '限られたフォルダの件はファイル1（.pdf・1 バイト）で'
+  const { w, tool } = workWorld({
+    files: ['営業/請求書_12月.pdf'], attachments: files.make,
+    answers: [JSON.stringify({ do: 'type', ref: 3, text: value }), DONE_PLAIN],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/請求書_12月.pdf'], values: [{ label: '本文', value }] })
+  assert.deepEqual(w.typed, [value])
 })
 
 test('a file the window did not keep in its field is let go again, so no write is asked for it (independent review)', async () => {

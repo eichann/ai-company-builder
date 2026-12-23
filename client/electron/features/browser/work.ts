@@ -44,7 +44,7 @@ import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, ty
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { PreparedAttach, RunAttachments } from './attach-files'
-import { attachOperatorLabel, withFileLabels } from '../../../shared/browser-attach'
+import { attachOperatorLabel, HIDDEN_FOLDER_WORD, withFileLabels } from '../../../shared/browser-attach'
 import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
 import type { PressCardItem } from '../../../shared/browser-frame-writes'
@@ -409,6 +409,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     writes: () => WorkWriteSeen[]
     locked: () => boolean
     /** The work's files by number (`attachOperatorLabel`: never a name) and how one goes into a file field; absent: none. */
+    /** Whether typing `text` would put a file's label (or 「限られたフォルダ」) into the site: never done. */
+    typesLabel?: (text: string) => boolean
     attach?: { labels: readonly string[]; put(ref: number, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }> }
     /** How many held writes are being sent now (0 in the preview). */
     sending?: () => number
@@ -523,6 +525,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         continue
       }
       const action: BrowserBrowseAction = answer
+      // A file's label is never typed into the site (the person asked for their values, not the app's words for a file).
+      if (action.do === 'type' && o.typesLabel?.(action.text)) {
+        history.push({ do: 'type', ...('ref' in action ? { ref: action.ref } : {}), outcome: 'refused', why: 'label' })
+        continue
+      }
       const mayWrite = action.do !== 'wait' && action.do !== 'go'
       // After the held writes: while one is being sent, nothing that could make another write is done (a press queued
       // behind it would be sent as a second write: seen on a real window); a press after one that has made no write yet
@@ -736,11 +743,18 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         }
       }
       // What the operator is told never names a file the person sends, only its label (independent review of #1617).
-      // Everything the consultation AI wrote for it: the request, the person's limits, values and the headings to read. A
-      // value that is exactly a file's name stays: it is said to be typed into the page, which then learns that name anyway.
+      // What the consultation AI wrote for it: the request, the person's limits and the headings to read. Never the person's
+      // values: they are what reaches the site, exactly as asked (the person sees them on the card and presses that write);
+      // and the operator never types a label (`typesLabel`), so a label is never a value either.
       const labelled = prepared.map((p, i) => ({ path: input.files?.[i] ?? '', name: p.file.name, label: attachOperatorLabel(i + 1, p.file), privateFolders: p.privateFolders }))
       const hide = (t: string) => (labelled.length > 0 ? withFileLabels(t, labelled) : t)
-      const isName = (t: string) => labelled.some(l => l.name.normalize('NFC') === t.normalize('NFC').trim())
+      const typesLabel = labelled.length === 0 ? undefined
+        : (text: string) => {
+          const t = text.normalize('NFC')
+          // The person's own value as said is always theirs to type (it may hold those words itself).
+          if ((input.values ?? []).some(v => v.value.normalize('NFC').trim() === t.trim())) return false
+          return labelled.some(l => t.includes(l.label)) || (labelled.some(l => (l.privateFolders?.length ?? 0) > 0) && t.includes(HIDDEN_FOLDER_WORD))
+        }
       const operatorTask = hide(input.task)
       const operatorItems = (input.items ?? []).map(hide)
       // This member's own leftover ends on this company (a lost `end` / `finish`) go first, so the lock they hold is let go.
@@ -836,7 +850,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (earlier) return stoppedBefore(earlier)
       }
       if (decision) decision.used = true
-      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: (input.values ?? []).map(v => ({ ...v, label: hide(v.label), value: isName(v.value) ? v.value : hide(v.value) })), ...(decided ? { decided: [decided] } : {}) }
+      const person: WorkPerson = { said: (input.said ?? []).map(hide), values: input.values ?? [], ...(decided ? { decided: [decided] } : {}) }
       // The consultation AI's request is withheld only when the Skill's steps are what the operator works from: a Skill with
       // no steps here (none in it, or a company without the company folder) keeps the request, as before (Codex review).
       const skillRun = steps !== null
@@ -852,7 +866,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewFinished = { ok: false }
         const previewRan: { runId: string | null } = { runId: null }
         const previewed = await runOperator({
-          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps,
+          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
         })
@@ -1117,6 +1131,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
+        ...(typesLabel ? { typesLabel } : {}),
         // Read once the entered page has settled (a page still loading reads as none, and none sends nothing in this run).
         ...(marker ? { onEntered: async () => { await win.settled?.(cut.signal).catch(() => {}); if (account.first === undefined) account.first = await readAccount() } } : {}),
       })
@@ -1279,6 +1294,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     writer: FrameWriter | null
     /** The work's files (operate's `attach`); absent: none. */
     attach?: Parameters<typeof operate>[0]['attach']
+    typesLabel?: Parameters<typeof operate>[0]['typesLabel']
     log?: BrowserRunLogStep[]
     actions?: { n: number }
     trail: OperatorTrailRecorder
@@ -1342,7 +1358,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         phase: o.phase, companyId: o.companyId, browseRunId, host: o.host, win: o.win, operator: o.operator, toolset: o.toolset, cli: o.cli, parentEnv: deps.parentEnv(),
         task: o.task, person: o.person, skill: o.skill, plan: o.plan, items: o.items, steps: o.steps, adhoc: o.adhoc,
         frames: () => (typeof o.frames === 'function' ? o.frames() : o.frames),
-        writes: () => writer?.seen() ?? [], locked: () => writer?.locked() ?? false, ...(o.actions ? { actions: o.actions } : {}), ...(o.attach ? { attach: o.attach } : {}),
+        writes: () => writer?.seen() ?? [], locked: () => writer?.locked() ?? false, ...(o.actions ? { actions: o.actions } : {}), ...(o.attach ? { attach: o.attach } : {}), ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}),
         ...(writer ? {
           sending: () => writer.sending(), heldCount: () => writer.heldCount(),
           writeCameLate: (since: number, at: number) => writeCameLate(writer, since, at, o.cut.signal),
