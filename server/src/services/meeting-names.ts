@@ -54,17 +54,18 @@ export function namesBundle(meetingTitle: string, bundleTitle: string): boolean 
 const COMPANY_FORM_RE = /^(?:株式会社|有限会社|合同会社|株|有)|(?:株式会社|有限会社|合同会社|株|有)$/g
 
 /**
- * Which of these companies the meeting's title says — as written, or without 「株式会社」 when what is left is telling
- * enough. Of names inside one another (「NTT」 and 「NTT データ」, the title saying the longer), the longer alone.
+ * Which of these companies a meeting's title says — as written, or without 「株式会社」 when what is left is telling
+ * enough. Of names inside one another (「NTT」 and 「NTT データ」, the title saying the longer), the longer alone. The names
+ * are read once, for however many titles.
  */
-export function companiesNamed(meetingTitle: string, companies: Iterable<string>): ReadonlySet<string> {
-  const m = said(meetingTitle)
-  const found = new Map<string, string>()
-  for (const company of new Set(companies)) {
+export function companiesNamed(companies: Iterable<string>): (meetingTitle: string) => ReadonlySet<string> {
+  const names = [...new Set(companies)].map(company => {
     const full = said(company).text
-    const bare = full.replace(COMPANY_FORM_RE, '')
-    if ((full.length >= 3 && saysPart(m, full)) || (bare.length >= 3 && saysPart(m, bare))) found.set(company, bare)
+    return { company, full, bare: full.replace(COMPANY_FORM_RE, '') }
+  })
+  return meetingTitle => {
+    const m = said(meetingTitle)
+    const found = names.filter(n => (n.full.length >= 2 && saysPart(m, n.full)) || (n.bare.length >= 2 && saysPart(m, n.bare)))
+    return new Set(found.filter(n => !found.some(o => o.bare !== n.bare && o.bare.includes(n.bare))).map(n => n.company))
   }
-  const bares = [...found.values()]
-  return new Set([...found].filter(([, bare]) => !bares.some(other => other !== bare && other.includes(bare))).map(([company]) => company))
 }

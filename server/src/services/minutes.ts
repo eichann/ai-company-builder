@@ -284,7 +284,7 @@ function fieldsOf(records: CompanyData['records'], id: string): { state: string 
 const WITH_COMPANY = 4
 const NAMED = 2
 const CLIENT_NAMED = 1
-/** `against`: the meeting's 相手 is known, and this まとまり is with someone else. */
+/** `against`: the meeting's 相手 is known, or its title names a company, and this まとまり is with someone else. */
 interface LikelyBundle { row: RecordRow; score: number; own: boolean; against: boolean }
 /** How many likely ones the chooser shows first. */
 const LIKELY_MAX = 5
@@ -462,15 +462,16 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       }
       return rows.map(row => ({ row, own: ownerOf(row.id) === member.userId, clients: clients.get(row.id) ?? [] }))
     }
+    /** The 相手 of these types the member reads, up to `want` (cut after the read check: records.md "No leaks"; Codex review 2026-12-14). */
+    const actorsFound = (filter: Parameters<typeof readableCandidates>[1], want: number) => readableCandidates(records, filter, c => !old.has(c.id) && reader.record(c), want).rows
     // Read once, however many meetings are asked about.
     let all: ReturnType<typeof open> | null = null
+    let companiesIn: ReturnType<typeof companiesNamed> | null = null
     return (meeting, externalDomains = []) => {
       const companies = new Set<string>()
       const domains = externalDomains.filter(d => !isFreeMailDomain(d))
       if (domains.length > 0 && counterparts.size > 0) {
-        // The first 200 the member reads (cut after the read check: records.md "No leaks"; Codex review 2026-12-14).
-        const found = readableCandidates(records, { types: [...counterparts], fields: [{ name: 'domain', values: domains }] }, c => !old.has(c.id) && reader.record(c), 200).rows
-        for (const c of found) companies.add(c.id)
+        for (const c of actorsFound({ types: [...counterparts], fields: [{ name: 'domain', values: domains }] }, 200)) companies.add(c.id)
       }
       const known = new Set(companies)
       const met = records.linksFrom([meeting.id]).find(l => l.name === 'counterpart' && l.targetId)?.targetId
@@ -484,9 +485,15 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       all ??= open(readableCandidates(records, { types: [...bundles.keys()] }, r => !old.has(r.id) && reader.record(r), 2000).rows.map(r => r.id))
       const have = new Set(all.map(b => b.row.id))
       const near = [...all, ...open([...withCompany].filter(id => !have.has(id)))]
-      const said = companiesNamed(meeting.title, near.flatMap(b => b.clients.filter(c => counterparts.has(c.type)).map(c => c.title)))
+      // Every company the member reads, not only those with a まとまり open: the title may name one that has none.
+      companiesIn ??= companiesNamed([
+        ...(actors.size > 0 ? records.byIds(actorsFound({ types: [...actors] }, 2000).map(c => c.id)) : []), ...all.flatMap(b => b.clients),
+      ].map(c => c.title))
+      const said = companiesIn(meeting.title)
+      // Whom the meeting is with: the 相手 known, else the company its title names.
+      const isWith = known.size > 0 ? (c: RecordRow) => known.has(c.id) : said.size > 0 ? (c: RecordRow) => said.has(c.title) : null
       return near.map(({ row, own, clients }) => ({
-        row, own, against: known.size > 0 && clients.length > 0 && !clients.some(c => known.has(c.id)),
+        row, own, against: isWith !== null && clients.length > 0 && !clients.some(isWith),
         score: (withCompany.has(row.id) ? WITH_COMPANY : 0) + (namesBundle(meeting.title, row.title) ? NAMED : 0)
           + (clients.some(c => counterparts.has(c.type) && said.has(c.title)) ? CLIENT_NAMED : 0),
       })).filter(x => x.score > 0).sort((a, b) => Number(a.against) - Number(b.against) || b.score - a.score || Number(b.own) - Number(a.own))
@@ -569,7 +576,7 @@ export function createMinutesService(deps: MinutesServiceDeps) {
   /**
    * 「『…』の会議ですか？」 (owner 2026-11-02): the one likeliest まとまり (`likelyBundles`), or null when none or several
    * are as likely (the member's own among them is the guess, `others` saying there are more). One the title alone names
-   * is no guess while the meeting's 相手 is known to be someone else. Never linked without the person's click.
+   * is no guess while the meeting's 相手 — known, or the company its title names — is someone else. Never linked without the person's click.
    */
   function suggestedOf(bundles: Map<string, TypeDefinition>, likely: LikelyBundle[]): MeetingBundleQuestion['suggested'] {
     const [first, second] = likely

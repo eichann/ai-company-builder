@@ -942,11 +942,23 @@ describe('「どのまとまりの会議ですか？」 (the server decides what
       expect((await asked()).suggested.id).toBe(nttDeal)
       titleIs('NTTデータ 定例')
       expect(await asked()).toMatchObject({ suggested: null, likely: [] })
+      // The title names a company: another one's 案件 whose name it also says is no guess, whether the named company has one…
+      const training = make('deal', '研修', [ntt])
+      const support = make('deal', '導入支援', [customer])
+      titleIs('サンプル 研修のご相談')
+      expect(await asked()).toMatchObject({ suggested: { id: support }, likely: [{ id: support }, { id: training }] })
+      // …or none open.
+      db.prepare("UPDATE record_state SET state = 'lost' WHERE company_id = ? AND record_id = ?").run(CO, support)
+      expect(await asked()).toMatchObject({ suggested: null, likely: [{ id: training }] })
+      expect((await textOf('mn-sato', salesId)).body.data.candidates).toEqual([])
+      // It names nobody: the 案件's own name is enough.
+      titleIs('研修のご相談')
+      expect((await asked()).suggested.id).toBe(training)
       db.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, 'counterpart', 0, ?)").run(CO, salesId, customer)
     } finally {
       db.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run(kept.title, CO, salesId)
       for (const d of [deal, other]) db.prepare("UPDATE record_state SET state = 'open' WHERE company_id = ? AND record_id = ?").run(CO, d)
-      for (const id of [nttDeal, ntt]) {
+      for (const id of [nttDeal, 'deal-mnnear200000', 'deal-mnnear400000', ntt]) {
         for (const [table, col] of [['record_links', 'source_id'], ['record_state', 'record_id'], ['records', 'id']]) db.prepare(`DELETE FROM ${table} WHERE company_id = ? AND ${col} = ?`).run(CO, id)
       }
     }
