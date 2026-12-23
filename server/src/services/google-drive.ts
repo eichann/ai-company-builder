@@ -43,7 +43,7 @@ import { AI_STOPPED_WORDS, aiStopCovers } from '../../shared/core/agent-stop'
 import { INSTRUCTION_LIKE_WORDS } from '../../shared/core/instruction-like'
 import { neutralizeOutsideText, outsideTextFlags } from '../../shared/core/outside-text'
 import type { AgentStopPolicy } from '../../shared/types/agent-stop'
-import { ATTACH_LIMITS } from '../../shared/core/attach-limits'
+import { ATTACH_LIMITS, attachFileName, attachMimeType } from '../../shared/core/attach-limits'
 import type { DriveAiStatus, DriveAttachCopy, DriveOverwriteConfirmation, DriveOverwriteDecision, DriveTrustedFolder, DriveOwnFile, DriveOwnFiles, DrivePick, DrivePickerPageConfig, DrivePickTicketStarted, DrivePickTicketState, DrivePicksResult, DrivePutAnswer, DrivePutView, DriveReadAnswer, DriveUpdatableFile } from '../../shared/types/google-drive'
 import type { Clock, IdGenerator, MonotonicWait } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
@@ -395,6 +395,60 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
   const AI_STOPPED = refuse('forbidden', AI_STOPPED_WORDS, { code: 'ACB_STOPPED' })
   const drive = (companyId: string, userId: string, req: Omit<GoogleRequest, 'api' | 'scope'>) =>
     google.request(companyId, userId, { api: 'drive', scope: GOOGLE_SCOPE.driveFile, ...req })
+
+  /** Copies being made for browser writes, per member (`attachCopy`): one at a time — each holds the file in memory. */
+  const attaching = new Map<string, number>()
+  const ATTACH_COPIES_AT_ONCE = 1
+
+  async function attachCopyOf(member: Member, fileId: string, mayAttach: () => boolean, notPicked: () => Outcome<never>, signal?: AbortSignal): Promise<Outcome<DriveAttachCopy>> {
+    const noAccess = 'このファイルを Google Drive から開けませんでした（消されたか、見られなくなった可能性があります）。'
+    const gone = () => refuse('forbidden', noAccess, { code: 'DRIVE_NO_ACCESS' })
+    const tooLarge = () => refuse('bad-request', `このファイルは大きすぎて添付できません（${ATTACH_LIMITS.fileBytes / 1024 / 1024} MB まで）。`, { code: 'DRIVE_FILE_TOO_LARGE' })
+    const metaOf = () => drive(member.companyId, member.userId, {
+      method: 'GET', path: `/drive/v3/files/${fileId}`, query: { fields: 'id,name,mimeType,trashed,modifiedTime,size', supportsAllDrives: 'true' }, operation: 'drive.files.get', ...(signal ? { signal } : {}),
+    })
+    const m = await metaOf()
+    if (!m.ok) return googleRefusal(m, noAccess)
+    const f = isObj(m.json) ? m.json : {}
+    if (f.trashed === true) return gone()
+    const mimeType = str(f.mimeType) ?? ''
+    const how = driveAttachHow(mimeType)
+    if (!how) return refuse('bad-request', 'この種類のファイルは添付できません（Google フォームや図形描画など）。', { code: 'DRIVE_TYPE_NOT_ATTACHABLE' })
+    if (how === 'download') {
+      // Drive gives every file it holds as bytes a size: none, or not a number, is not a file that can be sent.
+      const raw = str(f.size)
+      const size = raw !== null && /^\d{1,15}$/.test(raw) ? Number(raw) : NaN
+      if (!Number.isSafeInteger(size)) return gone()
+      if (size > ATTACH_LIMITS.fileBytes) return tooLarge()
+    }
+    const r = how === 'export-pdf'
+      ? await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}/export`, query: { mimeType: DRIVE_ATTACH_EXPORT[mimeType] }, binary: true, operation: 'drive.files.export', ...(signal ? { signal } : {}) })
+      : await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}`, query: { alt: 'media', supportsAllDrives: 'true' }, binary: true, operation: 'drive.files.download', ...(signal ? { signal } : {}) })
+    if (!r.ok) {
+      // Google's own export limit, or an answer past what the app reads: the same refusal as the size.
+      if (r.reason === 'answer-too-large' || (r.kind === 'refused' && r.googleReason === 'exportSizeLimitExceeded')) return tooLarge()
+      return googleRefusal(r, noAccess)
+    }
+    const bytes = r.bytes ?? new Uint8Array()
+    if (bytes.byteLength > ATTACH_LIMITS.fileBytes) return tooLarge()
+    // The name and time as they are after the bytes: a file changed while it was sent is not handed out as the one read.
+    const again = await metaOf()
+    if (!again.ok) return googleRefusal(again, noAccess)
+    const g = isObj(again.json) ? again.json : {}
+    if (str(g.modifiedTime) !== str(f.modifiedTime) || str(g.mimeType) !== mimeType) {
+      return refuse('conflict', 'ファイルを用意している間に Google Drive で変わりました。もう一度お試しください。', { code: 'DRIVE_FILE_CHANGED' })
+    }
+    // Asked again after Google answered: the AI stopped meanwhile, the pick taken away, the member gone — nothing of it.
+    if (aiStopped(member, 'drive-read')) return AI_STOPPED
+    if (!deps.memberOf(member.companyId, member.userId)) return gone()
+    if (!mayAttach()) return notPicked()
+    const own = str(g.name) ?? ''
+    const name = attachFileName(how === 'export-pdf' && !/\.pdf$/i.test(own) ? `${own}.pdf` : own)
+    return ok({
+      name, mimeType: how === 'export-pdf' ? 'application/pdf' : attachMimeType(mimeType), modifiedTime: str(g.modifiedTime) ?? null,
+      sha256: deps.sha256(bytes), bytesBase64: Buffer.from(bytes).toString('base64'), from: 'Google Drive',
+    })
+  }
 
   /** The company's Google is on (operator, client, switch, vault). */
   async function googleOn(companyId: string): Promise<boolean> {
@@ -1341,53 +1395,36 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
 
     /**
      * POST …/me/google/drive/attach-copy { fileId } (the member's app, session; design 「ブラウザの添付」 12-23): a copy
-     * of a file to send with a browser write the member presses for — only the member's own live file pick, or a file their
-     * own put made (never a file only linked to a record, a video's view pick, another member's): the person chose it. Read
-     * with their own `drive.file` permission; a Google document, spreadsheet or presentation exported as a PDF; any other
-     * Google type refused; at most `ATTACH_LIMITS.fileBytes`, by Drive's size before reading and by the bytes after. The
-     * AI's stop (`drive-read`) and the pick are asked again after Google answered: nothing of it once either changed.
-     * Nothing is kept or renewed, and the name and content are never logged.
+     * of a file to send with a browser write the member presses for — only the member's own live file pick (whatever it was
+     * picked for: the person's press on the send card is the gate), or a file their own put made (never a file only linked
+     * to a record, a video's view pick, another member's). Read with their own `drive.file` permission; a Google document,
+     * spreadsheet or presentation exported as a PDF; any other Google type refused; at most `ATTACH_LIMITS.fileBytes`, by
+     * Drive's size before reading and by the bytes after (Google's own export limit is the same refusal). One copy at a
+     * time per member (`DRIVE_ATTACH_BUSY`); the app's request going away stops the call to Google. After Google answered,
+     * the AI's stop (`drive-read`), the membership and the pick are asked again, and the file's name and time are read
+     * again — nothing of it once any changed. The name and type are made safe (`attachFileName`, `attachMimeType`: never a
+     * path). Nothing is kept or renewed, and the name and content are never logged.
      */
-    async attachCopy(member: Member, body: unknown): Promise<Outcome<DriveAttachCopy>> {
+    async attachCopy(member: Member, body: unknown, signal?: AbortSignal): Promise<Outcome<DriveAttachCopy>> {
       if (aiStopped(member, 'drive-read')) return AI_STOPPED
       if (!isObj(body) || !isDriveId(body.fileId)) return refuse('bad-request', 'fileId must be a Drive id')
       const fileId = body.fileId
       const h = handle(member.companyId).googleDrive
       const mayAttach = () => h.pick(member.userId, fileId, clock.now())?.kind === 'file' || !!h.putOfFile(member.userId, fileId)
-      const notPicked = () => refuse('forbidden', 'Google Drive で選んでもらったファイルだけを添付できます。添付するファイルを選んでもらってください。', { code: 'DRIVE_NOT_PICKED' })
+      const notPicked = () => refuse('forbidden', 'Google Drive で選んだファイルだけを添付できます。添付したいファイルを Google Drive から選んでから、もう一度お試しください。', { code: 'DRIVE_NOT_PICKED' })
       if (!mayAttach()) return notPicked()
-      const noAccess = 'このファイルを Google Drive から開けませんでした（消されたか、見られなくなった可能性があります）。'
-      const tooLarge = () => refuse('bad-request', 'このファイルは大きすぎて添付できません（10 MB まで）。', { code: 'DRIVE_FILE_TOO_LARGE' })
-      const m = await drive(member.companyId, member.userId, {
-        method: 'GET', path: `/drive/v3/files/${fileId}`, query: { fields: 'id,name,mimeType,trashed,modifiedTime,size', supportsAllDrives: 'true' }, operation: 'drive.files.get',
-      })
-      if (!m.ok) return googleRefusal(m, noAccess)
-      const f = isObj(m.json) ? m.json : {}
-      if (f.trashed === true) return refuse('forbidden', noAccess, { code: 'DRIVE_NO_ACCESS' })
-      const mimeType = str(f.mimeType) ?? ''
-      const how = driveAttachHow(mimeType)
-      if (!how) return refuse('bad-request', 'この種類のファイルは添付できません（Google フォームや図形描画など）。', { code: 'DRIVE_TYPE_NOT_ATTACHABLE' })
-      if (how === 'download') {
-        const size = Number(str(f.size) ?? NaN)
-        if (!Number.isSafeInteger(size) || size < 0) return refuse('forbidden', noAccess, { code: 'DRIVE_NO_ACCESS' })
-        if (size > ATTACH_LIMITS.fileBytes) return tooLarge()
+      const key = `${member.companyId}\u0000${member.userId}`
+      if ((attaching.get(key) ?? 0) >= ATTACH_COPIES_AT_ONCE) {
+        return refuse('rate-limited', 'いま別のファイルを Google Drive から用意しています。終わってから、もう一度お試しください。', { code: 'DRIVE_ATTACH_BUSY', retryAfterSeconds: 5 })
       }
-      const r = how === 'export-pdf'
-        ? await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}/export`, query: { mimeType: DRIVE_ATTACH_EXPORT[mimeType] }, binary: true, operation: 'drive.files.export' })
-        : await drive(member.companyId, member.userId, { method: 'GET', path: `/drive/v3/files/${fileId}`, query: { alt: 'media', supportsAllDrives: 'true' }, binary: true, operation: 'drive.files.download' })
-      if (!r.ok) return googleRefusal(r, noAccess)
-      const bytes = r.bytes ?? new Uint8Array()
-      if (bytes.byteLength > ATTACH_LIMITS.fileBytes) return tooLarge()
-      // Asked again after Google answered: the AI stopped meanwhile, the pick taken away, the member gone — nothing of it.
-      if (aiStopped(member, 'drive-read')) return AI_STOPPED
-      if (!deps.memberOf(member.companyId, member.userId)) return refuse('forbidden', noAccess, { code: 'DRIVE_NO_ACCESS' })
-      if (!mayAttach()) return notPicked()
-      const known = (str(f.name) ?? '').normalize('NFC').slice(0, 200)
-      const name = how === 'export-pdf' && !/\.pdf$/i.test(known) ? `${known}.pdf` : known
-      return ok({
-        name, mimeType: how === 'export-pdf' ? 'application/pdf' : mimeType, modifiedTime: str(f.modifiedTime) ?? null,
-        sha256: deps.sha256(bytes), bytesBase64: Buffer.from(bytes).toString('base64'), from: 'Google Drive',
-      })
+      attaching.set(key, (attaching.get(key) ?? 0) + 1)
+      try {
+        return await attachCopyOf(member, fileId, mayAttach, notPicked, signal)
+      } finally {
+        const n = (attaching.get(key) ?? 1) - 1
+        if (n <= 0) attaching.delete(key)
+        else attaching.set(key, n)
+      }
     },
 
     /**

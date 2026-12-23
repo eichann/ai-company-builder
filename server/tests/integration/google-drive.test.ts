@@ -329,6 +329,144 @@ describe('a copy of a picked file for a browser write (design 「ブラウザの
       expect((await keepDrivePicks(call, CO, 'm-sato', { mode: 'files', ids: [GOOGLE_SEED.handNotesPdf] })).status).toBe(200)
     }
   })
+
+  const PDF_ID = GOOGLE_SEED.handNotesPdf
+  const repick = async () => expect((await keepDrivePicks(call, CO, 'm-sato', { mode: 'files', ids: [PDF_ID] })).status).toBe(200)
+  const unpick = () => db.prepare('DELETE FROM google_drive_picks WHERE company_id = ? AND user_id = ? AND file_id = ?').run(CO, 'm-sato', PDF_ID)
+  /** A copy asked for while Google sends the file slowly, with `meanwhile` done after the call started. */
+  async function copyWhile(meanwhile: () => void) {
+    google.paceMedia(80, 8)
+    try {
+      const asked = copy('m-sato', PDF_ID)
+      setTimeout(meanwhile, 100)
+      return await asked
+    } finally { google.paceMedia(0) }
+  }
+
+  it('a file the member\'s own put made may be sent; another member\'s put, a file only linked to a record, a video view pick may not (asked of Google: never)', async () => {
+    const putRow = { id: 'drive-put-attach00001', company_id: CO, user_id: 'm-sato', request_key: 'attach-put-key-1', actor_kind: 'ai', conversation_id: 'conv-attach', run_id: null,
+      folder_id: GOOGLE_SEED.proposalsFolder, folder_name: '提案書', name: '手書きメモ.pdf', mime_type: 'application/pdf', bytes: 1, sha256: 'a'.repeat(64), state: 'done',
+      file_id: PDF_ID, revision_id: 'rev-attach', link: null, reason: null, created_at: ts(), finished_at: ts() }
+    const cols = Object.keys(putRow)
+    db.prepare("UPDATE companies SET folder_kind = 'none' WHERE id = ?").run(CO)
+    try {
+      // Linked to a record while picked; the pick then gone: the AI may still read it, a copy for a site is not made.
+      const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '添付の件', fields: { assignee: 'm-sato' } })
+      expect(made.status, made.text).toBe(201)
+      const linked = await person('m-sato', 'POST', `/records/item/${made.body.data.record.id}/file-links`, { target: { kind: 'drive', fileId: PDF_ID }, expectedVersion: 1 })
+      expect(linked.status, linked.text).toBe(200)
+      unpick()
+      const asked = google.requests.length
+      expect((await copy('m-sato', PDF_ID)).body.code).toBe('DRIVE_NOT_PICKED')
+      // A view pick of it (the player's own list): not a pick for this either.
+      db.prepare('INSERT INTO google_drive_view_picks (company_id, user_id, account_email, file_id, name, mime_type, picked_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(CO, 'm-sato', GOOGLE_SEED.member, PDF_ID, '手書きメモ.pdf', 'application/pdf', ts(), new Date(Date.now() + 86_400_000).toISOString())
+      expect((await copy('m-sato', PDF_ID)).body.code).toBe('DRIVE_NOT_PICKED')
+      expect(google.requests.length).toBe(asked)
+      // Sato's own put of it: sent. Tanaka (Sato's put, not his): refused before Google.
+      db.prepare(`INSERT INTO google_drive_puts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...Object.values(putRow))
+      const own = await copy('m-sato', PDF_ID)
+      expect(own.status, own.text).toBe(200)
+      const n = google.requests.length
+      expect((await copy('m-tanaka', PDF_ID)).body.code).toBe('DRIVE_NOT_PICKED')
+      expect(google.requests.length).toBe(n)
+    } finally {
+      db.prepare("UPDATE companies SET folder_kind = 'git' WHERE id = ?").run(CO)
+      db.prepare('DELETE FROM google_drive_puts WHERE id = ?').run(putRow.id)
+      db.prepare('DELETE FROM google_drive_view_picks WHERE company_id = ? AND file_id = ?').run(CO, PDF_ID)
+      await repick()
+    }
+  })
+
+  it('what Drive says of the file: in the trash, no size or not a number, more bytes than its size, Google\'s own export limit — nothing handed out', async () => {
+    const downloads = () => google.requests.filter(r => new URLSearchParams(r.search).get('alt') === 'media').length
+    google.trashDriveFile(PDF_ID)
+    try { expect((await copy('m-sato', PDF_ID)).body.code).toBe('DRIVE_NO_ACCESS') } finally { google.untrashDriveFile(PDF_ID) }
+    const n = downloads()
+    try {
+      for (const size of [null, 'many', '-1', '1e3']) {
+        google.misreportDriveSize(PDF_ID, size)
+        expect((await copy('m-sato', PDF_ID)).body.code, String(size)).toBe('DRIVE_NO_ACCESS')
+      }
+    } finally { google.misreportDriveSize(PDF_ID, undefined) }
+    expect(downloads()).toBe(n)
+    // Drive said 10 MB; the answer ran past it: refused by the bytes.
+    const before = google.driveFile(PDF_ID)!
+    try {
+      google.setDriveFileBytes(PDF_ID, new Uint8Array(10 * 1024 * 1024), 'application/pdf')
+      google.paceMedia(1, 1024 * 1024)
+      google.misanswerNextMedia('too-long')
+      const r = await copy('m-sato', PDF_ID)
+      expect([r.status, r.body.code]).toEqual([400, 'DRIVE_FILE_TOO_LARGE'])
+      // Drive said 100 bytes; 13 MB came, past what the app reads of an answer at all: the same refusal.
+      google.setDriveFileBytes(PDF_ID, new Uint8Array(13 * 1024 * 1024), 'application/pdf')
+      google.misreportDriveSize(PDF_ID, '100')
+      const huge = await copy('m-sato', PDF_ID)
+      expect([huge.status, huge.body.code]).toEqual([400, 'DRIVE_FILE_TOO_LARGE'])
+    } finally { google.paceMedia(0); google.misreportDriveSize(PDF_ID, undefined); google.setDriveFileBytes(PDF_ID, new Uint8Array(before.content), 'application/pdf') }
+    // A Google document Google will not export (its size): the same refusal as a large file.
+    google.faults.refuseExport(GOOGLE_SEED.pastProposalDoc, 'exportSizeLimitExceeded')
+    try {
+      expect((await copy('m-sato', GOOGLE_SEED.pastProposalDoc)).body.code).toBe('DRIVE_FILE_TOO_LARGE')
+    } finally { google.faults.reset() }
+    expect((await copy('m-sato', GOOGLE_SEED.pastProposalDoc)).status).toBe(200)
+  })
+
+  it('after Google answered: the AI stopped, the member gone, the file changed in Drive meanwhile — nothing of it', async () => {
+    const { services } = await import('../../src/composition')
+    const owner = { companyId: CO, userId: 'm-owner', role: 'owner' as const }
+    try {
+      const stopped = await copyWhile(() => { services.agentStops.stop(owner, { userId: 'm-sato', tool: 'web' }) })
+      expect(stopped.body.code).toBe('ACB_STOPPED')
+      expect(stopped.text.includes('bytesBase64')).toBe(false)
+    } finally { for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id) }
+
+    const membership = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'm-sato') as Record<string, unknown>
+    try {
+      // Gone while Google answers the last question (the name and time after the bytes): every Google call is 300 ms here —
+      // the file's details, its bytes, its details again — and the member leaves in the third.
+      google.faults.delayMs = 300
+      const asked = copy('m-sato', PDF_ID)
+      setTimeout(() => { db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'm-sato') }, 750)
+      const gone = await asked
+      expect([gone.status, gone.body.code]).toEqual([403, 'DRIVE_NO_ACCESS'])
+      expect(gone.text.includes('bytesBase64')).toBe(false)
+    } finally {
+      google.faults.delayMs = 0
+      const cols = Object.keys(membership)
+      db.prepare(`INSERT OR IGNORE INTO memberships (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...Object.values(membership))
+    }
+
+    const before = google.driveFile(PDF_ID)!
+    try {
+      const changed = await copyWhile(() => google.editDriveFile(PDF_ID, '書き換えられた中身'))
+      expect([changed.status, changed.body.code]).toEqual([409, 'DRIVE_FILE_CHANGED'])
+      expect(changed.text.includes('bytesBase64')).toBe(false)
+    } finally { google.setDriveFileBytes(PDF_ID, new Uint8Array(before.content), 'application/pdf') }
+    expect((await copy('m-sato', PDF_ID)).status).toBe(200)
+  })
+
+  it('one copy at a time per member; a name from Drive is made one plain name (no path, no hidden characters)', async () => {
+    google.paceMedia(40, 8)
+    try {
+      const first = copy('m-sato', PDF_ID)
+      await new Promise(r => setTimeout(r, 60))
+      const second = await copy('m-sato', PDF_ID)
+      expect([second.status, second.body.code]).toEqual([429, 'DRIVE_ATTACH_BUSY'])
+      expect((await first).status).toBe(200)
+    } finally { google.paceMedia(0) }
+    expect((await copy('m-sato', PDF_ID)).status).toBe(200)
+
+    const name = google.driveFile(PDF_ID)!.name
+    try {
+      for (const [given, sent] of [['../../見積\u202e書/最新.pdf', '.._.._見積_書_最新.pdf'], ['..', '添付'], [' ', '添付']] as const) {
+        google.renameDriveFile(PDF_ID, given)
+        const r = await copy('m-sato', PDF_ID)
+        expect(r.status, r.text).toBe(200)
+        expect(r.body.data.name).toBe(sent)
+      }
+    } finally { google.renameDriveFile(PDF_ID, name) }
+  })
 })
 
 describe('a picked file linked to a record (records.md "Drive and PC file links")', () => {

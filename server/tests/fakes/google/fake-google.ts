@@ -341,6 +341,12 @@ export interface FakeGoogle {
   refuseKeepForever(id: string): void
   /** Someone moves this Drive file to the trash (`files.get` answers `trashed: true`). */
   trashDriveFile(id: string): void
+  /** Takes this Drive file back out of the trash. */
+  untrashDriveFile(id: string): void
+  /** Someone renames this Drive file in Drive itself (nothing else changes). */
+  renameDriveFile(id: string, name: string): void
+  /** `files.get` answers this `size` for the file (`null`: none at all; `undefined`: its real size again). */
+  misreportDriveSize(id: string, size: string | null | undefined): void
   /** A Drive file's bytes become these (a video's content; optionally its type changes too). */
   setDriveFileBytes(id: string, bytes: Uint8Array, mimeType?: string): void
   /** Media answers (`alt=media`) are sent in pieces of `chunk` bytes, `ms` apart (0: at once). */
@@ -1180,6 +1186,8 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
 
   /** Files and folders a test put in a shared drive (`setDriveSharedDrive`): Drive answers their `driveId`. */
   const sharedDriveOf = new Map<string, string>()
+  /** Sizes a test made `files.get` misreport (`misreportDriveSize`; `null`: no size). */
+  const sizeAs = new Map<string, string | null>()
   const driveFileOut = (f: LiveDriveFile, viewer: string): Record<string, unknown> => ({
     kind: 'drive#file', id: f.id, name: f.name, mimeType: f.mimeType, trashed: f.trashed === true, parents: f.parents, modifiedTime: f.modifiedTime,
     lastModifyingUser: { kind: 'drive#user', me: f.lastBy.toLowerCase() === viewer.toLowerCase() },
@@ -1187,6 +1195,7 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
     version: String(f.version),
     webViewLink: f.mimeType === DOC_MIME ? `https://docs.google.com/document/d/${f.id}/edit` : `https://drive.google.com/file/d/${f.id}/view`, appProperties: f.appProperties,
     ...(f.mimeType.startsWith('application/vnd.google-apps.') ? {} : { headRevisionId: f.headRevisionId, size: String(f.content.byteLength) }),
+    ...(sizeAs.has(f.id) ? { size: sizeAs.get(f.id) ?? undefined } : {}),
     ...(sharedDriveOf.has(f.id) ? { driveId: sharedDriveOf.get(f.id) } : {}),
     capabilities: {
       canAddChildren: f.mimeType === 'application/vnd.google-apps.folder' && (f.writers ?? [f.owner]).some(w => w.toLowerCase() === viewer.toLowerCase()),
@@ -2126,6 +2135,20 @@ export function createFakeGoogle(options: FakeGoogleOptions = {}): FakeGoogle {
       const f = driveFiles.get(id)
       if (!f) throw new Error(`fake Google: no Drive file ${id}`)
       f.trashed = true
+    },
+    untrashDriveFile(id) {
+      const f = driveFiles.get(id)
+      if (!f) throw new Error(`fake Google: no Drive file ${id}`)
+      f.trashed = false
+    },
+    renameDriveFile(id, name) {
+      const f = driveFiles.get(id)
+      if (!f) throw new Error(`fake Google: no Drive file ${id}`)
+      f.name = name
+    },
+    misreportDriveSize(id, size) {
+      if (size === undefined) sizeAs.delete(id)
+      else sizeAs.set(id, size)
     },
     setDriveFileBytes(id, bytes, mimeType) {
       const f = driveFiles.get(id)
