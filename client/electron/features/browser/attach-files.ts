@@ -10,14 +10,48 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { normalizeRepoPath, lookalikeKey } from '../../../../shared/core/paths'
+import { normalizeRepoPath, lookalikeKey, pathKey } from '../../../../shared/core/paths'
 import { attachContentType, BROWSER_ATTACH_LIMITS, type AttachedFile } from '../../../shared/browser-attach'
 import { linkOnTheWay } from '../../file-guards'
 import { notDownloadedFolderFor } from '../../sync/not-downloaded'
 import { withVerifiedFile } from '../../verified-files'
 
 /** Why a file cannot go: each read as the operator's fixed words, never with the path. */
-export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved'
+export type AttachRefusal = 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline'
+
+/**
+ * The private folders this member reads, with how many people can read each (owners and admins included; the server's
+ * `/me/private-folders`). Null: it could not be asked (offline) — a file is then not sent, since the card could not say
+ * truly who may read it.
+ */
+export type PrivateReaders = () => Promise<ReadonlyArray<{ path: string; viewerCount: number }> | null>
+
+/** The stand-in's own name (Codex review of the Drive design, point 1): never the file's name, only its extension. */
+export function standInName(name: string): string {
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(name)?.[1]
+  return ext ? `添付.${ext.toLowerCase()}` : '添付'
+}
+
+/**
+ * Whether `file` is a stand-in this app made (the window puts nothing else into a page): a regular file, not a link,
+ * inside `root` (main's own folder for them), named as stand-ins are, at most one file's limit, holding only zeros.
+ */
+export async function isStandIn(file: string, root: string): Promise<boolean> {
+  try {
+    if ((await fs.promises.lstat(file)).isSymbolicLink()) return false
+    const realRoot = await fs.promises.realpath(root)
+    const real = await fs.promises.realpath(file)
+    const rel = path.relative(realRoot, real)
+    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return false
+    if (!/^添付(\.[a-z0-9]{1,10})?$/.test(path.basename(real))) return false
+    const st = await fs.promises.lstat(real)
+    if (!st.isFile() || st.size > BROWSER_ATTACH_LIMITS.fileBytes) return false
+    const bytes = await fs.promises.readFile(real)
+    return bytes.length === st.size && bytes.every(b => b === 0)
+  } catch {
+    return false
+  }
+}
 
 /** A file read for the run, with the stand-in the window puts into the page. */
 export interface PreparedAttach { file: AttachedFile; standIn: string }
@@ -34,7 +68,7 @@ export interface RunAttachments {
 }
 
 /** `tempRoot`: a folder of main's own (not the company folder); each run makes and removes one folder inside it. */
-export function createRunAttachments(deps: { companyRoot: string; tempRoot: string }): RunAttachments {
+export function createRunAttachments(deps: { companyRoot: string; tempRoot: string; readers: PrivateReaders }): RunAttachments {
   const fields = new Map<string, AttachedFile>()
   let prepared = 0
   let dir: string | null = null
@@ -62,15 +96,33 @@ export function createRunAttachments(deps: { companyRoot: string; tempRoot: stri
     }
   }
 
+  /** The private folders, asked once per run (the first file that needs them). */
+  let privates: ReadonlyArray<{ path: string; viewerCount: number }> | null | undefined
+  /** How many may read a file of `folder` (the deepest private folder holding it), undefined: the whole company; null: not known. */
+  async function readersOf(folder: string): Promise<number | undefined | null> {
+    privates ??= await deps.readers().catch(() => null)
+    if (privates === null) return null
+    const key = pathKey(folder)
+    let best: { path: string; viewerCount: number } | undefined
+    for (const p of privates) {
+      const k = pathKey(p.path)
+      if ((key === k || key.startsWith(`${k}/`)) && (!best || k.length > pathKey(best.path).length)) best = p
+    }
+    return best?.viewerCount
+  }
+
   async function prepareNow(companyPath: string): Promise<{ ok: true; prepared: PreparedAttach } | { ok: false; why: AttachRefusal }> {
     if (prepared >= BROWSER_ATTACH_LIMITS.perRun) return { ok: false, why: 'too-many' }
-    const file = await read(companyPath)
-    if (typeof file === 'string') return { ok: false, why: file }
+    const read1 = await read(companyPath)
+    if (typeof read1 === 'string') return { ok: false, why: read1 }
+    const readers = await readersOf(read1.folder)
+    if (readers === null) return { ok: false, why: 'offline' }
+    const file: AttachedFile = readers === undefined ? read1 : { ...read1, readers }
     prepared++
     dir ??= await fs.promises.mkdtemp(path.join(deps.tempRoot, 'attach-'))
     // One folder per stand-in, so two files of one name from different folders keep their own names.
     const own = await fs.promises.mkdtemp(path.join(dir, 'f-'))
-    const standIn = path.join(own, file.name)
+    const standIn = path.join(own, standInName(file.name))
     const handle = await fs.promises.open(standIn, 'wx', 0o600)
     try { await handle.truncate(file.bytes.length) } finally { await handle.close() }
     return { ok: true, prepared: { file, standIn } }

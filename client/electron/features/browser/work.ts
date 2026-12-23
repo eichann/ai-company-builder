@@ -43,6 +43,7 @@ import { answerProblemOf, BROWSER_STOP_WORDS, browserStopScreen, createOperatorT
 import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
+import type { PreparedAttach, RunAttachments } from './attach-files'
 import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
 import type { PressCardItem } from '../../../shared/browser-frame-writes'
@@ -100,6 +101,11 @@ export interface BrowserWorkDeps {
    * so 受け箱 and a business plugin's screen show it at once. Absent: nobody is told.
    */
   onWaiting?(companyId: string): void
+  /**
+   * The files of one run that the person sends (design 「ブラウザの添付」 12-23; attach-files.ts), read from this company
+   * folder. Absent: a request naming files is refused before anything opens.
+   */
+  attachments?(companyId: string, companyRoot: string): RunAttachments
 }
 
 export interface BrowserWorkInput {
@@ -118,6 +124,12 @@ export interface BrowserWorkInput {
    */
   decision?: string | null
   items: readonly string[]
+  /**
+   * Files of the company folder the person sends with the write (company paths; design 「ブラウザの添付」 12-23): each read
+   * once at the start (a file that cannot go refuses the request before anything opens), offered to the operator by number,
+   * and sent only within a write the person presses for on the card that shows it.
+   */
+  files?: readonly string[]
   /**
    * 事前テスト (design memo 「段14」): run the Skill like the real thing up to the first write that fits a frame, and send
    * nothing — the server judges that write as a permit would and keeps the result. Only with a Skill.
@@ -395,6 +407,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     frames: () => WorkFrame[] | null
     writes: () => WorkWriteSeen[]
     locked: () => boolean
+    /** The work's files by number (their names for the operator) and how one goes into a file field; absent: none. */
+    attach?: { names: readonly string[]; put(ref: number, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }> }
     /** How many held writes are being sent now (0 in the preview). */
     sending?: () => number
     /**
@@ -464,7 +478,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         material: workMaterial({
           phase: o.phase, request: o.task, person: o.person, skill: o.skill, items: o.items, steps: o.steps, plan: o.plan, frames: o.frames(), page,
           history: toolsetHistory(o.toolset, history),
-          writes: o.writes(), notes, round, rounds: o.budget.steps, retry,
+          writes: o.writes(), notes, round, rounds: o.budget.steps, retry, ...(o.attach ? { files: o.attach.names } : {}),
         }),
         image,
       })
@@ -472,7 +486,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (!o.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.whyNot()) }
       if (!step.ok) return { kind: 'end', reason: 'operator-failed', end: stopped('operator') }
       const read = readToolsetAnswer(o.toolset, step.text, { page, history, host: o.host })
-      const parsed = 'problem' in read ? read : parseWorkAnswer(read.text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host })
+      const parsed = 'problem' in read ? read : parseWorkAnswer(read.text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host, files: o.attach?.names.length ?? 0 })
       if ('problem' in parsed) {
         // Out of form: asked again once (the next of the run's steps, the same page, the rule it broke in fixed words);
         // a second slip in a row ends the run, the card's trail naming the rule.
@@ -490,6 +504,22 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         o.trail.end(answer.do, parsed.reason)
         // The screen this answer was given on: what a stopped card shows the member (memory only).
         return { kind: 'answer', answer, screen: image }
+      }
+      if (answer.do === 'attach') {
+        // A file into a file field: the page may send it at once (its own upload), so it waits like a press while a held
+        // write is being sent, and a write it makes names it. Not in the stored run log (its words are the read run's).
+        // The same wait as a press's (Codex review): a write an earlier action may still start is held and shown first, so
+        // a second file never takes a field's place before the write that carries the first is read.
+        if (!o.attach || (o.sending?.() ?? 0) > 0 || (lastPress && (o.heldCount?.() ?? 0) === lastPress.since && await o.writeCameLate?.(lastPress.since, lastPress.at))) {
+          history.push({ do: 'attach', ref: answer.ref, outcome: 'refused', why: 'sending' })
+          continue
+        }
+        if (o.actions) o.actions.n = history.length + 1
+        lastPress = { since: o.heldCount?.() ?? 0, at: performance.now() }
+        const put = await o.attach.put(answer.ref, answer.file, o.cut.signal)
+        acted = true
+        history.push({ do: 'attach', ref: answer.ref, ...(put.ok ? { outcome: 'ok' as const } : put.why === 'moved' ? { outcome: 'refused' as const, why: 'moved' as const } : { outcome: 'failed' as const }) })
+        continue
       }
       const action: BrowserBrowseAction = answer
       const mayWrite = action.do !== 'wait' && action.do !== 'go'
@@ -689,9 +719,21 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     // 事前テスト: what the first fitting write came to (`reached`: one was handed to the server) and how a test ended without one.
     const tried: { reached: boolean; result: WorkTrialSeen | null; line: string | null } = { reached: false, result: null, line: null }
     let trialStop: BrowserTrialStop | null = null
+    // The files the person sends: read once here, before anything opens (one that cannot go refuses the request).
+    let runFiles: RunAttachments | null = null
+    const prepared: PreparedAttach[] = []
     try {
       const resolved = await operator.resolve(deps.cliPath(), deps.parentEnv())
       if (!resolved.ok) return said(W.noOperator)
+      if (input.files && input.files.length > 0) {
+        if (!input.companyRoot || !deps.attachments) return said(W.attachUnavailable)
+        runFiles = deps.attachments(companyId, input.companyRoot)
+        for (const [i, f] of input.files.entries()) {
+          const p = await runFiles.prepare(f)
+          if (!p.ok) return said(W.attachRefused(i + 1, p.why))
+          prepared.push(p.prepared)
+        }
+      }
       // This member's own leftover ends on this company (a lost `end` / `finish`) go first, so the lock they hold is let go.
       await deps.pendingEnds?.flush(userId, companyId)
       // When the frames run was asked for: the card waits no longer than the server keeps a waiting run (counted from then).
@@ -1037,6 +1079,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         },
         promise: () => writerPromise,
         press: () => writerPress,
+        // The files this run put into the page, by field: a write carrying one is built from these copies.
+        ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
         // 事前テスト: the first fitting write goes to the server's judgment instead of a permit; the work ends with it.
         ...(trial ? {
           trial: async (q: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck } | { frame: number; local: 'other-account' }) => {
@@ -1063,6 +1107,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: input.task, person, skill: skillRun, plan: approvedPlan, items: input.items, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
+        ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
         ...(marker ? { onEntered: async () => { if (account.first === undefined) account.first = await readAccount() } } : {}),
       })
       if (trial) {
@@ -1162,6 +1207,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (entry?.decide) entry.decide('cancelled')
       if (entry && entry.phase !== 'finished' && entry.phase !== 'failed') entry.phase = 'failed'
       busyWindows.delete(windowKey)
+      // The stand-ins go with the run (the window has left the page by now: runOperator awaits it).
+      if (runFiles) void runFiles.dispose().catch(() => {})
       // The frames run ends with the task: its unused frames vanish (a write on its way is left to its report or time-out).
       // An end lost to the network is kept and sent again until the run's own hour (agent-browser.md "Letting a domain go").
       if (frameRun) {
@@ -1170,6 +1217,22 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const stopped = trialStop
         void sendEnd(deps.pendingEnds, { runId: ending.runId, userId, companyId, until: Number.isFinite(until) ? until : now() }, () => deps.api.frameEnd(companyId, ending.runId, stopped ? { stop: stopped } : undefined))
       }
+    }
+  }
+
+  /**
+   * The work's files as the operator uses them: by number, each put into a file field as its stand-in only (the window
+   * checks it is one), the field it went into kept so a write carrying it is built from the copy.
+   */
+  function attachOf(win: BrowserBrowseSurface, files: RunAttachments, list: readonly PreparedAttach[]): NonNullable<Parameters<typeof operate>[0]['attach']> {
+    return {
+      names: list.map(p => p.file.name),
+      async put(ref, n, signal) {
+        const p = list[n - 1]
+        if (!p || !win.attach) return { ok: false, why: 'failed' }
+        const r = await win.attach(ref, p.standIn, signal, field => files.keep(p, field))
+        return r.ok ? { ok: true } : r
+      },
     }
   }
 
@@ -1204,6 +1267,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     conversation: { conversationId?: string }
     neverReadFits: (pathAndQuery: string) => boolean
     writer: FrameWriter | null
+    /** The work's files (operate's `attach`); absent: none. */
+    attach?: Parameters<typeof operate>[0]['attach']
     log?: BrowserRunLogStep[]
     actions?: { n: number }
     trail: OperatorTrailRecorder
@@ -1267,7 +1332,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         phase: o.phase, companyId: o.companyId, browseRunId, host: o.host, win: o.win, operator: o.operator, toolset: o.toolset, cli: o.cli, parentEnv: deps.parentEnv(),
         task: o.task, person: o.person, skill: o.skill, plan: o.plan, items: o.items, steps: o.steps, adhoc: o.adhoc,
         frames: () => (typeof o.frames === 'function' ? o.frames() : o.frames),
-        writes: () => writer?.seen() ?? [], locked: () => writer?.locked() ?? false, ...(o.actions ? { actions: o.actions } : {}),
+        writes: () => writer?.seen() ?? [], locked: () => writer?.locked() ?? false, ...(o.actions ? { actions: o.actions } : {}), ...(o.attach ? { attach: o.attach } : {}),
         ...(writer ? {
           sending: () => writer.sending(), heldCount: () => writer.heldCount(),
           writeCameLate: (since: number, at: number) => writeCameLate(writer, since, at, o.cut.signal),

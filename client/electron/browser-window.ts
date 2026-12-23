@@ -25,7 +25,9 @@
 // The window's DevTools connection has one holder at a time (`createPageDebugger`): the `ai`-mode gate, or a recording
 // the person makes (agent-browser.md "Recording": observe only, the person's requests go out as in `human` mode).
 import { createHash } from 'node:crypto'
+import fs from 'node:fs'
 import net from 'node:net'
+import path from 'node:path'
 import { BrowserWindow, dialog, nativeImage, net as electronNet, session, type Session, type WebContents, type WebFrameMain } from 'electron'
 import { normalizeBrowserHost, type BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
@@ -42,11 +44,11 @@ import {
   type BrowserRecordingObservation, type BrowserRecordingObserver, type BrowserRecordSurface,
 } from '../shared/browser-recorder'
 import {
-  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
 } from '../shared/browser-browse'
 import {
-  BROWSE_CLICKED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFocusScript, browsePointScript, browseSelectScript,
+  BROWSE_CLICKED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browsePointScript, browseSelectScript,
 } from '../shared/browser-browse-script'
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
@@ -54,6 +56,7 @@ import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWrit
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
 import { appLog } from './app-log'
+import { isStandIn } from './features/browser/attach-files'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
 
 /** What `ai` mode needs: the approved step's decider (none = no write) and the emergency stop. */
@@ -272,6 +275,11 @@ export function createBrowserWindowShell(options: {
   show?: boolean
   /** Login helpers for a site that does not carry its own (`BrowserWindowSite.loginHelpers`); none = none. */
   loginHelpers?: (host: string) => readonly BrowserLoginHelper[]
+  /**
+   * main's own folder for a write run's stand-ins (attach-files.ts): the only files the window ever puts into a page, each
+   * checked to be one (`isStandIn`). Absent: nothing is attached.
+   */
+  standInRoot?: () => string
 } = {}): BrowserShell & { open(spec: BrowserWindowSpec): BrowserShellWindow } {
   const log = options.log ?? appLog
   // A domain's login helpers come with its site (the controller composes them: the company's 「詳しい設定」, else the
@@ -1343,6 +1351,36 @@ export function createBrowserWindowShell(options: {
           // What the field holds once the page settled, against what was typed (a cut, an empty date field, a refusal).
           if (typed !== null) done.typed = typedResult(typed, readBrowserTypedValue(await inWorld(BROWSE_TYPED_VALUE_SCRIPT)))
           return result(done)
+        },
+        // A write run's file (design 「ブラウザの添付」 12-23): only a stand-in of main's (zeros, inside its folder), only into
+        // the file field the snapshot showed (found again through DevTools by its place among the page's file fields), told
+        // to the run (`hold`) before it goes in — the page may send it at once. Checked after: the field holds exactly it.
+        async attach(ref, standIn, signal, hold) {
+          const no = (why: 'moved' | 'not-file' | 'failed') => ({ ok: false as const, why })
+          if (!browseReady() || signal.aborted) return no('failed')
+          const root = options.standInRoot?.()
+          if (!root || !(await isStandIn(standIn, root))) return no('failed')
+          const at = readBrowserFileField(await inWorld(browseFileFieldScript(ref)))
+          if (!at.ok) return at
+          const doc = await pageDebugger.commandAnswer('DOM.getDocument', { depth: 0 }) as { root?: { nodeId?: unknown } } | null
+          const docId = doc?.root?.nodeId
+          if (typeof docId !== 'number') return no('failed')
+          const found = await pageDebugger.commandAnswer('DOM.querySelectorAll', { nodeId: docId, selector: 'input[type=file i]' }) as { nodeIds?: unknown } | null
+          const ids = found?.nodeIds
+          const nodeId = Array.isArray(ids) && ids.length === at.count ? ids[at.index] : undefined
+          if (typeof nodeId !== 'number') return no('moved')
+          if (!browseReady() || signal.aborted) return no('failed')
+          actedOnPage = true
+          hold(at.field)
+          if (!(await pageDebugger.command('DOM.setFileInputFiles', { files: [standIn], nodeId }))) return no('failed')
+          const size = (await fs.promises.stat(standIn).catch(() => null))?.size
+          if (size === undefined || (await inWorld(browseFileHeldScript(ref, path.basename(standIn), size))) !== true) {
+            // Not where it was meant to go (the page moved its fields meanwhile): taken out again, never left in another field.
+            await pageDebugger.command('DOM.setFileInputFiles', { files: [], nodeId })
+            return no('moved')
+          }
+          await settle(signal, false)
+          return browseReady() ? { ok: true as const, field: at.field } : no('failed')
         },
         // After a write run's held writes were answered (the page goes on with the site's answer): the same settle.
         async settled(signal) {

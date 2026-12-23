@@ -26,6 +26,7 @@ import { normalizeBrowserHost } from '../../../shared/core/browser-operation'
 import type { BrowserBrowseOutcome } from '../features/browser/browse'
 import { BROWSER_WORK_LIMITS, BROWSER_WORK_TOOL, BROWSER_WORK_WORDS as KW, workHeading } from '../../shared/browser-frame-writes'
 import { browserSkillRef } from '../../../shared/core/browser-skill'
+import { BROWSER_ATTACH_LIMITS } from '../../shared/browser-attach'
 import { createBrowserSkillDraftTool, type BrowserSkillDraftPlans } from './skill-draft-tool'
 
 export { BROWSER_INSPECT_TOOL, BROWSER_WRITE_TOOL, BROWSER_BROWSE_TOOL, BROWSER_WORK_TOOL }
@@ -91,8 +92,17 @@ export const browserWorkSchema = z.object({
   values: z.array(z.object({ label: z.string(), value: z.string() })).optional().describe('ユーザー本人が言った値（名前・日付・番号など）。16個まで、label 40字・value 200字まで。The values the user gave.'),
   items: z.array(z.string()).optional().describe('読み取ってほしいものの見出し（10個まで、各40字まで）。読めなかったものは見出しで返る。'),
   decision: z.string().optional().describe('ふつうは入れない（同じ相談でユーザーが［そのまま進める］を押したカードは、アプリが見つけて続きにする）。カードの番号（bo_… / bf_…）が分かっているときだけ入れてよい。The stopped card the user answered; usually left out: the app finds the card pressed in this consultation.'),
+  files: z.array(z.string()).optional().describe('サイトに添付して送るファイル（会社のフォルダからのパス。8個まで）。ユーザーが送ると言ったファイルだけ。係の AI がサイトの添付の欄に入れ、送る前にユーザーがカードでファイルを確かめて押す。The company-folder files the user said to send with the write (paths from the company folder, 8 at most); the user checks each on the card before it is sent.'),
   trial: z.boolean().optional().describe('事前テストのときだけ true（skill が必要）。本物のサイトで送る直前まで通して止め、サイトには何も送らない。Skill を作った・直したあと、本番の前に確かめたいとき。A dry run up to the first write, nothing sent; only with a skill.'),
 })
+
+/** A string of the person's words: within its cap, no control character (a tab and a line break are kept as said). */
+// eslint-disable-next-line no-control-regex
+const PERSON_TEXT_BAD_RE = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/
+const personText = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= max && !PERSON_TEXT_BAD_RE.test(v)
+
+/** A company path in `files` at most (its shape only: main decides whether the file may go). */
+const BROWSER_ATTACH_PATH_MAX = 1024
 
 /** A stopped card's id as `decision` names it: a write run's (`bf_`) or a stopped preview's (`bo_`). */
 const DECISION_RE = /^b[fo]_[0-9a-f]{32}$/
@@ -114,7 +124,7 @@ ${domains.length > 0 ? domains.map(d => `- ${d}`).join('\n') : BROWSER_CATALOG_N
 
 /** `browser_work`'s tool: checks the input's shape, runs the write task (one per turn), puts the card's reference into the reply. */
 export function createBrowserWorkTool(
-  run: (input: { site: string; task: string; skill: string | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; decision: string | null; trial: boolean }) => Promise<{ words: string }>,
+  run: (input: { site: string; task: string; skill: string | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; files: string[]; decision: string | null; trial: boolean }) => Promise<{ words: string }>,
   domains: readonly string[] = [],
 ): { description: string; execute(args: unknown): Promise<string> } {
   let calls = 0
@@ -137,6 +147,9 @@ export function createBrowserWorkTool(
       }
       const person = workPersonOf(a.said, a.values)
       if (!person) return KW.badInput
+      // Company paths only by their shape here (main reads each from the company folder and refuses what cannot go).
+      const files = a.files === undefined ? [] : a.files
+      if (!Array.isArray(files) || files.length > BROWSER_ATTACH_LIMITS.perRun || !files.every(f => personText(f, BROWSER_ATTACH_PATH_MAX))) return KW.badInput
       // A stopped card's id only (its answer is main's; agent-browser.md "The stopped card's answer").
       if (a.decision !== undefined && (typeof a.decision !== 'string' || !DECISION_RE.test(a.decision))) return KW.badInput
       // 事前テスト: only `true`, only with a Skill (a stopped card of a test continues only as a test: the work wiring decides).
@@ -145,7 +158,7 @@ export function createBrowserWorkTool(
       if (trial && skill === null) return KW.badInput
       calls++
       try {
-        return (await run({ site: a.site, task: a.task, skill, said: person.said, values: person.values, items, decision: (a.decision as string | undefined) ?? null, trial })).words
+        return (await run({ site: a.site, task: a.task, skill, said: person.said, values: person.values, items, files: files as string[], decision: (a.decision as string | undefined) ?? null, trial })).words
       } catch {
         return KW.failed
       }
@@ -153,10 +166,6 @@ export function createBrowserWorkTool(
   }
 }
 
-/** A string of the person's words: within its cap, no control character (a tab and a line break are kept as said). */
-// eslint-disable-next-line no-control-regex
-const PERSON_TEXT_BAD_RE = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/
-const personText = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= max && !PERSON_TEXT_BAD_RE.test(v)
 
 /** The person's words as the tool takes them (`said`, `values`), each as given, or null when off their shape. */
 export function workPersonOf(said: unknown, values: unknown): { said: string[]; values: Array<{ label: string; value: string }> } | null {
@@ -177,7 +186,7 @@ export function workPersonOf(said: unknown, values: unknown): { said: string[]; 
 /** The work wiring's side the tool needs (features/browser/work.ts). */
 export interface BrowserWorkPlans {
   available(): boolean
-  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void }): Promise<{ words: string }>
+  work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void }): Promise<{ words: string }>
 }
 
 export const browserBrowseSchema = z.object({
@@ -354,7 +363,7 @@ export function browserInspectForTurn(
   if (works && works.available() && browses) {
     tools.work = createBrowserWorkTool(input => works.work({
       companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, signal: turn.signal,
-      site: input.site, task: input.task, skill: input.skill, said: input.said, values: input.values, items: input.items, decision: input.decision, trial: input.trial, onCard: turn.onCard,
+      site: input.site, task: input.task, skill: input.skill, said: input.said, values: input.values, items: input.items, files: input.files, decision: input.decision, trial: input.trial, onCard: turn.onCard,
     }), browses.domains(turn.companyId))
     // The member's own Skill draft from their own recordings: beside the write task it is made for.
     if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId, { conversationId: turn.conversationId, ...(turn.onAppCard ? { onAppCard: turn.onAppCard } : {}) })

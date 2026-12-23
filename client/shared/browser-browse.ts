@@ -73,7 +73,11 @@ export const BROWSER_BROWSE_LIMITS = Object.freeze({
 const L = BROWSER_BROWSE_LIMITS
 
 /** `item`: an element that acts as a control without being one (a click handler, a pointer cursor, a tree's row). */
-export const BROWSER_ELEMENT_ROLES = ['link', 'button', 'textbox', 'password', 'select', 'checkbox', 'radio', 'tab', 'option', 'item', 'other'] as const
+/**
+ * `file`: a file field (design 「ブラウザの添付」 12-23) — listed so a write run can put a file the person sends into it
+ * (`attach`); it is never pressed or typed into (no file chooser of this computer ever opens).
+ */
+export const BROWSER_ELEMENT_ROLES = ['link', 'button', 'textbox', 'password', 'select', 'checkbox', 'radio', 'tab', 'option', 'item', 'file', 'other'] as const
 export type BrowserElementRole = typeof BROWSER_ELEMENT_ROLES[number]
 
 /** One element the operator may use, as the window's isolated world saw it. A password field's value is never read. */
@@ -168,6 +172,13 @@ export type BrowserBrowseAction =
   | { do: 'wait'; seconds: number }
 
 /**
+ * A write run only (design 「ブラウザの添付」 12-23): the run's file number `file` (1-based, the files the person sends that
+ * the run read at its start) into the file field `ref`. The window gets only the stand-in (`BrowserBrowseSurface.attach`);
+ * a read run never parses it.
+ */
+export type BrowserAttachAction = { do: 'attach'; ref: number; file: number }
+
+/**
  * Why a press by position or a typing without a ref is refused: a point off the viewport (`outside`); a frame there
  * (`frame`: the hit-test cannot see inside it — a cross-origin one above all); a file field or its label (`file`: no file
  * chooser ever opens); a password field (`password`: never typed into by the operator); nothing focused that takes text
@@ -246,6 +257,18 @@ export function readBrowserPressPoint(text: unknown): { ok: true; x: number; y: 
   return { ok: false, why: (BROWSER_AIM_REFUSALS as readonly unknown[]).includes(v.why) ? v.why as BrowserAimRefusal : 'nothing' }
 }
 
+/** A write run's file field as the isolated world checked it (`browseFileFieldScript`); anything else: not a file field. */
+export function readBrowserFileField(text: unknown): { ok: true; field: string; index: number; count: number } | { ok: false; why: 'moved' | 'not-file' } {
+  let v: unknown
+  try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { v = null }
+  if (!isMap(v)) return { ok: false, why: 'not-file' }
+  if (v.ok !== true) return { ok: false, why: v.why === 'moved' ? 'moved' : 'not-file' }
+  if (typeof v.field !== 'string' || v.field === '' || v.field.length > 200 || !Number.isSafeInteger(v.index) || !Number.isSafeInteger(v.count)) return { ok: false, why: 'not-file' }
+  const index = v.index as number
+  const count = v.count as number
+  return index >= 0 && index < count ? { ok: true, field: v.field, index, count } : { ok: false, why: 'not-file' }
+}
+
 /** The element a press's click reached (JSON from the isolated world): its role and name, `none`, or undefined when not told. */
 export function readBrowserPressed(text: unknown): BrowserActResult['pressed'] {
   let v: unknown
@@ -321,6 +344,14 @@ export interface BrowserBrowseSurface {
    * or something else lies over it (agent-browser.md "What a press did").
    */
   act(action: BrowserBrowseAction, signal: AbortSignal): Promise<BrowserActResult>
+  /**
+   * A write run's file into the file field `ref` (design 「ブラウザの添付」 12-23): only a stand-in the app made (a file of
+   * zeros inside the app's own folder for them, `standIn`), only into a file field still as the snapshot showed it, with a
+   * name. `hold(field)` is told the field's name right before the file goes in (the run then knows which file that field
+   * carries, also for a page that sends it at once). `moved`: not the field the snapshot showed; `not-file`: no file field
+   * with a name; `failed`: not done. Optional: a surface without it attaches nothing.
+   */
+  attach?(ref: number, standIn: string, signal: AbortSignal, hold: (field: string) => void): Promise<{ ok: true; field: string } | { ok: false; why: 'moved' | 'not-file' | 'failed' }>
   /** The page settles again (the same rule as after an action: a moment, then until it stops loading, ≤ `settleMs`). */
   settled?(signal: AbortSignal): Promise<void>
   /**
@@ -402,6 +433,7 @@ function screenBox(v: unknown): [number, number, number, number] | null {
 // ── The operator's answer ───────────────────────────────────────────────────────────────────────────────────────────
 
 /** Each answer's keys: those it must carry, and those it may (a press by `ref` or by `x`/`y`; typing with or without a ref). */
+/** A read run's answers (a write run's `attach` is its own: never here). */
 const KEYS: Record<BrowserBrowseAnswer['do'], readonly string[]> = {
   click: ['do'], type: ['do', 'text'], select: ['do', 'ref', 'option'], go: ['do', 'path'], back: ['do'],
   wait: ['do', 'seconds'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
@@ -437,7 +469,7 @@ export function parseBrowseAnswer(text: string, ctx: { snapshot: BrowserPageSnap
   let v: unknown
   try { v = JSON.parse(text.trim()) } catch { return { problem: 'not-json' } }
   if (!isMap(v) || typeof v.do !== 'string' || !Object.prototype.hasOwnProperty.call(KEYS, v.do)) return { problem: 'shape' }
-  const kind = v.do as BrowserBrowseAnswer['do']
+  const kind = v.do as keyof typeof KEYS
   const keys = KEYS[kind]
   const may = MAY[kind] ?? []
   if (!keys.every(k => Object.prototype.hasOwnProperty.call(v, k)) || !Object.keys(v).every(k => keys.includes(k) || may.includes(k) || OPERATOR_MEMO_KEYS.includes(k))) return { problem: 'keys' }
@@ -474,7 +506,7 @@ export function operatorReason(v: unknown): string | undefined | false {
   return trailLine(v) ?? undefined
 }
 
-function parseAnswerBody(v: Record<string, unknown>, kind: BrowserBrowseAnswer['do'], ctx: { snapshot: BrowserPageSnapshot | null; items: number }): { answer: BrowserBrowseAnswer } | { problem: string } {
+function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ctx: { snapshot: BrowserPageSnapshot | null; items: number }): { answer: BrowserBrowseAnswer } | { problem: string } {
   const element = (ref: unknown) => (Number.isSafeInteger(ref) ? ctx.snapshot?.elements.find(e => e.ref === ref) ?? null : null)
   switch (kind) {
     case 'click': {
@@ -486,7 +518,8 @@ function parseAnswerBody(v: Record<string, unknown>, kind: BrowserBrowseAnswer['
         return at ? { answer: { do: 'click', x: at[0], y: at[1] } } : { problem: 'point' }
       }
       const e = element(v.ref)
-      return e ? { answer: { do: 'click', ref: e.ref } } : { problem: 'ref' }
+      // A file field is never pressed (no file chooser of this computer opens; a write run attaches instead).
+      return e && e.role !== 'file' ? { answer: { do: 'click', ref: e.ref } } : { problem: 'ref' }
     }
     case 'type': {
       if (typeof v.text !== 'string' || v.text.length > L.typeText || ANY_CONTROL_RE.test(v.text)) return { problem: 'text' }
@@ -598,7 +631,7 @@ export type BrowserOperatorHistoryEntry = Omit<BrowserBrowseHistoryEntry, 'do' |
 }
 
 export interface BrowserBrowseHistoryEntry {
-  do: BrowserBrowseAction['do']
+  do: BrowserBrowseAction['do'] | BrowserAttachAction['do']
   ref?: number
   /**
    * `refused`: an action the window's check before acting refused (`why`), nothing done; or, in a write run, an action the

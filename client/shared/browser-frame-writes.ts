@@ -28,7 +28,7 @@ import { answerProblemWords, stopQuestion, type BrowserAnswerProblem, type Brows
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
   BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, parseBrowseAnswer,
-  type BrowserBrowseAction, type BrowserBrowseStop, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
+  type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
 } from './browser-browse'
 
 /** The chat AI's one generic write tool (`mcp__acb_browser__browser_work`). */
@@ -560,6 +560,8 @@ export interface WorkCheck { item: string; before: string | null; after: string;
 
 export type WorkAnswer =
   | BrowserBrowseAction
+  /** A file the person sends into a file field (a write run's work only). */
+  | BrowserAttachAction
   /** The preview's plan for the card: what will be done, who else is affected, the key values read, and (ad hoc) the frames. */
   | { do: 'plan'; summary: string; affects: string; values: WorkPlanValue[]; writes: AdhocPlanWrite[] | null; unread: number[] }
   /** Done writing: the summary for the card, the headings not read, what the operator checked (AI が確かめた). */
@@ -613,7 +615,7 @@ export type AdhocPlanWrite = Omit<BrowserSkillWrite, 'query'>
  * plan's frames are checked with the declaration's own rules and the ad-hoc one (every path begins with a literal); a Skill
  * run's plan names none (the server's frames are the only ones).
  */
-export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapshot | null; items: number; phase: 'preview' | 'work'; adhoc: boolean; domain: string }): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string } | { problem: string } {
+export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapshot | null; items: number; phase: 'preview' | 'work'; adhoc: boolean; domain: string; files?: number }): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string } | { problem: string } {
   let v: unknown
   try { v = JSON.parse(text.trim()) } catch { return { problem: 'not-json' } }
   if (!isMap(v) || typeof v.do !== 'string') return { problem: 'shape' }
@@ -678,6 +680,16 @@ export function parseWorkAnswer(text: string, ctx: { snapshot: BrowserPageSnapsh
     // The question: a string (made one clean line, cut at its cap — a long one costs its end, never the run) or none.
     if (v.question !== undefined && v.question !== null && typeof v.question !== 'string') return { problem: 'stop' }
     return withNotes({ do: 'stop', why: v.why as BrowserBrowseStop, unread, question: stopQuestion(v.question) })
+  }
+  // A file the person sends (design 「ブラウザの添付」 12-23): only in the work, only one of the run's files (its number),
+  // only into a file field of this page. The window gets the stand-in, never the file (attach-files.ts).
+  if (v.do === 'attach') {
+    if (ctx.phase !== 'work' || !ctx.files) return { problem: 'shape' }
+    if (!answerHasOnly(v, ['do', 'ref', 'file'])) return { problem: 'keys' }
+    const e = Number.isSafeInteger(v.ref) ? ctx.snapshot?.elements.find(x => x.ref === v.ref) : undefined
+    if (!e || e.role !== 'file') return { problem: 'ref' }
+    if (!Number.isSafeInteger(v.file) || (v.file as number) < 1 || (v.file as number) > ctx.files) return { problem: 'keys' }
+    return withNotes({ do: 'attach', ref: e.ref, file: v.file as number })
   }
   // An action: exactly the window tools' rules (the same element refs, roles, paths).
   const parsed = parseBrowseAnswer(text, { snapshot: ctx.snapshot, items: ctx.items })
@@ -841,6 +853,8 @@ export function workMaterial(input: {
   rounds: number
   /** Its last answer was out of form: the app's fixed sentence asking it to answer again (`workRetrySentence`). */
   retry?: string | null
+  /** The work's files the person sends (their names, by number): listed with how to put one into a file field. */
+  files?: readonly string[]
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
   const p = input.page
@@ -880,8 +894,17 @@ export function workMaterial(input: {
     round: input.round,
     roundsLeft: input.rounds - input.round,
     ...(input.retry ? { retry: input.retry } : {}),
+    ...(input.phase === 'work' && input.files && input.files.length > 0 ? {
+      files: { how: WORK_ATTACH_HOW, list: input.files.map((name, i) => ({ file: i + 1, name: o(name) })) },
+    } : {}),
   }
 }
+
+/**
+ * How the operator puts one of the work's files into the page (fixed words): the person sees each file on the card and
+ * presses once before anything is sent.
+ */
+export const WORK_ATTACH_HOW = 'files の list のファイルを添付するときは {"do":"attach","ref":<role が file の ref>,"file":<list の file の番号>}。押す・入力するでは添付できない。添付したものは、送る前に本人がカードで確かめる。'
 
 /** The person's fixed answer as the next run's operator reads it. */
 const DECIDED_WORDS = { proceed: 'はい（そのまま進める）' } as const
@@ -929,9 +952,20 @@ export type WorkEnd =
   | { kind: 'unknown' }
   | { kind: 'stopped'; why: WorkStopReason }
 
+/** Why one of the work's files cannot go, and what the consultation AI does next (fixed words; never the path). */
+const WORK_ATTACH_REFUSED = {
+  place: '会社のフォルダの中のファイルとして読めませんでした。会社のフォルダの中のファイルの場所（会社のフォルダからのパス）を確かめて、頼み直してください。',
+  'not-downloaded': 'このパソコンにダウンロードしていないフォルダにあります。ユーザーにそのフォルダをダウンロードしてもらってから、頼み直してください。',
+  'not-file': '見つからないか、ファイルではありません。場所を確かめて、頼み直してください。',
+  'too-large': '大きすぎます（10 MB まで）。ユーザーにそう伝えてください。',
+  'too-many': '1回に添付できるのは8個までです。分けて頼んでください。',
+  moved: '読んでいる間にファイルが変わりました。もう一度頼んでください。',
+  offline: 'サーバーにつながらず、誰が見られるファイルかを確かめられませんでした。少し待ってから、もう一度頼んでください。',
+} as const
+
 export const BROWSER_WORK_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
-  badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。{"label","value"} を16個まで、label 40字・value 200字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）を入れて、もう一度呼んでください。',
+  badInput: '頼み方の形が正しくありません。site（下の一覧のサイト）、task（してほしいことを文で）、skill（会社や部署の Skill を使うときだけ、その名前か Skill のパス）、said（本人がはっきり言った禁止・制約。10個まで、各300字まで）、values（本人が言った値。{"label","value"} を16個まで、label 40字・value 200字まで）、items（読んでほしいものの見出し。10個まで、各40字まで）、files（添付するファイルの会社のフォルダからのパス。8個まで）を入れて、もう一度呼んでください。',
   notAllowed: 'このサイトは、会社の設定でいま書き込みに使えません。ユーザーにそう伝えてください。',
   notGranted: 'ユーザーには、このサイトを AI に変えてもらう許可（変えてよい）がありません。管理者に頼むようユーザーに伝えてください。',
   stopped: 'AI の動きが止められているため、サイトに触れませんでした。ユーザーにそう伝えてください。',
@@ -944,6 +978,10 @@ export const BROWSER_WORK_WORDS = {
   noOperator: 'この AI では、サイトを操作する係を使えません（Claude Code のときだけ使えます）。ユーザーにそう伝えてください。',
   offline: 'サーバーにつながらなかったため、サイトに触れませんでした。少し待ってから、もう一度頼むようユーザーに伝えてください。',
   failed: '作業をできませんでした。サイトには何も書いていません。少し待ってから、もう一度頼むようユーザーに伝えてください。',
+  /** files given, but this app cannot send a file of the company folder here (no company folder open, an older wiring). */
+  attachUnavailable: 'このアプリでは、いま会社のフォルダのファイルを添付できません。サイトには何も書いていません。files を外して頼むか、ユーザーにそう伝えてください。',
+  /** One of `files` cannot go (its number, why): nothing opened, nothing written. */
+  attachRefused: (n: number, why: 'place' | 'not-downloaded' | 'not-file' | 'too-large' | 'too-many' | 'moved' | 'offline') => `files の ${n} 番目のファイルは添付できません：${WORK_ATTACH_REFUSED[why]}サイトには何も書いていません。`,
   skill: 'その Skill は、いまブラウザ操作に使えません（承認されていない・直されて承認待ち・見つからないなど）。ユーザーに管理者へ確かめてもらってください。',
   /** The Skill's site is not one of the company's browser sites yet (trial 12/23: the Skill was put in before the site). */
   skillSiteNotRegistered: 'その Skill のサイトが、会社のブラウザ操作にまだ登録されていないため、この Skill はまだ使えません。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」でこのサイトを登録してもらい、そのあと「Skill の承認」で Skill を承認してもらうよう伝えてください（登録だけでは使えるようになりません）。',
