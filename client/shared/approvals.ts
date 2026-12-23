@@ -1,4 +1,6 @@
 import { appCardKind } from './app-card'
+import type { OkWaiverAskView, OkWaiverList } from '../../shared/types/ok-waivers'
+import type { OkRange } from '../../shared/core/ok-waivers'
 import type { ApprovalView, SameAsResult } from '../../shared/types/approvals'
 
 /**
@@ -41,7 +43,7 @@ export const APPROVALS_OFFLINE_TEXT = 'サーバーに接続できないため�
 
 /** The answer of the card's IPC calls (`approvals:*`), made with the member's session in main. */
 export type ApprovalResult =
-  | { success: true; approval: ApprovalView; names: Record<string, string>; meeting?: SameAsResult['meeting'] }
+  | { success: true; approval: ApprovalView; names: Record<string, string>; meeting?: SameAsResult['meeting']; okWaiver?: OkWaiverAskView }
   | { success: false; offline: boolean; code: string | null; error: string; approval?: ApprovalView; names?: Record<string, string> }
 
 /** A member by name (from the app's member list), else a neutral word — never an id on screen. */
@@ -122,3 +124,13 @@ export function approvalSummaryForAi(v: ApprovalView, existing: boolean, note: s
  * (`useUnknownResult`). The inbox already draws the same card outside its consultation.
  */
 export const APPROVAL_CARD = appCardKind({ partType: APPROVAL_PART_TYPE, idPrefix: 'approval', field: 'approvals', read: readApprovalCardRef, mirrorable: true })
+
+// 「OK を省く」 (design 「承認から自動へ」 12/23): the card after an OK and the list 「OK を省いている決まり」, with the session.
+/** The list, with the names of the members it mentions (never an id on screen). */
+export type OkWaiverListResult =
+  | { success: true; list: OkWaiverList; names: Record<string, string> }
+  | { success: false; offline: boolean; error: string }
+/** A press on the card or the list. */
+export type OkWaiverActResult = { success: true } | { success: false; offline: boolean; code: string | null; error: string }
+/** ［次から OK を省く］ (`card`) or a range narrowed in the list (`list`). */
+export interface OkWaiverGrantInput { type: string; rule: string; range: OkRange; perDay: number; how: 'card' | 'list' }

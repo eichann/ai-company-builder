@@ -5,7 +5,7 @@
  * (GET only) and puts the card into the reply. The AI gets back fixed words and each check's mark: never a value the
  * site showed (owner decision, the PC-registration memo v2).
  *
- * Given only while the switch is on (off unless this PC's opt-in: the tool does not exist), only to an agent with
+ * Given only while the switch is on (off unless this PC's enabled registration: the tool does not exist), only to an agent with
  * `capabilities.browserOperator` (Claude Code, in process; agents/claude.ts) and never in an unattended step — the same
  * gates as `browser_request`.
  *
@@ -13,6 +13,7 @@
  * asked — which site, which line, which values — is the catalog the wiring builds from the site data this build carries
  * (`client/shared/browser-tool-catalog.ts`), appended to the description per turn.
  */
+import type { AppCardSink } from '../../shared/app-card'
 import { z } from 'zod'
 import { BROWSER_INSPECT_TOOL, BROWSER_INSPECT_WORDS as W } from '../../shared/browser-inspection'
 import type { BrowserInspectOutcome } from '../features/browser/inspect'
@@ -287,7 +288,7 @@ export function createBrowserInspectTools(
 
 /** The wiring's side the tool needs (features/browser/inspect.ts). */
 export interface BrowserInspectPlans {
-  /** The switch (this PC's opt-in): off = the tool does not exist this turn. */
+  /** The switch (this PC's enabled registration): off = the tool does not exist this turn. */
   inspectAvailable(): boolean
   /** What can be inspected in this company, from the site data this build carries (`browserLineCatalog`). */
   catalog?(companyId: string): string
@@ -332,7 +333,7 @@ export function createBrowserWriteTool(
 /** The tool for one consultation turn, or undefined (no wiring, or the switch off: no tool at all). */
 export function browserInspectForTurn(
   plans: BrowserInspectPlans | undefined,
-  turn: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null },
+  turn: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink },
   writes?: BrowserWritePlans,
   browses?: BrowserBrowsePlans,
   works?: BrowserWorkPlans,
@@ -356,7 +357,7 @@ export function browserInspectForTurn(
       site: input.site, task: input.task, skill: input.skill, said: input.said, values: input.values, items: input.items, decision: input.decision, trial: input.trial, onCard: turn.onCard,
     }), browses.domains(turn.companyId))
     // The member's own Skill draft from their own recordings: beside the write task it is made for.
-    if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId)
+    if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId, { conversationId: turn.conversationId, ...(turn.onAppCard ? { onAppCard: turn.onAppCard } : {}) })
   }
   if (!writes || !writes.writeAvailable()) return tools
   return {

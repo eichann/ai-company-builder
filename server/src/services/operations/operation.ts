@@ -26,6 +26,7 @@ import type { WorkListAnswer, WorkView } from '../../../shared/types/works'
 import type { PluginStepProcedurePin } from '../../../shared/core/plugins'
 import type { ConnectorRole } from '../../../shared/core/connector-roles'
 import type { DoorMailMessages, DoorMailThread } from '../../../shared/types/door-mail'
+import type { ScreenMails } from '../../../shared/types/screen-mails'
 
 /**
  * The entrances that call the door. An operation names the ones it is open to (`surfaces`) and nothing else of them:
@@ -74,6 +75,8 @@ export interface ReadTools {
   /** The state of a request the caller made from this plugin's screens, alone. */
   approvalState(approvalId: string): Promise<Outcome<{ state: ApprovalView['state'] }>>
   okNeeded(recordId: string, action: string, input: Record<string, unknown>): Promise<Outcome<{ oks: Array<{ rule: string; label: string; say: string }>; more: boolean }>>
+  /** The caller's own mails (drafts and sent) about a record of the scope, as a screen gets them; only to a plugin whose steps draft mail. */
+  mails(recordId: string): Outcome<ScreenMails>
   /** What this plugin's step made for a record of the scope (the caller's own `.personal/` files; plugin-steps.ts `madeFiles`). */
   madeFiles(recordId: string): Outcome<{ files: Array<{ path: string }> }>
   /**

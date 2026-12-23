@@ -119,6 +119,8 @@ export interface NotificationServiceDeps {
    * built from the stored names and counts while the member is an owner / admin, else null (not shown). Absent → never shown.
    */
   browserShapeNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
+  /** 「OK を省く」 (`ok_waiver`, services/ok-waivers.ts `noticeText`): its words for the member now, or null (not shown). Absent → never shown. */
+  okWaiverNoticeOf?: (member: Member, dedupeKey: string | null) => string | null
   /** The member's role in the company, or null (a notice goes only to someone who reads the record). */
   roleOf: (companyId: string, userId: string) => Role | null
   /** The company's time zone for a due without one (records.md "Due with a time"); Japan by default. */
@@ -277,6 +279,8 @@ const TASK_CODES = new Set(['RECORDS_OFF', 'TASK_NOT_CREATED'])
 export function jobOccurrenceText(kind: string, occ: { name: string; dueSlot: string; outcomeCode: string | null }): string {
   const at = dueText(occ.dueSlot)
   if (kind === 'job_expired') return `自動の仕事「${occ.name}」の${at}の回は、期限までに動かなかったため見送りました`
+  // A meeting not linked to exactly one record of a step's type (2c): said in its own words; every other skip is an absence.
+  if (kind === 'job_skipped' && occ.outcomeCode === 'STEP_ABOUT_UNCLEAR') return `自動の仕事「${occ.name}」の${at}の回：${jobOutcomeWords(occ.outcomeCode)}`
   if (kind === 'job_skipped') return `自動の仕事「${occ.name}」の${at}の回は、責任者が不在のため見送りました（代わりの人は動かしません）`
   // A failure the run reached (RUN_FAILED, TIME_LIMIT, …) is said in its own words; a missing or unknown code keeps the old sentence.
   const reason = occ.outcomeCode && !TASK_CODES.has(occ.outcomeCode) ? jobOutcomeWords(occ.outcomeCode) : null
@@ -1108,6 +1112,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       // Its return, to the proposer: `job_proposal_returned:<proposal id>`.
       const returnedNotice = (r: NotificationRow) => deps.jobProposalReturnedOf?.(member, (r.dedupeKey ?? '').split(':')[1] ?? '') ?? null
       const shapeNotice = (r: NotificationRow) => deps.browserShapeNoticeOf?.(member, r.dedupeKey) ?? null
+      // 「OK を省く」: asked once per row (the filter and the words read the same answer).
+      const waiverTexts = new Map<string, string | null>()
+      const waiverNotice = (r: NotificationRow) => {
+        if (!waiverTexts.has(r.id)) waiverTexts.set(r.id, deps.okWaiverNoticeOf?.(member, r.dedupeKey) ?? null)
+        return waiverTexts.get(r.id) ?? null
+      }
       const jobOccurrenceKinds = new Set<string>(JOB_OCCURRENCE_NOTIFICATION_KINDS)
       // An event job's stopped chain: `job_chain_stopped:<job id>:<at>` (the time has `:` in it: the rest of the key).
       const chainStopped = (r: NotificationRow) => {
@@ -1148,6 +1158,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (r.kind === 'job_proposal') return r.recordId === '' && proposalNotice(r) !== null
         if (r.kind === 'job_proposal_returned') return r.recordId === '' && returnedNotice(r) !== null
         if (r.kind === 'browser_shape_changed') return r.recordId === '' && shapeNotice(r) !== null
+        if (r.kind === 'ok_waiver') return r.recordId === '' && waiverNotice(r) !== null
         // After a restore (deployment.md): only while the member is an owner / admin (they alone can resume).
         if (r.kind === 'company_restored') return r.recordId === '' && hasFullAccess(member.role)
         // A refused push (push-check.md "Limits on receiving"): only while the member is an owner / admin.
@@ -1237,6 +1248,9 @@ export function createNotificationService(deps: NotificationServiceDeps) {
           const job = proposalNotice(r) as { name: string }
           const text = `${personText(r.actorId, names)}から自動の仕事の案「${job.name}」が届いています。管理画面の「自動の仕事」で確かめてください`
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text, createdAt: r.createdAt, read }
+        }
+        if (r.kind === 'ok_waiver') {
+          return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: waiverNotice(r) as string, createdAt: r.createdAt, read }
         }
         if (r.kind === 'browser_shape_changed') {
           return { id: r.id, kind: r.kind, recordId: '', recordType: '', recordTitle: '', version: 0, text: shapeNotice(r) as string, createdAt: r.createdAt, read }

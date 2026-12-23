@@ -771,7 +771,7 @@ export function createSheetCopyService(deps: SheetCopyDeps) {
         const v = await destinationView(member.companyId, ended)
         if (v.toEmpty > 0) left.push(v)
       }
-      sheets.push({ name, label: d?.sheet.label ?? name, typeLabel: d?.def.label ?? '', declared: d !== null, current: live ? await destinationView(member.companyId, live) : null, left })
+      sheets.push({ name, label: d?.sheet.label ?? name, typeLabel: d?.def.label ?? '', declared: d !== null, headings: d ? sheetColumns(d.sheet, d.def) : [], current: live ? await destinationView(member.companyId, live) : null, left })
     }
     return ok({ pluginId, sheets })
   }

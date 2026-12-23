@@ -529,3 +529,87 @@ test('the consultation closed while a confirm is open: the failure waits for the
   assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'confirm', 'confirmed', 'run_failed'])
   assert.deepEqual(runEventsProblems(seen.events), [])
 })
+
+// The 12/23 run-through (gaps 21, 22): the screen stayed on 「AI がサイトを操作しています」 with its button gone, while the
+// AI waited on the person in a consultation nobody could see, or after its turn was over.
+test('the AI waits on the person in its consultation (a permission, a review): the run waits and says where to answer; working again, it runs', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  const title = w.owners.at(-1)!.title
+  w.owners.at(-1)!.status({ state: 'working' })
+  w.owners.at(-1)!.status({ state: 'needs-you', kind: 'approve' })
+  let seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'waiting', 'not 「操作しています」 while the AI waits on the person')
+  assert.equal((seen.events.at(-1) as { text?: string }).text, RUN_WORDS.waitsInChat(title))
+  assert.match(RUN_WORDS.waitsInChat(title), /「AIへの相談」/)
+  w.owners.at(-1)!.status({ state: 'working' })
+  seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'running')
+})
+
+test('the turn\'s end is not heard, but the consultation says it is over: the run ends and says where the AI\'s words are', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  const owner = w.owners.at(-1)!
+  // An idle tab before its first turn is not an end.
+  owner.status({ state: 'idle' })
+  w.runLater()
+  assert.equal((await eventsOf(w, runId)).state, 'running')
+  owner.status({ state: 'working' })
+  owner.status({ state: 'unseen' })
+  w.runLater()
+  const seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'ended')
+  const end = seen.events.at(-1) as { kind: string; text: string }
+  assert.deepEqual([end.kind, end.text], ['run_done', RUN_WORDS.doneIn(owner.title)])
+  assert.deepEqual(runEventsProblems(seen.events), [])
+})
+
+test('a consultation that went on within the grace is not ended; a turn that ends while the AI waits on a review ends the run', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  const owner = w.owners.at(-1)!
+  owner.status({ state: 'working' })
+  owner.status({ state: 'idle' })
+  owner.status({ state: 'working' })
+  w.runLater()
+  assert.equal((await eventsOf(w, runId)).state, 'running')
+  owner.status({ state: 'needs-you', kind: 'review' })
+  w.runs.turnEnded('conv-1')
+  w.runLater()
+  const seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'ended', 'never left waiting with nothing to wait for on the screen')
+  assert.equal((seen.events.at(-1) as { kind: string }).kind, 'run_done')
+})
+
+test('the consultation is over while a draft\'s confirm is open and the turn\'s end was not heard: done once the person sent it, never stuck', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  const owner = w.owners.at(-1)!
+  owner.status({ state: 'working' })
+  w.mails.set(MAIL1, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  owner.status({ state: 'unseen' })
+  w.runLater()
+  assert.equal((await eventsOf(w, runId)).state, 'waiting')
+  w.mails.set(MAIL1, 'sent')
+  w.tick(10_000)
+  const seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'ended')
+  assert.equal((seen.events.at(-1) as { kind: string }).kind, 'run_done')
+})
+
+test('the AI asks a permission in the consultation while a draft\'s confirm is open: once the draft is sent, the run waits there, not 「操作しています」', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  const owner = w.owners.at(-1)!
+  owner.status({ state: 'working' })
+  w.mails.set(MAIL1, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  owner.status({ state: 'needs-you', kind: 'approve' })
+  w.mails.set(MAIL1, 'sent')
+  w.tick(10_000)
+  const seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'waiting')
+  assert.equal((seen.events.at(-1) as { text?: string }).text, RUN_WORDS.waitsInChat(owner.title))
+})

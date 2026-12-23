@@ -45,11 +45,12 @@ const page = (): BrowserPageSnapshot => readBrowserPageSnapshot(JSON.stringify({
 
 const step = (o: Record<string, unknown>) => JSON.stringify(o)
 
-function workWorld(answers: string[], skill: string | null) {
+function workWorld(answers: string[], skill: string | null, signingIn?: boolean) {
   // A click while the work runs makes the page hold one write (its permit never answers, so it is not sent).
   let hooks: BrowserWorkHooks | null = null
   const surface: BrowserBrowseSurface = {
-    async enter(_stopped, h) { hooks = h ?? null; return true }, async leave() {}, async snapshot() { return page() },
+    async enter(_stopped, h) { hooks = h ?? null; return signingIn === undefined }, async leave() {}, async snapshot() { return page() },
+    ...(signingIn !== undefined ? { signingIn: () => signingIn } : {}),
     async act(a) {
       if (a.do === 'click' && hooks) {
         await hooks.holdWrite({ method: 'POST', url: `https://${HOST}/tags`, contentType: 'application/json', body: { kind: 'text', text: '{"name":"x"}' }, send: async () => ({ kind: 'not-sent' }) as never })
@@ -157,6 +158,15 @@ test('need-login asks for the window; any other stop asks nothing, its question 
   assert.equal(bad.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
   // A need-person the app turned into a refused write asks nothing (the person did not get to decide anything).
   assert.equal(workStopNext(workEndAfterRefusals({ kind: 'stopped', why: 'need-person' }, ['refused']), QUESTION), null)
+})
+
+test('a window on a company account screen (「ログインの時に移る先」) never gets the AI: the card asks for the login; refused otherwise, it asks nothing', async () => {
+  const on = workWorld([], null, true)
+  await on.work()
+  assert.deepEqual(on.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login', resume: true })
+  const off = workWorld([], null, false)
+  await off.work()
+  assert.equal(off.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
 })
 
 test('a write run that stops for a decision: the question first on its card, the reason once, nothing written said plainly; never the AI\'s words or the log', async () => {

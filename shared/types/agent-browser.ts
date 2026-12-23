@@ -6,6 +6,7 @@
  * .claude/rules/agent-browser.md.
  */
 import type { BrowserOperationMode, BrowserOperationSettings } from '../core/browser-operation'
+import type { BrowserSignIns } from '../core/browser-sign-ins'
 import type { BrowserSiteParts } from '../core/browser-site-parts'
 
 /** A member whose mode differs from the company's (try it with one person first). */
@@ -30,6 +31,8 @@ export interface AgentBrowserChange {
     | { target: 'member'; userId: string; memberName: string | null; before: BrowserOperationMode | null; after: BrowserOperationMode | null }
     /** A registered domain's 「詳しい設定」 (parts hosts, login helpers); null = none set (what the app carries). */
     | { target: 'site-parts'; host: string; before: BrowserSiteParts | null; after: BrowserSiteParts | null }
+    /** A registered domain's sign-in providers (「ログインの時に移る先」); null = none. */
+    | { target: 'sign-ins'; host: string; before: BrowserSignIns | null; after: BrowserSignIns | null }
 }
 
 /** GET|PUT …/agent-browser (owner/admin). */
@@ -46,7 +49,15 @@ export interface AgentBrowserView {
    * from an older server (read as none).
    */
   siteParts?: BrowserSiteParts[]
+  /**
+   * Each registered domain's sign-in providers (「ログインの時に移る先」, shared/core/browser-sign-ins.ts) that are set
+   * and valid now; a domain absent here has none. Absent from an older server (read as none).
+   */
+  signIns?: BrowserSignIns[]
 }
+
+/** PUT …/agent-browser/sign-ins (owner/admin): one registered domain's sign-in providers, whole (none = remove them). */
+export type AgentBrowserSignInsInput = BrowserSignIns
 
 /**
  * PUT …/agent-browser/site-parts (owner/admin): one registered domain's 「詳しい設定」, whole — saved with nothing

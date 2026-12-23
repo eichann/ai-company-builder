@@ -212,7 +212,7 @@ export interface ChatServerConfig extends AgentHost {
   ownToolsOf?: (conversationId: string) => OwnTools
   /**
    * 「ブラウザ操作」's request (browser-request/tools.ts; agent-browser.md "The card, the IPC and the request
-   * tool"): undefined while the switch is off (no opt-in on this PC) — then the tool does not exist. `onPlan` puts the
+   * tool"): undefined while the switch is off (this PC not registered and enabled) — then the tool does not exist. `onPlan` puts the
    * plan's card into the reply (a reference; the card reads the server).
    */
   createBrowserRequest?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onPlan: (planId: string) => void }) => BrowserRequestTools | undefined
@@ -220,7 +220,7 @@ export interface ChatServerConfig extends AgentHost {
    * 「ブラウザ操作」's read-only inspection (browser-request/inspect-tool.ts; agent-browser.md "The inspection in the chat"):
    * undefined while the switch is off. `onCard` puts the inspection's card into the reply (a reference; main holds the card).
    */
-  createBrowserInspect?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null }) => BrowserInspectTools | undefined
+  createBrowserInspect?: (input: { companyId: string; conversationId: string | null; signal: AbortSignal; onCard: (planId: string) => void; companyRoot?: string | null; onAppCard?: AppCardSink }) => BrowserInspectTools | undefined
   prepareRecovery?: (company: string, id: string, messages: UIMessage[]) => { context: string; usedMemo: boolean }
   onRecovery?: (company: string, id: string, recovery: HandoffRecovery) => void
   persistAgentSession?: (company: string, id: string, session: AgentSession) => void
@@ -730,6 +730,8 @@ export async function startChatServer(config: ChatServerConfig) {
           const ref: BrowserInspectionRef = { id: planId, companyId, conversationId: appSessionId || null, planId, at: new Date().toISOString() }
           injector.push(appCardPart(BROWSER_INSPECTION_CARD, ref))
         },
+        // The app's other cards a browser tool draws (「手順ができました」: features/browser/show/company-skill.ts).
+        onAppCard: part => injector.push(part),
       })
       : undefined
     // 「確認をお願いする」 (review/tools.ts): the AI hands its work to the member and

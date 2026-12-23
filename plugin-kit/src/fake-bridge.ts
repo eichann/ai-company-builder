@@ -402,6 +402,13 @@ const GATE: Record<PluginBridgeOp, Handler> = {
     const r = ctx.world.okStatus(ctx.member, a.approvalId)
     return r.ok ? { ok: true, value: { status: 200, value: r.value } } : refused()
   },
+  // The member's own mails about a record (door records-tools.ts `mails`): the practice company keeps no mail, so a plugin
+  // whose steps draft mail reads an empty list of a record it may read; any other plugin, the door's one refusal.
+  'records.mails': (ctx, a) => {
+    if (Object.keys(a).some(k => k !== 'recordId')) return refused()
+    if (!Object.values(ctx.world.manifest.steps).some(s => s.tools.includes('outbound_draft')) || !recordOf(ctx, a.recordId)) return refused()
+    return { ok: true, value: { status: 200, value: { mails: [] } } }
+  },
   'records.create': async (ctx, withComputed) => {
     const { computed, ...a } = withComputed
     if (Object.keys(a).some(k => !CREATE_KEYS.has(k)) || typeof a.type !== 'string' || typeof a.title !== 'string' || typeof a.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(a.requestId)) return refused()

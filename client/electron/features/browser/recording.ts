@@ -9,7 +9,7 @@
 //   becomes a symbol through a keyed hash whose key is made fresh for this recording (`newDigest`), so symbols of two
 //   recordings have nothing to do with each other and no value is held.
 // - Starting needs what the server will ask when it is sent: the site in the member's current policy (the controller) and
-//   this PC allowed to use 「ブラウザ操作」 (`mayRecord`: an enabled registration, or the owner's opt-in) — the server
+//   this PC allowed to use 「ブラウザ操作」 (`mayRecord`: this PC's enabled registration) — the server
 //   decides again on ［送る］. A recording and the AI's operation never run together: the window's debugger owner refuses
 //   to start one while the other holds it (browser-window.ts).
 // - This PC's key goes only on the send (`X-ACB-Browser-Device`, the server's gate), never on the other calls.
@@ -45,6 +45,10 @@ export const BROWSER_RECORDING_MAIN_WORDS = {
   discarded: '記録を捨てました。',
   closed: 'サイトの窓を閉じたので、記録を捨てました。',
   lost: 'サイトの窓とのつながりが切れたので、記録を捨てました。',
+  /** The window moved to a company account screen while recording (「ログインの時に移る先」). */
+  signIn: 'ログインの画面へ移ったので、記録を捨てました。ログインを済ませてから、もう一度記録してください。',
+  /** Not started: the window is on a company account screen. */
+  signingIn: 'サイトの窓がログインの途中です。ログインを済ませてから、もう一度記録してください。',
   cannotStart: '記録を始められませんでした。AI がこの窓を使っているときは記録できません。もう一度お試しください。',
   empty: '記録する行がなかったので、記録を捨てました。',
   noPc: '記録するには、この PC を使えるようにしてもらう必要があります（下の「この PC」）。',
@@ -113,7 +117,7 @@ export interface BrowserRecordingsDeps {
     recordWindow(companyId: string, host: string): BrowserRecordSurface | null
   }
   userId: () => string | null
-  /** This PC may use 「ブラウザ操作」 (an enabled registration, or the owner's opt-in): main composes the switch. */
+  /** This PC may use 「ブラウザ操作」 (this PC's enabled registration): main composes the switch. */
   mayRecord: () => boolean
   api: Pick<BrowserRecordingsHttp, 'send'>
   /** A keyed hash with a fresh random key (one per recording). */
@@ -193,6 +197,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       if (!opened.ok) return { ok: false, message: opened.message }
       const surface = deps.windows.recordWindow(companyId, host)
       if (!surface) return { ok: false, message: W.notAllowed }
+      if (surface.signingIn?.()) return { ok: false, message: W.signingIn }
       notes.delete(keyOf(user, companyId))
       const s: Session = {
         userId: user, companyId, host, phase: 'starting', surface, content: null, message: null, sending: false,
@@ -206,7 +211,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
           ended: reason => {
             // The window closed or the connection was lost while recording: nothing is kept.
             if (s.phase === 'review') return
-            discard(s, reason === 'closed' ? W.closed : W.lost)
+            discard(s, reason === 'closed' ? W.closed : reason === 'sign-in' ? W.signIn : W.lost)
             deps.changed(companyId)
           },
         })

@@ -1046,6 +1046,11 @@ describe('the admin chooses where a sheet is copied, and empties what is left', 
     expect(tab!.rows[1]).toEqual(['rec-1', '', '', ''])
   })
 
+  it('a declared sheet shows the headings ACB\'s tab would get, before anything is chosen', async () => {
+    const view = await service.sheetsView(ADMIN as never, 'sales')
+    expect(view.ok && view.value.sheets).toMatchObject([{ name: 'forecast', declared: true, headings: HEADER, current: null }])
+  })
+
   it('a sheet the plugin no longer declares (or a plugin gone) still shows its places, and they can be stopped and emptied', async () => {
     const d = approve()
     expect((await copy())[0]).toMatchObject({ state: 'applied' })
@@ -1054,7 +1059,7 @@ describe('the admin chooses where a sheet is copied, and empties what is left', 
     const ADMIN2 = { ...ADMIN, userId: 'u-admin2' } as never
     depsNow.pluginSheets = () => null
     const view = await service.sheetsView(ADMIN2, 'sales')
-    expect(view.ok && view.value.sheets).toMatchObject([{ name: 'forecast', declared: false, current: { id: d.id, toEmpty: 1 } }])
+    expect(view.ok && view.value.sheets).toMatchObject([{ name: 'forecast', declared: false, headings: [], current: { id: d.id, toEmpty: 1 } }])
     expect(await service.emptyNow(ADMIN2, 'sales', d.id)).toEqual({ ok: true, value: { emptied: 1, left: 0, reason: null } })
     expect((await service.end(ADMIN2, 'sales', 'forecast')).ok).toBe(true)
     expect(source.forCompany(CO).sheetCopies.liveDestination('sales', 'forecast')).toBeNull()

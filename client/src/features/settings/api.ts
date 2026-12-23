@@ -331,6 +331,17 @@ export function clearBrowserLogin(companyId: string, host: string, actions: Brow
   return actions.clearBrowserLogin(companyId, host)
 }
 
+/** A site's 準備の1枚 for AI writes and ［管理者に頼む］ (the server decides what is asked, and of whom). */
+export type BrowserSiteReadinessPort = ElectronPort<'getBrowserSiteReadiness' | 'askAdminsForBrowserSite'>
+
+export function getBrowserSiteReadiness(companyId: string, host: string, port: BrowserSiteReadinessPort = window.electronAPI) {
+  return port.getBrowserSiteReadiness(companyId, host)
+}
+
+export function askAdminsForBrowserSite(companyId: string, host: string, port: BrowserSiteReadinessPort = window.electronAPI) {
+  return port.askAdminsForBrowserSite(companyId, host)
+}
+
 /** 「この PC」: this PC's registration for 「ブラウザ操作」 (state and names only — main keeps the PC's key). */
 export type BrowserPcPort = ElectronPort<'getBrowserPc' | 'registerBrowserPc' | 'withdrawBrowserPc'>
 

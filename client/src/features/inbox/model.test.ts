@@ -408,3 +408,11 @@ test('「受け取ってください」 opens the acceptance card beside the lis
   assert.deepEqual(row?.action, { kind: 'openJobAccept' })
   assert.deepEqual(row && besideCardOf(row), { kind: 'job', id: 'waiting' })
 })
+
+test('「OK を省く」\'s digest or stop opens the list where each write can be taken back (never a record of its own)', () => {
+  const digest = notice('ok_waiver', '', AFTER, false, { text: '12/22、OK を省いて決まった見積：3件。一覧で確かめて、1件ずつ元に戻せます' })
+  const v = inboxView(state([], [digest]))
+  const row = v.news.find(i => i.key === `notice:${digest.id}`)
+  assert.deepEqual(row?.action, { kind: 'openOkWaivers' })
+  assert.equal(row?.title, 'OK を省いている決まり')
+})

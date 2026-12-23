@@ -40,7 +40,9 @@ import { memberNow, type Member } from './access'
 import { CHAIN_STOP_REMINDED, companyNow } from './notifications'
 import { recordReader } from './record-access'
 import { currentTypes } from './record-index'
-import { isSetWatchDefinition, setGuardRefusal, setOccurrenceShown, setWatchEvent, setWatchKindKnown, setWatchMarkKey, setWatchMarked, setWatchReviewKeyToo, setWatchRowsOf, type MinutesReviewId } from './job-set-watch'
+import { isStepEventDefinition, openAboutRecordsOf, stepEventShown } from './job-step-events'
+import { MEETING_TYPE } from '../../shared/core/minutes'
+import { isSetWatchDefinition, meetingFirstReadEvent, setGuardRefusal, setOccurrenceShown, setWatchEvent, setWatchKindKnown, setWatchMarkKey, setWatchMarked, setWatchReviewKeyToo, setWatchRowsOf, type MinutesReviewId } from './job-set-watch'
 import { logErrorName, logId, logInfo, type LogLine } from '../lib/error-log'
 import type { Role } from '../../shared/core/roles'
 
@@ -77,6 +79,11 @@ export interface JobEventDeps {
    * theirs — unless the company marked the job as required (F20, record-switch-work.ts). Absent → yes.
    */
   meetingsRunFor?: (companyId: string, userId: string, jobId: string) => boolean
+  /**
+   * A business plugin's step as it may run now (plugin-step-jobs.ts `stepNow`: on, not stopped, its accepted procedure): a step
+   * started by a meeting makes nothing while it may not (as a timed one makes no slot). Absent → nothing is made (fails closed).
+   */
+  timedSteps?: { stepNow(companyId: string, definition: JobDefinition): unknown }
   log?: LogLine
 }
 
@@ -105,9 +112,17 @@ function readableRow(handle: CompanyData, member: Member, recordId: string) {
  * (4b-4 PR2, its meeting pinned) only while they also read that meeting and are one of its people (§2-5: never an owner / admin
  * who did not attend).
  */
-export function eventShown(handle: CompanyData, member: Member, occ: { eventRecordId?: string | null; dueSlot?: string; eventMeetingId?: string | null }): boolean {
+export function eventShown(handle: CompanyData, member: Member,
+  occ: { eventRecordId?: string | null; dueSlot?: string; eventMeetingId?: string | null; jobId?: string; jobVersion?: number }): boolean {
   if (!occ.eventRecordId) return !isEventOccurrenceSlot(occ.dueSlot ?? '')
-  if (occ.eventMeetingId) return setOccurrenceShown(handle, member, occ.eventRecordId, occ.eventMeetingId)
+  if (occ.eventMeetingId) {
+    // A business plugin's step started by a meeting's minutes (2c, its pinned version says so): whoever reads the meeting and
+    // the record — not only its people. Without its job and version (a caller that has only the record), the set watch's
+    // stricter rule (fails closed).
+    const version = occ.jobId && occ.jobVersion ? handle.jobs.version(occ.jobId, occ.jobVersion) : null
+    if (version && isStepEventDefinition(storedJobDefinition(version))) return stepEventShown(handle, member, occ.eventRecordId, occ.eventMeetingId)
+    return setOccurrenceShown(handle, member, occ.eventRecordId, occ.eventMeetingId)
+  }
   return readableRow(handle, member, occ.eventRecordId) !== null
 }
 
@@ -310,7 +325,8 @@ export function createJobEvents(deps: JobEventDeps) {
       if (job.approvedVersion === null || (job.state !== 'active' && job.state !== 'paused')) continue
       // Each job on its own (review of #700): one that fails — or one paused for long — never holds another back.
       try {
-        made += scanJob(handle, job, stopped, { nowMs, stamp, zone, day }, told) + scanSetJob(handle, job, stopped, { nowMs, stamp, zone, day }, told)
+        const t = { nowMs, stamp, zone, day }
+        made += scanJob(handle, job, stopped, t, told) + scanSetJob(handle, job, stopped, t, told) + scanStepEventJob(handle, job, stopped, t, told)
         failing.delete(job.id)
       } catch (error) {
         // Another clock moved its cursor first (two servers): nothing of this pass was kept. Anything else: logged once
@@ -463,6 +479,98 @@ export function createJobEvents(deps: JobEventDeps) {
       if (!handle.jobs.moveEventCursor(job.id, at.seen, to, t.stamp)) throw new CursorMoved()
       return n
     })
+  }
+
+  /**
+   * A business plugin's step started by a meeting's minutes (schema 7 `step_event`, design memo 「when 2b」 §14 / §15), in one
+   * transaction: the company's meetings that went into `read` after its cursor (by delivery number, at most
+   * `EVENT_ROWS_PER_TICK`); for each first reading (`meetingFirstReadEvent`, as the set watch's second line) that came after its
+   * acceptance and outside a pause's gap, and that the responsible person reads: the one open record of the step's type the
+   * meeting is linked to (`aboutRecordOf`) — when there is none or more than one, an occurrence is written already skipped
+   * (`STEP_ABOUT_UNCLEAR`, told once to the responsible person alone: no count, no record's name); else, while the person also
+   * reads that record and the day's limit allows, its occurrence (`ev:<seq>`, the record and the meeting pinned). Its time to
+   * run counts from the reading (24 hours by default); one read longer ago than that is not made. One occurrence per reading
+   * (`UNIQUE (company, job, event_seq)`), the notice in the same transaction as the occurrence and the cursor's move: a second
+   * pass or another clock makes and tells nothing twice.
+   */
+  function scanStepEventJob(handle: CompanyData, job: JobRow, stopped: boolean, t: { nowMs: number; stamp: string; zone: string; day: string }, told: Set<string>): number {
+    const version = handle.jobs.version(job.id, job.approvedVersion as number)
+    const definition = version ? storedJobDefinition(version) : null
+    if (!version || !isStepEventDefinition(definition)) return 0
+    const at = handle.jobs.eventCursor(job.id)
+    // Never accepted (its acceptance starts the cursor and the boundary): nothing.
+    if (at === null) return 0
+    if (!cursorReady(handle, job, version.consentFingerprint, at, stopped, t.stamp, told, true)) return 0
+    const responsible = memberOf(handle.companyId, definition.actingUser)
+    return transactions.run((): number => {
+      const newest = handle.jobs.ledgerSeqNow()
+      if (newest <= at.seen) return 0
+      const rows = handle.jobs.ledgerInto(MEETING_TYPE, 'read', at.seen, newest, EVENT_ROWS_PER_TICK)
+      const gaps = handle.jobs.eventGaps(job.id)
+      const inGap = (seq: number) => gaps.some(g => seq > g.from && (g.until === null || seq <= g.until))
+      let today = handle.jobs.eventOccurrencesOn(job.id, t.day)
+      let n = 0
+      for (const row of rows) {
+        // Only a reading after this consent was accepted (its cursor started there), never one inside a pause's gap (③).
+        if (inGap(row.seq)) continue
+        const event = meetingFirstReadEvent(handle, row)
+        if (!event || !responsible) continue
+        // The step may not run now (its plugin off or stopped, its procedure not the accepted one): this reading makes nothing.
+        if (!deps.timedSteps?.stepNow(handle.companyId, definition)) continue
+        // 「使う記録」 (F20): the responsible person's meetings start nothing of theirs unless the company requires the job.
+        if (!(deps.meetingsRunFor?.(handle.companyId, responsible.userId, job.id) ?? true)) continue
+        // A meeting they do not read is not theirs: nothing made, nobody told (not even that there was a meeting).
+        if (!stepEventShown(handle, responsible, event.meetingId, event.meetingId)) continue
+        const expiresMs = Date.parse(row.at) + definition.missed.expiresAfterMinutes * 60_000
+        if (!(expiresMs > t.nowMs)) continue
+        const open = openAboutRecordsOf(handle, event.meetingId, definition.trigger.about)
+        // One of them they do not read: nothing made, nobody told — whether it ran, or was unclear, never depends on a record
+        // hidden from them (independent review L1: an 「unclear」 notice would say a hidden one is linked).
+        if (open.some(id => !stepEventShown(handle, responsible, id, event.meetingId))) continue
+        const recordId = open.length === 1 ? open[0] : null
+        const base = (id: string) => ({
+          id, jobId: job.id, jobVersion: version.version, dueSlot: eventDueSlot(row.seq), timeZone: t.zone,
+          dueAt: new Date(Date.parse(row.at)).toISOString(), expiresAt: new Date(expiresMs).toISOString(),
+          runId: null, createdAt: t.stamp, updatedAt: t.stamp, eventSeq: row.seq, eventMeetingId: event.meetingId,
+          // It watches no one record: its end moves, stops or clears no watch.
+          watchGeneration: null,
+        })
+        const occurrenceId = () => newOccurrenceId(ids.newId().replace(/-/g, '').toLowerCase().slice(0, 32).padEnd(32, '0'))
+        if (recordId === null) {
+          // Whose it is is unclear: written skipped at once (pinned to the meeting alone, not counted in the day's limit) and
+          // told to the responsible person — they can still have it done in a consultation.
+          const id = occurrenceId()
+          const inserted = handle.jobs.insertOccurrence({
+            ...base(id), state: 'skipped', outcomeCode: 'STEP_ABOUT_UNCLEAR', eventRecordId: event.meetingId, eventVersion: row.version, eventDay: null,
+          })
+          if (inserted) aboutUnclearNotice(handle, job.id, id, responsible.userId, t.stamp, told)
+          continue
+        }
+        // The day's limit (company time, the day the occurrence is made): its one notice a day; nothing else made today.
+        if (today >= definition.grant.limits.runsPerDay) { dayLimitNotice(handle, job.id, definition.actingUser, t.day, t.stamp, told); continue }
+        const recordVersion = handle.records.states([recordId])[0]?.version ?? null
+        const inserted = handle.jobs.insertOccurrence({
+          ...base(occurrenceId()), state: 'due', outcomeCode: null, eventRecordId: recordId, eventVersion: recordVersion, eventDay: t.day,
+        })
+        if (!inserted) continue
+        n++
+        today++
+      }
+      // More rows than one tick reads: on from the last one next tick. Else up to now.
+      const to = rows.length >= EVENT_ROWS_PER_TICK ? rows[rows.length - 1].seq : newest
+      if (!handle.jobs.moveEventCursor(job.id, at.seen, to, t.stamp)) throw new CursorMoved()
+      return n
+    })
+  }
+
+  /** 「始めませんでした」 (`STEP_ABOUT_UNCLEAR`): to the responsible person alone, once per occurrence (its words built when read). */
+  function aboutUnclearNotice(handle: CompanyData, jobId: string, occurrenceId: string, userId: string, at: string, told: Set<string>): void {
+    if (deps.roleOf(handle.companyId, userId) === null) return
+    const written = handle.notifications.insert([{
+      id: ids.newId(), userId, kind: 'job_skipped' as const, recordId: '', recordVersion: 0, action: '', actorId: null, actorKind: null,
+      dedupeKey: `job_skipped:${jobId}:${occurrenceId}:0:STEP_ABOUT_UNCLEAR`, createdAt: at, readAt: null,
+    }])
+    if (written.length > 0) told.add(userId)
   }
 
   /**

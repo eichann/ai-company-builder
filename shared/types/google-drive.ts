@@ -140,6 +140,24 @@ export interface DriveReadAnswer {
   instructionLike: Array<{ label: string; words: string }>
 }
 
+/**
+ * POST /api/companies/:id/me/google/drive/attach-copy { fileId } (the member's app, session only): a copy of a file the
+ * member picked (a live file pick) or their own put made, for a browser write they send with their press (design
+ * 「ブラウザの添付」 12-23). Read with the member's own `drive.file` permission through the server; a Google document as a
+ * PDF. The app keeps it in memory for the run; nothing of it is kept on the server.
+ */
+export interface DriveAttachCopy {
+  /** The file's name in Drive (a Google document's with `.pdf`): the name the site gets, shown on the person's card. */
+  name: string
+  mimeType: string
+  modifiedTime: string | null
+  /** sha256 of the bytes, lower-case hex. */
+  sha256: string
+  bytesBase64: string
+  /** Where it came from, as the card says it (the service's display name). */
+  from: string
+}
+
 /** done: in Drive; unknown: sent, the answer was lost and ACB could not find it yet (never re-sent). */
 export type DrivePutState = DrivePutWriteState
 

@@ -128,6 +128,11 @@ export const NOTIFICATION_KINDS = [
   // read. An app built before it drops it (its watcher keeps a notice about no record only for the kinds it knows):
   // owners / admins see it once their app is updated; the refusal itself does not depend on it.
   'push_refused',
+  // 「OK を省く」 (design 「承認から自動へ」 12/23, services/ok-waivers.ts): to the person who let a rule's OK be skipped, about
+  // no record — the previous company day's writes that skipped it (key `ok_waiver:digest:<day>`, once per day) or the
+  // waiver stopping by itself (`ok_waiver:stopped:<waiver>`: taken back too often, the plugin's rule changed). Built when
+  // read; a digest counts only records the reader reads now. An app built before it drops a recordless kind it does not know.
+  'ok_waiver',
   'others',
 ] as const
 export type NotificationKind = typeof NOTIFICATION_KINDS[number]
@@ -182,6 +187,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   browser_shape_changed: 'ブラウザ操作で管理者の確かめが要る（サイトの形・Skill。管理者だけ）',
   nudged: '担当していることについて、社内の人から催促が届いた',
   push_refused: 'サーバーが同期を受け取れなかった（空き容量・一度に送れる量。管理者だけ）',
+  ok_waiver: 'OK を省いて決まったもの（1日1回）と、OK を省くのをやめたとき',
   others: 'そのほかの動き（担当になった・差し戻された・中止されたなど）',
 }
 
@@ -232,6 +238,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
   browser_shape_changed: true,
   nudged: true,
   push_refused: true,
+  ok_waiver: true,
   others: false,
 }
 
@@ -248,7 +255,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, boolean> = {
  */
 export const UNDOABLE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['replied_done', 'mail_left_inbox', 'mail_archived', 'calendar_added']
 
-export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused']
+export const RECORDLESS_NOTIFICATION_KINDS: readonly NotificationKind[] = ['morning_summary', 'job_paused', 'job_expired', 'job_skipped', 'job_failed', 'job_chain_stopped', 'job_day_limit', 'job_set_declined', 'job_accept_needed', 'job_proposal', 'job_proposal_returned', 'company_restored', 'browser_shape_changed', 'push_refused', 'ok_waiver']
 
 /** A scheduled job's occurrence notices (jobs.md "Notices"): key `<kind>:<job id>:<occurrence id>`. */
 export const JOB_OCCURRENCE_NOTIFICATION_KINDS: readonly NotificationKind[] = ['job_expired', 'job_skipped', 'job_failed']
