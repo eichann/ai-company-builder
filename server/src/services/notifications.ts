@@ -1187,6 +1187,8 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       const ledgerOf = (recordId: string) => { let l = ledgers.get(recordId); if (!l) { l = handle.records.ledger(recordId); ledgers.set(recordId, l) } return l }
       const places = new Map<string, string | null>()
       const placeOf = (pluginId: string) => { if (!places.has(pluginId)) places.set(pluginId, deps.outsideLabelOf?.(member.companyId, pluginId) ?? null); return places.get(pluginId) ?? null }
+      // The one check of what this member may read in this list: the visible notices' records and the 承認のお願い named.
+      const readable = (rec: RecordRow) => reader.record(rec)
       // The 承認のお願い about a record made between `since` and `until` (the turn's end, if over) and still pending, that
       // this member may read: their approvers.
       const waitingOf = (recordId: string, since: string, until: string | null): string[] => {
@@ -1195,7 +1197,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const pending = new Map(handle.records.states(ids).filter(st => st.state === 'pending').map(st => [st.recordId, st]))
         const out: string[] = []
         for (const a of handle.records.byIds([...pending.keys()])) {
-          if (a.type !== 'approval' || a.removedAt !== null || a.createdAt < since || (until !== null && a.createdAt > until) || !reader.record(a)) continue
+          if (a.type !== 'approval' || a.removedAt !== null || a.createdAt < since || (until !== null && a.createdAt > until) || !readable(a)) continue
           let approver: string | null
           try { approver = str((JSON.parse(pending.get(a.id)!.fields) as Record<string, LedgerValue>).assignee) } catch { approver = null }
           if (approver && !out.includes(approver)) out.push(approver)
@@ -1225,7 +1227,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         if (jobOccurrenceKinds.has(r.kind)) return r.recordId === '' && occurrenceNotice(r) !== null
         if (recordless.has(r.kind)) return r.recordId === ''
         const rec = recs.get(r.recordId)
-        return rec !== undefined && rec.removedAt === null && reader.record(rec)
+        return rec !== undefined && rec.removedAt === null && readable(rec)
       })
       const shown = visible.slice(0, NOTIFICATION_LIST_MAX)
       const types = currentTypes(handle.records)
