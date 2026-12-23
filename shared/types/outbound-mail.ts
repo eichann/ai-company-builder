@@ -189,6 +189,11 @@ export interface MailSendInput {
    * the same source (409 `ALREADY_SENT_FOR_SOURCE`); kept in the ledger and the send row.
    */
   resendReason?: string
+  /**
+   * The person's second yes: send although the text still holds a place the AI marked as not known (「（要確認：…）」,
+   * shared/core/unfilled-marks.ts). Without it such a text is refused (409 `UNFILLED_LEFT`), from every app version.
+   */
+  leaveUnfilled?: true
 }
 
 /**

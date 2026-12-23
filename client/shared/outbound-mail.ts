@@ -63,6 +63,16 @@ export const MAIL_WORDS = {
   confirmTitle: '送る前に、もう一度確かめてください',
   confirmSend: 'この内容で送る',
   firstTime: 'この宛先に送るのは初めてです',
+  /** A place the AI could not fill in (shared/core/unfilled-marks.ts). `box`: the text is the reply box, else a box stands there. */
+  unfilledPlaceholder: (what: string) => what || '要確認',
+  unfilledBox: (what: string) => `AI が確かめられなかった所${what ? `：${what}` : ''}`,
+  unfilledNote: (whats: readonly string[], box: boolean) => {
+    const named = whats.filter(Boolean).join('、')
+    return `AI が確かめられなかった所が ${whats.length} つあります${named ? `（${named}）` : ''}。${box ? '（要確認…）の所を書き直してください。' : '色のついた欄に入れると、その言葉で送ります。'}`
+  },
+  unfilledAsk: 'このまま送ると、「（要確認…）」の文字も相手に届きます。',
+  unfilledFill: '欄に入れる',
+  unfilledSend: '（要確認）を残したまま送る',
   links: (n: number) => `本文にリンクが ${n} つあります`,
   /** A reply carrying the time its AI chose (inbox.md "A meeting time the AI chose for a reply"). */
   /**
