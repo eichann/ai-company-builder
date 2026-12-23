@@ -8,6 +8,7 @@ import { callPluginBridge, type PluginBridgePort } from '../api'
 import { confirmSheetAnswer, openConfirmSheet } from '../confirm-sheet'
 import { createBridgeHost, type BridgeHost, type DemoStandIns, type MissingOp } from '../bridge-host'
 import { screenEventsAfter, screenGone, screenSaid } from '../../../shared/lib/screenContext'
+import { runCommand } from '../../../shared/commands/commands'
 
 interface Props {
   companyId: string
@@ -80,6 +81,8 @@ export function PluginFrameView({ companyId, plugin, title, onOpen, context, cla
           return confirmSheetAnswer(op, answer, sheet => same() && openConfirmSheet(sheet))
         },
         open: target => latest.current.onOpen(target),
+        // ACB's own window for the member's mail (the inbox's card): it reads the mail with their session, and only their press sends.
+        openMail: ({ recordId }) => { void runCommand('card.open', { kind: 'mail', id: recordId }).catch(() => {}) },
         screenContext: said => {
           const now = latest.current
           screenSaid(sayer, {

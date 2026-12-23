@@ -29,7 +29,7 @@ test('the port is handed once, with the hello and nothing else', () => {
   assert.equal(host.handOver(f.target), false)
   assert.equal(host.handOver(frame().target), false)
   assert.equal(f.posts.length, 1)
-  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm'] })
+  assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm', 'ui.open_mail'] })
   assert.equal(f.posts[0].ports.length, 1)
   f.posts[0].ports[0].close()
   host.close()
@@ -40,7 +40,7 @@ test('a slot\'s frame gets only its place in the hello: the record id, or the ch
     const host = createBridgeHost({ call: async () => ({ ok: true, data: null }), open: () => ({ ok: true, data: null }), context })
     const f = frame()
     host.handOver(f.target)
-    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm'], context })
+    assert.deepEqual(f.posts[0].message, { type: 'acb-bridge', bridge: 1, appOps: ['ui.open', 'screen.context', 'consult.events', 'documents.read', 'consult.open', 'ui.confirm', 'ui.open_mail'], context })
     f.posts[0].ports[0].close()
     host.close()
   }
@@ -146,6 +146,43 @@ test('an app op this app does not have (ui.later) is refused as unknown and neve
   assert.deepEqual(calls, [])
   g.posts[0].ports[0].close()
   demo.close()
+})
+
+test('ui.open_mail stays in the app: opens ACB\'s own window for a mail id only, answers the same whatever it found, sends nothing to main', async () => {
+  const sent: string[] = []
+  const opened: unknown[] = []
+  const host = createBridgeHost({
+    call: async op => { sent.push(op); return { ok: true, data: null } },
+    open: () => { throw new Error('not ui.open') },
+    openMail: t => { opened.push(t) },
+  })
+  const f = frame()
+  host.handOver(f.target)
+  const port = f.posts[0].ports[0]
+  const MAIL = 'outbound_message-abc123'
+  try {
+    assert.deepEqual(await ask(port, { id: 1, op: 'ui.open_mail', args: { recordId: MAIL } }), { id: 1, ok: true, data: null })
+    assert.deepEqual(opened, [{ recordId: MAIL }])
+    // Not a mail's id, an id with more beside it, or no id: refused before anything opens.
+    for (const [id, args] of [[2, { recordId: REC }], [3, { recordId: MAIL, send: true }], [4, {}], [5, { recordId: 'outbound_message-' }]] as const) {
+      assert.equal(((await ask(port, { id, op: 'ui.open_mail', args })) as { error: { code: string } }).error.code, 'BAD_REQUEST', JSON.stringify(args))
+    }
+    assert.equal(opened.length, 1)
+    assert.deepEqual(sent, [])
+  } finally {
+    port.close()
+    host.close()
+  }
+  // A screen where the window cannot be opened: the op is not there.
+  const bare = createBridgeHost({ call: async () => ({ ok: true, data: null }), open: () => ({ ok: true, data: null }) })
+  const g = frame()
+  bare.handOver(g.target)
+  try {
+    assert.equal(((await ask(g.posts[0].ports[0], { id: 6, op: 'ui.open_mail', args: { recordId: MAIL } })) as { error: { code: string } }).error.code, 'UNKNOWN_OP')
+  } finally {
+    g.posts[0].ports[0].close()
+    bare.close()
+  }
 })
 
 test('consult.events stays in the app: the frame\'s own marks after `after`, with when to ask again; never sent to main', async () => {

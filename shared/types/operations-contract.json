@@ -3831,6 +3831,90 @@
       "refusals": [
         "PLUGIN_BRIDGE_REFUSED"
       ]
+    },
+    {
+      "name": "records.mails",
+      "kind": "read",
+      "surfaces": [
+        "bridge"
+      ],
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "recordId": { "type": "string" }
+        },
+        "required": ["recordId"],
+        "additionalProperties": false
+      },
+      "output": {
+        "status": 200,
+        "shape": "ScreenMails"
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "mails": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attachments": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "bytesDeleted": { "type": "boolean" },
+                      "name": { "type": "string" },
+                      "size": { "type": "number" }
+                    },
+                    "required": ["bytesDeleted", "name", "size"]
+                  }
+                },
+                "body": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "ccCount": { "type": "number" },
+                "channel": { "type": "string" },
+                "id": { "type": "string" },
+                "lastChangedBy": { "type": "string" },
+                "sentAt": {
+                  "anyOf": [
+                    { "type": "null" },
+                    { "type": "string" }
+                  ]
+                },
+                "state": { "type": "string" },
+                "subject": { "type": "string" },
+                "to": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "anyOf": [
+                          { "type": "null" },
+                          { "type": "string" }
+                        ]
+                      }
+                    },
+                    "required": ["name"]
+                  }
+                },
+                "updatedAt": { "type": "string" }
+              },
+              "required": ["attachments", "body", "ccCount", "channel", "id", "lastChangedBy", "sentAt", "state", "subject", "to", "updatedAt"]
+            }
+          }
+        },
+        "required": ["mails"]
+      },
+      "refusals": [
+        "PLUGIN_BRIDGE_REFUSED"
+      ]
     }
   ]
 }

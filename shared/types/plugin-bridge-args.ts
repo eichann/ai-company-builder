@@ -143,6 +143,8 @@ const BRIDGE_ARGS: Record<PluginBridgeOp, { required: readonly string[]; checks:
   'records.ok_needed': { required: ['recordId', 'action', 'input'], checks: { recordId: isRecordId, action: isName, input: isObj } },
   'records.request_ok': { required: ['recordId', 'action', 'input'], checks: { recordId: isRecordId, action: isName, input: isObj } },
   'records.ok_status': { required: ['approvalId'], checks: { approvalId: isRecordId } },
+  // Bridge 4: the member's own mails about a record (v3 段15).
+  'records.mails': { required: ['recordId'], checks: { recordId: isRecordId } },
 }
 
 /** A server op's argument keys and which are required, compared with the contract's in tests. */
