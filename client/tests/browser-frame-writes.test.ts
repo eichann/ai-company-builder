@@ -1564,9 +1564,13 @@ test('a draft run stops before anything when the server\'s answer is not that dr
     assert.equal(await t.tool.execute({ site: HOST, task: 'x', draft: DRAFT }), words, code)
   }
   const changed = workWorld({ answers: [SKILL_PLAN], frameStart: () => draftStarted(), draftSteps: () => '# 手順\n別の手順' })
-  await changed.tool.execute({ site: HOST, task: 'x', draft: DRAFT })
+  // Said as the draft's (read from the server), never as a folder to sync.
+  assert.equal(await changed.tool.execute({ site: HOST, task: 'x', draft: DRAFT }), workWordsForAi({ kind: 'stopped', why: 'draft-steps-changed' }, [], []))
   assert.deepEqual(changed.w.materials, [])
   assert.deepEqual(changed.w.site.requests, [])
+  const gone = workWorld({ answers: [SKILL_PLAN], frameStart: () => draftStarted(), draftSteps: () => null })
+  assert.equal(await gone.tool.execute({ site: HOST, task: 'x', draft: DRAFT }), workWordsForAi({ kind: 'stopped', why: 'draft-steps-missing' }, [], []))
+  assert.ok(!W.stoppedBy['draft-steps-changed'].includes('同期'))
 })
 
 test('a draft run that stops where the draft can be mended offers 「AI に手順を直してもらう」 on its card; a Skill run does not', async () => {

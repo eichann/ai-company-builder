@@ -939,11 +939,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       let steps: string | null = null
       // What the card says of a draft's writes (may delete, changes what exists), from the draft's own marks.
       let draftMarks: string[] = []
+      // The draft read here is another version than the run's (changed since the start).
+      let draftMoved = false
       const localSteps = async (run: BrowserFrameRunStart): Promise<BrowserSkillStepsText | null | 'none'> => {
         if (draft !== null && deps.draftRead) {
           const d = await deps.draftRead(companyId, draft.id).catch(() => null)
           // Another version than the run's: its steps are not the ones sealed (the check below then stops it).
-          if (!d || d.version !== draft.version) return null
+          if (!d) return null
+          if (d.version !== draft.version) { draftMoved = true; return null }
           draftMarks = draftMarkSentences(d, run.frames)
           return browserSkillStepsText(d.steps.length > 0 ? [{ name: 'SKILL.md', text: d.steps }] : [])
         }
@@ -964,7 +967,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
             keep(entry)
           }
           if (!cardShown) { input.onCard(failed.runId); cardShown = true }
-          return stoppedBefore(checked.problem)
+          // A draft's steps come from the server: said as the draft's, never as a folder to sync.
+          return stoppedBefore(draft === null ? checked.problem : checked.problem === 'steps-changed' || draftMoved ? 'draft-steps-changed' : checked.problem === 'steps-missing' || checked.problem === 'steps-unsealed' ? 'draft-steps-missing' : checked.problem)
         }
         steps = checked.steps
       }
