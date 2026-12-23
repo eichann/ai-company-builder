@@ -337,6 +337,26 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
       return ok(viewOf(member.companyId, j))
     },
 
+    /**
+     * 「会社で使えるようにする」 (services/browser-skill-requests.ts): an owner / admin approves the Skill the server itself just
+     * wrote from a request whose `browser.yaml` they pressed for — exactly that text, as the server reads the Skill now
+     * (another declaration there since: refused). Its files count as not seen yet (`filesSeen` null): the first run shows
+     * its card once, also when pre-approved, as for an owner / admin's own change.
+     */
+    async approveWritten(member: Member, skillPath: string, declaration: string, mode: BrowserSkillApprovalMode): Promise<Outcome<BrowserSkillView>> {
+      if (!hasFullAccess(member.role)) return forbidden()
+      const place = browserSkillPlaceOf(skillPath)
+      if (!place) return bad()
+      const j = await readJudged(member.companyId, place)
+      if (!j) return notFound()
+      if (j.problem) return refuse('conflict', BROWSER_SKILL_PROBLEM_WORDS[j.problem], { code: j.problem === 'not-registered' ? 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED' : 'BROWSER_SKILL_BAD_DECLARATION' })
+      if (j.hash !== `sha256:${deps.sha256(declaration)}`) return refuse('conflict', W.changed, { code: 'BROWSER_SKILL_CHANGED' })
+      repo(member.companyId).insert({
+        skillPath: j.place.path, declarationHash: j.hash, mode, how: 'approved', approvedBy: member.userId, approvedAt: deps.clock.now(), filesSeen: null,
+      })
+      return ok(viewOf(member.companyId, j))
+    },
+
     /** POST /browser-skill-approvals/revoke { skill } (owner/admin): take the latest approval back (`skill`: its path). */
     revoke(member: Member, body: unknown): Outcome<{ revoked: true }> {
       if (!hasFullAccess(member.role)) return forbidden()

@@ -146,3 +146,51 @@ describe('Skill の承認', () => {
     }
   })
 })
+
+// 「会社で使えるようにしてほしい手順」: a member's draft waiting for an owner / admin (services/browser-skill-requests.ts).
+describe('会社で使えるようにしてほしい手順', () => {
+  const RID = `bq_${'1'.repeat(32)}`
+  const request = {
+    id: RID, name: 'order-entry', domain: 'shop.example.test', skillPath: '.claude/skills/order-entry', state: 'pending',
+    requestedBy: { userId: 'u_sakura', name: '佐倉 みどり' }, requestedAt: '2026-12-23T01:00:00.000Z',
+    writes: ['/api/orders に送る（作る・保存する）：1回まで'], declaration: 'domain: shop.example.test\n', steps: '# 注文の登録\n1. 注文の画面を開く\n',
+    domainRegistered: true, decidedBy: null, decidedAt: null, mode: null, mine: false,
+  }
+  const reqRoutes = (r: typeof request) => ({
+    ...routes,
+    [`GET ${base}/browser-skill-requests`]: { body: ok({ requests: [r, { ...r, id: `bq_${'2'.repeat(32)}`, name: 'old-entry', state: 'approved' }] }) },
+    [`POST ${base}/browser-skill-requests/${RID}/approve`]: { body: ok({ ...r, state: 'approved', mode: 'pre_approved' }) },
+    [`POST ${base}/browser-skill-requests/${RID}/decline`]: { body: ok({ ...r, state: 'declined' }) },
+  })
+
+  it('lists only what still waits, with who asked, the writes and the steps; one press approves, 前もって承認 unless turned off', async () => {
+    const calls = stubApi(ownerCapabilities, reqRoutes(request))
+    renderInCompany(<BrowserSkillsPage />)
+    const li = (await screen.findByText('order-entry')).closest('li[data-request]') as HTMLElement
+    expect(screen.queryByText('old-entry')).toBeNull()
+    expect(within(li).getByText(/佐倉 みどり/)).toBeInTheDocument()
+    expect(within(li).getByText('/api/orders に送る（作る・保存する）：1回まで')).toBeInTheDocument()
+    expect(within(li).getByText(/注文の画面を開く/)).toBeInTheDocument()
+    await userEvent.click(within(li).getByRole('button', { name: '会社で使えるようにする' }))
+    await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.url.endsWith('/approve'))?.body).toEqual({ mode: 'pre_approved' }))
+  })
+
+  it('turned off, the approval asks each run; 見送る declines', async () => {
+    const calls = stubApi(ownerCapabilities, reqRoutes(request))
+    renderInCompany(<BrowserSkillsPage />)
+    const li = (await screen.findByText('order-entry')).closest('li[data-request]') as HTMLElement
+    await userEvent.click(within(li).getByRole('switch'))
+    await userEvent.click(within(li).getByRole('button', { name: '会社で使えるようにする' }))
+    await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.url.endsWith('/approve'))?.body).toEqual({ mode: 'per_run' }))
+    await userEvent.click(within(li).getByRole('button', { name: '見送る' }))
+    await waitFor(() => expect(calls.some(c => c.method === 'POST' && c.url.endsWith('/decline'))).toBe(true))
+  })
+
+  it('a site not in the company\'s list says so and cannot be approved yet', async () => {
+    stubApi(ownerCapabilities, reqRoutes({ ...request, domainRegistered: false }))
+    renderInCompany(<BrowserSkillsPage />)
+    const li = (await screen.findByText('order-entry')).closest('li[data-request]') as HTMLElement
+    expect(within(li).getByText(/まだ会社のブラウザ操作の一覧にありません/)).toBeInTheDocument()
+    expect(within(li).getByRole('button', { name: '会社で使えるようにする' })).toBeDisabled()
+  })
+})

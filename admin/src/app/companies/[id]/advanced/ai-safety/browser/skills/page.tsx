@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { SealCheck, ShieldSlash } from '@phosphor-icons/react'
 
 import { AdvancedCrumb } from '@/components/advanced/crumb'
+import { SkillRequests } from '@/components/browser-skills/skill-requests'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { EmptyState, ErrorState, ListSkeleton, PageHeader } from '@/components/app/states'
 import { Badge } from '@/components/ui/badge'
@@ -90,6 +91,7 @@ export default function BrowserSkillsPage() {
       ) : list.data ? (
         <div className="space-y-6 pb-4">
           {list.data.complete === false && <Callout variant="warning">{SKILLS_INCOMPLETE}</Callout>}
+          <SkillRequests companyId={companyId} onDecided={list.reload} />
           <Card>
             <CardHeader className="pb-4">
               <CardTitle className="flex items-center gap-2">

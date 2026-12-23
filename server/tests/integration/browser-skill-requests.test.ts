@@ -1,0 +1,284 @@
+/**
+ * Integration Test: 「会社で使えるようにする」 — a member's own Skill draft becomes a company Skill (services/browser-skill-
+ * requests.ts). The real composition, a real bare company repository written through the real push checker, and a company
+ * without the shared folder (the Skill shelf). Drafts are put in the table as the draft service keeps them. The site and the
+ * people are fictional.
+ *
+ * Guards (each mutation-checked): a member's press writes nothing and asks every owner / admin once; an owner / admin's own
+ * press writes and approves at once; only an owner / admin approves or declines, and a request is seen by its sender and
+ * them only; exactly the texts the press was for are written (a draft changed since is refused) and exactly that
+ * `browser.yaml` is approved; nothing is ever overwritten; one approver wins; a press that stopped halfway is taken again
+ * without writing twice; a write the push checker refuses leaves the request open and nothing written; a site no longer
+ * in the company's list is refused before anything is written.
+ */
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { execFileSync } from 'child_process'
+import { rmSync } from 'fs'
+import { join } from 'path'
+
+vi.mock('../../src/lib/auth', () => ({
+  getUserFromRequest: vi.fn().mockResolvedValue(null),
+  getUsersByIds: vi.fn().mockReturnValue(new Map()),
+  auth: {
+    handler: vi.fn().mockResolvedValue(new Response('', { status: 200 })),
+    api: { getSession: vi.fn().mockResolvedValue(null) },
+  },
+}))
+
+import { configureBareRepo } from '../../src/routes/git'
+import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { draftVersion } from '../../src/services/browser-skill-drafts'
+import { BROWSER_SKILL_REQUEST_NOTICE_PREFIX } from '../../src/services/browser-skill-requests'
+import { gitBrowserSkillWriter } from '../../src/adapters/browser-skill-writer'
+import { sqliteCompanyData } from '../../src/adapters/sqlite/company-data'
+
+// The server's commit runs the push checker (node + tsx): seconds each on a loaded machine.
+vi.setConfig({ testTimeout: 300_000, hookTimeout: 120_000 })
+
+const CO = 'bsq-co'
+const SHELF_CO = 'bsq-shelf'
+const DOMAIN = 'shop.example.test'
+
+type Services = typeof import('../../src/composition').services
+type Member = { companyId: string; userId: string; role: 'owner' | 'admin' | 'member' }
+let services: Services
+let db: import('better-sqlite3').Database
+let workDir: string
+let bare: string
+
+const owner: Member = { companyId: CO, userId: 'u-owner', role: 'owner' }
+const admin: Member = { companyId: CO, userId: 'u-admin', role: 'admin' }
+const sakura: Member = { companyId: CO, userId: 'u-sakura', role: 'member' }
+const kenta: Member = { companyId: CO, userId: 'u-kenta', role: 'member' }
+const shelfOwner: Member = { companyId: SHELF_CO, userId: 'u-owner', role: 'owner' }
+const shelfSakura: Member = { companyId: SHELF_CO, userId: 'u-sakura', role: 'member' }
+
+const YAML = `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/orders, max: 1 }\n`
+const STEPS = '---\nname: order-entry\ndescription: 注文を1件登録する\n---\n\n# 注文の登録\n\n1. 注文の画面を開く\n'
+
+function git(args: string[], cwd?: string): string {
+  return execFileSync('git', args, { stdio: 'pipe', ...(cwd ? { cwd } : {}) }).toString()
+}
+const code = (r: { ok: boolean; body?: { code?: unknown } }) => (r.ok ? 'ok' : r.body?.code)
+function value<T>(r: { ok: true; value: T } | { ok: false; body: unknown }): T {
+  if (!r.ok) throw new Error(JSON.stringify(r.body))
+  return r.value
+}
+const shelfOf = () => sqliteCompanyData(db).forCompany(SHELF_CO)
+const commits = () => Number(git(['-C', bare, 'rev-list', '--count', 'main']).trim())
+const fileAt = (path: string): string | null => {
+  try { return git(['-C', bare, 'show', `main:${path}`]) } catch { return null }
+}
+const latestApproval = (companyId: string, path: string) =>
+  db.prepare('SELECT declaration_hash, mode, how, approved_by, files_seen FROM browser_skill_approvals WHERE company_id = ? AND skill_path = ? ORDER BY seq DESC LIMIT 1')
+    .get(companyId, path) as { declaration_hash: string; mode: string; how: string; approved_by: string; files_seen: string | null } | undefined
+const noticeKeys = (companyId: string, userId: string) =>
+  (db.prepare('SELECT dedupe_key AS k FROM notifications WHERE company_id = ? AND user_id = ?').all(companyId, userId) as Array<{ k: string }>).map(r => r.k)
+
+let n = 0
+/** A draft of `m`'s, as the draft service keeps it (its author's alone). */
+function draft(m: Member, name: string, steps = STEPS, declaration = YAML): { id: string; version: string } {
+  const id = `bd_${(++n).toString(16).padStart(32, '0')}`
+  const now = new Date().toISOString()
+  const version = draftVersion({ name, declaration, steps })
+  db.prepare(`INSERT INTO browser_skill_drafts (company_id, id, user_id, name, domain, recording_ids, base_declaration, base_notes, declaration, steps, version, tried_version, created_at, updated_at, delete_at)
+    VALUES (?, ?, ?, ?, ?, '[]', ?, '{"writes":[],"leftOut":[]}', ?, ?, ?, NULL, ?, ?, ?)`)
+    .run(m.companyId, id, m.userId, name, DOMAIN, declaration, declaration, steps, version, now, now, new Date(Date.now() + 86_400_000).toISOString())
+  return { id, version }
+}
+const ask = (m: Member, d: { id: string; version: string }) => services.browserSkillRequests.ask(m as never, d.id, { expectedVersion: d.version })
+
+beforeAll(async () => {
+  workDir = makeTempDir('acb-browser-skill-requests-')
+  const dbModule = await import('../../src/db')
+  dbModule.initDatabase()
+  db = dbModule.db
+  const past = new Date(Date.now() - 3_600_000).toISOString()
+  db.prepare('INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(CO, CO, CO, 'u-owner', past, past)
+  db.prepare(`INSERT INTO companies (id, name, slug, owner_id, created_at, updated_at, folder_kind) VALUES (?, ?, ?, ?, ?, ?, 'none')`).run(SHELF_CO, SHELF_CO, SHELF_CO, 'u-owner', past, past)
+  for (const m of [owner, admin, sakura, kenta, shelfOwner, shelfSakura]) {
+    db.prepare('INSERT INTO memberships (id, user_id, company_id, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(`m-${m.userId}-${m.companyId}`, m.userId, m.companyId, m.role, past, past)
+  }
+  const { ensureCompanyScope } = await import('../../src/adapters/sqlite/permission-store')
+  ensureCompanyScope(db, CO)
+  ensureCompanyScope(db, SHELF_CO)
+
+  bare = join(process.env.REPOS_DIR!, `${CO}.git`)
+  git(['init', '-q', '--bare', '--initial-branch=main', bare])
+  configureBareRepo(bare)
+  const clone = join(workDir, 'clone')
+  git(['init', '-q', '--initial-branch=main', clone])
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'start'], clone)
+  git(['push', '-q', bare, 'main'], clone)
+
+  services = (await import('../../src/composition')).services
+  for (const m of [owner, shelfOwner]) value(services.agentBrowser.update(m as never, { mode: 'on', sites: [{ host: DOMAIN, level: 'write', assetHosts: [] }] }))
+})
+
+afterAll(() => {
+  rmSync(workDir, { recursive: true, force: true })
+})
+
+describe('a member\'s press asks the owners and admins; theirs decides', () => {
+  let requestId: string
+  const PATH = '.claude/skills/order-entry'
+
+  it('a member\'s press writes nothing and tells every owner and admin once (not the sender)', async () => {
+    const before = commits()
+    const v = value(await ask(sakura, draft(sakura, 'order-entry')))
+    requestId = v.id
+    expect(v).toMatchObject({ state: 'pending', name: 'order-entry', skillPath: PATH, domainRegistered: true, mine: true, steps: STEPS, declaration: YAML })
+    expect(v.writes).toHaveLength(1)
+    expect(commits()).toBe(before)
+    expect(fileAt(`${PATH}/SKILL.md`)).toBeNull()
+    expect(latestApproval(CO, PATH)).toBeUndefined()
+    for (const m of [owner, admin]) expect(noticeKeys(CO, m.userId)).toContain(`${BROWSER_SKILL_REQUEST_NOTICE_PREFIX}${requestId}`)
+    expect(noticeKeys(CO, sakura.userId)).toEqual([])
+    expect(services.browserSkillRequests.noticeText(owner as never, `${BROWSER_SKILL_REQUEST_NOTICE_PREFIX}${requestId}`)).toContain('order-entry')
+    // The notice's text is for owners / admins only.
+    expect(services.browserSkillRequests.noticeText(kenta as never, `${BROWSER_SKILL_REQUEST_NOTICE_PREFIX}${requestId}`)).toBeNull()
+  })
+
+  it('is seen by its sender and the owners / admins only; another member cannot see, approve or decline it', async () => {
+    expect(code(services.browserSkillRequests.get(sakura as never, requestId))).toBe('ok')
+    expect(code(services.browserSkillRequests.get(admin as never, requestId))).toBe('ok')
+    expect(code(services.browserSkillRequests.get(kenta as never, requestId))).toBe('BROWSER_SKILL_REQUEST_NOT_FOUND')
+    expect(value(services.browserSkillRequests.list(kenta as never)).requests).toEqual([])
+    expect(value(services.browserSkillRequests.list(owner as never)).requests.map(r => r.id)).toContain(requestId)
+    expect(code(await services.browserSkillRequests.approve(kenta as never, requestId, { mode: 'per_run' }))).toBe('BROWSER_SKILL_REQUEST_NOT_FOUND')
+    // Its own sender cannot approve it either.
+    expect(code(await services.browserSkillRequests.approve(sakura as never, requestId, { mode: 'per_run' }))).toBe('BROWSER_SKILL_REQUEST_FORBIDDEN')
+    expect(code(services.browserSkillRequests.decline(sakura as never, requestId))).toBe('BROWSER_SKILL_REQUEST_FORBIDDEN')
+    expect(fileAt(`${PATH}/SKILL.md`)).toBeNull()
+  })
+
+  it('one approver wins: the Skill is written once, exactly as asked, and exactly that browser.yaml is approved', async () => {
+    const before = commits()
+    const [a, b] = await Promise.all([
+      services.browserSkillRequests.approve(owner as never, requestId, { mode: 'per_run' }),
+      services.browserSkillRequests.approve(admin as never, requestId, { mode: 'pre_approved' }),
+    ])
+    expect([code(a), code(b)].sort()).toEqual(['BROWSER_SKILL_REQUEST_BUSY', 'ok'])
+    expect(commits()).toBe(before + 1)
+    expect(fileAt(`${PATH}/SKILL.md`)).toBe(STEPS)
+    expect(fileAt(`${PATH}/browser.yaml`)).toBe(YAML)
+    const row = latestApproval(CO, PATH)
+    expect(row).toMatchObject({ mode: 'per_run', how: 'approved', approved_by: 'u-owner', files_seen: null })
+    // The member may now use it: the frames come from the approved declaration.
+    expect(code(await services.browserSkills.approvedFrames(sakura as never, 'order-entry'))).toBe('ok')
+    const v = value(services.browserSkillRequests.get(sakura as never, requestId))
+    expect(v).toMatchObject({ state: 'approved', mode: 'per_run', decidedBy: { userId: 'u-owner' } })
+    // Decided: the notice is gone from the inbox's text, a second press changes nothing.
+    expect(services.browserSkillRequests.noticeText(admin as never, `${BROWSER_SKILL_REQUEST_NOTICE_PREFIX}${requestId}`)).toBeNull()
+    expect(code(await services.browserSkillRequests.approve(admin as never, requestId, { mode: 'per_run' }))).toBe('BROWSER_SKILL_REQUEST_DECIDED')
+    expect(code(services.browserSkillRequests.decline(admin as never, requestId))).toBe('BROWSER_SKILL_REQUEST_DECIDED')
+  })
+
+  it('never overwrites: asking for a name the company already has is refused, before and at the write', async () => {
+    const before = commits()
+    expect(code(await ask(kenta, draft(kenta, 'order-entry', 'ほかの手順\n')))).toBe('BROWSER_SKILL_REQUEST_TAKEN')
+    // Asked before the name was taken, approved after: refused at the write, left open, nothing changed.
+    const late = value(await ask(kenta, draft(kenta, 'late-entry', 'あとの手順\n')))
+    await gitBrowserSkillWriter().writeCompanySkill(CO, { name: 'late-entry', steps: '先に置いた手順\n', declaration: YAML })
+    const mid = commits()
+    expect(code(await services.browserSkillRequests.approve(owner as never, late.id, { mode: 'per_run' }))).toBe('BROWSER_SKILL_REQUEST_TAKEN')
+    expect(commits()).toBe(mid)
+    expect(fileAt('.claude/skills/late-entry/SKILL.md')).toBe('先に置いた手順\n')
+    expect(value(services.browserSkillRequests.get(kenta as never, late.id)).state).toBe('pending')
+    expect(fileAt(`${PATH}/SKILL.md`)).toBe(STEPS)
+    expect(before).toBeLessThanOrEqual(mid)
+  })
+
+  it('a decline writes nothing', async () => {
+    const r = value(await ask(kenta, draft(kenta, 'declined-entry')))
+    const before = commits()
+    expect(value(services.browserSkillRequests.decline(admin as never, r.id))).toMatchObject({ state: 'declined', decidedBy: { userId: 'u-admin' } })
+    expect(commits()).toBe(before)
+    expect(code(await services.browserSkillRequests.approve(owner as never, r.id, { mode: 'per_run' }))).toBe('BROWSER_SKILL_REQUEST_DECIDED')
+  })
+})
+
+describe('an owner / admin\'s own press is the approval', () => {
+  it('written and approved in the same answer (pre-approved; the first run still shows its card once)', async () => {
+    const before = commits()
+    const v = value(await ask(admin, draft(admin, 'admin-entry')))
+    expect(v).toMatchObject({ state: 'approved', mode: 'pre_approved', decidedBy: { userId: 'u-admin' } })
+    expect(commits()).toBe(before + 1)
+    expect(fileAt('.claude/skills/admin-entry/browser.yaml')).toBe(YAML)
+    expect(latestApproval(CO, '.claude/skills/admin-entry')).toMatchObject({ mode: 'pre_approved', how: 'approved', approved_by: 'u-admin', files_seen: null })
+    const frames = value(await services.browserSkills.approvedFrames(admin as never, 'admin-entry'))
+    expect(frames.needsRunCard).toBe(true)
+    // Nobody is asked: it never waited.
+    expect(noticeKeys(CO, owner.userId).filter(k => k.endsWith(v.id))).toEqual([])
+  })
+})
+
+describe('what is written is what was pressed for', () => {
+  it('a draft changed since the press is refused; a draft without steps is refused', async () => {
+    const d = draft(sakura, 'changed-entry')
+    expect(code(await services.browserSkillRequests.ask(sakura as never, d.id, { expectedVersion: `sha256:${'0'.repeat(64)}` }))).toBe('BROWSER_SKILL_DRAFT_CHANGED')
+    expect(code(await ask(sakura, draft(sakura, 'empty-entry', '  \n')))).toBe('BROWSER_SKILL_REQUEST_NO_STEPS')
+    // Someone else's draft is the same answer as none.
+    expect(code(await ask(kenta, d))).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
+  })
+
+  it('asking again for the same name replaces the open request (one open per name)', async () => {
+    const first = value(await ask(sakura, draft(sakura, 'again-entry', '一回目\n')))
+    const second = value(await ask(sakura, draft(sakura, 'again-entry', '二回目\n')))
+    expect(value(services.browserSkillRequests.get(sakura as never, first.id)).state).toBe('replaced')
+    expect(second.state).toBe('pending')
+    expect(code(await services.browserSkillRequests.approve(owner as never, first.id, { mode: 'per_run' }))).toBe('BROWSER_SKILL_REQUEST_DECIDED')
+  })
+
+  it('a write the push checker refuses (a secret in the steps) leaves the request open and nothing written', async () => {
+    const r = value(await ask(sakura, draft(sakura, 'secret-entry', `鍵：AKIA${'A'.repeat(16)}\n`)))
+    const before = commits()
+    expect(code(await services.browserSkillRequests.approve(owner as never, r.id, { mode: 'per_run' }))).toBe('BROWSER_SKILL_REQUEST_WRITE_FAILED')
+    expect(commits()).toBe(before)
+    expect(fileAt('.claude/skills/secret-entry/SKILL.md')).toBeNull()
+    expect(value(services.browserSkillRequests.get(sakura as never, r.id)).state).toBe('pending')
+  })
+
+  it('a press that stopped halfway is taken again after a while, without writing twice', async () => {
+    const r = value(await ask(sakura, draft(sakura, 'halfway-entry')))
+    // The first press wrote the Skill and stopped before approving (left `writing`).
+    await gitBrowserSkillWriter().writeCompanySkill(CO, { name: 'halfway-entry', steps: STEPS, declaration: YAML })
+    db.prepare("UPDATE browser_skill_requests SET state = 'writing', writing_at = ? WHERE company_id = ? AND id = ?").run(new Date(Date.now() - 60_000).toISOString(), CO, r.id)
+    expect(code(await services.browserSkillRequests.approve(owner as never, r.id, { mode: 'per_run' }))).toBe('BROWSER_SKILL_REQUEST_BUSY')
+    db.prepare("UPDATE browser_skill_requests SET writing_at = ? WHERE company_id = ? AND id = ?").run(new Date(Date.now() - 10 * 60_000).toISOString(), CO, r.id)
+    const before = commits()
+    expect(value(await services.browserSkillRequests.approve(owner as never, r.id, { mode: 'per_run' })).state).toBe('approved')
+    expect(commits()).toBe(before)
+    expect(latestApproval(CO, '.claude/skills/halfway-entry')).toMatchObject({ how: 'approved', mode: 'per_run' })
+  })
+
+  it('a site no longer in the company\'s list is refused before anything is written', async () => {
+    const r = value(await ask(sakura, draft(sakura, 'gone-site-entry')))
+    value(services.agentBrowser.update(owner as never, { mode: 'on', sites: [{ host: 'other.example.test', level: 'write', assetHosts: [] }] }))
+    try {
+      const before = commits()
+      expect(code(await services.browserSkillRequests.approve(owner as never, r.id, { mode: 'per_run' }))).toBe('BROWSER_SKILL_DOMAIN_NOT_REGISTERED')
+      expect(commits()).toBe(before)
+      expect(value(services.browserSkillRequests.get(sakura as never, r.id))).toMatchObject({ state: 'pending', domainRegistered: false })
+    } finally {
+      value(services.agentBrowser.update(owner as never, { mode: 'on', sites: [{ host: DOMAIN, level: 'write', assetHosts: [] }] }))
+    }
+  })
+})
+
+describe('a company without the shared folder: the Skill shelf', () => {
+  it('the owner\'s press publishes the two files on the shelf and approves them', async () => {
+    const r = value(await ask(shelfSakura, draft(shelfSakura, 'shelf-entry')))
+    expect(r.state).toBe('pending')
+    expect(shelfOf().skillShelf.itemAt('skill', null, 'shelf-entry')).toBeNull()
+    expect(value(await services.browserSkillRequests.approve(shelfOwner as never, r.id, { mode: 'pre_approved' })).state).toBe('approved')
+    const item = shelfOf().skillShelf.itemAt('skill', null, 'shelf-entry')
+    expect(item?.currentVersion).toBeTruthy()
+    const files = shelfOf().skillShelf.versionFiles(item!.id, item!.currentVersion!)!
+    expect(Object.fromEntries(files.map(f => [f.path, Buffer.from(f.base64, 'base64').toString('utf8')]))).toEqual({ 'SKILL.md': STEPS, 'browser.yaml': YAML })
+    expect(latestApproval(SHELF_CO, '.claude/skills/shelf-entry')).toMatchObject({ mode: 'pre_approved', how: 'approved' })
+    expect(code(await services.browserSkills.approvedFrames(shelfSakura as never, 'shelf-entry'))).toBe('ok')
+    // Never over an item that is there.
+    expect(code(await ask(shelfSakura, draft(shelfSakura, 'shelf-entry', '別\n')))).toBe('BROWSER_SKILL_REQUEST_TAKEN')
+  })
+})

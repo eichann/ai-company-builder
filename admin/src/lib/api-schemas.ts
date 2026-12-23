@@ -28,6 +28,7 @@ import type { BrowserDeviceView, BrowserDevicesList } from '../../../shared/type
 import type { BrowserSiteGrantsView } from '../../../shared/types/browser-site-grants'
 import type { BrowserRecordingDetail, BrowserRecordingsList } from '../../../shared/types/browser-recordings'
 import type { BrowserSkillView, BrowserSkillsView } from '../../../shared/types/browser-skills'
+import type { BrowserSkillRequestView, BrowserSkillRequestsView } from '../../../shared/types/browser-skill-requests'
 import type { BrowserBlockedHostsView } from '../../../shared/types/browser-blocked-hosts'
 import type { RecordQueryResult } from '../../../shared/types/records'
 import type { AgentStopView } from '../../../shared/types/agent-stop'
@@ -405,6 +406,12 @@ export const browserSkillSchema = topLevel<BrowserSkillView>({
   approval: z.nullable(obj),
 })
 export const browserSkillRevokedSchema = topLevel<{ revoked: true }>({ revoked: z.literal(true) })
+export const browserSkillRequestsSchema = topLevel<BrowserSkillRequestsView>({ requests: list })
+export const browserSkillRequestSchema = topLevel<BrowserSkillRequestView>({
+  id: str, name: str, domain: str, skillPath: str, state: z.enum(['pending', 'writing', 'approved', 'declined', 'replaced']),
+  requestedBy: obj, requestedAt: str, writes: list, declaration: str, steps: str, domainRegistered: bool,
+  decidedBy: z.nullable(obj), decidedAt: nullableStr, mode: z.nullable(z.enum(['per_run', 'pre_approved'])), mine: bool,
+})
 export const browserDeviceSchema = topLevel<BrowserDeviceView>({
   id: str, userId: str, label: str, state: z.enum(['pending', 'enabled', 'revoked']), revokeReason: nullableStr,
   requestedAt: str, enabledAt: nullableStr, enabledBy: nullableStr, revokedAt: nullableStr, revokedBy: nullableStr, lastUsedAt: nullableStr,

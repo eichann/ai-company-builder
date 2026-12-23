@@ -83,8 +83,10 @@ import { createBrowserSiteGrants } from './services/browser-site-grants'
 import { createBrowserDeviceService } from './services/browser-devices'
 import { createBrowserRecordingService } from './services/browser-recordings'
 import { createBrowserSkillDraftService } from './services/browser-skill-drafts'
+import { BROWSER_SKILL_REQUEST_NOTICE_PREFIX, createBrowserSkillRequestService, shelfBrowserSkillWriter } from './services/browser-skill-requests'
 import { BROWSER_SKILL_NOTICE_PREFIX, createBrowserSkillService } from './services/browser-skills'
 import { browserSkillSource } from './adapters/browser-skill-source'
+import { gitBrowserSkillWriter } from './adapters/browser-skill-writer'
 import { createBrowserRunService } from './services/browser-runs'
 import { createBrowserFrameService } from './services/browser-frames'
 import type { BrowserConnectorCatalog } from './ports/browser-plans'
@@ -638,6 +640,22 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // …and the AI's emergency stop of the person each job runs as (the run's claim asks the same: ai-runs.ts).
     aiStops: member => agentStops.policyFor(member),
   })
+  // 「会社で使えるようにする」: a member's own Skill draft becomes a company Skill (an owner / admin's press writes and approves
+  // it): the shared branch through the push checker, or the shelf for a company without the shared folder.
+  const gitSkillWriter = gitBrowserSkillWriter()
+  const shelfSkillWriter = shelfBrowserSkillWriter({ companyData: shared.companyData, publish: (member, body) => skillShelf.publish(member, body) })
+  const browserSkillRequests = createBrowserSkillRequestService({
+    ...shared, memberships: repos.memberships, drafts: browserSkillDrafts,
+    approveWritten: (member, path, declaration, mode) => browserSkills.approveWritten(member, path, declaration, mode),
+    writer: {
+      writeCompanySkill: (companyId, approver, files) => (companyFolders.has(companyId)
+        ? gitSkillWriter.writeCompanySkill(companyId, files) : shelfSkillWriter.writeCompanySkill(companyId, approver, files)),
+      companySkillTaken: (companyId, name) => (companyFolders.has(companyId)
+        ? gitSkillWriter.companySkillTaken(companyId, name) : shelfSkillWriter.companySkillTaken(companyId, name)),
+    },
+    registeredHosts: companyId => agentBrowser.policyFor({ companyId, userId: '' }).sites.map(s => s.host),
+    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+  })
   const works = createWorkService({
     ...shared, works: sqliteWorks(conn), memberships: repos.memberships, placeExists, aiStops: member => agentStops.policyFor(member), log: safeLog,
     // The hand-over to the cloud (ports/works.ts), through the cloud dispatch (services/jobs/cloud-dispatch.ts `offerWork`):
@@ -676,6 +694,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a refused 「外部の読み込み先」, a PC or a
     // site's shape.
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
+      : dedupeKey?.startsWith(BROWSER_SKILL_REQUEST_NOTICE_PREFIX) ? browserSkillRequests.noticeText(member, dedupeKey)
       // Each answers only its own key's shape (null otherwise), so the next one is asked.
       : browserBlockedHosts.noticeText(member, dedupeKey) ?? browserFrames.askNoticeText(member, dedupeKey) ?? browserDevices.noticeText(member, dedupeKey) ?? browserLines.noticeText(member, dedupeKey)),
     jobOccurrenceNoticeOf: (member, jobId, occurrenceId) => jobs.occurrenceNotice(member, jobId, occurrenceId),
@@ -1521,6 +1540,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     browserDevices,
     browserRecordings,
     browserSkillDrafts,
+    browserSkillRequests,
     browserSkills,
     browserBlockedHosts,
     browserRuns,
