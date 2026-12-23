@@ -2478,6 +2478,16 @@ describe('送らない試し of a draft (design 12-23 §2): the author tries the
     expect(() => conn.prepare('INSERT INTO browser_frame_trials (company_id, run_id, created_at) VALUES (?, ?, ?)').run(CO, ad2.runId, iso(now))).toThrow(/only at its start/)
   })
 
+  it('a run under test never takes an application the member pressed: it stays pressed for a real run (independent review)', async () => {
+    const H = (c: string) => `hmac:${c.repeat(64)}`
+    const a = value(frames.requestDraft(alice, { origin: 'step-1', capability: 'order', item: 'line-1', host: DOMAIN, pages: 1, payload: H('a'), parts: [H('b')] }))
+    const card = value(frames.requestRegisterPress(alice, { requests: [{ id: a.id, version: a.version }] }, PC))
+    value(frames.requestPress(alice, { pressToken: card.pressToken, requests: [{ id: a.id, version: a.version }] }, PC))
+    const run = value(await startDraft())
+    expect(code(await frames.requestAdmit(alice, run.runId, a.id, PC))).toBe('BROWSER_RUN_TRIAL')
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('approved')
+  })
+
   it('the tables themselves: a run from a draft takes no write or press, keeps its draft, and its result is of its own trial and version, kept as given', async () => {
     const run = await openAdhoc()
     const link = () => conn.prepare('INSERT INTO browser_frame_run_drafts (company_id, run_id, draft_id, draft_version, created_at) VALUES (?, ?, ?, ?, ?)').run(CO, run.runId, DRAFT, V1, iso(now))

@@ -1263,6 +1263,8 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (run.state === 'waiting') return refuse('conflict', W.notApproved, { code: 'BROWSER_RUN_NOT_APPROVED' })
         if (run.state === 'locked') return refuse('conflict', W.afterUnknown, { code: 'BROWSER_RUN_AFTER_UNKNOWN' })
         if (run.state === 'ended') return refuse('conflict', W.ended, { code: 'BROWSER_RUN_ENDED' })
+        // A run under test (a Skill's or a draft's) sends nothing, so it never takes up an application the member pressed.
+        if (repo(member.companyId).isTrial(run.id)) return refuse('conflict', W.trial, { code: 'BROWSER_RUN_TRIAL' })
         const passed = gate(member, run.host, deviceKey, run)
         const refused: Refusal | null = !passed.ok ? passed : skillNow ? sameSkill(member, run, skillNow) : null
         if (refused) { endRun(member.companyId, run, String(refused.body.code ?? 'refused'), now); return refused }
