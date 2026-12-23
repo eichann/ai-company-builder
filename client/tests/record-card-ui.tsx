@@ -152,11 +152,17 @@ const card = kind === 'bundle'
   }
   : { record: view(record), version: 3, detail: recordDetailOf(record, people) ?? undefined, fields: [], history: [], links, viewers: kind === 'slack' ? { kind: 'only-you' as const, text: 'あなただけ', count: 1 } : { kind: 'department' as const, text: '営業部のみんな', count: 4 } }
 
-installElectronAPI({
-  getRecordCard: async () => ({ success: true, card: { ...(kind === 'slack' ? slackCard() : kind === 'reply' ? replyCard() : kind === 'project' ? projectCard() : privateMode && kind === 'bundle'
+const cardAnswer = () => ({ success: true as const, card: { ...(kind === 'slack' ? slackCard() : kind === 'reply' ? replyCard() : kind === 'project' ? projectCard() : privateMode && kind === 'bundle'
     ? { ...card, participants: participantsNow(), viewers: { kind: 'private-folder' as const, text: `『A社 研修導入』の参加者（${participantRules.length}人）`, count: participantRules.length } } : card),
     ...(params.get('off') === '1' ? { featureOff: true as const } : {}),
-    ...(params.get('retired') === 'retired' || params.get('retired') === 'withdrawn' ? { featureOff: true as const, retired: params.get('retired') as 'retired' | 'withdrawn' } : {}) } }),
+    ...(params.get('retired') === 'retired' || params.get('retired') === 'withdrawn' ? { featureOff: true as const, retired: params.get('retired') as 'retired' | 'withdrawn' } : {}) } })
+// `?unreached=1`: the first read does not reach the server (the call throws), the next one does.
+let unreached = params.get('unreached') === '1'
+installElectronAPI({
+  getRecordCard: async () => {
+    if (unreached) { unreached = false; throw new Error('not reached') }
+    return cardAnswer()
+  },
   getPrivateFolderCreateContext: async () => ({ success: true, context: { role: 'member', managedDepartmentIds: ['d-sales'], department: { id: 'd-sales', name: '営業部', folder: '営業部' }, managerIds: [], members: [
     { userId: 'u-sato', name: '佐藤', email: null, role: 'member' }, { userId: 'u-kato', name: '加藤', email: null, role: 'member' }, { userId: 'u-admin', name: '管理', email: null, role: 'admin' },
   ] } }),
