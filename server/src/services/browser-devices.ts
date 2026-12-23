@@ -5,7 +5,7 @@
  * - **Registering** (a person's session + the PC's key header): the member asks (`pending`); an owner / admin presses once
  *   (`enabled`; their own PC too, no further check — owner decision 2026-11-24). An owner / admin's own registration is
  *   usable at once (2026-12-23, fewer presses: they are the ones who would press it), decided by their role at that
- *   request, never by anything the app sends. The member is told once when someone else made their PC usable
+ *   request, never by anything the app sends — except a PC whose last registration someone else stopped, which waits. The member is told once when someone else made their PC usable
  *   (`browser_pc_ready`). An owner / admin or the member stops it
  *   (`revoked`, final); leaving the company stops every registration of the person in the removal's transaction.
  *   Registering again after a stop is a new registration (a new id). The key itself is never stored: only its sha256.
@@ -192,7 +192,8 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
 
     /**
      * POST /browser-devices { label } with the PC's key header: this member registers this PC — `pending` for a member,
-     * `enabled` at once for an owner / admin (their role now, as the session's membership says). A second ask for a PC
+     * `enabled` at once for an owner / admin (their role now, as the session's membership says) unless this PC's last
+     * registration was stopped by someone else (then `pending`, the others told). A second ask for a PC
      * already registered (pending or enabled) answers that registration; after a stop it is a new one.
      */
     register(member: Member, deviceKey: string | undefined, body: unknown): Outcome<{ created: boolean; device: BrowserDeviceMine }> {
@@ -206,7 +207,11 @@ export function createBrowserDeviceService(deps: BrowserDeviceDeps) {
         if (found && found.state !== 'revoked') return ok({ created: false, device: view(found) })
         if (r.liveCountOf(member.userId) >= BROWSER_DEVICE_LIMITS.livePerMember) return refuse('conflict', W.tooMany, { code: 'BROWSER_DEVICE_LIMIT' })
         const at = iso(clock.nowMs())
-        const usableAtOnce = hasFullAccess(member.role)
+        // An owner / admin's own PC is usable at once — unless this PC's last registration was stopped by someone else
+        // (an owner stopping an admin's lost PC, or a removal): then it waits for a press as a member's does (owner
+        // decision 2026-12-23). A stop they made themselves does not hold it back.
+        const stoppedByOther = found !== null && found.state === 'revoked' && found.revokedBy !== member.userId
+        const usableAtOnce = hasFullAccess(member.role) && !stoppedByOther
         const row: BrowserDeviceRow = {
           id: `bd_${ids.newToken().slice(0, 32)}`, userId: member.userId, keyHash: keyHash(key), label, state: usableAtOnce ? 'enabled' : 'pending', revokeReason: null,
           requestedAt: at, enabledAt: usableAtOnce ? at : null, enabledBy: usableAtOnce ? member.userId : null, revokedAt: null, revokedBy: null, lastUsedAt: null,

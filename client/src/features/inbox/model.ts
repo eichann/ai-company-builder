@@ -152,7 +152,7 @@ const NEWS_WORDS: Partial<Record<NotificationKind, { tone: InboxTone; word: stri
   // A set watch's 見送る (4b-4 PR6): opens 「自動の仕事」, where its ［作ってもらう］ is.
   job_set_declined: { tone: 'neutral', word: 'AI は作りませんでした' },
   // An owner / admin made the member's registered PC usable for 「ブラウザ操作」: news, nothing to press.
-  browser_pc_ready: { tone: 'success', word: '使えるようになりました' },
+  browser_pc_ready: { tone: 'neutral', word: 'PC を使えるようにしました' },
 }
 const NEWS_DEFAULT = { tone: 'neutral' as const, word: 'お知らせ' }
 

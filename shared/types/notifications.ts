@@ -193,7 +193,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   nudged: '担当していることについて、社内の人から催促が届いた',
   push_refused: 'サーバーが同期を受け取れなかった（空き容量・一度に送れる量。管理者だけ）',
   ok_waiver: 'OK を省いて決まったもの（1日1回）と、OK を省くのをやめたとき',
-  browser_pc_ready: '登録した PC で、ブラウザ操作が使えるようになった',
+  browser_pc_ready: '登録した PC を、管理者がブラウザ操作に使えるようにした',
   others: 'そのほかの動き（担当になった・差し戻された・中止されたなど）',
 }
 

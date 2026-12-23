@@ -39,7 +39,7 @@ export const BROWSER_PC_WORDS = {
   none: 'この PC で、AI にブラウザ操作を任せるには、PC の登録が必要です。',
   // The registration is listed on the admins' own screen (and a notice goes to their inbox: server browser-devices.ts
   // `tellAdmins`, not confirmed to the app, so not promised here): the member no longer passes it on by word of mouth.
-  pending: '管理者の確認を待っています。管理画面の「ブラウザ操作に使う PC」に、この PC が出ています。',
+  pending: '管理者の確認を待っています。管理画面の「ブラウザ操作に使う PC」に、この PC が出ています（オーナーと管理者は、そこで自分で使えるようにできます）。',
   enabled: 'この PC で使えます。',
   revoked: 'この PC での利用は止まっています。もう一度使うには、登録し直してください。',
   unavailable: 'この PC では使えません（安全な保存ができません）。',

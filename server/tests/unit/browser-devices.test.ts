@@ -164,6 +164,71 @@ describe('registering this PC', () => {
   })
 })
 
+describe('an owner / admin registering again after a stop (owner decision 2026-12-23)', () => {
+  it('a PC whose last registration someone else stopped waits for a press, as a member\'s does', () => {
+    const key = newKey()
+    const first = deviceOf(dev.register(admin, key, { label: 'なくした PC' }))
+    expect(first.state).toBe('enabled')
+    value(dev.revoke(owner, first.id))
+    now += 60_000
+    const again = deviceOf(dev.register(admin, key, { label: 'なくした PC' }))
+    expect(again).toMatchObject({ state: 'pending', enabledBy: null })
+    expect(code(inspect(admin, key))).toBe('BROWSER_DEVICE_PENDING')
+    // Another owner / admin makes it usable, as for a member.
+    expect(value(dev.enable(owner, again.id)).state).toBe('enabled')
+  })
+
+  it('a stop they made themselves does not hold it back (withdrawn in the app, or stopped on the PCs page)', () => {
+    for (const stop of [(m: Member, key: string) => dev.withdraw(m, key), (m: Member, _key: string, id: string) => dev.revoke(m, id)]) {
+      const key = newKey()
+      const first = deviceOf(dev.register(admin, key, { label: 'x' }))
+      value(stop(admin, key, first.id))
+      now += 60_000
+      expect(deviceOf(dev.register(admin, key, { label: 'x' })).state).toBe('enabled')
+    }
+  })
+
+  it('leaving the company stops it (someone else\'s stop): back as an admin, that PC waits', () => {
+    const key = newKey()
+    deviceOf(dev.register(admin, key, { label: 'x' }))
+    dev.memberLeft(CO, admin.userId, owner.userId)
+    now += 60_000
+    expect(deviceOf(dev.register(admin, key, { label: 'x' })).state).toBe('pending')
+  })
+})
+
+describe('the ready notice', () => {
+  it('is read only by the one who registered that PC: anyone else, an owner included, reads nothing for its key', () => {
+    const { device } = enabledPc(alice)
+    const key = `browser_pc_ready:${device.id}`
+    expect(dev.readyNoticeText(alice, key)).toContain(device.label)
+    for (const m of [bob, owner, admin]) expect(dev.readyNoticeText(m, key)).toBeNull()
+  })
+
+  it('a notice that cannot be written never undoes the enabling', () => {
+    const broken: CompanyDataSource = {
+      ...data,
+      forCompany: (id: string) => {
+        const handle = data.forCompany(id)
+        return new Proxy(handle, { get: (t, p) => (p === 'notifications' ? { ...t.notifications, insert: () => { throw new Error('disk full') } } : Reflect.get(t, p)) })
+      },
+    }
+    const quiet = console.error
+    console.error = () => {}
+    try {
+      const flaky = createBrowserDeviceService({ companyData: broken, transactions: sqliteTransactions(conn), clock, ids, tokenDigest: sha256TokenDigest, accounts: { byIds: () => new Map() } })
+      const one = deviceOf(flaky.register(alice, newKey(), { label: 'x' }))
+      const two = deviceOf(flaky.register(bob, newKey(), { label: 'y' }))
+      expect(value(flaky.enable(owner, one.id)).state).toBe('enabled')
+      expect(value(flaky.enableMany(owner, { deviceIds: [two.id] })).devices[0].state).toBe('enabled')
+      expect(data.forCompany(CO).browserDevices.byId(one.id)?.state).toBe('enabled')
+      expect(data.forCompany(CO).browserDevices.byId(two.id)?.state).toBe('enabled')
+    } finally {
+      console.error = quiet
+    }
+  })
+})
+
 describe('who enables and stops', () => {
   it('only an owner or admin enables or stops (a member: 403); an owner / admin\'s own PC is usable as soon as they register it', () => {
     const d = deviceOf(dev.register(alice, newKey(), { label: 'x' }))

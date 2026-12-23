@@ -49,7 +49,7 @@ async function pcNotices(user: string): Promise<string[]> {
   return JSON.stringify(r.json).match(/ブラウザ操作：[^"]*PC「[^"]*」をブラウザ操作に使う PC として登録しました[^"]*/g) ?? []
 }
 
-/** 「この PC が使えるようになりました」 notices' texts in a member's inbox. */
+/** 「PC「…」を、管理者がブラウザ操作に使えるようにしました」 notices' texts in a member's inbox. */
 async function readyNotices(user: string): Promise<string[]> {
   const r = await call(user, 'GET', `${BASE}/me/notifications`)
   expect(r.status, JSON.stringify(r.json)).toBe(200)
@@ -79,7 +79,7 @@ describe('a PC registered for 「ブラウザ操作」 tells owners and admins',
     expect((await call('pn-admin', 'POST', `${BASE}/browser-devices/${asked.json.data.id}/enable`)).status).toBe(200)
     expect(await pcNotices('pn-owner')).toEqual([])
     expect(await pcNotices('pn-admin')).toEqual([])
-    expect(await readyNotices('pn-alice')).toEqual(['ブラウザ操作：PC「alice の Mac」で、ブラウザ操作が使えるようになりました'])
+    expect(await readyNotices('pn-alice')).toEqual(['ブラウザ操作：PC「alice の Mac」を、管理者がブラウザ操作に使えるようにしました'])
   })
 
   it('an owner or admin registering their own PC: usable at once, nobody is told, nothing waits on the PCs page', async () => {
@@ -91,6 +91,17 @@ describe('a PC registered for 「ブラウザ操作」 tells owners and admins',
       expect(await pcNotices('pn-admin')).toEqual([])
       expect(await readyNotices(who)).toEqual([])
     }
+  })
+
+  it('an admin\'s PC an owner stopped, registered again: it waits, and the owners are told as for a member', async () => {
+    const key = newKey()
+    const first = await call('pn-admin', 'POST', `${BASE}/browser-devices`, { label: 'なくした PC' }, key)
+    expect(first.json.data.state).toBe('enabled')
+    expect((await call('pn-owner', 'POST', `${BASE}/browser-devices/${first.json.data.id}/revoke`)).status).toBe(200)
+    const again = await call('pn-admin', 'POST', `${BASE}/browser-devices`, { label: 'なくした PC' }, key)
+    expect([again.status, again.json.data.state]).toEqual([201, 'pending'])
+    expect(await pcNotices('pn-owner')).toEqual(['ブラウザ操作：Name pn-adminさんが、PC「なくした PC」をブラウザ操作に使う PC として登録しました。管理画面の「ブラウザ操作に使う PC」で確かめて、使えるようにしてください'])
+    expect((await call('pn-owner', 'POST', `${BASE}/browser-devices/${again.json.data.id}/revoke`)).status).toBe(200)
   })
 
   it('the role at the request decides: an admin lowered to member registers pending, and owners are told', async () => {
@@ -113,12 +124,12 @@ describe('a member whose PC an owner or admin made usable is told once', () => {
     expect((await call('pn-admin', 'POST', `${BASE}/browser-devices/${one.json.data.id}/enable`)).status).toBe(200)
     // A second press finds it usable already: still one notice for it.
     expect((await call('pn-owner', 'POST', `${BASE}/browser-devices/${one.json.data.id}/enable`)).status).toBe(409)
-    expect((await readyNotices('pn-alice')).filter(t => t.includes('2 台目'))).toEqual(['ブラウザ操作：PC「alice の 2 台目」で、ブラウザ操作が使えるようになりました'])
+    expect((await readyNotices('pn-alice')).filter(t => t.includes('2 台目'))).toEqual(['ブラウザ操作：PC「alice の 2 台目」を、管理者がブラウザ操作に使えるようにしました'])
     expect(await readyNotices('pn-bob')).toEqual([])
     expect(await readyNotices('pn-admin')).toEqual([])
 
     expect((await call('pn-owner', 'POST', `${BASE}/browser-devices-enable`, { deviceIds: [two.json.data.id] })).status).toBe(200)
-    expect(await readyNotices('pn-bob')).toEqual(['ブラウザ操作：PC「bob の Mac」で、ブラウザ操作が使えるようになりました'])
+    expect(await readyNotices('pn-bob')).toEqual(['ブラウザ操作：PC「bob の Mac」を、管理者がブラウザ操作に使えるようにしました'])
 
     expect((await call('pn-owner', 'POST', `${BASE}/browser-devices/${one.json.data.id}/revoke`)).status).toBe(200)
     expect(await readyNotices('pn-alice')).toEqual(earlier)
