@@ -1,12 +1,12 @@
 // The Electron side of tests/browser-receive-electron.test.ts: the app's real browser window and its real receiver against
-// a fictional local HTTPS site that hands out files each way a site does. Writes `<BROWSER_TEST_DIR>/result.json`. Its
-// window is drawn see-through and lets the mouse through: it opens on a machine somebody is using.
-import { app, dialog, type WebContents } from 'electron'
+// a fictional local HTTPS site that hands out files each way a site does. Writes `<BROWSER_TEST_DIR>/result.json`.
+import './unseen'
+import { app, type WebContents } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
 import path from 'node:path'
-import { createBrowserWindowShell } from '../../electron/browser-window'
+import { createBrowserWindowShell, type BrowserShellWindow } from '../../electron/browser-window'
 import { browserPartition } from '../../electron/features/browser/controller'
 import { createFileReceiver, type ReceivedFile } from '../../electron/features/browser/receive-file'
 import type { BrowserFileReceiver } from '../../shared/browser-receive'
@@ -16,8 +16,6 @@ import type { BrowserWorkHooks } from '../../shared/browser-frame-writes'
 
 const dir = process.env.BROWSER_TEST_DIR!
 const port = Number(process.env.BROWSER_TEST_PORT)
-if (process.platform === 'darwin') { app.setActivationPolicy('accessory'); app.dock?.hide() }
-app.on('browser-window-created', (_e, win) => { win.setOpacity(0); win.setIgnoreMouseEvents(true) })
 app.on('window-all-closed', () => {})
 app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}, MAP parts.test 127.0.0.1:${port}`)
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
@@ -27,8 +25,6 @@ fs.mkdirSync(path.join(dir, 'downloads'), { recursive: true })
 const certificate = new crypto.X509Certificate(fs.readFileSync(path.join(dir, 'cert.pem')))
 const fingerprint = `sha256/${crypto.createHash('sha256').update(certificate.raw).digest('base64')}`
 app.on('session-created', s => s.setCertificateVerifyProc((r, cb) => cb(['op.test', 'parts.test'].includes(r.hostname) && r.certificate.fingerprint === fingerprint ? 0 : -3)))
-// The person's notices are never shown here (a closed window tells them one).
-dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 const writeResult = (value: unknown) => {
   const file = path.join(dir, 'result.json')
@@ -59,6 +55,11 @@ function startSite() {
       case '/export': res.writeHead(302, { location: '/files/1' }); res.end(); return
       case '/files/1': file(CSV, 'text/csv'); return
       case '/slow': setTimeout(() => file(CSV, 'text/csv'), 1_500); return
+      case '/drip':
+        res.writeHead(200, { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="drip.csv"' })
+        res.write(CSV)
+        setTimeout(() => res.end('0013,7\r\n'), 2_500)
+        return
       case '/book': file(XLSX, 'application/octet-stream'); return
       case '/endless': file(null, 'text/csv'); return
       case '/away': res.writeHead(302, { location: 'https://parts.test/files/1' }); res.end(); return
@@ -76,14 +77,16 @@ app.whenReady().then(async () => {
   startSite()
   const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} } })
   let opened = 0
+  let again: BrowserShellWindow | null = null
   /** One window; `run`: whom the window is given to; `code`: what its button does; `press` false: the page does it by itself. */
-  async function one(run: 'read' | 'read without a receiver' | 'write' | 'person', code: string, { press = true, waits = 0, then }: { press?: boolean; waits?: number; then?: (page: WebContents, js: (c: string) => Promise<unknown>, act: BrowserBrowseSurface['act']) => Promise<unknown> } = {}) {
+  async function one(run: 'read' | 'read without a receiver' | 'write' | 'person', code: string, { press = true, waits = 0, then, during }: { press?: boolean; waits?: number; /** While a press is being done, a second after it. */ during?: (win: BrowserShellWindow, partition: string) => unknown; then?: (page: WebContents, js: (c: string) => Promise<unknown>, act: BrowserBrowseSurface['act']) => Promise<unknown> } = {}) {
     const files: ReceivedFile[] = []
     const real = createFileReceiver({ root, accepts: ['csv'], onFile: f => files.push(f), log: { info: () => {} } })
     /** Whether the window was ever told yes: a file taken but not asked for would otherwise go unseen. */
     let taken = false
     const receiver: BrowserFileReceiver = { ...real, take: (...a) => { const yes = real.take(...a); taken ||= yes; return yes } }
-    const win = shell.open({ partition: browserPartition(`w${opened++}`, 'company-1', 'op.test'), site, onClosed: () => {} })
+    const partition = browserPartition(`w${opened++}`, 'company-1', 'op.test')
+    const win = shell.open({ partition, site, onClosed: () => {} })
     const page = win.webContents
     await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
     await page.loadURL('https://op.test/p')
@@ -97,14 +100,16 @@ app.whenReady().then(async () => {
       await js(`document.getElementById('b').onclick = () => { ${code} }`)
       const ref = (await win.browse.snapshot())?.elements.find(e => e.name === 'go')?.ref
       if (ref === undefined) return 'no button'
-      told.push((await win.browse.act({ do: 'click', ref }, signal)).download ?? null)
+      const acting = win.browse.act({ do: 'click', ref }, signal)
+      if (during) { await wait(1_000); await during(win, partition) }
+      told.push((await acting).download ?? null)
       for (let i = 0; i < waits; i++) told.push((await win.browse.act({ do: 'wait', seconds: 3 }, signal)).download ?? null)
     } else {
       await js(code)
       await wait(1_000)
     }
     if (then) { await then(page, js, win.browse.act); await wait(1_000) }
-    if (run !== 'person') await win.browse.leave()
+    if (run !== 'person' && !win.webContents.isDestroyed()) await win.browse.leave()
     win.close()
     await wait(300)
     return { told, taken, got: files.map(f => [f.name, f.bytes.toString('utf8')]), left: filesUnder(root).filter(f => path.basename(f) === 'file'), downloads: filesUnder(path.join(dir, 'downloads')) }
@@ -122,6 +127,13 @@ app.whenReady().then(async () => {
     write: () => one('write', 'made()'),
     person: () => one('person', 'made()'),
     // The press that brought nothing is over: with the AI's next action, or when the gate goes and the window is the person's again.
+    // Between two actions, and once its press brought one: nobody can say whose it is.
+    between: () => one('read', '0', { then: (_page, js) => js('made()') }),
+    waitAfterFile: () => one('read', 'made()', { then: async (_page, js, act) => { const w = act({ do: 'wait', seconds: 2 }, new AbortController().signal); await wait(500); await js(`link('/export')`); await w } }),
+    // While the file is on its way: the window closed, the gate gone, the same person's window opened anew.
+    closedMeanwhile: () => one('read', `link('/drip')`, { during: win => win.close() }),
+    gateMeanwhile: () => one('read', `link('/drip')`, { during: win => win.webContents.debugger.detach() }),
+    openedMeanwhile: () => one('read', `link('/drip')`, { during: (_win, partition) => { again = shell.open({ partition, site, onClosed: () => {} }) } }).finally(() => again?.close()),
     nextAction: () => one('read', '0', { then: async (_page, js, act) => { await act({ do: 'go', path: '/p' }, new AbortController().signal); await js('made()') } }),
     gateGone: () => one('read', '0', { then: async (page, js) => { page.debugger.detach(); await js('made()') } }),
   }

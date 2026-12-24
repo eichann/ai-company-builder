@@ -7,14 +7,14 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { RECEIVE_LIMITS, type ArrivingFile, type BrowserDownloadWord, type BrowserFileReceiver } from '../../../shared/browser-receive'
+import { RECEIVE_LIMITS, type ArrivingFile, type BrowserDownloadWord, type BrowserFileReceiver, type ReadableFileKind } from '../../../shared/browser-receive'
 import { logCode, safeLog, type SafeLog } from '../../app-log'
 
 /** How often the size of one on its way is looked at: the browser stops a file late, so it is asked to early. */
 const WATCH_MS = 100
 
-export type FileKind = 'csv' | 'pdf' | 'excel' | 'other'
-export interface ReceivedFile { kind: FileKind; /** As the site calls it: outside text, for the person's card only. */ name: string; bytes: Buffer }
+export type FileKind = ReadableFileKind | 'excel' | 'other'
+export interface ReceivedFile { kind: ReadableFileKind; /** As the site calls it: outside text, for the person's card only. */ name: string; bytes: Buffer }
 
 const text = (bytes: Uint8Array): string | null => {
   for (const encoding of ['utf-8', 'shift_jis']) {
@@ -47,11 +47,14 @@ interface Arrival { name: string; /** Another came for the same press, also when
 /** One run's: `accepts` = the kinds it can read, `onFile` = where a received one goes. */
 export function createFileReceiver(deps: {
   root: string
-  accepts: readonly FileKind[]
+  accepts: readonly ReadableFileKind[]
   onFile: (file: ReceivedFile) => void
+  now?: () => number
   log?: Pick<SafeLog, 'info'>
 }): BrowserFileReceiver {
-  let permit = false
+  const now = deps.now ?? Date.now
+  /** One file may come until then; 0: none may. */
+  let openUntil = 0
   let arrival: Arrival | null = null
   let received = 0
 
@@ -87,9 +90,9 @@ export function createFileReceiver(deps: {
   }
 
   return {
-    open() { permit = received < RECEIVE_LIMITS.perRun },
+    open() { openUntil = received < RECEIVE_LIMITS.perRun ? now() + RECEIVE_LIMITS.openMs : 0 },
     close() {
-      permit = false
+      openUntil = 0
       arrival?.end('broken-off')
       arrival = null
     },
@@ -99,12 +102,12 @@ export function createFileReceiver(deps: {
       if (chain.length === 0 || ![page, ...chain].every(u => allowed(u.replace(/^blob:/, '')))) return false
       // A second one for the same press: nobody can say which was meant, so neither is taken.
       if (arrival) { arrival.several = true; arrival.end('several-files'); return false }
-      if (!permit) return false
-      permit = false
+      if (now() >= openUntil) return false
+      openUntil = 0
       try { arrival = arrive(item) } catch { return false }
       return true
     },
-    async settled(signal) {
+    async settled(signal, still) {
       if (!arrival) return null
       const one = arrival
       const { name, end, ended } = one
@@ -112,14 +115,14 @@ export function createFileReceiver(deps: {
       if (signal.aborted) stop()
       signal.addEventListener('abort', stop, { once: true })
       const came = await ended
-      const e: Ended = one.several ? { why: 'several-files' } : signal.aborted ? { why: 'broken-off' } : came
+      const e: Ended = one.several ? { why: 'several-files' } : signal.aborted || !still() ? { why: 'broken-off' } : came
       signal.removeEventListener('abort', stop)
-      arrival = null
+      if (arrival === one) arrival = null
       const kind = 'bytes' in e ? fileKind(e.bytes) : null
-      const taken = kind !== null && deps.accepts.includes(kind)
-      const word: BrowserDownloadWord = 'why' in e ? e.why : taken ? 'file-received' : kind === 'excel' ? 'excel-not-readable' : kind === 'pdf' ? 'pdf-not-readable' : 'kind-not-readable'
+      const readable = deps.accepts.find(k => k === kind)
+      const word: BrowserDownloadWord = 'why' in e ? e.why : readable ? 'file-received' : kind === 'excel' ? 'excel-not-readable' : kind === 'pdf' ? 'pdf-not-readable' : 'kind-not-readable'
       ;(deps.log ?? safeLog).info('[browser] a file of the site arrived', { outcome: logCode(word), kind: logCode(kind) })
-      if (taken && 'bytes' in e) { received++; deps.onFile({ kind: kind as FileKind, name, bytes: e.bytes }) }
+      if (readable && 'bytes' in e) { received++; deps.onFile({ kind: readable, name, bytes: e.bytes }) }
       return word
     },
   }

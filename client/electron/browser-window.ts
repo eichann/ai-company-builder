@@ -228,8 +228,15 @@ interface SessionState extends BrowserWindowState {
   blocked: ReturnType<typeof createBlockedCollector>
   /** The open window's `spec.onBlocked`, told at each flush (null: no window, or it asked for none). */
   onBlocked: ((found: BrowserBlockedLoad[]) => void) | null
-  /** The read run that has the window now: asked for each file the site hands out (null: every one is refused). */
+  /** The read run that has the window now, while the write gate holds the page: asked for each file the site hands out (null: every one is refused). */
   files: BrowserFileReceiver | null
+}
+
+/** The write gate no longer holds the page (it went, the window closed, the person has it): no file of a run comes any more either. */
+function gateOff(state: SessionState) {
+  state.aiGateReady = false
+  state.files?.close()
+  state.files = null
 }
 
 const REFUSAL_LOG_MS = 10_000
@@ -386,7 +393,7 @@ export function createBrowserWindowShell(options: {
     // Every download is refused but the one a press of a read run's AI brings (`BrowserFileReceiver.take`, the one place that says yes).
     ses.on('will-download', (event, item, contents) => {
       const { site, files } = created
-      if (site && files && contents && created.aiGateReady
+      if (site && files && contents
         && files.take(item, contents.getURL(), url => navigationAllowed(site, url, true))) return
       event.preventDefault()
       refuse(created, hostForLog(item.getURL()), 'download')
@@ -768,7 +775,7 @@ export function createBrowserWindowShell(options: {
       heldIds.clear()
       parked.clear()
       parking.clear()
-      state.aiGateReady = false
+      gateOff(state)
       if (hadWrite) { try { gate?.hold?.hooks.detached?.(mayHaveGone) } catch { /* the run's own failure */ } }
       // Gone: the next attach adds the listeners again (never twice).
       try { contents.debugger.removeListener('message', onMessage); contents.debugger.removeListener('detach', onDetach) } catch { /* the window is gone */ }
@@ -816,7 +823,7 @@ export function createBrowserWindowShell(options: {
         return
       }
       state.mode = 'human'
-      state.aiGateReady = false
+      gateOff(state)
       gate = null
       pendingAttach = false
       // A recording's connection is the recording's: `human` mode never takes it away.
@@ -919,9 +926,8 @@ export function createBrowserWindowShell(options: {
       state.signIns = signInsOf(spec.site)
       state.blocked.drain()
       state.onBlocked = spec.onBlocked ?? null
-      state.files = null
       state.mode = 'human'
-      state.aiGateReady = false
+      gateOff(state)
       const win = new BrowserWindow({
         ...SITE_WINDOW_SIZE,
         minWidth: SITE_WINDOW_MIN.width,
@@ -990,7 +996,7 @@ export function createBrowserWindowShell(options: {
         if (state.contentsId !== contentsId) return
         state.site = null
         state.mode = 'human'
-        state.aiGateReady = false
+        gateOff(state)
         state.contentsId = null
         runGate = null
       }
@@ -1255,6 +1261,8 @@ export function createBrowserWindowShell(options: {
        * otherwise change something no frame, promise or press was asked about. The page's parts still load.
        */
       let okUnsent: BrowserActDialog | null = null
+      /** The last press may still bring a file: it has brought none, and nothing was done since but waiting. */
+      let fileDue = false
       const answerDialog = (kind: unknown, message: unknown, stopped: () => boolean): boolean => {
         const d = browserDialog(kind, message)
         // Past the told dialogs: neither told nor OK (an OK is always told).
@@ -1359,8 +1367,6 @@ export function createBrowserWindowShell(options: {
           return browsing
         },
         async leave() {
-          state.files?.close()
-          state.files = null
           confirmed = null
           okUnsent = null
           // What the operator's presses started on the page (a timer that sends later, an autosave, a retry) must not go out
@@ -1436,16 +1442,19 @@ export function createBrowserWindowShell(options: {
         async act(action, signal) {
           const result = (r: BrowserActResult): BrowserActResult => {
             pressMayOk = false
+            // Between two actions nobody can say whose press a file is of: none is taken.
+            state.files?.close()
             const dialogs = dialogsSeen.splice(0)
             return dialogs.length > 0 ? { ...r, dialogs } : r
           }
           const failed = () => result({ outcome: 'failed' })
           const refused = (why: BrowserAimRefusal) => result({ outcome: 'refused', why })
           if (!browseReady() || signal.aborted) return failed()
-          if (action.do !== 'wait') { actedOnPage = true; okUnsent = null; state.files?.close() }
+          if (action.do !== 'wait') { actedOnPage = true; okUnsent = null; fileDue = false }
           /** A real press of the window's own input (trusted, as a person's), only while the gate holds the window. */
           const pressAt = (x: number, y: number) => {
             pressMayOk = true
+            fileDue = true
             state.files?.open()
             contents.sendInputEvent({ type: 'mouseMove', x, y })
             contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
@@ -1463,8 +1472,10 @@ export function createBrowserWindowShell(options: {
           }
           /** A file the last press brought, once it is here or given up. */
           const fileCame = async (): Promise<Pick<BrowserActResult, 'download'>> => {
-            const download = await state.files?.settled(signal)
+            const files = state.files
+            const download = await files?.settled(signal, () => state.files === files && browseReady())
             if (!download) return {}
+            fileDue = false
             if (download !== 'file-received') refuse(state, state.site?.host ?? '', 'download')
             return { download }
           }
@@ -1533,6 +1544,8 @@ export function createBrowserWindowShell(options: {
               contents.navigationHistory.goBack()
               break
             case 'wait':
+              // A site slow to make the file: its press has brought none yet.
+              if (fileDue) state.files?.open()
               await pause(Math.min(action.seconds, BROWSER_BROWSE_LIMITS.waitSeconds) * 1000, signal)
               return browseReady() ? result({ outcome: 'ok', ...(await fileCame()) }) : failed()
           }

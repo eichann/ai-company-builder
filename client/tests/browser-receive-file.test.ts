@@ -36,11 +36,11 @@ class Item extends EventEmitter implements ArrivingFile {
   done(bytes: Buffer) { this.arrives(bytes); this.emit('done', {}, 'completed') }
 }
 
-function world() {
+function world(over: { now?: () => number } = {}) {
   const root = path.join(makeTempDir('acb-receive-'), 'files')
   const files: ReceivedFile[] = []
   const logged: unknown[] = []
-  const receiver = createFileReceiver({ root, accepts: ['csv'], onFile: f => files.push(f), log: { info: ((...a: unknown[]) => logged.push(a)) as never } })
+  const receiver = createFileReceiver({ root, accepts: ['csv'], onFile: f => files.push(f), ...over, log: { info: ((...a: unknown[]) => logged.push(a)) as never } })
   const left = () => (fs.existsSync(root) ? fs.readdirSync(root) : [])
   const gone = async () => { for (let i = 0; i < 100 && left().length > 0; i++) await new Promise(r => setTimeout(r, 10)); return left() }
   return { root, files, logged, receiver, gone, signal: new AbortController().signal }
@@ -54,11 +54,11 @@ test('a press brings one file: its bytes are handed over, its name is used neith
     assert.equal(w.receiver.take(item, PAGE, allowed), true)
     assert.ok(item.file.startsWith(w.root + path.sep) && path.basename(item.file) === 'file', item.file)
     item.done(bytes)
-    assert.equal(await w.receiver.settled(w.signal), 'file-received')
+    assert.equal(await w.receiver.settled(w.signal, () => true), 'file-received')
     assert.deepEqual(w.files, [{ kind: 'csv', name, bytes }])
     assert.deepEqual(await w.gone(), [])
     assert.ok(!JSON.stringify(w.logged).includes(name))
-    assert.equal(await w.receiver.settled(w.signal), null)
+    assert.equal(await w.receiver.settled(w.signal, () => true), null)
   }
 })
 
@@ -69,11 +69,41 @@ test('nothing is taken without a press of its own: before one, after its file ca
   const item = new Item()
   assert.equal(w.receiver.take(item, PAGE, allowed), true)
   item.done(SJIS)
-  await w.receiver.settled(w.signal)
+  await w.receiver.settled(w.signal, () => true)
   assert.equal(w.receiver.take(new Item(), PAGE, allowed), false)
   w.receiver.open()
   w.receiver.close()
   assert.equal(w.receiver.take(new Item(), PAGE, allowed), false)
+})
+
+test('a press that is not followed up is over by itself after a time', () => {
+  let t = 0
+  const w = world({ now: () => t })
+  w.receiver.open()
+  t = RECEIVE_LIMITS.openMs - 1
+  assert.equal(w.receiver.take(new Item(), PAGE, allowed), true)
+  w.receiver.close()
+  w.receiver.open()
+  t += RECEIVE_LIMITS.openMs
+  assert.equal(w.receiver.take(new Item(), PAGE, allowed), false)
+})
+
+test('a file already whole goes to nobody once the window is no longer the run\'s', async () => {
+  const w = world()
+  w.receiver.open()
+  const item = new Item()
+  w.receiver.take(item, PAGE, allowed)
+  item.done(SJIS)
+  assert.equal(await w.receiver.settled(w.signal, () => false), 'broken-off')
+  assert.deepEqual(w.files, [])
+  assert.deepEqual(await w.gone(), [])
+})
+
+test('a run can only say it reads a kind there is a reader for', () => {
+  // @ts-expect-error -- Excel is told by its name, never handed over
+  createFileReceiver({ root: '', accepts: ['excel'], onFile: () => {} })
+  // @ts-expect-error -- nor what nobody recognised
+  createFileReceiver({ root: '', accepts: ['other'], onFile: () => {} })
 })
 
 test('every address on the way and the page itself are the site\'s; a page\'s own file counts as the page that made it', () => {
@@ -90,7 +120,7 @@ test('two files for one press: nobody can say which was meant, so neither is tak
   assert.equal(w.receiver.take(first, PAGE, allowed), true)
   first.arrives(SJIS)
   assert.equal(w.receiver.take(new Item(), PAGE, allowed), false)
-  assert.equal(await w.receiver.settled(w.signal), 'several-files')
+  assert.equal(await w.receiver.settled(w.signal, () => true), 'several-files')
   assert.deepEqual(w.files, [])
   assert.deepEqual(await w.gone(), [])
   assert.equal(first.cancelled, true)
@@ -102,7 +132,7 @@ test('two files for one press: nobody can say which was meant, so neither is tak
   whole.done(SJIS)
   await late.gone()
   assert.equal(late.receiver.take(new Item(), PAGE, allowed), false)
-  assert.equal(await late.receiver.settled(late.signal), 'several-files')
+  assert.equal(await late.receiver.settled(late.signal, () => true), 'several-files')
   assert.deepEqual(late.files, [])
 })
 
@@ -121,7 +151,7 @@ test('a file cut off, too large, given up or stopped hands over nothing and leav
     w.receiver.open()
     const item = new Item()
     w.receiver.take(item, PAGE, allowed)
-    const told = w.receiver.settled(stop.signal)
+    const told = w.receiver.settled(stop.signal, () => true)
     happens(item, stop)
     assert.equal(await told, word, what)
     assert.deepEqual(w.files, [], what)
@@ -136,7 +166,7 @@ test('a file cut off, too large, given up or stopped hands over nothing and leav
   whole.done(SJIS)
   await late.gone()
   stop.abort()
-  assert.equal(await late.receiver.settled(stop.signal), 'broken-off')
+  assert.equal(await late.receiver.settled(stop.signal, () => true), 'broken-off')
   assert.deepEqual(late.files, [])
   // The run's end while one is on its way, asked by nobody.
   const w = world()
@@ -171,7 +201,7 @@ test('one that never ends is given up after a time', async t => {
   w.receiver.open()
   const item = new Item()
   w.receiver.take(item, PAGE, allowed)
-  const told = w.receiver.settled(w.signal)
+  const told = w.receiver.settled(w.signal, () => true)
   t.mock.timers.tick(RECEIVE_LIMITS.waitMs)
   assert.equal(await told, 'broken-off')
 })
@@ -183,7 +213,7 @@ test('a run takes only so many', async () => {
     const item = new Item()
     if (!w.receiver.take(item, PAGE, allowed)) return false
     item.done(SJIS)
-    return (await w.receiver.settled(w.signal)) === 'file-received'
+    return (await w.receiver.settled(w.signal, () => true)) === 'file-received'
   }
   for (let i = 0; i < RECEIVE_LIMITS.perRun; i++) assert.equal(await one(), true)
   assert.equal(await one(), false)
@@ -207,7 +237,7 @@ test('the kind is what the content is, whatever the site calls it; what the run 
     const item = new Item()
     w.receiver.take(item, PAGE, allowed)
     item.done(bytes)
-    assert.equal(await w.receiver.settled(w.signal), word)
+    assert.equal(await w.receiver.settled(w.signal, () => true), word)
     assert.equal(w.files.length, word === 'file-received' ? 1 : 0)
     assert.deepEqual(await w.gone(), [])
   }

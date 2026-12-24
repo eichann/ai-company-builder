@@ -78,9 +78,20 @@ test('a file of a kind it cannot read, too large, or one of two is told so and n
 })
 
 test('every other download is refused as before: by way of another site, by the page itself, without a receiver, in a write run, in the person\'s own use, once the press is over', { skip }, () => {
-  for (const name of ['away', 'byItself', 'noReceiver', 'write', 'person', 'nextAction', 'gateGone']) {
+  for (const name of ['away', 'byItself', 'noReceiver', 'write', 'person', 'between', 'nextAction', 'gateGone']) {
     assert.equal(result[name]!.taken, false, name)
     assert.ok(result[name]!.told.every(t => t === null), name)
+  }
+})
+
+test('a press brings one file at most: after it, waiting takes no other', { skip }, () => {
+  assert.deepEqual(result.waitAfterFile!.got, [['made.csv', CSV]])
+})
+
+test('a file still on its way when the window closes, the gate goes or the window is opened anew is handed to nobody', { skip }, () => {
+  for (const name of ['closedMeanwhile', 'gateMeanwhile', 'openedMeanwhile']) {
+    assert.equal(result[name]!.taken, true, name)
+    assert.deepEqual([result[name]!.got, result[name]!.told], [[], [null]], name)
   }
 })
 
