@@ -2487,8 +2487,8 @@ test('a write the person sends from ACB: the start says it knows the press only 
 for (const [job, person, body, rows] of [
   ['出張（下書きは備品）', [{ label: '行き先', value: '大阪支店' }],
     // A page's own values nobody saw (the form's kind, its version, a nested list) go to the site too: each has its row.
-    { form_id: 'trip-2', to: '大阪支店', lock_version: 7, days: [{ from: '1/20' }], _token: 'csrf-9' },
-    [{ label: '行き先（サイトの欄：to）', value: '大阪支店', byAi: false }, { label: 'form_id', value: 'trip-2', byAi: true }, { label: 'lock_version', value: '7', byAi: true }, { label: 'days', value: '[{"from":"1/20"}]', byAi: true }]],
+    { form_id: 'trip-2', to: '大阪支店', lock_version: 7, days: [{ from: '1/20' }], _token: 'csrf-9', passenger_name: '架空 花子', password: 'himitsu-9' },
+    [{ label: '行き先（サイトの欄：to）', value: '大阪支店', byAi: false }, { label: 'form_id', value: 'trip-2', byAi: true }, { label: 'lock_version', value: '7', byAi: true }, { label: 'days', value: '[{"from":"1/20"}]', byAi: true }, { label: 'passenger_name', value: '架空 花子', byAi: true }, { label: 'password', value: CW.pressSecret, byAi: true }]],
   ['休みの届け（下書きはお知らせ）', [{ label: '日付', value: '2027-02-03' }, { label: '理由', value: '私用' }],
     { reason: '私用', date: '2027-02-03' }, [{ label: '理由（サイトの欄：reason）', value: '私用', byAi: false }, { label: '日付（サイトの欄：date）', value: '2027-02-03', byAi: false }]],
 ] as const) {
@@ -2514,7 +2514,11 @@ for (const [job, person, body, rows] of [
       assert.deepEqual(view?.press?.items, rows)
       assert.equal(w.site.requests.length, 0)
       await wiring.press(COMPANY, FRAME_RUN, 3, true)
-      await words
+      const said = await words
+      // What only the page put in is for that card alone: not in the AIs' words, what the server hears, or the card kept after.
+      for (const [where, told] of [['words', said], ['operator', w.materials], ['server', w.calls], ['card', viewOf(wiring)]] as const) {
+        for (const only of ['架空 花子', 'himitsu-9']) assert.equal(JSON.stringify(told).includes(only), false, `${only} in the ${where}`)
+      }
       assert.equal(w.site.requests.length, 1)
       assert.ok(w.calls.includes('framePermit press=true'))
       assert.equal(w.calls.includes('framePromiseAdd'), false, 'one press, no second question')

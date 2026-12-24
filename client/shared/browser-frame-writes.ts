@@ -17,7 +17,7 @@
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, BROWSER_SKILL_LIMITS, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
-import { isSensitiveFieldName } from '../../shared/core/browser-recording'
+import { isSecretFieldName, isSensitiveFieldName } from '../../shared/core/browser-recording'
 import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserPromiseLabelKey, browserPromiseValueKey, browserValueText, type BrowserPermitCheck, type BrowserPromiseBroken, type BrowserPromiseFrame } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
 import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardCheck, type BrowserCardRow, type BrowserCardSection, type BrowserCardValue } from '../../shared/core/browser-card'
@@ -357,13 +357,13 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
   return items.map((item, at) => ({ item, at })).sort((a, b) => rank(a.item) - rank(b.item) || a.at - b.at).map(({ item }) => ({ label: item.label, value: item.value, byAi: item.byAi }))
 }
 
-/** A value for the card with what stands under a password, token or session name inside its JSON left out (`isSensitiveFieldName`). */
+/** A value for the card with what stands under a password, token or session name inside its JSON left out (`isSecretFieldName`). */
 function withoutSecrets(value: string): string {
   if (!/^\s*[[{]/.test(value)) return value
   let found = false
   try {
     const kept = JSON.stringify(JSON.parse(value), (k, v: unknown) => {
-      if (k === '' || !isSensitiveFieldName(k)) return v
+      if (k === '' || !isSecretFieldName(k)) return v
       found = true
       return BROWSER_WORK_CARD_WORDS.pressSecret
     })
@@ -395,7 +395,7 @@ function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, 
     return [...value].length > 1 && labels.size === 1 && rows.filter(r => key(r.value) === key(value)).length === 1 ? [...labels][0] : null
   }
   const items = rows.map((r) => {
-    if (isSensitiveFieldName(r.name)) return { rank: 2, label: r.name, value: BROWSER_WORK_CARD_WORDS.pressSecret, byAi: true }
+    if (isSecretFieldName(r.name)) return { rank: 2, label: r.name, value: BROWSER_WORK_CARD_WORDS.pressSecret, byAi: true }
     const label = named(r.value)
     const at = browserPromiseLabelKey(r.name)
     const wrong = label !== null && at !== browserPromiseLabelKey(label) && known.some(k => browserPromiseLabelKey(k.label) === at)

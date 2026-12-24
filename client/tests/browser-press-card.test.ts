@@ -346,3 +346,19 @@ test('a write refused because the site sends fields the approval never named say
   // The person's own value sent as another one: the field's name, neither value.
   assert.equal(await lineOf([], '別の品'), 'POST /orders/submit：決めた値と違う項目「item」')
 })
+
+test('the card leaves out a secret by whole words and shows every value the person must check, whatever its name happens to contain', () => {
+  const shown = ['passenger_name', 'authorizer', 'authorized_amount', 'session_date', 'author', 'passport_no', 'passengerName', 'secretary', 'assess_id', 'boarding_pass', 'compass', 'authority', 'signature', 'training_session', 'hotpot', '同乗者', 'パス']
+  const hidden = ['password', 'user[password]', 'newPassword', 'password2', 'passwd', 'login_pwd', 'pw', 'token', 'accessToken', 'accesstoken', 'authenticity_token', 'csrfmiddlewaretoken', 'XSRFToken', 'client_secret', 'otp', 'otp_1', 'session_id', 'sessionId', 'JSESSIONID', 'api_key', 'apiKey', 'x-api-key', 'auth_code', 'パスワード', '新しいパスワード（確認）', '暗証番号', 'ｐａｓｓｗｏｒｄ']
+  for (const [names, secret] of [[shown, false], [hidden, true]] as const) {
+    for (const name of names) {
+      const r = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders/submit`, host: HOST, contentType: 'application/json', body: text(JSON.stringify({ [name]: 'atai', inner: { [name]: 'naka' } })) })
+      if (!r.ok) throw new Error(`${name}: ${r.problem}`)
+      const items = pressCardItems({ path: '/orders/submit', showAll: true }, r.shape)
+      if (items === null) throw new Error(name)
+      // A framework's anti-forgery field has no row at all.
+      assert.equal(items.some(i => i.value === 'atai'), !secret, name)
+      assert.equal(JSON.stringify(items).includes('naka'), !secret, `${name} inside another field`)
+    }
+  }
+})
