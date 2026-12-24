@@ -590,10 +590,13 @@ export function createPluginRuns(deps: PluginRunsDeps) {
       return response
     },
 
-    /** Whether this conversation is a run still going whose consultation the person has not opened from the screen. */
+    /**
+     * Whether this conversation is a run on its turn whose consultation the person has not opened from the screen. Its
+     * turn over (only its drafts' confirms are left), any later turn there is the person's own: they are asked as usual.
+     */
     worksAlone(conversationId: string): boolean {
       const run = byConversation(conversationId)
-      return run !== null && going(run) && run.openAskedAt === 0
+      return run !== null && going(run) && run.endAfter === null && run.openAskedAt === 0
     },
 
     /** A turn of a consultation ended: a run still going there is done (unless its tab says it failed just after). */

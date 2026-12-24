@@ -661,3 +661,16 @@ test('a run works alone until the person opens its consultation, and no longer o
   ended.runLater()
   assert.equal(ended.runs.worksAlone('conv-1'), false)
 })
+
+test('its turn over with a draft still waiting: the person who comes to the consultation is asked as usual', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  w.mails.set(MAIL1, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  assert.equal(w.runs.worksAlone('conv-1'), true)
+  w.runs.turnEnded('conv-1')
+  w.runLater()
+  // The run itself still waits for the mail's result.
+  assert.ok(!(await eventsOf(w, runId)).events.some(e => e.kind === 'run_done'))
+  assert.equal(w.runs.worksAlone('conv-1'), false)
+})
