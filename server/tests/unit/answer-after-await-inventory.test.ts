@@ -329,7 +329,7 @@ describe('a check made before an await is asked again after it (authorization re
     expect(text('services/plugins/plugin-operation-approvals.ts').match(/folder: place, still: \(\) => precheck\.now\?\.\(\) \?\? null/g)).toHaveLength(3)
     // 「同じ」: the person's standing asked again after the plugin's await, the record read and the meeting linked as they are now.
     expect(approvals).toMatch(/async sameAs\([\s\S]{0,3000}await deps\.plugin\([\s\S]{0,900}standing\(now, again\)[\s\S]{0,600}recordReader\(now,/)
-    expect(approvals).toMatch(/meetingLink \? await meetingLink\(now, a\.meeting/)
+    expect(approvals).toMatch(/meetings \? await meetings\.link\(now, a\.meeting/)
     // A declared call's first account bind: its precheck asked again first.
     expect(before(text('services/plugins/plugin-calls.ts'), /repo\.bindAccount\(/g, /if \(precheck\.now\?\.\(\)\)/, 4)).toEqual([])
     // A Drive read: what lets the member's AI read the file asked again after the last Google call, on both answers.

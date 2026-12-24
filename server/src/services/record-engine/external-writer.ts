@@ -185,9 +185,15 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
 
       if (input.recordId === null) {
         const id = newRecordId(def.name, deps.ids.newToken().slice(0, 16))
+        const newLinks = linkRows(id, { id, type: def.name, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience, typeAudience: null })
         const changes: LedgerChange[] = [
           { field: 'state', before: null, after: def.initial },
           ...Object.entries(fields).filter(([, v]) => v !== null).map(([field, after]) => ({ field, before: null, after })),
+          // What a member's create linked is said in its entry (an import's links are the outside's own): `linkedAtCreate`.
+          ...(input.actor ? Object.keys(input.links).flatMap(name => {
+            const after = newLinks.filter(l => l.name === name).map(l => l.targetId).join(',')
+            return after ? [{ field: `links.${name}`, before: null, after }] : []
+          }) : []),
         ]
         const entry: LedgerEntry = {
           recordId: id, version: 1, action: 'create', fromState: null, toState: def.initial, actorId: actor.id, actorKind: actor.kind,
@@ -196,7 +202,6 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
           typeVersion: def.version, reversesVersion: null, proposedBy: null, conversationId: actor.conversationId, receipt: input.receipt,
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,
         }
-        const newLinks = linkRows(id, { id, type: def.name, scopeId: null, path: null, folder: input.folder, personalOwner: null, members: null, audience: input.audience, typeAudience: null })
         const made = deps.transactions.run((): boolean | 'duplicate' => {
           // Again inside the write: a migration started in another process since the check closes the type.
           if (deps.typeRetirement?.(companyId, def.name)) return false

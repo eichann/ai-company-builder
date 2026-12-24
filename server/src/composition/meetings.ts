@@ -26,7 +26,7 @@ export interface MeetingsWiringDeps {
   act: RecordEngine['act']
   /** The core roles 会議の記録を読む and 予定を読む (connector-roles.md). */
   roleProviders: Pick<CoreConnectorsWiring['roleProviders'], 'meetings' | 'calendar'>
-  approvals: Pick<ApprovalService, 'useMeetingLink'>
+  approvals: Pick<ApprovalService, 'useMeetings'>
   /** 「使う機能」 会議と議事録 / プロジェクト (records.md "Features on and off"). */
   meetingsOn: (companyId: string) => boolean
   projectsOn: (companyId: string) => boolean
@@ -75,7 +75,11 @@ export function wireMeetings(deps: MeetingsWiringDeps) {
   })
 
   // 「これと同じ…です（作らない）」 may also make the request's meeting belong to that record (plugins.md "Similar records").
-  approvals.useMeetingLink((member, meetingId, bundleId) => minutes.linkBundle(member, { kind: 'human', source: null }, meetingId, { bundleId }))
+  // So may a record made by an approval, prepared from the meeting (services/create-join.ts).
+  approvals.useMeetings({
+    standing: (member, meetingId) => minutes.bundleStanding(member, meetingId),
+    link: (member, meetingId, bundleId) => minutes.linkBundle(member, { kind: 'human', source: null }, meetingId, { bundleId }),
+  })
 
   // 「今日の予定」 (stage 2 S7a, calendar.md): the member's own calendar, read now through the role
   // 予定を読む (Google's specifics stay in google-calendar.ts).

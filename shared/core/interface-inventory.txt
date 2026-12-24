@@ -9,6 +9,7 @@
 *	code	server/src/services/record-engine/migration-writer.ts	linkRows	# a migrated record's interface link takes only live records whose type claims the interface (else bad-link)
 *	code	server/src/services/record-engine/record-links.ts	recordLink	# linking a record later: the target fits an interface link when its type claims the interface
 *	code	server/src/services/records.ts	runQuery	# POST /records/query { implements } (and a count or sum through queryAll): the types claiming the asked interface
+*	code	shared/core/create-join.ts	counterpartLinkOf	# which link of a new record takes the 相手 of its meeting: one that accepts the type, by name or by interface
 *	code	shared/core/interface-usage.ts	interfaceImpact	# each claim checked against the proposal (interfaceProblems), names as written
 *	code	shared/core/interface-usage.ts	interfaceUsage	# every interface listed, claims and links grouped under their name
 *	code	shared/core/plugin-flow-declaration.ts	parseUi	# a plugin's ui.peek.implements must be an interface (isInterfaceName; the message lists interfaceNames)
@@ -65,6 +66,7 @@ bundle	code	server/src/services/approvals.ts	request	# an approval request is li
 bundle	code	server/src/services/approvals.ts	requestAction	# an OK request is linked to its record under bundle when that record is one
 bundle	code	server/src/services/approvals.ts	sameAs	# 「同じものがある」 links the existing record under bundle when it is one
 bundle	code	server/src/services/bundle-kinds.ts	businessBundles	# a department's 束ねる種類: an enabled business plugin's type claiming bundle
+bundle	code	server/src/services/create-join.ts	createJoinOf	# only a まとまり can take the meeting an approved create was prepared from
 bundle	code	server/src/services/decisions.ts	fits	# a decision's bundle link takes any record whose type claims bundle
 bundle	code	server/src/services/decisions.ts	record	# a decision's bad bundle link is refused naming the bundle interface's label
 bundle	code	server/src/services/insights.ts	bundleTypesOf	# 気づき's bundle_stalled reads the open records of every type claiming bundle whose owner is the member
@@ -86,7 +88,7 @@ bundle	code	server/src/services/record-find.ts	home	# 探す with nothing typed 
 bundle	code	server/src/services/record-find.ts	hubOf	# a 探す hub's summary counts the bundles one hop away and lists tasks / bundles as members
 bundle	code	server/src/services/record-find.ts	isHubType	# a bundle is a hub in 探す (its linked records summed up)
 bundle	code	server/src/services/records.ts	detailOf	# a 非公開 bundle's card names the private folder that is its 見える範囲
-bundle	code	server/src/services/viewers.ts	labels	# 見られる人 says 「『<案件>』の参加者」 for a private bundle
+bundle	code	server/src/services/viewers.ts	answer	# 見られる人 says 「『<案件>』の参加者」 for a private bundle
 bundle	field	owner	person
 bundle	field	purpose	text
 bundle	finishes

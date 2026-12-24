@@ -9,6 +9,7 @@ import type { SendState } from '../core/send-outcome'
 import type { ApproverRule } from '../core/approvals'
 import type { PluginFieldValue } from './plugins'
 import type { GlanceMark } from '../core/approval-glance'
+import type { ViewersLabel } from '../core/viewers'
 
 /** The request's state: the closed set of shared/core/approval-machine.ts (where it moves, and only there). */
 export type { ApprovalState } from '../core/approval-machine'
@@ -59,6 +60,32 @@ export interface ApprovalMaterial {
   version: number | null
 }
 
+/**
+ * What a create prepared from a meeting is joined to (server/src/services/create-join.ts). Pending: only for who may
+ * approve it now, with their own rights; `digest` goes back with the approve (`join`), and only what it stands for is
+ * joined — without it (an older app, the phone, a set) the record is made and nothing is joined. Approved: whether the
+ * meeting belongs to the made record now (`digest` null).
+ */
+export interface ApprovalJoin {
+  meetingId: string
+  meetingTitle: string
+  /**
+   * `link` — approving links it (approved: it is not linked, and the viewer may choose); `not-yours` — its own people
+   * choose; `taken` — it belongs to something already; `linked` — it belongs to the made record.
+   */
+  meeting: 'link' | 'not-yours' | 'taken' | 'linked'
+  /** The made record's kind (「案件」). */
+  typeLabel: string
+  /** `link`: who will read part of the meeting. */
+  viewers: ViewersLabel | null
+  /** The meeting's 相手, written into the new record under this label; null: left empty. */
+  counterpart: { label: string; title: string } | null
+  digest: string | null
+}
+
+/** Refusing an approve whose card showed another joining than the one it would do now (409 JOIN_CHANGED; nothing sent). */
+export const JOIN_CHANGED_TEXT = '会議のつなぎ先か、見られる人が変わりました。もう一度確かめてから承認してください'
+
 export interface ApprovalView {
   id: string
   state: ApprovalState
@@ -91,6 +118,8 @@ export interface ApprovalView {
    * same new record are noticed (approvals.md "One pending create per source"); absent from an older server.
    */
   similarRequests?: SimilarRequest[] | null
+  /** A create prepared from a meeting: what it is joined to; absent or null: nothing to say (and from an older server). */
+  join?: ApprovalJoin | null
   /** Where the request came from: the quote of a meeting's minutes (when the viewer may read the meeting, its title too). */
   basis: { meetingId: string | null; meetingTitle: string | null; quote: string | null }
   precedents: { total: number; items: ApprovalPrecedent[] }

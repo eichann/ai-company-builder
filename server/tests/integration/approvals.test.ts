@@ -1012,9 +1012,9 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
   })
 
   /** A sales meeting with a 相手 (as the minutes intake makes it), the member its assignee. */
-  function meetingWith(counterpart: string): string {
+  function meetingWith(counterpart: string, assignee = 'ap-member'): string {
     const made = writer.create(CO, {
-      type: 'meeting', title: '初回の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee: 'ap-member', external_count: 1 },
+      type: 'meeting', title: '初回の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee, external_count: 1 },
       links: { counterpart: [counterpart] }, actor: { id: 'ap-member', kind: 'human', source: null },
     })
     expect(made.ok, JSON.stringify(made)).toBe(true)
@@ -1022,10 +1022,10 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
   }
 
   /** The member's AI asks for a new deal from the meeting: an approval request (202). */
-  async function aiAsksNewDeal(meetingId: string, title: string) {
+  async function aiAsksNewDeal(meetingId: string, title: string, fields: Json = {}) {
     const r = await call({
       token: await tokenFor('ap-member'), method: 'POST', path: '/api/records-ai/plugins/sample-sales/create/create_deal',
-      body: { title, fields: { next_step: '提案書を送る' }, note: '議事録で新しい研修の相談があったため', basis: { meetingId, quote: '新しい研修も相談したい' } },
+      body: { title, fields: { next_step: '提案書を送る', ...fields }, note: '議事録で新しい研修の相談があったため', basis: { meetingId, quote: '新しい研修も相談したい' } },
     })
     expect(r.status, JSON.stringify(r.body)).toBe(202)
     return r.body.data.approval as Json
@@ -1416,6 +1416,141 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     const r = await person('ap-owner', 'POST', `/${approval.id}/same-as`, { recordId: recordOf('1000000002') })
     expect(r.body.data).toMatchObject({ meeting: 'not-asked', approval: { state: 'withdrawn' } })
     expect((db.prepare("SELECT COUNT(*) AS n FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'bundle'").get(CO, meeting) as Json).n).toBe(0)
+  })
+
+  describe('a new deal approved from a meeting is joined to the meeting and its 相手 (owner decision 2026-12-24)', () => {
+    const linksOf = (id: string) => Object.fromEntries((db.prepare('SELECT name, target_id FROM record_links WHERE company_id = ? AND source_id = ?').all(CO, id) as Json[]).map(l => [l.name, l.target_id]))
+    const cardOf = async (user: string, id: string) => (await person(user, 'GET', `/${id}`)).body.data.approval as Json
+    const approve = (user: string, card: Json, join: string | null = card.join.digest) =>
+      person(user, 'POST', `/${card.id}/approve`, { hash: card.hash, reason: '新しい研修のため', ...(join ? { join } : {}) })
+    const asksDeal = (meeting: string, title: string) => aiAsksNewDeal(meeting, title, { stage: 'proposal', amount: 1200000 })
+    const client = () => customerOf('2000000001')
+    beforeAll(async () => {
+      fake.setSearchIndexDelay(0)
+      const { ensureCoreTypes } = await import('../../src/services/record-index')
+      const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+      ensureCoreTypes(sqliteCompanyData(db).forCompany(CO).records, ts())
+    })
+
+    it('the card says before the press what is joined and who will read it; the press joins exactly that, and the next import keeps the 相手', async () => {
+      const meeting = meetingWith(client())
+      const { id } = await asksDeal(meeting, 'つなぐ案件A')
+      const card = await cardOf('ap-member', id)
+      expect(card.join).toMatchObject({ meetingId: meeting, meetingTitle: '初回の打ち合わせ', meeting: 'link', typeLabel: '案件', viewers: { text: expect.any(String), count: expect.any(Number) }, counterpart: { title: expect.any(String) }, digest: expect.any(String) })
+      const r = await approve('ap-member', card)
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      const deal = r.body.data.operation.recordId as string
+      expect(r.body.data.approval.join).toMatchObject({ meeting: 'linked', viewers: null, digest: null })
+      expect(linksOf(meeting)).toMatchObject({ bundle: deal, counterpart: client() })
+      expect(linksOf(deal)).toMatchObject({ customer: client() })
+      expect(services.recordEngine.history(owner, meeting).value.entries.at(-1)).toMatchObject({ actorId: 'ap-member', actorKind: 'human' })
+      const outside = (db.prepare('SELECT external_id FROM plugin_external_links WHERE company_id = ? AND record_id = ?').get(CO, deal) as Json).external_id
+      const imported = async (nextStep: string) => {
+        fake.changeDealOutside(outside, { hs_next_step: nextStep, pipeline: 'default' })
+        expect((await services.pluginImport.run(owner, 'sample-sales')).ok).toBe(true)
+        // The import did reach this deal.
+        expect(JSON.parse((db.prepare('SELECT fields FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, deal) as Json).fields).next_step).toBe(nextStep)
+      }
+      // The outside holds no company for the new deal: the import does not empty the 相手 written with it.
+      await imported('日程を決める')
+      expect(linksOf(deal)).toMatchObject({ customer: client() })
+      // What the outside names replaces it, and what it then takes off is taken off.
+      const other = (db.prepare("SELECT external_id, record_id FROM plugin_external_links WHERE company_id = ? AND object = 'company' AND external_id != '2000000001'").get(CO) as Json)
+      fake.setDealCompaniesOutside(outside, [other.external_id])
+      await imported('見積を出す')
+      expect(linksOf(deal).customer).toBe(other.record_id)
+      fake.setDealCompaniesOutside(outside, [])
+      await imported('返事を待つ')
+      expect(linksOf(deal).customer).toBeUndefined()
+    })
+
+    it('without the digest (an older app, the phone, a set) the deal is made and nothing is joined; the card then says so', async () => {
+      const meeting = meetingWith(client())
+      const { id } = await asksDeal(meeting, 'つなぐ案件B')
+      const r = await approve('ap-member', await cardOf('ap-member', id), null)
+      expect(r.body.data.approval).toMatchObject({ state: 'approved', join: { meeting: 'link', digest: null } })
+      expect(linksOf(meeting).bundle).toBeUndefined()
+      expect(linksOf(r.body.data.operation.recordId).customer).toBeUndefined()
+    })
+
+    it('who will read the meeting changed since the card was drawn: nothing is sent, and the new card comes back', async () => {
+      const meeting = meetingWith(client())
+      const { id } = await asksDeal(meeting, 'つなぐ案件C')
+      const card = await cardOf('ap-member', id)
+      const n = dealPosts()
+      db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'ap-r-join', 'ap-s-sales', 'user', 'ap-reader', 1, 0, ?)`).run(CO, ts())
+      try {
+        const r = await approve('ap-member', card)
+        expect(r).toMatchObject({ status: 409, body: { code: 'JOIN_CHANGED', approval: { state: 'pending', join: { meeting: 'link' } } } })
+        expect(r.body.approval.join.digest).not.toBe(card.join.digest)
+        expect(dealPosts()).toBe(n)
+        expect((await approve('ap-member', r.body.approval)).body.data.approval.join.meeting).toBe('linked')
+      } finally {
+        db.prepare("DELETE FROM scope_rules WHERE company_id = ? AND id = 'ap-r-join'").run(CO)
+      }
+    })
+
+    it('someone else begins to read the deals, or the meeting gets its まとまり, while the deal is being sent: made, and the meeting is left as it is', async () => {
+      const others = recordOf('1000000002')
+      for (const meanwhile of ['readers', 'taken'] as const) {
+        const meeting = meetingWith(client())
+        const { id } = await asksDeal(meeting, `つなぐ案件D ${meanwhile}`)
+        const card = await cardOf('ap-member', id)
+        arrival.on = (method, path) => {
+          if (method !== 'POST' || !path.endsWith('/deals')) return
+          arrival.on = null
+          if (meanwhile === 'taken') db.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id, target_path) VALUES (?, ?, 'bundle', 9, ?, NULL)").run(CO, meeting, others)
+          else db.prepare(`INSERT INTO scope_rules (company_id, id, scope_id, subject_type, subject_id, can_read, can_write, created_at) VALUES (?, 'ap-r-join', 'ap-s-sales', 'user', 'ap-reader', 1, 0, ?)`).run(CO, ts())
+        }
+        try {
+          const r = await approve('ap-member', card)
+          expect(r.body.data.approval.state).toBe('approved')
+          expect(linksOf(meeting).bundle).toBe(meanwhile === 'taken' ? others : undefined)
+        } finally {
+          arrival.on = null
+          db.prepare("DELETE FROM scope_rules WHERE company_id = ? AND id = 'ap-r-join'").run(CO)
+        }
+      }
+    })
+
+    it('an approver who may not choose for the meeting: the card says so, the 相手 is written, and the meeting stays for its own people', async () => {
+      const meeting = meetingWith(client(), 'ap-boss')
+      const { id } = await asksDeal(meeting, 'つなぐ案件E')
+      const card = await cardOf('ap-member', id)
+      expect(card.join).toMatchObject({ meeting: 'not-yours', viewers: null })
+      const r = await approve('ap-member', card)
+      expect(r.body.data.approval.join).toMatchObject({ meeting: 'not-yours' })
+      expect(linksOf(r.body.data.operation.recordId)).toMatchObject({ customer: client() })
+      expect(linksOf(meeting).bundle).toBeUndefined()
+      expect(services.minutes.bundleQuestion({ companyId: CO, userId: 'ap-boss', role: 'member' }, meeting).value.canChoose).toBe(true)
+    })
+
+    it('a meeting the approver does not read is not mentioned; one that already has its まとまり is left alone', async () => {
+      const hidden = meetingWith(client())
+      const a = await asksDeal(hidden, 'つなぐ案件F')
+      db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run('ap-owner', CO, hidden)
+      expect((await cardOf('ap-member', a.id)).join).toBeNull()
+      const meeting = meetingWith(client())
+      const b = await asksDeal(meeting, 'つなぐ案件G')
+      expect((await services.minutes.linkBundle(owner, { kind: 'human', source: null }, meeting, { bundleId: recordOf('1000000001') })).ok).toBe(true)
+      const card = await cardOf('ap-member', b.id)
+      expect(card.join).toMatchObject({ meeting: 'taken', viewers: null })
+      await approve('ap-member', card)
+      expect(linksOf(meeting).bundle).toBe(recordOf('1000000001'))
+    })
+
+    it('a まとまり without a 相手 does not empty the meeting\'s own; the made deal undone, the meeting is asked about again', async () => {
+      const meeting = meetingWith(client())
+      const { id } = await asksDeal(meeting, 'つなぐ案件H')
+      const made = (await approve('ap-member', await cardOf('ap-member', id), null)).body.data.operation
+      expect((await services.minutes.linkBundle(owner, { kind: 'human', source: null }, meeting, { bundleId: made.recordId })).ok).toBe(true)
+      expect(linksOf(meeting)).toMatchObject({ bundle: made.recordId, counterpart: client() })
+      expect(services.minutes.bundleQuestion(owner, meeting).value.canChoose).toBe(false)
+      const undone = await call({ user: 'ap-member', method: 'POST', path: `/api/companies/${CO}/plugins/sample-sales/operations/${made.id}/undo` })
+      expect(undone.body.data?.operation, JSON.stringify(undone.body)).toMatchObject({ kind: 'undo', state: 'applied' })
+      expect(services.minutes.bundleQuestion(owner, meeting).value.canChoose).toBe(true)
+      expect((await cardOf('ap-member', id)).join).toBeNull()
+    })
   })
 })
 

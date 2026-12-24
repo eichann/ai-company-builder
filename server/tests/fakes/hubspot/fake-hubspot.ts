@@ -145,6 +145,8 @@ export interface FakeHubSpot {
   setSearchIndexDelay(ms: number): void
   /** Someone in HubSpot changes a deal (the design's §2-4 case): bumps hs_lastmodifieddate. */
   changeDealOutside(id: string, properties: Record<string, string>): void
+  /** Someone in HubSpot ties a deal to these companies (none: takes them off). */
+  setDealCompaniesOutside(id: string, companyIds: string[]): void
   /**
    * Someone in HubSpot merges deal `from` into `into`: `from` leaves the search, and a GET of `from` answers `into` (its own
    * id), as HubSpot does for a merged id.
@@ -1054,6 +1056,7 @@ export function createFakeHubSpot(options: FakeHubSpotOptions = {}): FakeHubSpot
     },
     setSearchIndexDelay(ms) { searchIndexDelayMs = ms },
     changeDealOutside,
+    setDealCompaniesOutside(id, companyIds) { const d = deals.get(id); if (d) d.companyIds = [...companyIds] },
     faults,
     requests,
     close() { for (const release of [...held]) release() },

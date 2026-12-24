@@ -652,7 +652,7 @@ export interface IpcInvokeChannels {
   // The chat's approval card (承認のお願い): read and act with the member's session (no AI route approves).
   'approvals:get': { args: [companyId: string, approvalId: string]; result: ApprovalResult }
   /** 「承認」: the reason and the hash of the content the card shows. */
-  'approvals:approve': { args: [companyId: string, approvalId: string, hash: string, reason: string]; result: ApprovalResult }
+  'approvals:approve': { args: [companyId: string, approvalId: string, hash: string, reason: string, join: string | null]; result: ApprovalResult }
   'approvals:sendBack': { args: [companyId: string, approvalId: string, reason: string]; result: ApprovalResult }
   'approvals:withdraw': { args: [companyId: string, approvalId: string]; result: ApprovalResult }
   /** 「これと同じ…です（作らない）」: a create is the same as this existing record (and, when asked, the meeting belongs to it). */

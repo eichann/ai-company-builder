@@ -1,9 +1,10 @@
 // The approval card's words and decisions that need no React (approvals.md "The app", owner decision 2026-11-28 12番 案A):
 // what the folded rows say, why the approve button cannot be pressed yet, and when a press finished the request.
-import { APPROVE_HASH_NOTE, STATE_UNNAMED, type ApprovalFieldView, type ApprovalState, type ApprovalView } from '../../../../shared/types/approvals'
+import { APPROVE_HASH_NOTE, STATE_UNNAMED, type ApprovalFieldView, type ApprovalJoin, type ApprovalState, type ApprovalView } from '../../../../shared/types/approvals'
 import { GLANCE_ORDER } from '../../../../shared/core/approval-glance'
 import { stateWord } from '../../../shared/thing-words'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../../../shared/core/calendar'
+import { meetingLinkSentence } from '../../../shared/minutes-app'
 import { companyDateText } from '../../../../shared/core/company-day'
 
 /** The day of a moment on the card, as the company counts it (the app is not told the company's zone yet: Japan, as the server). */
@@ -46,6 +47,14 @@ export function hiddenText(view: Pick<ApprovalView, 'contentHidden' | 'recordGon
   const pending = view.state === 'pending'
   if (view.viewerIsRequester) return (pending && !view.viewerMayApprove) || view.state === 'sent_back' ? `${why}取り下げはできます。` : why
   return pending && view.viewerMayApprove ? `${why}差し戻しはできます。` : why
+}
+
+/** What becomes of the meeting a new record was prepared from: before the press what it will do, after it how it stands. */
+export function joinText(join: Pick<ApprovalJoin, 'meeting' | 'typeLabel' | 'viewers'>, pending: boolean): string {
+  if (join.meeting === 'linked') return `会議も、作った${join.typeLabel}につながっています。`
+  if (join.meeting === 'taken') return '会議はもうつなぎ先が決まっているので、そのままにします。'
+  if (join.meeting === 'not-yours') return pending ? '会議はつなぎません。あとで会議の担当の人が選びます。' : '会議はまだつながっていません。会議の担当の人が選びます。'
+  return pending ? `承認すると、会議もつなぎます。${meetingLinkSentence(join.typeLabel, join.viewers)}` : `会議はまだ、作った${join.typeLabel}につながっていません。`
 }
 
 /** The line beside the buttons: what the approver still has to do, else what pressing 「承認する」 checks. */

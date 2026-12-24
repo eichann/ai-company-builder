@@ -30,10 +30,11 @@ import type { CanOpenAnswer, ViewersAnswer } from '../../shared/types/viewers'
 import { fileLinkPath, isPersonalPath } from '../../shared/core/records'
 import type { AccountDirectory } from '../ports/accounts'
 import type { CompanyDataSource } from '../ports/company-data'
+import type { RecordRow } from '../ports/records'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { CONCERNED_TYPES, recordReader, type RecordReader, type ConcernedReading } from './record-access'
+import { CONCERNED_TYPES, recordReader, recordReaders, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes } from './record-index'
 import { implementsInterface } from '../../shared/core/record-types'
 
@@ -71,6 +72,127 @@ const stringList = (v: unknown, max: number): string[] | null | 'too-many' => {
 }
 
 export function createViewersService(deps: ViewersDeps) {
+  /** The phrases for `rows` and `files` as `member` is told them; what they cannot read is left out. */
+  function answer(member: Member, rows: readonly RecordRow[], files: readonly string[], linked: { record: string; paths: string[] } | null): ViewersAnswer {
+    const handle = deps.companyData.forCompany(member.companyId)
+    const all = handle.scopes.listWithRules()
+    // The folders the caller can see: an unreadable private folder (and every rule inside it) is not there.
+    const scopes = visibleScopes(member, all)
+
+    const members = deps.memberships.listByCompany(member.companyId)
+    const readers: Array<{ userId: string; reader: RecordReader }> = members.map(m => ({
+      userId: m.user_id, reader: recordReader({ companyId: member.companyId, userId: m.user_id, role: m.role }, scopes, deps.concerned),
+    }))
+    const caller = recordReader(member, scopes, deps.concerned)
+    // Records are judged over every folder: a server record may now sit in a private folder (a 非公開
+    // 案件・プロジェクト and its tasks, records.md "Private 案件・プロジェクト"), which `scopes` leaves out for a
+    // non-reader — read through it, the record would look like everyone's.
+    const callerOverAll = recordReader(member, all, deps.concerned)
+    const fullAccess = new Set(members.filter(m => FULL_ACCESS_ROLES.has(m.role)).map(m => m.user_id))
+    const departments = handle.departments.list().map(d => ({ id: d.id, name: d.name, key: pathKey(d.folder) }))
+    const departmentMembers = new Map<string, string[]>()
+    const names = new Map<string, string>()
+    const nameOf = (userId: string) => {
+      if (!names.has(userId)) {
+        const a = deps.accounts.byIds([userId]).get(userId)
+        names.set(userId, a?.name?.trim() || a?.email?.split('@')[0] || 'メンバー')
+      }
+      return names.get(userId)!
+    }
+
+    /** The folders above a path (what decides who reads it), as a cache key. */
+    const placeOf = (path: string): string => {
+      const normalized = normalizeScopePath(path) ?? path
+      return scopes.filter(s => isSameOrAncestorPath(s.path, normalized) || isSameOrAncestorPath(s.path, path)).map(s => s.id).sort().join(',')
+    }
+    const departmentOf = (path: string) => {
+      const top = pathKey(path.split('/').find(p => p !== '') ?? '')
+      const d = top ? departments.find(x => x.key === top) : undefined
+      if (!d) return null
+      if (!departmentMembers.has(d.id)) departmentMembers.set(d.id, handle.tasks.departmentMemberIds(d.id))
+      return { name: d.name, memberIds: departmentMembers.get(d.id)! }
+    }
+    const cache = new Map<string, ViewersLabel>()
+    const label = (key: string, path: string, privateFolder: ScopeWithRules | null, canRead: (r: RecordReader) => boolean): ViewersLabel => {
+      const known = cache.get(key)
+      if (known) return known
+      const value = viewersLabel({
+        viewerId: member.userId,
+        readers: readers.filter(r => canRead(r.reader)).map(r => r.userId),
+        ownerOnly: false,
+        companyMembers: members.length,
+        privateFolder: privateFolder?.path ?? null,
+        department: departmentOf(path),
+        fullAccess,
+        nameOf,
+      })
+      cache.set(key, value)
+      return value
+    }
+
+    const types = currentTypes(handle.records)
+    const bundleTypes = new Set([...types.values()].filter(t => implementsInterface(t.definition, 'bundle')).map(t => t.definition.name))
+    const out: ViewersAnswer = { records: {}, files: {} }
+    for (const row of rows) {
+      if (!callerOverAll.record(row)) continue
+      if (row.personalOwner !== null) {
+        out.records[row.id] = viewersLabel({
+          viewerId: member.userId, readers: [member.userId], ownerOnly: true, companyMembers: members.length,
+          privateFolder: null, department: null, fullAccess, nameOf,
+        })
+        continue
+      }
+      // Members-only (records.md "Members-only records"): its own list decides, never the place —
+      // before the per-place cache, which would hand one record's readers to another.
+      // One with an audience (records.md "Audiences") likewise: its readers are the place's and the audience's.
+      // A record of a concerned type (an approval request, an outbound draft: record-access.ts `CONCERNED_TYPES`) too —
+      // read by its people, not its place — so a mixed batch never labels it with a task's readers or the other way.
+      // A type that says who reads it (`typeAudience`: its 担当, its roles): its own people, in the type's words.
+      if (row.members !== null || row.audience !== null || row.typeAudience !== null || CONCERNED_TYPES.has(row.type)) {
+        const def = row.typeAudience !== null ? types.get(row.type)?.definition : undefined
+        const named = row.typeAudience?.map(s => (s.type === 'field' ? def?.fields[s.id]?.label : deps.roleLabel?.(member.companyId, row.type, s.id)) ?? s.id)
+        out.records[row.id] = viewersLabel({
+          viewerId: member.userId, readers: readers.filter(r => r.reader.record(row)).map(r => r.userId), ownerOnly: false,
+          companyMembers: members.length, privateFolder: null, department: null, fullAccess, nameOf, ...(named ? { named } : {}),
+        })
+        continue
+      }
+      const path = row.path ?? row.folder ?? ''
+      const key = `record|${row.path === null ? 'server' : 'file'}|${row.scopeId ?? ''}|${placeOf(path)}`
+      const priv = row.scopeId !== null ? scopes.find(s => s.id === row.scopeId) ?? null : findPrivateScope(scopes, path)
+      // A 非公開 案件・プロジェクト in its own private folder: 「『<title>』の参加者（N人）」 (records.md "Private
+      // 案件・プロジェクト"), outside the per-place cache (its tasks there keep the folder's phrase).
+      if (priv && row.path === null && row.folder !== null && pathKey(priv.path) === pathKey(row.folder) && bundleTypes.has(row.type)) {
+        out.records[row.id] = viewersLabel({
+          viewerId: member.userId, readers: readers.filter(r => r.reader.record(row)).map(r => r.userId), ownerOnly: false,
+          companyMembers: members.length, privateFolder: priv.path, privateProject: row.title, department: null, fullAccess, nameOf,
+        })
+        continue
+      }
+      out.records[row.id] = label(key, path, priv, r => r.record(row))
+    }
+    for (const path of files) {
+      if (!caller.file(path)) continue
+      out.files[path] = label(`file|${placeOf(path)}`, path, findPrivateScope(scopes, path), r => r.file(path))
+    }
+    // 「〇人はこのファイルを開けません」: who reads the record but not a path linked to it — a number only,
+    // for a record the caller reads and paths the caller reads (anything else is left out).
+    if (linked) {
+      const row = handle.records.byIds([linked.record])[0]
+      if (row && callerOverAll.record(row)) {
+        const recordReaders = row.personalOwner !== null ? [] : readers.filter(r => r.reader.record(row))
+        const cannotOpen: Record<string, number> = {}
+        for (const path of linked.paths) {
+          if (!caller.file(path)) continue
+          const n = recordReaders.filter(r => !r.reader.file(path)).length
+          if (n > 0) cannotOpen[path] = n
+        }
+        out.cannotOpen = cannotOpen
+      }
+    }
+    return out
+  }
+
   return {
     /**
      * POST …/viewers { records?: string[], files?: string[] } (any member) → the phrase per record
@@ -94,123 +216,19 @@ export function createViewersService(deps: ViewersDeps) {
         if (paths === 'too-many') return refuse('bad-request', `At most ${VIEWERS_LIMITS.files} linked paths at once`)
         linked = { record: l.record, paths }
       }
-      const handle = deps.companyData.forCompany(member.companyId)
-      const all = handle.scopes.listWithRules()
-      // The folders the caller can see: an unreadable private folder (and every rule inside it) is not there.
-      const scopes = visibleScopes(member, all)
+      return ok(answer(member, deps.companyData.forCompany(member.companyId).records.byIds(recordIds), files, linked))
+    },
 
-      const members = deps.memberships.listByCompany(member.companyId)
-      const readers: Array<{ userId: string; reader: RecordReader }> = members.map(m => ({
-        userId: m.user_id, reader: recordReader({ companyId: member.companyId, userId: m.user_id, role: m.role }, scopes, deps.concerned),
-      }))
-      const caller = recordReader(member, scopes, deps.concerned)
-      // Records are judged over every folder: a server record may now sit in a private folder (a 非公開
-      // 案件・プロジェクト and its tasks, records.md "Private 案件・プロジェクト"), which `scopes` leaves out for a
-      // non-reader — read through it, the record would look like everyone's.
-      const callerOverAll = recordReader(member, all, deps.concerned)
-      const fullAccess = new Set(members.filter(m => FULL_ACCESS_ROLES.has(m.role)).map(m => m.user_id))
-      const departments = handle.departments.list().map(d => ({ id: d.id, name: d.name, key: pathKey(d.folder) }))
-      const departmentMembers = new Map<string, string[]>()
-      const names = new Map<string, string>()
-      const nameOf = (userId: string) => {
-        if (!names.has(userId)) {
-          const a = deps.accounts.byIds([userId]).get(userId)
-          names.set(userId, a?.name?.trim() || a?.email?.split('@')[0] || 'メンバー')
-        }
-        return names.get(userId)!
-      }
-
-      /** The folders above a path (what decides who reads it), as a cache key. */
-      const placeOf = (path: string): string => {
-        const normalized = normalizeScopePath(path) ?? path
-        return scopes.filter(s => isSameOrAncestorPath(s.path, normalized) || isSameOrAncestorPath(s.path, path)).map(s => s.id).sort().join(',')
-      }
-      const departmentOf = (path: string) => {
-        const top = pathKey(path.split('/').find(p => p !== '') ?? '')
-        const d = top ? departments.find(x => x.key === top) : undefined
-        if (!d) return null
-        if (!departmentMembers.has(d.id)) departmentMembers.set(d.id, handle.tasks.departmentMemberIds(d.id))
-        return { name: d.name, memberIds: departmentMembers.get(d.id)! }
-      }
-      const cache = new Map<string, ViewersLabel>()
-      const label = (key: string, path: string, privateFolder: ScopeWithRules | null, canRead: (r: RecordReader) => boolean): ViewersLabel => {
-        const known = cache.get(key)
-        if (known) return known
-        const value = viewersLabel({
-          viewerId: member.userId,
-          readers: readers.filter(r => canRead(r.reader)).map(r => r.userId),
-          ownerOnly: false,
-          companyMembers: members.length,
-          privateFolder: privateFolder?.path ?? null,
-          department: departmentOf(path),
-          fullAccess,
-          nameOf,
-        })
-        cache.set(key, value)
-        return value
-      }
-
-      const types = currentTypes(handle.records)
-      const bundleTypes = new Set([...types.values()].filter(t => implementsInterface(t.definition, 'bundle')).map(t => t.definition.name))
-      const out: ViewersAnswer = { records: {}, files: {} }
-      for (const row of handle.records.byIds(recordIds)) {
-        if (!callerOverAll.record(row)) continue
-        if (row.personalOwner !== null) {
-          out.records[row.id] = viewersLabel({
-            viewerId: member.userId, readers: [member.userId], ownerOnly: true, companyMembers: members.length,
-            privateFolder: null, department: null, fullAccess, nameOf,
-          })
-          continue
-        }
-        // Members-only (records.md "Members-only records"): its own list decides, never the place —
-        // before the per-place cache, which would hand one record's readers to another.
-        // One with an audience (records.md "Audiences") likewise: its readers are the place's and the audience's.
-        // A record of a concerned type (an approval request, an outbound draft: record-access.ts `CONCERNED_TYPES`) too —
-        // read by its people, not its place — so a mixed batch never labels it with a task's readers or the other way.
-        // A type that says who reads it (`typeAudience`: its 担当, its roles): its own people, in the type's words.
-        if (row.members !== null || row.audience !== null || row.typeAudience !== null || CONCERNED_TYPES.has(row.type)) {
-          const def = row.typeAudience !== null ? types.get(row.type)?.definition : undefined
-          const named = row.typeAudience?.map(s => (s.type === 'field' ? def?.fields[s.id]?.label : deps.roleLabel?.(member.companyId, row.type, s.id)) ?? s.id)
-          out.records[row.id] = viewersLabel({
-            viewerId: member.userId, readers: readers.filter(r => r.reader.record(row)).map(r => r.userId), ownerOnly: false,
-            companyMembers: members.length, privateFolder: null, department: null, fullAccess, nameOf, ...(named ? { named } : {}),
-          })
-          continue
-        }
-        const path = row.path ?? row.folder ?? ''
-        const key = `record|${row.path === null ? 'server' : 'file'}|${row.scopeId ?? ''}|${placeOf(path)}`
-        const priv = row.scopeId !== null ? scopes.find(s => s.id === row.scopeId) ?? null : findPrivateScope(scopes, path)
-        // A 非公開 案件・プロジェクト in its own private folder: 「『<title>』の参加者（N人）」 (records.md "Private
-        // 案件・プロジェクト"), outside the per-place cache (its tasks there keep the folder's phrase).
-        if (priv && row.path === null && row.folder !== null && pathKey(priv.path) === pathKey(row.folder) && bundleTypes.has(row.type)) {
-          out.records[row.id] = viewersLabel({
-            viewerId: member.userId, readers: readers.filter(r => r.reader.record(row)).map(r => r.userId), ownerOnly: false,
-            companyMembers: members.length, privateFolder: priv.path, privateProject: row.title, department: null, fullAccess, nameOf,
-          })
-          continue
-        }
-        out.records[row.id] = label(key, path, priv, r => r.record(row))
-      }
-      for (const path of files) {
-        if (!caller.file(path)) continue
-        out.files[path] = label(`file|${placeOf(path)}`, path, findPrivateScope(scopes, path), r => r.file(path))
-      }
-      // 「〇人はこのファイルを開けません」: who reads the record but not a path linked to it — a number only,
-      // for a record the caller reads and paths the caller reads (anything else is left out).
-      if (linked) {
-        const row = handle.records.byIds([linked.record])[0]
-        if (row && callerOverAll.record(row)) {
-          const recordReaders = row.personalOwner !== null ? [] : readers.filter(r => r.reader.record(row))
-          const cannotOpen: Record<string, number> = {}
-          for (const path of linked.paths) {
-            if (!caller.file(path)) continue
-            const n = recordReaders.filter(r => !r.reader.file(path)).length
-            if (n > 0) cannotOpen[path] = n
-          }
-          out.cannotOpen = cannotOpen
-        }
-      }
-      return ok(out)
+    /**
+     * Who reads one record — also one not made yet, by the row it would have (services/create-join.ts): the phrase and
+     * the member ids (for the server's own comparison, never answered). Null when `member` does not read it.
+     */
+    ofRow(member: Member, row: RecordRow): { label: ViewersLabel; readers: string[] } | null {
+      const label = answer(member, [row], [], null).records[row.id]
+      if (!label) return null
+      const scopes = deps.companyData.forCompany(member.companyId).scopes.listWithRules()
+      const members = deps.memberships.listByCompany(member.companyId).map(m => ({ userId: m.user_id, role: m.role }))
+      return { label, readers: recordReaders(member.companyId, row, members, scopes, deps.concerned) }
     },
 
     /**

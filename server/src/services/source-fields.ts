@@ -18,7 +18,7 @@ type SourceRule =
    * Shown while the reader reads (and may follow) the record `link` pointed at **when the record was made** — the
    * meeting the quote came from — not whatever it points at now (second authorization review follow-up: a type whose
    * `meeting` link may be changed would otherwise show one meeting's quote to the readers of another). That record is
-   * the earliest ledger change of `links.<link>`'s `before`, or, with none, the link now (create writes no link change;
+   * the earliest ledger change of `links.<link>`'s `before`, or, with none, the link now (a create of these types writes no link change;
    * every later change of a record link is an entry). Anything but exactly one id: not shown.
    */
   | { from: 'link'; link: string }
