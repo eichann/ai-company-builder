@@ -1655,7 +1655,13 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       namesOf: (member, ids) => peopleNames.namesIn(member, ids),
     }),
     // 「決めること」 of the new inbox (decide-list.md): read only, the member's own.
-    decideList: createDecideListService({ ...shared, actsFor, typeOff, concerned }),
+    decideList: createDecideListService({
+      ...shared, actsFor, typeOff, concerned,
+      askedMeetings: member => {
+        const r = minutes.bundleQuestions(member)
+        return new Set(r.ok ? r.value.questions.map(q => q.recordId) : [])
+      },
+    }),
     // とまりの数 (notifications.md "とまりの数"): per-metric day totals only, taken from members whose 「気づき」 is on.
     tomariCounts: createTomariCountService({
       ...shared,

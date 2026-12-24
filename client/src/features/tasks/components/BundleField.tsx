@@ -85,7 +85,7 @@ export function BundleField({ companyId, bundle, word, canSet, canRemove = true,
         {!asked && <span className="text-gray-500">{name}</span>}
         {bundle
           ? <button type="button" onClick={() => runCommand('record.open', { recordId: bundle.id })} className="min-w-0 truncate font-medium text-link hover:underline">{bundle.title}</button>
-          : asked ? <span className="min-w-0">{asked.text}</span> : <span className="text-gray-400">なし</span>}
+          : asked ? <span className="min-w-0 text-text">{asked.text}</span> : <span className="text-gray-400">なし</span>}
         {canSet && (
           <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
             {asked?.yes && <button type="button" disabled={off} onClick={() => void press(asked.yes!)} className={MAIN_BUTTON}>はい</button>}

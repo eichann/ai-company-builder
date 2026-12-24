@@ -48,7 +48,7 @@ export function useMeetingQuestion({ companyId, meetingId, linkedId = null, word
       pick: 'ちがう／選ぶ',
       // Who will see it not known (the read failed): no ［はい］, which would link without having said it.
       ...(!asked.viewers ? { note: 'だれに見えるかを確かめられませんでした', again: { label: 'もう一度確かめる', press: async () => { await again(); return null } } } : {
-        note: meetingLinkSentence(word, asked.viewers),
+        note: meetingLinkSentence(s.typeLabel ?? word, asked.viewers),
         yes: async () => {
           // The question was read earlier: linked only while none is, never over what someone chose meanwhile.
           const r = await linkMeetingBundle(companyId, meetingId, s.id, { onlyWhileUnlinked: true })

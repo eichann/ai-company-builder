@@ -39,9 +39,11 @@ interface Args {
    * no meeting rows in the inbox, no 今日の予定; what is read keeps being read (the server's `runs`).
    */
   shown?: boolean
+  /** The meetings whose question 決めること asks on its own row: their rows here say what happened, and ask nothing. */
+  askedElsewhere?: ReadonlySet<string>
 }
 
-export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, aiTurnItems, tasksShown, bundleWord, openRecord, recordsOn, showMeetingTable, shown = true }: Args) {
+export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, aiTurnItems, tasksShown, bundleWord, openRecord, recordsOn, showMeetingTable, shown = true, askedElsewhere }: Args) {
   // Received minutes: main checks while Google may read the member's minutes; the
   // AI turn runner reads them, the task list shows them in 「AI の番」.
   const minutes = useMinutesNotices(companyId)
@@ -49,8 +51,9 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
   const meetings = useMeetingArrivals(companyId)
   const askedMeetings = useMemo(() => new Set(meetings.arrivals.items.filter(m => m.byYou && m.status === 'asked').map(m => m.recordId)), [meetings.arrivals])
   const aiTurnMinutes = useMemo(() => minutes.available ? minutes.notices : NO_NOTICES, [minutes.available, minutes.notices])
-  // 「どのまとまりの会議ですか？」 answered on a row or on 「議事録を確認する」: what the row says since (meeting → the まとまり's name).
-  const [linkedTo, setLinkedTo] = useState<ReadonlyMap<string, string>>(new Map())
+  // 「どのまとまりの会議ですか？」 answered on a row or on 「議事録を確認する」: what the row says since (meeting → the まとまり's name;
+  // null: 〇〇はない).
+  const [linkedTo, setLinkedTo] = useState<ReadonlyMap<string, string | null>>(new Map())
   // Bumped then, so an open meeting card reads again.
   const [bundleRev, setBundleRev] = useState(0)
 
@@ -83,6 +86,10 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
   })
   // One meeting is one row (owner: 「同じ会議が受け箱に2行出ない」): the arrival's row, a stop from the list winning its look.
   const inboxMeetings = (shown ? mergeMeetingRows(arrivalRows.rows, turnRows) : [])
+    .map((r): MeetingNewsRow => {
+      if (!r.asks || !askedElsewhere?.has(r.id)) return r
+      return { ...r, asks: undefined, ...(r.stage === 'ask' ? { stage: 'read', seen: true } : {}) }
+    })
     .map(r => { const to = r.stage === 'read' && linkedTo.get(r.id); return to ? { ...r, line: `「${to}」につなぎました` } : r })
   // 「会議の記録」 (the destination frame's list column): the same arrivals, newest first.
   const recordRows = useMemo(() => meetingRecordRows(meetings.arrivals.items), [meetings.arrivals])
@@ -105,9 +112,11 @@ export function useMinutesSlots({ companyId, features, taskItems, reloadTasks, a
     changed,
     /** A meeting's card is drawn again after a まとまり was chosen for it. */
     cardKey: (recordId: string) => recordId.startsWith('meeting-') || recordId.startsWith('minutes-') ? `${recordId}:${bundleRev}` : recordId,
+    /** What a meeting's question was answered with on this screen (undefined: not answered here; null: 〇〇はない). */
+    answeredWith: (meetingId: string) => linkedTo.get(meetingId),
     /** The question was answered away from the meeting's card (`title`: linked to it; null: 〇〇はない). */
     questionAnswered: (meetingId: string, title: string | null) => {
-      if (title !== null) setLinkedTo(m => new Map(m).set(meetingId, title))
+      setLinkedTo(m => new Map(m).set(meetingId, title))
       setBundleRev(n => n + 1)
       reloadTasks()
     },

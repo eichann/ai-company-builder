@@ -820,6 +820,25 @@ describe('「どのまとまりの会議ですか？」 (the server decides what
     expect(JSON.stringify(grouped)).not.toContain(GOOGLE_SEED.followUpEvent)
   })
 
+  it('決めること names the meeting on its review\'s row to whom the question is asked, by the same rule', () => {
+    const [review, proposal] = ['task-askrev01', 'task-askprop1']
+    for (const [id, state, fields] of [[review, 'todo', { assignee: 'mn-sato', requested_by: 'mn-sato', task_kind: 'minutes_review' }], [proposal, 'proposed', { assignee: 'mn-sato' }]] as const) {
+      db.prepare("INSERT INTO records (company_id, id, type, title, created_at, updated_at) VALUES (?, ?, 'task', ?, ?, ?)").run(CO, id, id, '2026-11-14T00:00:00.000Z', '2026-11-14T00:00:00.000Z')
+      db.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)').run(CO, id, state, JSON.stringify(fields), '2026-11-14T00:00:00.000Z')
+      db.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, 'meeting', 0, ?)").run(CO, id, salesId)
+    }
+    const row = () => services.decideList.list({ companyId: CO, userId: 'mn-sato', role: 'member' }).items.find(i => i.recordId === review)
+    try {
+      expect(row()).toMatchObject({ kind: 'minutes_proposals', askMeetingId: salesId })
+      const deal = dealIdOf('研修導入（株式会社サンプル）')
+      db.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, 'bundle', 0, ?)").run(CO, salesId, deal)
+      expect(row()).not.toHaveProperty('askMeetingId')
+    } finally {
+      db.prepare("DELETE FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'bundle'").run(CO, salesId)
+      for (const id of [review, proposal]) for (const [t, c] of [['record_links', 'source_id'], ['record_state', 'record_id'], ['records', 'id']]) db.prepare(`DELETE FROM ${t} WHERE company_id = ? AND ${c} = ?`).run(CO, id)
+    }
+  })
+
   it('leaves あなたの番 after the company\'s days (owner/admin setting); the card can still choose', async () => {
     expect((await call('mn-sato', 'PUT', `${C()}/google/minutes-folder`, { bundleQuestionDays: 14 })).status).toBe(403)
     for (const bad of [0, 31, 2.5, '7']) expect((await call('mn-owner', 'PUT', `${C()}/google/minutes-folder`, { bundleQuestionDays: bad })).status).toBe(400)

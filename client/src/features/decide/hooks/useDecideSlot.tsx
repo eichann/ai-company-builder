@@ -2,7 +2,7 @@
 // AppShell reaches this feature only here; the feature uses today's parts (the inbox's list, the cards, the task list)
 // through what AppShell hands in, and none of them knows this one (architecture-boundaries.test.ts).
 import { useMemo, useState, type ReactNode } from 'react'
-import { decideOpenOf, decideRecordIds, decideTakesHanded, fallsBackToToday, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
+import { decideOpenOf, decideRecordIds, decideTakesHanded, fallsBackToToday, meetingsAskedOn, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
 import type { DecideItemView } from '../../../../../shared/types/decide-list'
 import { runCommand } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
@@ -33,7 +33,11 @@ interface DecideSlotInput {
   tasksOff?: boolean
 }
 
+const NO_MEETINGS: ReadonlySet<string> = new Set()
+
 export interface DecideSlot {
+  /** The meetings whose question is asked here now: nowhere else in 受け箱. */
+  asksMeetings: ReadonlySet<string>
   /** The new screens are drawn now: the switch on, and a server that has 決めること for the member. */
   on: boolean
   /** The member's menu's one item (あなたの丸 → 「表示・言語」); absent where it does nothing (no company, or やること off). */
@@ -69,6 +73,8 @@ export interface TodayPlace {
   render: () => ReactNode
   /** What sits at the top of today's 受け箱 (気づき and とまり), drawn once above both tabs so it is the same in each. */
   top?: () => ReactNode
+  /** A meeting's question under its row (`DecideInbox`'s). */
+  meetingQuestion?: (meetingId: string, open: boolean) => ReactNode
 }
 
 const COUNT = 'rounded-full bg-selected-bg px-1.5 text-caption font-strong tabular-nums text-selected-text'
@@ -85,6 +91,7 @@ export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, 
   const aiDone = useAiDone(companyId, on)
   const marks = useMemo(() => rowMarksOf(state), [state])
   const shownHere = useMemo(() => decideRecordIds(state), [state])
+  const asksMeetings = useMemo(() => meetingsAskedOn(state), [state])
   const items = state.status === 'ready' ? state.answer.items : []
   const itemOf = (key: string) => items.find(i => i.key === key)
 
@@ -107,19 +114,19 @@ export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, 
     on: switchOn,
     toggle: () => { writeNewInbox(store, companyId, !switchOn); setSwitchOn(!switchOn) },
   } : undefined
-  if (!on) return { on: false, menu }
+  if (!on) return { on: false, menu, asksMeetings: NO_MEETINGS }
   const count = state.status === 'ready' ? state.answer.total : 0
   // やること off and left out of the screen (決めること takes 頼まれごと): no row names it.
   const tasksHidden = tasksOff && decideTakesHanded(state)
   return {
-    on, menu, count, takesHanded: tasksHidden,
+    on, menu, count, takesHanded: tasksHidden, asksMeetings,
     taskList: { marks },
     shownHere,
     placeFor: today => ({
       mark: count > 0 ? <span data-decide-count className={COUNT}>{count > 99 ? '99+' : count}</span> : undefined,
       render: () => (
         <DecideInbox title={today.title} tab={tab} onTab={setTab} state={state} noticesMark={today.mark} notices={today.render} top={today.top?.()}
-          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)} below={belowList?.()} tasksHidden={tasksHidden}
+          listKey={DECIDE_WORK_KEY} currentKey={currentKey} onOpen={(item: DecideItemView) => work.show(item.key)} below={belowList?.()} tasksHidden={tasksHidden} meetingQuestion={today.meetingQuestion}
           aiDone={<AiDoneList state={aiDone.state}
             onOpen={item => { void runCommand('card.open', { kind: 'contact', id: item.recordId }).catch(() => {}) }}
             onPutBack={async item => {

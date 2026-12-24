@@ -4,7 +4,7 @@
 // a come-back this app does not know is never drawn; a contact id the server did not give never opens a card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, nextDecideState, rowMarksOf, takeUpWords, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
+import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, meetingsAskedOn, nextDecideState, rowMarksOf, takeUpWords, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
 
 const item = (over: Record<string, unknown>) => ({ key: 'record:task-aaa111', kind: 'came_back', back: 'draft_ready', recordId: 'task-aaa111', recordType: 'task', title: '見積を作る', at: '2026-12-02T01:00:00.000Z', due: null, returnKey: 'v:7', ...over })
 const answer = (items: unknown[], over: Record<string, unknown> = {}) => ({ available: true, items, total: items.length, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z', ...over })
@@ -76,6 +76,15 @@ test('a row opens the inbox\'s own card for an approval and a contact the server
   assert.deepEqual(decideOpenOf(view({ kind: 'reply_needed', back: undefined, key: 'record:reply_request-aaa111', recordId: 'reply_request-aaa111', recordType: 'reply_request', contactId: 'bad id' })), { record: 'reply_request-aaa111' })
   assert.deepEqual(decideOpenOf(view({ kind: 'unsorted', back: undefined, key: 'record:interaction-ccc333', recordId: 'interaction-ccc333', recordType: 'interaction' })), { card: 'contact', id: 'interaction-ccc333' })
   assert.deepEqual(decideOpenOf(view({})), { record: 'task-aaa111' })
+})
+
+test('a row asks its meeting\'s question only for a minutes review and a well-formed id; the meetings asked there are known', () => {
+  const review = (over: Record<string, unknown>) => item({ kind: 'minutes_proposals', back: undefined, askMeetingId: 'meeting-aaa111', ...over })
+  const ready = nextDecideState(DECIDE_NONE, ok(answer([review({}), review({ key: 'record:task-bbb222', recordId: 'task-bbb222', askMeetingId: '../x' }), item({ key: 'record:task-ccc333', recordId: 'task-ccc333', askMeetingId: 'meeting-ccc333' })])), NOW)
+  assert.deepEqual([...meetingsAskedOn(ready)], ['meeting-aaa111'])
+  assert.equal(meetingsAskedOn(DECIDE_NONE).size, 0)
+  // The meeting's own row stays in お知らせ.
+  assert.equal(decideRecordIds(ready)!.has('meeting-aaa111'), false)
 })
 
 test('お知らせ leaves out exactly what 決めること shows (records and the contacts they open); a fallback leaves out nothing', () => {
