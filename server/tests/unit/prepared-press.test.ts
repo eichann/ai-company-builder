@@ -522,6 +522,9 @@ describe('a write the outside refused for sure is 送れていない, with its w
     })
     const r = await w.pressNow()
     expect(r.ok && r.value.press.slots[0]).toMatchObject({ state: 'not-sent', code: 'WRITE_FAILED', error: 'サンプルCRM が書き込みを断りました。' })
+    // The outside service failed first: the mail after it is not sent (the set stops there).
+    expect(w.calls.some(c => c.startsWith('send:'))).toBe(false)
+    expect(r.ok && r.value.press.outcome).toBe('stopped')
     const v = await w.service.view(member, 'run-1')
     expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['not-sent', 'held'])
   })
