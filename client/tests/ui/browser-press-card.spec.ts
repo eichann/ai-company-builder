@@ -70,6 +70,31 @@ test('many values: jumping past them to the button sends nothing and goes to the
   await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])
 })
 
+test('a value cut off by the edge of the screen is not seen yet', async ({ page }) => {
+  // So narrow that one piece of the text takes several lines, and the screen ends inside it.
+  await page.setViewportSize({ width: 360, height: 600 })
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', rows: 'long' }))
+  const piece = page.locator('[data-row-piece]').nth(8)
+  await piece.waitFor()
+  const seen = await piece.evaluate(async el => {
+    // The whole list goes by, but this piece only ever by its first pixels: the rest is jumped over.
+    let pane = el.parentElement!
+    while (pane.parentElement && pane.scrollHeight <= pane.clientHeight + 1) pane = pane.parentElement
+    const height = pane.clientHeight
+    const top = el.getBoundingClientRect().top + pane.scrollTop
+    const settle = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+    for (let y = 0; y + height < top + 6; y += 100) { pane.scrollTop = y; await settle() }
+    pane.scrollTop = top + 6 - height; await settle()
+    for (let y = top + el.getBoundingClientRect().height - 6; y < pane.scrollHeight; y += 100) { pane.scrollTop = y; await settle() }
+    return el.getClientRects().length
+  })
+  expect(seen).toBeGreaterThan(1)
+  await press(page).evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await press(page).click()
+  await expect(page.locator('[data-press-card]')).toContainText('まだ表示していない値がある')
+  expect(await calls(page)).toEqual([])
+})
+
 test('a text longer than the screen: its beginning and its end seen is not the whole of it', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 500 })
   await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', rows: 'long' }))

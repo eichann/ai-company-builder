@@ -15,8 +15,11 @@ export function SettledButton({ onPress, disabled, size, children }: { onPress: 
   </>
 }
 
+/** A piece counts as seen when all of it was on screen at once (a hair less: the browser rounds). */
+const WHOLE = 0.95
+
 /** A value in pieces of a few lines at most, so that the middle of a long text cannot be jumped over. */
-const pieces = (value: string): string[] => value.match(/[^\n]{1,100}\n?|\n/gu) ?? [value]
+const pieces = (value: string): string[] => value.match(/[^\n]{1,60}\n?|\n/gu) ?? [value]
 
 /**
  * A write the person sends from ACB (confirm: person): what will be sent, row by row as the page holds it, whole — nothing
@@ -47,8 +50,8 @@ export function PressAsk({ press, what, written, until, busy, blockRef, onAnswer
   const rows = useCallback((list: HTMLElement | null) => {
     if (!list || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(entries => {
-      for (const e of entries) if (e.isIntersecting) { unseen.current.delete(e.target); observer.unobserve(e.target) }
-    })
+      for (const e of entries) if (e.isIntersecting && e.intersectionRatio >= WHOLE) { unseen.current.delete(e.target); observer.unobserve(e.target) }
+    }, { threshold: WHOLE })
     unseen.current = new Set(list.querySelectorAll('[data-row-piece]'))
     for (const piece of unseen.current) observer.observe(piece)
   }, [])
