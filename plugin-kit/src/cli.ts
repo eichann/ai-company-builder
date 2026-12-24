@@ -4,6 +4,11 @@
  *   acb-kit create <id> [--kind acb-only|connector] [--label 名前] [--dir .]
  *                                                    a new plugin <id>@0.1.0 and <id>.sample.json from a sample:
  *                                                    acb-only (records in ACB, no connector) or connector (default)
+ *   acb-kit try <version folder> [--data f] [--script f] [--out f] [--words-ok]
+ *                                                    while making it, after each change (seconds): check --strict, then the
+ *                                                    demo's script played once and written (<id>.demo.html)
+ *   acb-kit finish <version folder> [the same]        once, when it is made (minutes): try, then every screen test with its
+ *                                                    pictures (.acb-kit/shots), then the acceptance cases on a test company
  *   acb-kit check <version folder> [--data f] [--json] [--strict] [--github] [--waivers f]
  *                                                    (warnings accepted in writing: acb-kit.waivers.json, waivers.ts)
  *   acb-kit preview <version folder> --data f [--serve] [--port n]
@@ -63,7 +68,7 @@ import { checkFolder, type Finding } from './checker'
 import { goLiveCommand } from './go-live'
 import { casesApproveCommand } from './case-approve-command'
 import { runComputeSteps } from './compute-cases'
-import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
+import { DemoRefused, buildDemo, demoMark, demoScriptFor } from './demo/export'
 import { demoRunsFor } from './demo/runs-for'
 import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
 import { partNames, syncParts } from './parts'
@@ -206,8 +211,43 @@ const say = (mark: Mark, text: string) => console.log(SAY[mark] + text)
 
 const loadVersion = (dir: string) => /@(\d+\.\d+\.\d+)\/?$/.exec(dir)?.[1] ?? ''
 
-async function main(): Promise<number> {
-  const [cmd, ...rest] = process.argv.slice(2)
+/** Where `finish` leaves the pictures. */
+const SHOTS = join('.acb-kit', 'shots')
+
+/** `try`: what is quick enough to ask after every change. The demo's name has no version, so it is written over, not piled up. */
+async function tryOnce(dir: string, flags: Record<string, string | true>): Promise<number> {
+  const given = (names: string[]) => names.flatMap(n => (flags[n] === undefined ? [] : flags[n] === true ? [`--${n}`] : [`--${n}`, flags[n] as string]))
+  const checked = await run(['check', dir, '--strict', ...given(['data', 'waivers'])])
+  if (checked !== 0) return checked
+  if (typeof flags.script !== 'string' && !demoScriptFor(dir, existsSync)) {
+    console.log('\nデモの台本（demo/script.yaml）がまだないので、画面は確かめていません')
+    return 0
+  }
+  const id = resolve(dir).split(sep).pop()!.split('@')[0]
+  return run(['export-demo', dir, ...given(['data', 'script', 'words-ok']), '--out', typeof flags.out === 'string' ? flags.out : `${id}.demo.html`])
+}
+
+/** `finish`: `try` first (a minute is not spent on what it already refuses), then both slow ones, so one run tells everything. */
+async function finish(dir: string, flags: Record<string, string | true>): Promise<number> {
+  const quick = await tryOnce(dir, flags)
+  if (quick !== 0) return quick
+  const data = typeof flags.data === 'string' ? ['--data', flags.data] : []
+  const demo = typeof flags.script === 'string' ? ['--demo', flags.script] : []
+  const specs = join(dirname(resolve(dir)), 'tests', 'ui')
+  console.log('\n--- 画面の試験と写真')
+  const screens = await run(['test-ui', dir, ...data, ...demo, '--shots', SHOTS, ...(existsSync(specs) ? ['--specs', specs] : [])])
+  console.log('\n--- 受け入れのケース（テスト会社）')
+  const cases = await run(['test', dir, ...data])
+  console.log([
+    '', `画面の試験: ${screens === 0 ? '通りました' : '直すところがあります'} / 受け入れのケース: ${cases === 0 ? '落ちた物はありません' : '直すところがあります'}`,
+    ...(screens === 0 ? [`写真は良し悪しを判定していません。${join(SHOTS, 'index.html')} を1枚ずつ見てください`] : []),
+    ...(screens + cases === 0 ? [] : ['直している間は acb-kit try で確かめ、直し終えたらもう一度 acb-kit finish']),
+  ].join('\n'))
+  return screens || cases
+}
+
+async function run(argv: string[]): Promise<number> {
+  const [cmd, ...rest] = argv
   const { pos, flags } = parseArgs(rest)
   // Before anything is started: a wrong ACB_KIT_WAIT too.
   setWait(flags.wait)
@@ -219,8 +259,14 @@ async function main(): Promise<number> {
         return 2
       }
       const made = createPlugin(pos[0], typeof flags.label === 'string' ? flags.label : pos[0], typeof flags.dir === 'string' ? flags.dir : '.', kind as PluginKind)
-      console.log(`作りました: ${made.dir}\n見本の会社: ${made.data}\n次は acb-kit check ${made.dir}`)
+      console.log(`作りました: ${made.dir}\n見本の会社: ${made.data}\n次は acb-kit try ${made.dir}`)
       return 0
+    }
+    case 'try':
+    case 'finish': {
+      if (cmd === 'finish') stopOnSignal()
+      if (!pos[0]) { console.error(`使い方: acb-kit ${cmd} <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html] [--words-ok]`); return 2 }
+      return cmd === 'try' ? tryOnce(pos[0], flags) : finish(pos[0], flags)
     }
     case 'check': {
       if (!pos[0]) { console.error('使い方: acb-kit check <版のフォルダ> [--data 見本.json]'); return 2 }
@@ -303,13 +349,14 @@ async function main(): Promise<number> {
       if (!script) { console.error('デモの台本がありません: demo/script.yaml を書くか、--script で渡してください'); return 2 }
       const folder = resolve(pos[0]).split(sep).pop()!
       const out = typeof flags.out === 'string' ? flags.out : `${folder.replace('@', '-')}.demo.html`
+      let html: string
       try {
-        const html = await buildDemo({ dir: pos[0], data, script, wordsOk: flags['words-ok'] === true })
+        html = await buildDemo({ dir: pos[0], data, script, wordsOk: flags['words-ok'] === true })
         if (flags['no-play']) console.log('台本は通していません（--no-play）。人に見せる前に、一度開いて［次へ］で最後まで進めてください')
         else {
           const problems = await (await import('./demo/play')).playDemo(html)
           if (problems.length) throw new DemoRefused(problems)
-          console.log('台本を最初から最後まで一度通しました')
+          console.log('台本を最初から最後まで一度通しました（アプリの HTML の表示と同じ決まりで）')
         }
         mkdirSync(dirname(resolve(out)), { recursive: true })
         writeFileSync(out, html)
@@ -317,7 +364,7 @@ async function main(): Promise<number> {
         if (err instanceof DemoRefused) { console.error(err.message); return 1 }
         throw err
       }
-      console.log(`デモを書き出しました: ${out}\nブラウザで開くだけで動きます（どこにもつながりません）。台本: ${script}`)
+      console.log(`デモを書き出しました: ${out}（中身の指紋 ${demoMark(html)?.demo.slice(0, 12)}）\nブラウザでも、アプリの HTML の表示でも、開くだけで動きます（どこにもつながりません）。台本: ${script}`)
       return 0
     }
     case 'ui': {
@@ -492,9 +539,9 @@ async function main(): Promise<number> {
     case 'browser':
       return browserCommand(pos, flags)
     default:
-      console.log('acb-kit create | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | beside | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
+      console.log('acb-kit create | try | finish | check | preview [--real] | real | inspect | compute | test | upgrade-test | core-test | run-step | cases | test-ui | export-demo | beside | build-ui | reference | ui add | sync-parts（くわしくは plugin-kit/src/cli.ts の先頭）')
       return cmd ? 2 : 0
   }
 }
 
-main().then(code => { process.exitCode = code }, err => { console.error(err instanceof Error ? err.message : err); process.exitCode = 1 })
+run(process.argv.slice(2)).then(code => { process.exitCode = code }, err => { console.error(err instanceof Error ? err.message : err); process.exitCode = 1 })

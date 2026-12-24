@@ -69,7 +69,6 @@ class SiteRun {
   readonly ended: Promise<void>
   private live = true
   private asked = 0
-  private url = ''
   private heard = new Set<(m: FromFrame) => void>()
   private readonly frame = make('iframe', { sandbox: 'allow-scripts', tabindex: '-1' })
   private readonly log = make('ol', { id: 'site-log', 'aria-live': 'polite' })
@@ -117,7 +116,6 @@ class SiteRun {
     this.live = false
     window.removeEventListener('message', this.listen)
     this.box.remove()
-    URL.revokeObjectURL(this.url)
     delete root.dataset.siteWindow
     delete root.dataset.acbDemoSiteProblem
   }
@@ -140,9 +138,8 @@ class SiteRun {
   }
   private async open(html: string, title: string) {
     await this.hear(m => (m.kind === 'ready' ? true : undefined), () => {
-      URL.revokeObjectURL(this.url)
-      this.url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
-      this.frame.src = this.url
+      // Written in the page itself: the app's HTML viewer lets a page open no address in a frame, `blob:` included.
+      this.frame.srcdoc = html
     }, `「${title}」が開きません`)
   }
   private async ask(m: Record<string, unknown>, why: string) {

@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../src/create'
-import { DemoRefused, buildDemo, demoScriptFor } from '../src/demo/export'
+import { checkFolder } from '../src/checker'
+import { DemoRefused, buildDemo, demoMark, demoScriptFor } from '../src/demo/export'
 import { dataSourceProblem, strayContacts } from '../src/demo/guard'
 import { existsSync } from 'node:fs'
 
@@ -39,6 +40,24 @@ test('見本の法人営業の台本から、1枚の HTML のデモが書き出�
   const html = await buildDemo({ dir: SAMPLE_DIR, data: SAMPLE_DATA, script: SCRIPT })
   assert.match(html, /^<!doctype html>/)
   assert.match(html, /見本の法人営業 — 打ち合わせから次の一手まで/)
+})
+
+test('版が同じでも、包み・台本のどちらかを直したデモは、指紋で見分けられる（包みの指紋は check と同じ）', async () => {
+  const first = demoMark(await buildDemo({ dir: SAMPLE_DIR, data: SAMPLE_DATA, script: SCRIPT }))!
+  assert.equal(first.package, checkFolder(SAMPLE_DIR).fingerprint)
+  assert.deepEqual(demoMark(await buildDemo({ dir: SAMPLE_DIR, data: SAMPLE_DATA, script: SCRIPT })), first)
+  const script = demoMark(await buildDemo(variant('script.yaml', t => t.replace(/title: .+/, 'title: 直した台本'))))!
+  assert.deepEqual([script.plugin, script.package], [first.plugin, first.package])
+  assert.notEqual(script.demo, first.demo)
+  const root = tmp()
+  const dir = join(root, SAMPLE_DIR.split(/[\\/]/).pop()!)
+  cpSync(SAMPLE_DIR, dir, { recursive: true })
+  const page = join(dir, /entry:\s*(ui\/[\w./-]+\.html)/.exec(readFileSync(join(dir, 'plugin.yaml'), 'utf8'))![1])
+  writeFileSync(page, `${readFileSync(page, 'utf8')}<!-- 直した -->`)
+  const screen = demoMark(await buildDemo({ dir, data: SAMPLE_DATA, script: SCRIPT }))!
+  assert.equal(screen.plugin, first.plugin)
+  assert.notEqual(screen.package, first.package)
+  assert.notEqual(screen.demo, first.demo)
 })
 
 test('書き出したデモは外のものを何も読み込まず、ネットワークを断る決まりを持つ', async () => {

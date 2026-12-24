@@ -178,7 +178,7 @@ MODEL=(
 # server, the practice HubSpot and the sample connector as they are on disk, so those are listed too.
 KIT=(
   plugin-kit/ shared/
-  client/shared/ client/electron/ client/src/
+  client/shared/ client/electron/ client/src/ client/tests/plugin-demo/
   server/src/ admin/src/ admin/app/
   server/tests/fakes/hubspot/ server/tests/fixtures/plugins/sample-hub/
 )

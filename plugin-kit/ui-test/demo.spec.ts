@@ -49,8 +49,8 @@ async function openDemo(page: Page, from = { dir, data }) {
   return { requests, errors }
 }
 
-/** The plugin's screen: the real plugin frame, its page a local copy (blob:) the demo made from the package. */
-const FRAME = 'iframe[sandbox="allow-scripts"][src^="blob:"][data-demo-screen]'
+/** The plugin's screen: the real plugin frame, its page written in the demo (srcdoc), made from the package. */
+const FRAME = 'iframe[sandbox="allow-scripts"][srcdoc][data-demo-screen]'
 /** The core's send confirmation: the real mail card in a dialog. */
 const SHEET = '[role="dialog"]'
 const sheetButton = (page: Page, name: string) => page.locator(SHEET).getByRole('button', { name, exact: true })
