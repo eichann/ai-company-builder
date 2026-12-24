@@ -350,8 +350,14 @@ export function trialStopOf(worked: { kind: 'refused'; why: WorkStopReason } | {
 }
 /** The work's files by number (`attachOperatorLabel`: never a name), and how one goes into a file field. */
 type WorkAttach = PageAttach & { labels: readonly string[] }
-/** The person's cards still to come: a frame with a unit left whose write the page has not made yet (after ［やめる］ nothing invites another press). */
-const personSendsNow = (writer: FrameWriter) => workPersonButtons(writer.frames().filter(f => f.left > 0 && !writer.seen().some(w => w.frame === f.frame)))
+/**
+ * The person's cards still to come: a frame with a unit left whose write the page has not made yet (after ［やめる］ nothing
+ * invites another press). None when any frame is sent without that card: "the app stops it first" would not be true of it.
+ */
+const personSendsNow = (writer: FrameWriter) => {
+  const frames = writer.frames()
+  return frames.every(f => f.confirm === 'person') ? workPersonButtons(frames.filter(f => f.left > 0 && !writer.seen().some(w => w.frame === f.frame))) : []
+}
 /** The preview: the page's writes are all refused, so there is none to wait for. */
 const NO_PAGE_WRITES: PageWrites = { settle: async () => true, unknown: () => false, sending: () => 0, heldCount: () => 0, cameLate: async () => false, acting: () => {} }
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')

@@ -2340,6 +2340,10 @@ test('a run whose approved write the person sends, ended before any write: the c
   // Nothing holds the write for the person (an older server without a promise, an app without the press): never told to press.
   assert.deepEqual((await run({ promise: false })).send, [null])
   assert.deepEqual((await run({ press: false })).send, [null])
+  // Another write of the run goes without that card: "the app stops it first" would not be true of its button (Codex review).
+  const mixed = await run({ frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), frames: [...BOUND(PERSON_FRAME as never).frames, { frame: 2, method: 'POST', path: '/drafts', fields: {}, max: 1, used: 0, left: 1 }] } }) })
+  assert.deepEqual(mixed.send, [null])
+  assert.equal(mixed.said.split('\n')[0], W.doneNotReached(['注文する']))
   // A 事前テスト sends nothing and shows no card: not told either.
   assert.deepEqual((await run({ frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), frames: BOUND(PERSON_FRAME as never).frames, trial: true } }) }, true)).send, [null])
   // A page write was made (here outside the frames, stopped): the card did not simply fail to come up — today's words.
