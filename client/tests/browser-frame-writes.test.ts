@@ -40,8 +40,8 @@ import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { createFrameWriter, type AfterSendLook, type FrameWritesApi } from '../electron/features/browser/frame-writes'
 import { trialStopOf, wireBrowserWork } from '../electron/features/browser/work'
-import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
-import { CARRIED_WORDS } from '../shared/browser-carried'
+import { createCarriedValues, receiptsCarried, workWithCarried } from '../electron/features/browser/carried-values'
+import { CARRIED_WORDS, type WorkValue } from '../shared/browser-carried'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
@@ -499,6 +499,9 @@ function snapshot(extra = '', signIn = false, file = false): BrowserPageSnapshot
 interface WorkWorld {
   /** Told when a card of the company began or stopped waiting for the person. */
   onWaiting?: (companyId: string) => void
+  /** Who is signed in now (absent: u-1 all along). */
+  user?: string
+  carryReceipts?: Parameters<typeof wireBrowserWork>[0]['carryReceipts']
   calls: string[]
   answers: string[]
   frameStart: (body: unknown) => BrowserLinesAnswer
@@ -724,7 +727,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
   const context = createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true })
   let shown = w.reopens === undefined
   const wiring = wireBrowserWork({
-    aiSwitch: () => true, userId: () => 'u-1', context, stopped: () => false, window: () => (shown ? surface : null), registered: () => true,
+    aiSwitch: () => true, userId: () => w.user ?? 'u-1', context, stopped: () => false, window: () => (shown ? surface : null), registered: () => true,
     ...(w.reopens !== undefined ? { openWindow: async () => { w.calls.push('openWindow'); shown = w.reopens!; return shown ? { kind: 'opened' as const } : { kind: 'none' as const, loginRemoved: false } } } : {}),
     reader: () => shown ? ({ async read(address) { w.calls.push(`read ${address}`); return w.reads[address] !== undefined ? { status: 200, body: w.reads[address] } : { status: 404, body: '' } }, closed: () => false }) : null,
     api: api as never, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}),
@@ -734,6 +737,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     ...(w.now ? { now: w.now } : {}),
     ...(w.toolset ? { toolset: () => w.toolset! } : {}),
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
+    ...(w.carryReceipts ? { carryReceipts: w.carryReceipts } : {}),
     ...(w.attachments ? { attachments: w.attachments } : {}),
     ...(w.skillSteps ? { skillSteps: async (_root: string, skill: string) => { const t = w.skillSteps?.(skill) ?? null; return t === null ? { kind: 'none' as const } : { kind: 'text' as const, text: t } } } : {}),
     ...(w.draftSteps ? { draftRead: async (_companyId: string, draftId: string) => {
@@ -1138,6 +1142,43 @@ test('a pre-approved Skill runs without the card or a preview; one whose text ch
   assert.equal(changed.w.calls.some(c => c.startsWith('framePermit')), false)
   await changed.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   assert.equal((await words).startsWith(W.doneUnconfirmed), true)
+})
+
+test('the number a site answered to a write goes on to the next site by its reference, its source in the app\'s word; none when nothing was sent, and none of the answer\'s text', async () => {
+  // Two unlike subjects: an application's number, a parcel's.
+  for (const s of [
+    { receipt: { label: '受付番号', number: 'R-{n}' }, body: '{"message":"受け付けました 社外秘","no":"R-2041"}', value: 'R-2041' },
+    { receipt: { label: 'お問い合わせ番号', number: '{n}' }, body: '<p>伝票ができました</p><b>00417</b>', value: '00417' },
+  ]) {
+    const carried = createCarriedValues(undefined, 1)
+    const start = (world: ReturnType<typeof workWorld>, values: WorkValue[]) => workWithCarried(world.wiring.work, carried, () => 'u-1')({
+      companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '番号を入れる', skill: 'coupons', items: [], values,
+      signal: new AbortController().signal, onCard: id => world.cards.push(id),
+    })
+    const run = (answer: (w: WorkWorld) => { status: number; body: string; headers: Array<[string, string]> }) => {
+      const world: ReturnType<typeof workWorld> = workWorld({
+        answers: [CLICK_SAVE, DONE_PLAIN], carryReceipts: receiptsCarried(carried), site: { requests: [], answer: () => answer(world.w) },
+        frameStart: () => { const f = started({ needsApproval: false }); return { kind: 'ok', value: { ...f, frames: [{ ...f.frames[0], receipt: s.receipt }] } } },
+      })
+      return start(world, [])
+    }
+    const words = (await run(() => ({ status: 201, body: s.body, headers: [['content-type', 'text/html']] }))).words
+    assert.ok(words.includes(`<<読んだ値1>>「${s.receipt.label}」`), words)
+    assert.ok(!words.includes('社外秘') && !words.includes('伝票が'), words)
+    const next = workWorld({ answers: [SKILL_PLAN, '{"do":"type","ref":3,"text":"<<値1>>"}', CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
+    const going = start(next, [{ label: '名前', value: '<<読んだ値1>>' }])
+    for (let i = 0; i < 50 && next.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    const shown = next.wiring.card(COMPANY, FRAME_RUN)
+    assert.equal(shown?.ok && shown.view.mine?.[0].from?.line, CARRIED_WORDS.answered)
+    await next.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+    await going
+    assert.deepEqual(next.w.typed, [s.value])
+    // The site refused the write: its answer's number is of nothing.
+    assert.ok(!(await run(() => ({ status: 422, body: s.body, headers: [['content-type', 'text/html']] }))).words.includes('<<読んだ値'))
+    // Somebody else signed in meanwhile: nothing of the one before is kept.
+    await run(w => { w.user = 'u-2'; return { status: 201, body: s.body, headers: [['content-type', 'text/html']] } })
+    assert.equal(carried.find({ userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }, 2), null)
+  }
 })
 
 test('a value carried from another site: the card names where it was read before ［任せる］, the operator types it, the consultation AI is told nothing of it', async () => {
