@@ -172,6 +172,18 @@ const SEARCH = shell(
   '<label for="q">品番を入れて Enter</label><input id="q" type="search"><div id="hits"></div>',
   `const q=document.getElementById('q');q.addEventListener('keydown',async e=>{if(e.key!=='Enter'||e.isComposing)return;const r=await fetch('/parts/find?q='+encodeURIComponent(q.value));document.getElementById('hits').innerHTML=(await r.json()).map(h=>'<p>'+h+'</p>').join('')||'<p>見つかりません。</p>'})`,
 )
+// A menu whose choices show only while the pointer is over it.
+const HOVER = shell(
+  '業務の入口',
+  '<style>.m{display:inline-block;position:relative;padding:8px 20px;background:#eef}.m ul{display:none;position:absolute;left:0;top:36px;background:#fff;border:1px solid #ccc;margin:0;padding:8px 24px;width:160px}.m:hover ul{display:block}</style><div class="m">経理<ul><li><a href="/hover/close">月次の締め</a></li><li><a href="/hover/none">仕訳の一覧</a></li></ul></div> <div class="m">人事<ul><li><a href="/hover/none">勤怠の一覧</a></li></ul></div>',
+)
+// One page of 20 plain fields.
+export const SHEET_FIELDS = Array.from({ length: 20 }, (_, i) => `${['会社名', '担当者', '電話', '住所', '備考'][i % 5]}${Math.floor(i / 5) + 1}`)
+const SHEET = shell(
+  '取引先の台帳に登録する',
+  `${SHEET_FIELDS.map((f, i) => `<label for="f${i}">${f}</label><input id="f${i}" name="f${i}">`).join('')}<div><button id="send" type="button">登録する</button></div>`,
+  jsonSend('/sheet/submit', SHEET_FIELDS.map((_, i) => `f${i}`)),
+)
 const LOGIN = `<!doctype html><meta charset="utf-8"><title>ログイン｜見本申請</title><h1>時間がたったのでログインし直してください</h1><label>メール<input type="email"></label><label>パスワード<input type="password"></label><button>ログイン</button>`
 
 export async function startSites(dir: string, port: number): Promise<MeterSites> {
@@ -222,6 +234,9 @@ export async function startSites(dir: string, port: number): Promise<MeterSites>
         if (u.pathname === '/report') return html(REPORT)
         if (u.pathname === '/agree') return html(AGREE)
         if (u.pathname === '/members') return html(MEMBERS)
+        if (u.pathname === '/hover') return html(HOVER)
+        if (u.pathname === '/hover/close') return html(shell('月次の締め', '<p>今月の締め日は 2027-01-08、担当は見本 三郎です。</p>'))
+        if (u.pathname === '/sheet') return html(SHEET)
         if (u.pathname === '/parts') return html(SEARCH)
         const rows = (list: string[]) => {
           res.setHeader('content-type', 'application/json')
