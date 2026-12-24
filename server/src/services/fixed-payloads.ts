@@ -53,6 +53,10 @@ export function createFixedPayloads(deps: FixedPayloadDeps) {
     current(companyId: string, ownerKind: FixedPayloadOwnerKind, ownerId: string): FixedPayloadRow | null {
       return repo(companyId).latest(ownerKind, ownerId)
     },
+    /** One version of an owner, or null. */
+    at(companyId: string, ownerKind: FixedPayloadOwnerKind, ownerId: string, version: number): FixedPayloadRow | null {
+      return repo(companyId).at(ownerKind, ownerId, version)
+    },
     /** The newest version of each owner. */
     currentOf(companyId: string, ownerKind: FixedPayloadOwnerKind, ownerIds: string[]): FixedPayloadRow[] {
       return repo(companyId).latestOf(ownerKind, ownerIds)
