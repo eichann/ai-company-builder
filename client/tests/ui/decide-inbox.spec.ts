@@ -94,6 +94,19 @@ test('議事録の宿題の案 row asks its meeting\'s question itself: who will
   expectNoPageErrors(state)
 })
 
+test('［はい］ on a 決めること row brings what was prepared for the meeting on screen, and the row still says what it was linked to', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', decide: 'question' })
+  await inboxPlace(page).click()
+  const row = decideList(page).locator('[data-decide-row="record:task-review01"]')
+  const next = page.getByRole('region', { name: '次に確かめるもの' })
+  await expect(row.getByRole('button', { name: 'はい', exact: true })).toBeVisible()
+  await expect(next).toHaveCount(0)
+  await row.getByRole('button', { name: 'はい', exact: true }).click()
+  await expect(next.getByRole('button', { name: '承認する' })).toBeInViewport()
+  await expect(row.getByRole('status')).toHaveText('「B社 研修導入」につなぎました')
+  expectNoPageErrors(state)
+})
+
 test('the switch turned off in the member\'s menu gives today\'s screens back at once', async ({ page }) => {
   await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: '1' })
   await inboxPlace(page).click()

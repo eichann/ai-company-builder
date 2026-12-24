@@ -5,25 +5,31 @@
 // linking it says first who will see part of it (design §2/§5): one chosen or made here links only on
 // ［つなぐ］. While a meeting has none, the same field asks 「どの〇〇の会議ですか？」 (useMeetingQuestion.ts;
 // the server decides whether it may), with who will see part of it beside its ［はい］.
+import { useState } from 'react'
 import type { BundleKind } from '../../../shared/types/records'
 import type { BundleFieldContext } from '../features/records/components/RecordCard'
 import { BundleField } from '../features/tasks/components/BundleField'
 import { createBundle, createPrivateBundleFolder, linkMeetingBundle, setRecordLink } from '../features/tasks/api'
 import type { NewBundlePlaces } from '../features/tasks/components/NewBundleDialog'
 import { privateBundleFolderNames, type BundlePlace } from '../features/tasks/model'
+import { NextToConfirm, type NextToConfirmSource } from './NextToConfirm'
 import { useMeetingLinkConfirm } from './useMeetingLinkConfirm'
 import { useMeetingQuestion } from './useMeetingQuestion'
 
-export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChanged, places }: {
+export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChanged, places, next }: {
   companyId: string; ctx: BundleFieldContext; kind: BundleKind | null; folder: string | null
   /** 「新しい〇〇にする」's departments, the member's own first (records.md "A task and its 案件・プロジェクト"). */
   places?: NewBundlePlaces
   /** The meeting's question was answered: 「どの〇〇の会議か」 leaves あなたの番. */
   onListChanged?: () => void
+  /** What was prepared for the meeting and is the member's to confirm, shown once the question is answered. */
+  next?: NextToConfirmSource
 }) {
   const { record, version, bundle, removable, counterpart, homework, onChanged } = ctx
   const confirm = useMeetingLinkConfirm(companyId)
   const isMeeting = record.type === 'meeting'
+  const [answers, setAnswers] = useState(0)
+  const answeredHere = () => setAnswers(n => n + 1)
   /** A meeting: true once the member agreed to show part of it to the 案件's people. */
   const agreed = async (b: { id: string; title: string; typeLabel?: string } | null, name: string) => !isMeeting || await confirm.agreed(b, name)
   const link = async (b: { id: string; title: string }): Promise<string | null> => {
@@ -35,8 +41,10 @@ export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChang
     return r.success ? null : r.error
   }
   const name = kind?.name ?? 'プロジェクト'
-  const linked = (b: { title: string }) => { onChanged(`「${b.title}」につなぎました`, null); onListChanged?.() }
-  const question = useMeetingQuestion({ companyId, meetingId: isMeeting ? record.id : null, linkedId: bundle?.id ?? null, word: name, onLinked: linked, onDeclined: () => onListChanged?.() })
+  const linked = (b: { title: string }) => { answeredHere(); onChanged(`「${b.title}」につなぎました`, null); onListChanged?.() }
+  const question = useMeetingQuestion({ companyId, meetingId: isMeeting ? record.id : null, linkedId: bundle?.id ?? null, word: name, onLinked: linked, onDeclined: () => { answeredHere(); onListChanged?.() } })
+  // The question still waits for the member (or is not read yet): what comes after it is not shown.
+  const answered = answers > 0 || bundle !== null || (question !== null && !question?.none)
   const set = async (b: { id: string; title: string; typeLabel?: string }): Promise<string | null> => {
     if (!await agreed(b, name)) return null
     const failure = await link(b)
@@ -44,7 +52,7 @@ export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChang
     return failure
   }
   return (<>
-    <BundleField companyId={companyId} bundle={bundle} word={kind?.name ?? 'プロジェクト'} canSet canRemove={!!removable} busy={false} question={question}
+    <BundleField companyId={companyId} bundle={bundle} word={kind?.name ?? 'プロジェクト'} canSet canRemove={!!removable} busy={false} question={question ?? undefined}
       onSet={set}
       onRemove={async () => {
         if (!bundle || !removable) return null
@@ -81,10 +89,12 @@ export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChang
               if (r.success) moved++
             }
           }
+          answeredHere()
           onChanged(`「${title}」を作り、つなぎました${moved > 0 ? `（宿題 ${moved}件も入れました）` : ''}`, null)
           return null
         },
       } : {})} />
+    {isMeeting && next && <NextToConfirm companyId={companyId} recordId={record.id} open={answered} answers={answers} {...next} />}
     {confirm.dialog}
   </>)
 }

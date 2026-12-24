@@ -97,6 +97,10 @@ import { builtinToolDisplay } from '../shared/tool-display'
 import { NO_INSIGHTS, type InsightItem, type InsightMarkInput, type InsightsState } from '../shared/insights'
 import { insightWords } from '../../shared/core/insight-words'
 import { aiDoneStateOf, DECIDE_NONE, nextDecideState } from '../shared/decide-inbox'
+import { coreTypeDefinitions } from '../../shared/core/core-types'
+import { recordDetailOf } from '../shared/record-details'
+import { summaryView } from '../shared/record-views'
+import type { RecordSummary } from '../../shared/types/records'
 import { recordSwitchesApi } from './ui/fixtures/record-switches'
 import { runCommand } from '../src/shared/commands/commands'
 
@@ -758,6 +762,7 @@ if (params.get('decide')) {
   ] : []
   const actOnTask = api.actOnTask
   const DEAL = { id: 'deal-bsha0001', title: 'B社 研修導入', typeLabel: '案件' }
+  const readCard = api.getRecordCard!
   if (mode === 'question') Object.assign(api, {
     getTaskList: async () => ({ success: true, data: { available: true, listDepartmentIds: null,
       // 案件 is this company's kind and プロジェクト is turned off: no word on screen may say プロジェクト.
@@ -769,6 +774,17 @@ if (params.get('decide')) {
     getBundleChoices: async () => ({ success: true, bundles: [DEAL] }),
     getViewers: async () => ({ success: true, answer: { records: { [DEAL.id]: { kind: 'department', text: '営業部のみんな', count: 6 } }, files: {} } }) as never,
     linkMinutesBundle: async (...args) => { answeredNow('linkMinutesBundle', args); return { success: true } },
+    refreshNotifications: async companyId => api.getNotificationsState!(companyId),
+    // The approval of ?inbox=1 (あなた待ち) was prepared for this meeting: 「次に確かめるもの」 on its card once answered.
+    getRecordCard: async (companyId, id) => {
+      if (id !== ASKING) return readCard(companyId, id)
+      const rec = (id: string, type: string, title: string, state: string): RecordSummary =>
+        ({ id, type, typeVersion: 1, title, summary: '', path: null, state, fields: { assignee: 'u_me' }, version: 2, updatedAt: at })
+      const view = (r: RecordSummary) => summaryView(r, coreTypeDefinitions().find(d => d.name === r.type))
+      const meeting = rec(ASKING, 'meeting', 'B社 商談', 'read')
+      return { success: true, card: { record: view(meeting), version: 2, detail: recordDetailOf(meeting, { u_me: '山田' }, 'u_me') ?? undefined, fields: [], history: [],
+        links: [{ label: '会議', record: view(rec('approval-0000aa', 'approval', '金額の変更', 'pending')) }] } }
+    },
     declineMinutesBundle: async (...args) => { answeredNow('declineMinutesBundle', args); return { success: true } },
   } satisfies Partial<ElectronAPI>)
   Object.assign(api, {
