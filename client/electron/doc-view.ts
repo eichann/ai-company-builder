@@ -39,7 +39,7 @@ import { startRefusingProxy } from './browser-window'
 import type { DocViewBounds } from '../shared/doc-frame'
 import type { DocViewHandle, DocViewHooks, DocViewPort } from './features/doc-frames/views'
 import { REVIEW_WORLD } from './features/doc-frames/review-world'
-import { printAtRest, SETTLE_CODE, type DocPrintOutcome, type DocPrintPort } from './features/doc-frames/pdf'
+import { printAtRest, SETTLE_CODE, WORDS_CODE, type DocPrintOutcome, type DocPrintPort } from './features/doc-frames/pdf'
 import { DRIVE_PLAYER_SCHEME, parseDrivePlayerUrl } from '../shared/doc-drive-player'
 import type { DrivePlayerHandle, DrivePlayerHooks, DrivePlayerPort } from './features/doc-frames/players'
 import { stageCode, SUSPEND_CODE } from './features/doc-frames/player-page'
@@ -327,7 +327,8 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort & 
           const settled = await contents.executeJavaScriptInIsolatedWorld(PRINT_WORLD, [{ code: SETTLE_CODE }]) as { broken: number; hiddenSlides: number }
           // A4 with the default margins unless the page's own @page says otherwise.
           const bytes = await printAtRest(async () => new Uint8Array(await contents.printToPDF({ printBackground: true, preferCSSPageSize: true, pageSize: 'A4' })))
-          return bytes ? { ok: true, bytes, blocked: [...blocked], missed, ...settled } : { ok: false, why: 'unsettled' }
+          const text = String(await contents.executeJavaScriptInIsolatedWorld(PRINT_WORLD, [{ code: WORDS_CODE }]))
+          return bytes ? { ok: true, bytes, blocked: [...blocked], missed, ...settled, text } : { ok: false, why: 'unsettled' }
         })().catch((): DocPrintOutcome => ({ ok: false, why: 'failed' }))
         // A page spinning its CPU never answers, and a crashed one may not reject: both end here.
         const ended = new Promise<DocPrintOutcome>(resolve => {

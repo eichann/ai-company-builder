@@ -127,12 +127,22 @@ test('an HTML document goes up as its PDF with the document\'s mark, and what it
     const noted: unknown[][] = []
     let printing: AbortSignal | undefined
     const parts = { '提案書.html': 'a'.repeat(64) }
-    const t = await chat(c.root, { privates: ['営業部/契約書'], noted, signal: stop.signal, docPdf: async (_file, signal) => { printing = signal; return { ok: true, name: '提案書.pdf', bytes: PDF, parts } } })
-    await t.attach(secret)
+    const t = await chat(c.root, { privates: ['営業部/契約書'], noted, signal: stop.signal, docPdf: async (_file, signal) => { printing = signal; return { ok: true, name: '提案書.pdf', bytes: PDF, parts, unfilled: 0 } } })
+    assert.equal('attachmentUnfilled' in await t.attach(secret), false)
     assert.deepEqual(t.uploads, [{ expectedVersion: 1, name: '提案書.pdf', contentBase64: PDF.toString('base64'), origin: 'private' }])
     assert.deepEqual(noted, [['co', SHA, { file: path.join(c.root, secret), parts }]])
     stop.abort()
     assert.equal(printing?.aborted, true)
+  } finally { c.done() }
+})
+
+test('the AI is told that the document it attached still shows 「要確認」; the server is not', async () => {
+  const c = company()
+  try {
+    const page = c.write('営業部/提案書.html', '<p>x</p>')
+    const t = await chat(c.root, { privates: [], docPdf: async () => ({ ok: true, name: '提案書.pdf', bytes: PDF, parts: {}, unfilled: 6 }) })
+    assert.match(String((await t.attach(page)).attachmentUnfilled), /提案書\.pdf（6）/)
+    assert.deepEqual(t.uploads, [{ expectedVersion: 1, name: '提案書.pdf', contentBase64: PDF.toString('base64') }])
   } finally { c.done() }
 })
 

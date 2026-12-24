@@ -91,6 +91,8 @@ const BUNDLE_PAGES = 5
 const BUNDLE_TEXT_MAX = 100
 
 export interface TasksDeps {
+  /** Why these attached files may not be sent now (outbound-mail/made-pdfs.ts `refusal`); null or absent → nothing known. */
+  filesRefused?: (companyId: string, shown: readonly string[]) => Promise<{ code: string; error: string } | null>
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
@@ -686,6 +688,9 @@ export function createTasksApi(deps: TasksDeps) {
 
     async pressPreparedSet(companyId: string, runId: string, input: PreparedPressInput): Promise<PreparedPressResult> {
       if (!COMPANY.test(companyId) || typeof runId !== 'string' || !RUN_ID.test(runId) || !isPressInput(input)) return BAD_INPUT
+      // The attached documents by the mail's own rule; one press for all has no 「印を残したまま送る」: the mail's own card does.
+      const held = input.attachmentsShown ? await deps.filesRefused?.(companyId, input.attachmentsShown) : null
+      if (held) return { success: false, offline: false, ...held }
       const a = await call(companyId, 'POST', `/ai-runs/${encodeURIComponent(runId)}/prepared/press`, {
         hash: input.hash, slots: input.slots.map(x => ({ slot: x.slot, hash: x.hash })),
         ...(input.attachmentsShown && input.attachmentsShown.length > 0 ? { attachmentsShown: [...input.attachmentsShown] } : {}),

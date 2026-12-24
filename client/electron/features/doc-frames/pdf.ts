@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { marksLeft } from '../../../../shared/core/unfilled-marks'
 import { blockedWebHost } from '../../../shared/doc-frame'
 import { safeLog, type SafeLog } from '../../app-log'
 import type { DocFrames, OpenableDocument } from './protocol'
@@ -26,8 +27,8 @@ const QUIET_LIMIT_MS = 10_000
 const SCROLL_STEPS_MAX = 100
 
 export type DocPrintOutcome =
-  /** `blocked`: the addresses its page wanted and was refused (main only); `missed`: how many of its own files were not served; `broken`: its pictures that cannot be drawn; `hiddenSlides`: slides the print leaves out. */
-  | { ok: true; bytes: Uint8Array; blocked: string[]; missed: number; broken: number; hiddenSlides: number }
+  /** `blocked`: the addresses its page wanted and was refused (main only); `missed`: how many of its own files were not served; `broken`: its pictures that cannot be drawn; `hiddenSlides`: slides the print leaves out; `text`: the page's words as printed (main only, not kept). */
+  | { ok: true; bytes: Uint8Array; blocked: string[]; missed: number; broken: number; hiddenSlides: number; text: string }
   | { ok: false; why: 'unavailable' | 'unsettled' | 'timeout' | 'failed' }
 
 export interface DocPrintPort {
@@ -86,6 +87,9 @@ export const SETTLE_CODE = `(async () => {
   return { broken: drawn.filter(ok => !ok).length, hiddenSlides: hidden < slides.length ? hidden : 0 }
 })()`
 
+/** The page's words as they are drawn for the print, read once it is printed (a page may write more as it is), for the marks left in them. */
+export const WORDS_CODE = `document.body ? document.body.innerText : ''`
+
 /**
  * Printed again this much later, the page must give the same PDF: what no script of ours can see moving
  * (a chart drawn on a canvas, a script answering the print itself) would be printed half done.
@@ -134,7 +138,8 @@ function lacking({ blocked, missed, broken, hiddenSlides }: Extract<DocPrintOutc
 /** The files a PDF was made from: each one's place below the document's folder → the sha256 of what was printed. */
 export type DocParts = Readonly<Record<string, string>>
 
-export type DocPdf = { ok: true; name: string; bytes: Uint8Array; parts: DocParts } | { ok: false; message: string }
+/** `unfilled`: how many places marked 「要確認」 the PDF still shows (the rule a mail's own text has). */
+export type DocPdf = { ok: true; name: string; bytes: Uint8Array; parts: DocParts; unfilled: number } | { ok: false; message: string }
 
 const sha256Of = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
@@ -210,6 +215,6 @@ function printerOf(deps: DocPrintDeps) {
     }
     const lacks = lacking(printed)
     if (lacks) return { ok: false, message: lacks }
-    return { ok: true, name: doc.name.replace(/\.html?$/i, '.pdf'), bytes: printed.bytes, parts: Object.fromEntries(parts) }
+    return { ok: true, name: doc.name.replace(/\.html?$/i, '.pdf'), bytes: printed.bytes, parts: Object.fromEntries(parts), unfilled: marksLeft(printed.text).length }
   }
 }

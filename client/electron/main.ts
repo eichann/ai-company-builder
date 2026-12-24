@@ -665,25 +665,6 @@ lifecycle.beforeQuit(() => drivePlayers.closeAll())
 const calendarApi = createCalendarApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
 const calendarToday = createCalendarTodayReads({ reads: inFlightReads, read: calendarApi.today })
 registerCalendarIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, today: calendarToday.today })
-// The task list (features/tasks): read and changed with the session here; the server decides who may.
-registerTasksIpc(ipc, {
-  baseUrl: getServerApiUrl, cookies: session.cookies,
-  turns: turnReads,
-  changed: companyId => inFlightReads.changed(companyId),
-  // Tag suggestions: a Haiku model through the company's key (the broker's relay), text only.
-  tagSuggest: { brokerEnv: request => brokerTokens.envFor(request), aiAllowed: () => agentControl.stop.oneShotAiAllowed() },
-  // 「Google Drive のファイルをつなぐ」 (every company, owner decision 2026-11-13): the Picker flow the AI's tool uses.
-  // A pick for linking offers every file type (owner decision 2026-11-14: Word, Excel, images… 「AI では中身を読めません」);
-  // what was picked but not kept is said (how many, why), never dropped silently.
-  pickDriveFiles: async (companyId, fileIds, signal) => {
-    const r = await drivePicking.pick(companyId, 'files', signal, { fileIds, purpose: 'link' })
-    if (!r.ok) return { ok: false, ended: r.reason === 'cancelled' || r.reason === 'timed-out' ? r.reason : null, message: r.message }
-    const notUsable = drivePickRefusedText(r.refused, r.refusedWhy)
-    return { ok: true, files: r.picks.filter(p => p.kind === 'file').map(p => ({ id: p.id, name: p.name })), ...(notUsable ? { notUsable } : {}) }
-  },
-  // …offered first from the member's own picked / put files (their names, the member's own).
-  driveChoices: async companyId => (await drivePicking.ownFiles(companyId)).map(f => ({ id: f.id, name: f.name, source: f.source })),
-})
 // The chat card's 「変更前の値を書き戻す」: the person's own action, with the session (never the AI's token).
 registerPluginOperationsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // Search hits, the record card and a file's 「つながっているもの」 (features/record-views).
@@ -1674,6 +1655,26 @@ const madePdfs = createMadePdfs({
 })
 // The chat's mail card: drafts edited and sent by the person, with the session.
 registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf })
+// The task list (features/tasks): read and changed with the session here; the server decides who may.
+registerTasksIpc(ipc, {
+  baseUrl: getServerApiUrl, cookies: session.cookies,
+  turns: turnReads,
+  changed: companyId => inFlightReads.changed(companyId),
+  filesRefused: (companyId, shown) => madePdfs.refusal(companyId, shown),
+  // Tag suggestions: a Haiku model through the company's key (the broker's relay), text only.
+  tagSuggest: { brokerEnv: request => brokerTokens.envFor(request), aiAllowed: () => agentControl.stop.oneShotAiAllowed() },
+  // 「Google Drive のファイルをつなぐ」 (every company, owner decision 2026-11-13): the Picker flow the AI's tool uses.
+  // A pick for linking offers every file type (owner decision 2026-11-14: Word, Excel, images… 「AI では中身を読めません」);
+  // what was picked but not kept is said (how many, why), never dropped silently.
+  pickDriveFiles: async (companyId, fileIds, signal) => {
+    const r = await drivePicking.pick(companyId, 'files', signal, { fileIds, purpose: 'link' })
+    if (!r.ok) return { ok: false, ended: r.reason === 'cancelled' || r.reason === 'timed-out' ? r.reason : null, message: r.message }
+    const notUsable = drivePickRefusedText(r.refused, r.refusedWhy)
+    return { ok: true, files: r.picks.filter(p => p.kind === 'file').map(p => ({ id: p.id, name: p.name })), ...(notUsable ? { notUsable } : {}) }
+  },
+  // …offered first from the member's own picked / put files (their names, the member's own).
+  driveChoices: async companyId => (await drivePicking.ownFiles(companyId)).map(f => ({ id: f.id, name: f.name, source: f.source })),
+})
 // Views open in the main window only (the IPC's sender check), so their events go to it.
 const docViews = createDocViews({
   frames: docFrames,

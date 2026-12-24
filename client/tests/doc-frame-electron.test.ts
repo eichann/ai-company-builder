@@ -301,7 +301,7 @@ test('review: the page\'s synthetic events read nothing; the member\'s drag read
  * stopped, never another page than the one asked for, no window left behind.
  */
 describe('printed to PDF', () => {
-  interface Printed { ok: boolean; why?: string; pdf?: string; blocked?: string[]; missed?: number; broken?: number; hiddenSlides?: number }
+  interface Printed { ok: boolean; why?: string; pdf?: string; blocked?: string[]; missed?: number; broken?: number; hiddenSlides?: number; text?: string }
   let printedPages: Record<string, Printed> & { slowMedia: Printed; together: Printed[]; stopped: Printed & { quick: boolean; countsAsOpen: boolean }; windowsLeft: number }
 
   /** The size of each page in points, rounded (Chromium writes its page objects as plain text). */
@@ -396,6 +396,11 @@ describe('printed to PDF', () => {
   test('a link to the web stays; one into the document\'s folder is taken off, its address with it', { skip }, () => {
     assert.match(printedPages['links.html'].pdf ?? '', /https:\/\/www\.example\.com\/x/)
     assert.doesNotMatch(printedPages['links.html'].pdf ?? '', /acb-doc:/)
+  })
+
+  test('the words read of a page are those its PDF shows', { skip }, () => {
+    assert.match(printedPages['words.html'].text ?? '', /（要確認：回数）\s+印刷だけ（要確認：日程）/)
+    assert.doesNotMatch(printedPages['words.html'].text ?? '', /画面だけ|注釈/)
   })
 
   test('a page that never rests, or spins, gives no PDF', { skip }, () => {

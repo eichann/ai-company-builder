@@ -164,7 +164,7 @@ test('the page is printed as a document with no script, from a folder of its own
   const pagePdf = createPagePdf({ frames, tempDir: () => temp, log: quiet, shell: { async print(grantFor) {
     served = await frames.serve({ url: grantFor(7), method: 'GET' })
     if (fails) throw new Error('x')
-    return { ok: true, bytes: Buffer.from(`%PDF-1.7 ${await served.text()}`), blocked: [], missed: 0, broken: 0, hiddenSlides: 0 }
+    return { ok: true, bytes: Buffer.from(`%PDF-1.7 ${await served.text()}`), blocked: [], missed: 0, broken: 0, hiddenSlides: 0, text: '' }
   } } })
   const pdf = await pagePdf('<p>1,230,000円</p>')
   assert.ok(pdf.ok)

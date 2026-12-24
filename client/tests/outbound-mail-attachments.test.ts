@@ -89,7 +89,7 @@ test('an HTML document is attached as the PDF made of it then; outside the compa
     const page = c.write('営業部/.personal/提案書/提案書（A社様）.html', Buffer.from('<p>提案</p>'))
     const PARTS = { '提案書（A社様）.html': 'a'.repeat(64) }
     const asked: string[] = []
-    let answer: Awaited<ReturnType<PdfOfDocument>> = { ok: true, name: '提案書（A社様）.pdf', bytes: pdf('made'), parts: PARTS }
+    let answer: Awaited<ReturnType<PdfOfDocument>> = { ok: true, name: '提案書（A社様）.pdf', bytes: pdf('made'), parts: PARTS, unfilled: 0 }
     const read = mailAttachmentReader(c.root, async file => { asked.push(file); return answer })
     assert.deepEqual(await read('営業部/.personal/提案書/提案書（A社様）.html'), { name: '提案書（A社様）.pdf', bytes: pdf('made'), sha256: sha(pdf('made')), madeFrom: { file: page, parts: PARTS } })
     assert.deepEqual(asked, [page])
@@ -104,7 +104,7 @@ test('an HTML document is attached as the PDF made of it then; outside the compa
 
     answer = { ok: false, message: '画像が見つかりません。' }
     assert.deepEqual(await read('営業部/.personal/提案書/提案書（A社様）.html'), { error: '画像が見つかりません。' })
-    answer = { ok: true, name: 'a.pdf', bytes: Buffer.concat([pdf(), Buffer.alloc(10 * 1024 * 1024)]), parts: PARTS }
+    answer = { ok: true, name: 'a.pdf', bytes: Buffer.concat([pdf(), Buffer.alloc(10 * 1024 * 1024)]), parts: PARTS, unfilled: 0 }
     assert.match((await read('営業部/.personal/提案書/提案書（A社様）.html') as { error: string }).error, /10 MB/)
 
     // A PDF file is still read as it is.

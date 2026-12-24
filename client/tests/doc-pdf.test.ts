@@ -19,7 +19,7 @@ import { makeTempDir } from '../../shared/testing/temp-dirs'
 const quiet = { warn: () => {} }
 const PRINTER = 71
 const bytes = new Uint8Array(Buffer.from('%PDF-1.4 x'))
-const whole: DocPrintOutcome = { ok: true, bytes, blocked: [], missed: 0, broken: 0, hiddenSlides: 0 }
+const whole: DocPrintOutcome = { ok: true, bytes, blocked: [], missed: 0, broken: 0, hiddenSlides: 0, text: '' }
 
 function world(outcome: () => DocPrintOutcome) {
   const base = fs.realpathSync(makeTempDir('acb-doc-pdf-'))
@@ -50,7 +50,7 @@ test('a whole document comes back as a PDF named after it, and its grant ended w
   const w = world(() => whole)
   try {
     assert.deepEqual(await w.pdf(path.join(w.folder, '提案書.html')), {
-      ok: true, name: '提案書.pdf', bytes, parts: { '提案書.html': createHash('sha256').update('<p>提案</p>').digest('hex') },
+      ok: true, name: '提案書.pdf', bytes, parts: { '提案書.html': createHash('sha256').update('<p>提案</p>').digest('hex') }, unfilled: 0,
     })
     assert.equal(w.printed[0].served, '<p>提案</p>')
     assert.equal((await w.frames.serve({ url: w.printed[0].url, method: 'GET' })).status, 404)
