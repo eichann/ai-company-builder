@@ -19,13 +19,18 @@ const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 
 interface Entered { run: string; url: string; entered: boolean; another: boolean; sameAddress: boolean; sameBack: boolean; storage: unknown; loggedIn: boolean; pressed: string; reached: string[] }
 interface Left { run: string; url: string; pressed: string; during: string[]; another: boolean; sameAddress: boolean; sameBack: boolean; loggedIn: boolean; personSaves: unknown; after: string[] }
-interface NotOpening { entered: boolean | null; pressed: string | null; sameBack: boolean; url: string; another: boolean; told: string[]; reached: string[] }
+interface NotOpening { entered: boolean | null; pressed: string | null; ms: number; signingIn: boolean | null; stays: boolean; sameBack: boolean; url: string; another: boolean; told: string[]; reached: string[] }
 interface Result {
   error?: string
   enter: Entered[]
   leave: Left[]
   forms: Array<{ url: string; entered: boolean; another: boolean; sameAddress: boolean; reached: string[] }>
   openedAtSecondTry: Record<'enter' | 'leave', NotOpening>
+  cut: Record<'enter' | 'leave', NotOpening>
+  askLogin: Record<'enter' | 'leave', NotOpening>
+  neverEnds: NotOpening
+  noAnswer: NotOpening
+  openedForPerson: NotOpening
   notOpened: Record<'enter' | 'leave', NotOpening>
   notSeen: Record<'enterEmpty' | 'leaveEmpty' | 'enterPage' | 'leavePage', NotOpening>
   historyThrows: Record<'enter' | 'leave', NotOpening>
@@ -48,7 +53,7 @@ function freePort(): Promise<number> {
 before(async () => {
   if (!canRun) return
   const dir = makeTempDir('acb-fresh-page-')
-  fs.writeFileSync(path.join(dir, 'cert.cnf'), ['[req]', 'distinguished_name = dn', 'x509_extensions = ext', 'prompt = no', '[dn]', 'CN = op.test', '[ext]', 'subjectAltName = DNS:op.test, DNS:evil.test'].join('\n'))
+  fs.writeFileSync(path.join(dir, 'cert.cnf'), ['[req]', 'distinguished_name = dn', 'x509_extensions = ext', 'prompt = no', '[dn]', 'CN = op.test', '[ext]', 'subjectAltName = DNS:op.test, DNS:evil.test, DNS:idp.test'].join('\n'))
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem'), '-config', path.join(dir, 'cert.cnf')], { stdio: 'ignore' })
   const port = await freePort()
   const electron = createRequire(import.meta.url)('electron') as string
@@ -113,27 +118,54 @@ test('a form\'s answer is opened afresh as a page: the form is never sent again'
 })
 
 test('an address that does not open at once is asked once more; the window is never left empty: it is closed and the person told why', { skip }, () => {
-  for (const [when, c] of Object.entries(result.openedAtSecondTry)) {
+  for (const [when, c] of [...Object.entries(result.openedAtSecondTry), ...Object.entries(result.cut)]) {
     assert.equal(c.url, 'https://op.test/p/a#sec', when)
     assert.equal(c.another, true, when)
     assert.deepEqual([c.told, c.reached], [[], []], when)
     assert.equal(c.sameBack, true, `${when}: the same 「戻る」`)
   }
   assert.equal(result.openedAtSecondTry.enter.entered, true)
+  assert.equal(result.cut.enter.entered, true)
   for (const [when, c] of Object.entries(result.notOpened)) {
     assert.equal(c.url, 'closed', when)
-    assert.equal(c.told.length, 1, when)
-    assert.match(c.told[0]!, /開き直せなかったため、サイトの窓を閉じました/)
+    // The known reason (the site sent the window elsewhere), then what happened to the window.
+    assert.match(c.told.at(-1)!, /^このサイトが、登録していないアドレスへ移ろうとしたため.*サイトの窓を閉じました/)
     assert.deepEqual(c.reached, [], when)
   }
   assert.equal(result.notOpened.enter.entered, false)
 })
 
+test('a page that does not open for the AI goes back to the person as they would open it, never closed for it: the AI does not start', { skip }, () => {
+  const { enter } = result.askLogin
+  // The site asks for a login: the person is on its sign-in page (the card then asks them to sign in).
+  assert.deepEqual([enter.entered, enter.stays, enter.url, enter.signingIn], [false, true, 'https://idp.test/login/#sec', true])
+  assert.deepEqual([enter.told, enter.reached], [[], []])
+  // Its pages load without end, or it opened at the third try only.
+  for (const c of [result.neverEnds, result.openedForPerson]) {
+    assert.deepEqual([c.entered, c.stays, c.url, c.another, c.signingIn], [false, true, 'https://op.test/p/a#sec', true, false])
+    assert.deepEqual([c.told, c.reached], [[], []])
+    assert.equal(c.sameBack, true)
+  }
+  // A site that gives no answer: one wait for the AI's tries, one for the person's, then the window is closed.
+  const { noAnswer } = result
+  assert.deepEqual([noAnswer.entered, noAnswer.stays, noAnswer.told.length, noAnswer.reached], [false, false, 1, []])
+  assert.ok(noAnswer.ms < 25_000, `two waits, not three (${noAnswer.ms} ms)`)
+})
+
+test('after the AI acted the window is closed when the site asks for a login, and the person is told a login is needed', { skip }, () => {
+  const { leave } = result.askLogin
+  assert.deepEqual([leave.url, leave.stays, leave.reached], ['closed', false, []])
+  assert.deepEqual(leave.told, ['サイトへのログインが要りました。サイトのページを開き直せなかったため、サイトの窓を閉じました。もう一度開いて、ページを確かめてください。'])
+})
+
 test('a page not seen to be a new one is never taken for one: the AI does not start, the person does not get it back', { skip }, () => {
   const { enterEmpty, leaveEmpty, enterPage, leavePage } = result.notSeen
-  // Nothing was emptied: the person's own page stays theirs.
+  // Nothing was seen to be emptied: the person's own page stays theirs, the same document.
+  assert.deepEqual(enterEmpty.reached, ['waiting by page'])
   assert.deepEqual([enterEmpty.entered, enterEmpty.url, enterEmpty.another], [false, 'https://op.test/p/a#sec', false])
-  assert.deepEqual([enterPage.entered, enterPage.url], [false, 'closed'])
+  assert.deepEqual([enterPage.entered, enterPage.url, enterPage.reached], [false, 'closed', []])
+  // The reason is not known: none is given.
+  assert.deepEqual(enterPage.told, ['サイトのページを開き直せなかったため、サイトの窓を閉じました。もう一度開いて、ページを確かめてください。'])
   for (const c of [leaveEmpty, leavePage]) {
     assert.equal(c.pressed, 'ok')
     assert.equal(c.url, 'closed')

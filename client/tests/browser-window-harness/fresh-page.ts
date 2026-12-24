@@ -10,17 +10,18 @@ import { createBrowserWindowShell } from '../../electron/browser-window'
 import { browserPartition } from '../../electron/features/browser/controller'
 import { createFrameWriter } from '../../electron/features/browser/frame-writes'
 import type { BrowserSiteSetting } from '../../../shared/core/browser-operation'
+import type { BrowserSignInProvider } from '../../../shared/core/browser-sign-ins'
 import type { BrowserWorkHooks } from '../../shared/browser-frame-writes'
 
 const dir = process.env.BROWSER_TEST_DIR!
 const port = Number(process.env.BROWSER_TEST_PORT)
-app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}, MAP evil.test 127.0.0.1:${port}`)
+app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}, MAP evil.test 127.0.0.1:${port}, MAP idp.test 127.0.0.1:${port}`)
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.setPath('userData', path.join(dir, 'userData'))
 // Only this harness trusts its own certificate, for the test hosts only (production code never sets a certificate check).
 const certificate = new crypto.X509Certificate(fs.readFileSync(path.join(dir, 'cert.pem')))
 const fingerprint = `sha256/${crypto.createHash('sha256').update(certificate.raw).digest('base64')}`
-app.on('session-created', s => s.setCertificateVerifyProc((r, cb) => cb(['op.test', 'evil.test'].includes(r.hostname) && r.certificate.fingerprint === fingerprint ? 0 : -3)))
+app.on('session-created', s => s.setCertificateVerifyProc((r, cb) => cb(['op.test', 'evil.test', 'idp.test'].includes(r.hostname) && r.certificate.fingerprint === fingerprint ? 0 : -3)))
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 const writeResult = (value: unknown) => {
   const file = path.join(dir, 'result.json')
@@ -39,6 +40,13 @@ const evil: string[] = []
 const pages: Array<{ path: string; loggedIn: boolean }> = []
 /** The next pages asked are answered by a move the window refuses (this many times). */
 let refuseNext = 0
+/** Until set back: the site asks for a login at its sign-in page, or its pages never finish loading (an image that never comes). */
+let askLogin = false
+let neverEnds = false
+/** Until set back: the site gives no answer at all. */
+let noAnswer = false
+/** The next page asked is cut off halfway (once). */
+let cutNext = false
 const PAGE = `<!doctype html><meta charset="utf-8"><title>p</title><button id="b" type="button">go</button><p id="sec">p</p><script>
 window.DOC = Math.random().toString(36)
 window.save = name => fetch('/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }).then(r => r.status, () => 0)
@@ -61,10 +69,14 @@ function startSite() {
         if (req.url === '/save') { res.writeHead(201, { 'content-type': 'application/json' }); res.end('{}'); return }
       } else {
         pages.push({ path: String(req.url), loggedIn: String(req.headers.cookie).includes('login=yes') })
+        if (req.url === '/never') return
+        if (noAnswer) return
+        if (askLogin && req.headers.host?.startsWith('op.test')) { res.writeHead(302, { location: 'https://idp.test/login/' }); res.end(); return }
+        if (cutNext) { cutNext = false; res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': '99999' }); res.write(PAGE); setTimeout(() => res.destroy(), 200); return }
         if (refuseNext > 0) { refuseNext--; res.writeHead(302, { location: 'https://evil.test/' }); res.end(); return }
       }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': 'login=yes; Path=/; Secure; HttpOnly' })
-      res.end(PAGE)
+      res.end(neverEnds ? `${PAGE}<img src="/never">` : PAGE)
     })
   })
   server.on('upgrade', (req, socket) => {
@@ -80,7 +92,7 @@ function startSite() {
   server.listen(port, '127.0.0.1')
 }
 
-const site: BrowserSiteSetting = { host: 'op.test', level: 'write', assetHosts: [] }
+const site: BrowserSiteSetting & { signIns: BrowserSignInProvider[] } = { host: 'op.test', level: 'write', assetHosts: [], signIns: [{ host: 'idp.test', pathPrefixes: ['/login/'] }] }
 const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} } })
 let opened = 0
 async function open(at: string, move = '') {
@@ -89,7 +101,8 @@ async function open(at: string, move = '') {
   const page = win.webContents
   await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
   await page.loadURL(`https://op.test${at}`)
-  const js = (code: string): Promise<unknown> => (page.isDestroyed() ? Promise.resolve('closed') : page.executeJavaScript(code, true).catch(() => 'gone'))
+  // Asked of the frame: `webContents` would wait for the page's load to end first.
+  const js = (code: string): Promise<unknown> => (page.isDestroyed() ? Promise.resolve('closed') : page.mainFrame.executeJavaScript(code, true).catch(() => 'gone'))
   if (move) { await js(`${move}; 0`); await wait(200) }
   await js(`sessionStorage.setItem('kept', 'yes')`)
   const press = async (code: string) => {
@@ -172,12 +185,14 @@ async function formAnswer(fragment: string) {
  * The address opens only after `refused` tries, or a load shows no new document (`stub`: the page asked for is not loaded),
  * or the window's write gate goes while the page is opened (`gateGoes`), or its history cannot be tidied (`historyThrows`).
  */
-async function notOpening(when: 'enter' | 'leave', how: { refused: number } | { stub: 'empty' | 'page' } | { gateGoes: true } | { historyThrows: true }) {
+async function notOpening(when: 'enter' | 'leave', how: { refused: number } | { cut: true } | { site: 'askLogin' | 'neverEnds' | 'noAnswer' } | { stub: 'empty' | 'page' } | { gateGoes: true } | { historyThrows: true }) {
   const o = await open('/p/a#sec')
   const doc = await o.doc()
   const told = notices.length
   const fail = () => {
     if ('refused' in how) { refuseNext = how.refused; return }
+    if ('cut' in how) { cutNext = true; return }
+    if ('site' in how) { if (how.site === 'askLogin') askLogin = true; else if (how.site === 'neverEnds') neverEnds = true; else noAnswer = true; return }
     if ('historyThrows' in how) { o.page.navigationHistory.removeEntryAtIndex = () => { throw new Error('history') }; return }
     const load = o.page.loadURL.bind(o.page)
     if ('gateGoes' in how) {
@@ -187,23 +202,34 @@ async function notOpening(when: 'enter' | 'leave', how: { refused: number } | { 
     o.page.loadURL = (url: string) => ((url === 'about:blank') === (how.stub === 'empty') ? Promise.resolve() : load(url))
   }
   let pressed: string | null = null
+  // Set on the page before it is opened afresh: tells a new document from the same one.
+  const slow = 'site' in how && how.site !== 'askLogin'
+  const due = slow ? 12_000 : 2500
+  if (when === 'enter') await o.js(`later('${o.id}-waiting', ${due}); 0`)
+  const began = Date.now()
   if (when === 'leave') {
     await o.win.browse.enter(() => false)
-    pressed = await o.press(`later('${o.id}-waiting', 2500)`)
+    pressed = await o.press(`later('${o.id}-waiting', ${due})`)
   }
   const before = entries(o)
   fail()
   const entered = when === 'enter' ? await o.win.browse.enter(() => false) : null
   if (when === 'leave') await o.win.browse.leave()
+  const ms = Date.now() - began
   refuseNext = 0
   // A closed window's page is gone a moment later.
   await wait(100)
   const sameBack = !o.page.isDestroyed() && JSON.stringify(entries(o)) === JSON.stringify(before)
-  const out = { entered, pressed, sameBack, url: o.url(), another: (await o.doc()) !== doc, told: notices.slice(told) }
+  const signingIn = o.win.browse.signingIn?.() ?? null
+  const out = { entered, pressed, ms, signingIn, sameBack, url: o.url(), another: (await o.doc()) !== doc, told: notices.slice(told) }
   if (when === 'enter') await o.win.browse.leave()
-  await wait(when === 'leave' ? 3000 : 100)
+  const stays = !o.page.isDestroyed()
+  await wait(slow ? 3500 : 3000)
+  askLogin = false
+  neverEnds = false
+  noAnswer = false
   o.win.close()
-  return { ...out, reached: o.got() }
+  return { ...out, stays, reached: o.got() }
 }
 
 /** The window while it is between the two pages (held there for a moment): what an empty document may do. */
@@ -250,7 +276,12 @@ app.whenReady().then(async () => {
     enter, leave,
     forms: [await formAnswer(''), await formAnswer('#x')],
     openedAtSecondTry: { enter: await notOpening('enter', { refused: 1 }), leave: await notOpening('leave', { refused: 1 }) },
-    notOpened: { enter: await notOpening('enter', { refused: 2 }), leave: await notOpening('leave', { refused: 2 }) },
+    cut: { enter: await notOpening('enter', { cut: true }), leave: await notOpening('leave', { cut: true }) },
+    askLogin: { enter: await notOpening('enter', { site: 'askLogin' }), leave: await notOpening('leave', { site: 'askLogin' }) },
+    neverEnds: await notOpening('enter', { site: 'neverEnds' }),
+    noAnswer: await notOpening('enter', { site: 'noAnswer' }),
+    openedForPerson: await notOpening('enter', { refused: 2 }),
+    notOpened: { enter: await notOpening('enter', { refused: 3 }), leave: await notOpening('leave', { refused: 2 }) },
     notSeen: {
       enterEmpty: await notOpening('enter', { stub: 'empty' }), leaveEmpty: await notOpening('leave', { stub: 'empty' }),
       enterPage: await notOpening('enter', { stub: 'page' }), leavePage: await notOpening('leave', { stub: 'page' }),
