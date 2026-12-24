@@ -90,6 +90,8 @@ contract.invoke browserLines:pressWrite
 contract.invoke browserLines:runWrite
 contract.invoke browserLines:waiting
 contract.invoke browserLines:writeCard
+contract.invoke browserLists:act
+contract.invoke browserLists:card
 contract.invoke browserPlans:cancel
 contract.invoke browserPlans:confirm
 contract.invoke browserPlans:get
@@ -541,6 +543,7 @@ contract.type EditorBackupResult.success = success: boolean
 contract.type ElectronAPI = export interface ElectronAPI { }
 contract.type ElectronAPI.acceptAppLinkServer = acceptAppLinkServer: Invoke<'appLink:acceptServer'>
 contract.type ElectronAPI.acceptJob = acceptJob: Invoke<'jobs:accept'>
+contract.type ElectronAPI.actBrowserList = actBrowserList: Invoke<'browserLists:act'>
 contract.type ElectronAPI.actOnTask = actOnTask: Invoke<'tasks:act'>
 contract.type ElectronAPI.actOnWork = actOnWork: Invoke<'works:act'>
 contract.type ElectronAPI.addAbsence = addAbsence: Invoke<'absences:add'>
@@ -639,6 +642,7 @@ contract.type ElectronAPI.getArchivedTasks = getArchivedTasks: Invoke<'tasks:arc
 contract.type ElectronAPI.getAuthMode = getAuthMode: Invoke<'config:getAuthMode'>
 contract.type ElectronAPI.getAutoTurnSettings = getAutoTurnSettings: Invoke<'aiTurns:settings'>
 contract.type ElectronAPI.getBrowserInspection = getBrowserInspection: Invoke<'browserLines:card'>
+contract.type ElectronAPI.getBrowserList = getBrowserList: Invoke<'browserLists:card'>
 contract.type ElectronAPI.getBrowserOperatorToolset = getBrowserOperatorToolset: Invoke<'config:getBrowserOperatorToolset'>
 contract.type ElectronAPI.getBrowserPc = getBrowserPc: Invoke<'browserDevice:get'>
 contract.type ElectronAPI.getBrowserPlan = getBrowserPlan: Invoke<'browserPlans:get'>
@@ -1173,6 +1177,8 @@ contract.type IpcInvokeChannels.'browserLines:pressWrite' = 'browserLines:pressW
 contract.type IpcInvokeChannels.'browserLines:runWrite' = 'browserLines:runWrite': { args: [companyId: string, cardId: string, contentHash: string]; result: BrowserWriteGetResult }
 contract.type IpcInvokeChannels.'browserLines:waiting' = 'browserLines:waiting': { args: [companyId: string]; result: BrowserWaitingListResult }
 contract.type IpcInvokeChannels.'browserLines:writeCard' = 'browserLines:writeCard': { args: [companyId: string, cardId: string]; result: BrowserWriteGetResult }
+contract.type IpcInvokeChannels.'browserLists:act' = 'browserLists:act': { args: [companyId: string, cardId: string, action: BrowserListAction]; result: BrowserListResult }
+contract.type IpcInvokeChannels.'browserLists:card' = 'browserLists:card': { args: [companyId: string, cardId: string]; result: BrowserListResult }
 contract.type IpcInvokeChannels.'browserPlans:cancel' = 'browserPlans:cancel': { args: [companyId: string, planId: string]; result: BrowserPlanActAnswer }
 contract.type IpcInvokeChannels.'browserPlans:confirm' = 'browserPlans:confirm': { args: [companyId: string, executionId: string, result: BrowserConfirmResult]; result: BrowserPlanActAnswer }
 contract.type IpcInvokeChannels.'browserPlans:get' = 'browserPlans:get': { args: [companyId: string, planId: string]; result: BrowserPlanGetResult }
@@ -1652,6 +1658,8 @@ main.handle browserLines:pressWrite @ features/browser/write-lines.ts (companyId
 main.handle browserLines:runWrite @ features/browser/write-lines.ts (companyId, cardId, contentHash)
 main.handle browserLines:waiting @ features/browser/write-lines.ts (companyId)
 main.handle browserLines:writeCard @ features/browser/write-lines.ts (companyId, cardId)
+main.handle browserLists:act @ features/browser/list-ipc.ts (companyId, cardId, action)
+main.handle browserLists:card @ features/browser/list-ipc.ts (companyId, cardId)
 main.handle browserPlans:cancel @ features/browser/plans-ipc.ts (companyId, planId)
 main.handle browserPlans:confirm @ features/browser/plans-ipc.ts (companyId, executionId, result)
 main.handle browserPlans:get @ features/browser/plans-ipc.ts (companyId, planId)
@@ -2042,6 +2050,8 @@ preload acceptAppLinkServer -> invoke appLink:acceptServer($0)
 preload acceptAppLinkServer : (shown: string) => Promise<SimpleResult>
 preload acceptJob -> invoke jobs:accept($0, $1, $2, $3)
 preload acceptJob : (companyId: string, jobId: string, version: number, fingerprint: string) => Promise<JobActionResult>
+preload actBrowserList -> invoke browserLists:act($0, $1, $2)
+preload actBrowserList : (companyId: string, cardId: string, action: BrowserListAction) => Promise<BrowserListResult>
 preload actOnTask -> invoke tasks:act($0, $1, $2)
 preload actOnTask : (companyId: string, recordId: string, input: TaskActInput) => Promise<TaskWriteResult>
 preload actOnWork -> invoke works:act($0, $1, $2, $3)
@@ -2238,6 +2248,8 @@ preload getAutoTurnSettings -> invoke aiTurns:settings($0)
 preload getAutoTurnSettings : (companyId: string) => Promise<AutoTurnSettings>
 preload getBrowserInspection -> invoke browserLines:card($0, $1)
 preload getBrowserInspection : (companyId: string, planId: string) => Promise<BrowserInspectionGetResult>
+preload getBrowserList -> invoke browserLists:card($0, $1)
+preload getBrowserList : (companyId: string, cardId: string) => Promise<BrowserListResult>
 preload getBrowserOperatorToolset -> invoke config:getBrowserOperatorToolset()
 preload getBrowserOperatorToolset : () => Promise<"current" | "compact" | "playwright" | "openai" | "anthropic">
 preload getBrowserPc -> invoke browserDevice:get($0)

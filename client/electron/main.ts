@@ -220,6 +220,9 @@ import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
 import { createLoginWaits } from './features/browser/login-wait'
+import { registerBrowserListIpc } from './features/browser/list-ipc'
+import { createBrowserListStore } from './features/browser/list-store'
+import { wireBrowserLists, type KeptList } from './features/browser/list-work'
 import { readBrowserSkillSteps } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
 import { createBrowserBlockedHttp } from './features/browser/blocked-api'
@@ -1323,6 +1326,19 @@ const browserBrowses = wireBrowserBrowse({
 // `browser_work`, the server's frames run (a company Skill's approved declaration, or the plan the member approves on the
 // card), the operator in the member's window with every page write held and sent once. The card through the write card's IPC.
 const browserPrivateFolders = createPrivateFoldersApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
+// The files a write run sends: read from the company folder, how many may read a private folder's file from the server.
+const browserAttachments = (companyId: string, companyRoot: string | null) => {
+  fs.mkdirSync(browserStandInRoot(), { recursive: true, mode: 0o700 })
+  return createRunAttachments({
+    companyRoot, tempRoot: browserStandInRoot(),
+    // A file the member picked in a connected service: the server copies it with their own permission.
+    picked: (id, signal) => drivePicking.attachCopy(companyId, id, signal),
+    readers: async () => {
+      const mine = await browserPrivateFolders.mine(companyId)
+      return mine.success ? mine.folders.map(f => ({ path: f.path, viewerCount: f.viewerCount })) : null
+    },
+  })
+}
 const browserWorks = wireBrowserWork({
   aiSwitch: browserAiSwitch,
   userId: session.userId,
@@ -1348,19 +1364,23 @@ const browserWorks = wireBrowserWork({
   toolset: () => browserOperatorToolset(config.load().browserOperatorToolset),
   // A card began or stopped waiting for the member: 受け箱 and a business plugin's screen read the list again.
   onWaiting: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
-  // The files a write run sends: read from the company folder, how many may read a private folder's file from the server.
-  attachments: (companyId, companyRoot) => {
-    fs.mkdirSync(browserStandInRoot(), { recursive: true, mode: 0o700 })
-    return createRunAttachments({
-      companyRoot, tempRoot: browserStandInRoot(),
-      // A file the member picked in a connected service: the server copies it with their own permission.
-      picked: (id, signal) => drivePicking.attachCopy(companyId, id, signal),
-      readers: async () => {
-        const mine = await browserPrivateFolders.mine(companyId)
-        return mine.success ? mine.folders.map(f => ({ path: f.path, viewerCount: f.viewerCount })) : null
-      },
-    })
-  },
+  attachments: browserAttachments,
+})
+// The same input for each row of a table (list-work.ts): each row one run of the write task above; its card's IPC beside it.
+// How far a list went is kept on this PC only, sealed by the OS keychain.
+const browserListStore = createBrowserListStore<KeptList>({ box: secretBox, dir: () => path.join(userDataDir(), 'browser-lists') })
+const browserLists = wireBrowserLists({
+  server: getServerApiUrl,
+  userId: session.userId,
+  work: input => browserWorks.work(input),
+  api: browserRunsHttp,
+  store: browserListStore,
+  changed: companyId => appWindow.send('browserLines:waitingChanged', { companyId }),
+})
+registerBrowserListIpc(ipc, {
+  lists: browserLists,
+  showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId),
+  openSite: (companyId, host) => browser.open(companyId, host),
 })
 // Its read-only inspection (agent-browser.md "The inspection in the chat"): the chat's `browser_inspect`, the read runner
 // over the member's own window and the card's IPC — the same switch and context as the plans; the site's map and lines are
@@ -1413,7 +1433,7 @@ const browserWrites = wireBrowserWriteLines(ipc, {
     allow: (companyId, runId, allow) => browserWorks.allow(companyId, runId, allow),
     press: (companyId, runId, seq, pressed) => browserWorks.press(companyId, runId, seq, pressed),
     placeOf: (companyId, runId) => browserWorks.placeOf(companyId, runId),
-    waiting: companyId => browserWorks.waiting(companyId),
+    waiting: companyId => [...browserWorks.waiting(companyId), ...browserLists.waiting(companyId)],
   },
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.
   stopCards: {
@@ -1493,6 +1513,7 @@ const auth = registerAuthIpc(ipc, {
     browserBrowses.clear()
     browserCarried.clear()
     browserWorks.clear()
+    browserLists.clear()
     browserPendingEnds.clear()
     browserLoginWaits.clear()
     browserWrites.clear()

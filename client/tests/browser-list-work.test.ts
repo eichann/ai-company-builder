@@ -1,0 +1,464 @@
+// A list carried through (electron/features/browser/list-work.ts; owner decision 2026-12-24, 案2), with the real writer
+// (frame-writes.ts) and the real store under it, against a stand-in for the server's applications and for the operator.
+// Two fictional subjects that have nothing in common pass by their declaration alone. Guards, each failing when removed:
+// - a row leaves only after the disk says it is on its way; not kept, nothing leaves; no keychain, nothing begins;
+// - a first row leaves only by its own press, for the very write its card shows; the rest only by the one press, and only
+//   holding the row's own values in the places the first rows showed;
+// - what nobody can explain, a Skill a person must send, or one not approved ahead is never sent by one press;
+// - a row in doubt stops everything; the server is told of the very write; a stop puts back what was not let go.
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createBrowserListStore, type BrowserListStore } from '../electron/features/browser/list-store'
+import { LIST_ROWS_MAX, wireBrowserLists, type KeptList } from '../electron/features/browser/list-work'
+import { createFrameWriter } from '../electron/features/browser/frame-writes'
+import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
+import type { BrowserWorkInput } from '../electron/features/browser/work'
+import type { BrowserFrameRunStart } from '../../shared/types/browser-frames'
+import { workFrameOf, type HeldPageWrite, type WorkEnd } from '../shared/browser-frame-writes'
+import { BROWSER_LIST_TOOL_WORDS as T, type BrowserListView } from '../shared/browser-list-card'
+import { listStopWords } from '../shared/browser-list'
+import { browserPromiseState } from '../../shared/core/browser-run-promise'
+
+const COMPANY = 'co-1'
+const digest = (v: string) => `hmac:${createHash('sha256').update(v).digest('hex')}`
+let dir: string
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-list-work-')) })
+/** The lists of the test, let go of at its end (a card waits ten minutes). */
+let open: Array<() => void> = []
+afterEach(() => { for (const close of open) close(); open = []; fs.rmSync(dir, { recursive: true, force: true }) })
+
+const box = { available: () => true, encrypt: (t: string) => Buffer.from(`sealed:${Buffer.from(t).toString('base64')}`), decrypt: (b: Buffer) => Buffer.from(b.toString().slice(7), 'base64').toString() }
+
+/** What a subject is: its site, its Skill's one write, its table. Nothing else in this file knows them. */
+interface Subject {
+  site: string; path: string; bind: Record<string, string>; fields?: Record<string, string>
+  /** Fields the site's page puts in by itself, from the row. */
+  page: (values: Record<string, string>, row: number) => Record<string, string>
+  table: { columns: string[]; rows: string[][] }; columns: Array<{ column: string; label: string }>
+}
+const FURNITURE: Subject = {
+  site: 'daicho.example.test', path: '/assets', bind: { nm: '備品の名前', plc: '置き場所', amt: '金額' },
+  page: () => ({ _token: Math.random().toString(36), kind: 'desk' }),
+  table: { columns: ['品名', '置き場所', '取得額', 'メモ'], rows: Array.from({ length: 6 }, (_, i) => [`机 ${i + 1}`, i % 2 ? '会議室' : '事務室', `${20_000 + i * 100}`, `控え${i}`]) },
+  columns: [{ column: '品名', label: '備品の名前' }, { column: '置き場所', label: '置き場所' }, { column: '取得額', label: '金額' }],
+}
+const LECTURES: Subject = {
+  site: 'yoyaku.example.test', path: '/rooms/book', fields: { _method: 'PUT' }, bind: { 'date': '日付', from: '開始', who: '講師' },
+  page: (v) => ({ title: v['講師'], status: 'open', '_method': 'PUT' }),
+  table: { columns: ['開始', '日にち', '担当'], rows: [['10:00', '2027-02-01', '見本 一郎'], ['13:00', '2027-02-02', '見本 花子'], ['15:00', '2027-02-03', '見本 次郎'], ['10:30', '2027-02-04', '見本 三郎']] },
+  columns: [{ column: '担当', label: '講師' }, { column: '日にち', label: '日付' }, { column: '開始', label: '開始' }],
+}
+
+interface Over {
+  box?: typeof box
+  save?: (kept: KeptList) => boolean
+  /** The site's answer to the n-th write; null: none came. */
+  site?: (n: number) => number | null
+  /** What the operator leaves in the page for the n-th run (over the table's values). */
+  hand?: (fields: Record<string, string>, n: number) => Record<string, string>
+  end?: (n: number) => WorkEnd | null
+  run?: Partial<BrowserFrameRunStart>
+  register?: () => BrowserLinesAnswer | null
+  admit?: (n: number) => BrowserLinesAnswer | null
+  confirm?: () => BrowserLinesAnswer
+}
+
+/** The server's applications as far as a list needs them (its own rules are tested in the server). */
+function world(subject: Subject, over: Over = {}) {
+  const at = path.join(dir, 'lists')
+  const log: string[] = []
+  const site: Array<Record<string, string>> = []
+  const requests = new Map<string, { id: string; version: number; part: string; state: string; item: string; origin: string }>()
+  const cards = new Map<string, Array<{ id: string; version: number }>>()
+  const writes = new Map<string, { id: string; state: string }>()
+  let ids = 0
+  let runs = 0
+  const ok = (value: unknown): BrowserLinesAnswer => ({ kind: 'ok', value })
+  const no = (code: string): BrowserLinesAnswer => ({ kind: 'refused', code, reason: null, retryAfterSec: null })
+  const real = createBrowserListStore<KeptList>({ box: over.box ?? box, dir: () => at })
+  const store: BrowserListStore<KeptList> = { ...real, save: (o, k) => (over.save && !over.save(k) ? false : real.save(o, k)) }
+  const onDisk = () => real.all({ server: 's', userId: 'u-1', companyId: COMPANY })[0]?.kept
+  let running = 0
+  const work = async (input: BrowserWorkInput): Promise<{ words: string }> => {
+    const n = ++runs
+    assert.equal(++running, 1, 'one row at a time')
+    try {
+      const run = {
+        runId: `bf_${String(n).padStart(32, '0')}`, frames: [{ frame: 1, method: 'POST', path: subject.path, query: null, fields: subject.fields ?? {}, max: 1, left: 1, bind: subject.bind }], needsApproval: false, ...over.run,
+      } as unknown as BrowserFrameRunStart
+      const unfit = input.row!.unfit(run)
+      if (unfit !== null) return { words: unfit }
+      const values = Object.fromEntries(input.values.map(v => [v.label, v.value]))
+      const typed = Object.fromEntries(Object.entries(subject.bind).map(([field, label]) => [field, values[label]]))
+      const body = new URLSearchParams({ ...typed, ...subject.page(values, n), ...over.hand?.(typed, n) }).toString()
+      const writer = createFrameWriter({
+        companyId: COMPANY, runId: run.runId, host: subject.site, frames: run.frames.map(f => workFrameOf(f)), going: () => !input.signal.aborted, stepsSoFar: () => 0,
+        application: () => input.row!,
+        // As work.ts makes it before the first permit: the row's own values, bound where the Skill binds them.
+        promise: () => ({
+          state: () => browserPromiseState({
+            values: input.values.map(v => ({ digest: digest(v.value), source: 'person' as const })), decisions: [],
+            binds: Object.entries(subject.bind).map(([field, label]) => ({ frame: 1, field, digest: digest(values[label]) })),
+          }, []),
+          digest, ask: input.row!.ask,
+        }),
+        api: {
+          async framePermit(_c, runId, b) {
+            const r = requests.get(b.application?.id ?? '')
+            log.push(`permit ${r?.item}`)
+            if (!r || r.state !== 'sending' || r.part !== b.application?.part || b.application.page !== 1) return no('BROWSER_REQUEST_PART_MISMATCH')
+            writes.set(runId, { id: r.id, state: 'permitted' })
+            return ok({ write: 1, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 })
+          },
+          async frameReport(_c, runId, b) { log.push(`report ${b.result}`); const w = writes.get(runId)!; w.state = b.result; requests.get(w.id)!.state = b.result; return ok({}) },
+        },
+      })
+      const held: HeldPageWrite = {
+        method: 'POST', url: `https://${subject.site}${subject.path}`, contentType: 'application/x-www-form-urlencoded', body: { kind: 'text', text: body },
+        async send(steps) {
+          if (!(await steps.ready()) || !steps.beforeSend()) return { sent: false, stage: 'ready' }
+          site.push(Object.fromEntries(new URLSearchParams(body)))
+          const status = over.site ? over.site(site.length) : 200
+          log.push(`site ${status}`)
+          return status === null ? { sent: true, answer: null } : { sent: true, answer: { status, body: '{}', headers: [], bytes: new Uint8Array() } }
+        },
+      }
+      const chosen = over.end?.(n) ?? null
+      if (chosen?.kind !== 'stopped') await writer.hold(held)
+      writer.close()
+      const records = writer.records()
+      input.row!.ended({ end: chosen ?? (records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' } : { kind: 'done' }), records })
+      return { words: 'x' }
+    } finally { running-- }
+  }
+  let admits = 0
+  const api = {
+    async requestDraft(_c: string, b: { origin: string; item: string; parts: string[]; payload: string }) {
+      const key = `${b.origin}|${b.item}`
+      const before = requests.get(key)
+      log.push(`draft ${b.item}`)
+      if (before && !['drafted', 'approved'].includes(before.state)) return no('BROWSER_REQUEST_SENT')
+      const r = before ?? { id: key, version: 0, part: '', state: 'drafted', item: b.item, origin: b.origin }
+      if (r.part !== b.parts[0]) Object.assign(r, { version: r.version + 1, part: b.parts[0], state: 'drafted' })
+      requests.set(key, r)
+      return ok({ id: r.id, version: r.version, state: r.state })
+    },
+    async requestPressRegister(_c: string, b: { requests: Array<{ id: string; version: number }>; list?: true }) {
+      const refused = over.register?.()
+      if (refused && b.list) return refused
+      log.push(`card ${b.list ? 'list' : 'one'} ${b.requests.length}`)
+      if (!b.requests.every(r => requests.get(r.id)?.state === 'drafted' && requests.get(r.id)?.version === r.version)) return no('BROWSER_REQUEST_NOT_DRAFTED')
+      const token = `t${++ids}`
+      cards.set(token, b.requests)
+      return ok({ pressToken: token, expiresAt: new Date(Date.now() + 600_000).toISOString() })
+    },
+    async requestPress(_c: string, b: { pressToken: string }) {
+      log.push('press')
+      for (const r of cards.get(b.pressToken) ?? []) requests.get(r.id)!.state = 'approved'
+      return ok({})
+    },
+    async requestAdmit(_c: string, _run: string, id: string) {
+      const r = requests.get(id)!
+      // What the disk says at the very moment the row may leave.
+      log.push(`admit ${r.item} disk:${Object.values(onDisk()?.run.states ?? {}).filter(s => s.state === 'unknown').length}`)
+      const other = over.admit?.(++admits)
+      if (other) return other
+      if (r.state !== 'approved') return no('BROWSER_REQUEST_NOT_PRESSED')
+      r.state = 'sending'
+      return ok({})
+    },
+    async frameGet(_c: string, runId: string) { const w = writes.get(runId); return ok({ writes: w ? [{ write: 1, state: w.state, checked: false }] : [] }) },
+    async frameConfirm(_c: string, _run: string, b: { write: number; answer: string }) { log.push(`confirm ${b.answer}`); return over.confirm?.() ?? ok({}) },
+  }
+  const wire = () => wireBrowserLists({ server: () => 's', userId: () => 'u-1', work, api: api as never, store, log: { warn: () => {} } })
+  let lists = wire()
+  open.push(() => lists.clear())
+  let card = ''
+  const start = (more: Partial<Parameters<typeof lists.start>[0]> = {}) => lists.start({ companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: subject.site, skill: 'sample', task: '見本を登録する', said: [], table: subject.table, columns: subject.columns, onCard: (id) => { card = id }, ...more })
+  const view = (): BrowserListView => { const r = lists.view(COMPANY, card); assert.ok(r.ok, JSON.stringify(r)); return r.view }
+  const until = async (is: (v: BrowserListView) => boolean) => {
+    for (let i = 0; i < 400; i++) { const v = view(); if (is(v) && !v.busy) return v; await new Promise(r => setTimeout(r, 2)) }
+    throw new Error(`never: ${JSON.stringify({ ...view(), table: undefined })}`)
+  }
+  const act = (a: Parameters<typeof lists.act>[2]) => lists.act(COMPANY, card, a)
+  /** The member presses for the first row on its card, once it is up. */
+  const first = async () => { const v = await until(x => !!x.first?.places || x.phase === 'stopped'); assert.ok(v.first?.places, JSON.stringify(v.stop)); await act({ do: 'first', row: v.first.row, pressed: true }); await until(x => x.first?.row !== v.first?.row || x.phase !== 'first'); return v.first }
+  const toRest = async () => { start(); await first(); await first(); return until(v => v.phase !== 'first') }
+  const pressRest = () => act({ do: 'press', edits: view().edits })
+  return { start, view, until, act, first, toRest, pressRest, log, site, requests, onDisk, reopen: () => { lists = wire() }, lists: () => lists, card: () => card }
+}
+
+const states = (v: BrowserListView) => v.table.rows.map((_, i) => v.states[i]?.state ?? 'todo')
+
+for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
+  it(`${name}: two rows each on their own card, one press for the rest, each row in once with its own values`, async () => {
+    const w = world(subject)
+    assert.equal(w.start().words, T.started(subject.table.rows.length))
+    const one = await w.first()
+    // The card says, for every place of the write, which column it came from.
+    for (const c of subject.columns) assert.ok(one.places!.some(p => p.column === c.column && p.name === c.label && p.value === subject.table.rows[one.row][subject.table.columns.indexOf(c.column)]), c.column)
+    assert.ok(!one.places!.some(p => p.name === '_token'))
+    await w.first()
+    const rest = await w.until(v => v.phase === 'rest')
+    assert.equal(w.site.length, 2)
+    assert.deepEqual(rest.leftOut, subject.table.columns.filter(c => !subject.columns.some(x => x.column === c)))
+    await w.pressRest()
+    const end = await w.until(v => v.phase === 'finished')
+    assert.ok(states(end).every(s => s === 'done'), JSON.stringify(states(end)))
+    assert.equal(w.site.length, subject.table.rows.length)
+    // Every row once, whatever the order.
+    const field = Object.keys(subject.bind)[0]
+    const column = subject.columns.find(c => c.label === subject.bind[field])!.column
+    assert.deepEqual(w.site.map(s => s[field]).sort(), subject.table.rows.map(r => r[subject.table.columns.indexOf(column)]).sort())
+    assert.equal(w.log.filter(l => l === 'press').length, 3)
+  })
+}
+
+describe('what must be on the disk before a row leaves', () => {
+  it('the row is on its way there before the server lets it in, first rows and the rest alike', async () => {
+    const w = world(FURNITURE)
+    await w.toRest()
+    await w.pressRest()
+    await w.until(v => v.phase === 'finished')
+    const admits = w.log.filter(l => l.startsWith('admit'))
+    assert.equal(admits.length, 6)
+    assert.ok(admits.every(l => l.endsWith('disk:1')), admits.join('\n'))
+  })
+  it('not kept: nothing is let in or sent, the row waits as it was, and the card says why', async () => {
+    let full = false
+    const w = world(FURNITURE, { save: k => !(full && Object.values(k.run.states).some(s => s.state === 'sending')) })
+    await w.toRest()
+    full = true
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'stopped')
+    assert.deepEqual([v.stop?.kind, w.site.length, states(v).filter(s => s === 'todo').length], ['not-kept', 2, 4])
+    assert.equal(w.log.filter(l => l.startsWith('admit')).length, 2)
+    full = false
+    await w.act({ do: 'go-on' })
+    await w.until(x => x.phase === 'rest')
+    await w.pressRest()
+    await w.until(x => x.phase === 'finished')
+    assert.equal(w.site.length, 6)
+  })
+  it('a list that cannot be kept is never pressed as one', async () => {
+    let full = false
+    const w = world(FURNITURE, { save: () => !full })
+    await w.toRest()
+    full = true
+    await w.pressRest()
+    assert.equal(w.view().stop?.kind, 'not-kept')
+    assert.equal(w.log.filter(l => l === 'press').length, 2)
+  })
+  it('no keychain: no card and no run; the AI is told to go row by row', () => {
+    const w = world(FURNITURE, { box: { ...box, available: () => false } })
+    assert.equal(w.start().words, T.oneByOne)
+    assert.deepEqual([w.card(), w.log], ['', []])
+  })
+  it('the app closing while the card waits leaves no doubt', async () => {
+    const kept: string[] = []
+    const w = world(FURNITURE, { save: (k) => { kept.push(...Object.values(k.run.states).map(s => s.state)); return true } })
+    w.start()
+    await w.until(v => !!v.first?.places)
+    await w.act({ do: 'pause' })
+    await w.until(v => v.phase === 'stopped')
+    assert.deepEqual([kept.length, Object.keys(w.onDisk()!.run.states)], [0, []], 'never kept as on its way')
+  })
+})
+
+describe('what may leave', () => {
+  it('a first row: nothing before the press on its card; ［やめる］ sends nothing and it goes on from the same row', async () => {
+    const w = world(FURNITURE)
+    w.start()
+    const v = await w.until(x => !!x.first?.places)
+    assert.deepEqual([w.site.length, w.log.filter(l => l === 'press' || l.startsWith('admit')).length], [0, 0])
+    await w.act({ do: 'first', row: v.first!.row + 1, pressed: true })
+    await new Promise(r => setTimeout(r, 20))
+    assert.deepEqual([w.site.length, w.log.includes('press')], [0, false], 'another row than the card showed')
+    await w.act({ do: 'pause' })
+    const s = await w.until(x => x.phase === 'stopped')
+    assert.deepEqual([s.stop?.kind, w.site.length], ['person', 0])
+    await w.act({ do: 'go-on' })
+    assert.equal((await w.first()).row, v.first!.row)
+  })
+  it('one of the rest holding another value than its row is not sent, by name; two in a row stop the list', async () => {
+    const w = world(FURNITURE, { hand: (_f, n): Record<string, string> => (n > 2 ? { kind: 'chair' } : {}) })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'stopped')
+    assert.equal(w.site.length, 2)
+    assert.equal(v.stop?.kind, 'not-sent')
+    assert.match(listStopWords(v.stop!, String).note, /「kind」に、表と違う値/)
+  })
+  it('a bound field holding another value than the table is not even asked about', async () => {
+    const w = world(FURNITURE, { hand: () => ({ plc: '倉庫' }) })
+    w.start()
+    const v = await w.until(x => x.phase === 'stopped')
+    assert.deepEqual([v.stop?.kind, w.site.length, w.log.filter(l => l.startsWith('draft')).length], ['not-sent', 0, 0])
+  })
+  it('a place the first rows do not explain is never pressed for as one', async () => {
+    let n = 0
+    const w = world({ ...FURNITURE, page: () => ({ seq: `no-${++n}` }) })
+    const v = await w.toRest()
+    assert.equal(v.stop?.kind, 'each')
+    assert.match(listStopWords(v.stop!, String).note, /「seq」/)
+    await w.act({ do: 'go-on' })
+    assert.equal(w.view().phase, 'stopped')
+  })
+  for (const [why, run, words] of [
+    ['a write the person sends', { frames: [{ frame: 1, method: 'POST', path: '/assets', query: null, fields: {}, left: 1, max: 1, bind: FURNITURE.bind, confirm: 'person' }] }, T.personSends],
+    ['not approved ahead', { needsApproval: true }, T.notAhead],
+    ['several writes a row', { frames: [{ frame: 1, method: 'POST', path: '/assets', max: 2, bind: FURNITURE.bind }] }, T.manyWrites],
+    ['a value no column gives', { frames: [{ frame: 1, method: 'POST', path: '/assets', query: null, fields: {}, left: 1, max: 1, bind: { ...FURNITURE.bind, x: '部署' } }] }, T.noPlace('部署')],
+  ] as const) {
+    it(`a Skill unfit for a list (${why}) stops before anything is entered`, async () => {
+      const w = world(FURNITURE, { run: run as never })
+      w.start()
+      const v = await w.until(x => x.phase === 'stopped')
+      assert.deepEqual([v.stop, w.site.length], [{ kind: 'each', why: words }, 0])
+    })
+  }
+  it('the values put right on the card are what goes; a press for other edits than main holds is refused', async () => {
+    const w = world(FURNITURE)
+    const v = await w.toRest()
+    const row = states(v).indexOf('todo')
+    const edits = { cells: { [row]: { 0: '机（窓側）' } }, go: {} }
+    await w.act({ do: 'press', edits })
+    assert.deepEqual([w.view().message, w.site.length], [T.changed, 2])
+    await w.act({ do: 'edit', edits })
+    await w.act({ do: 'press', edits })
+    await w.until(x => x.phase === 'finished')
+    assert.ok(w.site.some(s => s.nm === '机（窓側）'))
+  })
+})
+
+describe('what stops it', () => {
+  it('a row in doubt: nothing more is sent, the server hears of that very write, and it goes on with the press still good', async () => {
+    let early = true
+    const w = world(FURNITURE, { site: n => (n === 3 ? null : 200), confirm: () => (early ? { kind: 'refused', code: 'BROWSER_TOO_EARLY', reason: null, retryAfterSec: 60 } : { kind: 'ok', value: {} }) })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'stopped')
+    assert.equal(v.stop?.kind, 'unknown')
+    const row = (v.stop as { row: number }).row
+    await w.act({ do: 'answer', row, was: false })
+    assert.deepEqual([w.view().message, w.view().phase], [T.tooEarly, 'stopped'])
+    early = false
+    await w.act({ do: 'answer', row, was: false })
+    assert.ok(w.log.includes('confirm not_done'))
+    const end = await w.until(x => x.phase === 'finished')
+    assert.deepEqual([states(end).filter(s => s === 'done').length, states(end)[row]], [5, 'not-sent'])
+    // Once more only by a new press, under another name.
+    await w.act({ do: 'go-on' })
+    await w.until(x => x.phase === 'rest')
+    assert.equal(w.site.length, 6)
+    await w.pressRest()
+    await w.until(x => x.phase === 'finished')
+    assert.equal(w.site.length, 7)
+    assert.equal(new Set([...w.requests.values()].map(r => r.item)).size, 7)
+  })
+  it('two refused in a row stop it; the refused rows wait for the member', async () => {
+    const w = world(FURNITURE, { site: n => (n > 2 ? 422 : 200) })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'stopped')
+    // Not read again, a refusal is a doubt: the first one already stands still.
+    assert.equal(v.stop?.kind, 'unknown')
+    assert.equal(w.site.length, 3)
+  })
+  it('signed out: the row is put back, and goes under the same press after the login', async () => {
+    const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'stopped', why: 'need-login' } : null) })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'stopped')
+    assert.equal(v.stop?.kind, 'login')
+    await w.act({ do: 'go-on' })
+    await w.until(x => x.phase === 'finished')
+    assert.deepEqual([w.site.length, w.log.filter(l => l === 'press').length], [6, 3])
+  })
+  it('the site shows something else than was sent: that row is in, the rest waits', async () => {
+    const w = world(FURNITURE, { end: n => (n === 3 ? { kind: 'done', business: 'differs' } : null) })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'stopped')
+    assert.deepEqual([v.stop?.kind, states(v).filter(s => s === 'done').length], ['differs', 3])
+  })
+  for (const [code, kind] of [['BROWSER_REQUEST_LIST_STOPPED', 'refusals'], ['BROWSER_REQUEST_PRESS_LATE', 'late'], ['BROWSER_REQUEST_LIST_OTHER_SKILL', 'changed'], ['BROWSER_AI_STOPPED', 'halted'], ['BROWSER_REQUEST_RESTARTED', 'could-not']] as const) {
+    it(`the server lets no more in (${code}): ${kind}, nothing sent`, async () => {
+      const w = world(FURNITURE, { admit: n => (n > 2 ? { kind: 'refused', code, reason: null, retryAfterSec: null } : null) })
+      await w.toRest()
+      await w.pressRest()
+      const v = await w.until(x => x.phase === 'stopped')
+      assert.deepEqual([v.stop?.kind, w.site.length, states(v).filter(s => s === 'todo').length], [kind, 2, 4])
+    })
+  }
+  it('no answer to the admission: the row may have been let in, so it never goes under that name again', async () => {
+    const w = world(FURNITURE, { admit: n => (n === 3 ? { kind: 'no-answer' } : null) })
+    await w.toRest()
+    await w.pressRest()
+    const v = await w.until(x => x.phase === 'stopped')
+    assert.deepEqual([v.stop?.kind, w.site.length, states(v).filter(s => s === 'not-sent').length], ['could-not', 2, 1])
+    await w.act({ do: 'go-on' })
+    await w.until(x => x.phase === 'rest')
+    await w.pressRest()
+    await w.until(x => x.phase === 'finished')
+    assert.equal(w.site.length, 6)
+  })
+  it('the app closed and opened: the list stands there, nothing goes by itself, a new press sends the rest', async () => {
+    const w = world(FURNITURE)
+    await w.toRest()
+    w.lists().clear()
+    w.reopen()
+    assert.equal(w.view().phase, 'rest')
+    await w.pressRest()
+    await w.until(x => x.phase === 'finished')
+    assert.equal(w.site.length, 6)
+  })
+  it('signed out: what waits is let go of, and nothing is sent', async () => {
+    const w = world(FURNITURE)
+    w.start()
+    await w.until(v => !!v.first?.places)
+    w.lists().clear()
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(w.site.length, 0)
+    assert.equal(w.onDisk()!.run.phase, 'stopped')
+  })
+})
+
+describe('what the AI may ask', () => {
+  it('a column the file has not, two for one place, or more rows than one press covers: no card', () => {
+    const w = world(FURNITURE)
+    const rows = (n: number) => ({ columns: FURNITURE.table.columns, rows: Array.from({ length: n }, (_, i) => [`机${i}`, 'x', '1', '']) })
+    assert.equal(w.start({ columns: [{ column: '型番', label: 'a' }] }).words, T.noColumn('型番'))
+    assert.equal(w.start({ columns: [{ column: '品名', label: 'a' }, { column: '取得額', label: 'a' }] }).words, T.badColumns)
+    assert.equal(w.start({ table: rows(LIST_ROWS_MAX + 1) }).words, T.tooManyRows(LIST_ROWS_MAX + 1, LIST_ROWS_MAX))
+    assert.equal(w.card(), '')
+  })
+  it('one list of a site at a time', async () => {
+    const w = world(FURNITURE)
+    w.start()
+    await w.until(v => !!v.first?.places)
+    assert.equal(w.start().words, T.otherList)
+  })
+  it('no value of the table is in what the AI hears', () => {
+    const w = world(FURNITURE)
+    const { words } = w.start()
+    for (const v of FURNITURE.table.rows.flat()) assert.ok(!words.includes(v) || /^\d$/.test(v), v)
+  })
+  it('it waits for the member on the list of waiting cards, and not while it goes', async () => {
+    const w = world(FURNITURE)
+    w.start()
+    await w.until(v => !!v.first?.places)
+    assert.deepEqual(w.lists().waiting(COMPANY).map(c => [c.kind, c.cardId]), [['list', w.card()]])
+    await w.first()
+    await w.first()
+    await w.until(v => v.phase === 'rest')
+    assert.equal(w.lists().waiting(COMPANY).length, 1)
+    await w.pressRest()
+    await w.until(v => v.phase === 'finished')
+    assert.deepEqual(w.lists().waiting(COMPANY), [])
+  })
+})

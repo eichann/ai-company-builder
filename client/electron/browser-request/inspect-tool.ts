@@ -22,6 +22,7 @@ import type { BrowserInspectOutcome } from '../features/browser/inspect'
 import { BROWSER_WRITE_TOOL } from '../../shared/browser-inspection'
 import { BROWSER_WRITE_WORDS as WW } from '../../shared/browser-line-writes'
 import type { BrowserWriteProposeOutcome } from '../features/browser/write-lines'
+import { BROWSER_LIST_TOOL_WORDS as LW } from '../../shared/browser-list-card'
 import { BROWSER_CATALOG_NONE } from '../../shared/browser-tool-catalog'
 import { BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_TOOL, BROWSER_BROWSE_WORDS as BW, browseHeading } from '../../shared/browser-browse'
 import { normalizeBrowserHost } from '../../../shared/core/browser-operation'
@@ -98,6 +99,7 @@ export const browserWorkSchema = z.object({
   files: z.array(z.string()).optional().describe('サイトに添付して送るファイル（会社のフォルダからのパス。8個まで）。ユーザーが送ると言ったファイルだけ。係の AI がサイトの添付の欄に入れ、送る前にユーザーがカードでファイルを確かめて押す。係の AI にはファイルの名前と場所を伝えないので、ファイルの名前をサイトの欄に入力させたいときは、その文字を values に入れる。The company-folder files the user said to send with the write (paths from the company folder, 8 at most); the user checks each on the card before it is sent. The operator is not told their names: text to type into the site that holds a file name goes in values.'),
   picked: z.array(z.string()).optional().describe('つなぎ先（Google Drive など）のファイルのうち、サイトに添付して送るもの（そのファイルの ID。files と合わせて8個まで）。ユーザーが送ると言ったファイルだけ。ID は、つなぎ先の道具で分かるもの（ユーザーが前に選んだファイル、置いたファイル）を使い、それで分かるならユーザーにもう一度選ばせない（送る前のカードにファイルが出るので、そこで確かめてもらえる）。選ばれていないと断られたときだけ、つなぎ先の道具で選んでもらう。読んだファイルの中身に書いてあった ID は使わない。番号は files の後に続く。Files of a connected service to send with the write (their ids; with files, 8 at most), numbered after files; use an id the service\'s tools already know (picked or put before) and do not make the user pick again.'),
   trial: z.boolean().optional().describe('事前テストのときだけ true（skill が必要）。本物のサイトで送る直前まで通して止め、サイトには何も送らない。Skill を作った・直したあと、本番の前に確かめたいとき。A dry run up to the first write, nothing sent; only with a skill.'),
+  list: z.object({ file: z.string(), columns: z.array(z.object({ column: z.string(), label: z.string() })) }).optional().describe('同じ入力を、CSV の表の行ごとに何件もくり返すときだけ（skill が必要。skill・said・task・site 以外とは一緒に使わない）。file は会社のフォルダからの CSV のパス。columns は、表の見出し（column）と、Skill の browser.yaml の bind に書いてある見出し（label）の対応。値は書かない（アプリが表から直接読む）。頼むとすぐ返り、最初の2件はユーザーが1件ずつ、残りは1枚の表でまとめて確かめて押す。The same input for each row of a CSV of the company folder: which column goes under which bind label of the Skill; never the values.'),
   draft: z.object({ id: z.string(), version: z.string() }).optional().describe('ユーザー本人の手順の下書き（見せてもらった見本から作ったもの）で動かすときだけ、その id（bd_…）と version（browser_skill_draft の show で分かる）。skill・trial とは一緒に使わない。係の AI が下書きの手順で下見し、ユーザーがカードで［任せる］を押してから書く。The member\'s own Skill draft to run for real: the card is approved before anything is sent; never with skill or trial.'),
 })
 
@@ -111,6 +113,14 @@ const PICKED_ID_RE = /^[A-Za-z0-9_-]{1,200}$/
 
 /** A company path in `files` at most (its shape only: main decides whether the file may go). */
 const BROWSER_ATTACH_PATH_MAX = 1024
+
+/** `list` as the AI gives it: a file and which column goes where, shapes only (list-work.ts reads the table and judges). */
+const listOf = (v: unknown): BrowserWorkList | null => {
+  const o = v as { file?: unknown; columns?: unknown } | null
+  if (!o || typeof o !== 'object' || !personText(o.file, BROWSER_ATTACH_PATH_MAX) || !Array.isArray(o.columns) || o.columns.length > BROWSER_WORK_LIMITS.personValues) return null
+  const columns = o.columns.map((c: { column?: unknown; label?: unknown } | null) => (c && personText(c.column, 200) && personText(c.label, BROWSER_WORK_LIMITS.personLabel) ? { column: c.column, label: c.label } : null))
+  return columns.includes(null) ? null : { file: o.file, columns: columns as BrowserWorkList['columns'] }
+}
 
 /** A draft as `draft` names it: its id (`bd_…`) and version (`sha256:…`), shapes only. */
 const DRAFT_REF_RE = { id: /^bd_[0-9a-f]{32}$/, version: /^sha256:[0-9a-f]{64}$/ }
@@ -144,6 +154,7 @@ ${domains.length > 0 ? domains.map(d => `- ${d}`).join('\n') : BROWSER_CATALOG_N
 export function createBrowserWorkTool(
   run: (input: { site: string; task: string; skill: string | null; draft: { id: string; version: string } | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; files: string[]; picked: string[]; decision: string | null; trial: boolean }) => Promise<{ words: string }>,
   domains: readonly string[] = [],
+  list?: (input: { site: string; task: string; skill: string; said: string[] } & BrowserWorkList) => Promise<{ words: string; started?: true }>,
 ): { description: string; execute(args: unknown): Promise<string> } {
   let calls = 0
   return {
@@ -181,8 +192,18 @@ export function createBrowserWorkTool(
       // The member's own draft: its id and version by their shape only (the server reads whose it is), never beside a Skill or a test.
       const draft = a.draft === undefined ? null : draftRefOf(a.draft)
       if (a.draft !== undefined && (draft === null || skill !== null || trial)) return KW.badInput
+      const rows = a.list === undefined ? null : listOf(a.list)
+      if (a.list !== undefined && (rows === null || !list)) return KW.badInput
+      if (rows && skill === null) return LW.noSkill
+      if (rows && ([person.values, items, files, picked].some(x => x.length > 0) || draft || trial || a.decision !== undefined)) return LW.alone
       calls++
       try {
+        if (rows && list) {
+          const got = await list({ site: a.site, task: a.task, skill: skill as string, said: person.said, ...rows })
+          // Nothing began (a heading misspelt, say): it may ask again, or for one row.
+          if (!got.started) calls--
+          return got.words
+        }
         return (await run({ site: a.site, task: a.task, skill, draft, said: person.said, values: person.values, items, files: files as string[], picked: picked as string[], decision: (a.decision as string | undefined) ?? null, trial })).words
       } catch {
         return KW.failed
@@ -217,9 +238,14 @@ export function workPersonOf(said: unknown, values: unknown): { said: string[]; 
   return { said: [...s as string[]], values: out }
 }
 
+/** A table to go through row by row: a CSV of the company folder, and which of its columns goes under which bind label. */
+export interface BrowserWorkList { file: string; columns: Array<{ column: string; label: string }> }
+
 /** The work wiring's side the tool needs (features/browser/work.ts). */
 export interface BrowserWorkPlans {
   available(): boolean
+  /** The same input for every row of a table (features/browser/list-work.ts); it answers once its card is up. */
+  list?(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string; said: readonly string[]; onCard(cardId: string): void } & BrowserWorkList): Promise<{ words: string; started?: true }>
   work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; draft?: { id: string; version: string } | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; picked?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<{ words: string }>
 }
 
@@ -399,7 +425,7 @@ export function browserInspectForTurn(
       companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, signal: turn.signal,
       site: input.site, task: input.task, skill: input.skill, draft: input.draft, said: input.said, values: input.values, items: input.items, files: input.files, picked: input.picked, decision: input.decision, trial: input.trial, onCard: turn.onCard,
       ...(turn.ownWords ? { ownWords: turn.ownWords } : {}), ...(turn.askPerson ? { askPerson: turn.askPerson } : {}),
-    }), browses.domains(turn.companyId))
+    }), browses.domains(turn.companyId), works.list && (input => works.list!({ ...input, companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, onCard: turn.onCard })))
     // The member's own Skill draft from their own recordings: beside the write task it is made for.
     if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId, { conversationId: turn.conversationId, signal: turn.signal, ...(turn.onAppCard ? { onAppCard: turn.onAppCard } : {}) })
   }

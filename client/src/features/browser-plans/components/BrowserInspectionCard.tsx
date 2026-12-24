@@ -4,10 +4,12 @@ import { Callout } from '../../../shared/ui/primitives'
 import { STATE_BOX, type StateBoxTone } from '../../../shared/ui/stateStyles'
 import { BROWSER_CARD_CHECKED_BY_WORDS, BROWSER_CARD_MARK_WORDS, type BrowserCard, type BrowserCardMark, type BrowserCardRow, type BrowserCardValue } from '../../../../../shared/core/browser-card'
 import { BROWSER_INSPECTION_CARD_WORDS as W, type BrowserInspectionView } from '../../../../shared/browser-inspection'
+import { BROWSER_LIST_REF_RE } from '../../../../shared/browser-list-card'
 import type { BrowserInspectionReads } from '../api'
 import { useBrowserInspection } from '../hooks/useBrowserInspection'
 import { useCardWait, type CardWaitAround } from '../hooks/useCardWait'
 import { BrowserWriteCard } from './BrowserWriteCard'
+import { BrowserListWork } from './BrowserListWork'
 import { OperatorTrail } from './OperatorTrail'
 import { StopAsk } from './StopAsk'
 import { FixDraftAsk } from './FixDraftAsk'
@@ -64,6 +66,7 @@ export const BrowserInspectionCard = memo(function BrowserInspectionCard({ compa
   if (planId.startsWith('wp_') || planId.startsWith('bf_')) {
     return <BrowserWriteCard companyId={companyId} cardId={planId} say={say} wait={wait} readCard={(v, o) => <InspectionBody view={v} headline={o.headline} />} />
   }
+  if (BROWSER_LIST_REF_RE.test(planId)) return <BrowserListWork companyId={companyId} cardId={planId} />
   return <InspectionCardOf companyId={companyId} planId={planId} reads={reads} say={say} wait={wait} />
 })
 

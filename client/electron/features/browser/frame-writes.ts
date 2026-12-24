@@ -42,7 +42,7 @@ import { assembleHeldParts, attachCardItem, type AssembledBody, type AttachedFil
 
 /** The server's frames routes as one write uses them (the member's session; the permit and a sure report carry this PC's key). */
 export interface FrameWritesApi {
-  framePermit(companyId: string, runId: string, body: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string }; files?: Record<string, string> }): Promise<BrowserLinesAnswer>
+  framePermit(companyId: string, runId: string, body: { frame: number; request: BrowserFramePermitRequest; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string }; files?: Record<string, string>; application?: { id: string; page: number; part: string } }): Promise<BrowserLinesAnswer>
   frameReport(companyId: string, runId: string, body: { write: number; result: 'done' | 'not_sent' | 'unknown' | 'refused'; reason?: string; created?: string; checked?: 'unchanged' }): Promise<BrowserLinesAnswer>
 }
 
@@ -77,6 +77,15 @@ export interface WriterPress {
   ask(q: PressAsk): Promise<{ kind: 'pressed'; seq: number } | { kind: 'denied' } | { kind: 'failed' }>
   /** sha256 of bytes, as lower-case hex (the fingerprint's hash; main's crypto). */
   sha256Hex(data: Uint8Array): string
+}
+
+/**
+ * A run that sends one application the member pressed for (a list's row, list-work.ts): each held write that fits and keeps
+ * the promise is asked about right before its permit. `id` and `part`: it may go, as that application; `why`: it may not,
+ * and nothing of it is sent.
+ */
+export interface WriterApplication {
+  let(q: { frame: WorkFrame; shape: HeldWriteShape; line: string }): Promise<{ id: string; part: string } | { why: WorkWriteWhy }>
 }
 
 /**
@@ -170,6 +179,8 @@ export interface FrameWriterDeps {
   promise?: () => WriterPromise | null
   /** The person's press for a `confirm: person` frame (absent or null: such a write is refused, never sent). */
   press?: () => WriterPress | null
+  /** The one application this run sends (absent or null: none; its writes need no such say). */
+  application?: () => WriterApplication | null
   /**
    * The files this run put into the page, by the field each went into (attach-files.ts `approved`): a held write carrying
    * a file element is built from these copies (browser-attach.ts), and only for a `confirm: person` frame that declares the
@@ -461,6 +472,24 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       pressRef = { seq: answer.seq, fingerprint }
       h.pressed = frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
     }
+    // A run for one application: only a write the application's holder lets go, named in the permit.
+    let application: { id: string; page: number; part: string } | undefined
+    const holder = deps.application?.() ?? null
+    if (holder) {
+      h.asking = true
+      asking++
+      // Without the promise nothing checked what it holds; and it is the member's one press, never a second one here.
+      const answer = check && !pressRef ? await holder.let({ frame, shape, line }).catch(() => ({ why: 'no-permit' as const })) : { why: 'no-permit' as const }
+      asking--
+      askEnded = performance.now()
+      h.asking = false
+      if ('id' in answer) application = { id: answer.id, page: 1, part: answer.part }
+      if (!application || closed || locked || over || !deps.going()) {
+        const why = 'why' in answer ? answer.why : 'run-over'
+        keep({ line, outcome: 'why' in answer ? 'refused' : 'not-sent', status: null, sent: null, path: null, answerText: null, why }, 'why' in answer ? 'refused' : 'not-sent')
+        return fail
+      }
+    }
     // What the run promised for this frame's bound fields, as this write carries them (the card's read-back compares with it).
     const promised = promise && frame.bind ? Object.fromEntries(Object.keys(frame.bind).map(k => [k, (shape.fields.get(k) ?? [''])[0]])) : null
     if (deps.readBefore) await deps.readBefore(shape.path).catch(() => {})
@@ -482,7 +511,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
           if (fpNow === null || fpNow !== pressRef.fingerprint) return false
           press = { seq: pressRef.seq, fingerprint: fpNow }
         }
-        const a = await deps.api.framePermit(deps.companyId, deps.runId, { frame: frame.frame, request, ...(check ? { check } : {}), ...(press ? { press } : {}), ...(files ? { files } : {}) }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
+        const a = await deps.api.framePermit(deps.companyId, deps.runId, { frame: frame.frame, request, ...(check ? { check } : {}), ...(press ? { press } : {}), ...(files ? { files } : {}), ...(application ? { application } : {}) }).catch((): BrowserLinesAnswer => ({ kind: 'no-answer' }))
         if (a.kind === 'refused' && a.code && RUN_OVER.has(a.code)) over = true
         // A pressed write whose permit answer was lost: the press may be used up by a permit this app never saw. Nothing
         // more is sent in this run (never a second press for the same thing); the server's time makes its write unknown.

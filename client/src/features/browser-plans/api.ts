@@ -2,6 +2,7 @@
 // tool"), as small ports by what they can do. Every function takes its port last (default window.electronAPI).
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 import type { BrowserConfirmResult } from '../../../shared/browser-plans'
+import type { BrowserListAction } from '../../../shared/browser-list-card'
 
 /** Reading the member's own plans from the company server (and whether ［任せる］ can be pressed here). */
 export type BrowserPlanReads = ElectronPort<'getBrowserPlan' | 'listBrowserPlans'>
@@ -85,6 +86,18 @@ export function runBrowserWrite(companyId: string, cardId: string, contentHash: 
 
 export function cancelBrowserWrite(companyId: string, cardId: string, outbound: BrowserWriteOutbound = window.electronAPI) {
   return outbound.cancelBrowserWrite(companyId, cardId)
+}
+
+/** A list's card (the same input for many rows; `browserLists:card`) and what the member does on it. */
+export type BrowserListReads = ElectronPort<'getBrowserList'>
+export type BrowserListOutbound = ElectronPort<'actBrowserList'>
+
+export function getBrowserList(companyId: string, cardId: string, reads: BrowserListReads = window.electronAPI) {
+  return reads.getBrowserList(companyId, cardId)
+}
+
+export function actBrowserList(companyId: string, cardId: string, action: BrowserListAction, outbound: BrowserListOutbound = window.electronAPI) {
+  return outbound.actBrowserList(companyId, cardId, action)
 }
 
 /** The member's write run cards that wait for them now (`browserLines:waiting`) and the signal that the list moved. */

@@ -1,0 +1,111 @@
+// How a list goes (shared/browser-list-run.ts; owner decision 2026-12-24, 案2). Fictional rows. Guards: one name per list; a
+// row that ended never goes again under its name nor without a new press; two rows in a row that ended before being sent
+// stop the rest; a row in doubt stands everything still.
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import type { ListRowState, ListTable } from '../shared/browser-list'
+import { again, answered, goOn, itemOf, nextRow, pressRest, reopened, rowEnded, sending, startList, stopped, type ListRun } from '../shared/browser-list-run'
+
+const table: ListTable = { columns: ['品名', '置き場所', '金額'], rows: Array.from({ length: 20 }, (_, i) => [`机 ${i + 1}`, i % 4 === 0 ? '会議室' : '事務室', `${20_000 + i * 100}円`]) }
+let ids = 0
+const start = () => startList(table, () => `id${++ids}`)
+type Ended = Exclude<ListRowState, 'todo' | 'sending'>
+/** Sends the next rows with these ends, as the app does. */
+const send = (run: ListRun, ...ends: Ended[]) => ends.reduce((r, state) => {
+  const row = nextRow(r)
+  assert.notEqual(row, null, `no row to send for ${state}`)
+  return rowEnded(sending(r, row as number), row as number, { state })
+}, run)
+const states = (r: ListRun) => Object.fromEntries(Object.entries(r.states).map(([k, v]) => [k, v.state]))
+const pressed = () => pressRest(send(start(), 'done', 'done'))
+
+describe('a list from its first rows to its end', () => {
+  it('two rows on their own, the second unlike the first; then nothing until the press, then each once', () => {
+    let r = send(start(), 'done')
+    assert.equal(nextRow(r), 1)
+    r = send(r, 'done')
+    assert.deepEqual([r.phase, nextRow(r)], ['rest', null])
+    r = pressRest(r)
+    assert.equal(r.pressed.length, 18)
+    r = send(r, ...Array.from({ length: 18 }, () => 'done' as const))
+    assert.deepEqual([r.phase, nextRow(r)], ['finished', null])
+  })
+  it('a first row not in is not one of the two', () => {
+    assert.equal(send(start(), 'done', 'refused').phase, 'first')
+  })
+  it('each list has a name of its own, also for the very same table', () => {
+    const [a, b] = [start(), start()]
+    assert.notEqual(a.origin, b.origin)
+    assert.match(a.origin, /^[A-Za-z0-9._:-]{1,80}$/)
+    assert.match(itemOf(a, 0), /^[A-Za-z0-9._:-]{1,80}$/)
+  })
+  it('one at a time: nothing goes while a row is on its way', () => {
+    const r = sending(pressed(), 2)
+    assert.equal(nextRow(r), null)
+  })
+})
+
+describe('standing still', () => {
+  it('two rows in a row that ended before being sent stop the rest with the reason; one in between that was sent does not', () => {
+    assert.equal(send(pressed(), 'not-sent', 'done', 'not-sent').phase, 'running')
+    let r = send(pressed(), 'not-sent')
+    r = rowEnded(sending(r, nextRow(r) as number), nextRow(r) as number, { state: 'not-sent', why: '画面が変わりました' })
+    assert.deepEqual(r.stop, { kind: 'not-sent', why: '画面が変わりました' })
+    assert.equal(nextRow(r), null)
+  })
+  it('two refusals in a row stop the rest, as on the server: one not sent in between does not hide them', () => {
+    assert.equal(send(pressed(), 'refused', 'done', 'refused').phase, 'running')
+    assert.deepEqual(send(pressed(), 'refused', 'not-sent', 'refused').stop, { kind: 'refusals' })
+  })
+  it('a row in doubt: nothing goes until the answer; in or not, the next row follows and it is not sent again', () => {
+    const r = send(pressed(), 'unknown')
+    assert.deepEqual([r.stop, nextRow(r), nextRow(goOn(r)), again(r)], [{ kind: 'unknown', row: 2 }, null, null, r])
+    for (const was of [true, false]) {
+      const on = answered(r, 2, was)
+      assert.deepEqual([on.phase, nextRow(on), on.states[2]], ['running', 3, was ? { state: 'done', byPerson: true } : { state: 'not-sent' }])
+    }
+  })
+  it('stopped by the member while a row is in doubt: going on still sends nothing', () => {
+    assert.equal(nextRow(goOn(stopped(send(pressed(), 'unknown'), { kind: 'person' }))), null)
+  })
+  it('stopped by the member or by a login, it goes on with the same press; stopped by the time, only with another', () => {
+    for (const stop of [{ kind: 'person' }, { kind: 'login', row: 2 }] as const) assert.equal(nextRow(goOn(stopped(pressed(), stop))), 2)
+    const late = stopped(pressed(), { kind: 'late' })
+    assert.equal(nextRow(goOn(late)), null)
+    assert.deepEqual([again(late).phase, nextRow(again(late)), nextRow(pressRest(again(late)))], ['rest', null, 2])
+  })
+  it('another approval of the Skill: two rows are looked at anew', () => {
+    const r = again(stopped(pressed(), { kind: 'changed' }))
+    assert.deepEqual([r.phase, nextRow(r) !== null, send(r, 'done').phase, send(r, 'done', 'done').phase], ['first', true, 'first', 'rest'])
+  })
+})
+
+describe('sending a row again', () => {
+  it('a row not in goes again under another name and after another press only; one done never', () => {
+    let r = send(pressed(), 'done', 'not-sent', ...Array.from({ length: 16 }, () => 'done' as const))
+    assert.equal(r.phase, 'finished')
+    const before = itemOf(r, 3)
+    r = again(r)
+    assert.notEqual(itemOf(r, 3), before)
+    assert.deepEqual([r.phase, nextRow(r)], ['rest', null])
+    r = pressRest(r)
+    assert.deepEqual(r.pressed, [3])
+  })
+  it('one the site refused waits until its value is put right or it is chosen', () => {
+    let r = again(send(pressed(), 'refused', ...Array.from({ length: 17 }, () => 'done' as const)))
+    assert.equal(pressRest(r).phase, 'rest')
+    r = { ...r, edits: { ...r.edits, go: { 2: true } } }
+    assert.deepEqual(pressRest(r).pressed, [2])
+  })
+})
+
+describe('the app closed on the way', () => {
+  it('a row on its way is in doubt, how far it went is kept, and nothing more goes without a new press', () => {
+    const r = reopened(sending(send(pressed(), 'done', 'refused'), 4))
+    assert.deepEqual(states(r), { 0: 'done', 1: 'done', 2: 'done', 3: 'refused', 4: 'unknown' })
+    const on = answered(r, 4, true)
+    assert.deepEqual([on.phase, nextRow(on)], ['rest', null])
+    const none = reopened(send(pressed(), 'done'))
+    assert.deepEqual([none.stop, nextRow(goOn(none)), again(none).phase], [{ kind: 'reopened' }, null, 'rest'])
+  })
+})
