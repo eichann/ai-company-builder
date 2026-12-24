@@ -82,9 +82,9 @@ export interface BrowserWorkDeps {
   parentEnv(): Readonly<Record<string, string | undefined>>
   /**
    * A company or department Skill's steps (its SKILL.md and site notes, joined by the core's rule) from the member's company
-   * folder, by the Skill's path; null when the path is no Skill place. Checked against the server's seal before use.
+   * folder or, none there, the server's (skill-steps.ts), by the Skill's path; null when the path is no Skill place. Checked against the server's seal before use.
    */
-  skillSteps?(companyRoot: string, skill: string): Promise<BrowserSkillStepsText | null>
+  skillSteps?(companyId: string, companyRoot: string, skill: string): Promise<BrowserSkillStepsText | null>
   /**
    * The member's own Skill draft as the server holds it, by its id (null when it cannot be read): its steps (checked
    * against the run's seal before use, as a Skill's) and what the card says of its writes. Absent: no draft runs.
@@ -808,7 +808,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           draftMarks = draftMarkSentences(d, run.frames)
           return browserSkillStepsText(d.steps.length > 0 ? [{ name: 'SKILL.md', text: d.steps }] : [])
         }
-        if (run.skill && input.companyRoot && deps.skillSteps) return deps.skillSteps(input.companyRoot, run.skill).catch(() => null)
+        if (run.skill && input.companyRoot && deps.skillSteps) return deps.skillSteps(companyId, input.companyRoot, run.skill).catch(() => null)
         return 'none'
       }
       const local = frameRun ? await localSteps(frameRun) : 'none'
