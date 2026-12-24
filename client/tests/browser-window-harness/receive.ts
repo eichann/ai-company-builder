@@ -11,7 +11,7 @@ import { browserPartition } from '../../electron/features/browser/controller'
 import { createFileReceiver, type ReceivedFile } from '../../electron/features/browser/receive-file'
 import type { BrowserFileReceiver } from '../../shared/browser-receive'
 import type { BrowserSiteSetting } from '../../../shared/core/browser-operation'
-import type { BrowserBrowseSurface } from '../../shared/browser-browse'
+import type { BrowserActResult, BrowserBrowseSurface } from '../../shared/browser-browse'
 import type { BrowserWorkHooks } from '../../shared/browser-frame-writes'
 
 const dir = process.env.BROWSER_TEST_DIR!
@@ -25,6 +25,7 @@ fs.mkdirSync(path.join(dir, 'downloads'), { recursive: true })
 const certificate = new crypto.X509Certificate(fs.readFileSync(path.join(dir, 'cert.pem')))
 const fingerprint = `sha256/${crypto.createHash('sha256').update(certificate.raw).digest('base64')}`
 app.on('session-created', s => s.setCertificateVerifyProc((r, cb) => cb(['op.test', 'parts.test'].includes(r.hostname) && r.certificate.fingerprint === fingerprint ? 0 : -3)))
+const never = () => new AbortController().signal
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 const writeResult = (value: unknown) => {
   const file = path.join(dir, 'result.json')
@@ -79,12 +80,12 @@ app.whenReady().then(async () => {
   let opened = 0
   let again: BrowserShellWindow | null = null
   /** One window; `run`: whom the window is given to; `code`: what its button does; `press` false: the page does it by itself. */
-  async function one(run: 'read' | 'read without a receiver' | 'write' | 'person', code: string, { press = true, waits = 0, then, during }: { press?: boolean; waits?: number; /** While a press is being done, a second after it. */ during?: (win: BrowserShellWindow, partition: string) => unknown; then?: (page: WebContents, js: (c: string) => Promise<unknown>, act: BrowserBrowseSurface['act']) => Promise<unknown> } = {}) {
+  async function one(run: 'read' | 'read without a receiver' | 'write' | 'person', code: string, { press = true, thinks = 0, waits = 0, then, during }: { press?: boolean; /** How long the AI thinks after its press, in ms. */ thinks?: number; waits?: number; /** While a press is being done, a second after it. */ during?: (win: BrowserShellWindow, partition: string) => unknown; then?: (page: WebContents, js: (c: string) => Promise<unknown>, act: BrowserBrowseSurface['act']) => Promise<BrowserActResult | void> } = {}) {
     const files: ReceivedFile[] = []
     const real = createFileReceiver({ root, accepts: ['csv'], onFile: f => files.push(f), log: { info: () => {} } })
-    /** Whether the window was ever told yes: a file taken but not asked for would otherwise go unseen. */
-    let taken = false
-    const receiver: BrowserFileReceiver = { ...real, take: (...a) => { const yes = real.take(...a); taken ||= yes; return yes } }
+    /** Whether the window was ever told yes, and how often: a file taken but not asked for would otherwise go unseen. */
+    let taken = 0
+    const receiver: BrowserFileReceiver = { ...real, take: (...a) => { const yes = real.take(...a); taken += Number(yes); return yes } }
     const partition = browserPartition(`w${opened++}`, 'company-1', 'op.test')
     const win = shell.open({ partition, site, onClosed: () => {} })
     const page = win.webContents
@@ -103,12 +104,13 @@ app.whenReady().then(async () => {
       const acting = win.browse.act({ do: 'click', ref }, signal)
       if (during) { await wait(1_000); await during(win, partition) }
       told.push((await acting).download ?? null)
+      await wait(thinks)
       for (let i = 0; i < waits; i++) told.push((await win.browse.act({ do: 'wait', seconds: 3 }, signal)).download ?? null)
     } else {
       await js(code)
       await wait(1_000)
     }
-    if (then) { await then(page, js, win.browse.act); await wait(1_000) }
+    if (then) { const last = await then(page, js, win.browse.act); if (last) told.push(last.download ?? null); await wait(1_000) }
     if (run !== 'person' && !win.webContents.isDestroyed()) await win.browse.leave()
     win.close()
     await wait(300)
@@ -126,15 +128,20 @@ app.whenReady().then(async () => {
     noReceiver: () => one('read without a receiver', 'made()'),
     write: () => one('write', 'made()'),
     person: () => one('person', 'made()'),
-    // The press that brought nothing is over: with the AI's next action, or when the gate goes and the window is the person's again.
-    // Between two actions, and once its press brought one: nobody can say whose it is.
-    between: () => one('read', '0', { then: (_page, js) => js('made()') }),
-    waitAfterFile: () => one('read', 'made()', { then: async (_page, js, act) => { const w = act({ do: 'wait', seconds: 2 }, new AbortController().signal); await wait(500); await js(`link('/export')`); await w } }),
+    // The AI thinks between its press and its wait: the file comes meanwhile, after the time, with another, or while it waits at last.
+    thinking: () => one('read', 'setTimeout(made, 4000)', { thinks: 6_000, waits: 1 }),
+    tooLate: () => one('read', 'setTimeout(made, 17000)', { thinks: 19_000, waits: 1 }),
+    twoMeanwhile: () => one('read', 'setTimeout(made, 4000); setTimeout(made, 5000)', { thinks: 7_000, waits: 1 }),
+    waitsAtLast: () => one('read', 'setTimeout(made, 19500)', { thinks: 16_500, waits: 2 }),
+    // It came meanwhile, and the AI does something else.
+    notWaitedFor: () => one('read', 'setTimeout(made, 4000)', { thinks: 6_000, then: (_page, _js, act) => act({ do: 'go', path: '/p' }, never()) }),
+    waitAfterFile: () => one('read', 'made()', { then: async (_page, js, act) => { const w = act({ do: 'wait', seconds: 2 }, never()); await wait(500); await js('made()'); return w } }),
     // While the file is on its way: the window closed, the gate gone, the same person's window opened anew.
     closedMeanwhile: () => one('read', `link('/drip')`, { during: win => win.close() }),
     gateMeanwhile: () => one('read', `link('/drip')`, { during: win => win.webContents.debugger.detach() }),
     openedMeanwhile: () => one('read', `link('/drip')`, { during: (_win, partition) => { again = shell.open({ partition, site, onClosed: () => {} }) } }).finally(() => again?.close()),
-    nextAction: () => one('read', '0', { then: async (_page, js, act) => { await act({ do: 'go', path: '/p' }, new AbortController().signal); await js('made()') } }),
+// The press that brought nothing is over: with the AI's next action (a wait after that is not for it), or when the gate goes.
+    nextAction: () => one('read', '0', { then: async (_page, js, act) => { await act({ do: 'go', path: '/p' }, never()); await js('made()'); const w = act({ do: 'wait', seconds: 2 }, never()); await wait(500); await js('made()'); return w } }),
     gateGone: () => one('read', '0', { then: async (page, js) => { page.debugger.detach(); await js('made()') } }),
   }
   const out: Record<string, unknown> = {}
