@@ -16,7 +16,7 @@
  */
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
-import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
+import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { isSensitiveFieldName } from '../../shared/core/browser-recording'
 import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserValueText, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
@@ -1510,6 +1510,13 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
  */
 export const workWriteLine = (method: string, framePath: string | null, frameQuery: string | null = null): string =>
   `${method} ${framePath === null ? '（枠の外）' : frameQuery === null ? framePath : `${framePath}?${browserSkillQueryWords(frameQuery)}`}`
+
+/**
+ * Where a write that waits for the person goes and what it does there, for the card's top line: the frame's whole address and
+ * the kind in the words the plan's line uses (`browserSkillWriteDoes`), never the method's name.
+ */
+export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' | 'fields'>): string =>
+  `（${f.path}${f.query === null ? '' : `?${browserSkillQueryWords(f.query)}`}）・すること：${browserSkillWriteDoes(f)}`
 
 /**
  * The card's line of a held write refused as outside every frame (incident 2026-11-27: 「POST（枠の外）」 told nobody what

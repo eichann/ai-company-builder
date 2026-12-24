@@ -16,7 +16,7 @@ test('one press: ［申請する］ sends the press of the registration it shows
   // Not said to be writing while it waits for the person, and when the wait ends is said.
   await expect(page.getByText('書いています…')).toHaveCount(0)
   // Where it goes, whole, in words a member reads.
-  await expect(card).toContainText('送り先：shop.example.test（/api/orders/register）')
+  await expect(card).toContainText('送り先：shop.example.test（/api/orders/register）・すること：送る（作る・保存する）')
   await expect(card).not.toContainText('POST')
   await expect(card).toContainText('11:17 を過ぎると送らずに終わります。')
   await expect(card).toContainText('取り消せません')

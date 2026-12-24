@@ -166,7 +166,7 @@ test('a field the card cannot explain is refused before any card (an older serve
 })
 
 test('the renderer keeps the press main sends (else the card never shows ［申請する］); a press off its shape is left off', () => {
-  const press = { seq: 7, line: 'POST /orders/submit', verb: '注文する', items: [{ label: '単価', value: '12,000 円', byAi: true }] }
+  const press = { seq: 7, line: '（/orders/submit）・すること：送る（作る・保存する）', verb: '注文する', items: [{ label: '単価', value: '12,000 円', byAi: true }] }
   const view: BrowserWriteView = { title: 't', siteLabel: HOST, phase: 'running', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null, result: null, press }
   assert.deepEqual(readBrowserWriteView(JSON.parse(JSON.stringify(view)), readBrowserCard)?.press, press)
   // What main makes is kept as it is: a write with every part fixed (no rows), a long reason the AI entered (never cut).

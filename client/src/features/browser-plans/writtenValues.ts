@@ -13,12 +13,14 @@ function plain(text: string): string {
 
 /**
  * Whether `value`, as the card shows it, stands in one of `texts` as a word of its own: 「3000」 is not in 「13000」, nor
- * 「部長」 in 「営業部長」. A number of one or two digits is never said to be there (it is in any date), nor one followed by
- * a unit of time.
+ * 「部長」 in 「営業部長」. Never said to be there: a value of one letter, a number of one or two digits (it is in any date) or
+ * one followed by a unit of time, and a value in hiragana alone (「あり」 is in 「ありがとう」, 「しない」 in 「送信しないで」:
+ * nothing tells where such a word begins or ends).
  */
 export function writtenByMember(value: string, texts: readonly string[]): boolean {
   const v = plain(value).replace(/^(-?\d+)円$/, '$1')
   if (v.length < 2 || /^-?\d{1,2}$/.test(v)) return false
+  if (!/[\p{L}\p{N}]/u.test(v.replace(/[\p{sc=Hiragana}ー]/gu, ''))) return false
   const number = /^-?\d+$/.test(v)
   return texts.some(raw => {
     const text = plain(raw)

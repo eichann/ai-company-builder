@@ -97,7 +97,7 @@ function pressRows(kind: string): PressRow[] {
 const PRESS = FRAME && params.get('press') === '1'
 let pressed: boolean | null = null
 const pressView = (): BrowserWriteView['press'] => (PRESS && pressed === null ? {
-  seq: 7, line: 'POST /api/orders/register', verb: '申請する',
+  seq: 7, line: '（/api/orders/register）・すること：送る（作る・保存する）', verb: '申請する',
   items: ROWS ? pressRows(ROWS) : [{ label: '金額', value: '12,000 円', byAi: false }, { label: '件名', value: '冬の研修の申し込み', byAi: false }, { label: '承認経路', value: '部長', byAi: true }],
 } : undefined)
 const frameView = (): BrowserWriteView => ({

@@ -825,14 +825,17 @@ const METHOD_WORDS: Readonly<Record<BrowserSkillMethod, string>> = Object.freeze
   DELETE: '消す',
 })
 
+/** What a write does at the site, in plain words: the method the site acts on (a POST with `_method: DELETE` deletes). */
+export const browserSkillWriteDoes = (write: Pick<BrowserSkillWrite, 'method' | 'fields'>): string =>
+  METHOD_WORDS[(write.fields._method as BrowserSkillMethod | undefined) ?? write.method]
+
 /**
  * One write target in plain words for the admin's 「Skill の承認」 and the member's card (the path and fields are the
  * company's data). A `{made:<n>}` target says that it writes only to what this run made with the n-th target; a target
  * with a query shows it right after the path and says that the address must end exactly so.
  */
 export function browserSkillWriteLine(write: BrowserSkillWrite): string {
-  const effective = write.fields._method as BrowserSkillMethod | undefined
-  const what = METHOD_WORDS[effective ?? write.method]
+  const what = browserSkillWriteDoes(write)
   const fixed = Object.entries(write.fields).map(([k, v]) => `${k}=${v}`)
   const made = browserMadeFrom(write.path)
   const only = made === null ? '' : `（この作業の中で、${made}つ目の書き込み先で作ったものにだけ）`

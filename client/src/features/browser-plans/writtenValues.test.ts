@@ -16,3 +16,12 @@ void test('unsure is no: part of another word or number, a small number, an empt
   assert.equal(writtenByMember('88000', ['88000.5']), false)
   assert.equal(writtenByMember('88000', []), false)
 })
+
+void test('a value in hiragana alone is always marked: no telling where the word begins or ends', () => {
+  for (const [v, text] of [['あり', 'ありがとう'], ['なし', '問題なし'], ['はい', 'はい、お願いします'], ['しない', '送信しないで'], ['なし。', '問題なし。']]) assert.equal(writtenByMember(v, [text]), false, v)
+})
+
+void test('one letter, or a number of one or two digits, is always marked; a longer number only when no digit is beside it', () => {
+  for (const [v, text] of [['有', '有給を申請'], ['A', 'A社へ'], ['5', '15部'], ['12', '12部'], ['500', '1500部'], ['500', '5001']]) assert.equal(writtenByMember(v, [text]), false, `${v} in ${text}`)
+  assert.equal(writtenByMember('500', ['500部']), true)
+})
