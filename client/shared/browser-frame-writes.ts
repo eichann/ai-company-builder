@@ -27,7 +27,7 @@ import type { HeldPart } from './browser-attach'
 import { answerProblemWords, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, optionsLeftOutWords, parseBrowseAnswer,
   type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
 } from './browser-browse'
 
@@ -961,6 +961,7 @@ export function workMaterial(input: {
         ...(e.path !== undefined ? { path: o(e.path) } : {}),
         ...(e.value !== undefined ? { value: o(e.value) } : {}),
         ...(e.options ? { options: e.options.map(o) } : {}),
+        ...(e.optionsLeftOut ? { optionsLeftOut: optionsLeftOutWords(e.optionsLeftOut) } : {}),
         ...(e.checked !== undefined ? { checked: e.checked } : {}),
         ...(e.selected !== undefined ? { selected: e.selected } : {}),
       })),
