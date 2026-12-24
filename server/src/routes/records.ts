@@ -124,7 +124,10 @@ recordsRoute.post('/records/topics', companyMember, serviceBody, async (c) => {
 
 recordsRoute.get('/records/my-turn', companyMember, async (c) => {
   const member = c.var.member
-  return answer(c, records.myTurn(member))
+  // The person's turn, its count and the app's notices of what is new leave out what 決めること does (routes/decide.ts); the
+  // AI's own look-up (`/records-ai/my-turn`) does not: it must know what waits already. A failed read hides nothing.
+  const preparing = await services.preparedPress.preparing(member).catch(() => new Set<string>())
+  return answer(c, records.myTurn(member, preparing))
 })
 
 recordsRoute.get('/records/ai-turn', companyMember, async (c) => {

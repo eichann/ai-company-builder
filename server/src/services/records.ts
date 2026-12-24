@@ -765,14 +765,15 @@ export function createRecordService(deps: RecordServiceDeps) {
      * matter: a new kind of request appears here without changing this.
      * During an absence, the absentee's items also wait for their delegate
      * (`actsFor`, the one resolution point; marked `actingFor`), read with the
-     * delegate's own reader.
+     * delegate's own reader. `preparing`: requests a run at work still prepares the rest of their set around
+     * (prepared-press.ts `preparing`) — not listed nor counted on a person's screen until it ends or stops.
      */
-    myTurn(member: Member): Outcome<RecordQueryResult> {
+    myTurn(member: Member, preparing: ReadonlySet<string> = new Set()): Outcome<RecordQueryResult> {
       const records = handleOf(member).records
       if (!records.settings().enabled) return refuse('not-found', RECORDS_DISABLED.error, { code: RECORDS_DISABLED.code })
       const reader = recordReader(member, handleOf(member).scopes.listWithRules(), deps.concerned)
       const viewOnly = viewOnlyOf(member)
-      const found = waitingFor(records, [member.userId, ...actsFor(member)], oldConnectionIds(member), keepPrimed(reader, r => reader.record(r) && !viewOnly(r.type)))
+      const found = waitingFor(records, [member.userId, ...actsFor(member)], oldConnectionIds(member), keepPrimed(reader, r => reader.record(r) && !viewOnly(r.type) && !preparing.has(r.id)))
       const answer = turnAnswer(records, member, found.items, found.capped)
       // Given back by the clock (task version 12): 「先方からの返事が来ていません（n日）」 and the Mac notice.
       for (const r of answer.records) {
