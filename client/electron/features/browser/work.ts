@@ -58,6 +58,7 @@ import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lin
 import { sendEnd, type PendingEnds } from './pending-ends'
 import { operatePage, signInPlace, type PageAttach, type PageOperationEnd, type PageTask, type PageWrites } from './page-operation'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
+import { CARRIED_WORDS, carriedUnseen, type WorkValue } from '../../../shared/browser-carried'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
 
 export interface BrowserWorkDeps {
@@ -135,7 +136,7 @@ export interface BrowserWorkInput {
   draft?: { id: string; version: string } | null
   /** What the person said: their prohibitions and limits, and values (the operator's first source; absent = none). */
   said?: readonly string[]
-  values?: ReadonlyArray<{ label: string; value: string }>
+  values?: readonly WorkValue[]
   /**
    * The person's own words of this turn (main's marks, redeemed by the chat server; never the AI's): a value holding a
    * private folder's name goes without asking when these hold that name. Absent / null: none.
@@ -190,7 +191,7 @@ interface Entry {
   phase: BrowserWriteView['phase']
   values: WorkPlanValue[]
   /** The member's own values the work may type (whole), for the card. */
-  mine: Array<{ label: string; value: string }>
+  mine: WorkValue[]
   sentences: string[]
   planHash: string | null
   /** The server's one-time approval value: never in a view, a tool's answer or a log. */
@@ -776,6 +777,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (!frameRun || frameRun.host !== host) return said(W.failed)
         // A test only on a run the server marked under test (it permits nothing there); never the other way round either.
         if (trial !== (frameRun.trial === true)) return said(W.failed)
+        if (carriedUnseen(input.values, frameRun)) return said(CARRIED_WORDS.noCard)
       }
       // [the member's own draft] the server builds the frames from the draft's declaration it reads itself (the member's own,
       // at exactly this version); never pre-approved: the preview, then ［任せる］ on the card, then the work.
@@ -894,7 +896,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const run = frameRun as BrowserFrameRunStart
       entry = {
-        userId, companyId, runId: run.runId, host, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], mine: (input.values ?? []).map(v => ({ label: v.label, value: v.value })),
+        userId, companyId, runId: run.runId, host, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], mine: (input.values ?? []).map(v => ({ ...v })),
         sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : input.task, affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...draftMarks,
           ...(draft !== null && (run.afterRead ?? []).length > 0 ? [CW.afterRead(run.afterRead ?? [])] : [])],
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
