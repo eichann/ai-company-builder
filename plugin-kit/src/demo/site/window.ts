@@ -38,7 +38,7 @@ const LOOK = `html[data-site-window="shown"] .demo-acb { margin-right: min(46vw,
 #site-card dl div { display: grid; grid-template-columns: 8em minmax(0, 1fr); gap: 8px; padding: 2px 0; }
 #site-card dt { color: #64748b; }
 #site-card dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-#site-press { padding: 8px 20px; border: 0; border-radius: 8px; font-weight: 700; color: #fff; background: #b91c1c; outline: 3px solid #f5a524; outline-offset: 2px; }
+#site-press { margin: 8px 5px 5px; padding: 8px 20px; border: 0; border-radius: 8px; font-weight: 700; color: #fff; background: #b91c1c; outline: 3px solid #f5a524; outline-offset: 2px; }
 @media (max-width: 860px) { html[data-site-window="shown"] .demo-acb { margin-right: 0; } #site-window { left: 8px; width: auto; top: 38vh !important; } #site-window[data-folded="true"] { top: auto !important; } }`
 
 /** How long the page may take to answer one thing. */

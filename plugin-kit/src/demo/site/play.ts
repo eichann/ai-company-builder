@@ -63,6 +63,7 @@ export function readSites(raw: unknown, scriptPath: string, today: string, out: 
     if (siteExpired(read.site, today)) { out.push(`${where}: 元の記録の期限（${read.site.expires}）が過ぎた見本です。新しい記録から作り直すか、想像の画面（from: hearing）に戻してください`); continue }
     const skill = join(folder, 'browser.yaml')
     const skillText = existsSync(skill) ? readFileSync(skill, 'utf8') : null
+    if (skillText !== null) sources.push({ where: `${name}/browser.yaml`, text: skillText })
     const built = buildReplica(read.site, skillText)
     if (!built.ok) { out.push(...built.problems.map(p => `${where}: ${p}`)); continue }
     const parsed = skillText === null ? null : parseBrowserSkillDeclaration(skillText)
@@ -73,7 +74,11 @@ export function readSites(raw: unknown, scriptPath: string, today: string, out: 
 
 /** Every word a sample made from a recording will show, for the FDE to look through before the demo is written (a name may hide). */
 export const recordedWords = (sites: DemoSites): string[] =>
-  [...new Set([...sites.folders.values()].filter(f => f.site.from === 'recording').flatMap(f => siteWords(f.site)))]
+  [...new Set([...sites.folders.values()].filter(f => f.site.from === 'recording').flatMap(f => [
+    ...siteWords(f.site),
+    // The Skill's own words go in too: the card's headings and button, and the fixed values the page sends.
+    ...f.writes.flatMap(w => [...Object.values(w.bind ?? {}), ...Object.values(w.show ?? {}), ...Object.values(w.fields), ...(w.button ? [w.button] : [])]),
+  ]))]
 
 const FITS: Partial<Record<PageFill['kind'], [RegExp, string]>> = { date: [/^\d{4}-\d{2}-\d{2}$/, '2026-12-25 の形'], number: [/^-?\d+(?:\.\d+)?$/, '数字だけ'] }
 
@@ -121,7 +126,8 @@ export function readSitePlay(raw: unknown, where: string, sites: DemoSites, out:
     for (const f of page.fields) for (const h of [f.label, frame.bind?.[f.name], frame.show?.[f.name]]) if (h) headings.add(h)
     const fills = pageFills(page, frame, values)
     for (const [name, heading] of Object.entries(frame.bind ?? {})) {
-      if (page.fields.some(f => f.name === name) && !fills.some(f => f.name === name)) bad(`「${page.title}」の「${heading}」に入れる値を、values に書いてください`)
+      if (!page.fields.some(f => f.name === name)) bad(`「${page.title}」に、browser.yaml の bind にある「${heading}」の欄（${name}）がありません`)
+      else if (!fills.some(f => f.name === name)) bad(`「${page.title}」の「${heading}」に入れる値を、values に書いてください`)
     }
     for (const f of fills) {
       const options = page.fields.find(x => x.name === f.name)?.options

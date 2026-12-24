@@ -68,6 +68,8 @@ test('what does not fit is refused in words before anything is written', () => {
   assert.match(problems({ script: t => t.replace('    browser:', '    press: { button: 登録する }\n    browser:') }), /browser の手順には press を書けません/)
   assert.match(problems({ script: t => t.replace('    browser:', '    clock: "08:00"\n    browser:') }), /人が始める仕事だけです/)
   assert.match(problems({ skill: t => t.replace('path: /requests', 'path: /elsewhere') }), /どの書き込み先にも合いません/)
+  // A promised value the page has no place for would be refused by the app, never sent empty.
+  assert.match(problems({ site: t => t.replace(/ {6}- \{ name: price.*\n/, ''), script: t => t.replace('金額: 58000, ', '') }), /「金額」の欄（price）がありません/)
   // The sample sends no file: a step that would only look as if it did is not shown.
   assert.match(problems({ site: t => t.replace('kind: textarea', 'kind: file'), skill: t => t.replace(', reason]', ']').replace(', reason: 使う理由', ''), script: t => t.replace(', 使う理由: 会議室の席が足りないため', '') }), /ファイルの欄は、デモではまだ見せられません/)
 })
@@ -76,7 +78,9 @@ test('a sample made from a recording: refused after the day its recording is gon
   assert.match(problems({ site: t => t.replace('from: hearing', 'from: recording\nexpires: 2020-01-01') }), /期限（2020-01-01）が過ぎた/)
   const shown = read({ site: t => t.replace('from: hearing', 'from: recording\nexpires: 2999-01-01') })
   assert.ok(shown.ok)
-  assert.ok(recordedWords(shown.script.sites).includes('受け取る場所'))
+  for (const w of ['受け取る場所', '金額', 'supply']) assert.ok(recordedWords(shown.script.sites).includes(w), w)
+  // Both files are among what the export looks through for a real address or number.
+  assert.deepEqual(shown.script.sources.map(s => s.where), ['台本', 'request/site.yaml', 'request/browser.yaml'])
   assert.equal(shown.script.steps.find(s => s.browser)!.browser!.from, 'recording')
   const imagined = read()
   assert.ok(imagined.ok)
