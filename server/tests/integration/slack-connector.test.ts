@@ -15,7 +15,7 @@
  *   permission (`own_history`) is used for one search only: the member's own messages of the last 92 days, paced for
  *   the workspace and the member, Slack's own wait honoured; released apps never see the new feature in the list.
  */
-import { approvedReply } from '../helpers/approved'
+import { approvedReply, approvedStart } from '../helpers/approved'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { randomBytes } from 'crypto'
@@ -770,6 +770,43 @@ describe('a reply into a thread: @name of someone of the thread', () => {
     const failing = createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names: { nameOf: () => Promise.reject(new Error('lookup failed')), namesOf: () => Promise.reject(new Error('lookup failed')) } })
     expect((await failing.reply('c1', 'u1', approvedReply(ref, '@二宮 二郎 <!here>'))).ok).toBe(true)
     expect(fake.posted.map(p => p.text)).toEqual(['@二宮 二郎 &lt;!here&gt;'])
+  })
+})
+
+describe('a first message to one colleague (社内の1人への最初の1通)', () => {
+  const chat = () => createSlackChat({ slack: client, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names })
+
+  it('found by the company address in the member\'s own workspace; posted once to that person, as the member, the text inert', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE', ['reply'])).granted).toBe(true)
+    expect(await chat().findPerson('c1', 'u1', 'two@div.example')).toEqual({ ok: true, person: 'U0TWO' })
+    const r = await chat().reply('c1', 'u1', approvedStart('U0TWO', '<!channel> @二宮 二郎 さん、確認をお願いします。'), { beforeSend: () => true })
+    expect(r).toMatchObject({ ok: true, channelId: 'D0TWO', ts: expect.any(String) })
+    expect(fake.posted).toEqual([{ teamId: 'T0DIV', by: 'U0ONE', channel: 'U0TWO', text: '&lt;!channel&gt; @二宮 二郎 さん、確認をお願いします。' }])
+  })
+
+  it('an address of another workspace, a bot, a deleted person or nobody is not found; without the permission nothing is asked', async () => {
+    expect((await chat().findPerson('c1', 'u1', 'two@div.example'))).toEqual({ ok: false, reason: 'consent-needed' })
+    expect((await allow('c1', 'u1', 'U0ONE', ['reply'])).granted).toBe(true)
+    fake.seed.users.push({ id: 'U0BOT', email: 'bot@div.example', teamId: 'T0DIV', isBot: true })
+    for (const email of ['three@other.example', 'bot@div.example', 'nobody@div.example']) expect(await chat().findPerson('c1', 'u1', email), email).toEqual({ ok: false, reason: 'not-found' })
+    const answering = (user: Record<string, unknown>) => createSlackChat({ slack: { userCall: async () => ({ ok: true, json: { ok: true, user } }) }, companyData: sqliteCompanyData(conn), slackData: sqliteSlackData(conn), names })
+    const good = { id: 'U0TWO', team_id: 'T0DIV', deleted: false, is_bot: false, profile: { email: 'two@div.example' } }
+    expect(await answering(good).findPerson('c1', 'u1', 'two@div.example')).toEqual({ ok: true, person: 'U0TWO' })
+    for (const bad of [{ deleted: true }, { team_id: 'T0OTHER' }, { profile: { email: 'one@div.example' } }]) {
+      expect(await answering({ ...good, ...bad }).findPerson('c1', 'u1', 'two@div.example'), JSON.stringify(bad)).toEqual({ ok: false, reason: 'not-found' })
+    }
+    expect((await connector.setFeature(member('c1', 'u1'), { feature: 'reply', on: false })).ok).toBe(true)
+    expect(await chat().findPerson('c1', 'u1', 'two@div.example')).toEqual({ ok: false, reason: 'turned-off' })
+    expect(await chat().reply('c1', 'u1', approvedStart('U0TWO', 'x'), { beforeSend: () => true })).toMatchObject({ ok: false, kind: 'not-sent' })
+    expect(fake.posted).toEqual([])
+  })
+
+  it('the last check says no, or no person is named: nothing is posted', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE', ['reply'])).granted).toBe(true)
+    expect(await chat().reply('c1', 'u1', approvedStart('U0TWO', 'x'), { beforeSend: () => false })).toMatchObject({ ok: false, kind: 'not-sent', reason: 'call-not-allowed' })
+    // A channel's id in a person's place never posts there.
+    expect(await chat().reply('c1', 'u1', approvedStart('C0GENERAL', 'x'), { beforeSend: () => true })).toMatchObject({ ok: false, kind: 'not-sent' })
+    expect(fake.posted).toEqual([])
   })
 })
 

@@ -14,7 +14,7 @@
  *                                           { ask: { recordId, document?, plugin? } } → { draft, page: RecordDocument } (nothing attached yet)
  *   DELETE /outbound/:messageId/attachments/:sha256?expectedVersion=N → { draft } (a new version without it)
  *   GET  /outbound/:messageId/attachments/:sha256 → the PDF's bytes (a person only: what will be sent)
- *   POST /outbound/:messageId/send          { hash, awaitReply?, attachmentsShown? } → MailSendAnswer (a person only)
+ *   POST /outbound/:messageId/send          { hash, awaitReply?, attachmentsShown?, recipientsShown? } → MailSendAnswer (a person only)
  *   POST /outbound/:messageId/resolve       { sent: boolean } → { draft }    (after an unknown send; a person only)
  *   POST /outbound/:messageId/discard       {} → { draft }                   (a person only)
  *
@@ -175,6 +175,13 @@ export interface MailDraftInput {
   taskId?: string
   /** The drafting AI's mark: the mail asks something the other side should answer (pre-ticks 「返事を待つ」). */
   expectsReply?: boolean
+  /**
+   * A first Slack message to this one colleague (a member's user id) instead of a mail: with `taskId` and / or `bundleId`,
+   * a body, no subject or refs. The view is `channel: 'slack'` with the colleague as its one `to`. Its send must name them in
+   * `recipientsShown` (their address): an app that cannot show whom it goes to cannot send it (409 `RECIPIENT_NOT_SHOWN`).
+   * Codes: `CHAT_PERSON_NOT_FOUND` (409: not on the company's Slack), `CHAT_PERSON_REFUSED` (400: oneself, or not a member).
+   */
+  toMember?: string
   /** Mail only (a Slack reply has no recipients). */
   toRefs: string[]
   ccRefs?: string[]

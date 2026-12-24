@@ -39,7 +39,7 @@ import { CONTENT_HASH_RE } from '../../../shared/core/fixed-content'
 import {
   ATTACHMENT_LIMITS, attachmentListProblems, attachmentRecordOf, carefulOrigin, isAttachmentOrigin, looksLikePdf, sameRecordDocument, sanitizeAttachmentName, SHA256_HEX_RE, type AttachmentRecord, type MailAttachment,
   awaitReplyDefault, awaitReplyUntilProblem, awaitReplyWaitUntil,
-  chatReplyCanonical, chatReplyProblems, countLinks, emailDomain, isExternalAddress, mailContentCanonical, mailContentProblems, MAIL_LIMITS,
+  chatReplyCanonical, chatReplyProblems, chatStartCanonical, chatStartTo, countLinks, emailDomain, isExternalAddress, mailContentCanonical, mailContentProblems, MAIL_LIMITS,
   MESSAGE_ID_RE, normalizeEmail, REPLY_REFERENCES_MAX, type MailReplyHeaders, type RecipientSource,
   ALREADY_SENT_OLD_APP_TEXT, alreadySentHiddenText, alreadySentText, CONTACTS_SOURCE, RESEND_REASON_MAX, resendReasonOf, triedToSendText,
   canonicalMailText,
@@ -47,7 +47,7 @@ import {
 import { sourceKey, type Source } from '../../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../../shared/core/minutes'
 import { memberSaid, provenNotSent, sendOutcomeOf } from '../../../shared/core/send-outcome'
-import { OUTBOUND_CHANNEL_WORDS } from '../../../shared/core/outbound-words'
+import { CHAT_START_WORDS, OUTBOUND_CHANNEL_WORDS } from '../../../shared/core/outbound-words'
 import type { LedgerEntry, LedgerValue } from '../../../shared/core/record-ledger'
 import { RECORD_ID_RE } from '../../../shared/core/records'
 import type { MailAlreadySent, MailAttachmentView, MailRecipientsView, MailRecipientView, MailSendAnswer, OutboundMailState, OutboundMailView, RecordDocument } from '../../../shared/types/outbound-mail'
@@ -285,6 +285,8 @@ export interface ReplySent {
   schedule: DraftSchedule | null
 }
 
+const CHAT_NOT_SHOWN_TEXT = 'お使いのアプリでは、だれに送るかを表示できません。アプリを新しくして、相手を確かめてから送ってください。何も送っていません。'
+const CHAT_PERSON_GONE_TEXT = 'この相手には、いま Slack で送れません（会社のメンバーでなくなったか、Slack で見つかりません）。何も送っていません。'
 const CHAT_REPLY_TITLE = 'Slack の返事'
 const CHAT_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.slack.unknown
 const SLACK_CONSENT = '返事を Slack に送るには、Slack で「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。'
@@ -591,6 +593,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       } catch { /* shown without a body */ }
     }
     const schedule = scheduleIn(payload.canonical)
+    const start = chatStartTo(payload.canonical)
     const sentDomains = sentDomainsFor(member)
     const internal = internalDomains(companyId, mail.fromEmail)
     const shown = (r: OutboundRecipientRow): MailRecipientView => ({
@@ -605,7 +608,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       interactionId: interactionOf(companyId, mail.messageId),
       from: mail.fromEmail,
       byMe: mail.authorId === member.userId,
-      to: v.to.map(shown),
+      // A first chat message's colleague: kept in its fixed content (gone with the body), not among the mail's addresses —
+      // a chat is no mail to their domain (`sentDomains`), and nobody reads the record for being its recipient.
+      to: start ? [{ ref: refOf(`chat|${mail.messageId}`, 'member', start.email), email: start.email, name: start.name, source: 'member', firstTime: false }] : v.to.map(shown),
       cc: v.cc.map(shown),
       subject,
       body,
@@ -983,7 +988,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const shown = approveShown(deps.payloads, member.companyId, KIND, d.mail.messageId, body.hash)
     if (!shown.ok || shown.approved.version !== version) return refuse('conflict', '内容が変わりました。もう一度確かめてください。', { code: 'CONTENT_CHANGED' })
     const approved = shown.approved
-    if (d.fields.channel === 'slack') return chatSendStep(member, d, approved, resendReason, body.leaveUnfilled === true)
+    if (d.fields.channel === 'slack') return chatSendStep(member, d, approved, resendReason, body)
     let content: { from: string; to: string[]; cc: string[]; subject: string; body: string; reply?: MailReplyHeaders; attachments?: MailAttachment[] }
     try { content = JSON.parse(approvedText(approved, member.companyId)) as typeof content } catch { return notFound() }
     // A place marked as not known yet never goes unless the person said to leave it, for this very content (the hash above).
@@ -1258,30 +1263,41 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
   }
 
-  /** 「この内容で送る」 of a Slack reply: the member's permission to reply, the send row first, one post into the thread. */
-  async function chatSendStep(member: Member, d: NonNullable<ReturnType<typeof ownDraft>>, approved: ApprovedContent, resendReason: string | null, leaveUnfilled: boolean): Promise<Outcome<MailSendAnswer>> {
+  /** 「この内容で送る」 of a Slack reply or a first message to a colleague: the member's permission to reply, the send row first, one post. */
+  async function chatSendStep(member: Member, d: NonNullable<ReturnType<typeof ownDraft>>, approved: ApprovedContent, resendReason: string | null, given: Record<string, unknown>): Promise<Outcome<MailSendAnswer>> {
     const handle = companyData.forCompany(member.companyId)
     // The reply built by the gate from the approved version alone (its thread and text).
     const built = chatReplyToSend(approved)
     if (!built.ok) return notFound()
-    const content = built.content
+    const { content, start } = built
+    const unknownText = start ? CHAT_START_WORDS.unknown : CHAT_UNKNOWN_TEXT
+    // An app that knows no first message shows no name on it: the press must say whom it was shown.
+    if (start && !(Array.isArray(given.recipientsShown) && given.recipientsShown.length === 1 && given.recipientsShown[0] === start.email)) {
+      return refuse('conflict', CHAT_NOT_SHOWN_TEXT, { code: 'RECIPIENT_NOT_SHOWN' })
+    }
     // As for a mail.
     const unfilled = marksLeft(content.body)
-    if (unfilled.length > 0 && !leaveUnfilled) return refuse('conflict', unfilledText(unfilled[0].what), { code: 'UNFILLED_LEFT' })
-    if (!deps.chat) return refuse('unavailable', SLACK_UNAVAILABLE, { code: 'SLACK_UNAVAILABLE', reason: 'no-connector' })
+    if (unfilled.length > 0 && given.leaveUnfilled !== true) return refuse('conflict', unfilledText(unfilled[0].what), { code: 'UNFILLED_LEFT' })
+    if (!deps.chat) return chatRefused('unavailable')
     const account = await deps.chat.replierAccount(member.companyId, member.userId)
-    if (!account.ok && account.reason === 'consent-needed') return refuse('conflict', SLACK_CONSENT, { code: 'SLACK_CONSENT_NEEDED', needsSlackConsent: 'reply' })
-    if (!account.ok && account.reason === 'turned-off') return refuse('conflict', SLACK_TURNED_OFF, { code: 'SLACK_FEATURE_OFF', feature: 'reply' })
-    if (!account.ok) return refuse('unavailable', SLACK_UNAVAILABLE, { code: 'SLACK_UNAVAILABLE', reason: 'no-connector' })
+    if (!account.ok) return chatRefused(account.reason)
     if (normalizeEmail(account.account) !== normalizeEmail(content.from)) {
       return refuse('conflict', 'Slack の許可が下書きを作ったときと違うアカウントのものです。下書きを作り直してください。', { code: 'FROM_CHANGED' })
+    }
+    const personGone = () => refuse('conflict', CHAT_PERSON_GONE_TEXT, { code: 'RECIPIENT_GONE' })
+    const stillColleague = () => !start || deps.members(member.companyId).some(m => normalizeEmail(m.email) === start.email)
+    if (start) {
+      // The colleague is a member now, and the very person the draft was fixed to.
+      if (!stillColleague()) return personGone()
+      const found = await deps.chat.findPerson(member.companyId, member.userId, start.email)
+      if (!found.ok && found.reason !== 'not-found') return chatRefused(found.reason)
+      if (!found.ok || found.person !== start.person || !stillColleague()) return personGone()
     }
     // The draft still as confirmed, one reply per thread (the same gate as a mail), then the send
     // row — one transaction, no await in between.
     const claim = claimSend(member, d.mail.messageId, approved.version, approved.hash, resendReason, 'この返事はいま送っている途中か、すでに送られています。')
     if ('ok' in claim) return claim
     const { sendId, gate, recordVersion } = claim
-    const ref = { channelId: content.thread.channel, threadTs: content.thread.ts }
     let result: ChatSendResult
     let approvalLost = false
     try {
@@ -1289,6 +1305,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       // still the approved version (approved-content.ts `stillApproved`), else nothing is posted.
       const stillPosting = () => {
         if (!(handle.outbound.lastSend(d.mail.messageId)?.id === sendId && handle.outbound.lastSend(d.mail.messageId)?.outcome === 'sending')) return false
+        if (!stillColleague()) return false
         if (stillApproved(deps.payloads, approved)) return true
         approvalLost = true
         return false
@@ -1301,13 +1318,15 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const at = deps.clock.now()
     const actor = { id: member.userId, kind: 'human' as const, source: null }
     if (result.ok) {
-      if (!handle.outbound.finishSend(sendId, sendOutcomeOf(result), null, result.ts, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
+      if (!handle.outbound.finishSend(sendId, sendOutcomeOf(result), null, result.ts, at)) return lateAnswer(member, d.mail, unknownText)
+      const ref = built.start === undefined ? { channelId: built.content.thread.channel, threadTs: built.content.thread.ts } : { channelId: result.channelId ?? '', threadTs: '' }
       return finishChatSent(member, d.mail, recordVersion, at, result.ts, ref, actor, resendNote(gate.reason))
     }
     // Only a reply known not to have been posted stays a draft; anything else may be in the thread (#1279).
     const outcome = sendOutcomeOf(result)
     if (provenNotSent(outcome)) {
-      if (!handle.outbound.finishSend(sendId, outcome, result.reason, null, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
+      if (!handle.outbound.finishSend(sendId, outcome, result.reason, null, at)) return lateAnswer(member, d.mail, unknownText)
+      if (result.kind === 'not-sent' && !stillColleague()) return personGone()
       if (result.kind === 'not-sent' && approvalLost) {
         const view = viewOf(member, d.mail, d.mail.messageId)
         return refuse('conflict', '内容が変わりました。もう一度確かめてください。', { code: 'CONTENT_CHANGED', ...(view ? { draft: view } : {}) })
@@ -1320,11 +1339,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return refuse('conflict', 'Slack が受け付けませんでした。何も送っていません。', { code: 'SEND_REFUSED' })
     }
     // A lost answer or a 5xx: it may have been posted. Never re-sent; the person looks at the thread.
-    if (!handle.outbound.finishSend(sendId, outcome, result.reason, null, at)) return lateAnswer(member, d.mail, CHAT_UNKNOWN_TEXT)
+    if (!handle.outbound.finishSend(sendId, outcome, result.reason, null, at)) return lateAnswer(member, d.mail, unknownText)
     const moved = writer.transition(member.companyId, { recordId: d.mail.messageId, action: 'send_unknown', expectedVersion: recordVersion, to: 'unknown', actor, ...(gate.reason ? { note: resendNote(gate.reason)! } : {}) })
     if (!moved.ok) logError('outbound-mail', 'unknown state not recorded', undefined, { message: logId(d.mail.messageId), reason: logCode(moved.reason) })
     const view = viewOf(member, d.mail, d.mail.messageId)
-    return view ? ok({ outcome: 'unknown', draft: view, message: CHAT_UNKNOWN_TEXT }) : notFound()
+    return view ? ok({ outcome: 'unknown', draft: view, message: unknownText }) : notFound()
   }
 
   /**
@@ -1340,7 +1359,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   function finishChatSent(member: Member, mail: OutboundMailRow, recordVersion: number, at: string, ts: string | null, ref: { channelId: string; threadTs: string }, actor: { id: string; kind: 'human'; source: null }, note: string | null = null): Outcome<MailSendAnswer> {
     const moved = writer.transition(member.companyId, {
       recordId: mail.messageId, action: 'send', expectedVersion: recordVersion, to: 'sent', actor, ...(note ? { note } : {}),
-      fields: { sent_at: at, ...(ts ? { provider_message_id: ts } : {}) },
+      // A first message (no thread before it) keeps the one-to-one conversation it opened, as its own root.
+      fields: { sent_at: at, ...(ts ? { provider_message_id: ts } : {}), ...(ts && ref.channelId && !ref.threadTs ? { slack_thread: `${ref.channelId}:${ts}` } : {}) },
     })
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
     else putProposalsAway(member.companyId, mail)
@@ -1483,6 +1503,55 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return { canonical: chatReplyCanonical({ from, channelId: ref.channelId, threadTs: ref.threadTs, body, schedule }) }
   }
 
+  function chatStartCheck(from: string, to: { person: string; email: string; name: string | null }, body: unknown): { canonical: string } | Refusal {
+    if (typeof body !== 'string') return bad('body: text', 'MAIL_INVALID')
+    const problems = chatReplyProblems({ body })
+    if (problems.length > 0) return bad(problems[0], 'MAIL_INVALID', { problems })
+    return { canonical: chatStartCanonical({ from, to, body }) }
+  }
+
+  /** The member's chat permission is missing, turned off, or the chat cannot be used now: the one answer of a draft and a send. */
+  function chatRefused(reason: 'consent-needed' | 'turned-off' | 'unavailable'): Refusal {
+    if (reason === 'consent-needed') return refuse('conflict', SLACK_CONSENT, { code: 'SLACK_CONSENT_NEEDED', needsSlackConsent: 'reply' })
+    if (reason === 'turned-off') return refuse('conflict', SLACK_TURNED_OFF, { code: 'SLACK_FEATURE_OFF', feature: 'reply' })
+    return refuse('unavailable', SLACK_UNAVAILABLE, { code: 'SLACK_UNAVAILABLE', reason: 'no-connector' })
+  }
+
+  /**
+   * A first message to one colleague (`toMember`: another member of the company, never an address): about a やること or a
+   * まとまり, the person at the chat service found by the colleague's company address and fixed with the text. The AI may
+   * draft it; only the member's own press sends it.
+   */
+  async function createChatStart(asked: Member, actor: ActorInput, body: Record<string, unknown>, ctx: Exclude<ReturnType<typeof contextOf>, Refusal>): Promise<Outcome<{ draft: OutboundMailView }>> {
+    const given = (v: unknown) => Array.isArray(v) && v.length > 0
+    if (given(body.toRefs) || given(body.ccRefs)) return bad('Slack で送る相手は、メンバー1人だけです。', 'MAIL_INVALID')
+    if (ctx.interactionId || ctx.meetingId) return bad('新しい Slack は、やることかまとまり（案件など）について送ります。', 'MAIL_INVALID')
+    const colleague = () => deps.members(asked.companyId).find(m => m.userId === body.toMember && m.userId !== asked.userId)
+    const to = colleague()
+    const email = to ? normalizeEmail(to.email) : null
+    if (!to || !email) return bad('Slack で送れるのは、会社のほかのメンバー1人だけです。', 'CHAT_PERSON_REFUSED')
+    const from = fromOf(asked)
+    if (!from) return notFound()
+    const text = chatStartCheck(from, { person: '', email, name: to.name }, body.body)
+    if ('ok' in text) return text
+    if (!deps.chat) return chatRefused('unavailable')
+    const found = await deps.chat.findPerson(asked.companyId, asked.userId, email)
+    if (!found.ok && found.reason !== 'not-found') return chatRefused(found.reason)
+    if (!found.ok) return refuse('conflict', 'この相手は、会社のメールアドレスで Slack に見つかりません。', { code: 'CHAT_PERSON_NOT_FOUND' })
+    // After the await, everything as it is now (as for a mail).
+    const member = draftAfterAwait(asked, actor, () => true)
+    if ('ok' in member) return member
+    if (normalizeEmail(colleague()?.email ?? '') !== email) return bad('Slack で送れるのは、会社のほかのメンバー1人だけです。', 'CHAT_PERSON_REFUSED')
+    const now = contextOf(member, body)
+    if ('ok' in now) return now
+    if (now.bundleId !== ctx.bundleId || now.taskId !== ctx.taskId) return notFound()
+    const checked = chatStartCheck(from, { person: found.person, email, name: to.name }, body.body)
+    if ('ok' in checked) return checked
+    const basis = draftBasisFor(member, actor, [now.taskId, now.bundleId], wordsOf(body), body.basis, null)
+    if (!basis.ok) return basis
+    return insertChatDraft(member, actor, now, from, CHAT_START_WORDS.title(to.name), checked.canonical, {}, basis.value)
+  }
+
   /** A Slack reply's draft: no recipients, no subject; the thread fixed with it. */
   async function createChatReply(member: Member, actor: ActorInput, body: Record<string, unknown>, ctx: Exclude<ReturnType<typeof contextOf>, Refusal>, ref: Extract<ThreadPointer, { kind: 'chat' }>): Promise<Outcome<{ draft: OutboundMailView }>> {
     const given = (v: unknown) => Array.isArray(v) && v.length > 0
@@ -1495,6 +1564,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if ('ok' in checked) return checked
     const basis = draftBasisFor(member, actor, [ctx.interactionId, ctx.taskId, ctx.meetingId, ctx.bundleId], wordsOf(body), body.basis, null)
     if (!basis.ok) return basis
+    return insertChatDraft(member, actor, ctx, from, CHAT_REPLY_TITLE, checked.canonical, { slack_thread: `${ref.channelId}:${ref.threadTs}` }, basis.value)
+  }
+
+  /** A chat draft (a reply or a first message) written: its fixed content, its record and its rows, all or nothing. */
+  function insertChatDraft(
+    member: Member, actor: ActorInput, ctx: Exclude<ReturnType<typeof contextOf>, Refusal>, from: string, title: string, canonical: string,
+    extra: Record<string, LedgerValue>, basis: StoredDraftBasis | null,
+  ): Outcome<{ draft: OutboundMailView }> {
     const messageId = `outbound_message-${deps.ids.newToken().slice(0, 16)}`
     const at = deps.clock.now()
     const handle = companyData.forCompany(member.companyId)
@@ -1502,18 +1579,18 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const place = draftPlace(member, ctx)
     if ('ok' in place) return place
     const made = tryWrite(() => {
-      const fixed = deps.payloads.fix(member.companyId, KIND, messageId, checked.canonical)
+      const fixed = deps.payloads.fix(member.companyId, KIND, messageId, canonical)
       if (!fixed || fixed.version !== 1) throw new WriteFailed({ ok: false, reason: 'exists' })
       const r = writer.create(member.companyId, {
-        type: 'outbound_message', id: messageId, title: CHAT_REPLY_TITLE,
+        type: 'outbound_message', id: messageId, title,
         ...place,
-        fields: { requested_by: member.userId, assignee: member.userId, subject: '', payload_hash: fixed.hash, payload_version: 1, channel: 'slack', slack_thread: `${ref.channelId}:${ref.threadTs}` },
+        fields: { requested_by: member.userId, assignee: member.userId, subject: '', payload_hash: fixed.hash, payload_version: 1, channel: 'slack', ...extra },
         links: linksOf(ctx),
         actor: { id: member.userId, ...actor, source: actor.source ?? null },
       })
       if (!r.ok) throw new WriteFailed(r)
       handle.outbound.insertMail(mail)
-      handle.outbound.insertVersion({ messageId, version: 1, to: [], cc: [], basis: basis.value, actorKind: actor.kind, createdAt: at })
+      handle.outbound.insertVersion({ messageId, version: 1, to: [], cc: [], basis, actorKind: actor.kind, createdAt: at })
       return r
     })
     if (!made.ok) return writeFailed(made)
@@ -1681,6 +1758,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const body = isObj(rawBody) ? rawBody : {}
       const ctx = contextOf(asked, body)
       if ('ok' in ctx) return ctx
+      if (body.toMember !== undefined && body.toMember !== null) return createChatStart(asked, actor, body, ctx)
       // A reply answers its 連絡 in the same thread: Slack → a reply in the thread; mail → a reply in the member's own conversation.
       const pointer = ctx.interactionId ? pointerOf(asked.companyId, ctx.interactionId).pointer : null
       if (ctx.interactionId && !pointer) return refuse('conflict', 'この連絡には、返事をするスレッドがありません。', { code: 'THREAD_UNKNOWN' })
@@ -1823,9 +1901,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       try { old = JSON.parse(payload.canonical) as typeof old } catch { return notFound() }
       if (d.fields.channel === 'slack') {
         if ((toRefs?.length ?? 0) > 0 || (ccRefs?.length ?? 0) > 0) return bad('Slack への返事には宛先がありません（スレッドに返します）。', 'MAIL_INVALID')
-        if (!old.thread || !old.from) return notFound()
+        const start = chatStartTo(payload.canonical)
+        if (!old.from || (!old.thread && !start)) return notFound()
         // A version settles a meeting time only when given with it: a person's edit (or the AI's without one) settles none.
-        const chatChecked = chatCheck(old.from, { channelId: old.thread.channel, threadTs: old.thread.ts }, body.body ?? old.body, schedule)
+        // A first message keeps the colleague it was drafted for.
+        const chatChecked = start ? chatStartCheck(old.from, start, body.body ?? old.body) : chatCheck(old.from, { channelId: old.thread!.channel, threadTs: old.thread!.ts }, body.body ?? old.body, schedule)
         if ('ok' in chatChecked) return chatChecked
         const chatBasis = draftBasisFor(member, actor, aboutOf(member.companyId, d.mail), wordsOf(body), body.basis, current.basis ?? null)
         if (!chatBasis.ok) return chatBasis

@@ -50,6 +50,13 @@ export const OUTBOUND_CHANNEL_WORDS: Readonly<Record<OutboundChannel, ChannelWor
   },
 })
 
+/** The words of a first Slack message to one colleague (no thread to look at yet), where they differ from a reply's. */
+export const CHAT_START_WORDS = Object.freeze({
+  /** Without a name, never the address: a title outlives the text and the addresses. */
+  title: (name: string | null) => `${name?.trim() || 'メンバー'}への Slack`,
+  unknown: '届いたか分かりません。Slack で、この相手とのやりとりを確かめてください。',
+})
+
 /**
  * The card's line for a send whose result is unknown: its sender checks where it went (`unknown`); anyone else who may
  * read it is told only that its sender checks — never sent to look in a Gmail or a thread that is not theirs.

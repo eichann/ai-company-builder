@@ -68,6 +68,8 @@ const USER_METHODS: Record<string, readonly string[]> = {
   'conversations.replies': SLACK_FEATURE_SCOPES.read,
   'chat.postMessage': SLACK_FEATURE_SCOPES.reply,
   'users.info': ['users:read'],
+  // Who has a colleague's company address (a first message to them): https://docs.slack.dev/reference/methods/users.lookupByEmail
+  'users.lookupByEmail': ['users:read.email'],
   'search.messages': SLACK_FEATURE_SCOPES.own_history,
 }
 
