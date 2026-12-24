@@ -245,7 +245,7 @@ export interface BrowserWorkList { file: string; columns: Array<{ column: string
 export interface BrowserWorkPlans {
   available(): boolean
   /** The same input for every row of a table (features/browser/list-work.ts); it answers once its card is up. */
-  list?(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string; said: readonly string[]; onCard(cardId: string): void } & BrowserWorkList): Promise<{ words: string; started?: true }>
+  list(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string; said: readonly string[]; onCard(cardId: string): void } & BrowserWorkList): Promise<{ words: string; started?: true }>
   work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; draft?: { id: string; version: string } | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; picked?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<{ words: string }>
 }
 
@@ -425,7 +425,7 @@ export function browserInspectForTurn(
       companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, signal: turn.signal,
       site: input.site, task: input.task, skill: input.skill, draft: input.draft, said: input.said, values: input.values, items: input.items, files: input.files, picked: input.picked, decision: input.decision, trial: input.trial, onCard: turn.onCard,
       ...(turn.ownWords ? { ownWords: turn.ownWords } : {}), ...(turn.askPerson ? { askPerson: turn.askPerson } : {}),
-    }), browses.domains(turn.companyId), works.list && (input => works.list!({ ...input, companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, onCard: turn.onCard })))
+    }), browses.domains(turn.companyId), (input => works.list({ ...input, companyId: turn.companyId, conversationId: turn.conversationId, companyRoot: turn.companyRoot ?? null, onCard: turn.onCard })))
     // The member's own Skill draft from their own recordings: beside the write task it is made for.
     if (drafts && drafts.available()) tools.draft = createBrowserSkillDraftTool(drafts, turn.companyId, { conversationId: turn.conversationId, signal: turn.signal, ...(turn.onAppCard ? { onAppCard: turn.onAppCard } : {}) })
   }

@@ -86,6 +86,8 @@ export interface WriterPress {
  */
 export interface WriterApplication {
   let(q: { frame: WorkFrame; shape: HeldWriteShape; line: string }): Promise<{ id: string; part: string } | { why: WorkWriteWhy }>
+  /** Told of a write already refused because it broke the run's promise; it changes nothing about the refusal. */
+  broke?(q: { frame: WorkFrame; shape: HeldWriteShape }): void
 }
 
 /**
@@ -393,6 +395,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       let verdict = verdictNow()
       if (verdict.kind === 'broken') {
         keep({ line: workBrokenWriteLine(line, frame, verdict, Object.keys(c.fields)), outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'outside-promise' }, 'refused')
+        deps.application?.()?.broke?.({ frame, shape })
         return fail
       }
       if (verdict.kind === 'ask') {

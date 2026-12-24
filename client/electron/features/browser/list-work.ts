@@ -18,7 +18,8 @@ import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../sh
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
 import { LIST_WORDS as W, listEdited, listTableProblem, type ListEdits, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
 import { again, answered, goOn, itemOf, nextRow, pressRest, putBack, rowEnded, sending, startList, stopped, type ListRun } from '../../../shared/browser-list-run'
-import { listDiffers, listExpected, listPart, listSent, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
+import { listDiffers, listExpected, listPart, listSame, listSent, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
+import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
 import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS, WORK_WRITE_WHY_WORDS, pressValueShowable, type WorkEnd, type WorkStopReason } from '../../../shared/browser-frame-writes'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
@@ -46,6 +47,8 @@ export interface KeptList extends ListKept {
   /** The run whose write nobody knows the end of. */
   doubt: { row: number; runId: string } | null
   since: string
+  /** Columns rewritten the way the site writes them, by column: one cell before and after. */
+  respelled?: Readonly<Record<number, { from: string; to: string }>>
 }
 
 export interface BrowserListsDeps {
@@ -262,8 +265,30 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return refused ? { stop: refused } : { id: drafted.ref.id }
   }
 
+  /**
+   * A first row's write refused for its values: the edits that write the table the site's way, when that alone explains
+   * every value that differs (browser-list-spelling.ts). Once a column, so that a row is not tried again and again.
+   */
+  function respell(l: Live, row: number, sent: ListSent): Pick<KeptList, 'respelled'> & { edits: ListEdits } | null {
+    const { run, task, respelled = {} } = l.kept
+    const table = listEdited(run.table, run.edits)
+    const open = [...table.rows.keys()].filter(r => run.states[r]?.state !== 'done')
+    const cells: Record<number, Record<number, string>> = Object.fromEntries(Object.entries(run.edits.cells).map(([r, c]) => [r, { ...c }]))
+    const now: Record<number, { from: string; to: string }> = {}
+    for (const p of Object.values(sent)) {
+      const column = task.columns.findIndex(c => c.label === p.label)
+      const from = table.rows[row][column]
+      if (column < 0 || listSame(p.values, [from])) continue
+      const to = p.values.length === 1 && !(column in respelled) && !(column in now) ? listRespelled(open.map(r => table.rows[r][column]), from, p.values[0]) : null
+      if (!to) return null
+      open.forEach((r, i) => { if (to[i] !== table.rows[r][column]) (cells[r] ??= {})[column] = to[i] })
+      now[column] = { from, to: p.values[0] }
+    }
+    return Object.keys(now).length === 0 ? null : { edits: { ...run.edits, cells }, respelled: { ...respelled, ...now } }
+  }
+
   /** One row, as one run of the Skill. */
-  async function sendRow(l: Live, row: number): Promise<ReturnType<typeof outcomeOf>> {
+  async function sendRow(l: Live, row: number): Promise<ReturnType<typeof outcomeOf> & { respell?: ReturnType<typeof respell> }> {
     const { task } = l.kept
     const values = rowOf(l, row)
     if (!rowOk(values)) return { now: { state: 'not-sent', why: W.badValue }, stop: null }
@@ -275,6 +300,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const got: Pick<RowRun, 'stop' | 'differs' | 'ended'> = { stop: null, differs: null, ended: null }
     // Stopped by the member, or signed out.
     const halted = () => l.kept.run.phase === 'stopped' || going.cut.signal.aborted
+    let respelling: ReturnType<typeof respell> = null
 
     const letGo: WriterApplication['let'] = async ({ frame, shape }) => {
       if (going.let || got.stop || halted()) return { why: 'run-over' }
@@ -317,6 +343,12 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         values: Object.entries(values).map(([label, value]) => ({ label, value })), items: [], signal: going.cut.signal, onCard: () => {},
         row: {
           let: letGo,
+          broke: ({ frame, shape }) => {
+            if (!first || going.let || got.stop || halted()) return
+            respelling = respell(l, row, listSent(frame, shape))
+            // Nothing left: the row starts again with the values the card will show.
+            if (respelling) going.cut.abort()
+          },
           // Something the approved Skill does not name: every row would ask for it.
           ask: async () => { got.stop = { kind: 'each', why: T.outside }; return 'denied' },
           unfit: (run) => {
@@ -331,7 +363,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     } catch (e) {
       ;(deps.log ?? safeLog).warn('[browser] a row of a list ended without its end', { error: logErrorKind(e) })
     }
-    return outcomeOf({ row, let: going.let, halted: halted(), ...got, words })
+    return { ...outcomeOf({ row, let: going.let, halted: halted(), ...got, words }), respell: respelling }
   }
 
   /** A place of the write the first rows do not explain for some row left, or null. */
@@ -357,7 +389,10 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         let run = got.now === null ? putBack(l.kept.run, row) : rowEnded(l.kept.run, row, got.now as Parameters<typeof rowEnded>[2])
         // A row in doubt is asked about first, whatever else stopped it; the member's own stop stays theirs.
         if (got.stop && got.now?.state !== 'unknown' && run.phase !== 'finished' && run.phase !== 'stopped') run = stopped(run, got.stop)
-        set(l, run, got.now?.state === 'unknown' ? {} : { doubt: null })
+        // Written another way only before anything of this row left.
+        const site = got.now === null ? got.respell : null
+        if (site) run = { ...run, edits: site.edits }
+        set(l, run, { ...(got.now?.state === 'unknown' ? {} : { doubt: null }), ...(site ? { respelled: site.respelled } : {}) })
         const open = run.phase === 'rest' ? openPlace(l) : null
         if (open !== null) set(l, stopped(run, { kind: 'each', why: W.openPlace(open) }))
       }
@@ -442,6 +477,7 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return {
       title: task.task, siteLabel: task.site, verb: LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, busy: l.acting, leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
+      ...(l.kept.respelled ? { respelled: Object.entries(l.kept.respelled).map(([c, r]) => ({ column: run.table.columns[Number(c)], ...r })) } : {}),
       ...(row === undefined ? {} : { first: { row, nth: run.firstDone + 1, places } }),
     }
   }

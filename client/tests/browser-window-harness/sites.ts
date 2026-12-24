@@ -290,6 +290,28 @@ const FLOW_EDIT_PAGE = (id: string) => `<!doctype html><meta charset="utf-8"><ti
   })
 </script>`
 
+/** Two pages a list's rows go into (./list.ts), unlike each other: a form the browser submits, whose page takes the commas out of a number; a page that saves by itself, with a day field. */
+const ROWS_GOODS_PAGE = (said: string) => `<!doctype html><meta charset="utf-8"><title>品物</title>
+${said ? `<p>${said}</p><a href="/rows/goods">もう1件</a>` : `<form method="post" action="/rows/goods">
+<input type="hidden" name="_token" value="${Math.random().toString(36).slice(2)}"><input type="hidden" name="kind" value="own">
+<label for="nm">品物の名前</label><input id="nm" name="nm" type="text">
+<label for="plc">置き場所</label><select id="plc" name="plc"><option></option><option>会議室</option><option>事務室</option></select>
+<label for="amt">金額</label><input id="amt" name="amt" type="text">
+<button>登録</button></form>
+<script>document.forms[0].addEventListener('submit', () => { const a = document.getElementById('amt'); a.value = a.value.replace(/,/g, '') })</script>`}`
+const ROWS_SEATS_PAGE = `<!doctype html><meta charset="utf-8"><title>席</title>
+<label for="day">日付</label><input id="day" type="date">
+<label for="who">講師</label><input id="who" type="text">
+<button id="go" type="button">予約</button><p id="said"></p><button id="more" type="button" hidden>続けて予約</button>
+<script>
+  const $ = id => document.getElementById(id)
+  $('go').addEventListener('click', async () => {
+    const r = await fetch('/rows/seats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ day: $('day').value, who: $('who').value, status: 'open' }) })
+    if (r.ok) { $('said').textContent = '予約しました'; $('more').hidden = false }
+  })
+  $('more').addEventListener('click', () => { $('said').textContent = ''; $('more').hidden = true; $('day').value = ''; $('who').value = '' })
+</script>`
+
 const RECORDING_PAGE = `<!doctype html><meta charset="utf-8"><title>orders</title>
 <label for="end">受付終了日</label><input id="end" name="end_date" type="text">
 <label for="pw">パスワード</label><input id="pw" name="login_pw" type="password">
@@ -423,6 +445,8 @@ export interface Sites {
   work: WorkHit[]
   /** The copy-and-register flow's writes as the site received them (path and body). */
   flow: Array<{ path: string; body: string }>
+  /** A list's rows as the site received them (path and body). */
+  rows: Array<{ path: string; body: string }>
   /** Writes that carried a file, as the site received them (path and body). */
   attach: Array<{ path: string; body: string }>
   close(): void
@@ -430,7 +454,7 @@ export interface Sites {
 
 export async function startSites(certDir: string, ports: { site: number; evil: number; udp: number }): Promise<Sites> {
   const tls = { key: fs.readFileSync(path.join(certDir, 'key.pem')), cert: fs.readFileSync(path.join(certDir, 'cert.pem')) }
-  const state: Sites = { hits: [], lstep: { 201: ['300'], 202: [] }, evilConnections: 0, udpPackets: 0, work: [], flow: [], attach: [], close: () => {} }
+  const state: Sites = { hits: [], lstep: { 201: ['300'], 202: [] }, evilConnections: 0, udpPackets: 0, work: [], flow: [], rows: [], attach: [], close: () => {} }
   const record = (req: import('node:http').IncomingMessage, body: string) =>
     state.hits.push({ host: (req.headers.host ?? '').split(':')[0], method: req.method ?? '', path: req.url ?? '/', body })
 
@@ -511,6 +535,14 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
         state.flow.push({ path: url, body })
         res.writeHead(201, { 'content-type': 'application/json' })
         res.end(url === '/flow/copy' ? '{"id":99}' : '{"ok":true}')
+        return
+      }
+      if (host === 'op.test' && (url === '/rows/goods' || url === '/rows/seats')) {
+        const post = req.method === 'POST'
+        if (post) state.rows.push({ path: url, body })
+        const json = post && url === '/rows/seats'
+        res.setHeader('content-type', json ? 'application/json' : 'text/html; charset=utf-8')
+        res.end(json ? '{"ok":true}' : url === '/rows/seats' ? ROWS_SEATS_PAGE : ROWS_GOODS_PAGE(post ? '登録しました' : ''))
         return
       }
       if (host === 'op.test' && url === '/attach') {

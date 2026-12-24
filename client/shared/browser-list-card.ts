@@ -23,6 +23,8 @@ export interface BrowserListView {
   phase: 'first' | 'rest' | 'running' | 'stopped' | 'finished'
   stop?: ListStop
   busy: boolean
+  /** Columns rewritten the way the site writes a number or a day: one cell before and after. */
+  respelled?: Array<{ column: string; from: string; to: string }>
   /** Columns of the file that go nowhere. */
   leftOut: string[]
   /** A first row being entered; `places`: its write as it is held, waiting for the member's press (null: not yet). */

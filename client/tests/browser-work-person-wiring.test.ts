@@ -50,7 +50,7 @@ test('the chat server hands the turn\'s own words and the choice card to the bro
 
 test('the turn\'s browser tools pass the own words and the choice card on to the write task', async () => {
   const seen: Array<Parameters<BrowserWorkPlans['work']>[0]> = []
-  const works: BrowserWorkPlans = { available: () => true, work: async input => { seen.push(input); return { words: 'ok' } } }
+  const works: BrowserWorkPlans = { available: () => true, work: async input => { seen.push(input); return { words: 'ok' } }, list: async () => ({ words: 'ok' }) }
   const ownWords: OwnWords = { kind: 'own-words', texts: ['取引先A'] }
   const askPerson = async () => ({ cancelled: 'cancelled' as const })
   const tools = browserInspectForTurn(

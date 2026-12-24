@@ -27,6 +27,7 @@ import { readBrowserFacts } from '../../shared/browser-facts'
 import { parseBrowserHtml } from '../../electron/features/browser/html'
 import { fakePlansServer, type FakeServerFaults } from '../browser-plans-fake'
 import { startSites, type Sites } from './sites'
+import { LIST_SUBJECTS, listScenario } from './list'
 import { createBrowserRecorder } from '../../shared/browser-recorder'
 import { BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD } from '../../shared/browser-browse-script'
 import { browserRecordingProblem } from '../../../shared/core/browser-recording'
@@ -229,6 +230,7 @@ async function run() {
     flows[toolset] = await workFlowScenario(win, sites, toolset)
   }
   result.workFlows = flows
+  result.lists = { goods: await listScenario(win, sites, dir, LIST_SUBJECTS.goods), seats: await listScenario(win, sites, dir, LIST_SUBJECTS.seats) }
   result.verify = await verifyScenarios(win)
   result.confirms = await confirmScenarios(win, sites)
 
