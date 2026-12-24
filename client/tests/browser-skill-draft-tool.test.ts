@@ -202,7 +202,7 @@ test('a job across sites: shown one after another with no 「続けますか」,
   }
   // Without a receipt the number never leaves the first site (run-through 12/25: the member was asked to type it): the
   // shape comes from an example the member gives, and a site that answers with no number is read instead.
-  for (const words of ['次のサイトで使う番号の例を1つ', 'ほかに足せるのは receipt だけ', 'receipt: { label: 受付番号, number: "R-{n}" }', '推測で決めない', 'ユーザーにも書いてもらわない', 'browser_browse の items に番号の見出しを入れて']) {
+  for (const words of ['次のサイトで使う番号の例を1つ', 'ほかに足せるのは receipt だけ', 'receipt: { label: 受付番号, number: "R-{n}" }', '推測で決めない', '要る receipt を足し終えてから', 'ユーザーにも書いてもらわない', 'browser_browse の items に番号の見出しを入れて']) {
     assert.ok(d.includes(words), words)
   }
   // The words the app sends when an example arrives lead the same way.
