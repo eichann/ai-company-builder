@@ -78,12 +78,17 @@ const ENTITIES: Record<string, string> = { '&nbsp;': ' ', '&lt;': '<', '&gt;': '
 
 /**
  * The words a member reads of a change: in an HTML file its marks (`<td>`…) are left out, but only while they are the same
- * before and after and the words left still differ. Anything else is shown as it is, so nothing that changes goes unseen.
+ * before and after, no word went from one side of a mark to the other (a struck-out price that is now the other one), and the
+ * words left still differ. Anything else is shown as it is, so nothing that changes goes unseen.
  */
 export function shownChange(fileName: string, c: ParagraphChange): ParagraphChange {
   if (!/\.html?$/i.test(fileName)) return c
   const marks = (t: string) => JSON.stringify(t.match(HTML_MARKS) ?? [])
   if (marks(c.before) !== marks(c.after)) return c
+  // The same marks, so the pieces between them pair up: words in common across the whole that are not in common piece by piece moved.
+  const [from, to] = [c.before.split(HTML_MARKS), c.after.split(HTML_MARKS)]
+  const kept = (x: ParagraphChange) => markedChange(x).before.reduce((n, p) => n + (p.changed ? 0 : p.text.replace(/\s/g, '').length), 0)
+  if (kept({ before: from.join('\n'), after: to.join('\n') }) !== from.reduce((n, before, i) => n + kept({ before, after: to[i] }), 0)) return c
   const words = (t: string) => t.replace(HTML_MARKS, ' ').replace(/&(?:nbsp|lt|gt|quot|amp);/g, e => ENTITIES[e])
     .split('\n').map(l => l.replace(/[ \t]+/g, ' ').trim()).filter(l => l !== '').join('\n')
   const shown = { before: words(c.before), after: words(c.after) }

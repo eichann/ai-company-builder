@@ -244,6 +244,8 @@ test('an HTML document\'s marks are left out only while they are the same and th
   assert.deepEqual(shownChange('提案書.html', link), link, 'a changed link is shown as it is')
   const moved = { before: '<b>80</b>万円', after: '<b>80 </b>万円' }
   assert.deepEqual(shownChange('提案書.html', moved), moved, 'a change the words alone do not show is shown as it is')
+  const struck = { before: '価格 <s>120万円</s> 100万円 です', after: '価格 120万円 <s>90万円</s> です' }
+  assert.deepEqual(shownChange('提案書.html', struck), struck, 'a mark now on other words is shown as it is')
   const note = { before: '<b>a</b>', after: '<b>b</b>' }
   assert.deepEqual(shownChange('提案書.md', note), note)
 })
