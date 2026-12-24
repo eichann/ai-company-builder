@@ -498,16 +498,19 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
     // The まとまり has no contact to offer: read, with none (or not tied to an outside record at all) — not unreadable.
     let noContacts = false
-    if (ctx.bundleId && wants(CONTACTS_SOURCE)) {
+    // Read for the calendar's too (a send checking only those): whether it has none decides what else is offered.
+    if (ctx.bundleId && (wants(CONTACTS_SOURCE) || wants('calendar'))) {
       let r: Awaited<ReturnType<OutboundMailDeps['bundleContacts']>>
       try { r = await deps.bundleContacts(member, ctx.bundleId) } catch (err) { logError('outbound-mail', 'contacts could not be read', err); r = { ok: false, reason: 'error' } }
       if (!r.ok) {
-        unreadable.push(CONTACTS_SOURCE)
+        if (wants(CONTACTS_SOURCE)) unreadable.push(CONTACTS_SOURCE)
         noContacts = r.reason === NOT_LINKED
       } else {
-        rights.push({ source: CONTACTS_SOURCE, still: r.still })
-        for (const c of r.contacts) add(CONTACTS_SOURCE, c.email, c.name)
-        noContacts = !out.some(x => x.source === CONTACTS_SOURCE)
+        noContacts = !r.contacts.some(c => normalizeEmail(c.email))
+        if (wants(CONTACTS_SOURCE)) {
+          rights.push({ source: CONTACTS_SOURCE, still: r.still })
+          for (const c of r.contacts) add(CONTACTS_SOURCE, c.email, c.name)
+        }
       }
     }
     // A reply: everyone on the thread in the member's own mailbox, read now (the member left out).
@@ -1833,7 +1836,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
           return kept.ok ? ok({ ...kept.value, reused: true as const, note: RUN_DRAFT_KEPT_NOTE }) : kept
         }
         const given: Record<string, unknown> = { expectedVersion: version }
-        for (const k of ['toRefs', 'ccRefs', 'subject', 'body', 'expectsReply', 'basis', 'documentsRead'] as const) if (body[k] !== undefined) given[k] = body[k]
+        for (const k of ['toRefs', 'ccRefs', 'subject', 'body', 'expectsReply', 'schedule', 'basis', 'documentsRead'] as const) if (body[k] !== undefined) given[k] = body[k]
         const revised = await service.update(asked, actor, redraft, given)
         return revised.ok ? ok({ ...revised.value, reused: true as const, note: RUN_DRAFT_REVISED_NOTE }) : revised
       }

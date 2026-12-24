@@ -3223,6 +3223,9 @@ describe('the one mail of a run drafted again, and the addresses a まとまり 
     const proposal = await service.create(sato, human, { bundleId, toRefs: [ref(r, ATTENDEE.email)], subject: 'ご提案書のご送付', body: '提案書をお送りします。' })
     expect(proposal.ok, JSON.stringify(proposal)).toBe(true)
     expect([proposal.value.draft.meetingId, proposal.value.alreadySent]).toEqual([null, undefined])
+    // And it goes: the send reads the contacts again to offer them (its own check of whom it may send to).
+    expect((await service.send(sato, proposal.value.draft.id, { hash: proposal.value.draft.hash })).value?.outcome).toBe('sent')
+    expect(sentMails.at(-1)).toContain(ATTENDEE.email)
     // A second thank-you of the meeting is still told the first went.
     const again = await service.create(sato, human, { meetingId: ownMeeting, toRefs: [ref(offered, ATTENDEE.email, 'calendar')], subject: 'もう一度のお礼', body: '本日はありがとうございました。' })
     expect(again.value.alreadySent).toBeDefined()
