@@ -22,9 +22,11 @@
  *   (`slackEscape`): nothing in it can become Slack's markup (`<!channel>`,
  *   `<!subteam^…>`, `<@U…>`, `<url|label>`); the mentions are the only
  *   markup of a reply, and ACB's own.
+ * - a first message to one colleague (`reply` of approved content that names a person, no thread): the same permission,
+ *   the same one post, never retried; the person is found by their company address (`findPerson`).
  */
 import { openChatReplyToSend } from './approved-content'
-import type { ChatMessage, ChatReader, ChatReplierAccount, ChatSender, ChatSendResult, ChatThreadRef } from '../ports/chat'
+import type { ChatMessage, ChatPersonAnswer, ChatReader, ChatReplierAccount, ChatSender, ChatSendResult, ChatThreadRef } from '../ports/chat'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { SlackDataSource } from '../ports/slack'
 import type { SlackClient, SlackFeature, SlackResult } from './slack-client'
@@ -361,27 +363,58 @@ export function createSlackChat(deps: SlackChatDeps): ChatReader & ChatSender {
       return { ok: true, value: { ref, messages, more: raw.length > kept.length || (isObj(r.json) && r.json.has_more === true) } }
     },
 
+    /**
+     * `users.lookupByEmail` with the member's own token (`users:read.email` comes with every Slack permission): a person
+     * of the company's own workspace, not deleted, not a bot. The answer must be about the address asked, where Slack says it.
+     */
+    async findPerson(companyId, userId, email): Promise<ChatPersonAnswer> {
+      const allowed = featureState(companyId, userId, 'reply')
+      if (!allowed.ok) return { ok: false, reason: allowed.reason }
+      const r = await deps.slack.userCall(companyId, userId, {
+        method: 'users.lookupByEmail', params: { email }, write: false, operation: 'users.lookupByEmail', scope: 'users:read.email',
+      })
+      if (!r.ok) {
+        if (r.kind === 'refused' && r.slackError === 'users_not_found') return { ok: false, reason: 'not-found' }
+        return { ok: false, reason: readReason(r) === 'not-connected' ? 'consent-needed' : 'unavailable' }
+      }
+      const user = isObj(r.json.user) ? r.json.user : {}
+      const teamId = deps.slackData.forCompany(companyId).app()?.teamId ?? null
+      const profile = isObj(user.profile) ? user.profile : {}
+      const other = typeof profile.email === 'string' && profile.email.trim().toLowerCase() !== email.trim().toLowerCase()
+      if (typeof user.id !== 'string' || !USER_RE.test(user.id) || user.deleted === true || user.is_bot === true || user.team_id !== teamId || other) return { ok: false, reason: 'not-found' }
+      return { ok: true, person: user.id }
+    },
+
     async replierAccount(companyId, userId): Promise<ChatReplierAccount> {
       return featureState(companyId, userId, 'reply')
     },
 
     async reply(companyId, userId, approved, options): Promise<ChatSendResult> {
-      const { ref, text } = openChatReplyToSend(approved, companyId)
-      if (!isSlackThreadRef(ref)) return { ok: false, kind: 'not-sent', reason: 'bad-thread' }
+      const opened = openChatReplyToSend(approved, companyId)
+      const { text } = opened
+      if (opened.ref === undefined ? !USER_RE.test(opened.person) : !isSlackThreadRef(opened.ref)) return { ok: false, kind: 'not-sent', reason: 'bad-thread' }
       const allowed = featureState(companyId, userId, 'reply')
       if (!allowed.ok) return { ok: false, kind: 'not-sent', reason: allowed.reason === 'turned-off' ? 'feature-off' : 'no-grant' }
       if (text.trim() === '' || text.length > SLACK_REPLY_MAX) return { ok: false, kind: 'not-sent', reason: 'bad-text' }
       // Escaped as approved, with ACB's own mentions. The escape alone is at most 5× longer (≤ 20,000);
       // a mention can be longer than its `@name`; with Slack's real id lengths it stays well under
       // Slack's 40,000, and a text over it is not sent (never cut by Slack).
-      const posted = await postedText(companyId, userId, ref, text)
+      // A first message has no thread whose people `@name` could mean: it stays text.
+      const posted = opened.ref === undefined ? slackEscape(text) : await postedText(companyId, userId, opened.ref, text)
       if (posted.length > SLACK_POST_MAX) return { ok: false, kind: 'not-sent', reason: 'bad-text' }
       const r = await deps.slack.userCall(companyId, userId, {
-        method: 'chat.postMessage', params: { channel: ref.channelId, thread_ts: ref.threadTs, text: posted },
-        write: true, operation: 'chat.postMessage.reply', scope: SLACK_FEATURE_SCOPES.reply[0],
+        method: 'chat.postMessage',
+        // A person's id as `channel` opens the one-to-one conversation (https://docs.slack.dev/reference/methods/chat.postMessage;
+        // `chat:write` alone by that page — with a member's own token not tried on the real Slack yet, 12/24).
+        params: opened.ref === undefined ? { channel: opened.person, text: posted } : { channel: opened.ref.channelId, thread_ts: opened.ref.threadTs, text: posted },
+        write: true, operation: opened.ref === undefined ? 'chat.postMessage.start' : 'chat.postMessage.reply', scope: SLACK_FEATURE_SCOPES.reply[0],
         ...(options?.beforeSend ? { beforeSend: options.beforeSend } : {}),
       })
-      if (r.ok) return { ok: true, ts: typeof r.json.ts === 'string' && SLACK_TS_RE.test(r.json.ts) ? r.json.ts : null }
+      if (r.ok) {
+        const ts = typeof r.json.ts === 'string' && SLACK_TS_RE.test(r.json.ts) ? r.json.ts : null
+        if (opened.ref !== undefined) return { ok: true, ts }
+        return { ok: true, ts, channelId: typeof r.json.channel === 'string' && /^D/.test(r.json.channel) && SLACK_CHANNEL_RE.test(r.json.channel) ? r.json.channel : null }
+      }
       return { ok: false, kind: r.kind, reason: r.reason, ...(r.status !== undefined ? { status: r.status } : {}) }
     },
   }

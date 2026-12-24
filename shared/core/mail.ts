@@ -293,6 +293,29 @@ export function chatReplyCanonical(c: ChatReplyContent): string {
   return canonicalJson({ v: 1, kind: 'chat_reply', from: c.from, thread: { channel: c.channelId, ts: c.threadTs }, body: canonicalMailText(c.body), ...scheduleOf(c.schedule) })
 }
 
+/** The first message to one colleague, as the member (no thread yet): the person at the chat service is fixed with the draft. */
+export interface ChatStartContent {
+  from: string
+  /** `person`: their id at the chat service, found by their company address; `email` / `name`: whom the member is shown. */
+  to: { person: string; email: string; name: string | null }
+  body: string
+}
+
+/** Its text's rules are a reply's (`chatReplyProblems`). */
+export function chatStartCanonical(c: ChatStartContent): string {
+  return canonicalJson({ v: 1, kind: 'chat_start', from: c.from, to: { person: c.to.person, email: c.to.email, name: c.to.name }, body: canonicalMailText(c.body) })
+}
+
+/** Whom a kept content starts a chat with, or null (a mail, a reply, or not readable). */
+export function chatStartTo(canonical: string | null): ChatStartContent['to'] | null {
+  if (canonical === null) return null
+  try {
+    const c = JSON.parse(canonical) as { kind?: unknown; to?: { person?: unknown; email?: unknown; name?: unknown } }
+    if (c?.kind !== 'chat_start' || typeof c.to?.person !== 'string' || typeof c.to.email !== 'string') return null
+    return { person: c.to.person, email: c.to.email, name: typeof c.to.name === 'string' ? c.to.name : null }
+  } catch { return null }
+}
+
 /**
  * The links in a body, in its order (named on the card before it is sent). A link ends where Japanese text or its
  * punctuation follows it (「https://example.com/docをご覧ください。」); one whose host itself is Japanese ends at 。 or 、.

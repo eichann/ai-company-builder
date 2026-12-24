@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import type { FixedPayloadRepository, FixedPayloadRow } from '../../src/ports/fixed-payloads'
 import { approveShown, chatReplyToSend, mailToSend, type ChatReplyToSend, type MailToSend } from '../../src/services/approved-content'
 import { createFixedPayloads } from '../../src/services/fixed-payloads'
+import { chatStartCanonical } from '../../shared/core/mail'
 
 /** The real fixed-content service over an in-memory repository (the gate reads versions only through `createFixedPayloads`). */
 export function memoryFixedPayloads() {
@@ -58,4 +59,11 @@ export function approvedMail(how: { threadId?: string; upload?: boolean } = {}, 
   const r = mailToSend(approvedOf(companyId, JSON.stringify(content)), { date: new Date(0), messageId: () => '<acb.1@example.com>', fileBytes: () => PDF })
   if (!r.ok) throw new Error('approved helper')
   return r.mail
+}
+
+/** A first message to one person at the chat service as the gate builds it from approved content. */
+export function approvedStart(person: string, text: string, companyId = 'c1'): ChatReplyToSend {
+  const r = chatReplyToSend(approvedOf(companyId, chatStartCanonical({ from: 'a@example.com', to: { person, email: 'b@example.com', name: null }, body: text })))
+  if (!r.ok) throw new Error('approved helper')
+  return r.reply
 }

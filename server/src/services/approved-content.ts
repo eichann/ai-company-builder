@@ -17,7 +17,7 @@
  * The three types may be made only in this file (`shared/guardrails/gates.mjs`): a cast into one elsewhere is an ESLint
  * error. A copy (`{ ...approved }`) or a forged value opens nothing — the content is kept here, not on the value.
  */
-import { looksLikePdf, type MailAttachment, type MailReplyHeaders } from '../../shared/core/mail'
+import { chatStartTo, looksLikePdf, type MailAttachment, type MailReplyHeaders } from '../../shared/core/mail'
 import type { ApprovedContent, ChatReplyToSend, MailToSend } from '../ports/approved-content'
 import type { ChatThreadRef } from '../ports/chat'
 import type { FixedPayloadOwnerKind } from '../ports/fixed-payloads'
@@ -30,7 +30,7 @@ export type { ApprovedContent, ChatReplyToSend, MailToSend }
 /** The approved text of each proof made here (and the company it was made for). */
 const approvedTexts = new WeakMap<ApprovedContent, string>()
 type OpenedMail = Readonly<{ companyId: string; raw: string; threadId: string | null; upload: boolean }>
-type OpenedReply = Readonly<{ companyId: string; ref: Readonly<ChatThreadRef>; text: string }>
+type OpenedReply = Readonly<{ companyId: string; text: string } & ({ ref: Readonly<ChatThreadRef>; person?: undefined } | { person: string; ref?: undefined })>
 const mails = new WeakMap<MailToSend, OpenedMail>()
 const chatReplies = new WeakMap<ChatReplyToSend, OpenedReply>()
 
@@ -142,10 +142,21 @@ export function openMailToSend(mail: MailToSend, companyId: string): OpenedMail 
 /** A chat reply's approved content (outbound-mail's `chatReplyCanonical`). */
 export interface ApprovedChatReply { from: string; thread: { channel: string; ts: string }; body: string }
 
-/** The reply for approved chat content: its thread and text exactly as approved. */
-export function chatReplyToSend(approved: ApprovedContent): { ok: true; reply: ChatReplyToSend; content: ApprovedChatReply } | { ok: false; reason: 'not-a-reply' } {
+/** A first message's approved content (`chatStartCanonical`): one person instead of a thread. */
+export interface ApprovedChatStart { from: string; to: { person: string; email: string; name: string | null }; body: string }
+
+/** The message for approved chat content: its thread (a reply) or its one person (a first message), and its text, exactly as approved. */
+export function chatReplyToSend(approved: ApprovedContent): { ok: true; reply: ChatReplyToSend; content: ApprovedChatReply; start?: undefined } | { ok: true; reply: ChatReplyToSend; content: ApprovedChatStart; start: ApprovedChatStart['to'] } | { ok: false; reason: 'not-a-reply' } {
   if (approved.ownerKind !== 'outbound_message') return { ok: false, reason: 'not-a-reply' }
   const text = approvedText(approved, approved.companyId)
+  const start = chatStartTo(text)
+  if (start) {
+    const content = JSON.parse(text) as ApprovedChatStart
+    if (typeof content.from !== 'string' || typeof content.body !== 'string') return { ok: false, reason: 'not-a-reply' }
+    const first = Object.freeze({ version: approved.version }) as ChatReplyToSend
+    chatReplies.set(first, Object.freeze({ companyId: approved.companyId, person: start.person, text: content.body }))
+    return { ok: true, reply: first, content, start }
+  }
   let content: ApprovedChatReply
   try { content = JSON.parse(text) as ApprovedChatReply } catch { return { ok: false, reason: 'not-a-reply' } }
   if (typeof content?.from !== 'string' || typeof content.body !== 'string' || typeof content.thread?.channel !== 'string' || typeof content.thread.ts !== 'string') {
@@ -156,7 +167,7 @@ export function chatReplyToSend(approved: ApprovedContent): { ok: true; reply: C
   return { ok: true, reply, content }
 }
 
-/** For the chat adapter: the thread and the text — only for a value made here, into its own company; frozen. */
+/** For the chat adapter: the thread (or the first message's person) and the text — only for a value made here, into its own company; frozen. */
 export function openChatReplyToSend(reply: ChatReplyToSend, companyId: string): OpenedReply {
   const opened = chatReplies.get(reply)
   if (!opened || opened.companyId !== companyId) throw new Error('approved-content: not a reply made from approved content of this company')

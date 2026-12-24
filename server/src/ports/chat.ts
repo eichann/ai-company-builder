@@ -56,9 +56,12 @@ export interface ChatReader {
   thread(companyId: string, userId: string, ref: ChatThreadRef): Promise<ChatRead<ChatThread>>
 }
 
-/** A reply's outcome (never retried: `unknown` may have been posted). `ts`: the posted message's id. */
+/**
+ * A reply's outcome (never retried: `unknown` may have been posted). `ts`: the posted message's id; `channelId`: for a
+ * first message, the one-to-one conversation it went into (null: the service did not name one).
+ */
 export type ChatSendResult =
-  | { ok: true; ts: string | null }
+  | { ok: true; ts: string | null; channelId?: string | null }
   | { ok: false; kind: SendFailureKind; reason: string; status?: number }
 
 /** Whether the member can reply now, and as which account (the address their grant is for). */
@@ -66,9 +69,16 @@ export type ChatReplierAccount =
   | { ok: true; account: string }
   | { ok: false; reason: 'consent-needed' | 'turned-off' | 'unavailable' }
 
+/** A colleague at the chat service, by their company address; `not-found`: no active person of the company's workspace has it. */
+export type ChatPersonAnswer =
+  | { ok: true; person: string }
+  | { ok: false; reason: 'not-found' | 'consent-needed' | 'turned-off' | 'unavailable' }
+
 export interface ChatSender {
+  /** Who has this address, asked with the member's own permission. The caller passes a company member's address only. */
+  findPerson(companyId: string, userId: string, email: string): Promise<ChatPersonAnswer>
   replierAccount(companyId: string, userId: string): Promise<ChatReplierAccount>
-  /** Posts a reply built from approved content only (`approved-content.ts` `chatReplyToSend`: its thread and text) as the member, once; never retried. */
+  /** Posts a reply built from approved content only (`approved-content.ts` `chatReplyToSend`: its thread and text, or a first message's one person and text) as the member, once; never retried. */
   /** `beforeSend` (required): asked right before it leaves; false → nothing is posted (`not-sent`, `call-not-allowed`). */
   reply(companyId: string, userId: string, reply: ChatReplyToSend, options: { beforeSend: () => boolean }): Promise<ChatSendResult>
 }

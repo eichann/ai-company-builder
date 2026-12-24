@@ -11,7 +11,7 @@
  *
  *   slack.com  GET  /oauth/v2/authorize        (sign-in: redirects back with a code; `as=<U…>` picks the account)
  *              POST /api/oauth.v2.access       code → the member's user token (`authed_user`)
- *              POST /api/auth.test, /api/users.info, /api/auth.revoke
+ *              POST /api/auth.test, /api/users.info, /api/users.lookupByEmail, /api/auth.revoke
  *              POST /api/conversations.open, /api/chat.postMessage, /api/conversations.replies (a root's or a reply's ts),
  *                   /api/conversations.history (a channel's messages, newest first, from `oldest`)
  *              POST /api/search.messages (`search:read`; only `from:<@U…> after:YYYY-MM-DD` is understood: that user's
@@ -184,6 +184,17 @@ export function createFakeSlack(seed: FakeSlackSeed = defaultSlackSeed()) {
     return c.json({ ok: true, user: { id: u.id, team_id: u.teamId, is_bot: u.isBot === true, ...(u.handle ? { name: u.handle } : {}), profile } })
   })
 
+  app.post('/api/users.lookupByEmail', async c => {
+    const who = caller(c)
+    if ('error' in who) return fail(c, who.error)
+    if (who.kind === 'user' && !who.t.scopes.includes('users:read.email')) return fail(c, 'missing_scope')
+    const f = await form(c)
+    const team = who.kind === 'bot' ? who.app.teamId : who.t.teamId
+    const u = seed.users.find(x => x.teamId === team && x.email === (f.email ?? '').toLowerCase())
+    if (!u) return fail(c, 'users_not_found')
+    return c.json({ ok: true, user: { id: u.id, team_id: u.teamId, deleted: false, is_bot: u.isBot === true, profile: { email: u.email, ...(u.name ? { display_name: u.name } : {}) } } })
+  })
+
   app.post('/api/auth.revoke', c => {
     const who = caller(c)
     if ('error' in who) return fail(c, who.error)
@@ -222,7 +233,8 @@ export function createFakeSlack(seed: FakeSlackSeed = defaultSlackSeed()) {
       socket?.destroy()
       return c.body(null, 204)
     }
-    return c.json({ ok: true, channel: f.channel, ts })
+    // A person's id opens (or finds) the one-to-one conversation and answers its id (as Slack's page describes it).
+    return c.json({ ok: true, channel: /^U/.test(f.channel) ? `D${f.channel.slice(1)}` : f.channel, ts })
   })
 
   app.post('/api/conversations.replies', async c => {
