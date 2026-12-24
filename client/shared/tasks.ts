@@ -13,6 +13,7 @@ import type { CompanyFeatures } from '../../shared/core/features'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import type { BundleKindsResult, RecordSummary } from '../../shared/types/records'
 import type { MeetingBundleQuestion } from '../../shared/types/minutes'
+import type { PreparedSetView, PressAnswer } from '../../shared/types/prepared-press'
 import { incomingClose } from './record-details'
 import { stateLabel } from './record-views'
 import { thingName } from './thing-words'
@@ -662,3 +663,17 @@ export function archivedTasks(records: RecordSummary[]): ArchivedTask[] {
     id: r.id, title: r.title || '（名前なし）', archivedAt: r.updatedAt, personal: r.personal === true,
   }))
 }
+
+/**
+ * 「確かめて送る」 (server/src/services/prepared-press.ts): the set the member's own latest run on a task prepared, as the
+ * server holds it now; null when no run there prepares one.
+ */
+export type PreparedSetResult = { success: true; prepared: PreparedSetView | null } | { success: false; offline: boolean; error: string }
+/** The press: the set's hash and each slot's, exactly as drawn (an empty optional slot's is null). */
+export interface PreparedPressInput {
+  hash: string
+  slots: Array<{ slot: string; hash: string | null }>
+  /** The files the card showed with its mail (their sha256): the server sends a mail with files only when it gets them. */
+  attachmentsShown?: string[]
+}
+export type PreparedPressResult = { success: true; press: PressAnswer } | { success: false; offline: boolean; code: string | null; error: string }

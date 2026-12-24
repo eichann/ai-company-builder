@@ -35,7 +35,7 @@ import type { RecordSwitch, RecordSwitchValue } from '../shared/record-switches'
 import type { ViewersQuery } from '../shared/viewers'
 import type { InviteSet, LinkBundleOptions } from '../shared/minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
-import type { ArchiveCursor, BundleCreateInput, RecordLinkInput, TaskActInput, TaskCreateInput, TaskDriveLinkOptions, TaskListOptions, TypedFileTarget } from '../shared/tasks'
+import type { ArchiveCursor, BundleCreateInput, PreparedPressInput, RecordLinkInput, TaskActInput, TaskCreateInput, TaskDriveLinkOptions, TaskListOptions, TypedFileTarget } from '../shared/tasks'
 import type { DroppedThing } from '../shared/link-drop'
 import type { AutoSyncMode, AutoSyncRendererState } from '../shared/auto-sync'
 import type { ChatWindowOpenRequest, ChatWindowStatus } from '../shared/chat-windows'
@@ -302,6 +302,8 @@ const api: ElectronAPI = {
   makeBundlePrivatePlan: (companyId: string, recordId: string) => invoke('tasks:makeBundlePrivatePlan', companyId, recordId),
   suggestTaskTags: (companyId: string, title: string, tagsInUse: string[]) => invoke('tasks:suggestTags', companyId, title, tagsInUse),
   retryTaskRun: (companyId: string, runId: string) => invoke('tasks:retryRun', companyId, runId),
+  getPreparedSet: (companyId: string, recordId: string) => invoke('tasks:preparedSet', companyId, recordId),
+  pressPreparedSet: (companyId: string, runId: string, input: PreparedPressInput) => invoke('tasks:pressPreparedSet', companyId, runId, input),
   reconcileTaskRun: (companyId: string, runId: string, key: string, done: boolean, seen?: string) => invoke('tasks:reconcile', companyId, runId, key, done, seen),
   createBundle: (companyId: string, input: BundleCreateInput) => invoke('tasks:createBundle', companyId, input),
   linkRecordToRecord: (companyId: string, recordId: string, input: RecordLinkInput) => invoke('tasks:linkRecord', companyId, recordId, input),

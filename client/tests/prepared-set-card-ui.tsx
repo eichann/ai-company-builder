@@ -1,0 +1,90 @@
+/* eslint-disable react-refresh/only-export-components -- standalone preview page entry, never hot-reloaded as a module */
+// Preview page for 「確かめて送る」 (src/features/chat/components/PreparedSetCard.tsx): what an AI run prepared while nobody
+// was there — a change to a deal in HubSpot and a thank-you mail — and the one press. The fake main answers as the server
+// does and writes what each press carried into `#pressed` (one JSON line per press), so the spec checks what was sent.
+// `?case=…`:
+//   (none)     the press sends both: each slot reads back 送りました
+//   drift      the mail's own hash is not the one the set holds (it changed after the set was read): never pressable
+//   changed    the server answers `changed` to the first press: read again, not pressed again by itself
+//   lost       the press's answer never arrives: 届いたか分かりません, read again; the second read says what went
+//   waiting    the change waits for someone else's OK; the mail went
+//   many       the change has many fields: all of them shown, none folded
+// `?theme=dark` for dark mode. Fictional data only.
+import { createRoot } from 'react-dom/client'
+import '../src/i18n'
+import '../src/index.css'
+import { PreparedSetCard } from '../src/features/chat/components/PreparedSetCard'
+import { useAppStore } from '../src/stores/appStore'
+import type { ApprovalView } from '../../shared/types/approvals'
+import type { OutboundMailView } from '../../shared/types/outbound-mail'
+import type { PreparedSetView } from '../../shared/types/prepared-press'
+import type { PreparedPressInput, PreparedPressResult } from '../shared/tasks'
+import { installElectronAPI } from './ui/fixtures/electron-api'
+
+const params = new URLSearchParams(location.search)
+if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
+const CASE = params.get('case') ?? ''
+useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュー株式会社', rootPath: '/preview', departments: [], createdAt: new Date() } })
+
+const H = (c: string) => `sha256:${c.repeat(64)}`
+const SET_HASH = H('5')
+const many = CASE === 'many'
+const approval: ApprovalView = {
+  id: 'approval-preview0101', state: 'pending', recordVersion: 1, pluginId: 'sample-crm', operation: 'update_deal',
+  operationLabel: '案件の欄を書き換える', systemLabel: 'サンプルCRM', recordId: 'deal-preview01', recordTitle: '研修導入（架空商事）',
+  changes: [
+    { field: 'amount', label: '金額', before: 1200000, after: 1500000, beforeShown: '1,200,000', afterShown: '1,500,000', changePercent: 25, ...(many ? { mark: 'money' } : {}) },
+    ...(many ? ['担当', '次の打ち合わせ', 'メモ', '確度', '導入時期', '人数'].map((label, i) => ({ field: `f${i}`, label, before: 'まえ', after: 'あと', beforeShown: 'まえ', afterShown: `あと${i}` })) : []),
+  ],
+  // `many`: the money first and the rest folded, as the approval card draws it.
+  ...(many ? { glance: { reasons: [], rulesChanged: false, steady: [] } } : {}),
+  create: null, similar: null, basis: null, precedents: { total: 0, items: [] }, materials: [], proposedReason: '商談で金額が決まったため',
+  requestedBy: 'u-sato', requestedByAi: true, approver: 'u-sato', approverRule: 'requester', approverRuleLabel: '頼んだ人',
+  hash: H('a'), version: 1, createdAt: '2026-12-24T01:00:00.000Z', viewerMayApprove: true, viewerIsRequester: true, outcome: null,
+} as unknown as ApprovalView
+const draft: OutboundMailView = {
+  id: 'outbound_message-0123456789abcdef', state: 'draft', version: 1, hash: H('b'), channel: 'email', interactionId: null, from: 'sato@div.example', byMe: true,
+  to: [{ ref: `r${'1'.repeat(24)}`, email: 'yamada@kakuu.example', name: '山田 太郎', source: 'calendar', firstTime: false }], cc: [],
+  subject: '本日はありがとうございました', body: '山田様\n\n本日はありがとうございました。\nお見積りは 1,500,000 円で進めます。\n',
+  bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null,
+  lastChangedBy: 'ai', updatedAt: '2026-12-24T01:00:00Z', awaitReply: null,
+} as unknown as OutboundMailView
+
+type Slot = PreparedSetView['slots'][number]
+let states: { amount: Slot['state']; thanks: Slot['state'] } = { amount: 'ready', thanks: 'ready' }
+let presses = 0
+const set = (): PreparedSetView => ({
+  runId: 'run-preview01', readiness: 'ready', hash: SET_HASH, pressing: null,
+  slots: [
+    { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount },
+    { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
+  ],
+})
+const log = (input: PreparedPressInput) => {
+  const el = document.getElementById('pressed')!
+  el.textContent = `${el.textContent ?? ''}${JSON.stringify(input)}\n`
+}
+
+installElectronAPI({
+  getPreparedSet: async () => ({ success: true, prepared: set() }),
+  getApproval: async () => ({ success: true, approval, names: {} }),
+  getOutboundMail: async () => ({ success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : draft }),
+  pressPreparedSet: async (_c: string, _r: string, input: PreparedPressInput): Promise<PreparedPressResult> => {
+    log(input)
+    presses++
+    if (CASE === 'changed' && presses === 1) return { success: true, press: { outcome: 'changed', slots: [] } }
+    if (CASE === 'lost') { states = { amount: 'sent', thanks: 'unknown' }; return { success: false, offline: true, code: null, error: 'つながりませんでした' } }
+    states = CASE === 'waiting' ? { amount: 'waiting', thanks: 'sent' } : { amount: 'sent', thanks: 'sent' }
+    return { success: true, press: { outcome: CASE === 'waiting' ? 'waiting' : 'done', slots: [
+      { slot: 'amount', kind: 'operation', id: approval.id, state: states.amount, code: null },
+      { slot: 'thanks', kind: 'mail', id: draft.id, state: states.thanks, code: null },
+    ] } }
+  },
+})
+
+createRoot(document.getElementById('root')!).render(
+  <div className="mx-auto max-w-2xl bg-bg pb-5 text-text">
+    <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
+    <pre id="pressed" aria-label="押した中身" className="hidden" />
+  </div>,
+)

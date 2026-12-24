@@ -376,6 +376,8 @@ contract.invoke tasks:linkRecord
 contract.invoke tasks:list
 contract.invoke tasks:makeBundlePrivate
 contract.invoke tasks:makeBundlePrivatePlan
+contract.invoke tasks:preparedSet
+contract.invoke tasks:pressPreparedSet
 contract.invoke tasks:proposals
 contract.invoke tasks:reconcile
 contract.invoke tasks:retryRun
@@ -691,6 +693,7 @@ contract.type ElectronAPI.getOutboundMail = getOutboundMail: Invoke<'outboundMai
 contract.type ElectronAPI.getOutboundMailRecipients = getOutboundMailRecipients: Invoke<'outboundMail:recipients'>
 contract.type ElectronAPI.getPermissionMode = getPermissionMode: Invoke<'config:getPermissionMode'>
 contract.type ElectronAPI.getPluginScreens = getPluginScreens: Invoke<'plugins:screens'>
+contract.type ElectronAPI.getPreparedSet = getPreparedSet: Invoke<'tasks:preparedSet'>
 contract.type ElectronAPI.getPreviousChatVersions = getPreviousChatVersions: Invoke<'chatHistory:previousVersions'>
 contract.type ElectronAPI.getPrivateFolderCreateContext = getPrivateFolderCreateContext: Invoke<'privateFolders:createContext'>
 contract.type ElectronAPI.getPrivateFolderMembers = getPrivateFolderMembers: Invoke<'privateFolders:members'>
@@ -828,6 +831,7 @@ contract.type ElectronAPI.playDocViewDriveVideo = playDocViewDriveVideo: Invoke<
 contract.type ElectronAPI.playDocViewLinkedVideo = playDocViewLinkedVideo: Invoke<'docView:playLinkedVideo'>
 contract.type ElectronAPI.pressBrowserWrite = pressBrowserWrite: Invoke<'browserLines:pressWrite'>
 contract.type ElectronAPI.pressMeetingFindings = pressMeetingFindings: Invoke<'minutes:pressFindings'>
+contract.type ElectronAPI.pressPreparedSet = pressPreparedSet: Invoke<'tasks:pressPreparedSet'>
 contract.type ElectronAPI.pressRelayCard = pressRelayCard: Invoke<'relay:press'>
 contract.type ElectronAPI.pressTomariFinish = pressTomariFinish: Invoke<'tomari:finish'>
 contract.type ElectronAPI.publishSkill = publishSkill: Invoke<'skills:publish'>
@@ -1451,6 +1455,8 @@ contract.type IpcInvokeChannels.'tasks:linkRecord' = 'tasks:linkRecord': { args:
 contract.type IpcInvokeChannels.'tasks:list' = 'tasks:list': { args: [companyId: string, options?: TaskListOptions]; result: TaskListResult }
 contract.type IpcInvokeChannels.'tasks:makeBundlePrivate' = 'tasks:makeBundlePrivate': { args: [companyId: string, recordId: string, folder: string, expectedVersion: number]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:makeBundlePrivatePlan' = 'tasks:makeBundlePrivatePlan': { args: [companyId: string, recordId: string]; result: MakePrivatePlanResult }
+contract.type IpcInvokeChannels.'tasks:preparedSet' = 'tasks:preparedSet': { args: [companyId: string, recordId: string]; result: PreparedSetResult }
+contract.type IpcInvokeChannels.'tasks:pressPreparedSet' = 'tasks:pressPreparedSet': { args: [companyId: string, runId: string, input: PreparedPressInput]; result: PreparedPressResult }
 contract.type IpcInvokeChannels.'tasks:proposals' = 'tasks:proposals': { args: [companyId: string, meetingId: string]; result: TaskProposalsResult }
 contract.type IpcInvokeChannels.'tasks:reconcile' = 'tasks:reconcile': { args: [companyId: string, runId: string, key: string, done: boolean, seen?: string]; result: TaskWriteResult }
 contract.type IpcInvokeChannels.'tasks:retryRun' = 'tasks:retryRun': { args: [companyId: string, runId: string]; result: TaskWriteResult }
@@ -1926,6 +1932,8 @@ main.handle tasks:linkRecord @ features/tasks/ipc.ts (companyId, recordId, input
 main.handle tasks:list @ features/tasks/ipc.ts (companyId, options)
 main.handle tasks:makeBundlePrivate @ features/tasks/ipc.ts (companyId, recordId, folder, expectedVersion)
 main.handle tasks:makeBundlePrivatePlan @ features/tasks/ipc.ts (companyId, recordId)
+main.handle tasks:preparedSet @ features/tasks/ipc.ts (companyId, recordId)
+main.handle tasks:pressPreparedSet @ features/tasks/ipc.ts (companyId, runId, input)
 main.handle tasks:proposals @ features/tasks/ipc.ts (companyId, meetingId)
 main.handle tasks:reconcile @ features/tasks/ipc.ts (companyId, runId, key, done, seen)
 main.handle tasks:retryRun @ features/tasks/ipc.ts (companyId, runId)
@@ -2334,6 +2342,8 @@ preload getPermissionMode -> invoke config:getPermissionMode()
 preload getPermissionMode : () => Promise<"auto" | "default" | "bypassPermissions">
 preload getPluginScreens -> invoke plugins:screens($0)
 preload getPluginScreens : (companyId: string) => Promise<PluginScreensResult>
+preload getPreparedSet -> invoke tasks:preparedSet($0, $1)
+preload getPreparedSet : (companyId: string, recordId: string) => Promise<PreparedSetResult>
 preload getPreviousChatVersions -> invoke chatHistory:previousVersions($0)
 preload getPreviousChatVersions : (companyId: string) => Promise<{ key: string; summary: ChatSessionSummary; }[]>
 preload getPrivateFolderCreateContext -> invoke privateFolders:createContext($0, $1)
@@ -2608,6 +2618,8 @@ preload pressBrowserWrite -> invoke browserLines:pressWrite($0, $1, $2, $3)
 preload pressBrowserWrite : (companyId: string, cardId: string, seq: number, pressed: boolean) => Promise<BrowserWriteGetResult>
 preload pressMeetingFindings -> invoke minutes:pressFindings($0, $1, $2, $3, $4)
 preload pressMeetingFindings : (companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string) => Promise<MeetingFindingsResult>
+preload pressPreparedSet -> invoke tasks:pressPreparedSet($0, $1, $2)
+preload pressPreparedSet : (companyId: string, runId: string, input: PreparedPressInput) => Promise<PreparedPressResult>
 preload pressRelayCard -> invoke relay:press($0, $1, $2, $3)
 preload pressRelayCard : (relayId: string, companyId: string, sourceSessionId: string, markId: string) => Promise<RelayCardAnswer>
 preload pressTomariFinish -> invoke tomari:finish($0, $1, $2, $3, $4)

@@ -187,8 +187,13 @@ export interface ReplyBoxHandle { send(intent: { draftId: string; hash: string; 
  * repeating the same content was dropped 2026-12-23: it added a press, not a check. The reply box, whose text is typed in
  * the card, keeps its confirm step for what it warns of: `replyNeedsConfirm`.)
  */
-export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mailOutbound(), onDone, replyBox = false, handle, justRead = false }: {
+export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mailOutbound(), onDone, replyBox = false, handle, justRead = false, inSet = false }: {
   card: Card
+  /**
+   * Drawn in a set that one press sends (`PreparedSetCard`): shown as it will go, with none of its own buttons — no send,
+   * no change, nothing taken off — so what is pressed is what is drawn. The caller keys it by the draft's id, version and hash.
+   */
+  inSet?: boolean
   /** `card.draft` was read from the server for this drawing: not read again as the card opens. */
   justRead?: boolean
   /** The reply box pressed from outside (`ReplyBoxHandle`); only with `replyBox`. */
@@ -463,7 +468,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const shownKey = `${draft.id}:${draft.hash}`
 
   // Where the send is pressed: the card itself; for the reply box, its confirm step.
-  const atSend = draft.state === 'draft' && (step === 'confirm' || (step === 'view' && !replyBox))
+  const atSend = !inSet && draft.state === 'draft' && (step === 'confirm' || (step === 'view' && !replyBox))
 
   // Said once: beside the send button while there is one, else in the folded line.
   const unconfirmed = atSend || (replyBox && draft.state === 'draft' && step === 'view')
@@ -523,7 +528,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
             </label>
             : undefined} />
           {draft.state === 'draft' && <UnfilledNote left={boxShown ? [...marksLeft(draft.subject), ...marksLeft(body)] : left} reply={boxShown} />}
-          <AttachmentList files={files} busy={busy} onOpen={f => void openFile(f)} onRemove={draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} />
+          <AttachmentList files={files} busy={busy} onOpen={f => void openFile(f)} onRemove={!inSet && draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} />
           {atSend && files.length > 0 && <p className="mt-1 text-caption font-normal text-gray-600 dark:text-zinc-400">{MAIL_WORDS.attachmentsConfirm}</p>}
         </>
       )}
@@ -538,7 +543,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <span className="text-xs text-gray-700 dark:text-zinc-300">{MAIL_WORDS.consentNote}</span>
           <button type="button" className={PRIMARY} disabled={busy} onClick={() => void consent()}>{MAIL_WORDS.consent}</button>
         </>}
-        {replyBox && draft.state === 'draft' && step === 'view' && <>
+        {!inSet && replyBox && draft.state === 'draft' && step === 'view' && <>
           <UnconfirmedList lines={unconfirmed} />
           <span className="w-full text-caption text-text-muted">{draft.channel === 'email' ? MAIL_WORDS.replyBoxNoUndoMail : MAIL_WORDS.replyBoxNoUndo}</span>
           <MailSendButton key={shownKey} draft={draft} disabled={busy || draft.body === null || body.trim() === ''} onSend={() => void sendBox()} onEarly={pressedEarly}>{busy ? '送っています…' : MAIL_WORDS.sendNow}</MailSendButton>

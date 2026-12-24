@@ -106,6 +106,27 @@ test('a run id or operation key that could reshape the URL never reaches the ser
   assert.equal(calls, 0)
 })
 
+test('「確かめて送る」: a press reaches the server only as the card drew it — the set\'s hash and each slot\'s, nothing else', async () => {
+  const sent: Array<{ url: string; body: unknown }> = []
+  const api = createTasksApi({ baseUrl: () => 'https://acb.test', cookies: () => ['s=1'], log: { warn: () => {} }, fetch: (async (u: string, init: RequestInit) => {
+    sent.push({ url: u, body: init.body ? JSON.parse(String(init.body)) : null })
+    return new Response(JSON.stringify({ success: true, data: { press: { outcome: 'done', slots: [] } } }))
+  }) as unknown as typeof fetch })
+  const H = `sha256:${'a'.repeat(64)}`
+  const bad: unknown[] = [
+    { hash: 'not-a-hash', slots: [] },
+    { hash: H, slots: [{ slot: 'thanks', hash: 'x' }] },
+    { hash: H, slots: Array.from({ length: 11 }, (_, i) => ({ slot: `s${i}`, hash: H })) },
+    { hash: H, slots: [], attachmentsShown: ['../etc'] },
+  ]
+  for (const input of bad) assert.equal((await api.pressPreparedSet('co1', 'run-1', input as never)).success, false)
+  assert.equal((await api.pressPreparedSet('co1', '../x', { hash: H, slots: [] })).success, false)
+  assert.equal(sent.length, 0)
+  const r = await api.pressPreparedSet('co1', 'run-1', { hash: H, slots: [{ slot: 'thanks', hash: H }, { slot: 'note', hash: null }], extra: 1 } as never)
+  assert.equal(r.success, true)
+  assert.deepEqual(sent, [{ url: 'https://acb.test/api/companies/co1/ai-runs/run-1/prepared/press', body: { hash: H, slots: [{ slot: 'thanks', hash: H }, { slot: 'note', hash: null }] } }])
+})
+
 test('「タグの候補」 adds tags only where the member may set them: requester or assignee, not a finished task', () => {
   assert.equal(card(task('todo', { assignee: ME, requested_by: BOSS })).canSetTags, true)
   assert.equal(card(task('in_progress', { assignee: 'u-tanaka', requested_by: ME })).canSetTags, true)
