@@ -24,6 +24,7 @@ import { PHONE_CSP, phoneOpsRoute, phonePageRoute } from '../../src/routes/phone
 import { OPERATIONS } from '../../src/services/operations/registry'
 import { createOperationsDoor } from '../../src/services/operations/door'
 import { titleOfWords, workStart } from '../../../shared/core/works'
+import { PHONE_PAGE_JS as PAGE_JS, runPhonePage, type FakeEl } from '../helpers/phone-page'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 })
 
@@ -35,7 +36,6 @@ const app = new Hono().route('/m', phonePageRoute).route('/api/companies/:compan
 const opCall = (name: string, body: unknown) => app.request(`/api/companies/${CO}/phone/ops/${encodeURIComponent(name)}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
-const PAGE_JS = readFileSync(join(__dirname, '../../src/phone/phone.js'), 'utf8')
 
 beforeAll(() => {
   initDatabase()
@@ -134,58 +134,13 @@ describe('スマホの口は、一覧にある操作だけを、本人として�
   })
 })
 
-/** A very small stand-in for the browser's DOM: enough for phone.js to draw and be pressed (no HTML is ever parsed). */
-class FakeEl {
-  children: FakeEl[] = []
-  parent: FakeEl | null = null
-  textContent = ''
-  className = ''
-  hidden = false
-  disabled = false
-  value = ''
-  type = ''
-  rows = 0
-  maxLength = 0
-  placeholder = ''
-  attrs: Record<string, string> = {}
-  listeners: Record<string, Array<(e: unknown) => unknown>> = {}
-  constructor(public tag: string, public id = '') {}
-  get childElementCount() { return this.children.length }
-  get lastChild() { return this.children[this.children.length - 1] ?? null }
-  append(...xs: Array<FakeEl | string>) { for (const x of xs) { const c = typeof x === 'string' ? Object.assign(new FakeEl('#text'), { textContent: x }) : x; c.parent = this; this.children.push(c) } }
-  replaceChildren(...xs: FakeEl[]) { this.children = []; this.append(...xs) }
-  remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this) }
-  setAttribute(k: string, v: string) { this.attrs[k] = v }
-  addEventListener(k: string, f: (e: unknown) => unknown) { (this.listeners[k] ??= []).push(f) }
-  querySelector() { return null }
-  reset() {}
-  text(): string { return this.textContent + this.children.map(c => c.text()).join('') }
-  all(): FakeEl[] { return [this, ...this.children.flatMap(c => c.all())] }
-  async click() { for (const f of this.listeners.click ?? []) await f({}) }
-}
-
-async function runPage(answers: (path: string, body: Json) => Json) {
-  const ids: Record<string, FakeEl> = {}
-  for (const id of ['notice', 'company', 'ask', 'reload', 'works', 'checks', 'approvals', 'words', 'done-when', 'due', 'ask-start', 'ask-submit']) ids[id] = new FakeEl('x', id)
-  const calls: Array<{ path: string; method: string; body: Json; credentials: string; headers: Record<string, string> }> = []
-  const document = { getElementById: (id: string) => ids[id], createElement: (t: string) => new FakeEl(t), createTextNode: (t: string) => Object.assign(new FakeEl('#text'), { textContent: t }) }
-  const window = {
-    crypto: { getRandomValues: (a: Uint8Array) => a },
-    location: { href: '' },
-    confirm: () => true,
-    fetch: async (path: string, init: { method?: string; body?: string; credentials: string; headers?: Record<string, string> }) => {
-      const body = init.body ? JSON.parse(init.body) : null
-      calls.push({ path, method: init.method ?? 'GET', body, credentials: init.credentials, headers: init.headers ?? {} })
-      const answer = answers(path, body)
-      // An answer `{ refused: {...} }` is the server's refusal body.
-      if (answer && typeof answer === 'object' && 'refused' in answer) return { status: 409, ok: false, json: async () => ({ success: false, ...answer.refused }) }
-      return { status: 200, ok: true, json: async () => ({ success: true, data: answers(path, body) ?? (path.endsWith('/me/work-start') ? { places: ['cloud'], reason: null, text: '', work: null } : null) }) }
-    },
-  }
-  new Function('document', 'window', PAGE_JS)(document, window)
-  for (let i = 0; i < 20; i++) await Promise.resolve()
-  await new Promise(r => setTimeout(r, 10))
-  return { ids, calls }
+async function runPage(answers: (path: string, body: Json) => Json, start: Json = { places: ['cloud'], reason: null, text: '', work: null }) {
+  return runPhonePage(async ({ path, body }) => {
+    const answer = answers(path, body)
+    // An answer `{ refused: {...} }` is the server's refusal body.
+    if (answer && typeof answer === 'object' && 'refused' in answer) return { status: 409, json: { success: false, ...answer.refused } }
+    return { status: 200, json: { success: true, data: answer ?? (path.endsWith('/me/work-start') ? start : null) } }
+  })
 }
 
 describe('スマホのページは、サーバーが今始められると言った場所だけを出す', () => {
@@ -327,6 +282,41 @@ describe('承認は、本人がスマホのページで押す人の操作で、�
     card.all().find(e => e.tag === 'textarea')!.value = '予算の範囲内のため'
     await card.all().find(e => e.tag === 'button' && e.textContent === '承認する')!.click()
     expect(ids.notice.textContent).toBe('このお願いは、OK が要る理由を確かめてから押すものです。PC の ACB アプリで承認してください。')
+  })
+
+  it('理由の欄には、お願いの下書きが最初から入り、直さずに1回押せば承認できる（下書きが無ければ空のまま）', async () => {
+    for (const [card, filled, hint] of [
+      [{ ...APPROVAL, proposedReason: '予算の範囲内です', requestedByAi: true }, '予算の範囲内です', 'AI の下書きが入っています。直せます'],
+      [{ ...APPROVAL, proposedReason: '先方と合意済みです', requestedByAi: false }, '先方と合意済みです', 'お願いした人の下書きが入っています。直せます'],
+      [{ ...APPROVAL, proposedReason: null }, '', null],
+    ] as const) {
+      const { ids, calls } = await runPage(path => (path.endsWith('/approvals/ap-1') ? { approval: card } : answers(path)))
+      const li = ids.approvals.children[0]
+      await li.all().find(e => e.tag === 'button' && e.textContent === '中身を見て決める')!.click()
+      expect(li.all().find(e => e.tag === 'textarea')!.value).toBe(filled)
+      if (hint) expect(li.text()).toContain(hint)
+      else expect(li.text()).not.toContain('下書きが入っています')
+      await li.all().find(e => e.tag === 'button' && e.textContent === '承認する')!.click()
+      expect(calls.find(c => c.path.endsWith('/approve'))!.body).toEqual({ hash: 'sha256:abc', reason: filled })
+    }
+  })
+
+  it('承認のお願いがあるときは、頼む欄より上に出る（無いときは今までどおり最後）', async () => {
+    const order = (main: FakeEl) => main.children.map(c => c.id)
+    const some = await runPage(answers)
+    expect(order(some.main)).toEqual(['notice', 'approvals-section', 'ask-section', 'checks-section'])
+    const none = await runPage(path => (path.endsWith('/approvals?scope=to-me&state=pending') ? { approvals: [] } : answers(path)))
+    expect(order(none.main)).toEqual(['notice', 'ask-section', 'checks-section', 'approvals-section'])
+  })
+
+  it('仕事を任せられない会社（サーバーが仕事を受けない）では、頼む欄そのものを出さない。本人が直せる理由のときは理由を言って残す', async () => {
+    const off = await runPage(answers, { places: [], reason: 'NOT_OFFERED', text: 'この会社では、まだ仕事を任せられません。', work: null })
+    expect(off.ids['ask-section'].hidden).toBe(true)
+    const notConnected = await runPage(answers, { places: [], reason: 'NOT_CONNECTED', text: 'つなぎ方を確かめてください。', work: null })
+    expect(notConnected.ids['ask-section'].hidden).toBe(false)
+    expect(notConnected.ids['ask-start'].textContent).toBe('つなぎ方を確かめてください。')
+    const on = await runPage(answers)
+    expect(on.ids['ask-section'].hidden).toBe(false)
   })
 
   it('ページは承認や送信を自分の口の操作として持たず、AI の通行証も HTML も使わない', () => {

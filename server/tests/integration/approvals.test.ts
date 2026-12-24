@@ -31,6 +31,7 @@ import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubsp
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { openFirstApproval, runPhonePage } from '../helpers/phone-page'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -685,6 +686,24 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
       for (const words of [TITLE, QUOTE, DRAFT]) expect(text, user).not.toContain(words)
     }
 
+    /**
+     * The phone page itself (server/src/phone/phone.js) on this server, as `user`, with this request opened: what it draws and
+     * puts in the reason field. (Its company list is this company and its list is narrowed to this request, so the page opens this one: the card
+     * is the server's.)
+     */
+    const onPhone = async (user: string, id: string) => {
+      const { ids } = await runPhonePage(async c => {
+        // The company list's route is not mounted here: this company.
+        if (c.path === '/api/companies') return { status: 200, json: { success: true, data: [{ id: CO, name: CO }] } }
+        const r = await call({ user, method: c.method, path: c.path, ...(c.body !== null ? { body: c.body } : {}) })
+        if (c.path.endsWith('/approvals?scope=to-me&state=pending') && r.body?.data?.approvals) r.body.data.approvals = r.body.data.approvals.filter((a: Json) => a.id === id)
+        return { status: r.status, json: r.body }
+      })
+      expect(ids.approvals.children.length, JSON.stringify([user, ids.approvals.text(), ids.notice.textContent])).toBe(1)
+      const { li, reason } = await openFirstApproval(ids)
+      return { text: li.text(), reason: reason?.value ?? null }
+    }
+
     const narrowed: Array<{ name: string; blind: string[]; sees: string[]; narrow: (deal: string) => void }> = [
       { name: 'an owner-only record', blind: ['ap-boss', 'ap-owner', 'ap-admin'], sees: ['ap-member'],
         narrow: deal => { db.prepare("UPDATE records SET personal_owner = 'ap-member' WHERE company_id = ? AND id = ?").run(CO, deal) } },
@@ -709,9 +728,15 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
         try {
           // While they read the record, whoever may approve sees what would be added.
           for (const u of [...c.blind, ...c.sees]) await seesAll(u, approval.id)
+          // The phone page starts the reason with the request's draft for whoever reads the record (#1687's rule)...
+          expect(await onPhone('ap-boss', approval.id)).toMatchObject({ reason: DRAFT })
           c.narrow(deal)
           for (const u of c.sees) await seesAll(u, approval.id)
           for (const u of c.blind) await seesNone(u, approval.id)
+          // ...and for one who no longer does, an empty field: neither the draft nor the request's words are on the page.
+          const blindPhone = await onPhone('ap-boss', approval.id)
+          expect(blindPhone.reason).toBe('')
+          for (const words of [TITLE, QUOTE, DRAFT]) expect(blindPhone.text).not.toContain(words)
           const refused = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
           expect(refused).toMatchObject({ status: 403, body: { code: 'TARGET_UNREADABLE' } })
           expect(stateOf(approval.id)).toMatchObject({ state: 'pending' })
