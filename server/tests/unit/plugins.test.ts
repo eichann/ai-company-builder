@@ -204,6 +204,28 @@ describe('operations that reach people outside the company are never automatic',
     expect(bad.ok ? [] : bad.errors.join()).toContain('unattended')
   })
 
+  it("ai_prior: automatic for a person, at least prior for an AI whatever the company's mapping says", () => {
+    const declared = (line: string, from = 'next_step: auto') => validatePluginPackage({ ...CRM_SALES, manifest: CRM_SALES.manifest.replace(from, line) })
+    const said = declared('next_step: ai_prior')
+    if (!said.ok) throw new Error(said.errors.join('\n'))
+    expect(said.value.manifest.fieldPolicyDefaults.next_step).toBe('ai_prior')
+    const base = crm()
+    const p = { ...base, manifest: { ...base.manifest, fieldPolicyDefaults: said.value.manifest.fieldPolicyDefaults } }
+    const of = (choice: 'auto' | 'prior' | 'off' | null, when = {}) => {
+      const { next_step: _, ...policy } = p.mapping.policy
+      return effectiveFieldPolicy(p, { ...p.mapping, policy: { ...policy, ...(choice ? { next_step: choice } : {}) } }, 'update_deal', 'next_step', when)
+    }
+    expect([of(null), of('auto'), of('prior'), of('off')]).toEqual(['auto', 'auto', 'prior', 'off'])
+    for (const when of [{ ai: true }, { ai: true, unattended: true }]) expect([of(null, when), of('auto', when), of('prior', when), of('off', when)]).toEqual(['prior', 'prior', 'prior', 'off'])
+    // Another field written to the same outside property is not a way around it.
+    const deal = p.mapping.objects.deal
+    const twin = { ...p.mapping, policy: { ...p.mapping.policy, confidence: 'auto' as const }, objects: { ...p.mapping.objects, deal: { ...deal, fields: { ...deal.fields, confidence: { ...deal.fields.next_step } } } } }
+    expect([effectiveFieldPolicy(p, twin, 'update_deal', 'confidence'), effectiveFieldPolicy(p, twin, 'update_deal', 'confidence', { ai: true })]).toEqual(['auto', 'prior'])
+    // The declaration's word alone: a mapping cannot say it (a server that did not know it would refuse the whole mapping).
+    const mapped = parsePluginMapping(CRM_SALES.mapping.replace('  close_date: prior', '  next_step: ai_prior'), base)
+    expect(mapped.ok ? '' : mapped.errors.join()).toContain('policy の「next_step」は auto / prior / off です')
+  })
+
   it('unattended as a list: only the listed automatic fields are written by a run, a field it does not know is refused by name', () => {
     const p = crm()
     const text = CRM_SALES.mapping

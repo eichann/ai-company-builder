@@ -126,6 +126,8 @@ export interface PluginFieldPolicyView {
   object: string
   field: string
   policy: FieldPolicy
+  /** `policy` is `auto` for a person's write; an AI's asks its person first (`ai_prior`, whatever the mapping says). */
+  aiAsks?: true
 }
 
 export interface PluginDetail {

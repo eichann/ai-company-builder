@@ -362,7 +362,7 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
   let operationSeq = 0
   /**
    * 「その場で直す」 (plugin-operations.ts `run`, updates only): who and the version as for a request, then every field must be
-   * automatic (`field_policy_defaults: auto`, never money) — else `APPROVAL_REQUIRED` — and the values are written.
+   * automatic (`field_policy_defaults: auto`, or `ai_prior` for a person's write; never money) — else `APPROVAL_REQUIRED` — and the values are written.
    */
   async function runUpdate(member: Member, actor: Actor, pluginId: string, recordId: string, operation: string, body: unknown): Promise<Outcome<unknown>> {
     const use = own(manifest.uses?.operations, operation)
@@ -376,7 +376,8 @@ export function createWorld(input: { manifest: PluginManifest; types: Map<string
     const b = (body ?? {}) as { expectedVersion?: unknown; fields?: Record<string, unknown> }
     const asked = b.fields ?? {}
     const def = types.get(row.rec.type)
-    const prior = Object.keys(asked).filter(f => manifest.fieldPolicyDefaults[f] !== 'auto' || def?.fields[f]?.money === true)
+    const auto = (f: string) => manifest.fieldPolicyDefaults[f] === 'auto' || (manifest.fieldPolicyDefaults[f] === 'ai_prior' && actor.kind !== 'ai')
+    const prior = Object.keys(asked).filter(f => !auto(f) || def?.fields[f]?.money === true)
     if (prior.length > 0) return refuse('conflict', '承認が要る欄があります', 'APPROVAL_REQUIRED', { fields: prior })
     if (b.expectedVersion !== row.version) return refuse('conflict', 'ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: row.version })
     const previous = Object.fromEntries(Object.keys(asked).map(f => [f, row.rec.fields?.[f] ?? null]))

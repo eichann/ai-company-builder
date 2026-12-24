@@ -25,7 +25,7 @@ export function approverFor(
   manifest: PluginManifest, mapping: PluginMapping, operationName: string, fields: Record<string, AcbValue>, closing: readonly string[] = [],
   prepared: readonly string[] = [],
 ): ApproverSpec {
-  // `prepared`: the fields (or, for a create, the operation) that ask only because nobody is there (`unattended`): the
+  // `prepared`: the fields (or, for a create, the operation) that ask only because of who writes (`WriteWhen`): the
   // person themself checks them unless the company named someone. What asked before keeps its approver.
   const op = manifest.operations[operationName]
   if (op?.kind === 'create') return mapping.approvalBy[operationName] ?? (op.createsRecord || prepared.includes(operationName) ? 'self' : 'dept_manager')
@@ -52,7 +52,7 @@ export function effectiveFieldPolicy(
   pkg: { manifest: PluginManifest; types: Record<string, Pick<TypeDefinition, 'fields'>> }, mapping: PluginMapping, operationName: string, field: string,
   when: WriteWhen = {},
 ): FieldPolicy {
-  return asUnattended(fieldPolicyNow(pkg, mapping, operationName, field), mapping, when, () => writtenUnattended(pkg.manifest, mapping, operationName, field))
+  return asUnattended(fieldPolicyNow(pkg, mapping, operationName, field, when), mapping, when, () => writtenUnattended(pkg.manifest, mapping, operationName, field))
 }
 
 /**
@@ -74,11 +74,22 @@ function writtenUnattended(manifest: PluginManifest, mapping: PluginMapping, ope
 /**
  * Who writes (design 「確かめて1回押す」 §6): `unattended` — an AI run with nobody there (the AI's `runId`), which only
  * prepares unless the company's mapping says otherwise (`unattended`). A person's turn and a consultation are not.
+ * `ai` — an AI writes, a person there or not: a field declared `ai_prior` asks first. Absent: a person writes.
  */
-export interface WriteWhen { unattended?: boolean }
+export interface WriteWhen { unattended?: boolean; ai?: boolean }
+
+/**
+ * A field's policy before the rules on what may never be automatic: the company's choice, else the declaration's. A field
+ * declared `ai_prior` is automatic for a person, and at least `prior` for an AI whatever the company chose.
+ */
+function chosenPolicy(manifest: PluginManifest, mapping: PluginMapping, field: string, when: WriteWhen): FieldPolicy {
+  const declared = manifest.fieldPolicyDefaults[field] ?? 'prior'
+  const chosen = mapping.policy[field] ?? (declared === 'ai_prior' ? 'auto' : declared)
+  return declared === 'ai_prior' && when.ai && chosen === 'auto' ? 'prior' : chosen
+}
 
 function fieldPolicyNow(
-  pkg: { manifest: PluginManifest; types: Record<string, Pick<TypeDefinition, 'fields'>> }, mapping: PluginMapping, operationName: string, field: string,
+  pkg: { manifest: PluginManifest; types: Record<string, Pick<TypeDefinition, 'fields'>> }, mapping: PluginMapping, operationName: string, field: string, when: WriteWhen,
 ): FieldPolicy {
   const { manifest } = pkg
   const op = manifest.operations[operationName]
@@ -88,10 +99,10 @@ function fieldPolicyNow(
   // Judged on the outside property written, not only the ACB field (review §5.3): every field read
   // from the same property brings its own policy, and the strictest wins (a field another field
   // reads as `prior` cannot be reached through an `auto` one).
-  let chosen: FieldPolicy = mapping.policy[field] ?? manifest.fieldPolicyDefaults[field] ?? 'prior'
+  let chosen = chosenPolicy(manifest, mapping, field, when)
   for (const [other, r] of Object.entries(mapping.objects[op.object]?.fields ?? {})) {
     if (other === field || r.from !== rule.from) continue
-    let theirs: FieldPolicy = mapping.policy[other] ?? manifest.fieldPolicyDefaults[other] ?? 'prior'
+    let theirs = chosenPolicy(manifest, mapping, other, when)
     if ((closingUnknown(mapping, other) || moneyField(pkg, op.object, other)) && theirs === 'auto') theirs = 'prior'
     if (POLICY_STRICTNESS[theirs] > POLICY_STRICTNESS[chosen]) chosen = theirs
   }
