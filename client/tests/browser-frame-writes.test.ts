@@ -24,7 +24,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
+  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, workBusinessOf,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
@@ -2320,6 +2320,51 @@ test('a write the person sends from ACB: the start says it knows the press only 
   for (const [where, value] of [['words', said], ['card', wiring.card(COMPANY, FRAME_RUN)], ['pressed view', pressed]] as const) {
     assert.ok(!JSON.stringify(value).includes(PRESS_TOKEN), `no one-time value in the ${where}`)
   }
+})
+
+test('a run whose approved write the person sends, ended before any write: the card and the AI say that button is not done, never 終わった alone; the operator was told it may press, only in the work and only while the app holds that write (trial 12/24)', async () => {
+  const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {}, button: '注文する' }
+  const start = (needsApproval = false) => (): BrowserLinesAnswer => ({ kind: 'ok', value: { ...started({ needsApproval }), frames: BOUND(PERSON_FRAME as never).frames } })
+  const run = async (over: Parameters<typeof workWorld>[0], trial = false) => {
+    const t = workWorld({ promise: true, press: true, answers: [DONE_PLAIN], frameStart: start(), ...over })
+    const said = await t.tool.execute({ site: HOST, task: '注文する', skill: 'coupons', values: PERSON, ...(trial ? { trial: true } : {}) })
+    return { ...t, said, send: t.w.materials.map(m => (m as { send?: string }).send ?? null) }
+  }
+  const early = await run({})
+  assert.equal(early.w.site.requests.length, 0)
+  assert.equal(early.said.split('\n')[0], W.doneNotReached(['注文する']))
+  assert.match(early.said, /まだ［注文する］は済んでいません/)
+  assert.equal(viewOf(early.wiring)?.result?.headline, CW.doneNotReached(['注文する']))
+  assert.equal(viewOf(early.wiring)?.result?.outcome, 'stopped')
+  assert.deepEqual(early.send, [WORK_PERSON_SENDS])
+  // Nothing holds the write for the person (an older server without a promise, an app without the press): never told to press.
+  assert.deepEqual((await run({ promise: false })).send, [null])
+  assert.deepEqual((await run({ press: false })).send, [null])
+  // Another write of the run goes without that card: "the app stops it first" would not be true of its button (Codex review).
+  const mixed = await run({ frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), frames: [...BOUND(PERSON_FRAME as never).frames, { frame: 2, method: 'POST', path: '/drafts', fields: {}, max: 1, used: 0, left: 1 }] } }) })
+  assert.deepEqual(mixed.send, [null])
+  assert.equal(mixed.said.split('\n')[0], W.doneNotReached(['注文する']))
+  // A 事前テスト sends nothing and shows no card: not told either.
+  assert.deepEqual((await run({ frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), frames: BOUND(PERSON_FRAME as never).frames, trial: true } }) }, true)).send, [null])
+  // A page write was made (here outside the frames, stopped): the card did not simply fail to come up — today's words.
+  const other = await run({ answers: ['{"do":"click","ref":2}', DONE_PLAIN] })
+  assert.equal(other.said.split('\n')[0], W.doneNothingSent)
+  // A run without such a write: today's words, nothing told.
+  const plain = await run({ frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  assert.equal(plain.said.split('\n')[0], W.doneNothingSent)
+  assert.deepEqual(plain.send, [null])
+  // The preview is not told; the person's ［やめる］ on the card is not followed by "you may press".
+  const refused = workWorld({ promise: true, press: true, answers: [SKILL_PLAN, CLICK_SAVE, DONE_PLAIN], frameStart: start(true) })
+  const words = refused.tool.execute({ site: HOST, task: '注文する', skill: 'coupons', values: PERSON })
+  let approved = false
+  for (let i = 0; i < 600 && !viewOf(refused.wiring)?.press; i++) {
+    if (!approved && viewOf(refused.wiring)?.phase === 'ready') { approved = true; await refused.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH) }
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  await refused.wiring.press(COMPANY, FRAME_RUN, 3, false)
+  assert.equal((await words).split('\n')[0], W.doneNothingSent)
+  assert.deepEqual(refused.w.materials.map(m => (m as { send?: string }).send ?? null), [null, WORK_PERSON_SENDS, null])
+  assert.equal(refused.w.site.requests.length, 0)
 })
 
 test('a card waiting for the person\'s press keeps the run\'s lease (no step) for as long as it waits, so the press is still taken past the lease; nothing keeps it once pressed (whole-picture check 4)', async () => {
