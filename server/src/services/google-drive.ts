@@ -460,8 +460,9 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
     })
   }
 
-  /** `attachCopyOf`, one at a time per member. */
+  /** `attachCopyOf`, one at a time per member; nothing is asked of Google while the member's AI is stopped (`drive-read`). */
   async function copyInTurn(member: Member, fileId: string, mayAttach: () => boolean, notPicked: () => Outcome<never>, signal?: AbortSignal, pdfOnly = false): Promise<Outcome<DriveAttachCopy>> {
+    if (aiStopped(member, 'drive-read')) return AI_STOPPED
     const key = `${member.companyId}\u0000${member.userId}`
     if ((attaching.get(key) ?? 0) >= ATTACH_COPIES_AT_ONCE) {
       return refuse('rate-limited', 'いま別のファイルを Google Drive から用意しています。終わってから、もう一度お試しください。', { code: 'DRIVE_ATTACH_BUSY', retryAfterSeconds: 5 })
@@ -1425,7 +1426,6 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
      * the caller's own reason to read it, asked before Google and again after it answered.
      */
     async pdfForMail(member: Member, fileId: string, still: () => boolean, signal?: AbortSignal): Promise<Outcome<DriveAttachCopy>> {
-      if (aiStopped(member, 'drive-read')) return AI_STOPPED
       const may = () => still() && ownOpening(member, fileId) !== null
       const notPicked = () => refuse('forbidden', 'Google Drive で本人が選んだファイルだけを付けられます。本人に、このファイルを Google Drive から選んでもらってください。', { code: 'DRIVE_NOT_PICKED' })
       if (!isDriveId(fileId) || !may()) return notPicked()
@@ -1447,7 +1447,6 @@ export function createGoogleDriveService(deps: GoogleDriveDeps) {
      * path). Nothing is kept or renewed, and the name and content are never logged.
      */
     async attachCopy(member: Member, body: unknown, signal?: AbortSignal): Promise<Outcome<DriveAttachCopy>> {
-      if (aiStopped(member, 'drive-read')) return AI_STOPPED
       if (!isObj(body) || !isDriveId(body.fileId)) return refuse('bad-request', 'fileId must be a Drive id')
       const fileId = body.fileId
       const h = handle(member.companyId).googleDrive

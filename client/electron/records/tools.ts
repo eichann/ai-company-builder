@@ -1584,8 +1584,9 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       }
       // Every file of this call is on: the ones of before it did not name come off (one that failed above leaves them).
       if (replaceFiles) {
+        const kept = wanted()
         for (const a of draft?.attachments ?? []) {
-          if (wanted.has(a.sha256) || files.some(f => f.sha256 === a.sha256) || !draft) continue
+          if (kept.has(a.sha256) || files.some(f => f.sha256 === a.sha256) || !draft) continue
           const off = await access.call('DELETE', `/outbound/${enc(draft.id)}/attachments/${a.sha256}?expectedVersion=${draft.version}`, undefined, signal)
           draft = readMailDraft((off as { draft?: unknown } | undefined)?.draft) ?? draft
         }
