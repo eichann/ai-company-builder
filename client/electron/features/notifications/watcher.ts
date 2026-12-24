@@ -204,7 +204,8 @@ export function createNotificationsWatcher(deps: NotificationsWatcherDeps) {
     if (fromTurn.length > 0) {
       const asked = stops
       void looked.then(() => {
-        // Signed out since: not the next account's news.
+        // Signed out since: not the next account's news. (Another company on screen since: still told — found while this one
+        // was, and never news again.)
         if (asked !== stops) return
         for (const n of fromTurn) if (typeof n.target !== 'object' || (deps.mayTell?.(companyId, n.target.recordId) ?? true)) tell(n)
       })
