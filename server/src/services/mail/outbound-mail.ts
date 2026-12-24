@@ -177,6 +177,8 @@ export interface OutboundMailDeps {
     sendRefusal(companyId: string, kind: 'mail', messageId: string): Refusal | null
     /** The run, then each run it corrects: a correction's one mail is the one they made. */
     chainOf(companyId: string, runId: string): string[]
+    /** The request that stands for this one now (a correction asks anew in its place). */
+    standsFor(companyId: string, approvalId: string): string
   }
   companyData: CompanyDataSource
   clock: Clock
@@ -1276,7 +1278,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const ids = [
       ...records.linksFrom([recordId]).filter(l => l.name === 'prepared').map(l => l.targetId),
       ...records.linksTo([recordId]).filter(l => l.name === 'task').map(l => l.sourceId),
-    ]
+    ].map(id => (id === null ? null : deps.corrections.standsFor(companyId, id)))
     if (ids.length === 0 || ids.some(id => id === null)) return false
     const rows = new Map(records.byIds(ids as string[]).map(r => [r.id, r]))
     const states = new Map(records.states(ids as string[]).map(st => [st.recordId, st.state]))

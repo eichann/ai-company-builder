@@ -10,9 +10,10 @@ import { readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
 import { pressOutcome, PRESSED_REASON, slotGate } from '../../../shared/core/prepared-press'
+import { changedLines } from '../../../shared/core/run-correction'
 import { sendsOneMail, type PluginStepSend } from '../../../shared/core/plugin-declaration'
 import { validatePluginPackage } from '../../../shared/core/plugins'
-import { createPreparedPress, createRunCorrections, PREPARED_UNREADABLE, PRESS_IN_PROGRESS, PRESS_LEASE_MS, type PressApprovals, type PressMail, type PressRecords } from '../../src/services/prepared-press'
+import { createPreparedPress, createRunCorrections, requestLines, PREPARED_UNREADABLE, PRESS_IN_PROGRESS, PRESS_LEASE_MS, type PressApprovals, type PressMail, type PressRecords } from '../../src/services/prepared-press'
 import type { AiRunOperationRow, AiRunPress } from '../../src/ports/ai-runs'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { Member } from '../../src/services/access'
@@ -652,6 +653,17 @@ describe('a write the outside refused for sure is 送れていない, with its w
     const none = world({ sends: [AMOUNT], approvals: [approval('apr-1', failedBy('op-gone'))], drafts: [] })
     const v2 = await none.service.view(member, 'run-1')
     expect(v2.ok && v2.value.prepared.slots[0]!.state).toBe('unknown')
+  })
+})
+
+describe('what a correction changed in a request (「前→後」)', () => {
+  it('is told by the values: another person of the same name is a change, in a request to change and in one to create', () => {
+    const change = (after: string) => requestLines({ create: null, proposedReason: null, changes: [{ field: 'assignee', label: '担当', before: null, after, beforeShown: '（なし）', afterShown: '架空 太郎', changePercent: null }] })
+    const create = (value: string) => requestLines({ create: { title: '新しい研修', fields: [{ label: '担当', shown: '架空 太郎', value }] }, proposedReason: null, changes: [] })
+    for (const lines of [change, create]) {
+      expect(changedLines(lines('u-1'), lines('u-1'))).toEqual([])
+      expect(changedLines(lines('u-1'), lines('u-2'))).toEqual([{ label: '担当', before: '架空 太郎', after: '架空 太郎（見た目は同じですが、前と違います）' }])
+    }
   })
 })
 

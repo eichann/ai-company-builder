@@ -29,6 +29,7 @@
  *   company's, a まとまり's override, an absent holder's delegate).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CORRECTION_NOTHING_LINE } from '../../../shared/core/run-correction'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -122,6 +123,14 @@ steps:
     tools: [plugin_operations, approvals]
     sends:
       - { slot: amount, kind: operation, operation: update_deal }
+  found:
+    label: 新しい案件を見つける
+    for: { type: deal, state: open }
+    start: ai_turn
+    procedure: { default: steps/found.md }
+    tools: [plugin_operations, approvals]
+    sends:
+      - { slot: deal, kind: operation, operation: create_deal }
 `
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -186,7 +195,7 @@ beforeAll(async () => {
   expect(manifest).toContain('who: [role:deal_reviewer]\n    via: [screen]')
   writeFileSync(join(pkg, 'plugin.yaml'), manifest + ROLES + STEPS)
   mkdirSync(join(pkg, 'steps'))
-  for (const s of ['work', 'ask', 'plain', 'tidy', 'tags', 'said', 'prepare']) writeFileSync(join(pkg, 'steps', `${s}.md`), `# ${s}\n`)
+  for (const s of ['work', 'ask', 'plain', 'tidy', 'tags', 'said', 'prepare', 'found']) writeFileSync(join(pkg, 'steps', `${s}.md`), `# ${s}\n`)
   Object.assign(process.env, {
     BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir, ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_HUBSPOT_URL: `http://127.0.0.1:${port}`,
   })
@@ -946,35 +955,35 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     const card = await services.approvals.get(owner, id)
     return services.approvals.approve(owner, id, { hash: card.value.approval.hash, reason: 'よい' })
   }
-  /** The AI of `runId` asks for a change of the deal's next step. */
-  async function ask(runId: string, next: string) {
+  /** The AI of `runId` asks for a change of the deal's next step (`meetingId`: for a new deal, from that meeting). */
+  async function ask(runId: string, next: string, meetingId: string | null = null) {
     const run = companyData.forCompany(CO).aiRuns.byId(runId)
     const t = await as('POST', '/me/record-tokens', { conversationId: run.conversationId, agent: 'claude-code', scope: 'act', run: { id: runId, generation: run.generation } })
     expect(t.status, JSON.stringify(t.body)).toBe(201)
     const id = recordOf('1000000001')
     const version = (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version
     currentUser.id = null
-    const res: Response = await app.request(`/api/records-ai/plugins/sample-sales/records/${id}/operations/update_deal`, {
+    const res: Response = await app.request(`/api/records-ai/plugins/sample-sales/${meetingId ? 'create/create_deal' : `records/${id}/operations/update_deal`}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t.body.data.token}`, 'Idempotency-Key': crypto.randomUUID() },
-      body: JSON.stringify({ expectedVersion: version, fields: { next_step: next }, note: '会議で次の一歩が決まったため' }),
+      body: JSON.stringify({ ...(meetingId ? { title: '新しい研修（架空製作所）', basis: { meetingId, quote: '新しい研修も相談したい' } } : { expectedVersion: version }), fields: { next_step: next }, note: '会議で次の一歩が決まったため' }),
     })
     return { status: res.status, body: await res.json() as Json }
   }
   const finish = (runId: string, more: Json = {}) => as('POST', `/ai-runs/${runId}/finish`, { generation: companyData.forCompany(CO).aiRuns.byId(runId).generation, outcome: 'done', ...more })
   /** A finished run of the owner whose set holds one request. */
   let n = 0
-  async function prepared(next: string): Promise<{ runId: string; approvalId: string }> {
+  async function prepared(next: string, meetingId: string | null = null): Promise<{ runId: string; approvalId: string }> {
     const runId = `rg-fix-${++n}`
     // As the outside has it now.
     const now = await services.pluginOperations.run(owner, aiIn(null), 'sample-sales', recordOf('1000000001'), 'refresh_deal', {})
     expect(now.ok, JSON.stringify(now)).toBe(true)
     const at = ts()
     insertRun(companyData.forCompany(CO).aiRuns, {
-      id: runId, subject: { kind: 'record', id: recordOf('1000000001') }, step: 'sample-sales__prepare', userId: owner.userId, state: 'running', generation: 1, deviceId: 'device-rg-0001',
+      id: runId, subject: { kind: 'record', id: recordOf('1000000001') }, step: meetingId ? 'sample-sales__found' : 'sample-sales__prepare', userId: owner.userId, state: 'running', generation: 1, deviceId: 'device-rg-0001',
       conversationId: `conv-${runId}`, claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null,
       retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
     })
-    const asked = await ask(runId, next)
+    const asked = await ask(runId, next, meetingId)
     expect(asked.status, JSON.stringify(asked.body)).toBeLessThan(300)
     expect((await finish(runId)).status).toBe(200)
     await new Promise(r => setTimeout(r, 5))
@@ -1072,6 +1081,40 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     expect(await ask(b.id, '別の案')).toMatchObject({ body: { code: 'CORRECTION_TOO_LATE' } })
     expect(approvalCount()).toBe(count)
     expect((await as('POST', `/ai-runs/${b.id}/stop-correcting`, {})).status).toBe(200)
+  })
+
+  it('a new deal asked from a meeting is asked again by a correction: the old request never answers for its own replacement', async () => {
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const { systemClock, randomIds } = await import('../../src/adapters/system')
+    const writer = createServiceRecordWriter({
+      companyData, transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds,
+      isMember: () => true, roleOf: () => 'member', notify: () => {},
+    })
+    const meeting = writer.create(CO, {
+      type: 'meeting', title: '初回の打ち合わせ', folder: '営業部', state: 'received', fields: { assignee: owner.userId }, links: {}, actor: { id: owner.userId, kind: 'human', source: null },
+    })
+    const meetingId = (meeting as Json).record.id
+    const a = await prepared('資料を送る', meetingId)
+    const b = (await correct(a.runId)).body.data.run
+    const asked = await ask(b.id, '見積りを送る', meetingId)
+    expect(asked.body.data, JSON.stringify(asked.body)).toMatchObject({ existing: false })
+    expect(stateOf(a.approvalId)).toBe('withdrawn')
+    expect((await finish(b.id)).status).toBe(200)
+    const { prepared: set } = (await view(b.id)).data
+    expect(set).toMatchObject({ readiness: 'ready', correction: { left: [] } })
+    expect(set.slots[0].id).toBe(asked.body.data.approval.id)
+    expect(set.correction.changes).toEqual([expect.objectContaining({ slot: 'deal', before: '資料を送る', after: '見積りを送る' })])
+  })
+
+  it('a correction that changed nothing and says nothing is left never looks corrected: its person is told', async () => {
+    const a = await prepared('このまま')
+    const b = (await correct(a.runId)).body.data.run
+    // Still at work: nothing is said yet.
+    expect((await view(b.id)).data.prepared.correction.left).toEqual([])
+    expect((await ask(b.id, 'このまま')).body.data).toMatchObject({ existing: true })
+    expect((await finish(b.id)).status).toBe(200)
+    expect((await view(b.id)).data.prepared).toMatchObject({ readiness: 'ready', correction: { changes: [], left: [CORRECTION_NOTHING_LINE] } })
   })
 
   it('a press under way, or an item on its way outside, refuses 「直す」; not another\'s run, nor an older set', async () => {

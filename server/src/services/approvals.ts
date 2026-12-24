@@ -368,13 +368,13 @@ export function createApprovalService(deps: ApprovalDeps) {
   /**
    * Pending requests of the same operation creating a record from the same source, made by
    * anyone, that `member` may read — the place of the request and the source (`slots.heldBy`) —
-   * oldest first. Synchronous: run in the same stretch as the insert it decides.
+   * oldest first; never one of `except` (what a correction's request takes the place of). Synchronous: run in the same stretch as the insert it decides.
    */
-  function pendingOnSource(member: Member, operation: string, source: Source) {
+  function pendingOnSource(member: Member, operation: string, source: Source, except: readonly string[]) {
     const handle = companyData.forCompany(member.companyId)
     const key = sourceKey(source)
     const rows = handle.records.candidates({ types: [TYPE], states: ['pending'], fields: [{ name: 'operation', values: [operation] }] }, SCAN_MAX)
-    const claims = handle.records.byIds(rows.map(r => r.id)).flatMap(r => {
+    const claims = handle.records.byIds(rows.map(r => r.id).filter(id => !except.includes(id))).flatMap(r => {
       const fp = pluginPayloadOf(member.companyId, r.id)
       const s = fp ? createSourceOf(fp.payload) : null
       if (!s || sourceKey(s) !== key) return []
@@ -602,11 +602,11 @@ export function createApprovalService(deps: ApprovalDeps) {
     const { first, last } = requestOrigin(handle, a.row.id)
     let create: ApprovalView['create'] = null
     if (payload.create) {
-      let fields: Array<{ label: string; shown: string }> = []
+      let fields: NonNullable<ApprovalView['create']>['fields'] = []
       if (plugin && payload.record === null) {
         const values = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, payload.object, payload.create.properties).values
         fields = Object.entries(values).filter(([k]) => k !== 'title' && k !== 'summary')
-          .map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, shown: shownFor(viewer.companyId)(v as PluginFieldValue, def?.fields[k]) }))
+          .map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, value: v as PluginFieldValue, shown: shownFor(viewer.companyId)(v as PluginFieldValue, def?.fields[k]) }))
       }
       create = { title: payload.create.title, fields }
     }
@@ -926,7 +926,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   async function fileRequest(member: Member, actor: ActorInput, r: {
     canonical: string; rule: ApproverSpec; place: RecordAccessRow; audienceNow: () => RecordAudience | null
     work: { pluginId: string; bundle: string | null }; opName: string; title: string; proposed: string | null
-    links: Record<string, string[]>; gone: () => boolean; shared: (() => { recordId: string; by: string } | null) | null
+    links: Record<string, string[]>; gone: () => boolean; shared: ((except: readonly string[]) => { recordId: string; by: string } | null) | null
   }, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>> {
     const handle = companyData.forCompany(member.companyId)
     const hashNow = fixedHash(r.canonical)
@@ -958,7 +958,7 @@ export function createApprovalService(deps: ApprovalDeps) {
           fields: [{ name: 'payload_hash', values: [hashNow] }, { name: 'requested_by', values: [member.userId] }],
         }, 5)[0]
         if (same && load(member, same.id)) { held?.keep(same.id); existing = { id: same.id, by: member.userId }; return }
-        const shared = r.shared?.()
+        const shared = r.shared?.(replaced.map(x => x.id))
         if (shared) {
           // Held for this content only.
           if (payloadOf(member.companyId, shared.recordId)?.hash === hashNow) held?.keep(shared.recordId)
@@ -1093,7 +1093,7 @@ export function createApprovalService(deps: ApprovalDeps) {
         // A create from the same source asked by anyone and still pending, that the requester may read
         // (one pending create per source): that request is the answer. One they cannot read is never
         // met nor mentioned — they get their own.
-        shared: source ? () => pendingOnSource(member, opName, source)[0] ?? null : null,
+        shared: source ? except => pendingOnSource(member, opName, source, except)[0] ?? null : null,
       }, held)
     },
 

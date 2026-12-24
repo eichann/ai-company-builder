@@ -25,7 +25,7 @@
  */
 import { pressOutcome, PRESSED_REASON, slotGate, type SlotState } from '../../shared/core/prepared-press'
 import { canonicalJson } from '../../shared/core/fixed-content'
-import { changedLines, correctionLeftLines, SET_CORRECTED, type PressLine } from '../../shared/core/run-correction'
+import { changedLines, CORRECTION_NOTHING_LINE, correctionLeftLines, SET_CORRECTED, type PressLine } from '../../shared/core/run-correction'
 import { unfilledLeftText } from '../../shared/core/unfilled-marks'
 import { sendNamesWhomShown } from '../../shared/core/outbound-words'
 import { RECORD_ID_RE } from '../../shared/core/records'
@@ -193,11 +193,11 @@ export const PENDING_SET_RUNS = 30
 const stateAt = (entries: readonly LedgerEntry[], asOf: string): ApprovalView['state'] | null =>
   (entries.filter(e => e.at <= asOf && e.toState !== null).at(-1)?.toState ?? null) as ApprovalView['state'] | null
 
-/** What a request asks for, line by line. */
-function requestLines(v: ApprovalView): PressLine[] {
-  const made = v.create ? [{ label: '名前', text: v.create.title, same: v.create.title }, ...v.create.fields.map(f => ({ label: f.label, text: f.shown, same: f.shown }))] : []
+/** What a request asks for, line by line: compared by the values themselves (two people may have one name). */
+export function requestLines(v: Pick<ApprovalView, 'create' | 'changes' | 'proposedReason'>): PressLine[] {
+  const made = v.create ? [{ label: '名前', text: v.create.title, same: v.create.title }, ...v.create.fields.map(f => ({ label: f.label, text: f.shown, same: JSON.stringify(f.value ?? f.shown) }))] : []
   const reason = v.proposedReason ? [{ label: '理由', text: v.proposedReason, same: v.proposedReason }] : []
-  return [...made, ...v.changes.map(c => ({ label: c.label, text: c.afterShown, same: c.afterShown })), ...reason]
+  return [...made, ...v.changes.map(c => ({ label: c.label, text: c.afterShown, same: JSON.stringify(c.after) })), ...reason]
 }
 
 const BEING_CORRECTED = { error: 'AI がこの内容を直しています。終わってから、直した内容を確かめて送ってください。何も送っていません', code: 'BEING_CORRECTED' } as const
@@ -235,6 +235,13 @@ export function createRunCorrections(deps: { companyData: CompanyDataSource; rea
     return items.filter((x, i) => items.findIndex(y => y.kind === x.kind && y.id === x.id) === i)
   }
 
+  /** The newest correction of a run, or the run itself; null: no such run. */
+  function newestOf(aiRuns: CompanyData['aiRuns'], runId: string): AiRunRow | null {
+    let newest = aiRuns.byId(runId)
+    for (let next = aiRuns.correctionOf(runId), i = 0; next && i < CHAIN_MAX; i++) [newest, next] = [next, aiRuns.correctionOf(next.id)]
+    return newest
+  }
+
   return {
     chainOf: (companyId: string, runId: string): string[] => chainOf(deps.companyData.forCompany(companyId), runId),
     heldBy: (companyId: string, runId: string): SetItem[] => heldBy(deps.companyData.forCompany(companyId), runId),
@@ -251,11 +258,22 @@ export function createRunCorrections(deps: { companyData: CompanyDataSource; rea
     sendRefusal(companyId: string, kind: SetItem['kind'], id: string): Refusal | null {
       const { aiRuns } = deps.companyData.forCompany(companyId)
       for (const made of aiRuns.runsThatMade(kind === 'mail' ? 'outbound' : 'approval', id)) {
-        let newest = aiRuns.byId(made)
-        for (let next = aiRuns.correctionOf(made), i = 0; next && i < CHAIN_MAX; i++) [newest, next] = [next, aiRuns.correctionOf(next.id)]
+        const newest = newestOf(aiRuns, made)
         if (newest?.revises && newest.closedAt === null) return refuse('conflict', BEING_CORRECTED.error, { code: BEING_CORRECTED.code })
       }
       return null
+    },
+
+    /** The request that stands for this one now: itself, or — withdrawn by a correction — the one asked in its place, if any. */
+    standsFor(companyId: string, approvalId: string): string {
+      const { aiRuns, records } = deps.companyData.forCompany(companyId)
+      const by = records.ledger(approvalId).filter(e => e.toState !== null).at(-1)
+      const newest = by?.toState === 'withdrawn' && by.runId && aiRuns.byId(by.runId)?.revises ? newestOf(aiRuns, by.runId) : null
+      if (!newest) return approvalId
+      const read = (id: string) => { const s = records.states([id])[0]; return { state: s?.state ?? null, operation: s ? (JSON.parse(s.fields) as Record<string, unknown>).operation : undefined } }
+      const { operation } = read(approvalId)
+      return heldBy(deps.companyData.forCompany(companyId), newest.id)
+        .find(i => i.kind === 'approval' && read(i.id).operation === operation && !CLOSED_UNSENT.has(read(i.id).state as ApprovalView['state']))?.id ?? approvalId
     },
 
     /**
@@ -383,7 +401,12 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       const [before, after] = [linesOf(member, old, run.createdAt), linesOf(member, f, null)]
       for (const c of changedLines(before, after)) changes.push({ slot: f.slot.slot, kind: f.slot.kind, ...c })
     }
-    return ok({ of: corrected.id, changes, others: deps.corrections.otherWrites(member, runId), left: leftOf(member, runId) })
+    const others = deps.corrections.otherWrites(member, runId)
+    const left = leftOf(member, runId)
+    // Ended, and nothing to show for it, whatever the reason (the AI asked the same again, a change this comparison does
+    // not know): said, never a set that looks corrected.
+    if (run.closedAt !== null && changes.length === 0 && others.length === 0 && left.length === 0) left.push(CORRECTION_NOTHING_LINE)
+    return ok({ of: corrected.id, changes, others, left })
   }
 
   /** What a slot's content says, line by line (label → words): a request's fields after it, a mail's words, recipients and files. */

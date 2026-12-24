@@ -12,6 +12,8 @@ export const CORRECTION_LEFT_LINE_MAX = 200
 export const SET_CORRECTED = { error: 'この内容は、もう直し始めています。新しい方を開いてください', code: 'SET_CORRECTED' } as const
 /** Said first whenever a correction was stopped before the AI finished it: some of it may be corrected and some not. */
 export const CORRECTION_STOPPED_LINE = '途中で止めました。全部は直っていないかもしれません'
+/** Said when a correction ended with nothing changed and nothing said to be left: what was asked may not have been done. */
+export const CORRECTION_NOTHING_LINE = '変わった所が見つかりませんでした。直したかった所が、そのまま残っているかもしれません'
 
 /** One line of what a prepared thing says: its label, its words, and what tells two lines apart when the words alone do not (a file's fingerprint). */
 export interface PressLine { label: string; text: string; same: string }
@@ -30,7 +32,7 @@ export function changedLines(before: readonly PressLine[], after: readonly Press
     const at = rest.findIndex(x => x.label === line.label)
     const old = at >= 0 ? rest.splice(at, 1)[0] : null
     // The same words, another thing (a file made again under its name): said, or the two would read as nothing changed.
-    out.push({ label: line.label, before: old?.text ?? null, after: old?.text === line.text ? `${line.text}（中身が変わりました）` : line.text })
+    out.push({ label: line.label, before: old?.text ?? null, after: old?.text === line.text ? `${line.text}（見た目は同じですが、前と違います）` : line.text })
   }
   return [...out, ...rest.map(x => ({ label: x.label, before: x.text, after: null }))]
 }
