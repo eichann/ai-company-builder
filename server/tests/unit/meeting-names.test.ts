@@ -34,6 +34,9 @@ describe('a name in a meeting\'s title', () => {
     // Still a whole name: a longer one beginning with the rest is not it.
     expect(namesBundle('生成AI研修 2期生向けのご相談', '生成AI研修 2期（架空ラーニング株式会社）')).toBe(false)
     expect(namesBundle('生成AI研修 3期のご相談', '生成AI研修 2期（架空ラーニング株式会社）')).toBe(false)
+    // A bracket that tells one まとまり from another is never left out.
+    expect(namesBundle('生成AI研修（3期）のお打ち合わせ', '生成AI研修（2期）')).toBe(false)
+    expect(namesBundle('生成AI研修 定例', '生成AI研修（初回）')).toBe(false)
   })
   it('a company written with its form is read from the title, up to its honorific; one without a form is not guessed', () => {
     for (const title of ['架空テクノ株式会社 2回目', '株式会社架空テクノ様 ご相談', '【架空テクノ（株）】打合せ', '第2回 株式会社 架空テクノ 会議']) expect(companiesWritten(title), title).toEqual(['架空テクノ'])

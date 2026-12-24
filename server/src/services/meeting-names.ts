@@ -44,8 +44,8 @@ function saysPart(title: ReturnType<typeof said>, name: string): boolean {
   return false
 }
 
-/** A name in brackets at the start or the end of a title (「…（架空ラーニング株式会社）」, 「【A社】…」). */
-const BRACKETED_RE = /^\s*[(（【［[][^()（）【】［］[\]]+[)）】］\]]|[(（【［[][^()（）【】［］[\]]+[)）】］\]]\s*$/g
+/** What stands in brackets at the start or the end of a title (「…（架空ラーニング株式会社）」, 「【A社】…」). */
+const BRACKETED_RE = /^\s*[(（【［[]([^()（）【】［］[\]]+)[)）】］\]]|[(（【［[]([^()（）【】［］[\]]+)[)）】］\]]\s*$/g
 /** What is left must be this long (in comparison form) to be told by: 「研修」 or 「定例」 alone is in every title. */
 const REST_MIN = 4
 /** Words that say what kind of meeting, not which: a rest made only of them (and digits) tells no まとまり from another. */
@@ -65,14 +65,18 @@ function onlyKindWords(text: string): boolean {
 
 /**
  * Does the meeting's title say the まとまり's name, or the まとまり's name the meeting's title? A まとまり's name that ends (or
- * starts) with a company in brackets is said too by the meeting saying the rest — 「生成AI研修 2期のお打ち合わせ」 says
+ * starts) with a company in brackets — a name, not a number or a kind of meeting — is said too by the meeting saying the rest — 「生成AI研修 2期のお打ち合わせ」 says
  * 「生成AI研修 2期（架空ラーニング株式会社）」 — when that rest is telling: long enough, and not only words of a kind of meeting.
  */
 export function namesBundle(meetingTitle: string, bundleTitle: string): boolean {
   const m = said(meetingTitle)
   const b = said(bundleTitle)
   if (m.text.length >= 2 && b.text.length >= 2 && (saysPart(m, b.text) || saysPart(b, m.text))) return true
-  const rest = said(bundleTitle.normalize('NFKC').replace(BRACKETED_RE, '')).text
+  // Only a name is left out: a bracket telling one まとまり from another (「（2期）」「（初回）」) stays.
+  const rest = said(bundleTitle.normalize('NFKC').replace(BRACKETED_RE, (whole, start?: string, end?: string) => {
+    const inside = said(start ?? end ?? '').text
+    return /\d/.test(inside) || onlyKindWords(inside) ? whole : ''
+  })).text
   return rest !== b.text && rest.length >= REST_MIN && !onlyKindWords(rest) && saysPart(m, rest)
 }
 
