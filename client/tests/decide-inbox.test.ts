@@ -4,7 +4,7 @@
 // a come-back this app does not know is never drawn; a contact id the server did not give never opens a card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, meetingsAskedOn, nextDecideState, rowMarksOf, takeUpWords, withSetRows, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
+import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, meetingsAskedOn, nextDecideState, noticeOpenOf, rowMarksOf, SET_READY_NOTICE, takeUpWords, withSetRows, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
 
 const item = (over: Record<string, unknown>) => ({ key: 'record:task-aaa111', kind: 'came_back', back: 'draft_ready', recordId: 'task-aaa111', recordType: 'task', title: '見積を作る', at: '2026-12-02T01:00:00.000Z', due: null, returnKey: 'v:7', ...over })
 const answer = (items: unknown[], over: Record<string, unknown> = {}) => ({ available: true, items, total: items.length, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z', ...over })
@@ -76,6 +76,23 @@ test('a row opens the inbox\'s own card for an approval and a contact the server
   assert.deepEqual(decideOpenOf(view({ kind: 'reply_needed', back: undefined, key: 'record:reply_request-aaa111', recordId: 'reply_request-aaa111', recordType: 'reply_request', contactId: 'bad id' })), { record: 'reply_request-aaa111' })
   assert.deepEqual(decideOpenOf(view({ kind: 'unsorted', back: undefined, key: 'record:interaction-ccc333', recordId: 'interaction-ccc333', recordType: 'interaction' })), { card: 'contact', id: 'interaction-ccc333' })
   assert.deepEqual(decideOpenOf(view({})), { record: 'task-aaa111' })
+})
+
+test('a clicked notification opens what 決めること has for the record: its set\'s record, the meeting that still asks; else its own card', () => {
+  const ready = nextDecideState(DECIDE_NONE, ok(answer([
+    item({ kind: 'approval', back: undefined, key: 'record:approval-aaa111', recordId: 'approval-aaa111', recordType: 'approval', set: { key: 'set:run-1', recordId: 'deal-abc123', title: '架空商事 研修導入', count: 2 } }),
+    item({ kind: 'minutes_proposals', back: undefined, key: 'record:task-rev111', recordId: 'task-rev111', askMeetingId: 'meeting-aaa111' }),
+    item({ kind: 'minutes_proposals', back: undefined, key: 'record:task-rev222', recordId: 'task-rev222' }),
+  ])), NOW)
+  assert.deepEqual(noticeOpenOf(ready, 'approval-aaa111'), { record: 'deal-abc123' })
+  assert.deepEqual(noticeOpenOf(ready, 'task-rev111'), { record: 'meeting-aaa111' })
+  assert.deepEqual(noticeOpenOf(ready, 'task-rev222'), { record: 'task-rev222' }, 'linked already: the review itself')
+  // Nothing of it in 決めること (another PC settled it, or today's 受け箱): its own card.
+  for (const state of [ready, DECIDE_NONE]) {
+    assert.deepEqual(noticeOpenOf(state, 'approval-zzz999'), { card: 'approval', id: 'approval-zzz999' })
+    assert.deepEqual(noticeOpenOf(state, 'interaction-zzz999'), { card: 'contact', id: 'interaction-zzz999' })
+    assert.deepEqual(noticeOpenOf(state, 'deal-abc123'), { record: 'deal-abc123' })
+  }
 })
 
 test('a row asks its meeting\'s question only for a minutes review and a well-formed id; the meetings asked there are known', () => {

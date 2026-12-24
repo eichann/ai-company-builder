@@ -663,8 +663,16 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   // Opening the やること tab, or leaving it, means the member has seen what is in it.
   const tomariConversation = useRef<string | null>(null)
   const selectLeftTab = (id: string) => {
+    choosePlace(id)
+    // 受け箱 opened with nothing in the middle: what waits first is opened with it, never over what the member has open.
+    if (id === INBOX_DESTINATION_ID && !activeFilePath) decide.openFirst()
+  }
+  const choosePlace = (id: string) => {
     if (id === 'tasks' || leftTab === 'tasks') seenTasks.markSeen(myTurnIds)
     showLeftTab(id)
+    // 受け箱 is a list beside the middle: a card opened with it in the same press must not turn the place to ファイル
+    // (showMiddle), whatever filled the screen before.
+    if (id === INBOX_DESTINATION_ID) middleHidden.current = false
     // とまり's place: its conversation in front, also when another one was chosen there; it stays on the right afterwards.
     if (id === TOMARI_DESTINATION_ID && tomariConversation.current) openConsultation(tomariConversation.current)
   }
@@ -877,7 +885,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
       // The place on screen once every place's tab is known (a remembered one now hidden opens the first): the inbox's
       // own two are told by the inbox.
       chosen: inboxPlaces => resolveLeftPanel(selectedPlace, destinationLeftTabs([...otherPanels, ...inboxPlaces.map(p => leftPanel(p.destination, { visible: p.visible }))])),
-      listShown: !hidden.has('fileTree'), select: selectLeftTab,
+      listShown: !hidden.has('fileTree'), select: choosePlace, open: selectLeftTab,
       cardTab: {
         open: inboxTabOpen,
         shown: inboxTabOpen && activeFilePath === INBOX_TAB,
@@ -901,7 +909,12 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   const toggleBottom = () => { inbox?.show() }
   // The morning's 「今日のあなたの番」 Mac notification and ⌘K 「受け箱」 choose 受け箱 (I2); without one, the task list.
   const showInbox = () => { if (!inbox) openTasks(); else inbox.show() }
-  useOpenTasksRequest(currentCompany?.id, showInbox)
+  // A clicked Mac notification about a record opens that record's card, 受け箱 beside it.
+  useOpenTasksRequest(currentCompany?.id, recordId => {
+    if (recordId === null) { showInbox(); return }
+    if (inbox) choosePlace(INBOX_DESTINATION_ID)
+    decide.openNoticed(recordId)
+  })
   // A skill opens where a click in the Skill tab opens it.
   const openSkillFromPalette = (id: string) => {
     skillsTab.selectSkill(id)

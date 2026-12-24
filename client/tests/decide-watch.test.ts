@@ -3,6 +3,7 @@
 // - nothing is asked while the switch is off, and the watcher's own moments (its first look, a push signal) read it only for
 //   the company whose switch is on — no clock of its own;
 // - another company, the switch off or a sign-out forgets what was read, and an answer asked before is never shown;
+// - a set made ready to press after the first answer is told once (its record only, nothing of its words);
 // - an older server (404 NOT_FOUND) is said as `unsupported` (today's 受け箱), a failure keeps the last answer with its time.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -39,10 +40,11 @@ function world() {
   }) as typeof globalThis.fetch
   const reads = createInFlightReads(() => `${BASE}\n${cookies.join('; ')}`)
   const changed: string[] = []
-  const decideWatch = createDecideWatch({ reads: createDecideReads({ baseUrl: () => BASE, cookies: () => cookies, reads, fetch }), onChanged: c => changed.push(c), now: () => new Date('2026-12-02T01:30:00.000Z') })
+  const setsReady: string[] = []
+  const decideWatch = createDecideWatch({ reads: createDecideReads({ baseUrl: () => BASE, cookies: () => cookies, reads, fetch }), onChanged: c => changed.push(c), onSetReady: (c, id) => setsReady.push(`${c}/${id}`), now: () => new Date('2026-12-02T01:30:00.000Z') })
   const notices = createNotificationsWatcher({ baseUrl: () => BASE, cookies: () => cookies, onChanged: () => {}, onLook: c => { void decideWatch.look(c) }, fetch, log: quiet, setInterval: () => 0, clearInterval: () => {} })
   return {
-    asked, changed, decideWatch, notices, reads,
+    asked, changed, setsReady, decideWatch, notices, reads,
     decides: () => asked.filter(a => /\/me\/decide(\?|$)/.test(a)),
     set: (v: typeof decide) => { decide = v },
     hold: (on: boolean) => { hold = on; if (!on) held.splice(0).forEach(r => r()) },
@@ -168,6 +170,28 @@ test('頼まれごと are asked only when the window asks for them (やること
   await tick()
   const after = w.decideWatch.state('co')
   assert.equal(after.status === 'ready' && after.answer.handed, undefined)
+})
+
+test('a set ready to press is told once, with its record: not what waited at the first look, nor again while it stays, goes and comes back', async () => {
+  const w = world()
+  const withSets = (...sets: Array<[string, string]>) => w.set({ status: 200, body: { data: { ...answer(''), total: sets.length,
+    items: sets.map(([key, deal], i) => ({ key: `record:approval-aaa11${i}`, kind: 'approval', recordId: `approval-aaa11${i}`, recordType: 'approval', title: '金額の変更', at: '2026-12-02T01:00:00.000Z', due: null, set: { key: `set:${key}`, recordId: deal, title: '架空商事 研修導入', count: 2 } })) } } })
+  withSets(['run-1', 'deal-aaa111'])
+  await w.decideWatch.watch('co')
+  assert.deepEqual(w.setsReady, [])
+  withSets(['run-1', 'deal-aaa111'], ['run-2', 'deal-bbb222'], ['run-2', 'deal-bbb222'])
+  await w.decideWatch.look('co')
+  assert.deepEqual(w.setsReady, ['co/deal-bbb222'], 'one set of two items: once')
+  w.set('offline')
+  await w.decideWatch.look('co')
+  withSets()
+  await w.decideWatch.look('co')
+  withSets(['run-2', 'deal-bbb222'])
+  await w.decideWatch.look('co')
+  assert.equal(w.setsReady.length, 1)
+  // Another watch starts from nothing: what waits there is not news.
+  await w.decideWatch.watch('co2')
+  assert.equal(w.setsReady.length, 1)
 })
 
 // A Skill asked to be shared is in 決めること only for an app that shows its card (approvals.md "Skills asked to be

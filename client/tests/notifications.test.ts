@@ -211,7 +211,7 @@ test('the server’s fresh notices are Mac notifications once per PC — also on
   const morning = { id: 'n-morning', kind: 'morning_summary', recordId: '', recordType: '', recordTitle: '', version: 0, text: '今日のあなたの番 2件（期限が今日 1件）', createdAt: '2026-11-04T23:30:00Z', read: false, desktop: { title: '今日のあなたの番 2件（期限が今日 1件）', body: 'やることの一覧で確かめてください' } }
   const stale = { ...morning, id: 'n-old', text: '11月2日の「今日のあなたの番」（朝の知らせ）', desktop: undefined }
   const server: Server = { turn: [task('task-aaaaaa01', '見積書')], notices: { available: true, unread: 2, items: [morning, stale] }, calls: [] }
-  const shown: Array<[string, string, string]> = []
+  const shown: Array<[string, string, unknown]> = []
   let saved: string[] = []
   const store = { load: () => saved, save: (ids: string[]) => { saved = ids } }
   const start = () => createNotificationsWatcher({
@@ -239,7 +239,13 @@ test('the server’s fresh notices are Mac notifications once per PC — also on
   server.turn = [task('task-aaaaaa01', '見積書'), task('task-bbbbbb02', '提案書')]
   watcher.signal('co')
   await tick(); await tick()
-  assert.deepEqual(shown.slice(1), [['Aliceさんから頼まれました', '提案書', 'app']])
+  assert.deepEqual(shown.slice(1), [['Aliceさんから頼まれました', '提案書', { recordId: 'task-bbbbbb02' }]], 'a click opens the record it is about')
+  // A new item of the turn with no notice of its own: its record too.
+  server.notices = { available: true, unread: 0, items: [] }
+  server.turn = [task('task-cccccc03', '見積の確認')]
+  watcher.signal('co')
+  await tick(); await tick()
+  assert.deepEqual(shown.pop()?.[2], { recordId: 'task-cccccc03' })
   // A notice id from the server that is not a plain id, or a record-less row of a kind about a record, is dropped.
   server.notices = { available: true, unread: 2, items: [{ ...asked, id: 'bad id!' }, { ...asked, id: 'n-x', recordId: '' }] }
   watcher.signal('co')

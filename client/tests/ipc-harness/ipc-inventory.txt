@@ -1095,7 +1095,7 @@ contract.type IpcEventChannels.'inbox:decideChanged' = 'inbox:decideChanged': [d
 contract.type IpcEventChannels.'insights:changed' = 'insights:changed': [data: { companyId: string }]
 contract.type IpcEventChannels.'minutes:changed' = 'minutes:changed': [data: { companyId: string }]
 contract.type IpcEventChannels.'notifications:changed' = 'notifications:changed': [data: { companyId: string }]
-contract.type IpcEventChannels.'notifications:openTasks' = 'notifications:openTasks': [data: { companyId: string }]
+contract.type IpcEventChannels.'notifications:openTasks' = 'notifications:openTasks': [data: { companyId: string; recordId?: string }]
 contract.type IpcEventChannels.'plugins:changed' = 'plugins:changed': [change: { companyId: string }]
 contract.type IpcEventChannels.'records:changed' = 'records:changed': [data: { companyId: string }]
 contract.type IpcEventChannels.'relay:changed' = 'relay:changed': [change: { companyId: string; relayId: string }]
@@ -2547,7 +2547,7 @@ preload onMinutesChanged : (callback: (data: { companyId: string; }) => void) =>
 preload onNotificationsChanged -> on notifications:changed(<fn>) ; removeListener notifications:changed(<fn>)
 preload onNotificationsChanged : (callback: (data: { companyId: string; }) => void) => () => void
 preload onNotificationsOpenTasks -> on notifications:openTasks(<fn>) ; removeListener notifications:openTasks(<fn>)
-preload onNotificationsOpenTasks : (callback: (data: { companyId: string; }) => void) => () => void
+preload onNotificationsOpenTasks : (callback: (data: { companyId: string; recordId?: string | undefined; }) => void) => () => void
 preload onPluginsChanged -> on plugins:changed(<fn>) ; removeListener plugins:changed(<fn>)
 preload onPluginsChanged : (callback: (change: { companyId: string; }) => void) => () => void
 preload onRecordsChanged -> on records:changed(<fn>) ; removeListener records:changed(<fn>)

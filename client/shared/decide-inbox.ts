@@ -304,9 +304,28 @@ export function needsReplyMadeWords(state: InboxNeedsReplyResult['state']): stri
 /** Where a row opens: the inbox's own card (an approval, a 連絡) or the record's card in the middle. */
 export type DecideOpen = { card: 'approval' | 'contact'; id: string } | { record: string }
 
+/** What a clicked Mac notification about a record opens: what 決めること has for it now (its set, its meeting), else its own card. */
+export function noticeOpenOf(state: DecideState, recordId: string): DecideOpen {
+  const item = state.status === 'ready' ? state.answer.items.find(i => i.recordId === recordId) : undefined
+  if (item) return decideOpenOf(item)
+  if (recordId.startsWith('approval-')) return { card: 'approval', id: recordId }
+  if (recordId.startsWith('interaction-')) return { card: 'contact', id: recordId }
+  return { record: recordId }
+}
+
+/** The sets to press in an answer: key → the record each was prepared on. */
+export function setsToPress(state: DecideState): ReadonlyMap<string, string> {
+  return new Map(state.status === 'ready' ? state.answer.items.flatMap(i => (i.set ? [[i.set.key, i.set.recordId] as const] : [])) : [])
+}
+
+/** The Mac notification of a set made ready: never a name or an amount (the lock screen shows it). */
+export const SET_READY_NOTICE = { title: '確かめて送るものができました', body: '押すと、内容を確かめられます' } as const
+
 export function decideOpenOf(i: DecideItemView): DecideOpen {
   // A set's row: the record it was prepared on, where its one press is (never one item's own card).
   if (i.set) return { record: i.set.recordId }
+  // Its meeting still asks which 〇〇 it is of: the meeting's own card, which holds the question, its thanks and the same 案.
+  if (i.askMeetingId) return { record: i.askMeetingId }
   if (i.kind === 'approval') return { card: 'approval', id: i.recordId }
   if (i.kind === 'reply_needed' && i.contactId) return { card: 'contact', id: i.contactId }
   if (i.kind === 'unsorted' && i.recordType === 'interaction') return { card: 'contact', id: i.recordId }
