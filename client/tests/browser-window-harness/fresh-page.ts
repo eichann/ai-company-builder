@@ -189,6 +189,25 @@ async function leaving(at: string, move: string | undefined, act: (id: string) =
   return { ...out, personSaves, after: o.got().slice(during.length) }
 }
 
+/** A page's own question: the person gets its box (here told, not shown) whenever the window is theirs; the AI's is answered without one. */
+async function pageBoxes() {
+  const o = await open('/p/a')
+  const ask = async (words: string) => {
+    const told = notices.length
+    const answer = await Promise.race([o.js(`confirm('${words}') ? 'ok' : 'dismissed'`), wait(5000).then(() => 'no answer')])
+    return { answer, box: notices.slice(told) }
+  }
+  const before = await ask('続けますか')
+  // Left unanswered, the page would hold up every later case.
+  if (before.answer === 'no answer') { o.win.close(); return { before, ai: before, after: before } }
+  await o.win.browse.enter(() => false)
+  const ai = await ask('消しますか')
+  await o.win.browse.leave()
+  const after = await ask('戻りますか')
+  o.win.close()
+  return { before, ai, after }
+}
+
 /** The page the window shows is a form's answer: opened again as a page, the form never sent again. */
 async function formAnswer(fragment: string) {
   const o = await open('/p/a')
@@ -355,6 +374,7 @@ app.whenReady().then(async () => {
     between: async () => [await between('enter'), await between('leave')],
     withWorker: async () => [await withWorker('/w/a'), await withWorker('/w/a#sec')],
     notOffered,
+    pageBoxes,
   }
   const notOpened = {
     openedAtSecondTry: async () => ({ enter: await notOpening('enter', { refused: 1 }), leave: await notOpening('leave', { refused: 1 }) }),

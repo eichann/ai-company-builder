@@ -44,6 +44,7 @@ interface Result {
     next: { workers: number; controlled: boolean; saves: unknown }
   }>
   notOffered: Record<'person' | 'ai' | 'again', string[]>
+  pageBoxes: Record<'before' | 'ai' | 'after', { answer: string; box: string[] }>
   between: Array<{ at: string; tried: unknown; url: string; reached: string[]; evil: number }>
 }
 let result: Result
@@ -244,4 +245,10 @@ test('a 「戻る」 that cannot be tidied does not stop the handover: the page 
   for (const [when, c] of Object.entries(result.historyThrows)) {
     assert.deepEqual([c.url, c.another, c.told, c.reached], ['https://op.test/p/a#sec', true, [], []], when)
   }
+})
+
+test('a page\'s own question comes up as a box while the window is the person\'s, and never while the AI has it', { skip }, () => {
+  assert.deepEqual(result.pageBoxes.before, { answer: 'ok', box: ['続けますか'] })
+  assert.deepEqual(result.pageBoxes.ai, { answer: 'dismissed', box: [] })
+  assert.deepEqual(result.pageBoxes.after, { answer: 'ok', box: ['戻りますか'] })
 })
