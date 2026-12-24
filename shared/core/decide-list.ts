@@ -21,6 +21,10 @@
  * | 7 | `asked` ③ | only when the caller asks (`handed`): any other `task` in `me`'s turn they did not make (`detail: handed`) |
  * | 8 | `asked` ③ | another type's work that first came to `me` (`workArrivalOf`, `detail: handed`) |
  *
+ * Besides the records: a set the member's AI prepared, still to press, none of whose items is a row (a mail draft only)
+ * is `SET_ROW_VERDICT` on the record it was prepared on — the AI's draft came back to `me` (⑦'s words; the app draws
+ * it as the set's row). Only for an app that draws a set's row (`services/decide-list.ts` `setsOf`).
+ *
  * 「見た。あとでやる」 is NOT applied here: the server compares the returned `returnKey` with its mark afterwards
  * (design B-3), so a resent press compares with the return as it was before the mark.
  *
@@ -305,6 +309,9 @@ export function workArrivalOf(f: DecideFacts): { at: string } | null {
   if (askerOf(e) === null || dealtWith(f, e)) return null
   return { at: e.at }
 }
+
+/** A set still to press with no row of its own items (the header's last paragraph): the AI's draft came back. */
+export const SET_ROW_VERDICT: Pick<DecideVerdict, 'kind' | 'back'> = { kind: 'came_back', back: 'draft_ready' }
 
 /**
  * Which kind of 「決めること」 one record is for `me`, or null (design A-2; first match wins). The caller has

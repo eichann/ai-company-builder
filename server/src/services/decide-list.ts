@@ -28,7 +28,7 @@
 import { madeBySelf, ORIGIN_ACTIONS } from '../../shared/core/record-origin'
 import {
   aiDoneOf, AI_DONE_DAYS, AI_DONE_ENTRIES, AI_DONE_MAX, AI_DONE_STATES,
-  decisionKindOf, needsOlderRows, DECIDE_MAX, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
+  decisionKindOf, needsOlderRows, DECIDE_MAX, SET_ROW_VERDICT, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
 } from '../../shared/core/decide-list'
 import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
 import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../shared/core/core-types'
@@ -390,7 +390,7 @@ function setsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolea
     const ref: DecideSetRef = { key: `set:${s.runId}`, recordId: s.recordId, title: row.title, count: s.itemIds.length }
     for (const id of mine) refs.set(id, ref)
     if (!ownRows || mine.length > 0 || s.itemIds.some(id => here.has(id)) || here.has(s.recordId) || alone.some(a => a.recordId === s.recordId)) continue
-    alone.push({ key: `record:${s.recordId}`, kind: 'came_back', back: 'draft_ready', recordId: s.recordId, recordType: row.type, title: row.title, at: s.at, due: null, set: ref })
+    alone.push({ key: `record:${s.recordId}`, ...SET_ROW_VERDICT, recordId: s.recordId, recordType: row.type, title: row.title, at: s.at, due: null, set: ref })
   }
   return { refs, alone }
 }
