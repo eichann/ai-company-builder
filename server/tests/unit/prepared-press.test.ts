@@ -166,9 +166,9 @@ function world(o: {
       ? [...meetings.keys()].map(m => ({ sourceId: m, name: 'bundle', targetId: id }))
       : [...props.values()].filter(p => p.meeting === id).map(p => ({ sourceId: p.id, name: 'meeting', targetId: id }))),
     byIds: (ids: string[]) => ids.flatMap(id => meetings.has(id) ? [{ id, type: 'meeting', removedAt: null, createdAt: 'x' }]
-      : props.has(id) ? [{ id, type: props.get(id)!.type, removedAt: null, createdAt: `2026-12-20T07:00:0${[...props.keys()].indexOf(id)}Z` }] : []),
+      : props.has(id) ? [{ id, type: props.get(id)!.type, title: props.get(id)!.title, removedAt: null, createdAt: `2026-12-20T07:00:0${[...props.keys()].indexOf(id)}Z` }] : []),
     states: (ids: string[]) => ids.flatMap(id => meetings.has(id) ? [{ recordId: id, state: 'read', version: 1, fields: JSON.stringify({ meeting_at: meetings.get(id)!.at }) }]
-      : props.has(id) ? [{ recordId: id, state: props.get(id)!.state, version: props.get(id)!.version, fields: JSON.stringify({ title: props.get(id)!.title, assignee: 'u1', due: '2027-01-08' }) }] : []),
+      : props.has(id) ? [{ recordId: id, state: props.get(id)!.state, version: props.get(id)!.version, fields: JSON.stringify({ assignee: 'u1', due: '2027-01-08' }) }] : []),
   }
   const companyData = { forCompany: () => ({ aiRuns, plugins, records }) } as unknown as CompanyDataSource
   const pressRecords: PressRecords = {

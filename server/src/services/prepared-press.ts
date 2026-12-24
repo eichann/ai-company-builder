@@ -367,9 +367,9 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       const now = fieldsOf(row.id)
       if (now.state !== rule.state || records.whoMay(member, row.id, [ADOPT_ACTION])?.may[ADOPT_ACTION] !== true) continue
       const text = (k: string) => (typeof now.fields[k] === 'string' && now.fields[k] !== '' ? now.fields[k] as string : null)
-      out.push({ id: row.id, type: row.type, version: now.version, title: text('title') ?? '', assignee: text('assignee'), due: text('due'), created: row.createdAt })
+      out.push({ id: row.id, type: row.type, version: now.version, title: row.title, assignee: text('assignee'), due: text('due'), created: row.createdAt })
     }
-    return out.sort((a, b) => (a.created < b.created ? -1 : a.created > b.created ? 1 : a.id < b.id ? -1 : 1)).map(({ created: _c, ...p }) => p)
+    return out.sort((a, b) => (a.created < b.created ? -1 : a.created > b.created ? 1 : a.id < b.id ? -1 : 1)).map(p => ({ id: p.id, type: p.type, version: p.version, title: p.title, assignee: p.assignee, due: p.due }))
   }
 
   /**
@@ -470,7 +470,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     async view(member: Member, runId: string): Promise<Outcome<{ prepared: PreparedSetView }>> {
       const set = await readSet(member, runId)
       if (!set.ok) return set
-      const proposals = openProposals(member, runId).map(({ type: _t, ...p }) => p)
+      const proposals = openProposals(member, runId).map(p => ({ id: p.id, version: p.version, title: p.title, assignee: p.assignee, due: p.due }))
       return ok({ prepared: { runId, readiness: set.value.readiness, hash: set.value.hash, slots: slotViews(member, set.value.filled), pressing: pressingNow(member, runId), ...(deps.records ? { proposals } : {}) } })
     },
 
