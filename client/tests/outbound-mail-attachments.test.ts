@@ -125,7 +125,7 @@ const draft = (over: Partial<OutboundMailView> = {}): OutboundMailView => ({
 interface Seen { url: string; method: string; headers: Record<string, string>; body?: string }
 
 /** A server holding one draft: attaching / taking off a file makes a new version. */
-function fakeServer(start: OutboundMailView = draft()) {
+function fakeServer(start: OutboundMailView = draft(), opts: { replaceFiles?: boolean; failUpload?: boolean } = {}) {
   const seen: Seen[] = []
   let current = start
   const fetch = (async (url: string, init: RequestInit) => {
@@ -135,7 +135,12 @@ function fakeServer(start: OutboundMailView = draft()) {
     if (url.endsWith('/me/record-tokens')) return json(201, { token: TOKEN, tokenId: 'tok-1', scope: 'act', expiresAt: 'x' })
     if (url.endsWith('/api/records-ai/types')) return json(200, { types: [{ definition: { name: 'outbound_message', storage: 'server', actions: {}, fields: {} } as unknown as TypeDefinition }] })
     if (url.endsWith('/api/records-ai/plugins')) return json(200, { plugins: [] })
+    // The run's one mail drafted again: the server kept its files for this call's (`filesAfter`).
+    if (url.endsWith('/api/records-ai/outbound') && opts.replaceFiles) return json(200, { draft: current, reused: true, replaceFiles: true, note: '前の下書きを直しました。' })
     if (url.endsWith('/api/records-ai/outbound')) return json(201, { draft: current })
+    if (url.endsWith(`/outbound/${MAIL}/attachments`) && method === 'POST' && opts.failUpload) {
+      return new Response(JSON.stringify({ success: false, error: '下書きを保存できませんでした。', code: 'MAIL_NOT_SAVED' }), { status: 409 })
+    }
     if (url.endsWith(`/outbound/${MAIL}/attachments`) && method === 'POST') {
       const body = JSON.parse(String(init.body)) as { expectedVersion: number; name: string; contentBase64: string }
       const bytes = Buffer.from(body.contentBase64, 'base64')
@@ -153,8 +158,8 @@ function fakeServer(start: OutboundMailView = draft()) {
   return { api: createRecordsApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch }), seen, now: () => current }
 }
 
-async function turnWith(root: string | null, start?: OutboundMailView) {
-  const server = fakeServer(start)
+async function turnWith(root: string | null, start?: OutboundMailView, opts: { replaceFiles?: boolean; failUpload?: boolean } = {}) {
+  const server = fakeServer(start, opts)
   const cards: unknown[] = []
   const access = await server.api.openTurn('co', { conversationId: 'conv-1', agent: 'claude-code', scope: 'act' })
   const tools = await createRecordTools(access!, undefined, {
@@ -199,6 +204,33 @@ test('the AI attaches PDFs: checked first (nothing made when one cannot be), upl
     const stale = JSON.parse(await tools.execute('mail_draft_update', { id: MAIL, expectedVersion: 1, attachments: [{ path: '営業部/.personal/提案書/提案書.pdf' }] }))
     assert.equal(stale.code, 'VERSION_CONFLICT')
     assert.equal(seen.filter(s => s.url.endsWith('/attachments')).length, 1)
+  } finally {
+    c.done()
+  }
+})
+
+test('the run\'s one mail drafted again: the new files go on first, then the ones of before come off — a failed upload leaves them', async () => {
+  const c = company()
+  try {
+    const older = pdf('proposal 10:00')
+    const newer = pdf('proposal 10:05')
+    c.write('営業部/.personal/提案書/提案書.pdf', newer)
+    const start = draft({ version: 2, attachments: [{ name: '提案書.pdf', size: older.byteLength, sha256: sha(older), bytesDeleted: false }] })
+    const create = { bundleId: 'deal-0123456789', toRefs: [REF], subject: '提案書のご送付', body: '提案書を添付します。', attachments: [{ path: '営業部/.personal/提案書/提案書.pdf' }] }
+
+    const ok = await turnWith(c.root, start, { replaceFiles: true })
+    const told = JSON.parse(await ok.tools.execute('mail_draft_create', create))
+    assert.equal(JSON.parse(ok.seen.find(s => s.url.endsWith('/api/records-ai/outbound'))!.body!).filesAfter, true)
+    assert.deepEqual(ok.current().attachments?.map(a => a.sha256), [sha(newer)])
+    const order = ok.seen.filter(s => s.url.includes('/attachments')).map(s => s.method)
+    assert.deepEqual(order, ['POST', 'DELETE'])
+    assert.equal(told.attachmentProblem, undefined)
+
+    const failed = await turnWith(c.root, start, { replaceFiles: true, failUpload: true })
+    const said = JSON.parse(await failed.tools.execute('mail_draft_create', create))
+    assert.deepEqual(failed.current().attachments?.map(a => a.sha256), [sha(older)])
+    assert.equal(failed.seen.some(s => s.method === 'DELETE'), false)
+    assert.match(said.attachmentProblem, /付けきれませんでした/)
   } finally {
     c.done()
   }

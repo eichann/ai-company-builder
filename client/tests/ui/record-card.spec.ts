@@ -553,7 +553,7 @@ test('a プロジェクト of the member alone: 「あなただけ」 offers 全
   await form.getByRole('button', { name: '全社に出す' }).click()
   // Not chosen: only the プロジェクト.
   await expect(page.locator('#opened')).toHaveText('share project-0000p1 company@3')
-  await expect(card.getByRole('status')).toContainText('会社のみんなに見えるようにしました')
+  await expect(card.getByRole('status')).toContainText('全社に出しました')
   await expect(badge).toHaveCount(0)
   expectNoPageErrors(state)
 
@@ -568,7 +568,7 @@ test('a プロジェクト of the member alone: 「あなただけ」 offers 全
     'share decision-0000d3 営業部@3', 'share decision-0000d4 営業部@4',
   ].join('\n'))
   await expect(page.getByTestId('record-card').getByRole('status'))
-    .toContainText('「営業部」を見られる人に見えるようにしました（つながっている3件も）。つながっている1件は出せませんでした：この決めたことは、いまは出せません')
+    .toContainText('「営業部」に出しました（つながっている3件も）。つながっている1件は出せませんでした：この決めたことは、いまは出せません')
   expectNoPageErrors(chosen)
 
   // Shown to a department already: the badge says who sees it and offers nothing.
@@ -593,7 +593,7 @@ test('a プロジェクト of the member alone: ［部署・全社に出す］ b
   await form.getByLabel('出す先').selectOption({ label: '営業部' })
   await form.getByRole('button', { name: 'この部署に出す' }).click()
   await expect(page.locator('#opened')).toHaveText('share project-0000p1 営業部@3')
-  await expect(card.getByRole('status')).toContainText('「営業部」を見られる人に見えるようにしました')
+  await expect(card.getByRole('status')).toContainText('「営業部」に出しました')
   await expect(button).toHaveCount(0)
   expectNoPageErrors(state)
 

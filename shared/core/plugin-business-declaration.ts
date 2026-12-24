@@ -8,8 +8,8 @@
 import { CORE_TYPE_FILES } from './core-types'
 import { parseCallUses, parseEventUses, parseWorkUses } from './plugin-call-declaration'
 import {
-  FIELD_POLICIES, PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_ID_RE, ROLE_WHO_PREFIX, noFlow, PLUGIN_VERSION_RE, SIMILAR_BY,
-  type CommonPart, type ConnectorUse, type FieldPolicy, type OperationUse, type PluginManifest, type SimilarBy,
+  DECLARED_FIELD_POLICIES, FIELD_POLICIES, PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, PLUGIN_CONTRACT_V3, PLUGIN_ID_RE, ROLE_WHO_PREFIX, noFlow, PLUGIN_VERSION_RE, SIMILAR_BY,
+  type CommonPart, type ConnectorUse, type DeclaredFieldPolicy, type FieldPolicy, type OperationUse, type PluginManifest, type SimilarBy,
 } from './plugin-declaration'
 import { strList, typeNameLayerProblem, unknownKeys } from './plugin-declaration-rules'
 import { ONTOLOGY_NAME_RE, parseVia, type ActionVia, type NoteRule } from './record-types'
@@ -110,12 +110,12 @@ export function parseBusiness(raw: { [k: string]: YamlValue }, err: (m: string) 
     if (connector) uses = { connector, objects, operations, ...v3 }
   }
 
-  const fieldPolicyDefaults: Record<string, FieldPolicy> = {}
+  const fieldPolicyDefaults: Record<string, DeclaredFieldPolicy> = {}
   const rawDefaults = raw.field_policy_defaults ?? {}
-  if (!isYamlMap(rawDefaults)) err('field_policy_defaults は「欄の名前: auto / prior / off」の形で書いてください')
+  if (!isYamlMap(rawDefaults)) err(`field_policy_defaults は「欄の名前: ${DECLARED_FIELD_POLICIES.join(' / ')}」の形で書いてください`)
   else for (const [f, p] of Object.entries(rawDefaults)) {
-    if (!ONTOLOGY_NAME_RE.test(f) || !FIELD_POLICIES.includes(p as FieldPolicy)) err(`field_policy_defaults の「${f}」は auto / prior / off です`)
-    else fieldPolicyDefaults[f] = p as FieldPolicy
+    if (!ONTOLOGY_NAME_RE.test(f) || !DECLARED_FIELD_POLICIES.includes(p as DeclaredFieldPolicy)) err(`field_policy_defaults の「${f}」は ${DECLARED_FIELD_POLICIES.join(' / ')} です`)
+    else fieldPolicyDefaults[f] = p as DeclaredFieldPolicy
   }
 
   return {

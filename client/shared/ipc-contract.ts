@@ -55,7 +55,7 @@ import type { QueuedOutsideWork } from './ai-turn-steps/outside-work'
 import type { WorkSwitch, WorkSwitchesResult } from './work-switches'
 import type { RecordSwitch, RecordSwitchesResult, RecordSwitchValue } from './record-switches'
 import type { CanOpenResult, ViewersQuery, ViewersResult } from './viewers'
-import type { InviteSet, MeetingFindingsPressKind, MeetingFindingsResult, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
+import type { InviteSet, MeetingFindingsPressKind, MeetingFindingsResult, MeetingAfterResult, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, MeetingPressResult, MinutesActionResult, MinutesNoticesResult, LinkBundleOptions } from './minutes-app'
 import type { MeetingAutoReadMode } from '../../shared/core/minutes'
 import type { JobCandidateInput } from '../../shared/core/job-proposals'
 import type { WorkAct, WorkCreateResult, WorkStartResult, WorkWithdrawResult } from './work-proposals'
@@ -824,6 +824,8 @@ export interface IpcInvokeChannels {
   'minutes:inviteChoices': { args: [companyId: string, recordId: string]; result: MeetingInviteChoicesResult }
   /** 「会議で分かったこと」 of a read meeting: what this member is shown (null: nothing). */
   'minutes:findings': { args: [companyId: string, meetingId: string]; result: MeetingFindingsResult }
+  /** Whether what follows a read meeting has not begun; `start`: begin it (［もう一度］; the server begins it once). */
+  'minutes:after': { args: [companyId: string, meetingId: string, start: boolean]; result: MeetingAfterResult }
   /** Hiding one or all (`finding`: an id or 'all') from the meeting's people, and putting back what the member hid; answers the list after. */
   'minutes:pressFindings': { args: [companyId: string, meetingId: string, press: MeetingFindingsPressKind, version: string, finding: string]; result: MeetingFindingsResult }
   // 「AI の番」 run automatically in the main window (ai-turns.md): main claims and settles, never runs the AI.
@@ -1257,7 +1259,7 @@ export interface IpcEventChannels {
    */
   'records:changed': [data: { companyId: string }]
   /** The morning's 「今日のあなたの番」 Mac notification was clicked: show the task list. */
-  'notifications:openTasks': [data: { companyId: string }]
+  'notifications:openTasks': [data: { companyId: string; recordId?: string }]
   'setup:progress': [data: DownloadProgress]
   'sparse:progress': [data: DownloadProgress]
   'agent-interaction:request': [request: AgentInteractionRequest]
@@ -1598,6 +1600,7 @@ export interface ElectronAPI {
   requestMeetingReading: Invoke<'minutes:requestReading'>
   skipMeetingReading: Invoke<'minutes:skipReading'>
   getMeetingFindings: Invoke<'minutes:findings'>
+  meetingAfter: Invoke<'minutes:after'>
   pressMeetingFindings: Invoke<'minutes:pressFindings'>
   setMeetingAutoSeries: Invoke<'minutes:autoSeries'>
   getMeetingAutoRead: Invoke<'minutes:autoRead'>

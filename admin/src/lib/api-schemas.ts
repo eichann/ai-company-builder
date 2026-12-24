@@ -54,6 +54,7 @@ import type {
   PluginMoneyBatchesView,
   PluginSheetsView,
   SheetAudienceVerdict,
+  SheetOpenersView,
   PluginRolesView,
   PluginStepSkillsView,
   PluginStepJobsView,
@@ -533,7 +534,9 @@ export const pluginMoneyBatchesSchema = topLevel<PluginMoneyBatchesView>({ plugi
 /** A business's sheets copied into company spreadsheets (server services/sheet-copies.ts). */
 export const pluginSheetsSchema = topLevel<PluginSheetsView>({ pluginId: str, sheets: list })
 /** Who can open a file, before choosing it (nothing written). */
-export const sheetCheckSchema = topLevel<{ verdict: SheetAudienceVerdict; groups: string[] }>({ verdict: str as unknown as z.ZodMiniType<SheetAudienceVerdict>, groups: list as unknown as z.ZodMiniType<string[]> })
+export const sheetCheckSchema = topLevel<SheetOpenersView>({
+  verdict: str as unknown as z.ZodMiniType<SheetAudienceVerdict>, groups: list as unknown as z.ZodMiniType<string[]>, people: list as unknown as z.ZodMiniType<string[]>, companyWide: bool,
+})
 /** What a press of 「残った内容を消す」 did: rows emptied, rows still left, why the first one left was not emptied. */
 export const sheetEmptySchema = topLevel<{ emptied: number; left: number; reason: string | null }>({ emptied: num, left: num, reason: nullableStr })
 export const pluginStepSkillsSchema = topLevel<PluginStepSkillsView>({ steps: list })

@@ -5,7 +5,7 @@
  */
 import { coreTypeDefinitions } from './core-types'
 import {
-  PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, comparePluginVersions, priorFieldWriters, roleOfWho,
+  PLUGIN_ACTORS, PLUGIN_CONTRACT_V2, automaticForPerson, comparePluginVersions, priorFieldWriters, roleOfWho,
   type OperationUse, type PluginCall, type PluginEvent, type PluginWork, type PluginManifest, type PluginStatePoint, type PluginObject, type PluginOperation, type PluginPackage, type PluginParsed,
   type SimilarRule,
 } from './plugin-declaration'
@@ -76,7 +76,7 @@ export function validatePluginPackage(input: {
     for (const [f, p] of Object.entries(manifest.fieldPolicyDefaults)) {
       if (!allFields.has(f)) errors.push(`field_policy_defaults の「${f}」は、どの型の欄でもありません`)
       // A money field asks first whichever operation writes it (plugins.md "Money"): `auto` cannot be written.
-      else if (p === 'auto' && Object.values(owned).some(t => isMoneyField(t, f))) errors.push(`field_policy_defaults の「${f}」: お金の欄（money: true）は「自動」にできません（書くときは必ず承認のお願いになります）`)
+      else if (automaticForPerson(p) && Object.values(owned).some(t => isMoneyField(t, f))) errors.push(`field_policy_defaults の「${f}」: お金の欄（money: true）は「自動」にできません（書くときは必ず承認のお願いになります）`)
     }
     for (const [opname, use] of Object.entries(manifest.uses?.operations ?? {})) {
       const persons = new Set(Object.values(owned).flatMap(t => Object.entries(t.fields).filter(([, f]) => f.kind === 'person').map(([n]) => n)))
@@ -329,7 +329,7 @@ export function combineUse(business: PluginPackage, connector: PluginManifest): 
   }
   if (errors.length === 0) {
     for (const [f, p] of Object.entries(b.fieldPolicyDefaults)) {
-      if (p === 'auto' && priorFieldWriters({ operations }).length > 0) errors.push(`欄「${f}」: 社外の人に届くか、お金が動く書き換えの操作があるため、欄の決まりを「自動」にできません`)
+      if (automaticForPerson(p) && priorFieldWriters({ operations }).length > 0) errors.push(`欄「${f}」: 社外の人に届くか、お金が動く書き換えの操作があるため、欄の決まりを「自動」にできません`)
     }
   }
   if (errors.length > 0) return { ok: false, errors }

@@ -245,6 +245,10 @@ describe('the table view of the mapping', () => {
     // A policy the text leaves to the package's defaults shows what the server says is in force.
     const fromServer = mappingRows(MAPPING, salesDetail.policies)
     expect(fromServer.ok && fromServer.rows.find((r) => r.field === 'next_step')?.choice).toBe('auto')
+    // A field whose write by an AI waits for its person: marked from the server's word, and still so once saved as 自動.
+    const asks = salesDetail.policies.map((v) => (v.field === 'next_step' ? { ...v, aiAsks: true as const } : v))
+    const marked = mappingRows(changeMappingField(MAPPING, 'deal', 'next_step', { choice: 'auto' }), asks)
+    expect(marked.ok && marked.rows.filter((r) => r.aiAsks).map((r) => r.field)).toEqual(['next_step'])
     const stage = fromServer.ok ? fromServer.rows.find((r) => r.field === 'stage')! : null
     expect(stage?.closing).toEqual({ stagesNamed: MAPPING.includes('closing_stages') })
     // Without closing stages the stage is never offered as automatic; with them it is, and says that won / lost still ask.

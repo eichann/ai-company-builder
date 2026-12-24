@@ -110,6 +110,9 @@ export interface MeetingFindingsView {
   version: string | null
 }
 
+/** `notStarted`: the meeting's 〇〇 should have moved on and did not (an older server: false). `started`: this press moved it. */
+export type MeetingAfterResult = { success: true; notStarted: boolean; started: boolean } | { success: false; error: string }
+
 /** `findings` null: nothing to show (an older server, or a meeting this member is not one of the people of), quietly. */
 export type MeetingFindingsResult =
   | { success: true; findings: MeetingFindingsView | null }
@@ -377,7 +380,8 @@ export function bundleChoiceToldToAi(card: Pick<MinutesBundleChoiceCard, 'candid
 export function meetingLinkSentence(kindName: string, viewers: { kind: string; text: string; count: number } | null): string {
   const who = !viewers ? `この${kindName}を見られる人`
     : viewers.kind === 'people' ? `この${kindName}を見られる${viewers.count}人`
-      : viewers.text
+      // 「担当の営業が見られます」 is a whole sentence: its people only.
+      : viewers.kind === 'named' ? viewers.text.replace(/が見られます$/, '') : viewers.text
   return `${kindName}につなぐと、この会議の内容の一部（次のアクションなど）が${who}に見えます。`
 }
 

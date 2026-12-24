@@ -91,6 +91,16 @@ export type PluginRole = 'connector' | 'business'
 /** Per-field write policy (0.21): write at once (undoable) / only after a person approves / never. */
 export type FieldPolicy = 'auto' | 'prior' | 'off'
 export const FIELD_POLICIES: readonly FieldPolicy[] = ['auto', 'prior', 'off']
+/**
+ * A field's policy as a business plugin declares it (`field_policy_defaults`): one of the three, or `ai_prior` — a
+ * person's own write is automatic, an AI's asks its person first (owner decision 2026-12-24). A floor, not only a
+ * default: a company's `auto` keeps the person's write automatic and never frees the AI's (`effectiveFieldPolicy`);
+ * its `prior` / `off` are stricter and apply. A server that does not know the word refuses the package.
+ */
+export type DeclaredFieldPolicy = FieldPolicy | 'ai_prior'
+export const DECLARED_FIELD_POLICIES: readonly DeclaredFieldPolicy[] = [...FIELD_POLICIES, 'ai_prior']
+/** Whether the declared policy leaves a person's write automatic (the checks on what may never be). */
+export const automaticForPerson = (p: DeclaredFieldPolicy): boolean => p === 'auto' || p === 'ai_prior'
 export type OperationKind = 'read' | 'update' | 'create'
 /** Whom an operation's effect reaches: the company's own systems, or people outside the company. */
 export type OperationReach = 'internal' | 'external'
@@ -612,6 +622,14 @@ export type PluginStepSend = { slot: string; restsOn?: string[]; optional: boole
   | { kind: 'operation'; operation: string }
 )
 
+/**
+ * Whether a step's `sends:` names exactly one mail: then whatever its run drafts is that one mail (a draft made again revises
+ * the run's earlier one, outbound-mail.ts `runsOwnDraft`). None or more than one: each draft is a mail of its own.
+ */
+export function sendsOneMail(sends: readonly PluginStepSend[] | undefined): boolean {
+  return (sends ?? []).filter(s => s.kind === 'mail').length === 1
+}
+
 /** A step started by a record's state (`for`): every state-driven part of the core (the AI's turn, a person's step) reads only these. */
 export type StateStep = PluginStep & { for: PluginStatePoint }
 export function isStateStep(step: PluginStep): step is StateStep {
@@ -751,7 +769,7 @@ export interface PluginManifest {
   /** Contract 4: a connector's pages on the service's web screen, or the combined use's (its objects only). */
   pages?: PluginPages
   /** A business plugin's recommended field policies (a connector has none). */
-  fieldPolicyDefaults: Record<string, FieldPolicy>
+  fieldPolicyDefaults: Record<string, DeclaredFieldPolicy>
   /** A business plugin: how it uses its connector; null = it works inside ACB only. */
   uses: ConnectorUse | null
   /** Company ids that may use the package; null = every company (§8-4). */
