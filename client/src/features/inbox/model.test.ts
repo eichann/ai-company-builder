@@ -459,6 +459,13 @@ test('an AI turn whose prepared changes wait for a person says so as a new row, 
   assert.equal(inboxView(state([], [mixed, wrote])).news.find(r => r.key === 'record:deal-6')?.line, mixed.text)
 })
 
+test('an AI turn the server says has not started yet is 「これから始めます」, never 「AI が始めました」', () => {
+  const soon = notice('ai_started', 'deal-7', AFTER, false, { aiToStart: true, text: 'AI が「deal-7」の反映をこれから始めます' })
+  assert.deepEqual(inboxView(state([], [soon])).news.map(r => [r.key, r.badge.word]), [['record:deal-7', 'これから始めます']])
+  const began = notice('ai_started', 'deal-8', AFTER, false, { text: 'AI が「deal-8」の反映を始めました' })
+  assert.equal(inboxView(state([], [began])).news[0].badge.word, 'AI が始めました')
+})
+
 test('「受け取ってください」 opens the acceptance card beside the list, never the settings screen (UX check 12-23 ★4)', () => {
   const n = notice('job_accept_needed', '', AFTER, false, { text: '定期の仕事「朝の確かめ」の責任者になりました。' })
   const row = inboxView(state([], [n])).news.find(i => i.key === `notice:${n.id}`)

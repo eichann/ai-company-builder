@@ -349,6 +349,66 @@ describe('only what the member reads', () => {
   })
 })
 
+describe('「確かめて送る」: the items of a set still to press are one job', () => {
+  it('each item of the set carries its ref, named by the record it was prepared on; nothing else changes', () => {
+    const deal = put('project', 'active', {}, { title: '架空商事 研修導入' })
+    const stage = put('approval', 'pending', { assignee: 'u-alice', next_actor: 'u-alice', requested_by: 'u-alice' })
+    const amount = put('approval', 'pending', { assignee: 'u-alice', next_actor: 'u-alice', requested_by: 'u-alice' })
+    const other = put('approval', 'pending', { assignee: 'u-alice', next_actor: 'u-alice', requested_by: 'u-bob' })
+    const plain = strip(list('u-alice'))
+    const a = service.list(m('u-alice'), { sets: [{ runId: 'run-set1', recordId: deal, itemIds: [stage, amount, 'outbound_message-0000aa'], at: TS }] })
+    const ref = { key: 'set:run-set1', recordId: deal, title: '架空商事 研修導入', count: 3 }
+    expect(a.items.find(i => i.recordId === stage)?.set).toEqual(ref)
+    expect(a.items.find(i => i.recordId === amount)?.set).toEqual(ref)
+    expect(a.items.find(i => i.recordId === other)?.set).toBeUndefined()
+    // The rows, the total and the order are the list's own.
+    expect(strip({ ...a, items: a.items.map(i => { const copy = { ...i }; delete copy.set; return copy }) })).toEqual(plain)
+  })
+
+  it('the runs looked at: the member\'s own closed runs on records since the day asked, newest first', () => {
+    run('run-mine', 'project-r000001', 'done')
+    run('run-open', 'project-r000002', 'waiting_person')
+    run('run-bob', 'project-r000003', 'done', 'u-bob')
+    run('run-job', 'occ.0001', 'done', 'u-alice', { kind: 'job_occurrence' })
+    const r = source.forCompany('a').aiRuns
+    expect(r.closedOnRecordsSince('u-alice', TS, 10).map(x => x.id)).toEqual(['run-mine'])
+    expect(r.closedOnRecordsSince('u-alice', '2026-12-01T00:00:01.000Z', 10)).toEqual([])
+  })
+
+  it('a set of only a mail draft (no decision of its own) is, for an app that draws it, one row 「案ができました」 on its record; a record already a row gets no second one', () => {
+    const deal = put('project', 'active', {}, { title: '架空商事 研修導入' })
+    const before = list('u-alice')
+    const mailOnly = [{ runId: 'run-mail', recordId: deal, itemIds: ['outbound_message-0000aa'], at: TS }]
+    // An app without the mark (`?sets=rows`) gets no such row: it would take it for the record and hide its notices.
+    expect(service.list(m('u-alice'), { sets: mailOnly })).toEqual(before)
+    const a = service.list(m('u-alice'), { sets: mailOnly, setRows: true })
+    expect(a.items.filter(i => i.recordId === deal)).toEqual([{
+      key: `record:${deal}`, kind: 'came_back', back: 'draft_ready', recordId: deal, recordType: 'project', title: '架空商事 研修導入', at: TS, due: null,
+      set: { key: 'set:run-mail', recordId: deal, title: '架空商事 研修導入', count: 1 },
+    }])
+    expect(a.total).toBe(before.total + 1)
+    // The same record twice (two sets on it): one row.
+    expect(service.list(m('u-alice'), { sets: [...mailOnly, { ...mailOnly[0], runId: 'run-older' }], setRows: true }).items.filter(i => i.recordId === deal)).toHaveLength(1)
+    // A record that is a row already: that row opens the same card, no second one.
+    const asked = put('approval', 'pending', { assignee: 'u-alice', next_actor: 'u-alice', requested_by: 'u-bob' })
+    expect(service.list(m('u-alice'), { sets: [{ ...mailOnly[0], recordId: asked }], setRows: true }).items.filter(i => i.recordId === asked)).toHaveLength(1)
+    // A record the member cannot read, or one gone: no row, no name.
+    const hidden = put('project', 'active', {}, { place: { owner: 'u-bob' }, title: '見えない案件' })
+    const hid = service.list(m('u-alice'), { sets: [{ ...mailOnly[0], recordId: hidden }], setRows: true })
+    expect(hid.total).toBe(list('u-alice').total)
+    expect(JSON.stringify(hid)).not.toContain(hidden)
+  })
+
+  it('a set whose record the member does not read names nothing: its items stay rows of their own', () => {
+    const hidden = put('project', 'active', {}, { place: { owner: 'u-bob' }, title: '見えない案件' })
+    const stage = put('approval', 'pending', { assignee: 'u-alice', next_actor: 'u-alice', requested_by: 'u-alice' })
+    const a = service.list(m('u-alice'), { sets: [{ runId: 'run-set1', recordId: hidden, itemIds: [stage], at: TS }] })
+    expect(a.items.find(i => i.recordId === stage)?.set).toBeUndefined()
+    expect(JSON.stringify(a)).not.toContain('見えない案件')
+    expect(JSON.stringify(a)).not.toContain(hidden)
+  })
+})
+
 describe('頼まれごと (`handed`): only for an app that asks', () => {
   const ask = (userId: string) => service.list(m(userId), { handed: true })
   const made = (actor: string, kind: 'human' | 'ai' | 'external' = 'human', state = 'todo'): Entry => ({ v: 1, action: 'create', to: state, actor, kind })

@@ -1,7 +1,7 @@
 // The new 受け箱 (notifications.md "The new 受け箱"): the app's own types and pure rules around the server's 決めること
 // (`shared/types/decide-list.ts`), used by main (the read), the 受け箱 (features/decide) and the やること list (⑦'s mark).
 import { AI_DONE_DAYS, AI_DONE_MAX, AI_DONE_WHYS, COME_BACKS, DECIDE_DETAILS, DECIDE_KINDS, DECIDE_MAX, type AiDoneWhy, type ComeBack } from '../../shared/core/decide-list'
-import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
+import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer, DecideSetRef } from '../../shared/types/decide-list'
 import type { InboxNeedsReplyResult } from '../../shared/types/inbox'
 
 /**
@@ -73,7 +73,44 @@ function itemOf(raw: unknown): DecideItemView | null {
   if (kind === 'minutes_proposals' && typeof x.askMeetingId === 'string' && RECORD_ID.test(x.askMeetingId)) out.askMeetingId = x.askMeetingId
   const actingFor = text(x.actingFor, 100)
   if (actingFor) out.actingFor = actingFor
+  const set = setOf(x.set)
+  if (set) out.set = set
   return out
+}
+
+const SET_KEY = /^set:[A-Za-z0-9_-]{1,100}$/
+
+/** A set ref kept only when every part is well formed (else the item is drawn as its own row, as before). */
+function setOf(raw: unknown): DecideSetRef | null {
+  const x = raw as Record<string, unknown> | null
+  if (!x || typeof x !== 'object') return null
+  const recordId = typeof x.recordId === 'string' && RECORD_ID.test(x.recordId) ? x.recordId : null
+  const title = text(x.title, 200)
+  const count = typeof x.count === 'number' && Number.isInteger(x.count) && x.count > 0 ? Math.min(x.count, 99) : null
+  if (typeof x.key !== 'string' || !SET_KEY.test(x.key) || !recordId || !title || count === null) return null
+  return { key: x.key, recordId, title, count }
+}
+
+/**
+ * One job, one row (16段 4回目): the items of one set still to press are drawn as one row, 「確かめて送る（N件）」 with the
+ * record it was prepared on, that opens that record (its 「確かめて送る」 card), in the place of the set's first item — the
+ * list's order (stopped, then due, then newest) puts the most pressing one there. What waits for someone else is in no set
+ * (the server names only items ready to press): it keeps its own row. The total counts the job once.
+ */
+export function withSetRows(state: DecideState): DecideState {
+  if (state.status !== 'ready') return state
+  const items = state.answer.items
+  if (!items.some(i => i.set)) return state
+  const out: DecideItemView[] = []
+  const placed = new Set<string>()
+  for (const i of items) {
+    if (!i.set) { out.push(i); continue }
+    if (placed.has(i.set.key)) continue
+    placed.add(i.set.key)
+    out.push({ ...i, key: i.set.key, recordId: i.set.recordId, title: i.set.title })
+  }
+  const folded = items.length - out.length
+  return { ...state, answer: { ...state.answer, items: out, total: Math.max(out.length, state.answer.total - folded) } }
 }
 
 /** The server's answer read strictly (null: not the shape of an answer at all). */
@@ -125,6 +162,8 @@ export function decideRecordIds(state: DecideState): ReadonlySet<string> | undef
   if (state.status !== 'ready') return undefined
   const ids = new Set<string>()
   for (const i of state.answer.items) {
+    // A set's own row (a mail draft only, on its 案件) shows the set, not the 案件: the 案件's notices stay in お知らせ.
+    if (i.set && i.set.recordId === i.recordId) continue
     ids.add(i.recordId)
     if (i.contactId) ids.add(i.contactId)
   }
@@ -155,6 +194,7 @@ export function rowMarksOf(state: DecideState): Map<string, RowMark> {
 
 /** The 決めること line of a row: what to decide, in the member's words. */
 export function decideLine(i: DecideItemView): string {
+  if (i.set) return `確かめて送る（${i.set.count}件）`
   const base = (() => {
     switch (i.kind) {
       case 'reply_needed': return '返事が要ります'
@@ -265,6 +305,8 @@ export function needsReplyMadeWords(state: InboxNeedsReplyResult['state']): stri
 export type DecideOpen = { card: 'approval' | 'contact'; id: string } | { record: string }
 
 export function decideOpenOf(i: DecideItemView): DecideOpen {
+  // A set's row: the record it was prepared on, where its one press is (never one item's own card).
+  if (i.set) return { record: i.set.recordId }
   if (i.kind === 'approval') return { card: 'approval', id: i.recordId }
   if (i.kind === 'reply_needed' && i.contactId) return { card: 'contact', id: i.contactId }
   if (i.kind === 'unsorted' && i.recordType === 'interaction') return { card: 'contact', id: i.recordId }

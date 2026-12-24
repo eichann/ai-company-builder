@@ -60,7 +60,7 @@ interface Result {
   recording: Record<string, unknown>
   browse: Record<string, unknown>
   look: Record<'read' | 'missing' | 'byWrite' | 'lapsed' | 'hung' | 'redirect' | 'script' | 'choices' | 'framed' | 'crumb' | 'toggle' | 'idle' | 'cleared' | 'closedDraft', { outcome: Record<string, unknown>; urlAfter: string }>
-    & { typed: { outcome: Record<string, unknown>; urlAfter: string; kept: unknown }; choicesShown: string; rowsShown: string; idpHits: number; writes: number }
+    & { typed: { outcome: Record<string, unknown>; urlAfter: string; kept: unknown }; choicesShown: string; rowsShown: string; idpHits: number; writes: number; openedAfresh: Array<{ from: string; cleared: unknown }> }
   work: Record<string, unknown>
   workPress: Record<string, unknown>
   attach: Record<string, unknown>
@@ -814,6 +814,7 @@ test('a sign-in page (「ログインの時に移る先」): the person moves th
 test('a look at one page: the asked address by reads only, the person\'s page back afterwards', { skip }, () => {
   const r = result.look
   assert.deepEqual(r.read.outcome, { kind: 'read', answers: [{ kind: 'choice', value: 'approved' }, { kind: 'date', value: '2026-12-24' }], memberOnly: { lines: ['状態 | 承認済み', '承認日 | 2026/12/24 10:12'] } })
+  assert.deepEqual(r.openedAfresh, ['https://op.test/browse-next', 'https://op.test/approval/1042'].map(from => ({ from, cleared: { storages: ['serviceworkers'] } })), 'opened afresh there and back, as for any use of the window')
   assert.deepEqual(r.missing.outcome, { kind: 'not-read', why: 'not-found' })
   // A page that asks its site by a write: the write never left, and the answer says this way cannot see it.
   assert.deepEqual(r.byWrite.outcome, { kind: 'not-read', why: 'cannot-see' })

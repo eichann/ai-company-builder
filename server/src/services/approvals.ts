@@ -267,6 +267,17 @@ export function changePercent(before: PluginFieldValue, after: PluginFieldValue)
 export type { ApprovalRoleHolders } from './approval-access'
 export { createSourceOf } from './approval-access'
 
+/** A request as a list reads it (`glance`): the facts a card's press is decided by, without the card. */
+export interface ApprovalGlance {
+  id: string
+  state: ApprovalView['state']
+  pluginId: string
+  operation: string
+  hash: string
+  viewerMayApprove: boolean
+  outcome: { by: string; resultOperationId: string | null } | null
+}
+
 export function createApprovalService(deps: ApprovalDeps) {
   const { companyData, writer, fixed, operations } = deps
   const slots = deps.slots ?? createSourceSlots({ companyData })
@@ -1326,6 +1337,32 @@ export function createApprovalService(deps: ApprovalDeps) {
         newest.set(key, { approvalId: r.id, place: fp.payload.place, name: fp.payload.name, version: fp.payload.version, state: a.state, reason, at: a.row.createdAt })
       }
       return ok({ asks: [...newest.values()] })
+    },
+
+    /**
+     * A request's few facts for a list (決めること's sets, `prepared-press.ts`): what `get` says of its id, state, plugin,
+     * operation, hash, whether the reader may approve it and who decided it — read here only, never the card: no look for
+     * similar records (that searches outside and may bring one in), nothing written. Null: what `get` would not find.
+     */
+    glance(member: Member, id: string): ApprovalGlance | null {
+      const handle = companyData.forCompany(member.companyId)
+      if (!handle.records.settings().enabled) return null
+      const a = load(member, id, true)
+      if (!a || !shown(a, NO_KINDS)) return null
+      const any = payloadOf(member.companyId, a.row.id)
+      if (!any) return null
+      const p = any.payload
+      const plugin = isPluginOperationPayload(p) ? { pluginId: p.plugin.id, operation: p.operation, op: str(a.fields.result_operation_id) }
+        : isRecordActionPayload(p) ? { pluginId: p.plugin.id, operation: p.action, op: null }
+          : null
+      if (!plugin) return null
+      const pending = a.state === 'pending'
+      const { last } = requestOrigin(handle, a.row.id)
+      return {
+        id: a.row.id, state: a.state, pluginId: plugin.pluginId, operation: plugin.operation, hash: any.hash,
+        viewerMayApprove: pending && qualifies(member, a),
+        outcome: pending || !last || last.version === 1 ? null : { by: last.actorId, resultOperationId: plugin.op },
+      }
     },
 
     /**

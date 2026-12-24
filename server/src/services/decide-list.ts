@@ -28,14 +28,14 @@
 import { madeBySelf, ORIGIN_ACTIONS } from '../../shared/core/record-origin'
 import {
   aiDoneOf, AI_DONE_DAYS, AI_DONE_ENTRIES, AI_DONE_MAX, AI_DONE_STATES,
-  decisionKindOf, needsOlderRows, DECIDE_MAX, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
+  decisionKindOf, needsOlderRows, DECIDE_MAX, SET_ROW_VERDICT, TURN_ENTRIES_MAX, TURN_FIELDS, UNCLAIMED_STATE, type DecideFacts, type DecideRun, type DecideVerdict, type TurnEntry, type TurnField,
 } from '../../shared/core/decide-list'
 import { AI_RUN_PERSON_STATES } from '../../shared/core/ai-runs'
 import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../shared/core/core-types'
 import { SKILL_SHARE_OPERATION } from '../../shared/core/approvals'
 import { turnHolder } from '../../shared/core/record-turns'
 import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
-import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
+import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer, DecideSetRef } from '../../shared/types/decide-list'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordCandidateFilter, RecordRepository, RecordStateFieldsRow } from '../ports/records'
@@ -109,7 +109,7 @@ export function createDecideListService(deps: DecideListDeps) {
      * shows a Skill asked to be shared (approvals.md "Skills asked to be shared"); to any other app such an approval
      * is no decision (it would approve it without placing it).
      */
-    list(member: Member, ask: { handed?: boolean; skillShare?: boolean } = {}): DecideListAnswer {
+    list(member: Member, ask: { handed?: boolean; skillShare?: boolean; sets?: readonly SetToPress[]; setRows?: boolean } = {}): DecideListAnswer {
       const checkedAt = deps.clock.now()
       const handle = deps.companyData.forCompany(member.companyId)
       const records = handle.records
@@ -264,7 +264,11 @@ export function createDecideListService(deps: DecideListDeps) {
         ...(contacts.has(s.view.recordId) ? { contactId: contacts.get(s.view.recordId)! } : {}),
         ...askOf(s),
       }))
-      return { available: true, items, total: verdicts.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt, ...(ask.handed === true ? { handed: { total: handed.length } } : {}) }
+      // 「確かめて送る」 (one job, one row): the items of a set still to press, named only while the member reads its record.
+      const sets = setsOf(records, reads, items.map(i => i.recordId), ask.sets ?? [], ask.setRows === true)
+      for (const i of items) { const ref = sets.refs.get(i.recordId); if (ref) Object.assign(i, { set: ref }) }
+      const all = sets.alone.length === 0 ? items : [...items, ...sets.alone].sort(compareItems)
+      return { available: true, items: all, total: verdicts.length + sets.alone.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt, ...(ask.handed === true ? { handed: { total: handed.length } } : {}) }
     },
 
     /**
@@ -361,6 +365,36 @@ function openProposalsOf(records: RecordRepository, reads: (r: RecordAccessRow) 
 }
 
 /** Each reply request's contact (its `interaction` origin link) when live, allowed and read by the member. */
+/** A set the member's own run prepared, still to press (`prepared-press.ts` `pendingSets`); `at` = when its run closed. */
+export interface SetToPress { runId: string; recordId: string; itemIds: readonly string[]; at: string }
+
+/**
+ * Each answered item that is in a set to press → the set's ref. A set whose record is gone or not read by the member names
+ * nothing (its items stay rows of their own); an item in two sets keeps the first (the newest). `count` = every item of the set ready to
+ * press (each read by the member: `pendingSets` leaves out a set holding anything they cannot read).
+ * A set none of whose items is a row here (only a mail draft: a draft is no decision of its own) comes back in `alone`, as the
+ * row 「案ができました」 on its record — unless that record is already a row, which opens the same card — and only for an app
+ * that draws a set's row (`ownRows`, `?sets=rows`: an older one would take the row for its record and hide its notices).
+ */
+function setsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, answered: readonly string[], sets: readonly SetToPress[], ownRows: boolean):
+  { refs: Map<string, DecideSetRef>; alone: DecideItemView[] } {
+  const refs = new Map<string, DecideSetRef>()
+  const alone: DecideItemView[] = []
+  if (sets.length === 0) return { refs, alone }
+  const here = new Set(answered)
+  const rows = new Map(records.byIds([...new Set(sets.map(s => s.recordId))]).map(r => [r.id, r]))
+  for (const s of sets) {
+    const mine = s.itemIds.filter(id => here.has(id) && !refs.has(id))
+    const row = rows.get(s.recordId)
+    if (!row || row.removedAt !== null || !reads(row)) continue
+    const ref: DecideSetRef = { key: `set:${s.runId}`, recordId: s.recordId, title: row.title, count: s.itemIds.length }
+    for (const id of mine) refs.set(id, ref)
+    if (!ownRows || mine.length > 0 || s.itemIds.some(id => here.has(id)) || here.has(s.recordId) || alone.some(a => a.recordId === s.recordId)) continue
+    alone.push({ key: `record:${s.recordId}`, ...SET_ROW_VERDICT, recordId: s.recordId, recordType: row.type, title: row.title, at: s.at, due: null, set: ref })
+  }
+  return { refs, alone }
+}
+
 function contactsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, requests: RecordAccessRow[]): Map<string, string> {
   const out = new Map<string, string>()
   if (requests.length === 0) return out

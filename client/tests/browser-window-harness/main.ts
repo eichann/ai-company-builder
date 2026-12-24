@@ -381,7 +381,13 @@ async function lookScenarios(win: BrowserShellWindow, site: BrowserSiteSetting, 
     const outcome = await look({ companyId: 'company-1', host: 'op.test', question, signal: new AbortController().signal })
     return { outcome, urlAfter: page.isDestroyed() ? '' : page.getURL() }
   }
-  const out = { read: await ask('/approval/1042'), missing: await ask('/approval/9'), byWrite: await ask('/approval/by-write'), lapsed: await ask('/approval/lapsed'), hung: await ask('/browse-hang'),
+  // The first look opens both pages as `openAfresh` does (without the site's service worker): on the way there and back.
+  const clear = page.session.clearStorageData.bind(page.session)
+  const openedAfresh: Array<{ from: string; cleared: unknown }> = []
+  page.session.clearStorageData = options => { openedAfresh.push({ from: page.getURL(), cleared: options }); return clear(options) }
+  const read = await ask('/approval/1042')
+  page.session.clearStorageData = clear
+  const out = { read, openedAfresh, missing: await ask('/approval/9'), byWrite: await ask('/approval/by-write'), lapsed: await ask('/approval/lapsed'), hung: await ask('/browse-hang'),
     redirect: await ask('/approval/sso-redirect'), script: await ask('/approval/sso-script'), choices: await ask('/approval/choices'), framed: await ask('/approval/framed') }
   const choicesShown = shown.at(-1)
   await ask('/approval/rows')
