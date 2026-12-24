@@ -662,11 +662,6 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   const myTurnIds = (taskList.data?.items ?? []).filter(i => i.turn === 'mine' || i.turn === 'acceptance').map(i => i.id)
   // Opening the やること tab, or leaving it, means the member has seen what is in it.
   const tomariConversation = useRef<string | null>(null)
-  const selectLeftTab = (id: string) => {
-    choosePlace(id)
-    // 受け箱 opened with nothing in the middle: what waits first is opened with it, never over what the member has open.
-    if (id === INBOX_DESTINATION_ID && !activeFilePath) decide.openFirst()
-  }
   const choosePlace = (id: string) => {
     if (id === 'tasks' || leftTab === 'tasks') seenTasks.markSeen(myTurnIds)
     showLeftTab(id)
@@ -675,6 +670,11 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     if (id === INBOX_DESTINATION_ID) middleHidden.current = false
     // とまり's place: its conversation in front, also when another one was chosen there; it stays on the right afterwards.
     if (id === TOMARI_DESTINATION_ID && tomariConversation.current) openConsultation(tomariConversation.current)
+  }
+  const selectLeftTab = (id: string) => {
+    choosePlace(id)
+    // 受け箱 opened with nothing in the middle: what waits first is opened with it, never over what the member has open.
+    if (id === INBOX_DESTINATION_ID && !activeFilePath) decide.openFirst()
   }
   const openTasks = () => { if (tasksShown) selectLeftTab('tasks'); else if (pressShown) selectLeftTab('press') }
   // The inbox (features/inbox): あなた待ち and 新着 from what main already read and the meetings; its approval and mail

@@ -103,15 +103,15 @@ export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, 
 
   // A row opens the card today's screens open for it: an approval or a 連絡 in the inbox's card tab, else the record's
   // card in the middle (records.md: the server decides every press there).
+  const show = (where: DecideOpen) => {
+    if ('card' in where) void runCommand('card.open', { kind: where.card, id: where.id }).catch(() => {})
+    else onOpenRecord(where.record)
+  }
   const open = (key: string) => {
     const item = itemOf(key)
     if (!item) return
     setShownKey(key)
     show(decideOpenOf(item))
-  }
-  const show = (where: DecideOpen) => {
-    if ('card' in where) void runCommand('card.open', { kind: where.card, id: where.id }).catch(() => {})
-    else onOpenRecord(where.record)
   }
   const shownItem = shownKey ? itemOf(shownKey) : undefined
   // The row shown: the one opened last while its record is still the one in the middle (or its card was opened).

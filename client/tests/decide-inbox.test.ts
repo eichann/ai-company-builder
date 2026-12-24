@@ -4,7 +4,7 @@
 // a come-back this app does not know is never drawn; a contact id the server did not give never opens a card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, meetingsAskedOn, nextDecideState, noticeOpenOf, rowMarksOf, SET_READY_NOTICE, takeUpWords, withSetRows, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
+import { aiDoneStateOf, AI_DONE_NONE, decideAnswerOf, decideLine, decideOpenOf, decideRecordIds, decideTakesHanded, dueWords, fallsBackToToday, meetingsAskedOn, nextDecideState, noticeOpenOf, rowMarksOf, takeUpWords, withSetRows, DECIDE_NONE, type DecideState } from '../shared/decide-inbox'
 
 const item = (over: Record<string, unknown>) => ({ key: 'record:task-aaa111', kind: 'came_back', back: 'draft_ready', recordId: 'task-aaa111', recordType: 'task', title: '見積を作る', at: '2026-12-02T01:00:00.000Z', due: null, returnKey: 'v:7', ...over })
 const answer = (items: unknown[], over: Record<string, unknown> = {}) => ({ available: true, items, total: items.length, coverage: [], checkedAt: '2026-12-02T01:00:00.000Z', ...over })
