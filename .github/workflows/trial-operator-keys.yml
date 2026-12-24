@@ -1,0 +1,41 @@
+# A trial branch's own check, never merged: the operator's key tests in a real window on GitHub's Mac.
+name: Trial (operator keys)
+on:
+  push:
+    branches: [trial/operator-keys-mac]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Fetch the Electron binary
+        working-directory: client
+        run: npx --no install-electron
+      - name: Tools test
+        working-directory: client
+        run: npx tsx --test --test-concurrency=1 tests/browser-operator-tools-electron.test.ts
+      - name: Each guard removed, the test must fail
+        working-directory: client
+        run: |
+          try() { # name, file, perl expression, the test that must fail
+            perl -0pi -e "$3" "$2"
+            if git diff --quiet -- "$2"; then echo "$1: nothing was changed"; exit 1; fi
+            npx tsx --test --test-concurrency=1 tests/browser-operator-tools-electron.test.ts > out.txt 2>&1 || true
+            git checkout -q -- "$2"
+            grep -E "^(not ok|# pass|# fail)" out.txt || true
+            grep -E "^not ok .*$4" out.txt > /dev/null || { echo "$1: NOT caught"; exit 1; }
+            echo "$1: caught"
+          }
+          try "Enter is a press" electron/browser-window.ts 's/if \(enter\) pressMayOk = true//' 'a confirm behind Enter'
+          try "focus moved" shared/browser-browse-script.ts "s/if \(a !== focusNow\) return no\('moved'\)//" 'no key goes to'
+          try "password" shared/browser-browse-script.ts "s/(const aimKey.*?)if \(role === 'password'\) return no\('password'\)/\$1/s" 'no key goes to'
+      - name: The window's own tests
+        if: always()
+        working-directory: client
+        run: npx tsx --test --test-concurrency=1 tests/browser-window-electron.test.ts
