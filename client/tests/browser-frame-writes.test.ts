@@ -2556,6 +2556,56 @@ test('a write the person sends from ACB: the start says it knows the press only 
   }
 })
 
+// Two unlike pairs: what is asked for, and the member's draft of another job at the same address (which this app never sees).
+for (const [job, person, body, rows] of [
+  ['出張（下書きは備品）', [{ label: '行き先', value: '大阪支店' }],
+    // A page's own values nobody saw (the form's kind, its version, a nested list) go to the site too: each has its row.
+    { form_id: 'trip-2', to: '大阪支店', lock_version: 7, days: [{ from: '1/20' }], _token: 'csrf-9', passenger_name: '架空 花子', password: 'himitsu-9' },
+    [{ label: '行き先（サイトの欄：to）', value: '大阪支店', byAi: false }, { label: 'form_id', value: 'trip-2', byAi: true }, { label: 'lock_version', value: '7', byAi: true }, { label: 'days', value: '[{"from":"1/20"}]', byAi: true }, { label: 'passenger_name', value: '架空 花子', byAi: true }, { label: 'password', value: CW.pressSecret, byAi: true }]],
+  ['休みの届け（下書きはお知らせ）', [{ label: '日付', value: '2027-02-03' }, { label: '理由', value: '私用' }],
+    { reason: '私用', date: '2027-02-03' }, [{ label: '理由（サイトの欄：reason）', value: '私用', byAi: false }, { label: '日付（サイトの欄：date）', value: '2027-02-03', byAi: false }]],
+] as const) {
+  test(`a one-off plan at an address its member presses themselves in a draft goes on as asked and ends with their press: ${job}`, async () => {
+    const plan = JSON.stringify({ do: 'plan', summary: '申請します', affects: '', values: [], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
+    const { w, wiring, tool, cards } = workWorld({
+      promise: true, press: true, answers: [plan, CLICK_SAVE, DONE_PLAIN], saveBody: JSON.stringify(body),
+      frameStart: b => ((b as { press?: number }).press === 1
+        ? { kind: 'ok', value: { ...started({ needsApproval: true, adhoc: true }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 1, used: 0, left: 1, confirm: 'person', showAll: true }] } }
+        : { kind: 'refused', code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS' }),
+    })
+    const words = tool.execute({ site: HOST, task: `${job}を出して`, values: person as never })
+    try {
+      for (let i = 0; i < 400 && cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+      const starts = w.calls.filter(c => c.startsWith('frameStart')).map(c => JSON.parse(c.slice('frameStart '.length)))
+      assert.equal(starts.length, 2)
+      assert.deepEqual(starts[1], { ...starts[0], press: 1 }, 'the same plan, asked again')
+      assert.ok(JSON.stringify(viewOf(wiring)).includes(CW.pressKept))
+      assert.ok(JSON.stringify(w.materials[0]).includes(job), 'the operator hears the request as it was')
+      await wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+      let view: BrowserWriteView | undefined
+      for (let i = 0; i < 400 && !view?.press; i++) { view = viewOf(wiring); await new Promise(resolve => setTimeout(resolve, 5)) }
+      assert.deepEqual(view?.press?.items, rows)
+      assert.equal(w.site.requests.length, 0)
+      await wiring.press(COMPANY, FRAME_RUN, 3, true)
+      const said = await words
+      // What only the page put in is for that card alone: not in the AIs' words, what the server hears, or the card kept after.
+      for (const [where, told] of [['words', said], ['operator', w.materials], ['server', w.calls], ['card', viewOf(wiring)]] as const) {
+        for (const only of ['架空 花子', 'himitsu-9']) assert.equal(JSON.stringify(told).includes(only), false, `${only} in the ${where}`)
+      }
+      assert.equal(w.site.requests.length, 1)
+      assert.ok(w.calls.includes('framePermit press=true'))
+      assert.equal(w.calls.includes('framePromiseAdd'), false, 'one press, no second question')
+    } finally { wiring.cancel(COMPANY, FRAME_RUN) }
+  })
+}
+
+test('an app without the press never asks again for a plan refused for it: nothing starts', async () => {
+  const { w, tool } = workWorld({ answers: [PLAN], frameStart: () => ({ kind: 'refused', code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS' }) })
+  await tool.execute({ site: HOST, task: 'クーポンを作って' })
+  assert.equal(w.calls.filter(c => c.startsWith('frameStart')).length, 1)
+  assert.equal(w.site.requests.length, 0)
+})
+
 test('after the person\'s ［申請する］ the operator is told that they pressed and what became of it, so it never says it sent before they checked (trial 12/24); a write nobody pressed for says no such thing', async () => {
   const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {}, button: '申請する' }
   const { w, wiring, tool } = workWorld({

@@ -891,7 +891,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // [ad hoc] the frames from the plan, checked by the server with the declaration's rules; never pre-approvable.
         if (!frameRun) {
           frameAskedAt = now()
-          const started = await deps.api.frameStart(companyId, { plan: { domain: host, writes: plan.writes ?? [] }, ...conversation })
+          const asked = { plan: { domain: host, writes: plan.writes ?? [] }, ...conversation }
+          let started = await deps.api.frameStart(companyId, asked)
+          // A write in it may be a send this member decided to press themselves (a draft of theirs): asked again saying this
+          // app knows the press; the server then makes that frame wait for it. The request and the plan stay as they are.
+          if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_DRAFT_PERSON_SENDS' && deps.api.framePressRegister && deps.api.framePress) {
+            started = await deps.api.frameStart(companyId, { ...asked, press: 1 })
+          }
           if (started.kind !== 'ok') return said(refusedWords(started, now()))
           frameRun = frameStartOf(started.value)
           if (!frameRun || frameRun.host !== host || !frameRun.needsApproval) return said(W.failed)
@@ -902,7 +908,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const run = frameRun as BrowserFrameRunStart
       entry = {
         userId, companyId, runId: run.runId, host, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], mine: (input.values ?? []).map(v => ({ ...v })),
-        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : input.task, affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...draftMarks,
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : input.task, affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks,
           ...(draft !== null && (run.afterRead ?? []).length > 0 ? [CW.afterRead(run.afterRead ?? [])] : [])],
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
         inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null,
@@ -1098,6 +1104,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         },
         promise: () => writerPromise,
         press: () => writerPress,
+        known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
         // The files this run put into the page, by field: a write carrying one is built from these copies.
         ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
         // 事前テスト: the first fitting write goes to the server's judgment instead of a permit; the work ends with it.

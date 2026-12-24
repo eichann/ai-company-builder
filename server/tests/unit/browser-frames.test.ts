@@ -2480,6 +2480,8 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
   /** The drafts as the drafts' service answers (its own rules are its tests'): alice's draft at `version`; anyone else's is none. */
   let draftVersion: string | null
   let declaration: string
+  /** Per write of a one-off plan: may it be a send the member presses themselves in a draft (the drafts' service's answer). */
+  let personSends: boolean[]
   /** Per write: the recordings named none of its fields (the drafts' service's answer). */
   let fieldsUnknown: boolean[] | null
   const readDraft: NonNullable<Parameters<typeof createBrowserFrameService>[0]['drafts']>['forRun'] = (m, id, version) => {
@@ -2493,10 +2495,38 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
     draftVersion = V1
     declaration = yaml
     fieldsUnknown = null
-    frames = makeFrames({ drafts: { forRun: readDraft } })
+    personSends = []
+    frames = makeFrames({ drafts: { forRun: readDraft, personSendsIn: () => personSends } })
   })
   const startDraft = async (m: Member = alice, version = V1, extra: Record<string, unknown> = {}) => frames.start(m, { draft: { id: DRAFT, version }, ...extra }, PC)
   const count = (table: string) => (conn.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
+
+  it('a one-off plan with a write that may be a send the member presses themselves in a draft: that write alone waits for their press, the plan as asked; an app that does not say it knows the press starts nothing', async () => {
+    const FP = sha('held')
+    const D = (v: string) => `hmac:${sha(`key\0${v}`)}`
+    const plan = { plan: { domain: DOMAIN, writes: [{ method: 'POST', path: '/api/orders/register', max: 1 }, { method: 'POST', path: '/api/notes/{n}', max: 1 }] } }
+    const before = count('browser_frame_runs')
+    const plain = value(await frames.start(alice, plan, PC))
+    expect(plain.frames.map(f => [f.confirm, f.showAll])).toEqual([[undefined, undefined], [undefined, undefined]])
+    value(frames.end(alice, plain.runId, undefined, PC))
+    personSends = [true, false]
+    expect(await frames.start(alice, plan, PC)).toMatchObject({ ok: false, body: { code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS' } })
+    expect(count('browser_frame_runs')).toBe(before + 1)
+    const started = value(await frames.start(alice, { ...plan, press: 1 }, PC))
+    expect(started).toMatchObject({ state: 'waiting', needsApproval: true, source: 'adhoc', planHash: plain.planHash })
+    expect(started).not.toHaveProperty('draft')
+    expect(started.frames.map(f => [f.path, f.confirm, f.showAll])).toEqual([['/api/orders/register', 'person', true], ['/api/notes/{n}', undefined, undefined]])
+    value(frames.promise(alice, started.runId, { values: [{ digest: D('大阪'), source: 'person' }], binds: [], decisions: [] }, PC))
+    const run = value(await approve(alice, started))
+    // The plan's one approval is not the press: no permit without it, whatever the write carries.
+    const ask = (press?: { seq: number; fingerprint: string }) => frames.permit(alice, run.runId, { frame: 1, request: FITS[1], check: { fields: { to: D('大阪'), form_id: D('trip') }, segments: [null, null, null] }, ...(press ? { press } : {}) }, PC)
+    expect(code(await ask() as never)).toBe('BROWSER_PRESS_REQUIRED')
+    const reg = value(await frames.registerPress(alice, run.runId, { frame: 1, fingerprint: FP }, PC))
+    expect(code(await ask({ seq: reg.press, fingerprint: FP }) as never)).toBe('BROWSER_PRESS_REQUIRED')
+    value(await frames.press(alice, run.runId, String(reg.press), { pressToken: reg.pressToken, fingerprint: FP }, PC))
+    // Fields nobody declared are not refused: the card showed every one of them.
+    expect((await ask({ seq: reg.press, fingerprint: FP })).ok).toBe(true)
+  })
 
   it('waits for the card, never pre-approved and never under test, with the draft named and its steps sealed', async () => {
     const run = value(await startDraft())
@@ -2603,7 +2633,7 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
     const first = value(await startDraft())
     expect(first.frames.map(f => f.body ?? null)).toEqual([[], null])
     expect(first.frames.map(f => f.bind ?? null)).toEqual([null, null])
-    frames = makeFrames({ drafts: { forRun: readDraft } })
+    frames = makeFrames({ drafts: { forRun: readDraft, personSendsIn: () => personSends } })
     fieldsUnknown = []
     const missing = value(await startDraft())
     expect(missing.frames.map(f => f.body ?? null)).toEqual([[], []])
@@ -2616,10 +2646,10 @@ describe('a run of the member\'s own draft, for real (owner decision 2026-12-23)
 
   it('an admin\'s decision while the run waits says its own reason, not "changed" (review of #1652)', async () => {
     for (const c of ['BROWSER_SKILL_DRAFT_DECLINED', 'BROWSER_SKILL_DRAFT_REVOKED']) {
-      frames = makeFrames({ drafts: { forRun: readDraft } })
+      frames = makeFrames({ drafts: { forRun: readDraft, personSendsIn: () => personSends } })
       const waiting = value(await startDraft())
       // Decided between the start and the person's press.
-      frames = makeFrames({ drafts: { forRun: () => refuse('conflict', 'decided', { code: c }) } })
+      frames = makeFrames({ drafts: { forRun: () => refuse('conflict', 'decided', { code: c }), personSendsIn: () => [] } })
       const r = await approve(alice, waiting)
       expect(code(r), c).toBe(c)
       expect(String((r as Refusal).body.error), c).not.toBe(BROWSER_FRAME_WORDS.draftChanged)
