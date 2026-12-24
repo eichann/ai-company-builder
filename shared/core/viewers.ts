@@ -6,7 +6,8 @@
  * The phrase, first that fits (a 非公開 案件・プロジェクト's own phrase comes first: see below):
  * - 「あなただけ」 — an owner-only record (持ち主だけ), or nobody but the asker can see it;
  * - 「あなたと〇〇さん」 — the asker and one other person;
- * - 「会社のみんな」 — every member of the company;
+ * - 「会社のみんな」 — every member of the company, and nobody narrowed it (`narrowed`: those chosen may be everyone there is
+ *   now, but the next to join is not among them);
  * - 「『<案件>』の参加者（N人）」 — a 非公開 案件・プロジェクト, placed in its own private folder (records.md
  *   "Private 案件・プロジェクト"): its participants are that folder's readers. Only for its readers;
  * - 「『<folder>』を見られる人（N人）」 — inside a private folder. The caller must only build it for
@@ -40,6 +41,8 @@ export interface ViewersInput {
   readers: readonly string[]
   /** An owner-only record (its owner alone reads it, owners and admins neither). */
   ownerOnly: boolean
+  /** Only some people were let in (an audience, its own list, the people it concerns): never 「会社のみんな」. */
+  narrowed?: boolean
   /** How many members the company has. */
   companyMembers: number
   /** The private folder it is in (its path), or null. Only for someone who reads that folder. */
@@ -73,7 +76,7 @@ export function viewersLabel(input: ViewersInput): ViewersLabel {
     const other = [...readers].find(id => id !== input.viewerId)!
     return { kind: 'you-and-one', text: `あなたと${input.nameOf(other)}さん`, count: 2 }
   }
-  if (readers.size >= input.companyMembers) return { kind: 'company', text: '会社のみんな', count: readers.size }
+  if (!input.narrowed && readers.size >= input.companyMembers) return { kind: 'company', text: '会社のみんな', count: readers.size }
   if (input.privateFolder !== null) {
     return { kind: 'private-folder', text: `『${input.privateFolder}』を見られる人（${readers.size}人）`, count: readers.size }
   }

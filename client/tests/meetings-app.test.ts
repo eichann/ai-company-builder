@@ -183,6 +183,7 @@ test('見られる人 of a members-only meeting: who attended and who was invite
 test('linking a meeting to a 案件 says first who will see part of it', () => {
   assert.equal(meetingLinkSentence('案件', { kind: 'department', text: '営業部のみんな', count: 8 }), '案件につなぐと、この会議の内容の一部（次のアクションなど）が営業部のみんなに見えます。')
   assert.equal(meetingLinkSentence('案件', { kind: 'people', text: '3人が見られます', count: 3 }), '案件につなぐと、この会議の内容の一部（次のアクションなど）がこの案件を見られる3人に見えます。')
+  assert.equal(meetingLinkSentence('案件', { kind: 'named', text: '担当の営業・法務が見られます', count: 3 }), '案件につなぐと、この会議の内容の一部（次のアクションなど）が担当の営業・法務に見えます。')
 })
 
 test('「届いた議事録を AI が自動で読む」: hidden for an older server and for a value the app does not know; never sends an unknown mode', async () => {
