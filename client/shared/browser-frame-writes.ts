@@ -1147,16 +1147,39 @@ export type WorkEnd =
   | { kind: 'done'; business?: WorkBusiness; notReached?: readonly string[] }
   /** `signedOut`: the site's sign-in page came right after the send. */
   | { kind: 'unknown'; signedOut?: true }
-  /** `refusedWrite`: the operator's own reason stands, and a write of the run was refused before that: both are told. */
-  | { kind: 'stopped'; why: WorkStopReason; refusedWrite?: true }
+  /**
+   * `refusedWrite`: the operator's own reason stands, and a write of the run was refused before that: both are told.
+   * `nothingWritten`: the app knows nothing of the run went to the site. Set by `workEndOfRun` alone; the card and the
+   * consultation AI both read it here, neither works it out.
+   */
+  | { kind: 'stopped'; why: WorkStopReason; refusedWrite?: true; nothingWritten?: true }
+
+/**
+ * Whether anything of a run may have reached the site, decided here once. `held`: the writes the window handed to the app
+ * (every one is recorded, sent or not). `mayHaveLeftUnseen`: the window lost its hold on the page, so a write may have gone
+ * out with no record: never "nothing", however the run ended, but in doubt.
+ */
+export function workEndOfRun(end: WorkEnd, held: number, mayHaveLeftUnseen: boolean): WorkEnd {
+  if (held > 0) return end
+  if (mayHaveLeftUnseen) return { kind: 'unknown' }
+  return end.kind === 'stopped' ? { ...end, nothingWritten: true } : end
+}
+
+/** A stop that passes by itself, with nothing written: the same request may be made again at once, in the same reply. */
+export const workMayAskAgain = (end: WorkEnd): boolean => end.kind === 'stopped' && end.why === 'network' && end.nothingWritten === true
 
 /**
  * What a write task answers the tool: the consultation AI's words, with at most one mark. No mark: something may have begun
  * and it is not sure to have finished, so the turn writes no more.
  * - `onward`: it surely finished (`workSettled`); these words stand in for `words` while the turn may go on to another site.
  * - `notStarted`: refused before anything was asked of the site, the operator or the person: it may be asked again put right.
+ * - `again`: it stopped with nothing written, for a reason that passes (`workMayAskAgain`): `again` stands in for `words`
+ *   while the turn has a task left, and the same site may be asked once more.
  */
-export type WorkAnswered = { words: string; onward?: string; notStarted?: never } | { words: string; notStarted: true; onward?: never }
+export type WorkAnswered =
+  | { words: string; onward?: string; notStarted?: never; again?: never }
+  | { words: string; notStarted: true; onward?: never; again?: never }
+  | { words: string; again: string; onward?: never; notStarted?: never }
 
 /**
  * A write task surely finished: the operator ended as done, the run wrote something, the site took every write it held, and
@@ -1284,6 +1307,11 @@ export const BROWSER_WORK_WORDS = {
   /** Beside the operator's own reason (`refusedWrite`), on the card and to the AI. */
   alsoRefused: 'その前に、承認した範囲に合わない書き込みがあり、送らずに止めています。',
   stoppedFooter: 'ユーザーにカードを見て、サイトの画面で確かめてもらってください。',
+  /** In place of the footer when the app knows the run wrote nothing (`nothingWritten`): nobody is sent to look for it on the site. */
+  nothingWrittenFooter: 'この作業では、サイトにまだ何も書いていません（アプリが確かめています）。書いたかどうかの確認を、ユーザーに頼まないでください。',
+  /** After it, for a stop that passes by itself (`workMayAskAgain`): once more now, or in the next reply. */
+  askAgainNow: '通信の途切れは一時的なことが多いので、同じ頼みを、この返事の中でもう一度だけしてください。',
+  askAgainLater: '通信が戻れば、同じ頼みをそのままもう一度できます。続けてよいかをユーザーに聞き、次の返事で頼んでください。',
   /**
    * In place of the footer when the card asks the member to decide (its question is never in these words). Only said for a
    * run that wrote nothing (`workStopNext`): a new request starts that work over from the site's own state.
@@ -1311,12 +1339,14 @@ const WW = BROWSER_WORK_WORDS
  * The consultation AI's words for a write run: fixed sentences and headings the company or the chat AI itself wrote —
  * the chat AI's own `items` by number, and the Skill's `after_read` patterns that could not be read (company-reviewed text,
  * shown as written) — never anything of the page, nor the operator's question (`asked` only says the card asks one).
- * `onward`: the words of a task that surely finished, for a turn that may go on (`WorkAnswered`).
+ * `onward`: the words for a turn that may go on (`WorkAnswered`): a task that surely finished, or one that may be asked again.
  */
 export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = [], buttons: WorkCardButtons = { now: [], later: [] }, onward = false): string {
+  const stoppedFooter = end.kind !== 'stopped' || !end.nothingWritten ? WW.stoppedFooter
+    : `${WW.nothingWrittenFooter}${workMayAskAgain(end) ? (onward ? WW.askAgainNow : WW.askAgainLater) : ''}`
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
   const doneWords = end.kind === 'done' ? (onward ? WW.doneOnward(end.business === 'matched') : end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'refused' ? WW.doneRefused : end.business === 'nothing-sent' ? (end.notReached?.length ? WW.doneNotReached(end.notReached) : WW.doneNothingSent) : WW.doneUnconfirmed) : ''
-  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown, ...(end.signedOut ? [WW.unknownSignedOut] : [])] : [`${WW.stoppedBy[end.why]}${end.refusedWrite ? WW.alsoRefused : ''}`, asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
+  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown, ...(end.signedOut ? [WW.unknownSignedOut] : [])] : [`${WW.stoppedBy[end.why]}${end.refusedWrite ? WW.alsoRefused : ''}`, asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : stoppedFooter]
   if (end.kind !== 'done' || buttons.now.length + buttons.later.length > 0) lines.push(WW.buttons(buttons))
   if (headings.length > 0) lines.push(WW.unread(headings))
   // Only a run that sent something: a receipt is the site's answer to a write it took.
@@ -1644,10 +1674,10 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
   return {
     title: CW.resultTitle,
     state,
-    // A stop: its fixed reason once, then whether anything was sent at all (no write held: nothing reached the site).
+    // A stop: its fixed reason once, then whether anything was sent at all (`nothingWritten`, as the AI is told it).
     headline: input.end.kind === 'done' ? (business === 'refused' ? CW.doneRefused : business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? (input.end.notReached?.length ? CW.doneNotReached(input.end.notReached) : CW.doneNothingSent)
       : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
-      : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.writes.length === 0 ? CW.stoppedNothingSent : CW.stoppedSplit}`,
+      : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.end.nothingWritten ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
     checks,
     notes: unknown.map(w => CW.byHand(w.line)),

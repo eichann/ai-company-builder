@@ -144,7 +144,7 @@ const stoppedPreview: BrowserInspectionView = {
 const stoppedWork = (): BrowserWriteView => {
   const wrote = STOP === 'wrote'
   const writes = wrote ? [{ line: 'POST /tags', outcome: 'done' as const, status: null }] : []
-  const card = workResultCard({ end: { kind: 'stopped', why: 'need-person' }, summary: null, writes, afterReads: [], checks: [], comparedName: null })
+  const card = workResultCard({ end: { kind: 'stopped', why: 'need-person', ...(wrote ? {} : { nothingWritten: true as const }) }, summary: null, writes, afterReads: [], checks: [], comparedName: null })
   return {
     title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test', phase: 'finished', values: [], sentences: ['見本セミナーの申し込みに付けるタグを作ります'],
     card, readAt: new Date().toISOString(), contentHash: null, message: null,

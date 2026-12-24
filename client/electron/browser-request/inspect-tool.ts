@@ -151,6 +151,8 @@ export function createBrowserWorkTool(
   // task's own answer that it surely finished, or never began.
   let settled = true
   const asked = new Set<string>()
+  /** The sites already asked once more after a stop that wrote nothing. */
+  const again = new Set<string>()
   return {
     description: browserWorkDescription(domains),
     async execute(args) {
@@ -200,8 +202,16 @@ export function createBrowserWorkTool(
           settled = true
           return got.words
         }
+        const more = calls < BROWSER_WORK_LIMITS.callsPerTurn
+        // Nothing reached the site: the same site once more (it counts as a task; a second such stop waits for the person).
+        if (got.again !== undefined && more && !again.has(a.site)) {
+          again.add(a.site)
+          asked.delete(a.site)
+          settled = true
+          return got.again
+        }
         settled = got.onward !== undefined
-        return calls < BROWSER_WORK_LIMITS.callsPerTurn ? got.onward ?? got.words : got.words
+        return more ? got.onward ?? got.words : got.words
       } catch {
         return KW.failed
       }
