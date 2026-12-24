@@ -793,6 +793,9 @@ node ../core/plugin-kit/bin/acb-kit.mjs export-demo <id>@0.1.0 --out demo.html
 
 - 本体の画面は、本体のチェックアウトの `client/tests/plugin-demo` から組み立てます（初回は 20 秒ほど。同じ本体なら使い回します）。
   そのため、プラグインのリポジトリの CI は本体の client も入れます（雛形の CI に入っています）。
+- 本体のチェックアウトの無い所でも動かすなら、`acb-kit pack <新しいフォルダ>` で、確かめとデモの書き出しだけを固めます（約 9 MB。
+  組み立ては済んでいるので、初回も待ちません）。`node <フォルダ>/acb-kit-demo.mjs <版のフォルダ> --out demo.html` の1つだけで、直すところか、
+  書いたデモの場所を JSON の1行で返します。ブラウザは使わないので台本は通さず（`played: false`）、`ui-src` の画面は断ります。
 - 見せられる画面は、タブと記録のカードの画面です。ファイルの操作の画面と、承認の確かめ（`confirm` の `action: approve`）は、まだ見せられません（書き出す時に断ります）。
 
 - **台本**は `demo/script.yaml` に書きます（書き方は `src/demo/script.ts` の先頭、見本は

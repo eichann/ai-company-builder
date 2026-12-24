@@ -17,13 +17,12 @@
  * has its place and every place that must be explained its value; a sample past its recording's end, and a page with a
  * file field (the sample sends none), are refused. The site's address never goes into the demo, only its label.
  */
-import * as esbuild from 'esbuild'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { parseBrowserSkillDeclaration, type BrowserSkillWrite } from '../../../../shared/core/browser-skill'
 import { buildReplica, frameOfPage, heldCard, pageFills, replicaPageProblem, valueFinder, type HeldCard, type PageFill } from '../../browser/replica'
 import { readSiteShape, siteExpired, siteWords, SITE_FILE, type SiteSendPage, type SiteShape } from '../../browser/site'
+import type { DemoPieces } from '../pieces'
 
 export type SitePlayPage =
   | { kind: 'send'; title: string; html: string; fills: PageFill[]; submit: { label: string; method: string; path: string }
@@ -154,11 +153,6 @@ export function readSitePlay(raw: unknown, where: string, sites: DemoSites, out:
 const sentBy = (page: SiteSendPage, fills: PageFill[]): Record<string, string> =>
   Object.fromEntries(page.fields.map(f => [f.name, fills.find(x => x.name === f.name)?.value ?? f.options?.[0] ?? '']))
 
-const HERE = dirname(fileURLToPath(import.meta.url))
-const bundled = (file: string): string => esbuild.buildSync({
-  entryPoints: [join(HERE, file)], bundle: true, write: false, format: 'iife', target: 'es2022', charset: 'utf8', legalComments: 'none',
-}).outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
-
 const SCRIPT_RE = /<script>([\s\S]*?)<\/script>/g
 /** A page as the demo opens it: the demo's own policy (`slot`: put in once every hash is known) and the helper inside. */
 function demoPage(html: string, slot: string, helper: string): string {
@@ -172,10 +166,8 @@ export interface SitePlayFiles {
   html: (policy: string) => string
 }
 /** What the exported demo carries for its site steps; null when it has none (such a demo is as it was). */
-export function sitePlayFiles(steps: ReadonlyArray<{ browser?: SitePlay }>, slot: string): SitePlayFiles | null {
+export function sitePlayFiles(steps: ReadonlyArray<{ browser?: SitePlay }>, slot: string, { siteFrame: helper, siteWindow: windowScript }: Pick<DemoPieces, 'siteFrame' | 'siteWindow'>): SitePlayFiles | null {
   if (!steps.some(s => s.browser)) return null
-  const helper = bundled('frame.ts')
-  const windowScript = bundled('window.ts')
   const plays: Record<string, SitePlay> = {}
   const scripts = new Set([helper, windowScript])
   const ready = (html: string) => {

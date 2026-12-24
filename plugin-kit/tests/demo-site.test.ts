@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { readDemoScript } from '../src/demo/script'
+import { demoPieces } from '../src/demo/pieces-built'
 import { recordedWords, sitePlayFiles } from '../src/demo/site/play'
 import { loadPlugin } from '../src/load'
 import { slotsOf } from '../src/preview-server'
@@ -90,7 +91,7 @@ test('a sample made from a recording: refused after the day its recording is gon
 test('the exported part holds no site address and no policy of its own, and every script that runs is listed for its hash', () => {
   const r = read({ skill: t => t.replace('request.acb-twin.test', 'real-site.example.com') })
   assert.ok(r.ok, r.ok ? '' : r.problems.join('\n'))
-  const files = sitePlayFiles(r.script.steps, '__SLOT__')!
+  const files = sitePlayFiles(r.script.steps, '__SLOT__', demoPieces())!
   const html = files.html("default-src 'none'")
   assert.doesNotMatch(html, /real-site|acb-twin\.test|__SLOT__|connect-src/)
   const plays = JSON.parse(/id="acb-demo-sites">([\s\S]*?)<\/script>/.exec(html)![1]) as Record<string, { signIn: string | null; pages: Array<{ html: string }> }>
@@ -100,7 +101,7 @@ test('the exported part holds no site address and no policy of its own, and ever
     assert.ok(page.includes(`content="default-src 'none'"`))
     for (const [, body] of page.matchAll(/<script>([\s\S]*?)<\/script>/g)) assert.ok(files.scripts.includes(body))
   }
-  assert.equal(sitePlayFiles(r.script.steps.filter(s => !s.browser), '__SLOT__'), null)
+  assert.equal(sitePlayFiles(r.script.steps.filter(s => !s.browser), '__SLOT__', demoPieces()), null)
 })
 
 test('the kit\'s own code names no sample\'s site: a new site is a new declaration, never new code', () => {

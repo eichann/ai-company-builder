@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
-import { buildDemo, demoHost } from '../src/demo/export'
+import { buildDemo } from '../src/demo/export'
+import { demoPieces } from '../src/demo/pieces-built'
 import { readDemoScript } from '../src/demo/script'
 import { loadPlugin } from '../src/load'
 import { slotsOf } from '../src/preview-server'
@@ -27,7 +28,7 @@ const hasRuns = read.script.runs.length > 0
 const settleMs = hasRuns ? 40_000 : 10_000
 test.beforeEach(() => { test.setTimeout(hasRuns ? 240_000 : 60_000) })
 // The real app's page is built once (then cached); a busy machine takes minutes for it, which is no test's own time.
-test.beforeAll(() => { test.setTimeout(600_000); demoHost() })
+test.beforeAll(() => { test.setTimeout(600_000); demoPieces() })
 
 /** Export the demo to a file and open it as a client would; every request and console error is kept. */
 async function openDemo(page: Page, from = { dir, data }) {
