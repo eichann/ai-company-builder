@@ -129,10 +129,17 @@ const putBody = (over: Record<string, unknown> = {}, content: Buffer = PDF) => (
   contentBase64: content.toString('base64'), requestKey: `key-${randomBytes(6).toString('hex')}`, ...over,
 })
 
+/** Told of each answer of Google's right before it leaves for the app (a test acts at that moment). */
+const answering: { on: ((url: URL) => void) | null } = { on: null }
+
 beforeAll(async () => {
   google = createFakeGoogle({ monoMs: () => virtual.at })
   google.addClient({ clientId: CLIENT_ID, clientSecret: SECRET, redirectUris: [REDIRECT] })
-  googleServer = serve({ fetch: google.app.fetch, port: 0, hostname: '127.0.0.1' })
+  googleServer = serve({ fetch: async (req: Request, ...rest: unknown[]) => {
+    const answer = await (google.app.fetch as (...a: unknown[]) => Response | Promise<Response>)(req, ...rest)
+    answering.on?.(new URL(req.url))
+    return answer
+  }, port: 0, hostname: '127.0.0.1' })
   await new Promise(r => setTimeout(r, 50))
   kekDir = makeTempDir('acb-drive-kek-')
   writeFileSync(join(kekDir, 'kek'), randomBytes(32).toString('base64'))
@@ -338,13 +345,15 @@ describe('a copy of a picked file for a browser write (design 「ブラウザの
   const repick = async () => expect((await keepDrivePicks(call, CO, 'm-sato', { mode: 'files', ids: [PDF_ID] })).status).toBe(200)
   const unpick = () => db.prepare('DELETE FROM google_drive_picks WHERE company_id = ? AND user_id = ? AND file_id = ?').run(CO, 'm-sato', PDF_ID)
   /** A copy asked for while Google sends the file slowly, with `meanwhile` done after the call started. */
-  async function copyWhile(meanwhile: () => void) {
-    google.paceMedia(80, 8)
+  /** A copy during which `meanwhile` happens once Google has answered its `nth` question and before the app hears it: the details, the bytes, the details again. */
+  async function copyWhile(nth: 2 | 3, meanwhile: () => void) {
+    let asked = 0
+    answering.on = url => { if (url.pathname.endsWith(`/files/${PDF_ID}`) && ++asked === nth) meanwhile() }
     try {
-      const asked = copy('m-sato', PDF_ID)
-      setTimeout(meanwhile, 100)
-      return await asked
-    } finally { google.paceMedia(0) }
+      const r = await copy('m-sato', PDF_ID)
+      expect(asked, 'Google was asked as many times as the moment needs').toBeGreaterThanOrEqual(nth)
+      return r
+    } finally { answering.on = null }
   }
 
   it('a file the member\'s own put made may be sent; another member\'s put, a file only linked to a record, a video view pick may not (asked of Google: never)', async () => {
@@ -420,30 +429,26 @@ describe('a copy of a picked file for a browser write (design 「ブラウザの
     const { services } = await import('../../src/composition')
     const owner = { companyId: CO, userId: 'm-owner', role: 'owner' as const }
     try {
-      const stopped = await copyWhile(() => { services.agentStops.stop(owner, { userId: 'm-sato', tool: 'web' }) })
+      const stopped = await copyWhile(2, () => { services.agentStops.stop(owner, { userId: 'm-sato', tool: 'web' }) })
       expect(stopped.body.code).toBe('ACB_STOPPED')
       expect(stopped.text.includes('bytesBase64')).toBe(false)
     } finally { for (const s of services.agentStops.get(owner).value.active) services.agentStops.release(owner, s.id) }
 
     const membership = db.prepare('SELECT * FROM memberships WHERE company_id = ? AND user_id = ?').get(CO, 'm-sato') as Record<string, unknown>
     try {
-      // Gone while Google answers the last question (the name and time after the bytes): every Google call is 300 ms here —
-      // the file's details, its bytes, its details again — and the member leaves in the third.
-      google.faults.delayMs = 300
-      const asked = copy('m-sato', PDF_ID)
-      setTimeout(() => { db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'm-sato') }, 750)
-      const gone = await asked
+      // Gone while Google answers the last question (the name and time after the bytes). Gone before a question, the app
+      // asks Google nothing more and refuses with another code (GOOGLE_STOPPED).
+      const gone = await copyWhile(3, () => { db.prepare('DELETE FROM memberships WHERE company_id = ? AND user_id = ?').run(CO, 'm-sato') })
       expect([gone.status, gone.body.code]).toEqual([403, 'DRIVE_NO_ACCESS'])
       expect(gone.text.includes('bytesBase64')).toBe(false)
     } finally {
-      google.faults.delayMs = 0
       const cols = Object.keys(membership)
       db.prepare(`INSERT OR IGNORE INTO memberships (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...Object.values(membership))
     }
 
     const before = google.driveFile(PDF_ID)!
     try {
-      const changed = await copyWhile(() => google.editDriveFile(PDF_ID, '書き換えられた中身'))
+      const changed = await copyWhile(2, () => google.editDriveFile(PDF_ID, '書き換えられた中身'))
       expect([changed.status, changed.body.code]).toEqual([409, 'DRIVE_FILE_CHANGED'])
       expect(changed.text.includes('bytesBase64')).toBe(false)
     } finally { google.setDriveFileBytes(PDF_ID, new Uint8Array(before.content), 'application/pdf') }
