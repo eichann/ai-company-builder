@@ -61,7 +61,7 @@ function Shown({ file, answer, onAgain }: { file: MailAttachmentView; answer: Ma
   if (!pages) return <p className="flex w-full items-center gap-1 text-caption text-text-muted"><FileText size={13} aria-hidden />{WORDS.none}</p>
   return <>
     <div role="region" aria-label={WORDS.region(file.name, pages.length)} tabIndex={0} data-attachment-pages className="max-h-96 space-y-2 overflow-y-auto rounded-control border border-border bg-surface-sunken p-2">
-      {pages.map((p, i) => <img key={i} src={p.src} width={p.width} height={p.height} alt={WORDS.page(file.name, i + 1, pages.length)} draggable={false} className="h-auto w-full bg-white" />)}
+      {pages.map((p, i) => <img key={i} src={p.src} width={p.width} height={p.height} alt={WORDS.page(file.name, i + 1, pages.length)} draggable={false} className="h-auto w-full" />)}
     </div>
     <p className="mt-1 text-caption text-text-muted">{WORDS.count(pages.length)}</p>
     {pages.map((p, i) => p.unsure && <p key={i} className="mt-1 text-caption text-warning-text">{WORDS.unsure(i + 1)}</p>)}
