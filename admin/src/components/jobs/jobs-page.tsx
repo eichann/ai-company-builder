@@ -17,10 +17,10 @@ import { companiesApi, jobsApi, type JobView, type Member } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { useCompany } from '@/lib/company-context'
 import { describeJobError } from '@/lib/errors'
-import { APP_MY_JOBS, JOB_VERSION_HIDDEN, adminJobToDo, setWatchTriggerText, type AdminJobToDo } from '@/lib/jobs'
+import { APP_MY_JOBS, JOB_ROW_NOT_SHOWN, JOB_VERSION_HIDDEN, adminJobToDo, setWatchTriggerText, type AdminJobToDo } from '@/lib/jobs'
 import { useQuery } from '@/lib/use-query'
 import { JOB_CHAIN_STOPPED_ASK, jobOccurrenceText, jobPauseReasonText, jobRunsText, jobSlotText, jobTriggerText } from '../../../../shared/core/job-words'
-import { JOB_NEEDS_NEWER_SCREEN, JOB_SYSTEM_PAUSE_REASONS, isKnownJobTrigger, isRecordTrigger, isSetTrigger } from '../../../../shared/core/jobs'
+import { JOB_SYSTEM_PAUSE_REASONS, isKnownJobTrigger, isRecordTrigger, isSetTrigger } from '../../../../shared/core/jobs'
 import { STOP_LOOK } from '../../../../shared/design-tokens/stop-meaning'
 import { JobAcceptDialog, JobApproveDialog, JobFormDialog } from './job-dialogs'
 import { JobOccurrences } from './job-occurrences'
@@ -44,6 +44,7 @@ export function toDoWords(item: AdminJobToDo): string {
     case 'accept': return `「${item.job.name}」はあなたが責任者です。内容を確かめて受け取ると動きます。`
     case 'accept-in-app': return item.job.deliverTo
       ? `「${item.job.name}」はあなたが責任者です。あなたのアプリの${APP_MY_JOBS}で置き先を選んで受け取ると動きます。`
+      : !item.job.proposal ? `「${item.job.name}」はあなたが責任者です。あなたのアプリの${APP_MY_JOBS}で内容を確かめて受け取ると動きます。`
       : `「${item.job.name}」はあなたが出した案です。あなたのアプリの${APP_MY_JOBS}で受け取ると動きます。`
   }
 }
@@ -207,7 +208,7 @@ export function JobsPage() {
                       </p>
                       <p className="text-sm text-muted-foreground">
                         責任者：{personName(byId.get(runsAs))}
-                        {job.needsUpdate ? <>　{JOB_NEEDS_NEWER_SCREEN}</> : isSetTrigger(job.trigger) ? <>　いつ：{setWatchTriggerText(job.trigger)}</> : isKnownJobTrigger(job.trigger) ? <>　いつ：{jobTriggerText(job.trigger)}</>
+                        {job.needsUpdate ? <>　{JOB_ROW_NOT_SHOWN}</> : isSetTrigger(job.trigger) ? <>　いつ：{setWatchTriggerText(job.trigger)}</> : isKnownJobTrigger(job.trigger) ? <>　いつ：{jobTriggerText(job.trigger)}</>
                           // No trigger and not a shape it cannot show: the version is hidden from this viewer (it names a
                           // やること or a place they cannot read) — said as such, never what it names.
                           : job.trigger === undefined && <>　{JOB_VERSION_HIDDEN}</>}
