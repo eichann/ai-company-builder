@@ -465,6 +465,7 @@ test('a refused write\'s line: the address in the kept form (digits {n}, other w
   assert.equal(workRefusedWriteLine('POST', `https://${HOST}/api/tags?return=88123`, HOST), 'POST /api/tags?return=…（枠の外）')
   assert.equal(workRefusedWriteLine('POST', `https://${HOST}/api/tags/88123/Yamada?return&page=2#x`, HOST), 'POST /api/tags/{n}/{x}?return&page=…（枠の外）')
   assert.equal(workRefusedWriteLine('PUT', `https://${HOST}/api/tags`, HOST), 'PUT /api/tags（枠の外）')
+  assert.equal(workRefusedWriteLine('PUT', `https://${HOST}/api/tags`, HOST, ['kind', 'open']), 'PUT /api/tags（枠の外）：決めた値と違う項目「kind」「open」')
   assert.equal(workRefusedWriteLine('POST', 'https://other.example.test/api/tags?return=1', HOST), 'POST （枠の外）')
 })
 
@@ -1930,6 +1931,26 @@ test('readBackLanded: every sent value and a change, on the whole answers, nothi
   assert.equal(readBackLanded({ title: 'new' }, j({ title: { deep: 1 } }), j({ title: 'new' })), false, 'not plain before')
 })
 
+test('a write refused at an approved address names the fixed fields that were not as approved: on the person\'s card only, never a value, never to an AI or the server', async () => {
+  const at = (path: string, fields: Record<string, string>, left = 1): WorkFrame => ({ frame: 1, method: 'POST', path, query: null, fields, max: 1, left })
+  const differs = (frames: WorkFrame[], body: string, path = '/coupons') => (pickFrame(frames, shape('POST', `https://${HOST}${path}`, FORM, text(body))) as { differs?: string[] }).differs
+  assert.deepEqual(differs([at('/notes', {}), at('/coupons', { kind: 'draft', open: '0', lang: 'ja' })], 'kind=public&lang=ja'), ['kind', 'open'], 'another value and left out; the one as approved is not named')
+  assert.deepEqual(differs([at('/coupons', { kind: 'draft' })], 'kind=draft&kind=draft'), ['kind'], 'given twice')
+  assert.equal(differs([at('/notes', { kind: 'draft' })], 'kind=public'), undefined, 'another address')
+  assert.equal(differs([at('/coupons', { kind: 'draft' }), at('/coupons', {}, 0)], 'kind=public'), undefined, 'used up: another reason')
+
+  const { w, wiring, tool } = workWorld({
+    answers: [CLICK_SAVE, DONE_PLAIN], saveBody: '{"title":"冬","kind":"public-88123"}',
+    frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: { kind: 'draft-4242' }, max: 1, used: 0, left: 1 }] } }),
+  })
+  const said = await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  assert.equal(w.site.requests.length, 0)
+  // The approved value stands in the plan's own sentence, as before; what the page sent stands nowhere.
+  assert.deepEqual(viewOf(wiring)?.result?.notDone, [`POST /coupons（枠の外）${CW.fieldsDiffer(['kind'])}`])
+  assert.equal(JSON.stringify(viewOf(wiring)).includes('88123'), false)
+  for (const [where, text] of [['words', String(said)], ['operator', JSON.stringify(w.materials)], ['server', JSON.stringify(w.calls)]]) assert.equal(text.includes('決めた値と違う項目'), false, where)
+})
+
 test('sentBodyWhole: only a body read whole (no repeated or nested field) may be read back', () => {
   const ok = readHeldWrite({ method: 'POST', url: `https://${HOST}/coupons/7`, host: HOST, contentType: JSON_TYPE, body: text('{"title":"冬","_token":"t"}') })
   const nested = readHeldWrite({ method: 'POST', url: `https://${HOST}/coupons/7`, host: HOST, contentType: JSON_TYPE, body: text('{"title":"冬","tags":["a"]}') })
@@ -1995,6 +2016,9 @@ test('a bound field holding another value than the person\'s is never sent and n
   assert.equal(w.calls.includes('framePromiseAdd'), false)
   const material = w.materials.at(-1) as { writes: Array<{ why?: string }> }
   assert.equal(material.writes[0].why, WORK_WRITE_WHY_WORDS['outside-promise'])
+  // The person's card alone names the field.
+  assert.deepEqual(viewOf(wiring)?.result?.notDone, [`POST /coupons${CW.fieldsDiffer(['title'])}`])
+  assert.equal(JSON.stringify([w.materials, w.calls]).includes('決めた値と違う項目'), false)
   assert.equal(viewOf(wiring)?.ask, undefined)
 })
 
