@@ -296,13 +296,14 @@ test('a good run: every step asked again, actions done in the window, a card for
 })
 
 test('an operator that stops: the AI hears a fixed reason and its unread headings, never the page', async () => {
-  const { run } = world({ answers: ['{"do":"stop","why":"need-person","unread":[1,2]}'] })
+  const { w, run } = world({ answers: ['{"do":"stop","why":"need-person","unread":[1,2]}'] })
   const r = await run()
   assert.equal(r.kind, 'card')
   const words = r.kind === 'card' ? r.words : ''
   assert.ok(words.includes(W.stoppedBy['need-person']))
   assert.ok(words.includes(W.unread(['受付の終わり', '定員'])))
   assert.ok(!words.includes(INJECTION))
+  assert.deepEqual(w.finished.map(f => [f.outcome, f.reason]), [['stopped', 'need-person']])
 })
 
 test('what a press did reaches the operator\'s next step in fixed words (a refusal, the element the click reached and its row changed, a confirm cancelled, a field cut, a click unknown with the page\'s write), the page\'s words as outside text — never the consultation AI\'s words', async () => {
@@ -363,8 +364,19 @@ test('the operator\'s notes carry what it read to its next fresh step, and to no
   assert.equal((await kept.run()).kind, 'card')
   assert.ok(JSON.stringify(kept.materials[1]).includes(long))
   const bad = world({ answers: [JSON.stringify({ do: 'click', ref: 1, notes: 'x'.repeat(4001) })] })
-  assert.deepEqual(await bad.run(), { kind: 'refused', words: W.failed })
+  await bad.run()
   assert.equal(bad.w.acted.length, 0)
+  assert.equal(bad.materials.length, 2, 'asked again')
+})
+
+test('signed out or in as another member right as the operator ends: no card is kept for anyone, the log says the context changed', async () => {
+  const t = world({ answers: [done('読めた')] })
+  let asked = 0
+  Object.defineProperty(t.w, 'user', { get: () => (asked > 0 ? 'u-2' : 'u-1') })
+  t.w.onStep = () => { asked++ }
+  assert.equal((await t.run()).kind, 'refused')
+  assert.deepEqual(t.w.finished.map(f => [f.outcome, f.reason]), [['stopped', 'context-changed']])
+  assert.equal(t.wiring.card('u-2', COMPANY, RUN) ?? null, null)
 })
 
 test('a refusal at a step (the AI stopped, the person lowered) stops the run before the next action', async () => {
@@ -406,19 +418,25 @@ test('the emergency stop ends the operator\'s step while it is still thinking (i
   assert.equal(c.w.left, 1)
 })
 
-test('answers that would act outside what is offered act on nothing', async () => {
+test('answers that would act outside what is offered act on nothing; the operator is told what was wrong and goes on, until the run\'s steps end', async () => {
   for (const bad of [
     '{"do":"go","path":"https://evil.example/steal"}', '{"do":"go","path":"//evil.example/x"}', '{"do":"go","path":"/a\\\\b"}',
     '{"do":"click","ref":99}', '{"do":"type","ref":3,"text":"x"}', '{"do":"type","ref":1,"text":"x"}',
     '{"do":"select","ref":4,"option":"ほかの順"}', '{"do":"click","ref":1,"extra":1}', 'here: {"do":"click","ref":1} or {"do":"back"}',
     '{"do":"done","result":"x","unread":[3]}', '{"do":"stop","why":"bored","unread":[]}',
   ]) {
-    const { w, run } = world({ answers: [bad] })
-    const r = await run()
-    assert.deepEqual(r, { kind: 'refused', words: W.failed }, bad)
+    const { w, run, materials } = world({ answers: [bad, bad, done('読めた')] })
+    assert.equal((await run()).kind, 'card', bad)
     assert.equal(w.acted.length, 0, bad)
-    assert.deepEqual(w.finished.map(f => f.reason), ['bad-answer'], bad)
+    assert.deepEqual(w.finished.map(f => f.outcome), ['done'], bad)
+    // Told in the app's fixed words, twice in a row; never its own slip.
+    assert.deepEqual(materials.map(m => typeof (m as { retry?: unknown }).retry), ['undefined', 'string', 'string'], bad)
+    assert.ok(!JSON.stringify(materials).includes('evil.example'), bad)
   }
+  const { w, run, materials } = world({ answers: new Array(100).fill('nope') })
+  assert.deepEqual(await run(), { kind: 'refused', words: W.failed })
+  assert.equal(materials.length, BROWSER_BROWSE_LIMITS.rounds)
+  assert.deepEqual([w.acted.length, w.finished.map(f => f.reason)], [0, ['bad-answer']])
 })
 
 // The tool sets (agent-browser.md "The operator's tool sets"): every set's words reach the window as today's actions, so the
@@ -524,10 +542,10 @@ test('all five tool sets refuse the same answers with nothing done: a password f
   }
   for (const toolset of BROWSER_OPERATOR_TOOLSETS) {
     for (const answer of bad[toolset]) {
-      const { w, run } = fieldWorld(toolset, [answer])
-      assert.deepEqual(await run(), { kind: 'refused', words: W.failed }, `${toolset} ${answer}`)
+      const { w, run, materials } = fieldWorld(toolset, [answer])
+      await run()
       assert.equal(w.acted.length, 0, `${toolset} ${answer}`)
-      assert.deepEqual(w.finished.map(f => f.reason), ['bad-answer'], `${toolset} ${answer}`)
+      assert.equal(typeof (materials[1] as { retry?: unknown }).retry, 'string', `${toolset} ${answer}`)
     }
   }
 })
@@ -542,12 +560,13 @@ test('typing without naming a field (computer use\'s type, Playwright\'s browser
     // A press that reached a button (not a text field): the typing is refused, nothing typed.
     const { w, run } = fieldWorld(toolset, [t.press, t.type])
     ;(w.window as BrowserBrowseSurface).act = async action => { w.acted.push(action); return { outcome: 'ok', pressed: { role: 'button', name: '検索する' } } }
-    assert.deepEqual(await run(), { kind: 'refused', words: W.failed }, toolset)
+    await run()
     assert.deepEqual(w.acted, [{ do: 'click', ref: 1 }], toolset)
     // A press that reached a password field: refused too (its role is its own).
     const pw = fieldWorld(toolset, [t.press, t.type])
     ;(pw.w.window as BrowserBrowseSurface).act = async action => { pw.w.acted.push(action); return { outcome: 'ok', pressed: { role: 'password', name: 'パスワード' } } }
-    assert.deepEqual(await pw.run(), { kind: 'refused', words: W.failed }, toolset)
+    await pw.run()
+    assert.deepEqual(pw.w.acted, [{ do: 'click', ref: 1 }], toolset)
     // A text field pressed, then a wait and a typing: each typing goes into it (typing and waits do not move the focus).
     const ok = fieldWorld(toolset, [t.press, t.type, toolset === 'openai' ? '{"type":"wait"}' : toolset === 'anthropic' ? '{"action":"wait","duration":1}' : '{"do":"browser_wait_for","time":1}', t.type, done('済み')])
     ;(ok.w.window as BrowserBrowseSurface).act = async action => {

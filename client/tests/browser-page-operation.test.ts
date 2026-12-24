@@ -33,7 +33,8 @@ interface World {
   unreadableFrom?: number
   uncleanFrom?: number
   signInFrom?: number
-  operatorFails?: boolean
+  /** The asks (from 1) that get no answer (`true`: every one). */
+  operatorFails?: true | number[]
   aim?: (a: BrowserBrowseAction) => BrowserAim
   act?: (a: BrowserBrowseAction) => { outcome: 'ok' } | { outcome: 'failed' }
   now?: () => number
@@ -111,13 +112,13 @@ function world(o: World) {
     async resolve() { return { ok: true, cli: { path: '/bin/operator', pathDirs: ['/bin'] } } },
     async step(job) {
       call('ask'); jobs.push(job)
-      return o.operatorFails ? { ok: false, code: 'cancelled' } : { ok: true, text: o.answers[n++] ?? '{"do":"stop","why":"blocked","unread":[]}' }
+      return o.operatorFails === true || o.operatorFails?.includes(jobs.length) ? { ok: false, code: 'cancelled' } : { ok: true, text: o.answers[n++] ?? '{"do":"stop","why":"blocked","unread":[]}' }
     },
   }
   const wiring = wireBrowserWork({
     aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => aiStopped,
     window: () => win, registered: () => true, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }), api: api as never, operator: () => operator, cliPath: () => '/bin/operator', parentEnv: () => ({ LANG: 'ja' }),
-    writeStartMs: o.writeStartMs ?? 1, pressGapMs: o.pressGapMs ?? 1, attachments: oneFile, ...(o.now ? { now: o.now } : {}), ...(o.toolset ? { toolset: () => o.toolset! } : {}),
+    againMs: [1, 1], writeStartMs: o.writeStartMs ?? 1, pressGapMs: o.pressGapMs ?? 1, attachments: oneFile, ...(o.now ? { now: o.now } : {}), ...(o.toolset ? { toolset: () => o.toolset! } : {}),
   })
   const run = async () => (await wiring.work({
     companyId: COMPANY, conversationId: 'conv-1', companyRoot: o.file ? '/company' : null, site: HOST, task: '品物を1つ登録する', skill: 'items', said: ['1つだけ'], values: [{ label: '名前', value: '冬の\n箱' }], items: ['番号'], ...(o.file ? { files: ['営業/見積.pdf'] } : {}),
@@ -211,7 +212,21 @@ test('each way a step cannot go on: why the person is told, why the log says, an
   }
   const failed = world({ answers: [], operatorFails: true })
   assert.equal(await failed.run(), stoppedWords('operator'))
-  assert.deepEqual([failed.calls, failed.logged.map(l => l.reason)], [LOOK, ['operator-failed']])
+  assert.deepEqual([failed.calls, failed.logged.map(l => l.reason)], [[...LOOK, ...LOOK, ...LOOK], ['operator-failed']])
+})
+
+test('an operator that gives no answer once or twice in a row (busy, too slow) is asked again on a fresh look, and the work goes on; the third in a row ends it', async () => {
+  for (const fails of [1, 2]) {
+    const w = world({ answers: [CLICK, DONE], operatorFails: fails === 1 ? [1] : [1, 2] })
+    assert.notEqual(await w.run(), stoppedWords('operator'), String(fails))
+    assert.deepEqual(w.calls.slice(0, 4 * (fails + 1) + 1), [...Array(fails + 1).fill(LOOK).flat(), 'act click'], String(fails))
+    assert.equal(w.calls.filter(c => c === 'act click').length, 1)
+    assert.deepEqual(w.logged.map(l => l.outcome), ['done'])
+  }
+  // Counted in a row: an answer in between starts the count again.
+  const apart = world({ answers: [CLICK, DONE], operatorFails: [1, 3, 4] })
+  await apart.run()
+  assert.deepEqual(apart.logged.map(l => l.outcome), ['done'])
 })
 
 test('a write that may have been sent is unknown, whichever moment it is found at, ahead of a stop at that same moment', async () => {
