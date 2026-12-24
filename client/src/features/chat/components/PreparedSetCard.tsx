@@ -5,6 +5,7 @@ import type { OutboundMailView } from '../../../../../shared/types/outbound-mail
 import type { PreparedSetView, PreparedSlotView, PressSlotResult } from '../../../../../shared/types/prepared-press'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { marksLeft } from '../../../../../shared/core/unfilled-marks'
+import { sendNamesWhomShown } from '../../../../../shared/core/outbound-words'
 import { awaitDayLabel, awaitReplyDefault, localDay } from '../../../../shared/outbound-mail'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { preparedSetOutbound, type PreparedSetOutbound } from '../api'
@@ -133,7 +134,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const marked = mail ? [...marksLeft(mail.draft.subject), ...marksLeft(mail.draft.body ?? '')].length > 0 : false
   const similar = toGo.map(s => items[s.slot]).find((x): x is Extract<Item, { kind: 'operation' }> => x?.kind === 'operation' && (x.approval.similar?.items.length ?? 0) > 0)
   // A first Slack message names whom it goes to on its own card only (the server refuses it inside a set).
-  const chatStart = mail ? mail.draft.channel === 'slack' && mail.draft.interactionId === null : false
+  const chatStart = mail ? sendNamesWhomShown(mail.draft) : false
   const blocked = marked ? SET_WORDS.marked : chatStart ? SET_WORDS.chatStart : similar ? SET_WORDS.similar(similar.approval.similar!.typeLabel) : null
   // 「返事を待つ」 as the mail's own card would first show it (one rule: awaitReplyDefault).
   const offer = mail && mail.draft.channel !== 'slack' ? mail.draft.awaitReply ?? null : null

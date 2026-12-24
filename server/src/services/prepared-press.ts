@@ -26,6 +26,7 @@
 import { pressOutcome, PRESSED_REASON, slotGate, type SlotState } from '../../shared/core/prepared-press'
 import { canonicalJson } from '../../shared/core/fixed-content'
 import { unfilledLeftText } from '../../shared/core/unfilled-marks'
+import { sendNamesWhomShown } from '../../shared/core/outbound-words'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { MAX_STEP_SENDS } from '../../shared/core/plugin-flow-declaration'
 import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
@@ -354,7 +355,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         if (!f.draft || readBack(member, f) !== null) continue
         const left = unfilledLeftText(f.draft.subject, f.draft.body ?? '')
         if (left !== null) return refuse('conflict', left, { code: 'UNFILLED_LEFT' })
-        if (f.draft.channel === 'slack' && f.draft.interactionId === null) return refuse('conflict', CHAT_START_ALONE.error, { code: CHAT_START_ALONE.code })
+        if (sendNamesWhomShown(f.draft)) return refuse('conflict', CHAT_START_ALONE.error, { code: CHAT_START_ALONE.code })
       }
       const r = deps.companyData.forCompany(member.companyId).aiRuns
       const claim = deps.newClaim()
