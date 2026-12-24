@@ -6,10 +6,10 @@ import {
   type BrowserRequestAdmitInput, type BrowserRequestPermitInput, type BrowserRequestState,
 } from '../../../shared/core/browser-request'
 
-const ADMIT: BrowserRequestAdmitInput = { state: 'approved', pressedVersion: 2, version: 2, pressedMonoMs: 1000, pressedBoot: 'boot-1', nowMonoMs: 2000, bootId: 'boot-1', gateOpen: true, doubtInOrigin: false }
+const ADMIT: BrowserRequestAdmitInput = { state: 'approved', pressedVersion: 2, version: 2, pressedMonoMs: 1000, pressedBoot: 'boot-1', holdMs: BROWSER_REQUEST_HOLD_MS, nowMonoMs: 2000, bootId: 'boot-1', gateOpen: true, doubtInOrigin: false }
 const PERMIT: BrowserRequestPermitInput = {
   state: 'sending', page: 1, pages: ['none', 'none'], expectedPart: 'd1', heldPart: 'd1', readBack: 'none',
-  pressedMonoMs: 1000, pressedBoot: 'boot-1', nowMonoMs: 2000, bootId: 'boot-1', gateOpen: true,
+  pressedMonoMs: 1000, pressedBoot: 'boot-1', holdMs: BROWSER_REQUEST_HOLD_MS, nowMonoMs: 2000, bootId: 'boot-1', gateOpen: true,
 }
 
 describe('admission (MayAdmit): once, on the press of the latest version, within 10 minutes, nothing in doubt', () => {

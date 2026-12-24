@@ -32,7 +32,8 @@
  * One application as one operation (services/browser-requests.ts; never in AI_ROUTES):
  *   POST /browser-requests                      { origin, capability, item, host, pages, payload, parts }: its digests
  *   GET  /browser-requests/:id
- *   POST /browser-request-presses              { requests: [{ id, version }] }: one card; its one-time value only here
+ *   POST /browser-request-presses              { requests: [{ id, version }], list?: true }: one card (`list`: the rest of a
+ *                                               list, up to 50); its one-time value only here
  *   POST /browser-request-presses/press                { pressToken, requests }: the person's ［申請する］ (this PC's key)
  *   POST /browser-requests/:id/settle           { result: done | not_sent | partial }: the person's answer (this PC's key)
  *   POST /browser-frame-runs/:runId/requests/:id/admit       this run sends it (this PC's key)
