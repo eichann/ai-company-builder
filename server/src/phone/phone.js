@@ -199,6 +199,10 @@ function approvalCard(item) {
     reason.maxLength = 500
     reason.setAttribute('aria-label', '理由（承認・差し戻しのどちらにも必要です）')
     reason.placeholder = '理由（必要です）'
+    // The request's draft reason, as the app's card starts with it: changed or pressed as it is (the server tells an
+    // unchanged draft from the approver's own words). No draft: an empty field, as before.
+    const draft = typeof a.proposedReason === 'string' ? a.proposedReason : ''
+    reason.value = draft
     const detail = approvalDetail(a)
     // An OK request (`okRequest`): approved here only with its reasons drawn above the button, and only while the rules are
     // the ones it was asked under; else no ［承認する］, and where to do it instead (sending back stays).
@@ -229,6 +233,7 @@ function approvalCard(item) {
     if (needsOk && rulesChanged) li.append(el('div', 'line', a.viewerIsRequester ? 'お願いの後で決まりが書き換わりました。このお願いはもう承認されません。取り下げて、もう一度お願いしてください。' : 'お願いの後で決まりが書き換わりました。このお願いはもう承認できません。お願いした人に、もう一度お願いしてもらってください。'))
     // (A card whose content is hidden already says why and that sending back stays: the PC app could not approve it either.)
     else if (needsOk && !okShown && !a.contentHidden) li.append(el('div', 'line', 'OK が要る理由をここに出せないため、スマホでは承認できません。PC の ACB アプリで確かめてください。'))
+    if (draft) li.append(el('div', 'meta', a.requestedByAi ? 'AI の下書きが入っています。直せます' : 'お願いした人の下書きが入っています。直せます'))
     li.append(reason, actions)
   })
   bar.append(open)
@@ -253,6 +258,8 @@ async function readStart(seq) {
   if (seq !== loadSeq) return
   if (r.ok) startPlaces = r.data.places
   $('ask-submit').disabled = startPlaces.length === 0
+  // This server hands no work to the cloud at all: the form is not offered (nothing the member could do would open it).
+  $('ask-section').hidden = r.ok && r.data.reason === 'NOT_OFFERED'
   $('ask-start').textContent = !r.ok ? r.error : startPlaces.length === 0 ? r.data.text : '動く場所：' + (PLACE_WORDS[startPlaces[0]] || '') + '（PCを閉じていても進みます）'
 }
 
@@ -273,6 +280,9 @@ async function load() {
   else failed($('checks'), checks.error)
   if (approvals.ok) fill($('approvals'), approvals.data.approvals || [], approvalCard, '承認のお願いはありません。')
   else failed($('approvals'), approvals.error)
+  // Requests waiting for this member come first (above the form to ask for work); none: back in their place, last.
+  if (approvals.ok && (approvals.data.approvals || []).length > 0) $('notice').after($('approvals-section'))
+  else $('checks-section').after($('approvals-section'))
 }
 
 function clearLists() {
