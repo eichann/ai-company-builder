@@ -1,7 +1,7 @@
 // The own parts of a meeting's and a 来た連絡's screen (新しい画面のデモ F, J): the meeting's summary
 // as its body with 決めたこと and やること apart, the documents to open as rows of 「つながっているもの」;
 // a 連絡's summary (ACB keeps no body) with the original one click away.
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { CalendarBlank, CheckCircle } from '@phosphor-icons/react'
 import type { IncomingDetailView, MeetingDetailView, OpenLink, ReplyRequestDetailView } from '../../../../shared/record-details'
 import type { RecordViewSummary } from '../../../../shared/record-views'
@@ -60,13 +60,20 @@ export function MeetingLine({ m }: { m: MeetingDetailView }) {
   )
 }
 
-export function MeetingSummary({ m }: { m: MeetingDetailView }) {
+/** Longer than this, a `brief` summary is folded to its first lines. */
+const BRIEF_SUMMARY = 160
+
+/** `brief`: something waits for the member's press right under it, so a long one is folded (the rest is one press away). */
+export function MeetingSummary({ m, brief = false }: { m: MeetingDetailView; brief?: boolean }) {
+  const [whole, setWhole] = useState(false)
+  const folded = brief && !whole && (m.summary?.length ?? 0) > BRIEF_SUMMARY
   return (
     <section aria-label="要約" className="text-[14.5px] leading-[1.8]">
       <h2 className="mb-1 text-body font-semibold text-gray-700 dark:text-zinc-200">要約</h2>
       {m.summary
-        ? <p className="whitespace-pre-wrap">{m.summary}</p>
+        ? <p className={`whitespace-pre-wrap ${folded ? 'line-clamp-3' : ''}`}>{m.summary}</p>
         : <p className="text-body text-gray-500">AI はまだ議事録を読んでいません。読み終えると、ここに要約が出ます。</p>}
+      {folded && <button type="button" onClick={() => setWhole(true)} className="text-small text-link hover:underline">要約を全部見る</button>}
     </section>
   )
 }
