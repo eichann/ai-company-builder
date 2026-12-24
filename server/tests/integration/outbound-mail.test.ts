@@ -2201,6 +2201,21 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     })
   })
 
+  it('a vault failure thrown out of the send itself, the mail gone: 分からない, never 「送っていません」, and not sent again', async () => {
+    const d = await draft('送信の途中で金庫の例外')
+    const before = sent.length
+    world.afterSend = () => { throw new KekUnavailableError('KEK_UNREACHABLE') }
+    try {
+      const r = await service.send(sato, d.id, { hash: d.hash })
+      expect(r.ok && r.value.outcome, JSON.stringify(r)).toBe('unknown')
+    } finally { world.afterSend = null }
+    expect([stateOf(d.id).state, sendsOf(d.id)]).toEqual(['unknown', [{ outcome: 'unknown' }]])
+    expect((await service.send(sato, d.id, { hash: d.hash })).body.code).toBe('NOT_DRAFT')
+    expect(sent.length).toBe(before + 1)
+    expect(service.resolve(sato, d.id, { sent: false }).ok).toBe(true)
+    expect(service.discard(sato, d.id).ok).toBe(true)
+  })
+
   it('a Slack reply edited while 返事を送る is checked: CONTENT_CHANGED, nothing posted; unchanged, it posts once', async () => {
     const thread = `C0RACE:${Math.floor(Date.now() / 1000)}.000200`
     expect(services.inbox.receive(CO, 'm-sato', {
