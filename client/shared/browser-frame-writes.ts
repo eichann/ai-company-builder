@@ -27,7 +27,7 @@ import type { HeldPart } from './browser-attach'
 import { answerProblemWords, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, optionsLeftOutWords, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, pageMaterial, parseBrowseAnswer,
   type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
 } from './browser-browse'
 
@@ -955,7 +955,6 @@ export function workMaterial(input: {
   personSends?: readonly string[]
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
-  const p = input.page
   return {
     phase: input.phase,
     person: {
@@ -968,20 +967,7 @@ export function workMaterial(input: {
     request: input.skill ? null : input.request,
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
     frames: input.frames ? input.frames.map(f => ({ frame: f.frame, method: f.method, path: f.path, ...(f.query !== null ? { query: f.query } : {}), fields: f.fields, left: f.left })) : null,
-    page: {
-      address: o(p.address), title: o(p.title), text: o(p.text), truncated: p.truncated,
-      elements: p.elements.map(e => ({
-        ref: e.ref, role: e.role, name: o(e.name),
-        ...(e.path !== undefined ? { path: o(e.path) } : {}),
-        ...(e.value !== undefined ? { value: o(e.value) } : {}),
-        ...(e.options ? { options: e.options.map(o) } : {}),
-        ...(e.optionsLeftOut ? { optionsLeftOut: optionsLeftOutWords(e.optionsLeftOut) } : {}),
-        ...(e.checked !== undefined ? { checked: e.checked } : {}),
-        ...(e.selected !== undefined ? { selected: e.selected } : {}),
-      })),
-      ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
-      ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
-    },
+    page: pageMaterial(input.page),
     history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'label' || h.why === 'no-value' || h.why === 'value-mixed'
       ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'label' ? WORK_LABEL_NOT_TYPED : h.why === 'sending' ? WORK_NOT_PRESSED_WHILE_SENDING : WORK_VALUE_NOT_TYPED[h.why] }
       : { number: i + 1, ...h })),

@@ -223,7 +223,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         if (aimed && !aimed.ok) { history.push({ do: action.do, outcome: 'refused', why: aimed.why }); continue }
         const logStep = browseLogStep(action, page, host, aimed)
         if (steps.length < BROWSER_RUN_LIMITS.steps) steps.push(logStep)
-        trail.step(logStep, parsed.reason)
+        trail.step(logStep, parsed.reason, action.do)
         const done = await win.act(action, cut.signal)
         history.push(browseHistoryEntry(action, done))
       }

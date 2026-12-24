@@ -320,6 +320,17 @@ test('going to a page only reads: it never waits for a press\'s late write, and 
   assert.deepEqual((after.jobs[1].material as { writes: unknown }).writes, [], 'the next look comes at once')
 })
 
+test('a scroll counts as an action that may write (a page may save as it is scrolled): its write is waited for and names it', async () => {
+  const t = world({
+    answers: ['{"do":"scroll","to":"down"}', DONE], writeStartMs: 1000,
+    on: (c, { hooks }) => { if (c === 'act scroll 1') setTimeout(() => { void hooks.holdWrite(save(0)) }, 200) },
+  })
+  await t.run()
+  const writes = (t.jobs[1].material as { writes: Array<{ afterAction: number }> }).writes
+  assert.deepEqual(writes.map(w => w.afterAction), [1])
+  assert.equal(t.trail()?.steps[0].action, 'scroll')
+})
+
 test('the member\'s stop cuts the operator\'s answer and the action on their way, at once', async () => {
   const asking = world({ answers: [CLICK], on: (c, { endTurn }) => { if (c === 'ask 1') endTurn() } })
   assert.equal(await asking.run(), stoppedWords('stop-button'))

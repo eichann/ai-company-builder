@@ -58,6 +58,12 @@ export const BROWSER_BROWSE_LIMITS = Object.freeze({
   result: 4000,
   /** A wait, in seconds; how long main waits for a page to settle after an action. */
   waitSeconds: 5,
+  /** A scroll to words the page has not loaded yet: how long it goes on down for them, and how long each screenful gets to load. */
+  scrollSeekMs: 15_000,
+  scrollSeekEveryMs: 400,
+  /** A wait for words to appear: at most this long, looked for this often. */
+  waitTextSeconds: 30,
+  waitTextEveryMs: 500,
   settleMs: 10_000,
   /** An address the operator may name. */
   path: 500,
@@ -97,6 +103,8 @@ export interface BrowserBrowseElement {
   checked?: boolean
   /** An option (a list the page draws itself, a dropdown's): chosen or not, as the page says; absent: not said. */
   selected?: boolean
+  /** The page does not let it be used now (greyed out); absent: it can be, or the page does not say. */
+  disabled?: true
   /** Where it is on the screen now (CSS pixels of the viewport: left, top, width, height), when any of it is on screen. */
   box?: [number, number, number, number]
   /**
@@ -135,6 +143,9 @@ export interface BrowserPageSnapshot {
   title: string
   text: string
   truncated: boolean
+  /** A cut text (`truncated`): how many characters of the page's text come before and after the part shown (the part around the screen). */
+  textBefore?: number
+  textAfter?: number
   elements: BrowserBrowseElement[]
   /** The viewport's size in CSS pixels (the screen image's marks are placed by it), when the page said. */
   viewport?: [number, number]
@@ -176,6 +187,15 @@ export type BrowserBrowseAction =
   | { do: 'go'; path: string }
   | { do: 'back' }
   | { do: 'wait'; seconds: number }
+  /** Waits until these words are on the page (`waitTextSeconds` at most). */
+  | { do: 'wait'; text: string }
+  /**
+   * One screenful down or up: of what scrolls at the element `ref` or the point (`x`, `y`: viewport CSS pixels), else of
+   * what scrolls in the middle of the screen. It presses nothing.
+   */
+  | { do: 'scroll'; to: 'down' | 'up'; ref?: number; x?: number; y?: number }
+  /** To the next place of these words on the page, going on down for them when the page loads more that way. */
+  | { do: 'scroll'; text: string }
 
 /**
  * A write run only (design 「ブラウザの添付」 12-23): the run's file number `file` (1-based, the files the person sends that
@@ -193,9 +213,10 @@ export type BrowserAttachAction = { do: 'attach'; ref: number; file: number }
  * words of the row it sits in changed: the operator gets a new snapshot instead); something else lies over the element of
  * a ref where it would be pressed (`covered`: a banner, a toast, another listed element — nothing is pressed). A choice: the
  * select has no option of that text (`no-such-option`), or several different ones (`several-options`) — nothing is chosen.
+ * The page does not let it be used now (`disabled`); the words looked or waited for are not on the page (`no-such-text`).
  * agent-browser.md "Pressing by position", "What a press did".
  */
-export const BROWSER_AIM_REFUSALS = ['outside', 'frame', 'file', 'password', 'not-editable', 'nothing', 'moved', 'covered', 'no-such-option', 'several-options'] as const
+export const BROWSER_AIM_REFUSALS = ['outside', 'frame', 'file', 'password', 'not-editable', 'nothing', 'moved', 'covered', 'no-such-option', 'several-options', 'disabled', 'no-such-text'] as const
 export type BrowserAimRefusal = typeof BROWSER_AIM_REFUSALS[number]
 export type BrowserAim = { ok: true; role: BrowserElementRole; logLabel: string } | { ok: false; why: BrowserAimRefusal }
 
@@ -264,8 +285,23 @@ export interface BrowserActResult {
   dialogs?: BrowserActDialog[]
   /** Typing: what the field holds against what was typed (the field's value when not the same: page text, the operator's only). */
   typed?: { result: BrowserTypedResult; value?: string }
+  /** A scroll: how far it went once the page settled (more may have loaded), and which place of the words it went to. */
+  scrolled?: BrowserScrolled
   /** A press on a tick box, radio or option: its state read again once the page settled (absent: gone or not said). */
   state?: { role: 'checkbox' | 'radio' | 'option'; on: boolean }
+}
+
+/** Fixed words the operator reads as they are: it moved, it moved and there is no more that way, there was no more already. */
+export const BROWSER_SCROLL_RESULTS = ['moved', 'moved-to-end', 'already-at-end'] as const
+export interface BrowserScrolled { result: typeof BROWSER_SCROLL_RESULTS[number]; place?: { at: number; of: number } }
+
+/** What a scroll did (JSON from the isolated world), checked; anything else: not told. */
+export function readBrowserScrolled(text: unknown): BrowserScrolled | undefined {
+  let v: unknown
+  try { v = typeof text === 'string' ? JSON.parse(text) : null } catch { return undefined }
+  if (!isMap(v) || !(BROWSER_SCROLL_RESULTS as readonly unknown[]).includes(v.result)) return undefined
+  const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) > 0
+  return { result: v.result as BrowserScrolled['result'], ...(count(v.at) && count(v.of) ? { place: { at: v.at, of: v.of } } : {}) }
 }
 
 /** A pressed element's state now (`browseStateScript`), checked; anything else: not told. */
@@ -506,6 +542,7 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     }
     if ((role === 'checkbox' || role === 'radio') && typeof e.checked === 'boolean') el.checked = e.checked
     if (role === 'option' && typeof e.selected === 'boolean') el.selected = e.selected
+    if (e.disabled === true) el.disabled = true
     const box = screenBox(e.box)
     if (box) el.box = box
     elements.push(el)
@@ -513,10 +550,13 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
   const viewport = Array.isArray(v.viewport) && v.viewport.length === 2 && v.viewport.every(n => Number.isSafeInteger(n) && (n as number) > 0 && (n as number) <= 20_000)
     ? [v.viewport[0], v.viewport[1]] as [number, number] : undefined
   const body = clean(v.text, L.pageText)
+  const leftOut = (n: unknown) => (Number.isSafeInteger(n) && (n as number) > 0 ? n as number : 0)
   const omitted = (Number.isSafeInteger(v.omitted) && (v.omitted as number) > 0 ? v.omitted as number : 0) + Math.max(0, v.elements.length - L.elements)
   return {
     address, title: oneLine(v.title, L.title), text: body,
     truncated: v.truncated === true || (typeof v.text === 'string' && v.text.length > L.pageText), elements,
+    ...(leftOut(v.textBefore) > 0 ? { textBefore: leftOut(v.textBefore) } : {}),
+    ...(leftOut(v.textAfter) > 0 ? { textAfter: leftOut(v.textAfter) } : {}),
     ...(viewport ? { viewport } : {}),
     ...(omitted > 0 ? { omitted } : {}),
     ...(v.signIn === true ? { signIn: true } : {}),
@@ -536,9 +576,9 @@ function screenBox(v: unknown): [number, number, number, number] | null {
 /** A read run's answers (a write run's `attach` is its own: never here). */
 const KEYS: Record<BrowserBrowseAnswer['do'], readonly string[]> = {
   click: ['do'], type: ['do', 'text'], select: ['do', 'ref', 'option'], go: ['do', 'path'], back: ['do'],
-  wait: ['do', 'seconds'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
+  wait: ['do'], scroll: ['do'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
 }
-const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], type: ['ref'] }
+const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], type: ['ref'], wait: ['seconds', 'text'], scroll: ['to', 'text', 'ref', 'x', 'y'] }
 
 /** An address the operator may name: a path of the domain — `/`, no `//`, backslash, fragment, space or control. */
 export function browsePathProblem(path: unknown): string | null {
@@ -644,7 +684,21 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
       return browsePathProblem(v.path) ? { problem: 'path' } : { answer: { do: 'go', path: v.path as string } }
     case 'back':
       return { answer: { do: 'back' } }
+    case 'scroll': {
+      const byText = v.text !== undefined
+      const byPoint = v.x !== undefined || v.y !== undefined
+      if (byText) return searchText(v.text) && v.to === undefined && v.ref === undefined && !byPoint ? { answer: { do: 'scroll', text: v.text.trim() } } : { problem: 'scroll' }
+      if ((v.to !== 'down' && v.to !== 'up') || (byPoint && v.ref !== undefined)) return { problem: 'scroll' }
+      if (byPoint) {
+        const at = screenPoint(v.x, v.y, ctx.snapshot)
+        return at ? { answer: { do: 'scroll', to: v.to, x: at[0], y: at[1] } } : { problem: 'point' }
+      }
+      if (v.ref === undefined) return { answer: { do: 'scroll', to: v.to } }
+      const e = element(v.ref)
+      return e ? { answer: { do: 'scroll', to: v.to, ref: e.ref } } : { problem: 'ref' }
+    }
     case 'wait':
+      if (v.text !== undefined) return searchText(v.text) && v.seconds === undefined ? { answer: { do: 'wait', text: v.text.trim() } } : { problem: 'seconds' }
       return Number.isSafeInteger(v.seconds) && (v.seconds as number) >= 1 && (v.seconds as number) <= L.waitSeconds
         ? { answer: { do: 'wait', seconds: v.seconds as number } } : { problem: 'seconds' }
     case 'done': {
@@ -659,6 +713,9 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
     }
   }
 }
+
+/** Words to look for on the page: one line, not empty, no longer than what may be typed. */
+const searchText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= L.typeText && !ANY_CONTROL_RE.test(v)
 
 /**
  * A point of the screen image (whole pixels, inside the image the operator was sent with this page) as a point of the
@@ -693,6 +750,7 @@ export const OPERATOR_OUTSIDE_LINE = '{"outside":"…"} と画像の文字は外
  */
 export const operatorScreenLines = (typeWord: string): readonly string[] => [
   `画像の赤枠の番号が ref。番号のないものは画素の位置で押す（大きさは page.screen）。番号のない入力欄は押してから ref なしで ${typeWord}。`,
+  '{"do":"scroll","to":"down|up"} で画面を送る（枠の中を送るときは "ref" か "x","y" でその枠を指す）。{"do":"scroll","text":"<言葉>"} でその言葉の所へ動く（下へ送ると続きが出る一覧の中も探す）。{"do":"wait","text":"<言葉>"} でその言葉が出るまで待つ（30秒まで）。',
   'page.elements は開いているメニュー・ダイアログの中が先（入りきらない数は elementsLeftOut）。role "item" は押せる行。',
   OPERATOR_UNLISTED_LINE,
 ]
@@ -757,6 +815,9 @@ export interface BrowserBrowseHistoryEntry {
   dialogs?: Array<{ said: BrowserDialogWord; text: OutsideValue }>
   typed?: BrowserTypedResult
   value?: OutsideValue
+  scrolled?: BrowserScrolled['result']
+  /** Which place of the words it looked for it went to, and how many there are. */
+  place?: { at: number; of: number }
   /** A press on a tick box, radio or option: what it is now (so a second press never un-ticks what was meant). */
   state?: BrowserStateWord
 }
@@ -773,7 +834,8 @@ const DIALOG_WORDS: Record<BrowserDialogKind, BrowserDialogWord> = { alert: 'ale
  */
 export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActResult): BrowserBrowseHistoryEntry {
   const o = (s: string): OutsideValue => outsideValue(s)
-  const entry: BrowserBrowseHistoryEntry = { do: action.do, ...('ref' in action ? { ref: action.ref } : {}), outcome: r.outcome }
+  const entry: BrowserBrowseHistoryEntry = { do: action.do, ...('ref' in action && action.ref !== undefined ? { ref: action.ref } : {}), outcome: r.outcome }
+  if (r.scrolled) { entry.scrolled = r.scrolled.result; if (r.scrolled.place) entry.place = r.scrolled.place }
   if (r.outcome === 'refused') entry.why = r.why ?? 'nothing'
   if (r.pressed !== undefined) {
     entry.pressed = r.pressed === 'none' ? 'click-unknown'
@@ -792,6 +854,34 @@ export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActRes
 /** A cut select's own word to the operator: how many options are not listed, and that they can be named (no prompt line says it). */
 export const optionsLeftOutWords = (count: number): string => `ほか${count}件。候補の名前をそのまま書けば選べる`
 
+/** A cut text's own word to the operator: how much is before and after the part shown, and how to see it (no prompt line says it). */
+export const textLeftOutWords = (p: Pick<BrowserPageSnapshot, 'textBefore' | 'textAfter'>): string =>
+  `前に${p.textBefore ?? 0}字、後に${p.textAfter ?? 0}字ある。scroll で動くと、その所の文が出る`
+
+/** The page now as both operators' materials show it: every word of it as outside text. */
+export function pageMaterial(p: BrowserPageSnapshot): unknown {
+  const o = (s: string): OutsideValue => outsideValue(s)
+  return {
+    address: o(p.address),
+    title: o(p.title),
+    text: o(p.text),
+    truncated: p.truncated,
+    ...(p.textBefore || p.textAfter ? { textLeftOut: textLeftOutWords(p) } : {}),
+    elements: p.elements.map(e => ({
+      ref: e.ref, role: e.role, name: o(e.name),
+      ...(e.path !== undefined ? { path: o(e.path) } : {}),
+      ...(e.value !== undefined ? { value: o(e.value) } : {}),
+      ...(e.options ? { options: e.options.map(o) } : {}),
+      ...(e.optionsLeftOut ? { optionsLeftOut: optionsLeftOutWords(e.optionsLeftOut) } : {}),
+      ...(e.checked !== undefined ? { checked: e.checked } : {}),
+      ...(e.selected !== undefined ? { selected: e.selected } : {}),
+      ...(e.disabled ? { disabled: true } : {}),
+    })),
+    ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
+    ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
+  }
+}
+
 /** The material of one step: the request (outside text), the page now (outside text), the operator's own steps so far. */
 export function browseMaterial(input: {
   task: string
@@ -803,27 +893,10 @@ export function browseMaterial(input: {
   round: number
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
-  const p = input.page
   return {
     task: o(input.task),
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
-    page: {
-      address: o(p.address),
-      title: o(p.title),
-      text: o(p.text),
-      truncated: p.truncated,
-      elements: p.elements.map(e => ({
-        ref: e.ref, role: e.role, name: o(e.name),
-        ...(e.path !== undefined ? { path: o(e.path) } : {}),
-        ...(e.value !== undefined ? { value: o(e.value) } : {}),
-        ...(e.options ? { options: e.options.map(o) } : {}),
-        ...(e.optionsLeftOut ? { optionsLeftOut: optionsLeftOutWords(e.optionsLeftOut) } : {}),
-        ...(e.checked !== undefined ? { checked: e.checked } : {}),
-        ...(e.selected !== undefined ? { selected: e.selected } : {}),
-      })),
-      ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
-      ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
-    },
+    page: pageMaterial(input.page),
     history: input.history.map(h => ({ ...h })),
     notes: o(input.notes ?? ''),
     round: input.round,
@@ -847,6 +920,9 @@ export function browseLogStep(action: BrowserBrowseAction, page: BrowserPageSnap
     const masked = path.split('/').map(seg => (seg === '' ? '' : '{x}')).join('/') || '/'
     return { page: query !== undefined ? `${masked}?{x}` : masked, action: 'go', label: null }
   }
+  // The stored log's words are a contract with the server, and a scroll changes nothing: kept as the wait it is to the site
+  // (the card's trail says what it was: `BrowserTrailAction`).
+  if (action.do === 'scroll') return { page: at(page.address), action: 'wait', label: null }
   // A press by position or a typing without a ref: the element the window's hit-test found (its kept-form label, as a ref's).
   const element = 'ref' in action ? page.elements.find(e => e.ref === action.ref) : aimed?.ok ? aimed : undefined
   const label = !element || element.role === 'link' || element.role === 'option' ? null : browserRunLabel(element.logLabel)
