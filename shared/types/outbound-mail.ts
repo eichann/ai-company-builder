@@ -154,8 +154,9 @@ export interface MailAttachmentView {
   /**
    * Said by the app on the computer that made this PDF from a document, never by the server: when it was made,
    * `remade` when it was made again because the document changed, and `asOf` when the document has changed or gone since and a new PDF could not be made (it is as of that time).
+   * `unfilled`: how many places marked 「要確認」 it still shows.
    */
-  made?: { at: string; remade?: true; asOf?: true }
+  made?: { at: string; remade?: true; asOf?: true; unfilled?: number }
 }
 
 export interface MailRecipientsView {

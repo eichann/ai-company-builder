@@ -3,7 +3,7 @@
 import { memo, useCallback, useImperativeHandle, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { CheckCircle, EnvelopeSimple, FilePdf, LinkSimple, Robot, Warning } from '@phosphor-icons/react'
 import {
-  DOCUMENT_CHANGED, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, awaitReplyDefault, localDay, fileSizeLabel, recipientLine, replyNeedsConfirm, type MailDraftCard as Card, type OutboundMailResult,
+  DOCUMENT_CHANGED, UNFILLED_LEFT, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, awaitReplyDefault, localDay, fileSizeLabel, recipientLine, replyNeedsConfirm, type MailDraftCard as Card, type OutboundMailResult,
 } from '../../../../shared/outbound-mail'
 import { linksIn, RESEND_REASON_MAX } from '../../../../../shared/core/mail'
 import { bodyGoneText, OUTBOUND_CHANNEL_WORDS, unknownText } from '../../../../../shared/core/outbound-words'
@@ -46,12 +46,15 @@ function RecipientList({ label, list }: { label: string; list: MailRecipientView
   )
 }
 
+/** Does a document attached here still show a place marked 「要確認」 (as far as this computer made its PDF)? */
+const showsUnfilled = (draft: OutboundMailView) => draft.attachments?.some(f => !!f.made?.unfilled) === true
+
 /**
  * The PDFs that go with the mail: each one's name and size, 「開いて確かめる」 (the very bytes that
  * will be sent, opened in the computer's viewer) and, on a draft, 「外す」 (a new version).
  */
-function AttachmentList({ files, busy, onOpen, onRemove }: {
-  files: readonly MailAttachmentView[]; busy: boolean; onOpen: (f: MailAttachmentView) => void; onRemove: ((f: MailAttachmentView) => void) | null
+function AttachmentList({ files, unsent, busy, onOpen, onRemove }: {
+  files: readonly MailAttachmentView[]; unsent: boolean; busy: boolean; onOpen: (f: MailAttachmentView) => void; onRemove: ((f: MailAttachmentView) => void) | null
 }) {
   if (files.length === 0) return null
   return (
@@ -67,6 +70,7 @@ function AttachmentList({ files, busy, onOpen, onRemove }: {
             : <button type="button" className={BUTTON} disabled={busy} aria-label={`${f.name}を${MAIL_WORDS.openAttachment}`} onClick={() => onOpen(f)}>{MAIL_WORDS.openAttachment}</button>}
           {onRemove && <button type="button" className={BUTTON} disabled={busy} aria-label={`${f.name}を${MAIL_WORDS.removeAttachment}`} onClick={() => onRemove(f)}>{MAIL_WORDS.removeAttachment}</button>}
           {f.made && <p className={`w-full text-caption ${f.made.asOf ? 'text-warning-text' : 'text-text-muted'}`}>{MAIL_WORDS.attachmentMade(f.made)}</p>}
+          {unsent && !!f.made?.unfilled && <p className="w-full text-caption text-warning-text">{MAIL_WORDS.attachmentUnfilled(f.made.unfilled)}</p>}
           {f.record && <p className={`w-full text-caption ${f.record.changed || f.record.notRenewed ? 'text-warning-text' : 'text-text-muted'}`}>{f.record.notRenewed ? MAIL_WORDS.attachmentNotRenewed : f.record.changed ? MAIL_WORDS.attachmentRecordChanged : MAIL_WORDS.attachmentOfRecord}</p>}
           {f.origin && <p className="w-full text-caption text-text-muted">{MAIL_WORDS.attachmentOrigin[f.origin]}</p>}
         </li>)}
@@ -316,7 +320,9 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const fills: Fills = typedFills.of === textOf(draft) ? typedFills : { of: textOf(draft), subject: [], body: [] }
   const filled = { subject: fillMarks(draft.subject, fills.subject), body: fillMarks(draft.body ?? '', fills.body) }
   const left = [...marksLeft(filled.subject), ...marksLeft(filled.body)]
-  const askUnfilled = askedFor === draft.hash && left.length > 0
+  // A document attached as its PDF may show such places too: they are filled in the document, not here.
+  const filesLeft = showsUnfilled(draft)
+  const askUnfilled = askedFor === draft.hash && (left.length > 0 || filesLeft)
 
   // The open card follows the draft: read again as it comes on screen and when the company's records changed (the AI
   // rewrote it, another window). Nothing typed: the draft of now takes its place. What the member typed is never dropped by it.
@@ -436,13 +442,14 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       boxFrom.current = shown.body ?? ''
     }
     const r = await outbound.sendOutboundMail(card.companyId, shown.id, shown.hash, waitChoice, files.map(f => f.sha256), earlier ? resendReason.trim() : null, leaveUnfilled, asOfShown(files))
-    if (!r.success && r.code === 'UNFILLED_LEFT') setAskedFor(shown.hash)
+    if (!r.success && r.code === UNFILLED_LEFT) setAskedFor(shown.hash)
     return r
   }, sent)
-  const pressSend = () => { if (left.length > 0) setAskedFor(draft.hash); else void send() }
+  const pressSend = () => { if (left.length > 0 || filesLeft) setAskedFor(draft.hash); else void send() }
   // To the first box; a mark written another way has none, and is rewritten in the form.
   const goFill = () => {
     setAskedFor(null)
+    if (left.length === 0) return
     if (left.some(m => m.box)) root.current?.querySelector<HTMLInputElement>('input[data-unfilled]')?.focus()
     else void startEdit()
   }
@@ -477,7 +484,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       }
       // What the confirm step warns of goes through it (independent review of #1077): a new mail that may wait for an answer,
       // more links than before, files, an address written to for the first time, a place still marked 要確認. Otherwise one press.
-      const open = marksLeft(shown.subject).length + marksLeft(shown.body ?? '').length > 0
+      const open = marksLeft(shown.subject).length + marksLeft(shown.body ?? '').length > 0 || showsUnfilled(shown)
       if (open || replyNeedsConfirm(linksBefore === undefined ? before : { linkCount: linksBefore }, shown)) {
         setAwaitPick(null)
         setAskedFor(open ? shown.hash : null)
@@ -487,7 +494,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       const r = await outbound.sendOutboundMail(card.companyId, shown.id, shown.hash, null, (shown.attachments ?? []).map(f => f.sha256), null, false, asOfShown(draft.attachments))
       if (r.success) sent(r)
       else {
-        if (r.code === 'UNFILLED_LEFT') { setAskedFor(shown.hash); setStep('confirm') }
+        if (r.code === UNFILLED_LEFT) { setAskedFor(shown.hash); setStep('confirm') }
         await refused(r)
       }
     } finally {
@@ -588,7 +595,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           {!slack && <label className="block">件名<input value={subject} onChange={e => setSubject(e.target.value)} className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 dark:border-zinc-600 dark:bg-zinc-900" /></label>}
           <label className="block">本文<textarea value={body} onChange={e => setBody(e.target.value)} rows={10} className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 font-sans dark:border-zinc-600 dark:bg-zinc-900" /></label>
           {/* Saving says the words were written beside these files: what changed of them is said here too. */}
-          <AttachmentList files={files} busy={busy} onOpen={f => void openFile(f)} onRemove={null} />
+          <AttachmentList files={files} unsent={draft.state === 'draft'} busy={busy} onOpen={f => void openFile(f)} onRemove={null} />
           <div className="flex gap-2">
             <button type="button" className={PRIMARY} disabled={busy} onClick={() => void save()}>{MAIL_WORDS.save}</button>
             <button type="button" className={BUTTON} disabled={busy} onClick={() => { if (moved && !written) show(moved); else setStep('view') }}>やめる</button>
@@ -604,7 +611,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
             </label>
             : undefined} />
           {draft.state === 'draft' && <UnfilledNote left={boxShown ? [...marksLeft(draft.subject), ...marksLeft(body)] : left} reply={boxShown} />}
-          <AttachmentList files={files} busy={busy} onOpen={f => void openFile(f)} onRemove={!inSet && draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} />
+          <AttachmentList files={files} unsent={draft.state === 'draft'} busy={busy} onOpen={f => void openFile(f)} onRemove={!inSet && draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} />
           {atSend && files.length > 0 && <p className="mt-1 text-caption font-normal text-gray-600 dark:text-zinc-400">{MAIL_WORDS.attachmentsConfirm}</p>}
           {/* In a set, what could not be confirmed stands open here, just above the set's one button. */}
           {inSet && unconfirmed.length > 0 && <div className="mt-2"><UnconfirmedList lines={unconfirmed} /></div>}
@@ -650,7 +657,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
               {/* The question stands where the send button was, so a second click of a double click lands on it and never sends. */}
               <span role="alert" className="w-full text-small font-medium text-warning-text">{MAIL_WORDS.unfilledAsk}</span>
               <MailSendButton key={`${shownKey}:unfilled`} draft={draft} quiet disabled={busy || cannotSend}
-                lead={<button type="button" className={PRIMARY} disabled={busy} onClick={goFill}>{left.some(m => m.box) ? MAIL_WORDS.unfilledFill : MAIL_WORDS.edit}</button>}
+                lead={<button type="button" className={PRIMARY} disabled={busy} onClick={goFill}>{left.length === 0 ? MAIL_WORDS.dontSend : left.some(m => m.box) ? MAIL_WORDS.unfilledFill : MAIL_WORDS.edit}</button>}
                 onSend={() => void send(true)} onEarly={pressedEarly}>{busy ? '送っています…' : MAIL_WORDS.unfilledSend}</MailSendButton>
             </>
             : <MailSendButton key={shownKey} draft={draft} disabled={busy || cannotSend} onSend={pressSend} onEarly={pressedEarly}>

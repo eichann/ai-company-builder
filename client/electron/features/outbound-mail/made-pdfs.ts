@@ -4,13 +4,17 @@
 // while a document differs from its PDF. A document that is gone or cannot be printed keeps the PDF already attached,
 // marked `asOf` for the card, and may then be sent.
 //
+// A document still showing a place marked 「要確認」 is refused like a mail's own text that does (`unfilledText`), unless the
+// person said it may go so. Only a PDF made here is known: one written elsewhere is not read.
+//
 // What a PDF was made from stays on this computer, in one file of the app's data (owner-only, atomic), by company and the
 // PDF's sha256: never sent, never logged. Without the entry (another computer, the oldest beyond `KEPT_MAX`) a PDF is
 // like any other: nothing is said of when it was made and nothing is made again.
 import fs from 'fs'
+import path from 'path'
 import { carefulOrigin, type AttachmentOrigin } from '../../../../shared/core/mail'
 import type { MailAttachmentView, MailAttachInput, OutboundMailView } from '../../../../shared/types/outbound-mail'
-import { isAttachmentId, type OutboundMailResult } from '../../../shared/outbound-mail'
+import { documentUnfilledText, isAttachmentId, type OutboundMailResult } from '../../../shared/outbound-mail'
 import { atomicWrite } from '../../chat-history-store'
 import { attachmentOfDocument, type MadeFrom, type PdfOfDocument } from '../../records/mail-attachments'
 import { safeLog, type SafeLog } from '../../app-log'
@@ -42,7 +46,7 @@ export interface DraftFiles {
 const isKept = (v: unknown): v is Kept => {
   const k = v as Partial<Kept> | null
   return !!k && typeof k === 'object' && typeof k.company === 'string' && isAttachmentId(k.sha256) && typeof k.file === 'string'
-    && typeof k.at === 'string' && (k.next === undefined || isAttachmentId(k.next)) && !Number.isNaN(Date.parse(k.at)) && !!k.parts && typeof k.parts === 'object' && Object.values(k.parts).every(p => typeof p === 'string')
+    && typeof k.at === 'string' && (k.unfilled === undefined || Number.isInteger(k.unfilled)) && (k.next === undefined || isAttachmentId(k.next)) && !Number.isNaN(Date.parse(k.at)) && !!k.parts && typeof k.parts === 'object' && Object.values(k.parts).every(p => typeof p === 'string')
 }
 
 export function createMadePdfs(deps: MadePdfsDeps) {
@@ -66,7 +70,7 @@ export function createMadePdfs(deps: MadePdfsDeps) {
   const find = (companyId: string, sha256: string) => all().find(k => k.company === companyId && k.sha256 === sha256)
 
   function note(companyId: string, sha256: string, from: MadeFrom): void {
-    const entry: Kept = { company: companyId, sha256, file: from.file, parts: from.parts, at: (deps.now?.() ?? new Date()).toISOString() }
+    const entry: Kept = { company: companyId, sha256, file: from.file, parts: from.parts, ...(from.unfilled ? { unfilled: from.unfilled } : {}), at: (deps.now?.() ?? new Date()).toISOString() }
     keep([entry, ...all().filter(k => k.company !== companyId || k.sha256 !== sha256)])
   }
 
@@ -80,7 +84,7 @@ export function createMadePdfs(deps: MadePdfsDeps) {
     if (!draft.attachments?.length) return draft
     return { ...draft, attachments: draft.attachments.map(a => {
       const from = find(companyId, a.sha256)
-      return from ? { ...a, made: { at: from.at, ...(remadeNow.has(keyOf(companyId, a.sha256)) ? { remade: true as const } : {}), ...(asOf.has(keyOf(companyId, a.sha256)) ? { asOf: true as const } : {}) } } : a
+      return from ? { ...a, made: { at: from.at, ...(remadeNow.has(keyOf(companyId, a.sha256)) ? { remade: true as const } : {}), ...(asOf.has(keyOf(companyId, a.sha256)) ? { asOf: true as const } : {}), ...(from.unfilled ? { unfilled: from.unfilled } : {}) } } : a
     }) }
   }
 
@@ -157,6 +161,11 @@ export function createMadePdfs(deps: MadePdfsDeps) {
         if (!asOfShown.includes(sha256) && !await deps.unchanged(from.file, from.parts)) return true
       }
       return false
+    },
+    /** Why these PDFs may not be sent yet: the first one still showing a place marked 「要確認」, named; null when none does. */
+    unfilledText(companyId: string, shown: readonly string[]): string | null {
+      const left = shown.map(sha256 => find(companyId, sha256)).find(k => k?.unfilled)
+      return left ? documentUnfilledText(path.basename(left.file).replace(/\.html?$/i, '.pdf')) : null
     },
   }
 }

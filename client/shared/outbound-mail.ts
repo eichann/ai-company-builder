@@ -142,6 +142,8 @@ export const MAIL_WORDS = {
     return asOf ? `${when} に作った PDF です。もとの資料から作り直せなかったため、このときのままです。`
       : remade ? `資料が変わったので PDF を作り直しました（${when}）` : `資料から作った PDF（${when}）`
   },
+  /** The document still shows places marked 「要確認」. */
+  attachmentUnfilled: (n: number) => `この資料に「要確認」の印が ${n} つ残っています。もとの資料を直すと（AI にも頼めます）、次にこのカードを開いた時に PDF を作り直します。`,
   attachmentOfRecord: '記録から作った PDF です。',
   /** The document is another one than when the mail's words were written. */
   attachmentRecordChanged: 'この下書きを書いたあとに記録が変わり、PDF を作り直しました。本文は前に書いたままです。金額などが合っているか確かめてください。',
@@ -358,6 +360,10 @@ export const OUTBOUND_MAIL_OFFLINE_TEXT = 'サーバーに接続できないた�
 /** The app's own refusal of a send: a document changed after its attached PDF was made (features/outbound-mail/made-pdfs.ts). */
 export const DOCUMENT_CHANGED = 'DOCUMENT_CHANGED'
 export const DOCUMENT_CHANGED_TEXT = 'もとの資料が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。'
+
+/** A place marked 「要確認」 is left in what would go: the server's code for the text, the app's own for a document it made a PDF of. */
+export const UNFILLED_LEFT = 'UNFILLED_LEFT'
+export const documentUnfilledText = (name: string) => `付いている資料「${name}」に「要確認」の印が残っています。資料を直してから送ってください。何も送っていません。`
 
 export type MailAttachmentOpenResult = { success: true } | { success: false; offline: boolean; error: string; code?: string }
 

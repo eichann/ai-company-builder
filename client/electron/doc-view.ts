@@ -322,7 +322,7 @@ export function createDocViewShell(options: DocViewShellOptions): DocViewPort & 
           // Not awaited: it is answered only once a page is there.
           contents.debugger.sendCommand('Emulation.setEmulatedMedia', { media: 'print' }).catch(() => {})
           await contents.loadURL(url)
-          const settled = await contents.executeJavaScriptInIsolatedWorld(PRINT_WORLD, [{ code: SETTLE_CODE }]) as { broken: number; hiddenSlides: number }
+          const settled = await contents.executeJavaScriptInIsolatedWorld(PRINT_WORLD, [{ code: SETTLE_CODE }]) as { broken: number; hiddenSlides: number; text: string }
           // A4 with the default margins unless the page's own @page says otherwise.
           const bytes = await printAtRest(async () => new Uint8Array(await contents.printToPDF({ printBackground: true, preferCSSPageSize: true, pageSize: 'A4' })))
           return bytes ? { ok: true, bytes, blocked: [...blocked], missed, ...settled } : { ok: false, why: 'unsettled' }
