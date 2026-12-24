@@ -70,7 +70,7 @@ import { LeaveConfirmDialog } from '../features/editor/components/LeaveConfirmDi
 import { useAuthStore } from '../stores/authStore'
 import { useMinutesSlots } from '../features/minutes/hooks/useMinutesSlots'
 import { renderMeetingPanel } from './meetingCard'
-import { MeetingQuestion } from './MeetingQuestion'
+import { MeetingAnswered, MeetingQuestion } from './MeetingQuestion'
 import type { AiTurnItemsView } from '../../shared/ai-turns'
 import { DETACH_FAILED, detachOutcome } from '../../shared/consultation-links'
 import { useNotices, useOpenTasksRequest } from '../features/notifications/hooks/useNotices'
@@ -98,7 +98,7 @@ import { featuresFrom } from '../../../shared/core/features'
 import { renderRecordBundleField } from './recordBundleField'
 import { renderRecordSource, type RenderContactReply } from './recordSource'
 import { aiTurnQueue } from '../../shared/ai-turn-steps/registry'
-import { askPlaceOf, bundlePlacesOf, companyPathOf, departmentBundleKind, tagCounts, taskTabShown } from '../features/tasks/model'
+import { askPlaceOf, bundleKindWord, bundlePlacesOf, companyPathOf, departmentBundleKind, tagCounts, taskTabShown } from '../features/tasks/model'
 import { LinkToTaskDialog } from '../features/tasks/components/LinkToTaskDialog'
 import { linkFileToTask, makeExistingBundlePrivate } from '../features/tasks/api'
 import { TaskCard } from '../features/tasks/components/TaskCard'
@@ -527,15 +527,21 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   // What the member's home department makes as its 案件・プロジェクト (none: the company's own kind; records.md "Bundle kinds").
   // 「新しい〇〇にする」 puts it in the member's own department (所属) by default, else asks (records.md "A task and its 案件・プロジェクト").
   const bundlePlaces = bundlePlacesOf(bundleKinds, workPlaces.request)
-  const bundleWord = deptBundleKind?.name ?? 'プロジェクト'
+  const bundleWord = bundleKindWord(bundleKinds, deptBundleKind)
   // Meetings and received minutes (features/minutes): its banners, buttons and title bar rows.
   const meetings = useMinutesSlots({ companyId: currentCompany?.id, features, taskItems: taskList.data?.items ?? [], reloadTasks: taskList.reload, aiTurnItems,
     tasksShown, bundleWord, openRecord: id => openTab(recordTabKey(id)), recordsOn: taskList.data?.available !== false, showMeetingTable: () => showRecordsTable('meeting'),
-    shown: shows('meetings') })
+    shown: shows('meetings'), askedElsewhere: decide.asksMeetings })
   // 「『…』の会議ですか？」 where the member looks first: the meeting's row in 受け箱, the top of 「議事録を確認する」.
   const meetingQuestion = (meetingId: string) => currentCompany
     ? <MeetingQuestion key={meetingId} companyId={currentCompany.id} meetingId={meetingId} word={bundleWord} onAnswered={title => meetings.questionAnswered(meetingId, title)} />
     : null
+  // The same on a 決めること row: once answered on this screen, what it was answered with.
+  const decideMeetingQuestion = (meetingId: string, open: boolean) => {
+    const answered = meetings.answeredWith(meetingId)
+    if (answered !== undefined) return <MeetingAnswered title={answered} word={bundleWord} />
+    return open ? meetingQuestion(meetingId) : null
+  }
   // What the chat's runner starts by itself: every waiting kind that has a step (ai-turn-steps/registry.ts).
   const aiTurns = useMemo(
     () => aiTurnQueue({ minutes: meetings.aiTurnMinutes, tasks: taskList.data?.items ?? [], plugins: pluginTurns, jobs: jobTurns, outsideWorks: outsideWorkTurns, asked: meetings.askedMeetings }),
@@ -875,7 +881,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     ...otherPanels,
     // 受け箱 and 連絡.
     ...(inbox?.places ?? []).map(place => (decide.placeFor && place.destination.id === INBOX_DESTINATION_ID
-      ? { ...place, ...decide.placeFor({ title: place.destination.title(), mark: place.mark, render: place.render, top: place.top }) } : place)).map(place => leftPanel(place.destination, {
+      ? { ...place, ...decide.placeFor({ title: place.destination.title(), mark: place.mark, render: place.render, top: place.top, meetingQuestion: decideMeetingQuestion }) } : place)).map(place => leftPanel(place.destination, {
       mark: place.mark, render: place.render, className: 'flex',
       visible: place.visible,
     })),

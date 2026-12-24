@@ -38,6 +38,7 @@ let conn: Database.Database
 let source: CompanyDataSource
 let offTypes: Set<string>
 let covers: Record<string, string[]>
+let askedMeetings: Record<string, string[]>
 let service: ReturnType<typeof createDecideListService>
 let seq = 0
 
@@ -45,6 +46,7 @@ beforeEach(() => {
   seq = 0
   offTypes = new Set()
   covers = {}
+  askedMeetings = {}
   conn = new Database(':memory:')
   initDatabase(conn)
   source = sqliteCompanyData(conn)
@@ -70,6 +72,7 @@ beforeEach(() => {
     actsFor: (_co, userId) => covers[userId] ?? [],
     typeOff: (_co, type) => offTypes.has(type),
     concerned: concernedOver(source),
+    askedMeetings: who => new Set(askedMeetings[who.userId] ?? []),
   })
 })
 
@@ -306,6 +309,23 @@ describe('only what the member reads', () => {
     link(m2, 'meeting', privateMeeting)
     link(put('task', 'proposed', { assignee: 'u-alice' }, { place: { scope: 'hr' } }), 'meeting', privateMeeting)
     expect(list('u-alice').items).toEqual([])
+  })
+
+  it('a minutes review names its meeting only while that meeting asks the member; never another\'s, never for whom they cover', () => {
+    const { minutes } = everyKind()
+    const meeting = (conn.prepare("SELECT target_id FROM record_links WHERE source_id = ? AND name = 'meeting'").get(minutes) as { target_id: string }).target_id
+    const row = (who: string) => list(who).items.find(i => i.recordId === minutes)
+    expect(row('u-alice')).not.toHaveProperty('askMeetingId')
+    askedMeetings = { 'u-alice': ['meeting-other1'] }
+    expect(row('u-alice')).not.toHaveProperty('askMeetingId')
+    expect(JSON.stringify(list('u-alice'))).not.toContain('meeting-other1')
+    askedMeetings = { 'u-alice': [meeting] }
+    expect(row('u-alice')).toMatchObject({ kind: 'minutes_proposals', askMeetingId: meeting })
+    expect(list('u-alice').items.filter(i => i.askMeetingId)).toHaveLength(1)
+    // Bob stands in for Alice: the row is his to see, the question stays hers.
+    covers = { 'u-bob': ['u-alice'] }
+    expect(row('u-bob')).toMatchObject({ actingFor: 'u-alice' })
+    expect(row('u-bob')).not.toHaveProperty('askMeetingId')
   })
 
   it('a reply request\'s contact: its id only when the member reads it; the key stays record:<reply request>', () => {

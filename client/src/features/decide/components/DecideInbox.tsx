@@ -1,7 +1,7 @@
 // The new 受け箱's list column (owner-approved demo 第3.1版): two tabs, 「決めること」 (the server's list, one line a row) and
 // 「お知らせ」 (today's 受け箱's news, handed in — nothing of it is lost or redrawn), and とまり's area (気づき, the box, 頼んだこと)
 // once under the tabs, the same in both. Presentational: the slot decides what a row opens and hands the rows in order.
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { startupMarkAfterPaint } from '../../../shared/lib/startupTimeline'
 import { Check, WarningOctagon } from '@phosphor-icons/react'
 import type { DecideItemView } from '../../../../../shared/types/decide-list'
@@ -41,9 +41,16 @@ interface Props {
   aiDone?: ReactNode
   /** The member turned やること off and it is left out of the screen: no row names it (⑦'s 「やること」 tag goes). */
   tasksHidden?: boolean
+  /**
+   * What a row's meeting asks, with its answers, under the row (AppShell hands it in). `open`: the server says it still
+   * asks; false: it did while the row was on screen, so what was answered can still be said.
+   */
+  meetingQuestion?: (meetingId: string, open: boolean) => ReactNode
 }
 
-function Row({ item, current, onOpen, tasksHidden }: { item: DecideItemView; current: boolean; onOpen: () => void; tasksHidden?: boolean }) {
+function Row({ item, current, onOpen, tasksHidden, meetingQuestion }: { item: DecideItemView; current: boolean; onOpen: () => void } & Pick<Props, 'tasksHidden' | 'meetingQuestion'>) {
+  const [asked, setAsked] = useState(item.askMeetingId)
+  if (item.askMeetingId && item.askMeetingId !== asked) setAsked(item.askMeetingId)
   const stopped = item.kind === 'came_back' && item.back === 'stopped'
   // A 頼まれごと says its 期限 on its row (design §4: a member with やること off sees it nowhere else).
   const due = item.detail === 'handed' ? dueWords(item.due) : null
@@ -60,12 +67,13 @@ function Row({ item, current, onOpen, tasksHidden }: { item: DecideItemView; cur
         {due && <span data-decide-due className="shrink-0 text-caption tabular-nums text-text-muted">{due}</span>}
         <span className="w-9 shrink-0 text-right text-caption tabular-nums text-text-subtle">{shortWhen(item.at)}</span>
       </button>
+      {asked && <div data-decide-question className="px-3 pb-2 empty:hidden">{meetingQuestion?.(asked, !!item.askMeetingId)}</div>}
     </li>
   )
 }
 
 /** What the 決めること tab shows for each state (the list, or one plain line). */
-function DecideBody({ state, listKey, currentKey, onOpen, tasksHidden }: Pick<Props, 'state' | 'listKey' | 'currentKey' | 'onOpen' | 'tasksHidden'>) {
+function DecideBody({ state, listKey, currentKey, onOpen, tasksHidden, meetingQuestion }: Pick<Props, 'state' | 'listKey' | 'currentKey' | 'onOpen' | 'tasksHidden' | 'meetingQuestion'>) {
   if (state.status === 'none') return <p className="px-3 py-4 text-small text-text-muted">読み込んでいます…</p>
   if (state.status === 'unreachable') return <p className="px-3 py-4 text-small text-text-muted">まだ読めていません。サーバーとつながると表示します。</p>
   if (state.status === 'denied') return <p role="status" className="px-3 py-4 text-small text-text-muted">この会社の決めることを読めませんでした。</p>
@@ -89,14 +97,14 @@ function DecideBody({ state, listKey, currentKey, onOpen, tasksHidden }: Pick<Pr
     <>
       {checked}
       <ul ref={workListRef(listKey, items.map(i => i.key))} data-work-list={listKey} {...commandArea('list', listKey)}>
-        {items.map(i => <Row key={i.key} item={i} current={currentKey === i.key} onOpen={() => onOpen(i)} tasksHidden={tasksHidden} />)}
+        {items.map(i => <Row key={i.key} item={i} current={currentKey === i.key} onOpen={() => onOpen(i)} tasksHidden={tasksHidden} meetingQuestion={meetingQuestion} />)}
       </ul>
       {coverage.includes('items_cap') && <p className="px-3 py-2 text-small text-text-muted">多いため {items.length} 件まで出しています（全部で {total} 件）。</p>}
     </>
   )
 }
 
-export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, top, listKey, currentKey, onOpen, below, aiDone, tasksHidden }: Props) {
+export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, top, listKey, currentKey, onOpen, below, aiDone, tasksHidden, meetingQuestion }: Props) {
   const count = state.status === 'ready' ? state.answer.total : 0
   if (state.status !== 'none') startupMarkAfterPaint('inbox.painted', count)
   return (
@@ -116,7 +124,7 @@ export function DecideInbox({ title, tab, onTab, state, noticesMark, notices, to
       {/* design-lint-allow arbitrary-value -- a share of the column, no size token fits it */}
       {top && <div data-decide-top className="max-h-[45%] flex-shrink-0 overflow-auto border-b border-[color:var(--color-border)]">{top}</div>}
       {tab === 'decide'
-        ? <div role="tabpanel" aria-label="決めること" className="min-h-0 flex-1 overflow-auto"><DecideBody state={state} listKey={listKey} currentKey={currentKey} onOpen={onOpen} tasksHidden={tasksHidden} />{below}{aiDone}</div>
+        ? <div role="tabpanel" aria-label="決めること" className="min-h-0 flex-1 overflow-auto"><DecideBody state={state} listKey={listKey} currentKey={currentKey} onOpen={onOpen} tasksHidden={tasksHidden} meetingQuestion={meetingQuestion} />{below}{aiDone}</div>
         : <div role="tabpanel" aria-label="お知らせ" className="flex min-h-0 flex-1 flex-col">{notices()}</div>}
     </section>
   )

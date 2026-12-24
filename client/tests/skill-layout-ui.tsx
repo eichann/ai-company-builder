@@ -36,7 +36,7 @@
 //             off line since 14:05, unchecked = on but never checked yet; the presses are recorded (markInsight)
 //   decide    (with inbox=1) the new 受け箱 switched on for the company (notifications.md "The new 受け箱"):
 //             1 = 決めること with an approval (④), a request to accept (③) and A社 提案書を仕上げる of tasks=1 come back with a
-//             draft (⑦); empty = nothing to decide; old = an older server without 決めること (404 NOT_FOUND: today's 受け箱);
+//             draft (⑦); empty = nothing to decide; question = also 「議事録を確認する」 whose meeting asks which 案件 it is of; old = an older server without 決めること (404 NOT_FOUND: today's 受け箱);
 //             with 「AI が済ませたもの」 4 (set aside, no reply, bulk, an unknown put-back; presses recorded as actOnTask / markNeedsReply); aidone=old = a
 //             server with 決めること but without 「AI が済ませたもの」 (its 404 hides the entry);
 //             offline = read once, then off line (what was shown stays, with its time); window.__acbLayout.goOffline();
@@ -711,7 +711,12 @@ if (params.get('decide')) {
   const mode = params.get('decide')
   const changed = emitter<{ companyId: string }>()
   const at = new Date().toISOString()
-  const items = mode === 'empty' ? [] : [
+  // ?decide=question: the review's row asks for its meeting, whose own row is in お知らせ; answered, neither asks.
+  const ASKING = 'meeting-0000q1'
+  let asking = mode === 'question'
+  const answeredNow = (name: string, args: unknown[]) => { record(name, args); asking = false; state = read(false); changed.emit({ companyId: COMPANY }) }
+  const items = () => mode === 'empty' ? [] : [
+    ...(mode === 'question' ? [{ key: 'record:task-review01', kind: 'minutes_proposals', recordId: 'task-review01', recordType: 'task', title: 'B社 商談', at, due: null, ...(asking ? { askMeetingId: ASKING } : {}) }] : []),
     { key: 'record:approval-0000aa', kind: 'approval', recordId: 'approval-0000aa', recordType: 'approval', title: '金額の変更', at, due: null },
     { key: `record:${RECORD_TASK.id}`, kind: 'came_back', back: 'draft_ready', recordId: RECORD_TASK.id, recordType: 'task', title: RECORD_TASK.title, at, due: null, returnKey: 'v:3' },
     { key: 'record:task-accept01', kind: 'asked', recordId: 'task-accept01', recordType: 'task', title: 'セキュリティのチェックシート', at, due: null },
@@ -724,8 +729,8 @@ if (params.get('decide')) {
   const read = (handed: boolean) => nextDecideState(DECIDE_NONE, mode === 'old'
     ? { status: 404, json: { code: 'NOT_FOUND' } }
     : handed && mode !== 'nohanded'
-      ? { status: 200, json: { data: { available: true, items: [...items, ...handedItems], total: items.length + 1, coverage: [], checkedAt: at, handed: { total: 1 } } } }
-      : { status: 200, json: { data: { available: true, items, total: items.length, coverage: [], checkedAt: at } } }, at)
+      ? { status: 200, json: { data: { available: true, items: [...items(), ...handedItems], total: items().length + 1, coverage: [], checkedAt: at, handed: { total: 1 } } } }
+      : { status: 200, json: { data: { available: true, items: items(), total: items().length, coverage: [], checkedAt: at } } }, at)
   let state = read(false)
   let holding = false
   const held: Array<() => void> = []
@@ -751,6 +756,20 @@ if (params.get('decide')) {
     { id: 'ow-closed01', label: '返事の下書き', subject: 'T-103', state: 'closed', status: '片付けました', startedBy: 'event' as const, updatedAt: at, closable: false },
   ] : []
   const actOnTask = api.actOnTask
+  const DEAL = { id: 'deal-bsha0001', title: 'B社 研修導入', typeLabel: '案件' }
+  if (mode === 'question') Object.assign(api, {
+    getTaskList: async () => ({ success: true, data: { available: true, listDepartmentIds: null,
+      // 案件 is this company's kind and プロジェクト is turned off: no word on screen may say プロジェクト.
+      bundleKinds: { core: { type: 'project', name: 'プロジェクト', source: 'core' }, departments: [], kinds: [{ type: 'deal', name: '案件', source: 'plugin' }], coreOff: true },
+      items: asking ? [{ id: ASKING, type: 'meeting', typeLabel: '会議', title: 'B社 商談', turn: 'mine', state: 'read', version: 2, due: null, tags: [], waitingFor: null, personal: false, own: true, actingFor: null, bundle: null, finishedAt: null, stateLabel: null,
+        needsBundle: true, bundleGroup: { key: 'g', label: 'B社' }, suggestedBundle: { id: DEAL.id, title: DEAL.title } }] : [] } }) as never,
+    getMeetingArrivals: async () => ({ available: true, items: [{ recordId: ASKING, title: 'B社 商談', version: 2, meetingAt: at, status: 'read', attendeeCount: 2, by: null, byYou: false, series: false, autoSeries: false, made: { decisions: 0, proposals: 2 } }] }),
+    getMeetingBundleQuestion: async () => ({ success: true, title: 'B社 商談', canChoose: asking, noBundle: false, suggested: DEAL, likely: [DEAL] }),
+    getBundleChoices: async () => ({ success: true, bundles: [DEAL] }),
+    getViewers: async () => ({ success: true, answer: { records: { [DEAL.id]: { kind: 'department', text: '営業部のみんな', count: 6 } }, files: {} } }) as never,
+    linkMinutesBundle: async (...args) => { answeredNow('linkMinutesBundle', args); return { success: true } },
+    declineMinutesBundle: async (...args) => { answeredNow('declineMinutesBundle', args); return { success: true } },
+  } satisfies Partial<ElectronAPI>)
   Object.assign(api, {
     ...(params.get('outside') ? { getMyOutsideWorks: async () => ({ success: true as const, works: outsideWorks }) } : {}),
     watchDecide: async (companyId: string | null, handed?: boolean) => {

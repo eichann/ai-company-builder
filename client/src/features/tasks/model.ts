@@ -286,6 +286,15 @@ export function departmentBundleKind(kinds: BundleKindsResult | null | undefined
   return kinds.coreOff && kind.source === 'core' ? null : kind
 }
 
+/**
+ * The word of 「どの〇〇の会議ですか？」 and ［〇〇につなぐ］: the department's kind; none → the company's own kind's name, or
+ * while that is turned off (`coreOff`) the kinds the company does have. Never a fixed 「プロジェクト」 in a company of 案件.
+ */
+export function bundleKindWord(kinds: BundleKindsResult | null | undefined, kind: BundleKind | null | undefined): string {
+  if (kind || !kinds) return kind?.name ?? 'プロジェクト'
+  return kinds.coreOff ? bundleWords(kinds.kinds.filter(k => k.source !== 'core').map(k => k.name), kinds.core.name) : kinds.core.name
+}
+
 /** A department a new 案件・プロジェクト may belong to (null folder = 全社), with what it makes there. */
 export interface BundlePlace {
   folder: string | null

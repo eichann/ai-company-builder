@@ -70,6 +70,7 @@ function itemOf(raw: unknown): DecideItemView | null {
   if (detail) out.detail = detail
   if (typeof x.returnKey === 'string' && RETURN_KEY.test(x.returnKey)) out.returnKey = x.returnKey
   if (typeof x.contactId === 'string' && RECORD_ID.test(x.contactId)) out.contactId = x.contactId
+  if (kind === 'minutes_proposals' && typeof x.askMeetingId === 'string' && RECORD_ID.test(x.askMeetingId)) out.askMeetingId = x.askMeetingId
   const actingFor = text(x.actingFor, 100)
   if (actingFor) out.actingFor = actingFor
   return out
@@ -129,6 +130,10 @@ export function decideRecordIds(state: DecideState): ReadonlySet<string> | undef
   }
   return ids
 }
+
+/** The meetings whose question a 決めること row asks: お知らせ keeps their rows without asking it a second time. */
+export const meetingsAskedOn = (state: DecideState): ReadonlySet<string> =>
+  new Set(state.status === 'ready' ? state.answer.items.flatMap(i => i.askMeetingId ?? []) : [])
 
 /** ⑦'s words on a row (the 受け箱's line, the やること row's mark). */
 export const COME_BACK_WORDS: Record<ComeBack, string> = {

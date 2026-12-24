@@ -2107,7 +2107,7 @@ describe('her own reply seen in Gmail or Slack closes her 返事のお願い (ow
 describe('「AI が済ませたもの」 over the real inbox', () => {
   const person = (u: string) => ({ id: u, kind: 'human' as const, source: null })
   const aiDone = (userId: string) => createDecideListService({
-    companyData: source, concerned: concernedOver(source), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
+    askedMeetings: () => new Set(), companyData: source, concerned: concernedOver(source), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
     actsFor: () => [], typeOff: (co, type) => inboxOff.has(co) && type === 'interaction',
   }).aiDone(m(userId))
   const idOf = (subject: string) => interactions().find(r => r.id && handle().records.byIds([r.id])[0].title === subject)!.id
@@ -2190,7 +2190,7 @@ describe('「AI が済ませたもの」 over the real inbox', () => {
 describe('返事が要る', () => {
   const person = (u: string) => ({ id: u, kind: 'human' as const, source: null })
   const aiDone = (userId: string) => createDecideListService({
-    companyData: source, concerned: concernedOver(source), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
+    askedMeetings: () => new Set(), companyData: source, concerned: concernedOver(source), clock: { now: () => new Date(nowMs).toISOString(), nowMs: () => nowMs },
     actsFor: () => [], typeOff: (_co, type) => typesOff.has(type),
   }).aiDone(m(userId))
   const idOf = (subject: string) => interactions().find(r => handle().records.byIds([r.id])[0].title === subject)!.id

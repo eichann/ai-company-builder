@@ -97,6 +97,11 @@ export interface DecideItemView {
    * contact's id never appears for a contact the member does not read.
    */
   contactId?: string
+  /**
+   * `minutes_proposals` only: the review's meeting while it asks the member 「どの〇〇の会議ですか？」 (as
+   * `GET /me/minutes/bundle-questions` lists it: read by the member, theirs, not linked, not declined). The row asks it.
+   */
+  askMeetingId?: string
   /** The absent member whose turn it is, when the member stands in for them as their delegate. */
   actingFor?: string
 }

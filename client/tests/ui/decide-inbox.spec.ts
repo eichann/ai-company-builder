@@ -65,6 +65,32 @@ test('switch on: 決めること one line a row, an approval opens its card, お
   expectNoPageErrors(state)
 })
 
+test('議事録の宿題の案 row asks its meeting\'s question itself: who will see it before ［はい］, one press, and お知らせ does not ask it too', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', decide: 'question' })
+  await inboxPlace(page).click()
+  const list = decideList(page)
+  const row = list.locator('[data-decide-row="record:task-review01"]')
+  const question = row.getByRole('group', { name: '『B社 研修導入』の会議ですか？' })
+  await expect(question).toContainText('案件につなぐと、この会議の内容の一部（次のアクションなど）が営業部のみんなに見えます。')
+  await expect(list).not.toContainText('プロジェクト')
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/decide-question.png` })
+
+  // The meeting's own row stays under お知らせ, without the question.
+  await list.getByRole('tab', { name: /お知らせ/ }).click()
+  await expect(list.locator('[data-inbox-row="record:meeting-0000q1"]')).toBeVisible()
+  await expect(list.getByRole('button', { name: 'はい', exact: true })).toHaveCount(0)
+
+  await list.getByRole('tab', { name: /決めること/ }).click()
+  await question.getByRole('button', { name: 'はい', exact: true }).click()
+  // Said where it was pressed, also once the server's answer no longer asks; the review itself is still to be decided.
+  await expect(row.getByRole('status')).toHaveText('「B社 研修導入」につなぎました')
+  await expect(row.getByRole('button', { name: 'はい', exact: true })).toHaveCount(0)
+  await expect(row).toContainText('議事録の宿題の案があります')
+  expect(await page.evaluate(() => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls
+    .filter(c => c.name === 'linkMinutesBundle').map(c => c.args.slice(1)))).toEqual([['meeting-0000q1', 'deal-bsha0001', { onlyWhileUnlinked: true }]])
+  expectNoPageErrors(state)
+})
+
 test('the switch turned off in the member\'s menu gives today\'s screens back at once', async ({ page }) => {
   await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: '1' })
   await inboxPlace(page).click()
