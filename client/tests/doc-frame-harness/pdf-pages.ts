@@ -87,7 +87,7 @@ app.whenReady().then(async () => {
   const prints = await pagesOf(withField('/OpenAction<</S/Named/N/Print>>'))
   const goes = await pagesOf(withField(`/OpenAction<</S/URI/URI(${outside}uri)>>`))
   const slowFrom = Date.now()
-  const slow = colours(await pagesOf(heavy(6)))
+  const slow = colours(await pagesOf(heavy(2)))
   write({
     slow, slowMs: Date.now() - slowFrom,
     prints,

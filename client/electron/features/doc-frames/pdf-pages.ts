@@ -48,7 +48,7 @@ export function mayActByItself(bytes: Uint8Array): boolean {
 }
 export const PDF_PAGES_LIMITS = {
   pages: 20,
-  /** From being asked to the last page: fetching the file and the wait for another PDF included. */
+  /** From being asked to the last page: the wait for another PDF included. */
   ms: 25_000,
   /** A picture is at most this wide (the card is about half of it: sharp on a Retina screen). */
   width: 1400,

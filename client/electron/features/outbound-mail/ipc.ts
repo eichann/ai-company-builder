@@ -34,7 +34,7 @@ import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '..
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { DesktopShell } from '../ports'
 import type { PdfOfPage } from '../../records/mail-attachments'
-import { PDF_PAGES_LIMITS, type PagesOfPdf } from '../doc-frames/pdf-pages'
+import type { PagesOfPdf } from '../doc-frames/pdf-pages'
 import type { DraftFiles, MadePdfs } from './made-pdfs'
 import { withRecordPdfsNow } from './record-pdfs'
 import { safeLog, logCode, type SafeLog, logAnswerCode } from '../../app-log'
@@ -58,6 +58,9 @@ export interface OutboundMailDeps {
   /** The pages of a PDF as pictures (doc-frames/pdf-pages.ts); absent: the card shows none. */
   pdfPages?: PagesOfPdf
 }
+
+/** The card's send waits for a file's pages this long at most: fetched and drawn. */
+const PAGES_WAIT_MS = 25_000
 
 /** Opened files older than this are removed the next time a file is opened. */
 const OPENED_FILE_TTL_MS = 24 * 60 * 60 * 1000
@@ -137,7 +140,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
   /** The file's pages as pictures; `pages: null`: it is the file, and its pages cannot be shown (too long, locked, broken). */
   async function attachmentPages(companyId: string, messageId: string, sha256: string): Promise<MailAttachmentPagesResult> {
     // One time for both, as the send waits for it: a file that comes late leaves the drawing only what is left.
-    const ms = Math.min(deps.timeoutMs ?? PDF_PAGES_LIMITS.ms, PDF_PAGES_LIMITS.ms)
+    const ms = Math.min(deps.timeoutMs ?? PAGES_WAIT_MS, PAGES_WAIT_MS)
     const until = Date.now() + ms
     const file = await readAttachment(companyId, messageId, sha256, ms)
     return file.success ? { success: true, pages: await deps.pdfPages?.(file.bytes, until) ?? null } : file
