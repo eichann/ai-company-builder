@@ -42,7 +42,7 @@ import {
   chatReplyCanonical, chatReplyProblems, chatStartCanonical, chatStartTo, countLinks, emailDomain, isExternalAddress, mailContentCanonical, mailContentProblems, MAIL_LIMITS,
   MESSAGE_ID_RE, normalizeEmail, REPLY_REFERENCES_MAX, type MailReplyHeaders, type RecipientSource,
   ALREADY_SENT_OLD_APP_TEXT, alreadySentHiddenText, alreadySentText, CONTACTS_SOURCE, RESEND_REASON_MAX, resendReasonOf, triedToSendText,
-  canonicalMailText,
+  canonicalMailText, mailLines,
 } from '../../../shared/core/mail'
 import { sourceKey, type Source } from '../../../shared/core/source-slots'
 import { MEETING_TYPE } from '../../../shared/core/minutes'
@@ -1933,14 +1933,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const row = outbound.version(messageId, version)
       const text = deps.payloads.at(member.companyId, KIND, messageId, version)?.canonical ?? null
       if (!row || text === null) return []
-      const content = JSON.parse(text) as { subject?: string; body?: string }
-      const people = (label: string, list: OutboundRecipientRow[]) => list.map(r => ({ label, text: r.name ? `${r.name}（${r.email}）` : r.email, same: r.email }))
-      return [
-        ...(content.subject ? [{ label: '件名', text: content.subject, same: content.subject }] : []),
-        ...people('宛先', row.to), ...people('CC', row.cc),
-        { label: '本文', text: content.body ?? '', same: content.body ?? '' },
-        ...(row.attachments ?? []).map(a => ({ label: '添付', text: a.name, same: `${a.name}\n${a.sha256}` })),
-      ]
+      return mailLines({ canonical: text, schedule: scheduleIn(text), to: row.to, cc: row.cc, files: row.attachments ?? [] })
     },
 
     /** Verified recipients of a context (POST /outbound-recipients; the AI's mail_recipients). */

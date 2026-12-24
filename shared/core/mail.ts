@@ -18,6 +18,7 @@
  * - A person presses send; the hash of the version on screen must equal the
  *   server's. Nothing here sends.
  */
+import type { PressLine } from './run-correction'
 import { addBusinessDays, addDays, isCalendarDate } from './business-days'
 import { canonicalJson } from './fixed-content'
 import type { SourceKind } from './source-slots'
@@ -259,6 +260,28 @@ export function mailContentCanonical(c: MailContent): string {
 
 /** A settled time in the fixed content: exactly its three values, only when there is one. */
 const scheduleOf = (s: DraftSchedule | null | undefined) => (s ? { schedule: { date: s.date, start: s.start, end: s.end } } : {})
+
+/**
+ * What a fixed message says, line by line: everything a member would want to know was changed (「直す」, run-correction.ts).
+ * A part added to the content above belongs here too.
+ */
+export function mailLines(m: {
+  canonical: string; schedule: DraftSchedule | null
+  to: ReadonlyArray<{ email: string; name: string | null }>; cc: ReadonlyArray<{ email: string; name: string | null }>
+  files: ReadonlyArray<{ name: string; sha256: string }>
+}): PressLine[] {
+  const content = JSON.parse(m.canonical) as { subject?: string; body?: string }
+  const people = (label: string, list: typeof m.to) => list.map(r => ({ label, text: r.name ? `${r.name}（${r.email}）` : r.email, same: r.email }))
+  // The settled time a reply puts in the calendar once it is sent.
+  const when = m.schedule && `${m.schedule.date} ${m.schedule.start}〜${m.schedule.end}`
+  return [
+    ...(content.subject ? [{ label: '件名', text: content.subject, same: content.subject }] : []),
+    ...people('宛先', m.to), ...people('CC', m.cc),
+    { label: '本文', text: content.body ?? '', same: content.body ?? '' },
+    ...m.files.map(a => ({ label: '添付', text: a.name, same: `${a.name}\n${a.sha256}` })),
+    ...(when ? [{ label: '予定に入れる日時', text: when, same: when }] : []),
+  ]
+}
 
 /** A reply's subject: the thread's own, with one 「Re: 」. */
 export function replySubject(subject: string): string {

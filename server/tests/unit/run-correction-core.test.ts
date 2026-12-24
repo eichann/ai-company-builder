@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   changedLines, correctionLeftLines, CORRECTION_LEFT_LINE_MAX, CORRECTION_LEFT_MAX, CORRECTION_STOPPED_LINE, parseCorrectionLines, storedCorrectionLeft, type PressLine,
 } from '../../../shared/core/run-correction'
+import { mailContentCanonical, mailLines } from '../../../shared/core/mail'
 
 const line = (label: string, text: string, same = text): PressLine => ({ label, text, same })
 
@@ -21,6 +22,18 @@ describe('変えた所（前→後）', () => {
     const [x, y] = [line('添付', '見積.pdf', 'x'), line('添付', '案内.pdf', 'y')]
     expect(changedLines([x, y], [y, x])).toEqual([])
     expect(changedLines([x, y], [y, line('添付', '見積.pdf', 'z')])).toEqual([{ label: '添付', before: '見積.pdf', after: '見積.pdf（中身が変わりました）' }])
+  })
+})
+
+describe('a message\'s lines', () => {
+  it('a change of the settled time alone is said, as a change of any other part is', () => {
+    const at = (start: string) => {
+      const schedule = { date: '2027-01-15', start, end: '12:00' }
+      const [to, cc] = [[{ email: 'a@x.example', name: '架空 太郎' }], []]
+      return mailLines({ canonical: mailContentCanonical({ from: 'me@x.example', to: ['a@x.example'], cc: [], subject: '日程', body: '承知しました', schedule }), schedule, to, cc, files: [] })
+    }
+    expect(at('10:00').map(l => l.label)).toEqual(['件名', '宛先', '本文', '予定に入れる日時'])
+    expect(changedLines(at('10:00'), at('11:00'))).toEqual([{ label: '予定に入れる日時', before: '2027-01-15 10:00〜12:00', after: '2027-01-15 11:00〜12:00' }])
   })
 })
 
