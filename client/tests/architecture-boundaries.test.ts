@@ -276,6 +276,20 @@ test('client/shared imports only itself and the repository shared/', () => {
   assert.equal(clientSharedMayImport('pkg:zod', join(CLIENT, 'shared/agent.ts')), false, 'the exception is per folder (self-test)')
 })
 
+/**
+ * The browser operator's loop (features/browser/page-operation.ts) and all it may import, types too: how a page is read
+ * and pressed, the operator's answers and trail, the run log's words. What may be written and sent (frame-writes.ts), the
+ * cards, the run (work.ts), the server and Electron reach it only through the ports it is handed.
+ */
+const PAGE_OPERATION_MAY_IMPORT = [
+  'shared/browser-browse', 'shared/browser-frame-writes', 'shared/browser-operator-trail', 'shared/browser-operator-toolsets', '../shared/core/browser-run-log',
+]
+
+test('the browser operator\'s loop knows no permission, card, server or window shell: it imports only the page\'s and the answers\' rules', () => {
+  const loop = join(CLIENT, 'electron/features/browser/page-operation.ts')
+  assert.deepEqual(violations([loop], t => PAGE_OPERATION_MAY_IMPORT.includes(t)), [], 'hand it what it needs through a port of `PageOperation`')
+})
+
 test('main-process features, services and ipc never import Electron', () => {
   const files = ['features', 'services', 'ipc'].flatMap(d => sourceFiles(join(CLIENT, 'electron', d)))
   assert.ok(files.length > 0)
