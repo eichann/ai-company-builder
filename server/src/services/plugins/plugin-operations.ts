@@ -67,11 +67,13 @@ import type { PluginOperationRow } from '../../ports/plugins'
 import { OUTSIDE_FALLBACK } from '../../../shared/core/outside-words'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome } from '../outcome'
+import { VAULT_UNAVAILABLE } from '../../ports/secret-cipher'
+import { KEY_VAULT_BUSY } from '../../../shared/core/vault-words'
 import { createOperationApprovals } from './plugin-operation-approvals'
 import { createOperationSimilar } from './plugin-operation-similar'
 import { createOperationChecks, createPolicy, fieldsAuto, placeOf } from '../plugin-operation-checks'
 import {
-  approvalRequired, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
+  accountRefused, approvalRequired, conflict, createSerialiser, isObj, opNotFound, operationOff, rawOf, same,
   type OperationActor, type OperationView, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
 import { attachedInput, basisOf, noteOf, recordInput } from './plugin-operation-inputs'
@@ -122,7 +124,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
     if (policy !== 'auto') return (createPolicy(plugin, operation, op) === 'auto' ? null : await approvalStepRefusal(member, actor, plugin.pluginId)) ?? approvalRequired()
     const precheck = precheckFor(member, actor, plugin, op.who, recordId, place, p => createPolicy(p, operation, op, checks.writeWhen(member, actor)) === 'auto')
     const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-    if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, plugin.pluginId).accountOfRecord, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
+    if (!account.ok || account.accountId !== link.accountId) return accountRefused(account, words(member.companyId, plugin.pluginId).accountOfRecord)
     const row0 = newRow(member, actor, plugin, {
       operation, accountId: link.accountId, object: op.object, externalId: null, recordId, fields: JSON.stringify(input.fields), written: '', previous: '{}',
     })
@@ -187,7 +189,7 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
         const open = () => writeUnsettled(member.companyId, plugin, link.object, link.externalId)
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
         if (!account.ok) { const held = open(); if (held) return held }
-        if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
+        if (!account.ok || account.accountId !== link.accountId) return accountRefused(account, words(member.companyId, pluginId).accountOfRecord)
         const properties = Object.keys(translated.properties)
         const outside = await readBeforeWrite(member.companyId, plugin, link.accountId, link.object, link.externalId, properties, precheck)
         // The outside read was awaited: its answer is written locally only while the precheck still holds (as an approval's).
@@ -309,6 +311,8 @@ export function createPluginOperationService(deps: PluginOperationDeps) {
       if (!active.ok) return conflict(words(member.companyId, pluginId).cannotRead, 'PLUGIN_NOT_ACTIVE', { problem: active.problem })
       if (active.plugin.connectionId !== op.connectionId) return conflict('この変更は別の接続でしたものです', 'ACCOUNT_CHANGED')
       const account = await importer.verifyAccount(member.companyId, active.plugin, async () => null)
+      // A write already sent is looked up here: never said to be not sent.
+      if (!account.ok && account.reason === VAULT_UNAVAILABLE) return refuse('unavailable', KEY_VAULT_BUSY.error, { code: KEY_VAULT_BUSY.code })
       if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, pluginId).changeOfOtherAccount, 'ACCOUNT_CHANGED')
       const settled = kind === 'create' ? await reconcileCreate(member.companyId, active.plugin, op)
         : kind === 'undo' && op.previous === '{}' ? await reconcileArchive(member.companyId, active.plugin, op)

@@ -6,8 +6,9 @@
  *
  * - **May this slot go now?** (`slotGate`) By what the slots it rests on became. One that was not sent, may have been
  *   (分からない), or was itself held back holds it (`hold`): nothing goes ahead of what it speaks of, and 分からない is
- *   never sent again. One that waits for someone else's OK makes it wait too (`wait`) — except a mail that names no
- *   `rests_on`: the mail goes first (owner decision 12/23).
+ *   never sent again. One that waits for someone else's OK makes it wait too (`wait`), a mail as well: a mail that
+ *   names no `rests_on` rests on every earlier slot, so a quote attached to it never leaves before the OK on its amount
+ *   (whole-picture check 12/24; it replaces the 12/23 exception). A mail that must not wait says `rests_on: []`.
  * - **What happened, in one word** (`pressOutcome`): done, waiting for someone's OK, or stopped (which slot, and why, is
  *   in each slot's own result). `changed` is answered only when the press started nothing.
  *
@@ -25,7 +26,7 @@ export type SlotState = SendState | 'waiting' | 'held' | 'absent'
 
 export type SlotGate = 'go' | 'wait' | 'hold'
 
-/** The slots slot `i` rests on: those it names, else every earlier one. */
+/** The slots slot `i` rests on: those it names (`[]`: none), else every earlier one. */
 export function restsOnOf(slots: readonly PluginStepSend[], i: number): number[] {
   const named = slots[i].restsOn
   if (!named) return slots.slice(0, i).map((_, j) => j)
@@ -36,7 +37,7 @@ export function restsOnOf(slots: readonly PluginStepSend[], i: number): number[]
 export function slotGate(slots: readonly PluginStepSend[], i: number, before: readonly SlotState[]): SlotGate {
   const states = restsOnOf(slots, i).map(j => before[j]).filter(s => s !== 'absent')
   if (states.some(s => s === 'not-sent' || s === 'unknown' || s === 'held')) return 'hold'
-  if (states.some(s => s === 'waiting')) return slots[i].kind === 'mail' && !slots[i].restsOn ? 'go' : 'wait'
+  if (states.some(s => s === 'waiting')) return 'wait'
   return 'go'
 }
 

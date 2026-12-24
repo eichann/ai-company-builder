@@ -320,6 +320,25 @@ test('a card is pressed from the window that shows its consultation too, never f
   assert.equal(h.writes.length > 0, true)
 })
 
+test('the app was closed while a card waited (before its send, or for a login) and opened again: the card is one sentence without buttons, and nothing claims it was sent or not', async () => {
+  // As main starts: no card of the earlier run is known, whatever kind of card asks.
+  const h = harness({
+    frameCards: { placeOf: () => null, card: () => null } as never,
+    stopCards: { placeOf: () => null, decide: () => null },
+  })
+  const answers = [
+    await h.call('browserLines:writeCard', 1, `bf_${'a'.repeat(32)}`),
+    await h.call('browserLines:decide', 1, `bf_${'a'.repeat(32)}`, 'signedIn'),
+    await h.call('browserLines:decide', 1, `bo_${'a'.repeat(32)}`, 'login'),
+  ]
+  for (const a of answers) {
+    assert.ok(!a.ok && 'message' in a)
+    // No view: the card draws the sentence alone (BrowserWriteCard, BrowserInspectionCard).
+    assert.match(a.message, /開き直したので消えました.*相談で頼み直してください/)
+    assert.doesNotMatch(a.message, /送っていません|送りませんでした|送りました/)
+  }
+})
+
 test('a stopped card\'s ［ログインが済んだので続ける］ reaches main only from a window showing its consultation: never another consultation\'s window or a frame inside its own', async () => {
   const card = `bo_${'a'.repeat(32)}`
   const decided: unknown[] = []

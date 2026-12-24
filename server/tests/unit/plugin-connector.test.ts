@@ -14,6 +14,7 @@ import { withNow, createPluginConnector } from '../../src/services/plugins/plugi
 import type { UpstreamClient, UpstreamRequest } from '../../src/ports/upstream'
 import type { ActivePlugin } from '../../src/services/plugins/plugins'
 import { testSecret } from '../helpers/opened-secret'
+import { KekUnavailableError } from '../../src/ports/secret-cipher'
 
 const KEY = 'pat-fake-NOT-REAL-connector-0123'
 const manifest = (() => {
@@ -70,6 +71,24 @@ describe('the connector', () => {
       expect(await connector.call('co', plugin, bad, go)).toEqual({ ok: false, kind: 'not-sent', reason: 'undeclared-call' })
     }
     expect(sent).toHaveLength(1)
+  })
+
+  it('the vault cannot open the key now: not sent, a write too; a send that fails is never told that way', async () => {
+    const sent: UpstreamRequest[] = []
+    let down = true
+    const connector = createPluginConnector({
+      upstream: { async send(req) { sent.push(req); throw new KekUnavailableError('KEK_UNREACHABLE') } },
+      reveal: async () => { if (down) throw new KekUnavailableError('KEK_UNREACHABLE'); return testSecret(KEY) },
+      credential: () => ({ header: 'authorization', format: 'Bearer {key}' }), sleep: async () => {}, nowMs: () => 1,
+    })
+    const write = () => connector.call('co', plugin, { endpoint: 'update', object: 'deal', id: '1000000001', body: { properties: { amount: '1' } } }, go)
+    expect(await write()).toEqual({ ok: false, kind: 'not-sent', reason: 'vault-unavailable' })
+    expect(sent).toHaveLength(0)
+    // The boundary: once handed to the outside, the same failure must not read as "not sent".
+    down = false
+    const after = await write().catch(() => 'threw')
+    expect(sent).toHaveLength(1)
+    expect(after).not.toMatchObject({ kind: 'not-sent' })
   })
 
   it('the caller\'s check is the last await before the send: access taken away while the key is read stops it (Codex round 1)', async () => {

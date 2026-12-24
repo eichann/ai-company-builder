@@ -17,7 +17,7 @@ import type { Outcome, Refusal } from '../outcome'
 import { EXTERNAL_ID_RE, installsAsPrepared, withNow, type Precheck } from './plugin-connector'
 import type { OperationChecks, OperationWrite } from '../plugin-operation-checks'
 import {
-  CREATE_SEARCH_DELAY_MS, LATE_ARRIVAL_MS, conflict, markUndone, rawOf, same, stripTitle,
+  CREATE_SEARCH_DELAY_MS, LATE_ARRIVAL_MS, accountRefused, conflict, markUndone, rawOf, same, stripTitle,
   type OperationActor, type PluginOperationDeps, type RunAnswer,
 } from './plugin-operation-common'
 import { actorOf, receiptFor, type OperationRecords } from './plugin-operation-records'
@@ -369,7 +369,7 @@ export function createOperationSending(
     if (refused) return refused
     const account = await importer.verifyAccount(member.companyId, plugin, precheck)
     if (!account.ok || (expectedAccount !== undefined && account.accountId !== expectedAccount)) {
-      return conflict(plugins.outsideWordsFor(member.companyId, plugin.pluginId).accountOfApproval, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason })
+      return accountRefused(account, plugins.outsideWordsFor(member.companyId, plugin.pluginId).accountOfApproval)
     }
     const row0 = deps.newRow(member, actor, plugin, {
       operation, accountId: account.accountId, object: op.object, externalId: null, recordId: null,
@@ -403,7 +403,7 @@ export function createOperationSending(
     return repo.operation(op.id)!
   }
 
-  return { readBeforeWrite, writeUnsettled, sendAndSettle, reconcileUpdate, sendCreate, reconcileCreate, sendNewRecord, reconcileArchive }
+  return { sameOutside, readBeforeWrite, writeUnsettled, sendAndSettle, reconcileUpdate, sendCreate, reconcileCreate, sendNewRecord, reconcileArchive }
 }
 
 export type OperationSending = ReturnType<typeof createOperationSending>

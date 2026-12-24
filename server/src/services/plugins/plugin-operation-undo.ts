@@ -15,7 +15,7 @@ import type { Member } from '../access'
 import { refuse, type Outcome, type Refusal } from '../outcome'
 import { createPolicy, fieldsAuto, placeOf, type OperationChecks } from '../plugin-operation-checks'
 import {
-  CREATE_UNDO_LABEL, UNDO_LABEL, conflict, markUndone, notActive, notFound, opNotFound, operationOff, rawOf, same,
+  CREATE_UNDO_LABEL, UNDO_LABEL, accountRefused, conflict, markUndone, notActive, notFound, opNotFound, operationOff, rawOf,
   type OperationActor, type PluginOperationDeps, type RunAnswer, type Serialised,
 } from './plugin-operation-common'
 import { receiptFor, type OperationRecords } from './plugin-operation-records'
@@ -44,7 +44,7 @@ export function createOperationUndo(
   deps: Pick<PluginOperationDeps, 'companyData' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer'> & {
     checks: Pick<OperationChecks, 'opFor' | 'readable' | 'mayRun' | 'precheckFor' | 'valuesOf' | 'unmetRules'>
     records: Pick<OperationRecords, 'newRow' | 'answerFor' | 'refusalNow'>
-    sending: Pick<OperationSending, 'readBeforeWrite' | 'writeUnsettled' | 'sendAndSettle'>
+    sending: Pick<OperationSending, 'readBeforeWrite' | 'writeUnsettled' | 'sendAndSettle' | 'sameOutside'>
     serialised: Serialised
   },
 ) {
@@ -238,14 +238,14 @@ export function createOperationUndo(
       const open = () => sending.writeUnsettled(member.companyId, plugin, op.object, externalId)
       const account = await importer.verifyAccount(member.companyId, plugin, precheck)
       if (!account.ok) { const held = open(); if (held) return held }
-      if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, pluginId).changeOfOtherAccountNoUndo, 'ACCOUNT_CHANGED')
+      if (!account.ok || account.accountId !== op.accountId) return accountRefused(account, words(member.companyId, pluginId).changeOfOtherAccountNoUndo)
       const written = only(JSON.parse(op.written) as Record<string, string>)
       const previous = only(JSON.parse(op.previous) as Record<string, string>)
       const outside = await sending.readBeforeWrite(member.companyId, plugin, op.accountId, op.object, externalId, props, precheck)
       if (!outside) return open() ?? refuse('unavailable', words(member.companyId, pluginId).currentUnreadableNothingChanged, { code: 'OUTSIDE_UNAVAILABLE' })
       outside.settle()
       importer.applyOne(member.companyId, plugin, op.accountId, op.object, outside, {}, null)
-      if (!same(written, rawOf(outside.properties, props))) {
+      if (!sending.sameOutside(plugin, op.object, written, rawOf(outside.properties, props))) {
         const now = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, outside.properties).values
         return conflict(words(member.companyId, pluginId).changedSinceNoUndo, 'CHANGED_OUTSIDE', { current: Object.fromEntries(names.map(n => [n, now[n] ?? null])) })
       }
@@ -289,7 +289,7 @@ export function createOperationUndo(
     const externalId = op.externalId
     return records.refusalNow(member, row.id, await serialised(`${member.companyId}|${op.connectionId}|${op.object}|${externalId}`, async () => {
       const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-      if (!account.ok || account.accountId !== op.accountId) return conflict(words(member.companyId, plugin.pluginId).operationOfOtherAccount, 'ACCOUNT_CHANGED')
+      if (!account.ok || account.accountId !== op.accountId) return accountRefused(account, words(member.companyId, plugin.pluginId).operationOfOtherAccount)
       // An update still open on it is settled first, or waited for: archived, it could no longer be read.
       if (sending.writeUnsettled(member.companyId, plugin, op.object, externalId)) {
         const outside = await sending.readBeforeWrite(member.companyId, plugin, op.accountId, op.object, externalId, [], precheck)

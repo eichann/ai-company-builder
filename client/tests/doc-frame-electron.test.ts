@@ -302,7 +302,7 @@ test('review: the page\'s synthetic events read nothing; the member\'s drag read
  */
 describe('printed to PDF', () => {
   interface Printed { ok: boolean; why?: string; pdf?: string; blocked?: string[]; missed?: number; broken?: number; hiddenSlides?: number }
-  let printedPages: Record<string, Printed> & { together: Printed[]; stopped: Printed & { quick: boolean; countsAsOpen: boolean }; windowsLeft: number }
+  let printedPages: Record<string, Printed> & { slowMedia: Printed; together: Printed[]; stopped: Printed & { quick: boolean; countsAsOpen: boolean }; windowsLeft: number }
 
   /** The size of each page in points, rounded (Chromium writes its page objects as plain text). */
   const sizesOf = (printed: Printed) => {
@@ -384,6 +384,8 @@ describe('printed to PDF', () => {
 
   test('a page is laid out for the paper from the start', { skip }, () => {
     assert.equal(sizesOf(printedPages['print-media.html']).length, 2)
+    // Also when the order reaches the page late (a busy computer): the document waits for it.
+    assert.equal(sizesOf(printedPages.slowMedia).length, 2)
   })
 
   test('what only the print asks for is told when it is missing; a font of the same folder is in the PDF', { skip }, () => {

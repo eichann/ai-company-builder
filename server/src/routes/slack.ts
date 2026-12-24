@@ -48,6 +48,7 @@ export function createSlackRoute(events: Pick<SlackEvents, 'receive'>): Hono {
       signature: c.req.header('x-slack-signature'),
     }, raw)
     if (answer.status === 200 && 'json' in answer && answer.json) return c.json(answer.json, 200)
+    if (answer.status === 503) c.header('Retry-After', String(answer.retryAfterSeconds))
     return c.body(null, answer.status)
   })
   return route

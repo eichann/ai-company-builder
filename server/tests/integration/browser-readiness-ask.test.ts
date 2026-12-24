@@ -110,6 +110,10 @@ describe('「管理者に頼む」 from the browser 準備の1枚', () => {
     const ownerPc = await call('ba-owner', 'POST', `${BASE}/browser-devices`, { label: 'owner の Mac' }, OWNER_PC)
     expect([ownerPc.status, ownerPc.json.data.state]).toEqual([201, 'enabled'])
     expect((await call('ba-owner', 'PUT', `${BASE}/agent-browser`, { mode: 'off', sites: [{ host: HOST, level: 'write', assetHosts: [] }] })).status).toBe(200)
+    // Told so at once, so the app shows them no 「管理者に頼む」; a member is told nothing of the kind.
+    const nextFor = async (user: string, key: string) => (await call(user, 'GET', `${BASE}/browser-readiness?host=${HOST}`, undefined, key)).json.data.next
+    expect(await nextFor('ba-owner', OWNER_PC)).toMatchObject({ condition: 'company-off', who: 'admin', canAct: true })
+    expect(await nextFor('ba-alice', ALICE_PC)).not.toHaveProperty('canAct')
     const before = askRows().length
     const own = await call('ba-owner', 'POST', `${BASE}/browser-readiness/ask`, { host: HOST }, OWNER_PC)
     expect(own.status, JSON.stringify(own.json)).toBe(409)

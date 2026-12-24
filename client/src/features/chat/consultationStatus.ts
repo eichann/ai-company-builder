@@ -34,6 +34,8 @@ export interface StatusInputs {
   approval?: { toolName: string; toolInput?: Record<string, unknown> }
   /** A question / permission request of this conversation (AgentInteractionCard). */
   interaction?: AgentInteraction
+  /** One of this conversation's cards waits for the member's press now (`holdsWaitingCard`). */
+  cardWaits?: boolean
   /** The latest message of the conversation. */
   lastMessage?: UIMessage
   /** The running subagent's latest progress line (agentStatusStore). */
@@ -119,6 +121,23 @@ function interactionLine(interaction: AgentInteraction): ConsultationStatus {
   return { state: 'needs-you', kind: 'question', line: question || '質問に答えてください' }
 }
 
+/** A card that waits for the member's press now, as its owner lists it (one list: 受け箱 shows the same). */
+export interface WaitingCard {
+  cardId: string
+  /** When it stops waiting (ISO); null or absent: not known. */
+  until?: string | null
+}
+
+/** Whether a card this conversation holds is on the list of those waiting now. Only the ids are compared: what waits, and until when, is the list's. */
+export function holdsWaitingCard(messages: readonly UIMessage[], waiting: readonly WaitingCard[]): boolean {
+  if (waiting.length === 0) return false
+  const ids = new Set(waiting.map(card => card.cardId))
+  return messages.some(message => message.role === 'assistant' && message.parts.some(part => {
+    const id = 'data' in part ? (part.data as { id?: unknown } | null | undefined)?.id : undefined
+    return typeof id === 'string' && ids.has(id)
+  }))
+}
+
 export function deriveConsultationStatus(inputs: StatusInputs): ConsultationStatus {
   if (inputs.interaction) return interactionLine(inputs.interaction)
   if (inputs.approval) {
@@ -127,6 +146,8 @@ export function deriveConsultationStatus(inputs: StatusInputs): ConsultationStat
     const what = approvalWordsOf(inputs.approval.toolName, inp).action
     return { state: 'needs-you', kind: 'approve', line: `許可を待っています：${file ? shortPath(file, inputs.rootPath) : what}` }
   }
+  // The turn is held by the card (its tool call waits), so this comes before 「作業中」. The line never names the site.
+  if (inputs.cardWaits) return { state: 'needs-you', kind: 'approve', line: 'カードで確かめるのを待っています' }
   if (inputs.status === 'submitted' || inputs.status === 'streaming') {
     return { state: 'working', line: workingLine(inputs.lastMessage, inputs.progressLine, inputs.rootPath) }
   }

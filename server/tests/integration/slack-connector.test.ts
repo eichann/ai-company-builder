@@ -28,6 +28,7 @@ import { nodeHmacSigner } from '../../src/adapters/hmac'
 import { localSecretCipher } from '../../src/adapters/local-secret-cipher'
 import { randomIds, sha256TokenDigest, systemClock } from '../../src/adapters/system'
 import { createBrokerVault } from '../../src/services/broker-vault'
+import { vaultDown } from '../helpers/vault-down'
 import { createMemberOAuth, type MemberOAuth } from '../../src/services/member-oauth'
 import { createSlackClient, type SlackClient } from '../../src/services/slack-client'
 import { createSlackConnector, type SlackConnector } from '../../src/services/slack-connector'
@@ -61,6 +62,7 @@ let readingOff: Set<string>
 let route: ReturnType<typeof createSlackRoute>
 let names: SlackNames
 let clockMs: number
+let vault: ReturnType<typeof createBrokerVault>
 
 const member = (companyId: string, userId: string) => ({ companyId, userId, role: ROLES[userId] ?? 'member' })
 
@@ -78,7 +80,7 @@ beforeEach(async () => {
   operatorStop = false
   const companyData = sqliteCompanyData(conn)
   const slackData = sqliteSlackData(conn)
-  const brokerVault = createBrokerVault({ brokerKeys: sqliteKeyBrokerRepository(conn), brokerCipher: { enabled: true, cipher: localSecretCipher(randomBytes(32)) } })
+  const brokerVault = vault = createBrokerVault({ brokerKeys: sqliteKeyBrokerRepository(conn), brokerCipher: { enabled: true, cipher: localSecretCipher(randomBytes(32)) } })
   const accounts = {
     byIds: (ids: string[]) => new Map(ids.filter(i => EMAILS[i]).map(i => [i, { id: i, email: EMAILS[i], name: i, image: null }])),
     bySessionToken: () => null,
@@ -467,6 +469,21 @@ describe('the event receiver: Slack\'s signature', () => {
     expect(signals).toEqual([])
   })
 
+  it('the vault out of reach: a signature that cannot be checked is 503 with when to try again, taken once it is back; a wrong one is 401 then', async () => {
+    const body = message('T0DIV', { channel_type: 'im', channel: 'D0ONE' })
+    const down = vaultDown(vault)
+    try {
+      const res = await postEvent('c1', body)
+      expect([res.status, res.headers.get('retry-after'), await res.text()]).toEqual([503, '60', ''])
+      // What is no signature at all needs no vault to refuse.
+      expect((await route.request('/events/c1', { method: 'POST', body: JSON.stringify(body) })).status).toBe(401)
+      expect(signals).toEqual([])
+    } finally { down.back() }
+    expect((await postEvent('c1', body, { secret: 'fake-slack-signing-not-this-one' })).status).toBe(401)
+    expect((await postEvent('c1', body)).status).toBe(200)
+    expect(signals).toHaveLength(1)
+  })
+
   it('answers Slack\'s URL check only when signed', async () => {
     const check = { type: 'url_verification', challenge: 'fake-challenge-123', token: 'x' }
     const ok = await postEvent('c1', check)
@@ -799,6 +816,19 @@ describe('a first message to one colleague (社内の1人への最初の1通)', 
     expect(await chat().findPerson('c1', 'u1', 'two@div.example')).toEqual({ ok: false, reason: 'turned-off' })
     expect(await chat().reply('c1', 'u1', approvedStart('U0TWO', 'x'), { beforeSend: () => true })).toMatchObject({ ok: false, kind: 'not-sent' })
     expect(fake.posted).toEqual([])
+  })
+
+  it('the vault out of reach: a reply and a first message are known not sent, nothing posted, and go once when pressed again', async () => {
+    expect((await allow('c1', 'u1', 'U0ONE')).granted).toBe(true)
+    const ref = { channelId: 'C0GENERAL', threadTs: '1793500000.000100' }
+    const both = [approvedReply(ref, '確認します'), approvedStart('U0TWO', '確認をお願いします')]
+    const down = vaultDown(vault)
+    try {
+      for (const m of both) expect(await chat().reply('c1', 'u1', m, { beforeSend: () => true })).toMatchObject({ ok: false, kind: 'not-sent', reason: 'vault-unavailable' })
+      expect(fake.posted).toEqual([])
+    } finally { down.back() }
+    for (const m of both) expect((await chat().reply('c1', 'u1', m, { beforeSend: () => true })).ok).toBe(true)
+    expect(fake.posted.map(p => p.text)).toEqual(['確認します', '確認をお願いします'])
   })
 
   it('the last check says no, or no person is named: nothing is posted', async () => {

@@ -44,6 +44,7 @@ import type { UpstreamClient, UpstreamFailure } from '../../ports/upstream'
 import type { ActivePlugin } from './plugins'
 import { readLimited } from '../../lib/read-limited'
 import { withSecretHeader, type OpenedSecret } from '../../ports/opened-secret'
+import { openedNow } from '../../ports/secret-cipher'
 
 /** One outside id as it may appear in a path (a plain id: `EXTERNAL_ID_RE`). */
 
@@ -248,7 +249,9 @@ export function createPluginConnector(deps: PluginConnectorDeps) {
       if (paced === null) return { ok: false, kind: 'rate-limited', reason: 'rate-limited' }
       waitedInAll += paced
       // The key first, the caller's check last (Codex round 1): nothing outside is awaited between the check and the send.
-      const key = await deps.reveal(companyId, plugin.keyId)
+      const opened = await openedNow(deps.reveal(companyId, plugin.keyId))
+      if ('stop' in opened) return { ok: false, kind: 'not-sent', reason: opened.stop }
+      const key = opened.value
       if (!key) return { ok: false, kind: 'not-sent', reason: 'no-key' }
       const stop = await precheck()
       if (stop) return { ok: false, kind: 'not-sent', reason: stop }

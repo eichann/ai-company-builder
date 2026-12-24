@@ -40,17 +40,16 @@ export function NextToConfirm({ companyId, recordId, open, answers, waiting, ren
   // `readFor`: the answer the last finished read was for (0: none yet).
   const [{ items, readFor }, setFound] = useState<{ items: RecordViewSummary[]; readFor: number }>({ items: [], readFor: 0 })
   const section = useRef<HTMLElement>(null)
-  // Read when the card opens, when あなた待ち changes and when the question is answered; the same ids read nothing.
-  const waitingKey = [...waiting].sort().join('\n')
+  // Read when the card opens, when the question is answered and each time the notices were read again (`waiting` is made
+  // anew then): a mail to send is not in あなた待ち, so its ids alone would not tell that one became ready.
   const read = useCallback((listener: (at: { waiting: ReadonlySet<string>; answers: number }) => void) => {
-    listener({ waiting: new Set(waitingKey ? waitingKey.split('\n') : []), answers })
-  }, [waitingKey, answers])
+    listener({ waiting, answers })
+  }, [waiting, answers])
   useIpcEvent(read, at => {
     const found = (now: RecordViewSummary[]) => setFound(was => {
       const more = now.filter(n => !was.items.some(s => s.id === n.id))
       return more.length > 0 || at.answers > was.readFor ? { items: [...was.items, ...more], readFor: Math.max(was.readFor, at.answers) } : was
     })
-    if (at.waiting.size === 0) { found([]); return }
     void getRecordCard(companyId, recordId).then(r => found(preparedFor(r, at.waiting)), () => found([]))
   })
   const drawn = open && items.length > 0

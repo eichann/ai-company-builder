@@ -18,7 +18,7 @@ test('show, check and send inside the consultation; each press carries this cons
   // The admins were already asked by the AI: the member does not pass it on.
   await expect(card).toContainText('管理者にお願いしました。')
   // Only a read of the recording's state (seen) before any press.
-  await expect(presses).toHaveText(['co-preview conv-preview {"kind":"get"}'])
+  await expect(presses).toHaveText(['co-preview conv-preview {"kind":"get","cardId":"1"}'])
   await card.getByRole('button', { name: '窓を開いて見せる' }).click()
   await expect(card.getByRole('status')).toHaveText('窓で作業しています。終わったら［見せ終わった］を押してください。')
   await card.getByRole('button', { name: '見せ終わった' }).click()
@@ -28,11 +28,11 @@ test('show, check and send inside the consultation; each press carries this cons
   await card.getByRole('button', { name: '送る' }).click()
   await expect(card.getByRole('status')).toHaveText('送りました。AI が手順にまとめています。')
   await expect(presses).toHaveText([
-    'co-preview conv-preview {"kind":"get"}',
+    'co-preview conv-preview {"kind":"get","cardId":"1"}',
     'co-preview conv-preview {"kind":"start","host":"shop.example.test","cardId":"1"}',
-    'co-preview conv-preview {"kind":"stop"}',
-    'co-preview conv-preview {"kind":"edit","change":{"kind":"line","id":2}}',
-    'co-preview conv-preview {"kind":"send"}',
+    'co-preview conv-preview {"kind":"stop","cardId":"1"}',
+    'co-preview conv-preview {"kind":"edit","cardId":"1","change":{"kind":"line","id":2}}',
+    'co-preview conv-preview {"kind":"send","cardId":"1"}',
   ])
   expectNoPageErrors(state)
 })
@@ -55,4 +55,29 @@ test('dropping a recording that already ended in another window is not called dr
   await expect(card.getByRole('alert')).toContainText('もう残っていません')
   await card.getByRole('button', { name: 'やめる' }).click()
   await expect(card.getByRole('status')).toHaveText('やめました。AI には記録を渡していません。')
+})
+
+test('while showing: the site\'s window comes back from the card, the consultation can be written in; a window that was closed (its recording gone) is not opened as if it recorded', async ({ page }) => {
+  await openPreview(page, 'show-example-card')
+  const card = page.getByRole('group', { name: 'やって見せてください：shop.example.test' })
+  const opened = page.getByRole('list', { name: '受け取った押し' }).getByText('窓を開く co-preview shop.example.test')
+  await card.getByRole('button', { name: '窓を開いて見せる' }).click()
+  await expect(card).toContainText('この相談に書けます')
+  await card.getByRole('button', { name: 'サイトの窓を開く' }).click()
+  await expect(opened).toHaveCount(1)
+  await expect(card.getByRole('button', { name: '見せ終わった' })).toBeVisible()
+
+  await openPreview(page, 'show-example-card', { window: 'closed' })
+  await card.getByRole('button', { name: '窓を開いて見せる' }).click()
+  await card.getByRole('button', { name: 'サイトの窓を開く' }).click()
+  await expect(card.getByRole('alert')).toContainText('もう残っていません')
+  await expect(opened).toHaveCount(0)
+  await expect(card.getByRole('button', { name: '見せ終わった' })).toHaveCount(0)
+})
+
+test('a recording started elsewhere (another consultation, Settings) is only said on this card: none of its buttons', async ({ page }) => {
+  await openPreview(page, 'show-example-card', { elsewhere: '1' })
+  const card = page.getByRole('group', { name: 'やって見せてください：shop.example.test' })
+  await expect(card.getByRole('alert')).toContainText('ほかの相談か設定の画面で、見せている途中です')
+  for (const name of ['見せ終わった', '送る', 'サイトの窓を開く']) await expect(card.getByRole('button', { name })).toHaveCount(0)
 })

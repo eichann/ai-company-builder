@@ -2,6 +2,7 @@
  * 「確かめて1回押す」: what an AI run prepared, and its one press (server/src/services/prepared-press.ts, rules
  * shared/core/prepared-press.ts). The run's own person only, with their session (an AI's token reaches no such route).
  *
+ *   GET  /prepared-sets?record=<id>       → { runId: string | null } (the member's own latest run there that prepares a set)
  *   GET  /ai-runs/:runId/prepared         → { prepared: PreparedSetView }
  *   POST /ai-runs/:runId/prepared/press   { hash, slots: [{ slot, hash }], attachmentsShown?, awaitReply? } → { press: PressAnswer }
  *
@@ -47,6 +48,8 @@ export interface PressSlotResult {
   state: SlotState
   /** The refusal's code when it was refused (CONTENT_CHANGED, NOT_PENDING, a mail's own codes…), else null. */
   code: string | null
+  /** When it did not go (`not-sent`): the refusal's own words for the member (the mail's or the request's). Added later. */
+  error?: string
 }
 
 export interface PressAnswer {

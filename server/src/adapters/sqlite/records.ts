@@ -942,11 +942,11 @@ export function sqliteRecordRepository(conn: Database.Database, companyId: strin
     arrivals(ids) {
       if (ids.length === 0) return []
       // The newest row whose state differs from the one before it (a create comes from none): one indexed read per record.
-      const one = conn.prepare(`SELECT record_id, version, actor_id, actor_kind, via FROM record_ledger
+      const one = conn.prepare(`SELECT record_id, version, actor_id, actor_kind, via, asked_by FROM record_ledger
           WHERE company_id = ? AND record_id = ? AND from_state IS NOT to_state ORDER BY version DESC LIMIT 1`)
       return ids.flatMap(id => {
-        const r = one.get(companyId, id) as { record_id: string; version: number; actor_id: string; actor_kind: LedgerEntry['actorKind']; via: string | null } | undefined
-        return r ? [{ recordId: r.record_id, version: r.version, actorId: r.actor_id, actorKind: r.actor_kind, via: r.via ? parseLedgerVia(r.via) : null }] : []
+        const r = one.get(companyId, id) as { record_id: string; version: number; actor_id: string; actor_kind: LedgerEntry['actorKind']; via: string | null; asked_by: string | null } | undefined
+        return r ? [{ recordId: r.record_id, version: r.version, actorId: r.actor_id, actorKind: r.actor_kind, via: r.via ? parseLedgerVia(r.via) : null, askedBy: r.asked_by }] : []
       })
     },
     newestEntries(ids, actions) {

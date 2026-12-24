@@ -25,10 +25,11 @@ export interface RequestedFor {
   reason?: string | null
 }
 import { ok, refuse, type Outcome } from '../outcome'
+import { VAULT_UNAVAILABLE } from '../../ports/secret-cipher'
 import { withNow, type Precheck } from './plugin-connector'
 import { createPolicy, placeOf, type OperationChecks } from '../plugin-operation-checks'
 import {
-  conflict, isObj, isoOf, notActive, notFound, operationOff, rawOf, stripTitle,
+  accountRefused, conflict, isObj, isoOf, notActive, notFound, notSentVault, operationOff, rawOf, stripTitle,
   type OperationActor, type OperationView, type PluginOperationDeps, type Serialised,
 } from './plugin-operation-common'
 import { attachedInput, newRecordWrite, noteOf, recordInput } from './plugin-operation-inputs'
@@ -103,7 +104,7 @@ export function createOperationApprovals(
         if (unmet) return unmet
         const precheck = precheckFor(member, actor, plugin, op.who, null, place, () => true, { creates: op.object })
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-        if (!account.ok) return conflict(words(member.companyId, pluginId).accountUnconfirmable, 'ACCOUNT_CHANGED', { reason: account.reason })
+        if (!account.ok) return accountRefused(account, words(member.companyId, pluginId).accountUnconfirmable)
         return ok({
           payload: { ...head(plugin), accountId: account.accountId, record: null, object: op.object, externalId: null, changes: [], create: { title: given.fields.title as string, properties: given.properties } },
           approver: approverFor(plugin.manifest, plugin.mapping, operation, {}), folder: place, still: () => precheck.now?.() ?? null,
@@ -127,7 +128,7 @@ export function createOperationApprovals(
         const prepared = createPolicy(plugin, operation, op) === 'auto' ? [operation] : []
         if (prepared.length === 0) { const refused = await gate(); if (refused) return refused }
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-        if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED')
+        if (!account.ok || account.accountId !== link.accountId) return accountRefused(account, words(member.companyId, pluginId).accountOfRecord)
         return ok({
           payload: {
             ...head(plugin), accountId: link.accountId, record: { id: recordId, version: valuesOf(member.companyId, recordId).version }, object: op.object,
@@ -162,7 +163,7 @@ export function createOperationApprovals(
       if (current.version !== b.expectedVersion) return conflict('ほかの人が先に変えました。最新の状態を見てからもう一度お試しください', 'VERSION_CONFLICT', { version: current.version })
       return records.refusalNow(member, recordId, await serialised(`${member.companyId}|${plugin.connectionId}|${link.object}|${link.externalId}`, async () => {
         const account = await importer.verifyAccount(member.companyId, plugin, precheck)
-        if (!account.ok || account.accountId !== link.accountId) return conflict(words(member.companyId, pluginId).accountOfRecord, 'ACCOUNT_CHANGED')
+        if (!account.ok || account.accountId !== link.accountId) return accountRefused(account, words(member.companyId, pluginId).accountOfRecord)
         const properties = Object.keys(translated.properties)
         const outside = await sending.readBeforeWrite(member.companyId, plugin, link.accountId, link.object, link.externalId, properties, precheck)
         if (!outside) return refuse('unavailable', words(member.companyId, pluginId).currentUnreadable, { code: 'OUTSIDE_UNAVAILABLE' })
@@ -295,6 +296,8 @@ export function createOperationApprovals(
       const aiStoppedRefusal = () => refuse('forbidden', AI_STOPPED_WORDS, { code: 'ACB_STOPPED' })
       const stoppedForAi = (o: { state: string; reason: string | null }) => o.state === 'failed' && (o.reason === 'ai-stopped' || (o.reason === 'stopped' && aiStopped()))
       if (aiStopped()) return aiStoppedRefusal()
+      // The key could not be opened right before the write: nothing left, still pending (press it again).
+      const stoppedForVault = (o: { state: string; reason: string | null }) => o.state === 'failed' && o.reason === VAULT_UNAVAILABLE
       const operation = payload.operation
       const op = Object.prototype.hasOwnProperty.call(plugin.manifest.operations, operation) ? plugin.manifest.operations[operation] : undefined
       if (!op || op.kind === 'read' || op.object !== payload.object) return refuse('bad-request', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' })
@@ -318,6 +321,8 @@ export function createOperationApprovals(
         // The requester's AI stopped while the account was read or right before the send: nothing left, still pending.
         if (!sent.ok && aiStopped()) return aiStoppedRefusal()
         if (sent.ok && sent.value.operation && stoppedForAi(sent.value.operation)) return aiStoppedRefusal()
+        // A new record's failed write is already answered as a refusal, which would use the request up.
+        if (!sent.ok && sent.body.reason === VAULT_UNAVAILABLE) return notSentVault()
         return sent.ok ? (sent.value.operation ? ok(sent.value.operation) : refuse('conflict', words(companyId, payload.plugin.id).notSent, { code: 'WRITE_FAILED' })) : sent
       }
 
@@ -342,7 +347,7 @@ export function createOperationApprovals(
         if (!approverNow()) return approverGone()
         if (aiStopped()) return aiStoppedRefusal()
         if (!rulesAsAsked()) return rulesChanged()
-        if (!account.ok || account.accountId !== payload.accountId) return conflict(words(companyId, payload.plugin.id).accountOfApproval, 'ACCOUNT_CHANGED')
+        if (!account.ok || account.accountId !== payload.accountId) return accountRefused(account, words(companyId, payload.plugin.id).accountOfApproval)
         // The ACB words of what is sent, from the payload's raw content (for the operation record and card).
         const fields: Record<string, AcbValue> = {}
         for (const [slot, property] of Object.entries(op.content)) {
@@ -359,6 +364,7 @@ export function createOperationApprovals(
         if (stoppedForApprover(settled)) return approverGone()
         if (stoppedForRules(settled)) return rulesChanged()
         if (stoppedForAi(settled)) return aiStoppedRefusal()
+        if (stoppedForVault(settled)) return notSentVault()
         return settled.state === 'failed'
           ? refuse('conflict', words(companyId, payload.plugin.id).writeFailed, { code: 'WRITE_FAILED', reason: settled.reason, operation: records.view(companyId, settled) })
           : ok(records.view(companyId, settled))
@@ -382,7 +388,7 @@ export function createOperationApprovals(
         if (aiStopped()) return aiStoppedRefusal()
         if (!rulesAsAsked()) return rulesChanged()
         if (!account.ok) { const held = open(); if (held) return held } // The request stays pending.
-        if (!account.ok || account.accountId !== payload.accountId) return conflict(words(companyId, payload.plugin.id).accountOfApproval, 'ACCOUNT_CHANGED')
+        if (!account.ok || account.accountId !== payload.accountId) return accountRefused(account, words(companyId, payload.plugin.id).accountOfApproval)
         const props = payload.changes.map(c => c.property)
         const outside = await sending.readBeforeWrite(companyId, plugin, link.accountId, link.object, externalId, props, precheck)
         if (!approverNow()) return approverGone()
@@ -427,6 +433,7 @@ export function createOperationApprovals(
         if (stoppedForApprover(settled)) return approverGone()
         if (stoppedForRules(settled)) return rulesChanged()
         if (stoppedForAi(settled)) return aiStoppedRefusal()
+        if (stoppedForVault(settled)) return notSentVault()
         const stopped = refusedByRules(settled, unmet)
         if (stopped) return stopped
         return settled.state === 'failed'

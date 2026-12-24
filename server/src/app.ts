@@ -8,6 +8,7 @@ import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
 import { ClosedAtWrite } from './services/record-engine/refusals'
 import { refusal } from './routes/respond'
+import { KekUnavailableError } from './ports/secret-cipher'
 import { auth, authDb } from './lib/auth'
 import { crossSiteRefused, serverAuthSettings } from './lib/auth-settings'
 import { meRoute } from './routes/me'
@@ -100,6 +101,7 @@ import { outsideWorksRoute, recordsAiOutsideWorksRoute } from './routes/outside-
 import { requestLog } from './lib/request-log'
 import { appDownloadUrl } from './lib/config'
 import { logError } from './lib/error-log'
+import { KEY_VAULT_BUSY } from '../shared/core/vault-words'
 import { services } from './composition'
 
 export const app = new Hono()
@@ -146,12 +148,19 @@ app.use('/api/*', appVersionGate)
 // An HTTPException keeps the answer it carries, as with the default handler.
 export const INTERNAL_ERROR = { error: 'サーバーでエラーが起きました', code: 'INTERNAL' } as const
 export const NOT_FOUND = { error: 'Not found', code: 'NOT_FOUND' } as const
+// A service's key could not be opened: the key-encryption key does not answer now, or refuses.
+const VAULT_STOPPED = { error: '鍵の金庫が使えなくなっています。管理者に相談してください。', code: 'KEY_VAULT_STOPPED' } as const
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse()
   // The closed-type gate refused a write inside its transaction (records.md "Retired types"): nothing was written;
   // the answer is the refusal it carries (409 TYPE_RETIRED / TYPE_MIGRATING / TYPE_MIGRATION_WITHDRAWN).
   if (err instanceof ClosedAtWrite) return refusal(c, err.refusal)
+  // What is sealed cannot be opened now (ports/secret-cipher.ts): the operator reads the code, the member what to do.
+  if (err instanceof KekUnavailableError) {
+    logError('http', 'the key-encryption key cannot be used', err)
+    return c.json(err.code === 'KEK_UNREACHABLE' ? KEY_VAULT_BUSY : VAULT_STOPPED, 503)
+  }
   logError('http', 'Unhandled error in a request', err)
   return c.json(INTERNAL_ERROR, 500)
 })

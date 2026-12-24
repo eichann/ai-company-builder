@@ -61,26 +61,23 @@ export function readShowExampleCard(data: unknown): ShowExampleCardRef | undefin
 /** 「やって見せてください」. The app's card kind (app-card.ts). */
 export const SHOW_EXAMPLE_CARD = appCardKind({ partType: SHOW_EXAMPLE_PART_TYPE, idPrefix: 'browser-show-example', field: 'browserShowExamples', read: readShowExampleCard })
 
-/** The card's one channel to main (`browserShow:example`): the member's recording in this company, as Settings has it. */
-export type ShowExampleCall =
-  | { kind: 'get' }
-  /** The card's id goes with it: the recording it starts answers that card's ask only. */
-  | { kind: 'start'; host: string; cardId: string }
-  | { kind: 'stop' }
+/** The card's one channel to main (`browserShow:example`). Every call names the card: it acts on the recording that card started, no other. */
+export type ShowExampleCall = { cardId: string } & (
+  /** `decline`: ［やめる］ before showing anything: the AI's waiting call is answered at once (nothing was recorded). */
+  | { kind: 'get' | 'stop' | 'send' | 'discard' | 'decline' }
+  | { kind: 'start'; host: string }
   | { kind: 'edit'; change: BrowserRecordingEdit }
-  | { kind: 'send' }
-  | { kind: 'discard' }
-  /** ［やめる］ before showing anything: the AI's waiting call is answered at once (nothing was recorded). */
-  | { kind: 'decline'; cardId: string }
+)
 
 export function readShowExampleCall(v: unknown): ShowExampleCall | null {
   if (!v || typeof v !== 'object') return null
   const c = v as Record<string, unknown>
+  if (!str(c.cardId, 200)) return null
+  const cardId = c.cardId
   switch (c.kind) {
-    case 'get': case 'stop': case 'send': case 'discard': return { kind: c.kind }
-    case 'decline': return str(c.cardId, 200) ? { kind: 'decline', cardId: c.cardId } : null
-    case 'start': return typeof c.host === 'string' && HOST_RE.test(c.host) && str(c.cardId, 200) ? { kind: 'start', host: c.host, cardId: c.cardId } : null
-    case 'edit': return c.change && typeof c.change === 'object' ? { kind: 'edit', change: c.change as BrowserRecordingEdit } : null
+    case 'get': case 'stop': case 'send': case 'discard': case 'decline': return { kind: c.kind, cardId }
+    case 'start': return typeof c.host === 'string' && HOST_RE.test(c.host) ? { kind: 'start', host: c.host, cardId } : null
+    case 'edit': return c.change && typeof c.change === 'object' ? { kind: 'edit', cardId, change: c.change as BrowserRecordingEdit } : null
     default: return null
   }
 }
@@ -97,6 +94,7 @@ export const SHOW_EXAMPLE_WORDS = Object.freeze({
   whoPerson: '担当の人',
   start: '窓を開いて見せる',
   recording: '窓で作業しています。終わったら［見せ終わった］を押してください。',
+  talk: '見せている間も、分からないことや伝えたいことを、この相談に書けます。',
   stop: '見せ終わった',
   discard: 'やめる',
   sentAi: '送りました。AI が手順にまとめています。',
@@ -106,5 +104,7 @@ export const SHOW_EXAMPLE_WORDS = Object.freeze({
   declined: 'やめました。AI には記録を渡していません。',
   failed: '進められませんでした。少し待ってから、もう一度押してください。',
   stillRecording: '見せている途中の記録があります。［見せ終わった］か［やめる］で終わらせてから、もう一度押してください。',
+  /** The recording under way was started elsewhere (another consultation's card, or Settings): this card does nothing to it. */
+  elsewhere: 'ほかの相談か設定の画面で、見せている途中です。そちらが終わってから、もう一度押してください。',
   gone: '見せた記録が、もう残っていません（窓を閉じたか、別の画面で捨てたか送ったため）。もう一度［窓を開いて見せる］から始めてください。',
 })

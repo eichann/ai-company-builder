@@ -1,4 +1,4 @@
-import { memo, useState, type ReactNode } from 'react'
+import { memo, useCallback, useRef, useState, type ReactNode } from 'react'
 import { CheckCircle, Globe, PencilSimple, WarningCircle } from '@phosphor-icons/react'
 import { Button, Callout } from '../../../shared/ui/primitives'
 import { STATE_BOX, type StateBoxTone } from '../../../shared/ui/stateStyles'
@@ -7,11 +7,13 @@ import type { BrowserInspectionView } from '../../../../shared/browser-inspectio
 import { useInterval } from '../../../shared/hooks/useInterval'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
+import { BROWSER_WAITING_WORDS } from '../../../../shared/browser-waiting-cards'
 import { allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
 import { WRITE_CARD_UNREADABLE, useBrowserWrite } from '../hooks/useBrowserWrite'
 import { putWrite } from '../writeStore'
 import { writeCardRefreshMs } from '../model'
 import { OperatorTrail } from './OperatorTrail'
+import { PressAsk, SettledButton } from './PressAsk'
 import { StopAsk } from './StopAsk'
 import { FixDraftAsk } from './FixDraftAsk'
 
@@ -42,6 +44,16 @@ function List({ heading, items, tone }: { heading: string; items: readonly strin
   )
 }
 
+/** What the conversation tells a card that waits for the member, and hears from it. */
+export interface CardWaitAround {
+  /** When the wait ends (ISO), as the app's one list of waiting cards says; null: not known here. */
+  until: string | null
+  /** What the member wrote in this consultation themselves (never the app's words or the AI's). */
+  written: () => readonly string[]
+  /** The part that waits is on the card now, or is gone. */
+  onWaits: (el: HTMLElement, waits: boolean) => void
+}
+
 type Ports = { reads?: BrowserWriteReads; answers?: BrowserWriteAnswers; outbound?: BrowserWriteOutbound; decisions?: BrowserStopDecisions }
 
 /**
@@ -50,13 +62,23 @@ type Ports = { reads?: BrowserWriteReads; answers?: BrowserWriteAnswers; outboun
  * stopped card's four lists and, for a write in doubt, ［済んでいた］［されていなかった］ from its time. No resend anywhere.
  * `readCard` draws what was read (the inspection's body, handed in to keep the two files apart).
  */
-export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, cardId, readCard, ports = {}, say }: {
+export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, cardId, readCard, ports = {}, say, wait }: {
   companyId: string; cardId: string; ports?: Ports
   /** Draws what was read; `headline` false once this card says its result (the reason is said once). */
   readCard: (view: BrowserInspectionView, o: { headline: boolean }) => ReactNode
   /** The conversation's send of the member's own message (the stopped card's answers); absent: no such button. */
   say?: (text: string) => void
+  /** What the conversation around the card knows while it waits for the member; absent outside one. */
+  wait?: CardWaitAround
 }) {
+  // The part that waits for the member's press, told to the conversation when it is drawn and when it goes.
+  const waiting = useRef<HTMLElement | null>(null)
+  const onWaits = wait?.onWaits
+  const waitRef = useCallback((el: HTMLElement | null) => {
+    if (waiting.current) onWaits?.(waiting.current, false)
+    waiting.current = el
+    if (el) onWaits?.(el, true)
+  }, [onWaits])
   const { view, message, key } = useBrowserWrite(companyId, cardId, ports.reads)
   const [busy, setBusy] = useState(false)
   // Read again while a run goes on or answer buttons are up (an answer given in the card's other window shows here too),
@@ -85,8 +107,12 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
     )
   }
   const result = view.result
+  const ready = view.phase === 'ready' && !!view.contentHash
+  const until = wait?.until ? BROWSER_WAITING_WORDS.until(time(wait.until)) : null
+  // What the press card already says on top is not said again below it.
+  const willDo = view.press ? view.sentences.slice(1) : view.sentences
   return (
-    <section role="group" aria-label={view.title} data-write-phase={view.phase} className={`my-2 rounded-card border p-3 ${STATE_BOX[frame(view)]}`}>
+    <section ref={ready ? waitRef : undefined} role="group" aria-label={view.title} data-write-phase={view.phase} className={`my-2 rounded-card border p-3 ${STATE_BOX[frame(view)]}`}>
       <div className="flex flex-wrap items-center gap-2">
         <Globe size={15} weight="bold" aria-hidden className="text-text-muted" />
         <span className="text-title text-text">{view.title}</span>
@@ -96,16 +122,17 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
       {/* A stopped run: what it asks first (the operator's question with its two answers), then why it stopped, once. */}
       {/* A write outside the run's promise waits for the person (agent-browser.md "The run's promise"): nothing is sent until they answer. */}
       {view.ask && (
-        <div data-promise-ask className="mt-2">
+        <div ref={waitRef} data-promise-ask className="mt-2">
           <Callout tone="warning">
             <p className="text-body font-strong text-text">{WW.askHeadline}</p>
-            <p className="mt-1 text-small text-text-muted">{view.ask.line}</p>
+            <p className="mt-1 break-words text-small text-text-muted">{W.sendsTo(view.siteLabel, view.ask.line)}</p>
             <ul className="mt-1 list-disc pl-5 text-body text-text">{view.ask.items.map((s, i) => <li key={i} className="whitespace-pre-wrap break-words">{s}</li>)}</ul>
           </Callout>
           <div className="mt-2 flex flex-wrap gap-2">
-            <Button variant="primary" size="sm" disabled={busy} onClick={() => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, true, ports.answers) : allowBrowserWrite(companyId, cardId, true)))}>{WW.askAllow}</Button>
+            <SettledButton key={view.ask.items.join('\n')} size="sm" disabled={busy} onPress={() => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, true, ports.answers) : allowBrowserWrite(companyId, cardId, true)))}>{WW.askAllow}</SettledButton>
             <Button size="sm" disabled={busy} onClick={() => press(() => (ports.answers ? allowBrowserWrite(companyId, cardId, false, ports.answers) : allowBrowserWrite(companyId, cardId, false)))}>{WW.askDeny}</Button>
           </div>
+          {until && <p className="mt-1 text-small text-text-muted">{until}</p>}
         </div>
       )}
 
@@ -114,27 +141,8 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           press): the press names the registration it shows (a card replaced meanwhile is never pressed), and main sends
           only the write whose fingerprint is the one pressed. */}
       {view.press && (
-        <div data-press-card className="mt-2">
-          <Callout tone="warning">
-            <p className="text-body font-strong text-text">{WW.pressHeadline(view.press.verb)}</p>
-            <p className="mt-1 text-small text-text-muted">{view.press.line}</p>
-            <dl className="mt-2 text-body">
-              {view.press.items.map((item, i) => (
-                <div key={i} data-press-item data-by-ai={item.byAi ? 'true' : undefined} className="mt-1 flex flex-wrap gap-x-3">
-                  <dt className="text-text-muted">{item.label}</dt>
-                  <dd className={`whitespace-pre-wrap break-words ${item.byAi ? 'rounded-control border border-warning-border bg-warning-bg px-1 text-warning-text' : 'text-text'}`}>
-                    {item.value}{item.byAi && <span className="ml-2 text-small">{WW.pressByAi}</span>}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </Callout>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Button variant="danger" size="sm" disabled={busy} onClick={() => sendPress(view.press!.seq, true)}>{view.press.verb}</Button>
-            <Button size="sm" disabled={busy} onClick={() => sendPress(view.press!.seq, false)}>{WW.pressCancel}</Button>
-          </div>
-          <p className="mt-1 text-small text-text-muted">{WW.pressNote}</p>
-        </div>
+        <PressAsk key={view.press.seq} press={view.press} site={view.siteLabel} what={view.sentences[0]} written={wait?.written() ?? null} until={until} busy={busy} blockRef={waitRef}
+          onAnswer={pressed => sendPress(view.press!.seq, pressed)} />
       )}
 
       {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
@@ -196,14 +204,14 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
         </div>
       )}
 
-      <div className="mt-2">
+      {willDo.length > 0 && <div className="mt-2">
         <p className="text-small font-strong text-text-muted">{W.willDo}</p>
         <ul className="mt-1 space-y-1">
-          {view.sentences.map((s, i) => (
+          {willDo.map((s, i) => (
             <li key={i} className="flex items-start gap-1.5 text-body text-text"><PencilSimple size={14} aria-hidden className="mt-0.5 shrink-0 text-text-muted" />{s}</li>
           ))}
         </ul>
-      </div>
+      </div>}
 
       {view.phase === 'preparing' && <p role="status" className="mt-2 text-body text-text-muted">{W.preparing}</p>}
       {/* What was read; a card left with nothing to say once its headline is this card's (a stop before any write) is not drawn. */}
@@ -212,9 +220,9 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
 
       {view.phase === 'ready' && view.contentHash && (
         <div className="mt-2 flex items-center gap-2">
-          <Button variant="primary" disabled={busy} onClick={() => press(() => (ports.outbound ? runBrowserWrite(companyId, cardId, view.contentHash as string, ports.outbound) : runBrowserWrite(companyId, cardId, view.contentHash as string)))}>
+          <SettledButton key={view.contentHash} disabled={busy} onPress={() => press(() => (ports.outbound ? runBrowserWrite(companyId, cardId, view.contentHash as string, ports.outbound) : runBrowserWrite(companyId, cardId, view.contentHash as string)))}>
             {busy ? W.entrusting : W.entrust}
-          </Button>
+          </SettledButton>
           {view.cancellable && (
             <Button disabled={busy} onClick={() => press(() => (ports.outbound ? cancelBrowserWrite(companyId, cardId, ports.outbound) : cancelBrowserWrite(companyId, cardId)))}>
               {W.cancel}
@@ -222,7 +230,8 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           )}
         </div>
       )}
-      {view.phase === 'running' && <p role="status" className="mt-2 text-body text-text-muted">{W.entrusting}</p>}
+      {view.phase === 'ready' && view.contentHash && until && <p className="mt-1 text-small text-text-muted">{until}</p>}
+      {view.phase === 'running' && !view.press && !view.ask && <p role="status" className="mt-2 text-body text-text-muted">{W.entrusting}</p>}
 
       {result && (
         <div className="mt-2">

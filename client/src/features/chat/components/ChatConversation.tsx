@@ -39,6 +39,7 @@ import { returnToInput, useQueuedSendFlush, useSteering } from '../hooks/useStee
 import { usePromptSuggestion } from '../hooks/usePromptSuggestion'
 import { useChatAutoScroll } from '../hooks/useChatAutoScroll'
 import { useConsultationStatus } from '../hooks/useConsultationStatus'
+import type { WaitingCard } from '../consultationStatus'
 import { useDiscardBlankOnLeave } from '../hooks/useDiscardBlankOnLeave'
 import { useAgentModelSelection } from '../hooks/useAgentModelSelection'
 import { useRateLimitsRefresh, useStreamingChat } from '../hooks/useStreamingChat'
@@ -65,7 +66,8 @@ import { useKeptAppLines } from '../hooks/useKeptAppLines'
 import { AppLineExtraContext } from '../app-line-extra'
 import { markOwnWords, patchChatSession, replyPageStillThere, saveReplyPage } from '../api'
 import { appInstructionOf, type AppInstruction } from '../../../../shared/app-instruction'
-import { isAutomaticStartMessage } from '../chatSessionMessages'
+import { isAutomaticStartMessage, memberWords } from '../chatSessionMessages'
+import { CardWaitContext, type CardWait } from '../cardWait'
 import { inlineFixTurnAnswer, turnEndOf, type InlineFixReply, type TurnEndReply } from '../../../../shared/inline-fix'
 import { chatErrorText } from '../chatErrorText'
 import { isClaudeLoginRejectedText } from '../../../../shared/claude-sign-in'
@@ -89,6 +91,8 @@ const ConversationSearchBar = lazy(() => import('./ConversationSearchBar').then(
 // presentational parts (ChatHeader, MessageList, ChatInput, banners).
 // Over 300 lines on purpose: the hook order is one sequence (chat-ui-and-history.md), read in one place.
 
+/** Shown while a card that waits for the member is out of view (it was not brought to them: they read or write). */
+const WAITING_CARD_AWAY = '確かめるカードがあります'
 const IMAGE_READ_FAILED = '添付した画像を読み込めなかったため、送信しませんでした。入力した文は残してあります。画像を添付し直してから、もう一度送信してください。'
 // The same when a new conversation started here in the moment between the press and the send (the own-words mark is asked).
 const SEND_SWITCHED_CONVERSATION = '送信の準備中に新しい相談を始めたため、前の相談へのメッセージは送りませんでした。入力した文は入力欄に戻してあります。'
@@ -104,6 +108,8 @@ export interface ChatPanelChatProps {
    * command registry), not this flag.
    */
   isShown: boolean
+  /** The app's cards that wait for the member's press now (this conversation's own make it their turn). */
+  waitingCards?: readonly WaitingCard[]
   /** The chat pane this tab is in (the layout leaf id; `chat` for the main one and a consultation's own window). */
   paneId?: string
   departmentPath?: string
@@ -211,7 +217,7 @@ export type ChatInputRequest =
 
 // Memoised: every tab stays mounted, and the parent re-renders on any tab's
 // title change or tab switch. Its props are stable (see CompanyChatPanel).
-export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, ownDepartments, kept }: ChatPanelChatProps) {
+export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, ownDepartments, kept, waitingCards }: ChatPanelChatProps) {
   // A kept conversation never moves to a window of its own (it is pinned in this one).
   const onOpenInWindow = kept ? undefined : openInWindowProp
   const { t } = useTranslation()
@@ -407,7 +413,12 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
   const unsentAttachmentsRef = useRef(0)
   const handleAttachmentsChange = useCallback((count: number) => { unsentAttachmentsRef.current = count }, [])
 
-  const { messagesEndRef, messagesContainerRef, onCompositionStateChange: handleInputCompositionStateChange, followIfFollowing } = useChatAutoScroll({ isShown, isRestoringSession, messages, status })
+  const { messagesEndRef, messagesContainerRef, onCompositionStateChange: handleInputCompositionStateChange, followIfFollowing, onCardWaits, waitingAway, showWaiting } = useChatAutoScroll({ isShown, isRestoringSession, messages, status, isTyping: () => draftInputRef.current.trim() !== '' })
+  const cardWait = useMemo<CardWait>(() => ({
+    until: cardId => waitingCards?.find(card => card.cardId === cardId)?.until ?? null,
+    written: () => memberWords(messagesRef.current),
+    onWaits: onCardWaits,
+  }), [waitingCards, messagesRef, onCardWaits])
 
   const handleInputActivity = useCallback(() => {
     markChatInputActivity()
@@ -638,7 +649,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     setMessages,
     onAdded: lines => { for (const m of lines) if (!timestampsRef.current.has(m.id)) timestampsRef.current.set(m.id, new Date(m.timestamp)) },
   })
-  useConsultationStatus({ tabId, conversationId: currentSessionId, isShown, status, approval: pendingApproval, interaction: currentInteraction, messages, rootPath: currentCompany?.rootPath, readHold })
+  useConsultationStatus({ tabId, conversationId: currentSessionId, isShown, status, approval: pendingApproval, interaction: currentInteraction, messages, waitingCards, rootPath: currentCompany?.rootPath, readHold })
 
   // Left for another conversation with nothing typed: the tab closes and the empty conversation goes.
   useDiscardBlankOnLeave({
@@ -888,6 +899,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     </div>
   ) : (
     <ReviewActionsContext.Provider value={reviewActions}>
+      <CardWaitContext.Provider value={cardWait}>
       <ReplyPagesContext.Provider value={replyPages}>
       <ChatFollowContext.Provider value={followIfFollowing}>
       <AppLineExtraContext.Provider value={kept?.appLineExtra ?? null}>
@@ -911,6 +923,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
       </AppLineExtraContext.Provider>
       </ChatFollowContext.Provider>
       </ReplyPagesContext.Provider>
+      </CardWaitContext.Provider>
     </ReviewActionsContext.Provider>
   )
 
@@ -974,6 +987,11 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
 
       {/* Messages Area */}
       {kept ? <div className="relative flex min-h-0 flex-1 flex-col"><CardAnsweredContext.Provider value={kept.onCardAnswered ?? null}>{messagesArea}</CardAnsweredContext.Provider>{kept.overlay}</div> : messagesArea}
+      {waitingAway && isShown && (
+        <div className="relative">
+          <Button size="sm" variant="primary" className="absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap shadow-card" onClick={showWaiting}>{WAITING_CARD_AWAY}</Button>
+        </div>
+      )}
 
       {models.agentUnavailable && (
         <div role="alert" className="px-4 py-2 text-sm text-amber-700 dark:text-amber-300">

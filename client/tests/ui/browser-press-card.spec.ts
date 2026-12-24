@@ -12,7 +12,13 @@ test('one press: ［申請する］ sends the press of the registration it shows
   const state = await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1' }))
   const card = page.locator('[data-press-card]')
   await expect(card).toContainText('12,000 円')
-  await expect(card.locator('[data-press-item][data-by-ai="true"]')).toContainText('部長')
+  await expect(card.locator('[data-press-item][data-not-written="true"]')).toContainText('部長')
+  // Not said to be writing while it waits for the person, and when the wait ends is said.
+  await expect(page.getByText('書いています…')).toHaveCount(0)
+  // Where it goes, whole, in words a member reads.
+  await expect(card).toContainText('送り先：shop.example.test（/api/orders/register）・すること：送る（作る・保存する）')
+  await expect(card).not.toContainText('POST')
+  await expect(card).toContainText('11:17 を過ぎると送らずに終わります。')
   await expect(card).toContainText('取り消せません')
   // A value is shown as sent: its line breaks and runs of spaces are kept (never one line that hides a second one).
   await expect(card.locator('[data-press-item] dd').first()).toHaveCSS('white-space', 'pre-wrap')
@@ -29,4 +35,76 @@ test('［やめる］ says no for the registration it shows; nothing is pressed'
   await page.locator('[data-press-card]').getByRole('button', { name: 'やめる' }).click()
   await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 false'])
   expectNoPageErrors(state)
+})
+
+const press = (page: import('@playwright/test').Page) => page.locator('[data-press-card]').getByRole('button', { name: '申請する' })
+
+test('a press right as the card comes sends nothing and says so; the same press a moment later sends once', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1' }))
+  await press(page).click({ force: true })
+  await expect(page.locator('[data-press-card]')).toContainText('まだ送っていません')
+  expect(await calls(page)).toEqual([])
+  await press(page).click()
+  await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])
+})
+
+test('only the values the member did not write are marked, and how many is said first', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', rows: 'file' }))
+  const card = page.locator('[data-press-card]')
+  await expect(card.locator('[data-not-written="true"]')).toHaveCount(1)
+  await expect(card.locator('[data-not-written="true"]')).toContainText('level')
+  await expect(card.locator('[data-press-look]')).toContainText('1 件')
+  await expect(card).toContainText('見積書_みほん食品.pdf')
+  // Nothing of what is sent is folded.
+  await expect(card.locator('details')).toHaveCount(0)
+})
+
+test('many values: jumping past them to the button sends nothing and goes to the first one not seen; read through, one press sends', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 500 })
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', rows: '30' }))
+  await press(page).evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await press(page).click()
+  await expect(page.locator('[data-press-card]')).toContainText('まだ表示していない値がある')
+  expect(await calls(page)).toEqual([])
+  await expect(page.locator('[data-press-item]').nth(29)).not.toBeInViewport()
+  for (let i = 0; i < 30; i++) { await page.locator('[data-press-item]').nth(i).evaluate(el => new Promise(r => { el.scrollIntoView({ block: 'center' }); requestAnimationFrame(() => requestAnimationFrame(r)) })) }
+  await press(page).scrollIntoViewIfNeeded()
+  await press(page).click()
+  await expect.poll(() => calls(page)).toEqual(['pressBrowserWrite 7 true'])
+})
+
+test('a value cut off by the edge of the screen is not seen yet', async ({ page }) => {
+  // So narrow that one piece of the text takes several lines, and the screen ends inside it.
+  await page.setViewportSize({ width: 360, height: 600 })
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', rows: 'long' }))
+  const piece = page.locator('[data-row-piece]').nth(8)
+  await piece.waitFor()
+  const seen = await piece.evaluate(async el => {
+    // The whole list goes by, but this piece only ever by its first pixels: the rest is jumped over.
+    let pane = el.parentElement!
+    while (pane.parentElement && pane.scrollHeight <= pane.clientHeight + 1) pane = pane.parentElement
+    const height = pane.clientHeight
+    const top = el.getBoundingClientRect().top + pane.scrollTop
+    const settle = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+    for (let y = 0; y + height < top + 6; y += 100) { pane.scrollTop = y; await settle() }
+    pane.scrollTop = top + 6 - height; await settle()
+    for (let y = top + el.getBoundingClientRect().height - 6; y < pane.scrollHeight; y += 100) { pane.scrollTop = y; await settle() }
+    return el.getClientRects().length
+  })
+  expect(seen).toBeGreaterThan(1)
+  await press(page).evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await press(page).click()
+  await expect(page.locator('[data-press-card]')).toContainText('まだ表示していない値がある')
+  expect(await calls(page)).toEqual([])
+})
+
+test('a text longer than the screen: its beginning and its end seen is not the whole of it', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 500 })
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1', press: '1', rows: 'long' }))
+  await page.locator('[data-press-item]').last().waitFor()
+  await press(page).evaluate(el => el.scrollIntoView({ block: 'end' }))
+  await press(page).click()
+  await expect(page.locator('[data-press-card]')).toContainText('まだ表示していない値がある')
+  await expect(page.locator('[data-press-item]').last()).toContainText('相談に書いていない値：1行目')
+  expect(await calls(page)).toEqual([])
 })
