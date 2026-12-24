@@ -1213,12 +1213,16 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   /** The やること states a sent mail may finish (not yet done, not waiting for a check or someone's acceptance). */
   const FINISHABLE = new Set(['todo', 'in_progress', 'waiting'])
   /**
-   * What a やること's run prepared is all carried out: every `prepared` link a mail that was sent or an approval that was
-   * approved (carried out), at least one mail among them. Anything else prepared (another kind, gone, still open) keeps it.
+   * What a やること's run prepared is all carried out: every `prepared` link and every mail drafted for it (its `task` link,
+   * as `taskOf` reads it) a mail that was sent or an approval that was approved (carried out), at least one mail among them.
+   * Anything else prepared (another kind, gone, still open) keeps it.
    */
   function preparedAllDone(companyId: string, recordId: string): boolean {
     const { records } = companyData.forCompany(companyId)
-    const ids = records.linksFrom([recordId]).filter(l => l.name === 'prepared').map(l => l.targetId)
+    const ids = [
+      ...records.linksFrom([recordId]).filter(l => l.name === 'prepared').map(l => l.targetId),
+      ...records.linksTo([recordId]).filter(l => l.name === 'task').map(l => l.sourceId),
+    ]
     if (ids.length === 0 || ids.some(id => id === null)) return false
     const rows = new Map(records.byIds(ids as string[]).map(r => [r.id, r]))
     const states = new Map(records.states(ids as string[]).map(st => [st.recordId, st.state]))
@@ -1237,9 +1241,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * A mail went out (its send confirmed: the record is `sent`): the work it finished is done, so its person presses nothing
    * more (owner decisions 2026-12-24, 押しを4回に ⑤). Each is put done by the app (`MAIL_SENT_ACTOR`) and comes back with
    * 「やり直す」 from the やること's screen. The mail is sent whatever happens here.
-   * - The やること an AI run made for this mail: made by the run, never written by a person since (their own work is theirs
+   * - The やること an AI run made for this mail (it links the mail as `prepared`, or the mail was drafted for it: `taskId`,
+   *   when the step made the やること first): made by the run, never written by a person since (their own work is theirs
    *   to finish), the mail's author its assignee, not waiting for a check (「確かめてから」), and every mail it prepared sent.
-   *   A mail of unknown outcome is not sent: the やること stays.
+   *   A mail of unknown outcome is not sent: the やること stays. A nudge (催促) finishes nothing.
    * - 「議事録を確認する」 of the mail's meeting (owner decision 2026-12-24, replacing 11/2's 「人が自分で終える」): the author's
    *   own, once their mail of that meeting to someone outside is sent and no proposal (案) of the meeting is left to add or put
    *   away — unless a job of theirs waits for them to finish it (`reviewDoneAwaited`): then they finish it, as before.
@@ -1260,7 +1265,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         const fields = fieldsOf(handle, id).fields
         return !!st && st.state !== null && FINISHABLE.has(st.state) && fields.assignee === mail.authorId && fields.when_done !== 'check' ? fields : null
       }
-      const preparers = [...new Set(records.linksTo([mail.messageId]).filter(l => l.name === 'prepared').map(l => l.sourceId))]
+      // The やること the mail was made for (`taskOf`'s two ways: its own `task` link, a task that links it as `prepared`) — not
+      // when it is a nudge: a nudge asks for what the やること waits for, it does not finish it.
+      const preparers = sourceOfDraft(companyId, mail)?.kind === 'follow-up' ? [] : [...new Set([
+        ...records.linksTo([mail.messageId]).filter(l => l.name === 'prepared').map(l => l.sourceId),
+        ...records.linksFrom([mail.messageId]).filter(l => l.name === 'task' && l.targetId).map(l => l.targetId as string),
+      ])]
       for (const row of records.byIds(preparers)) {
         if (row.type !== 'task' || row.removedAt !== null) continue
         const fields = open(row.id)

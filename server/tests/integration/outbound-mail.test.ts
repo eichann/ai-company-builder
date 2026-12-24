@@ -1670,6 +1670,45 @@ describe('one send per source: what was already sent is shown, a reason lets it 
     expect(stateOf(task).state).toBe('in_progress')
   })
 
+  it('the やること a run made first and then drafted its mail for (`taskId`, as a step that writes the files first does) is done once that mail is sent — not a mail of the deal only, not before every mail for it is sent, not a nudge', async () => {
+    // As a step does (7th trial, 12/24): the やること on the deal, the files it wrote linked to it, then the mail drafted for it.
+    const runTask = async (title: string, deal = bundleId) => {
+      const made = await ai(satoToken, 'POST', '/item', { type: 'task', title, folder: '営業部', fields: { assignee: 'm-sato', requested_by: 'm-sato', prep_summary: '先方にお渡しする提案書を用意しました' }, links: { bundle: [deal] } })
+      expect(made.status, made.text).toBe(201)
+      const id = made.body.data.record.id as string
+      db.prepare('UPDATE record_ledger SET run_id = ? WHERE company_id = ? AND record_id = ? AND version = 1').run(`run-${id}`, CO, id)
+      return id
+    }
+    const proposal = await runTask('提案書を用意する：架空商事')
+    for (const path of ['営業部/提案書.md', '営業部/提案書.html']) {
+      const linked = await ai(satoToken, 'POST', `/item/${proposal}/file-links`, { path, expectedVersion: stateOf(proposal).version })
+      expect(linked.status, linked.text).toBe(200)
+    }
+    // A mail of the deal only (the 7th trial's shape): nothing says it was this やること's, so it stays.
+    const ofDeal = (await drafted(satoToken, { bundleId })).draft
+    expect((await send('m-sato', ofDeal)).body.data?.outcome).toBe('sent')
+    expect(stateOf(proposal).state).toBe('todo')
+    // Two mails drafted for it: one sent is not yet.
+    const first = (await drafted(satoToken, { bundleId, taskId: proposal })).draft
+    const second = (await drafted(satoToken, { bundleId, taskId: proposal })).draft
+    expect((await send('m-sato', first)).body.data?.outcome).toBe('sent')
+    expect(stateOf(proposal).state).toBe('todo')
+    expect((await send('m-sato', second)).body.data?.outcome).toBe('sent')
+    expect(stateOf(proposal).state).toBe('done')
+    expect(services.recordEngine.history(owner, proposal).value.entries.at(-1)).toMatchObject({ action: 'complete', actorId: 'acb:mail-sent' })
+
+    // A nudge for a waited やること is not what it waits for: it stays.
+    const waited = await runTask('先方の返事をもらう')
+    const wait = await ai(satoToken, 'POST', `/item/${waited}/actions/wait`, { expectedVersion: stateOf(waited).version, args: { waiting_on: '先方', wait_until: '2026-01-05' } })
+    expect(wait.status, wait.text).toBe(200)
+    const { CLOCK_ACTOR, WAIT_OVER_ACTION } = await import('../../../shared/core/core-types')
+    expect(writer.transition(CO, { recordId: waited, action: WAIT_OVER_ACTION, expectedVersion: stateOf(waited).version, to: 'todo', actor: CLOCK_ACTOR }).ok).toBe(true)
+    const nudge = (await drafted(satoToken, { taskId: waited })).draft
+    expect((await send('m-sato', nudge)).body.data?.outcome).toBe('sent')
+    expect(sendRow(nudge.id).source_key).toMatch(/^follow-up:/)
+    expect(stateOf(waited).state).toBe('todo')
+  })
+
   it('an app that knows no 「それでも送る」 sends nothing a second time: it gets the 409 with a sentence asking to update', async () => {
     const m = meeting('古いアプリの商談')
     const first = (await drafted(satoToken, { meetingId: m })).draft
