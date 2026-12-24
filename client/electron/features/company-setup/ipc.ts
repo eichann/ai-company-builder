@@ -77,15 +77,16 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
   let defaultParent: string | null = null
   /**
    * A place the selector names: inside a folder the member picked in the dialog (an allowed root), or a company
-   * folder directly in the default parent — never the parent, never a link or a file there.
+   * folder directly in the default parent — never the parent, never a link or a file there. A department's folder of
+   * such a company folder is taken the same way (`parent`: that company folder, not an allowed root until it is opened).
    */
-  const placeOf = (folder: unknown): string => {
+  const placeOf = (folder: unknown, parent = defaultParent): string => {
     try {
       return paths.validate(folder as string)
     } catch (error) {
-      if (!defaultParent || typeof folder !== 'string' || !folder) throw error
+      if (!parent || typeof folder !== 'string' || !folder) throw error
       const resolved = path.resolve(folder)
-      if (path.dirname(resolved) !== defaultParent) throw error
+      if (path.dirname(resolved) !== parent) throw error
       let entry: fs.Stats | null = null
       try { entry = fs.lstatSync(resolved) } catch { entry = null }
       if (entry && !entry.isDirectory()) throw error
@@ -131,7 +132,8 @@ export function registerCompanySetupIpc(ipc: IpcRegistrar, { paths, appGit, sess
     if (workingFolderTaken?.(companyId, safe)) return { success: false, error: WORKING_FOLDER_TAKEN_MESSAGE }
     try {
       await fs.promises.mkdir(safe, { recursive: true })
-      for (const name of departmentFolders) await fs.promises.mkdir(paths.validate(path.join(safe, name)), { recursive: true })
+      const inDefaultParent = path.dirname(safe) === defaultParent
+      for (const name of departmentFolders) await fs.promises.mkdir(placeOf(path.join(safe, name), inDefaultParent ? safe : null), { recursive: true })
     } catch (error) {
       logError('working-folder', 'could not prepare the folder', error)
       return { success: false, error: 'フォルダを作れませんでした。別の場所を選んでください。' }
