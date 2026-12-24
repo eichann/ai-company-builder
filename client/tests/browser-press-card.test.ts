@@ -287,11 +287,44 @@ test('a write nobody declared the fields of (showAll): every field has its row; 
   const target = { label: CW.pressTarget, value: '42', byAi: true }
   const known = [{ label: '数', value: '3' }, { label: '品名', value: '用紙' }, { label: '宛先', value: '総務' }, { label: '控え', value: '総務' }]
   assert.deepEqual(pressCardItems(ALL, shapeOf('qty=3&a=%E7%B7%8F%E5%8B%99&item=%E7%94%A8%E7%B4%99&memo=&_token=csrf'), known), [
-    target, { label: '品名', value: '用紙', byAi: false },
+    target, { label: '品名（サイトの欄：item）', value: '用紙', byAi: false },
     { label: 'qty', value: '3', byAi: true }, { label: 'a', value: '総務', byAi: true }, { label: 'memo', value: CW.pressEmpty, byAi: true },
   ])
   assert.deepEqual(pressCardItems(ALL, shapeOf('x=%E7%94%A8%E7%B4%99&y=%E7%94%A8%E7%B4%99'), known)?.slice(1).map(i => [i.label, i.byAi]), [['x', true], ['y', true]], 'the same value twice')
   assert.equal(pressCardItems(ALL, shapeOf(`note=${encodeURIComponent('a\u200bb')}`), known), null)
   assert.equal(pressCardItems(ALL, shapeOf('{"a":{"b":"x\u202ey"}}', 'application/json'), known), null)
   assert.equal(pressCardItems(ALL, shapeOf(`${encodeURIComponent('no\u202ete')}=1`), known), null, 'a name that turns text')
+})
+
+test('a write nobody declared the fields of: the right value in the wrong field is seen — the site\'s field beside every named row, and a row in a field that is another thing asked for says so first', () => {
+  const shapeOf = (fields: Record<string, unknown>, path = '/orders/submit') => {
+    const r = readHeldWrite({ method: 'POST', url: `https://${HOST}${path}`, host: HOST, contentType: 'application/json', body: text(JSON.stringify(fields)) })
+    if (!r.ok) throw new Error(r.problem)
+    return r.shape
+  }
+  const rows = (fields: Record<string, unknown>, known: Array<{ label: string; value: string }>) => pressCardItems({ path: '/orders/submit', showAll: true }, shapeOf(fields), known)?.map(i => [i.label, i.value, i.byAi])
+  const dates = [{ label: '開始日', value: '2027-01-12' }, { label: '終了日', value: '2027-01-15' }]
+  // The two dates the other way round: by the site's own names, and by names only an engineer reads (never a guess).
+  assert.deepEqual(rows({ 件名: '研修', 開始日: '2027-01-15', 終了日: '2027-01-12' }, [...dates, { label: '件名', value: '研修' }]), [
+    ['終了日（サイトの欄：開始日。欄が違うかもしれません）', '2027-01-15', false], ['開始日（サイトの欄：終了日。欄が違うかもしれません）', '2027-01-12', false], ['件名（サイトの欄：件名）', '研修', false],
+  ])
+  assert.deepEqual(rows({ start_date: '2027-01-15', end_date: '2027-01-12' }, dates), [
+    ['終了日（サイトの欄：start_date）', '2027-01-15', false], ['開始日（サイトの欄：end_date）', '2027-01-12', false],
+  ])
+  assert.deepEqual(rows({ 開始日: '2027-01-12', 終了日: '2027-01-15' }, dates)?.map(r => r[0]), ['開始日（サイトの欄：開始日）', '終了日（サイトの欄：終了日）'])
+  // A price and a count the other way round; the page writes one name in full width.
+  const order = [{ label: '単価(円)', value: '1200' }, { label: '数量', value: '30' }]
+  assert.deepEqual(rows({ 数量: '1200', '単価（円）': '30' }, order)?.map(r => r[0]), ['単価(円)（サイトの欄：数量。欄が違うかもしれません）', '数量（サイトの欄：単価（円）。欄が違うかもしれません）'])
+})
+
+test('a write nobody declared the fields of: a password or a session is never on the card, inside a list or an object too; which record it goes to is, also when the plan wrote the number itself', () => {
+  const body = { user: 'mihon', password: 'himitsu-1', session_id: 's-88', login: { access_token: 't-77', area: '東' }, note: '{"otp":"445566"}' }
+  const r = readHeldWrite({ method: 'POST', url: `https://${HOST}/api/v2/docs/123/submit`, host: HOST, contentType: 'application/json', body: text(JSON.stringify(body)) })
+  if (!r.ok) throw new Error(r.problem)
+  const items = pressCardItems({ path: '/api/v2/docs/123/submit', showAll: true }, r.shape, [{ label: '合い言葉', value: 'himitsu-1' }])
+  assert.deepEqual(items?.map(i => [i.label, i.value]), [
+    [CW.pressTarget, '123'], ['user', 'mihon'], ['password', CW.pressSecret], ['session_id', CW.pressSecret],
+    ['login', `{"access_token":"${CW.pressSecret}","area":"東"}`], ['note', `{"otp":"${CW.pressSecret}"}`],
+  ])
+  assert.ok(items?.slice(1).every(i => i.byAi))
 })

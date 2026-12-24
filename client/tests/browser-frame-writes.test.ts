@@ -2327,9 +2327,9 @@ for (const [job, person, body, rows] of [
   ['出張（下書きは備品）', [{ label: '行き先', value: '大阪支店' }],
     // A page's own values nobody saw (the form's kind, its version, a nested list) go to the site too: each has its row.
     { form_id: 'trip-2', to: '大阪支店', lock_version: 7, days: [{ from: '1/20' }], _token: 'csrf-9' },
-    [{ label: '行き先', value: '大阪支店', byAi: false }, { label: 'form_id', value: 'trip-2', byAi: true }, { label: 'lock_version', value: '7', byAi: true }, { label: 'days', value: '[{"from":"1/20"}]', byAi: true }]],
+    [{ label: '行き先（サイトの欄：to）', value: '大阪支店', byAi: false }, { label: 'form_id', value: 'trip-2', byAi: true }, { label: 'lock_version', value: '7', byAi: true }, { label: 'days', value: '[{"from":"1/20"}]', byAi: true }]],
   ['休みの届け（下書きはお知らせ）', [{ label: '日付', value: '2027-02-03' }, { label: '理由', value: '私用' }],
-    { reason: '私用', date: '2027-02-03' }, [{ label: '理由', value: '私用', byAi: false }, { label: '日付', value: '2027-02-03', byAi: false }]],
+    { reason: '私用', date: '2027-02-03' }, [{ label: '理由（サイトの欄：reason）', value: '私用', byAi: false }, { label: '日付（サイトの欄：date）', value: '2027-02-03', byAi: false }]],
 ] as const) {
   test(`a one-off plan at an address its member presses themselves in a draft goes on as asked and ends with their press: ${job}`, async () => {
     const plan = JSON.stringify({ do: 'plan', summary: '申請します', affects: '', values: [], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
