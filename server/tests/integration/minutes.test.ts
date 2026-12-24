@@ -881,6 +881,106 @@ describe('「どのまとまりの会議ですか？」 (the server decides what
     expect([again.status, again.body.code]).toEqual([409, 'MINUTES_HAS_BUNDLE'])
   })
 
+  it('a meeting that says a 案件\'s name without the company in its brackets: that 案件 is the guess, not a tie between the company\'s two', async () => {
+    const other = dealIdOf('生成AI研修 2期（株式会社サンプル）')
+    const deal = dealIdOf('研修導入（株式会社サンプル）')
+    const asked = async () => (await call('mn-sato', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)).body.data as Json
+    const titleOf = (id: string) => (db.prepare('SELECT title FROM records WHERE company_id = ? AND id = ?').get(CO, id) as { title: string }).title
+    const titleIs = (id: string, t: string) => db.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run(t, CO, id)
+    const kept = [titleOf(salesId), titleOf(other)]
+    try {
+      titleIs(salesId, '生成AI研修 2期のお打ち合わせ')
+      expect((await asked()).suggested).toMatchObject({ id: other })
+      // The company written without its form: the 案件's own 相手, so its brackets are left out too.
+      titleIs(other, '生成AI研修 2期（サンプル）')
+      expect((await asked()).suggested).toMatchObject({ id: other })
+      // A word every title has says neither: the two stay together in the list.
+      titleIs(salesId, '研修のお打ち合わせ')
+      const tie = await asked()
+      expect([tie.suggested, tie.likely.map((x: Json) => x.id).sort()]).toEqual([null, [deal, other].sort()])
+      expect(linkOf(salesId, 'bundle')).toBeNull()
+    } finally {
+      titleIs(salesId, kept[0])
+      titleIs(other, kept[1])
+    }
+  })
+
+  it('two 案件 of one company: the title decides by a name it says whole; never the shorter of 「…」 and 「… 2期」 by a title that says another 期', async () => {
+    const second = dealIdOf('生成AI研修 2期（株式会社サンプル）')
+    const deal = dealIdOf('研修導入（株式会社サンプル）')
+    const titleOf = (id: string) => (db.prepare('SELECT title FROM records WHERE company_id = ? AND id = ?').get(CO, id) as { title: string }).title
+    const titleIs = (id: string, t: string) => db.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run(t, CO, id)
+    const kept = [titleOf(salesId), titleOf(deal)]
+    /** Which is suggested alone (one press), for the meeting's title beside the other 案件's. */
+    const alone = async (meeting: string, other: string) => {
+      titleIs(salesId, meeting)
+      titleIs(deal, other)
+      const q = (await call('mn-sato', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)).body.data as Json
+      expect(q.likely.map((x: Json) => x.id).sort()).toEqual([deal, second].sort())
+      return q.suggested && !q.suggested.others ? q.suggested.id : null
+    }
+    const FIRST = '生成AI研修（株式会社サンプル）'
+    const unlink = () => db.prepare("DELETE FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer'").run(CO, second)
+    const links = db.prepare("SELECT * FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer'").all(CO, second) as Json[]
+    try {
+      for (const t of ['生成AI研修 第2期のご相談', '生成AI研修の2期のご相談', '生成AI研修 3期のご相談', '生成AI研修のお打ち合わせ', '生成AI研修']) expect(await alone(t, FIRST), t).toBeNull()
+      expect(await alone('生成AI研修 2期のお打ち合わせ', FIRST)).toBe(second)
+      expect(await alone('生成AI研修 2期のお打ち合わせ', 'プロンプト研修（株式会社サンプル）')).toBe(second)
+      expect(await alone('生成AI研修 2期のお打ち合わせ', '生成AI研修 1期（株式会社サンプル）')).toBe(second)
+      expect(await alone('株式会社サンプル様 お打ち合わせ', 'プロンプト研修（株式会社サンプル）')).toBeNull()
+      // Its company not on it yet: still as near as the one it goes on from, and still the one said whole.
+      expect(links.length).toBeGreaterThan(0)
+      unlink()
+      expect(await alone('生成AI研修 第2期のご相談', FIRST)).toBeNull()
+      expect(await alone('生成AI研修 2期のお打ち合わせ', FIRST)).toBe(second)
+    } finally {
+      unlink()
+      for (const l of links) db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, ?, ?, ?)').run(CO, l.source_id, l.name, l.position, l.target_id)
+      titleIs(salesId, kept[0])
+      titleIs(deal, kept[1])
+    }
+  })
+
+  it('three 案件 of one company, 「…」・「… 2期」・「… 3期」: the one said whole is suggested alone, the other 期 no nearer by the shared name', async () => {
+    const second = dealIdOf('生成AI研修 2期（株式会社サンプル）')
+    const first = dealIdOf('研修導入（株式会社サンプル）')
+    const third = 'deal-third0000000001'
+    const titleIs = (id: string, t: string) => db.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run(t, CO, id)
+    const meeting = (db.prepare('SELECT title FROM records WHERE company_id = ? AND id = ?').get(CO, salesId) as { title: string }).title
+    /** Another 案件 like the second one: its row, its state and its 相手. */
+    const copy = (table: string, key: string) => {
+      for (const row of db.prepare(`SELECT * FROM ${table} WHERE company_id = ? AND ${key} = ?`).all(CO, second) as Json[]) {
+        const made = { ...row, [key]: third }
+        db.prepare(`INSERT INTO ${table} (${Object.keys(made).join(', ')}) VALUES (${Object.keys(made).map(() => '?').join(', ')})`).run(...Object.values(made))
+      }
+    }
+    const asked = async (title: string) => {
+      titleIs(salesId, title)
+      return (await call('mn-sato', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)).body.data as Json
+    }
+    try {
+      copy('records', 'id'); copy('record_state', 'record_id'); copy('record_links', 'source_id')
+      titleIs(first, '生成AI研修（株式会社サンプル）')
+      titleIs(third, '生成AI研修 3期（株式会社サンプル）')
+      for (const [title, id] of [['生成AI研修 2期のお打ち合わせ', second], ['生成AI研修 3期のお打ち合わせ', third]]) {
+        const q = await asked(title)
+        expect(q.suggested, title).toMatchObject({ id })
+        expect(q.suggested.others, title).toBeFalsy()
+      }
+      // Said another way, or only the shared name: any of them, never the shortest.
+      for (const title of ['生成AI研修 第3期のご相談', '生成AI研修のお打ち合わせ']) {
+        const q = await asked(title)
+        expect([!q.suggested || !!q.suggested.others, q.likely.map((x: Json) => x.id).sort()], title).toEqual([true, [first, second, third].sort()])
+      }
+    } finally {
+      db.prepare('DELETE FROM record_links WHERE company_id = ? AND source_id = ?').run(CO, third)
+      db.prepare('DELETE FROM record_state WHERE company_id = ? AND record_id = ?').run(CO, third)
+      db.prepare('DELETE FROM records WHERE company_id = ? AND id = ?').run(CO, third)
+      titleIs(salesId, meeting)
+      titleIs(first, '研修導入（株式会社サンプル）')
+    }
+  })
+
   it('「『…』の会議ですか？」: the 相手\'s one open まとまり the member reads is suggested, never linked until はい', async () => {
     const suggestedOf = async (user: string) => (await questions(user)).questions.find(q => q.recordId === salesId)?.suggested
     // Two open deals of the 相手: the plain question.

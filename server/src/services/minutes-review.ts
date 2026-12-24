@@ -6,7 +6,8 @@
  * never made again (a second reading, 「もう一度読む」). It links the meeting as its origin
  * (出どころ), lives in the meeting's folder (the same readers), and is the assignee's own
  * (requested_by = assignee): they complete it themselves — nothing completes it when the last
- * proposal was added or put away. The ledger's actor is the minutes intake (`MINUTES_ACTOR`,
+ * proposal was added or put away. One exception (owner decision 2026-12-24, 押しを4回に ⑤): their own thank-you of the
+ * meeting sent, with no proposal left, completes it (outbound-mail.ts `finishWorkSent`; 「やり直す」 brings it back). The ledger's actor is the minutes intake (`MINUTES_ACTOR`,
  * cause system), never a person.
  */
 import { MINUTES_ACTOR, MINUTES_REVIEW_KEY, MINUTES_REVIEW_KIND } from '../../shared/core/core-types'

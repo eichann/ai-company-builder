@@ -114,6 +114,14 @@ steps:
     tools: [records]
     actions: [task.set_due]
     creates: [task]
+  prepare:
+    label: 金額の案を作る
+    for: { type: deal, state: open }
+    start: ai_turn
+    procedure: { default: steps/prepare.md }
+    tools: [plugin_operations, approvals]
+    sends:
+      - { slot: amount, kind: operation, operation: update_deal }
 `
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -137,14 +145,14 @@ const outsideCalls = () => fake.requests.length
 
 /** The execution run of `step` on the deal, held by this test's app (as a claim would make it); returns its id. */
 const runs = new Map<string, string>()
-function runOf(step: string): string {
+function runOf(step: string, userId = member.userId): string {
   const known = runs.get(step)
   if (known) return known
   const id = `rg-run-${runs.size + 1}`
   runs.set(step, id)
   const at = ts()
   insertRun(companyData.forCompany(CO).aiRuns, {
-    id, subject: { kind: 'record', id: recordOf('1000000001') }, step, userId: member.userId, state: 'running', generation: 1, deviceId: 'device-rg-0001',
+    id, subject: { kind: 'record', id: recordOf('1000000001') }, step, userId, state: 'running', generation: 1, deviceId: 'device-rg-0001',
     conversationId: `conv-${id}`, claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null,
     retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null, createdAt: at, updatedAt: at, closedAt: null,
   })
@@ -178,7 +186,7 @@ beforeAll(async () => {
   expect(manifest).toContain('who: [role:deal_reviewer]\n    via: [screen]')
   writeFileSync(join(pkg, 'plugin.yaml'), manifest + ROLES + STEPS)
   mkdirSync(join(pkg, 'steps'))
-  for (const s of ['work', 'ask', 'plain', 'tidy', 'tags', 'said']) writeFileSync(join(pkg, 'steps', `${s}.md`), `# ${s}\n`)
+  for (const s of ['work', 'ask', 'plain', 'tidy', 'tags', 'said', 'prepare']) writeFileSync(join(pkg, 'steps', `${s}.md`), `# ${s}\n`)
   Object.assign(process.env, {
     BROKER_KEK_FILE: join(kekDir, 'kek'), PLUGINS_DIR: shelfDir, ACB_ALLOW_FAKE_UPSTREAMS: '1', ACB_FAKE_HUBSPOT_URL: `http://127.0.0.1:${port}`,
   })
@@ -783,5 +791,45 @@ describe("a step's run with nobody there writes only the records its step may", 
     expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: false })).ok).toBe(true)
     try { expect(await make(said)).toMatchObject(REFUSED) } finally { expect((await services.plugins.setEnabled(owner, 'sample-sales', { enabled: true })).ok).toBe(true) }
     expect(await services.pluginRunGate.runWriteRefusal(member, { runId: runOf('minutes-reading'), conversationId: 'conv-core' }, { kind: 'create', type: 'task' })).toBeNull()
+  })
+})
+
+describe('決めること follows a set as its run prepares and closes it', () => {
+  it('the run closing tells its person\'s apps once more: read then, the request is the set\'s row (「確かめて送る」)', async () => {
+    const seen: string[] = []
+    const others: string[] = []
+    const decide = async () => {
+      const sets = await services.preparedPress.pendingSets(owner)
+      return services.decideList.list(owner, { sets, setRows: true }).items.filter((i: Json) => i.kind === 'approval' && i.recordId === approvalId).map((i: Json) => i.set?.count ?? null)
+    }
+    let approvalId = ''
+    // As the app: every signal is a moment to read, and nothing else is.
+    const opened = services.push.open(CO, owner.userId, { send: (e: Json) => { seen.push(e.kind) } })
+    const other = services.push.open(CO, 'rg-lead', { send: (e: Json) => { others.push(e.kind) } })
+    try {
+      // The owner's run: they may decide its request themselves.
+      const runId = runOf('sample-sales__prepare', owner.userId)
+      const run = companyData.forCompany(CO).aiRuns.byId(runId)
+      const t = await call({ user: owner.userId, method: 'POST', path: `/api/companies/${CO}/me/record-tokens`, body: { conversationId: run.conversationId, agent: 'claude-code', scope: 'act', run: { id: runId, generation: 1 } } })
+      expect(t.status, JSON.stringify(t.body)).toBe(201)
+      currentUser.id = null
+      const id = recordOf('1000000001')
+      const version = (db.prepare('SELECT version FROM record_state WHERE company_id = ? AND record_id = ?').get(CO, id) as Json).version
+      const res: Response = await app.request(`/api/records-ai/plugins/sample-sales/records/${id}/operations/update_deal`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t.body.data.token}`, 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify({ expectedVersion: version, fields: { next_step: '見積りの確かめ' }, note: '会議で次の一歩が決まったため' }),
+      })
+      const asked = await res.json() as Json
+      expect(res.status, JSON.stringify(asked)).toBeLessThan(300)
+      approvalId = (db.prepare("SELECT ref_id FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND ref_kind = 'approval'").get(CO, runId) as Json).ref_id
+      // The run still prepares: a request of its own, no set yet.
+      expect(await decide()).toEqual([null])
+      seen.length = 0
+      others.length = 0
+      expect(services.aiRuns.finish(owner, runId, { generation: 1, outcome: 'done' })).toMatchObject({ ok: true, value: { run: { state: 'done' } } })
+      expect(await decide()).toEqual([1])
+      expect(seen).toEqual(['records'])
+      expect(others).toEqual([])
+    } finally { opened.close?.(); other.close?.() }
   })
 })
