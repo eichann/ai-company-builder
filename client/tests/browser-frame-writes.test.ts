@@ -1825,6 +1825,19 @@ test('the read-back: a write whose answer was lost is found done when its own ad
   assert.equal(said, workWordsForAi({ kind: 'stopped', why: 'read-back' }, [], []))
   assert.equal(landed.w.site.requests.length, 1, 'never sent again')
 
+  // The login ran out at the send, and the read-back found it there: every line of the card says so.
+  const late = withDoubts([], {
+    answers: [CLICK_SAVE], signInFrom: 2, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false, afterRead: ['/coupons'] }) }),
+    reads: { '/coupons': '{"title":"秋のクーポン"}' },
+  })
+  late.w.onStep = () => { late.w.reads['/coupons'] = '{"title":"冬のクーポン"}' }
+  await late.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.deepEqual(late.w.calls.filter(c => c.startsWith('frameReport')), ['frameReport unknown', 'frameReport done read-back'])
+  const text = JSON.stringify(viewOf(late.wiring))
+  assert.equal(text.includes(CW.signedOut), false)
+  assert.ok(text.includes(CW.writeOutcome.done))
+  assert.equal(text.includes('答えがサイトから来なかった'), false, 'the site did answer')
+
   // A read-back the server did not take counts for nothing: the person is asked as before.
   const untaken = withDoubts([], {
     site: { requests: [], answer: () => null }, readBackTaken: false,
@@ -2303,6 +2316,12 @@ test('the sign-in page right after a send (the login ran out at that moment): th
   assert.equal(text.includes(CW.writeOutcome.done), false)
   assert.equal(text.includes(CW.writeOutcome['not-sent']), false)
   assert.ok(text.includes(CW.signedOut))
+  // The card opens the site's window to sign in and look; coming back starts nothing, so nothing is sent again.
+  assert.deepEqual(view.next, { kind: 'login' })
+  for (const answer of ['login', 'returned', 'signedIn', 'proceed']) assert.notEqual(out.wiring.decide(COMPANY, FRAME_RUN, answer)?.ok, true, answer)
+  const again = await out.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'いつものクーポン', skill: 'coupons', said: [], values: [], items: [], decision: FRAME_RUN, signal: new AbortController().signal, onCard: () => {} })
+  assert.equal(again.words, W.badDecision)
+  assert.equal(out.w.site.requests.length, 1)
   assert.match(out.w.calls.find(c => c.startsWith('runFinish')) ?? '', /"outcome":"unknown"/)
 
   // Sent by the last step the run had: the page is still looked at before the write is told.

@@ -1152,7 +1152,7 @@ export const BROWSER_WORK_WORDS = {
   doneDiffers: '書き込みは送り、サイトは受け付けましたが、読み直すと、約束した値や送った値と違う項目がありました。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   unknown: '分からない書き込みがあります（送ったあと、サイトが受け付けたか確かめられませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
   /** After `unknown`: the login ran out at the send. */
-  unknownSignedOut: '送った直後に、サイトがログインの画面になりました。ユーザーにログインしてもらい、入っているかを見てもらってから、カードの［済んでいた］か［されていなかった］を押してもらってください。確かめる前に、もう一度入れることを勧めないでください。',
+  unknownSignedOut: '送った直後に、サイトがログインの画面になりました。カードに［開いてログインする］を出しました。ユーザーにログインしてもらい、入っているかを見てもらってから、カードの［済んでいた］か［されていなかった］を押してもらってください。確かめる前に、もう一度入れることを勧めないでください。',
   doneNothingSent: 'ブラウザ操作の係の AI は終わったと答えましたが、この作業ではサイトに何も送っていません（送った書き込みは0件です）。サイトに入れる・申請するなどの作業なら、まだ済んでいません。済んだ・送ったと伝えず、ユーザーにそのまま伝えて、カードとサイトの画面を見てもらってください。',
   /** The same, when the approved steps hold a write the person sends from a card and that card never came up. */
   doneNotReached: (buttons: readonly string[]) => `この作業では、まだ${buttonList(buttons)}は済んでいません。ブラウザ操作の係の AI は、送る前にユーザーへ見せるカードが出る前に終わりました（サイトに送った書き込みは0件です）。済んだ・送ったと伝えず、このとおり伝えてください。ユーザーに自分で入力し直すよう勧めず、カードを見てもらって続けるか聞き、続けるなら同じ作業をもう一度頼んでください（サイトに送るのは、ユーザーがカードの${buttonList(buttons)}を押した時だけです）。`,
@@ -1174,7 +1174,7 @@ export const BROWSER_WORK_WORDS = {
     'server-refused': '止まりました：サーバーが続けることを断りました（会社の設定・許可・この PC の登録のどれかが変わりました）。',
     'earlier-done': '止まりました：前に送って結果が分からなかった書き込みについて、ユーザーが「済んでいた」と答えました。同じものを二重に作らないよう、この作業ではサイトに何も書いていません。',
     'earlier-unknown': '止まりました：前に送って結果が分からない書き込みがあり、ユーザーの答え（済んでいた／されていなかった）がなかったため、この作業ではサイトに何も書いていません。',
-    'read-back': '止まりました：書き込みの答えがサイトから来なかったため、作業をそこで止めました。読み直したところ、その書き込みは済んでいました（もう一度は送りません）。',
+    'read-back': '止まりました：書き込みをサイトが受け付けたか確かめられなかったため、作業をそこで止めました。読み直したところ、その書き込みは済んでいました（もう一度は送りません）。',
     'steps-unsealed': '始めませんでした：サーバーが Skill の手順の版を答えなかったため（サーバーが古い）、承認された手順か確かめられません。サイトには何も書いていません。',
     'steps-too-large': '始めませんでした：Skill の手順（SKILL.md と site-notes.md）が長すぎて、全部を係の AI に渡せません。サイトには何も書いていません。管理者に手順を短くしてもらってください。',
     'steps-missing': '始めませんでした：この PC に Skill の手順（SKILL.md・site-notes.md）がありません（その部署のフォルダをダウンロードしていないなど）。サイトには何も書いていません。',
@@ -1344,6 +1344,8 @@ const CW = BROWSER_WORK_CARD_WORDS
  * member asks again in their own words, having seen what was written.
  */
 export function workStopNext(end: WorkEnd, question: string | null, held = 0): BrowserStopNext | null {
+  // The login ran out at the send: the window to sign in and look, never a way on (the send is in doubt).
+  if (end.kind === 'unknown' && end.signedOut) return { kind: 'login' }
   if (end.kind !== 'stopped') return null
   // Only a run that wrote nothing goes on after the login: a new run starts the work over from the site's own state.
   if (end.why === 'need-login') return held === 0 ? { kind: 'login', resume: true } : { kind: 'login' }

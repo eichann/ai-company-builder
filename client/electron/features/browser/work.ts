@@ -1143,7 +1143,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const inDoubtFirst = held.find(r => r.outcome === 'unknown' && typeof r.write === 'number')
       const landed = await readBack(inDoubtFirst) ? inDoubtFirst : undefined
-      const records = landed ? held.map(r => (r === landed ? { ...r, outcome: 'done' as const, status: null } : r)) : held
+      const records = landed ? held.map(r => (r === landed ? { ...r, outcome: 'done' as const, status: null, signedOut: undefined } : r)) : held
       // The after-read: each declared address, `{created}` from the answers, read again through the read session.
       const doneRecords = records.filter(r => r.outcome === 'done' && r.path !== null)
       const done = doneRecords.map(r => ({ path: r.path as string, created: r.answerText ? createdIdOf(r.answerText) : null }))
