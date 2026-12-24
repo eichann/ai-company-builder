@@ -75,7 +75,7 @@ function put(companyId: string, skill: string, declaration: string, text = 'v1')
   store[companyId] = { ...(store[companyId] ?? {}), [path]: content }
   return content
 }
-/** A change landed by `by` (what afterPush / shelfChanged hand the service, without waiting for them). */
+/** A change landed by `by` (what afterPush / shelfChanged hand the service, without waiting for them), awaited until recorded. */
 async function land(by: Member, declaration: string, text = 'v1', opts: { thenCurrent?: () => void; path?: string; elsewhere?: { paths: string[]; complete: boolean } } = {}) {
   const path = opts.path ?? P
   const before = store[by.companyId]?.[path]?.declaration ?? null
@@ -86,12 +86,25 @@ async function land(by: Member, declaration: string, text = 'v1', opts: { thenCu
   }
   // Another change landing after this one, before it is read (the server reads its copy again: `current`).
   opts.thenCurrent?.()
-  // `landed` is internal: reach it the way a push does, through a stand-in pushed() list.
-  const was = source.pushed
+  // `landed` is internal: reach it the way a push does, through a stand-in pushed() list. Waited for until it is done, never
+  // for a time: on a loaded machine a fixed wait ended before the landing ran, and the next one took its place.
+  const was = { pushed: source.pushed, read: source.read }
+  let readIt!: () => void
+  const read = new Promise<void>(resolve => { readIt = resolve })
   source.pushed = async () => [content]
-  svc.afterPush(by.companyId, by, 'x')
-  await new Promise(r => setTimeout(r, 5))
-  source.pushed = was
+  // The service reads its copy of the Skill once, then records the landing without awaiting anything else (`landed`).
+  source.read = async (companyId, at) => { try { return await was.read(companyId, at) } finally { if (at === path) readIt() } }
+  try {
+    svc.afterPush(by.companyId, by, 'x')
+    let stuck: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([read, new Promise((_, reject) => { stuck = setTimeout(() => reject(new Error(`the landing of ${path} never read it`)), 5_000) })])
+    clearTimeout(stuck)
+    // Whatever the service does on the read's answer runs before the next turn of the loop.
+    await new Promise(resolve => setImmediate(resolve))
+  } finally {
+    source.pushed = was.pushed
+    source.read = was.read
+  }
 }
 
 function value<T>(r: { ok: true; value: T } | Refusal): T {
