@@ -45,18 +45,22 @@ interface Subject {
   /** Fields the site's page puts in by itself, from the row. */
   page: (values: Record<string, string>, row: number) => Record<string, string>
   table: { columns: string[]; rows: string[][] }; columns: Array<{ column: string; label: string }>
+  /** What the card must say of the fields the page puts in. */
+  beside: BrowserListView['beside']
 }
 const FURNITURE: Subject = {
   site: 'daicho.example.test', path: '/assets', bind: { nm: '備品の名前', plc: '置き場所', amt: '金額' },
   page: () => ({ _token: Math.random().toString(36), kind: 'desk' }),
   table: { columns: ['品名', '置き場所', '取得額', 'メモ'], rows: Array.from({ length: 6 }, (_, i) => [`机 ${i + 1}`, i % 2 ? '会議室' : '事務室', `${20_000 + i * 100}`, `控え${i}`]) },
   columns: [{ column: '品名', label: '備品の名前' }, { column: '置き場所', label: '置き場所' }, { column: '取得額', label: '金額' }],
+  beside: [{ name: 'kind', value: 'desk' }],
 }
 const LECTURES: Subject = {
   site: 'yoyaku.example.test', path: '/rooms/book', fields: { _method: 'PUT' }, bind: { 'date': '日付', from: '開始', who: '講師' },
   page: (v) => ({ title: v['講師'], status: 'open', '_method': 'PUT' }),
   table: { columns: ['開始', '日にち', '担当'], rows: [['10:00', '2027-02-01', '見本 一郎'], ['13:00', '2027-02-02', '見本 花子'], ['15:00', '2027-02-03', '見本 次郎'], ['10:30', '2027-02-04', '見本 三郎']] },
   columns: [{ column: '担当', label: '講師' }, { column: '日にち', label: '日付' }, { column: '開始', label: '開始' }],
+  beside: [{ name: 'title', column: '担当' }, { name: 'status', value: 'open' }],
 }
 
 interface Over {
@@ -163,6 +167,12 @@ for (const [name, subject] of [['a register of furniture', FURNITURE], ['booking
     await w.first()
     const rest = await w.until(v => v.phase === 'rest')
     assert.equal(w.site.length, 2)
+    // Before the one press, everything a row will carry is on the card: the table's cells, and what stands beside them.
+    const shown = [...subject.columns.map(c => c.label), ...(rest.beside ?? []).map(b => b.name)].sort()
+    // (`_token` and `_method` are the frameworks' own.)
+    const sent = Object.keys(w.site[0]).filter(f => !['_token', '_method'].includes(f)).map(f => subject.bind[f] ?? f).sort()
+    assert.deepEqual(shown, sent)
+    assert.deepEqual(rest.beside, subject.beside)
     assert.deepEqual(rest.leftOut, subject.table.columns.filter(c => !subject.columns.some(x => x.column === c)))
     await w.pressRest()
     const end = await w.until(v => v.phase === 'finished')
@@ -252,6 +262,15 @@ describe('a site that writes the same number or day another way', () => {
     await w.pressRest()
     const v = await w.until(x => x.phase === 'stopped')
     assert.deepEqual([v.stop?.kind, w.site.length, v.edits, v.respelled], ['not-sent', 2, edits, undefined])
+  })
+  it('learnt at the second row: the row that is in keeps the values it went with', async () => {
+    const commas = { ...FURNITURE, table: { ...FURNITURE.table, rows: FURNITURE.table.rows.map((r, i) => [r[0], r[1], `${20 + i},000`, r[3]]) } }
+    const w = world(commas, { hand: (f, n): Record<string, string> => (n > 1 ? { amt: f.amt.replace(/,/g, '') } : {}) })
+    w.start()
+    const { row } = await w.first()
+    const v = await w.until(x => !!x.first?.places)
+    assert.equal(v.respelled?.length, 1)
+    assert.deepEqual([v.edits.cells[row], Object.keys(v.edits.cells).length], [undefined, 5])
   })
   it('a site that changes its way again is not followed: the row is not sent', async () => {
     const commas = { ...FURNITURE, table: { ...FURNITURE.table, rows: FURNITURE.table.rows.map((r, i) => [r[0], r[1], `${20 + i},000`, r[3]]) } }
