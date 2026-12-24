@@ -64,8 +64,10 @@ export const BROWSER_REQUEST_LIST = Object.freeze({ firstDone: 2, refusedInRow: 
 export function browserRequestListStopped(rows: ReadonlyArray<{ state: BrowserRequestState; endedAt: string | null; endReason: string | null }>): boolean {
   const answered = rows.filter(r => r.endedAt !== null && (r.state === 'done' || r.endReason === 'refused'))
     .sort((a, b) => ((a.endedAt as string) < (b.endedAt as string) ? -1 : 1))
+  const refusedAt = new Set(answered.filter(r => r.state !== 'done').map(r => r.endedAt))
   let inRow = 0
-  return answered.some((r) => { inRow = r.state === 'done' ? 0 : inRow + 1; return inRow >= BROWSER_REQUEST_LIST.refusedInRow })
+  // A row done at the very moment another was refused breaks no row of refusals: their order is not known, so it stops.
+  return answered.some((r) => { inRow = r.state !== 'done' ? inRow + 1 : refusedAt.has(r.endedAt) ? inRow : 0; return inRow >= BROWSER_REQUEST_LIST.refusedInRow })
 }
 
 /** Most pages one application may have (a guard on what the server keeps, not a site's limit). */

@@ -100,4 +100,9 @@ describe('a list stops after two refusals in a row', () => {
     const [first, done, last] = rows('refused', 'done', 'refused')
     expect(browserRequestListStopped([first, last, done])).toBe(false)
   })
+  it('a row done in the same millisecond as a refusal does not break the row of refusals (the order is not known)', () => {
+    const [first, done, last] = rows('refused', 'done', 'refused')
+    expect(browserRequestListStopped([first, { ...done, endedAt: last.endedAt }, last])).toBe(true)
+    expect(browserRequestListStopped([first, { ...done, endedAt: first.endedAt }, last])).toBe(true)
+  })
 })
