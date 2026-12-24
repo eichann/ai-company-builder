@@ -198,6 +198,30 @@ const WORK_PAGE = `<!doctype html><meta charset="utf-8"><title>work</title><p>wo
 </script>`
 
 /**
+ * A site that asks 「…しますか？」 with the browser's own windows before it goes on: a save, a save no frame covers, a deletion
+ * by a plain address (a page move, a link, a request of its script), two windows in a row, a prompt, and one the page
+ * opens by itself. `__heard` is what the page heard from each window.
+ */
+const CONFIRM_PAGE = `<!doctype html><meta charset="utf-8"><title>confirm</title>
+<button id="send">申請する</button> <button id="outside">枠の外へ送る</button> <button id="move">移って消す</button>
+<a href="/confirm-gone/link" onclick="return ask('link', 'リンクで消しますか？')">リンクで消す</a>
+<button id="fetch">裏で消す</button> <button id="twice">二度たずねる</button> <button id="prompt">書いてもらう</button>
+<script>
+  window.__heard = []
+  const ask = (id, text) => { const ok = confirm(text); window.__heard.push(id + ':' + (ok ? 'ok' : 'cancel')); return ok }
+  const on = (id, run) => document.getElementById(id).addEventListener('click', run)
+  const post = (path, name) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) })
+    .then(r => { window.__heard.push(name + ':' + r.status); return fetch('/confirm-list') }).then(r => window.__heard.push('list:' + r.status), () => window.__heard.push(name + ':failed'))
+  on('send', () => { if (ask('send', '送信しますか？')) post('/work/save', 'confirmed') })
+  on('outside', () => { if (ask('outside', '枠の外へ送りますか？')) post('/work/auto', 'outside') })
+  on('move', () => { if (ask('move', '消しますか？')) location.href = '/confirm-gone/move' })
+  on('fetch', () => { if (ask('fetch', '裏で消しますか？')) fetch('/confirm-gone/fetch').catch(() => window.__heard.push('fetch:failed')) })
+  on('twice', () => { ask('first', '一つ目'); ask('second', '二つ目') })
+  on('prompt', () => { let said = null; try { said = prompt('理由') } catch { /* this engine offers none */ } window.__heard.push('prompt:' + said) })
+  window.byItself = () => ask('alone', 'ひとりでに')
+</script>`
+
+/**
  * An application form with a file field (design 「ブラウザの添付」 12-23): its script sends the form as multipart, as most
  * sites do (`fetch(new FormData(form))`); `zeros` says whether the file the field holds is all zeros (what the page sees).
  */
@@ -451,6 +475,11 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
           return
         }
         res.end('ok')
+        return
+      }
+      if (host === 'op.test' && url === '/confirm') {
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end(CONFIRM_PAGE)
         return
       }
       if (host === 'op.test' && url === '/work') {

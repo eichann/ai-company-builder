@@ -230,6 +230,7 @@ async function run() {
   }
   result.workFlows = flows
   result.verify = await verifyScenarios(win)
+  result.confirms = await confirmScenarios(win, sites)
 
   // The login: a cookie and storage of the site, then cleared.
   await js(`document.cookie = 'sid=1; Secure; Max-Age=3600'; localStorage.setItem('k', 'v'); 1`)
@@ -720,6 +721,66 @@ async function verifyScenarios(win: BrowserShellWindow) {
   }
   await page.loadURL('https://op.test/')
   await wait(500)
+  return out
+}
+
+/**
+ * The page's own 「送信しますか？」 (sites.ts `/confirm`) in each kind of run: reading, a write task's preview (writes held, no
+ * `confirmed`), the approved work, and its test (事前テスト). What the page heard, what was told, and what reached the site.
+ */
+async function confirmScenarios(win: BrowserShellWindow, sites: Sites) {
+  const page = win.webContents
+  const signal = new AbortController().signal
+  const js = (code: string) => page.executeJavaScript(code, true)
+  const heard = async (): Promise<string[]> => JSON.parse(String(await js('JSON.stringify(window.__heard || [])').catch(() => '[]')))
+  const run = async (kind: 'read' | 'preview' | 'work' | 'trial', names: readonly string[]) => {
+    const out: Record<string, unknown> = {}
+    const told: string[] = []
+    const from = sites.hits.length
+    const savedFrom = sites.work.length
+    let nextWrite = 0
+    const writer = createFrameWriter({
+      companyId: 'company-1', runId: `bf_${'d'.repeat(32)}`, host: 'op.test', going: () => true, stepsSoFar: () => 0,
+      frames: [{ frame: 1, method: 'POST', path: '/work/save', query: null, fields: {}, max: 4, left: 4 }],
+      api: {
+        async framePermit() { return { kind: 'ok', value: { write: ++nextWrite, frame: 1, permittedAt: new Date().toISOString(), validMs: 5000 } } },
+        async frameReport() { return { kind: 'ok', value: {} } },
+      },
+    })
+    try {
+      out.entered = await win.browse.enter(() => false, kind === 'read' ? undefined : {
+        holdWrite: held => (kind === 'preview' ? Promise.resolve({ kind: 'fail' as const }) : writer.hold(held)), neverRead: () => false,
+        ...(kind === 'preview' ? {} : { confirmed: (text: string) => { told.push(text) } }), ...(kind === 'trial' ? { trial: true as const } : {}),
+      })
+      for (const name of names) {
+        await win.browse.act({ do: 'go', path: '/confirm' }, signal)
+        let result: BrowserActResult | null = null
+        // Pressed again (at most 3 times) until the page heard it: a press may land before the page is drawn.
+        for (let i = 0; i < 3 && (await heard()).length === 0; i++) {
+          const ref = (await win.browse.snapshot())?.elements.find(e => e.name === name)?.ref ?? -1
+          result = await win.browse.act({ do: 'click', ref }, signal)
+          await wait(800)
+        }
+        out[name] = { heard: await heard(), dialogs: result?.dialogs, url: page.getURL() }
+      }
+      await win.browse.act({ do: 'go', path: '/confirm' }, signal)
+      await js(`setTimeout(() => byItself(), 50); 1`)
+      await wait(500)
+      out.byItself = await heard()
+    } catch (e) {
+      out.error = String(e)
+    } finally {
+      await win.browse.leave()
+    }
+    out.told = told
+    out.saved = sites.work.slice(savedFrom).map(w => w.name)
+    out.reached = sites.hits.slice(from).filter(h => h.path.startsWith('/confirm-gone') || (h.method !== 'GET' && h.method !== 'HEAD')).map(h => `${h.method} ${h.path}`)
+    return out
+  }
+  const all = ['申請する', '枠の外へ送る', '移って消す', 'リンクで消す', '裏で消す', '二度たずねる', '書いてもらう']
+  const out = { read: await run('read', ['申請する']), preview: await run('preview', ['申請する', '移って消す']), work: await run('work', all), trial: await run('trial', ['申請する', '移って消す']) }
+  await page.loadURL('https://op.test/').catch(() => {})
+  await wait(300)
   return out
 }
 

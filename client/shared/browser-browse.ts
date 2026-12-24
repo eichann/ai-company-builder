@@ -216,13 +216,21 @@ export const aimedAction = (a: BrowserBrowseAction): boolean => (a.do === 'click
 
 // ── What an action did (agent-browser.md "What a press did") ─────────────────────────────────────────────────────────
 
-/** A JavaScript dialog the page opened while the operator had the window. The app never says yes to one. */
+/**
+ * A JavaScript dialog the page opened while the operator had the window. The app dismisses it; only a write run's own press
+ * may have its `confirm` answered OK (`BrowserWorkHooks.confirmed`), which permits no write: that is still held.
+ */
 export const BROWSER_DIALOG_KINDS = ['alert', 'confirm', 'prompt'] as const
 export type BrowserDialogKind = typeof BROWSER_DIALOG_KINDS[number]
 export interface BrowserActDialog {
   kind: BrowserDialogKind
-  /** Its text as the page wrote it (page text: the operator's only), one line, bounded. */
+  /** Its text as the page wrote it (page text: the operator's and the member's card only), one line, bounded. */
   text: string
+  /**
+   * A confirm answered OK (absent: dismissed). `ok-read-stopped`: the page then went for a page or data of the site before
+   * any write was sent, and that was stopped.
+   */
+  answered?: 'ok' | 'ok-read-stopped'
 }
 
 /**
@@ -252,7 +260,7 @@ export interface BrowserActResult {
   pressed?: { role: BrowserElementRole; name: string; row?: 'same' | 'changed' } | 'none'
   /** No click was told (`pressed: 'none'`): whether the page made a write meanwhile (held or refused by the gate). */
   pageWrite?: boolean
-  /** The page's JavaScript dialogs since the previous action (each dismissed: a confirm and a prompt cancelled, an alert closed). */
+  /** The page's JavaScript dialogs since the previous action (each dismissed — a confirm and a prompt cancelled, an alert closed — unless `answered`). */
   dialogs?: BrowserActDialog[]
   /** Typing: what the field holds against what was typed (the field's value when not the same: page text, the operator's only). */
   typed?: { result: BrowserTypedResult; value?: string }
@@ -753,13 +761,15 @@ export interface BrowserBrowseHistoryEntry {
   state?: BrowserStateWord
 }
 
-/** A dialog in the history: its kind and what the app did — never yes. */
-export type BrowserDialogWord = 'alert-closed' | 'confirm-cancelled' | 'prompt-cancelled'
+/** A dialog in the history: its kind and what the app did. */
+export type BrowserDialogWord = 'alert-closed' | 'confirm-cancelled' | 'prompt-cancelled' | 'confirm-answered-ok' | 'confirm-answered-ok-then-page-load-stopped'
+const dialogWord = (d: BrowserActDialog): BrowserDialogWord =>
+  d.answered === 'ok' ? 'confirm-answered-ok' : d.answered === 'ok-read-stopped' ? 'confirm-answered-ok-then-page-load-stopped' : DIALOG_WORDS[d.kind]
 const DIALOG_WORDS: Record<BrowserDialogKind, BrowserDialogWord> = { alert: 'alert-closed', confirm: 'confirm-cancelled', prompt: 'prompt-cancelled' }
 
 /**
  * The history entry of an action the window did (or refused), for the operator's next step: the element the click reached,
- * the page's dialogs and that the app cancelled them, what a typed field holds — each page word as outside text.
+ * the page's dialogs and what the app did with them, what a typed field holds — each page word as outside text.
  */
 export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActResult): BrowserBrowseHistoryEntry {
   const o = (s: string): OutsideValue => outsideValue(s)
@@ -770,7 +780,7 @@ export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActRes
       : { role: r.pressed.role, name: o(r.pressed.name), ...(r.pressed.row ? { row: r.pressed.row === 'same' ? 'row-same' as const : 'row-changed' as const } : {}) }
   }
   if (r.pageWrite !== undefined) entry.pageWrite = r.pageWrite ? 'page-wrote' : 'no-page-write'
-  if (r.dialogs && r.dialogs.length > 0) entry.dialogs = r.dialogs.slice(0, BROWSER_ACT_LIMITS.dialogs).map(d => ({ said: DIALOG_WORDS[d.kind], text: o(d.text) }))
+  if (r.dialogs && r.dialogs.length > 0) entry.dialogs = r.dialogs.slice(0, BROWSER_ACT_LIMITS.dialogs).map(d => ({ said: dialogWord(d), text: o(d.text) }))
   if (r.state) entry.state = stateWord(r.state)
   if (r.typed) {
     entry.typed = r.typed.result

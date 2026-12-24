@@ -1289,11 +1289,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       })
       // The plan the person approved on the card goes to the work as its material; none → no preview (a pre-approved Skill).
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
+      /** The site's confirm windows answered OK in the work, for the member's card (memory only, never logged). */
+      const confirmed: string[] = []
       const worked = await runOperator({
         trial,
         phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
-        neverReadFits, writer, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
+        neverReadFits, writer, confirmed: text => { confirmed.push(text) }, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
         ...(typesLabel ? { typesLabel } : {}),
         // Read once the entered page has settled (a page still loading reads as none, and none sends nothing in this run).
@@ -1307,7 +1309,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // the card never says nothing was sent then (Codex review).
         const seen: WorkTrialSeen = writer.gaveUp() ? { outcome: 'unknown', code: 'window-lost', card: null }
           : tried.result ?? (tried.reached ? { outcome: 'stopped', code: 'no-answer', card: null } : { outcome: stop === 'window-lost' ? 'unknown' : 'stopped', code: stop, card: null })
-        e.card = workTrialCard(seen, tried.line)
+        e.card = workTrialCard(seen, tried.line, confirmed)
         e.readAt = new Date(now()).toISOString()
         e.phase = 'finished'
         e.result = { outcome: 'stopped', headline: e.card.headline, done: [], notDone: tried.line ? [tried.line] : [], unknown: [], byHand: [], confirm: null }
@@ -1367,7 +1369,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       e.card = workResultCard({
         end, summary: answer?.do === 'done' ? answer.result : null,
         writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}) })),
-        afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts,
+        afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts, confirmed,
       })
       // Said once on the card, so the person knows the app (not the site's answer) found it done.
       if (landed) e.card = { ...e.card, headline: `${e.card.headline}${CW.readBackDone}` }
@@ -1460,6 +1462,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     conversation: { conversationId?: string }
     neverReadFits: (pathAndQuery: string) => boolean
     writer: FrameWriter | null
+    /** The work only: the page's confirm behind the operator's press is answered OK and told here (`BrowserWorkHooks.confirmed`). */
+    confirmed?: (text: string) => void
     /** The work's files (operate's `attach`); absent: none. */
     attach?: Parameters<typeof operate>[0]['attach']
     typesLabel?: Parameters<typeof operate>[0]['typesLabel']
@@ -1514,6 +1518,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // original may have gone out on its own (not parked yet); otherwise a held write not sent is not sent, one on its
         // way keeps its own result (agent-browser.md "Writes within frames, in the app").
         detached: (originalMayHaveGone: boolean) => { if (originalMayHaveGone) writer?.abandon('detached'); else writer?.close() },
+        ...(o.confirmed ? { confirmed: o.confirmed } : {}),
         ...(o.trial ? { trial: true as const } : {}),
       }
       if (!(await o.win.enter(() => deps.stopped(o.companyId) || !o.current(), hooks))) {
