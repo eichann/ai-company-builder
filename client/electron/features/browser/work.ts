@@ -20,12 +20,12 @@
 // memory, per signed-in member); the consultation AI gets `workWordsForAi`. No Electron.
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
-import { BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, pageWithScreen, type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot } from '../../../shared/browser-browse'
+import type { BrowserBrowseStop, BrowserBrowseSurface, BrowserOperatorImage } from '../../../shared/browser-browse'
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
-  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPlanSentences, workPreviewStoppedCard, workResultCard, workRetrySentence, workReceipts, workStopNext, draftCanMend,
+  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
   workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
-  type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason, type WorkWriteSeen,
+  type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason,
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
@@ -33,7 +33,7 @@ import { BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftWriteBodyNotes, browserSkil
 import type { BrowserSkillDraftDetail } from '../../../../shared/types/browser-skill-drafts'
 import { browserSkillStepsCheck, browserSkillStepsText, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
 import { BROWSER_RUN_ID_RE, BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep, type BrowserRunOutcome, type BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
-import { browserFrameApproveMs, browserRunBudget, type BrowserRunBudget } from '../../../../shared/core/browser-run-budget'
+import { browserFrameApproveMs, browserRunBudget } from '../../../../shared/core/browser-run-budget'
 import type { BrowserFramePermitRequest, BrowserFrameRunStart, BrowserFrameView } from '../../../../shared/types/browser-frames'
 import type { BrowserTrialStop } from '../../../../shared/core/browser-trial'
 import type { BrowserPermitCheck } from '../../../../shared/core/browser-run-promise'
@@ -41,8 +41,8 @@ import type { BrowserPreviewSurface } from '../../../shared/browser-runner'
 import { noWindowWords, type BrowserRunWindow } from '../../../shared/browser-operation'
 import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteGetResult, type BrowserWriteResultView, type BrowserWriteView } from '../../../shared/browser-line-writes'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
-import { answerProblemOf, BROWSER_STOP_WORDS, browserStopScreen, createOperatorTrail, trailForCard, type BrowserStopNext, type BrowserStopScreen, type BrowserTrailRun, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
-import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
+import { BROWSER_STOP_WORDS, browserStopScreen, createOperatorTrail, trailForCard, type BrowserStopNext, type BrowserStopScreen, type BrowserTrailRun, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
+import { DEFAULT_BROWSER_OPERATOR_TOOLSET, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
 import type { PreparedAttach, RunAttachments } from './attach-files'
@@ -56,6 +56,7 @@ import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
+import { operatePage, signInPlace, type PageAttach, type PageOperationEnd, type PageTask, type PageWrites } from './page-operation'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
 
@@ -277,21 +278,7 @@ interface Decidable {
   shownAt: number
 }
 
-/**
- * A page's place as a login card compares it: its origin and path (a sign-in page's query changes on each visit). The
- * snapshot's address is a path of the operated host; the window's is whole (another host: a sign-in provider's page).
- */
-function signInPlace(address: string | null, host: string): string | null {
-  if (!address) return null
-  try { const u = new URL(address, `https://${host}/`); return u.protocol === 'https:' ? `${u.origin}${u.pathname}` : null } catch { return null }
-}
-
 /** A request's task as a card keeps it: spaces folded (the same request asked again matches). */
-/**
- * An address the operator goes to as text: each run of `%XX` read as letters where it decodes (one bad run does not keep
- * the others encoded), `+` as a space.
- */
-const decodedPath = (path: string) => path.replace(/\+/g, ' ').replace(/(?:%[0-9A-Fa-f]{2})+/g, run => { try { return decodeURIComponent(run) } catch { return run } })
 const sameTask = (task: string) => task.normalize('NFC').replace(/\s+/g, ' ').trim()
 
 /** A server refusal → the consultation AI's fixed words (busy: with roughly when the domain frees up, when the server said). */
@@ -361,6 +348,10 @@ export function trialStopOf(worked: { kind: 'refused'; why: WorkStopReason } | {
   if (why === 'stop-button' || why === 'ai-stopped' || why === 'context-changed' || why === 'network' || why === 'server-refused') return null
   return 'no-write'
 }
+/** The work's files by number (`attachOperatorLabel`: never a name), and how one goes into a file field. */
+type WorkAttach = PageAttach & { labels: readonly string[] }
+/** The preview: the page's writes are all refused, so there is none to wait for. */
+const NO_PAGE_WRITES: PageWrites = { settle: async () => true, unknown: () => false, sending: () => 0, heldCount: () => 0, cameLate: async () => false, acting: () => {} }
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
 /** The screen the operator stopped on, as its card keeps it (memory only). */
 const stopScreen = (image: BrowserOperatorImage | null | undefined) => browserStopScreen(image, bytes => Buffer.from(bytes).toString('base64'))
@@ -460,207 +451,6 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     previews.delete(k)
     previews.set(k, view)
     while (previews.size > KEPT_CARDS) previews.delete(previews.keys().next().value as string)
-  }
-
-  /**
-   * One operator loop in the member's window (the preview, read only; or the work, writes held): before every step the
-   * server's continue, the page as the operator sees it, its answer parsed strictly, the action done. Ends at a `plan`
-   * (preview), `done` (work) or `stop` answer, or with a reason.
-   */
-  async function operate(o: {
-    phase: 'preview' | 'work'
-    companyId: string
-    browseRunId: string
-    host: string
-    win: BrowserBrowseSurface
-    operator: PreviewOperator
-    /** The request's tool set: what the operator is told and how its answer is read (agent-browser.md "The operator's tool sets"). */
-    toolset: BrowserOperatorToolset
-    cli: PreviewOperatorCli
-    parentEnv: Readonly<Record<string, string | undefined>>
-    task: string
-    person: WorkPerson
-    items: readonly string[]
-    steps: string | null
-    /** A Skill's run: the consultation AI's request is not handed to the operator. */
-    skill: boolean
-    /** The work's approved plan (null: no preview). */
-    plan: WorkApprovedPlan | null
-    adhoc: boolean
-    frames: () => WorkFrame[] | null
-    writes: () => WorkWriteSeen[]
-    locked: () => boolean
-    /**
-     * Whether `text` the operator would put into the site — typed, an address it goes to, a value of its plan — carries one
-     * of the work's file labels or 「限られたフォルダ」 (`carriesFileLabel`): never done; absent: no files.
-     */
-    typesLabel?: (text: string) => boolean
-    /** The work's files by number (`attachOperatorLabel`: never a name) and how one goes into a file field; absent: none. */
-    attach?: { labels: readonly string[]; put(ref: number, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }> }
-    /** The preview: the labels alone of the files the work will attach (it has no `attach`). */
-    files?: readonly string[]
-    /** How many held writes are being sent now (0 in the preview). */
-    sending?: () => number
-    /**
-     * Before a press, typing or choice that follows one which has made no write yet (`since`: the writes held so far when
-     * that one was done; `at`: when): waits until `pressGapMs` after it for a write the page may still start. True when a
-     * write came meanwhile (the press is then not done: the operator sees it first).
-     */
-    writeCameLate?: (since: number, at: number) => Promise<boolean>
-    /** Every write held in the run so far (what a press's later write is told apart by). */
-    heldCount?: () => number
-    /** Counts the operator's actions (its history's numbering), so a held write says which one it followed. */
-    actions?: { n: number }
-    /**
-     * Before the page is looked at again: every write the page held is decided (and, right after an action that may make
-     * one, a moment for the page's script to start it). False: the wait ran out and the writes still held were given up.
-     */
-    settleWrites: (afterAction: boolean) => Promise<boolean>
-    cut: AbortController
-    /** The operator's trail for the member's card only (its actions in the log's kept form, its reasons, notes and end). */
-    trail: OperatorTrailRecorder
-    /** The run's budget as the server chose it, and when the app stops operating (its start + `operateMs`). */
-    budget: Readonly<BrowserRunBudget>
-    deadline: number
-    current: () => boolean
-    /** Why `current()` said no (the AI stop, the member's stop or the consultation closed, the window, the context). */
-    whyNot: () => WorkStopReason
-    log: BrowserRunLogStep[]
-  }): Promise<{ kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null; signInAt?: string | null } | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd }> {
-    const history: BrowserBrowseHistoryEntry[] = []
-    let notes = ''
-    // The app's one re-ask after an answer out of its form (fixed words), or null: one per slip, within the run's steps.
-    let retry: string | null = null
-    /** The plan carried a label once already (`plan-label`): a second one ends the run. */
-    let planLabelAsked = false
-    const stopped = (why: WorkStopReason) => ({ kind: 'stopped' as const, why })
-    // Whether the last thing done was an action that may make the page write (a press, typing, a choice, back).
-    let acted = false
-    // The last such action actually done: the writes held so far then, and when (a later press waits for its write).
-    let lastPress: { since: number; at: number } | null = null
-    for (let round = 1; round <= o.budget.steps; round++) {
-      // The page's writes are decided before the operator sees the page again, so its material never shows a frame's unit
-      // taken without the write's result (incident 2026-11-27: the operator could not tell whether its press was sent).
-      await o.settleWrites(acted)
-      acted = false
-      // A write that may have been sent without an answer: nothing more in this run.
-      if (o.locked()) return { kind: 'end', reason: 'write-unknown', end: { kind: 'unknown' } }
-      if (!o.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.whyNot()) }
-      if (!o.win.pageClean()) return { kind: 'end', reason: 'other-frames', end: stopped('blocked') }
-      const going = await deps.api.runContinue(o.companyId, o.browseRunId)
-      if (going.kind !== 'ok') return { kind: 'end', reason: going.kind === 'no-answer' ? 'no-answer' : 'refused', end: stopped(continueStop(going)) }
-      const shown: BrowserPageSnapshot | null = await o.win.snapshot()
-      if (!o.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.whyNot()) }
-      if (!shown) return { kind: 'end', reason: 'blocked', end: stopped('blocked') }
-      // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
-      if (browserPageAsksSignIn(shown)) {
-        o.trail.end('stop', null)
-        return { kind: 'answer', answer: { do: 'stop', why: 'need-login', unread: browserAllUnread(o.items.length), question: null }, screen: null, signInAt: signInPlace(shown.address, o.host) }
-      }
-      // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
-      // goes with the page (a press by position is measured in its pixels).
-      const image = (await o.win.screenshot?.(shown)) ?? null
-      const page = pageWithScreen(shown, image)
-      if (!o.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.whyNot()) }
-      const left = o.deadline - now()
-      if (left <= 0) return { kind: 'end', reason: 'timeout', end: stopped('timeout') }
-      const step = await o.operator.step({
-        cli: o.cli, model: o.operator.model, signal: o.cut.signal, timeoutMs: Math.min(BL.roundMs, left), parentEnv: o.parentEnv,
-        prompt: o.phase === 'preview' ? 'work-preview' : 'work', toolset: o.toolset,
-        material: workMaterial({
-          phase: o.phase, request: o.task, person: o.person, skill: o.skill, items: o.items, steps: o.steps, plan: o.plan, frames: o.frames(), page,
-          history: toolsetHistory(o.toolset, history),
-          writes: o.writes(), notes, round, rounds: o.budget.steps, retry, files: o.attach?.labels ?? o.files,
-        }),
-        image,
-      })
-      if (o.locked()) return { kind: 'end', reason: 'write-unknown', end: { kind: 'unknown' } }
-      if (!o.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.whyNot()) }
-      if (!step.ok) return { kind: 'end', reason: 'operator-failed', end: stopped('operator') }
-      const read = readToolsetAnswer(o.toolset, step.text, { page, history, host: o.host })
-      const parsed = 'problem' in read ? read : parseWorkAnswer(read.text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host, files: o.attach?.labels.length ?? 0 })
-      if ('problem' in parsed) {
-        // Out of form: asked again once (the next of the run's steps, the same page, the rule it broke in fixed words);
-        // a second slip in a row ends the run, the card's trail naming the rule.
-        const problem = answerProblemOf(parsed.problem)
-        if (retry === null && round < o.budget.steps) { retry = workRetrySentence(problem, o.toolset); continue }
-        o.trail.problem(problem)
-        return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
-      }
-      retry = null
-      if (parsed.notes !== undefined) notes = parsed.notes
-      o.trail.notes(parsed.notes)
-      o.trail.unlisted(parsed.unlisted)
-      const answer = parsed.answer
-      // A plan whose values carry a file's label would promise the person text the run never types (independent review of
-      // #1629): asked again once like an answer out of form, then the run ends naming it.
-      if (answer.do === 'plan' && o.typesLabel && answer.values.some(v => o.typesLabel?.(v.value))) {
-        if (!planLabelAsked && round < o.budget.steps) { planLabelAsked = true; retry = workRetrySentence('plan-label', o.toolset); continue }
-        o.trail.problem('plan-label')
-        return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
-      }
-      if (answer.do === 'plan' || answer.do === 'done' || answer.do === 'stop') {
-        o.trail.end(answer.do, parsed.reason)
-        // The screen this answer was given on: what a stopped card shows the member (memory only); a login stop, where.
-        return { kind: 'answer', answer, screen: image, signInAt: answer.do === 'stop' && answer.why === 'need-login' ? signInPlace(page.address, o.host) : null }
-      }
-      if (answer.do === 'attach') {
-        // A file into a file field: the page may send it at once (its own upload), so it waits like a press while a held
-        // write is being sent, and a write it makes names it. Not in the stored run log (its words are the read run's).
-        // The same wait as a press's (Codex review): a write an earlier action may still start is held and shown first, so
-        // a second file never takes a field's place before the write that carries the first is read.
-        if (!o.attach || (o.sending?.() ?? 0) > 0 || (lastPress && (o.heldCount?.() ?? 0) === lastPress.since && await o.writeCameLate?.(lastPress.since, lastPress.at))) {
-          history.push({ do: 'attach', ref: answer.ref, outcome: 'refused', why: 'sending' })
-          continue
-        }
-        if (o.actions) o.actions.n = history.length + 1
-        lastPress = { since: o.heldCount?.() ?? 0, at: performance.now() }
-        const put = await o.attach.put(answer.ref, answer.file, o.cut.signal)
-        acted = true
-        history.push({ do: 'attach', ref: answer.ref, ...(put.ok ? { outcome: 'ok' as const } : put.why === 'moved' ? { outcome: 'refused' as const, why: 'moved' as const } : { outcome: 'failed' as const }) })
-        continue
-      }
-      // The person's value by its number (`<<値N>>`): typed exactly as they gave it — any length, its line breaks too.
-      // A number among other text, or one with no value, types nothing (the operator reads why in its history).
-      const typed = answer.do === 'type' ? workValueNamed(answer.text, o.person.values) : undefined
-      if (typed && 'refused' in typed) {
-        history.push({ do: 'type', ...('ref' in answer && typeof answer.ref === 'number' ? { ref: answer.ref } : {}), outcome: 'refused', why: typed.refused })
-        continue
-      }
-      const action: BrowserBrowseAction = answer.do === 'type' && typed ? { ...answer, text: typed.text } : answer
-      // A file's label is never typed into the site, nor sent in an address it goes to (the person asked for their values,
-      // not the app's words for a file); the card says the app held it back.
-      if (o.typesLabel && ((action.do === 'type' && o.typesLabel(action.text)) || (action.do === 'go' && o.typesLabel(decodedPath(action.path))))) {
-        history.push({ do: action.do, ...('ref' in action && typeof action.ref === 'number' ? { ref: action.ref } : {}), outcome: 'refused', why: 'label' })
-        o.trail.labelHeld()
-        continue
-      }
-      const mayWrite = action.do !== 'wait' && action.do !== 'go'
-      // After the held writes: while one is being sent, nothing that could make another write is done (a press queued
-      // behind it would be sent as a second write: seen on a real window); a press after one that has made no write yet
-      // first waits, up to `pressGapMs` after it, for a write that page may still start — one that comes is shown first.
-      // Only reading (`go`) and waiting pass. Told in fixed words.
-      if (mayWrite && ((o.sending?.() ?? 0) > 0 || (lastPress && (o.heldCount?.() ?? 0) === lastPress.since && await o.writeCameLate?.(lastPress.since, lastPress.at)))) {
-        history.push({ do: action.do, ...('ref' in action ? { ref: action.ref } : {}), outcome: 'refused', why: 'sending' })
-        continue
-      }
-      // A press by position or a typing without a ref: what the window's hit-test finds there now; refused → nothing done.
-      const aimed = aimedAction(action) ? (await o.win.aim?.(action)) ?? { ok: false as const, why: 'nothing' as const } : undefined
-      if (aimed && !aimed.ok) { history.push({ do: action.do, outcome: 'refused', why: aimed.why }); continue }
-      const logStep = browseLogStep(action, page, o.host, aimed)
-      if (o.log.length < BROWSER_RUN_LIMITS.steps) o.log.push(logStep)
-      o.trail.step(logStep, parsed.reason)
-      // A write names the last action that could have made it: set before a press, typing, choice or back is done (a write
-      // held during a wait, a read or a refused action names the press before it).
-      if (mayWrite) {
-        if (o.actions) o.actions.n = history.length + 1
-        lastPress = { since: o.heldCount?.() ?? 0, at: performance.now() }
-      }
-      const done = await o.win.act(action, o.cut.signal)
-      acted = mayWrite
-      history.push(browseHistoryEntry(action, done))
-    }
-    return { kind: 'end', reason: 'rounds', end: stopped('rounds') }
   }
 
   /** Until every write the writer holds is recorded, or `ms` passed or the run was cut (false). */
@@ -1421,7 +1211,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
    * The work's files as the operator uses them: by number, each put into a file field as its stand-in only (the window
    * checks it is one), the field it went into kept so a write carrying it is built from the copy.
    */
-  function attachOf(win: BrowserBrowseSurface, files: RunAttachments, list: readonly PreparedAttach[]): NonNullable<Parameters<typeof operate>[0]['attach']> {
+  function attachOf(win: BrowserBrowseSurface, files: RunAttachments, list: readonly PreparedAttach[]): WorkAttach {
     return {
       labels: list.map((p, i) => attachOperatorLabel(i + 1, p.file)),
       async put(ref, n, signal) {
@@ -1466,10 +1256,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     writer: FrameWriter | null
     /** The work only: the page's confirm behind the operator's press is answered OK and told here (`BrowserWorkHooks.confirmed`). */
     confirmed?: (text: string) => void
-    /** The work's files (operate's `attach`); absent: none. */
-    attach?: Parameters<typeof operate>[0]['attach']
+    /** The work's files; absent: none. */
+    attach?: WorkAttach
+    /** The preview: the labels alone of the files the work will attach (it has no `attach`). */
     files?: readonly string[]
-    typesLabel?: Parameters<typeof operate>[0]['typesLabel']
+    typesLabel?: PageTask['typesLabel']
     log?: BrowserRunLogStep[]
     actions?: { n: number }
     trail: OperatorTrailRecorder
@@ -1478,8 +1269,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     /** Set to the operator run's id once the server gave it (a stopped preview's card is named by it). */
     ran?: { runId: string | null }
   }): Promise<
-    | { kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null; signInAt?: string | null }
-    | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd }
+    | PageOperationEnd
     | { kind: 'refused'; words: string; why: WorkStopReason }
   > {
     const started = await deps.api.runStart(o.companyId, { host: o.host, ...o.conversation, ...(o.frameRunId ? { frameRunId: o.frameRunId } : {}), write: true })
@@ -1530,17 +1320,36 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         return { kind: 'end', reason, end: { kind: 'stopped', why: o.win.signingIn?.() ? 'need-login' : 'blocked' } }
       }
       if (o.onEntered) await o.onEntered().catch(() => {})
-      const got = await operate({
-        phase: o.phase, companyId: o.companyId, browseRunId, host: o.host, win: o.win, operator: o.operator, toolset: o.toolset, cli: o.cli, parentEnv: deps.parentEnv(),
-        task: o.task, person: o.person, skill: o.skill, plan: o.plan, items: o.items, steps: o.steps, adhoc: o.adhoc,
-        frames: () => (typeof o.frames === 'function' ? o.frames() : o.frames),
-        writes: () => writer?.seen() ?? [], locked: () => writer?.locked() ?? false, ...(o.actions ? { actions: o.actions } : {}), ...(o.attach ? { attach: o.attach } : {}), files: o.files, ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}),
-        ...(writer ? {
-          sending: () => writer.sending(), heldCount: () => writer.heldCount(),
-          writeCameLate: (since: number, at: number) => writeCameLate(writer, since, at, o.cut.signal),
-        } : {}),
-        settleWrites: (afterAction: boolean) => (writer ? settleWrites(writer, o.win, afterAction, o.cut.signal) : Promise.resolve(true)),
-        cut: o.cut, trail: o.trail, budget, deadline, current: o.current, whyNot: o.whyNot, log,
+      const parentEnv = deps.parentEnv()
+      const got = await operatePage({
+        win: o.win,
+        operator: {
+          toolset: o.toolset,
+          ask: turn => o.operator.step({ cli: o.cli, model: o.operator.model, parentEnv, prompt: o.phase === 'preview' ? 'work-preview' : 'work', toolset: o.toolset, ...turn }),
+        },
+        task: {
+          host: o.host, items: o.items.length, values: o.person.values,
+          material: turn => workMaterial({
+            phase: o.phase, request: o.task, person: o.person, skill: o.skill, items: o.items, steps: o.steps, plan: o.plan,
+            frames: typeof o.frames === 'function' ? o.frames() : o.frames, writes: writer?.seen() ?? [], files: o.attach?.labels ?? o.files, ...turn,
+          }),
+          read: (text, page) => parseWorkAnswer(text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host, files: o.attach?.labels.length ?? 0 }),
+          ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}), ...(o.attach ? { attach: o.attach } : {}),
+        },
+        writes: writer ? {
+          settle: afterAction => settleWrites(writer, o.win, afterAction, o.cut.signal),
+          unknown: () => writer.locked(), sending: () => writer.sending(), heldCount: () => writer.heldCount(),
+          cameLate: (since, at) => writeCameLate(writer, since, at, o.cut.signal),
+          acting: n => { if (o.actions) o.actions.n = n },
+        } : NO_PAGE_WRITES,
+        going: {
+          current: o.current, whyNot: o.whyNot, steps: budget.steps, timeLeft: () => deadline - now(), signal: o.cut.signal,
+          nextStep: async () => {
+            const a = await deps.api.runContinue(o.companyId, browseRunId)
+            return a.kind === 'ok' ? null : { reason: a.kind === 'no-answer' ? 'no-answer' : 'refused', why: continueStop(a) }
+          },
+        },
+        record: { trail: o.trail, log },
       })
       if (got.kind === 'end') {
         outcome = got.end.kind === 'unknown' ? 'failed' : 'stopped'

@@ -1,0 +1,259 @@
+// The operator AI's work on one page of the member's window: look at the page, ask the operator for its next step, do that
+// step, again — until it answers with an end (its plan, `done`, `stop`) or something stops it. Owned here: the order of
+// those three, the history and notes it is told, the one re-ask after a slip of form, the end by steps and time.
+//
+// Not here, and asked through the small ports of `PageOperation` instead: what may be written and whether a write is sent
+// (the writes are held outside; this only waits for them and says when none may follow), the cards, the server, a Skill's
+// approval, the company's settings. `client/tests/architecture-boundaries.test.ts` keeps it so.
+import {
+  BROWSER_BROWSE_LIMITS as BL, aimedAction, browseHistoryEntry, browserAllUnread, browserPageAsksSignIn, browseLogStep, pageWithScreen,
+  type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot,
+} from '../../../shared/browser-browse'
+import { workRetrySentence, workValueNamed, type WorkAnswer, type WorkEnd, type WorkStopReason } from '../../../shared/browser-frame-writes'
+import { answerProblemOf, type OperatorTrailRecorder } from '../../../shared/browser-operator-trail'
+import { readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
+import { BROWSER_RUN_LIMITS, type BrowserRunEndReason, type BrowserRunLogStep } from '../../../../shared/core/browser-run-log'
+
+/** The operator AI: asked for one step at a time, told and read in one tool set (agent-browser.md "The operator's tool sets"). */
+export interface PageOperator {
+  toolset: BrowserOperatorToolset
+  ask(turn: { material: unknown; image: BrowserOperatorImage | null; timeoutMs: number; signal: AbortSignal }): Promise<{ ok: true; text: string } | { ok: false }>
+}
+
+/** What the loop knows at one step, for the task's material. */
+export interface PageOperationTurn {
+  page: BrowserPageSnapshot
+  history: ReturnType<typeof toolsetHistory>
+  notes: string
+  round: number
+  rounds: number
+  /** The app's fixed sentence after an answer out of its form; null: none. */
+  retry: string | null
+}
+
+/** How one of the work's files goes into a file field, by its number. */
+export interface PageAttach {
+  put(ref: number, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }>
+}
+
+/** What is asked of the operator: the words it is given for a step, and how its answer is read. */
+export interface PageTask {
+  host: string
+  /** How many headings the request wants read. */
+  items: number
+  /** The person's own values: `<<値N>>` types the N-th. */
+  values: ReadonlyArray<{ label: string; value: string }>
+  material(turn: PageOperationTurn): unknown
+  read(text: string, page: BrowserPageSnapshot): { answer: WorkAnswer; notes?: string; reason?: string; unlisted?: string } | { problem: string }
+  /**
+   * Whether `text` the operator would put into the site — typed, an address it goes to, a value of its plan — carries one
+   * of the work's file labels or 「限られたフォルダ」 (`carriesFileLabel`): never done; absent: no files.
+   */
+  typesLabel?: (text: string) => boolean
+  /** The work's files, put by number; absent: none. */
+  attach?: PageAttach
+}
+
+/** The writes the page makes, as the loop may know them: never what they are, only whether to wait or to stop. */
+export interface PageWrites {
+  /**
+   * Before the page is looked at again: every write the page held is decided (and, right after an action that may make
+   * one, a moment for the page's script to start it). The wait ran out: the writes still held were given up (`unknown`).
+   */
+  settle(afterAction: boolean): Promise<unknown>
+  /** A write may have been sent without an answer: nothing more is done in this run. */
+  unknown(): boolean
+  /** How many held writes are being sent now. */
+  sending(): number
+  /** Every write held in the run so far (what a press's later write is told apart by). */
+  heldCount(): number
+  /**
+   * Before a press, typing or choice that follows one which has made no write yet (`since`: the writes held so far when
+   * that one was done; `at`: when): waits a while after it for a write the page may still start. True when a write came
+   * meanwhile (the press is then not done: the operator sees it first).
+   */
+  cameLate(since: number, at: number): Promise<boolean>
+  /** The operator's action number `n` (its history's numbering) is about to be done, so a held write says which one it followed. */
+  acting(n: number): void
+}
+
+/** Whether the operation may go on. */
+export interface PageOperationGoing {
+  current(): boolean
+  /** Why `current()` said no (the AI stop, the member's stop or the consultation closed, the window, the context). */
+  whyNot(): WorkStopReason
+  /** Asked before every step; not null: the step is refused, and why. */
+  nextStep(): Promise<{ reason: BrowserRunEndReason; why: WorkStopReason } | null>
+  /** How many steps in all, and the milliseconds left now. */
+  steps: number
+  timeLeft(): number
+  /** Cuts an answer or an action on its way. */
+  signal: AbortSignal
+}
+
+export interface PageOperation {
+  /** The page's window: looked at and acted in, never entered, left or given a way to send here. */
+  win: Pick<BrowserBrowseSurface, 'pageClean' | 'snapshot' | 'screenshot' | 'aim' | 'act'>
+  operator: PageOperator
+  task: PageTask
+  writes: PageWrites
+  going: PageOperationGoing
+  /** What is kept of it: the trail for the member's card only (its actions in the log's kept form, its reasons, notes and end), the run's log. */
+  record: { trail: OperatorTrailRecorder; log: BrowserRunLogStep[] }
+}
+
+export type PageOperationEnd =
+  | { kind: 'answer'; answer: Extract<WorkAnswer, { do: 'plan' | 'done' | 'stop' }>; screen: BrowserOperatorImage | null; signInAt?: string | null }
+  | { kind: 'end'; reason: BrowserRunEndReason; end: WorkEnd }
+
+/**
+ * A page's place as a login card compares it: its origin and path (a sign-in page's query changes on each visit). The
+ * snapshot's address is a path of the operated host; the window's is whole (another host: a sign-in provider's page).
+ */
+export function signInPlace(address: string | null, host: string): string | null {
+  if (!address) return null
+  try { const u = new URL(address, `https://${host}/`); return u.protocol === 'https:' ? `${u.origin}${u.pathname}` : null } catch { return null }
+}
+
+/**
+ * An address the operator goes to as text: each run of `%XX` read as letters where it decodes (one bad run does not keep
+ * the others encoded), `+` as a space.
+ */
+const decodedPath = (path: string) => path.replace(/\+/g, ' ').replace(/(?:%[0-9A-Fa-f]{2})+/g, run => { try { return decodeURIComponent(run) } catch { return run } })
+
+/**
+ * One operator loop in the member's window (the preview, read only; or the work, writes held): before every step the
+ * server's continue, the page as the operator sees it, its answer parsed strictly, the action done. Ends at a `plan`
+ * (preview), `done` (work) or `stop` answer, or with a reason.
+ */
+export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
+  const history: BrowserBrowseHistoryEntry[] = []
+  let notes = ''
+  // The app's one re-ask after an answer out of its form (fixed words), or null: one per slip, within the run's steps.
+  let retry: string | null = null
+  /** The plan carried a label once already (`plan-label`): a second one ends the run. */
+  let planLabelAsked = false
+  const stopped = (why: WorkStopReason) => ({ kind: 'stopped' as const, why })
+  // Whether the last thing done was an action that may make the page write (a press, typing, a choice, back).
+  let acted = false
+  // The last such action actually done: the writes held so far then, and when (a later press waits for its write).
+  let lastPress: { since: number; at: number } | null = null
+  for (let round = 1; round <= o.going.steps; round++) {
+    // The page's writes are decided before the operator sees the page again, so its material never shows a frame's unit
+    // taken without the write's result (incident 2026-11-27: the operator could not tell whether its press was sent).
+    await o.writes.settle(acted)
+    acted = false
+    // A write that may have been sent without an answer: nothing more in this run.
+    if (o.writes.unknown()) return { kind: 'end', reason: 'write-unknown', end: { kind: 'unknown' } }
+    if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
+    if (!o.win.pageClean()) return { kind: 'end', reason: 'other-frames', end: stopped('blocked') }
+    const refused = await o.going.nextStep()
+    if (refused) return { kind: 'end', reason: refused.reason, end: stopped(refused.why) }
+    const shown: BrowserPageSnapshot | null = await o.win.snapshot()
+    if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
+    if (!shown) return { kind: 'end', reason: 'blocked', end: stopped('blocked') }
+    // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
+    if (browserPageAsksSignIn(shown)) {
+      o.record.trail.end('stop', null)
+      return { kind: 'answer', answer: { do: 'stop', why: 'need-login', unread: browserAllUnread(o.task.items), question: null }, screen: null, signInAt: signInPlace(shown.address, o.task.host) }
+    }
+    // The screen beside the text, its elements marked by number: for this step's operator only, then dropped. Its size
+    // goes with the page (a press by position is measured in its pixels).
+    const image = (await o.win.screenshot?.(shown)) ?? null
+    const page = pageWithScreen(shown, image)
+    if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
+    const left = o.going.timeLeft()
+    if (left <= 0) return { kind: 'end', reason: 'timeout', end: stopped('timeout') }
+    const step = await o.operator.ask({
+      signal: o.going.signal, timeoutMs: Math.min(BL.roundMs, left),
+      material: o.task.material({ page, history: toolsetHistory(o.operator.toolset, history), notes, round, rounds: o.going.steps, retry }),
+      image,
+    })
+    if (o.writes.unknown()) return { kind: 'end', reason: 'write-unknown', end: { kind: 'unknown' } }
+    if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
+    if (!step.ok) return { kind: 'end', reason: 'operator-failed', end: stopped('operator') }
+    const read = readToolsetAnswer(o.operator.toolset, step.text, { page, history, host: o.task.host })
+    const parsed = 'problem' in read ? read : o.task.read(read.text, page)
+    if ('problem' in parsed) {
+      // Out of form: asked again once (the next of the run's steps, the same page, the rule it broke in fixed words);
+      // a second slip in a row ends the run, the card's trail naming the rule.
+      const problem = answerProblemOf(parsed.problem)
+      if (retry === null && round < o.going.steps) { retry = workRetrySentence(problem, o.operator.toolset); continue }
+      o.record.trail.problem(problem)
+      return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
+    }
+    retry = null
+    if (parsed.notes !== undefined) notes = parsed.notes
+    o.record.trail.notes(parsed.notes)
+    o.record.trail.unlisted(parsed.unlisted)
+    const answer = parsed.answer
+    // A plan whose values carry a file's label would promise the person text the run never types (independent review of
+    // #1629): asked again once like an answer out of form, then the run ends naming it.
+    if (answer.do === 'plan' && o.task.typesLabel && answer.values.some(v => o.task.typesLabel?.(v.value))) {
+      if (!planLabelAsked && round < o.going.steps) { planLabelAsked = true; retry = workRetrySentence('plan-label', o.operator.toolset); continue }
+      o.record.trail.problem('plan-label')
+      return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
+    }
+    if (answer.do === 'plan' || answer.do === 'done' || answer.do === 'stop') {
+      o.record.trail.end(answer.do, parsed.reason)
+      // The screen this answer was given on: what a stopped card shows the member (memory only); a login stop, where.
+      return { kind: 'answer', answer, screen: image, signInAt: answer.do === 'stop' && answer.why === 'need-login' ? signInPlace(page.address, o.task.host) : null }
+    }
+    if (answer.do === 'attach') {
+      // A file into a file field: the page may send it at once (its own upload), so it waits like a press while a held
+      // write is being sent, and a write it makes names it. Not in the stored run log (its words are the read run's).
+      // The same wait as a press's (Codex review): a write an earlier action may still start is held and shown first, so
+      // a second file never takes a field's place before the write that carries the first is read.
+      if (!o.task.attach || o.writes.sending() > 0 || (lastPress && o.writes.heldCount() === lastPress.since && await o.writes.cameLate(lastPress.since, lastPress.at))) {
+        history.push({ do: 'attach', ref: answer.ref, outcome: 'refused', why: 'sending' })
+        continue
+      }
+      o.writes.acting(history.length + 1)
+      lastPress = { since: o.writes.heldCount(), at: performance.now() }
+      const put = await o.task.attach.put(answer.ref, answer.file, o.going.signal)
+      acted = true
+      history.push({ do: 'attach', ref: answer.ref, ...(put.ok ? { outcome: 'ok' as const } : put.why === 'moved' ? { outcome: 'refused' as const, why: 'moved' as const } : { outcome: 'failed' as const }) })
+      continue
+    }
+    // The person's value by its number (`<<値N>>`): typed exactly as they gave it — any length, its line breaks too.
+    // A number among other text, or one with no value, types nothing (the operator reads why in its history).
+    const typed = answer.do === 'type' ? workValueNamed(answer.text, o.task.values) : undefined
+    if (typed && 'refused' in typed) {
+      history.push({ do: 'type', ...('ref' in answer && typeof answer.ref === 'number' ? { ref: answer.ref } : {}), outcome: 'refused', why: typed.refused })
+      continue
+    }
+    const action: BrowserBrowseAction = answer.do === 'type' && typed ? { ...answer, text: typed.text } : answer
+    // A file's label is never typed into the site, nor sent in an address it goes to (the person asked for their values,
+    // not the app's words for a file); the card says the app held it back.
+    if (o.task.typesLabel && ((action.do === 'type' && o.task.typesLabel(action.text)) || (action.do === 'go' && o.task.typesLabel(decodedPath(action.path))))) {
+      history.push({ do: action.do, ...('ref' in action && typeof action.ref === 'number' ? { ref: action.ref } : {}), outcome: 'refused', why: 'label' })
+      o.record.trail.labelHeld()
+      continue
+    }
+    const mayWrite = action.do !== 'wait' && action.do !== 'go'
+    // After the held writes: while one is being sent, nothing that could make another write is done (a press queued
+    // behind it would be sent as a second write: seen on a real window); a press after one that has made no write yet
+    // first waits, up to `pressGapMs` after it, for a write that page may still start — one that comes is shown first.
+    // Only reading (`go`) and waiting pass. Told in fixed words.
+    if (mayWrite && (o.writes.sending() > 0 || (lastPress && o.writes.heldCount() === lastPress.since && await o.writes.cameLate(lastPress.since, lastPress.at)))) {
+      history.push({ do: action.do, ...('ref' in action ? { ref: action.ref } : {}), outcome: 'refused', why: 'sending' })
+      continue
+    }
+    // A press by position or a typing without a ref: what the window's hit-test finds there now; refused → nothing done.
+    const aimed = aimedAction(action) ? (await o.win.aim?.(action)) ?? { ok: false as const, why: 'nothing' as const } : undefined
+    if (aimed && !aimed.ok) { history.push({ do: action.do, outcome: 'refused', why: aimed.why }); continue }
+    const logStep = browseLogStep(action, page, o.task.host, aimed)
+    if (o.record.log.length < BROWSER_RUN_LIMITS.steps) o.record.log.push(logStep)
+    o.record.trail.step(logStep, parsed.reason)
+    // A write names the last action that could have made it: set before a press, typing, choice or back is done (a write
+    // held during a wait, a read or a refused action names the press before it).
+    if (mayWrite) {
+      o.writes.acting(history.length + 1)
+      lastPress = { since: o.writes.heldCount(), at: performance.now() }
+    }
+    const done = await o.win.act(action, o.going.signal)
+    acted = mayWrite
+    history.push(browseHistoryEntry(action, done))
+  }
+  return { kind: 'end', reason: 'rounds', end: stopped('rounds') }
+}
