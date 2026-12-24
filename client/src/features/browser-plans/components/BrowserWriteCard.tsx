@@ -9,12 +9,14 @@ import { useEventListener } from '../../../shared/hooks/useEventListener'
 import { BROWSER_WORK_CARD_WORDS as WW } from '../../../../shared/browser-frame-writes'
 import { CARRIED_WORDS } from '../../../../shared/browser-carried'
 import { BROWSER_WAITING_WORDS } from '../../../../shared/browser-waiting-cards'
-import { allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
+import { allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, openBrowserSite, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
 import { WRITE_CARD_UNREADABLE, useBrowserWrite } from '../hooks/useBrowserWrite'
 import { useCardWait, type CardWaitAround } from '../hooks/useCardWait'
 import { putWrite } from '../writeStore'
 import { writeCardRefreshMs } from '../model'
 import { OperatorTrail } from './OperatorTrail'
+import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
+import { BROWSER_WORDS } from '../../../../shared/browser-operation'
 import { PressAsk, SettledButton } from './PressAsk'
 import { StopAsk } from './StopAsk'
 import { FixDraftAsk } from './FixDraftAsk'
@@ -100,6 +102,8 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   const carried = (view.mine ?? []).filter(v => v.from)
   const given = (view.mine ?? []).filter(v => !v.from)
   const ready = view.phase === 'ready' && !!view.contentHash
+  // A write task's card names its site by the domain; an opened line's card by a label, with the domain beside it.
+  const seeHost = view.siteHost ?? (cardId.startsWith('bf_') ? view.siteLabel : null)
   const until = wait?.until ? BROWSER_WAITING_WORDS.until(time(wait.until)) : null
   // What the press card already says on top is not said again below it.
   const willDo = view.press ? view.sentences.slice(1) : view.sentences
@@ -249,6 +253,8 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           <List heading={W.notDoneList} items={result.notDone} tone="muted" />
           <List heading={W.unknownList} items={result.unknown} />
           <List heading={W.byHandList} items={result.byHand} />
+          {/* However it ended, the site's own screen is one press away (what a stop asks has its own button). */}
+          {seeHost && !view.next && <div data-see-site className="mt-2 flex flex-wrap items-center gap-2"><OpenSiteWindow label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, seeHost)} /></div>}
           {result.confirm && (
             <div className="mt-2">
               <p className="text-small text-text-muted">{W.confirmUnknown}</p>

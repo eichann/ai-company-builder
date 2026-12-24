@@ -150,7 +150,7 @@ for (const stop of ['decide', 'work', 'wrote', 'login', 'look', 'resume', 'block
     await openPreview(page, 'browser-inspection-card', q({ stop }))
     await expect(page.locator('[role="status"]').first()).toBeVisible()
     const told = await page.evaluate(() => (window as unknown as { __buttons: string[] }).__buttons)
-    expect(told.length).toBe({ blocked: 0, 'doubt-later': 0, decide: 3, work: 3, doubt: 2 }[stop] ?? 1)
+    expect(told.length).toBe({ decide: 3, work: 3, fix: 2, doubt: 3 }[stop] ?? 1)
     await expect(page.getByRole('group').getByRole('button')).toHaveText(told)
   })
 }
@@ -180,6 +180,9 @@ test('a stop without a question: its fixed words first, only the next step\'s bu
   card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
   await expect(card.locator('[role="status"]')).toContainText('画面が先に進めませんでした')
   await expect(card.getByRole('button', { name: /そのまま進める|やめる|開いてログインする/ })).toHaveCount(0)
+  // Nothing to answer, but the site it stopped in is one press away.
+  await card.getByRole('button', { name: '見る', exact: true }).click()
+  expect(await calls(page)).toEqual(['openBrowserSite shop.example.test'])
   expectNoPageErrors(state)
 })
 

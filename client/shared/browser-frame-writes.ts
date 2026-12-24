@@ -1461,6 +1461,8 @@ export function workCardButtons(view: Partial<Pick<BrowserWriteView, 'next' | 'f
       ...(next?.kind === 'decide' || next?.kind === 'question' ? [BROWSER_WORDS.showWindow] : []),
       ...(next?.kind === 'login' ? [BROWSER_STOP_WORDS.openSite] : []),
       ...(view.fixDraft ? [DRAFT_FIX_WORDS.press] : []),
+      // However it ended, where nothing is asked: the site's own screen.
+      ...(next ? [] : [BROWSER_WORDS.see]),
       ...(view.result?.confirm?.canNow ? doubt : []),
     ],
     later: view.result?.confirm?.canNow ? [] : doubt,
