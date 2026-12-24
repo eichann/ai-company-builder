@@ -85,11 +85,12 @@ mkdir my-plugin-ws && cd my-plugin-ws
 ln -s <本体のチェックアウト（.acb-core-ref のコミット）> core
 git clone <プラグインのリポジトリ> plugin
 cd plugin
-node ../core/plugin-kit/bin/acb-kit.mjs check   <id>@0.1.0 --strict
-node ../core/plugin-kit/bin/acb-kit.mjs test-ui <id>@0.1.0 --specs tests/ui
+node ../core/plugin-kit/bin/acb-kit.mjs try    <id>@0.1.0   # 作っている間、直すたびに（十数秒）
+node ../core/plugin-kit/bin/acb-kit.mjs finish <id>@0.1.0   # 作り終えたら1回（数分）
 ```
 
-確かめる順番は、速いものからです。
+`try` は `check --strict` のあと、デモの台本を一度通して `<id>.demo.html` を書きます。`finish` は `try` のあと、画面の試験と写真
+（`tests/ui` があればそれも）、受け入れのケースを、まとめて行います。1つずつ動かす時は、次の命令です。
 
 | コマンド | 分かること | 分からないこと |
 |---|---|---|
@@ -801,7 +802,8 @@ node ../core/plugin-kit/bin/acb-kit.mjs export-demo <id>@0.1.0 --out demo.html
 - **台本**は `demo/script.yaml` に書きます（書き方は `src/demo/script.ts` の先頭、見本は
   `sample/demo/sample-corporate-sales/`）。見る人は［次へ］で進み、画面のボタンを自分で押すこともできます。
   手順ごとに画面を開き直します。画面の中で開いた所（一覧から開いた1件など）は次の手順に続きません。
-- **書き出す前に、台本を一度通します**（Chromium で［次へ］を最後まで）。ボタンや文字が画面に無ければ、手順の番号を言って、
+- **書き出す前に、台本を一度通します**（Chromium で［次へ］を最後まで。アプリの HTML の表示と同じ決まりで開き、ファイルとしても
+  開けるかを見ます。どちらかで画面が出なければ、書き出しません）。ボタンや文字が画面に無ければ、手順の番号を言って、
   書き出しません。台本は、画面に見えている文字で書きます（読み上げ用の名前 `aria-label` では見つかりません）。
   ブラウザが無ければ、キットのフォルダで `npx playwright install chromium`。通さずに書き出すなら `--no-play`。
 - 同じ台本は `test-ui` が画面のテストとして動かします（`demo/script.yaml` があれば自動で）。画面が変わって
@@ -825,8 +827,10 @@ node ../core/plugin-kit/bin/acb-kit.mjs export-demo <id>@0.1.0 --out demo.html
     - title: 外の側から見る
       outside: deal-000001
   ```
+- **指紋**: 書き出したファイルの先頭（`<meta name="acb-demo">`）に、版・包みの指紋（`check` と同じ）・デモ全体の指紋が入ります。
+  同じ版のまま直しても、どの中身のデモかを見分けられます。
 - **感想**: 見る人は画面ごとに「ここが分かりにくい」を書き、［ファイルに書き出す］で JSON のファイルにできます
-  （どこにも送りません）。
+  （どこにも送りません）。アプリの中で開いた時は書き出せないので、残すときはブラウザで開きます。
 - **見本のデータだけ**: 見本データ（`<id>.sample.json`）以外からは書き出しません。台本・AI の出力・画面に、
   見本にない本物らしいメールアドレスや電話番号があれば断ります（例には `example.com` などを使います）。
 

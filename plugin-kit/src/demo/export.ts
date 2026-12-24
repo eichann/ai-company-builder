@@ -6,9 +6,10 @@
  *   consultation chat on the right, the real plugin frame and its bridge host, the core's mail card as the send
  *   confirmation — over a fake preload API, built once by Vite into one script and one style sheet (cached by the
  *   sources it is built from) and put inline here with this demo's data (the sample company, the screens, the script).
- * - No network: the page's content security policy (a <meta>; the screens' frames, blob: copies made in the page,
+ * - No network: the page's content security policy (a <meta>; the screens' frames, written in the page itself,
  *   inherit it and carry their own) is `default-src 'none'`, scripts only by their hash. The chat's server is a
  *   stand-in inside the page; a screen that calls fetch or loads an outside image is refused by the browser.
+ * - Opened in the app's own HTML viewer too: its screens are frames written in the page (closed-page.ts of the host).
  * - The screens run as in the app: the real frame (`allow-scripts` only), one MessagePort with the app's hello, every
  *   call through the kit's gate (the fake bridge, checked against the server's). Their files are put inline.
  * - Sample only (guard.ts): the data must be the plugin's sample set, and no real-looking address or number that
@@ -259,7 +260,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   const policy = [
     "default-src 'none'",
     `script-src ${[...new Set([js, ...functionScripts, ...scripts, ...(sites?.scripts ?? [])])].map(sha256).join(' ')}`,
-    "style-src 'unsafe-inline'", 'img-src data: blob:', 'font-src data:', 'frame-src blob:', 'worker-src blob:', "base-uri 'none'", "form-action 'none'",
+    "style-src 'unsafe-inline'", 'img-src data: blob:', 'font-src data:', "frame-src 'none'", 'worker-src blob:', "base-uri 'none'", "form-action 'none'",
   ].join('; ')
   for (const entry of Object.keys(frames)) frames[entry] = frames[entry].replace(CSP_SLOT, () => policy)
   const { manifest } = loaded.world
@@ -275,8 +276,9 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   }
   const json = JSON.stringify(data).replace(/</g, '\\u003c')
   const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
-  return `<!doctype html>
+  const page = (mark: string) => `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
+<meta name="acb-demo" content="${mark}">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
@@ -289,4 +291,16 @@ ${functionScripts.map(s => `<script>${s}</script>`).join('\n')}
 <script type="module">${js}</script>${sites ? `\n${sites.html(policy)}` : ''}
 </body></html>
 `
+  const of = `${manifest.id}@${manifest.version} ${loaded.check.fingerprint ?? '-'}`
+  return page(`${of} ${createHash('sha256').update(page(of), 'utf8').digest('hex')}`)
+}
+
+/**
+ * What a written demo was made from: the package's own fingerprint (the one `check` prints and a company's install
+ * keeps) and the whole demo's (its sample company, script and ACB's screens too). The version alone does not tell two
+ * demos apart: a package is corrected many times under one version before it is put in.
+ */
+export function demoMark(html: string): { plugin: string; package: string; demo: string } | null {
+  const m = /<meta name="acb-demo" content="(\S+) (\S+) ([0-9a-f]{64})">/.exec(html)
+  return m && { plugin: m[1], package: m[2], demo: m[3] }
 }
