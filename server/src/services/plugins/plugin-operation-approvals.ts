@@ -11,6 +11,19 @@ import { acbToExternal, approverFor, closingFieldsOf, effectiveFieldPolicy, exte
 import { AI_STOPPED_WORDS, aiStopCovers } from '../../../shared/core/agent-stop'
 import type { Member } from '../access'
 import type { PluginOperationRow } from '../../ports/plugins'
+
+/**
+ * Whom an approved operation is run for: the requester (the ledger's actor), their consultation, the approval, and the
+ * request's own reason (why the change: kept as the 経緯's note, the approver's words beside it as the decision's reason).
+ */
+export interface RequestedFor {
+  userId: string
+  actorKind: 'human' | 'ai'
+  conversationId: string | null
+  source?: string | null
+  approvalId?: string | null
+  reason?: string | null
+}
 import { ok, refuse, type Outcome } from '../outcome'
 import { withNow, type Precheck } from './plugin-connector'
 import { createPolicy, placeOf, type OperationChecks } from '../plugin-operation-checks'
@@ -203,7 +216,7 @@ export function createOperationApprovals(
      * request leaves — nothing is sent and the request is stale (APPROVAL_STALE).
      */
     async executeApproved(
-      approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null },
+      approver: Member, requestedFor: RequestedFor,
       payload: PluginApprovalPayload, reason: string, approverNow: () => boolean = () => true, approvedOnBehalfOf: string | null = null,
       rulesAsAsked: () => boolean = () => true,
     ): Promise<Outcome<OperationView>> {
@@ -221,7 +234,7 @@ export function createOperationApprovals(
 
     /** `executeApproved` once it is known that this approval started nothing yet (or carries no id). */
     async executeNow(
-      approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null },
+      approver: Member, requestedFor: RequestedFor,
       payload: PluginApprovalPayload, reason: string, approverNow: () => boolean, approvedOnBehalfOf: string | null,
       rulesAsAsked: () => boolean,
     ): Promise<Outcome<OperationView>> {
@@ -286,7 +299,10 @@ export function createOperationApprovals(
       const op = Object.prototype.hasOwnProperty.call(plugin.manifest.operations, operation) ? plugin.manifest.operations[operation] : undefined
       if (!op || op.kind === 'read' || op.object !== payload.object) return refuse('bad-request', 'この操作はありません', { code: 'OPERATION_NOT_FOUND' })
       const repo = companyData.forCompany(companyId).plugins
-      const decided = { note: reason, decision: true, proposedBy: null }
+      // The change's reason is the request's own (the AI's or the requester's words, why the change); the approver's
+      // words are the decision's reason beside it: neither replaces the other in the record's 経緯.
+      const asked = requestedFor.reason?.trim() ? requestedFor.reason : null
+      const decided = { note: asked ?? reason, decision: true, decisionReason: reason, proposedBy: null }
 
       if (op.kind === 'create' && op.createsRecord) {
         if (payload.record !== null || !payload.create) return refuse('bad-request', 'payload: a create of a record')
@@ -402,7 +418,7 @@ export function createOperationApprovals(
         // An earlier write may still arrive: nothing sent, the request stays pending.
         const start = startFor(row0, open)
         if (start !== null) return start
-        const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${plugin.pluginId}.${operation}`, note: reason, decision: true, restsOn: () => {
+        const settled = await sending.sendAndSettle(member, actor, plugin, row0, asked, precheck, unmet, { action: `${plugin.pluginId}.${operation}`, note: decided.note, decision: true, decisionReason: reason, restsOn: () => {
           // The meeting the request named (shown on the card), kept with the decision while the requester may still name it.
           const id = payload.basis?.meetingId
           return typeof id === 'string' ? checks.basisOf(member, id) : null

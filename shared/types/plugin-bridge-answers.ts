@@ -52,6 +52,11 @@ export interface RecordHistoryEntry {
   changes: Array<{ field: string; before: LedgerValue; after: LedgerValue }>
   /** The reason written with the change (its 経緯's note); null when ACB's record has no entry for it. */
   note: string | null
+  /**
+   * An approved change: who approved it (null: not named to this reader) and their words (null: none apart from `note`,
+   * or not shown), beside the change's own reason in `note`. Added later: absent from an older server.
+   */
+  approved?: { byName: string | null; note: string | null }
   /** The records the change named as its source (its materials), each one this reader reads now. */
   from: string[]
   /** The outside system first, then ACB's record. */

@@ -484,3 +484,32 @@ describe('records.undo with `fields` after the mapping changed', () => {
     expect(writes()).toBe(before)
   })
 })
+
+describe('an approved change keeps both reasons: the request\'s own as the change\'s, the approver\'s words beside it', () => {
+  const AI_REASON = '議事録で先方が予算を増やすと話したため'
+  const APPROVER = '内容を確かめました'
+
+  it('the history tells the AI\'s reason as the change\'s and the approver\'s words as theirs; neither replaces the other', async () => {
+    const id = recordOf('1000000002')
+    const asked = await services.approvals.request(member, { kind: 'ai', source: 'claude-code' }, 'sample-sales', id, 'update_deal', { expectedVersion: versionOf(id), fields: { amount: 2350000 }, note: AI_REASON })
+    expect(asked.ok, JSON.stringify(asked)).toBe(true)
+    const approval = asked.value.approval
+    const done = await services.approvals.approve(owner, approval.id, { hash: approval.hash, reason: APPROVER })
+    expect(done.ok, JSON.stringify(done)).toBe(true)
+    const opId = done.value.operation.id as string
+    const entry = ((await bridge(member, 'records.history', { recordId: id })).value.value.entries as Json[]).find(e => e.id === opId)
+    expect(entry).toMatchObject({ note: AI_REASON, approved: { note: APPROVER } })
+    expect(entry.approved).toHaveProperty('byName')
+    // The record's own 経緯 keeps both too: the note is the change's reason, the decision the approver's words.
+    const trail = services.recordEngine.shownHistory(member, id)
+    const last = (trail.value.entries as Json[]).at(-1)
+    expect([last.note, last.decision?.reason]).toEqual([AI_REASON, APPROVER])
+  })
+
+  it('told only to who reads the deal now: one who does not gets the one refusal, nothing of either reason', async () => {
+    const id = recordOf('1000000002')
+    const r = await bridge(reader, 'records.history', { recordId: id })
+    expect(r).toEqual(REFUSED)
+    expect(JSON.stringify(r)).not.toContain(AI_REASON)
+  })
+})

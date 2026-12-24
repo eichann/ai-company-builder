@@ -1020,6 +1020,28 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     expect(db.prepare("SELECT 1 FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'meeting'").get(CO, approval.id)).toBeUndefined()
   })
 
+  it('a person field of the new deal is shown by name on the card, never as an id', async () => {
+    // The company writes the deal's 担当 too (as a sales plugin's mapping does).
+    const withOwner = MAPPING.replace('assignee:   { from: hubspot_owner_id, write: false, people: owners }', 'assignee:   { from: hubspot_owner_id, write: true, people: owners }')
+    const { getUsersByIds } = await import('../../src/lib/auth')
+    vi.mocked(getUsersByIds).mockImplementation(((ids: string[]) => new Map(ids.flatMap(id => (id === 'ap-member' ? [[id, { id, name: '見本 太郎' }]] : [])))) as never)
+    const saved = await services.plugins.saveMapping(owner, 'sample-sales', { text: withOwner, acknowledgeAuto: ACK })
+    expect(saved.ok, JSON.stringify(saved)).toBe(true)
+    try {
+      const r = await call({
+        token: await tokenFor('ap-member'), method: 'POST', path: '/api/records-ai/plugins/sample-sales/create/create_deal',
+        body: { title: '担当つきの新規案件', fields: { next_step: '提案書を送る', assignee: 'ap-member' }, note: '議事録で新しい相談があったため', basis: { meetingId: meetingWith(customerOf('2000000001')), quote: '新しい相談' } },
+      })
+      expect(r.status, JSON.stringify(r.body)).toBe(202)
+      const fields = (await person('ap-boss', 'GET', `/${r.body.data.approval.id}`)).body.data.approval.create.fields as Json[]
+      expect(fields.find(f => f.label === '担当')?.shown).toBe('見本 太郎')
+      expect(JSON.stringify(fields)).not.toContain('ap-member')
+    } finally {
+      vi.mocked(getUsersByIds).mockReturnValue(new Map())
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
+    }
+  })
+
   it('the card shows the 相手\'s deals (its record, the same domain, HubSpot\'s search by that company) — never one the viewer cannot read', async () => {
     const deal1 = recordOf('1000000001'), deal2 = recordOf('1000000002')
     const sent = searches().length
