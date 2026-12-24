@@ -10,7 +10,7 @@ import { readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
 import { pressOutcome, PRESSED_REASON, slotGate } from '../../../shared/core/prepared-press'
-import type { PluginStepSend } from '../../../shared/core/plugin-declaration'
+import { sendsOneMail, type PluginStepSend } from '../../../shared/core/plugin-declaration'
 import { validatePluginPackage } from '../../../shared/core/plugins'
 import { createPreparedPress, PREPARED_UNREADABLE, PRESS_IN_PROGRESS, PRESS_LEASE_MS, type PressApprovals, type PressMail } from '../../src/services/prepared-press'
 import type { AiRunOperationRow, AiRunPress } from '../../src/ports/ai-runs'
@@ -72,6 +72,13 @@ describe('a step\'s sends: (the order is the declaration\'s)', () => {
       `    tools: ${tools}\n    connector_roles: [meeting.read, mail.send]\n    sends:\n${sends}`),
   })
   const errorsOf = (r: ReturnType<typeof withSends>) => (r.ok ? '' : r.errors.join('\n'))
+
+  it('a step sends one mail only when its sends: name exactly one (then its run\'s drafts are that one mail)', () => {
+    expect(sendsOneMail([AMOUNT, MAIL])).toBe(true)
+    expect(sendsOneMail([MAIL, { ...MAIL, slot: 'proposal' }])).toBe(false)
+    expect(sendsOneMail([AMOUNT])).toBe(false)
+    expect(sendsOneMail(undefined)).toBe(false)
+  })
 
   it('reads the slots in order', () => {
     const r = withSends('      - { slot: thanks, kind: mail }\n      - { slot: amount, kind: operation, operation: update_deal, rests_on: [thanks], optional: true }\n')

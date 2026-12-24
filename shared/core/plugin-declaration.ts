@@ -612,6 +612,14 @@ export type PluginStepSend = { slot: string; restsOn?: string[]; optional: boole
   | { kind: 'operation'; operation: string }
 )
 
+/**
+ * Whether a step's `sends:` names exactly one mail: then whatever its run drafts is that one mail (a draft made again revises
+ * the run's earlier one, outbound-mail.ts `runsOwnDraft`). None or more than one: each draft is a mail of its own.
+ */
+export function sendsOneMail(sends: readonly PluginStepSend[] | undefined): boolean {
+  return (sends ?? []).filter(s => s.kind === 'mail').length === 1
+}
+
 /** A step started by a record's state (`for`): every state-driven part of the core (the AI's turn, a person's step) reads only these. */
 export type StateStep = PluginStep & { for: PluginStatePoint }
 export function isStateStep(step: PluginStep): step is StateStep {

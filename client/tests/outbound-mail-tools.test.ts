@@ -48,6 +48,8 @@ function fakeServer(scope: 'read' | 'act') {
     if (url.endsWith('/api/records-ai/plugins')) return json(200, { plugins: [] })
     // The same mail of the same meeting made before (minutes.md "Outputs made once"): the server answers that one.
     if (url.endsWith('/api/records-ai/outbound') && String(init.body).includes('"subject":"again"')) return json(200, { draft: draft(), reused: true })
+    // The run's one mail drafted again: the server revised it and says so in its own words.
+    if (url.endsWith('/api/records-ai/outbound') && String(init.body).includes('"subject":"revised"')) return json(200, { draft: draft(), reused: true, note: 'この手順のメールは1通です。前に作った下書きを直しました。' })
     if (url.endsWith('/api/records-ai/outbound')) return json(201, { draft: draft() })
     if (url.endsWith(`/api/records-ai/outbound/${draft().id}`) && (init.method ?? 'GET') === 'GET') return json(200, { draft: draft({ state: 'sent', version: 3 }) })
     return json(200, { ok: true })
@@ -103,6 +105,14 @@ test('a mail the meeting already has is reused, and the AI is told not to make i
   assert.match(told.note, /Do not create it again/)
   const fresh = JSON.parse(await tools.execute('mail_draft_create', { meetingId: 'meeting-0123456789abcdef', toRefs: [REF], subject: 's', body: 'b' }))
   assert.equal(fresh.reused, undefined)
+})
+
+test('a draft given back for another reason is told in the server\'s words, with or without files', async () => {
+  const { tools } = await turn('act')
+  const told = JSON.parse(await tools.execute('mail_draft_create', { meetingId: 'meeting-0123456789abcdef', toRefs: [REF], subject: 'revised', body: 'b' }))
+  assert.equal(told.note, 'この手順のメールは1通です。前に作った下書きを直しました。')
+  const withFiles = JSON.parse(await tools.execute('mail_draft_create', { meetingId: 'meeting-0123456789abcdef', toRefs: [REF], subject: 'revised', body: 'b', attachments: [] }))
+  assert.equal(withFiles.note, 'この手順のメールは1通です。前に作った下書きを直しました。')
 })
 
 test('showing a draft again only reads it and adds a new card in its current state', async () => {
