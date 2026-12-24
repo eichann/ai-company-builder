@@ -108,6 +108,12 @@ const frameView = (): BrowserWriteView => ({
   card: frameStep === 'finished' ? afterCard : null, readAt: frameStep === 'finished' ? new Date().toISOString() : null,
   contentHash: frameStep === 'ready' ? HASH : null, message: null, result: null, ...(frameStep === 'ready' ? { cancellable: true } : {}),
   ...(pressView() ? { press: pressView() } : {}),
+  // `?carried=1`: values the app carried from another site, beside one the member gave.
+  ...(params.get('carried') === '1' ? { mine: [
+    { label: '合計', value: '1200000', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '合計 | 1,200,000円' } },
+    { label: '申請番号', value: 'R-1042', from: { site: 'keihi.example.test', at: '2026-12-24T01:12:00.000Z', line: '申請番号 | R-1042' } },
+    { label: '件名', value: '冬の研修の申し込み' },
+  ] } : {}),
 })
 if (PRESS) frameStep = 'running'
 

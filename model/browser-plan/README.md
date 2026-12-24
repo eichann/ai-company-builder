@@ -397,6 +397,10 @@ variant adds that way back and drops `~Doubt`), `BrokenRequestStaleCard` → Q8,
 `LimitRequestDraftEditedAfterReadBack` (Q6: an edit between the read-back and the submit; closed only where the site offers a
 version check on submit). 10,738 states.
 
+A list's press (`BROWSER_REQUEST_PRESSES.list`) is this same operation for each of its rows: HOLD stands for the press's
+own time whatever its kind (10 minutes, a list's 2 hours), and its further conditions (the first rows done, the approval
+they went with, no two refusals in a row) only ever refuse an admission the model would allow, or lapse it (`Lapse`).
+
 Left out: the per-page permit's own 5 s and units (FramesLife), the ledger across runs (LedgerLife), the per-write
 fingerprint press of today (PressLife), the API path (it takes the same admission), more than two pages or versions, a card
 made again while sending (Q2 still compares with the pressed version), a second PC or window holding the same page (one app
