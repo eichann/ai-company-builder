@@ -5,7 +5,6 @@
  * `onAwaitingReply` hooks stay bound there, next to the lanes); like composition.ts, this module
  * may import adapters.
  */
-import { awaitsReviewDone } from '../services/job-set-watch'
 import { sha256Bytes, sha256TokenDigest } from '../adapters/system'
 import { mailDailySendLimit } from '../lib/config'
 import type { CompanyRepository } from '../ports/companies'
@@ -49,6 +48,8 @@ export interface OutboundMailWiringDeps {
   documents: OutboundMailDeps['documents']
   /** The one rule of concerned records (approval-access.ts): who reads an earlier send (outbound-mail.md "Who reads a sent mail"). */
   concerned: OutboundMailDeps['concerned']
+  /** Whether a job of the member waits for them to finish their meeting's review themselves (the jobs' own answer). */
+  reviewDoneAwaited: OutboundMailDeps['reviewDoneAwaited']
 }
 
 export function wireOutboundMail(deps: OutboundMailWiringDeps) {
@@ -96,7 +97,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     // A reply into its 連絡's thread (outbound-mail.md "Replies"): the thread read through メールを読む; Slack's チャットに返す.
     mailReader: coreConnectors.roleProviders.mailReader,
     mailReadNow: deps.mailReadNow,
-    reviewDoneAwaited: (companyId, userId) => awaitsReviewDone(shared.companyData.forCompany(companyId), userId),
+    reviewDoneAwaited: deps.reviewDoneAwaited,
     chat: coreConnectors.roleProviders.chatSender,
     companyIds: () => repos.companies.allIds(),
     // 「返事を待つ」's default day counts the company's business days (task settings).

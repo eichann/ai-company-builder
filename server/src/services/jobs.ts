@@ -42,7 +42,7 @@ import { jobChainStopText } from '../../shared/core/job-words'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { companyNow } from './notifications'
 import { createJobEvents, eventShown, recordTriggerProblems, shownSlot, type AiStepStates } from './job-events'
-import { fieldsNow, setWatchSkillNames } from './job-set-watch'
+import { awaitsReviewDone, fieldsNow, setWatchSkillNames } from './job-set-watch'
 import { isMeetingPerson } from './meeting-people'
 import { DEFAULT_COMPANY_TIME_ZONE } from '../../shared/core/calendar'
 
@@ -710,6 +710,13 @@ export function createJobService(deps: JobServiceDeps) {
   }
 
   return {
+    /**
+     * Whether a job of the member waits for them to finish their 「議事録を確認する」 themselves (job-set-watch.ts
+     * `awaitsReviewDone`): then nothing else may finish it for them (outbound-mail.ts).
+     */
+    awaitsReviewDone(companyId: string, userId: string): boolean {
+      return awaitsReviewDone(companyData.forCompany(companyId), userId)
+    },
     /** `GET /jobs`: owner/admin every job; anyone else the jobs they are responsible for. */
     list(member: Member, reads: readonly number[] = SCHEMA_1_ONLY): Outcome<JobList> {
       const handle = companyData.forCompany(member.companyId)

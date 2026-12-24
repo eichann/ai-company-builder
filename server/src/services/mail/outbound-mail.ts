@@ -1252,8 +1252,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const done = (id: string, note: string) => {
         const now = records.states([id])[0]
         if (!now) return
-        const r = writer.transition(companyId, { recordId: id, action: 'complete', expectedVersion: now.version, to: 'done', quiet: true, note, actor: MAIL_SENT_ACTOR })
-        if (!r.ok) logError('outbound-mail', 'work not finished', undefined, { message: logId(mail.messageId), reason: logCode(r.reason) })
+        const finished = writer.transition(companyId, { recordId: id, action: 'complete', expectedVersion: now.version, to: 'done', quiet: true, note, actor: MAIL_SENT_ACTOR })
+        if (!finished.ok) logError('outbound-mail', 'work not finished', undefined, { message: logId(mail.messageId), reason: logCode(finished.reason) })
       }
       const open = (id: string) => {
         const st = records.states([id])[0]
