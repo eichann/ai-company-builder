@@ -7,7 +7,7 @@
 //   drift      the mail's own hash is not the one the set holds (it changed after the set was read): never pressable
 //   changed    the server answers `changed` to the first press: read again, not pressed again by itself
 //   lost       the press's answer never arrives: 届いたか分かりません, read again; the second read says what went
-//   waiting    the change waits for someone else's OK; the mail went
+//   waiting    the change waits for someone else's OK; the mail waits for it (nothing goes)
 //   many       the change has many fields: all of them shown, none folded
 //   refused    the mail is refused at its send (its document changed): the press stops; read back, the mail is ready again
 //              and still says why it did not go
@@ -116,7 +116,7 @@ installElectronAPI({
       ] } }
     }
     if (CASE === 'lost') { states = { amount: 'sent', thanks: 'unknown' }; return { success: false, offline: true, code: null, error: 'つながりませんでした' } }
-    const went = CASE === 'waiting' ? { amount: 'waiting', thanks: 'sent' } as const : { amount: 'sent', thanks: 'sent' } as const
+    const went = CASE === 'waiting' ? { amount: 'waiting', thanks: 'waiting' } as const : { amount: 'sent', thanks: 'sent' } as const
     states = went
     return { success: true, press: { outcome: CASE === 'waiting' ? 'waiting' : 'done', slots: [
       { slot: 'amount', kind: 'operation', id: approval.id, state: went.amount, code: null },
