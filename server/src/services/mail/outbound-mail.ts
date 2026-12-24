@@ -312,6 +312,9 @@ const RUN_DRAFT_REVISED_NOTE =
   'この手順のメールは1通です。前に作った下書きを、今回の内容に直しました（新しくは作っていません）。 / This step sends one mail: your earlier draft was revised to this content; nothing new was made.'
 const RUN_DRAFT_KEPT_TEXT =
   'この手順のメールは1通です。前の下書きは本人が直しているので、そのまま残しました（上書きも、ファイルを付けることも、新しく作ることもしていません）。このメールはこれで用意できています。作り直さず、残りの作業を続けて終えてください。 / This step sends one mail and its draft was edited by the person: it was kept as it is; nothing was written over, attached or made. The mail is ready as it is: do not make it again; go on with the rest of the work and finish it.'
+/** …when its draft was edited by the person: their words are theirs. */
+const CORRECTION_KEPT_TEXT =
+  'このメールは本人が自分で直しているので、AI は変えていません。直っていない所として本人に伝えてください。 / The person edited this mail: it was kept as it is. Report it as not corrected.'
 /** …and when it would make another mail beside the set's one. */
 const RUN_MAIL_IS_THERE_TEXT =
   'この直しのメールは、前に作った下書き（draftId）です。新しくは作っていません。その下書きを直してください。 / The mail to correct is the draft already there (draftId): nothing new was made. Update that draft.'
@@ -1908,14 +1911,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     return now.length === 1 && now[0].mail.messageId === before[0].mail.messageId && now[0].state === 'draft' ? now[0].mail.messageId : null
   }
 
-  /** Whether a person wrote any version of a draft, or any `since` then (their words are never written over by their AI's draft made again). */
+  /** Whether a person wrote any version of a draft (their words are never written over by their AI's draft made again). */
   // Any version by a person, not only words (`wordsBy`, #1750): a file a person attached would be lost when the run drafts again.
-  function touchedByPerson(companyId: string, messageId: string, latest: number, since: string | null): boolean {
+  function touchedByPerson(companyId: string, messageId: string, latest: number): boolean {
     const outbound = companyData.forCompany(companyId).outbound
-    for (let v = 1; v <= latest; v++) {
-      const row = outbound.version(messageId, v)
-      if (row?.actorKind === 'human' && (since === null || row.createdAt >= since)) return true
-    }
+    for (let v = 1; v <= latest; v++) if (outbound.version(messageId, v)?.actorKind === 'human') return true
     return false
   }
 
@@ -2022,9 +2022,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         const d = ownDraft(asked, redraft)!
         const version = typeof d.fields.payload_version === 'number' ? d.fields.payload_version : 0
         // A refusal, so an app attaches nothing after it (it adds the files only to a draft it was given).
-        // (A correction was asked for by that person, who sees every change of it: only what they wrote since is kept.)
-        const run = actor.runId ? companyData.forCompany(asked.companyId).aiRuns.byId(actor.runId) : null
-        if (touchedByPerson(asked.companyId, redraft, version, run?.revises ? run.createdAt : null)) return refuse('conflict', RUN_DRAFT_KEPT_TEXT, { code: 'RUN_DRAFT_KEPT' })
+        // (A correction's too: its AI says it was not corrected.)
+        const correcting = !!actor.runId && deps.corrections.chainOf(asked.companyId, actor.runId).length > 1
+        if (touchedByPerson(asked.companyId, redraft, version)) return refuse('conflict', correcting ? CORRECTION_KEPT_TEXT : RUN_DRAFT_KEPT_TEXT, { code: 'RUN_DRAFT_KEPT' })
         // This call says the whole mail. An app that attaches its files after it and then takes off the ones it did not
         // name (`filesAfter`: it adds first, so a failed upload leaves the files of before) keeps them; for any other the
         // files of before come off with the new words, in the same version (a document made again is another file:

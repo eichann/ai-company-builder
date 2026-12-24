@@ -3358,20 +3358,20 @@ describe('the one mail of a run drafted again, and the addresses a まとまり 
     expect([still.value.draft.body, still.value.draft.version]).toEqual(['本人が直した本文', 2])
   })
 
-  it('a correction (「直す」) that drafts anew revises the set\'s one mail — the person\'s earlier words too, not what they wrote since', async () => {
+  it('a correction (「直す」) that drafts anew revises the set\'s one mail, and never what the person wrote on it', async () => {
     const d = (await aiDrafts('run-set-1', '日程のご連絡', 'AI の本文')).value.draft
-    expect((await service.update(sato, human, d.id, { expectedVersion: 1, body: '本人が直した本文' })).ok).toBe(true)
-    await new Promise(r => setTimeout(r, 5))
     corrects.set('run-fix-1', { of: 'run-set-1', at: ts() })
-    await new Promise(r => setTimeout(r, 5))
     const before = drafts()
     // Said to be about the meeting this time: never a second mail beside the set's.
     expect(await aiDrafts('run-fix-1', '日程のご連絡', '別の下書き', { meetingId: ownMeeting, bundleId })).toMatchObject({ ok: false, body: { code: 'CORRECTION_SAME_MAIL', draftId: d.id } })
     const fixed = await aiDrafts('run-fix-1', '日程のご連絡', '頼まれた所を直した本文')
     expect(fixed.ok, JSON.stringify(fixed)).toBe(true)
     expect([fixed.value.draft.id, fixed.value.draft.body]).toEqual([d.id, '頼まれた所を直した本文'])
-    expect((await service.update(sato, human, d.id, { expectedVersion: 3, body: 'いま本人が書いている本文' })).ok).toBe(true)
-    expect(await aiDrafts('run-fix-1', '日程のご連絡', 'さらに直した本文')).toMatchObject({ ok: false, body: { code: 'RUN_DRAFT_KEPT' } })
+    expect((await service.update(sato, human, d.id, { expectedVersion: 2, body: '本人が直した本文' })).ok).toBe(true)
+    const kept = await aiDrafts('run-fix-1', '日程のご連絡', 'さらに直した本文')
+    expect(kept).toMatchObject({ ok: false, body: { code: 'RUN_DRAFT_KEPT' } })
+    expect(kept.body.error).toMatch(/直っていない所として本人に伝えて/)
+    expect((await service.get(sato, d.id)).value.draft.body).toBe('本人が直した本文')
     expect(drafts()).toBe(before)
   })
 
