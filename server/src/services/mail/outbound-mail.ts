@@ -293,9 +293,9 @@ export interface ReplySent {
 const CHAT_NOT_SHOWN_TEXT = 'お使いのアプリでは、だれに送るかを表示できません。アプリを新しくして、相手を確かめてから送ってください。何も送っていません。'
 /** What the AI is told when it drafted again the one mail of its run (`runsOwnDraft`). */
 const RUN_DRAFT_REVISED_NOTE =
-  'この手順のメールは1通です。前に作った下書きを、今回の内容に直しました（新しくは作っていません）。 / This step sends one mail: your earlier draft was revised to this content; nothing new was made.'
-const RUN_DRAFT_KEPT_NOTE =
-  'この手順のメールは1通です。前の下書きは本人が直しているので、そのまま残しました（上書きも、新しく作ることもしていません）。 / This step sends one mail and its draft was edited by the person: it was kept as it is; nothing was written over or made.'
+  'この手順のメールは1通です。前に作った下書きを、今回の内容に直しました（新しくは作っていません）。前に付けたファイルは外したので、付けるものは今回の attachments で付けてください。 / This step sends one mail: your earlier draft was revised to this content; nothing new was made. Its earlier files were taken off: attach what it needs with this call\'s attachments.'
+const RUN_DRAFT_KEPT_TEXT =
+  'この手順のメールは1通です。前の下書きは本人が直しているので、そのまま残しました（上書きも、ファイルを付けることも、新しく作ることもしていません）。 / This step sends one mail and its draft was edited by the person: it was kept as it is; nothing was written over, attached or made.'
 /** `bundleContacts`' answer for a まとまり tied to no outside record (plugin-import.ts `recordContacts`). */
 const NOT_LINKED = 'not-linked'
 const CHAT_PERSON_GONE_TEXT = 'この相手には、いま Slack で送れません（会社のメンバーでなくなったか、Slack で見つかりません）。何も送っていません。'
@@ -1736,7 +1736,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     const runId = actor.runId
     const handle = companyData.forCompany(member.companyId)
     const about = [ctx.interactionId, ctx.taskId, ctx.meetingId, ctx.bundleId]
+    // Made by this run: its keyed write named it, and the draft's first entry is the run's (a mail the create only
+    // returned — the meeting's thank-you made before, `findMeetingOutput` — is another's).
     const mine = () => [...new Set(handle.aiRuns.operations(runId).flatMap(o => (o.kind === 'mail-draft' && o.refKind === 'outbound' && o.refId ? [o.refId] : [])))]
+      .filter(id => handle.records.ledger(id)[0]?.runId === runId)
       .flatMap(id => { const d = ownDraft(member, id); return d && d.state !== 'discarded' ? [d] : [] })
     const before = mine()
     if (before.length !== 1 || before[0].state !== 'draft' || aboutOf(member.companyId, before[0].mail).some((v, i) => v !== about[i])) return null
@@ -1831,11 +1834,17 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (redraft) {
         const d = ownDraft(asked, redraft)!
         const version = typeof d.fields.payload_version === 'number' ? d.fields.payload_version : 0
-        if (touchedByPerson(asked.companyId, redraft, version)) {
-          const kept = draftAnswer(asked, d.mail)
-          return kept.ok ? ok({ ...kept.value, reused: true as const, note: RUN_DRAFT_KEPT_NOTE }) : kept
+        // A refusal, so an app attaches nothing after it (it adds the files only to a draft it was given).
+        if (touchedByPerson(asked.companyId, redraft, version)) return refuse('conflict', RUN_DRAFT_KEPT_TEXT, { code: 'RUN_DRAFT_KEPT' })
+        // The files of before come off: this call says the whole mail, and the app attaches its files after it (a
+        // document made again is another file: kept, the mail would carry both).
+        let now = version
+        if ((companyData.forCompany(asked.companyId).outbound.version(redraft, version)?.attachments ?? []).length > 0) {
+          const off = changeFiles(asked, actor, d, version, () => ({ list: [] }))
+          if (!off.ok) return off
+          now = off.value.draft.version
         }
-        const given: Record<string, unknown> = { expectedVersion: version }
+        const given: Record<string, unknown> = { expectedVersion: now }
         for (const k of ['toRefs', 'ccRefs', 'subject', 'body', 'expectsReply', 'schedule', 'basis', 'documentsRead'] as const) if (body[k] !== undefined) given[k] = body[k]
         const revised = await service.update(asked, actor, redraft, given)
         return revised.ok ? ok({ ...revised.value, reused: true as const, note: RUN_DRAFT_REVISED_NOTE }) : revised

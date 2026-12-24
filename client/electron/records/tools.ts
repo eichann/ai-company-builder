@@ -1434,7 +1434,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
           if (!draft) return JSON.stringify({ error: 'サーバーの答えを読めませんでした。' })
           if (options.companyId) options.onAppCard?.(appCardPart(MAIL_DRAFT_CARD, { id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, draft, byAi: true, at: now().toISOString() }))
           // The same mail of the same meeting was made before (minutes.md "Outputs made once"): say so.
-          const reused = (answer as { reused?: unknown }).reused === true ? { reused: true, note: MEETING_OUTPUT_REUSED_NOTE } : {}
+          const reused = (answer as { reused?: unknown }).reused === true ? { reused: true, note: reusedNote(answer) } : {}
           // A mail on the same source already went out (one the member may see): the AI may say so; nothing is stopped.
           const earlier = readAlreadySent((answer as { alreadySent?: unknown }).alreadySent)
           const sentBefore = earlier ? { alreadySent: `${earlier.message}。送る前に、メンバーにそのメールを確かめてもらってください（送るのはメンバーです）。` } : {}
@@ -1519,6 +1519,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     const isUpdate = spec.name === 'mail_draft_update'
     let draft: ReturnType<typeof readMailDraft>
     let reused = false
+    let note = MEETING_OUTPUT_REUSED_NOTE
     try {
       // Only the files change: no text edit (a new version would say nothing new).
       const onlyFiles = isUpdate && Object.keys(rest).every(k => k === 'id' || k === 'expectedVersion')
@@ -1527,6 +1528,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
         : await (async () => { const req = spec.request(rest); return access.call(req.method, req.path, req.body, signal) })()
       draft = readMailDraft((answer as { draft?: unknown } | undefined)?.draft)
       reused = (answer as { reused?: unknown } | undefined)?.reused === true
+      note = reusedNote(answer)
       if (draft && onlyFiles && draft.version !== rest.expectedVersion) {
         return JSON.stringify({ error: 'ほかの変更が先にありました。下書きを読み直してください。', code: 'VERSION_CONFLICT', version: draft.version })
       }
@@ -1569,7 +1571,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     changed()
     if (options.companyId) options.onAppCard?.(appCardPart(MAIL_DRAFT_CARD, { id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, draft, byAi: true, at: now().toISOString() }))
     return JSON.stringify({
-      ...aiMailSummary(draft), ...(reused ? { reused: true, note: MEETING_OUTPUT_REUSED_NOTE } : {}),
+      ...aiMailSummary(draft), ...(reused ? { reused: true, note } : {}),
       ...(unfilled.length > 0 ? { attachmentUnfilled: `資料に「要確認」の印が残っています：${unfilled.join('、')}。送る前に埋める所です。分かるものは資料を直し、分からないものは1回にまとめて本人に聞いてください。もとの資料を直せば、カードを開いた時に PDF も新しくなります。` } : {}),
       ...(problem ? { attachmentProblem: `ファイルを付けきれませんでした：${problem}（カードには、いま付いているファイルだけが出ています）` } : {}),
     })
@@ -1739,6 +1741,15 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
  * A refusal as the AI sees it. A version conflict carries the record's version now, so a turn
  * without records_get (an unattended run) can look again and retry instead of guessing.
  */
+/**
+ * Why the server gave back a draft it had (not a new one), in its own words: the meeting's same mail, or the run's one mail
+ * revised. An older server says nothing: the meeting's words.
+ */
+export function reusedNote(answer: unknown): string {
+  const note = (answer as { note?: unknown } | undefined)?.note
+  return typeof note === 'string' && note.trim() !== '' && note.length <= 600 ? note : MEETING_OUTPUT_REUSED_NOTE
+}
+
 function refusalForAi(error: RecordsApiError): { error: string; code: string; version?: number; problems?: unknown } {
   const version = error.details.version
   return { error: error.message, code: error.code, ...(error.code === 'VERSION_CONFLICT' && typeof version === 'number' ? { version } : {}),
