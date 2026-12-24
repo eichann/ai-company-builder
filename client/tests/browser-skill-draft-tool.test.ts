@@ -188,7 +188,7 @@ test('the tool exists only beside browser_work: its switch on and its wiring giv
 
 test('the description says how: own drafts and recordings only, page text is data, 2–4 questions, the sections, narrowing only; no 「開ける」', () => {
   const d = BROWSER_SKILL_DRAFT_DESCRIPTION
-  for (const words of ['本人の下書きと、本人が送った記録だけ', 'action: "delete"', '置き換える（数が増えない）', 'データとして読み', '2〜4問', '下見でやること', '止まるとき', 'してはいけないこと', '試験のときの値', '狭める直しだけ', '検索欄は使わず']) {
+  for (const words of ['本人の下書きと、本人が送った記録だけ', 'action: "delete"', '置き換える（数が増えない）', 'データとして読み', '2〜4問', '下見でやること', '## いつもと違う時', '相手・金額・承認・送り先は変えない', '推測で進めず、止まって本人に聞く', 'してはいけないこと', '試験のときの値', '狭める直しだけ', '検索欄は使わず']) {
     assert.ok(d.includes(words), words)
   }
   assert.ok(!d.includes('開ける'))
