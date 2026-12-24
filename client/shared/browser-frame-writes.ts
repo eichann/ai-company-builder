@@ -1619,6 +1619,8 @@ export const BROWSER_TRIAL_WORDS = {
   title: '事前テストの結果',
   /** The write row's value: it was never sent. */
   notSent: '送っていません（事前テスト）',
+  /** The same row when the window lost its hold: whether it left is not known. */
+  maybeSent: '送られたか分かりません',
   /** The card's headings a `confirm: person` write would show the person (labels only). */
   cardHeadings: 'ACB で押す画面に出る項目',
   headline: {
@@ -1663,12 +1665,12 @@ export function workTrialHeadline(t: WorkTrialSeen): string {
 
 /**
  * The result card of a run under test: its headline, the write it stopped at (the frame's line, never the page's address)
- * marked as not sent, and for a write the person would press in ACB the card's headings (labels the Skill declares).
+ * marked as not sent (or not known, when the window was lost), and for a write the person would press in ACB the card's headings (labels the Skill declares).
  */
 export function workTrialCard(t: WorkTrialSeen, line: string | null, confirmed?: readonly string[]): BrowserCard {
   const TW = BROWSER_TRIAL_WORDS
   const sections: BrowserCardSection[] = []
-  if (line !== null) sections.push({ heading: CW.writes, rows: [{ label: `1. ${line}`, value: read(TW.notSent) }] })
+  if (line !== null) sections.push({ heading: CW.writes, rows: [{ label: `1. ${line}`, value: read(t.outcome === 'unknown' ? TW.maybeSent : TW.notSent) }] })
   sections.push(...confirmedSections(confirmed))
   if (t.card && t.card.length > 0) sections.push({ heading: TW.cardHeadings, rows: t.card.map(h => ({ label: h, value: read('（本番では、ここに送る値が出ます）') })) })
   return {

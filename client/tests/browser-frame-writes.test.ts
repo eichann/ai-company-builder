@@ -2558,6 +2558,12 @@ test('事前テスト: the window losing its hold while the check is asked is un
   const lost = workWorld({ answers: [CLICK_SAVE], frameStart: () => trialStarted(), onTrialCheck: hooks => hooks?.detached?.(true) })
   assert.equal(await lost.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true }), TW.forAi.unknown)
   assert.equal(viewNow(lost)?.card?.headline, TW.headline.unknown)
+  // The result and the card's row say the same: the write it stopped at is not known, never 「送っていません」.
+  const result = viewNow(lost)?.result
+  assert.equal(result?.outcome, 'unknown')
+  assert.deepEqual(result?.notDone, [])
+  assert.equal(result?.unknown.length, 1)
+  assert.doesNotMatch(JSON.stringify(viewNow(lost)), /送っていません/)
   const other = workWorld({
     answers: [CLICK_SAVE], accounts: ['acct-1', 'acct-2'],
     frameStart: () => ({ kind: 'ok', value: { ...trialStarted().value, accountMarker: 'site-user' } }),

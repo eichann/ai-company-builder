@@ -1248,14 +1248,14 @@ const browserAiSwitch = createRegisteredPcSwitch({ registered: () => browserDevi
 // company. In main's memory only; it needs this PC allowed (the switch above) and the site in the policy; this PC's key
 // goes only on the send.
 // Where a recording's end goes: the consultation's waiting 「やって見せてください」, bound once it is built (just below).
-let recordingSettled: (companyId: string, outcome: BrowserRecordingSettled) => void = () => {}
+let recordingSettled: (companyId: string, outcome: BrowserRecordingSettled, startedBy: string | null) => void = () => {}
 const browserRecordings = createBrowserRecordings({
   windows: browser,
   userId: session.userId,
   mayRecord: browserAiSwitch,
   api: createBrowserRecordingsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
   changed: companyId => appWindow.send('browser:changed', { companyId }),
-  settled: (companyId, outcome) => recordingSettled(companyId, outcome),
+  settled: (companyId, outcome, startedBy) => recordingSettled(companyId, outcome, startedBy),
 })
 registerBrowserRecordingIpc(ipc, { recordings: browserRecordings, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 // 「手順ができました」 → ［会社で使えるようにする］ (features/browser/show): the AI draws the card, the person presses it from any
@@ -1274,7 +1274,7 @@ const showExample = createShowExample({
   sites: companyId => browser.sites(companyId).sites.map(s => s.host), recordings: browserRecordings,
   newId: () => randomUUID(), now: () => new Date().toISOString(),
 })
-recordingSettled = (companyId, outcome) => showExample.settled(companyId, outcome)
+recordingSettled = (companyId, outcome, startedBy) => showExample.settled(companyId, outcome, startedBy)
 registerShowExampleIpc(ipc, { showExample, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) })
 const browserPlans = wireBrowserPlans(ipc, {
   aiSwitch: browserAiSwitch,
