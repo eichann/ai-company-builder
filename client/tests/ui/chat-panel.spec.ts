@@ -1799,3 +1799,68 @@ test.describe('a long consultation', () => {
     await expect(page.getByRole('note').filter({ hasText: 'この相談は長くなっています' })).toHaveCount(0)
   })
 })
+
+// The AI's window stays behind every other: while it works, and on whatever card ends the work, the site is one press away.
+test.describe('an AI working in a site', () => {
+  const opened = (page: Page) => page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)
+  const watchOpens = (page: Page) => page.evaluate(() => {
+    const w = window as unknown as { electronAPI: Record<string, unknown>; __opened: string[] }
+    w.__opened = []
+    w.electronAPI.openBrowserSite = async (_company: string, host: string) => { w.__opened.push(host); return { ok: true } }
+  })
+  const works = (page: Page) => chat(page, c => c.send({
+    type: 'tool-input-available', toolCallId: 'w1', toolName: 'mcp__acb_browser__browser_work', dynamic: true, providerExecuted: true,
+    input: { site: 'shop.example.test', task: '見積書の申請を1件出す' },
+  }))
+  const now = (page: Page) => page.locator('[data-site-at-work]').locator('visible=true')
+
+  test('the row says which site and what, with ［見る］ and ［止める］; ［止める］ is the conversation\'s own stop', async ({ page }) => {
+    await openPreview(page, 'chat-header', { turn: 'manual' })
+    await watchOpens(page)
+    await send(page, '申請して')
+    await turnStarted(page)
+    await works(page)
+    await expect(page.getByRole('button', { name: /^サイトを操作しています\s*shop\.example\.test$/ })).toBeVisible()
+    await expect(now(page)).toContainText('見積書の申請を1件出す')
+    await now(page).getByRole('button', { name: '見る' }).click()
+    await expect.poll(() => opened(page)).toEqual(['shop.example.test'])
+    await expect(page.getByRole('banner').getByRole('button', { name: '停止' }), 'looking stops nothing').toBeVisible()
+    await now(page).getByRole('button', { name: '止める' }).click()
+    await expect(page.getByRole('banner').getByRole('button', { name: '停止' })).toHaveCount(0)
+    await expect(now(page), 'nothing to stop any more').toHaveCount(0)
+  })
+
+  test('gone once the work ended', async ({ page }) => {
+    await openPreview(page, 'chat-header', { turn: 'manual' })
+    await send(page, '申請して')
+    await turnStarted(page)
+    await works(page)
+    await expect(now(page)).toBeVisible()
+    await chat(page, c => c.send({ type: 'tool-output-available', toolCallId: 'w1', dynamic: true, providerExecuted: true, output: 'ok' }))
+    await expect(now(page)).toHaveCount(0)
+  })
+
+  for (const [name, result, next, sees] of [
+    ['in doubt', { outcome: 'unknown', headline: '分からない書き込みがあります。', unknown: ['申請'], done: [], confirm: { canNow: true, from: null } }, undefined, true],
+    ['sent, not confirmed by reading again', { outcome: 'succeeded', headline: '送りました。', unknown: [], done: ['申請'], confirm: null }, undefined, true],
+    ['stopped for a login, which has its own button', { outcome: 'stopped', headline: '止まりました。', unknown: [], done: [], confirm: null }, { kind: 'login' }, false],
+  ] as const) test(`a write card that ended ${name}: ${sees ? '［見る］ opens the site' : 'no second button'}`, async ({ page }) => {
+    await openPreview(page, 'chat-header', { turn: 'manual' })
+    await watchOpens(page)
+    await page.evaluate(({ result, next }) => {
+      (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI.getBrowserWriteCard = async () => ({ ok: true, view: {
+        title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test', phase: 'finished', values: [], sentences: [], card: null, readAt: null, contentHash: null, message: null,
+        result: { notDone: [], byHand: [], ...result }, ...(next ? { next } : {}),
+      } })
+    }, { result, next })
+    await send(page, '申請して')
+    await turnStarted(page)
+    await chat(page, c => { const id = `bf_${'d'.repeat(32)}`; c.send({ type: 'data-browser-inspection', id: `browser-inspection-${id}`, data: { id, companyId: 'co-1', planId: id, conversationId: null, at: '2026-12-24T01:00:00.000Z' } }) })
+    const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業' }).locator('visible=true')
+    await expect(card).toContainText(result.headline)
+    const see = card.getByRole('button', { name: '見る', exact: true })
+    if (!sees) { await expect(see).toHaveCount(0); return }
+    await see.click()
+    await expect.poll(() => opened(page)).toEqual(['shop.example.test'])
+  })
+})
