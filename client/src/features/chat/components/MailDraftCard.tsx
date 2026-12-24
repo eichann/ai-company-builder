@@ -356,7 +356,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   })
   const look = useLatestRef(async (opening = false) => {
     const f = following.current
-    if (draft.state !== 'draft' || draft.byMe === false) return
+    // In a set the set reads its items together, checked against its own hashes: the card never reads itself.
+    if (inSet || draft.state !== 'draft' || draft.byMe === false) return
     if (!f.inView || f.busy || f.looking) { f.owed = true; return }
     f.owed = false
     f.looking = true

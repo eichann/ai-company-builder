@@ -18,6 +18,7 @@
 //   unknown    the mail's outcome is not known; ［届いていなかった］ reads the set again
 //   writefail  the outside refused the change: it did not go (read back as unknown here, as an older server would), the
 //              mail after it is held — nothing left to press
+//   (any)      `window.__recordsChanged()` sends the app's records:changed signal; `#mail-reads` counts the mail's reads
 //   pressing   a press is out elsewhere when the card opens; it ends, and ［読み直す］ shows what went
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
@@ -78,14 +79,18 @@ const log = (input: PreparedPressInput) => {
   el.textContent = `${el.textContent ?? ''}${JSON.stringify(input)}\n`
 }
 
+let recordsListener: ((c: { companyId: string }) => void) | null = null
+;(window as unknown as { __recordsChanged: () => void }).__recordsChanged = () => recordsListener?.({ companyId: 'co-preview' })
+let mailReads = 0
 installElectronAPI({
+  onRecordsChanged: (listener: (c: { companyId: string }) => void) => { recordsListener = listener; return () => { recordsListener = null } },
   getPreparedSet: async () => {
     reads++
     if (CASE === 'pressing' && reads > 1) states = { amount: 'sent', thanks: 'sent' }
     return { success: true, prepared: set() }
   },
   getApproval: async () => ({ success: true, approval, names: {} }),
-  getOutboundMail: async () => ({ success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView }),
+  getOutboundMail: async () => { mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
   resolveOutboundMail: async (_c: string, _id: string, sent: boolean) => {
     states = { ...states, thanks: sent ? 'sent' : 'ready' }
     return { success: true, draft: { ...draft, state: sent ? 'sent' : 'draft' } as OutboundMailView }
@@ -121,5 +126,6 @@ createRoot(document.getElementById('root')!).render(
   <div className="mx-auto max-w-2xl bg-bg pb-5 text-text">
     <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
     <pre id="pressed" aria-label="押した中身" className="hidden" />
+    <pre id="mail-reads" aria-label="メールを読んだ回数" className="hidden">0</pre>
   </div>,
 )

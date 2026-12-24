@@ -163,3 +163,15 @@ test('the outside refused the change: 送っていません with its words even 
   await expect(c.getByRole('button', { name: '確かめて送る' })).toHaveCount(0)
   expectNoPageErrors(state)
 })
+
+test('a mail in the set never reads itself on a change signal: only the set reads, against its own hashes', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card')
+  const c = card(page)
+  await expect(c.locator('[data-slot="thanks"]')).toContainText('本日はありがとうございました')
+  const reads = page.getByLabel('メールを読んだ回数')
+  await expect(reads).toHaveText('1')
+  await page.evaluate(() => (window as unknown as { __recordsChanged: () => void }).__recordsChanged())
+  await page.waitForTimeout(800)
+  await expect(reads).toHaveText('1')
+  expectNoPageErrors(state)
+})
