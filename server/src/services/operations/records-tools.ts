@@ -205,7 +205,8 @@ const screenMail = (m: OutboundMailView): ScreenMail => ({
   id: m.id, state: m.state, channel: m.channel, subject: m.subject, body: m.body,
   to: m.to.map(r => ({ name: r.name })), ccCount: m.cc.length,
   attachments: (m.attachments ?? []).map(a => ({ name: a.name, size: a.size, bytesDeleted: a.bytesDeleted })),
-  sentAt: m.sentAt, updatedAt: m.updatedAt, lastChangedBy: m.lastChangedBy,
+  // Who wrote its words (a version that only attached files or kept a basis is not theirs): what a step decides by.
+  sentAt: m.sentAt, updatedAt: m.updatedAt, lastChangedBy: m.wordsBy ?? m.lastChangedBy,
 })
 /** Ids asked per query when looking for names (the records query's `in` takes 50). */
 const NAMES_PER_QUERY = 50

@@ -3085,3 +3085,66 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
     expect((db.prepare("SELECT COUNT(*) AS n FROM permission_history WHERE company_id = ? AND action = 'mail-visibility'").get(CO) as Json).n).toBe(before.n + 2)
   })
 })
+
+describe('a person\'s words stay theirs: a run gives files, never writes over them', () => {
+  let service: Json
+  const sato = { companyId: CO, userId: 'm-sato', role: 'member' }
+  const human = { kind: 'human' as const }
+  const run = { kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-words-run', runId: 'run-words' }
+  const consultation = { kind: 'ai' as const, source: 'claude-code', conversationId: 'conv-words', runId: null }
+
+  beforeAll(async () => {
+    const { createOutboundMailService } = await import('../../src/services/mail/outbound-mail')
+    const { createFixedPayloads } = await import('../../src/services/fixed-payloads')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { systemClock, randomIds } = await import('../../src/adapters/system')
+    const { concernedOver } = await import('../helpers/concerned')
+    const companyData = sqliteCompanyData(db)
+    const transactions = sqliteTransactions(db)
+    const writer = createServiceRecordWriter({ companyData, transactions, clock: systemClock, ids: randomIds, isMember: () => true, roleOf: () => 'member', notify: () => {} })
+    service = createOutboundMailService({
+      dailySendLimit: 300, companyData, concerned: concernedOver(companyData), transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => 'member',
+      payloads: createFixedPayloads({ companyData, clock: systemClock }),
+      digest: text => createHash('sha256').update(text).digest('hex'),
+      digestBytes: (b: Uint8Array) => createHash('sha256').update(b).digest('hex'),
+      members: () => [{ userId: 'm-sato', email: EMAILS['m-sato'], name: NAMES['m-sato'] }, { userId: 'm-tanaka', email: EMAILS['m-tanaka'], name: NAMES['m-tanaka'] }],
+      meetingAttendees: async () => null,
+      bundleContacts: async () => ({ ok: true, contacts: [], still: () => true }),
+      mail: { senderAccount: async () => ({ ok: true, account: EMAILS['m-sato'] }), send: async () => ({ ok: true, json: { id: 'w1', threadId: 't' } }) },
+      companyIds: () => [CO],
+    })
+  })
+
+  it('a person edits → a run attaches only → the run rewrites: refused, the words kept; the person\'s AI in a consultation may', async () => {
+    const offered = (await service.recipients(sato, { bundleId })).value.recipients as Json[]
+    const tanaka = offered.find(r => r.source === 'member' && r.email === EMAILS['m-tanaka']).ref
+    const made = await service.create(sato, run, { bundleId, toRefs: [tanaka], subject: 'ご提案のご送付', body: 'AI の本文' })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    const id = made.value.draft.id
+    expect(made.value.draft.wordsBy).toBe('ai')
+    // While the words are the AI's, the run may rewrite them.
+    const own = await service.update(sato, run, id, { expectedVersion: 1, body: 'AI がもう一度書いた本文' })
+    expect(own.ok, JSON.stringify(own)).toBe(true)
+    const edited = await service.update(sato, human, id, { expectedVersion: 2, body: '本人が直した本文' })
+    expect(edited.value.draft).toMatchObject({ lastChangedBy: 'human', wordsBy: 'human' })
+    // The run attaches the proposal: the latest version is the AI's, its words still the person's.
+    const pdf = Buffer.from('%PDF-1.7\n%提案書\n')
+    const on = service.attach(sato, run, id, { expectedVersion: 3, name: '提案書.pdf', contentBase64: pdf.toString('base64') })
+    expect(on.ok, JSON.stringify(on)).toBe(true)
+    expect(on.value.draft).toMatchObject({ lastChangedBy: 'ai', wordsBy: 'human' })
+    // Run again: its rewrite of the body, the subject or the recipients is refused, and nothing is written.
+    for (const change of [{ body: 'AI が書き直した本文' }, { subject: '別の件名' }, { ccRefs: [tanaka] }]) {
+      const again = await service.update(sato, run, id, { expectedVersion: 4, ...change })
+      expect(again, JSON.stringify(change)).toMatchObject({ ok: false, kind: 'conflict', body: { code: 'PERSON_WORDS_KEPT' } })
+    }
+    expect((await service.get(sato, id)).value.draft).toMatchObject({ version: 4, body: '本人が直した本文', subject: 'ご提案のご送付' })
+    // The same words given again (the card's way) change nothing of theirs: not refused.
+    expect((await service.update(sato, run, id, { expectedVersion: 4, body: '本人が直した本文' })).ok).toBe(true)
+    // The person asked their AI to change it: written.
+    const asked = await service.update(sato, consultation, id, { expectedVersion: 5, body: '相談で AI が直した本文' })
+    expect(asked.ok, JSON.stringify(asked)).toBe(true)
+    expect(asked.value.draft.wordsBy).toBe('ai')
+  })
+})

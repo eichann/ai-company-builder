@@ -19,6 +19,7 @@ export function memoryFixedPayloads() {
       return true
     },
     latest: (kind, id) => rows.filter(r => r.ownerKind === kind && r.ownerId === id).sort((a, b) => b.version - a.version)[0] ?? null,
+    at: (kind, id, version) => rows.find(r => r.ownerKind === kind && r.ownerId === id && r.version === version) ?? null,
     latestOf: () => [],
     clearBodies(kind, ids, at) {
       let n = 0

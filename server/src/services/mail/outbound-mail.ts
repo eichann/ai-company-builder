@@ -161,6 +161,9 @@ export type { MailSendResult }
 /** Fixed content (services/fixed-payloads.ts, shared with approvals): mail is owner kind `outbound_message`. */
 /** The real service (`createFixedPayloads`): the approved-content gate reads versions only through it. */
 export type MailPayloadStore = FixedPayloadService
+/** A run's edit refused: the draft's words are a person's (`wordsBy`). Told to the AI. */
+const PERSON_WORDS_KEPT_TEXT =
+  'この下書きの件名・本文・宛先は本人が直したものなので、書き換えませんでした。ファイルを付けることはできます。直したいところは、本人に伝えてください。 / The subject, body and recipients of this draft were written by the person: they were not changed. You may still attach files; tell the person what you would change.'
 const KIND = 'outbound_message' as const
 
 /** One answer for a record not there, not theirs to read, and a plugin turned off: none of them is told apart. */
@@ -621,6 +624,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       sentAt: typeof fields.sent_at === 'string' ? fields.sent_at : null,
       providerMessageId: typeof fields.provider_message_id === 'string' ? fields.provider_message_id : null,
       lastChangedBy: v.actorKind,
+      wordsBy: wordsBy(companyId, mail.messageId, version),
       updatedAt: s.updatedAt,
       attachments: attachmentViews(companyId, member.userId, mail, s.state ?? '', v.attachments ?? []),
       // What the AI looked up (「調べたこと」): its author's alone, read again for them now; an AI version that kept none says so.
@@ -1632,6 +1636,31 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   /** A new version of a draft: the content, the record's fields and the recipients, all or nothing. */
+  /**
+   * Who wrote a draft's words as they are at `latest` (subject, body, recipients): the author of the newest version whose
+   * words differ from the version before it — one that only attached files or kept a basis is passed over. A version whose
+   * text retention cleared counts as a change (nothing to compare with). The one rule: the view's `wordsBy` and the run's
+   * refusal to write over a person's words (`update`) read it.
+   */
+  function wordsBy(companyId: string, messageId: string, latest: number): 'human' | 'ai' {
+    const outbound = companyData.forCompany(companyId).outbound
+    const wordsAt = (v: number): string | null => {
+      const text = deps.payloads.at(companyId, KIND, messageId, v)?.canonical ?? null
+      if (text === null) return null
+      try {
+        const c = JSON.parse(text) as { to?: unknown; cc?: unknown; subject?: unknown; body?: unknown }
+        return JSON.stringify([c.to ?? null, c.cc ?? null, c.subject ?? null, c.body ?? null])
+      } catch { return null }
+    }
+    let here = wordsAt(latest)
+    for (let v = latest; v > 1; v--) {
+      const before = wordsAt(v - 1)
+      if (here === null || before === null || here !== before) return outbound.version(messageId, v)?.actorKind ?? 'human'
+      here = before
+    }
+    return outbound.version(messageId, 1)?.actorKind ?? 'human'
+  }
+
   function newVersion(
     member: Member, actor: ActorInput, d: NonNullable<ReturnType<typeof ownDraft>>, version: number, canonical: string, subject: string, to: OutboundRecipientRow[], cc: OutboundRecipientRow[],
     extra: Record<string, LedgerValue> = {}, files: { list: readonly MailAttachment[]; store?: () => void; writtenBy?: ActorInput['kind'] } = { list: [] }, basis: StoredDraftBasis | null = null,
@@ -1900,6 +1929,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!current || !payload || payload.canonical === null || payload.version !== version) return notFound()
       let old: { subject: string; body: string; reply?: MailReplyHeaders; from?: string; thread?: { channel: string; ts: string } }
       try { old = JSON.parse(payload.canonical) as typeof old } catch { return notFound() }
+      // A run (nobody there) never writes over words a person wrote: their files and basis it may still give. A person's own
+      // AI in a consultation may (they asked it to).
+      const sameRefs = (given: string[] | null, now: OutboundRecipientRow[]) => given === null || (given.length === now.length && given.every((r, i) => r === now[i].ref))
+      const changesWords = (['subject', 'body'] as const).some(k => typeof body[k] === 'string' && canonicalMailText(body[k]) !== old[k])
+        || !sameRefs(toRefs, current.to) || !sameRefs(ccRefs, current.cc)
+      if (actor.kind === 'ai' && actor.runId && changesWords && wordsBy(member.companyId, d.mail.messageId, version) === 'human') {
+        return refuse('conflict', PERSON_WORDS_KEPT_TEXT, { code: 'PERSON_WORDS_KEPT' })
+      }
       if (d.fields.channel === 'slack') {
         if ((toRefs?.length ?? 0) > 0 || (ccRefs?.length ?? 0) > 0) return bad('Slack への返事には宛先がありません（スレッドに返します）。', 'MAIL_INVALID')
         const start = chatStartTo(payload.canonical)
