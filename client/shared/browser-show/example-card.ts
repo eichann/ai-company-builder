@@ -97,6 +97,7 @@ export const SHOW_EXAMPLE_WORDS = Object.freeze({
   whoPerson: '担当の人',
   start: '窓を開いて見せる',
   recording: '窓で作業しています。終わったら［見せ終わった］を押してください。',
+  talk: '見せている間も、分からないことや伝えたいことを、この相談に書けます。',
   stop: '見せ終わった',
   discard: 'やめる',
   sentAi: '送りました。AI が手順にまとめています。',

@@ -33,7 +33,10 @@ const review = (ids: number[]): BrowserRecordingView => ({
 let report: (line: string) => void = () => {}
 let view: BrowserRecordingView = { state: 'none', message: null, notes: [] }
 installElectronAPI({
+  openBrowserSite: async (companyId, host) => { report(`窓を開く ${companyId} ${host}`); return { ok: true } },
   showExample: async (companyId, conversationId, call) => {
+    // `?window=closed`: the recording ended with the site's window (the member closed it).
+    if (call.kind === 'get' && view.state === 'recording' && new URLSearchParams(location.search).get('window') === 'closed') view = { state: 'none', message: null, notes: [] }
     report(`${companyId} ${conversationId} ${JSON.stringify(call)}`)
     if (call.kind === 'start') view = { state: 'recording', host: HOST, lines: 0, notes: [] }
     if (call.kind === 'stop') view = review([1, 2])
