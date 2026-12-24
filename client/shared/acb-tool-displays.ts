@@ -201,6 +201,9 @@ export const ACB_TOOL_DISPLAYS: Readonly<Record<string, ToolDisplay>> = {
   // Its inspection: reads only; the card shows what was read.
   mcp__acb_browser__browser_inspect: say('サイトを点検しました', 'サイトを読んで点検しています', 'サイトを {n} 回点検しました'),
   mcp__acb_browser__browser_write: say('書き込みのカードを出しました', '書き込みのカードを作っています', '書き込みのカードを {n} 回出しました'),
+  // Its generic reading and work: the site is the detail; what it was asked shows only while it runs (siteAtWork).
+  mcp__acb_browser__browser_browse: say('サイトを見ました', 'サイトを見ています', 'サイトを {n} 回見ました', input => shortText(input.site)),
+  mcp__acb_browser__browser_work: say('サイトで作業しました', 'サイトを操作しています', 'サイトで {n} 回作業しました', input => shortText(input.site)),
   // The member's own Skill draft from their own recordings (agent-browser.md "A Skill's draft from a recording").
   mcp__acb_browser__browser_skill_draft: say('Skill の下書きを読み書きしました', 'Skill の下書きを読み書きしています', 'Skill の下書きを {n} 回読み書きしました'),
   mcp__acb_ask__ask_user: say('質問しました', '質問しています', '{n} 回質問しました'),

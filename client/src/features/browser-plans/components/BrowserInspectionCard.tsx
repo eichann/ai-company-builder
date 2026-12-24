@@ -9,6 +9,9 @@ import { useBrowserInspection } from '../hooks/useBrowserInspection'
 import { useCardWait, type CardWaitAround } from '../hooks/useCardWait'
 import { BrowserWriteCard } from './BrowserWriteCard'
 import { OperatorTrail } from './OperatorTrail'
+import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
+import { BROWSER_WORDS } from '../../../../shared/browser-operation'
+import { openBrowserSite } from '../api'
 import { StopAsk } from './StopAsk'
 import { FixDraftAsk } from './FixDraftAsk'
 
@@ -165,6 +168,8 @@ export function InspectionBody({ view, companyId, cardId, say, headline = true, 
       </div>}
 
       {card.notes.map((n, i) => <Callout key={i} tone="warning" className="mt-2">{n}</Callout>)}
+      {/* A read's own card asks them to check what matters on the site's screen. */}
+      {companyId && cardId?.startsWith('bo_') && !next && <div data-see-site className="mt-2 flex flex-wrap items-center gap-2"><OpenSiteWindow label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, view.siteLabel)} /></div>}
       {view.trail && <OperatorTrail trail={view.trail} asked={next && next.kind !== 'login' ? next.question : null} />}
     </section>
   )

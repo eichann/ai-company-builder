@@ -63,6 +63,8 @@ export interface BrowserFrameView {
    * button's words (`button`; absent: 「申請する」). Absent from an older server or a frame without them.
    */
   show?: Record<string, string>
+  /** A `confirm: person` frame nobody declared the fields of: the card shows every field (absent from an older server). */
+  showAll?: true
   button?: string
   /** The `bind` / `show` fields the card shows as an amount in yen (absent: none). */
   money?: string[]

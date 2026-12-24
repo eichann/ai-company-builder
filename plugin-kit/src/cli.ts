@@ -35,7 +35,7 @@
  *   acb-kit real sink <METHOD> <path> [json] [--home d]            the practice outside service (/__fake/faults, /__fake/requests)
  *   acb-kit test-ui <version folder> --data f [--specs dir] [--demo script | --no-demo] [--shots dir]
  *                                                    the demo's script (demo/script.yaml) runs too, when there is one (not with --no-demo)
- *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--no-play]   (plays the script once in Chromium first)
+ *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--words-ok] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
  *   acb-kit build-ui <version folder>                  screens written in ui-src/<version folder>/<entry>/page.tsx built into ui/
  *   acb-kit beside <demo.html> <model.html> [--out dir]   two demos pictured step by step side by side (judges nothing)
@@ -296,7 +296,7 @@ async function main(): Promise<number> {
       return bad || failed ? 1 : 0
     }
     case 'export-demo': {
-      if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html] [--no-play]'); return 2 }
+      if (!pos[0]) { console.error('使い方: acb-kit export-demo <版のフォルダ> [--data 見本.json] [--script 台本.yaml] [--out デモ.html] [--words-ok] [--no-play]'); return 2 }
       const data = dataFor(pos[0], flags.data)
       if (!data) { console.error('見本データ（<id>.sample.json）が要ります: --data で渡してください'); return 2 }
       const script = typeof flags.script === 'string' ? flags.script : demoScriptFor(pos[0], existsSync)
@@ -304,7 +304,7 @@ async function main(): Promise<number> {
       const folder = resolve(pos[0]).split(sep).pop()!
       const out = typeof flags.out === 'string' ? flags.out : `${folder.replace('@', '-')}.demo.html`
       try {
-        const html = await buildDemo({ dir: pos[0], data, script })
+        const html = await buildDemo({ dir: pos[0], data, script, wordsOk: flags['words-ok'] === true })
         if (flags['no-play']) console.log('台本は通していません（--no-play）。人に見せる前に、一度開いて［次へ］で最後まで進めてください')
         else {
           const problems = await (await import('./demo/play')).playDemo(html)

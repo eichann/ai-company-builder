@@ -23,6 +23,9 @@
  * A plugin that writes to an outside service may add `outside:` at the top and `outside: <記録>` on a step: the record as
  * the service would list it, beside the screen, the fields the demo wrote there marked (outside-look.ts).
  *
+ * A step in which the AI works in a site (`sites:` at the top, `browser:` on the step) plays the site's sample page beside
+ * ACB: site/play.ts.
+ *
  * A `clock` step is narration plus a recorded output: the demo's own clock does not move and nothing is scheduled; it only
  * says the output is an example of the step that starts at that time, and refuses an output that step may not write.
  *
@@ -43,6 +46,7 @@
  *   { "kind": "acb-kit/ai-output", "recorded": { "from": "preview --real", "on": "2026-12-20" },
  *     "record": "deal-000001", "action": "finish_after_meeting", "args": { "next_step": "…" }, "says": "…" }
  */
+import { readSitePlay, readSites, type DemoSites, type SitePlay } from './site/play'
 import { readOutsideLooks, type OutsideLookSpec } from './outside-look'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -105,6 +109,8 @@ export interface DemoStep {
   clock?: DemoClock
   /** A sample record whose 「外のサービスでの見え方」 is shown beside the step (its type has a look in `outside:`). */
   outside?: string
+  /** The AI's work in a site, played on the site's sample page (site/play.ts; never in the app host's data). */
+  browser?: SitePlay
 }
 
 export interface DemoScript {
@@ -114,6 +120,8 @@ export interface DemoScript {
   consult: ConsultItem[]
   /** The 「外のサービスでの見え方」 looks (`outside:` at the top; outside-look.ts). */
   outside: OutsideLookSpec[]
+  /** The site samples it plays (`sites:`). */
+  sites: DemoSites
 }
 
 const RECORDED_FROM = ['preview --real', '手書き']
@@ -239,6 +247,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   if (!Array.isArray(y.steps) || y.steps.length === 0) return { ok: false, problems: [...out, '台本に steps（手順の並び）を書いてください'] }
   if (y.world !== undefined) out.push('台本の world（ACB にまだ無い操作を演じる物）は使えません。デモは ACB にある操作だけで作ります。要る操作は、本体への提案（proposals/）に書きます')
   const looks = readOutsideLooks(y.outside, loaded, out)
+  const sites = readSites(y.sites, path, new Date().toISOString().slice(0, 10), out, sources)
   const runParts = readRunScripts(y, path, loaded, sources)
   out.push(...runParts.problems)
   const hasRuns = runParts.runs.length > 0
@@ -248,7 +257,7 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
   y.steps.forEach((s, i) => {
     const where = `手順 ${i + 1}`
     if (!isObj(s)) { out.push(`${where}: title・say・screen などを持つ形で書いてください`); return }
-    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'ai_shows', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open', 'clock', 'run', 'outside'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・ai_shows・shows・press・then・consult・clock・run・outside）`)
+    for (const k of Object.keys(s)) if (!['title', 'say', 'as', 'screen', 'ai', 'ai_shows', 'shows', 'press', 'then', 'consult', 'at', 'go', 'app', 'open', 'clock', 'run', 'outside', 'browser'].includes(k)) out.push(`${where}: 「${k}」は台本の項目にありません（title・say・as・at・app・screen・go・ai・ai_shows・shows・press・then・consult・clock・run・outside・browser）`)
     const stepTitle = str(s.title)
     if (!stepTitle) out.push(`${where}: title（「会議が終わる」のような一言）を書いてください`)
     if (s.as !== undefined) {
@@ -318,6 +327,12 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       else if (!looks.some(l => l.type === rec.type)) out.push(`${where}: 記録「${rec.id}」の種類には、台本の outside（外のサービスでの見え方）がありません`)
       else outside = rec.id
     }
+    const browser = s.browser === undefined ? undefined : readSitePlay(s.browser, where, sites, out)
+    if (s.browser !== undefined) {
+      if (s.clock !== undefined) out.push(`${where}: サイトを使う段は、人が始める仕事だけです。browser と clock は同じ手順に書けません`)
+      const beside = ['press', 'then', 'consult', 'outside'].filter(k => s[k] !== undefined)
+      if (beside.length > 0) out.push(`${where}: browser の手順には ${beside.join('・')} を書けません（前か後の手順に分けてください）`)
+    }
     const person = loaded.data.people.find(p => p.id === as)!
     steps.push({
       title: stepTitle ?? '', say: typeof s.say === 'string' ? s.say : '', as, asName: person.name,
@@ -325,8 +340,8 @@ export function readDemoScript(path: string, loaded: Loaded, slots: Slot[]): { o
       ...(s.app === 'tasks' || s.app === 'inbox' ? { app: s.app } : {}), ...(typeof s.open === 'string' ? { open: s.open } : {}),
       ...(typeof s.at === 'string' ? { at: s.at } : {}), ...(Array.isArray(s.go) ? { go: s.go as string[] } : {}),
       ...(ai ? { ai } : {}), shows: checksOf(s.shows, where, out), ...(press ? { press } : {}), then,
-      ...(consulted ? { consult: consulted } : {}), ...(clock ? { clock } : {}), ...(outside ? { outside } : {}),
+      ...(consulted ? { consult: consulted } : {}), ...(clock ? { clock } : {}), ...(outside ? { outside } : {}), ...(browser ? { browser } : {}),
     })
   })
-  return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult, outside: looks } }
+  return out.length > 0 ? { ok: false, problems: out } : { ok: true, script: { title: title!, plugin: manifest.id, steps, sources, runs: runParts.runs, consult: runParts.consult, outside: looks, sites } }
 }

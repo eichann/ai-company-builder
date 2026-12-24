@@ -1396,7 +1396,7 @@ contract.type IpcInvokeChannels.'pluginOperations:recreate' = 'pluginOperations:
 contract.type IpcInvokeChannels.'pluginOperations:undo' = 'pluginOperations:undo': { args: [companyId: string, pluginId: string, operationId: string, conversationId?: string]; result: PluginOperationResult }
 contract.type IpcInvokeChannels.'pluginSteps:continuation' = 'pluginSteps:continuation': { args: [companyId: string, recordId: string]; result: PluginStepContinuation | null }
 contract.type IpcInvokeChannels.'pluginSteps:continue' = 'pluginSteps:continue': { args: [companyId: string, recordId: string, companyRoot?: string]; result: PluginStepContinueResult }
-contract.type IpcInvokeChannels.'pluginSteps:deliverables' = 'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
+contract.type IpcInvokeChannels.'pluginSteps:deliverables' = 'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | 'unread' | null }
 contract.type IpcInvokeChannels.'pluginSteps:onRecord' = 'pluginSteps:onRecord': { args: [companyId: string, recordId: string]; result: PluginStepButton[] }
 contract.type IpcInvokeChannels.'pluginSteps:start' = 'pluginSteps:start': { args: [companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string]; result: PluginStepStartResult }
 contract.type IpcInvokeChannels.'plugins:bridge' = 'plugins:bridge': { args: [companyId: string, plugin: PluginPackageRef, op: string, args: unknown, pressed?: true]; result: PluginBridgeAnswer }
@@ -2653,7 +2653,7 @@ preload readOutboundMailAttachmentPages : (companyId: string, messageId: string,
 preload readStepContinuation -> invoke pluginSteps:continuation($0, $1)
 preload readStepContinuation : (companyId: string, recordId: string) => Promise<PluginStepContinuation | null>
 preload readStepDeliverables -> invoke pluginSteps:deliverables($0, $1)
-preload readStepDeliverables : (companyId: string, recordId: string) => Promise<StepDeliverablesView | null>
+preload readStepDeliverables : (companyId: string, recordId: string) => Promise<StepDeliverablesView | "unread" | null>
 preload rebuildWritingStyle -> invoke writingStyle:rebuild($0)
 preload rebuildWritingStyle : (companyId: string) => Promise<WritingStyleResult>
 preload reconcileJobOccurrence -> invoke jobs:reconcileOccurrence($0, $1, $2, $3, $4, $5)

@@ -24,7 +24,7 @@
  */
 import type { BrowserRecordingContent } from '../../shared/core/browser-recording'
 import { browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
-import { browserSkillPathOf, parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../shared/core/browser-skill'
+import { browserSkillPathOf, parseBrowserSkillDeclaration, writesMayMeet, type BrowserSkillDeclaration } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { isValidSkillName } from '../../shared/core/names'
 import { canonicalJson } from '../../shared/core/fixed-content'
@@ -386,6 +386,20 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
       const wider = base.ok ? browserSkillDraftCoveredProblem(parsed.declaration, base.declaration) : { problem: 'not-covered' as const, write: null }
       if (wider) return refuse('conflict', W.wider, { code: 'BROWSER_SKILL_DRAFT_WIDER', problem: wider.problem, write: wider.write })
       return ok({ id: row.id, version: row.version, declaration: parsed.declaration, steps: row.steps, fieldsUnknown: base.ok ? browserSkillDraftFieldsUnknown(parsed.declaration, base.declaration) : parsed.declaration.writes.map(() => true) })
+    },
+
+    /**
+     * Per write of a one-off `plan`: may it address what the author decided to press themselves in a draft of theirs
+     * (`confirm: person`)? The same rule that keeps a declaration's two kinds of target apart (`writesMayMeet`), wider than
+     * the same target on purpose: when in doubt the person is asked (trial 12/24).
+     */
+    personSendsIn(member: Member, plan: BrowserSkillDeclaration): boolean[] {
+      const since = sinceOf(member)
+      const asked = since === null ? [] : drafts(member.companyId).list(member.userId, now(), since).flatMap((row) => {
+        const kept = row.domain === plan.domain ? parseBrowserSkillDeclaration(row.declaration) : null
+        return kept?.ok ? kept.declaration.writes.filter(w => w.confirm === 'person') : []
+      })
+      return plan.writes.map(w => asked.some(a => writesMayMeet(a, w)))
     },
 
     /** DELETE /browser-skill-drafts/:draftId: the author only. */

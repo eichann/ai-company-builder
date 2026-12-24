@@ -278,6 +278,58 @@ test('a file is never sent without the person seeing it on the card: another tar
   }
 })
 
+test('a write nobody declared the fields of (showAll): every field has its row; a name is given only when one value stands for one name and one field; what cannot be shown as sent is refused', () => {
+  const ALL = { path: '/orders/{n}/submit', showAll: true as const }
+  const shapeOf = (b: string, type = FORM) => {
+    const r = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders/42/submit`, host: HOST, contentType: type, body: text(b) })
+    if (!r.ok) throw new Error(r.problem)
+    return r.shape
+  }
+  const target = { label: CW.pressTarget, value: '42', byAi: true }
+  const known = [{ label: '数', value: '3' }, { label: '品名', value: '用紙' }, { label: '宛先', value: '総務' }, { label: '控え', value: '総務' }]
+  assert.deepEqual(pressCardItems(ALL, shapeOf('qty=3&a=%E7%B7%8F%E5%8B%99&item=%E7%94%A8%E7%B4%99&memo=&_token=csrf'), known), [
+    target, { label: '品名（サイトの欄：item）', value: '用紙', byAi: false },
+    { label: 'qty', value: '3', byAi: true }, { label: 'a', value: '総務', byAi: true }, { label: 'memo', value: CW.pressEmpty, byAi: true },
+  ])
+  assert.deepEqual(pressCardItems(ALL, shapeOf('x=%E7%94%A8%E7%B4%99&y=%E7%94%A8%E7%B4%99'), known)?.slice(1).map(i => [i.label, i.byAi]), [['x', true], ['y', true]], 'the same value twice')
+  assert.equal(pressCardItems(ALL, shapeOf(`note=${encodeURIComponent('a\u200bb')}`), known), null)
+  assert.equal(pressCardItems(ALL, shapeOf('{"a":{"b":"x\u202ey"}}', 'application/json'), known), null)
+  assert.equal(pressCardItems(ALL, shapeOf(`${encodeURIComponent('no\u202ete')}=1`), known), null, 'a name that turns text')
+})
+
+test('a write nobody declared the fields of: the right value in the wrong field is seen — the site\'s field beside every named row, and a row in a field that is another thing asked for says so first', () => {
+  const shapeOf = (fields: Record<string, unknown>, path = '/orders/submit') => {
+    const r = readHeldWrite({ method: 'POST', url: `https://${HOST}${path}`, host: HOST, contentType: 'application/json', body: text(JSON.stringify(fields)) })
+    if (!r.ok) throw new Error(r.problem)
+    return r.shape
+  }
+  const rows = (fields: Record<string, unknown>, known: Array<{ label: string; value: string }>) => pressCardItems({ path: '/orders/submit', showAll: true }, shapeOf(fields), known)?.map(i => [i.label, i.value, i.byAi])
+  const dates = [{ label: '開始日', value: '2027-01-12' }, { label: '終了日', value: '2027-01-15' }]
+  // The two dates the other way round: by the site's own names, and by names only an engineer reads (never a guess).
+  assert.deepEqual(rows({ 件名: '研修', 開始日: '2027-01-15', 終了日: '2027-01-12' }, [...dates, { label: '件名', value: '研修' }]), [
+    ['終了日（サイトの欄：開始日。欄が違うかもしれません）', '2027-01-15', false], ['開始日（サイトの欄：終了日。欄が違うかもしれません）', '2027-01-12', false], ['件名（サイトの欄：件名）', '研修', false],
+  ])
+  assert.deepEqual(rows({ start_date: '2027-01-15', end_date: '2027-01-12' }, dates), [
+    ['終了日（サイトの欄：start_date）', '2027-01-15', false], ['開始日（サイトの欄：end_date）', '2027-01-12', false],
+  ])
+  assert.deepEqual(rows({ 開始日: '2027-01-12', 終了日: '2027-01-15' }, dates)?.map(r => r[0]), ['開始日（サイトの欄：開始日）', '終了日（サイトの欄：終了日）'])
+  // A price and a count the other way round; the page writes one name in full width.
+  const order = [{ label: '単価(円)', value: '1200' }, { label: '数量', value: '30' }]
+  assert.deepEqual(rows({ 数量: '1200', '単価（円）': '30' }, order)?.map(r => r[0]), ['単価(円)（サイトの欄：数量。欄が違うかもしれません）', '数量（サイトの欄：単価（円）。欄が違うかもしれません）'])
+})
+
+test('a write nobody declared the fields of: a password or a session is never on the card, inside a list or an object too; which record it goes to is, also when the plan wrote the number itself', () => {
+  const body = { user: 'mihon', password: 'himitsu-1', session_id: 's-88', login: { access_token: 't-77', area: '東' }, note: '{"otp":"445566"}' }
+  const r = readHeldWrite({ method: 'POST', url: `https://${HOST}/api/v2/docs/123/submit`, host: HOST, contentType: 'application/json', body: text(JSON.stringify(body)) })
+  if (!r.ok) throw new Error(r.problem)
+  const items = pressCardItems({ path: '/api/v2/docs/123/submit', showAll: true }, r.shape, [{ label: '合い言葉', value: 'himitsu-1' }])
+  assert.deepEqual(items?.map(i => [i.label, i.value]), [
+    [CW.pressTarget, '123'], ['user', 'mihon'], ['password', CW.pressSecret], ['session_id', CW.pressSecret],
+    ['login', `{"access_token":"${CW.pressSecret}","area":"東"}`], ['note', `{"otp":"${CW.pressSecret}"}`],
+  ])
+  assert.ok(items?.slice(1).every(i => i.byAi))
+})
+
 test('a write refused because the site sends fields the approval never named says which on the card: names only, one the card cannot show as it is or a long list as a count', async () => {
   const lineOf = async (extra: Array<[string, string]>, first = 'コピー用紙') => {
     const { writer, permits } = world({ press: { ask: async () => ({ kind: 'denied' as const }), sha256Hex: digest } })
@@ -293,4 +345,20 @@ test('a write refused because the site sends fields the approval never named say
   assert.equal(await lineOf(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(k => [k, '1'])), 'POST /orders/submit：承認した時にはなかった項目「a」「b」「c」「d」「e」ほか2個')
   // The person's own value sent as another one: the field's name, neither value.
   assert.equal(await lineOf([], '別の品'), 'POST /orders/submit：決めた値と違う項目「item」')
+})
+
+test('the card leaves out a secret by whole words and shows every value the person must check, whatever its name happens to contain', () => {
+  const shown = ['passenger_name', 'authorizer', 'authorized_amount', 'session_date', 'author', 'passport_no', 'passengerName', 'secretary', 'assess_id', 'boarding_pass', 'compass', 'authority', 'signature', 'training_session', 'hotpot', '同乗者', 'パス']
+  const hidden = ['password', 'user[password]', 'newPassword', 'password2', 'passwd', 'login_pwd', 'pw', 'token', 'accessToken', 'accesstoken', 'authenticity_token', 'csrfmiddlewaretoken', 'XSRFToken', 'client_secret', 'otp', 'otp_1', 'session_id', 'sessionId', 'JSESSIONID', 'api_key', 'apiKey', 'x-api-key', 'auth_code', 'パスワード', '新しいパスワード（確認）', '暗証番号', 'ｐａｓｓｗｏｒｄ']
+  for (const [names, secret] of [[shown, false], [hidden, true]] as const) {
+    for (const name of names) {
+      const r = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders/submit`, host: HOST, contentType: 'application/json', body: text(JSON.stringify({ [name]: 'atai', inner: { [name]: 'naka' } })) })
+      if (!r.ok) throw new Error(`${name}: ${r.problem}`)
+      const items = pressCardItems({ path: '/orders/submit', showAll: true }, r.shape)
+      if (items === null) throw new Error(name)
+      // A framework's anti-forgery field has no row at all.
+      assert.equal(items.some(i => i.value === 'atai'), !secret, name)
+      assert.equal(JSON.stringify(items).includes('naka'), !secret, `${name} inside another field`)
+    }
+  }
 })
