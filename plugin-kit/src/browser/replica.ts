@@ -6,6 +6,8 @@
  * - Every page's send must fit one write target of `browser.yaml` (`browserFrameMismatch`, the permit's rule), the target's
  *   fixed fields put in by the page itself.
  * - A target the person sends from ACB (`confirm: person`) must have every field explained (`browserConfirmUnexplained`).
+ * - A page that is only read (`shows`) holds nothing to send with; a sample of such pages alone needs no `browser.yaml`
+ *   (the core refuses one with no write target). No page may be one the Skill never opens (`never_read`).
  * - The pages look like ACB's plain sample, never like the real site (D4): no logo, no colour of theirs. No password field,
  *   no form action, no address outside the page (`default-src 'none'`, `form-action 'none'`; the one script by its hash). A
  *   send goes by `fetch` to the page's own host: in `try` the kit answers it, in a demo the player does.
@@ -13,10 +15,10 @@
  *   or the demo's frame shows it outside.
  */
 import { createHash } from 'node:crypto'
-import { browserFrameMismatch } from '../../../shared/core/browser-frame-match'
-import { browserPromiseImplicitField } from '../../../shared/core/browser-run-promise'
-import { browserConfirmUnexplained, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS, type BrowserSkillDeclaration, type BrowserSkillWrite } from '../../../shared/core/browser-skill'
-import type { SitePage, SiteShape } from './site'
+import { browserFrameMismatch, browserNeverReadFits } from '../../../shared/core/browser-frame-match'
+import { browserPromiseImplicitField, browserPromiseLabelKey } from '../../../shared/core/browser-run-promise'
+import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, parseBrowserSkillDeclaration, BROWSER_SKILL_PROBLEM_WORDS, type BrowserSkillDeclaration, type BrowserSkillWrite } from '../../../shared/core/browser-skill'
+import type { SiteFieldKind, SiteReadPage, SiteSendPage, SiteShape } from './site'
 
 export interface ReplicaPage {
   /** The page's path on the twin host. */
@@ -41,11 +43,11 @@ export type ReplicaBuild = {
 } | { ok: false; problems: string[] }
 
 /** The fields a page sends: its own (never a file field's: the sample sends no file) and the target's fixed ones. */
-export const pageSendFields = (page: SitePage, frame: BrowserSkillWrite): string[] =>
+export const pageSendFields = (page: SiteSendPage, frame: BrowserSkillWrite): string[] =>
   [...page.fields.filter(f => f.kind !== 'file').map(f => f.name), ...Object.keys(frame.fields)]
 
 /** Which write target a page's send fits (the permit's rule, with only the fixed fields' values, as the app asks it). */
-export function frameOfPage(declaration: BrowserSkillDeclaration, page: SitePage): number | null {
+export function frameOfPage(declaration: Pick<BrowserSkillDeclaration, 'writes'>, page: SiteSendPage): number | null {
   for (const [i, w] of declaration.writes.entries()) {
     const fields: Record<string, string> = { ...w.fields }
     if (browserFrameMismatch(w, { method: page.submit.method, path: page.submit.path, fields }) === null) return i + 1
@@ -53,14 +55,52 @@ export function frameOfPage(declaration: BrowserSkillDeclaration, page: SitePage
   return null
 }
 
-/** The pages, checked against the Skill's declaration (`browser.yaml`'s text). */
-export function buildReplica(site: SiteShape, skillText: string): ReplicaBuild {
-  const parsed = parseBrowserSkillDeclaration(skillText)
-  if (!parsed.ok) return { ok: false, problems: [`browser.yaml：${BROWSER_SKILL_PROBLEM_WORDS[parsed.problem]}`] }
-  const declaration = parsed.declaration
+/** A heading → its made-up value, as the run's promise looks one up (widths, spaces and letter case folded). */
+export function valueFinder(values: Readonly<Record<string, string>>): (label: string) => string | undefined {
+  const byKey = new Map(Object.entries(values).map(([k, v]) => [browserPromiseLabelKey(k), v]))
+  return label => byKey.get(browserPromiseLabelKey(label))
+}
+
+export interface PageFill { name: string; label: string; kind: SiteFieldKind; value: string }
+/** What is entered on a page, in its order: each field with a value under the target's heading, else the field's own label. */
+export function pageFills(page: SiteSendPage, frame: BrowserSkillWrite | undefined, values: Readonly<Record<string, string>>): PageFill[] {
+  const find = valueFinder(values)
+  return page.fields.filter(f => f.kind !== 'file').flatMap(f => {
+    const value = find(frame?.bind?.[f.name] ?? frame?.show?.[f.name] ?? f.label) ?? find(f.label)
+    return value === undefined ? [] : [{ name: f.name, label: f.label, kind: f.kind, value }]
+  })
+}
+
+/** What the person sees before their press: each field under its heading (an amount first, in yen), the fixed fields counted. */
+export interface HeldCard { lines: Array<{ heading: string; value: string }>; fixed: number; button: string }
+export function heldCard(frame: BrowserSkillWrite, sent: ReadonlyMap<string, string>): HeldCard {
+  const money = (f: string) => frame.money?.includes(f) === true
+  const fields = [...Object.entries(frame.bind ?? {}), ...Object.entries(frame.show ?? {})]
+  const lineOf = ([f, heading]: [string, string]) => {
+    const v = sent.get(f) ?? ''
+    return { heading, value: money(f) && /^\d{1,15}$/.test(v) ? `${Number(v).toLocaleString('ja-JP')} 円` : v }
+  }
+  return {
+    lines: [...fields.filter(([f]) => money(f)), ...fields.filter(([f]) => !money(f))].map(lineOf),
+    fixed: Object.keys(frame.fields).length,
+    button: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT,
+  }
+}
+
+/**
+ * The pages, checked against the Skill's declaration (`browser.yaml`'s text; null: the folder has none, which only a
+ * sample whose every page is read may say). `values`: what the read pages show, by heading.
+ */
+export function buildReplica(site: SiteShape, skillText: string | null, values: Readonly<Record<string, string>> = {}): ReplicaBuild {
+  if (skillText === null && site.pages.some(p => p.kind === 'send')) return { ok: false, problems: ['送るページがあるので、browser.yaml が要ります（読むだけのページだけの見本なら要りません）。'] }
+  const parsed = skillText === null ? null : parseBrowserSkillDeclaration(skillText)
+  if (parsed && !parsed.ok) return { ok: false, problems: [`browser.yaml：${BROWSER_SKILL_PROBLEM_WORDS[parsed.problem]}`] }
+  const declaration: Pick<BrowserSkillDeclaration, 'writes' | 'neverRead'> = parsed?.ok ? parsed.declaration : { writes: [], neverRead: [] }
   const problems: string[] = []
   const sends: ReplicaSend[] = []
   for (const page of site.pages) {
+    if (declaration.neverRead.some(n => browserNeverReadFits(n, page.path))) { problems.push(`「${page.title}」（${page.path}）は、browser.yaml で開かない決まりのページです。`); continue }
+    if (page.kind === 'read') continue
     const frame = frameOfPage(declaration, page)
     if (frame === null) { problems.push(`「${page.title}」の送り先（${page.submit.method} ${page.submit.path}）は、browser.yaml のどの書き込み先にも合いません。`); continue }
     const w = declaration.writes[frame - 1]
@@ -78,9 +118,10 @@ export function buildReplica(site: SiteShape, skillText: string): ReplicaBuild {
     sends.push({ page: page.path, frame, confirm: w.confirm === 'person' })
   }
   if (problems.length > 0) return { ok: false, problems }
-  const pages: ReplicaPage[] = site.pages.map(p => ({ path: p.path, html: pageHtml(site, p, declaration.writes[(frameOfPage(declaration, p) as number) - 1]) }))
+  const find = valueFinder(values)
+  const pages: ReplicaPage[] = site.pages.map(p => ({ path: p.path, html: p.kind === 'read' ? readHtml(site, p, find) : pageHtml(site, p, declaration.writes[(frameOfPage(declaration, p) as number) - 1]) }))
   if (site.login === 'shared') pages.unshift({ path: '/', html: loginHtml(site) })
-  const notYet = site.pages.flatMap(p => p.fields.filter(f => f.kind === 'file').map(f => `「${p.title}」の「${f.label}」：ファイルを添付して送ることは、今のアプリではまだできません（見本では欄の形だけ見せます）。`))
+  const notYet = site.pages.flatMap(p => p.kind === 'read' ? [] : p.fields.filter(f => f.kind === 'file').map(f => `「${p.title}」の「${f.label}」：ファイルを添付して送ることは、今のアプリではまだできません（見本では欄の形だけ見せます）。`))
   return { ok: true, pages, sends, notYet }
 }
 
@@ -91,17 +132,17 @@ main{max-width:560px;margin:32px auto;background:#fff;border:1px solid #ddd;bord
 h1{font-size:18px;margin:0 0 16px}label{display:block;margin:12px 0 4px;font-size:13px;color:#555}
 input,select,textarea{width:100%;box-sizing:border-box;padding:8px;border:1px solid #bbb;border-radius:6px;font:inherit}
 button{margin-top:20px;padding:10px 20px;border:0;border-radius:6px;background:#444;color:#fff;font:inherit;cursor:pointer}
-.note{font-size:12px;color:#777}`
+.note{font-size:12px;color:#777}dl{margin:0}dl div{display:flex;gap:16px;padding:10px 0;border-top:1px solid #eee}dt{width:9em;flex:none;color:#555;font-size:13px}dd{margin:0}`
 
 /** One page's document: its own CSP, the one script allowed by its hash. */
 function documentOf(title: string, body: string, script: string): string {
   const hash = createHash('sha256').update(script, 'utf8').digest('base64')
   const csp = `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${hash}'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors *`
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">`
-    + `<title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${body}</main><script>${script}</script></body></html>`
+    + `<title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${body}</main>${script ? `<script>${script}</script>` : ''}</body></html>`
 }
 
-function fieldHtml(f: SitePage['fields'][number]): string {
+function fieldHtml(f: SiteSendPage['fields'][number]): string {
   const id = `f_${f.name.replace(/[^A-Za-z0-9_]/g, '_')}`
   const label = `<label for="${id}">${esc(f.label)}</label>`
   if (f.kind === 'select') return `${label}<select id="${id}" name="${esc(f.name)}">${(f.options ?? []).map(o => `<option>${esc(o)}</option>`).join('')}</select>`
@@ -110,7 +151,12 @@ function fieldHtml(f: SitePage['fields'][number]): string {
   return `${label}<input id="${id}" name="${esc(f.name)}" type="${f.kind === 'number' ? 'number' : f.kind === 'date' ? 'date' : 'text'}">`
 }
 
-function pageHtml(site: SiteShape, page: SitePage, frame: BrowserSkillWrite): string {
+/** A page that is only read: each heading with its made-up value (「—」 when none was given). No form, no button. */
+function readHtml(site: SiteShape, page: SiteReadPage, find: (label: string) => string | undefined): string {
+  return documentOf(`${page.title} - ${site.label}`, `<h1>${esc(page.title)}</h1><dl>${page.shows.map(x => `<div><dt>${esc(x.label)}</dt><dd data-shows="${esc(x.name)}">${esc(find(x.label) ?? '—')}</dd></div>`).join('')}</dl>`, '')
+}
+
+function pageHtml(site: SiteShape, page: SiteSendPage, frame: BrowserSkillWrite): string {
   const fixed = Object.entries(frame.fields).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('')
   const body = `<h1>${esc(page.title)}</h1><form id="f" novalidate>${page.fields.map(fieldHtml).join('')}${fixed}`
     + `<button type="submit">${esc(page.submit.label)}</button></form>`

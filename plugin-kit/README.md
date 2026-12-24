@@ -827,6 +827,57 @@ node ../core/plugin-kit/bin/acb-kit.mjs export-demo <id>@0.1.0 --out demo.html
 - **見本のデータだけ**: 見本データ（`<id>.sample.json`）以外からは書き出しません。台本・AI の出力・画面に、
   見本にない本物らしいメールアドレスや電話番号があれば断ります（例には `example.com` などを使います）。
 
+## サイトの中で AI が働く場面（見本の画面）
+
+API が無く、ブラウザで入れるしかない仕事は、デモの中で**見本の画面**を動かして見せます。本物のサイトは開きません。
+見本の画面は、宣言（`site.yaml` と `browser.yaml`）だけから作る素っ気ないページです。ロゴや色は写さず、外とは通信しません。
+見本：`sample-approval/demo/`（申請して、あとで状態を読む）、`sample-browser/training/`（空きを読み、2枚に続けて入れる）。
+
+```yaml
+# demo/sites/request/site.yaml
+label: 備品の申請サイト          # 画面に出る名前。本物のサービス名は書かない
+host: request.acb-twin.test      # いつも 〜.acb-twin.test（本物の住所は書かない。デモにも出ない）
+from: hearing                    # hearing＝聞き取りだけで想像した ／ recording＝見せてもらった操作の記録から
+# expires: 2027-01-24            # from: recording の時に要る。記録が消える日（過ぎた見本は書き出せない）
+login: shared                    # なくてもよい。会社の共通ログインの入口のボタンを、最初に1回だけ見せる
+pages:
+  - path: /requests/new          # 送るページ：fields・submit・done
+    title: 備品を申請する
+    fields:
+      - { name: item, label: 品名, kind: text }     # text / number / date / select（options）/ textarea
+    submit: { label: 申請する, method: POST, path: /requests }
+    done: { title: 申請を受け付けました, number: "R-{n}" }
+  - path: /requests/detail       # 読むだけのページ：shows だけ（番号や状態を読む段）。値は書かない
+    title: 申請の詳細
+    shows:
+      - { name: state, label: 状態 }
+```
+
+```yaml
+# demo/script.yaml（値は架空の物だけ。見出しで書く）
+sites:
+  request: sites/request
+steps:
+  - title: AI が申請のサイトに入れる
+    screen: タブ「備品の購入」
+    browser: { site: request, pages: [/requests/new], values: { 品名: 椅子 2脚 } }
+  - title: 次の日、状態を読む
+    browser: { site: request, pages: [/requests/detail], values: { 状態: 承認済み } }
+```
+
+- **印**：窓の上に「想像で作った画面」（点線の枠）か「見せてもらった画面から」が、たたんでも出ます。どちらも「本物のサイトではありません」と書きます。
+- **送る前**：`browser.yaml` の書き込み先が `confirm: person` なら、ACB が止めて中身を見せ、見る人が押すと進みます。［次へ］でも押せるので、押す数は増えません。
+- **確かめ**：送り先が `browser.yaml` に合わない、値の見出しがページに無い、選べない選択肢、`max` を超える、は書き出す時に断ります。
+  書き出す前の通しでも、ページが実際に送った中身が台本と違えば止まります。
+- `browser.yaml` は送るページがある時だけ要ります。読むだけのページだけなら要りません。
+- 番号は `R-0001` から順に出ます。あとで読む手順の `values` にも、同じ番号を書きます。
+- `browser` の手順には `press`・`then`・`consult`・`outside`・`clock` を書けません（サイトを使う段は、人が始める仕事だけです）。
+- ファイルの欄は、デモではまだ見せられません（欄を外し、添付のことは `say` に書きます）。
+- `from: recording` の見本は、画面に出る言葉の一覧を見て、人の名前や業務の中身が混ざっていないか確かめてから `--words-ok` をつけて書き出します。
+  書き出した HTML は手を離れるので、期限が来ても消せません。
+- デモを作らずに見本の画面だけを試すのは `acb-kit browser try <見本のサイトのフォルダ> --press`（値は `values.sample.json`）。
+- ここで確かめられるのは、宣言と流れだけです。本物のサイトで動くかと、窓の守りは、本物のアプリの事前テストで確かめます。
+
 ## AI が動く画面のデモ（Rundown 型）: 実行の出来事を再生する
 
 画面を押すと AI が動き、進み具合が流れ、AI が聞いてきたらボタンで答え、成果物が出て、送る前に本体の確かめの窓が開く。
