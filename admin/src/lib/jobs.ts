@@ -597,10 +597,17 @@ export function setWatchOverlaps(d: JobDefinition, jobId: string | null, jobs: R
 }
 
 /**
- * Where a member accepts their own 自動の仕事 in the app: the app's own label, said as the app shows it today (it is renamed
- * with the app, not here — design memo 12-23 §9 「言葉の係」).
+ * Where a member accepts their own 自動の仕事 in the app: the app's own labels, as its settings list shows them
+ * (`client/tests/admin-names-my-jobs.test.ts` compares the two).
  */
-export const APP_MY_JOBS = '「設定」→「仕事」→「自分の自動の仕事」'
+export const APP_MY_JOBS = '「設定」→「AI」→「自分の自動の仕事」'
+
+/**
+ * A list row whose shape this console does not read: a business plugin's step (`JOB_PLUGIN_STEP_SCHEMA`: made by the server,
+ * chosen on that business's own screen, read and accepted in the app) or a shape newer than this page. The server says only
+ * that it is one of them, so the row says both ways on; nothing of it can be edited, approved or accepted here.
+ */
+export const JOB_ROW_NOT_SHOWN = 'この画面では内容を表示できません。業務の手順なら、その業務の画面の「手順」で動かす人を選べます。そうでなければ、画面を新しくしてください'
 
 /**
  * 「今あなたがすること」 (design memo 12-23 §3-1, PR 10): the things on the 自動の仕事 screen only the owner / admin reading it can
@@ -620,7 +627,7 @@ export type AdminJobToDo =
 
 type AdminToDoJob = {
   id: string; name: string; state: string; approvedVersion: number | null; latestVersion: number; pausedReason: string | null
-  you?: { mustAccept: boolean }; deliverTo?: unknown; chainStopped?: { why: string } | null
+  you?: { mustAccept: boolean }; needsUpdate?: true; deliverTo?: unknown; chainStopped?: { why: string } | null
   proposal?: { state: string } | null
 }
 
@@ -636,8 +643,9 @@ export function adminJobToDo<J extends AdminToDoJob>(jobs: readonly J[], company
   }
   for (const job of live) {
     if (job.you?.mustAccept !== true) continue
-    // A place outside to choose, or the viewer's own proposal: accepted in the app (jobs.md "Member proposals").
-    out.push(job.deliverTo || job.proposal ? { kind: 'accept-in-app', job } : { kind: 'accept', job })
+    // A place outside to choose, the viewer's own proposal, or a version this console cannot show (what cannot be read is
+    // never accepted here: the server refuses it too): accepted in the app (jobs.md "Member proposals").
+    out.push(job.deliverTo || job.proposal || job.needsUpdate ? { kind: 'accept-in-app', job } : { kind: 'accept', job })
   }
   return out
 }
