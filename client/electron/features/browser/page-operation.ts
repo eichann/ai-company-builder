@@ -1,6 +1,7 @@
 // The operator AI's work on one page of the member's window: look at the page, ask the operator for its next step, do that
 // step, again — until it answers with an end (its plan, `done`, `stop`) or something stops it. Owned here: the order of
-// those three, the history and notes it is told, the one re-ask after a slip of form, the end by steps and time.
+// those three, the history and notes it is told, going on after a slip of form or a failed answer, the end by steps and
+// time. The reading task, the preview and the work all go through it: what makes a run go on is written once.
 //
 // Not here, and asked through the small ports of `PageOperation` instead: what may be written and whether a write is sent
 // (the writes are held outside; this only waits for them and says when none may follow), the cards, the server, a Skill's
@@ -79,6 +80,20 @@ export interface PageWrites {
   acting(n: number): void
 }
 
+/** A task whose page writes nothing (reading, the preview: every write is refused), so there is none to wait for. */
+export const NO_PAGE_WRITES: PageWrites = { settle: async () => true, unknown: () => false, sending: () => 0, heldCount: () => 0, cameLate: async () => false, look: () => async () => {}, acting: () => {} }
+
+/** How often in a row the operator is asked again after no answer (its service busy, its time out), and the wait before each. */
+const OPERATOR_AGAIN_MS = [1_000, 3_000] as const
+
+/** A short wait that ends at once when the run is cut. */
+export const pause = (ms: number, signal: AbortSignal): Promise<void> => new Promise((resolve) => {
+  if (signal.aborted) { resolve(); return }
+  const timer = setTimeout(done, ms)
+  function done() { clearTimeout(timer); signal.removeEventListener('abort', done); resolve() }
+  signal.addEventListener('abort', done, { once: true })
+})
+
 /** Whether the operation may go on. */
 export interface PageOperationGoing {
   current(): boolean
@@ -91,6 +106,8 @@ export interface PageOperationGoing {
   timeLeft(): number
   /** Cuts an answer or an action on its way. */
   signal: AbortSignal
+  /** The waits before the operator is asked again after no answer (tests shorten them). */
+  againMs?: readonly number[]
 }
 
 export interface PageOperation {
@@ -131,8 +148,10 @@ const decodedPath = (path: string) => path.replace(/\+/g, ' ').replace(/(?:%[0-9
 export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
   const history: BrowserBrowseHistoryEntry[] = []
   let notes = ''
-  // The app's one re-ask after an answer out of its form (fixed words), or null: one per slip, within the run's steps.
+  // What was wrong with the last answer, when it was out of its form (fixed words), or null: told with the next step.
   let retry: string | null = null
+  /** How many times in a row the operator gave no answer. */
+  let unanswered = 0
   /** The plan carried a label once already (`plan-label`): a second one ends the run. */
   let planLabelAsked = false
   const stopped = (why: WorkStopReason) => ({ kind: 'stopped' as const, why })
@@ -177,14 +196,21 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     })
     if (o.writes.unknown()) return { kind: 'end', reason: 'write-unknown', end: { kind: 'unknown' } }
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
-    if (!step.ok) return { kind: 'end', reason: 'operator-failed', end: stopped('operator') }
+    if (!step.ok) {
+      // No answer (its service busy, its time out): nothing was done with the page, so it is asked again on a fresh look.
+      const againMs = o.going.againMs ?? OPERATOR_AGAIN_MS
+      if (unanswered >= againMs.length || round >= o.going.steps) return { kind: 'end', reason: 'operator-failed', end: stopped('operator') }
+      await pause(againMs[unanswered++], o.going.signal)
+      continue
+    }
+    unanswered = 0
     const read = readToolsetAnswer(o.operator.toolset, step.text, { page, history, host: o.task.host })
     const parsed = 'problem' in read ? read : o.task.read(read.text, page)
     if ('problem' in parsed) {
-      // Out of form: asked again once (the next of the run's steps, the same page, the rule it broke in fixed words);
-      // a second slip in a row ends the run, the card's trail naming the rule.
+      // Out of form: nothing is done, and the rule it broke is told with the next of the run's steps. Only the steps and
+      // the time end a run for it (owner's policy 2026-12-24), the card's trail naming the rule.
       const problem = answerProblemOf(parsed.problem)
-      if (retry === null && round < o.going.steps) { retry = workRetrySentence(problem, o.operator.toolset); continue }
+      if (round < o.going.steps) { retry = workRetrySentence(problem, o.operator.toolset); continue }
       o.record.trail.problem(problem)
       return { kind: 'end', reason: 'bad-answer', end: stopped('operator') }
     }
