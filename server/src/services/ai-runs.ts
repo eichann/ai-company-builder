@@ -31,6 +31,7 @@ import {
   DEVICE_ID_RE, FAILURE_CODE_RE, OPERATION_KEY_RE, OUTSIDE_WORK_RUN_STEP, WORK_CLOUD_RUN_STEP, parseAiRunProcedure, type AiRunFailureClass, type AiRunProcedure, type AiRunState,
 } from '../../shared/core/ai-runs'
 import { claimedAt, heldAt, nextRun, startRun, type AiRunMove } from '../../shared/core/ai-run-machine'
+import { CORRECTION_LEFT_LINE_MAX, CORRECTION_LEFT_MAX, SET_CORRECTED, parseCorrectionLines, storedCorrectionLeft } from '../../shared/core/run-correction'
 import { parseClientVersion } from '../../shared/core/client-version'
 import { aiTurnRouteAllowed } from '../../shared/core/ai-turn-routes'
 import { notInStep } from './not-in-step'
@@ -93,6 +94,9 @@ export interface KeyedAnswer {
   effect?: WriteEffect
 }
 
+/** What a correction's claim corrects, and what is asked of it in the claim's transaction before a new run is made. */
+interface Corrects { runId: string; leaving: () => Refusal | null }
+
 /** Who reaches a run: the member with their session, or their own cloud runner through its route (`ownRun`). */
 export type RunCaller = 'member' | 'cloud-runner'
 
@@ -101,6 +105,8 @@ export const OPERATION_CHANGED = { error: 'この操作は、画面を開いた�
 export const RUN_SUPERSEDED = {
   error: 'この実行はほかの PC が引き受け直したか、もう終わっています。ここからの続きは書き込めません。', code: 'RUN_SUPERSEDED',
 }
+/** 「直す」 (`claimCorrection`): something of the set is being sent right now. */
+const SET_SENDING = { error: 'いま送っているものがあります。終わってから、もう一度押してください', code: 'PRESS_IN_PROGRESS' } as const
 const RUN_CLAIMED = { error: 'ほかの PC が進めています', code: 'RUN_CLAIMED' }
 const RUN_NEEDS_RECONCILE = { error: '外への操作の結果が分からないものがあります。確かめてから続きを進めます。', code: 'RUN_NEEDS_RECONCILE' }
 const RUN_WAITING = { error: '人の確認を待っています。「もう一度」を押すと AI が続きを進めます。', code: 'RUN_WAITING' }
@@ -182,6 +188,7 @@ export function createAiRunService(deps: AiRunDeps) {
       failure: run.failureClass ? { class: run.failureClass, code: run.failureCode } : null,
       retryAt: run.retryAt, attempts: run.attempts, pluginVersion: run.pluginVersion, stepsVersion: run.stepsVersion,
       procedure: parseAiRunProcedure(run.procedure),
+      ...(run.revises ? { corrects: run.revises } : {}),
       needsPerson: AI_RUN_PERSON_STATES.includes(run.state),
       operations: operations.map(o => ({
         key: o.key, kind: o.kind, state: o.state, ref: o.refKind && o.refId && (!refs || refs.shows({ kind: o.refKind, id: o.refId })) ? { kind: o.refKind, id: o.refId } : null, updatedAt: o.updatedAt,
@@ -322,6 +329,7 @@ export function createAiRunService(deps: AiRunDeps) {
   async function claimSubject(
     member: Member, subject: RunSubject, step: string, deviceId: string, conversationId: string, appBuild: string | null | undefined,
     reported: { pluginVersion: string | null; stepsVersion: string | null },
+    corrects: Corrects | null = null,
   ): Promise<Outcome<{ run: AiRunView; created: boolean }>> {
     // Before the turn check and the pin: a stopped AI's claim reads no record, makes and pins nothing.
     const stopped = claimStopped(member)
@@ -357,9 +365,28 @@ export function createAiRunService(deps: AiRunDeps) {
       // record — a core step and a business plugin's, say — refuses this one. The answer names neither
       // that run nor its step (it may be another member's).
       if (r.liveOtherStep(subject, step, at)) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
-      const open = r.openRun(subject, step)
+      let open = r.openRun(subject, step)
+      if (corrects) {
+        // The correction there is of this set (it goes on, or is over); else only one that starts beside nothing: no
+        // other open run of the step, no press of the set under way, nothing of it on its way outside.
+        const mine = r.correctionOf(corrects.runId)
+        if (mine ? mine.closedAt !== null : r.press(corrects.runId)?.state === 'pressing' && r.press(corrects.runId)!.leaseUntil >= at) {
+          return mine ? refuse('conflict', SET_CORRECTED.error, { code: SET_CORRECTED.code }) : refuse('conflict', SET_SENDING.error, { code: SET_SENDING.code })
+        }
+        if (open && open.id !== mine?.id) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
+        const refused = mine ? null : corrects.leaving()
+        if (refused) return refused
+      } else if (open?.revises) {
+        // The step's own turn came again (a later meeting's) while a correction is open: one someone is on goes first; one
+        // left where it stopped ends there, so that it never holds the new work up.
+        if (claimedAt(open, nowMs)) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
+        inFlightToUnknown(r, open, at)
+        if (unsettled(r.operations(open.id)).length > 0) return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, open, member) })
+        if (!endCorrection(r, open, at, 'NEW_TURN')) return refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
+        open = null
+      }
       if (!open) {
-        const move = startRun<AiRunRow>({ id: ids.newId(), subject, step, userId: member.userId, conversationId, ...versions, createdAt: at }, { deviceId, expiresAt: expires }, at)
+        const move = startRun<AiRunRow>({ ...(corrects ? { revises: corrects.runId } : {}), id: ids.newId(), subject, step, userId: member.userId, conversationId, ...versions, createdAt: at }, { deviceId, expiresAt: expires }, at)
         r.insert(move)
         const run = move.after
         event(r, run, { event: 'claimed', code: null }, at)
@@ -390,6 +417,18 @@ export function createAiRunService(deps: AiRunDeps) {
       taken(run)
       return ok({ run: view(r, run, member), created: false })
     }))
+  }
+
+  /**
+   * Ends a correction where it is, before the AI finished it (［やめる］, or the step's new turn): the run is closed — its
+   * holder's later calls are refused — and it is always said that some of it may not be corrected. In the caller's transaction.
+   */
+  function endCorrection(r: AiRunRepository, run: AiRunRow, at: string, code: string): AiRunRow | null {
+    const closed = nextRun(run, { kind: 'closed', at })
+    if (!closed.ok || !save(r, closed.move)) return null
+    r.setCorrectionLeft(run.id, storedCorrectionLeft({ stopped: true, lines: [] }))
+    event(r, closed.move.after, { event: 'finished', code }, at)
+    return closed.move.after
   }
 
   /**
@@ -443,6 +482,51 @@ export function createAiRunService(deps: AiRunDeps) {
       return claimSubject(member, { kind: 'record', id: recordId }, step, deviceId, conversationId as string, appBuild, {
         pluginVersion: (pluginVersion as string | undefined) ?? null, stepsVersion: (stepsVersion as string | undefined) ?? null,
       })
+    },
+
+    /**
+     * 「直す」 (services/prepared-press.ts `startCorrection`, which judged the set): a run of the same step that corrects what
+     * the member's own finished run prepared — or goes on with the correction of it that is open. Everything a claim checks
+     * (the stop, the claim held by one app, the step still there and theirs) but the record's state, which went on.
+     * `leaving`: asked in the claim's transaction before a new one is made (nothing of the set on its way outside).
+     */
+    async claimCorrection(member: Member, runId: string, body: unknown, leaving: () => Refusal | null, appBuild?: string | null): Promise<Outcome<{ run: AiRunView; created: boolean }>> {
+      const own = ownRun(member, runId)
+      if ('ok' in own) return own
+      if (own.run.subject.kind !== 'record') return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
+      if (own.run.state !== 'done') return refuse('conflict', RUN_WAITING.error, { code: 'PREPARE_NOT_DONE' })
+      if (!isObj(body)) return refuse('bad-request', 'Body must be a JSON object')
+      if (typeof body.deviceId !== 'string' || !DEVICE_ID_RE.test(body.deviceId) || isCloudDevice(body.deviceId)) return refuse('bad-request', 'deviceId is 8–100 letters, digits, _ or -')
+      if (!shortText(body.conversationId, 200)) return refuse('bad-request', 'conversationId is required (1–200 characters)')
+      return claimSubject(member, { kind: 'record', id: own.run.subject.id, correcting: true }, own.run.step, body.deviceId, body.conversationId, appBuild,
+        { pluginVersion: null, stepsVersion: null }, { runId, leaving })
+    },
+
+    /**
+     * ［やめる］ of a correction: it ends where it is, and its set — what it corrected with everything it did not touch — is
+     * what there is to press, always with 「途中で止めました…」 (`endCorrection`). Refused while a write of it waits for its
+     * answer or has an unknown one: a set is never pressed over a write nobody knows the end of.
+     */
+    stopCorrection(member: Member, runId: string): Outcome<{ run: AiRunView }> {
+      const own = ownRun(member, runId)
+      if ('ok' in own) return own
+      const { r } = own
+      const stopped = transactions.run((): Outcome<{ run: AiRunView }> => {
+        const run = r.byId(runId)
+        if (!run?.revises) return refuse('not-found', RUN_NOT_FOUND.error, { code: RUN_NOT_FOUND.code })
+        if (run.state === 'done') return refuse('conflict', 'この実行はもう終わっています', { code: 'RUN_DONE' })
+        const nowMs = clock.nowMs()
+        const at = nowIso(nowMs)
+        if (claimedAt(run, nowMs) && r.operations(run.id).some(o => o.state === 'in_progress')) return refuse('conflict', 'いま書き込んでいます。少し待ってから、もう一度押してください', { code: 'OPERATION_IN_PROGRESS' })
+        inFlightToUnknown(r, run, at)
+        if (unsettled(r.operations(run.id)).length > 0) return refuse('conflict', RUN_NEEDS_RECONCILE.error, { code: RUN_NEEDS_RECONCILE.code, run: view(r, run, member) })
+        const ended = endCorrection(r, run, at, 'STOPPED_BY_PERSON')
+        return ended ? ok({ run: view(r, ended, member) }) : refuse('conflict', RUN_CLAIMED.error, { code: RUN_CLAIMED.code })
+      })
+      if (stopped.ok) {
+        try { subjects.afterDone(member, { id: own.run.id, subject: own.run.subject, step: own.run.step, createdAt: own.run.createdAt, corrects: true }) } catch { /* the app's next look */ }
+      }
+      return stopped
     },
 
     /**
@@ -599,6 +683,9 @@ export function createAiRunService(deps: AiRunDeps) {
       }
       const { r, run } = own
       // What a PC job's run hands back (B PR 5a) is for that kind of run only.
+      // What the AI could not correct (「直っていない所」): a correction's done finish only, and never cut to fit.
+      const left = b.left === undefined ? [] : parseCorrectionLines(b.left)
+      if (left === null || (b.left !== undefined && (!run.revises || cls !== null))) return refuse('bad-request', `left is up to ${CORRECTION_LEFT_MAX} lines of a correction, each up to ${CORRECTION_LEFT_LINE_MAX} characters`)
       if (b.jobResult !== undefined && run.subject.kind === 'record') return refuse('bad-request', 'jobResult is for a job’s run only')
       // Only while the claim is held — its lease too, even when nobody claimed the run again (Codex on #1311): a late
       // finish changes nothing and the run stays as its expiry left it, for the next claim (or a job's clock) to take over.
@@ -617,13 +704,14 @@ export function createAiRunService(deps: AiRunDeps) {
         if (!moved.ok || !save(r, moved.move)) return refuse('conflict', RUN_SUPERSEDED.error, { code: RUN_SUPERSEDED.code })
         const next = moved.move.after
         event(r, next, { event: 'finished', code: next.failureCode }, at)
+        if (run.revises && next.state === 'done') r.setCorrectionLeft(run.id, storedCorrectionLeft({ stopped: false, lines: left }))
         // The subject's part, all or nothing with the finish (a job's occurrence and its one やること).
         const refused = subjects.finishing?.(member, liveRun(next), b) ?? null
         if (refused) throw new SubjectRefused(refused)
         return ok({ run: view(r, next, member) })
       }))
       if (finished.ok && finished.value.run.state === 'done') {
-        try { subjects.afterDone(member, { id: run.id, subject: run.subject, step: run.step, createdAt: run.createdAt }) } catch { /* asked again by the next meeting */ }
+        try { subjects.afterDone(member, { id: run.id, subject: run.subject, step: run.step, createdAt: run.createdAt, ...(run.revises ? { corrects: true as const } : {}) }) } catch { /* asked again by the next meeting */ }
       }
       if (finished.ok && cls !== null) {
         try { subjects.afterFailed(member, { id: run.id, subject: run.subject, step: run.step, createdAt: run.createdAt, state: finished.value.run.state }) } catch { /* the 30-minute rule catches up */ }

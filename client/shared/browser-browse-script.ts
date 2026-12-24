@@ -897,3 +897,40 @@ export const BROWSE_TYPED_VALUE_SCRIPT = `(() => {
   const v = a ? a.typedValue() : null
   return v ? JSON.stringify(v) : null
 })()`
+
+/**
+ * What the page calls each named field of its forms, for the person's card alone (never the operator or a log): JSON of
+ * `[name, heading, secret]`, no value read. A field's own aria-label or label, else the cell or term it stands beside (a form
+ * laid out as a table), else its placeholder or title; a tick box or radio by its group's heading, never by a choice's words.
+ */
+export const BROWSER_FIELD_HEADINGS_SCRIPT = `(() => {
+  const clean = s => String(s == null ? '' : s).replace(/\\s+/g, ' ').trim()
+  const words = el => {
+    if (!el) return ''
+    const c = el.cloneNode(true)
+    c.querySelectorAll('input, select, textarea, button, option, datalist, script, style').forEach(n => n.remove())
+    return clean(c.textContent)
+  }
+  const named = el => clean(el.getAttribute('aria-label')) || clean((el.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean).map(id => words(document.getElementById(id))).join(' '))
+  const beside = el => {
+    const dd = el.closest('dd')
+    if (dd) { let t = dd.previousElementSibling; while (t && t.tagName === 'DD') t = t.previousElementSibling; return t && t.tagName === 'DT' ? words(t) : '' }
+    const cell = el.closest('td')
+    let t = cell ? cell.previousElementSibling : null
+    while (t && t.tagName !== 'TH') t = t.previousElementSibling
+    return words(t)
+  }
+  const out = []
+  for (const el of Array.from(document.querySelectorAll('input, select, textarea')).slice(0, 500)) {
+    const type = (el.getAttribute('type') || '').toLowerCase()
+    const name = el.getAttribute('name') || el.id
+    if (!name || ['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) continue
+    const choice = type === 'radio' || type === 'checkbox'
+    const group = choice ? el.closest('[role=radiogroup], [role=group], fieldset') : null
+    const heading = choice
+      ? (group && (named(group) || words(group.querySelector('legend')))) || beside(el)
+      : named(el) || (el.labels && words(el.labels[0])) || beside(el) || clean(el.getAttribute('placeholder')) || clean(el.getAttribute('title'))
+    if (heading || type === 'password') out.push([name, heading || '', type === 'password'])
+  }
+  return JSON.stringify(out)
+})()`

@@ -478,6 +478,8 @@ test('the operator\'s window tools read only: a submit, a fetch button, a confir
   assert.equal(r.dateUnclearValue, '')
   assert.deepEqual((r.date as { result: { typed?: unknown } }).result.typed, { result: 'value-same' })
   assert.deepEqual(r.dateValue, ['2027-01-20', '2027-01-20'])
+  // What the page calls its fields, for the person's card.
+  assert.deepEqual(r.fieldHeadings, [['day', '希望日'], ['y', '年'], ['m', '月'], ['d', '日'], ['body', '本文'], ['subject', '件名']])
   assert.deepEqual(r.dateParts, ['value-same', 'value-same', 'value-same'])
   // Long text with line breaks: whole in a text area; a one-line field says the line breaks were dropped.
   assert.deepEqual(r.longArea, { typed: 'value-same', same: true })

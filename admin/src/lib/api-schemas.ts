@@ -415,7 +415,7 @@ export const browserSkillStepsSchema = topLevel<BrowserSkillStepsView>({
 export const browserSkillRevokedSchema = topLevel<{ revoked: true }>({ revoked: z.literal(true) })
 export const browserSkillRequestsSchema = topLevel<BrowserSkillRequestsView>({ requests: list })
 export const browserSkillRequestSchema = topLevel<BrowserSkillRequestView>({
-  id: str, draftId: str, name: str, domain: str, skillPath: str, state: z.enum(['pending', 'writing', 'approved', 'declined', 'replaced']),
+  id: str, draftId: str, version: z.optional(str), name: str, domain: str, skillPath: str, state: z.enum(['pending', 'writing', 'approved', 'declined', 'replaced']),
   requestedBy: obj, requestedAt: str, writes: list, neverRead: list, afterRead: list, accountMarker: nullableStr, declaration: str, steps: str, domainRegistered: bool,
   decidedBy: z.nullable(obj), decidedAt: nullableStr, mode: z.nullable(z.enum(['per_run', 'pre_approved'])), mine: bool,
 })

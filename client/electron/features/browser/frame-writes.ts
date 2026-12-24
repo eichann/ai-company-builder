@@ -30,6 +30,7 @@ import {
   BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
+import type { BrowserFieldHeading } from '../../../shared/browser-browse'
 import { browserPathSegments, browserPromiseVerdict, browserValueText, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
 import { browserMadeFrom } from '../../../../shared/core/browser-skill'
 import type { BrowserRunWriteOutcome, BrowserRunWriteStep } from '../../../../shared/core/browser-run-log'
@@ -172,6 +173,8 @@ export interface FrameWriterDeps {
   press?: () => WriterPress | null
   /** The values the person gave or saw in the preview, by name: what names a field nobody declared on their card (`showAll`). */
   known?: ReadonlyArray<{ label: string; value: string }>
+  /** What the page calls its fields now (the person's card only); without it, or when it fails, the site's own names stand. */
+  headings?: () => Promise<ReadonlyMap<string, BrowserFieldHeading>>
   /**
    * The files this run put into the page, by the field each went into (attach-files.ts `approved`): a held write carrying
    * a file element is built from these copies (browser-attach.ts), and only for a `confirm: person` frame that declares the
@@ -434,7 +437,21 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     const pressPort = frame.confirm === 'person' ? (deps.press?.() ?? null) : null
     if (frame.confirm === 'person') {
       const fingerprint = pressPort ? heldFingerprint(held, d => pressPort.sha256Hex(d), built?.body) : null
-      const fields = pressCardItems(frame, shape, deps.known)
+      let headings: ReadonlyMap<string, BrowserFieldHeading> | undefined
+      if (frame.showAll && deps.headings) {
+        // Part of the question: nothing may have been sent, whatever ends the run meanwhile.
+        h.asking = true
+        asking++
+        headings = await deps.headings().catch(() => undefined)
+        asking--
+        askEnded = performance.now()
+        h.asking = false
+        if (closed || locked || over || !deps.going()) {
+          keep({ line, outcome: 'not-sent', status: null, sent: null, path: null, answerText: null, why: 'run-over' }, 'not-sent')
+          return fail
+        }
+      }
+      const fields = pressCardItems(frame, shape, deps.known, headings)
       // Each file under the target's heading for its field: its name, size, folder and date (and who may read it, when
       // only some may). A name the card cannot show as it is (a character that hides or turns text) is refused.
       const fileRows = (built?.files ?? []).map(f => (pressValueShowable(f.file.name) && pressValueShowable(f.file.folder) ? attachCardItem((frame.files as Record<string, string>)[f.field], f.file) : null))
