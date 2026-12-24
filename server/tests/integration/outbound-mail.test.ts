@@ -1649,6 +1649,14 @@ describe('one send per source: what was already sent is shown, a reason lets it 
     expect((await send('m-sato', b, { resendReason: '提案書の分' })).body.data?.outcome).toBe('sent')
     expect(stateOf(two).state).toBe('done')
 
+    // Something else it prepared is not carried out yet (an approval still asked): it stays.
+    const asked = writer.create(CO, { type: 'approval', title: '金額の承認', folder: '営業部', state: 'pending', fields: {}, links: {}, actor: { id: 'm-sato', kind: 'human', source: null } })
+    expect(asked.ok, JSON.stringify(asked)).toBe(true)
+    const withApproval = (await drafted(satoToken, { meetingId: m })).draft
+    const mixed = await runTask('承認と提案書のやること', [withApproval.id, asked.record.id])
+    expect((await send('m-sato', withApproval, { resendReason: '承認待ちの分' })).body.data?.outcome).toBe('sent')
+    expect(stateOf(mixed).state).toBe('todo')
+
     // Unknown outcome (the provider did not answer): not sent, the やること stays.
     const unsure = (await drafted(satoToken, { meetingId: m })).draft
     const waiting = await runTask('届いたか分からないメールのやること', [unsure.id])

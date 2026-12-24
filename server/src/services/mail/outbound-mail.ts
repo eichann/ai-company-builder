@@ -1206,9 +1206,26 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
 
   /** The やること states a sent mail may finish (not yet done, not waiting for a check or someone's acceptance). */
   const FINISHABLE = new Set(['todo', 'in_progress', 'waiting'])
-  /** The mails linked from a record under `name` (ids only). */
-  const mailsOf = (companyId: string, recordId: string) => companyData.forCompany(companyId).records.linksFrom([recordId])
-    .filter(l => l.name === 'prepared' && l.targetId !== null && l.targetId.startsWith('outbound_message-')).map(l => l.targetId as string)
+  /**
+   * What a やること's run prepared is all carried out: every `prepared` link a mail that was sent or an approval that was
+   * approved (carried out), at least one mail among them. Anything else prepared (another kind, gone, still open) keeps it.
+   */
+  function preparedAllDone(companyId: string, recordId: string): boolean {
+    const { records } = companyData.forCompany(companyId)
+    const ids = records.linksFrom([recordId]).filter(l => l.name === 'prepared').map(l => l.targetId)
+    if (ids.length === 0 || ids.some(id => id === null)) return false
+    const rows = new Map(records.byIds(ids as string[]).map(r => [r.id, r]))
+    const states = new Map(records.states(ids as string[]).map(st => [st.recordId, st.state]))
+    let mails = 0
+    for (const id of ids as string[]) {
+      const row = rows.get(id)
+      if (!row || row.removedAt !== null) return false
+      const done = row.type === KIND ? states.get(id) === 'sent' : row.type === 'approval' && states.get(id) === 'approved'
+      if (!done) return false
+      if (row.type === KIND) mails++
+    }
+    return mails > 0
+  }
 
   /**
    * A mail went out (its send confirmed: the record is `sent`): the work it finished is done, so its person presses nothing
@@ -1243,8 +1260,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         if (!fields || fields[TASK_KIND_FIELD] !== undefined && fields[TASK_KIND_FIELD] !== null) continue
         const ledger = records.ledger(row.id)
         if (!ledger[0]?.runId || ledger[0].actorKind !== 'ai' || ledger.some(e => e.actorKind === 'human')) continue
-        const mails = mailsOf(companyId, row.id)
-        if (mails.length === 0 || !mails.every(id => stateOf(id) === 'sent')) continue
+        if (!preparedAllDone(companyId, row.id)) continue
         done(row.id, '用意していたメールを送ったので、完了にしました')
       }
       if (mail.meetingId && interactionOf(companyId, mail.messageId) === null && stateOf(mail.messageId) === 'sent') {
