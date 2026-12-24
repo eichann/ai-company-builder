@@ -24,7 +24,7 @@
  */
 import type { BrowserRecordingContent } from '../../shared/core/browser-recording'
 import { browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, BROWSER_SKILL_DRAFT_LIMITS, BROWSER_SKILL_DRAFT_WORDS, type BrowserSkillDraft, type BrowserSkillDraftRefusal } from '../../shared/core/browser-skill-draft'
-import { browserSkillPathOf, parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../shared/core/browser-skill'
+import { browserSkillPathOf, parseBrowserSkillDeclaration, writesMayMeet, type BrowserSkillDeclaration } from '../../shared/core/browser-skill'
 import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { isValidSkillName } from '../../shared/core/names'
 import { canonicalJson } from '../../shared/core/fixed-content'
@@ -389,18 +389,17 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
     },
 
     /**
-     * The author's own drafts whose send they decided to press themselves (`confirm: person`) that `plan` would make
-     * without that press: the same rule a draft's own save is held to (`browserSkillDraftConfirmDropped`). A one-off plan an
-     * AI writes never goes around that decision, whether or not the AI says it knows the draft (trial 12/24).
+     * Per write of a one-off `plan`: may it address what the author decided to press themselves in a draft of theirs
+     * (`confirm: person`)? The same rule that keeps a declaration's two kinds of target apart (`writesMayMeet`), wider than
+     * the same target on purpose: when in doubt the person is asked (trial 12/24).
      */
-    personSendsIn(member: Member, plan: BrowserSkillDeclaration): Array<{ id: string; version: string }> {
+    personSendsIn(member: Member, plan: BrowserSkillDeclaration): boolean[] {
       const since = sinceOf(member)
-      if (since === null) return []
-      return drafts(member.companyId).list(member.userId, now(), since).filter((row) => {
-        if (row.domain !== plan.domain) return false
-        const kept = parseBrowserSkillDeclaration(row.declaration)
-        return kept.ok && browserSkillDraftConfirmDropped(kept.declaration, plan, null)
-      }).map(row => ({ id: row.id, version: row.version }))
+      const asked = since === null ? [] : drafts(member.companyId).list(member.userId, now(), since).flatMap((row) => {
+        const kept = row.domain === plan.domain ? parseBrowserSkillDeclaration(row.declaration) : null
+        return kept?.ok ? kept.declaration.writes.filter(w => w.confirm === 'person') : []
+      })
+      return plan.writes.map(w => asked.some(a => writesMayMeet(a, w)))
     },
 
     /** DELETE /browser-skill-drafts/:draftId: the author only. */

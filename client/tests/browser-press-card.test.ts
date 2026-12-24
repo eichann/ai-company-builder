@@ -276,3 +276,22 @@ test('a file is never sent without the person seeing it on the card: another tar
     assert.deepEqual([w.asked.length, w.permits.length, sent.length], [0, 0, 0], name)
   }
 })
+
+test('a write nobody declared the fields of (showAll): every field has its row; a name is given only when one value stands for one name and one field; what cannot be shown as sent is refused', () => {
+  const ALL = { path: '/orders/{n}/submit', showAll: true as const }
+  const shapeOf = (b: string, type = FORM) => {
+    const r = readHeldWrite({ method: 'POST', url: `https://${HOST}/orders/42/submit`, host: HOST, contentType: type, body: text(b) })
+    if (!r.ok) throw new Error(r.problem)
+    return r.shape
+  }
+  const target = { label: CW.pressTarget, value: '42', byAi: true }
+  const known = [{ label: '数', value: '3' }, { label: '品名', value: '用紙' }, { label: '宛先', value: '総務' }, { label: '控え', value: '総務' }]
+  assert.deepEqual(pressCardItems(ALL, shapeOf('qty=3&a=%E7%B7%8F%E5%8B%99&item=%E7%94%A8%E7%B4%99&memo=&_token=csrf'), known), [
+    target, { label: '品名', value: '用紙', byAi: false },
+    { label: 'qty', value: '3', byAi: true }, { label: 'a', value: '総務', byAi: true }, { label: 'memo', value: CW.pressEmpty, byAi: true },
+  ])
+  assert.deepEqual(pressCardItems(ALL, shapeOf('x=%E7%94%A8%E7%B4%99&y=%E7%94%A8%E7%B4%99'), known)?.slice(1).map(i => [i.label, i.byAi]), [['x', true], ['y', true]], 'the same value twice')
+  assert.equal(pressCardItems(ALL, shapeOf(`note=${encodeURIComponent('a\u200bb')}`), known), null)
+  assert.equal(pressCardItems(ALL, shapeOf('{"a":{"b":"x\u202ey"}}', 'application/json'), known), null)
+  assert.equal(pressCardItems(ALL, shapeOf(`${encodeURIComponent('no\u202ete')}=1`), known), null, 'a name that turns text')
+})

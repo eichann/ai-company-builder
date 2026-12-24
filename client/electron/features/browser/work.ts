@@ -296,7 +296,6 @@ function refusedWords(a: Exclude<BrowserLinesAnswer, { kind: 'ok' }>, now: numbe
   if (code === 'BROWSER_SKILL_DOMAIN_NOT_REGISTERED') return W.skillSiteNotRegistered
   if (code === 'BROWSER_SKILL_NOT_APPROVED') return W.skillNotApproved
   if (code === 'BROWSER_DRAFT_QUERY_OPEN') return W.draftQueryOpen
-  if (code === 'BROWSER_SKILL_DRAFT_PERSON_SENDS') return W.draftPersonSends
   if (code === 'BROWSER_SKILL_DRAFT_DECLINED') return W.draftDeclined
   if (code === 'BROWSER_SKILL_DRAFT_REVOKED') return W.draftRevoked
   if (code === 'BROWSER_SKILL_DRAFT_WIDER') return W.draftWider
@@ -555,21 +554,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     return writer.heldCount() !== since
   }
 
-  /**
-   * The consultation AI's write task. A one-off plan that would make a send the member decided to press themselves (kept in
-   * a draft of theirs; the server says which) goes on once as that draft's run, whose card asks for the press: the decision
-   * holds whether or not the AI named the draft (trial 12/24). Nothing was started or sent by then but the preview.
-   */
+  /** The consultation AI's write task. Off: nothing asked, started or sent. Its words only: never the page's text. */
   async function work(input: BrowserWorkInput): Promise<{ words: string }> {
-    const first = await workOnce(input)
-    if ('words' in first) return first
-    ;(deps.log ?? safeLog).info('[browser] a one-off plan goes on as the member\'s own draft', { draft: logId(first.draft.id) })
-    const then = await workOnce({ ...input, draft: first.draft, decision: null }, true)
-    return 'words' in then ? then : { words: W.failed }
-  }
-
-  /** One run of the task. Off: nothing asked, started or sent. Its words only: never the page's text. `taken`: goes on as the draft the server named. */
-  async function workOnce(input: BrowserWorkInput, taken = false): Promise<{ words: string } | { draft: { id: string; version: string } }> {
     const said = (words: string) => ({ words })
     if (!deps.aiSwitch()) return said(W.off)
     const userId = deps.userId()
@@ -687,8 +673,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // Their own words count only when they do not also say to leave something out (then they are asked).
       const ownSaid = (name: string) => isOwnWordsFragment(name, input.ownWords) && !ownWordsWithhold(input.ownWords?.texts ?? [])
       const toAsk = (input.values ?? []).flatMap(v => (privateNamesIn(v.value, labelled).some(n => !ownSaid(n)) ? [v] : []))
-      // Asked already before the run it goes on from (the same values): never twice.
-      if (toAsk.length > 0 && !taken) {
+      if (toAsk.length > 0) {
         if (!input.askPerson) return said(W.valueNeedsPerson)
         // The question shows each value exactly: one with an invisible or text-turning character cannot be, so it is refused.
         if (!toAsk.every(v => pressValueShowable(v.label) && pressValueShowable(v.value))) return said(W.valueNotShowable)
@@ -875,8 +860,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         // [ad hoc] the frames from the plan, checked by the server with the declaration's rules; never pre-approvable.
         if (!frameRun) {
           frameAskedAt = now()
-          const started = await deps.api.frameStart(companyId, { plan: { domain: host, writes: plan.writes ?? [] }, ...conversation })
-          if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_DRAFT_PERSON_SENDS' && started.draft && deps.draftRead) return { draft: started.draft }
+          const asked = { plan: { domain: host, writes: plan.writes ?? [] }, ...conversation }
+          let started = await deps.api.frameStart(companyId, asked)
+          // A write in it may be a send this member decided to press themselves (a draft of theirs): asked again saying this
+          // app knows the press; the server then makes that frame wait for it. The request and the plan stay as they are.
+          if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_DRAFT_PERSON_SENDS' && deps.api.framePressRegister && deps.api.framePress) {
+            started = await deps.api.frameStart(companyId, { ...asked, press: 1 })
+          }
           if (started.kind !== 'ok') return said(refusedWords(started, now()))
           frameRun = frameStartOf(started.value)
           if (!frameRun || frameRun.host !== host || !frameRun.needsApproval) return said(W.failed)
@@ -887,7 +877,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const run = frameRun as BrowserFrameRunStart
       entry = {
         userId, companyId, runId: run.runId, host, phase: run.needsApproval ? 'ready' : 'running', values: plan?.values ?? [], mine: (input.values ?? []).map(v => ({ label: v.label, value: v.value })),
-        sentences: [...(trial ? [TW.planFirst] : []), ...(taken ? [CW.draftTaken] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : input.task, affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...draftMarks,
+        sentences: [...(trial ? [TW.planFirst] : []), ...workPlanSentences({ summary: plan ? forCard(plan.summary) : input.task, affects: forCard(plan?.affects ?? ''), frames: workFrames(run.frames) }), ...(run.frames.some(f => f.showAll) ? [CW.pressKept] : []), ...draftMarks,
           ...(draft !== null && (run.afterRead ?? []).length > 0 ? [CW.afterRead(run.afterRead ?? [])] : [])],
         planHash: run.planHash, approvalToken: run.approvalToken, card: null, readAt: null, message: null, result: null, decide: null,
         inDoubt: null, doubtSettled: null, conversationId: input.conversationId, pressing: null, trails: plan ? [previewTrail, workTrail] : [workTrail], next: null, screen: null,
@@ -1082,6 +1072,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         },
         promise: () => writerPromise,
         press: () => writerPress,
+        known: [...(input.values ?? []), ...(plan ? workPlanPromiseValues(plan.values, input.values ?? []) : [])],
         // The files this run put into the page, by field: a write carrying one is built from these copies.
         ...(runFiles ? { attachments: (files => () => files.approved())(runFiles) } : {}),
         // 事前テスト: the first fitting write goes to the server's judgment instead of a permit; the work ends with it.

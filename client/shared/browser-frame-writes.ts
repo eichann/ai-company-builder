@@ -18,7 +18,7 @@ import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
 import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { isSensitiveFieldName } from '../../shared/core/browser-recording'
-import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserValueText, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
+import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserPromiseValueKey, browserValueText, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
 import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardCheck, type BrowserCardRow, type BrowserCardSection, type BrowserCardValue } from '../../shared/core/browser-card'
 import type { BrowserFrameView } from '../../shared/types/browser-frames'
@@ -150,6 +150,8 @@ export interface HeldWriteShape {
   query: string | null
   /** Every body field by name (form, multipart text parts, a JSON object's top-level keys), values as text. */
   fields: ReadonlyMap<string, readonly string[]>
+  /** A JSON body's fields whose value is a list or an object (`fields` cannot say it): the value as JSON text. */
+  nested?: ReadonlyMap<string, string>
 }
 
 const formFields = (text: string): Map<string, string[]> => {
@@ -163,15 +165,17 @@ const formFields = (text: string): Map<string, string[]> => {
  * or `null` carries what it sends without any field name, so no frame, promise or card could say what goes — it was read
  * as "no field" before and passed every field check (review of #1652). Refused as unreadable, never sent.
  */
-function jsonFields(text: string): Map<string, string[]> | null {
+function jsonFields(text: string): { fields: Map<string, string[]>; nested: Map<string, string> } | null {
   let v: unknown
   try { v = JSON.parse(text) } catch { return null }
   const out = new Map<string, string[]>()
+  const nested = new Map<string, string>()
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
     out.set(k, [typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : x === null ? '' : '\u0000'])
+    if (x !== null && typeof x === 'object') nested.set(k, JSON.stringify(x))
   }
-  return out
+  return { fields: out, nested }
 }
 
 /** A multipart body's text parts; a part carrying a file (`filename`) refuses the whole write (design memo 追記). */
@@ -208,6 +212,7 @@ export function readHeldWrite(input: { method: string; url: string; host: string
   try { u = new URL(input.url) } catch { return { ok: false, problem: 'host' } }
   if (u.protocol !== 'https:' || u.hostname !== input.host || u.port !== '' || u.username !== '' || u.password !== '') return { ok: false, problem: 'host' }
   let fields: Map<string, string[]>
+  let nested: Map<string, string> | null = null
   const type = input.contentType.toLowerCase()
   if (input.body.kind === 'unreadable') return { ok: false, problem: 'unreadable' }
   // A file element only the run can fill (from the copy it read): never read as it is.
@@ -223,7 +228,8 @@ export function readHeldWrite(input: { method: string; url: string; host: string
   else if (/^application\/([a-z0-9.+-]*\+)?json\b/.test(type)) {
     const j = jsonFields(input.body.text)
     if (!j) return { ok: false, problem: 'unreadable' }
-    fields = j
+    fields = j.fields
+    nested = j.nested
   } else if (type.startsWith('multipart/form-data')) {
     const mp = multipartFields(input.body.text, input.contentType)
     if (mp === 'file') return { ok: false, problem: 'file' }
@@ -233,11 +239,11 @@ export function readHeldWrite(input: { method: string; url: string; host: string
   if ((fields.get('_method')?.length ?? 0) > 1) return { ok: false, problem: 'repeated-method' }
   // `search` is '' both for no `?` and for a bare one; the address (without its fragment) tells them apart.
   const query = u.search !== '' ? u.search.slice(1) : u.href.split('#')[0].includes('?') ? '' : null
-  return { ok: true, shape: { method: input.method.toUpperCase(), path: u.pathname, query, fields } }
+  return { ok: true, shape: { method: input.method.toUpperCase(), path: u.pathname, query, fields, ...(nested?.size ? { nested } : {}) } }
 }
 
 /** One frame of the run as the app holds it: the server's view (its fixed fields, how many units are left). */
-export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'button' | 'money' | 'files' | 'receipt'> & {
+export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'showAll' | 'button' | 'money' | 'files' | 'receipt'> & {
   /** The exact query (null: none; the server's view leaves it out then). Required here so no copy of a frame drops it. */
   query: string | null
 }
@@ -252,7 +258,7 @@ export const workFrameOf = (f: BrowserFrameView): WorkFrame => ({
   // A write the person sends from ACB, and its card's words (an older server's view has no `show`: every body field it
   // carries is then unexplained, so the write is refused, never sent without the person seeing it).
   ...(f.confirm === 'person' ? {
-    confirm: 'person' as const, ...(f.show && typeof f.show === 'object' ? { show: { ...f.show } } : {}),
+    confirm: 'person' as const, ...(f.show && typeof f.show === 'object' ? { show: { ...f.show } } : {}), ...(f.showAll === true ? { showAll: true as const } : {}),
     ...(typeof f.button === 'string' ? { button: f.button } : {}), ...(Array.isArray(f.money) ? { money: [...f.money] } : {}),
     ...(f.files && typeof f.files === 'object' && !Array.isArray(f.files) ? { files: { ...f.files } } : {}),
   } : {}),
@@ -323,7 +329,8 @@ export const pressValueShowable = (value: string): boolean => !PRESS_VALUE_BAD_R
  * fields are left out; a field nobody can explain never gets here (the promise refused it first). Null when a value
  * cannot be shown as it is sent (`pressValueShowable`): such a write is refused, never pressed.
  */
-export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'money'>, shape: HeldWriteShape): PressCardItem[] | null {
+export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = []): PressCardItem[] | null {
+  if (frame.showAll) return pressEveryField(frame, shape, known)
   const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
   const money = new Set(frame.money ?? [])
   const items: PressCardItem[] = []
@@ -348,6 +355,31 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
   // the person did not give (the record it writes to among them), then the person's own; the page's order within each.
   const rank = (i: PressCardItem) => (i.money ? 0 : i.byAi ? 1 : 2)
   return items.map((item, at) => ({ item, at })).sort((a, b) => rank(a.item) - rank(b.item) || a.at - b.at).map(({ item }) => ({ label: item.label, value: item.value, byAi: item.byAi }))
+}
+
+/**
+ * The card of a write nobody declared the fields of (`showAll`: a one-off plan's write the member presses themselves):
+ * where it goes, then **every** field it carries but the frameworks' anti-forgery ones, which hold no business value. A value
+ * the person gave or saw in the preview (`known`) has its name and comes first — only when that value stands for one name
+ * and one field, so a number that happens to be the same is never named wrongly. Any other field has the site's own name and
+ * is marked as not the person's. Null when a name or a value cannot be shown as it is sent: refused, never pressed.
+ */
+function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>): PressCardItem[] | null {
+  const target = pressCardItems({ path: frame.path }, { ...shape, fields: new Map() })
+  if (!target) return null
+  const rows = [...shape.fields].filter(([k]) => !browserPromiseImplicitField(k)).map(([k, sent]) => ({ name: k, value: shape.nested?.get(k) ?? sent.map(browserValueText).join('、') }))
+  if (!rows.every(r => r.name.length <= 200 && pressValueShowable(r.name) && pressValueShowable(r.value))) return null
+  const key = (v: string) => browserPromiseValueKey(v)
+  const named = (value: string): string | null => {
+    const labels = new Set(known.filter(k => key(k.value) === key(value)).map(k => k.label))
+    // One letter or digit says too little to be the same thing.
+    return [...value].length > 1 && labels.size === 1 && rows.filter(r => key(r.value) === key(value)).length === 1 ? [...labels][0] : null
+  }
+  const items = rows.map((r): PressCardItem => {
+    const label = named(r.value)
+    return { label: label ?? r.name, value: r.value === '' ? BROWSER_WORK_CARD_WORDS.pressEmpty : r.value, byAi: label === null }
+  })
+  return [...target, ...items.filter(i => !i.byAi), ...items.filter(i => i.byAi)]
 }
 
 /**
@@ -1138,8 +1170,6 @@ export const BROWSER_WORK_WORDS = {
   /** The Skill (or its newest version) is not approved yet. */
   skillNotApproved: 'その Skill は、まだ管理者に承認されていないため使えません（直した版も、承認されるまで使えません）。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」の「Skill の承認」で承認してもらうよう伝えてください。',
   /** A draft run's start refused: the member's own draft changed, gone or past its days (the AI reads it again). */
-  /** A one-off plan would make a send the person decided to press themselves, kept in more than one of their drafts. */
-  draftPersonSends: 'この送信は、ユーザーが「最後は自分で押す」と決めた手順の下書きにあります（2つ以上）。サイトには何も書いていません。browser_skill_draft で下書きを読み、今回の仕事に合うものの id と version を draft に入れて、頼み直してください。',
   draftChanged: '手順の下書きが直されたか、なくなっていました。何もしていません。browser_skill_draft の show で今の下書きを読み、その version で頼み直してください。下書きがなければ、ユーザーにもう一度やって見せてもらってください。',
   /** A draft an admin declined: it runs no more until an admin approves it (owner decision 2026-12-23). */
   draftDeclined: 'この手順の下書きは、管理者が会社で使うのを見送ったので、動かせません。何もしていません。手順を直したら［会社で使えるようにする］でもう一度頼めます。急ぐときは、オーナーか管理者に相談するようユーザーに伝えてください。',
@@ -1288,6 +1318,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressNote: '押すと、このカードの中身のままサイトに送ります（中身が変わっていたら送りません）。送ったあとは、ACB からは取り消せません。',
   pressByAi: 'あなたが入れた値ではありません',
   pressTarget: '書く先',
+  /** On the plan's card, when a write of a one-off plan waits for the member's press as in a draft of theirs. */
+  pressKept: '「最後は自分で押す」と決めた手順と同じ所へ送る作業です。送る前に、送る中身を確かめるカードが出ます。',
   pressEmpty: '（空）',
   pressCancel: 'やめる',
   pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',
@@ -1311,8 +1343,6 @@ export const BROWSER_WORK_CARD_WORDS = {
   earlierDoubt: '前回の結果が分からない書き込みがあります。サイトの画面で確かめて、下で答えてください。答えるまで、この作業はサイトに書きません。',
   /** The app read the address again and found what the write sent: machine-checked, so the person is not asked. */
   readBackDone: '読み直したところ、送った値になっていました（機械で確かめた）。済んでいたとして記録しました。アプリはもう一度は送りません。',
-  /** On the plan card of a run the app took over to the member's own draft. */
-  draftTaken: '「最後は自分で押す」と決めた手順の下書きで進めます。送る前に、もう一度確かめるカードが出ます。',
   defaultCompared: '比べ元',
   previewTitle: 'ブラウザ操作：AI が書く作業の下見',
   previewStopped: '下見の途中で止まりました。サイトには何も書いていません。',

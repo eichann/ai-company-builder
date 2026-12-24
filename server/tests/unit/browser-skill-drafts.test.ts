@@ -450,25 +450,38 @@ describe('30 days after the last change (D5)', () => {
   })
 })
 
-describe('a one-off plan never makes a send its member decided to press themselves (personSendsIn, trial 12/24)', () => {
-  const plan = (writes: string, domain = DOMAIN) => {
-    const p = parseBrowserSkillDeclaration(`domain: ${domain}\nwrites:\n${writes}\n`)
+describe('which writes of a one-off plan may be a send its member decided to press themselves (personSendsIn, trial 12/24)', () => {
+  const plan = (paths: string[], domain = DOMAIN, method = 'POST') => {
+    const p = parseBrowserSkillDeclaration(`domain: ${domain}\nwrites:\n${paths.map(path => `  - { method: ${method}, path: "${path}", max: 1 }`).join('\n')}\n`)
     if (!p.ok) throw new Error(p.problem)
     return p.declaration
   }
-  const create = '  - { method: POST, path: /api/orders, max: 1 }'
-  it('names the author\'s own drafts whose press the plan would leave out, however the plan spells the address; none for another address, another domain, another person, or a draft without that press', () => {
+  /** alice's draft whose declaration's writes are `writes`, as she saved it (put into the row: its own rules are tested above). */
+  const keep = (writes: string) => {
     const d = draftOf()
-    expect(drafts.personSendsIn(alice, plan(create))).toEqual([])
-    const asked = value(drafts.save(alice, d.id, { expectedVersion: d.version, declaration: d.declaration.replace('body: ["name"] }', 'body: ["name"], bind: { name: 注文名 }, confirm: person }') }))
-    const named = [{ id: d.id, version: asked.version }]
-    expect(drafts.personSendsIn(alice, plan(create))).toEqual(named)
-    expect(drafts.personSendsIn(alice, plan(`  - { method: POST, path: /api/other, max: 1 }\n  - { method: POST, path: '/api/{x}', max: 1 }`))).toEqual(named)
-    expect(drafts.personSendsIn(alice, plan('  - { method: POST, path: /api/other, max: 1 }'))).toEqual([])
-    expect(drafts.personSendsIn(alice, plan(create, OTHER_DOMAIN))).toEqual([])
-    expect(drafts.personSendsIn(bob, plan(create))).toEqual([])
+    const declaration = `domain: ${DOMAIN}\nwrites:\n${writes}\n`
+    if (!parseBrowserSkillDeclaration(declaration).ok) throw new Error('declaration')
+    conn.prepare('UPDATE browser_skill_drafts SET declaration = ? WHERE id = ?').run(declaration, d.id)
+  }
+  const PRESSED = 'body: [name], bind: { name: 注文名 }, confirm: person }'
+
+  it('the write at the draft\'s pressed address, by the address alone, and no other write; none for a draft without that press, another domain, another person or one who left', () => {
+    keep('  - { method: POST, path: /api/orders, max: 1, body: [name] }')
+    expect(drafts.personSendsIn(alice, plan(['/api/orders']))).toEqual([false])
+    keep(`  - { method: POST, path: /api/orders, max: 1, ${PRESSED}\n  - { method: POST, path: /api/notes, max: 1 }`)
+    expect(drafts.personSendsIn(alice, plan(['/api/orders', '/api/notes', '/api/other']))).toEqual([true, false, false])
+    expect(drafts.personSendsIn(alice, plan(['/api/{x}', '/API/Orders']))).toEqual([true, true])
+    expect(drafts.personSendsIn(alice, plan(['/api/orders'], DOMAIN, 'PUT'))).toEqual([false])
+    expect(drafts.personSendsIn(alice, plan(['/api/orders'], OTHER_DOMAIN))).toEqual([false])
+    expect(drafts.personSendsIn(bob, plan(['/api/orders']))).toEqual([false])
     leave(CO, alice.userId)
-    expect(drafts.personSendsIn(alice, plan(create))).toEqual([])
+    expect(drafts.personSendsIn(alice, plan(['/api/orders']))).toEqual([false])
+  })
+
+  it('a draft that submits what it made itself ({made:w1}): a plan naming only the submit, as a number, as anything or as one id, is asked (independent review)', () => {
+    keep(`  - { id: w1, method: POST, path: /docs, max: 1, body: [name] }\n  - { method: POST, path: "/docs/{made:w1}/submit", max: 1, ${PRESSED}`)
+    for (const path of ['/docs/{n}/submit', '/docs/{x}/submit', '/docs/123/submit']) expect(drafts.personSendsIn(alice, plan([path])), path).toEqual([true])
+    expect(drafts.personSendsIn(alice, plan(['/docs/123/withdraw', '/docs']))).toEqual([false, false])
   })
 })
 

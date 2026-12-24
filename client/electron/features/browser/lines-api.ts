@@ -31,14 +31,11 @@ import { BROWSER_TRIAL_STOPS, type BrowserTrialStop } from '../../../../shared/c
 export type BrowserLinesAnswer =
   | { kind: 'ok'; value: unknown }
   /** `freeAt`: on a busy refusal, the latest the holder can keep the domain (the server's ISO time; absent from an older server). */
-  /** `draft`: on `BROWSER_SKILL_DRAFT_PERSON_SENDS`, the member's own draft whose run asks for the press (absent: several). */
-  | { kind: 'refused'; code: string | null; freeAt?: string; draft?: { id: string; version: string } }
+  | { kind: 'refused'; code: string | null; freeAt?: string }
   | { kind: 'no-answer' }
 
 const CODE_RE = /^[A-Z][A-Z0-9_]{0,63}$/
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
-const DRAFT_ID_RE = /^bd_[0-9a-f]{32}$/
-const DRAFT_VERSION_RE = /^sha256:[0-9a-f]{64}$/
 const EXEC_ID_RE = /^bw_[0-9a-f]{32}$/
 const SECRET_RE = /^[A-Za-z0-9_-]{32,200}$/
 const HASH_RE = /^sha256:[0-9a-f]{64}$/
@@ -98,7 +95,7 @@ const refusedLocally: BrowserLinesAnswer = { kind: 'refused', code: null }
  * in the approve body, from main's memory (never an AI tool's answer).
  */
 export interface BrowserFramesApi {
-  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1; trial?: 1 } | { draft: { id: string; version: string }; conversationId?: string; press?: 1 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string }): Promise<BrowserLinesAnswer>
+  frameStart(companyId: string, body: { skill: string; conversationId?: string; press?: 1; trial?: 1 } | { draft: { id: string; version: string }; conversationId?: string; press?: 1 } | { plan: { domain: string; writes: unknown[] }; conversationId?: string; press?: 1 }): Promise<BrowserLinesAnswer>
   frameApprove(companyId: string, runId: string, body: { planHash: string; approvalToken: string }): Promise<BrowserLinesAnswer>
   framePermit(companyId: string, runId: string, body: { frame: number; request: { method: string; path: string; fields: Record<string, string> }; check?: BrowserPermitCheck; press?: { seq: number; fingerprint: string }
     /** A write carrying files: the sha256 of each, by field (the server checks the frame declares each field). */
@@ -166,10 +163,7 @@ export function createBrowserLinesHttp(deps: BrowserLinesHttpDeps): BrowserLines
         const code = typeof json?.code === 'string' && CODE_RE.test(json.code) ? json.code : null
         // Only a time in the server's own shape (never any other text of the answer).
         const freeAt = typeof json?.freeAt === 'string' && ISO_RE.test(json.freeAt) ? json.freeAt : undefined
-        const draft = json?.draft as { id?: unknown; version?: unknown } | null | undefined
-        const named = typeof draft?.id === 'string' && DRAFT_ID_RE.test(draft.id) && typeof draft.version === 'string' && DRAFT_VERSION_RE.test(draft.version)
-          ? { id: draft.id, version: draft.version } : undefined
-        return { kind: 'refused', code, ...(freeAt ? { freeAt } : {}), ...(named ? { draft: named } : {}) }
+        return { kind: 'refused', code, ...(freeAt ? { freeAt } : {}) }
       }
       return { kind: 'no-answer' }
     } catch {
