@@ -469,10 +469,10 @@ test('a refused write\'s line: the address in the kept form (digits {n}, other w
   assert.equal(workRefusedWriteLine('POST', 'https://other.example.test/api/tags?return=1', HOST), 'POST （枠の外）')
 })
 
-test('why a run stopped: a write refused as outside the frames is said first, over the operator\'s later stop (incident 2026-11-27)', () => {
+test('why a run stopped after a write was refused as outside the frames: the refusal, when the operator could not go on (incident 2026-11-27); its own question or what it did not find stands, the refusal told beside it', () => {
   assert.equal(W.stoppedBy.refused, '止まりました：書き込みが承認した範囲に合わなかったため、送らずに止めました。')
   for (const why of ['blocked', 'need-person', 'not-found'] as const) {
-    assert.deepEqual(workEndAfterRefusals({ kind: 'stopped', why }, ['refused']), { kind: 'stopped', why: 'refused' })
+    assert.deepEqual(workEndAfterRefusals({ kind: 'stopped', why }, ['refused']), why === 'blocked' ? { kind: 'stopped', why: 'refused' } : { kind: 'stopped', why, refusedWrite: true })
     assert.deepEqual(workEndAfterRefusals({ kind: 'stopped', why }, ['done', 'site-refused']), { kind: 'stopped', why })
   }
   // The app's own stops, done and unknown are kept as they are.
@@ -1672,6 +1672,23 @@ test('a draft run that stops where the draft can be mended offers 「AI に手�
   assert.equal(viewNow(skill)?.fixDraft, undefined)
   // Off its shape, the reader leaves it off (the card then offers no press).
   for (const v of [{ wrote: false }, 'true', 1, null]) assert.equal(readFixDraft(v), null)
+})
+
+test('the operator\'s question after the app refused a write of the page (one that saves by itself): the card says both and asks it, with no ［そのまま進める］; the AI hears both and never the question; a draft\'s card still offers its mending', async () => {
+  const QUESTION = 'どちらの部署で出しますか'
+  const AUTOSAVE = '{"do":"click","ref":2}'
+  const t = workWorld({ answers: [SKILL_PLAN, AUTOSAVE, JSON.stringify({ do: 'stop', why: 'need-person', unread: [], question: QUESTION })], frameStart: () => draftStarted(), draftSteps: () => DRAFT_STEPS })
+  const words = t.tool.execute({ site: HOST, task: 'いつものクーポン', draft: DRAFT })
+  for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  const said = await words
+  const view = viewOf(t.wiring)
+  assert.deepEqual(view?.next, { kind: 'question', question: QUESTION })
+  assert.equal(view?.fixDraft, true)
+  for (const told of [said, view?.result?.headline ?? '']) assert.ok(told.startsWith(`${W.stoppedBy['need-person']}${W.alsoRefused}`), told)
+  assert.equal(said.includes(QUESTION), false)
+  assert.equal(view?.result?.notDone.length, 1)
+  assert.deepEqual(t.w.site.requests, [])
 })
 
 test('a draft run\'s card says which writes may delete or change what exists (the draft\'s own marks), and only those', async () => {
