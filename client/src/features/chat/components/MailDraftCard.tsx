@@ -665,7 +665,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
         </>}
       </div>
       {/* Below the buttons: one that appeared above would push the send button under the pointer. */}
-      {moved && <div role="status" className={`mt-2 flex flex-wrap items-center gap-2 rounded-control border px-2 py-1.5 text-xs ${NOTICE_CLASS.warn}`}>
+      {moved && <div role="status" className={`mt-2 flex flex-wrap items-center gap-2 rounded-control border px-2 py-1.5 text-small ${NOTICE_CLASS.warn}`}>
         {MAIL_WORDS.movedKept(moved.lastChangedBy === 'ai')}
         <button type="button" className={BUTTON} disabled={busy} onClick={() => show(moved)}>{MAIL_WORDS.seeMoved}</button>
       </div>}
