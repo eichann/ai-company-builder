@@ -63,12 +63,12 @@ test('an answer lost on the way: not known, read again; what the server holds is
   expectNoPageErrors(state)
 })
 
-test('someone else\'s OK: the change says it waits, the mail says it went', async ({ page }) => {
+test('someone else\'s OK: the change says it waits, and the mail that rests on it says it goes after the OK, pressed again', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { case: 'waiting' })
   const c = card(page)
   await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
   await expect(c.locator('[data-slot="amount"]')).toContainText('ほかの人の OK を待っています')
-  await expect(c.locator('[data-slot="thanks"]')).toContainText('送りました')
+  await expect(c.locator('[data-slot="thanks"]')).toContainText('ほかの人の OK が出てから送ります。OK が出たら、もう一度［確かめて送る］を押してください')
   expectNoPageErrors(state)
 })
 

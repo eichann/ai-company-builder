@@ -603,9 +603,9 @@ export type PluginStep = PluginStepCommon & (
 )
 
 /**
- * One slot of a step's `sends:`. `restsOn`: the earlier slots it waits for — absent, every earlier one, except that a
- * mail does not wait for an OK someone else still has to give (owner decision 12/23); written, exactly those (a mail
- * too). `optional`: the run may leave it empty.
+ * One slot of a step's `sends:`. `restsOn`: the earlier slots it waits for — absent, every earlier one (a mail too: it
+ * waits for an OK someone else still has to give); written, exactly those; `[]`, none (it goes whatever came before).
+ * `optional`: the run may leave it empty.
  */
 export type PluginStepSend = { slot: string; restsOn?: string[]; optional: boolean } & (
   | { kind: 'mail' }
