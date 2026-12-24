@@ -88,6 +88,9 @@ test('議事録の宿題の案 row asks its meeting\'s question itself: who will
   await expect(row).toContainText('議事録の宿題の案があります')
   expect(await page.evaluate(() => (window as unknown as { __acbLayout: { calls: Array<{ name: string; args: unknown[] }> } }).__acbLayout.calls
     .filter(c => c.name === 'linkMinutesBundle').map(c => c.args.slice(1)))).toEqual([['meeting-0000q1', 'deal-bsha0001', { onlyWhileUnlinked: true }]])
+  // The 案件 taken off again: the server asks again, and so does the row.
+  await page.evaluate(() => (window as unknown as { __acbLayout: { askMeetingAgain: () => void } }).__acbLayout.askMeetingAgain())
+  await expect(question.getByRole('button', { name: 'はい', exact: true })).toBeVisible()
   expectNoPageErrors(state)
 })
 

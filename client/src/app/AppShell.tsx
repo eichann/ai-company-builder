@@ -536,11 +536,12 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   const meetingQuestion = (meetingId: string) => currentCompany
     ? <MeetingQuestion key={meetingId} companyId={currentCompany.id} meetingId={meetingId} word={bundleWord} onAnswered={title => meetings.questionAnswered(meetingId, title)} />
     : null
-  // The same on a 決めること row: once answered on this screen, what it was answered with.
+  // The same on a 決めること row. The server says it no longer asks: what it was answered with on this screen, while the row
+  // is there; asked again (the link taken off), it is the question again.
   const decideMeetingQuestion = (meetingId: string, open: boolean) => {
+    if (open) return meetingQuestion(meetingId)
     const answered = meetings.answeredWith(meetingId)
-    if (answered !== undefined) return <MeetingAnswered title={answered} word={bundleWord} />
-    return open ? meetingQuestion(meetingId) : null
+    return answered === undefined ? null : <MeetingAnswered title={answered} word={bundleWord} />
   }
   // What the chat's runner starts by itself: every waiting kind that has a step (ai-turn-steps/registry.ts).
   const aiTurns = useMemo(

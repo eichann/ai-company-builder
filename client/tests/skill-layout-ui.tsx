@@ -706,7 +706,7 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
   } satisfies Partial<ElectronAPI>)
 }
 // ?decide=…: what main holds of 「決めること」 (notifications.md "The new 受け箱"), through the app's own reading of an answer.
-const decideHooks: { goOffline?: () => void; holdReads?: (on: boolean) => void } = {}
+const decideHooks: { askAgain?: () => void; goOffline?: () => void; holdReads?: (on: boolean) => void } = {}
 if (params.get('decide')) {
   const mode = params.get('decide')
   const changed = emitter<{ companyId: string }>()
@@ -715,6 +715,7 @@ if (params.get('decide')) {
   const ASKING = 'meeting-0000q1'
   let asking = mode === 'question'
   const answeredNow = (name: string, args: unknown[]) => { record(name, args); asking = false; state = read(false); changed.emit({ companyId: COMPANY }) }
+  decideHooks.askAgain = () => { asking = true; state = read(false); changed.emit({ companyId: COMPANY }) }
   const items = () => mode === 'empty' ? [] : [
     ...(mode === 'question' ? [{ key: 'record:task-review01', kind: 'minutes_proposals', recordId: 'task-review01', recordType: 'task', title: 'B社 商談', at, due: null, ...(asking ? { askMeetingId: ASKING } : {}) }] : []),
     { key: 'record:approval-0000aa', kind: 'approval', recordId: 'approval-0000aa', recordType: 'approval', title: '金額の変更', at, due: null },
@@ -1430,6 +1431,8 @@ Object.assign((window as unknown as { __acbLayout: object }).__acbLayout, {
   revealFolder: (path: string) => runCommand('folder.reveal', { path }),
   /** ?decide=…: main's next read of 決めること got no answer (off line). */
   goOffline: () => decideHooks.goOffline?.(),
+  /** ?decide=question: the 案件 was taken off the meeting again. */
+  askMeetingAgain: () => decideHooks.askAgain?.(),
   /** ?decide=…: main's answers to 「決めること」 wait until released (false). */
   holdDecideReads: (on: boolean) => decideHooks.holdReads?.(on),
   /** ?inbox=1: another notice about 見積書の確認 comes (its row may be on screen). */
