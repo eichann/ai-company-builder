@@ -98,8 +98,11 @@ test('a first row: what goes where, which column it came from, and its own press
   await expect(page.getByText('「メモ」の列は、サイトに入れません')).toBeVisible()
   await expect(page.locator('[data-respelled]')).toHaveText('年間見込み（1,200 → 1200）を、サイトの書き方にそろえました。値は同じです。')
   await page.getByRole('button', { name: 'この1件を入れる' }).click()
+  await expect(page.locator('[data-beside]')).toHaveText('どの行にも、次も入ります：status「open」・title（「会社名」と同じ値）')
   await expect(page.getByRole('button', { name: '45件を入れる' })).toBeVisible()
   await page.locator('[data-odd-row="16"]').getByRole('button', { name: 'この行も入れる' }).click()
+  // The press counts only once its button was in sight.
+  await page.getByRole('button', { name: '46件を入れる' }).scrollIntoViewIfNeeded()
   await page.getByRole('button', { name: '46件を入れる' }).click()
   await expect(page.locator('[data-list-phase="running"]')).toBeVisible()
   const edits = { cells: {}, go: { 16: true } }

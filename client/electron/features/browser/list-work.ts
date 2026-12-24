@@ -18,7 +18,7 @@ import type { BrowserFrameRunStart, BrowserFrameWriteView } from '../../../../sh
 import type { BrowserRequestView } from '../../../../shared/types/browser-requests'
 import { LIST_WORDS as W, listEdited, listTableProblem, type ListEdits, type ListRowNow, type ListStop, type ListTable } from '../../../shared/browser-list'
 import { again, answered, goOn, itemOf, nextRow, pressRest, putBack, rowEnded, sending, startList, stopped, type ListRun } from '../../../shared/browser-list-run'
-import { listDiffers, listExpected, listPart, listSame, listSent, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
+import { listBeside, listDiffers, listExpected, listPart, listSame, listSent, type ListSeen, type ListSent } from '../../../shared/browser-list-places'
 import { listRespelled } from '../../../shared/browser-list-spelling'
 import { BROWSER_LIST_TOOL_WORDS as T, LIST_VERB, type BrowserListAction, type BrowserListResult, type BrowserListView, type ListColumn } from '../../../shared/browser-list-card'
 import { BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS, WORK_WRITE_WHY_WORDS, pressValueShowable, type WorkEnd, type WorkStopReason } from '../../../shared/browser-frame-writes'
@@ -376,6 +376,16 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     return null
   }
 
+  /** What the one press sends beside the table's own cells, for the card. */
+  function besideOf(l: Live): NonNullable<BrowserListView['beside']> {
+    const { run, task } = l.kept
+    const row = run.phase === 'first' ? -1 : run.table.rows.findIndex((_, i) => run.states[i]?.state !== 'done')
+    const seen = Object.values(l.kept.seen)
+    const e = row < 0 || seen.length === 0 ? null : listExpected(seen, rowOf(l, row))
+    if (!e || 'open' in e) return []
+    return listBeside(seen, e.sent).map(({ name, from }) => ('label' in from ? { name, column: task.columns.find(c => c.label === from.label)?.column ?? from.label } : { name, value: from.value }))
+  }
+
   /** Row after row until it is through, stands still, or waits for the member. */
   function drive(l: Live): void {
     if (l.driving) return
@@ -474,7 +484,9 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
     const row = run.phase === 'first' ? Object.keys(run.states).map(Number).find(r => run.states[r].state === 'sending') : undefined
     const places = l.ask && l.ask.row === row
       ? Object.values(l.ask.sent).map(p => ({ column: task.columns.find(c => c.label === p.label)?.column ?? null, name: p.name, value: p.values.join('、') })) : null
+    const beside = besideOf(l)
     return {
+      ...(beside.length > 0 ? { beside } : {}),
       title: task.task, siteLabel: task.site, verb: LIST_VERB, table: run.table, edits: run.edits, states: run.states, phase: run.phase, busy: l.acting, leftOut: [...task.leftOut],
       ...(run.stop ? { stop: run.stop } : {}), ...(l.message ? { message: l.message } : {}), ...(l.leaving ? { leaving: true as const } : {}),
       ...(l.kept.respelled ? { respelled: Object.entries(l.kept.respelled).map(([c, r]) => ({ column: run.table.columns[Number(c)], ...r })) } : {}),

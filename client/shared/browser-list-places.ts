@@ -78,3 +78,15 @@ export function listExpected(seen: readonly ListSeen[], row: Readonly<Record<str
   }
   return { sent }
 }
+
+/** What every row carries beside the cells the table shows under the Skill's headings: so that the one press hides nothing. */
+export interface ListBeside { name: string; from: { label: string } | { value: string } }
+
+/** From one row of the rest and what its write must hold (`listExpected`): a place no heading names, with the column it repeats or its one value. */
+export function listBeside(seen: readonly ListSeen[], expected: ListSent): ListBeside[] {
+  return Object.entries(expected).filter(([, p]) => p.label === null).map(([key, p]) => {
+    const always = seen.every(s => listSame(own(s.sent, key)?.values ?? [], p.values))
+    const label = always ? undefined : Object.keys(seen[0].row).find(l => seen.every(s => listSame(own(s.sent, key)?.values ?? [], [s.row[l]])))
+    return { name: p.name, from: label === undefined ? { value: p.values.join('、') } : { label } }
+  })
+}
