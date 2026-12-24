@@ -1,0 +1,28 @@
+# Try-out branch only, never for main: a visible window put in the Dock, on GitHub's own Macs (never the self-hosted one).
+name: Try a window in the Dock
+on:
+  push:
+    branches: [try/browser-window-dock]
+permissions:
+  contents: read
+jobs:
+  dock:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-26]
+        code: [before, B, A]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Fetch the Electron binary
+        working-directory: client
+        run: npx --no install-electron
+      - name: Windows in plain sight, then put away
+        env:
+          CODE: ${{ matrix.code }}
+        run: bash client/try/run.sh
