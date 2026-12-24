@@ -48,6 +48,8 @@ export interface OutboundMailWiringDeps {
   documents: OutboundMailDeps['documents']
   /** The one rule of concerned records (approval-access.ts): who reads an earlier send (outbound-mail.md "Who reads a sent mail"). */
   concerned: OutboundMailDeps['concerned']
+  /** Whether a run's step sends one mail (its `sends:` as the plugin is installed now). */
+  oneMailOfRun: OutboundMailDeps['oneMailOfRun']
   /** Whether a job of the member waits for them to finish their meeting's review themselves (the jobs' own answer). */
   reviewDoneAwaited: OutboundMailDeps['reviewDoneAwaited']
 }
@@ -106,6 +108,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     inboxOn: deps.inboxOn,
     scheduleOnCalendar: deps.scheduleOnCalendar,
     documents: deps.documents,
+    oneMailOfRun: deps.oneMailOfRun,
   })
 
   return { outboundMail }

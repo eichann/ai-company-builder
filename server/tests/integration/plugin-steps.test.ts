@@ -625,6 +625,116 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     expect(stateOf(deal).state).toBe('talking')
   })
 
+  /** Linked while the move after it fails on the way (its way there is gone for that moment): the link stands. */
+  async function linkOnly(m: string, deal: string) {
+    const swap = (from: string, to: string) => db.prepare("UPDATE record_types SET definition = replace(definition, ?, ?) WHERE company_id = ? AND name = 'deal'").run(from, to, CO)
+    swap('"after_meeting"', '"after_meeting_"')
+    try { expect(await services.minutes.linkBundle(member, { kind: 'human', source: null }, m, { bundleId: deal })).toMatchObject({ ok: true }) } finally { swap('"after_meeting_"', '"after_meeting"') }
+  }
+
+  it('linked but the move failed: told to whom the deal is, and ［もう一度］ makes it once, however often and from wherever it is pressed', async () => {
+    const deal = recordOf('1000000002')
+    setState(deal, 'talking')
+    const m = meeting(null, 'read')
+    const after = async (who: Json, id = m) => (await services.pluginSteps.afterMeeting(who, id)).value.notStarted as boolean
+    expect(await after(member)).toBe(false)
+    await linkOnly(m, deal)
+    expect(stateOf(deal).state).toBe('talking')
+    expect(await after(member)).toBe(true)
+    // Not whose the deal is, and not another company's.
+    expect(await after(owner)).toBe(false)
+    expect(await after(outsider)).toBe(false)
+    const version = stateOf(deal).version
+    const pressed = await Promise.all([1, 2].map(() => services.pluginSteps.startAfterMeetingAgain(member, m)))
+    // Said to have moved it by the one press that did.
+    expect(pressed.map(p => p.value).sort((a, b) => Number(b.started) - Number(a.started))).toEqual([{ notStarted: false, started: true }, { notStarted: false, started: false }])
+    expect(stateOf(deal)).toEqual({ state: 'after_meeting', version: version + 1 })
+    expect((services.pluginSteps.turns(member).value.turns as Json[]).find(t => t.recordId === deal && t.step === 'reflect_meeting')).toMatchObject({ pressed: true })
+    // Done and gone on: the deal is back where it may move again, and this meeting never asks a second time.
+    await services.recordEngine.act(member, aiOf(member), deal, 'reflected', { expectedVersion: stateOf(deal).version })
+    setState(deal, 'talking')
+    expect(await after(member)).toBe(false)
+    expect(await services.pluginSteps.startAfterMeetingAgain(member, m)).toEqual({ ok: true, value: { notStarted: false, started: false } })
+    expect(stateOf(deal).state).toBe('talking')
+  })
+
+  it('［もう一度］ only moves the まとまり: a step the company starts by itself, asked for already, is not asked a second time', async () => {
+    const deal = recordOf('1000000002')
+    setState(deal, 'talking')
+    services.pluginSteps.setStepSettings(owner, 'sample-sales', 'propose', { autoStart: true })
+    const asked = () => db.prepare("SELECT requested_at, meeting_id, done_at FROM plugin_step_requests WHERE company_id = ? AND record_id = ? AND step = 'propose'").get(CO, deal) as Json | undefined
+    try {
+      db.prepare('DELETE FROM plugin_step_requests WHERE company_id = ? AND record_id = ?').run(CO, deal)
+      const m = meeting(null, 'read')
+      await linkOnly(m, deal)
+      db.prepare('UPDATE plugin_step_requests SET done_at = ? WHERE company_id = ? AND record_id = ?').run(ts(), CO, deal)
+      const done = asked()
+      expect(done).toMatchObject({ meeting_id: m, done_at: expect.any(String) })
+      expect(await services.pluginSteps.startAfterMeetingAgain(member, m)).toEqual({ ok: true, value: { notStarted: false, started: true } })
+      expect(stateOf(deal).state).toBe('after_meeting')
+      expect(asked()).toEqual(done)
+      // Never asked (it failed before that): asked now.
+      setState(deal, 'talking')
+      const lost = meeting(null, 'read')
+      await linkOnly(lost, deal)
+      db.prepare("DELETE FROM record_ledger WHERE company_id = ? AND record_id = ? AND action = 'meeting_held'").run(CO, deal)
+      db.prepare('DELETE FROM plugin_step_requests WHERE company_id = ? AND record_id = ?').run(CO, deal)
+      expect(await services.pluginSteps.startAfterMeetingAgain(member, lost)).toEqual({ ok: true, value: { notStarted: false, started: true } })
+      expect(asked()).toMatchObject({ meeting_id: lost, done_at: null })
+    } finally {
+      services.pluginSteps.setStepSettings(owner, 'sample-sales', 'propose', { autoStart: false })
+      db.prepare('DELETE FROM plugin_step_requests WHERE company_id = ? AND record_id = ?').run(CO, deal)
+      setState(deal, 'talking')
+    }
+  })
+
+  it('written on since the meeting (a person, their AI, the outside system), or before the plugin was turned on: not offered', async () => {
+    const deal = recordOf('1000000002')
+    const after = async (m: string) => (await services.pluginSteps.afterMeeting(member, m)).value.notStarted as boolean
+    setState(deal, 'talking')
+    const m = meeting(null, 'read')
+    await linkOnly(m, deal)
+    expect(await after(m)).toBe(true)
+    const v = stateOf(deal).version + 1
+    const write = (kind: string, runId: string | null) => companyData.forCompany(CO).records.appendLedger({
+      recordId: deal, version: v, action: 'edit', fromState: 'talking', toState: 'talking', actorId: member.userId, actorKind: kind as 'human' | 'ai' | 'external', actorSource: null, at: ts(), note: '',
+      changes: [], attachments: [], decision: null, isDecision: false, typeVersion: null, reversesVersion: null, proposedBy: null, conversationId: null, runId,
+    })
+    const unwrite = () => db.prepare('DELETE FROM record_ledger WHERE company_id = ? AND record_id = ? AND version = ?').run(CO, deal, v)
+    for (const [kind, runId, offered] of [['human', null, false], ['external', null, false], ['ai', null, false], ['ai', 'run-x', true]] as const) {
+      write(kind, runId)
+      try {
+        expect(await after(m), `${kind} ${runId}`).toBe(offered)
+        if (!offered) {
+          expect(await services.pluginSteps.startAfterMeetingAgain(member, m)).toEqual({ ok: true, value: { notStarted: false, started: false } })
+          expect(stateOf(deal).state).toBe('talking')
+        }
+      } finally { unwrite() }
+    }
+    const on = db.prepare("SELECT rowid, at FROM plugin_history WHERE company_id = ? AND plugin_id = 'sample-sales' AND action = 'enable'").all(CO) as Json[]
+    expect(on.length).toBeGreaterThan(0)
+    db.prepare("UPDATE plugin_history SET at = '2999-01-01T00:00:00.000Z' WHERE company_id = ? AND plugin_id = 'sample-sales' AND action = 'enable'").run(CO)
+    try { expect(await after(m)).toBe(false) } finally { for (const h of on) db.prepare('UPDATE plugin_history SET at = ? WHERE rowid = ?').run(h.at, h.rowid) }
+    expect(await after(m)).toBe(true)
+  })
+
+  it('a meeting moved to another まとまり, or linked long ago, is not said to have failed', async () => {
+    const deal = recordOf('1000000002')
+    const other = recordOf('1000000001')
+    setState(deal, 'talking')
+    const moved = meeting(null, 'read')
+    expect(await services.minutes.linkBundle(member, { kind: 'human', source: null }, moved, { bundleId: other })).toMatchObject({ ok: true })
+    expect(await services.minutes.linkBundle(member, { kind: 'human', source: null }, moved, { bundleId: deal })).toMatchObject({ ok: true })
+    expect(await services.pluginSteps.afterMeeting(member, moved)).toEqual({ ok: true, value: { notStarted: false } })
+    const old = meeting(null, 'read')
+    await linkOnly(old, deal)
+    expect(await services.pluginSteps.afterMeeting(member, old)).toEqual({ ok: true, value: { notStarted: true } })
+    const at = db.prepare('UPDATE record_ledger SET at = ? WHERE company_id = ? AND record_id = ?')
+    at.run('2025-12-01T00:00:00.000Z', CO, deal)
+    at.run('2026-01-01T00:00:00.000Z', CO, old)
+    expect(await services.pluginSteps.afterMeeting(member, old)).toEqual({ ok: true, value: { notStarted: false } })
+  })
+
   it('no まとまり, already the AI\'s turn, no permission, or two ways there → nothing (the meeting is still read)', async () => {
     const deal = recordOf('1000000002')
     expect(stateOf(deal).state).toBe('talking')

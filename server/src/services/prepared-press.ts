@@ -109,6 +109,11 @@ const NOT_READY = {
 const CHAT_START_ALONE = { error: 'Slack の最初の1通は、下のカードで相手を確かめてから送ってください。何も送っていません', code: 'CHAT_START_ALONE' } as const
 /** How many of a record's newest runs `ofRecord` looks through for the member's own set. */
 const NEWEST_RUNS = 200
+/**
+ * How long after its run began a set still being prepared keeps its requests out of 決めること (`preparing`): a run at work
+ * longer than this shows them as rows of their own, so none waits unseen behind a slow run.
+ */
+export const PREPARING_HIDDEN_MS = 15 * 60_000
 /** An approval request's record id (records.md: the type before the dash). */
 const APPROVAL_ID_PREFIX = 'approval-'
 /** The 案 a set offers come from a meeting of the run's record: the meeting's link to its まとまり. */
@@ -462,6 +467,34 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         const views = slotViews(member, set.value.filled)
         const itemIds = set.value.filled.flatMap((f, i) => (views[i]?.state === 'ready' && idOf(f) ? [idOf(f)!] : []))
         if (itemIds.length > 0) out.push({ runId, recordId, itemIds, at: r.byId(runId)?.updatedAt ?? run.updatedAt })
+      }
+      return out
+    },
+
+    /**
+     * The requests of 決めること that will be part of a set in a moment (one job, one row): pressed now, each would be decided
+     * apart from the rest of its set. Only what the member's own run made itself (a request it was only given back — asked by
+     * the person, or by another run — is not its own) for a slot its step declares, and only while that run is really at
+     * work: its claim held (`AI_RUN_CLAIM_TTL_MS` after an app closed or slept it no longer is) and begun less than
+     * `PREPARING_HIDDEN_MS` ago. A run that ended, failed, waits or is taken over by nobody hides nothing.
+     */
+    async preparing(member: Member): Promise<Set<string>> {
+      const handle = deps.companyData.forCompany(member.companyId)
+      const out = new Set<string>()
+      const at = now().getTime()
+      for (const run of handle.aiRuns.openOf(member.userId)) {
+        if (run.subject.kind !== 'record' || run.claimExpiresAt === null) continue
+        if (Date.parse(run.claimExpiresAt) <= at || at - Date.parse(run.createdAt) >= PREPARING_HIDDEN_MS) continue
+        const sep = run.step.indexOf(PLUGIN_RUN_STEP_SEPARATOR)
+        if (sep <= 0) continue
+        const pluginId = run.step.slice(0, sep)
+        const slots = (await deps.plugin(member.companyId, pluginId))?.sends(run.step.slice(sep + PLUGIN_RUN_STEP_SEPARATOR.length))
+        if (!slots) continue
+        for (const { kind, id } of setOfOperations(handle.aiRuns.operations(run.id)).items) {
+          if (kind !== 'approval' || handle.records.ledger(id)[0]?.runId !== run.id) continue
+          const v = approvals.glance(member, id)
+          if (v && v.pluginId === pluginId && slots.some(s => s.kind === 'operation' && s.operation === v.operation)) out.add(id)
+        }
       }
       return out
     },

@@ -176,7 +176,8 @@ export function createPluginAiTools(deps: Pick<PluginServiceDeps, 'companyData' 
         const used = run !== null || (deps.usesPlugin?.(member, install.pluginId) ?? true)
         // Nobody there (as the write will judge it, `writeWhen`): what is automatic for a person is said as asked for
         // (prepared) unless the company chose otherwise. A person's consultation of a step is not; a run's turn is.
-        const when = { unattended: nobodyThere }
+        // A field the AI never writes by itself (`ai_prior`) is said as asked for in both.
+        const when = { ai: true, unattended: nobodyThere }
         const operations: PluginAiOperation[] = []
         for (const [name, op] of Object.entries(manifest.operations)) {
           if (!op.who.includes('ai')) continue

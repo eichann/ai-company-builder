@@ -126,6 +126,8 @@ export interface PluginFieldPolicyView {
   object: string
   field: string
   policy: FieldPolicy
+  /** `policy` is `auto` for a person's write; an AI's asks its person first (`ai_prior`, whatever the mapping says). */
+  aiAsks?: true
 }
 
 export interface PluginDetail {
@@ -372,6 +374,12 @@ export interface DistributedPlugin {
   fingerprint: string
   use: 'current' | 'pinned'
 }
+
+/**
+ * `GET …/me/plugin-steps/meetings/:recordId` (and its `/start`): a read meeting's まとまり should have moved to its step and did
+ * not. `started` (`/start` only): this press moved it — never said of what another press or PC began.
+ */
+export interface PluginStepAfterMeeting { notStarted: boolean; started?: boolean }
 
 /**
  * A business plugin's step as it applies to a record (plan C5,

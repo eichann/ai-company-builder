@@ -125,7 +125,7 @@ function Preview() {
     companyId: 'co-preview', notices, meetings, features, newsSince: '2026-01-01T00:00:00.000Z',
     onOpenRecord: id => setOpened(`record ${id}`), onOpenTasks: () => setOpened('task list'), onOpenJobs: () => setOpened('jobs'),
     renderApprovalCard: id => <p>承認のカード {id}</p>, renderJobAccept: () => <p>自動の仕事の引き受け</p>, renderMailDraft: id => <p>メールのカード {id}</p>,
-    destinations: { chosen: () => place, listShown: true, select: setPlace,
+    destinations: { chosen: () => place, listShown: true, select: setPlace, open: setPlace,
       cardTab: { open: cardOpen, shown: cardOpen, show: () => setCardOpen(true), close: () => setCardOpen(false) } },
   })
   return (

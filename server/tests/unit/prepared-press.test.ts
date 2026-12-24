@@ -10,7 +10,7 @@ import { readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
 import { pressOutcome, PRESSED_REASON, slotGate } from '../../../shared/core/prepared-press'
-import type { PluginStepSend } from '../../../shared/core/plugin-declaration'
+import { sendsOneMail, type PluginStepSend } from '../../../shared/core/plugin-declaration'
 import { validatePluginPackage } from '../../../shared/core/plugins'
 import { createPreparedPress, PREPARED_UNREADABLE, PRESS_IN_PROGRESS, PRESS_LEASE_MS, type PressApprovals, type PressMail, type PressRecords } from '../../src/services/prepared-press'
 import type { AiRunOperationRow, AiRunPress } from '../../src/ports/ai-runs'
@@ -72,6 +72,13 @@ describe('a step\'s sends: (the order is the declaration\'s)', () => {
       `    tools: ${tools}\n    connector_roles: [meeting.read, mail.send]\n    sends:\n${sends}`),
   })
   const errorsOf = (r: ReturnType<typeof withSends>) => (r.ok ? '' : r.errors.join('\n'))
+
+  it('a step sends one mail only when its sends: name exactly one (then its run\'s drafts are that one mail)', () => {
+    expect(sendsOneMail([AMOUNT, MAIL])).toBe(true)
+    expect(sendsOneMail([MAIL, { ...MAIL, slot: 'proposal' }])).toBe(false)
+    expect(sendsOneMail([AMOUNT])).toBe(false)
+    expect(sendsOneMail(undefined)).toBe(false)
+  })
 
   it('reads the slots in order', () => {
     const r = withSends('      - { slot: thanks, kind: mail }\n      - { slot: amount, kind: operation, operation: update_deal, rests_on: [thanks], optional: true }\n')
@@ -141,6 +148,7 @@ function world(o: {
     operations: () => ops,
     runsOf: () => o.runsOf ?? [],
     closedOnRecordsSince: () => o.closed ?? [],
+    openOf: () => (o.closed ?? []).map(run => ({ ...run, state: 'running', claimExpiresAt: '2026-12-23T10:05:00.000Z', createdAt: '2026-12-23T09:59:00.000Z' })),
     newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
     byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z', createdAt: '2026-12-20T08:00:00.000Z', subject: { kind: 'record', id: 'deal-1' } }),
     press: () => press,
@@ -162,6 +170,8 @@ function world(o: {
   const meetings = new Map((o.meetings ?? []).map(m => [m.id, m]))
   const adopts: string[] = []
   const records = {
+    // A record's ledger (the set's run reads who made each item).
+    ledger: () => [{ runId: 'run-1' }],
     linksTo: (ids: string[]) => ids.flatMap(id => id === 'deal-1'
       ? [...meetings.keys()].map(m => ({ sourceId: m, name: 'bundle', targetId: id }))
       : [...props.values()].filter(p => p.meeting === id).map(p => ({ sourceId: p.id, name: 'meeting', targetId: id }))),
@@ -524,6 +534,16 @@ describe('the sets still to press, for 決めること (one job, one row)', () =
       closed: [{ id: 'run-9', userId: 'u1', step: 'p__other_step', subject: { kind: 'record', id: 'deal-abc123' } }, ...onDeal],
       runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }, { id: 'run-9', userId: 'u1', step: 'p__other_step' }] })
     expect(await w.service.pendingSets(member)).toEqual([{ runId: 'run-1', recordId: 'deal-abc123', itemIds: ['apr-1'], at: '2026-12-20T09:00:00.000Z' }])
+  })
+})
+
+describe('what a run at work still prepares a set around (no rows in 決めること meanwhile)', () => {
+  const working = (step: string) => [{ id: 'run-1', userId: 'u1', step, subject: { kind: 'record' as const, id: 'deal-abc123' } }]
+  it('only the requests its step declares a slot for, of its own plugin; a step with no set holds nothing back', async () => {
+    const asked = [approval('apr-1'), approval('apr-2', { operation: 'add_note' }), approval('apr-3', { pluginId: 'other' })]
+    const w = world({ sends: [AMOUNT], approvals: asked, drafts: [draft('m1')], closed: working('p__after_meeting') })
+    expect(await w.service.preparing(member)).toEqual(new Set(['apr-1']))
+    expect(await world({ sends: [AMOUNT], approvals: asked, drafts: [], closed: working('p__other_step') }).service.preparing(member)).toEqual(new Set())
   })
 })
 

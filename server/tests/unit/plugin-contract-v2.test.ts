@@ -442,6 +442,7 @@ describe('a field that holds money (money: true)', () => {
 
   it('declaring auto for a money field is refused: the plugin\'s defaults and the company\'s mapping', () => {
     expect(errors(flowWith([DEFAULTS, `${DEFAULTS}  amount: auto\n`]))).toMatch(/field_policy_defaults の「amount」: お金の欄（money: true）は「自動」にできません/)
+    expect(errors(flowWith([DEFAULTS, `${DEFAULTS}  amount: ai_prior\n`]))).toMatch(/field_policy_defaults の「amount」: お金の欄（money: true）は「自動」にできません/)
     expect(errors(flowWith([DEFAULTS, `${DEFAULTS}  amount: prior\n`]))).toBe('')
     const p = combinedPackage(FLOW)
     const parse = (policy: string) => { const r = parsePluginMapping(`${MAPPING}policy:\n${policy}`, p); return r.ok ? '' : r.errors.join('\n') }

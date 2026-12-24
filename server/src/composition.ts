@@ -192,6 +192,8 @@ import { wirePluginsLane } from './composition/plugins'
 import { wireGoogle } from './composition/google'
 import { wireMeetings } from './composition/meetings'
 import { wireOutboundMail } from './composition/outbound-mail'
+import { parsePluginRunStep } from './services/plugins'
+import { sendsOneMail } from '../shared/core/plugin-declaration'
 import { wireJobOccurrences, wireJobRetry, wireJobs } from './composition/jobs'
 
 /** The relay's day for daily caps (YYYY-MM-DD at BROKER_DAY_UTC_OFFSET_MINUTES, default Japan). */
@@ -1057,6 +1059,16 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     concerned,
     calendarGrantNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.calendarEventsReadonly),
     mailReadNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.gmailReadonly),
+    // A run's step that declares one mail in its `sends:` (as the plugin is installed now, like the set it fills).
+    oneMailOfRun: async (companyId, runId) => {
+      const run = shared.companyData.forCompany(companyId).aiRuns.byId(runId)
+      const bound = run ? parsePluginRunStep(run.step) : null
+      if (!bound) return false
+      const a = await plugins.active(companyId, bound.pluginId).catch(() => null)
+      if (!a || !a.ok) return false
+      const steps = a.plugin.manifest.steps ?? {}
+      return sendsOneMail(Object.prototype.hasOwnProperty.call(steps, bound.step) ? steps[bound.step].sends : undefined)
+    },
     reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
   })
 
@@ -1081,7 +1093,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // business plugin's step by the plugins lane (bound below in wirePluginsLane).
   const runSubjects = createRecordRunSubjects({
     aiTurnOf: (member, recordId, step) => records.aiTurnOf(member, recordId, step),
-    stepDone: ({ companyId, userId }) => push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
+    stepEnded: ({ companyId, userId }) => push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
     // An unfinished minutes reading goes back to 「届いた」 at once, as the run's doing (the app's step name).
     // A message's judgement that failed because its original is gone goes to its person (inbox.md "When the original is
     // gone"; the lane is built below and called only after construction).
