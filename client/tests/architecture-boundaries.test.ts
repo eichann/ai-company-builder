@@ -12,8 +12,8 @@
 //                             and the repository's shared/core; imported only
 //                             by the composition root (electron/main.ts) and
 //                             tests — the browser core knows no site
-//   electron/features|services|ipc/
-//                             never import Electron (the shell injects it)
+//   the shell (ELECTRON_SHELL)  the only files that import Electron; everything else
+//                             is handed what it needs of it
 //   electron/agents/          the agents; never import the shell, features,
 //                             services or sync — the host hands them what
 //                             they need (AgentHostConfig)
@@ -49,6 +49,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { importsIn, importsOfFile, withoutComments } from '../../shared/testing/module-imports'
 
 const CLIENT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -61,44 +62,16 @@ function sourceFiles(dir: string, { tests = false } = {}): string[] {
   })
 }
 
-function stripComments(source: string): string {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
-}
-
-/**
- * `import type { A }`, `export type { A }` and `import { type A, type B }`:
- * erased when the app is built. A list that names one value is not.
- */
-function typeOnlyClause(clause: string): boolean {
-  if (/^\s*type\s/.test(clause)) return true
-  if (!/^\s*\{[^}]*\}\s*$/.test(clause)) return false
-  const names = clause.replace(/[{}]/g, '').split(',').map(n => n.trim()).filter(Boolean)
-  return names.length > 0 && names.every(n => /^type\s/.test(n))
-}
-
-/** Every module a source imports or re-exports (static, side-effect and dynamic), and whether only types. */
-function importStatementsIn(source: string): Array<{ spec: string; typeOnly: boolean }> {
-  const code = stripComments(source)
-  return [
-    ...[...code.matchAll(/(?:^|\n)\s*(?:import|export)\b([^'"]*?)from\s+['"]([^'"]+)['"]/g)]
-      .map(m => ({ spec: m[2], typeOnly: typeOnlyClause(m[1]) })),
-    ...[...code.matchAll(/(?:^|\n)\s*import\s+['"]([^'"]+)['"]/g)].map(m => ({ spec: m[1], typeOnly: false })),
-    ...[...code.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)].map(m => ({ spec: m[1], typeOnly: false })),
-  ]
-}
-
 /** Every module specifier a file imports or re-exports (static and dynamic). */
 function importsOf(file: string): string[] {
-  return importStatementsIn(readFileSync(file, 'utf8')).map(s => s.spec)
+  return importsOfFile(file).map(s => s.spec)
 }
 
-/** Client-relative path of a relative or `@/` import ('electron/agents/claude'), or `pkg:<specifier>`. */
+/** Client-relative path of a relative or `@/` import ('electron/agents/claude'), without the extension it may be written with (`./x.js` is x.ts), or `pkg:<specifier>`. */
 function target(file: string, spec: string): string {
-  if (spec.startsWith('@/')) return posix.normalize(`src/${spec.slice(2)}`).replace(/\.tsx?$/, '') // tsconfig / Vite alias; `..` resolved
+  if (spec.startsWith('@/')) return posix.normalize(`src/${spec.slice(2)}`).replace(/\.[jt]sx?$/, '') // tsconfig / Vite alias; `..` resolved
   if (!spec.startsWith('.')) return `pkg:${spec}`
-  return relative(CLIENT, resolve(dirname(file), spec)).replace(/\.tsx?$/, '')
+  return relative(CLIENT, resolve(dirname(file), spec)).replace(/\.[jt]sx?$/, '')
 }
 
 const rel = (file: string) => relative(CLIENT, file)
@@ -141,7 +114,7 @@ test('the browser core knows no site: a connector imports only its own folder, t
   assert.ok(connectors.length > 0)
   const out: string[] = []
   for (const file of connectors) {
-    for (const { spec, typeOnly } of importStatementsIn(readFileSync(file, 'utf8'))) {
+    for (const { spec, typeOnly } of importsOfFile(file)) {
       if (!connectorMayImport(target(file, spec), file, typeOnly)) out.push(`${rel(file)}: ${spec}`)
     }
   }
@@ -175,7 +148,7 @@ test('a site\'s map imports only its own folder and shared/core, the opened line
   assert.ok(files.length > 0)
   const out: string[] = []
   for (const file of files) {
-    for (const { spec, typeOnly } of importStatementsIn(readFileSync(file, 'utf8'))) {
+    for (const { spec, typeOnly } of importsOfFile(file)) {
       if (!mapMayImport(target(file, spec), file, typeOnly)) out.push(`${rel(file)}: ${spec}`)
     }
   }
@@ -234,7 +207,7 @@ const CARD_CARRIER_EXCEPTIONS: Record<string, string> = {
   'electron/chat-server.ts -> shared/browser-inspection': 'the same, for the inspection card',
 }
 const KINDS_LIST = join(CLIENT, 'shared/app-card-kinds.ts')
-const cardKindModules = () => new Map(importStatementsIn(readFileSync(KINDS_LIST, 'utf8'))
+const cardKindModules = () => new Map(importsOfFile(KINDS_LIST)
   .map(s => [target(KINDS_LIST, s.spec), s.spec] as const).filter(([t]) => t !== 'shared/app-card'))
 
 test('the general modules that carry the app\'s cards import no card kind\'s module, so a new kind touches none of them', () => {
@@ -254,10 +227,10 @@ test('the general modules that carry the app\'s cards import no card kind\'s mod
 test('every kind of card is listed once and drawn: each appCardKind(...) is in app-card-kinds.ts and in appCardViews.tsx', () => {
   const kinds = cardKindModules()
   // The list itself, not the whole file: an imported kind left out of the list must fail (Codex review).
-  const listed = /export const APP_CARD_KINDS = \[([\s\S]*?)\] as const/.exec(stripComments(readFileSync(KINDS_LIST, 'utf8')))?.[1] ?? ''
+  const listed = /export const APP_CARD_KINDS = \[([\s\S]*?)\] as const/.exec(withoutComments(readFileSync(KINDS_LIST, 'utf8'), KINDS_LIST))?.[1] ?? ''
   assert.ok(/\bSETTLE_PROPOSAL_CARD\b/.test(listed), 'the list is found (self-test)')
   const views = readFileSync(join(CLIENT, 'src/features/chat/appCardViews.tsx'), 'utf8')
-  const declared = sourceFiles(join(CLIENT, 'shared')).flatMap(f => [...stripComments(readFileSync(f, 'utf8'))
+  const declared = sourceFiles(join(CLIENT, 'shared')).flatMap(f => [...withoutComments(readFileSync(f, 'utf8'), f)
     .matchAll(/export const (\w+)\s*(?::[^=]+)?=\s*appCardKind\s*\(/g)].map(m => ({ module: rel(f).replace(/\.tsx?$/, ''), name: m[1] })))
   assert.ok(declared.length >= 12, 'the declarations are found (self-test)')
   assert.deepEqual(declared.filter(d => !kinds.has(d.module) || !new RegExp(`\\b${d.name}\\b`).test(listed)).map(d => d.name), [],
@@ -290,10 +263,13 @@ test('the browser operator\'s loop knows no permission, card, server or window s
   assert.deepEqual(violations([loop], t => PAGE_OPERATION_MAY_IMPORT.includes(t)), [], 'hand it what it needs through a port of `PageOperation`')
 })
 
-test('main-process features, services and ipc never import Electron', () => {
-  const files = ['features', 'services', 'ipc'].flatMap(d => sourceFiles(join(CLIENT, 'electron', d)))
-  assert.ok(files.length > 0)
-  assert.deepEqual(violations(files, t => !/^pkg:electron(\/|$)/.test(t)), [])
+/** The shell: the only files that name Electron, so another desktop shell replaces these alone. */
+const ELECTRON_SHELL = ['browser-window', 'doc-view', 'electron-adapter', 'main', 'preload', 'voice-input'].map(f => `electron/${f}.ts`)
+
+test('only the shell layer imports Electron (types too)', () => {
+  const files = ['electron', 'src', 'shared', 'connectors', 'connector-maps', 'browser-lines'].flatMap(d => sourceFiles(join(CLIENT, d)))
+  const importers = files.filter(f => importsOf(f).some(spec => /^electron(\/|$)/.test(spec))).map(rel).sort()
+  assert.deepEqual(importers, ELECTRON_SHELL, 'take what you need of Electron through a port (electron/features/ports.ts) that main.ts hands in')
 })
 
 const SHELL_AND_HOST = [
@@ -348,7 +324,7 @@ test('agent ids are compared only inside the agent modules', () => {
   const found = new Set<string>()
   const unexpected: string[] = []
   for (const file of files) {
-    const lines = stripComments(readFileSync(file, 'utf8')).split('\n')
+    const lines = withoutComments(readFileSync(file, 'utf8'), file).split('\n')
     lines.forEach((line, i) => {
       if (!AGENT_ID_COMPARISON.test(line)) return
       if (rel(file) in AGENT_ID_EXCEPTIONS) found.add(rel(file))
@@ -363,6 +339,7 @@ test('agent ids are compared only inside the agent modules', () => {
 test('the checks see real imports (self-test)', () => {
   const chatServer = join(CLIENT, 'electron', 'chat-server.ts')
   assert.ok(importsOf(chatServer).some(s => target(chatServer, s) === 'electron/agents/registry'))
+  assert.equal(target(chatServer, './main.js'), 'electron/main', 'an import written with an extension is the same module')
 })
 
 /** The client modules `start` reaches through imports, followed to the end (themselves included). */
@@ -527,7 +504,7 @@ test('a feature never imports the frame: nothing of src/app/, of src/shared/fram
 
 /** A frame's value imports from features: only features/workspace/ (everything else comes through its props). */
 function frameImportViolations(file: string, source: string): string[] {
-  return importStatementsIn(source)
+  return importsIn(source, file)
     .filter(s => !s.typeOnly && /^src\/features\//.test(target(file, s.spec)) && !/^src\/features\/workspace\//.test(target(file, s.spec)))
     .map(s => `${rel(file)}: ${s.spec}`)
 }
@@ -585,8 +562,8 @@ test('the frame and destination checks catch violations (self-test)', () => {
     "import { X } from '@/shared/../features/tasks/model'",
   ].join('\n')), [
     'src/app/frames/NewFrame.tsx: ../../features/inbox/components/InboxList',
-    'src/app/frames/NewFrame.tsx: @/shared/../features/tasks/model',
     'src/app/frames/NewFrame.tsx: ../../features/chat/components/ChatPanel',
+    'src/app/frames/NewFrame.tsx: @/shared/../features/tasks/model',
   ])
   assert.deepEqual(destinationProblems([['a.ts', ['files', 'inbox']], ['b.ts', ['inbox']], ['c.ts', []]], ['files', 'search']), [
     'c.ts declares no destination',
@@ -624,7 +601,7 @@ const ELECTRON_API_USE = /\bwindow\s*(?:\?\.|\.)\s*electronAPI\b|\bwindow\s*\[\s
 test('window.electronAPI only in the data layer', () => {
   const files = sourceFiles(join(CLIENT, 'src'))
   assert.ok(files.length > 0)
-  const using = files.map(rel).filter(f => ELECTRON_API_USE.test(stripComments(readFileSync(join(CLIENT, f), 'utf8'))))
+  const using = files.map(rel).filter(f => ELECTRON_API_USE.test(withoutComments(readFileSync(join(CLIENT, f), 'utf8'), join(CLIENT, f))))
   assert.ok(using.some(isDataLayer), 'the check must see the data layer\'s own calls')
   const unexpected = using.filter(f => !isDataLayer(f))
   assert.deepEqual(unexpected, [], 'call IPC from the feature\'s api.ts (or src/shared/ipc/) instead (renderer-structure.md)')
@@ -667,7 +644,7 @@ const TYPE_DEFINITION = /^[ \t]*(export[ \t]+)?(?:declare[ \t]+)?(?:interface[ \
 function duplicateTypeNames(files: Array<[file: string, source: string]>): Record<string, string[]> {
   const byName = new Map<string, Map<string, boolean>>()
   for (const [file, source] of files) {
-    for (const m of stripComments(source).matchAll(TYPE_DEFINITION)) {
+    for (const m of withoutComments(source, file).matchAll(TYPE_DEFINITION)) {
       const name = m[2] ?? m[3]
       const where = byName.get(name) ?? new Map<string, boolean>()
       where.set(file, (where.get(file) ?? false) || !!m[1])
@@ -738,13 +715,13 @@ test('exhaustive-deps is turned off no more often than today, and each time with
 const MAX_USE_EFFECTS = 110
 
 /** `useEffect(` calls in one file's code (comments do not count). */
-function useEffectCalls(source: string): number {
-  return stripComments(source).match(/\buseEffect\s*\(/g)?.length ?? 0
+function useEffectCalls(source: string, file?: string): number {
+  return withoutComments(source, file).match(/\buseEffect\s*\(/g)?.length ?? 0
 }
 
 test('useEffect is called no more often than today in client/src', () => {
   const perFile = sourceFiles(join(CLIENT, 'src'))
-    .map(f => [rel(f), useEffectCalls(readFileSync(f, 'utf8'))] as const)
+    .map(f => [rel(f), useEffectCalls(readFileSync(f, 'utf8'), f)] as const)
     .filter(([, n]) => n > 0)
   const total = perFile.reduce((sum, [, n]) => sum + n, 0)
   assert.ok(total <= MAX_USE_EFFECTS,
@@ -793,7 +770,7 @@ const MAIN_FEATURE_IMPORT_EXCEPTIONS: Record<string, string> = {
 /** Main-process feature → feature imports that name a value (type-only ones are left out, see above). */
 function mainFeatureImports(): Array<[entry: string, where: string]> {
   const files = sourceFiles(join(CLIENT, 'electron', 'features'), { tests: true })
-  const edges = files.flatMap(f => importStatementsIn(readFileSync(f, 'utf8'))
+  const edges = files.flatMap(f => importsOfFile(f)
     .filter(s => !s.typeOnly)
     .map(s => [rel(f), target(f, s.spec)] as [string, string]))
   return crossFeatureImports(edges, withExtension, 'electron/features/')
@@ -812,7 +789,7 @@ test('a main-process feature imports another feature only through the files regi
 })
 
 test('the main-process feature check sees value imports, not type-only ones (self-test)', () => {
-  const kinds = importStatementsIn([
+  const kinds = importsIn([
     "import type { A } from './a'",
     "import { type B, type C } from './b'",
     "import { type D, e } from './d'",
@@ -897,7 +874,7 @@ function appFileEdges(): Array<[from: string, to: string]> {
   const inTree = new Set(files.map(rel))
   const edges: Array<[string, string]> = []
   for (const f of files) {
-    for (const s of importStatementsIn(readFileSync(f, 'utf8'))) {
+    for (const s of importsOfFile(f)) {
       if (s.typeOnly) continue
       const t = withExtension(target(f, s.spec))
       if (inTree.has(t)) edges.push([rel(f), t])
