@@ -18,6 +18,8 @@ export const LINK_AND_SEND_WORDS = {
   sent: 'お礼を送りました。',
   /** The answer was lost on the way: the mail's own card below says how it stands. */
   lost: 'お礼が送れたか確かめられませんでした。下のメールの様子を確かめてください。',
+  /** A colleague's thanks for this meeting went first (the server's sentence before it). */
+  already: '。このお礼は送っていません。下のメールで確かめてください。',
   notLinked: 'お礼は送っていません。',
   elsewhere: '先に別のところへつながれていました。お礼は送っていません。',
 } as const
@@ -107,7 +109,7 @@ export function useLinkAndSend({ companyId, meetingId, target, waiting, onLinked
       const stands = lost ? await getOutboundMail(companyId, shown.id).catch(() => null) : null
       if ((r?.success && r.outcome !== 'unknown') || (stands?.success && stands.draft.state === 'sent')) { setSentId(shown.id); setNote({ tone: 'ok', text: LINK_AND_SEND_WORDS.sent }) }
       else if (r?.success) setNote(null) // 届いたか分かりません: the mail's own card says it, with what to do.
-      else setNote({ tone: 'warn', text: lost ? LINK_AND_SEND_WORDS.lost : r.error })
+      else setNote({ tone: 'warn', text: lost ? LINK_AND_SEND_WORDS.lost : r.alreadySent ? `${r.alreadySent.message}${LINK_AND_SEND_WORDS.already}` : r.error })
       onLinked(to)
     } finally {
       pressing.current = false

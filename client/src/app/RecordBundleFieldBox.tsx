@@ -51,7 +51,8 @@ export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChang
     onElsewhere: () => { onChanged(`ほかの人が先に${name}につないでいました`, null); onListChanged?.() },
   })
   const { yes, ...rest } = question ?? {}
-  const shownQuestion = question && both.shown && yes ? { ...rest, text: question.text, again: { label: 'つなぐだけ', press: yes }, pick: `違う${name}` } : question
+  const shownQuestion = question && both.shown && yes
+    ? { ...rest, text: question.text, about: both.shown.target, again: { label: 'つなぐだけ', press: yes }, pick: `違う${name}` } : question
   // The question still waits for the member (or is not read yet): what comes after it is not shown.
   const answered = answers > 0 || bundle !== null || (question !== null && !question?.none)
   const set = async (b: { id: string; title: string; typeLabel?: string }): Promise<string | null> => {

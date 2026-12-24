@@ -314,3 +314,22 @@ test('［つなぐだけ］ and ［違う案件］ send nothing: the mail comes 
   await expect(section(page)).toContainText('本日のお打ち合わせのお礼')
   await expect(log(page)).toHaveText('link meeting-00cc31=deal-e00002')
 })
+
+test('the 〇〇 stands large with ［違う案件］ beside it, and the other near one is named before the press', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1', near: '1' })
+  await expect(both(page)).toBeVisible()
+  await expect(middle(page).getByText('ほかに近い案件：F社 新人研修', { exact: true })).toBeVisible()
+  const name = middle(page).getByRole('group', { name: '『E社 研修導入』の会議ですか？' }).getByText('E社 研修導入', { exact: true })
+  const [at, other, note] = await Promise.all([name.boundingBox(), middle(page).getByRole('button', { name: '違う案件' }).boundingBox(), middle(page).getByText('営業部のみんなに見えます', { exact: false }).boundingBox()])
+  expect(other!.x - (at!.x + at!.width)).toBeLessThan(24)
+  expect(at!.height).toBeGreaterThan(note!.height)
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/both-near.png` })
+})
+
+test('a colleague\'s thanks for the meeting went first: said in the app\'s own words, nothing sent, the mail below', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1', send: 'already' })
+  await pressBoth(page)
+  await expect(middle(page)).toContainText('この会議のお礼メールは鈴木さんが 12/22 15:30 に送りました。このお礼は送っていません。下のメールで確かめてください。')
+  await expect(middle(page)).not.toContainText('アプリを新しくしてから')
+  await expect(section(page).getByRole('button', { name: '捨てる' })).toBeVisible()
+})

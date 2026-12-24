@@ -23,7 +23,7 @@ export function LinkAndSend({ companyId, both }: { companyId: string; both: Retu
       <p className="text-caption text-text-muted">直したいときは［つなぐだけ］を押すと、下に出るメールで直せます。{MAIL_WORDS.replyBoxNoUndoMail}</p>
       {wait.on && <p className="text-small text-text-muted">{MAIL_WORDS.awaitReply(awaitDayLabel(wait.day))}</p>}
       {said}
-      <p className="break-words text-small text-text"><span className="text-text-muted">つなぐ先：</span>{target.title}</p>
+      <p className="break-words text-small text-text-muted">つなぐ先：<span className="text-body font-strong text-text">{target.title}</span></p>
       <div className="flex flex-wrap items-center gap-2">
         <MailSendButton key={`${target.id}:${draft.id}:${draft.hash}`} draft={draft} disabled={busy} onSend={press}
           onEarly={() => setNote({ tone: 'warn', text: MAIL_WORDS.pressedEarly })}>{busy ? 'つないで、送っています…' : 'つないで、お礼を送る'}</MailSendButton>

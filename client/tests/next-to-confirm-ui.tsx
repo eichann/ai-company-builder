@@ -83,7 +83,7 @@ installElectronAPI({
   refreshNotifications: async () => { if (params.get('slow') === '1') await new Promise(r => setTimeout(r, 600)); return waiting() },
   onNotificationsChanged: notices.subscribe,
   getMeetingCardState: async () => ({ success: false, error: '' }),
-  getMeetingBundleQuestion: async () => ({ success: true, title: meeting.title, canChoose: !linked, noBundle: false, suggested: linked ? null : { ...DEAL, ...(params.get('others') === '1' ? { others: true as const } : {}) } }),
+  getMeetingBundleQuestion: async () => ({ success: true, title: meeting.title, canChoose: !linked, noBundle: false, suggested: linked ? null : { ...DEAL, ...(params.get('others') === '1' ? { others: true as const } : {}) }, ...(!linked && params.get('near') === '1' ? { likely: [DEAL, OTHER].map(d => ({ ...d, typeLabel: '案件' })) } : {}) }),
   getViewers: async () => ({ success: true, answer: { records: { [DEAL.id]: { kind: 'department', text: '営業部のみんな', count: 6 } }, files: {} } }),
   getBundleChoices: async () => ({ success: true, bundles: [DEAL, OTHER].map(d => ({ ...d, typeLabel: '案件' })) }),
   linkMinutesBundle: async (_c, id, bundleId, opts) => {
@@ -112,6 +112,8 @@ installElectronAPI({
     const how = sends.shift()
     if (how === 'slow') await new Promise(r => setTimeout(r, 1500))
     if (hash !== draft().hash) return { success: false, offline: false, code: 'CONTENT_CHANGED', error: '下書きが変わったので、送っていません。', draft: draft() }
+    if (how === 'already') return { success: false, offline: false, code: 'ALREADY_SENT_FOR_SOURCE', error: 'この会議のお礼メールは鈴木さんが 12/22 15:30 に送りました。それでも送るときは、アプリを新しくしてから、理由をひとこと書いて送ってください。何も送っていません。',
+      alreadySent: { messageId: 'outbound_message-other01', by: 'u-suzuki', byName: '鈴木', at: '2026-12-22T06:30:00.000Z', kind: 'meeting', message: 'この会議のお礼メールは鈴木さんが 12/22 15:30 に送りました' } }
     if (how === 'fail') return { success: false, offline: false, code: 'SEND_FAILED', error: 'Google が混み合っていて、送れませんでした。' }
     if (how === 'lost' || how === 'lostunsent') { if (how === 'lost') mail = 'sent'; return { success: false, offline: true, code: null, error: '会社のサーバーにつながりません。' } }
     mail = how === 'unknown' ? 'unknown' : 'sent'

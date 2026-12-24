@@ -905,6 +905,42 @@ describe('「どのまとまりの会議ですか？」 (the server decides what
     }
   })
 
+  it('two 案件 of one company: the title decides by a name it says whole; never the shorter of 「…」 and 「… 2期」 by a title that says another 期', async () => {
+    const second = dealIdOf('生成AI研修 2期（株式会社サンプル）')
+    const deal = dealIdOf('研修導入（株式会社サンプル）')
+    const titleOf = (id: string) => (db.prepare('SELECT title FROM records WHERE company_id = ? AND id = ?').get(CO, id) as { title: string }).title
+    const titleIs = (id: string, t: string) => db.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run(t, CO, id)
+    const kept = [titleOf(salesId), titleOf(deal)]
+    /** Which is suggested alone (one press), for the meeting's title beside the other 案件's. */
+    const alone = async (meeting: string, other: string) => {
+      titleIs(salesId, meeting)
+      titleIs(deal, other)
+      const q = (await call('mn-sato', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)).body.data as Json
+      expect(q.likely.map((x: Json) => x.id).sort()).toEqual([deal, second].sort())
+      return q.suggested && !q.suggested.others ? q.suggested.id : null
+    }
+    const FIRST = '生成AI研修（株式会社サンプル）'
+    const unlink = () => db.prepare("DELETE FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer'").run(CO, second)
+    const links = db.prepare("SELECT * FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'customer'").all(CO, second) as Json[]
+    try {
+      for (const t of ['生成AI研修 第2期のご相談', '生成AI研修の2期のご相談', '生成AI研修 3期のご相談', '生成AI研修のお打ち合わせ', '生成AI研修']) expect(await alone(t, FIRST), t).toBeNull()
+      expect(await alone('生成AI研修 2期のお打ち合わせ', FIRST)).toBe(second)
+      expect(await alone('生成AI研修 2期のお打ち合わせ', 'プロンプト研修（株式会社サンプル）')).toBe(second)
+      expect(await alone('生成AI研修 2期のお打ち合わせ', '生成AI研修 1期（株式会社サンプル）')).toBe(second)
+      expect(await alone('株式会社サンプル様 お打ち合わせ', 'プロンプト研修（株式会社サンプル）')).toBeNull()
+      // Its company not on it yet: still as near as the one it goes on from, and still the one said whole.
+      expect(links.length).toBeGreaterThan(0)
+      unlink()
+      expect(await alone('生成AI研修 第2期のご相談', FIRST)).toBeNull()
+      expect(await alone('生成AI研修 2期のお打ち合わせ', FIRST)).toBe(second)
+    } finally {
+      unlink()
+      for (const l of links) db.prepare('INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, ?, ?, ?)').run(CO, l.source_id, l.name, l.position, l.target_id)
+      titleIs(salesId, kept[0])
+      titleIs(deal, kept[1])
+    }
+  })
+
   it('「『…』の会議ですか？」: the 相手\'s one open まとまり the member reads is suggested, never linked until はい', async () => {
     const suggestedOf = async (user: string) => (await questions(user)).questions.find(q => q.recordId === salesId)?.suggested
     // Two open deals of the 相手: the plain question.
