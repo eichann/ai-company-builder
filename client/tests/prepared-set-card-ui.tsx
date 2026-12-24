@@ -114,10 +114,11 @@ installElectronAPI({
       ] } }
     }
     if (CASE === 'lost') { states = { amount: 'sent', thanks: 'unknown' }; return { success: false, offline: true, code: null, error: 'つながりませんでした' } }
-    states = CASE === 'waiting' ? { amount: 'waiting', thanks: 'sent' } : { amount: 'sent', thanks: 'sent' }
+    const went = CASE === 'waiting' ? { amount: 'waiting', thanks: 'sent' } as const : { amount: 'sent', thanks: 'sent' } as const
+    states = went
     return { success: true, press: { outcome: CASE === 'waiting' ? 'waiting' : 'done', slots: [
-      { slot: 'amount', kind: 'operation', id: approval.id, state: states.amount, code: null },
-      { slot: 'thanks', kind: 'mail', id: draft.id, state: states.thanks, code: null },
+      { slot: 'amount', kind: 'operation', id: approval.id, state: went.amount, code: null },
+      { slot: 'thanks', kind: 'mail', id: draft.id, state: went.thanks, code: null },
     ] } }
   },
 })
