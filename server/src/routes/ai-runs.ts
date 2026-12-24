@@ -18,6 +18,9 @@
  *   GET  /ai-runs/:runId/prepared                    what the run prepared (services/prepared-press.ts)
  *   POST /ai-runs/:runId/prepared/press              { items: [{ id, hash, … }] }  「確かめて1回押す」
  *
+ *   POST /ai-runs/:runId/correct                      { deviceId, conversationId }  「直す」
+ *   POST /ai-runs/:runId/stop-correcting              ［やめる］ of a correction
+ *
  * `/ai-run-claims`, not `/ai-runs/claim`: a static segment next to `:runId`
  * makes Hono change routers (records.md).
  */
@@ -77,6 +80,15 @@ aiRunsRoute.get('/prepared-sets', companyMember, async (c) => {
 aiRunsRoute.get('/ai-runs/:runId/prepared', companyMember, async (c) => {
   const m = c.var.member
   return answerNoStore(c, await preparedPress.view(m, c.req.param('runId')))
+})
+
+aiRunsRoute.post('/ai-runs/:runId/correct', companyMember, serviceBody, async (c) => {
+  const r = await preparedPress.startCorrection(c.var.member, c.req.param('runId'), c.var.body, c.req.header('X-ACB-Client-Version') ?? null)
+  return answer(c, r, r.ok && r.value.created ? 201 : 200)
+})
+
+aiRunsRoute.post('/ai-runs/:runId/stop-correcting', companyMember, async (c) => {
+  return answer(c, aiRuns.stopCorrection(c.var.member, c.req.param('runId')))
 })
 
 aiRunsRoute.post('/ai-runs/:runId/prepared/press', companyMember, serviceBody, async (c) => {

@@ -982,6 +982,8 @@ describe('実行の権利が切れた後は、だれも引き受け直してい�
     claim: 'makes a claim (an expired run is taken over there)',
     claimOccurrence: 'makes a claim',
     claimOutsideWork: 'makes a claim',
+    claimCorrection: 'makes a claim (「直す」: a new run that corrects what this one prepared)',
+    stopCorrection: 'a person’s 「やめる」 on their correction',
     claimCloud: 'makes a claim (the cloud runner, クラウド実行 Level 1)',
     claimCloudWork: 'makes a claim (a 任せた仕事, by the cloud runner)',
     endOf: 'a person stopped the work itself: its open run is closed, whoever holds it',
