@@ -1,6 +1,6 @@
 /**
  * What one row's write holds, place by place, and what the next row's must hold (owner decision 2026-12-24, 案2). A place is
- * a body field or an open segment of the address. The first rows, each looked at by the member on its own card, say where
+ * a body field, or an open part of the address. The first rows, each looked at by the member on its own card, say where
  * every place's value comes from: the heading the Skill binds it to, a column of the table, or the same value each time.
  * The rows sent by one press must then hold exactly that, whatever way the AI went about the page.
  *
@@ -21,7 +21,7 @@ const same = (a: readonly string[], b: readonly string[]) => a.length === b.leng
 const own = <T>(o: Readonly<Record<string, T>> | undefined, k: string): T | undefined => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 
 /** Every place of a held write but the page's own anti-forgery tokens. */
-export function listSent(frame: Pick<WorkFrame, 'path' | 'bind'>, shape: Pick<HeldWriteShape, 'path' | 'fields'>): ListSent {
+export function listSent(frame: Pick<WorkFrame, 'path' | 'query' | 'bind'>, shape: Pick<HeldWriteShape, 'path' | 'query' | 'fields'>): ListSent {
   const sent: Record<string, ListPlace> = Object.create(null) as Record<string, ListPlace>
   const segments = browserPathSegments(shape.path)
   for (const i of browserOpenSegments(frame.path)) {
@@ -29,6 +29,8 @@ export function listSent(frame: Pick<WorkFrame, 'path' | 'bind'>, shape: Pick<He
     try { value = decodeURIComponent(value) } catch { /* as sent */ }
     sent[`path:${i}`] = { label: null, name: BROWSER_WORK_CARD_WORDS.pressTarget, values: [value] }
   }
+  // A query the frame leaves open (`return={x}`): what was sent there is looked at and compared like any other place.
+  if (frame.query?.includes('{')) sent.query = { label: null, name: BROWSER_WORK_CARD_WORDS.pressTarget, values: [shape.query ?? ''] }
   for (const [field, values] of shape.fields) {
     if (browserPromiseImplicitField(field)) continue
     const label = own(frame.bind, field) ?? null

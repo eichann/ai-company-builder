@@ -4,13 +4,15 @@ import { it } from 'node:test'
 import assert from 'node:assert/strict'
 import { listDiffers, listExpected, listPart, listSent, type ListSeen } from '../shared/browser-list-places'
 
-const FRAME = { path: '/shelves/{n}/books', bind: { t: '題名' } }
-const sent = (fields: Record<string, string[]>, path = '/shelves/7/books') => listSent(FRAME, { path, fields: new Map(Object.entries(fields)) })
+const FRAME = { path: '/shelves/{n}/books', query: null, bind: { t: '題名' } }
+const sent = (fields: Record<string, string[]>, path = '/shelves/7/books') => listSent(FRAME, { path, query: null, fields: new Map(Object.entries(fields)) })
 const seen = (row: Record<string, string>, fields: Record<string, string[]>, path?: string): ListSeen => ({ sent: sent(fields, path), row })
 const [A, B] = [{ 題名: '春', 棚: '7' }, { 題名: '夏', 棚: '8' }]
 
 it('every body field and open part of the address is a place; the page\'s own tokens are not', () => {
   assert.deepEqual(listPart(sent({ t: ['春'], _token: ['x'], tag: ['a', 'b'] })), { 'path:1': ['7'], 'field:t': ['春'], 'field:tag': ['a', 'b'] })
+  const open = (query: string) => listSent({ path: '/books', query: 'return={x}' }, { path: '/books', query, fields: new Map() })
+  assert.equal(listDiffers(open('return=list'), open('return=other')), Object.values(open(''))[0].name)
 })
 it('a bound heading, a column equal in each first row, and what never changes; all for the row asked about', () => {
   const e = listExpected([seen(A, { t: ['春'], s: ['7'], k: ['本'] }, '/shelves/7/books'), seen(B, { t: ['夏'], s: ['8'], k: ['本'] }, '/shelves/8/books')], { 題名: '秋', 棚: '9' })
