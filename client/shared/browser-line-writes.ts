@@ -242,6 +242,17 @@ export const BROWSER_WRITE_CARD_WORDS = {
   /** A preview value the operator gave as one of the member's own values (by its number): which one, never the number. */
   ownValueRef: (label: string) => `あなたが渡した値「${label}」`,
   ownValueLength: (chars: number) => `${chars.toLocaleString('ja-JP')} 字・押すと全文`,
+  /** Where a waiting write goes: the site, then main's line (the address and what is done there). */
+  sendsTo: (site: string, line: string) => `送り先：${site}${line}`,
+  /** The card a person sends from: which rows to look at first (compared by machine with what they wrote; writtenValues.ts). */
+  pressNotWritten: (n: number) => `色の付いた ${n} 件は、あなたがこの相談に書いていない値です。先に確かめてください。`,
+  pressNotWrittenRow: '相談に書いていない値',
+  /** The same where the consultation's text is not at hand (the inbox): only what main knows is said. */
+  pressNotGiven: (n: number) => `色の付いた ${n} 件は、あなたが入れた値ではありません。先に確かめてください。`,
+  pressTooEarly: 'まだ送っていません。中身を確かめてから、もう一度押してください。',
+  pressUnseen: 'まだ送っていません。まだ表示していない値があるので、そこへ動かしました。確かめてから、もう一度押してください。',
+  /** The other waits of a write card: ［任せる］ and ［書いてよい］. */
+  tooEarly: 'まだ進めていません。中身を確かめてから、もう一度押してください。',
   entrust: '任せる',
   cancel: 'やめる',
   entrusting: '書いています…',

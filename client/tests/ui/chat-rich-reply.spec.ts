@@ -2,7 +2,7 @@
 // real chat (chat-header-ui.html?turn=manual) and, for the frame alone, chat-rich-reply-ui.html. The text is the AI's,
 // which may have read a planted instruction: two guards — the cleaning and the closed frame — and each must hold
 // alone. `outside` records every request that would leave the preview server.
-import { test, expect, type BrowserContext, type Page } from '@playwright/test'
+import { test, expect, type BrowserContext, type Frame, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 import { ALL_TRAPS, GOOD_REPLY } from './fixtures/reply-html-traps'
 import { RICH_HTML_EXAMPLES, RICH_HTML_PIECES } from '../../shared/reply-style'
@@ -34,6 +34,22 @@ async function reply(page: Page, text: string, { size = text.length, pause = 0, 
 const finish = (page: Page, id = 't1') => page.evaluate(id => { const c = (window as unknown as PageGlobals).__acbChat; c.send({ type: 'text-end', id }); c.finish() }, id)
 const frames = (page: Page) => page.locator('iframe[data-rich-reply-frame]')
 const shownFrame = (page: Page) => frames(page).and(page.locator('[style*="visibility: visible"]')).last()
+/**
+ * `read` of the frame on screen, with its height. Each drawing puts a new frame in the old one's place, so the one being
+ * read may be taken away mid-read: that reading says nothing, and the frame now in its place is read. Any other failure
+ * — the frame still there — is the test's.
+ */
+async function readShown<T>(page: Page, read: (inside: Frame, height: number) => Promise<T>): Promise<T> {
+  for (;;) {
+    const frame = (await shownFrame(page).elementHandle())!
+    try {
+      const height = await frame.evaluate(el => el.getBoundingClientRect().height)
+      return await read((await frame.contentFrame())!, height)
+    } catch (error) {
+      if (await frame.evaluate(el => el.isConnected)) throw error
+    }
+  }
+}
 /**
  * The one reply drawn once: when the writing ends, the still frame gives way to a moving one, loaded hidden beside it and
  * swapped in (ChatRichReply), so for a moment there are two. Wait until one is left and it is not the still one.
@@ -316,16 +332,13 @@ test.describe('in the chat', () => {
   test('a reply being written is drawn still; written, it moves once; drawn again (another theme) it stays still', async ({ page }) => {
     await openPreview(page, 'chat-header', { turn: 'manual' })
     await send(page, '棒で')
-    const inside = () => page.frameLocator('iframe[data-rich-reply-frame] >> nth=-1')
     /** How long each animation runs in the frame shown (0s: drawn still), and the faded-in line's opacity. */
-    const motion = () => inside().locator('.acb-bar > span, .mv, .fwd').evaluateAll(els =>
-      [...els.map(el => getComputedStyle(el).animationDuration), getComputedStyle(els.at(-1)!).opacity])
+    const motion = () => readShown(page, inside => inside.locator('.acb-bar > span, .mv, .fwd').evaluateAll(els =>
+      [...els.map(el => getComputedStyle(el).animationDuration), els.length ? getComputedStyle(els.at(-1)!).opacity : 'nothing yet']))
     const still = ['0s', '0s', '0s', '0s', '1']
     /** How much of the reply the frame shown cuts off (its height is measured on the hidden copy). */
-    const cut = async () => {
-      const box = (await frames(page).last().boundingBox())!.height
-      return Math.max(0, await inside().locator('.acb-root').evaluate(el => Math.ceil(el.getBoundingClientRect().height)) - box)
-    }
+    const cut = () => readShown(page, async (inside, height) =>
+      Math.max(0, await inside.locator('.acb-root').evaluate(el => Math.ceil(el.getBoundingClientRect().height)) - height))
     // The reply's own motion: `!important` on a selector stronger than the frame's and in a style attribute (both
     // stilled too), and a fade-in whose end is kept (`forwards`: still, it is shown as it ends, not hidden).
     const body = '<style>p.mv { animation: fade 1s !important } @keyframes fade { from { opacity: 0 } } @keyframes show { to { opacity: 1 } }</style>'
@@ -337,7 +350,7 @@ test.describe('in the chat', () => {
     await expect.poll(motion).toEqual(still)
     // All of it said, the block closed: still, as long as the reply is being written.
     await say(page, 't1', '```\n\n以上です。')
-    await expect(inside().getByText('以上です。')).toBeVisible()
+    await expect.poll(() => readShown(page, inside => inside.getByText('以上です。').count())).toBe(1)
     await page.waitForTimeout(300)
     expect(await motion()).toEqual(still)
     expect(await cut()).toBe(0)
@@ -345,7 +358,7 @@ test.describe('in the chat', () => {
     await finish(page)
     await expect.poll(async () => (await motion()).slice(0, 4)).toEqual(['1s', '0.8s', '1s', '1s'])
     await chat(page, c => c.toggleTheme())
-    await expect.poll(() => inside().locator('html').evaluate(el => el.classList.contains('dark'))).toBe(true)
+    await expect.poll(() => readShown(page, inside => inside.locator('html').evaluate(el => el.classList.contains('dark')))).toBe(true)
     expect(await motion()).toEqual(still)
     expect(await cut()).toBe(0)
     await expect(frames(page)).toHaveCount(1)

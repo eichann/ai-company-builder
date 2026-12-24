@@ -8,6 +8,7 @@ import { ApprovalCard } from './ApprovalCard'
 import { JobProposalCard } from './JobProposalCard'
 import { BrowserPlanCard } from '../../browser-plans/components/BrowserPlanCard'
 import { BrowserInspectionCard } from '../../browser-plans/components/BrowserInspectionCard'
+import { CardWaitContext } from '../cardWait'
 import { ReviewActionsContext } from '../review-context'
 
 // The app's cards that need more than the card to be drawn (appCardViews.tsx): what they read of the screen around them.
@@ -31,5 +32,6 @@ export function BrowserPlanCardView({ card }: { card: BrowserPlanCardRef }) {
 /** A 「ブラウザ操作」 stopped card's answer buttons send the member's own message through the conversation's send. */
 export function BrowserInspectionCardView({ card }: { card: BrowserInspectionRef }) {
   const { say } = useContext(ReviewActionsContext)
-  return <BrowserInspectionCard companyId={card.companyId} planId={card.planId} say={say} />
+  const wait = useContext(CardWaitContext)
+  return <BrowserInspectionCard companyId={card.companyId} planId={card.planId} say={say} wait={wait ? { until: wait.until(card.planId), written: wait.written, onWaits: wait.onWaits } : undefined} />
 }

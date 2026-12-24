@@ -129,9 +129,9 @@ export interface BrowserRecordingsDeps {
   /**
    * A recording ended, once: sent (with the member's own draft the server made from it, or null), or dropped without
    * sending (discarded, the window closed, signed out). The consultation's 「やって見せてください」 waits on it
-   * (features/browser/show/example.ts).
+   * (features/browser/show/example.ts). `startedBy`: the card that started it (none: Settings).
    */
-  settled?: (companyId: string, outcome: BrowserRecordingSettled) => void
+  settled?: (companyId: string, outcome: BrowserRecordingSettled, startedBy: string | null) => void
 }
 
 export type BrowserRecordingSettled =
@@ -143,6 +143,8 @@ interface Session {
   userId: string
   companyId: string
   host: string
+  /** The consultation card that started it; null: Settings. */
+  startedBy: string | null
   phase: 'starting' | 'recording' | 'review'
   recorder: BrowserRecorder
   surface: BrowserRecordSurface | null
@@ -176,7 +178,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       sessions.delete(keyOf(s.userId, s.companyId))
       // Mid-send the server may already have taken it: the send's return says which (never 「捨てた」 for a sent one).
       if (s.sending) s.settleAfterSend = true
-      else deps.settled?.(s.companyId, outcome)
+      else deps.settled?.(s.companyId, outcome, s.startedBy)
     }
     const dropped = outcome.kind === 'dropped' ? outcome : null
     notes.set(keyOf(s.userId, s.companyId), {
@@ -213,7 +215,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
     view,
 
     /** 「記録する」: open (or bring up) the site's window and observe it; anything that fails discards the recording. */
-    async start(companyId: string, host: string): Promise<BrowserRecordingResult> {
+    async start(companyId: string, host: string, startedBy: string | null = null): Promise<BrowserRecordingResult> {
       const user = deps.userId()
       if (!user) return { ok: false, message: W.notAllowed }
       if (current(companyId)) return { ok: false, message: W.busy }
@@ -225,7 +227,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       if (surface.signingIn?.()) return { ok: false, message: W.signingIn }
       notes.delete(keyOf(user, companyId))
       const s: Session = {
-        userId: user, companyId, host, phase: 'starting', surface, content: null, message: null, sending: false,
+        userId: user, companyId, host, startedBy, phase: 'starting', surface, content: null, message: null, sending: false,
         recorder: createBrowserRecorder({ domain: host, digest: newDigest(), now }),
       }
       sessions.set(keyOf(user, companyId), s)
@@ -253,6 +255,9 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       s.phase = 'recording'
       return answer(companyId)
     },
+
+    /** Who started the recording under way: a card's id, null for Settings; undefined when there is none. */
+    startedBy: (companyId: string): string | null | undefined => current(companyId)?.startedBy,
 
     /** 「記録を止める」: nothing more is observed; the lines wait for the person to check them. */
     async stop(companyId: string): Promise<BrowserRecordingResult> {
@@ -294,7 +299,7 @@ export function createBrowserRecordings(deps: BrowserRecordingsDeps) {
       if (current(companyId) !== s) {
         if (s.settleAfterSend) {
           s.settleAfterSend = false
-          deps.settled?.(s.companyId, result.kind === 'ok' ? { kind: 'sent', draftId: result.draft?.draftId ?? null } : droppedOf(s))
+          deps.settled?.(s.companyId, result.kind === 'ok' ? { kind: 'sent', draftId: result.draft?.draftId ?? null } : droppedOf(s), s.startedBy)
         }
         return answer(companyId)
       }

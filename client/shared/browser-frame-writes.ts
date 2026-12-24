@@ -16,7 +16,7 @@
  */
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
-import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
+import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { isSensitiveFieldName } from '../../shared/core/browser-recording'
 import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserValueText, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
@@ -1263,7 +1263,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   /** Sent, and the site answered a receipt of the approved shape (12/23 gap 19: not 「確かめられませんでした」 beside it). */
   doneReceipt: (receipts: readonly WorkReceipt[]) => `送りました。${receipts.map(r => `${r.label} ${r.value}`).join('、')}`,
   /** The write the person sends never came up as a card (`WorkEnd.notReached`). */
-  doneNotReached: (buttons: readonly string[]) => `まだ${buttonList(buttons)}は済んでいません。サイトには何も送っていません。送る前にあなたが確かめるカードが出る前に、AI が作業を終えました。`,
+  doneNotReached: (buttons: readonly string[]) => `まだ${buttonList(buttons)}は済んでいません。サイトには何も送っていません。あなたに確かめてもらうカードを出す前に、AI が作業を終えました。続けるなら、相談でそう伝えてください。`,
   doneNothingSent: 'サイトには何も送っていません。AI は終わったと答えましたが、送るところまで行っていません。サイトの画面で確かめてください。',
   doneDiffers: '送りました（サイトは受け付けました）が、読み直すと違う項目があります。サイトの画面で確かめてください。',
   /** The row of a value the run promised (the person's own, or approved on a card). */
@@ -1512,6 +1512,13 @@ export const workWriteLine = (method: string, framePath: string | null, frameQue
   `${method} ${framePath === null ? '（枠の外）' : frameQuery === null ? framePath : `${framePath}?${browserSkillQueryWords(frameQuery)}`}`
 
 /**
+ * Where a write that waits for the person goes and what it does there, for the card's top line: the frame's whole address and
+ * the kind in the words the plan's line uses (`browserSkillWriteDoes`), never the method's name.
+ */
+export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' | 'fields'>): string =>
+  `（${f.path}${f.query === null ? '' : `?${browserSkillQueryWords(f.query)}`}）・すること：${browserSkillWriteDoes(f)}`
+
+/**
  * The card's line of a held write refused as outside every frame (incident 2026-11-27: 「POST（枠の外）」 told nobody what
  * the page had sent): the address in the recording's kept form (`browserRunAddressPattern`: digits `{n}`, other words
  * `{x}`, query names only — never a value), a name that carried a value shown as `name=…`. Another host or an address
@@ -1612,6 +1619,8 @@ export const BROWSER_TRIAL_WORDS = {
   title: '事前テストの結果',
   /** The write row's value: it was never sent. */
   notSent: '送っていません（事前テスト）',
+  /** The same row when the window lost its hold: whether it left is not known. */
+  maybeSent: '送られたか分かりません',
   /** The card's headings a `confirm: person` write would show the person (labels only). */
   cardHeadings: 'ACB で押す画面に出る項目',
   headline: {
@@ -1656,12 +1665,12 @@ export function workTrialHeadline(t: WorkTrialSeen): string {
 
 /**
  * The result card of a run under test: its headline, the write it stopped at (the frame's line, never the page's address)
- * marked as not sent, and for a write the person would press in ACB the card's headings (labels the Skill declares).
+ * marked as not sent (or not known, when the window was lost), and for a write the person would press in ACB the card's headings (labels the Skill declares).
  */
 export function workTrialCard(t: WorkTrialSeen, line: string | null, confirmed?: readonly string[]): BrowserCard {
   const TW = BROWSER_TRIAL_WORDS
   const sections: BrowserCardSection[] = []
-  if (line !== null) sections.push({ heading: CW.writes, rows: [{ label: `1. ${line}`, value: read(TW.notSent) }] })
+  if (line !== null) sections.push({ heading: CW.writes, rows: [{ label: `1. ${line}`, value: read(t.outcome === 'unknown' ? TW.maybeSent : TW.notSent) }] })
   sections.push(...confirmedSections(confirmed))
   if (t.card && t.card.length > 0) sections.push({ heading: TW.cardHeadings, rows: t.card.map(h => ({ label: h, value: read('（本番では、ここに送る値が出ます）') })) })
   return {

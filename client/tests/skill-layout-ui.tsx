@@ -643,6 +643,23 @@ if (MANUAL && params.get('tasks') === 'manual') {
 // ?inbox=work: two approvals to work through, the real approval card (its 「承認する」 lands: the request leaves the turn).
 // &stop=1: also a scheduled job that stopped (a stop of あなた待ち, which 決めること does not show).
 // &more=1: also 「明日が期限」, 「やることができました」 and an overdue notice the server settled (memo 58–59).
+// `&set=1`: the member's own AI run prepared a set on the プロジェクト (a record that is not a やること): its 「確かめて送る」
+// card stands on that record's card (16段 4回目: 法人営業's work all sits on 案件).
+if (params.get('set') === '1') {
+  const H = `sha256:${'5'.repeat(64)}`
+  Object.assign(api, {
+    getPreparedSet: async (_c: string, recordId: string) => (recordId === 'project-aaaaaa1'
+      ? { success: true, prepared: { runId: 'run-set1', readiness: 'ready', hash: `sha256:${'6'.repeat(64)}`, slots: [{ slot: 'amount', kind: 'operation', id: 'approval-set001', hash: H, state: 'ready' }], pressing: null } }
+      : { success: true, prepared: null }) as never,
+    getApproval: async (_c: string, id: string) => ({ success: true, names: { 'u-me': '阿部' }, approval: {
+      id, state: 'pending', recordVersion: 1, pluginId: 'p', operation: 'update_deal', operationLabel: '案件の欄を書き換える', systemLabel: '外のサービス',
+      recordId: 'project-aaaaaa1', recordTitle: '新人研修の見直し', changes: [{ field: 'amount', label: '金額', before: 1200000, after: 1500000, beforeShown: '1,200,000', afterShown: '1,500,000', changePercent: 25 }],
+      create: null, similar: null, basis: { meetingId: null, meetingTitle: null, quote: null }, precedents: { total: 0, items: [] }, materials: [], proposedReason: '', requestedBy: 'u-me', requestedByAi: true,
+      approver: null, approverRule: null, approverRuleLabel: null, hash: H, version: 1, createdAt: new Date().toISOString(), viewerMayApprove: true, viewerIsRequester: true, outcome: null,
+    } }) as never,
+  })
+}
+
 const inboxHooks: { noticeAgain?: () => void } = {}
 if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
   const notices = emitter<{ companyId: string }>()

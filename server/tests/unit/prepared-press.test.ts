@@ -37,9 +37,13 @@ describe('a slot goes only when what it rests on went (slotGate)', () => {
     expect(slotGate(slots, 1, ['sent'])).toBe('go')
   })
 
-  it('an OK someone else still gives makes what follows wait, except a mail that names nothing it rests on', () => {
+  it('an OK someone else still gives makes what follows wait, a mail that names nothing it rests on too; rests_on: [] goes', () => {
     expect(slotGate([AMOUNT, NOTE], 1, ['waiting'])).toBe('wait')
-    expect(slotGate([AMOUNT, MAIL], 1, ['waiting'])).toBe('go')
+    // A quote attached to the mail never leaves before the OK on its amount.
+    expect(slotGate([AMOUNT, MAIL], 1, ['waiting'])).toBe('wait')
+    // Said so, a mail that rests on nothing goes whatever came before.
+    expect(slotGate([AMOUNT, { ...MAIL, restsOn: [] }], 1, ['waiting'])).toBe('go')
+    expect(slotGate([AMOUNT, { ...MAIL, restsOn: [] }], 1, ['not-sent'])).toBe('go')
     // Written, rests_on is kept for a mail too.
     expect(slotGate([AMOUNT, { ...MAIL, restsOn: ['amount'] }], 1, ['waiting'])).toBe('wait')
     // Named, only those: a slot that does not rest on the waiting one goes.
@@ -78,6 +82,12 @@ describe('a step\'s sends: (the order is the declaration\'s)', () => {
     ])
   })
 
+  it('rests_on: [] is kept as resting on nothing, never read as not written (which rests on every earlier slot)', () => {
+    const r = withSends('      - { slot: amount, kind: operation, operation: update_deal }\n      - { slot: thanks, kind: mail, rests_on: [] }\n')
+    expect(errorsOf(r)).toBe('')
+    expect(r.ok && r.value.manifest.steps.read_minutes.sends?.[1]).toEqual({ slot: 'thanks', kind: 'mail', optional: false, restsOn: [] })
+  })
+
   it('refuses what would leave the order or the slot to a guess', () => {
     expect(errorsOf(withSends('      - { slot: amount, kind: operation, operation: update_deal, rests_on: [thanks] }\n      - { slot: thanks, kind: mail }\n')))
       .toMatch(/rests_on「thanks」は、この slot より前にありません/)
@@ -103,6 +113,8 @@ function world(o: {
   sends: PluginStepSend[]; approvals: ApprovalView[]; drafts: OutboundMailView[]; unreadable?: string[]; runState?: string
   /** The member's runs closed lately, newest closed first (`closedOnRecordsSince`). */
   closed?: Array<{ id: string; userId: string; step: string; subject: { kind: 'record'; id: string } }>
+  /** Requests the member reads that no run here made. */
+  elsewhere?: ApprovalView[]
   /** The record's runs, oldest first (`runsOf`). */
   runsOf?: Array<{ id: string; userId: string; step: string }>
   /** The plugin operations a decided request's outcome names (`resultOperationId` → its state). */
@@ -112,7 +124,7 @@ function world(o: {
 }) {
   const calls: string[] = []
   const seenByApprove: { id: string; hash: string; showsOkReasons: boolean }[] = []
-  const approvals = new Map(o.approvals.map(a => [a.id, a]))
+  const approvals = new Map([...o.approvals, ...(o.elsewhere ?? [])].map(a => [a.id, a]))
   const drafts = new Map(o.drafts.map(d => [d.id, d]))
   const ops = [
     ...o.approvals.map((a, i) => op({ key: `a${i}`, kind: 'plugin-operation', refKind: 'approval', refId: a.id })),
@@ -124,6 +136,7 @@ function world(o: {
     operations: () => ops,
     runsOf: () => o.runsOf ?? [],
     closedOnRecordsSince: () => o.closed ?? [],
+    newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
     byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done' }),
     press: () => press,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
@@ -262,17 +275,24 @@ describe('a request closed before it went fills no slot', () => {
   })
 })
 
-describe('someone else\'s OK: the mail goes first, what rests on it waits', () => {
-  it('a request only someone else approves waits; the mail after it goes; a slot resting on it waits', async () => {
+describe('someone else\'s OK: what rests on it waits, a mail that names nothing too', () => {
+  it('a request only someone else approves waits; the mail after it waits for it; nothing is sent', async () => {
     const w = world({
       sends: [AMOUNT, MAIL, { ...NOTE, restsOn: ['amount'] }],
       approvals: [approval('apr-1', { viewerMayApprove: false }), approval('apr-2', { operation: 'add_note' })], drafts: [draft('mail-1')],
     })
     const r = await w.pressNow()
     expect(r.ok && r.value.press.outcome).toBe('waiting')
-    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['waiting', 'sent', 'waiting'])
-    expect(w.calls).toEqual(['claim', 'send:mail-1'])
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['waiting', 'waiting', 'waiting'])
+    expect(w.calls).toEqual(['claim'])
     expect(w.pressState()).toBe('waiting')
+  })
+
+  it('a mail declared rests_on: [] goes first', async () => {
+    const w = world({ sends: [AMOUNT, { ...MAIL, restsOn: [] }], approvals: [approval('apr-1', { viewerMayApprove: false })], drafts: [draft('mail-1')] })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['waiting', 'sent'])
+    expect(w.calls).toEqual(['claim', 'send:mail-1'])
   })
 })
 
@@ -464,6 +484,20 @@ describe('the sets still to press, for 決めること (one job, one row)', () =
   })
 })
 
+describe('an approval request opened on its own finds the set that made it', () => {
+  it('the run on the record it is about, only when that run made it; one the member cannot read finds nothing', async () => {
+    const mine = approval('approval-abc123', { recordId: 'deal-abc123' })
+    const w = world({ sends: [AMOUNT], approvals: [mine], drafts: [], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await w.service.ofRecord(member, 'approval-abc123')).toEqual(ok({ runId: 'run-1' }))
+    const other = world({ sends: [AMOUNT], approvals: [mine], elsewhere: [approval('approval-zzz999', { recordId: 'deal-abc123' })], drafts: [], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await other.service.ofRecord(member, 'approval-zzz999')).toEqual(ok({ runId: null }))
+    const hidden = world({ sends: [AMOUNT], approvals: [mine], drafts: [], unreadable: ['approval-abc123'], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await hidden.service.ofRecord(member, 'approval-abc123')).toEqual(ok({ runId: null }))
+    const create = world({ sends: [AMOUNT], approvals: [approval('approval-abc123', { recordId: null })], drafts: [], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await create.service.ofRecord(member, 'approval-abc123')).toEqual(ok({ runId: null }))
+  })
+})
+
 describe('the set as shown is the set as a press would meet it', () => {
   it('a slot resting on one that waits for someone else reads as waiting, not as ready to press', async () => {
     const w = world({
@@ -471,7 +505,7 @@ describe('the set as shown is the set as a press would meet it', () => {
       approvals: [approval('apr-1', { viewerMayApprove: false }), approval('apr-2', { operation: 'add_note' })], drafts: [draft('mail-1')],
     })
     const v = await w.service.view(member, 'run-1')
-    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['waiting', 'ready', 'waiting'])
+    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['waiting', 'waiting', 'waiting'])
   })
 
   it('a slot after one of unknown outcome reads as held', async () => {
@@ -535,6 +569,9 @@ describe('a write the outside refused for sure is 送れていない, with its w
     })
     const r = await w.pressNow()
     expect(r.ok && r.value.press.slots[0]).toMatchObject({ state: 'not-sent', code: 'WRITE_FAILED', error: 'サンプルCRM が書き込みを断りました。' })
+    // The outside service failed first: the mail after it is not sent (the set stops there).
+    expect(w.calls.some(c => c.startsWith('send:'))).toBe(false)
+    expect(r.ok && r.value.press.outcome).toBe('stopped')
     const v = await w.service.view(member, 'run-1')
     expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['not-sent', 'held'])
   })

@@ -67,7 +67,7 @@ export const REFERENCE_MEANINGS = {
     connector_roles: '使うつなぎ先の役目',
     actions: '自動で進む時に、AI が使える操作（<型>.<操作>）。省くと、手順の型の操作。画面（ui）のある版には、まだ書かない（今のアプリが画面を出さない）',
     creates: '自動で進む時に、AI が作ってよい型。省くと、どの型でも。画面（ui）のある版には、まだ書かない',
-    sends: '人がいない回に AI が準備し、人が確かめて1回押すと送るもの（送る順）。{ slot, kind: mail } か { slot, kind: operation, operation }。rests_on で前の slot が送れた時だけ、optional で無くてもよい',
+    sends: '人がいない回に AI が準備し、人が確かめて1回押すと送るもの（送る順）。{ slot, kind: mail } か { slot, kind: operation, operation }。rests_on で前の slot が送れた時だけ（書かないと前の slot 全部を待つ。メールも、ほかの人の OK を待つ。待たないものは rests_on: []）、optional で無くてもよい',
     browser_skills: 'この手順が使うブラウザの手順（browser.yaml のある会社の Skill）の名前。start: person の手順だけ。サイトと書き込み先は Skill の browser.yaml に書く',
     runs_as: 'この手順を動かす・使う人（[{ type: role, id: 役割の名前 }] か { type: user, id: … }。役割は roles に書いたもの）。会社の管理者が選ぶ時に、その人たちが先に選ばれた形で出る（決めるのは管理者）。when の手順には書いておく',
   },

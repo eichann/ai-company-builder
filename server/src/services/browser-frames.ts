@@ -732,7 +732,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
       personWrites: host === undefined ? true : deps.siteGrants.allows(member, host, 'write'),
       skill: skillState,
     }
-    return ok({ view: browserWriteReadiness(facts, clock.now()), host, skillPath: resolvedSkill })
+    const view = browserWriteReadiness(facts, clock.now())
+    // The admins' part read by an owner or admin is theirs to do (`ask` below refuses them): the app offers no 「管理者に頼む」.
+    const own = !view.ready && view.next.who === 'admin' && hasFullAccess(member.role)
+    return ok({ view: own ? { ...view, next: { ...view.next, canAct: true } } : view, host, skillPath: resolvedSkill })
   }
 
   // 「管理者に頼む」 (the end of this file): the readiness below read again, then the owners' and admins' inbox.

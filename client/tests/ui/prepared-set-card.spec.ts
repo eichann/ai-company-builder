@@ -63,12 +63,12 @@ test('an answer lost on the way: not known, read again; what the server holds is
   expectNoPageErrors(state)
 })
 
-test('someone else\'s OK: the change says it waits, the mail says it went', async ({ page }) => {
+test('someone else\'s OK: the change says it waits, and the mail that rests on it says it goes after the OK, pressed again', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { case: 'waiting' })
   const c = card(page)
   await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
   await expect(c.locator('[data-slot="amount"]')).toContainText('ほかの人の OK を待っています')
-  await expect(c.locator('[data-slot="thanks"]')).toContainText('送りました')
+  await expect(c.locator('[data-slot="thanks"]')).toContainText('ほかの人の OK が出てから送ります。OK が出たら、もう一度［確かめて送る］を押してください')
   expectNoPageErrors(state)
 })
 
@@ -95,7 +95,8 @@ test('a refused mail: the press says it stopped, and the mail read back as ready
   const state = await openPreview(page, 'prepared-set-card', { case: 'refused' })
   const c = card(page)
   await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
-  await expect(c).toContainText('送れなかったものがあったので、そこで止めました')
+  // One thing to do: the stop line points at the slot's own reason, never at something else (16段 4回目, 写真90).
+  await expect(c.locator('[data-set-stopped]')).toHaveText('送れなかったものがあったので、そこで止めました。上の「送っていません」の理由のとおりにしてから、もう一度押してください。')
   await expect(c.locator('[data-slot="thanks"] [data-slot-state="not-sent"]')).toHaveText('送っていません：資料が変わりました。新しい PDF を確かめてから送ってください。')
   await expect(c.locator('[data-slot="amount"] [data-slot-state="sent"]')).toBeVisible()
   expectNoPageErrors(state)
@@ -104,7 +105,10 @@ test('a refused mail: the press says it stopped, and the mail read back as ready
 test('a mail still marked 「要確認」: no place to fill it here, the button is off, and the mail\'s own card is named', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { case: 'marked' })
   const c = card(page)
-  await expect(c.locator('[data-set-blocked]')).toContainText('「要確認」の印が残っています')
+  await expect(c.locator('[data-set-blocked]')).toContainText('「要確認」の印が残っています。メールのカードを開いて書き直してから')
+  // Where it is fixed is reached from here, wherever the card stands (no 「下のカード」 on an approval or a closed task).
+  await c.getByRole('button', { name: 'メールのカードを開く' }).click()
+  await expect(page.locator('#opened')).toHaveText(/^mail:outbound_message-/)
   await expect(c.getByRole('textbox')).toHaveCount(0)
   await expect(c.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
   expectNoPageErrors(state)
@@ -113,7 +117,8 @@ test('a mail still marked 「要確認」: no place to fill it here, the button 
 test('a first Slack message: the button is off and its own card is named, where whom it goes to is checked', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { case: 'chatstart' })
   const c = card(page)
-  await expect(c.locator('[data-set-blocked]')).toContainText('Slack の最初の1通は、下の「AI が用意したもの」のカードで相手を確かめてから送ってください')
+  await expect(c.locator('[data-set-blocked]')).toContainText('Slack の最初の1通は、そのカードを開いて相手を確かめてから送ってください')
+  await expect(c.getByRole('button', { name: 'Slack のカードを開く' })).toBeVisible()
   await expect(c.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
   expectNoPageErrors(state)
 })
@@ -121,7 +126,7 @@ test('a first Slack message: the button is off and its own card is named, where 
 test('a new record like existing ones: the button is off and the request\'s own card is named for 同じ／別', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { case: 'similar' })
   const c = card(page)
-  await expect(c.locator('[data-set-blocked]')).toContainText('似ている案件があります。下の承認のカードで、同じか別かを選んでください。別なら、そこで［別の案件として作る］と［承認する］まで押してから')
+  await expect(c.locator('[data-set-blocked]')).toContainText('似ている案件があります。承認のカードを開いて、同じか別かを選んでください。別なら、そこで［別の案件として作る］と［承認する］まで押してから')
   await expect(c.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
   expectNoPageErrors(state)
 })
@@ -167,7 +172,10 @@ test('the outside refused the change: 送っていません with its words even 
   await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
   await expect(c.locator('[data-slot="amount"] [data-slot-state="not-sent"]')).toHaveText('送っていません：サンプルCRM が書き込みを断りました。')
   await expect(c.locator('[data-slot="thanks"] [data-slot-state="held"]')).toBeVisible()
-  await expect(c.locator('[data-set-stopped]')).toHaveText('送れなかったものがあったので、そこで止めました。AI にもう一度準備してもらってください。メールだけなら、下のカードから送れます。')
+  // Never 「AI にもう一度準備」 (what went would go twice); the way to the item that did not go is beside it.
+  await expect(c.locator('[data-set-stopped]')).toHaveText('送れなかったものがあったので、そこで止めました。送れなかったものは、そのカードを開いて確かめてください。')
+  await c.locator('[data-slot="amount"]').getByRole('button', { name: '承認のカードを開く' }).click()
+  await expect(page.locator('#opened')).toHaveText(/^approval:approval-/)
   await expect(c.getByRole('button', { name: '確かめて送る' })).toHaveCount(0)
   expectNoPageErrors(state)
 })
@@ -189,4 +197,16 @@ test('the set\'s read fails on the way: nothing is shown on the task, and the pa
   await page.waitForTimeout(500)
   await expect(card(page)).toHaveCount(0)
   expectNoPageErrors(state)
+})
+
+test('a set that is over, or broken by a request taken back and a mail sent by hand, is not offered again when the record opens', async ({ page }) => {
+  for (const kase of ['over', 'broken']) {
+    const state = await openPreview(page, 'prepared-set-card', { case: kase })
+    // Read through (the set and its items), then a moment for what it draws.
+    await expect(page.locator('#approval-reads')).toHaveText('1')
+    await page.waitForTimeout(200)
+    await expect(page.locator('[data-prepared-set]')).toHaveCount(0)
+    await expect(page.getByText('AI にもう一度準備')).toHaveCount(0)
+    expectNoPageErrors(state)
+  }
 })

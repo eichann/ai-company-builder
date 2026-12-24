@@ -347,6 +347,29 @@ describe('HubSpot changed meanwhile', () => {
     expect(patches()).toBe(n)
   })
 
+  it('a date sent as a day and held outside with a time is the same day: undone, not 「ほかの人が変えました」', async () => {
+    const id = recordOf('1000000005')
+    const dated = MAPPING.replace('    amount:     {', '    close_date: { from: closedate, write: true }\n    amount:     {')
+    const saved = await services.plugins.saveMapping(owner, 'sample-sales', { text: dated, acknowledgeAuto: [...ACK, 'close_date'] })
+    expect(saved.ok, JSON.stringify(saved)).toBe(true)
+    try {
+      expect((await person('op-owner', 'POST', '/import')).status).toBe(200) // the record takes in the field just mapped
+      const before = fake.deal('1000000005')!.properties.closedate
+      const w = await person('op-owner', 'POST', `/records/${id}/operations/update_deal`, update(id, { close_date: '2027-03-31' }))
+      expect(w.status, JSON.stringify(w.body)).toBe(200)
+      expect(w.body.data.operation.state).toBe('applied')
+      fake.changeDealOutside('1000000005', { closedate: '2027-03-31T00:00:00Z' })
+      expect(await person('op-owner', 'POST', `/operations/${w.body.data.operation.id}/undo`)).toMatchObject({ status: 200 })
+      expect(fake.deal('1000000005')!.properties.closedate).toBe(before)
+      // Another day is another person's change, as before.
+      const again = await person('op-owner', 'POST', `/records/${id}/operations/update_deal`, update(id, { close_date: '2027-03-31' }))
+      fake.changeDealOutside('1000000005', { closedate: '2027-04-01T00:00:00Z' })
+      expect(await person('op-owner', 'POST', `/operations/${again.body.data.operation.id}/undo`)).toMatchObject({ status: 409, body: { code: 'CHANGED_OUTSIDE' } })
+    } finally {
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
+    }
+  })
+
   it('the previous value written back is the raw one stored with the operation, not the current mapping\'s reading', async () => {
     const id = recordOf('1000000010') // juchu_kakudo medium, assignee op-member
     const w = await person('op-member', 'POST', `/records/${id}/operations/update_deal`, update(id, { confidence: 'a' }))

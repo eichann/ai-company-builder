@@ -306,6 +306,8 @@ export interface NotificationItem {
    * for whom. An app released before it shows the text.
    */
   aiWaiting?: true
+  /** `ai_started` only: no run of the AI began since (earlier work is ahead, or the app is closed); the text says 「これから」. */
+  aiToStart?: true
   aiChange?: {
     pluginId: string; operationId: string; undone: boolean
     /** What it changed, by the type's field labels (state left out). Absent from a server before it. */

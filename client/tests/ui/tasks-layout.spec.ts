@@ -258,6 +258,18 @@ test('ending a プロジェクト with its card’s ［終える］ closes its t
   expectNoPageErrors(state)
 })
 
+test('a set the member\'s AI prepared on a record that is not a やること: its 「確かめて送る」 card stands on that record\'s card', async ({ page }) => {
+  const PROJECT = 'acb-record:project-aaaaaa1'
+  const state = await openPreview(page, 'skill-layout', { tasks: '1', set: '1', seed: JSON.stringify({
+    'editor:demo': JSON.stringify({ openFiles: [PROJECT], activeFilePath: PROJECT, leftTab: 'tasks', records: { 'project-aaaaaa1': { title: '新人研修の見直し', type: 'project' } } }),
+  }) })
+  const set = page.locator('[data-prepared-set]')
+  await expect(set).toContainText('AI が用意したものを、まとめて送ります')
+  await expect(set).toContainText('1,500,000')
+  await expect(set.getByRole('button', { name: '確かめて送る' })).toBeVisible()
+  expectNoPageErrors(state)
+})
+
 // UX 点検 14 (owner decision 2026-11-28, 案A; tasks-ui.md "Working through a list"): the list stays beside the item it
 // shows. ↑ ↓ (j k) show the neighbour in the same preview tab with 「n / N」, Enter moves into the item, Esc goes back to
 // its row. Catches keys that do nothing, a count that does not follow, the focus lost on the way in or out.

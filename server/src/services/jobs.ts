@@ -71,7 +71,7 @@ const samePause = (job: JobRow, from: JobPauseSnapshot) => job.pausedReason === 
   && job.pausedAt === from.pausedAt && job.approvedVersion === from.approvedVersion
 const STEP_PERSON_OUTSIDE = () => refuse('conflict', 'この人は、この業務の記録を見られないため、手順を任せられません。見られる人を確かめてください。', { code: 'JOB_STEP_PERSON_OUTSIDE' })
 const RETIRED = () => refuse('conflict', 'この自動の仕事はもう使われていません。', { code: 'JOB_RETIRED' })
-const PLACE_NEEDED = () => refuse('conflict', 'この自動の仕事は、できたものを置く先を責任者が受け取るときに選びます。アプリを新しくしてから、「設定」→「仕事」→「自分の自動の仕事」の「置き先を選んで受け取る」で選んでください。', { code: 'JOB_PLACE_NEEDED' })
+const PLACE_NEEDED = () => refuse('conflict', 'この自動の仕事は、できたものを置く先を責任者が受け取るときに選びます。アプリを新しくしてから、「設定」→「AI」→「自分の自動の仕事」の「置き先を選んで引き受ける」で選んでください。', { code: 'JOB_PLACE_NEEDED' })
 const PLACE_NOT_USABLE = () => refuse('conflict', '選んだ置き先を使えません（選んでから時間がたったか、消されました）。もう一度選んでください。', { code: 'JOB_PLACE_NOT_USABLE' })
 /** A version of a shape this server build does not know (a newer build wrote it): never approved, accepted or resumed here. */
 const SCHEMA_UNKNOWN = () => refuse('conflict', 'この自動の仕事は新しい版のサーバーで作られたため、このサーバーでは扱えません。', { code: 'JOB_SCHEMA_UNKNOWN' })

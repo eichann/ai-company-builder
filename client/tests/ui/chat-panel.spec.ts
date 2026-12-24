@@ -550,6 +550,75 @@ test('a site card waiting for the press makes its own consultation 「あなた�
   await expect(sidebar.getByRole('region', { name: 'あなたの番' })).toHaveCount(0)
 })
 
+test.describe('a site card that waits for the press, in a long conversation', () => {
+  const list = (page: Page) => page.locator('.overflow-auto', { has: page.getByText(/^質問\d+: /) }).locator('visible=true')
+  const card = (page: Page) => page.locator('[data-press-card]').locator('visible=true')
+  const away = (page: Page) => page.getByRole('button', { name: '確かめるカードがあります' })
+  const writing = async (page: Page, id: string) => (await page.evaluateHandle(() => window.__acbChat)).evaluate((c, id) => {
+    c.send({ type: 'text-start', id }); c.text(id, '次の作業の説明です。\n\n'.repeat(60)); c.send({ type: 'text-end', id })
+  }, id)
+  /** The conversation under way; the card comes up when `arrive` is called, and is answered by `answered`. */
+  const start = async (page: Page) => {
+    await openPreview(page, 'chat-header', { history: 'long', turn: 'manual' })
+    await page.evaluate(() => {
+      const w = window as unknown as { electronAPI: Record<string, unknown>; __waits: boolean }
+      w.__waits = true
+      w.electronAPI.getBrowserWriteCard = async () => ({ ok: true, view: {
+        title: 'ブラウザ操作：AI が書く作業', siteLabel: 'shop.example.test', phase: 'running', values: [], sentences: ['見積書の申請を1件出します'], card: null, readAt: null, contentHash: null, message: null, result: null,
+        ...(w.__waits ? { press: { seq: 1, line: '（/requests）・すること：送る（作る・保存する）', verb: '申請する', items: [{ label: '件名', value: '社内報の印刷 500部', byAi: true }, { label: '取引先', value: '株式会社みほん食品', byAi: true }] } } : {}),
+      } })
+    })
+    await expect(page.getByText(/^質問120: /).locator('visible=true')).toBeVisible({ timeout: 15_000 })
+    await send(page, '社内報の印刷 500部を申請して')
+    await turnStarted(page)
+  }
+  const arrive = (page: Page) => chat(page, c => c.send({ type: 'data-browser-inspection', id: `browser-inspection-bf_${'c'.repeat(32)}`, data: { id: `bf_${'c'.repeat(32)}`, companyId: 'co-1', planId: `bf_${'c'.repeat(32)}`, conversationId: null, at: '2026-12-24T01:00:00.000Z' } }))
+
+  test('it comes into view and stays there while the AI writes on; answered, the list follows again', async ({ page }) => {
+    await start(page)
+    await arrive(page)
+    await expect(card(page).getByRole('button', { name: '申請する' })).toBeInViewport()
+    // Marked against what the member wrote in this very conversation.
+    await expect(card(page).locator('[data-not-written="true"]')).toHaveCount(1)
+    await expect(card(page).locator('[data-not-written="true"]')).toContainText('みほん食品')
+    await writing(page, 'more-1')
+    await page.waitForTimeout(600)
+    await expect(card(page).getByRole('button', { name: '申請する' })).toBeInViewport()
+    await expect(away(page)).toHaveCount(0)
+    await page.evaluate(() => { (window as unknown as { __waits: boolean }).__waits = false })
+    await expect(card(page)).toHaveCount(0)
+    await writing(page, 'more-2')
+    await expect.poll(() => list(page).evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(120)
+  })
+
+  test('the member reading above is not moved: 「確かめるカードがあります」 is there, and one press goes to it', async ({ page }) => {
+    await start(page)
+    await list(page).hover()
+    await page.mouse.wheel(0, -3000)
+    await expect.poll(() => list(page).evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeGreaterThan(1000)
+    const at = await list(page).evaluate(el => el.scrollTop)
+    await arrive(page)
+    await expect(away(page)).toBeVisible()
+    expect(Math.abs(await list(page).evaluate(el => el.scrollTop) - at)).toBeLessThan(5)
+    await away(page).click()
+    await expect(card(page).getByRole('button', { name: '申請する' })).toBeInViewport()
+    await expect(away(page)).toHaveCount(0)
+  })
+
+  test('the member writing in the composer is not moved to the card', async ({ page }) => {
+    await start(page)
+    await writing(page, 'before')
+    await input(page).click()
+    await page.keyboard.insertText('書きかけの文')
+    await page.setViewportSize({ width: 1000, height: 420 })
+    await arrive(page)
+    await expect(card(page)).toBeAttached()
+    await writing(page, 'after')
+    await expect(away(page)).toBeVisible()
+    await typed(page).toBe('書きかけの文')
+  })
+})
+
 test('a choice question waits above the input of its own conversation, survives a tab switch, and is answered in place', async ({ page }) => {
   await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
   await send(page, '提案書を作って')

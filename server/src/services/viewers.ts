@@ -34,7 +34,7 @@ import type { RecordRow } from '../ports/records'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { CONCERNED_TYPES, recordReader, recordReaders, type RecordReader, type ConcernedReading } from './record-access'
+import { asksRule, recordReader, recordReaders, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes } from './record-index'
 import { implementsInterface } from '../../shared/core/record-types'
 
@@ -145,10 +145,10 @@ export function createViewersService(deps: ViewersDeps) {
       // Members-only (records.md "Members-only records"): its own list decides, never the place —
       // before the per-place cache, which would hand one record's readers to another.
       // One with an audience (records.md "Audiences") likewise: its readers are the place's and the audience's.
-      // A record of a concerned type (an approval request, an outbound draft: record-access.ts `CONCERNED_TYPES`) too —
+      // A record of a concerned type (an approval request, an outbound draft: record-access.ts `asksRule`) too —
       // read by its people, not its place — so a mixed batch never labels it with a task's readers or the other way.
       // A type that says who reads it (`typeAudience`: its 担当, its roles): its own people, in the type's words.
-      if (row.members !== null || row.audience !== null || row.typeAudience !== null || CONCERNED_TYPES.has(row.type)) {
+      if (row.members !== null || row.audience !== null || row.typeAudience !== null || asksRule(row.type)) {
         const def = row.typeAudience !== null ? types.get(row.type)?.definition : undefined
         const named = row.typeAudience?.map(s => (s.type === 'field' ? def?.fields[s.id]?.label : deps.roleLabel?.(member.companyId, row.type, s.id)) ?? s.id)
         out.records[row.id] = viewersLabel({
