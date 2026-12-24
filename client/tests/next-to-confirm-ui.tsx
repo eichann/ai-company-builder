@@ -3,6 +3,8 @@
 // the real meeting card, wired as AppShell does, with the real mail card. `?prepared=no|sent|unlinked`: no mail, one sent
 // already, one waiting that is about something else. `?open=1`: the meeting's card is open (the notice's way in);
 // `?inbox=1`: the question under the meeting's row of 受け箱.
+// `?others=1`: another 案件 is near too (no ［つないで、お礼を送る］). `?send=fail|unknown|lost|lostunsent|slow`, `?marks=1`: how the mail goes, or
+// stands. `?link=fail|taken|elsewhere`: the link refused, or made on another PC to this 案件 or another.
 // Fictional data only. `#log` lists what reached main; `?before=1` draws the card without it.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -43,16 +45,22 @@ const meeting = rec(MEETING, 'meeting', 'E社 打ち合わせ', 'read', {
   summary_text: '研修は2月から3回に分けて行う方向で合意。次回までに日程の候補と見積りを出す。',
   source_ref: JSON.stringify({ conference: 'c1', event: 'e1', docs: [{ kind: 'notes', id: 'notesDoc12345' }] }),
 })
-let linked = false
-let mail: 'draft' | 'sent' | null = params.get('prepared') === 'no' ? null : params.get('prepared') === 'sent' ? 'sent' : 'draft'
+const OTHER = { id: 'deal-e00002', title: 'F社 新人研修' }
+let linked: typeof DEAL | null = params.get('linked') === '1' ? DEAL : null
+type MailState = 'draft' | 'sent' | 'unknown'
+let mail: MailState | null = params.get('prepared') === 'no' ? null : (['sent', 'unknown'] as const).find(s => s === params.get('prepared')) ?? 'draft'
+/** Rewritten by the AI meanwhile. */
+let rewritten = false
 const draft = (): OutboundMailView => ({
-  id: MAIL, state: mail ?? 'draft', version: 2, hash: `sha256:${'a1'.repeat(32)}`, channel: 'email', interactionId: null, from: 'abe@acb.example', byMe: true,
+  id: MAIL, state: mail ?? 'draft', version: 2, hash: `sha256:${(rewritten ? 'b2' : 'a1').repeat(32)}`, channel: 'email', interactionId: null, from: 'abe@acb.example', byMe: true,
   to: [{ ref: `r${'1'.repeat(24)}`, email: 'tamura@e-sha.example', name: '田村', source: 'calendar', firstTime: false }], cc: [],
-  subject: '本日のお打ち合わせのお礼', body: 'E社 田村様\n\n本日はお時間をいただき、ありがとうございました。\n研修の日程の候補とお見積りを、今週中にお送りします。\n\nよろしくお願いいたします。\n',
+  subject: '本日のお打ち合わせのお礼', body: `E社 田村様\n\n本日はお時間をいただき、ありがとうございました。\n研修の日程の候補とお見積りを、${rewritten ? '来週の月曜' : '今週中'}にお送りします。\n${params.get('marks') === '1' ? '（要確認：次回の日時）\n' : ''}\nよろしくお願いいたします。\n`,
   bodyDeleted: false, linkCount: 0, meetingId: MEETING, bundleId: null, sentAt: mail === 'sent' ? '2026-12-22T07:00:00Z' : null, providerMessageId: null,
   lastChangedBy: 'ai', updatedAt: '2026-12-22T06:30:00Z', awaitReply: { expected: false, defaultUntil: '2099-01-07', chosenUntil: null },
 })
 const mailRecord = () => rec(MAIL, 'outbound_message', '本日のお打ち合わせのお礼', mail ?? 'draft', { assignee: 'u-abe' })
+/** What becomes of each send, the first first; then they go. */
+const sends = [params.get('send')]
 const log: string[] = []
 const say = (line: string) => { log.push(line); document.getElementById('log')!.textContent = log.join('\n') }
 const notices = emitter<{ companyId: string }>()
@@ -75,13 +83,15 @@ installElectronAPI({
   refreshNotifications: async () => { if (params.get('slow') === '1') await new Promise(r => setTimeout(r, 600)); return waiting() },
   onNotificationsChanged: notices.subscribe,
   getMeetingCardState: async () => ({ success: false, error: '' }),
-  getMeetingBundleQuestion: async () => ({ success: true, title: meeting.title, canChoose: !linked, noBundle: false, suggested: linked ? null : DEAL }),
+  getMeetingBundleQuestion: async () => ({ success: true, title: meeting.title, canChoose: !linked, noBundle: false, suggested: linked ? null : { ...DEAL, ...(params.get('others') === '1' ? { others: true as const } : {}) } }),
   getViewers: async () => ({ success: true, answer: { records: { [DEAL.id]: { kind: 'department', text: '営業部のみんな', count: 6 } }, files: {} } }),
-  getBundleChoices: async () => ({ success: true, bundles: [{ ...DEAL, typeLabel: '案件' }] }),
-  linkMinutesBundle: async (_c, id, bundleId) => {
+  getBundleChoices: async () => ({ success: true, bundles: [DEAL, OTHER].map(d => ({ ...d, typeLabel: '案件' })) }),
+  linkMinutesBundle: async (_c, id, bundleId, opts) => {
     say(`link ${id}=${bundleId}`)
     if (params.get('link') === 'fail') return { success: false, error: 'つなげませんでした。もう一度お試しください。' }
-    linked = true
+    if (params.get('link') === 'taken') { linked = DEAL; return { success: false, error: 'この会議は、もうつながっています。' } }
+    if (params.get('link') === 'elsewhere' && opts?.onlyWhileUnlinked) { linked = OTHER; return { success: false, error: 'この会議は、もうつながっています。' } }
+    linked = [DEAL, OTHER].find(d => d.id === bundleId) ?? DEAL
     return { success: true }
   },
   declineMinutesBundle: async (_c, id) => { say(`nobundle ${id}`); return { success: true } },
@@ -90,19 +100,29 @@ installElectronAPI({
     if (linked && params.get('slowcard') === '1') await new Promise(r => setTimeout(r, 500))
     if (id !== MEETING) return { success: false, offline: false, error: '見られません' }
     const links: RecordCardLink[] = [
-      ...(linked ? [{ label: 'まとまり', bundle: true as const, record: summaryView(rec(DEAL.id, 'deal', DEAL.title, 'open'), undefined) }] : []),
+      ...(linked ? [{ label: 'まとまり', bundle: true as const, record: summaryView(rec(linked.id, 'deal', linked.title, 'open'), undefined) }] : []),
       ...(mail && params.get('prepared') !== 'unlinked' && (linked || params.get('slowcard') !== '1') ? [{ label: '会議', record: { ...summaryView(mailRecord(), defs.get('outbound_message')), ...(waitsToBeSent(mailRecord(), 'u-abe') ? { toSend: true as const } : {}) } }] : []),
     ]
     return { success: true, card: { record: summaryView(meeting, defs.get('meeting')), version: 3, detail: recordDetailOf(meeting, { 'u-abe': '阿部', 'u-suzuki': '鈴木' }, 'u-abe') ?? undefined,
       fields: [], links, history: [], viewers: { kind: 'people' as const, text: '2人が見られます', count: 2 } } }
   },
   getOutboundMail: async () => ({ success: true, draft: draft() }),
-  sendOutboundMail: (async () => { say('SEND'); mail = 'sent'; return { success: true, draft: draft() } }) as never,
+  sendOutboundMail: (async (_c: string, _id: string, hash: string) => {
+    say(hash === draft().hash ? 'SEND' : 'SEND of another text')
+    const how = sends.shift()
+    if (how === 'slow') await new Promise(r => setTimeout(r, 1500))
+    if (hash !== draft().hash) return { success: false, offline: false, code: 'CONTENT_CHANGED', error: '下書きが変わったので、送っていません。', draft: draft() }
+    if (how === 'fail') return { success: false, offline: false, code: 'SEND_FAILED', error: 'Google が混み合っていて、送れませんでした。' }
+    if (how === 'lost' || how === 'lostunsent') { if (how === 'lost') mail = 'sent'; return { success: false, offline: true, code: null, error: '会社のサーバーにつながりません。' } }
+    mail = how === 'unknown' ? 'unknown' : 'sent'
+    return { success: true, draft: draft(), ...(how === 'unknown' ? { outcome: 'unknown' } : {}) }
+  }) as never,
 })
 ;(window as unknown as { __next: unknown }).__next = {
   // The AI finishes the mail while the member is there; the server's あなた待ち says so.
   ready: () => { mail = 'draft'; notices.emit({ companyId: CO }) },
   sentElsewhere: () => { mail = 'sent' },
+  rewrite: (told: boolean) => { rewritten = true; if (told) notices.emit({ companyId: CO }) },
 }
 
 function Preview() {

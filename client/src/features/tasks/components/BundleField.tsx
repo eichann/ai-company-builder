@@ -25,7 +25,7 @@ export interface BundleQuestion {
   note?: string
   /** ［はい］: the one the server suggests. null = done; else the reason in words. */
   yes?: () => Promise<string | null>
-  /** In place of ［はい］ while what it does could not be read (`note` says so): reads it again. */
+  /** In place of ［はい］, a quieter button with its own words: reading `note` again, or ［つなぐだけ］ where another button links too. */
   again?: { label: string; press: () => Promise<string | null> }
   /** The likely ones the server finds, shown first in the chooser. */
   likely?: BundleChoice[]
