@@ -23,7 +23,7 @@ export function StopAsk({ next, companyId, cardId, host, say, screen, decisions 
   const [sent, setSent] = useState<'no' | 'pending' | 'sent' | 'failed'>('no')
   const shot = screen ? <StopScreen screen={screen} /> : null
   if (next.kind === 'login') {
-    return <LoginAsk resume={next.resume === true} companyId={companyId} cardId={cardId} host={host} say={say} decisions={decisions} shot={shot} />
+    return <LoginAsk resume={next.resume === true} look={next.look === true} companyId={companyId} cardId={cardId} host={host} say={say} decisions={decisions} shot={shot} />
   }
   const answer = (a: 'proceed' | 'cancel') => {
     if (!say || !cardId || sent !== 'no') return
@@ -75,8 +75,8 @@ function decideLogin(companyId: string, cardId: string, choice: 'login' | 'retur
     .catch(() => ({ ok: false as const, message: W.loginGone }))
 }
 
-function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
-  resume: boolean; companyId: string; cardId?: string; host: string; say?: (text: string) => void
+function LoginAsk({ resume, look, companyId, cardId, host, say, decisions, shot }: {
+  resume: boolean; look: boolean; companyId: string; cardId?: string; host: string; say?: (text: string) => void
   decisions?: BrowserStopDecisions; shot: ReactNode
 }) {
   const [state, setState] = useState<'idle' | 'waiting' | 'sent' | 'gone'>('idle')
@@ -127,7 +127,7 @@ function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
         ? <p role="status" className="mt-1 text-small text-text-muted">{W.loginResuming}</p>
         : state === 'gone'
           ? <p role="status" className="mt-1 text-small text-text-muted">{gone ?? W.loginGone}</p>
-          : <p className="mt-1 text-small text-text-muted">{gone ?? (goesOn ? W.loginNote : W.loginAskAgain)}</p>}
+          : <p className="mt-1 text-small text-text-muted">{gone ?? (look ? W.loginLook : goesOn ? W.loginNote : W.loginAskAgain)}</p>}
       {waiting && notYet && <Button size="sm" variant="primary" className="mt-1" onClick={goOn}>{W.loginDoneGoOn}</Button>}
       {shot}
     </div>

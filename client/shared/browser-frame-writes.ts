@@ -1345,7 +1345,7 @@ const CW = BROWSER_WORK_CARD_WORDS
  */
 export function workStopNext(end: WorkEnd, question: string | null, held = 0): BrowserStopNext | null {
   // The login ran out at the send: the window to sign in and look, never a way on (the send is in doubt).
-  if (end.kind === 'unknown' && end.signedOut) return { kind: 'login' }
+  if (end.kind === 'unknown' && end.signedOut) return { kind: 'login', look: true }
   if (end.kind !== 'stopped') return null
   // Only a run that wrote nothing goes on after the login: a new run starts the work over from the site's own state.
   if (end.why === 'need-login') return held === 0 ? { kind: 'login', resume: true } : { kind: 'login' }

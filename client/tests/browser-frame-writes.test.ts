@@ -2317,7 +2317,7 @@ test('the sign-in page right after a send (the login ran out at that moment): th
   assert.equal(text.includes(CW.writeOutcome['not-sent']), false)
   assert.ok(text.includes(CW.signedOut))
   // The card opens the site's window to sign in and look; coming back starts nothing, so nothing is sent again.
-  assert.deepEqual(view.next, { kind: 'login' })
+  assert.deepEqual(view.next, { kind: 'login', look: true })
   for (const answer of ['login', 'returned', 'signedIn', 'proceed']) assert.notEqual(out.wiring.decide(COMPANY, FRAME_RUN, answer)?.ok, true, answer)
   const again = await out.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'いつものクーポン', skill: 'coupons', said: [], values: [], items: [], decision: FRAME_RUN, signal: new AbortController().signal, onCard: () => {} })
   assert.equal(again.words, W.badDecision)
