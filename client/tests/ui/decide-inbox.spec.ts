@@ -101,8 +101,9 @@ test('議事録の宿題の案 row asks its meeting\'s question itself: who will
   await expect(list).not.toContainText('プロジェクト')
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/decide-question.png` })
 
-  // The meeting's own row stays under お知らせ, without the question.
+  // The meeting's own row stays under お知らせ, without the question: read already, its card opened with 受け箱.
   await list.getByRole('tab', { name: /お知らせ/ }).click()
+  await list.getByRole('button', { name: /^確認したもの/ }).click()
   await expect(list.locator('[data-inbox-row="record:meeting-0000q1"]')).toBeVisible()
   await expect(list.getByRole('button', { name: 'はい', exact: true })).toHaveCount(0)
 
@@ -438,4 +439,40 @@ test('受け箱: an AI about to start says 「これから始めます」, never
   await expect(page.locator('[data-inbox-row="record:deal-began001"]')).toContainText('AI が始めました')
   if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/notices-tostart.png` })
   expectNoPageErrors(state)
+})
+
+const activeTab = (page: Page) => page.locator('[data-work-card], [data-testid="record-card"]')
+const clickNotice = (page: Page, recordId?: string) => page.evaluate(id => (window as unknown as { __acbLayout: { macNotificationClicked: (id?: string) => void } }).__acbLayout.macNotificationClicked(id), recordId)
+
+test('受け箱 opened with nothing in the middle opens what waits first; something open is never replaced', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: '1' })
+  await inboxPlace(page).click()
+  const list = decideList(page)
+  await expect(list.locator('[data-decide-row="record:approval-0000aa"] button').first()).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByRole('region', { name: '承認のお願い' })).toBeVisible()
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/opened-first.png` })
+  // Another row is open: leaving 受け箱 and coming back leaves it where it is.
+  await list.locator('[data-decide-row="record:task-accept01"] button').first().click()
+  await expect(page.getByRole('region', { name: '承認のお願い' })).toBeHidden()
+  await strip(page).locator('[data-destination="tasks"]').click()
+  await inboxPlace(page).click()
+  await expect(list.locator('[data-decide-row="record:task-accept01"] button').first()).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByRole('region', { name: '承認のお願い' })).toBeHidden()
+  expectNoPageErrors(state)
+})
+
+test('a clicked Mac notification opens the card it is about: the meeting that still asks, the set\'s record, over what is open', async ({ page }) => {
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: 'question' })
+  await clickNotice(page, 'task-review01')
+  await expect(decideList(page)).toBeVisible()
+  await expect(decideList(page).locator('[data-decide-row="record:task-review01"] button').first()).toHaveAttribute('aria-current', 'true')
+  await expect(activeTab(page).first()).toContainText('B社 商談')
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/notice-meeting.png` })
+  await clickNotice(page, 'approval-0000aa')
+  await expect(page.getByRole('region', { name: '承認のお願い' })).toBeVisible()
+  expectNoPageErrors(state)
+  await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: 'sets' })
+  await clickNotice(page, 'approval-0000s2')
+  await expect(decideList(page).locator('[data-decide-row="set:run-deal01"] button').first()).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByRole('region', { name: '承認のお願い' })).toHaveCount(0)
 })

@@ -116,6 +116,8 @@ import { createRunRegistry } from './records/runs'
 import { registerAiTurnsIpc } from './features/ai-turns/ipc'
 import { createNotificationsWatcher } from './features/notifications/watcher'
 import { createDecideWatch } from './features/inbox/decide-watch'
+import { SET_READY_NOTICE } from '../shared/decide-inbox'
+import type { DesktopTarget } from '../shared/notifications-app'
 import { createDecideReads } from './services/decide-reads'
 import { registerNotificationsIpc } from './features/notifications/ipc'
 import { fileShownStore } from './features/notifications/shown-store'
@@ -552,12 +554,19 @@ onMainWindowFocus = () => insights.focus()
 lifecycle.beforeQuit(() => insights.stop())
 // The title bar's 「あなたの番」 and bell (features/notifications): read with the session here; a Mac
 // notification only for an approval request, a new item in あなたの番 or a fresh notice the server marks (E-27).
+// A click brings the window forward and opens what the notification is about: 受け箱, a record's card beside it, or just the app.
+const notifyAndOpen = (title: string, body: string, click: { companyId: string; target: DesktopTarget }) => desktopShell.notify(title, body, () => {
+  mainWindowHost.focus()
+  const recordId = typeof click.target === 'object' ? click.target.recordId : undefined
+  if (click.target !== 'app') appWindow.send('notifications:openTasks', { companyId: click.companyId, ...(recordId ? { recordId } : {}) })
+})
 // 「決めること」 of the new 受け箱 (notifications.md "The new 受け箱"): read through the shared reads, on the notices watcher's
 // own moments (`onLook` below) for the company whose switch is on; no clock of its own.
 const decideReads = createDecideReads({ baseUrl: getServerApiUrl, cookies: session.cookies, reads: inFlightReads })
 const decideWatch = createDecideWatch({
   reads: decideReads,
   onChanged: companyId => appWindow.send('inbox:decideChanged', { companyId }),
+  onSetReady: (companyId, recordId) => notifyAndOpen(SET_READY_NOTICE.title, SET_READY_NOTICE.body, { companyId, target: { recordId } }),
 })
 lifecycle.beforeQuit(() => decideWatch.stop())
 const notices = createNotificationsWatcher({
@@ -571,11 +580,7 @@ const notices = createNotificationsWatcher({
   watchSignals: companyId => agentControl.watchSignals(companyId),
   onWatch: companyId => insights.watch(companyId),
   onChangeFound: companyId => insights.noticesChanged(companyId),
-  // A click brings the window forward; the morning's 「今日のあなたの番」 also opens the task list.
-  desktopNotify: (title, body, click) => desktopShell.notify(title, body, () => {
-    mainWindowHost.focus()
-    if (click.target === 'tasks') appWindow.send('notifications:openTasks', { companyId: click.companyId })
-  }),
+  desktopNotify: notifyAndOpen,
   shownNotices: fileShownStore(path.join(userDataDir(), 'notices-shown.json')),
 })
 // The task list re-reads on records signals (others' changes reaching this member; one burst = once), and

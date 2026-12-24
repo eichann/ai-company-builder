@@ -21,6 +21,7 @@ import { MailSendButton } from './MailSendButton'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { UnfilledNote, UnfilledText } from './UnfilledText'
+import { keepUnsentReply, unsentReplyOf } from '../unsentReplies'
 import { useOnOpen } from '../hooks/useOutboundMail'
 
 type Step = 'view' | 'edit' | 'confirm'
@@ -213,15 +214,20 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   onDone?: (how: 'sent' | 'discarded') => void
 }) {
   const [draft, setDraft] = useState(card.draft)
+  // The reply box as the member left it (`unsentReplies.ts`): their text over the draft as it was read now.
+  const [unsent] = useState(() => {
+    const kept = replyBox && card.draft.state === 'draft' ? unsentReplyOf(card.companyId, card.draft.id) : null
+    return kept && kept.text !== (card.draft.body ?? '') ? { text: kept.text, moved: kept.from !== (card.draft.body ?? '') } : null
+  })
   const [step, setStep] = useState<Step>('view')
   const [busy, drawBusy] = useState(false)
-  const [notice, setNotice] = useState<Notice | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(unsent?.moved ? { tone: 'warn', text: MAIL_WORDS.replyBoxChangedKept } : null)
   // The draft as it is now, changed under what the member is writing: said, and shown when they ask for it.
   const [newer, setNewer] = useState<OutboundMailView | null>(null)
   const [needsConsent, setNeedsConsent] = useState(false)
   // Edit step.
   const [subject, setSubject] = useState(draft.subject)
-  const [body, setBody] = useState(draft.body ?? '')
+  const [body, setBody] = useState(unsent?.text ?? draft.body ?? '')
   const [choices, setChoices] = useState<MailRecipientView[]>([])
   const [to, setTo] = useState<string[]>([])
   const [cc, setCc] = useState<string[]>([])
@@ -248,6 +254,9 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   // The reply box: the saved body its text started from, so a change of the member's is told from one made elsewhere. A
   // ref, as a press reads it again after its own awaits.
   const boxFrom = useRef(draft.body ?? '')
+  // Kept for the box's next drawing while it is not in the saved draft (`unsentReplies.ts`); null: nothing of theirs is left in it.
+  const keepBox = (text: string | null) => { if (replyBox) keepUnsentReply(card.companyId, draft.id, text === null || text === boxFrom.current ? null : { text, from: boxFrom.current }) }
+  const write = (text: string) => { setBody(text); keepBox(text) }
 
   /** `box`: what the reply box held when ［送る］ was pressed and the saved body it started from (else as drawn now). */
   const failed = (r: Extract<OutboundMailResult, { success: false }>, box: { typed: string; from: string } = { typed: body, from: boxFrom.current }) => {
@@ -263,6 +272,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       const kept = box.typed !== box.from
       if (!kept) setBody(fresh)
       boxFrom.current = fresh
+      keepBox(kept ? box.typed : null)
       if (kept) { setNotice({ tone: 'warn', text: `${toMoved ? MAIL_WORDS.recipientsChanged : ''}${MAIL_WORDS.replyBoxChangedKept}` }); return }
     }
     if (r.needsGoogleConsent === 'mail') setNeedsConsent(true)
@@ -340,6 +350,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     setDraft(fresh)
     setBody(fresh.body ?? '')
     boxFrom.current = fresh.body ?? ''
+    keepBox(null)
     setFills({ of: '', subject: [], body: [] })
     setResendReason('')
     setNewer(null)
@@ -408,6 +419,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const save = () => run(() => outbound.updateOutboundMail(card.companyId, draft.id, edit, card.conversationId ?? undefined), r => {
     setDraft(r.draft)
     boxFrom.current = r.draft.body ?? ''
+    keepBox(null)
     setStep('view')
     setNotice({ tone: 'ok', text: '下書きを保存しました。' })
   })
@@ -423,6 +435,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const sent = (r: Extract<OutboundMailResult, { success: true }>) => {
     setEarlier(null)
     setDraft(r.draft)
+    keepBox(null)
     setStep('view')
     setNotice(r.outcome === 'unknown' ? { tone: 'warn', text: r.message ?? OUTBOUND_CHANNEL_WORDS[r.draft.channel].unknown } : { tone: 'ok', text: OUTBOUND_CHANNEL_WORDS[r.draft.channel].sent })
     // A send whose result nobody knows stays on screen: the member must read what to do about it.
@@ -481,6 +494,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
         shown = saved.draft
         setDraft(shown)
         boxFrom.current = shown.body ?? ''
+        keepBox(null)
       }
       // What the confirm step warns of goes through it (independent review of #1077): a new mail that may wait for an answer,
       // more links than before, files, an address written to for the first time, a place still marked 要確認. Otherwise one press.
@@ -510,7 +524,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     onResolved?.()
     setNotice(sent ? { tone: 'ok', text: '送られていたと記録しました。' } : { tone: 'ok', text: '下書きに戻しました。送るときは、もう一度送るボタンを押してください。' })
   })
-  const discard = () => run(() => outbound.discardOutboundMail(card.companyId, draft.id), r => { setDraft(r.draft); onDone?.('discarded') })
+  const discard = () => run(() => outbound.discardOutboundMail(card.companyId, draft.id), r => { setDraft(r.draft); keepBox(null); onDone?.('discarded') })
   const openFile = async (f: MailAttachmentView) => {
     if (busy) return
     setBusy(true)
@@ -593,7 +607,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
             </div>
           </fieldset>}
           {!slack && <label className="block">件名<input value={subject} onChange={e => setSubject(e.target.value)} className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 dark:border-zinc-600 dark:bg-zinc-900" /></label>}
-          <label className="block">本文<textarea value={body} onChange={e => setBody(e.target.value)} rows={10} className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 font-sans dark:border-zinc-600 dark:bg-zinc-900" /></label>
+          <label className="block">本文<textarea value={body} onChange={e => write(e.target.value)} rows={10} className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 font-sans dark:border-zinc-600 dark:bg-zinc-900" /></label>
           {/* Saving says the words were written beside these files: what changed of them is said here too. */}
           <AttachmentList files={files} unsent={draft.state === 'draft'} busy={busy} onOpen={f => void openFile(f)} onRemove={null} />
           <div className="flex gap-2">
@@ -606,7 +620,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           {step === 'confirm' && <p className="mt-2 text-xs font-medium text-gray-900 dark:text-zinc-100">{MAIL_WORDS.confirmTitle}</p>}
           <MailContent draft={draft} fills={fills} onFill={canFill ? setFills : undefined} busy={busy} body={boxShown
             ? <label className="mt-2 block text-small text-text-muted">{MAIL_WORDS.replyBoxLabel}
-              <textarea aria-label={MAIL_WORDS.replyBoxName} value={body} disabled={busy} onChange={e => setBody(e.target.value)} rows={8}
+              <textarea aria-label={MAIL_WORDS.replyBoxName} value={body} disabled={busy} onChange={e => write(e.target.value)} rows={8}
                 className="mt-0.5 w-full rounded-small border border-border-control bg-bg px-2 py-1 font-sans text-small text-text focus:border-focus-border" />
             </label>
             : undefined} />
