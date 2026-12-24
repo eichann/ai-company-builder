@@ -111,6 +111,8 @@ const op = (o: Partial<AiRunOperationRow> & Pick<AiRunOperationRow, 'key' | 'kin
 /** A run that made `approvals` and `drafts` (in that order: the AI's order, never the press's), its step declaring `sends`. */
 function world(o: {
   sends: PluginStepSend[]; approvals: ApprovalView[]; drafts: OutboundMailView[]; unreadable?: string[]; runState?: string
+  /** Requests the member reads that no run here made. */
+  elsewhere?: ApprovalView[]
   /** The record's runs, oldest first (`runsOf`). */
   runsOf?: Array<{ id: string; userId: string; step: string }>
   /** The plugin operations a decided request's outcome names (`resultOperationId` → its state). */
@@ -120,7 +122,7 @@ function world(o: {
 }) {
   const calls: string[] = []
   const seenByApprove: { id: string; hash: string; showsOkReasons: boolean }[] = []
-  const approvals = new Map(o.approvals.map(a => [a.id, a]))
+  const approvals = new Map([...o.approvals, ...(o.elsewhere ?? [])].map(a => [a.id, a]))
   const drafts = new Map(o.drafts.map(d => [d.id, d]))
   const ops = [
     ...o.approvals.map((a, i) => op({ key: `a${i}`, kind: 'plugin-operation', refKind: 'approval', refId: a.id })),
@@ -131,6 +133,7 @@ function world(o: {
   const aiRuns = {
     operations: () => ops,
     runsOf: () => o.runsOf ?? [],
+    newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
     byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done' }),
     press: () => press,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
@@ -452,6 +455,20 @@ describe('the record\'s set is found from the record, for its own person only', 
   })
 })
 
+describe('an approval request opened on its own finds the set that made it', () => {
+  it('the run on the record it is about, only when that run made it; one the member cannot read finds nothing', async () => {
+    const mine = approval('approval-abc123', { recordId: 'deal-abc123' })
+    const w = world({ sends: [AMOUNT], approvals: [mine], drafts: [], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await w.service.ofRecord(member, 'approval-abc123')).toEqual(ok({ runId: 'run-1' }))
+    const other = world({ sends: [AMOUNT], approvals: [mine], elsewhere: [approval('approval-zzz999', { recordId: 'deal-abc123' })], drafts: [], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await other.service.ofRecord(member, 'approval-zzz999')).toEqual(ok({ runId: null }))
+    const hidden = world({ sends: [AMOUNT], approvals: [mine], drafts: [], unreadable: ['approval-abc123'], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await hidden.service.ofRecord(member, 'approval-abc123')).toEqual(ok({ runId: null }))
+    const create = world({ sends: [AMOUNT], approvals: [approval('approval-abc123', { recordId: null })], drafts: [], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await create.service.ofRecord(member, 'approval-abc123')).toEqual(ok({ runId: null }))
+  })
+})
+
 describe('the set as shown is the set as a press would meet it', () => {
   it('a slot resting on one that waits for someone else reads as waiting, not as ready to press', async () => {
     const w = world({
@@ -523,6 +540,9 @@ describe('a write the outside refused for sure is 送れていない, with its w
     })
     const r = await w.pressNow()
     expect(r.ok && r.value.press.slots[0]).toMatchObject({ state: 'not-sent', code: 'WRITE_FAILED', error: 'サンプルCRM が書き込みを断りました。' })
+    // The outside service failed first: the mail after it is not sent (the set stops there).
+    expect(w.calls.some(c => c.startsWith('send:'))).toBe(false)
+    expect(r.ok && r.value.press.outcome).toBe('stopped')
     const v = await w.service.view(member, 'run-1')
     expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['not-sent', 'held'])
   })

@@ -88,6 +88,10 @@ const NOT_READY = {
 } as const
 /** A first Slack message is sent on its own card (whom it goes to is checked there), never inside a set's press. */
 const CHAT_START_ALONE = { error: 'Slack の最初の1通は、下のカードで相手を確かめてから送ってください。何も送っていません', code: 'CHAT_START_ALONE' } as const
+/** How many of a record's newest runs `ofRecord` looks through for the member's own set. */
+const NEWEST_RUNS = 200
+/** An approval request's record id (records.md: the type before the dash). */
+const APPROVAL_ID_PREFIX = 'approval-'
 /** How long a press holds its claim: past it, a press left by a crash no longer stops the next one. */
 export const PRESS_LEASE_MS = 10 * 60_000
 
@@ -306,13 +310,26 @@ export function createPreparedPress(deps: PreparedPressDeps) {
      */
     async ofRecord(member: Member, recordId: string): Promise<Outcome<{ runId: string | null }>> {
       if (!RECORD_ID_RE.test(recordId)) return refuse('bad-request', '記録を示してください', { code: 'BAD_INPUT' })
-      const runs = deps.companyData.forCompany(member.companyId).aiRuns.runsOf({ kind: 'record', id: recordId })
-      for (const run of [...runs].reverse()) {
+      // An approval request opened on its own (the inbox's row): the set of the run that made it, on the record it is
+      // about — read as the member (one they cannot read finds nothing, and says nothing of it).
+      let on = recordId
+      let made: string | null = null
+      if (recordId.startsWith(APPROVAL_ID_PREFIX)) {
+        const a = await approvals.get(member, recordId)
+        if (!a.ok || !a.value.approval.recordId) return ok({ runId: null })
+        on = a.value.approval.recordId
+        made = recordId
+      }
+      const r = deps.companyData.forCompany(member.companyId).aiRuns
+      // Newest first: a record used for long has more than `runsOf`'s oldest 100, and its latest set must be the one found.
+      for (const run of r.newestRunsOf({ kind: 'record', id: on }, NEWEST_RUNS)) {
         if (run.userId !== member.userId) continue
         const sep = run.step.indexOf(PLUGIN_RUN_STEP_SEPARATOR)
         if (sep <= 0) continue
         const plugin = await deps.plugin(member.companyId, run.step.slice(0, sep))
-        if (plugin?.sends(run.step.slice(sep + PLUGIN_RUN_STEP_SEPARATOR.length))) return ok({ runId: run.id })
+        if (!plugin?.sends(run.step.slice(sep + PLUGIN_RUN_STEP_SEPARATOR.length))) continue
+        if (made !== null && !setOfOperations(r.operations(run.id)).items.some(i => i.id === made)) continue
+        return ok({ runId: run.id })
       }
       return ok({ runId: null })
     },

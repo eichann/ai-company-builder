@@ -10,6 +10,7 @@ import { awaitDayLabel, awaitReplyDefault, localDay } from '../../../../shared/o
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { preparedSetOutbound, type PreparedSetOutbound } from '../api'
 import { useOnOpen } from '../hooks/useOutboundMail'
+import { runCommand } from '../../../shared/commands/commands'
 import { ChangeSection } from './ApprovalCardParts'
 import { MailDraftCard } from './MailDraftCard'
 import { MailSendButton } from './MailSendButton'
@@ -22,13 +23,18 @@ const SET_WORDS = {
   pressing: '送っています…',
   sent: '送りました',
   notSent: '送っていません',
-  stopped: '送れなかったものがあったので、そこで止めました。下の「AI が用意したもの」のカードで直してから、もう一度押してください。',
-  marked: '「要確認」の印が残っています。下の「AI が用意したもの」のメールのカードで書き直してから、［読み直す］を押してください。',
-  chatStart: 'Slack の最初の1通は、下の「AI が用意したもの」のカードで相手を確かめてから送ってください。送ったら［読み直す］を押してください。',
-  similar: (kind: string) => `似ている${kind}があります。下の承認のカードで、同じか別かを選んでください。別なら、そこで［別の${kind}として作る］と［承認する］まで押してから、［読み直す］を押してください。`,
-  stoppedNoMore: '送れなかったものがあったので、そこで止めました。AI にもう一度準備してもらってください。メールだけなら、下のカードから送れます。',
+  // What to do is the slot's own reason above (「少し待って…」「書き直して…」): this line never says something else.
+  stopped: '送れなかったものがあったので、そこで止めました。上の「送っていません」の理由のとおりにしてから、もう一度押してください。',
+  marked: '「要確認」の印が残っています。メールのカードを開いて書き直してから、［読み直す］を押してください。',
+  chatStart: 'Slack の最初の1通は、そのカードを開いて相手を確かめてから送ってください。送ったら［読み直す］を押してください。',
+  similar: (kind: string) => `似ている${kind}があります。承認のカードを開いて、同じか別かを選んでください。別なら、そこで［別の${kind}として作る］と［承認する］まで押してから、［読み直す］を押してください。`,
+  // Never 「AI にもう一度準備」: what went would be prepared and sent again. The item's own card is where it is settled.
+  stoppedNoMore: '送れなかったものがあったので、そこで止めました。送れなかったものは、そのカードを開いて確かめてください。',
+  openMail: 'メールのカードを開く',
+  openChat: 'Slack のカードを開く',
+  openApproval: '承認のカードを開く',
   awaitReply: (day: string) => `送ったあと、相手の返事を待ちます（来なければ ${day}の朝に知らせます）`,
-  awaitPast: '知らせる日が過ぎているので、返事は待ちません。待つときは、下のメールのカードから送ってください。',
+  awaitPast: '知らせる日が過ぎているので、返事は待ちません。待つときは、メールのカードを開いて、そこから送ってください。',
   unknown: '届いたか分かりません。送った先で確かめてください',
   waiting: 'ほかの人の OK を待っています',
   // A slot (a mail too) resting on an OK still to come: nothing goes by itself once the OK is given — the person presses again.
@@ -97,6 +103,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const [stopped, setStopped] = useState(false)
   /** A set was drawn here: a read failing after that is said (a task that never had one stays quiet offline). */
   const shown = useRef(false)
+  /** The set was drawn here with something still open: what becomes of it stays on screen. */
+  const seenOpen = useRef(false)
 
   /** The set as the server holds it now; `again` once more when an item changed between the two reads. */
   const read = useCallback(async (): Promise<void> => {
@@ -112,6 +120,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
         if (items === null) { if (shown.current) setNote({ tone: 'warn', text: SET_WORDS.unread }); setDrawn(null); return }
         if (items === false) { if (attempt === 0) continue; setNote({ tone: 'warn', text: SET_WORDS.changed }); setDrawn(null); return }
         shown.current = true
+        if (stillOpen(r.prepared) || r.prepared.pressing) seenOpen.current = true
         setDrawn({ set: r.prepared, items })
         return
       }
@@ -129,6 +138,11 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   }
   const { set, items } = drawn
   if (set.readiness === 'preparing' || set.readiness === 'stopped') return null
+  // Only a set with something still to go, to wait for or not known: one that is over (sent, or broken by a request taken
+  // back or a mail sent by hand) is not offered again each time the record opens — what went would be prepared twice. The
+  // answer of a press made here stays.
+  // A set seen open here keeps showing what became of it (a press made here, or one elsewhere read again here).
+  if (!stillOpen(set) && !seenOpen.current && Object.keys(last).length === 0 && !set.pressing) return null
   const toGo = set.slots.filter(s => s.state === 'ready')
   const pressing = set.pressing ?? null
   const mail = toGo.map(s => items[s.slot]).find((x): x is Extract<Item, { kind: 'mail' }> => x?.kind === 'mail' && x.draft.state === 'draft')
@@ -138,6 +152,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   // A first Slack message names whom it goes to on its own card only (the server refuses it inside a set).
   const chatStart = mail ? sendNamesWhomShown(mail.draft) : false
   const blocked = marked ? SET_WORDS.marked : chatStart ? SET_WORDS.chatStart : similar ? SET_WORDS.similar(similar.approval.similar!.typeLabel) : null
+  // Where it is settled: the item's own card (opened in the middle, wherever this card stands), never 「下のカード」.
+  const blockedItem: Item | undefined = marked || chatStart ? mail : similar
   // 「返事を待つ」 as the mail's own card would first show it (one rule: awaitReplyDefault).
   const offer = mail && mail.draft.channel !== 'slack' ? mail.draft.awaitReply ?? null : null
   const wait = offer ? awaitReplyDefault(offer, localDay()) : null
@@ -173,18 +189,21 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   return (
     <Frame>
       <p className="text-small text-text-muted">{SET_WORDS.lead}</p>
-      {set.readiness === 'incomplete' && <p role="note" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>準備したものが、送るものとそろっていません。AI にもう一度準備してもらってください。</p>}
       <ol className="space-y-3">
         {set.slots.map((s, i) => <li key={s.slot} data-slot={s.slot} className="rounded-control border border-ai-border bg-surface-raised p-2">
           <SlotItem n={i + 1} slot={s} item={items[s.slot]} companyId={companyId} onResolved={reread} />
-          <SlotLine slot={s} last={last[s.slot]} />
+          <SlotLine slot={s} last={last[s.slot]} item={items[s.slot]} />
         </li>)}
       </ol>
       {blocked && toGo.length > 0 && <div className="flex flex-wrap items-center gap-2">
         <p role="note" data-set-blocked className={`w-full rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>{blocked}</p>
+        {blockedItem && <OpenCardButton item={blockedItem} />}
         <RereadButton busy={reading} onRead={reread} />
       </div>}
-      {wait?.on && toGo.length > 0 && <p data-await-reply className="text-small text-text-muted">{awaitReply ? SET_WORDS.awaitReply(awaitDayLabel(awaitReply.until)) : SET_WORDS.awaitPast}</p>}
+      {wait?.on && toGo.length > 0 && <div className="flex flex-wrap items-center gap-2">
+        <p data-await-reply className="text-small text-text-muted">{awaitReply ? SET_WORDS.awaitReply(awaitDayLabel(awaitReply.until)) : SET_WORDS.awaitPast}</p>
+        {!awaitReply && mail && <OpenCardButton item={mail} />}
+      </div>}
       {stopped && <p role="status" data-set-stopped className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>{toGo.length > 0 ? SET_WORDS.stopped : SET_WORDS.stoppedNoMore}</p>}
       {note && <p role="status" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX[note.tone]}`}>{note.text}</p>}
       {/* A press out elsewhere (another window, or one that never finished): its time is the server's, read again here. */}
@@ -202,6 +221,11 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
       </div>}
     </Frame>
   )
+}
+
+/** Something still to go, to wait for, or not known (a set over or broken has none). */
+function stillOpen(set: PreparedSetView): boolean {
+  return set.slots.some(s => s.state === 'unknown' || (set.readiness === 'ready' && (s.state === 'ready' || s.state === 'waiting')))
 }
 
 function Frame({ children }: { children: ReactNode }) {
@@ -238,7 +262,7 @@ function SlotItem({ n, slot, item, companyId, onResolved }: { n: number; slot: P
  * The slot's state as the server said it; nothing for one still to go — unless the last press tried it and it did not go
  * (read back as ready again): then why, in the refusal's own words, and where to put it right.
  */
-function SlotLine({ slot, last }: { slot: PreparedSlotView; last: PressSlotResult | undefined }) {
+function SlotLine({ slot, last, item }: { slot: PreparedSlotView; last: PressSlotResult | undefined; item: Item | undefined }) {
   // The last press said it did not go; read back as ready again, or as 分からない (a used request whose write is not
   // found), what that press was told still stands.
   const s = last?.state === 'not-sent' && (slot.state === 'ready' || slot.state === 'unknown') ? 'not-sent' : slot.state
@@ -248,7 +272,16 @@ function SlotLine({ slot, last }: { slot: PreparedSlotView; last: PressSlotResul
   if (text === null) return null
   const tone = s === 'sent' ? 'ok' : s === 'waiting' || s === 'held' ? 'info' : 'warn'
   const why = s === 'not-sent' && last?.state === 'not-sent' ? last.error ?? null : null
-  return <p role="status" data-slot-state={s} data-code={last?.code ?? undefined} className={`mt-2 rounded-control border px-2 py-1 text-small ${STATE_BOX[tone]}`}>
+  const line = <p role="status" data-slot-state={s} data-code={last?.code ?? undefined} className={`mt-2 rounded-control border px-2 py-1 text-small ${STATE_BOX[tone]}`}>
     {why ? `${text}：${why}` : text}
   </p>
+  // What did not go is settled on its own card: the way there is beside what it says.
+  return s === 'not-sent' && item ? <div className="flex flex-wrap items-center gap-2">{line}<OpenCardButton item={item} /></div> : line
+}
+
+/** Opens the item's own card (`card.open`): every press there is that card's own (fill, send, 同じ／別, approve). */
+function OpenCardButton({ item }: { item: Item }) {
+  const label = item.kind === 'operation' ? SET_WORDS.openApproval : sendNamesWhomShown(item.draft) || item.draft.channel === 'slack' ? SET_WORDS.openChat : SET_WORDS.openMail
+  const open = () => void runCommand('card.open', item.kind === 'operation' ? { kind: 'approval', id: item.approval.id } : { kind: 'mail', id: item.draft.id })
+  return <button type="button" data-open-card onClick={open} className="rounded-control border border-border-control px-3 py-1.5 text-small text-text hover:bg-surface-sunken">{label}</button>
 }

@@ -21,6 +21,9 @@
 //   (any)      `window.__recordsChanged()` sends the app's records:changed signal; `#mail-reads` counts the mail's reads
 //   noanswer   the set's read fails on the way (the call rejects): nothing is shown, and nothing breaks
 //   pressing   a press is out elsewhere when the card opens; it ends, and ［読み直す］ shows what went
+//   over       everything of it went before the card opened: nothing is shown
+//   broken     the request was taken back and the mail sent by hand (the set no longer whole): nothing is shown
+//   (any)      ［…のカードを開く］ writes the card it opened into `#opened` (`card.open`)
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
@@ -32,6 +35,7 @@ import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { PreparedSetView } from '../../shared/types/prepared-press'
 import type { PreparedPressInput, PreparedPressResult } from '../shared/tasks'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import { commands } from '../src/shared/commands/commands'
 
 const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.documentElement.classList.add('dark')
@@ -65,11 +69,11 @@ const draft: OutboundMailView = {
 } as unknown as OutboundMailView
 
 type Slot = PreparedSetView['slots'][number]
-let states: { amount: Slot['state']; thanks: Slot['state'] } = CASE === 'allwait' ? { amount: 'waiting', thanks: 'waiting' } : CASE === 'unknown' ? { amount: 'sent', thanks: 'unknown' } : { amount: 'ready', thanks: 'ready' }
+let states: { amount: Slot['state']; thanks: Slot['state'] } = CASE === 'over' ? { amount: 'sent', thanks: 'sent' } : CASE === 'broken' ? { amount: 'not-sent', thanks: 'absent' } : CASE === 'allwait' ? { amount: 'waiting', thanks: 'waiting' } : CASE === 'unknown' ? { amount: 'sent', thanks: 'unknown' } : { amount: 'ready', thanks: 'ready' }
 let reads = 0
 let presses = 0
 const set = (): PreparedSetView => ({
-  runId: 'run-preview01', readiness: 'ready', hash: SET_HASH, pressing: CASE === 'pressing' && reads === 1 ? { pressAgainAt: '2099-01-01T01:10:00.000Z' } : null,
+  runId: 'run-preview01', readiness: CASE === 'broken' ? 'incomplete' : 'ready', hash: SET_HASH, pressing: CASE === 'pressing' && reads === 1 ? { pressAgainAt: '2099-01-01T01:10:00.000Z' } : null,
   slots: [
     { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount },
     { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
@@ -79,6 +83,8 @@ const log = (input: PreparedPressInput) => {
   const el = document.getElementById('pressed')!
   el.textContent = `${el.textContent ?? ''}${JSON.stringify(input)}\n`
 }
+
+commands.register('card.open', args => { const el = document.getElementById('opened')!; el.textContent = `${el.textContent ?? ''}${args.kind}:${args.id}\n` })
 
 let recordsListener: ((c: { companyId: string }) => void) | null = null
 ;(window as unknown as { __recordsChanged: () => void }).__recordsChanged = () => recordsListener?.({ companyId: 'co-preview' })
@@ -91,7 +97,7 @@ installElectronAPI({
     if (CASE === 'pressing' && reads > 1) states = { amount: 'sent', thanks: 'sent' }
     return { success: true, prepared: set() }
   },
-  getApproval: async () => ({ success: true, approval, names: {} }),
+  getApproval: async () => { const el = document.getElementById('approval-reads')!; el.textContent = String(Number(el.textContent) + 1); return { success: true, approval, names: {} } },
   getOutboundMail: async () => { mailReads++; document.getElementById('mail-reads')!.textContent = String(mailReads); return { success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView } },
   resolveOutboundMail: async (_c: string, _id: string, sent: boolean) => {
     states = { ...states, thanks: sent ? 'sent' : 'ready' }
@@ -129,6 +135,8 @@ createRoot(document.getElementById('root')!).render(
   <div className="mx-auto max-w-2xl bg-bg pb-5 text-text">
     <PreparedSetCard companyId="co-preview" recordId="task-preview01" />
     <pre id="pressed" aria-label="押した中身" className="hidden" />
+    <pre id="approval-reads" aria-label="承認を読んだ回数" className="hidden">0</pre>
+    <pre id="opened" aria-label="開いたカード" className="hidden" />
     <pre id="mail-reads" aria-label="メールを読んだ回数" className="hidden">0</pre>
   </div>,
 )
