@@ -150,7 +150,7 @@ for (const stop of ['decide', 'work', 'wrote', 'login', 'look', 'resume', 'block
     await openPreview(page, 'browser-inspection-card', q({ stop }))
     await expect(page.locator('[role="status"]').first()).toBeVisible()
     const told = await page.evaluate(() => (window as unknown as { __buttons: string[] }).__buttons)
-    expect(told.length).toBe({ blocked: 0, 'doubt-later': 0, decide: 3, work: 3, doubt: 2 }[stop] ?? 1)
+    expect(told.length).toBe({ decide: 3, work: 3, fix: 2, doubt: 3 }[stop] ?? 1)
     await expect(page.getByRole('group').getByRole('button')).toHaveText(told)
   })
 }

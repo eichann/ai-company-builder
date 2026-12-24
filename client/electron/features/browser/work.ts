@@ -760,7 +760,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       }
       const stoppedBefore = (why: WorkStopReason) => {
         if (entry) { entry.phase = 'failed'; entry.inDoubt = null; entry.result = resultOf({ kind: 'stopped', why }, [], null) }
-        return said(workWordsForAi({ kind: 'stopped', why }, input.items, []))
+        return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], entry ? workCardButtons(viewOf(entry)) : undefined))
       }
       // [a Skill] the server builds the frames from the approved declaration it reads itself, and says which Skill a name
       // means (its path: the company's or a department's; a name two Skills share is refused, never guessed).
@@ -930,7 +930,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           e.phase = 'failed'
           const why: WorkStopReason = made.kind === 'no-answer' ? 'network' : 'server-refused'
           e.result = resultOf({ kind: 'stopped', why }, [], null)
-          return said(workWordsForAi({ kind: 'stopped', why }, input.items, []))
+          return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], workCardButtons(viewOf(e))))
         }
       }
       /** The card's question about a write outside the promise: true once the person said 「書いてよい」 and the server took it. */
@@ -1031,7 +1031,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           e.phase = 'failed'
           // The result's headline says why, once (no second box repeating that it stopped).
           e.result = resultOf({ kind: 'stopped', why }, [], null)
-          return said(workWordsForAi({ kind: 'stopped', why }, input.items, []))
+          return said(workWordsForAi({ kind: 'stopped', why }, input.items, [], [], false, [], workCardButtons(viewOf(e))))
         }
       }
 
