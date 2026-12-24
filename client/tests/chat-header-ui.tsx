@@ -679,8 +679,8 @@ const control = {
 const pendingQuestions = new Map<string, ReturnType<typeof parseChoiceQuestions>>()
 Object.assign(window, { __acbChat: control })
 // The app's cards that wait for the member's press (AppShell hands its one list in): a spec sets them through __acbWaiting.
-let setWaitingCards: (cards: ReadonlyArray<{ cardId: string }>) => void = () => {}
-Object.assign(window, { __acbWaiting: (ids: string[]) => setWaitingCards(ids.map(cardId => ({ cardId }))) })
+let setWaitingCards: (cards: ReadonlyArray<{ cardId: string; until?: string }>) => void = () => {}
+Object.assign(window, { __acbWaiting: (ids: string[], until?: string) => setWaitingCards(ids.map(cardId => ({ cardId, until }))) })
 
 function manualStream(signal: AbortSignal | null | undefined): Response {
   const body = new ReadableStream<Uint8Array>({
@@ -813,7 +813,7 @@ function OpenRecordStandIn({ recordId }: { recordId: string | null }) {
 type PreviewPanelProps = Omit<Parameters<typeof ChatPanel>[0], 'waitingCards'>
 const NONE_WAITING: ReadonlyArray<{ cardId: string }> = []
 function PreviewChatPanel(props: PreviewPanelProps) {
-  const [waitingCards, setCards] = useState<ReadonlyArray<{ cardId: string }>>([])
+  const [waitingCards, setCards] = useState<ReadonlyArray<{ cardId: string; until?: string }>>([])
   setWaitingCards = setCards
   return params.get('tomari') === '1' ? <TomariChatPanel {...props} /> : <ChatPanel {...props} waitingCards={waitingCards} />
 }

@@ -16,14 +16,16 @@ import { decideBrowserStop, openBrowserSite, type BrowserStopDecisions } from '.
  * (outside text): React text only. Beside it, the screen the operator stopped on (agent-browser.md "The stopped card shows
  * the screen"): an image held in memory only, handed with the card's view — never kept by the chat.
  */
-export function StopAsk({ next, companyId, cardId, host, say, screen, decisions }: {
+export function StopAsk({ next, companyId, cardId, host, say, screen, decisions, blockRef }: {
   next: BrowserStopNext; companyId: string; cardId?: string; host: string; say?: (text: string) => void; screen?: BrowserStopScreen
   decisions?: BrowserStopDecisions
+  /** The question with its buttons, while it waits for the member. */
+  blockRef?: (el: HTMLElement | null) => void
 }) {
   const [sent, setSent] = useState<'no' | 'pending' | 'sent' | 'failed'>('no')
   const shot = screen ? <StopScreen screen={screen} /> : null
   if (next.kind === 'login') {
-    return <LoginAsk resume={next.resume === true} companyId={companyId} cardId={cardId} host={host} say={say} decisions={decisions} shot={shot} />
+    return <LoginAsk resume={next.resume === true} companyId={companyId} cardId={cardId} host={host} say={say} decisions={decisions} shot={shot} blockRef={blockRef} />
   }
   const answer = (a: 'proceed' | 'cancel') => {
     if (!say || !cardId || sent !== 'no') return
@@ -37,7 +39,7 @@ export function StopAsk({ next, companyId, cardId, host, say, screen, decisions 
       })
   }
   return (
-    <div data-stop-ask className="mt-2">
+    <div ref={blockRef} data-stop-ask className="mt-2">
       <p className="flex items-start gap-1.5 text-body text-text">
         <Question size={15} weight="bold" aria-hidden className="mt-0.5 shrink-0 text-warning-icon" />
         <span className="min-w-0 break-words"><span className="font-strong">{W.decide}：</span>{next.question}</span>
@@ -75,9 +77,9 @@ function decideLogin(companyId: string, cardId: string, choice: 'login' | 'retur
     .catch(() => ({ ok: false as const, message: W.loginGone }))
 }
 
-function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
+function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot, blockRef }: {
   resume: boolean; companyId: string; cardId?: string; host: string; say?: (text: string) => void
-  decisions?: BrowserStopDecisions; shot: ReactNode
+  decisions?: BrowserStopDecisions; shot: ReactNode; blockRef?: (el: HTMLElement | null) => void
 }) {
   const [state, setState] = useState<'idle' | 'waiting' | 'sent' | 'gone'>('idle')
   const [gone, setGone] = useState<string | null>(null)
@@ -120,7 +122,7 @@ function LoginAsk({ resume, companyId, cardId, host, say, decisions, shot }: {
     })
   }
   return (
-    <div data-login-ask className="mt-2">
+    <div ref={blockRef} data-login-ask className="mt-2">
       {state !== 'sent' && <p className="mb-2 text-small text-text">{BROWSER_SIGN_IN_PLACE}</p>}
       {state !== 'sent' && <Button size="sm" onClick={open}>{W.openSite}</Button>}
       {state === 'sent'
