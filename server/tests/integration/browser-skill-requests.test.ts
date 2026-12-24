@@ -316,6 +316,19 @@ describe('a draft put right takes the place of what it put there itself', () => 
     expect(code(await ask(shelfOwner, putRight(shelfOwner, d, 'shelf-better', '三回目\n')))).toBe('BROWSER_SKILL_REQUEST_TAKEN')
     expect(stepsNow()).toBe('同僚が直した手順\n')
   })
+  it('on the shelf, put right by someone between the request and the approval: refused at the write, and left as it is', async () => {
+    const d = draft(shelfSakura, 'shelf-edited-late')
+    expect(value(await approve(shelfOwner, value(await ask(shelfSakura, d)).id, 'per_run')).state).toBe('approved')
+    const waiting = value(await ask(shelfSakura, putRight(shelfSakura, d, 'shelf-edited-late', '直した手順\n')))
+    const version = () => shelfOf().skillShelf.itemAt('skill', null, 'shelf-edited-late')!.currentVersion
+    value(services.skillShelf.publish(shelfOwner as never, {
+      kind: 'skill', departmentId: null, name: 'shelf-edited-late', expectedVersion: version(),
+      files: [{ path: 'SKILL.md', base64: Buffer.from('同僚が直した手順\n').toString('base64') }],
+    }) as never)
+    const theirs = version()
+    expect(code(await approve(shelfOwner, waiting.id, 'per_run'))).toBe('BROWSER_SKILL_REQUEST_TAKEN')
+    expect(version()).toBe(theirs)
+  })
 })
 
 describe('what is written is what was pressed for', () => {
