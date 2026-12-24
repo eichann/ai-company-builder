@@ -5,6 +5,8 @@
  * Guards (each test fails when its guard is removed or inverted):
  * - only a run that wrote something, all of it taken by the site and nothing read back otherwise, opens the next one;
  * - the same site never twice in a reply, three at most, one at a time; no word of finishing (an error included): no more;
+ * - a number the site shows after a write, on the same page or the one it moves to, goes on with nothing declared: read by
+ *   the app where the operator points, its words never the consultation AI's, its line on the next site's card;
  * - a request refused before anything began is as if not asked (only its own word says so): put right, it goes on;
  * - through the real wiring: the first site's number is typed into the second, and a refused, unanswered, unsent, stopped
  *   or tested first task starts nothing on the second.
@@ -12,7 +14,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
-import { createCarriedValues, receiptsCarried, workWithCarried } from '../electron/features/browser/carried-values'
+import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { wireBrowserWork } from '../electron/features/browser/work'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
@@ -103,19 +105,25 @@ const TYPE = '{"do":"type","ref":2,"text":"<<値1>>"}'
 const DONE = '{"do":"done","result":"登録しました","unread":[]}'
 
 /** Both sites' windows and one wiring. `first`: the first site's answer to its write (null: none came back). */
-function world(pair: typeof PAIRS[number], first: { status: number } | null = { status: 201 }, over: { steps?: string[]; stopWhenDone?: boolean; start?: BrowserLinesAnswer } = {}) {
+function world(pair: typeof PAIRS[number], first: { status: number } | null = { status: 201 }, over: { steps?: string[]; stopWhenDone?: boolean; start?: BrowserLinesAnswer; after?: string[][]; point?: string; noReceipt?: true } = {}) {
   const sent: string[] = []
   const typed: string[] = []
   const turn = new AbortController()
   const surfaceOf = (host: string): BrowserBrowseSurface => {
     let hooks: BrowserWorkHooks | null = null
+    let entered = false
     return {
-      async enter(_stopped, h) { hooks = h ?? null; return true }, async leave() {}, async settled() {},
+      async enter(_stopped, h) { hooks = h ?? null; entered = true; return true }, async leave() { entered = false }, async settled() {},
       async snapshot() {
         return readBrowserPageSnapshot(JSON.stringify({
           address: `https://${host}/new`, title: '登録', text: '登録', truncated: false,
           elements: [{ ref: 1, role: 'button', name: '登録', logLabel: '登録' }, { ref: 2, role: 'textbox', name: '番号', value: '', logLabel: '番号' }],
         }), host)
+      },
+      async words() {
+        // Only while the run holds the window: afterwards the page is the member's again.
+        const lines = entered && sent.includes(host) ? over.after ?? [] : [['新しく登録する']]
+        return { lines: lines.map(places => ({ row: places.length > 1, places })), truncated: false, frames: false }
       },
       async screenshot() { return null },
       async aim() { return { ok: true, role: 'textbox', logLabel: '番号' } },
@@ -155,7 +163,7 @@ function world(pair: typeof PAIRS[number], first: { status: number } | null = { 
       return ok({
         runId: id('bf'), state: 'open', endReason: null, host, source: 'skill', skill: 'items', planHash: `sha256:${'c'.repeat(64)}`, needsApproval: host === pair.to, approval: null,
         createdAt: '', expiresAt: '', endedAt: null, writes: [], approvalToken: host === pair.to ? 'f'.repeat(64) : null, afterRead: [], neverRead: [], ...(body.trial ? { trial: true } : {}),
-        frames: [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1, ...(host === pair.from ? { receipt: pair.receipt } : {}) }],
+        frames: [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1, ...(host === pair.from && !over.noReceipt ? { receipt: pair.receipt } : {}) }],
       })
     },
     async frameApprove() { return ok({}) },
@@ -169,13 +177,13 @@ function world(pair: typeof PAIRS[number], first: { status: number } | null = { 
   const operator: PreviewOperator = {
     model: 'm',
     async resolve() { return { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
-    async step() { return { ok: true, text: answers.shift() ?? '{"do":"stop","why":"blocked","unread":[]}' } },
+    async step(job) { if (job.prompt === 'point') return { ok: true, text: over.point ?? '{"answers":[]}' }; return { ok: true, text: answers.shift() ?? '{"do":"stop","why":"blocked","unread":[]}' } },
   }
   const carried = createCarriedValues({ first: 1 })
   const wiring = wireBrowserWork({
     aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => false, registered: () => true,
     window: (_c, host) => surfaces.get(host) ?? null, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }),
-    api: api as never, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}), writeStartMs: 5, pressGapMs: 5, carryReceipts: receiptsCarried(carried),
+    api: api as never, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}), writeStartMs: 5, pressGapMs: 5, carried,
   })
   const cards: string[] = []
   const asked: string[] = []
@@ -243,5 +251,35 @@ test('a second request refused for how it names the number goes through once put
     await lost.tool.execute({ site: pair.from, task: '登録する', skill: 'items' })
     assert.equal(await lost.tool.execute({ site: pair.from, task: '登録する', skill: 'items' }), W.notSettled, 'a run may have been made')
     assert.deepEqual(lost.sent, [])
+  }
+})
+
+test('a number the site shows after the write goes on with nothing declared: beside the form it stayed on, or on the page it moved to', async () => {
+  const shown = [
+    // The same page, a sentence of it; another page, a row of its table.
+    { pair: PAIRS[0], body: '{"ok":true}', after: [['申請を受け付けました。申請番号は R-2041 です 社外秘']], point: '{"answers":[{"item":1,"line":1,"words":"R-2041"}]}', value: 'R-2041', label: '申請番号' },
+    { pair: PAIRS[1], body: '', after: [['登録の詳細'], ['控え番号', '00417-A']], point: '{"answers":[{"item":1,"line":2,"words":"00417-A"}]}', value: '00417-A', label: '控え番号' },
+  ]
+  for (const s of shown) {
+    const w = world({ ...s.pair, body: s.body }, undefined, { noReceipt: true, after: s.after, point: s.point })
+    const first = await w.tool.execute({ site: s.pair.from, task: '登録する', skill: 'items', items: [s.label] })
+    assert.ok(first.includes(`<<読んだ値1>>「${s.label}」`), first)
+    assert.ok(!first.includes(s.value) && !first.includes('社外秘'), first)
+    const second = w.tool.execute({ site: s.pair.to, task: '番号を入れて登録する', skill: 'items', values: [{ label: '番号', value: '<<読んだ値1>>' }] })
+    for (let i = 0; i < 200 && w.cards.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    const card = w.wiring.card('co-1', w.cards[1])
+    assert.match(String(card?.ok && card.view.mine?.[0].from?.line), new RegExp(s.value), 'the person sees where it stood before the press')
+    await w.wiring.approve('co-1', w.cards[1], `sha256:${'c'.repeat(64)}`)
+    await second
+    assert.deepEqual(w.typed, [`${s.pair.to} ${s.value}`])
+  }
+})
+
+test('nothing is read for the next site off a page after a write the site refused, or when what was pointed at is not on the page', async () => {
+  const after = [['申請番号は R-2041 です']]
+  const point = '{"answers":[{"item":1,"line":1,"words":"R-2041"}]}'
+  for (const w of [world(PAIRS[0], { status: 422 }, { noReceipt: true, after, point }), world(PAIRS[0], undefined, { noReceipt: true, after, point: point.replace('R-2041', 'R-9999') })]) {
+    const words = await w.tool.execute({ site: PAIRS[0].from, task: '登録する', skill: 'items', items: ['申請番号'] })
+    assert.ok(!words.includes('<<読んだ値'), words)
   }
 })
