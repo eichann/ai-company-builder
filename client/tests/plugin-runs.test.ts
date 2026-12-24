@@ -718,6 +718,29 @@ test('a draft the AI shows while it is still at work is asked about once its tur
   assert.deepEqual(runEventsProblems(seen.events), [])
 })
 
+test('a turn that fails after it made a draft waits for that mail and says it failed; the step pressed again is the same run, no second draft', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  const owner = w.owners.at(-1)!
+  owner.status({ state: 'working' })
+  w.mails.set(MAIL1, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  w.runs.cardShown('conv-1', mailCard(MAIL2))
+  owner.status({ state: 'failed' })
+  let seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'waiting')
+  assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'activity', 'confirm'])
+  assert.equal((seen.events[1] as { text?: string }).text, RUN_WORDS.failed)
+  const again = await w.call('runs.start', { recordId: DEAL, step: 'prepare_proposal', requestId: 'req-00000002' })
+  assert.deepEqual(again, { ok: true, data: { runId, reused: true } })
+  assert.equal(w.owners.length, 1, 'no second consultation')
+  w.mails.set(MAIL1, 'sent')
+  w.tick(10_000)
+  seen = await eventsOf(w, runId)
+  assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'activity', 'confirm', 'confirmed', 'run_failed'])
+  assert.deepEqual(runEventsProblems(seen.events), [])
+})
+
 test('the screen is told a run\'s turn is over only after its made files were sent to the server', () => {
   assert.ok(DONE_GRACE_MS > AGENT_EVENTS_TURN_END_DELAY_MS)
 })

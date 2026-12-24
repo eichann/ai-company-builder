@@ -183,15 +183,18 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     if (event.kind === 'activity' && run.events.filter(e => e.kind === 'activity').length >= MAX_ACTIVITY) return
     run.events.push({ ...event, seq: run.events.length + 1, at: new Date(now()).toISOString(), runId: run.runId } as RunEvent)
   }
-  /** Drafts not yet asked about are dropped: the run will not ask (stopped, or ending on a failure). */
+  /** Drafts not yet asked about are dropped: the run will not ask (stopped). */
   const dropQueued = (run: Run) => { run.confirms = run.confirms.filter(c => c.waitId !== null) }
 
   function end(run: Run, kind: 'run_done' | 'run_failed', text: string): void {
     if (run.state === 'ended') return
     // Every end waits for the open confirm's result from the server (whether it went out may not be known yet: the
-    // contract lets nothing end the run before it is); a failure drops the drafts not yet asked about.
-    if (kind === 'run_failed') dropQueued(run)
+    // contract lets nothing end the run before it is). A failure too, for the first draft (the others are dropped): the
+    // same step pressed again is then this run, never a second one that writes the same mail again.
+    if (kind === 'run_failed') run.confirms = run.confirms.slice(0, 1)
     if (run.confirms.length > 0) {
+      // Said now, before the wait opens: `run_failed` itself is written only once the mail is settled.
+      if (kind === 'run_failed' && run.confirms[0].waitId === null) write(run, { kind: 'activity', text })
       if (run.endAfter?.kind !== 'run_failed') run.endAfter = { kind, text }
       openNextConfirm(run)
       return
