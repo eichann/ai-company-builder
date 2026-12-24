@@ -231,7 +231,7 @@ const api: ElectronAPI = {
     invoke('pluginOperations:undo', companyId, pluginId, operationId, conversationId),
   reconcilePluginOperation: (companyId: string, pluginId: string, operationId: string) => invoke('pluginOperations:reconcile', companyId, pluginId, operationId),
   getApproval: (companyId: string, approvalId: string) => invoke('approvals:get', companyId, approvalId),
-  approveApproval: (companyId: string, approvalId: string, hash: string, reason: string) => invoke('approvals:approve', companyId, approvalId, hash, reason),
+  approveApproval: (companyId: string, approvalId: string, hash: string, reason: string, join: string | null) => invoke('approvals:approve', companyId, approvalId, hash, reason, join),
   sendBackApproval: (companyId: string, approvalId: string, reason: string) => invoke('approvals:sendBack', companyId, approvalId, reason),
   withdrawApproval: (companyId: string, approvalId: string) => invoke('approvals:withdraw', companyId, approvalId),
   sameAsApproval: (companyId: string, approvalId: string, recordId: string, linkMeeting: boolean) => invoke('approvals:sameAs', companyId, approvalId, recordId, linkMeeting),

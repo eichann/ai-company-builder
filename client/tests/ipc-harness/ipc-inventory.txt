@@ -1135,7 +1135,7 @@ contract.type IpcInvokeChannels.'appLink:acceptServer' = 'appLink:acceptServer':
 contract.type IpcInvokeChannels.'appLink:dismissServer' = 'appLink:dismissServer': { args: []; result: void }
 contract.type IpcInvokeChannels.'appLink:serverOffer' = 'appLink:serverOffer': { args: []; result: { server: string } | null }
 contract.type IpcInvokeChannels.'appUpdate:state' = 'appUpdate:state': { args: []; result: AppUpdateRequired | null }
-contract.type IpcInvokeChannels.'approvals:approve' = 'approvals:approve': { args: [companyId: string, approvalId: string, hash: string, reason: string]; result: ApprovalResult }
+contract.type IpcInvokeChannels.'approvals:approve' = 'approvals:approve': { args: [companyId: string, approvalId: string, hash: string, reason: string, join: string | null]; result: ApprovalResult }
 contract.type IpcInvokeChannels.'approvals:get' = 'approvals:get': { args: [companyId: string, approvalId: string]; result: ApprovalResult }
 contract.type IpcInvokeChannels.'approvals:sameAs' = 'approvals:sameAs': { args: [companyId: string, approvalId: string, recordId: string, linkMeeting: boolean]; result: ApprovalResult }
 contract.type IpcInvokeChannels.'approvals:sendBack' = 'approvals:sendBack': { args: [companyId: string, approvalId: string, reason: string]; result: ApprovalResult }
@@ -1612,7 +1612,7 @@ main.handle appLink:acceptServer @ features/app-link/ipc.ts (shown?: unknown)
 main.handle appLink:dismissServer @ features/app-link/ipc.ts ()
 main.handle appLink:serverOffer @ features/app-link/ipc.ts ()
 main.handle appUpdate:state @ features/app-update/ipc.ts ()
-main.handle approvals:approve @ features/approvals/ipc.ts (companyId, approvalId, hash, reason)
+main.handle approvals:approve @ features/approvals/ipc.ts (companyId, approvalId, hash, reason, join)
 main.handle approvals:get @ features/approvals/ipc.ts (companyId, approvalId)
 main.handle approvals:sameAs @ features/approvals/ipc.ts (companyId, approvalId, recordId, linkMeeting)
 main.handle approvals:sendBack @ features/approvals/ipc.ts (companyId, approvalId, reason)
@@ -2050,8 +2050,8 @@ preload answerCloseRequest -> invoke app:closeResponse($0)
 preload answerCloseRequest : (answer: "ack" | "close" | "stay") => Promise<void>
 preload answerTomariAsked -> invoke tomari:answer($0, $1, $2, $3)
 preload answerTomariAsked : (companyId: string, requestId: string, words: string, markId: string) => Promise<TomariAnswerResult>
-preload approveApproval -> invoke approvals:approve($0, $1, $2, $3)
-preload approveApproval : (companyId: string, approvalId: string, hash: string, reason: string) => Promise<ApprovalResult>
+preload approveApproval -> invoke approvals:approve($0, $1, $2, $3, $4)
+preload approveApproval : (companyId: string, approvalId: string, hash: string, reason: string, join: string | null) => Promise<ApprovalResult>
 preload archiveChatSessions -> invoke chatHistory:archive($0, $1)
 preload archiveChatSessions : (companyId: string, sessionIds: string[]) => Promise<string[]>
 preload askAdminsForBrowserSite -> invoke browserDevice:ask($0, $1)

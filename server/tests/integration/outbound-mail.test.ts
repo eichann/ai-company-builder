@@ -1757,12 +1757,12 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   /** What the contacts' `still` answers (the right they were read with, asked again after the last await). */
   const contactsRight = { now: true }
   /** The sender's role and the company's other members as `roleOf` / `members` answer them now (follow-up round 3). */
-  const world = { role: 'member' as string | null, tanaka: true, afterSend: null as (() => void) | null }
+  const world = { role: 'member' as string | null, tanaka: true, person: 'U0TANAKA' as string | null, afterSend: null as (() => void) | null, tanakaName: NAMES['m-tanaka'] as string | null }
   /** The service's clock: the real one unless a test sets `at` (the daily send limit's days). */
   const clockAt = { ms: null as number | null }
   const clock = { nowMs: () => clockAt.ms ?? Date.now(), now: () => new Date(clockAt.ms ?? Date.now()).toISOString() }
   /** The service's fixed content (承認した中身の版), for a test that writes a version past the service's own checks. */
-  const store = { fixed: null as Json }
+  const store = { fixed: null as Json, writer: null as Json }
 
   beforeAll(async () => {
     const { createOutboundMailService } = await import('../../src/services/mail/outbound-mail')
@@ -1777,6 +1777,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       companyData, transactions, clock: systemClock, ids: randomIds, isMember: () => true, roleOf: () => 'member', notify: () => {},
     })
     const { concernedOver } = await import('../helpers/concerned')
+    store.writer = writer
     service = createOutboundMailService({
       dailySendLimit: 300,
       companyData, concerned: concernedOver(companyData), transactions, clock, ids: randomIds, writer, roleOf: () => world.role,
@@ -1784,7 +1785,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       digest: text => createHash('sha256').update(text).digest('hex'),
       members: () => [
         { userId: 'm-sato', email: EMAILS['m-sato'], name: NAMES['m-sato'] },
-        ...(world.tanaka ? [{ userId: 'm-tanaka', email: EMAILS['m-tanaka'], name: NAMES['m-tanaka'] }] : []),
+        ...(world.tanaka ? [{ userId: 'm-tanaka', email: EMAILS['m-tanaka'], name: world.tanakaName }] : []),
       ],
       meetingAttendees: async () => null,
       bundleContacts: stopBefore('contacts', async () => ({ ok: true, contacts: CONTACTS, still: () => contactsRight.now })),
@@ -1801,9 +1802,11 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         },
       },
       chat: {
+        findPerson: async () => (world.person ? { ok: true, person: world.person } : { ok: false, reason: 'not-found' }),
         replierAccount: stopBefore('replier', async () => ({ ok: true, account: EMAILS['m-sato'] })),
         reply: async (co: string, _user: string, reply: ChatReplyToSend, options?: { beforeSend?: () => boolean }) => {
-          const { text } = openChatReplyToSend(reply, co)
+          const opened = openChatReplyToSend(reply, co)
+          const text = opened.ref === undefined ? `${opened.person}：${opened.text}` : opened.text
           await pass('post')
           // As Slack's adapter does: asked right before it leaves, after the mentions and the token.
           if (options?.beforeSend && !options.beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
@@ -1815,7 +1818,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
           await pass('posted')
           if (how === 'throws') throw new Error('socket hang up')
           if (how === 'unknown' || how === 'server-error') return { ok: false, kind: how, reason: how }
-          return { ok: true, ts: `${1700000000 + posted.length}.000100` }
+          return { ok: true, ts: `${1700000000 + posted.length}.000100`, ...(opened.ref === undefined ? { channelId: 'D0TANAKA' } : {}) }
         },
       },
       companyIds: () => [CO],
@@ -2377,6 +2380,103 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         expect(service.resolve(sato, d.id, { sent: late === 'posted' }).value.draft.state).toBe(late === 'posted' ? 'sent' : 'draft')
       })
     }
+  })
+
+  describe('a first Slack message to one colleague (社内の1人への最初の1通): the same press, send row and 「分からない」 as a reply', () => {
+    const TANAKA = EMAILS['m-tanaka']
+    const start = (body: string, more: Json = {}) => service.create(sato, human, { bundleId, toMember: 'm-tanaka', body, ...more })
+    async function startDraft(body: string) {
+      const made = await start(body)
+      expect(made.ok, JSON.stringify(made)).toBe(true)
+      return made.value.draft
+    }
+    const press = (d: Json) => service.send(sato, d.id, { hash: d.hash, recipientsShown: [TANAKA] })
+    const postsOf = (body: string) => posted.filter(p => p === `U0TANAKA：${body}`).length
+
+    it('drafted, shown with the colleague, edited, sent once to them; the conversation it opened is kept', async () => {
+      const d0 = await startDraft('確認をお願いできますか。')
+      expect(d0).toMatchObject({ channel: 'slack', state: 'draft', subject: '', interactionId: null, to: [{ email: TANAKA, name: NAMES['m-tanaka'], source: 'member' }] })
+      expect(stateOf(d0.id).state).toBe('draft')
+      const edited = await service.update(sato, human, d0.id, { expectedVersion: d0.version, body: '木曜までに確認をお願いできますか。' })
+      const d = edited.value.draft
+      expect(d.to[0].email).toBe(TANAKA)
+      expect((await press(d0)).body.code).toBe('CONTENT_CHANGED')
+      const [first, second] = await Promise.all([press(d), press(d)])
+      expect([first.ok, second.ok].filter(Boolean)).toHaveLength(1)
+      expect(postsOf('木曜までに確認をお願いできますか。')).toBe(1)
+      const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+      const kept = JSON.parse(sqliteCompanyData(db).forCompany(CO).records.states([d.id])[0].fields)
+      expect(kept.slack_thread).toBe(`D0TANAKA:${kept.provider_message_id}`)
+    })
+
+    it('題名は本文とアドレスが消えた後も残るので、名前の無い相手でもアドレスを入れない', async () => {
+      const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+      const titleOf = async () => sqliteCompanyData(db).forCompany(CO).records.find((await startDraft('題名を確かめる1通')).id)?.title
+      expect(await titleOf()).toBe('田中への Slack')
+      try {
+        for (const name of [null, ' ']) { world.tanakaName = name; expect(await titleOf()).toBe('メンバーへの Slack') }
+      } finally { world.tanakaName = NAMES['m-tanaka'] }
+    })
+
+    it('相手を表示できない古いアプリの押しでは送らない：the press names whom it was shown', async () => {
+      const d = await startDraft('相手の見えない1通')
+      for (const shown of [undefined, [], ['other@div.example'], [TANAKA, 'other@div.example']]) {
+        expect((await service.send(sato, d.id, { hash: d.hash, recipientsShown: shown })).body.code).toBe('RECIPIENT_NOT_SHOWN')
+      }
+      expect(sendsOf(d.id)).toEqual([])
+      expect(postsOf('相手の見えない1通')).toBe(0)
+    })
+
+    it('only another member of the company, about a やること or a まとまり: not oneself, a stranger, an address or more', async () => {
+      for (const toMember of ['m-sato', 'm-stranger', TANAKA, ['m-tanaka']]) expect((await start('x', { toMember })).body.code, String(toMember)).toBe('CHAT_PERSON_REFUSED')
+      expect((await start('x', { bundleId: undefined })).body.code).toBe('MAIL_CONTEXT_REQUIRED')
+      expect((await start('x', { toRefs: ['r1'] })).body.code).toBe('MAIL_INVALID')
+      world.person = null
+      try { expect((await start('x')).body.code).toBe('CHAT_PERSON_NOT_FOUND') } finally { world.person = 'U0TANAKA' }
+    })
+
+    it('下書きの後で相手が別の人になった・会社を抜けた時は送らない（投稿の直前にも確かめる）', async () => {
+      const d = await startDraft('抜けた人への1通')
+      world.person = 'U0OTHER'
+      try { expect((await press(d)).body.code).toBe('RECIPIENT_GONE') } finally { world.person = 'U0TANAKA' }
+      expect(sendsOf(d.id)).toEqual([])
+      const at = held('post')
+      const pending = press(d)
+      await at.arrived
+      world.tanaka = false
+      try {
+        at.release()
+        expect((await pending).body.code).toBe('RECIPIENT_GONE')
+      } finally { world.tanaka = true }
+      expect(postsOf('抜けた人への1通')).toBe(0)
+      expect(sendsOf(d.id)).toEqual([{ outcome: 'not-sent' }])
+    })
+
+    it('結果が分からない時は送り直さない。「送られていなかった」と本人が答えた時だけ、もう一度押せる', async () => {
+      const d = await startDraft('答えの返らない1通')
+      chatAnswers.push('unknown')
+      const r = await press(d)
+      expect(r.value).toMatchObject({ outcome: 'unknown', message: '届いたか分かりません。Slack で、この相手とのやりとりを確かめてください。' })
+      expect((await press(d)).body.code).toBe('NOT_DRAFT')
+      expect(postsOf('答えの返らない1通')).toBe(1)
+      expect(service.resolve(sato, d.id, { sent: false }).value.draft.state).toBe('draft')
+      expect((await press(d)).value.outcome).toBe('sent')
+      expect(postsOf('答えの返らない1通')).toBe(2)
+    })
+
+    it('ふだんのやることには何通でも送れる。返事待ちの期限が過ぎた回の催促は、理由なしでは1回だけ', async () => {
+      const made = await person('m-sato', 'POST', '/records/item', { type: 'task', title: '返事を待つ件', folder: '営業部', fields: { assignee: 'm-sato' } })
+      const taskId = made.body.data.record.id as string
+      const nudge = async (body: string) => press((await start(body, { bundleId: undefined, taskId })).value.draft)
+      for (const body of ['1通目です', '2通目です']) expect((await nudge(body)).ok).toBe(true)
+      const waited = await person('m-sato', 'POST', `/records/item/${taskId}/actions/wait`, { expectedVersion: stateOf(taskId).version, args: { waiting_on: '社内の確認', wait_until: '2026-01-05' } })
+      expect(waited.status, waited.text).toBe(200)
+      const { CLOCK_ACTOR, WAIT_OVER_ACTION } = await import('../../../shared/core/core-types')
+      expect(store.writer.transition(CO, { recordId: taskId, action: WAIT_OVER_ACTION, expectedVersion: stateOf(taskId).version, to: 'todo', actor: CLOCK_ACTOR }).ok).toBe(true)
+      expect((await nudge('催促です')).ok).toBe(true)
+      expect((await nudge('もう一度の催促です')).body.code).toBe('ALREADY_SENT_FOR_SOURCE')
+      expect(postsOf('もう一度の催促です')).toBe(0)
+    })
   })
 
   describe('the daily send limit: 300 sends per member per company day (outbound-mail.md "Daily send limit", owner decision 2026-12-14)', () => {

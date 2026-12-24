@@ -1,7 +1,7 @@
 {
   "edges": {
     "approvals→connectors": 1,
-    "approvals→foundation": 10,
+    "approvals→foundation": 12,
     "approvals→mail": 1,
     "approvals→plugins": 2,
     "approvals→records": 4,

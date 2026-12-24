@@ -46,10 +46,10 @@ import { newRecordId, RECORD_ID_RE } from '../../shared/core/records'
 import { approvalNext, parseApprovalState } from '../../shared/core/approval-machine'
 import { sourceKey, type Source } from '../../shared/core/source-slots'
 import type {
-  ApprovalFieldView, ApprovalListItem, ApprovalMaterial, ApprovalPrecedent, ApprovalRequested, ApprovalState, ApprovalView, MySkillAsk, SameAsResult, SimilarRecords, SimilarRequest,
+  ApprovalFieldView, ApprovalJoin, ApprovalListItem, ApprovalMaterial, ApprovalPrecedent, ApprovalRequested, ApprovalState, ApprovalView, MySkillAsk, SameAsResult, SimilarRecords, SimilarRequest,
   SkillShareFiles,
 } from '../../shared/types/approvals'
-import { alreadyRequestedText, CONTENT_CHANGED_TEXT, SIMILAR_MAX, STATE_UNNAMED } from '../../shared/types/approvals'
+import { alreadyRequestedText, CONTENT_CHANGED_TEXT, JOIN_CHANGED_TEXT, SIMILAR_MAX, STATE_UNNAMED } from '../../shared/types/approvals'
 import type { PluginFieldValue, PluginOperationRecordView } from '../../shared/types/plugins'
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyData, CompanyDataSource } from '../ports/company-data'
@@ -69,6 +69,7 @@ import { actorGone, audienceOfSources, credentialGone, type ActorInput, type Ser
 import { currentTypes, ensureCoreTypes } from './record-index'
 import { RECORD_NOT_FOUND, RECORDS_DISABLED } from './records'
 import { titleWords } from './plugins'
+import { createJoinOf, type CreateJoin, type MeetingJoinPort, type ReadersOf } from './create-join'
 import { createSourceSlots, type SourceSlots } from './source-slots'
 import type { OutsideWords } from './outside-words'
 import { implementsInterface } from '../../shared/core/record-types'
@@ -143,12 +144,9 @@ export interface ApprovalOperations {
   /** The audience a record the plugin makes is in now (records.md "Audiences"); null = none. */
   newRecordAudience(companyId: string, pluginId: string): RecordAudience | null
   executeApproved(approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null; reason?: string | null },
-    payload: PluginApprovalPayload, reason: string, approverNow?: () => boolean, approvedOnBehalfOf?: string | null, rulesAsAsked?: () => boolean): Promise<Outcome<PluginOperationRecordView>>
+    payload: PluginApprovalPayload, reason: string, approverNow?: () => boolean, approvedOnBehalfOf?: string | null, rulesAsAsked?: () => boolean, newLinks?: () => Record<string, string[]>): Promise<Outcome<PluginOperationRecordView>>
   similarRecords(member: Member, pluginId: string, operation: string, input: { title: string; meetingId: string | null }): Promise<Outcome<SimilarRecords>>
 }
-
-/** Choosing the まとまり of a meeting (services/minutes.ts `linkBundle`: the meeting's assignee or an admin), bound by composition. */
-export type MeetingBundleLink = (member: Member, meetingId: string, bundleId: string) => Promise<Outcome<unknown>>
 
 /** What an action would write, with every check of a write made (the engine's `planAct`): what an OK request fixes. */
 export interface PlannedAction {
@@ -186,6 +184,8 @@ export interface ApprovalDeps {
   actsFor?: (companyId: string, userId: string) => string[]
   /** The plugin as installed (labels, mapping) even while stopped; null when unknown. Display only. */
   plugin: (companyId: string, pluginId: string) => Promise<ActivePlugin | null>
+  /** Who reads a record, made or not yet (services/viewers.ts `ofRow`); absent: an approved create joins nothing. */
+  readersOf?: ReadersOf
   /** The sentences naming the outside system a plugin reaches (`plugins.outsideWordsFor`): a stale request's text. */
   outsideWords: (companyId: string, pluginId: string) => OutsideWords
   /** 出どころ (services/source-slots.ts): a create's source and the pending requests on it the requester may see (default: over `companyData`). */
@@ -273,8 +273,8 @@ export function createApprovalService(deps: ApprovalDeps) {
   const access = deps.access ?? createApprovalAccess({ companyData, fixed, managedFolders: deps.managedFolders, actsFor: deps.actsFor })
   /** Every reader of other records here also reads approval requests by the one rule (precedents, similar requests). */
   const concerned = deps.concerned ?? concernedReadingOf(companyData, access)
-  /** Bound once by composition (`useMeetingLink`); without it 「同じ」 never links the meeting. */
-  let meetingLink: MeetingBundleLink | null = null
+  /** Bound once by composition (`useMeetings`); without it neither 「同じ」 nor an approved create links the meeting. */
+  let meetings: MeetingJoinPort | null = null
   const locks = new Map<string, Promise<unknown>>()
 
   /** One approve / send back / withdraw of a request at a time inside this server. */
@@ -534,6 +534,42 @@ export function createApprovalService(deps: ApprovalDeps) {
   const decidersNote = (note: string, a: Loaded, shows: boolean): string | null =>
     (!note || (!shows && isDraftReason(note, a.fields.reason)) ? null : note)
 
+  /**
+   * What approving this create joins for `member` (create-join.ts), judged on `made` when the record is there, else on
+   * the row the writer would give it (its mapped folder and the plugin's audience).
+   */
+  function joinOf(member: Member, payload: PluginApprovalPayload, plugin: ActivePlugin | null, made?: RecordRow): CreateJoin | null {
+    const meetingId = payload.basis?.meetingId
+    if (!meetings || !deps.readersOf || !plugin || !payload.create || payload.record !== null || !meetingId || !RECORD_ID_RE.test(meetingId)) return null
+    const handle = companyData.forCompany(member.companyId)
+    const type = typeOf(handle, null, plugin, payload.object)
+    if (!type) return null
+    const at = deps.clock.now()
+    const row: RecordRow = made ?? {
+      id: 'new', type: type.name, typeVersion: type.version, scopeId: null, path: null, folder: plugin.mapping.objects[payload.object]?.visibleToFolder ?? null,
+      personalOwner: null, members: null, audience: operations.newRecordAudience(member.companyId, payload.plugin.id), typeAudience: null,
+      title: payload.create.title, summary: '', createdAt: at, updatedAt: at, removedAt: null,
+    }
+    return createJoinOf({ meetings, readersOf: deps.readersOf, typeOf: name => currentTypes(handle.records).get(name)?.definition }, member, { meetingId, type, row })
+  }
+
+  /** The record an approved create made, while it is there and its making was not undone. */
+  function madeBy(handle: CompanyData, a: Loaded): RecordRow | undefined {
+    const operationId = str(a.fields.result_operation_id)
+    const op = operationId ? handle.plugins.operation(operationId) : null
+    const recordId = op && op.undoneBy === null ? op.recordId : null
+    return recordId ? handle.records.byIds([recordId]).find(r => r.removedAt === null) : undefined
+  }
+
+  /** The card's joining: before the press for who may give it; after, whether the meeting belongs to what was made. */
+  function joinView(viewer: Member, handle: CompanyData, a: Loaded, payload: PluginApprovalPayload, plugin: ActivePlugin | null): ApprovalJoin | null {
+    if (a.state === 'pending') return qualifies(viewer, a) ? joinOf(viewer, payload, plugin)?.view ?? null : null
+    const made = a.state === 'approved' ? madeBy(handle, a) : undefined
+    const now = made ? joinOf(viewer, payload, plugin, made) : null
+    // One that belongs to something else is that meeting's own matter by now.
+    return now && !now.elsewhere ? { ...now.view, viewers: null, counterpart: null, digest: null } : null
+  }
+
   async function view(viewer: Member, a: Loaded): Promise<ApprovalView | null> {
     const handle = companyData.forCompany(viewer.companyId)
     const any = payloadOf(viewer.companyId, a.row.id)
@@ -589,7 +625,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       // A field the rule looks at is marked as the rule's, so an app that folds by marks (before `fold`) shows it on top.
       changes: shows
         ? fieldViews(payload, def, shownFor(viewer.companyId)).map(c => (okSays.length > 0 && okRules?.fields.has(c.field) ? { ...c, mark: 'rule' as const } : c)) : [],
-      create: shows ? create : null, similar, similarRequests: requests,
+      create: shows ? create : null, similar, similarRequests: requests, join: joinView(viewer, handle, a, payload, plugin),
       basis: {
         meetingId: meetingRow && reader.record(meetingRow) ? meetingRow.id : null,
         meetingTitle: meetingRow && reader.record(meetingRow) ? meetingRow.title : null,
@@ -955,8 +991,8 @@ export function createApprovalService(deps: ApprovalDeps) {
   const service = {
     /** Bound once by the plugins lane (composition/plugins.ts): who holds a business role (plan C3). */
     useRoles(r: ApprovalRoleHolders): void { access.useRoles(r) },
-    /** Bound once by composition: choosing a meeting's まとまり (minutes.ts `linkBundle`). */
-    useMeetingLink(f: MeetingBundleLink): void { meetingLink = f },
+    /** Bound once by composition: a meeting's まとまり, as a member may choose it (minutes.ts). */
+    useMeetings(p: MeetingJoinPort): void { meetings = p },
 
     /**
      * A plugin operation through the person's or AI's route: run it; when its
@@ -1430,7 +1466,18 @@ export function createApprovalService(deps: ApprovalDeps) {
           if (def && okNeededFor(handle, def, pluginNow, payload).length > 0) return refuse('conflict', OK_NEEDS_APP.error, { code: OK_NEEDS_APP.code })
         }
         const rulesAsAsked = (): boolean => rulesStillAsked(member.companyId, pluginNow, payload)
-        const result = await operations.executeApproved(member, requestedFor, payload, reason, approverNow, stand.onBehalfOf, rulesAsAsked)
+        // What is joined is what the card drew: asked now (nothing sent when it moved), as the record is written and as the
+        // meeting is linked. Without the digest (an older app, the phone, a set) the record is made and nothing is joined.
+        const joinAsDrawn = (made?: RecordRow): CreateJoin | null => {
+          const asNow = memberAsNow(member.companyId, member.userId)
+          const join = asNow && typeof b.join === 'string' ? joinOf(asNow, payload, pluginNow, made) : null
+          return join && join.view.digest === b.join ? join : null
+        }
+        if (typeof b.join === 'string' && !joinAsDrawn()) {
+          const card = await view(member, load(member, a.row.id) ?? a)
+          return refuse('conflict', JOIN_CHANGED_TEXT, { code: 'JOIN_CHANGED', ...(card ? { approval: card } : {}) })
+        }
+        const result = await operations.executeApproved(member, requestedFor, payload, reason, approverNow, stand.onBehalfOf, rulesAsAsked, () => joinAsDrawn()?.links ?? {})
         // The send awaited the outside system: the approver may have lost the target meanwhile (authorization review
         // follow-up). The approval is settled as always, but the operation — its values, the record's title — is answered
         // only while the approver reads its record now (the one read rule, the role read again).
@@ -1493,7 +1540,16 @@ export function createApprovalService(deps: ApprovalDeps) {
         } else {
           const t = settle('approve', { result_operation_id: operation.id }, reason, true)
           if (!t.ok) logError('approvals', 'Marking an approval approved failed', undefined, { company: logId(member.companyId), reason: logCode(t.reason) })
-          else await recordDecision(member, a, reason)
+          else {
+            await recordDecision(member, a, reason)
+            // The record is made and stays approved whatever becomes of this: the card then says the meeting is not linked.
+            const made = operation.recordId ? handle.records.byIds([operation.recordId]).find(r => r.removedAt === null) : undefined
+            const asNow = memberAsNow(member.companyId, member.userId)
+            if (made && asNow && joinAsDrawn(made)?.view.meeting === 'link') {
+              const linked = await meetings!.link(asNow, payload.basis!.meetingId!, made.id).catch(() => null)
+              if (!linked?.ok) logError('approvals', 'Linking the meeting to the made record failed', undefined, { company: logId(member.companyId), reason: logCode(String(linked?.body.code ?? 'error')) })
+            }
+          }
         }
         const v = await after()
         if (!v) return notFound()
@@ -1582,7 +1638,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       let meeting: SameAsResult['meeting'] = 'not-asked'
       if (linkMeeting && a.meeting) {
         // The meeting is linked by the person as they were read again after the plugin's await (`now`), not before it.
-        const linked = meetingLink ? await meetingLink(now, a.meeting, recordId) : null
+        const linked = meetings ? await meetings.link(now, a.meeting, recordId) : null
         meeting = linked?.ok ? 'linked' : 'not-linked'
       }
       const v = await view(member, load(member, a.row.id) ?? a)

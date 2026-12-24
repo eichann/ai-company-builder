@@ -892,6 +892,58 @@
                   },
                   "hash": { "type": "string" },
                   "id": { "type": "string" },
+                  "join": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "counterpart": {
+                            "anyOf": [
+                              { "type": "null" },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "label": { "type": "string" },
+                                  "title": { "type": "string" }
+                                },
+                                "required": ["label", "title"]
+                              }
+                            ]
+                          },
+                          "digest": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "meeting": { "type": "string" },
+                          "meetingId": { "type": "string" },
+                          "meetingTitle": { "type": "string" },
+                          "typeLabel": { "type": "string" },
+                          "viewers": {
+                            "anyOf": [
+                              { "type": "null" },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "count": { "type": "number" },
+                                  "kind": { "type": "string" },
+                                  "people": {
+                                    "type": "array",
+                                    "items": { "type": "string" }
+                                  },
+                                  "text": { "type": "string" }
+                                },
+                                "required": ["count", "kind", "text"]
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["counterpart", "digest", "meeting", "meetingId", "meetingTitle", "typeLabel", "viewers"]
+                      }
+                    ]
+                  },
                   "materials": {
                     "type": "array",
                     "items": {
@@ -3576,6 +3628,58 @@
                   },
                   "hash": { "type": "string" },
                   "id": { "type": "string" },
+                  "join": {
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "counterpart": {
+                            "anyOf": [
+                              { "type": "null" },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "label": { "type": "string" },
+                                  "title": { "type": "string" }
+                                },
+                                "required": ["label", "title"]
+                              }
+                            ]
+                          },
+                          "digest": {
+                            "anyOf": [
+                              { "type": "null" },
+                              { "type": "string" }
+                            ]
+                          },
+                          "meeting": { "type": "string" },
+                          "meetingId": { "type": "string" },
+                          "meetingTitle": { "type": "string" },
+                          "typeLabel": { "type": "string" },
+                          "viewers": {
+                            "anyOf": [
+                              { "type": "null" },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "count": { "type": "number" },
+                                  "kind": { "type": "string" },
+                                  "people": {
+                                    "type": "array",
+                                    "items": { "type": "string" }
+                                  },
+                                  "text": { "type": "string" }
+                                },
+                                "required": ["count", "kind", "text"]
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["counterpart", "digest", "meeting", "meetingId", "meetingTitle", "typeLabel", "viewers"]
+                      }
+                    ]
+                  },
                   "materials": {
                     "type": "array",
                     "items": {

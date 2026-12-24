@@ -3,6 +3,7 @@
 // holding a `data-approval` reference; the card reads the request through the fake preload API.
 // `?viewer=approver` (default) may approve; `?viewer=requester` asked for it and may not.
 // `?kind=create`: a new deal with similar existing ones (plugins.md "Similar records").
+// `&join=link|not-yours|fails`: prepared from a meeting (what it is joined to; `fails`: the meeting could not be linked after).
 // What 「承認する」 / 「同じ」 sent is shown in `#sent` for the spec (every approve's hash in `#hashes`).
 // `?change=1`: the server's content moves to a second version when the page calls `window.__acbChangeContent()` (the card
 // still shows the first until it reads again); an approve with another hash than the server's newest is refused as the
@@ -20,7 +21,7 @@ import '../src/i18n'
 import '../src/index.css'
 import { AssistantMessageParts } from '../src/features/chat/components/MessageParts'
 import { APPROVAL_PART_TYPE, type ApprovalCardRef } from '../shared/approvals'
-import { CONTENT_CHANGED_TEXT, type ApprovalView } from '../../shared/types/approvals'
+import { CONTENT_CHANGED_TEXT, type ApprovalJoin, type ApprovalView } from '../../shared/types/approvals'
 import { ApprovalCard } from '../src/features/chat/components/ApprovalCard'
 import { useCommandHandler } from '../src/shared/commands/commands'
 import { installElectronAPI } from './ui/fixtures/electron-api'
@@ -45,8 +46,13 @@ const updateView: ApprovalView = {
   proposedReason: '先方が対象を広げたいと言ったため', requestedBy: 'u-sato', requestedByAi: true, approver: 'u-abe', approverRule: 'dept_manager', approverRuleLabel: '部署の管理役',
   hash: HASH, version: 1, createdAt: '2026-11-05T06:41:00.000Z', viewerMayApprove: approver, viewerIsRequester: !approver, outcome: null,
 }
+const join = params.get('join')
+const joinView: ApprovalJoin | null = join === null ? null : {
+  meetingId: 'meeting-preview01', meetingTitle: '11/5 商談', meeting: join === 'not-yours' ? 'not-yours' : 'link', typeLabel: '案件',
+  viewers: join === 'not-yours' ? null : { kind: 'department', text: '営業部のみんな', count: 8 }, counterpart: { label: '取引先', title: '検証A社' }, digest: `sha256:${'7'.repeat(64)}`,
+}
 const createView: ApprovalView = {
-  ...updateView, operation: 'create_deal', operationLabel: '取引を新しく作る', recordId: null, recordTitle: null, changes: [],
+  ...updateView, join: joinView, operation: 'create_deal', operationLabel: '取引を新しく作る', recordId: null, recordTitle: null, changes: [],
   create: { title: '生成AI研修（検証A社）', fields: [{ label: '次のアクション', shown: '提案書を送る' }] },
   similar: {
     typeLabel: '案件', outside: 'checked',
@@ -133,7 +139,8 @@ const press = (): 'answered' | 'dropped' => {
   showPresses()
   return 'answered'
 }
-const approvedView = (reason: string): ApprovalView => ({ ...view, state: 'approved', viewerMayApprove: false, outcome: { at: '2026-11-05T07:05:00.000Z', by: 'u-abe', onBehalfOf: null, note: reason, resultOperationId: 'op-1' } })
+const approvedView = (reason: string): ApprovalView => ({
+  ...view, ...(view.join ? { join: { ...view.join, meeting: join === 'link' ? 'linked' as const : view.join.meeting, viewers: null, counterpart: null, digest: null } } : {}), state: 'approved', viewerMayApprove: false, outcome: { at: '2026-11-05T07:05:00.000Z', by: 'u-abe', onBehalfOf: null, note: reason, resultOperationId: 'op-1' } })
 const JOB_CANDIDATE_ID = 'jc.' + 'a'.repeat(32)
 const jobCandidate = { id: JOB_CANDIDATE_ID, definition: MANUAL_JOB_DEFINITION, fingerprint: MANUAL_JOB_FINGERPRINT, expiresAt: '2026-11-21T01:30:00.000Z', timeZone: 'Asia/Tokyo' }
 const jobProposal = { id: 'jp.' + 'b'.repeat(32), jobId: 'job.' + '1'.repeat(32), proposerId: 'u-sato', candidateId: JOB_CANDIDATE_ID, submittedVersion: 1, submittedFingerprint: MANUAL_JOB_FINGERPRINT, state: 'submitted' as const, returnReason: null, decidedBy: null, decidedAt: null, createdAt: '2026-11-20T01:30:00.000Z' }
@@ -153,8 +160,8 @@ function Preview() {
   const [opened, setOpened] = useState<string[]>([])
   installElectronAPI({
     getApproval: async () => (net.online ? { success: true, approval: net.landed ? approvedView('先方が対象を広げたいと言ったため') : view, names } : OFFLINE_ANSWER),
-    approveApproval: async (_companyId, _id, hash, reason) => {
-      setSent(JSON.stringify({ hash, reason }))
+    approveApproval: async (_companyId, _id, hash, reason, join) => {
+      setSent(JSON.stringify({ hash, reason, ...(join ? { join } : {}) }))
       setHashes(h => [...h, hash])
       if (hash !== view.hash) return { success: false, offline: false, code: 'CONTENT_CHANGED', error: CONTENT_CHANGED_TEXT }
       if (press() === 'dropped') return OFFLINE_ANSWER

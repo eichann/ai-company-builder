@@ -141,6 +141,11 @@ export function createRoleProviders(resolver: RoleResolver, given: Record<string
   }
 
   const chatSender: ChatSender = {
+    async findPerson(companyId, userId, email) {
+      const p = await pick(companyId, 'chat', 'reply', 'chatSender')
+      if (!p.ok) return { ok: false, reason: 'unavailable' }
+      return p.impl.findPerson(companyId, userId, email)
+    },
     async replierAccount(companyId, userId) {
       const p = await pick(companyId, 'chat', 'reply', 'chatSender')
       if (!p.ok) return { ok: false, reason: 'unavailable' }

@@ -26,6 +26,7 @@ import {
   type BrowserBrowseHistoryEntry, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
 } from './browser-browse'
 import { workOperatorPrompt, workPreviewOperatorPrompt, type OperatorToolLines } from './browser-frame-writes'
+import { parseStrictJson } from './browser-json'
 import { BROWSER_OPERATOR_TOOLSETS, type BrowserOperatorToolset } from './browser-operator-toolset-choice'
 
 export {
@@ -246,15 +247,38 @@ export interface ToolsetContext {
   host: string
 }
 
+/** Every string the operator was shown of the page and its history (page words: `outside`), nested values included. */
+function shownStrings(v: unknown): string[] {
+  if (typeof v === 'string') return [v]
+  return v && typeof v === 'object' ? Object.values(v).flatMap(shownStrings) : []
+}
+
+/**
+ * The answer inside an answer that opens with words (「Next: select 種類.」, then the JSON; seen in the measured run of
+ * 2026-12-24): the text from its first `{` to its end, only when that is one whole JSON object — so there is exactly one.
+ * Two objects, a cut one, words after it or a brace in the words before it: null, and the operator is asked again as for
+ * any answer out of form. So is an object the page itself shows (compared without white space): a quote of the page is
+ * never taken for the operator's own answer. What is taken is judged by the one parser like every answer.
+ */
+function answerAfterWords(text: string, ctx: ToolsetContext): string | null {
+  const from = text.indexOf('{')
+  if (from <= 0 || text.slice(0, from).includes('}')) return null
+  const json = text.slice(from).trim()
+  if (!parseStrictJson(json)) return null
+  const bare = (s: string) => s.replace(/\s+/g, '')
+  return shownStrings([ctx.page, ctx.history]).some(s => bare(s).includes(bare(json))) ? null : json
+}
+
 /**
  * The operator's answer text in a set → the answer text in today's words, for the one parser; or a problem. Text that is
- * no JSON object goes on unchanged (the parser says why). What the last press reached (`ctx.history`) decides where a
+ * no JSON object goes on unchanged (the parser says why); words before the one object are left out (`answerAfterWords`). What the last press reached (`ctx.history`) decides where a
  * typing without an element goes; a Playwright-like address must be of the run's domain (`ctx.host`). In every set but `current`, a `do` word the set does not have
  * is an unknown word (`shape`), and a key the reading would write that is already there is refused (`keys`), never
  * overwritten — the parser then refuses a wrong role, a password field, an option not offered, a long text, another site,
  * exactly as for today's words.
  */
-export function readToolsetAnswer(set: BrowserOperatorToolset, text: string, ctx: ToolsetContext): Read {
+export function readToolsetAnswer(set: BrowserOperatorToolset, said: string, ctx: ToolsetContext): Read {
+  const text = answerAfterWords(said.trim(), ctx) ?? said
   if (set === 'current') return { text }
   let v: unknown
   try { v = JSON.parse(text.trim()) } catch { return { text } }

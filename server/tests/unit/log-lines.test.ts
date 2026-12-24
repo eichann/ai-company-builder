@@ -110,6 +110,7 @@ const REVIEWED: Record<string, string> = {
   'services/slack-notices.ts: r.reason': 'the DM sender\'s refusal code, through logCode',
   'services/jobs/cloud-runs.ts: claimed.body ×2': 'claimed.body.code, the run core\'s refusal code (an occurrence\'s claim, a work\'s claim), printed through logCode (a code shape only)',
   'services/approvals.ts: r.body': 'String(r.body.code ?? r.kind): the decisions service\'s refusal code, never the approver\'s reason',
+  'services/approvals.ts: linked?.body': 'linked.body.code, the refusal code of linking the meeting (VERSION_CONFLICT, …), through logCode',
   'services/works/works.ts: made.reason': 'the service writer\'s refusal code for the checker\'s やること, through logCode',
   'services/works/works.ts: taken.reason': 'the service writer\'s refusal code for taking it back, through logCode',
   'services/approvals.ts: t.reason ×4': 'the service writer\'s refusal code (stale, assignee-cannot-read, …), never the approver\'s reason',

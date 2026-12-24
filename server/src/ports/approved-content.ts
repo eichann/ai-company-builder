@@ -29,7 +29,7 @@ export interface MailToSend {
 }
 
 declare const chatReplyMark: unique symbol
-/** A chat reply built from approved content only (its thread and text exactly the approved version's): what `ChatSender.reply` takes. */
+/** A chat message built from approved content only (its thread — or, for a first message, its one person — and its text exactly the approved version's): what `ChatSender.reply` takes. */
 export interface ChatReplyToSend {
   readonly [chatReplyMark]: true
   readonly version: number

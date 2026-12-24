@@ -5,8 +5,9 @@ import { ArrowRight, CaretRight, CheckCircle } from '@phosphor-icons/react'
 import { Button, StatusBadge } from '../../../shared/ui/primitives'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { nameOf, percentText } from '../../../../shared/approvals'
-import type { ApprovalFieldView, ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
-import { basisSummary, changeShown, dayText, foldsRest, glanceSplit, hiddenText, rulesChangedText } from '../approvalCard'
+import type { ApprovalFieldView, ApprovalJoin, ApprovalView, SimilarRecord } from '../../../../../shared/types/approvals'
+import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
+import { basisSummary, changeShown, dayText, foldsRest, glanceSplit, hiddenText, joinText, rulesChangedText } from '../approvalCard'
 
 /** One change: the value before struck through, the value after, the change in percent and, for money, the difference. */
 function ChangeRow({ c, small }: { c: ApprovalFieldView; small?: boolean }) {
@@ -64,6 +65,22 @@ export function ChangeSection({ view, unfolded = false }: { view: ApprovalView; 
           {view.create.fields.map(f => <li key={f.label}><span className="text-text-muted">{f.label}：</span>{f.shown}</li>)}
         </ul>}
       </div>}
+    </section>
+  )
+}
+
+/**
+ * What a new record prepared from a meeting is joined to: before the press the 相手 it is written with, the meeting and who
+ * will read part of it; after, whether the meeting belongs to it — and when not, the way to the meeting, to choose there.
+ */
+export function JoinSection({ join, pending }: { join: ApprovalJoin; pending: boolean }) {
+  const canOpen = useCommandAvailable('record.open')
+  return (
+    <section aria-label="つながるもの" className="mt-2 text-small text-text">
+      {pending && join.counterpart && <p><span className="text-text-muted">{join.counterpart.label}：</span>{join.counterpart.title}</p>}
+      {pending && <p><span className="text-text-muted">会議：</span>{join.meetingTitle}</p>}
+      <p className="text-text-muted">{joinText(join, pending)}</p>
+      {!pending && join.meeting === 'link' && canOpen && <Button size="sm" className="mt-1" onClick={() => void runCommand('record.open', { recordId: join.meetingId }).catch(() => {})}>会議を開いて選ぶ</Button>}
     </section>
   )
 }

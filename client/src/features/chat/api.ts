@@ -433,8 +433,8 @@ export function getApproval(companyId: string, approvalId: string, outbound: App
   return outbound.getApproval(companyId, approvalId)
 }
 
-export function approveApproval(companyId: string, approvalId: string, hash: string, reason: string, outbound: ApprovalOutbound = window.electronAPI) {
-  return outbound.approveApproval(companyId, approvalId, hash, reason)
+export function approveApproval(companyId: string, approvalId: string, hash: string, reason: string, join: string | null, outbound: ApprovalOutbound = window.electronAPI) {
+  return outbound.approveApproval(companyId, approvalId, hash, reason, join)
 }
 
 export function sendBackApproval(companyId: string, approvalId: string, reason: string, outbound: ApprovalOutbound = window.electronAPI) {
