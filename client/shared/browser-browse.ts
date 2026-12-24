@@ -248,6 +248,8 @@ export type BrowserTypedResult = typeof BROWSER_TYPED_RESULTS[number]
 /** At most this many dialogs are told per action; each text at most this long. */
 export const BROWSER_ACT_LIMITS = Object.freeze({ dialogs: 5, dialogText: 200 })
 
+export type BrowserWindowWord = 'site-opened-new-window-now-shown' | 'new-window-closed-first-window-shown'
+
 /** One action's result from the window (`BrowserBrowseSurface.act`). */
 export interface BrowserActResult {
   /** `refused`: the window's last check before acting refused it (`why`); nothing was pressed, typed or chosen. */
@@ -262,6 +264,8 @@ export interface BrowserActResult {
   pageWrite?: boolean
   /** The page's JavaScript dialogs since the previous action (each dismissed — a confirm and a prompt cancelled, an alert closed — unless `answered`). */
   dialogs?: BrowserActDialog[]
+  /** The page shown from now on is another one: the site opened a window of its own, or that one is gone. */
+  window?: BrowserWindowWord
   /** Typing: what the field holds against what was typed (the field's value when not the same: page text, the operator's only). */
   typed?: { result: BrowserTypedResult; value?: string }
   /** A press on a tick box, radio or option: its state read again once the page settled (absent: gone or not said). */
@@ -757,6 +761,8 @@ export interface BrowserBrowseHistoryEntry {
   dialogs?: Array<{ said: BrowserDialogWord; text: OutsideValue }>
   typed?: BrowserTypedResult
   value?: OutsideValue
+  /** Another page is shown from now on: the app's own words. */
+  window?: BrowserWindowWord
   /** A press on a tick box, radio or option: what it is now (so a second press never un-ticks what was meant). */
   state?: BrowserStateWord
 }
@@ -782,6 +788,7 @@ export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActRes
   if (r.pageWrite !== undefined) entry.pageWrite = r.pageWrite ? 'page-wrote' : 'no-page-write'
   if (r.dialogs && r.dialogs.length > 0) entry.dialogs = r.dialogs.slice(0, BROWSER_ACT_LIMITS.dialogs).map(d => ({ said: dialogWord(d), text: o(d.text) }))
   if (r.state) entry.state = stateWord(r.state)
+  if (r.window) entry.window = r.window
   if (r.typed) {
     entry.typed = r.typed.result
     if (r.typed.value !== undefined) entry.value = o(r.typed.value)

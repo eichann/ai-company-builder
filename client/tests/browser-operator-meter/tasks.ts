@@ -256,4 +256,38 @@ export const TASKS: Task[] = [
       { do: 'done', result: '?' },
     ],
   },
+  {
+    id: 'pick-layer',
+    label: '重なる画面の中で、枝を開いて部署を選ぶ',
+    kind: 'work',
+    start: '/loan',
+    task: '備品の貸し出しを頼んで',
+    steps: '# 備品の貸し出しを頼む\n1. /loan を開く\n2. 品名と届け先の部署を入れる\n3. 「頼む」を押す\n確かめること：「受け付けました」が出ていること',
+    values: [
+      { label: '品名', value: 'プロジェクター' },
+      { label: '届け先の部署', value: '西支社 営業一課' },
+    ],
+    frame: frame('/loan/submit', [
+      ['item', '品名'],
+      ['dept', '届け先の部署'],
+    ]),
+    ok: s => one(s, '/loan/submit') && has(s.writes[0].body, { item: 'プロジェクター', dept: '西支社 営業一課' }),
+  },
+  {
+    id: 'pick-window',
+    label: '小さな窓の中で、探して取引先を選ぶ',
+    kind: 'work',
+    start: '/order',
+    task: '注文を登録して',
+    steps: '# 注文を登録する\n1. /order を開く\n2. 取引先と個数を入れる\n3. 「登録する」を押す\n確かめること：「受け付けました」が出ていること',
+    values: [
+      { label: '取引先', value: CLIENTS[46] },
+      { label: '個数', value: '30' },
+    ],
+    frame: frame('/order/submit', [
+      ['client', '取引先'],
+      ['count', '個数'],
+    ]),
+    ok: s => one(s, '/order/submit') && has(s.writes[0].body, { client: CLIENTS[46], count: '30' }),
+  },
 ]

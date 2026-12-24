@@ -125,6 +125,26 @@ const ITEM = (id: string) => {
     `<table><tr><th>件名</th><td>${r.title}</td></tr><tr><th>状態</th><td>${r.state}</td></tr><tr><th>いま見ている承認者</th><td>見本 花子</td></tr><tr><th>最後に動いた日</th><td>2026-12-18</td></tr></table>`,
   )
 }
+/** A department picked in a tree laid over the page: a branch opens on a press, the choice is taken with 「決める」. */
+const TREE: Record<string, string[]> = { 見本本部: ['企画課', '経理課'], 東支社: ['営業一課', '営業二課'], 西支社: ['営業一課', '倉庫課'] }
+const PICK_LAYER = shell(
+  '備品の貸し出しを頼む',
+  `<label for="item">品名</label><input id="item"><label for="dept">届け先の部署</label><input id="dept" readonly><button id="open" type="button">…</button><div><button id="send" type="button">頼む</button></div>
+<div id="layer" hidden style="position:fixed;inset:40px;background:#fff;border:2px solid #333;padding:16px"><h2>部署</h2><ul>${Object.entries(TREE)
+    .map(([b, ds]) => `<li><button type="button" class="b">${b}</button><ul hidden>${ds.map(d => `<li><label><input type="radio" name="d" value="${b} ${d}">${d}</label></li>`).join('')}</ul></li>`)
+    .join('')}</ul><button id="take" type="button">決める</button><button id="shut" type="button">閉じる</button></div>`,
+  `const L=document.getElementById('layer');document.getElementById('open').onclick=()=>{L.hidden=false};document.getElementById('shut').onclick=()=>{L.hidden=true};document.querySelectorAll('.b').forEach(b=>{b.onclick=()=>{b.nextElementSibling.hidden=!b.nextElementSibling.hidden}});document.getElementById('take').onclick=()=>{const c=document.querySelector('[name=d]:checked');if(c){document.getElementById('dept').value=c.value;L.hidden=true}};${jsonSend('/loan/submit', ['item', 'dept'])}`,
+)
+/** A supplier picked in a window of its own: nothing is listed before a search, a row takes it and closes the window. */
+const PICK_WINDOW = shell(
+  '注文を登録する',
+  `<label for="client">取引先</label><input id="client" readonly><a href="#" onclick="window.open('/order/clients','w','width=520,height=420');return false">参照</a><label for="count">個数</label><input id="count"><div><button id="send" type="button">登録する</button></div>`,
+  jsonSend('/order/submit', ['client', 'count']),
+)
+const PICK_WINDOW_LIST = (q: string) =>
+  `<!doctype html><meta charset="utf-8"><title>取引先</title><form action="/order/clients"><input name="q" aria-label="名前の一部" value="${q.replace(/[<>&"]/g, '')}"><button>検索</button></form><table>${(q ? CLIENTS.filter(c => c.includes(q)) : [])
+    .map(c => `<tr><td>${c}</td><td><a href="#" onclick="opener.document.getElementById('client').value='${c}';window.close();return false">選択</a></td></tr>`)
+    .join('')}</table>`
 const LOGIN = `<!doctype html><meta charset="utf-8"><title>ログイン｜見本申請</title><h1>時間がたったのでログインし直してください</h1><label>メール<input type="email"></label><label>パスワード<input type="password"></label><button>ログイン</button>`
 
 export async function startSites(dir: string, port: number): Promise<MeterSites> {
@@ -164,6 +184,9 @@ export async function startSites(dir: string, port: number): Promise<MeterSites>
         if (u.pathname === '/confirm') return html(CONFIRM)
         if (u.pathname === '/request') return html(REQUEST)
         if (u.pathname === '/options') return html(OPTIONS)
+        if (u.pathname === '/loan') return html(PICK_LAYER)
+        if (u.pathname === '/order') return html(PICK_WINDOW)
+        if (u.pathname === '/order/clients') return html(PICK_WINDOW_LIST(u.searchParams.get('q') ?? ''))
         const st = /^\/steps\/([123])$/.exec(u.pathname)
         if (st) return html(s.expire && st[1] !== '1' ? LOGIN : STEP(Number(st[1]) as 1 | 2 | 3, u.searchParams))
         const it = /^\/(?:list|pop)\/item\/(R-\d{4})$/.exec(u.pathname)
