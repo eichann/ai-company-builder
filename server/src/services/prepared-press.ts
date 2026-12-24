@@ -338,13 +338,15 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         const recordId = run.subject.id
         if (looked.has(recordId)) continue
         looked.add(recordId)
+        // The record's set is the one its card shows (its newest), whichever of the member's runs closed last there.
         const newest = await service.ofRecord(member, recordId)
-        if (!newest.ok || newest.value.runId !== run.id) continue
-        const set = await readSet(member, run.id)
+        const runId = newest.ok ? newest.value.runId : null
+        if (runId === null) continue
+        const set = await readSet(member, runId)
         if (!set.ok || set.value.readiness !== 'ready') continue
         const views = slotViews(member, set.value.filled)
         const itemIds = set.value.filled.flatMap((f, i) => (views[i]?.state === 'ready' && idOf(f) ? [idOf(f)!] : []))
-        if (itemIds.length > 0) out.push({ runId: run.id, recordId, itemIds })
+        if (itemIds.length > 0) out.push({ runId, recordId, itemIds })
       }
       return out
     },

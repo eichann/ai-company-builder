@@ -455,6 +455,13 @@ describe('the sets still to press, for 決めること (one job, one row)', () =
       runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }, { id: 'run-2', userId: 'u1', step: 'p__after_meeting' }] })
     expect(await older.service.pendingSets(member)).toEqual([])
   })
+
+  it('a later run on the record without a set does not hide the set the record\'s card shows', async () => {
+    const w = world({ sends: [AMOUNT], approvals: [approval('apr-1')], drafts: [],
+      closed: [{ id: 'run-9', userId: 'u1', step: 'p__other_step', subject: { kind: 'record', id: 'deal-abc123' } }, ...onDeal],
+      runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }, { id: 'run-9', userId: 'u1', step: 'p__other_step' }] })
+    expect(await w.service.pendingSets(member)).toEqual([{ runId: 'run-1', recordId: 'deal-abc123', itemIds: ['apr-1'] }])
+  })
 })
 
 describe('the set as shown is the set as a press would meet it', () => {
