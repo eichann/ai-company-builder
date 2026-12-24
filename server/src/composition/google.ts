@@ -42,6 +42,8 @@ import type { CompositionShared } from './shared'
 const GOOGLE_RELAY_USAGE_KEY = 'person-relay:google'
 /** Its refused calls per member and day (only how many are recorded). */
 const GOOGLE_RELAY_REFUSED_KEY = 'person-relay:google:refused'
+/** The upkeep of ACB's tab in a company spreadsheet, per member, tab and day (services/google-relay.ts; not key use in 「気になる動き」 either). */
+const SHEET_UPKEEP_USAGE_KEY = 'sheet-upkeep:'
 /** A picked Drive video's bytes served per member and day in `broker_usage` (`tokens` = bytes, `requests` = answers; google-drive.md "Streaming a picked video"). */
 const DRIVE_VIEW_USAGE_KEY = 'drive-view:bytes'
 /** Its requests a cap refused, per member and day (how many only; neither counts as key use in 「気になる動き」). */
@@ -145,6 +147,11 @@ export function wireGoogle(deps: GoogleWiringDeps) {
       count: (companyId, userId, day) => repos.brokerKeys.usage(companyId, GOOGLE_RELAY_USAGE_KEY, userId, day).memberRequests,
       add: (companyId, userId, day) => repos.brokerKeys.addUsage(companyId, GOOGLE_RELAY_USAGE_KEY, userId, day, 1, 0),
       release: (companyId, userId, day) => repos.brokerKeys.addUsage(companyId, GOOGLE_RELAY_USAGE_KEY, userId, day, -1, 0),
+    },
+    upkeep: {
+      count: (companyId, userId, tabKey, day) => repos.brokerKeys.usage(companyId, SHEET_UPKEEP_USAGE_KEY + tabKey, userId, day).memberRequests,
+      add: (companyId, userId, tabKey, day) => repos.brokerKeys.addUsage(companyId, SHEET_UPKEEP_USAGE_KEY + tabKey, userId, day, 1, 0),
+      release: (companyId, userId, tabKey, day) => repos.brokerKeys.addUsage(companyId, SHEET_UPKEEP_USAGE_KEY + tabKey, userId, day, -1, 0),
     },
     refusals: {
       count: (companyId, userId, day) => repos.brokerKeys.usage(companyId, GOOGLE_RELAY_REFUSED_KEY, userId, day).memberRequests,

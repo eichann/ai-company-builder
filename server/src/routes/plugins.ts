@@ -148,12 +148,18 @@ pluginsRoute.put('/plugins/:pluginId/money-batches/:field', companyMember, servi
 pluginsRoute.get('/plugins/:pluginId/sheets', companyMember, async (c) =>
   answerNoStore(c, await sheetCopies.sheetsView(c.var.member, c.req.param('pluginId'))))
 
-pluginsRoute.post('/plugins/:pluginId/sheets/:sheet/check', companyMember, serviceBody, async (c) =>
-  answerNoStore(c, await sheetCopies.checkFile(c.var.member, c.req.param('pluginId'), c.req.param('sheet'), (c.var.body as { link?: unknown } | null)?.link)))
+pluginsRoute.post('/plugins/:pluginId/sheets/:sheet/check', companyMember, serviceBody, async (c) => {
+  const link = (c.var.body as { link?: unknown } | null)?.link
+  // Without a link: the file the sheet is copied into now.
+  return answerNoStore(c, await (link === undefined ? sheetCopies.openers(c.var.member, c.req.param('pluginId'), c.req.param('sheet'))
+    : sheetCopies.checkFile(c.var.member, c.req.param('pluginId'), c.req.param('sheet'), link)))
+})
 
 pluginsRoute.post('/plugins/:pluginId/sheets/:sheet/approve', companyMember, serviceBody, async (c) => {
-  const body = c.var.body as { link?: unknown; groups?: unknown } | null
-  return answerNoStore(c, await sheetCopies.approve(c.var.member, c.req.param('pluginId'), c.req.param('sheet'), body?.link, body?.groups ?? []))
+  const body = c.var.body as { link?: unknown; groups?: unknown; viewers?: unknown } | null
+  // Without a link: only whether the place approved already also takes the records its business's viewers read.
+  if (body?.link === undefined && body?.viewers !== undefined) return answerNoStore(c, await sheetCopies.chooseViewers(c.var.member, c.req.param('pluginId'), c.req.param('sheet'), body.viewers))
+  return answerNoStore(c, await sheetCopies.approve(c.var.member, c.req.param('pluginId'), c.req.param('sheet'), body?.link, body?.groups ?? [], body?.viewers))
 })
 
 pluginsRoute.post('/plugins/:pluginId/sheets/:sheet/end', companyMember, async (c) =>

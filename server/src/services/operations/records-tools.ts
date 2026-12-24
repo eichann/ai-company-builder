@@ -132,6 +132,8 @@ export interface RecordsToolsDeps extends ComputeDeps, RunsDeps<Member> {
   shownEntries(member: Member, recordId: string): ReadonlyMap<number, ShownEntry> | null
   /** The plugin's company spreadsheets the record is copied into, and whether its newest version is there (services/sheet-copies.ts `statusOf`). */
   sheetStatus(companyId: string, pluginId: string, recordId: string): RecordSheetStatus[]
+  /** The labels of the sheets the record is not copied into because only some may see it. */
+  sheetsLeftOut(companyId: string, pluginId: string, recordId: string): string[]
   /** Make (never run) an approval request for a plugin operation (services/approvals.ts `request`). */
   requestApproval(member: Member, actor: ActorInput, pluginId: string, recordId: string | null, operation: string, body: unknown, held?: HeldInWrite<Refusal>): Promise<Outcome<ApprovalRequested>>
   /** The core's typed operation, updates only (services/plugins/plugin-operations.ts `run` with `only: 'update'`). */
@@ -422,6 +424,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
       })
       const names = deps.names(me, readers)
       const nameOf = (userId: string) => (readers.includes(userId) && Object.prototype.hasOwnProperty.call(names, userId) ? names[userId] : null)
+      const leftOut = deps.sheetsLeftOut(me.companyId, plugin.id, id)
       return ok({
         entries: kept.map(({ o, fields }): RecordHistoryEntry => {
           const [outside, acb] = resultsOf(o)
@@ -448,6 +451,7 @@ export function createRecordsTools(deps: RecordsToolsDeps, { asked, who, member,
         }),
         // A record the caller reads now (checked above): its sheets' labels and where each copy stands, nothing else.
         sheets: deps.sheetStatus(me.companyId, plugin.id, id),
+        ...(leftOut.length > 0 ? { sheetsLeftOut: leftOut } : {}),
       })
     },
     // The record's own 経緯 for a plugin in ACB alone: the handed fields' and the state's changes only (never a link, a
