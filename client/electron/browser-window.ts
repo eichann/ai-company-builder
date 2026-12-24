@@ -1107,8 +1107,8 @@ export function createBrowserWindowShell(options: {
             w.on('page-title-updated', event => event.preventDefault())
             w.on('closed', () => { if (second === page) { second = null; state.second = null } })
             c.setBackgroundThrottling(false)
-            // Never the keyboard: the person's typing stays where it is.
-            w.showInactive()
+            // Never the keyboard: the person's typing stays where it is. Out of sight when the shell's windows are.
+            if (options.show !== false) w.showInactive()
             return c
           },
         }

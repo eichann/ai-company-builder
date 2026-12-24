@@ -69,6 +69,7 @@ test('the operator picks in the site\'s own window with its ordinary actions, an
   assert.equal(result.entered, true)
   assert.deepEqual(result.opened, { window: 'site-opened-new-window-now-shown', windows: 2, focused: false, onTop: false })
   assert.equal(result.screen, true)
+  assert.equal(result.seenOnScreen, false)
   assert.deepEqual(result.picked, { outcome: 'ok', window: 'new-window-closed-first-window-shown', windows: 1 })
   assert.equal(result.value, '青空文具')
   assert.deepEqual([result.whileEmpty, result.addressed], [{ sees: true, windows: 2 }, true])

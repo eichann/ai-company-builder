@@ -70,7 +70,10 @@ app.whenReady().then(async () => {
     },
     neverRead: (at: string) => at.startsWith('/changes'),
   } as unknown as BrowserWorkHooks
-  const windows = () => BrowserWindow.getAllWindows().length
+  // The person's screen: a shell told not to show has nothing on it, the site's own window included.
+  let seenOnScreen = false
+  setInterval(() => { seenOnScreen ||= BrowserWindow.getAllWindows().some(w => w.isVisible()) }, 20)
+  const windows = () => { seenOnScreen ||= BrowserWindow.getAllWindows().some(w => w.isVisible()); return BrowserWindow.getAllWindows().length }
   const enter = async () => { await win.webContents.loadURL('https://op.test/order'); return win.browse.enter(() => false, work) }
   const see = async () => (await win.browse.snapshot()) ?? { elements: [], text: '' }
   const does = async (kind: 'click' | 'type', name: string, text = '') => {
@@ -183,6 +186,6 @@ app.whenReady().then(async () => {
   win.close()
   await wait(300)
   out.afterClose = windows()
-  writeResult({ ...out, got })
+  writeResult({ ...out, got, seenOnScreen })
   app.exit(0)
 }).catch(error => { writeResult({ error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })
