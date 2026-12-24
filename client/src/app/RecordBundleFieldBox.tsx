@@ -12,7 +12,9 @@ import { BundleField } from '../features/tasks/components/BundleField'
 import { createBundle, createPrivateBundleFolder, linkMeetingBundle, setRecordLink } from '../features/tasks/api'
 import type { NewBundlePlaces } from '../features/tasks/components/NewBundleDialog'
 import { privateBundleFolderNames, type BundlePlace } from '../features/tasks/model'
+import { LinkAndSend } from './LinkAndSend'
 import { NextToConfirm, type NextToConfirmSource } from './NextToConfirm'
+import { useLinkAndSend } from './useLinkAndSend'
 import { useMeetingLinkConfirm } from './useMeetingLinkConfirm'
 import { useMeetingQuestion } from './useMeetingQuestion'
 
@@ -43,6 +45,14 @@ export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChang
   const name = kind?.name ?? 'プロジェクト'
   const linked = (b: { title: string }) => { answeredHere(); onChanged(`「${b.title}」につなぎました`, null); onListChanged?.() }
   const question = useMeetingQuestion({ companyId, meetingId: isMeeting ? record.id : null, linkedId: bundle?.id ?? null, word: name, onLinked: linked, onDeclined: () => { answeredHere(); onListChanged?.() } })
+  // One likely 〇〇 and a thanks ready to go as it is: one press for both; ［はい］ is then the quieter ［つなぐだけ］.
+  const both = useLinkAndSend({
+    companyId, meetingId: record.id, target: bundle ? null : question?.only ?? null, waiting: next?.waiting ?? null, onLinked: linked,
+    onElsewhere: () => { onChanged(`ほかの人が先に${name}につないでいました`, null); onListChanged?.() },
+  })
+  const { yes, ...rest } = question ?? {}
+  const shownQuestion = question && both.shown && yes
+    ? { ...rest, text: question.text, about: both.shown.target, again: { label: 'つなぐだけ', press: yes }, pick: `違う${name}` } : question
   // The question still waits for the member (or is not read yet): what comes after it is not shown.
   const answered = answers > 0 || bundle !== null || (question !== null && !question?.none)
   const set = async (b: { id: string; title: string; typeLabel?: string }): Promise<string | null> => {
@@ -52,7 +62,7 @@ export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChang
     return failure
   }
   return (<>
-    <BundleField companyId={companyId} bundle={bundle} word={kind?.name ?? 'プロジェクト'} canSet canRemove={!!removable} busy={false} question={question ?? undefined}
+    <BundleField companyId={companyId} bundle={bundle} word={kind?.name ?? 'プロジェクト'} canSet canRemove={!!removable} busy={both.busy} question={shownQuestion ?? undefined}
       onSet={set}
       onRemove={async () => {
         if (!bundle || !removable) return null
@@ -94,7 +104,11 @@ export function RecordBundleFieldBox({ companyId, ctx, kind, folder, onListChang
           return null
         },
       } : {})} />
-    {isMeeting && next && <NextToConfirm companyId={companyId} recordId={record.id} open={answered} answers={answers} {...next} />}
+    {isMeeting && <LinkAndSend companyId={companyId} both={both} />}
+    {/* A press on the mail's own card settles it from there on: what the first press said of it is no longer the news. */}
+    {isMeeting && next && <div onClickCapture={() => both.setNote(null)}>
+      <NextToConfirm companyId={companyId} recordId={record.id} open={answered} answers={answers} sentAbove={both.sentId} {...next} />
+    </div>}
     {confirm.dialog}
   </>)
 }

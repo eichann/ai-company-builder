@@ -30,15 +30,17 @@ function bringIntoView(element: HTMLElement): void {
  * way. It is below what is being read, so one that becomes ready later moves nothing above it; only the press that
  * answered brings it into view. One shown stays while the card is open (「送りました」 is seen).
  */
-export function NextToConfirm({ companyId, recordId, open, answers, waiting, renderPrepared, reveal }: NextToConfirmSource & {
+export function NextToConfirm({ companyId, recordId, open, answers, sentAbove, waiting, renderPrepared, reveal }: NextToConfirmSource & {
   companyId: string
   recordId: string
   open: boolean
   /** How often the question was answered on this card: each brings what is ready into view. */
   answers: number
+  /** The mail just sent by the button above, which says so itself. */
+  sentAbove?: string | null
 }) {
   // `readFor`: the answer the last finished read was for (0: none yet).
-  const [{ items, readFor }, setFound] = useState<{ items: RecordViewSummary[]; readFor: number }>({ items: [], readFor: 0 })
+  const [{ items: all, readFor }, setFound] = useState<{ items: RecordViewSummary[]; readFor: number }>({ items: [], readFor: 0 })
   const section = useRef<HTMLElement>(null)
   // Read when the card opens, when the question is answered and each time the notices were read again (`waiting` is made
   // anew then): a mail to send is not in あなた待ち, so its ids alone would not tell that one became ready.
@@ -52,6 +54,7 @@ export function NextToConfirm({ companyId, recordId, open, answers, waiting, ren
     })
     void getRecordCard(companyId, recordId).then(r => found(preparedFor(r, at.waiting)), () => found([]))
   })
+  const items = all.filter(i => i.id !== sentAbove)
   const drawn = open && items.length > 0
   const show = useCallback((listener: (at: { drawn: boolean; readFor: number }) => void) => { listener({ drawn, readFor }) }, [drawn, readFor])
   const shownFor = useRef(0)

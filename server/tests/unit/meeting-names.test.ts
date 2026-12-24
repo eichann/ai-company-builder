@@ -1,6 +1,8 @@
 // A meeting's title says a company's or a まとまり's name only as a whole name: the guess 「『…』の会議ですか？」 rests on it.
 import { describe, expect, it } from 'vitest'
-import { companiesNamed, companiesWritten, namesBundle } from '../../src/services/meeting-names'
+import { bundleNaming, companiesNamed, companiesWritten, goesOnFrom } from '../../src/services/meeting-names'
+
+const namesBundle = (...of: Parameters<typeof bundleNaming>) => bundleNaming(...of).said !== null
 
 const named = (title: string, ...companies: string[]) => [...companiesNamed(companies)(title)]
 
@@ -22,6 +24,15 @@ describe('a name in a meeting\'s title', () => {
     expect(namesBundle('研修導入', 'A社様 研修導入（2期）')).toBe(true)
     expect(namesBundle('NTTデータ 定例', 'NTT')).toBe(false)
   })
+  it('a name goes on from another when it begins with it, or holds a telling one', () => {
+    const on = (longer: string, shorter: string) => goesOnFrom(bundleNaming('', longer), bundleNaming('', shorter))
+    expect(on('生成AI研修 2期（株式会社架空）', '生成AI研修（株式会社架空）')).toBe(true)
+    expect(on('架空社 生成AI研修 2期', '生成AI研修')).toBe(true)
+    expect(on('研修 2期', '研修')).toBe(true)
+    expect(on('生成AI研修', '研修')).toBe(false)
+    expect(on('生成AI研修（株式会社架空）', '生成AI研修')).toBe(false)
+  })
+
   it('a まとまり named with its company in brackets is said by the rest, when the rest tells it from the others', () => {
     const meeting = '生成AI研修 2期のお打ち合わせ（架空ラーニング株式会社）'
     // The company written with its form, or the まとまり's own company however it is written.
