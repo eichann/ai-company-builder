@@ -16,7 +16,7 @@
  */
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
-import { browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
+import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { isSensitiveFieldName } from '../../shared/core/browser-recording'
 import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserValueText, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
@@ -259,6 +259,10 @@ export const workFrameOf = (f: BrowserFrameView): WorkFrame => ({
   // The site's receipt the declaration shapes (only a well-formed one is kept: its shape decides what may be handed on).
   ...(isBrowserSkillReceipt(f.receipt) ? { receipt: { label: f.receipt.label, number: f.receipt.number } } : {}),
 })
+
+/** The buttons of the cards the person sends from (`confirm: person` frames), each once; none: the run has no such write. */
+export const workPersonButtons = (frames: readonly Pick<WorkFrame, 'confirm' | 'button'>[]): string[] =>
+  [...new Set(frames.filter(f => f.confirm === 'person').map(f => f.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT))]
 
 /** A number the site answered for what a write made, of its frame's declared shape (`receipt`): the one value handed on. */
 export interface WorkReceipt { label: string; value: string }
@@ -945,6 +949,8 @@ export function workMaterial(input: {
   retry?: string | null
   /** The files the person sends (both phases; only the work can attach them), as the operator knows them (`attachOperatorLabel`: number, type, size; never a name). */
   files?: readonly string[]
+  /** The work, while the app holds a write for the person's card: that card's buttons (`workPersonButtons`); none: nothing said. */
+  personSends?: readonly string[]
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
   const p = input.page
@@ -955,6 +961,7 @@ export function workMaterial(input: {
       ...(input.person.decided && input.person.decided.length > 0 ? { decided: input.person.decided.map(d => ({ question: o(d.question), answer: DECIDED_WORDS[d.answer] })) } : {}),
     },
     steps: input.steps === null || input.steps === '' ? null : input.steps,
+    ...(input.phase === 'work' && input.personSends?.length ? { send: WORK_PERSON_SENDS } : {}),
     ...(input.phase === 'work' ? { plan: input.plan ? { summary: input.plan.summary, affects: input.plan.affects, values: input.plan.values.map(v => ({ label: v.label, value: v.value })) } : null } : {}),
     request: input.skill ? null : input.request,
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
@@ -991,6 +998,12 @@ export function workMaterial(input: {
     } : {}),
   }
 }
+
+/**
+ * Told only while the app does hold the write for the person's card (trial 12/24: steps saying "the person presses ［申請する］"
+ * ended the work before the press that brings the card up).
+ */
+export const WORK_PERSON_SENDS = '画面の送るボタンは、steps に本人が押すとあっても、あなたが押してよい。送る前にアプリが止めて、本人に見せる。'
 
 /**
  * How the operator puts one of the work's files into the page (fixed words): the person sees each file on the card and
@@ -1053,7 +1066,11 @@ export const draftCanMend = (end: { kind: string; why?: WorkStopReason }): boole
 export type WorkBusiness = 'matched' | 'differs' | 'unconfirmed' | 'nothing-sent'
 
 export type WorkEnd =
-  | { kind: 'done'; business?: WorkBusiness }
+  /**
+   * `notReached` (with `nothing-sent` only): the approved writes the person sends from a card, by their buttons, when the run
+   * ended with no write of the page at all — so no such card came up (trial 12/24: the steps said "the person presses").
+   */
+  | { kind: 'done'; business?: WorkBusiness; notReached?: readonly string[] }
   | { kind: 'unknown' }
   | { kind: 'stopped'; why: WorkStopReason }
 
@@ -1078,6 +1095,8 @@ const WORK_ATTACH_REFUSED = {
   'copy-offline': 'つなぎ先のファイルを用意できませんでした（サーバーにつながらないか、時間内に終わりませんでした。大きいファイルは時間がかかります）。少し待ってから、もう一度頼んでください。',
   cancelled: '止められたので、ファイルを用意する前にやめました。',
 } as const
+
+const buttonList = (buttons: readonly string[]) => buttons.map(b => `［${b}］`).join('')
 
 export const BROWSER_WORK_WORDS = {
   off: 'ブラウザ操作は、このアプリではまだ使えません。ユーザーにそう伝えてください。',
@@ -1132,6 +1151,8 @@ export const BROWSER_WORK_WORDS = {
   doneDiffers: '書き込みは送り、サイトは受け付けましたが、読み直すと、約束した値や送った値と違う項目がありました。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   unknown: '分からない書き込みがあります（送ったあと、サイトから答えが来ませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
   doneNothingSent: 'ブラウザ操作の係の AI は終わったと答えましたが、この作業ではサイトに何も送っていません（送った書き込みは0件です）。サイトに入れる・申請するなどの作業なら、まだ済んでいません。済んだ・送ったと伝えず、ユーザーにそのまま伝えて、カードとサイトの画面を見てもらってください。',
+  /** The same, when the approved steps hold a write the person sends from a card and that card never came up. */
+  doneNotReached: (buttons: readonly string[]) => `この作業では、まだ${buttonList(buttons)}は済んでいません。ブラウザ操作の係の AI は、送る前にユーザーへ見せるカードが出る前に終わりました（サイトに送った書き込みは0件です）。済んだ・送ったと伝えず、このとおり伝えてください。ユーザーに自分で入力し直すよう勧めず、カードを見てもらって続けるか聞き、続けるなら同じ作業をもう一度頼んでください（サイトに送るのは、ユーザーがカードの${buttonList(buttons)}を押した時だけです）。`,
   stoppedBy: {
     'not-found': '止まりました：頼まれたものがサイトで見つかりませんでした。',
     'need-login': '止まりました：サイトのログインが切れていました。',
@@ -1184,7 +1205,7 @@ const WW = BROWSER_WORK_WORDS
  */
 export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = []): string {
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
-  const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'nothing-sent' ? WW.doneNothingSent : WW.doneUnconfirmed) : ''
+  const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'nothing-sent' ? (end.notReached?.length ? WW.doneNotReached(end.notReached) : WW.doneNothingSent) : WW.doneUnconfirmed) : ''
   const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown] : [WW.stoppedBy[end.why], asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
   if (headings.length > 0) lines.push(WW.unread(headings))
   // Only a run that sent something: a receipt is the site's answer to a write it took.
@@ -1241,6 +1262,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   doneUnconfirmed: '送りました（サイトは受け付けました）。済んだかは、読み直して確かめられませんでした。サイトの画面で確かめてください。',
   /** Sent, and the site answered a receipt of the approved shape (12/23 gap 19: not 「確かめられませんでした」 beside it). */
   doneReceipt: (receipts: readonly WorkReceipt[]) => `送りました。${receipts.map(r => `${r.label} ${r.value}`).join('、')}`,
+  /** The write the person sends never came up as a card (`WorkEnd.notReached`). */
+  doneNotReached: (buttons: readonly string[]) => `まだ${buttonList(buttons)}は済んでいません。サイトには何も送っていません。送る前にあなたが確かめるカードが出る前に、AI が作業を終えました。`,
   doneNothingSent: 'サイトには何も送っていません。AI は終わったと答えましたが、送るところまで行っていません。サイトの画面で確かめてください。',
   doneDiffers: '送りました（サイトは受け付けました）が、読み直すと違う項目があります。サイトの画面で確かめてください。',
   /** The row of a value the run promised (the person's own, or approved on a card). */
@@ -1472,7 +1495,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
     title: CW.resultTitle,
     state,
     // A stop: its fixed reason once, then whether anything was sent at all (no write held: nothing reached the site).
-    headline: input.end.kind === 'done' ? (business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? CW.doneNothingSent
+    headline: input.end.kind === 'done' ? (business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? (input.end.notReached?.length ? CW.doneNotReached(input.end.notReached) : CW.doneNothingSent)
       : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
       : `${WW.stoppedBy[input.end.why]}${input.writes.length === 0 ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
