@@ -17,11 +17,11 @@
 // AI's own words (the contract's `ask`), shown only to the run's person, and a step that reads mail is sealed (its
 // question stays in the chat). An answer from the screen is the plugin's screen's: it reaches the AI as the chat
 // card's would, and the consultation keeps it.
-// A mail draft the run's AI makes (its tools' mail card in the run's consultation) opens a `confirm` for it, one at a time.
+// A mail draft the run's AI makes (its tools' mail card in the run's consultation) opens a `confirm` for it, one at a time,
+// once the AI's turn is over: until then the run is at work, and its questions reach the screen.
 // It closes only from the mail's own state on the server, read with the person's session (`mailState`): sent, discarded,
 // or not known whether it went (`confirm_unsure`, still open). Never from the AI's words or the screen's. While it is
-// open the AI's activity is not shown (the contract: nothing of the AI while a wait is open) and the run does not end
-// done; a turn that ends with one open leaves the run waiting for the person.
+// open the run waits for the person and does not end.
 // Nothing of a call is logged but ids and codes.
 
 import { randomUUID } from 'crypto'
@@ -68,7 +68,10 @@ const MAX_SCREEN_CHOICES = 8
 /** A run's activity lines kept; its question, answer, stop and end are always kept (the contract answers up to 500 at once). */
 const MAX_ACTIVITY = 400
 const MAX_EVENTS_ANSWERED = 500
-/** A turn's end is "done" only after this, so a failure the tab reports just after the turn ends is said instead. */
+/**
+ * A turn's end is "done" only after this: a failure the tab reports just after is said instead, and the files the turn
+ * made have been sent to the server (AGENT_EVENTS_TURN_END_DELAY_MS), so a screen that reads again then finds them.
+ */
 export const DONE_GRACE_MS = 3_000
 /** Runs kept on this PC (the oldest ended ones go first). */
 const MAX_RUNS = 30
@@ -185,13 +188,12 @@ export function createPluginRuns(deps: PluginRunsDeps) {
 
   function end(run: Run, kind: 'run_done' | 'run_failed', text: string): void {
     if (run.state === 'ended') return
-    const open = run.confirms[0]
     // Every end waits for the open confirm's result from the server (whether it went out may not be known yet: the
     // contract lets nothing end the run before it is); a failure drops the drafts not yet asked about.
-    if (open) {
+    if (kind === 'run_failed') dropQueued(run)
+    if (run.confirms.length > 0) {
       if (run.endAfter?.kind !== 'run_failed') run.endAfter = { kind, text }
-      if (kind === 'run_failed') dropQueued(run)
-      if (run.state === 'running') run.state = 'waiting'
+      openNextConfirm(run)
       return
     }
     run.state = 'ended'
@@ -204,8 +206,6 @@ export function createPluginRuns(deps: PluginRunsDeps) {
   const doneText = (run: Run) => (run.title ? RUN_WORDS.doneIn(run.title) : RUN_WORDS.done)
   /** Still going on its turn: running, or waiting on the person in the consultation only (nothing the screen holds). */
   const onTurn = (run: Run) => run.state === 'running' || (run.state === 'waiting' && run.chatWait && !run.wait)
-  /** Waiting on a confirm of this turn's draft: done once it closes (`end` keeps it for then). */
-  const onConfirm = (run: Run) => run.state === 'waiting' && !run.wait && run.confirms.length > 0
 
   /**
    * The consultation's own status (its tab, or its window): a second way the run learns where its AI is, so the screen
@@ -219,7 +219,7 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     if (state === 'working' || state === 'needs-you') run.worked = true
     if (state === 'failed') { end(run, 'run_failed', RUN_WORDS.failed); return }
     if (state === 'needs-you') {
-      if (run.wait || run.confirms.some(c => c.waitId !== null) || run.chatWait) return
+      if (run.wait || run.endAfter || run.chatWait) return
       run.chatWait = true
       if (run.state === 'running') run.state = 'waiting'
       write(run, { kind: 'activity', text: RUN_WORDS.waitsInChat(run.title ?? 'この手順').slice(0, 200) })
@@ -228,22 +228,25 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     const waited = run.chatWait
     run.chatWait = false
     if (state === 'working') {
-      if (waited && run.state === 'waiting' && !run.wait && run.confirms.length === 0) run.state = 'running'
+      if (waited && run.state === 'waiting' && !run.wait && !run.endAfter) run.state = 'running'
       return
     }
     // unseen / idle: no turn runs there (once one ran). Ended after the same grace as a turn's end, unless the
     // consultation went on meanwhile (a failure said just after wins).
     if (!run.worked) return
-    if (run.state === 'waiting' && waited && !run.wait && run.confirms.length === 0) run.state = 'running'
-    if (run.state !== 'running' && !onConfirm(run)) return
-    later(DONE_GRACE_MS, () => { if ((run.state === 'running' || onConfirm(run)) && (run.said === 'idle' || run.said === 'unseen')) end(run, 'run_done', doneText(run)) })
+    if (run.state === 'waiting' && waited && !run.wait && !run.endAfter) run.state = 'running'
+    if (run.state !== 'running') return
+    later(DONE_GRACE_MS, () => { if (run.state === 'running' && (run.said === 'idle' || run.said === 'unseen')) end(run, 'run_done', doneText(run)) })
   }
 
-  /** Open the next draft's confirm, when none is open and the AI is not waiting on the person for something else. */
+  /**
+   * Open the next draft's confirm, when none is open: only from the turn's end on (`end`, then `settle`). Before it the AI
+   * is still at work, and a screen that reads 「waiting for the mail」 shows neither that nor its question (12/24 run-through).
+   */
   function openNextConfirm(run: Run): void {
     const next = run.confirms[0]
     // Not while stopped either: a confirm is the AI's (the runner's) to open, and a stopped run's AI says nothing.
-    if (!next || next.waitId !== null || run.wait || run.state === 'ended' || run.state === 'stopped') return
+    if (!next || next.waitId !== null || run.state === 'ended' || run.state === 'stopped') return
     next.waitId = newId()
     run.state = 'waiting'
     write(run, { kind: 'confirm', waitId: next.waitId, action: 'send', ref: { kind: 'mail_draft', id: next.draftId }, title: RUN_WORDS.confirmMail })
@@ -269,13 +272,8 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     if (run.confirms.length > 0) return
     const after = run.endAfter
     run.endAfter = null
+    // None: the person stopped it.
     if (after) end(run, after.kind, after.text)
-    // The AI's turn goes on (it had not ended): the run is running again.
-    else if (run.state === 'waiting' && !run.wait && !run.chatWait) {
-      run.state = 'running'
-      // The consultation said meanwhile that the AI waits on the person there (said once, on its change): now it counts.
-      if (run.said === 'needs-you') consultationSaid(run, 'needs-you')
-    }
   }
 
   /** Read the open confirm's mail again (at most every CONFIRM_RECHECK_MS unless forced; one read at a time). */
@@ -532,14 +530,12 @@ export function createPluginRuns(deps: PluginRunsDeps) {
       if (part.type !== MAIL_DRAFT_PART_TYPE || !deps.mailState) return
       const run = byConversation(conversationId)
       const card = readMailDraftCard(part.data)
-      // While the AI's turn goes on: running, or waiting on the person (an earlier draft's confirm, or a question: then
-      // it waits its turn, opened once the question is answered).
+      // Kept until the turn is over (`openNextConfirm`), or until the confirm before it closes.
       const turnGoes = run !== null && (run.state === 'running' || run.state === 'waiting')
       if (!run || !card || !turnGoes || card.draft.state !== 'draft' || run.confirmed.has(card.draft.id)) return
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(card.draft.id) || run.confirmed.size >= MAX_CONFIRMS) return
       run.confirmed.add(card.draft.id)
       run.confirms.push({ waitId: null, draftId: card.draft.id, unsure: false })
-      openNextConfirm(run)
     },
 
     /**
@@ -575,8 +571,6 @@ export function createPluginRuns(deps: PluginRunsDeps) {
           const id = [...wait.labels].find(([, label]) => first?.selected[0] === label)?.[0]
           write(run, { kind: 'answered', waitId: wait.waitId, ...(id ? { choice: id } : { text: (first?.other ?? '').slice(0, 2000) }) })
         }
-        // A draft made while the question was open is asked about now that it is answered.
-        openNextConfirm(run)
         return response
       }
       // Not answered: stopped here, before the AI hears it.
@@ -602,8 +596,8 @@ export function createPluginRuns(deps: PluginRunsDeps) {
     /** A turn of a consultation ended: a run still going there is done (unless its tab says it failed just after). */
     turnEnded(conversationId: string): void {
       const run = byConversation(conversationId)
-      if (!run || (!onTurn(run) && !onConfirm(run))) return
-      later(DONE_GRACE_MS, () => { if (onTurn(run) || onConfirm(run)) end(run, 'run_done', doneText(run)) })
+      if (!run || !onTurn(run)) return
+      later(DONE_GRACE_MS, () => { if (onTurn(run)) end(run, 'run_done', doneText(run)) })
     },
   }
 }

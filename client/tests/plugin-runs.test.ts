@@ -2,7 +2,8 @@
 // 画面に」 12/22): who may follow and answer, what reaches the screen, and that the AI never goes on without the person.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createPluginRuns, RECHECK_MS, RUN_WORDS, type PluginRunsDeps, type RunAccount } from '../electron/features/plugin-steps/runs'
+import { createPluginRuns, DONE_GRACE_MS, RECHECK_MS, RUN_WORDS, type PluginRunsDeps, type RunAccount } from '../electron/features/plugin-steps/runs'
+import { AGENT_EVENTS_TURN_END_DELAY_MS } from '../electron/services/agent-event-sender'
 import type { HiddenStartOwner } from '../electron/features/chat/hidden-starts'
 import type { AgentInteraction, AgentInteractionResponse } from '../shared/agent-interaction'
 import type { ChoiceAnswer } from '../shared/choice-prompt'
@@ -302,6 +303,8 @@ function mailCard(id: string, state: OutboundMailState = 'draft', subject = '本
 }
 const MAIL1 = 'outbound_message-aaa111'
 const MAIL2 = 'outbound_message-bbb222'
+/** The AI's turn is over, and its grace too: its drafts are asked about from here on. */
+const turnOver = (w: ReturnType<typeof world>) => { w.runs.turnEnded('conv-1'); w.runLater() }
 const confirmOf = (events: RunEvent[]) => events.filter(e => e.kind === 'confirm') as Array<Extract<RunEvent, { kind: 'confirm' }>>
 
 test('a draft the run\'s AI made opens one confirm; the run waits for the person; only the mail\'s state on the server closes it, then the run is done', async () => {
@@ -311,6 +314,8 @@ test('a draft the run\'s AI made opens one confirm; the run waits for the person
   w.runs.cardShown('conv-1', mailCard(MAIL1))
   // The same draft again (changed or shown again): no second confirm.
   w.runs.cardShown('conv-1', mailCard(MAIL1))
+  // The AI's turn ends: not done while the person has not sent it.
+  turnOver(w)
   // The AI says nothing on the screen while the person is asked (the contract).
   w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Read', decision: 'auto-allowed' })
   let seen = await eventsOf(w, runId)
@@ -321,9 +326,6 @@ test('a draft the run\'s AI made opens one confirm; the run waits for the person
   // The draft's words and its recipients never reach the screen.
   assert.ok(!/極秘|taro|架空 太郎/.test(JSON.stringify(seen.events)))
   assert.ok(!seen.events.some(e => e.kind === 'activity'))
-  // The AI's turn ends: not done while the person has not sent it.
-  w.runs.turnEnded('conv-1')
-  w.runLater()
   w.tick(10_000)
   seen = await eventsOf(w, runId)
   assert.equal(seen.state, 'waiting')
@@ -375,6 +377,7 @@ test('the person discards the draft: cancelled as discarded, and the next draft 
   w.mails.set(MAIL2, 'draft')
   w.runs.cardShown('conv-1', mailCard(MAIL1))
   w.runs.cardShown('conv-1', mailCard(MAIL2))
+  turnOver(w)
   const seen = await eventsOf(w, runId)
   assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'confirm', 'cancelled', 'confirm'])
   assert.equal((seen.events[2] as { reason?: string }).reason, 'discarded')
@@ -387,6 +390,7 @@ test('ui.confirm: only the run\'s person on its plugin\'s screen, only the open 
   const { runId } = await started(w)
   w.mails.set(MAIL1, 'draft')
   w.runs.cardShown('conv-1', mailCard(MAIL1))
+  turnOver(w)
   const [confirm] = confirmOf((await eventsOf(w, runId)).events)
   const args = { runId, waitId: confirm.waitId }
   assert.deepEqual(await w.call('ui.confirm', args, { id: 'other-plugin', version: '1.0.0' }), REFUSED)
@@ -414,9 +418,8 @@ test('stopping keeps the confirm open until its mail\'s result, and the stopped 
   const { runId } = await started(w)
   w.mails.set(MAIL1, 'draft')
   w.runs.cardShown('conv-1', mailCard(MAIL1))
-  w.runs.turnEnded('conv-1')
+  turnOver(w)
   assert.deepEqual(await w.call('runs.stop', { runId }), { ok: true, data: { stopped: true } })
-  w.runLater()
   w.mails.set(MAIL1, 'sent')
   w.tick(10_000)
   const seen = await eventsOf(w, runId)
@@ -429,10 +432,12 @@ test('stopping keeps the confirm open until its mail\'s result, and the stopped 
   const r2 = await started(v)
   v.runs.cardShown('conv-1', mailCard(MAIL2))
   v.runs.cardShown('conv-1', mailCard(MAIL1, 'sent'))
+  turnOver(v)
   assert.deepEqual(confirmOf((await eventsOf(v, r2.runId)).events), [])
   const u = world()
   const r3 = await started(u)
   u.runs.cardShown('conv-1', mailCard(MAIL1, 'sent'))
+  turnOver(u)
   assert.deepEqual(confirmOf((await eventsOf(u, r3.runId)).events), [])
 })
 
@@ -441,6 +446,7 @@ test('the mail is not read more often than every few seconds while the screen fo
   const { runId } = await started(w)
   w.mails.set(MAIL1, 'draft')
   w.runs.cardShown('conv-1', mailCard(MAIL1))
+  turnOver(w)
   for (let i = 0; i < 5; i++) { await eventsOf(w, runId); w.tick(1_000) }
   assert.equal(w.mailReads.length, 1)
 })
@@ -450,6 +456,7 @@ test('a stopped run whose confirm still waits is not forgotten when many runs co
   const { runId } = await started(w)
   w.mails.set(MAIL1, 'draft')
   w.runs.cardShown('conv-1', mailCard(MAIL1))
+  turnOver(w)
   await w.call('runs.stop', { runId })
   for (let i = 0; i < 35; i++) {
     const r = await w.call('runs.start', { recordId: `deal-${String(i).padStart(8, '0')}`, step: 'prepare_proposal', requestId: `req-${String(i).padStart(8, '0')}x` })
@@ -466,6 +473,7 @@ test('signed out while the mail was read: the run\'s events are not handed', asy
   const { runId } = await started(w)
   w.mails.set(MAIL1, 'draft')
   w.runs.cardShown('conv-1', mailCard(MAIL1))
+  turnOver(w)
   let release!: () => void
   w.holdMail(new Promise<void>(r => { release = r }))
   const pending = w.call('runs.events', { runId, after: 0, version: 1 })
@@ -480,6 +488,7 @@ test('a draft that is no longer the person\'s to read closes as stale; ui.confir
   const { runId } = await started(w)
   w.mails.set(MAIL1, 'draft')
   w.runs.cardShown('conv-1', mailCard(MAIL1))
+  turnOver(w)
   const [confirm] = confirmOf((await eventsOf(w, runId)).events)
   w.tick(10_000)
   assert.equal((await w.call('ui.confirm', { runId, waitId: confirm.waitId }) as { data: { opened: boolean } }).data.opened, true)
@@ -491,11 +500,12 @@ test('a draft that is no longer the person\'s to read closes as stale; ui.confir
   w.mails.set(MAIL1, 'gone' as never)
   w.tick(10_000)
   const seen = await eventsOf(w, runId)
-  assert.equal((seen.events.at(-1) as { kind: string; reason?: string }).reason, 'stale')
+  assert.equal((seen.events.find(e => e.kind === 'cancelled') as { reason?: string } | undefined)?.reason, 'stale')
+  assert.equal(seen.state, 'ended')
   assert.deepEqual(runEventsProblems(seen.events), [])
 })
 
-test('a draft made while a question is open is asked about once it is answered; stopping drops drafts not yet asked about', async () => {
+test('a draft made while a question is open is asked about once the turn is over; stopping drops drafts not yet asked about', async () => {
   const w = world()
   const { runId } = await started(w)
   w.mails.set(MAIL1, 'draft')
@@ -506,6 +516,7 @@ test('a draft made while a question is open is asked about once it is answered; 
   await w.call('runs.answer', { runId, waitId: ask.waitId, choice: ask.choices[0].id })
   await asked
   w.runs.cardShown('conv-1', mailCard(MAIL2))
+  turnOver(w)
   let seen = await eventsOf(w, runId)
   assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'ask', 'answered', 'confirm'])
   // Stopped: MAIL2 (waiting its turn) is never asked about; MAIL1's confirm closes from its mail only.
@@ -522,6 +533,7 @@ test('the consultation closed while a confirm is open: the failure waits for the
   const { runId } = await started(w)
   w.mails.set(MAIL1, 'draft')
   w.runs.cardShown('conv-1', mailCard(MAIL1))
+  turnOver(w)
   w.owners[0].closed()
   let seen = await eventsOf(w, runId)
   assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'confirm'])
@@ -584,7 +596,7 @@ test('a consultation that went on within the grace is not ended; a turn that end
   assert.equal((seen.events.at(-1) as { kind: string }).kind, 'run_done')
 })
 
-test('the consultation is over while a draft\'s confirm is open and the turn\'s end was not heard: done once the person sent it, never stuck', async () => {
+test('the consultation is over with a draft to send and the turn\'s end was not heard: its confirm opens, done once the person sent it, never stuck', async () => {
   const w = world()
   const { runId } = await started(w)
   const owner = w.owners.at(-1)!
@@ -601,7 +613,7 @@ test('the consultation is over while a draft\'s confirm is open and the turn\'s 
   assert.equal((seen.events.at(-1) as { kind: string }).kind, 'run_done')
 })
 
-test('the AI asks a permission in the consultation while a draft\'s confirm is open: once the draft is sent, the run waits there, not 「操作しています」', async () => {
+test('the AI asks a permission in the consultation after it made a draft: the run waits there, not 「操作しています」 nor for the mail', async () => {
   const w = world()
   const { runId } = await started(w)
   const owner = w.owners.at(-1)!
@@ -673,4 +685,39 @@ test('its turn over with a draft still waiting: the person who comes to the cons
   // The run itself still waits for the mail's result.
   assert.ok(!(await eventsOf(w, runId)).events.some(e => e.kind === 'run_done'))
   assert.equal(w.runs.worksAlone('conv-1'), false)
+})
+
+// The 12/24 run-through: the AI showed the deal's earlier mail draft before it asked, and wrote its own draft before its
+// turn was over. The screen read 「waiting for the mail」, so it stopped showing the AI at work, and its question.
+test('a draft the AI shows while it is still at work is asked about once its turn is over: until then it is at work, and its question reaches the screen', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  const owner = w.owners.at(-1)!
+  owner.status({ state: 'working' })
+  w.mails.set(MAIL1, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  assert.equal((await eventsOf(w, runId)).state, 'running')
+  const asked = w.ask('conv-1', QUESTION)
+  owner.status({ state: 'needs-you', kind: 'answer' })
+  const ask = (await eventsOf(w, runId)).events.find(e => e.kind === 'ask') as Extract<RunEvent, { kind: 'ask' }>
+  assert.ok(ask, 'the question is on the screen')
+  await w.call('runs.answer', { runId, waitId: ask.waitId, choice: ask.choices[0].id })
+  await asked
+  owner.status({ state: 'working' })
+  w.runs.toolEvent({ conversationId: 'conv-1', tool: 'Write', decision: 'auto-allowed' })
+  let seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'running')
+  assert.deepEqual(seen.events.map(e => e.kind), ['run_started', 'ask', 'answered', 'activity'])
+  // The state changes only after the turn's grace: the files it made have reached the server by then (the screen reads them on that change).
+  w.runs.turnEnded('conv-1')
+  assert.equal((await eventsOf(w, runId)).state, 'running')
+  w.runLater()
+  seen = await eventsOf(w, runId)
+  assert.equal(seen.state, 'waiting')
+  assert.deepEqual(confirmOf(seen.events).map(c => c.ref.id), [MAIL1])
+  assert.deepEqual(runEventsProblems(seen.events), [])
+})
+
+test('the screen is told a run\'s turn is over only after its made files were sent to the server', () => {
+  assert.ok(DONE_GRACE_MS > AGENT_EVENTS_TURN_END_DELAY_MS)
 })
