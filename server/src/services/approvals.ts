@@ -143,7 +143,7 @@ export interface ApprovalOperations {
     Promise<Outcome<{ payload: PluginApprovalPayload; approver: ApproverSpec; folder: string | null; still: () => string | null }>>
   /** The audience a record the plugin makes is in now (records.md "Audiences"); null = none. */
   newRecordAudience(companyId: string, pluginId: string): RecordAudience | null
-  executeApproved(approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null },
+  executeApproved(approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null; reason?: string | null },
     payload: PluginApprovalPayload, reason: string, approverNow?: () => boolean, approvedOnBehalfOf?: string | null, rulesAsAsked?: () => boolean, newLinks?: () => Record<string, string[]>): Promise<Outcome<PluginOperationRecordView>>
   similarRecords(member: Member, pluginId: string, operation: string, input: { title: string; meetingId: string | null }): Promise<Outcome<SimilarRecords>>
 }
@@ -227,9 +227,16 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const notFound = () => refuse('not-found', APPROVAL_NOT_FOUND.error, { code: APPROVAL_NOT_FOUND.code })
 const str = (v: LedgerValue | undefined): string | null => (typeof v === 'string' ? v : null)
 
-/** A value as people read it: a choice by its label, yes / no, money in yen (「1,500,000円」), （空）. */
-export function shownValue(v: PluginFieldValue | undefined, def?: FieldDef): string {
+/** Who a person field names when no name can be told (not, or no longer, a member): never their id (records-table.ts too). */
+export const PERSON_UNNAMED = 'メンバー'
+
+/**
+ * A value as people read it: a choice by its label, yes / no, money in yen (「1,500,000円」), a person by name
+ * (`nameOf`: a member's name, null when not one now → 「メンバー」), （空）.
+ */
+export function shownValue(v: PluginFieldValue | undefined, def?: FieldDef, nameOf?: (userId: string) => string | null): string {
   if (v === undefined || v === null || v === '') return '（空）'
+  if (def?.kind === 'person' && typeof v === 'string') return nameOf?.(v) ?? PERSON_UNNAMED
   const yen = def?.money ? parseYen(v) : null
   if (yen !== null) return yenText(yen)
   if (typeof v === 'boolean') return v ? 'はい' : 'いいえ'
@@ -419,12 +426,15 @@ export function createApprovalService(deps: ApprovalDeps) {
     return name ? types.get(name)?.definition ?? plugin?.types[name] ?? null : null
   }
 
-  function fieldViews(payload: PluginApprovalPayload, def: TypeDefinition | null): ApprovalFieldView[] {
+  /** The card's values for this viewer's company: a person field by the member's name. */
+  const shownFor = (companyId: string) => (v: PluginFieldValue | undefined, f?: FieldDef) => shownValue(v, f, id => deps.memberName?.(companyId, id) ?? null)
+
+  function fieldViews(payload: PluginApprovalPayload, def: TypeDefinition | null, shown: ReturnType<typeof shownFor>): ApprovalFieldView[] {
     return payload.changes.map(c => {
       const f = def?.fields[c.field]
       return {
         field: c.field, label: f?.label ?? c.field, before: c.before, after: c.after,
-        beforeShown: shownValue(c.before, f), afterShown: shownValue(c.after, f), changePercent: changePercent(c.before, c.after),
+        beforeShown: shown(c.before, f), afterShown: shown(c.after, f), changePercent: changePercent(c.before, c.after),
         // On top: money (a connector's operation names no rule, state or link of ACB's).
         mark: f?.money ? 'money' : null, diffShown: moneyDiffShown(c.before, c.after, f),
       }
@@ -472,11 +482,11 @@ export function createApprovalService(deps: ApprovalDeps) {
         const s = handle.records.states([aboutRow.id])[0]
         let now: Record<string, LedgerValue> = {}
         try { now = s ? JSON.parse(s.fields) as Record<string, LedgerValue> : {} } catch { now = {} }
-        nowShown = shared.map(c => ({ label: def?.fields[c.field]?.label ?? c.field, shown: shownValue((now[c.field] ?? null) as PluginFieldValue, def?.fields[c.field]) }))
+        nowShown = shared.map(c => ({ label: def?.fields[c.field]?.label ?? c.field, shown: shownFor(viewer.companyId)((now[c.field] ?? null) as PluginFieldValue, def?.fields[c.field]) }))
       }
       items.push({
         approvalId: r.id, at: last?.at ?? r.updatedAt, sortAt: last?.at ?? r.updatedAt, state: p.state,
-        fields: shared.map(c => ({ label: def?.fields[c.field]?.label ?? c.field, beforeShown: shownValue(c.before, def?.fields[c.field]), afterShown: shownValue(c.after, def?.fields[c.field]) })),
+        fields: shared.map(c => ({ label: def?.fields[c.field]?.label ?? c.field, beforeShown: shownFor(viewer.companyId)(c.before, def?.fields[c.field]), afterShown: shownFor(viewer.companyId)(c.after, def?.fields[c.field]) })),
         reason: last && last.note ? last.note : null, nowShown,
       })
     }
@@ -582,7 +592,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       if (plugin && payload.record === null) {
         const values = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, payload.object, payload.create.properties).values
         fields = Object.entries(values).filter(([k]) => k !== 'title' && k !== 'summary')
-          .map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, shown: shownValue(v as PluginFieldValue, def?.fields[k]) }))
+          .map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, shown: shownFor(viewer.companyId)(v as PluginFieldValue, def?.fields[k]) }))
       }
       create = { title: payload.create.title, fields }
     }
@@ -614,7 +624,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       recordTitle: aboutRow && reader.record(aboutRow) ? aboutRow.title : null,
       // A field the rule looks at is marked as the rule's, so an app that folds by marks (before `fold`) shows it on top.
       changes: shows
-        ? fieldViews(payload, def).map(c => (okSays.length > 0 && okRules?.fields.has(c.field) ? { ...c, mark: 'rule' as const } : c)) : [],
+        ? fieldViews(payload, def, shownFor(viewer.companyId)).map(c => (okSays.length > 0 && okRules?.fields.has(c.field) ? { ...c, mark: 'rule' as const } : c)) : [],
       create: shows ? create : null, similar, similarRequests: requests, join: joinView(viewer, handle, a, payload, plugin),
       basis: {
         meetingId: meetingRow && reader.record(meetingRow) ? meetingRow.id : null,
@@ -653,7 +663,7 @@ export function createApprovalService(deps: ApprovalDeps) {
       money: field => def?.fields[field]?.money === true,
     }) : null
     const byField = new Map(payload.changes.map(c => [c.field, c]))
-    const changes: ApprovalFieldView[] = glance ? glance.order.map(field => ({ ...actionChange(def, byField.get(field)!), mark: glance.marks.get(field) ?? null })) : []
+    const changes: ApprovalFieldView[] = glance ? glance.order.map(field => ({ ...actionChange(def, byField.get(field)!, shownFor(viewer.companyId)), mark: glance.marks.get(field) ?? null })) : []
     const values = glance && pending && glance.steady.length > 0 ? recordValues(handle, payload.record.id) : {}
     return {
       ...(reads ? {} : hiddenMark(handle, payload.record.id)),
@@ -753,7 +763,7 @@ export function createApprovalService(deps: ApprovalDeps) {
    * One change of an action as the viewer reads it: a field by its label and shown value; the state by its label; a link
    * only as changing (never what or how many); the title as 題名. A link's `before` / `after` carry what is shown, never an id.
    */
-  function actionChange(def: TypeDefinition | null, c: { field: string; before: LedgerValue; after: LedgerValue }): ApprovalFieldView {
+  function actionChange(def: TypeDefinition | null, c: { field: string; before: LedgerValue; after: LedgerValue }, shown: ReturnType<typeof shownFor>): ApprovalFieldView {
     const base = (label: string, beforeShown: string, afterShown: string): ApprovalFieldView =>
       ({ field: c.field, label, before: beforeShown, after: afterShown, beforeShown, afterShown, changePercent: null })
     if (isStateChange(c.field)) {
@@ -769,7 +779,7 @@ export function createApprovalService(deps: ApprovalDeps) {
     if (c.field === RECORD_TITLE_CHANGE) return base('題名', shownValue(c.before as PluginFieldValue), shownValue(c.after as PluginFieldValue))
     const f = def?.fields[c.field]
     const [before, after] = [c.before as PluginFieldValue, c.after as PluginFieldValue]
-    return { field: c.field, label: f?.label ?? c.field, before, after, beforeShown: shownValue(before, f), afterShown: shownValue(after, f), changePercent: changePercent(before, after), diffShown: moneyDiffShown(before, after, f) }
+    return { field: c.field, label: f?.label ?? c.field, before, after, beforeShown: shown(before, f), afterShown: shown(after, f), changePercent: changePercent(before, after), diffShown: moneyDiffShown(before, after, f) }
   }
 
   /**
@@ -1431,6 +1441,8 @@ export function createApprovalService(deps: ApprovalDeps) {
           conversationId: first?.conversationId ?? null, source: first?.actorSource ?? null,
           // The operation it starts keeps this approval's id: at most one per approval, also after a crash.
           approvalId: a.row.id,
+          // The request's own reason, as the card showed it: the 経緯's note of the change (the approver's words beside it).
+          reason: str(a.fields.reason),
         }
         const actor = { id: member.userId, kind: 'human' as const, source: null, onBehalfOf: stand.onBehalfOf }
         // The approver as they are now, asked after every await of the send and right before it leaves (authorization

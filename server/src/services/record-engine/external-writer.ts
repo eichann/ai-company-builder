@@ -66,6 +66,11 @@ export interface ExternalRecordInput {
   /** P6: the operation is a decision (`decision: true`): the note is its reason, kept in the entry. */
   decision?: boolean
   /**
+   * The decision's own reason when it is not the note: an approval keeps the request's reason (why the change) as the
+   * note and the approver's words as the decision's reason, so neither replaces the other in the record's 経緯.
+   */
+  decisionReason?: string
+  /**
    * The meeting a decision on an update rests on (「元の会議」) and who names it, as their membership says now
    * (access.ts `memberNow`): kept with the decision as a material only while they may name it (evidence.ts
    * `meetingMaterial`, asked here, right before the entry is written); otherwise left out.
@@ -193,7 +198,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
         const entry: LedgerEntry = {
           recordId: id, version: 1, action: 'create', fromState: null, toState: def.initial, actorId: actor.id, actorKind: actor.kind,
           actorSource: actor.source, at, note: input.note ?? '', changes, attachments: [],
-          decision: input.decision ? { reason: input.note ?? '', materials: [], policyVersion: null, precedents: [], supersedes: null } : null, isDecision: input.decision === true,
+          decision: input.decision ? { reason: input.decisionReason ?? input.note ?? '', materials: [], policyVersion: null, precedents: [], supersedes: null } : null, isDecision: input.decision === true,
           typeVersion: def.version, reversesVersion: null, proposedBy: null, conversationId: actor.conversationId, receipt: input.receipt,
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,
         }
@@ -265,7 +270,7 @@ export function createExternalRecordWriter(deps: Pick<RecordEngineDeps, 'company
       const entry: LedgerEntry = {
         recordId: row.id, version: version + 1, action: input.action, fromState: state, toState: state,
         actorId: actor.id, actorKind: actor.kind, actorSource: actor.source, at, note: input.note ?? '', changes, attachments: [],
-        decision: input.decision ? { reason: input.note ?? '', materials, policyVersion: null, precedents: [], supersedes: null } : null,
+        decision: input.decision ? { reason: input.decisionReason ?? input.note ?? '', materials, policyVersion: null, precedents: [], supersedes: null } : null,
         isDecision: input.decision === true, typeVersion: row.typeVersion, reversesVersion: null,
           proposedBy: 'proposedBy' in actor && actor.kind === 'human' && actor.proposedBy === 'ai' ? 'ai' : null, conversationId: actor.conversationId, receipt: input.receipt,
           runId: 'runId' in actor && actor.kind === 'ai' ? actor.runId ?? null : null,

@@ -1543,6 +1543,9 @@ describe('the stage moves by itself except to or from a closing stage; the assig
     expect(notice[0]).toMatchObject({ recordId: id, aiChange: { pluginId: 'sample-sales', operationId: r.body.data.operation.id, undone: false } })
     expect(notice[0].text).toContain('段階')
     expect(notice[0].text).toContain('先方が提案からやり直したい')
+    // Their own AI is 「AI」 (no name of their own), and each change comes as it is read, for the inbox's line.
+    expect(notice[0].text).toMatch(/^AI が「/)
+    expect(notice[0].aiChange.shown).toEqual([expect.stringMatching(/^段階 .+ → .+$/)])
     // What it changed and where it wrote, for the inbox's 「1か所直しました（…）」 (by the type's label and the outside's name).
     expect(notice[0].aiChange.changed).toEqual(['段階'])
     expect(typeof notice[0].aiChange.place).toBe('string')

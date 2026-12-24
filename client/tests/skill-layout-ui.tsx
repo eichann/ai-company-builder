@@ -659,7 +659,18 @@ if (params.get('inbox') === '1' || params.get('inbox') === 'work') {
         { id: 'n-settled', kind: 'overdue' as const, recordId: 'task-over0001', recordType: 'task', recordTitle: '資料のまとめ', version: 4, text: '「資料のまとめ」が期限（12月1日）を過ぎています', createdAt: new Date().toISOString(), settled: true as const },
       ]
     : []
-  const moreRead = new Set<string>()
+  // &aichange=1 (or =old, a server before `shown`): an AI change of the member's own AI on a 案件, with its reason (read).
+  const aiChange = params.get('aichange')
+  if (aiChange) more.push({
+    id: 'n-ai', kind: 'ai_changed' as const, recordId: 'deal-aichg001', recordType: 'deal', recordTitle: 'みなと商事 研修導入', version: 5, createdAt: new Date().toISOString(),
+    text: aiChange === 'old'
+      ? '佐藤さんの AIが「みなと商事 研修導入」を自動で変えました：確度 C（低） → B（中）、次のアクション （なし） → 見積を送る、金額 800000 → 1500000。理由：先方が予算を確保したため'
+      : 'AI が「みなと商事 研修導入」を自動で変えました：確度 C（低） → B（中）、次のアクション （なし） → 見積を送る、金額 800,000 → 1,500,000。理由：先方が予算を確保したため',
+    aiChange: { pluginId: 'corporate-sales', operationId: 'op-aichg001', undone: false, changed: ['確度', '次のアクション', '金額'], places: ['顧客の台帳'],
+      ...(aiChange === 'old' ? {} : { shown: ['確度 C（低） → B（中）', '次のアクション （なし） → 見積を送る', '金額 800,000 → 1,500,000'] }) },
+  } as unknown as (typeof more)[number])
+  // Looked at already (確認したもの): where it stays put however the list reads it.
+  const moreRead = new Set<string>(aiChange ? ['n-ai'] : [])
   // `__acbLayout.noticeAgain()`: another notice about 見積書の確認 (unread) comes while its row is on screen.
   let again: { id: string; read: boolean } | null = null
   inboxHooks.noticeAgain = () => { again = { id: 'n-1b', read: false }; notices.emit({ companyId: COMPANY }) }

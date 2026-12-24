@@ -83,7 +83,7 @@ export function createOperationSending(
    */
   async function sendAndSettle(
     member: Member, actor: OperationActor, plugin: ActivePlugin, op: PluginOperationRow, acbFields: Record<string, AcbValue>,
-    precheck: Precheck, unmet: () => Refusal | null, ledger: { action: string; note: string; decision: boolean; restsOn?: () => { actor: Member; meetingId: string } | null },
+    precheck: Precheck, unmet: () => Refusal | null, ledger: { action: string; note: string; decision: boolean; decisionReason?: string; restsOn?: () => { actor: Member; meetingId: string } | null },
   ): Promise<PluginOperationRow> {
     const repo = companyData.forCompany(member.companyId).plugins
     const written = JSON.parse(op.written) as Record<string, string>
@@ -108,7 +108,7 @@ export function createOperationSending(
     const applied = writer.apply(member.companyId, {
       recordId, type: plugin.manifest.objects[op.object].recordType as string, folder: null, title: null,
       audience: pluginAudience(companyData.forCompany(member.companyId), plugin.pluginId),
-      fields: acbFields as Record<string, LedgerValue>, links: {}, action: ledger.action, source: plugin.pluginId, note: ledger.note, decision: ledger.decision,
+      fields: acbFields as Record<string, LedgerValue>, links: {}, action: ledger.action, source: plugin.pluginId, note: ledger.note, decision: ledger.decision, ...(ledger.decisionReason !== undefined ? { decisionReason: ledger.decisionReason } : {}),
       // The meeting it rests on, with the member as they are now (the write was awaited); the writer judges it.
       ...(ledger.decision && ledger.restsOn ? { restsOn: ledger.restsOn() ?? undefined } : {}),
       expectedVersion: current.version,
@@ -223,7 +223,7 @@ export function createOperationSending(
    * import); a create attached to a record gets an entry on that record's
    * ledger (no field changes; the receipt names the new object).
    */
-  function settleCreated(companyId: string, plugin: ActivePlugin, op: PluginOperationRow, externalId: string, how: { note?: string; decision?: boolean; reason?: string | null; proposedBy?: 'ai' | null; newLinks?: NewLinks } = {}): PluginOperationRow {
+  function settleCreated(companyId: string, plugin: ActivePlugin, op: PluginOperationRow, externalId: string, how: { note?: string; decision?: boolean; decisionReason?: string; reason?: string | null; proposedBy?: 'ai' | null; newLinks?: NewLinks } = {}): PluginOperationRow {
     const repo = companyData.forCompany(companyId).plugins
     if (op.externalId === null) repo.updateOperation(op.id, { externalId, state: 'external-ok' }, clock.now())
     const declared = plugin.manifest.operations[op.operation]
@@ -234,7 +234,7 @@ export function createOperationSending(
     const summary = `${label}：「${title}」${typeof asked.at === 'string' ? `（${asked.at}）` : ''}`
     const common = {
       audience: pluginAudience(companyData.forCompany(companyId), plugin.pluginId),
-      links: {}, action: `${plugin.pluginId}.${op.operation}`, source: plugin.pluginId, note: how.note ?? summary, decision: how.decision === true,
+      links: {}, action: `${plugin.pluginId}.${op.operation}`, source: plugin.pluginId, note: how.note ?? summary, decision: how.decision === true, ...(how.decisionReason !== undefined ? { decisionReason: how.decisionReason } : {}),
       actor: actorOf(op, how.proposedBy ?? null), receipt: receiptFor(plugin, op, externalId, null),
     }
     let applied: ReturnType<ExternalRecordWriter['apply']>
@@ -284,7 +284,7 @@ export function createOperationSending(
    */
   async function sendCreate(
     companyId: string, plugin: ActivePlugin, op: PluginOperationRow, attachTo: string | null, precheck: () => Promise<string | null>,
-    how: { note?: string; decision?: boolean; proposedBy?: 'ai' | null; newLinks?: NewLinks },
+    how: { note?: string; decision?: boolean; decisionReason?: string; proposedBy?: 'ai' | null; newLinks?: NewLinks },
   ): Promise<PluginOperationRow> {
     const repo = companyData.forCompany(companyId).plugins
     const declared = plugin.manifest.operations[op.operation]
@@ -360,7 +360,7 @@ export function createOperationSending(
   async function sendNewRecord(
     member: Member, actor: OperationActor, plugin: ActivePlugin, operation: string, op: PluginOperation,
     input: { fields: Record<string, AcbValue>; properties: Record<string, string> }, precheck: Precheck,
-    how: { note: string; decision?: boolean; approvedBy: string | null; author?: () => OperationWrite['author']; approvalId?: string | null; newLinks?: NewLinks }, expectedAccount?: string,
+    how: { note: string; decision?: boolean; decisionReason?: string; approvedBy: string | null; author?: () => OperationWrite['author']; approvalId?: string | null; newLinks?: NewLinks }, expectedAccount?: string,
   ): Promise<Outcome<RunAnswer>> {
     // What is written grows by the correlation property below: the rules are asked again of all of it before sending.
     let sent: Record<string, string> = input.properties
@@ -383,7 +383,7 @@ export function createOperationSending(
       if (!start.started) return deps.answerFor(member, start.existing!, false)
       row0.approvalId = how.approvalId
     } else companyData.forCompany(member.companyId).plugins.insertOperation(row0)
-    const settled = await sendCreate(member.companyId, plugin, row0, null, rulesNow(member.companyId, plugin, precheck, unmet), { note: how.note || undefined, decision: how.decision, newLinks: how.newLinks })
+    const settled = await sendCreate(member.companyId, plugin, row0, null, rulesNow(member.companyId, plugin, precheck, unmet), { note: how.note || undefined, decision: how.decision, newLinks: how.newLinks, ...(how.decisionReason !== undefined ? { decisionReason: how.decisionReason } : {}) })
     const stopped = refusedByRules(settled, unmet)
     if (stopped) return stopped
     // Answered to the approver who executed it (approvals.ts `approve`), who saw the request: the approval must learn what

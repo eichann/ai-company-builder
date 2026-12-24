@@ -1867,6 +1867,24 @@
             "items": {
               "type": "object",
               "properties": {
+                "approved": {
+                  "type": "object",
+                  "properties": {
+                    "byName": {
+                      "anyOf": [
+                        { "type": "null" },
+                        { "type": "string" }
+                      ]
+                    },
+                    "note": {
+                      "anyOf": [
+                        { "type": "null" },
+                        { "type": "string" }
+                      ]
+                    }
+                  },
+                  "required": ["byName", "note"]
+                },
                 "at": { "type": "string" },
                 "by": { "type": "string" },
                 "byName": {

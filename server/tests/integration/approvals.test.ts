@@ -31,6 +31,7 @@ import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubsp
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
+import { openFirstApproval, runPhonePage } from '../helpers/phone-page'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -685,6 +686,24 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
       for (const words of [TITLE, QUOTE, DRAFT]) expect(text, user).not.toContain(words)
     }
 
+    /**
+     * The phone page itself (server/src/phone/phone.js) on this server, as `user`, with this request opened: what it draws and
+     * puts in the reason field. (Its company list is this company and its list is narrowed to this request, so the page opens this one: the card
+     * is the server's.)
+     */
+    const onPhone = async (user: string, id: string) => {
+      const { ids } = await runPhonePage(async c => {
+        // The company list's route is not mounted here: this company.
+        if (c.path === '/api/companies') return { status: 200, json: { success: true, data: [{ id: CO, name: CO }] } }
+        const r = await call({ user, method: c.method, path: c.path, ...(c.body !== null ? { body: c.body } : {}) })
+        if (c.path.endsWith('/approvals?scope=to-me&state=pending') && r.body?.data?.approvals) r.body.data.approvals = r.body.data.approvals.filter((a: Json) => a.id === id)
+        return { status: r.status, json: r.body }
+      })
+      expect(ids.approvals.children.length, JSON.stringify([user, ids.approvals.text(), ids.notice.textContent])).toBe(1)
+      const { li, reason } = await openFirstApproval(ids)
+      return { text: li.text(), reason: reason?.value ?? null }
+    }
+
     const narrowed: Array<{ name: string; blind: string[]; sees: string[]; narrow: (deal: string) => void }> = [
       { name: 'an owner-only record', blind: ['ap-boss', 'ap-owner', 'ap-admin'], sees: ['ap-member'],
         narrow: deal => { db.prepare("UPDATE records SET personal_owner = 'ap-member' WHERE company_id = ? AND id = ?").run(CO, deal) } },
@@ -709,9 +728,15 @@ describe('every other road to a record (security review 2026-12-13 #1, #2, #8)',
         try {
           // While they read the record, whoever may approve sees what would be added.
           for (const u of [...c.blind, ...c.sees]) await seesAll(u, approval.id)
+          // The phone page starts the reason with the request's draft for whoever reads the record (#1687's rule)...
+          expect(await onPhone('ap-boss', approval.id)).toMatchObject({ reason: DRAFT })
           c.narrow(deal)
           for (const u of c.sees) await seesAll(u, approval.id)
           for (const u of c.blind) await seesNone(u, approval.id)
+          // ...and for one who no longer does, an empty field: neither the draft nor the request's words are on the page.
+          const blindPhone = await onPhone('ap-boss', approval.id)
+          expect(blindPhone.reason).toBe('')
+          for (const words of [TITLE, QUOTE, DRAFT]) expect(blindPhone.text).not.toContain(words)
           const refused = await person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
           expect(refused).toMatchObject({ status: 403, body: { code: 'TARGET_UNREADABLE' } })
           expect(stateOf(approval.id)).toMatchObject({ state: 'pending' })
@@ -1018,6 +1043,28 @@ describe('similar records before a new deal (plugins.md "Similar records")', () 
     expect(row.personal_owner).toBeNull()
     expect(row.folder).toBeTruthy()
     expect(db.prepare("SELECT 1 FROM record_links WHERE company_id = ? AND source_id = ? AND name = 'meeting'").get(CO, approval.id)).toBeUndefined()
+  })
+
+  it('a person field of the new deal is shown by name on the card, never as an id', async () => {
+    // The company writes the deal's 担当 too (as a sales plugin's mapping does).
+    const withOwner = MAPPING.replace('assignee:   { from: hubspot_owner_id, write: false, people: owners }', 'assignee:   { from: hubspot_owner_id, write: true, people: owners }')
+    const { getUsersByIds } = await import('../../src/lib/auth')
+    vi.mocked(getUsersByIds).mockImplementation(((ids: string[]) => new Map(ids.flatMap(id => (id === 'ap-member' ? [[id, { id, name: '見本 太郎' }]] : [])))) as never)
+    const saved = await services.plugins.saveMapping(owner, 'sample-sales', { text: withOwner, acknowledgeAuto: ACK })
+    expect(saved.ok, JSON.stringify(saved)).toBe(true)
+    try {
+      const r = await call({
+        token: await tokenFor('ap-member'), method: 'POST', path: '/api/records-ai/plugins/sample-sales/create/create_deal',
+        body: { title: '担当つきの新規案件', fields: { next_step: '提案書を送る', assignee: 'ap-member' }, note: '議事録で新しい相談があったため', basis: { meetingId: meetingWith(customerOf('2000000001')), quote: '新しい相談' } },
+      })
+      expect(r.status, JSON.stringify(r.body)).toBe(202)
+      const fields = (await person('ap-boss', 'GET', `/${r.body.data.approval.id}`)).body.data.approval.create.fields as Json[]
+      expect(fields.find(f => f.label === '担当')?.shown).toBe('見本 太郎')
+      expect(JSON.stringify(fields)).not.toContain('ap-member')
+    } finally {
+      vi.mocked(getUsersByIds).mockReturnValue(new Map())
+      expect((await services.plugins.saveMapping(owner, 'sample-sales', { text: MAPPING, acknowledgeAuto: ACK })).ok).toBe(true)
+    }
   })
 
   it('the card shows the 相手\'s deals (its record, the same domain, HubSpot\'s search by that company) — never one the viewer cannot read', async () => {

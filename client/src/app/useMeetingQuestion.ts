@@ -21,11 +21,13 @@ interface QuestionArgs {
   onDeclined: () => void
 }
 
-/** The question as the field shows it; undefined while it is read, or when it is not the member's to answer. */
-export function useMeetingQuestion({ companyId, meetingId, linkedId = null, word, onLinked, onDeclined }: QuestionArgs): BundleQuestion | undefined {
+/** The question as the field shows it; null while it is read, undefined when it is not the member's to answer. */
+export function useMeetingQuestion({ companyId, meetingId, linkedId = null, word, onLinked, onDeclined }: QuestionArgs): BundleQuestion | null | undefined {
   const { asked, again } = useMeetingBundleQuestion(companyId, meetingId, linkedId)
   const [declined, setDeclined] = useState(false)
-  if (!meetingId || !asked?.success || !asked.canChoose) return undefined
+  if (!meetingId) return undefined
+  if (!asked) return null
+  if (!asked.success || !asked.canChoose) return undefined
   const words = meetingBundleWords(word)
   if (declined || asked.noBundle) return { text: words.declined }
   const s = asked.suggested
