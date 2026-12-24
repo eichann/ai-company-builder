@@ -60,7 +60,7 @@ export interface BrowserAccessCard {
   pc: {
     label: string | null
     state: 'none' | 'pending' | 'enabled' | 'revoked'
-    /** It waits now, but the same PC was stopped before (the latest time): decided on the PCs' own screen, not here. */
+    /** It waits now, but someone else stopped the same PC and no one made it usable since: decided on the PCs' own screen. */
     stoppedBefore: { at: string; by: { userId: string; name: string | null } } | null
   }
   /** Why it cannot be decided as it is now, in words for the person who can change that; empty: it can. */

@@ -14,7 +14,8 @@
  *   and is the answer.
  * - **Applied means usable**: refused while the asker's browser part is off, their PC is neither waiting nor usable, or a
  *   site's registration would change another setting unseen (`agentBrowser.newSiteProblem`).
- * - **A PC stopped before is not brought back here**, whoever stopped it: the card says so and the PCs' own screen decides.
+ * - **A PC someone else stopped is not brought back here** (a stop of the member's own does not count, nor hide an earlier
+ *   one): the card says so and the PCs' own screen decides.
  * - **Never lowers** a site or a person. What it cannot do stays the admin console's: turning 「ブラウザ操作」 on, a site's
  *   「詳しい設定」 and sign-in screens, 消してよい.
  * - **Once**: pending → applied / declined / withdrawn (its asker) by compare-and-set; the same ask repeated while it waits is the same request.
@@ -175,12 +176,12 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
     return ok(mine.value.state === 'none' ? null : pcById(member, mine.value.id))
   }
 
-  /** The asker's own PC by its registration, with when the same PC was last stopped while it waits; null: not theirs. */
+  /** The asker's own PC by its registration, while it waits with the stop that still stands; null: not theirs. */
   function pcById({ companyId, userId }: Asker, deviceId: string): Pc | null {
     const pcs = deps.companyData.forCompany(companyId).browserDevices
     const d = pcs.byId(deviceId)
     if (!d || d.userId !== userId) return null
-    const stop = d.state === 'pending' ? pcs.lastStopOf(d.keyHash) : null
+    const stop = d.state === 'pending' ? pcs.standingStopOf(d.keyHash) : null
     const by = stop?.revokedBy ?? ''
     return {
       id: d.id, label: d.label, state: d.state,
@@ -361,7 +362,12 @@ export function createBrowserAccessRequestService(deps: BrowserAccessRequestDeps
       const found = visible(member, requestId)
       if (!found) return missing()
       if (found.userId !== member.userId) return refuse('forbidden', W.notYours, { code: 'BROWSER_ACCESS_FORBIDDEN' })
-      if (!repo(member.companyId).decide(found.id, 'withdrawn', member.userId, deps.clock.now())) return decided()
+      // Its notice is deleted, not only hidden: asking and taking back in turn must not push other notices off a list.
+      const told = whole((): Outcome<string[]> => repo(member.companyId).decide(found.id, 'withdrawn', member.userId, deps.clock.now())
+        ? ok(deps.companyData.forCompany(member.companyId).notifications.removeKey(`${BROWSER_ACCESS_NOTICE_PREFIX}${found.id}`))
+        : decided())
+      if (!told.ok) return told
+      if (told.value.length > 0) deps.noticesChanged?.(member.companyId, told.value)
       return ok(viewOne(member, found.id))
     },
 

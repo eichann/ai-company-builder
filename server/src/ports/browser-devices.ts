@@ -39,8 +39,11 @@ export interface BrowserDeviceRepository {
   byId(id: string): BrowserDeviceRow | null
   /** This member's registration for this key hash: the one not stopped, else the newest stopped one, else null. */
   forKey(userId: string, keyHash: string): BrowserDeviceRow | null
-  /** The latest stopped registration of this key, whoever's it was and whoever stopped it; null: never stopped. */
-  lastStopOf(keyHash: string): BrowserDeviceRow | null
+  /**
+   * The latest registration of this key (whoever's it was) stopped by someone other than its member and not made usable by
+   * someone else since; null: none. Not just the latest stop: a member's own stop after it does not hide it.
+   */
+  standingStopOf(keyHash: string): BrowserDeviceRow | null
   /** How many of this member's registrations are not stopped. */
   liveCountOf(userId: string): number
   /** The newest registrations first, at most `limit`. */

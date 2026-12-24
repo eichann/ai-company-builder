@@ -24,34 +24,35 @@ export function browserHostOfAddress(input: unknown): string | undefined {
 /** A label written with letters outside ASCII (`xn--`): they can look exactly like Latin ones. */
 export const hasOtherLetters = (host: string): boolean => host.split('.').some(label => label.startsWith('xn--'))
 
-/** Labels that name no one (part of a public ending, or a common service word): sharing one tells nothing. */
-const NAMELESS = new Set([
-  'co', 'ne', 'or', 'ac', 'go', 'gr', 'lg', 'ed', 'ad', 'com', 'net', 'org', 'gov', 'edu',
-  'www', 'web', 'app', 'apps', 'api', 'my', 'id', 'login', 'portal', 'mail', 'support', 'cloud', 'admin', 'account', 'accounts', 'secure', 'online',
-])
+/** Second words of a country's endings (`co.jp`, `com.au`): the owner's name is the word before them. */
+const SECOND = new Set(['co', 'ne', 'or', 'ac', 'go', 'gr', 'lg', 'ed', 'ad', 'com', 'net', 'org', 'gov', 'edu'])
+
+/** The word that names a host's service (`cybozu` of `acme.cybozu.com`) and the address from there. */
+function serviceOf(host: string): { name: string; place: string } {
+  const labels = host.split('.')
+  const country = labels.length > 2 && labels[labels.length - 1].length === 2 && SECOND.has(labels[labels.length - 2])
+  const at = Math.max(0, labels.length - (country ? 3 : 2))
+  return { name: fold(labels[at]), place: labels.slice(at).join('.') }
+}
 /** Characters read as one another, made one. */
 const fold = (s: string) => s.replace(/rn/g, 'm').replace(/vv/g, 'w').replace(/0/g, 'o').replace(/[1i]/g, 'l')
-const run = (s: string) => fold(s).replace(/[.-]/g, '')
+const letters = (s: string) => [...s].sort().join('')
 
 /**
- * The hosts of `known` that `host` could be taken for: one or two characters away, or carrying the other's name somewhere
- * its owner's address does not have it (followed by more, inside a longer word, under another ending). A host under the known
- * one, or beside it at the same owner's address, is not marked for that name. **None found says nothing about the host being
- * the right one.**
+ * The hosts of `known` whose service `host` could be taken for. Only the services' names are compared: many services put
+ * the customer's name first (`acme.` everywhere), and a mark on every card is one nobody reads. So an address that borrows
+ * only the company's own name is not marked: **none found says nothing about the host being the right one.**
  */
 export function lookalikeBrowserHosts(host: string, known: readonly string[]): string[] {
-  return known.filter(k => k !== host && !host.endsWith(`.${k}`)
-    && ((Math.abs(k.length - host.length) <= 2 && distance(k, host) <= 2) || run(host).includes(run(k)) || carriesName(host, k)))
-}
-
-function carriesName(host: string, known: string): boolean {
-  const labels = known.split('.')
-  return labels.slice(0, -1).some((name, i) => {
-    if (NAMELESS.has(name)) return false
-    const place = labels.slice(i).join('.')
-    // `portal.example.com` beside `desk.example.com`: the name stands where its owner has it.
-    if (host === place || host.endsWith(`.${place}`)) return false
-    return name.length >= 4 ? run(host).includes(run(name)) : host.split('.').some(l => l.split('-').some(w => fold(w) === fold(name)))
+  const own = serviceOf(host)
+  return known.filter(k => {
+    const { name, place } = serviceOf(k)
+    if (own.place === place) return false
+    return `.${host}`.replace(/-/g, '.').includes(`.${place.replace(/-/g, '.')}.`) // the real address, followed by more
+      || own.name.split('-').includes(name)
+      || (name.length >= 5 && own.name.includes(name)) // shorter ones are inside too many words (`line`, `online`)
+      || distance(own.name, name) <= Math.floor(Math.min(own.name.length, name.length) / 5)
+      || letters(own.name) === letters(name)
   })
 }
 

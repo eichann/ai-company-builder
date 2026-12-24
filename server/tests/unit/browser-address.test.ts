@@ -22,30 +22,22 @@ describe('the host of an address', () => {
 })
 
 describe('which hosts could be taken for a known one', () => {
-  const DESK = 'desk.aozora.com'
-  const alike = (host: string, known = [DESK]) => lookalikeBrowserHosts(host, known)
-
   it.each([
-    ['a character or two away', 'desk.aozola.com'],
-    ['the known host followed by more', 'desk.aozora.com.other.net'],
-    ['its name inside a longer word', 'aozora-login.net'],
-    ['its name written with characters that read alike', 'a0z0ra-login.net'],
-    ['another ending', 'desk.aozora.net'],
-    ['its first word elsewhere', 'desk.other.net'],
-  ])('%s', (_, host) => { expect(alike(host)).toEqual([DESK]) })
+    ['a character away', 'desk.aozola.com', 'desk.aozora.com'],
+    ['two characters away in a long name', 'aozorabunco.com', 'aozorabunka.com'],
+    ['two characters swapped', 'aozroa.com', 'aozora.com'],
+    ['a short name in characters that read alike', 'um1.com', 'umi.com'],
+    ['the real address followed by more', 'desk.aozora.com.other.net', 'desk.aozora.com'],
+    ['the real address run into the next word', 'desk.aozora.com-login.net', 'desk.aozora.com'],
+    ['a name inside a longer word', 'myaozora.net', 'desk.aozora.com'],
+    ['a short name as one word of it', 'umi-login.net', 'umi.co.jp'],
+    ['another ending', 'desk.aozora.net', 'desk.aozora.com'],
+    ['another ending, of a country', 'portal.umi.net', 'portal.umi.co.jp'],
+  ])('%s', (_, host, known) => { expect(lookalikeBrowserHosts(host, [known, 'desk.unrelated.test'])).toEqual([known]) })
 
-  it('a character away in the only name; every part run together', () => {
-    expect(alike('aozola.com', ['aozora.com'])).toEqual(['aozora.com'])
-    expect(alike('myumi.co.jp.other.net', ['my.umi.co.jp'])).toEqual(['my.umi.co.jp'])
-  })
-
-  it('a short name under another ending, not every word holding its letters', () => {
-    expect(alike('portal.umi.net', ['portal.umi.co.jp'])).toEqual(['portal.umi.co.jp'])
-    expect(alike('sumire.net', ['portal.umi.co.jp'])).toEqual([])
-  })
-
-  it('not the same host, one under it, one beside it, one sharing only a common word or a public ending, or an unlike one', () => {
-    for (const h of [DESK, `new.${DESK}`, 'learning.aozora.com', 'portal.midori.org']) expect(alike(h), h).toEqual([])
-    expect(alike('portal.midori.co.jp', ['portal.umi.co.jp'])).toEqual([])
+  it('none of the services one company commonly uses, for any other of them', () => {
+    const used = ['acme.co.jp', 'acme.cybozu.com', 'acme.slack.com', 'acme.backlog.jp', 'console.aws.amazon.com', 'console.cloud.google.com', 'calendar.google.com',
+      'calendar.example.jp', 'x.com', 'netflix.com', 'dropbox.com', 'line.me', 'shop.online.jp', 'github.com', 'gitlab.com', 'portal.midori.co.jp']
+    for (const h of used) expect(lookalikeBrowserHosts(h, used), h).toEqual([])
   })
 })

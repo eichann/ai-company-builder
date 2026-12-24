@@ -8,7 +8,7 @@
  * - once: a second press, by anyone, changes nothing; the same ask repeated is the same request;
  * - never lowers; a site whose registration would change another setting unseen is left to the admin console.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const currentUser = vi.hoisted(() => ({ id: null as string | null }))
 vi.mock('../../src/lib/auth', () => ({
@@ -261,7 +261,8 @@ describe('all or nothing, once', () => {
     expect(value(svc().withdraw(hana, id))).toMatchObject({ state: 'withdrawn', card: null })
     expect(code(svc().approve(admin, id, { seen }))).toBe('BROWSER_ACCESS_DECIDED')
     expect(code(svc().withdraw(hana, id))).toBe('BROWSER_ACCESS_DECIDED')
-    expect(svc().noticeText(admin, `${BROWSER_ACCESS_NOTICE_PREFIX}${id}`)).toBeNull()
+    // Gone, not hidden: a hidden one would still take a place on the admins' list.
+    expect([notices(owner), notices(admin)]).toEqual([[], []])
     expect(state()).toEqual(before)
     // Asked again, it is a new request.
     expect(value(send(hana)).id).not.toBe(id)
@@ -289,27 +290,53 @@ describe('what the press cannot settle', () => {
     expect(state()).toEqual(before)
   })
 
-  it.each<[string, Member['role'] | 'self' | 'other']>([['an owner', 'owner'], ['the member themself', 'self'], ['an owner, when it was another member\'s', 'other']])(
-    'a PC stopped before by %s: the card says when and by whom, and only the PCs\' screen brings it back', (_, who) => {
-      if (who === 'other') {
-        const theirs = register(ken, KEY('a'))
-        value(services.browserDevices.revoke(owner, theirs))
-      } else {
-        const id = value(services.browserDevices.list(owner)).items.find(d => d.userId === hana.userId)!.id
-        if (who === 'owner') value(services.browserDevices.revoke(owner, id))
-        else value(services.browserDevices.withdraw(hana, KEY('a')))
-      }
-      const again = register(hana, KEY('a'))
+  describe('a PC stopped before', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: Date.now() }) })
+    afterEach(() => { vi.useRealTimers() })
+    const later = <T>(r: T): T => { vi.setSystemTime(Date.now() + 1000); return r }
+    const again = (m: Member) => later(register(m, KEY('a')))
+    const own = (m: Member) => later(value(services.browserDevices.withdraw(m, KEY('a'))))
+    const stop = (id: string) => later(value(services.browserDevices.revoke(owner, id)))
+    const pcOf = (m: Member) => value(services.browserDevices.list(owner)).items.find(d => d.userId === m.userId && d.state !== 'revoked')!.id
+
+    it.each<[string, () => void]>([
+      ['by an owner', () => stop(pcOf(hana))],
+      ['by an owner, then by the member themself', () => { stop(pcOf(hana)); again(hana); own(hana) }],
+      ['by an owner, when it was another member\'s', () => stop(again(ken))],
+      ['by an owner, after an admin had made it usable', () => { value(services.browserDevices.enable(admin, pcOf(hana))); later(null); stop(pcOf(hana)) }],
+      ['by an owner, then made usable only by their own registering, as an admin at the time', () => {
+        stop(pcOf(hana)); again(hana); own(hana)
+        again({ ...hana, role: 'admin' }); own(hana)
+      }],
+    ])('%s: the card says when and by whom, and only the PCs\' screen brings it back', (_, before) => {
+      later(null)
+      before()
+      const waits = again(hana)
       const id = value(send(hana)).id
-      const by = who === 'self' ? hana.userId : owner.userId
-      expect(read(admin, id).card).toMatchObject({ pc: { state: 'pending', stoppedBefore: { at: expect.any(String), by: { userId: by, name: `Name ${by}` } } } })
-      const before = state()
+      expect(read(admin, id).card).toMatchObject({ pc: { state: 'pending', stoppedBefore: { at: expect.any(String), by: { userId: owner.userId, name: `Name ${owner.userId}` } } } })
+      const was = state()
       expect(code(press(admin, id))).toBe('BROWSER_ACCESS_STOPPED')
-      expect(state()).toEqual(before)
-      value(services.browserDevices.enable(admin, again))
+      expect(state()).toEqual(was)
+      value(services.browserDevices.enable(admin, waits))
       expect(code(press(admin, id))).toBe('ok')
       expect(may(hana, SUPPLIES, 'write')).toBe(true)
     })
+
+    it.each<[string, () => void]>([
+      ['only by the member themself', () => own(hana)],
+      ['by an owner, made usable by an admin since, then by the member themself', () => {
+        stop(pcOf(hana)); value(services.browserDevices.enable(admin, again(hana))); later(null); own(hana)
+      }],
+    ])('%s: the one press is enough', (_, before) => {
+      later(null)
+      before()
+      again(hana)
+      const id = value(send(hana)).id
+      expect(read(admin, id).card).toMatchObject({ stops: [], pc: { state: 'pending', stoppedBefore: null } })
+      expect(code(press(admin, id))).toBe('ok')
+      expect(services.browserDevices.gate.check(hana, KEY('a'), null).ok).toBe(true)
+    })
+  })
 
   it('a stop made after the card was read refuses the press', () => {
     const theirs = register(ken, KEY('a'))
