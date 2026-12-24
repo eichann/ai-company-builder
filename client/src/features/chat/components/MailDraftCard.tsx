@@ -17,7 +17,7 @@ import { useInView } from '../../../shared/hooks/useInView'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { MailAttachmentPages } from './MailAttachmentPages'
-import { withFileRead } from './filesRead'
+import { filesAllRead, withFileRead } from './filesRead'
 import { MailBody } from './MailBody'
 import { MailSendButton } from './MailSendButton'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
@@ -428,7 +428,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const waitChoice = offer && awaitOn ? { until: awaitDay } : null
   const files = draft.attachments ?? []
   // A file whose copy was removed cannot be sent: its line says to attach it again (the server refuses too).
-  const cannotSend = files.some(f => f.bytesDeleted || !filesRead.has(f.sha256)) || (!!waitChoice && !awaitDay) || (!!earlier && resendReason.trim() === '')
+  const cannotSend = files.some(f => f.bytesDeleted) || !filesAllRead(files, filesRead) || (!!waitChoice && !awaitDay) || (!!earlier && resendReason.trim() === '')
   // The files this card shows go with the send, so the server knows the person saw them.
   const sent = (r: Extract<OutboundMailResult, { success: true }>) => {
     setEarlier(null)

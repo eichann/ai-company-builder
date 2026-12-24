@@ -13,7 +13,7 @@ import { useOnOpen } from '../hooks/useOutboundMail'
 import { runCommand } from '../../../shared/commands/commands'
 import { BasisFolds, ChangeSection } from './ApprovalCardParts'
 import { MailDraftCard } from './MailDraftCard'
-import { withFileRead } from './filesRead'
+import { filesAllRead, withFileRead } from './filesRead'
 import { MailSendButton } from './MailSendButton'
 
 /** What a slot says once the server has said it (never before). */
@@ -165,7 +165,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const wait = offer ? awaitReplyDefault(offer, localDay()) : null
   const awaitReply = wait?.on && wait.day ? { until: wait.day } : null
   const canPress = set.readiness === 'ready' && toGo.length > 0 && !pressing && !busy && !reading && blocked === null
-    && (mail?.draft.attachments ?? []).every(f => f.bytesDeleted || filesRead.has(f.sha256))
+    && filesAllRead(mail?.draft.attachments, filesRead)
   const reread = () => { setNote(null); void read() }
 
   const press = async () => {

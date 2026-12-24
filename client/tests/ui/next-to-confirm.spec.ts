@@ -202,6 +202,16 @@ test('one likely 案件 and a thanks ready: 案件, who sees it, whom it goes to
   expectNoPageErrors(state)
 })
 
+test('a file goes with the thanks: the press waits until its pages are there or cannot be shown', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1', file: '1' })
+  await expect(middle(page)).toContainText('研修のご案内.pdf')
+  await expect(both(page)).toHaveAttribute('disabled', '')
+  await page.evaluate(() => (window as unknown as { givePages: () => void }).givePages())
+  await expect(both(page)).not.toHaveAttribute('disabled')
+  await pressBoth(page)
+  await expect(middle(page)).toContainText('お礼を送りました。')
+})
+
 test('a press before the mail could be read does nothing but say so', async ({ page }) => {
   await openPreview(page, 'next-to-confirm', { open: '1' })
   await expect(both(page)).toBeVisible()
