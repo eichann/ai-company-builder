@@ -317,7 +317,7 @@ createRoot(document.getElementById('root')!).render(
   <div className="flex h-screen bg-bg">
     <Guide />
     <div className="h-full min-w-0 flex-1">
-      <ChatPanel departmentPath="/tmp/acb-demo" listOpenAtStart />
+      <ChatPanel departmentPath="/tmp/acb-demo" listOpenAtStart waitingCards={[]} />
     </div>
   </div>,
 )

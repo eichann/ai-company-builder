@@ -1020,6 +1020,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
       consultationList={paneId === 'chat' ? consultationList : undefined}
       pinned={paneId === 'chat' ? tomari.pinned : undefined}
       full={paneId === 'chat' && chatFull}
+      waitingCards={waitingBrowserCards}
     />
   )
   const parts: FrameParts = {

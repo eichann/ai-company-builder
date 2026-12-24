@@ -529,6 +529,27 @@ test('「まとめて片づける案」: one press settles the ticked records on
   expect(await chat(page, c => c.settleUndone)).toEqual([['co-1', 'task-5e771e0000000001', 5]])
 })
 
+test('a site card waiting for the press makes its own consultation 「あなたの番」 while the turn is held, and only until it stops waiting', async ({ page }) => {
+  await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
+  await send(page, '交通費を申請して')
+  await turnStarted(page)
+  const id = `bf_${'a'.repeat(32)}`
+  await chat(page, c => c.send({ type: 'data-browser-inspection', id: `browser-inspection-bf_${'a'.repeat(32)}`, data: { id: `bf_${'a'.repeat(32)}`, companyId: 'co-1', planId: `bf_${'a'.repeat(32)}`, conversationId: null, at: '2026-12-24T01:00:00.000Z' } }))
+  const sidebar = page.getByRole('complementary', { name: 'AIへの相談' })
+  await sidebar.getByRole('button', { name: 'AIに相談する', exact: true }).click()
+  const inGroup = (name: string) => sidebar.getByRole('region', { name }).getByRole('button', { name: /^交通費を申請して/ })
+  const waiting = (ids: string[]) => page.evaluate(ids => (window as unknown as { __acbWaiting(ids: string[]): void }).__acbWaiting(ids), ids)
+  await expect(inGroup('AIが作業中')).toBeVisible()
+  await waiting([`bf_${'b'.repeat(32)}`]) // another consultation's card
+  await expect(inGroup('AIが作業中')).toBeVisible()
+  await waiting([id])
+  await expect(inGroup('あなたの番')).toBeVisible()
+  await expect(sidebar.getByText('あなたの番 1')).toBeVisible()
+  await waiting([]) // pressed, stopped, or its time passed
+  await expect(inGroup('AIが作業中')).toBeVisible()
+  await expect(sidebar.getByRole('region', { name: 'あなたの番' })).toHaveCount(0)
+})
+
 test('a choice question waits above the input of its own conversation, survives a tab switch, and is answered in place', async ({ page }) => {
   await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
   await send(page, '提案書を作って')
