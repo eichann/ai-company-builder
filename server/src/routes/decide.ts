@@ -19,10 +19,13 @@ const { decideList, preparedPress } = services
 
 decideRoute.get('/me/decide', companyMember, async (c) => {
   c.header('Cache-Control', 'no-store')
+  // Read before the sets: a run closing in between then has its set, whose items are never held back. A failed read hides nothing.
+  const preparing = await preparedPress.preparing(c.var.member).catch(() => new Set<string>())
   // The member's own sets still to press, so one set is one row (「確かめて送る（N件）」); a failed read leaves the rows as they were.
   const sets = await preparedPress.pendingSets(c.var.member).catch(() => [])
+  for (const id of sets.flatMap(s => s.itemIds)) preparing.delete(id)
   return c.json({ success: true, data: decideList.list(c.var.member, {
-    sets,
+    sets, preparing,
     handed: c.req.query('include') === 'handed',
     // A set's own row only for an app that draws it (`DECIDE_SET_ROWS_QUERY`).
     setRows: c.req.query('sets') === 'rows',

@@ -5,7 +5,7 @@
 
 import path from 'path'
 import { pathToFileURL } from 'url'
-import { app, BrowserWindow, dialog, nativeImage, net, Notification, protocol, safeStorage, screen, session, shell, type Session, type WebContents, type WebFrameMain, type WebPreferences } from 'electron'
+import { app, BrowserWindow, dialog, nativeImage, net, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, type Session, type WebContents, type WebFrameMain, type WebPreferences } from 'electron'
 import type { AllowedRoots } from './allowed-roots'
 import { localFileTarget, localVideoTarget, videoFileResponse } from './local-file-protocol'
 import { MEDIA_SCHEME } from '../shared/video-files'
@@ -27,6 +27,12 @@ import { appLog, logCode, logWarn } from './app-log'
 
 /** Desktop notifications still on screen (one that is garbage-collected loses its click). */
 const liveNotifications = new Set<Notification>()
+
+/** The member at this PC: one of ACB's windows in front, and how long nobody touched the keyboard or mouse. */
+export const personAtApp = {
+  inFront: () => BrowserWindow.getFocusedWindow() !== null,
+  idleMs: () => powerMonitor.getSystemIdleTime() * 1000,
+}
 
 export const desktopShell: DesktopShell = {
   openPath: (target) => shell.openPath(target),

@@ -900,6 +900,8 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/me/plugin-step-turns', w => ({ path: `${C(w)}/me/plugin-step-turns` }), MEMBERS),
   r('GET /api/companies/:companyId/me/plugin-steps/records/:recordId', w => ({ path: `${C(w)}/me/plugin-steps/records/deal-nosuch01` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/me/plugin-steps/records/:recordId/made-files', w => ({ path: `${C(w)}/me/plugin-steps/records/deal-nosuch01/made-files` }), [200, 200, 200, 200, 404, 401], 'none listed: the same empty list whether the record exists or not'),
+  r('GET /api/companies/:companyId/me/plugin-steps/meetings/:recordId', w => ({ path: `${C(w)}/me/plugin-steps/meetings/meeting-nosuch01` }), [200, 200, 200, 200, 404, 401], 'one not read by the member is answered as one with nothing to say'),
+  r('POST /api/companies/:companyId/me/plugin-steps/meetings/:recordId/start', w => ({ path: `${C(w)}/me/plugin-steps/meetings/meeting-nosuch01/start` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/me/plugin-steps/consultations', w => ({ path: `${C(w)}/me/plugin-steps/consultations`, body: {} }), [400, 400, 400, 400, 404, 401]),
   r('GET /api/companies/:companyId/me/plugin-steps/consultations/:conversationId', w => ({ path: `${C(w)}/me/plugin-steps/consultations/conv-none` }), MEMBERS),
   r('POST /api/companies/:companyId/me/plugin-steps/records/:recordId/:pluginId/:step/start', w => ({ path: `${C(w)}/me/plugin-steps/records/deal-nosuch01/no-such-plugin/work/start`, body: {} }), [404, 404, 404, 404, 404, 401]),
@@ -990,6 +992,7 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/browser-runs', w => ({ path: `${C(w)}/browser-runs`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs/:runId/continue', w => ({ path: `${C(w)}/browser-runs/${NO_SUCH_RUN}/continue` }), [404, 404, 404, 404, 404, 401]),
   r('POST /api/companies/:companyId/browser-runs/:runId/finish', w => ({ path: `${C(w)}/browser-runs/${NO_SUCH_RUN}/finish`, body: { outcome: 'done', steps: [] } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/browser-runs/:runId/login-wait', w => ({ path: `${C(w)}/browser-runs/${NO_SUCH_RUN}/login-wait` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/browser-runs', w => ({ path: `${C(w)}/browser-runs` }), MEMBERS),
   // Writes within frames (agent-browser.md "Writes within frames"): a run is its member's own (anyone else's: 404).
   r('POST /api/companies/:companyId/browser-frame-runs', w => ({ path: `${C(w)}/browser-frame-runs`, body: 'x' }), [400, 400, 400, 400, 404, 401]),
@@ -1265,6 +1268,8 @@ const CROSS: CrossRow[] = [
   x('PUT /api/companies/:companyId/plugins/:pluginId/step-settings/:step', (w, id) => ({ path: `${C(w)}/plugins/${id}/step-settings/work`, body: { autoStart: false } }), w => w.other.plugin, 'no-such-plugin'),
   x('GET /api/companies/:companyId/me/plugin-steps/records/:recordId', (w, id) => ({ path: `${C(w)}/me/plugin-steps/records/${id}` }), w => w.other.record, 'deal-nosuch01'),
   x('GET /api/companies/:companyId/me/plugin-steps/records/:recordId/made-files', (w, id) => ({ path: `${C(w)}/me/plugin-steps/records/${id}/made-files` }), w => w.other.record, 'deal-nosuch01'),
+  x('GET /api/companies/:companyId/me/plugin-steps/meetings/:recordId', (w, id) => ({ path: `${C(w)}/me/plugin-steps/meetings/${id}` }), w => w.other.record, 'meeting-nosuch01'),
+  x('POST /api/companies/:companyId/me/plugin-steps/meetings/:recordId/start', (w, id) => ({ path: `${C(w)}/me/plugin-steps/meetings/${id}/start` }), w => w.other.record, 'meeting-nosuch01'),
   x('POST /api/companies/:companyId/me/plugin-steps/records/:recordId/:pluginId/:step/start', (w, id) => ({ path: `${C(w)}/me/plugin-steps/records/${id}/other-sales/work/start`, body: {} }), w => w.other.record, 'deal-nosuch01'),
   x('GET /api/companies/:companyId/browser-plans/:planId', (w, id) => ({ path: `${C(w)}/browser-plans/${id}` }), w => w.other.browserPlan, NO_SUCH_PLAN),
   x('POST /api/companies/:companyId/browser-plans/:planId/approve', (w, id) => ({ path: `${C(w)}/browser-plans/${id}/approve`, body: { contentHash: `sha256:${'a'.repeat(64)}` } }), w => w.other.browserPlan, NO_SUCH_PLAN),
@@ -1324,6 +1329,7 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/browser-skill-requests/:requestId/decline', (w, id) => ({ path: `${C(w)}/browser-skill-requests/${id}/decline` }), w => w.other.browserSkillRequest, NO_SUCH_SKILL_REQUEST),
   x('POST /api/companies/:companyId/browser-runs/:runId/continue', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/continue` }), w => w.other.browserRun, NO_SUCH_RUN),
   x('POST /api/companies/:companyId/browser-runs/:runId/finish', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/finish`, body: { outcome: 'done', steps: [] } }), w => w.other.browserRun, NO_SUCH_RUN),
+  x('POST /api/companies/:companyId/browser-runs/:runId/login-wait', (w, id) => ({ path: `${C(w)}/browser-runs/${id}/login-wait` }), w => w.other.browserRun, NO_SUCH_RUN),
   x('PUT /api/companies/:companyId/browser-type-grants/:userId', (w, id) => ({ path: `${C(w)}/browser-type-grants/${id}`, body: { connector: 'lstep', operation: 'reminder_step_add_template', declarationHash: `sha256:${'a'.repeat(64)}`, allowed: true } }), w => w.other.member, 'pm-nobody'),
   // Another company's outside work, and another company's business plugin, are missing here (outside-works.md).
   x('GET /api/companies/:companyId/outside-works/:workId', (w, id) => ({ path: `${C(w)}/outside-works/${id}` }), w => w.other.outsideWork),

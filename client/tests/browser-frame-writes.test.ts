@@ -25,7 +25,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
   BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_PERSON_SENDS, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
-  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, workBusinessOf,
+  WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, workPersonPressed, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, workBusinessOf,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
 } from '../shared/browser-frame-writes'
@@ -38,7 +38,7 @@ import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
-import { createFrameWriter, type FrameWritesApi } from '../electron/features/browser/frame-writes'
+import { createFrameWriter, type AfterSendLook, type FrameWritesApi } from '../electron/features/browser/frame-writes'
 import { trialStopOf, wireBrowserWork } from '../electron/features/browser/work'
 import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
 import { CARRIED_WORDS } from '../shared/browser-carried'
@@ -1862,6 +1862,19 @@ test('the read-back: a write whose answer was lost is found done when its own ad
   assert.equal(said, workWordsForAi({ kind: 'stopped', why: 'read-back' }, [], []))
   assert.equal(landed.w.site.requests.length, 1, 'never sent again')
 
+  // The login ran out at the send, and the read-back found it there: every line of the card says so.
+  const late = withDoubts([], {
+    answers: [CLICK_SAVE], signInFrom: 2, frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false, afterRead: ['/coupons'] }) }),
+    reads: { '/coupons': '{"title":"秋のクーポン"}' },
+  })
+  late.w.onStep = () => { late.w.reads['/coupons'] = '{"title":"冬のクーポン"}' }
+  await late.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
+  assert.deepEqual(late.w.calls.filter(c => c.startsWith('frameReport')), ['frameReport unknown', 'frameReport done read-back'])
+  const text = JSON.stringify(viewOf(late.wiring))
+  assert.equal(text.includes(CW.signedOut), false)
+  assert.ok(text.includes(CW.writeOutcome.done))
+  assert.equal(text.includes('答えがサイトから来なかった'), false, 'the site did answer')
+
   // A read-back the server did not take counts for nothing: the person is asked as before.
   const untaken = withDoubts([], {
     site: { requests: [], answer: () => null }, readBackTaken: false,
@@ -2324,6 +2337,93 @@ test('a redirect away (to a sign-in page or another host) is unknown, never done
   }
 })
 
+test('the sign-in page right after a send (the login ran out at that moment): the site\'s 200 is never success — the card, the AI and the server hear 分からない, once, and nothing more is sent', async () => {
+  const skill = { frameStart: () => ({ kind: 'ok' as const, value: started({ needsApproval: false }) }) }
+  // The site answers the save with its sign-in page under a success (the page after it has a password field).
+  const out = workWorld({ ...skill, answers: [CLICK_SAVE, DONE_PLAIN], signInFrom: 2 })
+  const said = await out.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  assert.equal(said, workWordsForAi({ kind: 'unknown', signedOut: true }, [], []))
+  assert.match(String(said), /ログイン/)
+  assert.deepEqual(out.w.calls.filter(c => c.startsWith('frameReport')), ['frameReport unknown'])
+  assert.equal(out.w.site.requests.length, 1)
+  const view = (out.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view
+  assert.deepEqual([view.result?.done, view.result?.notDone, view.result?.unknown], [[], [], ['POST /coupons']])
+  assert.ok(view.result?.confirm, 'the person says 済んでいた or されていなかった')
+  const text = JSON.stringify(view)
+  assert.equal(text.includes(CW.writeOutcome.done), false)
+  assert.equal(text.includes(CW.writeOutcome['not-sent']), false)
+  assert.ok(text.includes(CW.signedOut))
+  // The card opens the site's window to sign in and look; coming back starts nothing, so nothing is sent again.
+  assert.deepEqual(view.next, { kind: 'login', look: true })
+  for (const answer of ['login', 'returned', 'signedIn', 'proceed']) assert.notEqual(out.wiring.decide(COMPANY, FRAME_RUN, answer)?.ok, true, answer)
+  const again = await out.wiring.work({ companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: 'いつものクーポン', skill: 'coupons', said: [], values: [], items: [], decision: FRAME_RUN, signal: new AbortController().signal, onCard: () => {} })
+  assert.equal(again.words, W.badDecision)
+  assert.equal(out.w.site.requests.length, 1)
+  assert.match(out.w.calls.find(c => c.startsWith('runFinish')) ?? '', /"outcome":"unknown"/)
+
+  // Sent by the last step the run had: the page is still looked at before the write is told.
+  const last = workWorld({ ...skill, answers: [...Array.from({ length: 19 }, () => WAIT), CLICK_SAVE], signInFrom: 21 })
+  await last.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  assert.deepEqual(last.w.calls.filter(c => c.startsWith('frameReport')), ['frameReport unknown'])
+})
+
+test('a sign-in page met later does not touch a send already seen on the page after it; a send is told before the next one asks its permit', async () => {
+  const skill = { frameStart: () => ({ kind: 'ok' as const, value: started({ needsApproval: false }) }) }
+  const later = workWorld({ ...skill, answers: [CLICK_SAVE, WAIT, DONE_PLAIN], signInFrom: 3 })
+  await later.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  assert.deepEqual(later.w.calls.filter(c => c.startsWith('frameReport')), ['frameReport done'])
+  // The report is told before the next write asks its permit.
+  const two = workWorld({ ...skill, answers: [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), frames: [{ ...started({ needsApproval: false }).frames[0], max: 2, left: 2 }] } }) })
+  await two.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  assert.deepEqual(two.w.calls.filter(c => /^frame(Permit|Report)/.test(c)), ['framePermit', 'frameReport done', 'framePermit', 'frameReport done'])
+})
+
+test('the page after a send speaks only for a send answered before the look began: one answered while the page was read waits for the next look, and a page nobody could read is no success', async () => {
+  const world = (now: AfterSendLook = 'page') => {
+    const calls: string[] = []
+    const site: Site = { requests: [], answer: ok201 }
+    const api = {
+      async framePermit() { return { kind: 'ok', value: { write: 1, frame: 1, permittedAt: '', validMs: 5000 } } as BrowserLinesAnswer },
+      async frameReport(_c: string, _r: string, body: { result: string }) { calls.push(body.result); return { kind: 'ok', value: {} } as BrowserLinesAnswer },
+    } as unknown as FrameWritesApi
+    const writer = createFrameWriter({ companyId: COMPANY, runId: FRAME_RUN, host: HOST, frames: [frame({ max: 2, left: 2 })], api, going: () => true, stepsSoFar: () => 0, lookedAfter: async () => now })
+    return { calls, site, writer, save: (path = '/coupons') => writer.hold(held(site, 'POST', path, FORM, 'name=a')) }
+  }
+  const { calls, writer, save } = world()
+  const early = writer.look()
+  await save()
+  await early('page')
+  assert.deepEqual(calls, [], 'the old page says nothing of it')
+  assert.deepEqual(writer.seen().map(s => s.state), ['sending'], 'nor is it left out for the operator')
+  await writer.look()('sign-in')
+  assert.deepEqual(calls, ['unknown'])
+  assert.equal(writer.locked(), true)
+  assert.deepEqual(writer.records().map(r => [r.outcome, r.answerText]), [['unknown', null]])
+  await writer.look()('page')
+  assert.deepEqual(calls, ['unknown'], 'told once')
+  // The page writes on before the look: a write no frame fits leaves the last send waiting; one that could be sent has the
+  // page looked at first, and on a sign-in page is not sent.
+  const signedOut = world('sign-in')
+  await signedOut.save()
+  await signedOut.save('/autosave')
+  assert.deepEqual(signedOut.calls, [])
+  await signedOut.save()
+  assert.deepEqual([signedOut.calls, signedOut.site.requests.length], [['unknown'], 1])
+  assert.deepEqual(signedOut.writer.records().map(r => r.outcome), ['unknown', 'refused', 'not-sent'])
+  for (const now of ['page', 'unread'] as const) {
+    const on = world(now)
+    await on.save()
+    await on.save()
+    assert.deepEqual([on.calls, on.site.requests.length], [['done'], 2], now)
+  }
+  for (const [shown, result] of [['unread', 'unknown'], ['none', 'done'], ['page', 'done']] as const) {
+    const w = world()
+    await w.save()
+    await w.writer.look()(shown)
+    assert.deepEqual(w.calls, [result], shown)
+  }
+})
+
 test('a permit refused because the run has no promise ends the run: the next write is not even asked for', async () => {
   const site: Site = { requests: [], answer: ok201 }
   const { writer, calls } = writerWorld([frame({ max: 3, left: 3 })], { permit: async () => ({ kind: 'refused', code: 'BROWSER_PROMISE_REQUIRED', message: 'x' } as BrowserLinesAnswer) })
@@ -2357,6 +2457,36 @@ test('a write the person sends from ACB: the start says it knows the press only 
   for (const [where, value] of [['words', said], ['card', wiring.card(COMPANY, FRAME_RUN)], ['pressed view', pressed]] as const) {
     assert.ok(!JSON.stringify(value).includes(PRESS_TOKEN), `no one-time value in the ${where}`)
   }
+})
+
+test('after the person\'s ［申請する］ the operator is told that they pressed and what became of it, so it never says it sent before they checked (trial 12/24); a write nobody pressed for says no such thing', async () => {
+  const PERSON_FRAME = { confirm: 'person', body: ['title'], show: {}, button: '申請する' }
+  const { w, wiring, tool } = workWorld({
+    promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN],
+    frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: BOUND(PERSON_FRAME as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
+  })
+  const words = tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  for (let i = 0; i < 400 && !viewOf(wiring)?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await wiring.press(COMPANY, FRAME_RUN, 3, true)
+  await words
+  const told = (w.materials.at(-1) as { writes: unknown[] }).writes
+  assert.deepEqual(told, [{ number: 1, frame: 1, afterAction: 1, person: workPersonPressed('申請する'), result: WORK_WRITE_WORDS.done }])
+  // Nothing of the card's values goes with it.
+  assert.equal(JSON.stringify(told).includes('冬のクーポン'), false)
+  // Pressed, and the login ran out at that send: neither AI is told it was sent, nor only that it was pressed.
+  const out = workWorld({
+    promise: true, press: true, answers: [CLICK_SAVE, DONE_PLAIN], signInFrom: 2,
+    frameStart: body => ((body as { press?: number }).press === 1 ? { kind: 'ok', value: BOUND(PERSON_FRAME as never) } : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }),
+  })
+  const heard = out.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
+  for (let i = 0; i < 400 && !viewOf(out.wiring)?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await out.wiring.press(COMPANY, FRAME_RUN, 3, true)
+  assert.equal(await heard, workWordsForAi({ kind: 'unknown', signedOut: true }, [], []))
+  assert.equal(out.w.site.requests.length, 1)
+  assert.deepEqual(out.w.materials.map(m => (m as { writes: unknown[] }).writes), [[]], 'the operator is asked nothing more')
+  const plain = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  await plain.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  assert.equal('person' in (plain.w.materials.at(-1) as { writes: Array<object> }).writes[0], false)
 })
 
 test('a run whose approved write the person sends, ended before any write: the card and the AI say that button is not done, never 終わった alone; the operator was told it may press, only in the work and only while the app holds that write (trial 12/24)', async () => {

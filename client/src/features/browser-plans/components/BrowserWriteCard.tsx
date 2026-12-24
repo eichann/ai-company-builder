@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState, type ReactNode } from 'react'
+import { memo, useState, type ReactNode } from 'react'
 import { CheckCircle, Globe, PencilSimple, WarningCircle } from '@phosphor-icons/react'
 import { Button, Callout } from '../../../shared/ui/primitives'
 import { STATE_BOX, type StateBoxTone } from '../../../shared/ui/stateStyles'
@@ -11,6 +11,7 @@ import { CARRIED_WORDS } from '../../../../shared/browser-carried'
 import { BROWSER_WAITING_WORDS } from '../../../../shared/browser-waiting-cards'
 import { allowBrowserWrite, pressBrowserWrite, cancelBrowserWrite, confirmBrowserWrite, confirmBrowserWriteValue, getBrowserWriteCard, runBrowserWrite, type BrowserStopDecisions, type BrowserWriteAnswers, type BrowserWriteOutbound, type BrowserWriteReads } from '../api'
 import { WRITE_CARD_UNREADABLE, useBrowserWrite } from '../hooks/useBrowserWrite'
+import { useCardWait, type CardWaitAround } from '../hooks/useCardWait'
 import { putWrite } from '../writeStore'
 import { writeCardRefreshMs } from '../model'
 import { OperatorTrail } from './OperatorTrail'
@@ -50,16 +51,6 @@ function List({ heading, items, tone }: { heading: string; items: readonly strin
   )
 }
 
-/** What the conversation tells a card that waits for the member, and hears from it. */
-export interface CardWaitAround {
-  /** When the wait ends (ISO), as the app's one list of waiting cards says; null: not known here. */
-  until: string | null
-  /** What the member wrote in this consultation themselves (never the app's words or the AI's). */
-  written: () => readonly string[]
-  /** The part that waits is on the card now, or is gone. */
-  onWaits: (el: HTMLElement, waits: boolean) => void
-}
-
 type Ports = { reads?: BrowserWriteReads; answers?: BrowserWriteAnswers; outbound?: BrowserWriteOutbound; decisions?: BrowserStopDecisions }
 
 /**
@@ -77,14 +68,7 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
   /** What the conversation around the card knows while it waits for the member; absent outside one. */
   wait?: CardWaitAround
 }) {
-  // The part that waits for the member's press, told to the conversation when it is drawn and when it goes.
-  const waiting = useRef<HTMLElement | null>(null)
-  const onWaits = wait?.onWaits
-  const waitRef = useCallback((el: HTMLElement | null) => {
-    if (waiting.current) onWaits?.(waiting.current, false)
-    waiting.current = el
-    if (el) onWaits?.(el, true)
-  }, [onWaits])
+  const { waitRef, stopRef } = useCardWait(wait)
   const { view, message, key } = useBrowserWrite(companyId, cardId, ports.reads)
   const [busy, setBusy] = useState(false)
   // Read again while a run goes on or answer buttons are up (an answer given in the card's other window shows here too),
@@ -153,9 +137,9 @@ export const BrowserWriteCard = memo(function BrowserWriteCard({ companyId, card
           onAnswer={pressed => sendPress(view.press!.seq, pressed)} />
       )}
 
-      {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
+      {result && view.next && view.next.kind !== 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
       {result && <p role="status" className="mt-1 text-body font-strong text-text">{result.headline}</p>}
-      {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} />}
+      {result && view.next?.kind === 'login' && <StopAsk next={view.next} companyId={companyId} cardId={cardId} host={view.siteLabel} say={say} screen={view.screen} decisions={ports.decisions} blockRef={stopRef} />}
       {result && view.fixDraft && <FixDraftAsk say={say} />}
 
       {view.phase === 'confirming' && (

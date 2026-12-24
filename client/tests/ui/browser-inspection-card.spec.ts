@@ -175,6 +175,16 @@ test('a stop without a question: its fixed words first, only the next step\'s bu
 
 // D-2 (owner 12-23): coming back while the site's window is still on its sign-in page keeps the card waiting with one line
 // and offers ［ログインが済んだので続ける］ (a site may keep its address after sign-in); that press sends the continuation once.
+test('the login that ran out at a send: ［開いてログインする］ with "look and answer", never "ask again" (it may be there already), and coming back sends nothing', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ stop: 'look' }))
+  const ask = page.locator('[data-login-ask]')
+  await expect(ask).toContainText('入っているかを見てください')
+  await expect(ask).not.toContainText('もう一度頼んで')
+  await ask.getByRole('button', { name: '開いてログインする' }).click()
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect.poll(() => calls(page)).toEqual(['openBrowserSite shop.example.test'])
+})
+
 test('a login card the member came back to too early: the line says the window is still on the sign-in page, and ［ログインが済んだので続ける］ goes on', async ({ page }) => {
   const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'resume', still: '1' }))
   const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })

@@ -28,8 +28,6 @@ const LATER_TABLES = [
   'browser_draft_trial_results',
   // A real run of the member's own draft (`migrateBrowserFrameDraftRuns`): which draft its frames came from.
   'browser_frame_draft_runs',
-  // A browser flow's approval (db/schema/browser-skills.ts): over exactly its steps' Skill approvals.
-  'browser_flow_approvals',
   // 業務の関数 (ports/compute.ts): confirmed answers, kept with what they were confirmed for.
   'compute_confirmations',
   // google-drive.md "Picker and its token": the one-time pick tickets.
@@ -197,6 +195,8 @@ const LATER_TABLES = [
   // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts).
   'sheet_destinations',
   'sheet_copies',
+  // Whether such a place also takes the records only the business's viewers read (an admin's choice).
+  'sheet_viewer_choices',
   // 「OK を省く」 (services/ok-waivers.ts): the waivers given, the writes through them, who declined.
   'ok_waivers',
   'ok_waiver_uses',

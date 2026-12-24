@@ -308,7 +308,7 @@ const fileChanges = emitter<Array<{ type: string; path: string }>>()
 const fileRequests = emitter<{ path: string }>()
 // The consultation's AI changed the task (records:changed): its version and linked files grow.
 const recordsChanged = emitter<{ companyId: string }>()
-const openTasksClicks = emitter<{ companyId: string }>()
+const openTasksClicks = emitter<{ companyId: string; recordId?: string }>()
 // The consultation AI running one of the app's commands here (shared/app-commands.ts), and the answers.
 const appCommandRequests = emitter<{ requestId: string; companyId: string; commandId: string; args: unknown }>()
 const appCommandAnswers = new Map<string, unknown>()
@@ -1440,7 +1440,7 @@ Object.assign(window, {
   __acbLayout: {
     calls,
     /** The morning's 「今日のあなたの番」 Mac notification was clicked (main's `notifications:openTasks`). */
-    macNotificationClicked() { openTasksClicks.emit({ companyId: COMPANY }) },
+    macNotificationClicked(recordId?: string) { openTasksClicks.emit({ companyId: COMPANY, ...(recordId ? { recordId } : {}) }) },
     /** The AI (or a sync) writes a file: it lands on the fake disk and the watcher reports it. */
     addSkill(folder: string, name: string) {
       ;(SKILLS[folder] ??= []).push(skill(folder, name, `${name} の説明`))

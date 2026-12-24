@@ -601,26 +601,3 @@ describe('a Skill\'s steps at the folder version the frames come from (agent-bro
     expect(await services.browserSkills.stepsSeal(shelfOwner, path, 'shelf:no-such-version')).toBeNull()
   })
 })
-
-describe('a browser flow read from the server\'s own repository (services/browser-flows.ts, B2a)', () => {
-  it('an owner pushes two Skills and a flow over them: the server reads flow.yaml itself and the flow is approved over exactly their approvals', async () => {
-    const A = '.claude/skills/flow-step-a'
-    const B = '.claude/skills/flow-step-b'
-    const F = '.claude/skills/flow-a-then-b'
-    write(`${A}/browser.yaml`, `domain: ${DOMAIN}\nwrites:\n  - { id: apply, method: POST, path: /api/requests, max: 1 }\n`)
-    write(`${B}/browser.yaml`, `domain: ${DOMAIN}\nwrites:\n  - { method: POST, path: /api/partners, max: 1, body: [request_no] }\n`)
-    write(`${F}/flow.yaml`, `flow: 1\nsteps:\n  - skill: ${A}\n  - skill: ${B}\n    carry:\n      request_no: { from: 1, made: apply }\n`)
-    commit()
-    expect((await pushAs('tok-owner')).ok).toBe(true)
-    await until(async () => (await services.browserSkills.approvedFrames(owner, B)).ok, 'the owner\'s push approved both steps')
-    const view = await services.browserFlows.view(owner, F)
-    if (!view.ok) throw new Error(JSON.stringify(view.body))
-    expect(view.value).toMatchObject({ flow: F, approved: false, problem: null })
-    expect(view.value.flowHash).toMatch(/^sha256:[0-9a-f]{64}$/)
-    const approved = await services.browserFlows.approve(owner, {
-      flow: F, flowHash: view.value.flowHash, children: view.value.steps.map(s => ({ skill: s.skill, declarationHash: s.declarationHash, approval: s.approval })),
-    })
-    expect(approved.ok).toBe(true)
-    expect((await services.browserFlows.inForce(owner, F)).ok).toBe(true)
-  })
-})

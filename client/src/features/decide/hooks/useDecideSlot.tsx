@@ -2,7 +2,7 @@
 // AppShell reaches this feature only here; the feature uses today's parts (the inbox's list, the cards, the task list)
 // through what AppShell hands in, and none of them knows this one (architecture-boundaries.test.ts).
 import { useMemo, useState, type ReactNode } from 'react'
-import { withSetRows, decideOpenOf, decideRecordIds, decideTakesHanded, fallsBackToToday, meetingsAskedOn, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
+import { withSetRows, decideOpenOf, decideRecordIds, noticeOpenOf, type DecideOpen, decideTakesHanded, fallsBackToToday, meetingsAskedOn, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
 import type { DecideItemView } from '../../../../../shared/types/decide-list'
 import { runCommand } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
@@ -36,6 +36,10 @@ interface DecideSlotInput {
 const NO_MEETINGS: ReadonlySet<string> = new Set()
 
 export interface DecideSlot {
+  /** A clicked Mac notification's record: its card, as a row of 決めること about it would open it. */
+  openNoticed: (recordId: string) => void
+  /** Opens the first row of 決めること, when that tab shows one (the member opened 受け箱 with nothing in the middle). */
+  openFirst: () => void
   /** The meetings whose question is asked here now: nowhere else in 受け箱. */
   asksMeetings: ReadonlySet<string>
   /** The new screens are drawn now: the switch on, and a server that has 決めること for the member. */
@@ -99,28 +103,39 @@ export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, 
 
   // A row opens the card today's screens open for it: an approval or a 連絡 in the inbox's card tab, else the record's
   // card in the middle (records.md: the server decides every press there).
+  const show = (where: DecideOpen) => {
+    if ('card' in where) void runCommand('card.open', { kind: where.card, id: where.id }).catch(() => {})
+    else onOpenRecord(where.record)
+  }
   const open = (key: string) => {
     const item = itemOf(key)
     if (!item) return
     setShownKey(key)
-    const where = decideOpenOf(item)
-    if ('card' in where) void runCommand('card.open', { kind: where.card, id: where.id }).catch(() => {})
-    else onOpenRecord(where.record)
+    show(decideOpenOf(item))
   }
   const shownItem = shownKey ? itemOf(shownKey) : undefined
   // The row shown: the one opened last while its record is still the one in the middle (or its card was opened).
-  const currentKey = shownItem && ('card' in decideOpenOf(shownItem) ||shownItem.recordId === activeRecordId) ? shownItem.key : null
+  const shownAt = shownItem && decideOpenOf(shownItem)
+  const currentKey = shownItem && shownAt && ('card' in shownAt || shownAt.record === activeRecordId) ? shownItem.key : null
   const work = useWorkThrough({ listKey: DECIDE_WORK_KEY, shownId: currentKey, open })
 
   const menu = companyId && !tasksOff ? {
     on: switchOn,
     toggle: () => { writeNewInbox(store, companyId, !switchOn); setSwitchOn(!switchOn) },
   } : undefined
-  if (!on) return { on: false, menu, asksMeetings: NO_MEETINGS }
+  const openNoticed = (recordId: string) => {
+    const where = noticeOpenOf(read, recordId)
+    // Its row, when there is one, is marked as the one shown.
+    const row = items.find(i => JSON.stringify(decideOpenOf(i)) === JSON.stringify(where))
+    if (row) open(row.key)
+    else show(where)
+  }
+  if (!on) return { on: false, menu, asksMeetings: NO_MEETINGS, openNoticed, openFirst: () => {} }
   const count = state.status === 'ready' ? state.answer.total : 0
   // やること off and left out of the screen (決めること takes 頼まれごと): no row names it.
   const tasksHidden = tasksOff && decideTakesHanded(state)
   return {
+    openNoticed, openFirst: () => { if (tab === 'decide' && items.length > 0) open(items[0].key) },
     on, menu, count, takesHanded: tasksHidden, asksMeetings,
     taskList: { marks },
     shownHere,

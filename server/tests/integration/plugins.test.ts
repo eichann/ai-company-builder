@@ -89,7 +89,9 @@ function putBusinessPackage(dir: string, minVersion = '0.1.0') {
   const [id, version] = dir.split('@')
   const file = join(shelfDir, dir, 'plugin.yaml')
   writeFileSync(file, readFileSync(file, 'utf8').replace('id: sample-crm-sales', `id: ${id}`).replace('version: 0.1.0', `version: ${version}`)
-    .replace('connector: sample-crm >= 0.1.0', `connector: crm-hub >= ${minVersion}`))
+    .replace('connector: sample-crm >= 0.1.0', `connector: crm-hub >= ${minVersion}`)
+    // An AI's write of this one waits for its person; for a person it is automatic, so it is still acknowledged like `auto`.
+    .replace('  next_step: auto', '  next_step: ai_prior'))
 }
 
 const MAPPING = (people = 'pl-member', folder = '営業部') => `
@@ -245,10 +247,10 @@ describe('connector plugins: install, turn on, mapping', () => {
     const moved = await services.plugins.saveMapping(admin, 'crm-sales', { text: MAPPING().replace('from: hs_next_step', 'from: description') })
     expect(moved).toMatchObject({ ok: false, body: { code: 'AUTO_NEEDS_ACKNOWLEDGEMENT', fields: ['next_step'] } })
     expect(saved.value.mappingErrors).toEqual([])
-    // amount has no company policy: the declaration's default (prior); next_step auto.
+    // amount has no company policy: the declaration's default (prior); next_step automatic for a person only, and the view says so.
     expect(saved.value.policies).toEqual(expect.arrayContaining([
       { operation: 'update_deal', object: 'deal', field: 'amount', policy: 'prior' },
-      { operation: 'update_deal', object: 'deal', field: 'next_step', policy: 'auto' },
+      { operation: 'update_deal', object: 'deal', field: 'next_step', policy: 'auto', aiAsks: true },
     ]))
     const restored = await services.plugins.restoreMapping(admin, 'crm-sales', { version: 1 })
     expect(restored).toMatchObject({ ok: false, body: { code: 'MAPPING_INVALID' } })

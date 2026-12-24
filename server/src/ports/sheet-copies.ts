@@ -49,7 +49,20 @@ export interface SheetCopyRow {
   settledAt: string | null
 }
 
+/** An admin's choice (or ACB taking it back) of whether a destination also takes the records only the business's viewers read. */
+export interface SheetViewerChoice {
+  allowed: boolean
+  /** The admin, or `acb` (then with a reason). */
+  by: string
+  reason: string | null
+  at: string
+}
+
 export interface SheetCopyRepository {
+  /** The choice in force for a destination: the newest one; null = never made (off). */
+  viewerChoice(destinationId: string): SheetViewerChoice | null
+  /** Add a choice (never rewritten). */
+  addViewerChoice(destinationId: string, choice: SheetViewerChoice): void
   /** Any destination of the company still approved (a cheap check before following a change). */
   anyLive(): boolean
   /** Every destination of the company still approved. */
@@ -76,6 +89,11 @@ export interface SheetCopyRepository {
    * after the row was emptied). By record id after `after`, at most `limit` (a sweep pages through all of them).
    */
   recordsInTab(destinationId: string, after: string, limit: number, uncertainSince: string): string[]
+  /**
+   * The live records of `type` there already at `before`, by id after `after`, at most `limit`: whether the destination's
+   * tab has (or may have) their row — their newest copy that wrote one, or is on its way, did not empty it.
+   */
+  recordsToFill(destinationId: string, type: string, before: string, after: string, limit: number): Array<{ recordId: string; there: boolean }>
   /** The destination in force for a plugin's sheet, or null. */
   liveDestination(pluginId: string, sheet: string): SheetDestinationRow | null
   destination(id: string): SheetDestinationRow | null

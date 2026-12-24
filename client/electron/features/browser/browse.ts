@@ -167,7 +167,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // Left in `finally` whatever `enter` answers or throws (a gate attached late must not keep the window in `ai` mode).
       entered = true
       // On a company account screen (or moving there) the AI never starts: the person finishes the login first.
-      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
+      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = win.signingIn?.() ? 'need-login' : 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
 
       const history: BrowserBrowseHistoryEntry[] = []
       // The operator's own working memory between its fresh, tool-less steps (never the chat AI's).

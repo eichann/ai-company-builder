@@ -7,6 +7,7 @@ import { Button } from '../../../shared/ui/primitives'
 import { STATE_BOX } from '../../../shared/ui/stateStyles'
 import { createReplyDraft } from '../api'
 import { useReplyTarget } from '../hooks/useReplyTarget'
+import { keepUnsentReply, unsentReplyOf } from '../unsentReplies'
 import { MailDraftCard, type ReplyBoxHandle } from './MailDraftCard'
 import { PreparedMailCard } from './PreparedMailCard'
 
@@ -15,7 +16,8 @@ import { PreparedMailCard } from './PreparedMailCard'
  * card without the AI's draft had no way to reply). With a draft: the draft as the editable box (#1077). Without one —
  * the AI still preparing, failed or never asked — an empty box where the member writes; ［送る］ makes their own draft
  * (`POST /outbound { interactionId }`, the route the AI's drafts take) and that same press sends it through the mail
- * card, so every send guard is the draft's. The caller keys it by the 連絡's id, so text typed survives a draft arriving.
+ * card, so every send guard is the draft's. The caller keys it by the 連絡's id, so text typed survives a draft arriving;
+ * leaving the card keeps it too (`unsentReplies.ts`).
  */
 export function ContactReply({ companyId, interactionId, draftId, preparing, onDone, onAskAi }: {
   companyId: string
@@ -29,13 +31,16 @@ export function ContactReply({ companyId, interactionId, draftId, preparing, onD
   /** ［AI に相談する］: the consultation about this 連絡 opens, or a new one waits for the member's words (nothing sent). Absent: not offered. */
   onAskAi?: () => void
 }) {
-  const [typed, setTyped] = useState('')
+  const [typed, drawTyped] = useState(() => unsentReplyOf(companyId, interactionId)?.text ?? '')
   const [created, setCreated] = useState<OutboundMailView | null>(null)
   const [useDraft, setUseDraft] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Mail: the 宛先 ticked (null = the defaults, until the member changes them).
-  const [ticked, setTicked] = useState<string[] | null>(null)
+  const [ticked, drawTicked] = useState<string[] | null>(() => unsentReplyOf(companyId, interactionId)?.ticked ?? null)
+  const keep = (text: string, to: string[] | null) => keepUnsentReply(companyId, interactionId, text === '' ? null : { text, ticked: to })
+  const setTyped = (text: string) => { drawTyped(text); keep(text, ticked) }
+  const setTicked = (to: string[]) => { drawTicked(to); keep(typed, to) }
   const pressing = useRef(false)
   const card = useRef<ReplyBoxHandle | null>(null)
 
@@ -57,6 +62,8 @@ export function ContactReply({ companyId, interactionId, draftId, preparing, onD
       try {
         const r = await createReplyDraft(companyId, interactionId, reply)
         if (!r.success) { setError(r.error); return }
+        // The text is the draft's from here on.
+        keepUnsentReply(companyId, interactionId, null)
         // The same press sends it: the mail card drawn now, then asked to send exactly this draft (its id and hash).
         flushSync(() => setCreated(r.draft))
         await card.current?.send({ draftId: r.draft.id, hash: r.draft.hash, linksBefore: 0 })
