@@ -74,7 +74,6 @@
       "readable-row#readableRows",
       "readable-row#whoAndWhenOnlySummary",
       "record-access#BY_PLACE",
-      "record-access#CONCERNED_TYPES",
       "record-access#ConcernedCheck",
       "record-access#ConcernedReading",
       "record-access#KeepRow",
@@ -524,7 +523,7 @@
     ]
   },
   "entrance": {
-    "foundation": 40,
+    "foundation": 39,
     "company": 32,
     "permissions": 27,
     "records": 75,
