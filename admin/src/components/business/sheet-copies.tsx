@@ -31,6 +31,7 @@ export const NOT_EMPTIED_TEXT: Record<string, string> = {
   'shape-changed': '業務の表の形が変わりました',
   'approval-ended': 'この表に写すのが、途中で終わりました',
   'reads-again': 'その記録は、また全員が見られるようになりました',
+  'over-cap': '今日の Google の回数が上限になりました。明日また空にします',
   unknown: '空にしたかどうか、Google から答えが返りませんでした。少し待ってから表を開いて確かめてください',
   failed: '空にできませんでした。少し待ってから、もう一度押してください',
 }
@@ -73,7 +74,15 @@ const VIEWERS_LABEL = 'この表を開ける人には、この業務の「見ら
 const COMPANY_WIDE_TEXT = '会社の全員が開ける表なので、一部の人だけが見られる記録は写せません。'
 const UNSEEN_TEXT: Record<string, string> = {
   'keeper-gone': '写し先を決めた人が、いまは管理者ではないため、この表を開ける人を確かめられていません。写すのをやめて、表を決め直してください。',
+  'over-cap': '写し先を決めた人の、今日の Google の回数が上限になったため、この表を開ける人を確かめられていません。明日また確かめます。',
 }
+const FILL_STOPPED_TEXT: Record<string, string> = {
+  'keeper-gone': '写し先を決めた人が、いまは管理者ではないため止まっています。写すのをやめて、表を決め直してください。',
+  'over-cap': '写し先を決めた人の、今日の Google の回数が上限になったため止まっています。明日、続きから写します。',
+  'tab-gone': 'ACB のタブが表からなくなっているため止まっています。写すのをやめて、表を決め直してください。',
+  'tab-changed': 'ACB のタブの見出しが手で変えられているため止まっています。写すのをやめて、表を決め直してください。',
+}
+const fillStoppedText = (code: string) => FILL_STOPPED_TEXT[code] ?? '途中で止まっています。あとで、続きから写します。'
 const unseenText = (code: string) => UNSEEN_TEXT[code] ?? 'この表を開ける人を、いま確かめられていません。写した行はそのまま残し、あとでもう一度確かめます。'
 
 export function SheetCopiesSection({ pluginId, nameOf, members }: { pluginId: string; nameOf: (id: string) => string; members: readonly Member[] }) {
@@ -191,6 +200,11 @@ function ViewersPart({ pluginId, sheet, place, members, onView }: {
           : place.viewers?.reason === 'company-wide' ? '会社の全員が開ける表になったので、「見られる人」だけが見られる記録を写すのをやめました。'
             : '業務の「見られる人」だけが見られる記録は、写していません。'}
       </p>
+      {place.viewers?.fill && (
+        <p role="status" className="text-small">
+          前からある記録は、{place.viewers.fill.total}件中{place.viewers.fill.done}件を写しました。{place.viewers.fill.stopped ? fillStoppedText(place.viewers.fill.stopped) : '残りは順に写します。'}
+        </p>
+      )}
       {allowed && place.viewers?.unseen && <p className="text-small text-danger-text">{unseenText(place.viewers.unseen)}</p>}
       {now ? <Openers openers={now} members={members} /> : (
         <p className="text-small text-muted-foreground">{openers.error ? 'この表を開ける人を確かめられませんでした。' : 'この表を開ける人を確かめています。'}</p>
@@ -198,12 +212,12 @@ function ViewersPart({ pluginId, sheet, place, members, onView }: {
       {allowed ? (
         <div className="space-y-1">
           <Button size="sm" variant="outline" disabled={busy} onClick={() => choose(false)}>一部の人だけの記録は写さない</Button>
-          <p className="text-small text-muted-foreground">写した行は、順に空にします。全員が見られる記録は、これまでどおり写します。</p>
+          <p className="text-small text-muted-foreground">やめると、写した行は順に空にします。全員が見られる記録は、これまでどおり写します。会社の全員や外の人が開けるようになったときは、写すのをやめて行を空にします。気づくまで、最長で15分ほどかかります。</p>
         </div>
       ) : now && (mayAllow ? (
         <div className="space-y-1">
           <Button size="sm" variant="outline" disabled={busy} onClick={() => choose(true)}>一部の人だけの記録も写す</Button>
-          <p className="text-small text-muted-foreground">{VIEWERS_LABEL}ときに押してください。いまある記録は、次に直したときから写ります。</p>
+          <p className="text-small text-muted-foreground">{VIEWERS_LABEL}ときに押してください。いまある記録も、順に写します。</p>
         </div>
       ) : (
         <p className="text-small text-muted-foreground">

@@ -89,6 +89,16 @@ export function sqliteSheetCopyRepository(conn: Database.Database, companyId: st
         ORDER BY record_id LIMIT ?`)
         .all(companyId, destinationId, after, companyId, destinationId, after, uncertainSince, limit) as Array<{ record_id: string }>).map(r => r.record_id)
     },
+    recordsToFill(destinationId, type, before, after, limit) {
+      return (conn.prepare(`
+        SELECT r.id AS record_id, COALESCE((
+          SELECT c.reason IS NULL OR c.reason <> 'cleared' FROM sheet_copies c
+          WHERE c.company_id = r.company_id AND c.record_id = r.id AND c.destination_id = ? AND c.state IN ('applied', 'unchanged', 'checked', 'pending', 'sending', 'unknown')
+          ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1), 0) AS there
+        FROM records r WHERE r.company_id = ? AND r.type = ? AND r.removed_at IS NULL AND r.created_at <= ? AND r.id > ?
+        ORDER BY r.id LIMIT ?`).all(destinationId, companyId, type, before, after, limit) as Array<{ record_id: string; there: number }>)
+        .map(r => ({ recordId: r.record_id, there: r.there === 1 }))
+    },
     liveDestination(pluginId, sheet) {
       const r = conn.prepare(`SELECT ${D_COLUMNS} FROM sheet_destinations WHERE company_id = ? AND plugin_id = ? AND sheet = ? AND ended_at IS NULL`).get(companyId, pluginId, sheet) as DRow | undefined
       return r ? toDestination(r) : null

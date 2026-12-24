@@ -89,6 +89,11 @@ export interface SheetCopyRepository {
    * after the row was emptied). By record id after `after`, at most `limit` (a sweep pages through all of them).
    */
   recordsInTab(destinationId: string, after: string, limit: number, uncertainSince: string): string[]
+  /**
+   * The live records of `type` there already at `before`, by id after `after`, at most `limit`: whether the destination's
+   * tab has (or may have) their row — their newest copy that wrote one, or is on its way, did not empty it.
+   */
+  recordsToFill(destinationId: string, type: string, before: string, after: string, limit: number): Array<{ recordId: string; there: boolean }>
   /** The destination in force for a plugin's sheet, or null. */
   liveDestination(pluginId: string, sheet: string): SheetDestinationRow | null
   destination(id: string): SheetDestinationRow | null

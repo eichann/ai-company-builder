@@ -1345,7 +1345,7 @@ describe('a place that takes the records only the business\'s viewers read (owne
     expect((await copy())[0]).toMatchObject({ state: 'applied' })
     expect(rowOne()).toEqual(['rec-1', '架空商事の研修', 'B', 1200000])
     minutes(5)
-    calls = { audience: 0, read: 0, write: 0 }; io = []; callers = []
+    calls = { audience: 0, read: 0, write: 0 }; io = []; callers = []; written = []
     return d
   }
 
@@ -1424,7 +1424,7 @@ describe('a place that takes the records only the business\'s viewers read (owne
     await service.sweep(CO)
     expect(calls).toEqual({ audience: 1, read: 0, write: 0 })
     expect(await viewers()).toMatchObject({ allowed: true, unseen: 'unreadable' })
-    minutes(11); audienceAnswer = null; verdict = 'unknown'
+    minutes(10); audienceAnswer = null; verdict = 'unknown'
     await service.sweep(CO)
     expect(calls).toEqual({ audience: 2, read: 0, write: 0 })
     expect(await viewers()).toMatchObject({ unseen: 'audience-unknown' })
@@ -1433,6 +1433,28 @@ describe('a place that takes the records only the business\'s viewers read (owne
     expect(await viewers()).toMatchObject({ allowed: true, unseen: null })
     expect(repo().destination(d.id)?.endedAt).toBeNull()
     expect(rowOne()![1]).toBe('架空商事の研修')
+  })
+
+  it('hundreds of rows leave in one sweep: one read and one write per 200, only their own rows and ACB\'s columns; a row every member reads and a column a person added stay', async () => {
+    const d = await chosenAndCopied()
+    const ids = Array.from({ length: 450 }, (_, i) => `rec-x${String(i).padStart(3, '0')}`)
+    for (const recordId of [...ids, 'rec-open']) repo().insertCopy({ id: `c-${recordId}`, destinationId: d.id, recordId, recordVersion: 1, state: 'applied', reason: null, cause: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, rowNumber: null, written: '[]', createdAt: TS, settledAt: TS })
+    tab!.rows = [[...HEADER], ['rec-open', '全員が見る案件', 'A', 1], ...ids.map(id => [id, '架空の案件', 'B', 2]), ['手で足した行', 'メモ', '', '']]
+    depsNow.everyoneReads = (_co, id) => id === 'rec-open'
+    companyWide = true
+    // Its reader changes while the write waits: that one stays, the rest still goes in the same sweep.
+    let first = true
+    depsNow.onlyViewersNarrow = () => true
+    const reads = depsNow.everyoneReads
+    duringWrite = () => { if (first) { first = false; depsNow.everyoneReads = (co, id) => id === ids[0] || reads(co, id) } }
+    expect(await service.sweep(CO)).toBe(449)
+    expect(tab!.rows[1]).toEqual(['rec-open', '全員が見る案件', 'A', 1])
+    expect(tab!.rows[2]).toEqual([ids[0], '架空の案件', 'B', 2])
+    expect(tab!.rows.slice(3, -1).every((r, i) => r[0] === ids[i + 1] && r.slice(1).every(c => c === ''))).toBe(true)
+    expect(tab!.rows.at(-1)).toEqual(['手で足した行', 'メモ', '', ''])
+    expect(calls.read).toBe(3)
+    expect(calls.write).toBe(3)
+    expect(written.flat().every(r => r.cells.length === HEADER.length)).toBe(true)
   })
 
   it('one call per file and sweep, however many changes of readers come in between', async () => {
@@ -1469,6 +1491,131 @@ describe('a place that takes the records only the business\'s viewers read (owne
     companyWide = false
     expect((await service.approve(ADMIN, 'sales', 'forecast', link, [], true)).ok).toBe(true)
     expect(await viewers()).toMatchObject({ allowed: true, by: 'u-admin', reason: null })
+  })
+
+  describe('the records there already when it is chosen', () => {
+    const many = Array.from({ length: 450 }, (_, i) => `rec-y${String(i).padStart(3, '0')}`)
+    const plant = (ids: string[], at = TS) => { for (const id of ids) conn.prepare(`INSERT INTO records (company_id, id, type, title, created_at, updated_at) VALUES (?, ?, 'deal', '架空', ?, ?)`).run(CO, id, at, at) }
+    const settled = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)) }
+    const keys = () => tab!.rows.slice(1).map(r => r[0])
+
+    it('go in right after, 200 a call, each once, and the screen counts them; nothing goes in where nobody chose, nor one that came later', async () => {
+      approve()
+      everyone = false; onlyViewers = true
+      plant(many)
+      await service.sweep(CO)
+      expect(calls).toEqual({ audience: 0, read: 0, write: 0 })
+      minutes(1)
+      expect((await choose(true)).ok).toBe(true)
+      minutes(1)
+      plant(['rec-z-later'], new Date(clockMs).toISOString())
+      await settled()
+      await service.sweep(CO)
+      expect(keys()).toEqual(many)
+      expect(calls.write).toBe(3)
+      expect((await viewers())!.fill).toBeNull()
+      minutes(20)
+      await service.sweep(CO)
+      expect(calls).toMatchObject({ read: 3, write: 3 })
+      expect(conn.prepare('SELECT COUNT(*) AS n FROM sheet_copies').get()).toEqual({ n: 450 })
+    })
+
+    it('stopped, or the file opened wider, midway: the rest does not go in, and what went in leaves', async () => {
+      for (const how of ['stopped', 'wider'] as const) {
+        tab!.rows = []; companyWide = false
+        const d = approve()
+        everyone = false; onlyViewers = true
+        if (how === 'stopped') plant(many)
+        let writes = 0
+        duringWrite = () => { if (++writes === 2 && how === 'stopped') repo().addViewerChoice(d.id, { allowed: false, by: 'u-admin', reason: null, at: TS }) }
+        duringAudience = () => { if (how === 'wider' && writes === 1) companyWide = true }
+        await choose(true)
+        await settled()
+        duringWrite = null; duringAudience = null
+        expect(keys()).toEqual(many.slice(0, 200))
+        expect(await viewers()).toMatchObject({ allowed: false, fill: null })
+        await service.sweep(CO)
+        expect(keys()).toEqual(many.slice(0, 200))
+        expect(tab!.rows.slice(1).every(r => r.slice(1).every(c => c === ''))).toBe(true)
+        await service.end(ADMIN, 'sales', 'forecast')
+      }
+    })
+
+    it('stopped, or the approver no longer an admin, while a batch waits: not even what every member reads goes in by it', async () => {
+      const d = approve()
+      plant(many.slice(0, 3))
+      duringWrite = () => { keeper = false }
+      await choose(true)
+      await settled()
+      expect(keys()).toEqual([])
+      duringWrite = () => { repo().addViewerChoice(d.id, { allowed: false, by: 'u-admin', reason: null, at: TS }) }
+      keeper = true
+      minutes(15); await service.sweep(CO)
+      expect(keys()).toEqual([])
+      duringWrite = null
+      minutes(15); await service.sweep(CO)
+      expect(keys()).toEqual([])
+    })
+
+    it('one changed while the batch waits is left to its own copy; a row there already is not doubled; a person\'s row stays', async () => {
+      approve()
+      everyone = false; onlyViewers = true
+      plant(many.slice(0, 4))
+      tab!.rows = [[...HEADER], [many[1]!, '架空商事の研修', 'C', 1], ['手で足した行', 'メモ', '', ''], [many[3]!, '架空商事の研修', 'B', 1200000]]
+      let first = true
+      duringWrite = () => { if (first) { first = false; depsNow.recordNow = (_co, id) => (id === many[0] ? { ...record!, version: 9 } : { ...record! }) } }
+      await choose(true)
+      await settled()
+      expect(tab!.rows.slice(1)).toEqual([[many[1], '架空商事の研修', 'B', 1200000], ['手で足した行', 'メモ', '', ''], [many[3], '架空商事の研修', 'B', 1200000], [many[2], '架空商事の研修', 'B', 1200000]])
+      // The one already right is not written again.
+      expect(written.flat().some(r => value(r.cells[0]!) === many[3])).toBe(false)
+    })
+
+    it('the day\'s calls used up: said on the screen, not tried again at once, and it goes on from there', async () => {
+      approve()
+      everyone = false; onlyViewers = true
+      plant(many.slice(0, 2))
+      readAnswer = { ok: false, kind: 'not-sent', reason: 'over-cap' }
+      await choose(true)
+      await settled()
+      expect((await viewers())!.fill).toEqual({ total: 2, done: 0, stopped: 'over-cap' })
+      const tries = calls.read
+      await service.sweep(CO)
+      expect(calls.read).toBe(tries)
+      audienceAnswer = { ok: false, kind: 'not-sent' as never, reason: 'over-cap' }
+      minutes(15); await service.sweep(CO)
+      expect(await viewers()).toMatchObject({ allowed: true, unseen: 'over-cap' })
+      readAnswer = null; audienceAnswer = null
+      minutes(15); await service.sweep(CO)
+      expect(keys()).toEqual(many.slice(0, 2))
+      expect((await viewers())!.fill).toBeNull()
+    })
+
+    it('a lost answer is not sent again blindly: read back, then settled', async () => {
+      approve()
+      everyone = false; onlyViewers = true
+      plant(many.slice(0, 3))
+      writeAnswer = { ok: false, kind: 'server-error', reason: 'http-500' }
+      await choose(true)
+      await settled()
+      // It had not landed.
+      writeAnswer = { ok: true }
+      calls = { audience: 0, read: 0, write: 0 }
+      minutes(5); await service.sweep(CO)
+      expect(calls.write).toBe(0)
+      minutes(10); await service.sweep(CO)
+      expect(keys()).toEqual(many.slice(0, 3))
+      expect(calls).toMatchObject({ write: 1, read: 2 })
+    })
+  })
+
+  it('an approver no longer an admin right before a batch leaves: no row is emptied', async () => {
+    await chosenAndCopied()
+    everyone = false; onlyViewers = false
+    duringWrite = () => { keeper = false }
+    expect(await service.sweep(CO)).toBe(0)
+    expect(rowOne()![1]).toBe('架空商事の研修')
+    expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'keeper-gone' })
   })
 
   it('a choice is never rewritten, and belongs to its place\'s company', () => {
