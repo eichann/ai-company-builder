@@ -313,6 +313,20 @@ describe('a change never widens (I2, I6)', () => {
     expect(saved.version).not.toBe(d.version)
   })
 
+  it('a receipt may be added to a write with a body: the number the site answers, of the shape the member gave, goes with every run of the draft (two unlike subjects)', () => {
+    for (const s of [
+      { domain: DOMAIN, path: '/api/requests', field: 'title', receipt: { label: '受付番号', number: 'R-{n}' } },
+      { domain: OTHER_DOMAIN, path: '/reserve/rooms', field: 'day', receipt: { label: '予約番号', number: 'RM-{n}-{x}' } },
+    ]) {
+      const d = draftOf(alice, recording([send(1, 'POST', s.path, { fields: [{ name: s.field, value: '値1', from: null }] })], s.domain))
+      const receipt = `receipt: { label: ${s.receipt.label}, number: "${s.receipt.number}" }`
+      const declaration = base(d).replace(/(body: \[[^\]]+\])/, `$1, ${receipt}`)
+      expect(declaration).not.toBe(base(d))
+      const saved = value(drafts.save(alice, d.id, { expectedVersion: d.version, declaration, steps: '# 手順' }))
+      expect(value(drafts.forRun(alice, d.id, saved.version)).declaration.writes[0].receipt).toEqual(s.receipt)
+    }
+  })
+
   it('anything wider is refused and nothing changes: a write never recorded, a DELETE, a path from a placeholder, another domain, one target split past its budget', () => {
     const d = draftOf(alice)
     const wider: Array<[string, string, string]> = [
