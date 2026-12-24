@@ -377,7 +377,8 @@ export function bundleChoiceToldToAi(card: Pick<MinutesBundleChoiceCard, 'candid
 export function meetingLinkSentence(kindName: string, viewers: { kind: string; text: string; count: number } | null): string {
   const who = !viewers ? `この${kindName}を見られる人`
     : viewers.kind === 'people' ? `この${kindName}を見られる${viewers.count}人`
-      : viewers.text
+      // 「担当の営業が見られます」 is a whole sentence: its people only.
+      : viewers.kind === 'named' ? viewers.text.replace(/が見られます$/, '') : viewers.text
   return `${kindName}につなぐと、この会議の内容の一部（次のアクションなど）が${who}に見えます。`
 }
 

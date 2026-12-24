@@ -154,6 +154,7 @@ export function createViewersService(deps: ViewersDeps) {
         out.records[row.id] = viewersLabel({
           viewerId: member.userId, readers: readers.filter(r => r.reader.record(row)).map(r => r.userId), ownerOnly: false,
           companyMembers: members.length, privateFolder: null, department: null, fullAccess, nameOf, ...(named ? { named } : {}),
+          narrowed: row.members !== null || asksRule(row.type) || !row.audience?.subjects.some(s => s.type === 'everyone'),
         })
         continue
       }
