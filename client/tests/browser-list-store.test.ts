@@ -32,7 +32,7 @@ describe('a list kept on this PC', () => {
     assert.equal(store().save(ME, run), true)
     const back = store().load(ME) as ListRun
     assert.deepEqual([back.origin, itemOf(back, 4), back.edits.cells, back.states], [run.origin, itemOf(run, 4), run.edits.cells, run.states])
-    assert.deepEqual([back.stop, back.pressed, nextRow(back)], [{ kind: 'reopened' }, [], null])
+    assert.deepEqual([back.stop, back.pressed, nextRow(back)], [{ kind: 'could-not', why: 'アプリが閉じました' }, [], null])
   })
   it('a row on its way when the app closed is in doubt', () => {
     const run = midway()

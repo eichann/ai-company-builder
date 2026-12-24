@@ -5,6 +5,8 @@ import { STATE_BOX, type StateBoxTone } from '../../../shared/ui/stateStyles'
 import { useInterval } from '../../../shared/hooks/useInterval'
 import type { BrowserPlanCardData } from '../../../../shared/browser-plans'
 import { cancelBrowserPlan, confirmBrowserExecution, openBrowserSite, runBrowserPlan, type BrowserPlanOutbound, type BrowserPlanReads, type BrowserPlanWrites } from '../api'
+import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
+import { BROWSER_WORDS } from '../../../../shared/browser-operation'
 import { useBrowserPlan } from '../hooks/useBrowserPlan'
 import { PLAN_WORDS as W, notReadyText, planContent, planStatus, runResultText, type PlanTone } from '../model'
 
@@ -167,6 +169,7 @@ function CardBody({ card, companyId, pressed, said, ports, act, onDone }: {
       {status.cancelOnly && <div className="mt-3"><Button size="sm" disabled={busy} onClick={() => void cancel()}>{W.cancel}</Button></div>}
       {status.canConfirm && plan.execution && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
+          {card.siteHost && <OpenSiteWindow label={BROWSER_WORDS.see} open={() => openBrowserSite(companyId, card.siteHost as string)} />}
           <Button size="sm" disabled={busy} onClick={() => void confirm('done')}><CheckCircle size={13} aria-hidden />{W.done}</Button>
           <Button size="sm" disabled={busy} onClick={() => void confirm('not_done')}>{W.notDone}</Button>
         </div>

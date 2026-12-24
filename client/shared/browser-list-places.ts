@@ -8,7 +8,8 @@
  */
 import { browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserValueText } from '../../shared/core/browser-run-promise'
 import type { BrowserRequestPart } from '../../shared/core/browser-request'
-import { BROWSER_WORK_CARD_WORDS, type HeldWriteShape, type WorkFrame } from './browser-frame-writes'
+import { isSecretFieldName } from '../../shared/core/browser-recording'
+import { BROWSER_WORK_CARD_WORDS, withoutSecrets, type HeldWriteShape, type WorkFrame } from './browser-frame-writes'
 
 /** One place of a write: `label` the Skill's heading for it (null: it binds none), `name` what the card calls it. */
 export interface ListPlace { label: string | null; name: string; values: readonly string[] }
@@ -39,6 +40,10 @@ export function listSent(frame: Pick<WorkFrame, 'path' | 'query' | 'bind'>, shap
   }
   return sent
 }
+
+/** A place's value for a card: a password's, a token's or a session's is not shown, as on the card of a single write. */
+export const listShown = (key: string, place: ListPlace): string =>
+  ([key.replace(/^field:/, ''), place.name].some(isSecretFieldName) ? BROWSER_WORK_CARD_WORDS.pressSecret : place.values.map(withoutSecrets).join('、'))
 
 /** The part of the application's digest (shared/core/browser-request.ts `browserRequestPartText`). */
 export const listPart = (sent: ListSent): BrowserRequestPart => Object.fromEntries(Object.entries(sent).map(([k, p]) => [k, p.values.map(text)]))
@@ -87,6 +92,6 @@ export function listBeside(seen: readonly ListSeen[], expected: ListSent): ListB
   return Object.entries(expected).filter(([, p]) => p.label === null).map(([key, p]) => {
     const always = seen.every(s => listSame(own(s.sent, key)?.values ?? [], p.values))
     const label = always ? undefined : Object.keys(seen[0].row).find(l => seen.every(s => listSame(own(s.sent, key)?.values ?? [], [s.row[l]])))
-    return { name: p.name, from: label === undefined ? { value: p.values.join('、') } : { label } }
+    return { name: p.name, from: label === undefined ? { value: listShown(key, p) } : { label } }
   })
 }

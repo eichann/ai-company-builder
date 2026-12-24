@@ -18,10 +18,14 @@
  *       - { name: contract, label: 契約書, kind: file }
  *     submit: { label: 申請する, method: POST, path: /requests/submit }
  *     done: { title: 申請しました, number: R-{n} }
+ *   - path: /requests/detail         # a page that is only read (a number, a state): what is read there, never a send
+ *     title: 申請の詳細
+ *     shows:
+ *       - { name: state, label: 状態 }
  * ```
  *
  * What may never be in it (refused here, with plain words): a password field, a host that is not a twin's, a path that is
- * not a plain one, a field kind the sample cannot draw. Values are never in it either: they come from the sample company.
+ * not a plain one, a field kind the sample cannot draw, a page that both sends and only shows. Values are never in it either: they come from the sample company.
  */
 import { isSensitiveFieldName } from '../../../shared/core/browser-recording'
 import { isBrowserSkillPath } from '../../../shared/core/browser-skill'
@@ -33,13 +37,23 @@ export const SITE_FIELD_KINDS = ['text', 'number', 'date', 'select', 'textarea',
 export type SiteFieldKind = typeof SITE_FIELD_KINDS[number]
 
 export interface SiteField { name: string; label: string; kind: SiteFieldKind; options?: string[] }
-export interface SitePage {
+/** A page that sends: its fields, its button and what it says after. */
+export interface SiteSendPage {
+  kind: 'send'
   path: string
   title: string
   fields: SiteField[]
   submit: { label: string; method: 'POST' | 'PUT' | 'PATCH'; path: string }
   done: { title: string; number: string | null }
 }
+/** A page that is only read: the headings whose values are read there. It has nothing to send with. */
+export interface SiteReadPage {
+  kind: 'read'
+  path: string
+  title: string
+  shows: Array<{ name: string; label: string }>
+}
+export type SitePage = SiteSendPage | SiteReadPage
 export interface SiteShape {
   label: string
   host: string
@@ -87,6 +101,18 @@ export function readSiteShape(text: string): SiteRead {
     if (!isMap(p)) { problems.push(`${at} の書き方が決まりに合っていません。`); continue }
     if (!plainPath(p.path)) problems.push(`${at} の path が決まりに合っていません（{ } の無い、ふつうの場所にしてください）。`)
     if (!word(p.title)) problems.push(`${at} の title を書いてください。`)
+    if (p.shows !== undefined) {
+      const mixed = ['fields', 'submit', 'done'].filter(k => p[k] !== undefined)
+      if (mixed.length > 0) problems.push(`${at} は、読むだけのページ（shows）なので、${mixed.join('・')} は書けません（送るページは別の1枚にしてください）。`)
+      const shows = Array.isArray(p.shows) ? p.shows.filter(isMap) : []
+      const bad = !Array.isArray(p.shows) || shows.length !== p.shows.length || shows.length === 0 || shows.length > 12
+        || shows.some(x => Object.keys(x).some(k => k !== 'name' && k !== 'label') || typeof x.name !== 'string' || !NAME_RE.test(x.name) || !word(x.label, 40))
+        || new Set(shows.map(x => x.name)).size !== shows.length || new Set(shows.map(x => x.label)).size !== shows.length
+      if (bad) problems.push(`${at} の shows（そのページで読む物）は、{ name, label } を 1〜12 個、重ねずに書いてください（値は書きません）。`)
+      else if (shows.some(x => isSensitiveFieldName(x.name as string) || SECRET_LABEL_RE.test(x.label as string))) problems.push(`${at}：見本の画面に、パスワードや合言葉は出しません。`)
+      if (problems.length === 0) pages.push({ kind: 'read', path: p.path as string, title: p.title as string, shows: shows.map(x => ({ name: x.name as string, label: x.label as string })) })
+      continue
+    }
     const fields: SiteField[] = []
     for (const f of Array.isArray(p.fields) ? p.fields : []) {
       if (!isMap(f) || typeof f.name !== 'string' || !NAME_RE.test(f.name) || !word(f.label, 40)) { problems.push(`${at} の欄の書き方が決まりに合っていません。`); continue }
@@ -106,12 +132,13 @@ export function readSiteShape(text: string): SiteRead {
     if (!isMap(d) || !word(d.title) || (d.number !== undefined && !number)) problems.push(`${at} の done（送った後の画面）が決まりに合っていません（number は「R-{n}」の形）。`)
     if (problems.length === 0) {
       pages.push({
-        path: p.path as string, title: p.title as string, fields,
-        submit: { label: (s as Record<string, string>).label, method: method as SitePage['submit']['method'], path: (s as Record<string, string>).path },
+        kind: 'send', path: p.path as string, title: p.title as string, fields,
+        submit: { label: (s as Record<string, string>).label, method: method as SiteSendPage['submit']['method'], path: (s as Record<string, string>).path },
         done: { title: (d as Record<string, string>).title, number },
       })
     }
   }
+  if (new Set(pages.map(p => p.path)).size !== pages.length) problems.push('pages に同じ path のページが2つあります。')
   if (problems.length > 0) return { ok: false, problems }
   return { ok: true, site: { label: v.label as string, host, from: from as SiteShape['from'], expires, login: login as SiteShape['login'], pages } }
 }
@@ -121,6 +148,7 @@ export function siteWords(site: SiteShape): string[] {
   const words = new Set<string>([site.label])
   for (const p of site.pages) {
     words.add(p.title)
+    if (p.kind === 'read') { for (const x of p.shows) words.add(x.label); continue }
     for (const f of p.fields) { words.add(f.label); for (const o of f.options ?? []) words.add(o) }
     words.add(p.submit.label)
     words.add(p.done.title)

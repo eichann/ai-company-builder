@@ -11,7 +11,7 @@
  * - A row in doubt stands everything still until the member answers.
  */
 import { BROWSER_REQUEST_LIST } from '../../shared/core/browser-request'
-import { LIST_NOT_SENT_IN_ROW, LIST_WORDS, NO_LIST_EDITS, listEdited, listOdds, listSecondRow, listTableView, type ListEdits, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
+import { LIST_WORDS, NO_LIST_EDITS, listEdited, listOdds, listTableView, type ListEdits, type ListRowNow, type ListRowStates, type ListStop, type ListTable } from './browser-list'
 
 export interface ListRun {
   origin: string
@@ -27,15 +27,13 @@ export interface ListRun {
   /** Rows done one by one since the list (or the Skill's approval) began. */
   firstDone: number
   stop: ListStop | null
-  /** Rows in a row refused, and ended before being sent. */
-  inRow: { refused: number; notSent: number }
+  /** Rows in a row that did not get in. */
+  missed: number
 }
-
-const NONE = { refused: 0, notSent: 0 }
 
 /** `newId` answers a name never used before (the app's random ids). */
 export const startList = (table: ListTable, newId: () => string): ListRun => ({
-  origin: `list:${newId()}`, table, edits: NO_LIST_EDITS, states: {}, tries: {}, phase: 'first', pressed: [], firstDone: 0, stop: null, inRow: NONE,
+  origin: `list:${newId()}`, table, edits: NO_LIST_EDITS, states: {}, tries: {}, phase: 'first', pressed: [], firstDone: 0, stop: null, missed: 0,
 })
 
 /** The row's name to the server: another one each time it is put back. */
@@ -50,20 +48,21 @@ export function nextRow(run: ListRun): number | null {
   if (run.phase !== 'first') return null
   const table = listEdited(run.table, run.edits)
   const open = (row: number) => stateOf(run, row) === 'todo'
-  const seen = table.rows.findIndex((_, row) => stateOf(run, row) === 'done')
   const odds = listOdds(table)
-  const second = run.firstDone > 0 && seen >= 0 ? listSecondRow(table, seen, open) : null
-  const plain = table.rows.findIndex((_, i) => open(i) && !odds.has(i))
-  // No plain row left: an odd one, which its own card shows whole.
-  const row = second ?? (plain >= 0 ? plain : table.rows.findIndex((_, i) => open(i)))
-  return row < 0 ? null : row
+  const waiting = table.rows.map((_, row) => row).filter(open)
+  const plain = waiting.filter(row => !odds.has(row))
+  // The one least like a row already in: two rows alike leave open which column a value of the site comes from
+  // (`listExpected`). No plain row left: an odd one, which its own card shows whole.
+  const seen = table.rows.find((_, row) => stateOf(run, row) === 'done')
+  const unlike = (row: number) => (seen ? table.rows[row].filter((c, i) => c !== seen[i]).length : 0)
+  return (plain.length > 0 ? plain : waiting).reduce<number | null>((best, row) => (best === null || unlike(row) > unlike(best) ? row : best), null)
 }
 
 /** The press for every row that goes; only in front of the table. */
 export function pressRest(run: ListRun): ListRun {
   if (run.phase !== 'rest') return run
   const pressed = listTableView(run.table, run.edits, run.states).rows.filter(r => r.goes).map(r => r.row)
-  return pressed.length === 0 ? run : { ...run, pressed, phase: 'running', stop: null, inRow: NONE }
+  return pressed.length === 0 ? run : { ...run, pressed, phase: 'running', stop: null, missed: 0 }
 }
 
 const put = (run: ListRun, row: number, now: ListRowNow): ListRowStates => ({ ...run.states, [row]: now })
@@ -86,12 +85,10 @@ export function rowEnded(run: ListRun, row: number, now: ListRowNow & { state: '
   if (stateOf(run, row) !== 'sending') return run
   const next: ListRun = {
     ...run, states: put(run, row, now), firstDone: run.firstDone + (run.pressed.length === 0 && now.state === 'done' ? 1 : 0),
-    // One ended before being sent says nothing about what the site answers, so it does not break its refusals.
-    inRow: { refused: now.state === 'refused' ? run.inRow.refused + 1 : now.state === 'done' ? 0 : run.inRow.refused, notSent: now.state === 'not-sent' ? run.inRow.notSent + 1 : 0 },
+    missed: now.state === 'done' ? 0 : run.missed + 1,
   }
   if (now.state === 'unknown') return stopped(next, { kind: 'unknown', row })
-  if (next.inRow.refused >= BROWSER_REQUEST_LIST.refusedInRow) return stopped(next, { kind: 'refusals' })
-  if (next.inRow.notSent >= LIST_NOT_SENT_IN_ROW) return stopped(next, { kind: 'not-sent', ...(now.why ? { why: now.why } : {}) })
+  if (next.missed >= BROWSER_REQUEST_LIST.refusedInRow) return stopped(next, { kind: 'could-not', why: LIST_WORDS.missed(next.missed, now.why) })
   return onward(next)
 }
 
@@ -103,20 +100,20 @@ export function putBack(run: ListRun, row: number): ListRun {
   return { ...run, states }
 }
 
-/** Stands still: the person, a login, the time, a changed Skill. What is on its way keeps its own end. */
+/** Stands still: the person, a login, or a reason of its own. What is on its way keeps its own end. */
 export const stopped = (run: ListRun, stop: ListStop): ListRun => ({ ...run, phase: 'stopped', stop })
 
 /** The member looked at the site: the row in doubt was in, or was not (it stays out until pressed again). */
 export function answered(run: ListRun, row: number, was: boolean): ListRun {
   if (stateOf(run, row) !== 'unknown') return run
   const states = put(run, row, was ? { state: 'done', byPerson: true } : { state: 'not-sent' })
-  const next = { ...run, states, stop: null, firstDone: run.firstDone + (run.pressed.length === 0 && was ? 1 : 0), inRow: NONE }
+  const next = { ...run, states, stop: null, firstDone: run.firstDone + (run.pressed.length === 0 && was ? 1 : 0), missed: 0 }
   return onward({ ...next, phase: phaseOf(next) })
 }
 
-/** Goes on with the press still good: after the member's own stop, a login, or a look at the site. */
+/** Goes on with the press still good: after the member's own stop or a login. */
 export const goOn = (run: ListRun): ListRun =>
-  (run.phase === 'stopped' && ['person', 'login', 'differs'].includes(run.stop?.kind ?? '') ? onward({ ...run, phase: phaseOf(run), stop: null }) : run)
+  (run.phase === 'stopped' && (run.stop?.kind === 'person' || run.stop?.kind === 'login') ? onward({ ...run, phase: phaseOf(run), stop: null }) : run)
 
 /** Back to the table before a new press: rows not in get a new name; one the site refused waits for another value or the member's word. */
 export function again(run: ListRun): ListRun {
@@ -131,8 +128,8 @@ export function again(run: ListRun): ListRun {
     if (now.state === 'refused') { states[row] = { state: 'todo', why: LIST_WORDS.refusedBefore }; go[row] = false } else { delete states[row] }
   }
   // Another approval of the Skill: its first rows are looked at anew.
-  const firstDone = run.stop?.kind === 'changed' ? 0 : run.firstDone
-  return onward({ ...run, states, tries, edits: { ...run.edits, go }, pressed: [], stop: null, inRow: NONE, firstDone, phase: phaseOf({ ...run, pressed: [], firstDone }) })
+  const firstDone = run.stop?.kind === 'could-not' && run.stop.firsts ? 0 : run.firstDone
+  return onward({ ...run, states, tries, edits: { ...run.edits, go }, pressed: [], stop: null, missed: 0, firstDone, phase: phaseOf({ ...run, pressed: [], firstDone }) })
 }
 
 /** The app was closed and opened again: what was on its way is in doubt, and the rest waits for a new press. */
@@ -140,5 +137,5 @@ export function reopened(run: ListRun): ListRun {
   if (run.phase === 'finished' || run.phase === 'rest') return run
   run = { ...run, pressed: [] }
   const row = run.table.rows.findIndex((_, i) => ['sending', 'unknown'].includes(stateOf(run, i)))
-  return row >= 0 ? stopped({ ...run, states: put(run, row, { state: 'unknown' }) }, { kind: 'unknown', row }) : stopped(run, { kind: 'reopened' })
+  return row >= 0 ? stopped({ ...run, states: put(run, row, { state: 'unknown' }) }, { kind: 'unknown', row }) : stopped(run, { kind: 'could-not', why: LIST_WORDS.reopened })
 }

@@ -1,0 +1,24 @@
+# A fictional training sign-up site (no real service), unlike the request site: no sign-in entrance, seats read first, two
+# pages in a row, a send the person does not press.
+label: 研修の申し込みサイト
+host: training.acb-twin.test
+from: hearing
+pages:
+  - path: /courses/seats
+    title: 講座の空き
+    shows:
+      - { name: seats, label: 残りの席 }
+  - path: /entries/new
+    title: 受講する人を入れる
+    fields:
+      - { name: course, label: 講座, kind: text }
+      - { name: day, label: 受講する日, kind: date }
+    submit: { label: 次へ進む, method: POST, path: /entries }
+    done: { title: 受け付けました }
+  - path: /entries/survey
+    title: 事前のアンケート
+    fields:
+      - { name: wish, label: 学びたいこと, kind: textarea }
+      - { name: level, label: 経験, kind: select, options: [はじめて, 1年以上] }
+    submit: { label: 送信, method: PUT, path: /entries/survey }
+    done: { title: ありがとうございました, number: "T-{n}" }

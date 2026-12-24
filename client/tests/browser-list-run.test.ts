@@ -30,6 +30,10 @@ describe('a list from its first rows to its end', () => {
     r = send(r, ...Array.from({ length: 18 }, () => 'done' as const))
     assert.deepEqual([r.phase, nextRow(r)], ['finished', null])
   })
+  it('the second row is the one least like the first, never an odd one', () => {
+    const rows = [['机', '会議室', '1'], ['椅子', '会議室', '1'], ['棚', '', '9'], ['台', '事務室', '2']]
+    assert.equal(nextRow(send(startList({ columns: ['品名', '置き場所', '数'], rows }, () => 'x'), 'done')), 3)
+  })
   it('a first row not in is not one of the two', () => {
     assert.equal(send(start(), 'done', 'refused').phase, 'first')
   })
@@ -46,16 +50,13 @@ describe('a list from its first rows to its end', () => {
 })
 
 describe('standing still', () => {
-  it('two rows in a row that ended before being sent stop the rest with the reason; one in between that was sent does not', () => {
-    assert.equal(send(pressed(), 'not-sent', 'done', 'not-sent').phase, 'running')
-    let r = send(pressed(), 'not-sent')
-    r = rowEnded(sending(r, nextRow(r) as number), nextRow(r) as number, { state: 'not-sent', why: '画面が変わりました' })
-    assert.deepEqual(r.stop, { kind: 'not-sent', why: '画面が変わりました' })
-    assert.equal(nextRow(r), null)
-  })
-  it('two refusals in a row stop the rest, as on the server: one not sent in between does not hide them', () => {
-    assert.equal(send(pressed(), 'refused', 'done', 'refused').phase, 'running')
-    assert.deepEqual(send(pressed(), 'refused', 'not-sent', 'refused').stop, { kind: 'refusals' })
+  it('two rows in a row that did not get in, whichever way, stop the rest with the reason; one in between that did does not', () => {
+    for (const [a, b] of [['not-sent', 'not-sent'], ['refused', 'refused'], ['refused', 'not-sent']] as const) {
+      assert.equal(send(pressed(), a, 'done', b).phase, 'running')
+      let r = send(pressed(), a)
+      r = rowEnded(sending(r, nextRow(r) as number), nextRow(r) as number, { state: b, why: '画面が変わりました' })
+      assert.deepEqual([r.stop, nextRow(r)], [{ kind: 'could-not', why: '2 件続けて入りませんでした（画面が変わりました）' }, null])
+    }
   })
   it('a row in doubt: nothing goes until the answer; in or not, the next row follows and it is not sent again', () => {
     const r = send(pressed(), 'unknown')
@@ -70,12 +71,12 @@ describe('standing still', () => {
   })
   it('stopped by the member or by a login, it goes on with the same press; stopped by the time, only with another', () => {
     for (const stop of [{ kind: 'person' }, { kind: 'login', row: 2 }] as const) assert.equal(nextRow(goOn(stopped(pressed(), stop))), 2)
-    const late = stopped(pressed(), { kind: 'late' })
+    const late = stopped(pressed(), { kind: 'could-not', why: '時間' })
     assert.equal(nextRow(goOn(late)), null)
     assert.deepEqual([again(late).phase, nextRow(again(late)), nextRow(pressRest(again(late)))], ['rest', null, 2])
   })
   it('another approval of the Skill: two rows are looked at anew', () => {
-    const r = again(stopped(pressed(), { kind: 'changed' }))
+    const r = again(stopped(pressed(), { kind: 'could-not', why: '承認', firsts: true }))
     assert.deepEqual([r.phase, nextRow(r) !== null, send(r, 'done').phase, send(r, 'done', 'done').phase], ['first', true, 'first', 'rest'])
   })
 })
@@ -106,6 +107,6 @@ describe('the app closed on the way', () => {
     const on = answered(r, 4, true)
     assert.deepEqual([on.phase, nextRow(on)], ['rest', null])
     const none = reopened(send(pressed(), 'done'))
-    assert.deepEqual([none.stop, nextRow(goOn(none)), again(none).phase], [{ kind: 'reopened' }, null, 'rest'])
+    assert.deepEqual([none.stop, nextRow(goOn(none)), again(none).phase], [{ kind: 'could-not', why: 'アプリが閉じました' }, null, 'rest'])
   })
 })

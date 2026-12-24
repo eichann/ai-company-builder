@@ -44,6 +44,11 @@ export interface RunSubject {
    * occurrence holds, never a new one. Any other claim of an occurrence the cloud continues is refused (`claiming`).
    */
   readonly continuing?: boolean
+  /**
+   * Only on 「直す」 of what the member's own earlier run of this step prepared: the record has gone on from the step's state, so
+   * whose turn it is by its state is not asked; that the member reads it, it is theirs and the step is there still are.
+   */
+  readonly correcting?: true
 }
 
 /** The member a run is claimed for (services/access.ts `Member`). */
@@ -78,6 +83,8 @@ export interface RunSubjectRun {
   subject: RunSubject
   step: string
   createdAt: string
+  /** It corrected an earlier run's set (「直す」): it answers nothing that asked for the step meanwhile. */
+  corrects?: true
   /** Where a finished run went (`afterFailed` only: `retry_later`, `waiting_person`, `waiting_reconcile`…). */
   state?: string
 }

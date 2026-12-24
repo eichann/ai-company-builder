@@ -32,6 +32,8 @@ export interface BrowserSkillRequestView {
   id: string
   /** The sender's draft it was made from (the sender's app finds its card's request by it). */
   draftId: string
+  /** The draft's version it was made from (absent: a server before 2026-12-25). */
+  version?: string
   /** The Skill's name: it becomes `.claude/skills/<name>`. */
   name: string
   /** The site it writes to. */

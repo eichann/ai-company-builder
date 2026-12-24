@@ -87,6 +87,11 @@ export const BROWSER_LIST_TOOL_WORDS = Object.freeze({
   noSkill: 'まとめて入れるには、会社の Skill が要ります。skill にその名前を入れて、もう一度呼んでください。サイトには何も書いていません。',
   alone: 'list と一緒に使えるのは site・task・skill・said だけです（values・items・files・picked・decision・trial・draft は入れない）。サイトには何も書いていません。',
   // To the member, on the card (why a list stands still).
+  siteRefuses: 'サイトに続けて断られました',
+  late: '任せてから時間がたちました',
+  skillChanged: '作業の手順か承認が変わったので、最初の 2 件から確かめ直します',
+  notKept: 'どこまで入れたかを、この PC に残せませんでした',
+  differs: (row: number) => `${row + 1}行目が、送った値と違って入っているかもしれません。サイトで見てください`,
   personSends: 'この手順は、1件ずつ中身を確かめて送る決まりです。',
   notAhead: 'この手順は、管理者の「前もって承認」がまだです。',
   manyWrites: 'この手順は、1件で何回もサイトに書くので、まとめて任せる形にまだ合いません。',

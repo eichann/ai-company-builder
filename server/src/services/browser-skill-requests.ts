@@ -137,7 +137,7 @@ export function createBrowserSkillRequestService(deps: BrowserSkillRequestDeps) 
     const parsed = open ? parseBrowserSkillDeclaration(r.declaration) : null
     const d = parsed?.ok ? parsed.declaration : null
     return {
-      id: r.id, draftId: r.draftId, name: r.name, domain: r.domain, skillPath: browserSkillPathOf(null, r.name), state: r.state,
+      id: r.id, draftId: r.draftId, version: r.version, name: r.name, domain: r.domain, skillPath: browserSkillPathOf(null, r.name), state: r.state,
       requestedBy: person(r.userId), requestedAt: r.requestedAt,
       // What it asks to write, as 「Skill の承認」 shows a declaration — only while it waits for a decision.
       writes: d ? d.writes.map(browserSkillWriteLine) : [], neverRead: d ? [...d.neverRead] : [], afterRead: d ? [...d.afterRead] : [],

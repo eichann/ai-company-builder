@@ -86,7 +86,7 @@ export async function listScenario(win: BrowserShellWindow, sites: Sites, dir: s
         const field = el(next.label)
         if (!field) return say({ do: 'stop', why: 'blocked', unread: [] })
         filled.add(next.label)
-        return say(field.role === 'combobox' ? { do: 'select', ref: field.ref, option: next.value } : { do: 'type', ref: field.ref, text: next.value })
+        return say(field.role === 'select' ? { do: 'select', ref: field.ref, option: next.value } : { do: 'type', ref: field.ref, text: next.value })
       }
       sent = true
       return say({ do: 'click', ref: el(subject.submit)?.ref })

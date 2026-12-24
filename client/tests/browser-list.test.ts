@@ -2,7 +2,7 @@
 // fictional subjects with no word of either in the rules.
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { LIST_WORDS, NO_LIST_EDITS, listOdds, listSecondRow, listStopWords, listTableProblem, listTableView, type ListTable } from '../shared/browser-list'
+import { LIST_WORDS, NO_LIST_EDITS, listOdds, listStopWords, listTableProblem, listTableView, type ListTable } from '../shared/browser-list'
 
 const yen = (n: number) => `${n.toLocaleString('ja-JP')}円`
 const equipment = (): string[][] => Array.from({ length: 50 }, (_, i) => [`机 ${i + 1}`, i % 7 === 0 ? '会議室' : '事務室', yen(20_000 + ((i * 3_700) % 19_000))])
@@ -17,22 +17,9 @@ describe('rows unlike the others', () => {
     assert.deepEqual(why(EQUIPMENT), {})
     assert.deepEqual(why(TRAINING), {})
   })
-  it('an empty cell, an amount far from the others, the same name twice, a word used once', () => {
-    const odd = why(put(EQUIPMENT, [16, 2, '900,000円'], [30, 1, ''], [41, 0, '机 9'], [45, 1, '倉庫'], [46, 2, '300円']))
-    assert.deepEqual(Object.keys(odd), ['16', '30', '41', '45', '46'])
-    assert.match(odd[16][0], /^金額が、ふつうの行（.*円 ほど）の約 \d+ 倍です$/)
-    assert.deepEqual(odd[30], ['置き場所が空です'])
-    assert.deepEqual(odd[41], ['9行目と、品名が同じです（机 9）'])
-    assert.deepEqual(odd[45], ['置き場所が「倉庫」なのは、この行だけです'])
-    assert.match(odd[46][0], /分の1です$/)
-    const other = why(put(TRAINING, [3, 2, '30'], [5, 0, '1002'], [7, 1, '']))
-    assert.deepEqual(other[5], ['2行目と、社員番号が同じです（1002）'])
-    assert.match(other[3][0], /^人数が/)
-    assert.deepEqual(other[7], ['時間帯が空です'])
-  })
-  it('the same name in another width or spacing is the same name; two amounts a hundred times too large are both seen', () => {
-    assert.deepEqual(why(put(EQUIPMENT, [41, 0, '机　９']))[41], ['9行目と、品名が同じです（机 9）'])
-    assert.deepEqual(Object.keys(why(put(EQUIPMENT, [4, 2, '2,000,000円'], [9, 2, '2,100,000円']))), ['4', '9'])
+  it('an empty cell and the same name twice, also in another width or spacing; how large an amount is, or how rare a word, is the member\'s to see', () => {
+    assert.deepEqual(why(put(EQUIPMENT, [16, 2, '900,000円'], [30, 1, ''], [41, 0, '机　９'], [45, 1, '倉庫'])), { 30: ['置き場所が空です'], 41: ['9行目と、品名が同じです（机 9）'] })
+    assert.deepEqual(why(put(TRAINING, [3, 2, '30'], [5, 0, '1002'], [7, 1, ''])), { 5: ['2行目と、社員番号が同じです（1002）'], 7: ['時間帯が空です'] })
   })
   it('a cell still holding a formula is odd; a phone number with a + is not', () => {
     assert.deepEqual(why(put(EQUIPMENT, [4, 0, '=A1&"机"'], [5, 0, '+81 3 0000 0000'])), { 4: ['品名が、計算した値でなく式のままです（=A1&"机"）'] })
@@ -44,15 +31,10 @@ describe('rows unlike the others', () => {
     assert.match(listTableProblem(named('品名', ' ')) ?? '', /2列目の見出しが空/)
     assert.match(listTableProblem({ columns: ['品名'], rows: [] }) ?? '', /行がありません/)
   })
-  it('the second row to look at differs from the first in its choices, and is not an odd one', () => {
-    assert.equal(listSecondRow(EQUIPMENT, 0), 1)
-    assert.equal(listSecondRow(EQUIPMENT, 1), 0)
-    assert.equal(listSecondRow(put(EQUIPMENT, [0, 2, '900,000円']), 1), 7)
-  })
 })
 
 describe('what goes', () => {
-  const odd = put(EQUIPMENT, [16, 2, '900,000円'], [30, 1, ''])
+  const odd = put(EQUIPMENT, [16, 0, '机 9'], [30, 1, ''])
   it('an odd row stays out until it is chosen, and the total is of the rows that go', () => {
     const v = listTableView(odd, NO_LIST_EDITS, { 0: { state: 'done' }, 7: { state: 'done' } })
     assert.deepEqual([v.going, v.left], [46, 2])
@@ -60,12 +42,12 @@ describe('what goes', () => {
     assert.deepEqual([chosen.rows[16].goes, chosen.rows[3].goes, chosen.going], [true, false, 46])
     const sum = (x: typeof v) => Number(x.sums[0].text.replace(/\D/g, ''))
     const amountOf = (row: number) => Number(odd.rows[row][2].replace(/\D/g, ''))
-    assert.equal(sum(chosen) - sum(v), 900_000 - amountOf(3))
+    assert.equal(sum(chosen) - sum(v), amountOf(16) - amountOf(3))
     assert.equal(v.sums.length, 1)
     assert.match(v.sums[0].text, /円$/)
   })
   it('an empty cell put right in place goes by itself; an ordinary one made odd stays out', () => {
-    const v = listTableView(odd, { cells: { 30: { 1: '事務室' }, 5: { 2: '9,000,000円' } }, go: {} }, {})
+    const v = listTableView(odd, { cells: { 30: { 1: '事務室' }, 5: { 0: '机 1' } }, go: {} }, {})
     assert.equal(v.rows[30].goes, true)
     assert.deepEqual(v.rows[30].cells.map(c => c.edited), [false, true, false])
     assert.equal(v.rows[5].goes, false)

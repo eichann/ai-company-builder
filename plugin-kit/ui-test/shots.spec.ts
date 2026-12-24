@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Page } from '@playwright/test'
 import { buildDemo } from '../src/demo/export'
+import { guideNow } from '../src/demo/guide-now'
 import { loadPlugin } from '../src/load'
 import { expect, pluginUnderTest, test } from './fixtures'
 
@@ -100,6 +101,8 @@ test('画面の写真を残す', async ({ kit, page }) => {
       for (let i = 1; i <= steps; i++) {
         await expect(page.locator('#step-count')).toHaveText(`${i} / ${steps}`, { timeout: 30_000 })
         await said(/./)
+        // A step that plays a site sample is pictured once its window is done, or waits for the person's press.
+        await expect.poll(async () => (await guideNow(page)).state, { timeout: 30_000 }).toBe('ok')
         const row: Row = { title: `台本 ${i} / ${steps}「${await page.locator('#step-title').textContent()}」`, note: await page.locator('#step-say').textContent() ?? '', shots: [] }
         rows.push(row)
         // The step's button on the plugin's screen (a question to the consult or the core's sheet is pressed by ［次へ］).
@@ -115,6 +118,13 @@ test('画面の写真を残す', async ({ kit, page }) => {
           }).toPass({ timeout: 30_000 })
           await said(/台本どおりです|見えません/)
           await snap(row, `demo-${i}-after`, `［${press}］を押したあと`)
+        }
+        const sitePress = page.locator('#site-press')
+        if (await sitePress.count()) {
+          const button = await sitePress.textContent()
+          await sitePress.click()
+          await expect(page.locator('html')).toHaveAttribute('data-acb-demo-site', 'done', { timeout: 30_000 })
+          await snap(row, `demo-${i}-after`, `［${button}］を押したあと`)
         }
         await page.locator('#next').click()
       }

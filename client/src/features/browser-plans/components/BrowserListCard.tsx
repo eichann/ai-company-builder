@@ -176,7 +176,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
                 return (
                   <li key={row.row} data-odd-row={row.row} className="flex flex-wrap items-center justify-between gap-2 py-2">
                     <div className="min-w-0 flex-1 text-text">
-                      <p className="break-words font-strong">{nameOf(row.row)}{row.odds.filter(o => o.kind === 'large' || o.kind === 'small').map(o => <span key={o.column} className="ml-2 font-normal">{row.cells[o.column].text}</span>)}</p>
+                      <p className="break-words font-strong">{nameOf(row.row)}</p>
                       {row.why && <p className="break-words text-small text-text-muted">{row.why}</p>}
                       {row.odds.map((o, i) => <p key={i} className="break-words text-small text-text-muted">{o.why}</p>)}
                     </div>
@@ -215,9 +215,8 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
               <Button size="sm" disabled={busy} onClick={() => onAnswer(stop.row, true)}>{W.was}</Button>
               <Button size="sm" disabled={busy} onClick={() => onAnswer(stop.row, false)}>{W.wasNot}</Button>
             </>}
-            {stop.kind === 'differs' && <Button size="sm" onClick={onOpenSite}>{W.openSite}</Button>}
             {stop.kind === 'login' && <Button size="sm" variant="primary" disabled={busy} onClick={onOpenSite}>{W.login}</Button>}
-            {stop.kind !== 'unknown' && stop.kind !== 'each' && <Button size="sm" variant={stop.kind === 'login' ? undefined : 'primary'} disabled={busy} onClick={onGoOn}>{['person', 'login', 'differs'].includes(stop.kind) ? W.goOn : W.again}</Button>}
+            {stop.kind !== 'unknown' && stop.kind !== 'each' && <Button size="sm" variant={stop.kind === 'login' ? undefined : 'primary'} disabled={busy} onClick={onGoOn}>{stop.kind === 'could-not' ? W.again : W.goOn}</Button>}
           </div>
         </Callout>
       )}
