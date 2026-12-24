@@ -619,6 +619,42 @@ test.describe('a site card that waits for the press, in a long conversation', ()
   })
 })
 
+for (const stop of [
+  { name: 'a stopped card asking to decide', id: `bo_${'d'.repeat(32)}`, next: { kind: 'decide', question: 'いつもの部署で申請してよいですか？' }, button: 'そのまま進める' },
+  { name: 'a stopped card asking to sign in', id: `bo_${'e'.repeat(32)}`, next: { kind: 'login', resume: true }, button: '開いてログインする' },
+]) {
+  test(`${stop.name}: its buttons come into view when the consultation is opened again, under 「あなたの番」; once off the list, neither`, async ({ page }) => {
+    await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
+    await page.evaluate(next => {
+      (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI.getBrowserInspection = async () => ({ ok: true, view: {
+        card: { title: 'ブラウザ操作：AI が書く作業', state: 'not_read', headline: '止まりました。', sections: [], checks: [], notes: [] }, readAt: '2026-12-24T01:00:00.000Z', siteLabel: 'shop.example.test', next,
+      } })
+    }, stop.next)
+    await send(page, '社内報の印刷を申請して')
+    await turnStarted(page)
+    await (await page.evaluateHandle(() => window.__acbChat)).evaluate((c, id) => c.send({ type: 'data-browser-inspection', id: `browser-inspection-${id}`, data: { id, companyId: 'co-1', planId: id, conversationId: null, at: '2026-12-24T01:00:00.000Z' } }), stop.id)
+    // What the AI says after it pushes the card far above the end of the list.
+    await chat(page, c => { c.send({ type: 'text-start', id: 'after' }); c.text('after', '止まった理由の説明です。\n\n'.repeat(60)); c.send({ type: 'text-end', id: 'after' }) })
+    const button = page.getByRole('button', { name: stop.button }).locator('visible=true')
+    const sidebar = page.getByRole('complementary', { name: 'AIへの相談' })
+    const row = (group: string) => sidebar.getByRole('region', { name: group }).getByRole('button', { name: /^社内報の印刷を申請して/ })
+    const waits = (ids: string[]) => page.evaluate(ids => (window as unknown as { __acbWaiting(ids: string[], until: string): void }).__acbWaiting(ids, '2026-12-24T01:30:00.000Z'), ids)
+    const away = () => sidebar.getByRole('button', { name: 'AIに相談する', exact: true }).click()
+    await expect(button).not.toBeInViewport()
+    await away()
+    await waits([stop.id])
+    await row('あなたの番').click()
+    await expect(button).toBeInViewport()
+    // Answered or its time passed: an old question is not gone to again.
+    await away()
+    await waits([])
+    await expect(sidebar.getByRole('region', { name: 'あなたの番' })).toHaveCount(0)
+    await row('AIが作業中').click()
+    await expect(page.getByText('止まった理由の説明です。').last()).toBeInViewport()
+    await expect(button).not.toBeInViewport()
+  })
+}
+
 test('a choice question waits above the input of its own conversation, survives a tab switch, and is answered in place', async ({ page }) => {
   await openPreview(page, 'chat-header', { list: 'open', turn: 'manual' })
   await send(page, '提案書を作って')
