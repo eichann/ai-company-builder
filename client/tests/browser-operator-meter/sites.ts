@@ -59,6 +59,11 @@ const CONFIRM = shell(
     `if(!confirm('この内容で申請します。よろしいですか？'))return;`,
   ),
 )
+const REQUEST = shell(
+  '押印を申請する',
+  `${FIELDS}<div><button id="send" type="button">申請する</button></div>`,
+  jsonSend('/request/submit', ['title', 'kind', 'amount', 'due', 'reason']),
+)
 export const CLIENTS = Array.from({ length: 60 }, (_, i) => `見本${'東西南北中'[i % 5]}商事 ${String(i + 1).padStart(2, '0')}`)
 const OPTIONS = shell(
   '取引先の見積もりを登録する',
@@ -157,6 +162,7 @@ export async function startSites(dir: string, port: number): Promise<MeterSites>
         s.reads.push(u.pathname + u.search)
         if (u.pathname === '/apply') return html(APPLY)
         if (u.pathname === '/confirm') return html(CONFIRM)
+        if (u.pathname === '/request') return html(REQUEST)
         if (u.pathname === '/options') return html(OPTIONS)
         const st = /^\/steps\/([123])$/.exec(u.pathname)
         if (st) return html(s.expire && st[1] !== '1' ? LOGIN : STEP(Number(st[1]) as 1 | 2 | 3, u.searchParams))

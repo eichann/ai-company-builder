@@ -90,7 +90,7 @@ const member = { companyId: 'c1', userId: 'u1', role: 'member' } as Member
 const decidedByMe = { at: 'x', by: 'u1', onBehalfOf: null, note: null, resultOperationId: 'op' }
 const approval = (id: string, over: Partial<ApprovalView> = {}): ApprovalView =>
   ({ id, state: 'pending', hash: `sha256:${id}`, viewerMayApprove: true, outcome: null, pluginId: 'p', operation: 'update_deal', ...over }) as ApprovalView
-const draft = (id: string, over: Partial<OutboundMailView> = {}): OutboundMailView => ({ id, state: 'draft', hash: `sha256:${id}`, ...over }) as OutboundMailView
+const draft = (id: string, over: Partial<OutboundMailView> = {}): OutboundMailView => ({ id, state: 'draft', hash: `sha256:${id}`, subject: 'お礼', body: '本文', ...over }) as OutboundMailView
 const op = (o: Partial<AiRunOperationRow> & Pick<AiRunOperationRow, 'key' | 'kind'>): AiRunOperationRow => ({
   runId: 'run-1', fingerprint: 'f', state: 'done', generation: 1, refKind: null, refId: null, status: 200, reconciledBy: null,
   createdAt: '2026-12-23T00:00:00Z', updatedAt: '2026-12-23T00:00:00Z', ...o,
@@ -99,6 +99,10 @@ const op = (o: Partial<AiRunOperationRow> & Pick<AiRunOperationRow, 'key' | 'kin
 /** A run that made `approvals` and `drafts` (in that order: the AI's order, never the press's), its step declaring `sends`. */
 function world(o: {
   sends: PluginStepSend[]; approvals: ApprovalView[]; drafts: OutboundMailView[]; unreadable?: string[]; runState?: string
+  /** The record's runs, oldest first (`runsOf`). */
+  runsOf?: Array<{ id: string; userId: string; step: string }>
+  /** The plugin operations a decided request's outcome names (`resultOperationId` → its state). */
+  pluginOps?: Record<string, string>
   approve?: (id: string) => ReturnType<PressApprovals['approve']>
   send?: (id: string) => ReturnType<PressMail['send']>
 }) {
@@ -114,6 +118,7 @@ function world(o: {
   let clock = Date.parse('2026-12-23T10:00:00Z')
   const aiRuns = {
     operations: () => ops,
+    runsOf: () => o.runsOf ?? [],
     byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done' }),
     press: () => press,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
@@ -128,7 +133,8 @@ function world(o: {
       return true
     },
   }
-  const companyData = { forCompany: () => ({ aiRuns }) } as unknown as CompanyDataSource
+  const plugins = { operation: (id: string) => (o.pluginOps?.[id] ? { id, state: o.pluginOps[id] } : null) }
+  const companyData = { forCompany: () => ({ aiRuns, plugins }) } as unknown as CompanyDataSource
   const presses: PressApprovals = {
     async get(_m, id) {
       const a = approvals.get(id)
@@ -364,5 +370,105 @@ describe('one claim per set, and the crash points', () => {
     const r = await w.pressNow()
     expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['unknown', 'held'])
     expect(w.calls).not.toContain('send:mail-1')
+  })
+})
+
+describe('the record\'s set is found from the record, for its own person only', () => {
+  it('the newest run of the member whose step declares sends; someone else\'s run, or a step without sends, is never answered', async () => {
+    const w = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [
+      { id: 'run-old', userId: 'u1', step: 'p__after_meeting' },
+      { id: 'run-plain', userId: 'u1', step: 'p__other_step' },
+      { id: 'run-theirs', userId: 'u2', step: 'p__after_meeting' },
+    ] })
+    expect(await w.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: 'run-old' }))
+    const theirs = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [{ id: 'run-theirs', userId: 'u2', step: 'p__after_meeting' }] })
+    expect(await theirs.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
+    const builtIn = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [{ id: 'run-core', userId: 'u1', step: 'after_meeting' }] })
+    expect(await builtIn.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
+  })
+})
+
+describe('the set as shown is the set as a press would meet it', () => {
+  it('a slot resting on one that waits for someone else reads as waiting, not as ready to press', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL, { ...NOTE, restsOn: ['amount'] }],
+      approvals: [approval('apr-1', { viewerMayApprove: false }), approval('apr-2', { operation: 'add_note' })], drafts: [draft('mail-1')],
+    })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['waiting', 'ready', 'waiting'])
+  })
+
+  it('a slot after one of unknown outcome reads as held', async () => {
+    const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1', { state: 'unknown' })] })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['unknown', 'held'])
+  })
+})
+
+describe('a mail still marked 「要確認」 refuses the whole set before anything starts', () => {
+  it('nothing is approved or sent, and no claim is taken; the mail\'s own words say why', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { subject: 'お礼', body: '次回は（要確認：日程）に伺います' })],
+    })
+    const r = await w.pressNow()
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.body.code).toBe('UNFILLED_LEFT')
+    expect(!r.ok && String(r.body.error)).toContain('日程')
+    expect(w.calls).toEqual([])
+  })
+})
+
+describe('a first Slack message is sent on its own card, never inside the set', () => {
+  it('the whole set is refused before anything starts: its send must name whom it was shown to', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { channel: 'slack', interactionId: null, subject: '', body: '見積もりを送りました' })],
+    })
+    const r = await w.pressNow()
+    expect(!r.ok && r.body.code).toBe('CHAT_START_ALONE')
+    expect(w.calls).toEqual([])
+  })
+
+  it('a Slack reply in a thread still goes with the set', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { channel: 'slack', interactionId: 'int-1', subject: '', body: '承知しました' })],
+    })
+    const r = await w.pressNow()
+    expect(r.ok).toBe(true)
+  })
+})
+
+describe('a slot that did not go says why, in its refusal\'s own words', () => {
+  it('a mail refused at its send carries the mail\'s words with not-sent', async () => {
+    const w = world({
+      sends: [MAIL], approvals: [], drafts: [draft('mail-1')],
+      send: async () => refuse('conflict', '資料が変わりました。新しい PDF を確かめてから送ってください。', { code: 'DOCUMENT_CHANGED' }),
+    })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.outcome).toBe('stopped')
+    expect(r.ok && r.value.press.slots[0]).toMatchObject({ state: 'not-sent', code: 'DOCUMENT_CHANGED', error: '資料が変わりました。新しい PDF を確かめてから送ってください。' })
+  })
+})
+
+describe('a write the outside refused for sure is 送れていない, with its words; one that may have landed stays 分からない', () => {
+  const failedBy = (op: string) => ({ state: 'failed' as const, outcome: { ...decidedByMe, resultOperationId: op } })
+
+  it('refused at the press: not-sent with the refusal\'s words; read back after, still not-sent (its write recorded failed)', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1')], pluginOps: { 'op-1': 'failed' },
+      approve: async id => { w.approvals.set(id, approval(id, failedBy('op-1'))); return refuse('unavailable', 'サンプルCRM が書き込みを断りました。', { code: 'WRITE_FAILED', operation: { state: 'failed' } }) },
+    })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots[0]).toMatchObject({ state: 'not-sent', code: 'WRITE_FAILED', error: 'サンプルCRM が書き込みを断りました。' })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['not-sent', 'held'])
+  })
+
+  it('a used request whose write may have landed, or whose write is not found, is never read as not-sent', async () => {
+    const maybe = world({ sends: [AMOUNT], approvals: [approval('apr-1', failedBy('op-1'))], drafts: [], pluginOps: { 'op-1': 'sent-unknown' } })
+    const v1 = await maybe.service.view(member, 'run-1')
+    expect(v1.ok && v1.value.prepared.slots[0]!.state).toBe('unknown')
+    const none = world({ sends: [AMOUNT], approvals: [approval('apr-1', failedBy('op-gone'))], drafts: [] })
+    const v2 = await none.service.view(member, 'run-1')
+    expect(v2.ok && v2.value.prepared.slots[0]!.state).toBe('unknown')
   })
 })

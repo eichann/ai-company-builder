@@ -14,6 +14,7 @@
  *   POST /ai-runs/:runId/finish                      { generation, outcome, failure? }
  *   POST /ai-runs/:runId/retry                       「もう一度」
  *   POST /ai-runs/:runId/operations/:key/reconcile   { done }
+ *   GET  /prepared-sets?record=<id>                  the member's latest run on a record that prepares a set (its id)
  *   GET  /ai-runs/:runId/prepared                    what the run prepared (services/prepared-press.ts)
  *   POST /ai-runs/:runId/prepared/press              { items: [{ id, hash, … }] }  「確かめて1回押す」
  *
@@ -66,6 +67,11 @@ aiRunsRoute.post('/ai-runs/:runId/retry', companyMember, async (c) => {
 aiRunsRoute.post('/ai-runs/:runId/operations/:key/reconcile', companyMember, serviceBody, async (c) => {
   const m = c.var.member
   return answer(c, aiRuns.reconcile(m, c.req.param('runId'), c.req.param('key'), c.var.body))
+})
+
+aiRunsRoute.get('/prepared-sets', companyMember, async (c) => {
+  const m = c.var.member
+  return answerNoStore(c, await preparedPress.ofRecord(m, c.req.query('record') ?? ''))
 })
 
 aiRunsRoute.get('/ai-runs/:runId/prepared', companyMember, async (c) => {

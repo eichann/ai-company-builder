@@ -23,7 +23,7 @@ import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import type { BrowserBrowseStop, BrowserBrowseSurface, BrowserOperatorImage } from '../../../shared/browser-browse'
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
-  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
+  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPersonButtons, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
   workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
   type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason,
 } from '../../../shared/browser-frame-writes'
@@ -350,6 +350,14 @@ export function trialStopOf(worked: { kind: 'refused'; why: WorkStopReason } | {
 }
 /** The work's files by number (`attachOperatorLabel`: never a name), and how one goes into a file field. */
 type WorkAttach = PageAttach & { labels: readonly string[] }
+/**
+ * The person's cards still to come: a frame with a unit left whose write the page has not made yet (after ［やめる］ nothing
+ * invites another press). None when any frame is sent without that card: "the app stops it first" would not be true of it.
+ */
+const personSendsNow = (writer: FrameWriter) => {
+  const frames = writer.frames()
+  return frames.every(f => f.confirm === 'person') ? workPersonButtons(frames.filter(f => f.left > 0 && !writer.seen().some(w => w.frame === f.frame))) : []
+}
 /** The preview: the page's writes are all refused, so there is none to wait for. */
 const NO_PAGE_WRITES: PageWrites = { settle: async () => true, unknown: () => false, sending: () => 0, heldCount: () => 0, cameLate: async () => false, acting: () => {} }
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
@@ -1087,6 +1095,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         trial,
         phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
+        // A write to a `confirm: person` frame is held for the card only with these (frame-writes.ts); else it is refused.
+        holdsForPerson: !trial && writerPromise !== null && !!deps.api.framePressRegister && !!deps.api.framePress,
         neverReadFits, writer, confirmed: text => { confirmed.push(text) }, log: workLog, trail: workTrail, actions, onDeadline: (at: number) => { workUntil.at = at },
         ...(runFiles && prepared.length > 0 ? { attach: attachOf(win, runFiles, prepared) } : {}),
         ...(typesLabel ? { typesLabel } : {}),
@@ -1147,13 +1157,15 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // Sent is not done (agent-browser.md "Sent is not done"): what reading back says of the writes the site took.
       // None of the run's writes reached the site (the operator ended before the send): said as it is (trial 12/23).
       const business = workBusinessOf(doneRecords.length, reads, records.filter(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused').length)
+      // The page made no write at all, so no card the person sends from came up: which ones the approved frames have.
+      const notReached = held.length === 0 ? workPersonButtons(run.frames) : []
       // A held write refused as outside the frames is why the operator then stopped: said first (incident 2026-11-27).
       const end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' }
         : worked.kind === 'refused' ? { kind: 'stopped', why: worked.why }
           // The work stopped at the lost answer; the read-back found that write landed.
           : landed && worked.kind === 'end' && worked.end.kind === 'unknown' ? { kind: 'stopped', why: 'read-back' }
           : workEndAfterRefusals(worked.kind === 'end' ? worked.end
-            : worked.answer.do === 'done' ? { kind: 'done', business } : { kind: 'stopped', why: worked.answer.do === 'stop' ? worked.answer.why : 'blocked' }, records.map(r => r.outcome))
+            : worked.answer.do === 'done' ? { kind: 'done', business, ...(notReached.length > 0 ? { notReached } : {}) } : { kind: 'stopped', why: worked.answer.do === 'stop' ? worked.answer.why : 'blocked' }, records.map(r => r.outcome))
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
@@ -1256,6 +1268,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     writer: FrameWriter | null
     /** The work only: the page's confirm behind the operator's press is answered OK and told here (`BrowserWorkHooks.confirmed`). */
     confirmed?: (text: string) => void
+    /** The work only: the app holds a `confirm: person` write and shows the person its card before it is sent. */
+    holdsForPerson?: boolean
     /** The work's files; absent: none. */
     attach?: WorkAttach
     /** The preview: the labels alone of the files the work will attach (it has no `attach`). */
@@ -1331,7 +1345,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           host: o.host, items: o.items.length, values: o.person.values,
           material: turn => workMaterial({
             phase: o.phase, request: o.task, person: o.person, skill: o.skill, items: o.items, steps: o.steps, plan: o.plan,
-            frames: typeof o.frames === 'function' ? o.frames() : o.frames, writes: writer?.seen() ?? [], files: o.attach?.labels ?? o.files, ...turn,
+            frames: typeof o.frames === 'function' ? o.frames() : o.frames, writes: writer?.seen() ?? [], files: o.attach?.labels ?? o.files,
+            personSends: o.holdsForPerson && writer ? personSendsNow(writer) : [], ...turn,
           }),
           read: (text, page) => parseWorkAnswer(text, { snapshot: page, items: o.items.length, phase: o.phase, adhoc: o.adhoc, domain: o.host, files: o.attach?.labels.length ?? 0 }),
           ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}), ...(o.attach ? { attach: o.attach } : {}),
