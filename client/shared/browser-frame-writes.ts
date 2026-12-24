@@ -1263,7 +1263,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   /** Sent, and the site answered a receipt of the approved shape (12/23 gap 19: not 「確かめられませんでした」 beside it). */
   doneReceipt: (receipts: readonly WorkReceipt[]) => `送りました。${receipts.map(r => `${r.label} ${r.value}`).join('、')}`,
   /** The write the person sends never came up as a card (`WorkEnd.notReached`). */
-  doneNotReached: (buttons: readonly string[]) => `まだ${buttonList(buttons)}は済んでいません。サイトには何も送っていません。送る前にあなたが確かめるカードが出る前に、AI が作業を終えました。`,
+  doneNotReached: (buttons: readonly string[]) => `まだ${buttonList(buttons)}は済んでいません。サイトには何も送っていません。あなたに確かめてもらうカードを出す前に、AI が作業を終えました。続けるなら、相談でそう伝えてください。`,
   doneNothingSent: 'サイトには何も送っていません。AI は終わったと答えましたが、送るところまで行っていません。サイトの画面で確かめてください。',
   doneDiffers: '送りました（サイトは受け付けました）が、読み直すと違う項目があります。サイトの画面で確かめてください。',
   /** The row of a value the run promised (the person's own, or approved on a card). */
