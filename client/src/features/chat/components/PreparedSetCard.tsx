@@ -13,6 +13,7 @@ import { useOnOpen } from '../hooks/useOutboundMail'
 import { runCommand } from '../../../shared/commands/commands'
 import { BasisFolds, ChangeSection } from './ApprovalCardParts'
 import { MailDraftCard } from './MailDraftCard'
+import { withFileRead } from './filesRead'
 import { MailSendButton } from './MailSendButton'
 
 /** What a slot says once the server has said it (never before). */
@@ -197,7 +198,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
       <p className="text-small text-text-muted">{SET_WORDS.lead}</p>
       <ol className="space-y-3">
         {set.slots.map((s, i) => <li key={s.slot} data-slot={s.slot} className="rounded-control border border-ai-border bg-surface-raised p-2">
-          <SlotItem n={i + 1} slot={s} item={items[s.slot]} companyId={companyId} onResolved={reread} onFileRead={sha256 => setFilesRead(was => new Set(was).add(sha256))} />
+          <SlotItem n={i + 1} slot={s} item={items[s.slot]} companyId={companyId} onResolved={reread} onFileRead={(sha256, ready) => setFilesRead(was => withFileRead(was, sha256, ready))} />
           <SlotLine slot={s} last={last[s.slot]} item={items[s.slot]} />
         </li>)}
       </ol>
@@ -247,7 +248,7 @@ function RereadButton({ busy, onRead }: { busy: boolean; onRead: () => void }) {
   return <button type="button" disabled={busy} onClick={onRead} className="rounded-control border border-border-control px-3 py-1.5 text-small text-text hover:bg-surface-sunken disabled:opacity-disabled">{SET_WORDS.reread}</button>
 }
 
-function SlotItem({ n, slot, item, companyId, onResolved, onFileRead }: { n: number; slot: PreparedSlotView; item: Item | undefined; companyId: string; onResolved: () => void; onFileRead: (sha256: string) => void }) {
+function SlotItem({ n, slot, item, companyId, onResolved, onFileRead }: { n: number; slot: PreparedSlotView; item: Item | undefined; companyId: string; onResolved: () => void; onFileRead: (sha256: string, ready: boolean) => void }) {
   if (!item) {
     const text = slot.kind === 'mail' ? SET_WORDS.noMail : SET_WORDS.absent
     return <p data-slot-absent className="text-small text-text-muted">{n}. {text}</p>

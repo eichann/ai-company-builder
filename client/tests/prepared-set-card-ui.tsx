@@ -126,7 +126,7 @@ installElectronAPI({
     if (CASE === 'otherfile' && pagesRead === 1) return { success: false, offline: false, error: 'ファイルを開けませんでした。', code: 'ATTACHMENT_NOT_THE_SAME' }
     if (CASE === 'nofile') return { success: true, pages: null }
     if (CASE === 'file') await given
-    return { success: true, pages: PAGES }
+    return { success: true, pages: CASE === 'otherfile' ? PAGES.map((p, i) => (i === 1 ? { ...p, unsure: true as const } : p)) : PAGES }
   },
   resolveOutboundMail: async (_c: string, _id: string, sent: boolean) => {
     states = { ...states, thanks: sent ? 'sent' : 'ready' }

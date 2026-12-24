@@ -105,7 +105,10 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
         ...(json?.code === 'ATTACHMENT_GONE' ? { code: 'ATTACHMENT_GONE' } : {}),
       }
     }
-    const bytes = new Uint8Array(await res.arrayBuffer().catch(() => new ArrayBuffer(0)))
+    const whole = await res.arrayBuffer().catch(() => null)
+    // Cut off on the way is not another file: said as offline.
+    if (!whole) { log.warn('[outbound-mail] attachment: the answer was cut off'); return { success: false, offline: true, error: OUTBOUND_MAIL_OFFLINE_TEXT } }
+    const bytes = new Uint8Array(whole)
     if (!looksLikePdf(bytes) || createHash('sha256').update(bytes).digest('hex') !== sha256) return { ...refused, code: ATTACHMENT_NOT_THE_SAME }
     return { success: true, bytes, name: sanitizeAttachmentName(nameFromDisposition(res.headers.get('content-disposition'))) ?? 'file.pdf' }
   }

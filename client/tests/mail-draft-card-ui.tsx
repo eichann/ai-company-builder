@@ -241,6 +241,7 @@ else installElectronAPI({
     opened(sha256)
     return { success: true }
   },
+  getOutboundMailRecipients: async () => ({ success: true, draft: withFiles, recipients: { recipients: withFiles.to, unreadable: [] } }),
   // The second file's pages come only once the spec says so.
   readOutboundMailAttachmentPages: async (_companyId, _messageId, sha256) => {
     if (sha256 === ESTIMATE) await new Promise<void>(resolve => { (window as unknown as { givePages: () => void }).givePages = resolve })

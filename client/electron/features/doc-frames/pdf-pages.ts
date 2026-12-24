@@ -10,10 +10,35 @@
  * back: a viewer that changed gives none.
  */
 
-/** One page as a JPEG `data:` address, and its size in pixels. */
-export interface PdfPagePicture { src: string; width: number; height: number }
+import { inflateSync } from 'node:zlib'
+
+/** One page as a JPEG `data:` address, and its size in pixels. `unsure`: one colour, or the same as the page before: really so, or not drawn in time. */
+export interface PdfPagePicture { src: string; width: number; height: number; unsure?: true }
 export type PagesOfPdf = (bytes: Uint8Array) => Promise<PdfPagePicture[] | null>
 
+/** One packed part of a PDF is unpacked at most to this. */
+const PACKED_MAX = 32 * 1024 * 1024
+
+/**
+ * Whether the PDF names an action of the viewer's own (`/Named`), or this cannot be told: one that says 「print as it opens」
+ * puts the print window on the person's screen, even from a window never shown (measured, Electron 45). Read in the file
+ * and in its packed objects (`/ObjStm`); packed another way, damaged or locked is not known.
+ */
+export function mayActByItself(bytes: Uint8Array): boolean {
+  const names = (text: string) => /\/Named/.test(text.replace(/#([0-9a-f]{2})/gi, (_all, hex: string) => String.fromCharCode(parseInt(hex, 16))))
+  const text = Buffer.from(bytes).toString('latin1')
+  if (names(text)) return true
+  try {
+    for (const packed of text.matchAll(/\/ObjStm/g)) {
+      const head = /stream\r?\n/g
+      head.lastIndex = packed.index
+      const from = head.exec(text) ? head.lastIndex : -1
+      const to = text.indexOf('endstream', from)
+      if (from < 0 || to < 0 || names(inflateSync(bytes.subarray(from, to), { maxOutputLength: PACKED_MAX }).toString('latin1'))) return true
+    }
+    return false
+  } catch { return true }
+}
 export const PDF_PAGES_LIMITS = {
   pages: 20,
   /** From being asked to the last page, the wait for another PDF included. */
@@ -42,14 +67,15 @@ export const PAGE_COUNT_CODE = `(() => {
   return viewer.plugin_.getAttribute('javascript') === 'block' ? pages.length : 0
 })()`
 
-/** Run in the viewer: puts page `index` whole in the window; its place there. */
+/** Run in the viewer: puts page `index` whole in the window; its place there, and the first page's (`first`): the window moved if that did. */
 export const showPageCode = (index: number) => `(() => {
   const view = document.querySelector('pdf-viewer').viewport_
   const page = view.documentDimensions_.pageDimensions[${index}]
   view.setZoom(Math.min(innerWidth / page.width, innerHeight / page.height))
   view.goToPage(${index})
   const { x, y, width, height } = view.getPageScreenRect(${index})
-  return { x, y, width, height, right: innerWidth, bottom: innerHeight }
+  const first = view.getPageScreenRect(0)
+  return { x, y, width, height, right: innerWidth, bottom: innerHeight, first: [first.x, first.y, first.width].join() }
 })()`
 
 /** The page's place as whole pixels inside the window; null when it is not wholly there. */

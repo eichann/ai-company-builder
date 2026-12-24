@@ -43,7 +43,7 @@ import type { DocViewBounds } from '../shared/doc-frame'
 import type { DocViewHandle, DocViewHooks, DocViewPort } from './features/doc-frames/views'
 import { REVIEW_WORLD } from './features/doc-frames/review-world'
 import { printAtRest, SETTLE_CODE, WORDS_CODE, type DocPrintOutcome, type DocPrintPort } from './features/doc-frames/pdf'
-import { oneColour, PAGE_COUNT_CODE, pagePlace, PDF_PAGES_LIMITS, PDF_VIEWER, pdfPagesAllowed, showPageCode, type PagesOfPdf, type PdfPagePicture } from './features/doc-frames/pdf-pages'
+import { mayActByItself, oneColour, PAGE_COUNT_CODE, pagePlace, PDF_PAGES_LIMITS, PDF_VIEWER, pdfPagesAllowed, showPageCode, type PagesOfPdf, type PdfPagePicture } from './features/doc-frames/pdf-pages'
 import { DRIVE_PLAYER_SCHEME, parseDrivePlayerUrl } from '../shared/doc-drive-player'
 import type { DrivePlayerHandle, DrivePlayerHooks, DrivePlayerPort } from './features/doc-frames/players'
 import { stageCode, SUSPEND_CODE } from './features/doc-frames/player-page'
@@ -797,7 +797,9 @@ const PDF_SCHEME = 'acb-pdf'
 const PDF_WINDOW = { width: 1000, height: 1415 } as const
 /** A page is taken once two looks this far apart are the same … */
 const PDF_LOOK_MS = 100
-/** … and one still a single colour, or still what the page before it looked like, is given this long first (not drawn yet, or really so). */
+/** The viewer's scroll bar lies over the window's right edge, this wide at most: it moves before the page is drawn. */
+const PDF_BAR = 16
+/** … and one still a single colour, or still what the page before it looked like, is given this long first (not drawn yet, or really so: it is then told as `unsure`). */
 const PDF_UNSURE_MS = 1500
 
 /**
@@ -831,7 +833,7 @@ export function createPdfPagesShell(options: Pick<DocViewShellOptions, 'refusing
   }
 
   async function draw(bytes: Uint8Array, until: number): Promise<PdfPagePicture[] | null> {
-    if (Date.now() >= until) return null
+    if (Date.now() >= until || mayActByItself(bytes)) return null
     prepared ??= prepare()
     try { await prepared } catch { prepared = null; return null }
     const address = `${PDF_SCHEME}://${randomBytes(16).toString('hex')}/file.pdf`
@@ -864,27 +866,40 @@ export function createPdfPagesShell(options: Pick<DocViewShellOptions, 'refusing
         if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > PDF_PAGES_LIMITS.pages) return null
         const pages: PdfPagePicture[] = []
         let size = 0
-        let before = null as Buffer | null
+        /** What the page before left in the window, and where the window then stood. */
+        let before = null as { pixels: Buffer; first: unknown } | null
         for (let i = 0; i < count; i++) {
-          const place = pagePlace(await viewer()?.executeJavaScript(showPageCode(i)))
+          const shown = await viewer()?.executeJavaScript(showPageCode(i)) as { first?: unknown } | undefined
+          const place = pagePlace(shown)
           if (!place) return null
           const from = Date.now()
           let last = null as Buffer | null
           let picture: Electron.NativeImage | null = null
+          let unsure = false
           while (!picture) {
             if (over) return null
             await wait(PDF_LOOK_MS)
-            const look = await contents.capturePage(place, { stayHidden: true })
-            const pixels = look.toBitmap()
-            if (pixels.length > 0 && last?.equals(pixels) && (Date.now() - from >= PDF_UNSURE_MS || !(oneColour(pixels) || before?.equals(pixels)))) picture = look
+            const look = await contents.capturePage(undefined, { stayHidden: true })
+            const { width, height } = look.getSize()
+            const scale = width / PDF_WINDOW.width
+            const bar = Math.ceil(PDF_BAR * scale)
+            // The whole window but its scroll bar is compared: pages of two sizes are cut out of it differently.
+            const pixels = look.crop({ x: 0, y: 0, width: width - bar, height }).toBitmap()
+            if (pixels.length > 0 && last?.equals(pixels)) {
+              const [x, y, w, h] = [Math.ceil(place.x * scale), Math.ceil(place.y * scale), Math.floor(place.width * scale), Math.floor(place.height * scale)]
+              const page = look.crop({ x, y, width: w, height: h })
+              // The window moved and looks as before: not drawn yet, or two pages alike. Not moved (the last pages, short): drawn already.
+              unsure = (before !== null && before.first !== shown?.first && before.pixels.equals(pixels)) || oneColour(look.crop({ x: x + bar, y: y + bar, width: Math.max(1, w - 2 * bar), height: Math.max(1, h - 2 * bar) }).toBitmap())
+              if (!unsure || Date.now() - from >= PDF_UNSURE_MS) picture = page
+            }
             last = pixels
           }
-          before = last
+          if (last) before = { pixels: last, first: shown?.first }
           if (picture.getSize().width > PDF_PAGES_LIMITS.width) picture = picture.resize({ width: PDF_PAGES_LIMITS.width, quality: 'best' })
           const jpeg = picture.toJPEG(88)
           size += jpeg.length
           if (jpeg.length === 0 || size > PDF_PAGES_LIMITS.bytes) return null
-          pages.push({ src: `data:image/jpeg;base64,${jpeg.toString('base64')}`, ...picture.getSize() })
+          pages.push({ src: `data:image/jpeg;base64,${jpeg.toString('base64')}`, ...picture.getSize(), ...(unsure ? { unsure: true as const } : {}) })
         }
         return pages
       })().catch(() => null)

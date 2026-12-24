@@ -288,6 +288,13 @@ test('a file\'s pages for the card: drawn from the very bytes asked for, as pict
   assert.deepEqual([other.success, 'code' in other && other.code, drawn.length], [false, 'ATTACHMENT_NOT_THE_SAME', 2])
   assert.equal((await api.attachmentPages('co', MAIL, 'not-a-hash')).success, false)
   assert.equal(seen.length, 3)
+  // Cut off on the way (a slow line, the time limit): not told as another file, which would stop the send.
+  const cut = createOutboundMailApi({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], log: { warn: () => {} },
+    fetch: (async () => new Response(new ReadableStream({ start: c => { c.enqueue(bytes.subarray(0, 4)); c.error(new Error('cut')) } }), { status: 200 })) as unknown as typeof globalThis.fetch,
+  })
+  const answered = await cut.attachmentPages('co', MAIL, sha(bytes))
+  assert.deepEqual([answered.success, 'offline' in answered && answered.offline, 'code' in answered], [false, true, false])
 })
 
 test('「開いて確かめる」: the bytes asked for, fetched with the session, saved apart and opened; other bytes are not opened', async () => {

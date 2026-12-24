@@ -253,6 +253,7 @@ test('what was read is not the file that will be sent: nothing of it is shown an
   await expect(c.getByRole('button', { name: '確かめて送る' })).toHaveAttribute('disabled', '')
   await c.getByRole('button', { name: '読み直す' }).click()
   await expect(c.getByRole('img', { name: /ページ目/ })).toHaveCount(3)
+  await expect(c).toContainText('2ページ目は、空か、前のページと同じに見えます。')
   await expect(c.getByRole('button', { name: '確かめて送る' })).not.toHaveAttribute('disabled')
   expectNoPageErrors(state)
 })

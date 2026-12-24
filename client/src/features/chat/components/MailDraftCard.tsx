@@ -17,6 +17,7 @@ import { useInView } from '../../../shared/hooks/useInView'
 import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { MailAttachmentPages } from './MailAttachmentPages'
+import { withFileRead } from './filesRead'
 import { MailBody } from './MailBody'
 import { MailSendButton } from './MailSendButton'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
@@ -194,8 +195,8 @@ export interface ReplyBoxHandle { send(intent: { draftId: string; hash: string; 
  * the card, keeps its confirm step for what it warns of: `replyNeedsConfirm`.)
  */
 export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mailOutbound(), onDone, onResolved, replyBox = false, handle, justRead = false, inSet = false, onFileRead }: {
-  /** This file's pages are shown here, or cannot be (`MailAttachmentPages`): a set waits for each before its one press. */
-  onFileRead?: (sha256: string) => void
+  /** Whether this file's pages are shown here, or cannot be (`MailAttachmentPages`): a set waits for each before its one press. */
+  onFileRead?: (sha256: string, ready: boolean) => void
   /** 「届いていた / 届いていなかった」 recorded here: where the card stands in a set, the set reads itself again. */
   onResolved?: () => void
   card: Card
@@ -541,7 +542,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   // On the member's own unsent draft, once it is read: another's file is not theirs to read, a sent one has nothing to press.
   const pagesOf = draftRead && draft.state === 'draft' && draft.byMe !== false
     ? (f: MailAttachmentView) => <MailAttachmentPages key={`${draft.id}:${f.sha256}`} file={f} read={() => outbound.readOutboundMailAttachmentPages(card.companyId, draft.id, f.sha256)}
-      onRead={() => { setFilesRead(was => new Set(was).add(f.sha256)); onFileRead?.(f.sha256) }} onNotTheSame={() => { if (inSet) onResolved?.(); else void look.current() }} />
+      onRead={ready => { setFilesRead(was => withFileRead(was, f.sha256, ready)); onFileRead?.(f.sha256, ready) }} onNotTheSame={() => { if (inSet) onResolved?.(); else void look.current() }} />
     : null
   const removeFile = (f: MailAttachmentView) => run(() => outbound.removeOutboundMailAttachment(card.companyId, draft.id, f.sha256, draft.version), r => {
     setDraft(r.draft)

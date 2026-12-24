@@ -40,14 +40,14 @@ async function printed(html: string) {
   win.destroy()
   return bytes
 }
-const slides = (colours: string[]) => printed(`<style>@page { size: 1280px 720px; margin: 0 } body { margin: 0 } section { height: 720px; break-inside: avoid }</style>${colours.map(c => `<section style="background: ${c}"><a href="https://example.com/">x</a></section>`).join('')}`)
+const slides = (colours: string[]) => printed(`<style>@page { size: 1280px 720px; margin: 0 } body { margin: 0 } section { height: 720px; break-inside: avoid }</style>${colours.map(c => `<section style="background: ${c}; padding: 200px; box-sizing: border-box">${c === '#ffffff' ? '' : '<a href="https://example.com/" style="font-size: 60px; color: black">x</a>'}</section>`).join('')}`)
 
 /** Each picture's size and the colour in its middle (r,g,b to the nearest 128: a screen shifts them a little). */
 const read = (pages: PdfPagePicture[] | null) => pages?.map(p => {
   const image = nativeImage.createFromDataURL(p.src)
   const { width, height } = image.getSize()
   const [b, g, r] = image.crop({ x: Math.floor(width / 2), y: Math.floor(height / 2), width: 1, height: 1 }).toBitmap()
-  return { jpeg: p.src.startsWith('data:image/jpeg;base64,'), sameSize: width === p.width && height === p.height, width, ratio: Math.round((width / height) * 100) / 100, middle: [r, g, b].map(v => Math.round(v / 128) * 128).join(',') }
+  return { unsure: p.unsure === true, jpeg: p.src.startsWith('data:image/jpeg;base64,'), sameSize: width === p.width && height === p.height, width, ratio: Math.round((width / height) * 100) / 100, middle: [r, g, b].map(v => Math.round(v / 128) * 128).join(',') }
 }) ?? null
 
 app.whenReady().then(async () => {
@@ -60,8 +60,12 @@ app.whenReady().then(async () => {
   const from = Date.now()
   const broken = await pagesOf(new TextEncoder().encode('%PDF-1.7\nnot a pdf at all'))
   const brokenMs = Date.now() - from
+  // It would put the print window on the screen: never opened, so no page (a window left on the screen holds this harness).
+  const prints = await pagesOf(withField('/OpenAction<</S/Named/N/Print>>'))
   const goes = await pagesOf(withField(`/OpenAction<</S/URI/URI(${outside}uri)>>`))
   write({
+    prints,
+    alike: read(await pagesOf(await slides(Array.from({ length: 6 }, () => '#ff0000')))),
     three: read(first), beside: read(second), broken, brokenQuick: brokenMs < 10_000,
     tooLong: await pagesOf(await slides(Array.from({ length: 21 }, () => '#ffffff'))),
     field: read(plain), programChangesNothing: plain !== null && program !== null && plain[0].src === program[0].src,

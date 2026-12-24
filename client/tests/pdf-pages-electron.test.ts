@@ -13,9 +13,10 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import vm from 'node:vm'
+import { deflateSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
-import { oneColour, PAGE_COUNT_CODE, pagePlace, pdfPagesAllowed } from '../electron/features/doc-frames/pdf-pages'
+import { mayActByItself, oneColour, PAGE_COUNT_CODE, pagePlace, pdfPagesAllowed } from '../electron/features/doc-frames/pdf-pages'
 
 test('the drawing session loads the one PDF and the viewer\'s own files, nothing else', () => {
   const address = 'acb-pdf://00ff/file.pdf'
@@ -36,11 +37,21 @@ test('a page not wholly in the window is not taken; a page all one colour is tol
   assert.deepEqual([oneColour(new Uint8Array(16).fill(7)), oneColour(Uint8Array.from([1, 1, 1, 1, 1, 1, 2, 1]))], [true, false])
 })
 
+test('a PDF that names an action of the viewer\'s own is told, in the file or packed; one packed in a way not read too', () => {
+  const packed = (body: Uint8Array) => Buffer.concat([Buffer.from('%PDF-1.7\n1 0 obj\n<</Type/ObjStm/N 1/First 4/Filter/FlateDecode/Length 9>>\nstream\n'), body, Buffer.from('\nendstream\nendobj\n')])
+  const action = '<</S/Named/N/Print>>'
+  assert.deepEqual([
+    mayActByItself(Buffer.from(`%PDF-1.7 ${action}`)), mayActByItself(Buffer.from('%PDF-1.7 <</S/N#61med/N/Print>>')),
+    mayActByItself(packed(deflateSync(`1 0 ${action}`))), mayActByItself(packed(Buffer.from('locked'))),
+  ], [true, true, true, true])
+  assert.deepEqual([mayActByItself(Buffer.from('%PDF-1.7 <</S/URI/URI(https://example.com/)>>')), mayActByItself(packed(deflateSync('1 0 <</Type/Font>>')))], [false, false])
+})
+
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
-interface Page { jpeg: boolean; sameSize: boolean; width: number; ratio: number; middle: string }
-let result: { error?: string; three: Page[]; beside: Page[]; broken: unknown; brokenQuick: boolean; tooLong: unknown; field: Page[]; programChangesNothing: boolean; goesNowhere: boolean; windowsLeft: number }
+interface Page { unsure: boolean; jpeg: boolean; sameSize: boolean; width: number; ratio: number; middle: string }
+let result: { error?: string; prints: unknown; alike: Page[]; three: Page[]; beside: Page[]; broken: unknown; brokenQuick: boolean; tooLong: unknown; field: Page[]; programChangesNothing: boolean; goesNowhere: boolean; windowsLeft: number }
 const reached: string[] = []
 
 before(async () => {
@@ -72,6 +83,8 @@ before(async () => {
 test('every page whole and in order, an empty one too, each a JPEG; two PDFs asked for at once are not mixed', { skip }, () => {
   assert.deepEqual(result.three.map(p => p.middle), ['256,0,0', '256,256,256', '0,0,256'])
   for (const p of result.three) assert.ok(p.jpeg && p.sameSize && p.width >= 900 && p.width <= 1400 && Math.abs(p.ratio - 1.78) < 0.02, JSON.stringify(p))
+  assert.deepEqual(result.three.map(p => p.unsure), [false, true, false], 'an empty page is said to look empty')
+  assert.equal(result.alike[2].unsure, true, 'a page that leaves the window as the one before did is said to look the same')
   assert.deepEqual(result.beside.map(p => p.middle), ['0,256,0'])
   assert.ok(Math.abs(result.field[0].ratio - 0.71) < 0.02, 'an A4 page is whole')
 })
@@ -80,6 +93,7 @@ test('a broken PDF and one of more than 20 pages give none, never a part; no win
   assert.deepEqual([result.broken, result.brokenQuick, result.tooLong, result.windowsLeft], [null, true, null, 0])
 })
 
-test('the PDF\'s own program changes nothing shown, and nothing it opens is reached', { skip }, () => {
+test('the PDF\'s own program changes nothing shown, nothing it opens is reached, and one that prints as it opens is not opened', { skip }, () => {
+  assert.equal(result.prints, null)
   assert.deepEqual([result.programChangesNothing, result.goesNowhere, reached], [true, true, []])
 })

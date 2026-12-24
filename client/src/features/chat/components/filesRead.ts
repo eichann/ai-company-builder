@@ -1,0 +1,7 @@
+/** The files (sha256) a card's send no longer waits for, with one of them read now, or being read again. */
+export function withFileRead(files: ReadonlySet<string>, sha256: string, ready: boolean): ReadonlySet<string> {
+  const next = new Set(files)
+  if (ready) next.add(sha256)
+  else next.delete(sha256)
+  return next
+}
