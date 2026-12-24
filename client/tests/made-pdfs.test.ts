@@ -99,7 +99,8 @@ async function world() {
   const send = (draft: OutboundMailView) => app.api.send('co', MAIL, draft.hash, null, draft.attachments!.map(a => a.sha256), null, false, draft.attachments!.filter(a => a.made?.asOf).map(a => a.sha256))
   const sendAnyway = (draft: OutboundMailView) => app.api.send('co', MAIL, draft.hash, null, draft.attachments!.map(a => a.sha256), null, true)
   const text = (draft: OutboundMailView) => Buffer.from(w.attached.find(a => sha(Buffer.from(a.contentBase64, 'base64')) === draft.attachments![0].sha256)?.contentBase64 ?? '', 'base64').toString()
-  return { w, open, send, sendAnyway, text, first, restart: () => { app = start() }, done: () => fs.rmSync(base, { recursive: true, force: true }) }
+  const inSet = (draft: OutboundMailView) => app.made.refusal('co', draft.attachments!.map(a => a.sha256))
+  return { w, inSet, open, send, sendAnyway, text, first, restart: () => { app = start() }, done: () => fs.rmSync(base, { recursive: true, force: true }) }
 }
 
 test('an unchanged document: its PDF is left as it is, said when it was made, and sent in one press', async () => {
@@ -265,5 +266,21 @@ test('a document still showing 「要確認」 is not sent in one press; filled 
     const again = await open()
     assert.equal((await sendAnyway(again)).success, true)
     assert.equal((w.sends[1] as { leaveUnfilled?: boolean }).leaveUnfilled, true)
+  } finally { done() }
+})
+
+test('the one press of a set takes the same refusal: a document changed since is not sent; read again it is; one that cannot be made again names the mail\'s own card', async () => {
+  const { w, inSet, open, done } = await world()
+  try {
+    const seen = await open()
+    assert.equal(await inSet(seen), null)
+    fs.writeFileSync(w.html, '<p>12万円</p>')
+    assert.equal((await inSet(seen))?.code, 'DOCUMENT_CHANGED')
+    const now = await open()
+    assert.equal(await inSet(now), null)
+    fs.rmSync(w.html)
+    const stuck = await inSet(await open())
+    assert.equal(stuck?.code, 'DOCUMENT_CHANGED')
+    assert.match(stuck!.error, /メールのカードから/)
   } finally { done() }
 })

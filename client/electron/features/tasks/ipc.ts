@@ -53,7 +53,7 @@ import { dropLinkPlan, type DroppedThing, type DropLinkResult } from '../../../s
 import { OPERATION_KEY_RE } from '../../../../shared/core/ai-runs'
 import { MAX_STEP_SENDS } from '../../../../shared/core/plugin-flow-declaration'
 import type { PreparedSetView, PressAnswer } from '../../../../shared/types/prepared-press'
-import { isAwaitReply, isContentHash, isShownAttachments, UNFILLED_LEFT } from '../../../shared/outbound-mail'
+import { isAwaitReply, isContentHash, isShownAttachments } from '../../../shared/outbound-mail'
 import {
   type TaskDriveChoice, type TaskDriveLinkResult, type TypedFileTarget, ARCHIVE_PAGE, TASK_DRIVE_CHOICES_MAX, ARCHIVE_SHOWN_DAYS, archivedTasks, archivePage, classifyTasks, isArchiveCursor, OPEN_TASK_STATES, proposalMay, similarOf, TASKS_OFFLINE_TEXT,
   type ArchivedTasksResult, type PreparedPressInput, type PreparedPressResult, type PreparedSetResult, type SimilarItem, type BundleChoicesResult, type BundleCreateInput, type BundleKindsAnswer, type TaskActInput, type TaskCreateInput, type TaskListResult, type TaskProposalsResult, type TaskWriteResult,
@@ -91,8 +91,8 @@ const BUNDLE_PAGES = 5
 const BUNDLE_TEXT_MAX = 100
 
 export interface TasksDeps {
-  /** Why these attached files may not be sent yet (a document made here still showing 「要確認」); null or absent → nothing known. */
-  unfilledFiles?: (companyId: string, shown: readonly string[]) => string | null
+  /** Why these attached files may not be sent now (outbound-mail/made-pdfs.ts `refusal`); null or absent → nothing known. */
+  filesRefused?: (companyId: string, shown: readonly string[]) => Promise<{ code: string; error: string } | null>
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
@@ -688,9 +688,9 @@ export function createTasksApi(deps: TasksDeps) {
 
     async pressPreparedSet(companyId: string, runId: string, input: PreparedPressInput): Promise<PreparedPressResult> {
       if (!COMPANY.test(companyId) || typeof runId !== 'string' || !RUN_ID.test(runId) || !isPressInput(input)) return BAD_INPUT
-      // One press for all has no 「印を残したまま送る」: the mail's own card does.
-      const unfilled = input.attachmentsShown ? deps.unfilledFiles?.(companyId, input.attachmentsShown) : null
-      if (unfilled) return { success: false, offline: false, code: UNFILLED_LEFT, error: unfilled }
+      // The attached documents by the mail's own rule; one press for all has no 「印を残したまま送る」: the mail's own card does.
+      const held = input.attachmentsShown ? await deps.filesRefused?.(companyId, input.attachmentsShown) : null
+      if (held) return { success: false, offline: false, ...held }
       const a = await call(companyId, 'POST', `/ai-runs/${encodeURIComponent(runId)}/prepared/press`, {
         hash: input.hash, slots: input.slots.map(x => ({ slot: x.slot, hash: x.hash })),
         ...(input.attachmentsShown && input.attachmentsShown.length > 0 ? { attachmentsShown: [...input.attachmentsShown] } : {}),

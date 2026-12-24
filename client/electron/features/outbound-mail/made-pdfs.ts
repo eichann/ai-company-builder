@@ -4,7 +4,7 @@
 // while a document differs from its PDF. A document that is gone or cannot be printed keeps the PDF already attached,
 // marked `asOf` for the card, and may then be sent.
 //
-// A document still showing a place marked 「要確認」 is refused like a mail's own text that does (`unfilledText`), unless the
+// A document still showing a place marked 「要確認」 is refused like a mail's own text that does (`refusal`), unless the
 // person said it may go so. Only a PDF made here is known: one written elsewhere is not read.
 //
 // What a PDF was made from stays on this computer, in one file of the app's data (owner-only, atomic), by company and the
@@ -14,7 +14,7 @@ import fs from 'fs'
 import path from 'path'
 import { carefulOrigin, type AttachmentOrigin } from '../../../../shared/core/mail'
 import type { MailAttachmentView, MailAttachInput, OutboundMailView } from '../../../../shared/types/outbound-mail'
-import { documentUnfilledText, isAttachmentId, type OutboundMailResult } from '../../../shared/outbound-mail'
+import { DOCUMENT_CHANGED, DOCUMENT_CHANGED_TEXT, DOCUMENT_STUCK_IN_SET_TEXT, UNFILLED_LEFT, documentUnfilledText, isAttachmentId, type OutboundMailResult } from '../../../shared/outbound-mail'
 import { atomicWrite } from '../../chat-history-store'
 import { attachmentOfDocument, type MadeFrom, type PdfOfDocument } from '../../records/mail-attachments'
 import { safeLog, type SafeLog } from '../../app-log'
@@ -105,7 +105,7 @@ export function createMadePdfs(deps: MadePdfsDeps) {
 
   /**
    * A server that does not know `replaces` only adds the new PDF: the old one is taken off here. While both are there
-   * nothing is sent (`moved`), and the next opening tries again.
+   * nothing is sent (`refusal`), and the next opening tries again.
    */
   async function withoutOld(draft: OutboundMailView, sha256: string, files: DraftFiles): Promise<OutboundMailView> {
     if (!holds(draft, sha256)) return draft
@@ -150,22 +150,23 @@ export function createMadePdfs(deps: MadePdfsDeps) {
       return running
     },
     /**
-     * Whether one of these PDFs may not be sent: its document is no longer what it says (but for those the card said are
-     * as of their time), or the PDF made to take its place is there beside it.
+     * Why these PDFs may not be sent now, or null — asked by every send of them (a mail's own, a set's one press):
+     * - its document is no longer what a PDF says, or the PDF made to take its place is there beside it. `asOfShown`: those
+     *   the card said are as of their time, which may go; absent, the caller has no way to say so (a set).
+     * - it still shows a place marked 「要確認」, unless the person said it may (`leaveUnfilled`).
      */
-    async moved(companyId: string, shown: readonly string[], asOfShown: readonly string[]): Promise<boolean> {
+    async refusal(companyId: string, shown: readonly string[], said: { asOfShown?: readonly string[]; leaveUnfilled?: boolean } = {}): Promise<{ code: string; error: string } | null> {
       for (const sha256 of shown) {
         const from = find(companyId, sha256)
         if (!from) continue
-        if (from.next !== undefined && shown.includes(from.next)) return true
-        if (!asOfShown.includes(sha256) && !await deps.unchanged(from.file, from.parts)) return true
+        const beside = from.next !== undefined && shown.includes(from.next)
+        if (!beside && (said.asOfShown?.includes(sha256) || await deps.unchanged(from.file, from.parts))) continue
+        // Known not to be made again: reading the set once more changes nothing, so the way on is named.
+        const stuck = said.asOfShown === undefined && asOf.has(keyOf(companyId, sha256))
+        return { code: DOCUMENT_CHANGED, error: stuck ? DOCUMENT_STUCK_IN_SET_TEXT : DOCUMENT_CHANGED_TEXT }
       }
-      return false
-    },
-    /** Why these PDFs may not be sent yet: the first one still showing a place marked 「要確認」, named; null when none does. */
-    unfilledText(companyId: string, shown: readonly string[]): string | null {
-      const left = shown.map(sha256 => find(companyId, sha256)).find(k => k?.unfilled)
-      return left ? documentUnfilledText(path.basename(left.file).replace(/\.html?$/i, '.pdf')) : null
+      const left = said.leaveUnfilled ? undefined : shown.map(sha256 => find(companyId, sha256)).find(k => k?.unfilled)
+      return left ? { code: UNFILLED_LEFT, error: documentUnfilledText(path.basename(left.file).replace(/\.html?$/i, '.pdf')) } : null
     },
   }
 }

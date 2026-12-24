@@ -128,12 +128,12 @@ test('「確かめて送る」: a press reaches the server only as the card drew
   assert.deepEqual(sent, [{ url: 'https://acb.test/api/companies/co1/ai-runs/run-1/prepared/press', body: { hash: H, slots: [{ slot: 'thanks', hash: H }, { slot: 'note', hash: null }], awaitReply: { until: '2099-01-07' } } }])
 })
 
-test('one press for all is refused here while an attached document still shows 「要確認」: nothing reaches the server', async () => {
+test('one press for all is refused here while an attached document may not go (changed since, or still marked 「要確認」): nothing reaches the server', async () => {
   const H = `sha256:${'a'.repeat(64)}`
   const FILE = 'b'.repeat(64)
   let sent = 0
   const api = createTasksApi({ baseUrl: () => 'https://acb.test', cookies: () => ['s=1'], log: { warn: () => {} },
-    unfilledFiles: (companyId, shown) => (companyId === 'co1' && shown.includes(FILE) ? '印が残っています。' : null),
+    filesRefused: async (companyId, shown) => (companyId === 'co1' && shown.includes(FILE) ? { code: 'UNFILLED_LEFT', error: '印が残っています。' } : null),
     fetch: (async () => { sent++; return new Response(JSON.stringify({ data: { press: {} } }), { status: 200 }) }) as unknown as typeof fetch })
   const press = (attachmentsShown: string[]) => api.pressPreparedSet('co1', 'run-1', { hash: H, slots: [{ slot: 'thanks', hash: H }], attachmentsShown })
   assert.deepEqual(await press([FILE]), { success: false, offline: false, code: 'UNFILLED_LEFT', error: '印が残っています。' })

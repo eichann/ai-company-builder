@@ -361,6 +361,9 @@ export const OUTBOUND_MAIL_OFFLINE_TEXT = 'サーバーに接続できないた�
 export const DOCUMENT_CHANGED = 'DOCUMENT_CHANGED'
 export const DOCUMENT_CHANGED_TEXT = 'もとの資料が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。'
 
+/** In a set sent with one press: a PDF whose document changed or went and could not be made again. */
+export const DOCUMENT_STUCK_IN_SET_TEXT = '付いている資料のもとが変わったか無くなり、PDF を作り直せなかったため、まとめては送れません。まだ何も送っていません。このメールは、メールのカードから送ってください。'
+
 /** A place marked 「要確認」 is left in what would go: the server's code for the text, the app's own for a document it made a PDF of. */
 export const UNFILLED_LEFT = 'UNFILLED_LEFT'
 export const documentUnfilledText = (name: string) => `付いている資料「${name}」に「要確認」の印が残っています。資料を直してから送ってください。何も送っていません。`

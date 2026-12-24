@@ -1659,7 +1659,7 @@ registerTasksIpc(ipc, {
   baseUrl: getServerApiUrl, cookies: session.cookies,
   turns: turnReads,
   changed: companyId => inFlightReads.changed(companyId),
-  unfilledFiles: (companyId, shown) => madePdfs.unfilledText(companyId, shown),
+  filesRefused: (companyId, shown) => madePdfs.refusal(companyId, shown),
   // Tag suggestions: a Haiku model through the company's key (the broker's relay), text only.
   tagSuggest: { brokerEnv: request => brokerTokens.envFor(request), aiAllowed: () => agentControl.stop.oneShotAiAllowed() },
   // 「Google Drive のファイルをつなぐ」 (every company, owner decision 2026-11-13): the Picker flow the AI's tool uses.
