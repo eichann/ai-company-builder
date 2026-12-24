@@ -81,6 +81,7 @@ export function migrateAiRunColumns(conn: Database.Database): void {
   if (!tokens.has('run_id')) conn.exec('ALTER TABLE record_ai_tokens ADD COLUMN run_id TEXT')
   if (!tokens.has('run_generation')) conn.exec('ALTER TABLE record_ai_tokens ADD COLUMN run_generation INTEGER')
   if (!cols('record_ledger').has('run_id')) conn.exec('ALTER TABLE record_ledger ADD COLUMN run_id TEXT')
+  conn.exec('CREATE INDEX IF NOT EXISTS idx_record_ledger_run ON record_ledger(company_id, run_id) WHERE run_id IS NOT NULL')
   if (!cols('plugin_operations').has('run_id')) conn.exec('ALTER TABLE plugin_operations ADD COLUMN run_id TEXT')
   // The outside object an update is still open on: at most one per object, cleared once it is settled (services/plugins/
   // plugin-operation-sending.ts `settleRead`). Null on every row from before: they never hold a new write up.
@@ -126,8 +127,15 @@ export function migrateAiRunSubjects(conn: Database.Database): void {
   for (const c of ['press_state', 'press_hash', 'press_claim', 'press_lease_until', 'pressed_by', 'pressed_at']) {
     if (!cols.has(c)) conn.exec(`ALTER TABLE ai_runs ADD COLUMN ${c} TEXT`)
   }
+  // 「直す」 (services/prepared-press.ts): `revises` — the run whose prepared set this one corrects; at most one per run, kept
+  // by the database, so a set that is being corrected (or was) is never pressed again and never corrected twice.
+  // `revise_left` — what the AI could not correct (shared/core/run-correction.ts, short lines), read by the run's person
+  // only: it goes with the run (the company) and is cleared when its person leaves the company. Both null on every other run.
+  for (const c of ['revises', 'revise_left']) if (!cols.has(c)) conn.exec(`ALTER TABLE ai_runs ADD COLUMN ${c} TEXT`)
   conn.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runs_open_subject ON ai_runs(company_id, subject_kind, record_id, step) WHERE closed_at IS NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_runs_revises ON ai_runs(company_id, revises) WHERE revises IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_ai_run_operations_ref ON ai_run_operations(company_id, ref_id) WHERE ref_id IS NOT NULL;
 
     -- A run's state changes in order (seq per run). event: what happened; state_after: the run's
     -- state then (null when it did not change: refused_stopped); code: a short code (a failure's,

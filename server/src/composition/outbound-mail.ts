@@ -46,6 +46,8 @@ export interface OutboundMailWiringDeps {
   scheduleOnCalendar: OutboundMailDeps['scheduleOnCalendar']
   /** How a plugin of the company makes a record's document (a mail's PDF of a quote). */
   documents: OutboundMailDeps['documents']
+  /** 「直す」: what a set being corrected holds is not sent (prepared-press.ts). */
+  corrections: OutboundMailDeps['corrections']
   /** Files linked to a mail's case and kept outside, read with the member's own permission. */
   linked: Omit<NonNullable<OutboundMailDeps['linked']>, 'memberOf'>
   /** The one rule of concerned records (approval-access.ts): who reads an earlier send (outbound-mail.md "Who reads a sent mail"). */
@@ -110,6 +112,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     inboxOn: deps.inboxOn,
     scheduleOnCalendar: deps.scheduleOnCalendar,
     documents: deps.documents,
+    corrections: deps.corrections,
     oneMailOfRun: deps.oneMailOfRun,
     linked: { ...deps.linked, memberOf: deps.memberOf },
   })

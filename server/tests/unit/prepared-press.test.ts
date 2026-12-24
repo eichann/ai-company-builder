@@ -10,9 +10,10 @@ import { readFileSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
 import { pressOutcome, PRESSED_REASON, slotGate } from '../../../shared/core/prepared-press'
+import { changedLines } from '../../../shared/core/run-correction'
 import { sendsOneMail, type PluginStepSend } from '../../../shared/core/plugin-declaration'
 import { validatePluginPackage } from '../../../shared/core/plugins'
-import { createPreparedPress, PREPARED_UNREADABLE, PRESS_IN_PROGRESS, PRESS_LEASE_MS, type PressApprovals, type PressMail, type PressRecords } from '../../src/services/prepared-press'
+import { createPreparedPress, createRunCorrections, requestLines, PREPARED_UNREADABLE, PRESS_IN_PROGRESS, PRESS_LEASE_MS, type PressApprovals, type PressMail, type PressRecords } from '../../src/services/prepared-press'
 import type { AiRunOperationRow, AiRunPress } from '../../src/ports/ai-runs'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { Member } from '../../src/services/access'
@@ -133,6 +134,8 @@ function world(o: {
   proposals?: Array<{ id: string; meeting: string; state?: string; version?: number; title?: string; may?: boolean; type?: string }>
   /** 案 someone else adds in the moment between this press reading them and adding them. */
   addedMeanwhile?: string[]
+  /** The run is a correction (「直す」) begun then, of a run of 2026-12-20. */
+  correctionBegan?: string
 }) {
   const calls: string[] = []
   const seenByApprove: { id: string; hash: string; showsOkReasons: boolean }[] = []
@@ -150,8 +153,10 @@ function world(o: {
     closedOnRecordsSince: () => o.closed ?? [],
     openOf: () => (o.closed ?? []).map(run => ({ ...run, state: 'running', claimExpiresAt: '2026-12-23T10:05:00.000Z', createdAt: '2026-12-23T09:59:00.000Z' })),
     newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
-    byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z', createdAt: '2026-12-20T08:00:00.000Z', subject: { kind: 'record', id: 'deal-1' } }),
+    byId: (id: string) => ({ ...(o.correctionBegan && id === 'run-1' ? { revises: 'run-0' } : {}), id, step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z', createdAt: (id === 'run-1' && o.correctionBegan) || '2026-12-20T08:00:00.000Z', subject: { kind: 'record', id: 'deal-1' } }),
     press: () => press,
+    correctionOf: () => null,
+    correctionLeft: () => null,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
       calls.push('claim')
       if (press && press.state === 'pressing' && press.leaseUntil >= nowIso) return false
@@ -172,6 +177,7 @@ function world(o: {
   const records = {
     // A record's ledger (the set's run reads who made each item).
     ledger: () => [{ runId: 'run-1' }],
+    writtenByRun: () => [],
     linksTo: (ids: string[]) => ids.flatMap(id => id === 'deal-1'
       ? [...meetings.keys()].map(m => ({ sourceId: m, name: 'bundle', targetId: id }))
       : [...props.values()].filter(p => p.meeting === id).map(p => ({ sourceId: p.id, name: 'meeting', targetId: id }))),
@@ -218,6 +224,7 @@ function world(o: {
     },
   }
   const mail: PressMail = {
+    lines: () => [],
     get: (_m, id) => {
       const d = drafts.get(id as string)
       return d && !o.unreadable?.includes(id as string) ? ok({ draft: d }) : refuse('not-found', 'ありません')
@@ -232,8 +239,8 @@ function world(o: {
   }
   let claims = 0
   const service = createPreparedPress({
-    companyData, approvals: presses, mail, now: () => new Date(clock), newClaim: () => `claim-${++claims}`,
-    runs: { get: (_m, runId) => runId === 'run-1' ? ok({ run: { id: 'run-1' } as AiRunView }) : refuse('not-found', '実行の記録が見つかりません', { code: 'RUN_NOT_FOUND' }) },
+    companyData, approvals: presses, mail, corrections: createRunCorrections({ companyData, reads: () => true }), now: () => new Date(clock), newClaim: () => `claim-${++claims}`,
+    runs: { claimCorrection: async () => { throw new Error('not here') }, get: (_m, runId) => runId === 'run-1' ? ok({ run: { id: 'run-1' } as AiRunView }) : refuse('not-found', '実行の記録が見つかりません', { code: 'RUN_NOT_FOUND' }) },
     plugin: async () => ({ version: '1.0.0', fingerprint: 'fp', sends: step => (step === 'after_meeting' ? o.sends : undefined) }),
     ...(o.meetings ? { records: pressRecords } : {}),
   })
@@ -649,6 +656,14 @@ describe('a write the outside refused for sure is 送れていない, with its w
   })
 })
 
+describe('what a correction changed in a request (「前→後」)', () => {
+  it('is told by the values: another person of the same name is a change', () => {
+    const change = (after: string) => requestLines({ create: null, proposedReason: null, changes: [{ field: 'assignee', label: '担当', before: null, after, beforeShown: '（なし）', afterShown: '架空 太郎', changePercent: null }] })
+    expect(changedLines(change('u-1'), change('u-1'))).toEqual([])
+    expect(changedLines(change('u-1'), change('u-2'))).toEqual([{ label: '担当', before: '架空 太郎', after: '架空 太郎（見た目は同じですが、前と違います）' }])
+  })
+})
+
 describe('the 案 of the meeting the record came from are offered beside the set, and added by the same press (owner decision 2026-12-24, 片付け ア)', () => {
   const meetings = [{ id: 'meeting-old', at: '2026-12-01T10:00:00Z' }, { id: 'meeting-1', at: '2026-12-19T10:00:00Z' }, { id: 'meeting-later', at: '2026-12-21T10:00:00Z' }]
   const proposals = [
@@ -678,6 +693,12 @@ describe('the 案 of the meeting the record came from are offered beside the set
     const before = world({ sends: [MAIL], approvals: [], drafts: [draft('mail-1')] })
     const b = await before.service.view(member, 'run-1')
     expect(b.ok && 'proposals' in b.value.prepared).toBe(false)
+  })
+
+  it('a correction offers those of the meeting its first run was about, not of one held since', async () => {
+    const w = world({ sends: [MAIL], approvals: [], drafts: [draft('mail-1')], meetings, proposals, correctionBegan: '2026-12-22T08:00:00.000Z' })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.proposals?.map(p => p.id)).toEqual(['task-aaaaaa'])
   })
 
   it('added after the sends, as the presser; pressed again it is already a やること, never a second one; an 案 not offered is never pressed', async () => {
