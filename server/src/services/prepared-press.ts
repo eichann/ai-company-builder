@@ -193,9 +193,12 @@ export const PENDING_SET_RUNS = 30
 const stateAt = (entries: readonly LedgerEntry[], asOf: string): ApprovalView['state'] | null =>
   (entries.filter(e => e.at <= asOf && e.toState !== null).at(-1)?.toState ?? null) as ApprovalView['state'] | null
 
-/** What a request asks for, line by line: compared by the values themselves (two people may have one name). */
+/**
+ * What a request asks for, line by line. A change is compared by its value (two people may have one name); a create by its
+ * shown words, as its card carries no person's id.
+ */
 export function requestLines(v: Pick<ApprovalView, 'create' | 'changes' | 'proposedReason'>): PressLine[] {
-  const made = v.create ? [{ label: '名前', text: v.create.title, same: v.create.title }, ...v.create.fields.map(f => ({ label: f.label, text: f.shown, same: JSON.stringify(f.value ?? f.shown) }))] : []
+  const made = v.create ? [{ label: '名前', text: v.create.title, same: v.create.title }, ...v.create.fields.map(f => ({ label: f.label, text: f.shown, same: f.shown }))] : []
   const reason = v.proposedReason ? [{ label: '理由', text: v.proposedReason, same: v.proposedReason }] : []
   return [...made, ...v.changes.map(c => ({ label: c.label, text: c.afterShown, same: JSON.stringify(c.after) })), ...reason]
 }

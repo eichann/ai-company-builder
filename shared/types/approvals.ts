@@ -109,8 +109,7 @@ export interface ApprovalView {
   contentHidden?: true
   recordGone?: true
   /** A create: what would be made (null too when it is added to a record the viewer does not read now, as `changes` is empty). */
-  /** (`value`: the field's own value, as `changes` has it; absent from an older server.) */
-  create: { title: string; fields: Array<{ label: string; shown: string; value?: PluginFieldValue }> } | null
+  create: { title: string; fields: Array<{ label: string; shown: string }> } | null
   /** A create of a record, while pending: similar records already in ACB that the viewer may read (design §6-3, plugins.md "Similar records"), so a duplicate is noticed before approving; null otherwise. */
   similar: SimilarRecords | null
   /**

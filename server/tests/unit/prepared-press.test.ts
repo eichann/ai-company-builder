@@ -657,13 +657,10 @@ describe('a write the outside refused for sure is 送れていない, with its w
 })
 
 describe('what a correction changed in a request (「前→後」)', () => {
-  it('is told by the values: another person of the same name is a change, in a request to change and in one to create', () => {
+  it('is told by the values: another person of the same name is a change', () => {
     const change = (after: string) => requestLines({ create: null, proposedReason: null, changes: [{ field: 'assignee', label: '担当', before: null, after, beforeShown: '（なし）', afterShown: '架空 太郎', changePercent: null }] })
-    const create = (value: string) => requestLines({ create: { title: '新しい研修', fields: [{ label: '担当', shown: '架空 太郎', value }] }, proposedReason: null, changes: [] })
-    for (const lines of [change, create]) {
-      expect(changedLines(lines('u-1'), lines('u-1'))).toEqual([])
-      expect(changedLines(lines('u-1'), lines('u-2'))).toEqual([{ label: '担当', before: '架空 太郎', after: '架空 太郎（見た目は同じですが、前と違います）' }])
-    }
+    expect(changedLines(change('u-1'), change('u-1'))).toEqual([])
+    expect(changedLines(change('u-1'), change('u-2'))).toEqual([{ label: '担当', before: '架空 太郎', after: '架空 太郎（見た目は同じですが、前と違います）' }])
   })
 })
 

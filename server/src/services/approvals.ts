@@ -602,11 +602,11 @@ export function createApprovalService(deps: ApprovalDeps) {
     const { first, last } = requestOrigin(handle, a.row.id)
     let create: ApprovalView['create'] = null
     if (payload.create) {
-      let fields: NonNullable<ApprovalView['create']>['fields'] = []
+      let fields: Array<{ label: string; shown: string }> = []
       if (plugin && payload.record === null) {
         const values = externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, payload.object, payload.create.properties).values
         fields = Object.entries(values).filter(([k]) => k !== 'title' && k !== 'summary')
-          .map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, value: v as PluginFieldValue, shown: shownFor(viewer.companyId)(v as PluginFieldValue, def?.fields[k]) }))
+          .map(([k, v]) => ({ label: def?.fields[k]?.label ?? k, shown: shownFor(viewer.companyId)(v as PluginFieldValue, def?.fields[k]) }))
       }
       create = { title: payload.create.title, fields }
     }
