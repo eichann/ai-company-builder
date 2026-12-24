@@ -92,7 +92,7 @@ void app.whenReady().then(async () => {
   const tls = { key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }
   https.createServer(tls, (_req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(PAGE) }).listen(port, '127.0.0.1')
   const code = process.env.CODE!
-  const { createBrowserWindowShell } = await import(code === 'before' ? '../electron/browser-window' : code === 'B' ? '../electron/browser-window.b' : '../electron/browser-window.a') as typeof Shell
+  const { createBrowserWindowShell } = await import(code === 'before' ? '../electron/browser-window' : code === 'B' ? '../electron/browser-window.b' : code === 'C' ? '../electron/browser-window.c' : '../electron/browser-window.a') as typeof Shell
   const shell = createBrowserWindowShell({ log: { warn: () => {} } })
   const out: Record<string, unknown> = {}
   for (const how of ['open', 'dock-before-1', 'dock-before-2', 'dock-before-person', 'dock-before-used', 'dock-during', 'covered']) {

@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, macos-26]
-        code: [before, B, A]
+        code: [C]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
