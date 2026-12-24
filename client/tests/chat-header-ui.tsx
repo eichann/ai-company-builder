@@ -678,6 +678,9 @@ const control = {
 }
 const pendingQuestions = new Map<string, ReturnType<typeof parseChoiceQuestions>>()
 Object.assign(window, { __acbChat: control })
+// The app's cards that wait for the member's press (AppShell hands its one list in): a spec sets them through __acbWaiting.
+let setWaitingCards: (cards: ReadonlyArray<{ cardId: string }>) => void = () => {}
+Object.assign(window, { __acbWaiting: (ids: string[]) => setWaitingCards(ids.map(cardId => ({ cardId }))) })
 
 function manualStream(signal: AbortSignal | null | undefined): Response {
   const body = new ReadableStream<Uint8Array>({
@@ -807,12 +810,16 @@ function OpenRecordStandIn({ recordId }: { recordId: string | null }) {
 }
 
 /** The main pane's chat, with とまり pinned when ?tomari=1. */
-function PreviewChatPanel(props: Parameters<typeof ChatPanel>[0]) {
-  return params.get('tomari') === '1' ? <TomariChatPanel {...props} /> : <ChatPanel {...props} />
+type PreviewPanelProps = Omit<Parameters<typeof ChatPanel>[0], 'waitingCards'>
+const NONE_WAITING: ReadonlyArray<{ cardId: string }> = []
+function PreviewChatPanel(props: PreviewPanelProps) {
+  const [waitingCards, setCards] = useState<ReadonlyArray<{ cardId: string }>>([])
+  setWaitingCards = setCards
+  return params.get('tomari') === '1' ? <TomariChatPanel {...props} /> : <ChatPanel {...props} waitingCards={waitingCards} />
 }
-function TomariChatPanel(props: Parameters<typeof ChatPanel>[0]) {
+function TomariChatPanel(props: PreviewPanelProps) {
   const { pinned, calls } = useTomariPreview(sessionId => void runCommand('chat.openConsultation', { sessionId }))
-  const panel = <ChatPanel {...props} pinned={pinned} />
+  const panel = <ChatPanel {...props} waitingCards={NONE_WAITING} pinned={pinned} />
   // ?talk=1: T11's ways to call とまり beside the chat (tests/tomari-preview-ui.tsx).
   return params.get('talk') === '1' ? <div className="flex h-full">{<TomariTalkPreview calls={calls} />}<div className="h-full min-w-0 flex-1">{panel}</div></div> : panel
 }
@@ -822,8 +829,8 @@ const width = Number(params.get('width')) || 760
 const listOpen = params.get('list') === 'open'
 createRoot(document.getElementById('root')!).render(params.get('panes') === '2'
   ? <div className="h-screen flex bg-gray-50 dark:bg-zinc-950">
-      <section aria-label="左の欄" className="h-full flex-1 min-w-0 border-r border-gray-200 dark:border-zinc-800"><ChatPanel departmentPath="/tmp/acb-preview" paneId="chat" listOpenAtStart={listOpen} /></section>
-      <section aria-label="右の欄" className="h-full flex-1 min-w-0"><ChatPanel departmentPath="/tmp/acb-preview" paneId="right" listOpenAtStart={listOpen} /></section>
+      <section aria-label="左の欄" className="h-full flex-1 min-w-0 border-r border-gray-200 dark:border-zinc-800"><ChatPanel waitingCards={NONE_WAITING} departmentPath="/tmp/acb-preview" paneId="chat" listOpenAtStart={listOpen} /></section>
+      <section aria-label="右の欄" className="h-full flex-1 min-w-0"><ChatPanel waitingCards={NONE_WAITING} departmentPath="/tmp/acb-preview" paneId="right" listOpenAtStart={listOpen} /></section>
     </div>
   : <div className="h-screen flex justify-end bg-gray-50 dark:bg-zinc-950">
       {(params.get('minutes') === '1' || autoTurn) && <AutoTurnList />}

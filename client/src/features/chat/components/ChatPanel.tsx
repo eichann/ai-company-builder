@@ -6,6 +6,7 @@ import { useAuthStore } from '../../../stores/authStore'
 import { OpenConsultationContext } from '../consultation-context'
 import { type SlashCommandItem } from './SlashCommandDropdown'
 import { ChatSidebar, type PinnedStarted } from './ChatSidebar'
+import type { WaitingCard } from '../consultationStatus'
 import { ChatPanelChat, type ChatInputRequest, type KeptConversation } from './ChatConversation'
 import { AuthSettings } from './ChatAuthSettings'
 import { ChatAuthChecking, ChatSetupNeeded } from './ChatAuthGate'
@@ -81,6 +82,8 @@ interface ChatPanelProps {
    * deleted, not one of the tabs (never remembered or closed with them). Its row opens it in this pane.
    */
   pinned?: PinnedConversation | null
+  /** The app's cards that wait for the member's press now (the app's one list, 受け箱's too): the consultation holding one is 「あなたの番」. */
+  waitingCards: readonly WaitingCard[]
   /**
    * The panel fills the screen (とまり's place): the pinned conversation comes to the front as it starts to (any
    * other may then be chosen), and a conversation keeps a readable width in the middle.
@@ -127,7 +130,7 @@ export function ChatPanel(props: ChatPanelProps) {
   return <CompanyChatPanel key={`${userId}:${companyId}`} userId={userId} {...props} />
 }
 
-function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, ownDepartments, listOpenAtStart = false, consultationList, pinned, full = false }: ChatPanelProps & { userId: string }) {
+function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, ownDepartments, listOpenAtStart = false, consultationList, pinned, full = false, waitingCards }: ChatPanelProps & { userId: string }) {
   const { t } = useTranslation()
   const chatServer = useChatServer()
   const currentCompany = useAppStore((s) => s.currentCompany)
@@ -487,6 +490,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 activeDepartment={stableDepartment}
                 todayFolder={todayFolder}
                 ownDepartments={ownDepartments}
+                waitingCards={waitingCards}
                 chatServer={chatServer}
                 authMode={authMode}
                 codexStatus={codexStatus}
@@ -521,6 +525,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 activeDepartment={stableDepartment}
                 todayFolder={todayFolder}
                 ownDepartments={ownDepartments}
+                waitingCards={waitingCards}
                 chatServer={chatServer}
                 authMode={authMode}
                 codexStatus={codexStatus}

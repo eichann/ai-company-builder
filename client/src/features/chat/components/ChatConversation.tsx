@@ -39,6 +39,7 @@ import { returnToInput, useQueuedSendFlush, useSteering } from '../hooks/useStee
 import { usePromptSuggestion } from '../hooks/usePromptSuggestion'
 import { useChatAutoScroll } from '../hooks/useChatAutoScroll'
 import { useConsultationStatus } from '../hooks/useConsultationStatus'
+import type { WaitingCard } from '../consultationStatus'
 import { useDiscardBlankOnLeave } from '../hooks/useDiscardBlankOnLeave'
 import { useAgentModelSelection } from '../hooks/useAgentModelSelection'
 import { useRateLimitsRefresh, useStreamingChat } from '../hooks/useStreamingChat'
@@ -104,6 +105,8 @@ export interface ChatPanelChatProps {
    * command registry), not this flag.
    */
   isShown: boolean
+  /** The app's cards that wait for the member's press now (this conversation's own make it their turn). */
+  waitingCards?: readonly WaitingCard[]
   /** The chat pane this tab is in (the layout leaf id; `chat` for the main one and a consultation's own window). */
   paneId?: string
   departmentPath?: string
@@ -211,7 +214,7 @@ export type ChatInputRequest =
 
 // Memoised: every tab stays mounted, and the parent re-renders on any tab's
 // title change or tab switch. Its props are stable (see CompanyChatPanel).
-export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, ownDepartments, kept }: ChatPanelChatProps) {
+export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, departmentPath, activeDepartment, chatServer, authMode, codexStatus, slashCommands, onShowSettings, onTitleChange: reportTitle, onNewTab, onToggleSidebar, sidebarOpen, initialSessionId, initialTopicRecordId, onSessionIdChange, onLeftBlank, inputRequest, onInputRequestConsumed, onOpenInWindow: openInWindowProp, standalone, paneId = 'chat', todayFolder, ownDepartments, kept, waitingCards }: ChatPanelChatProps) {
   // A kept conversation never moves to a window of its own (it is pinned in this one).
   const onOpenInWindow = kept ? undefined : openInWindowProp
   const { t } = useTranslation()
@@ -638,7 +641,7 @@ export const ChatPanelChat = memo(function ChatPanelChat({ tabId, isShown, depar
     setMessages,
     onAdded: lines => { for (const m of lines) if (!timestampsRef.current.has(m.id)) timestampsRef.current.set(m.id, new Date(m.timestamp)) },
   })
-  useConsultationStatus({ tabId, conversationId: currentSessionId, isShown, status, approval: pendingApproval, interaction: currentInteraction, messages, rootPath: currentCompany?.rootPath, readHold })
+  useConsultationStatus({ tabId, conversationId: currentSessionId, isShown, status, approval: pendingApproval, interaction: currentInteraction, messages, waitingCards, rootPath: currentCompany?.rootPath, readHold })
 
   // Left for another conversation with nothing typed: the tab closes and the empty conversation goes.
   useDiscardBlankOnLeave({

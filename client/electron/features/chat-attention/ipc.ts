@@ -36,11 +36,11 @@ export function localDay(now: Date): string {
 
 const COMPANY = /^[A-Za-z0-9_-]{1,200}$/
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
-/** Read back as written (a day and its count): anything else is not known, like a file that cannot be read. */
+/** Read back as written (a day and its counts; `waits` is absent in a file from before it existed): anything else is not known, like a file that cannot be read. */
 function isMemory(value: unknown): boolean {
   if (!isRecord(value)) return false
   const memory = chatAttentionMemoryOf(value)
-  return memory.day === value.day && memory.count === value.count
+  return memory.day === value.day && memory.count === value.count && (value.waits === undefined || memory.waits === value.waits)
 }
 
 export function registerChatAttentionIpc(ipc: IpcRegistrar, deps: {
