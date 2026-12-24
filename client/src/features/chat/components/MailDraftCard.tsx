@@ -1,6 +1,6 @@
 // The mail card keeps its view / edit steps (and the reply box's confirm step) in one component: they share the draft
 // shown and the hash the send carries, and splitting them would pass that state around.
-import { memo, useImperativeHandle, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
+import { memo, useCallback, useImperativeHandle, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { CheckCircle, EnvelopeSimple, FilePdf, LinkSimple, Robot, Warning } from '@phosphor-icons/react'
 import {
   DOCUMENT_CHANGED, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, fileSizeLabel, recipientLine, replyNeedsConfirm, type MailDraftCard as Card, type OutboundMailResult,
@@ -12,7 +12,10 @@ import { BASIS_KIND_WORDS, basisLine, basisNeedsCare, unconfirmedWrittenFirst, t
 
 import type { MailAlreadySent, MailAttachmentView, MailRecipientView, OutboundMailView } from '../../../../../shared/types/outbound-mail'
 import { runCommand, useCommandAvailable } from '../../../shared/commands/commands'
-import { mailOutbound, type MailOutbound } from '../api'
+import { mailOutbound, onMailMayHaveChanged, type MailOutbound } from '../api'
+import { useInView } from '../../../shared/hooks/useInView'
+import { useIpcEvent } from '../../../shared/hooks/useIpcEvent'
+import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { MailBody } from './MailBody'
 import { MailSendButton } from './MailSendButton'
 import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
@@ -206,8 +209,10 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
 }) {
   const [draft, setDraft] = useState(card.draft)
   const [step, setStep] = useState<Step>('view')
-  const [busy, setBusy] = useState(false)
+  const [busy, drawBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
+  // The draft as it is now, changed under what the member is writing: said, and shown when they ask for it.
+  const [newer, setNewer] = useState<OutboundMailView | null>(null)
   const [needsConsent, setNeedsConsent] = useState(false)
   // Edit step.
   const [subject, setSubject] = useState(draft.subject)
@@ -227,7 +232,14 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const [typedFills, setFills] = useState<Fills>({ of: '', subject: [], body: [] })
   // The hash it was asked for: another version is asked about anew.
   const [askedFor, setAskedFor] = useState<string | null>(null)
-  const root = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement | null>(null)
+  // Following the draft (`look`): whether the card is on screen, one reading at a time, and whether one is owed.
+  const following = useRef({ inView: false, busy: false, looking: false, owed: false, opened: false, again: () => {} })
+  const setBusy = (on: boolean) => {
+    following.current.busy = on
+    drawBusy(on)
+    if (!on && following.current.owed) following.current.again()
+  }
   // The reply box: the saved body its text started from, so a change of the member's is told from one made elsewhere. A
   // ref, as a press reads it again after its own awaits.
   const boxFrom = useRef(draft.body ?? '')
@@ -280,7 +292,11 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
         if (r.code === DOCUMENT_CHANGED) setStep('view')
         const now = await readNow()
         failed(now?.success ? { ...r, draft: now.draft } : r)
-      } else failed(r)
+      } else {
+        // The draft moved on: read as soon as this press is over, what is typed kept (`take`).
+        if (r.code === 'VERSION_CONFLICT') following.current.owed = true
+        failed(r)
+      }
     } finally {
       setBusy(false)
     }
@@ -288,8 +304,9 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
 
   // A consultation keeps the card as it was drawn: with files on it, opening it reads the draft as it is now (a PDF whose
   // document changed is made again there). Nothing can be pressed meanwhile; unreadable, the card stays as it was.
+  const readsFilesFirst = !justRead && draft.state === 'draft' && draft.byMe !== false && !!draft.attachments?.length
   useOnOpen(() => {
-    if (justRead || draft.state !== 'draft' || draft.byMe === false || !draft.attachments?.length) return
+    if (!readsFilesFirst) return
     setBusy(true)
     void readNow().then(now => { if (now?.success) setDraft(now.draft) }).finally(() => setBusy(false))
   })
@@ -299,6 +316,56 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const filled = { subject: fillMarks(draft.subject, fills.subject), body: fillMarks(draft.body ?? '', fills.body) }
   const left = [...marksLeft(filled.subject), ...marksLeft(filled.body)]
   const askUnfilled = askedFor === draft.hash && left.length > 0
+
+  // The open card follows the draft: read again as it comes on screen and when the company's records changed (the AI
+  // rewrote it, another window). Nothing typed: the draft of now takes its place. What the member typed is never dropped by it.
+  const sameContent = (a: OutboundMailView, b: OutboundMailView) => a.state === b.state && textOf(a) === textOf(b) && recipientsKey(a) === recipientsKey(b)
+  const typing = step === 'edit' || [...fills.subject, ...fills.body].some(v => v?.trim()) || (replyBox && body !== boxFrom.current) || resendReason.trim() !== ''
+  const moved = newer && draft.state === 'draft' && newer.version >= draft.version && !sameContent(newer, draft) ? newer : null
+  const show = (fresh: OutboundMailView) => {
+    setDraft(fresh)
+    setBody(fresh.body ?? '')
+    boxFrom.current = fresh.body ?? ''
+    setResendReason('')
+    setNewer(null)
+    setNotice(null)
+    if (step === 'edit' || fresh.state !== 'draft') setStep('view')
+  }
+  const take = useLatestRef((fresh: OutboundMailView, opening: boolean) => {
+    // Pressed or settled here while it was read: that answer is the newer one.
+    if (following.current.busy) { following.current.owed = true; return }
+    if (draft.state !== 'draft' || fresh.version < draft.version) return
+    // Only its files (a PDF made again says so itself) or nothing: no word, and what is typed stands on the version of now.
+    if (sameContent(fresh, draft)) { setDraft(fresh); return }
+    if (typing) { setNewer(fresh); return }
+    show(fresh)
+    if (!opening && fresh.state === 'draft') setNotice({ tone: 'info', text: `${recipientsKey(fresh) !== recipientsKey(draft) ? MAIL_WORDS.recipientsChanged : ''}${MAIL_WORDS.movedShown(fresh.lastChangedBy === 'ai')}` })
+  })
+  const look = useLatestRef(async (opening = false) => {
+    const f = following.current
+    if (draft.state !== 'draft' || draft.byMe === false) return
+    if (!f.inView || f.busy || f.looking) { f.owed = true; return }
+    f.owed = false
+    f.looking = true
+    const now = await outbound.getOutboundMail(card.companyId, draft.id).catch(() => null)
+    f.looking = false
+    if (now?.success) take.current(now.draft, opening)
+    if (f.owed) void look.current()
+  })
+  following.current.again = () => { void look.current() }
+  const watch = useInView<HTMLDivElement>(inView => {
+    const f = following.current
+    f.inView = inView
+    if (!inView) return
+    const opening = !f.opened
+    f.opened = true
+    // Read for this very opening already, and nothing heard since.
+    if (opening && (justRead || readsFilesFirst) && !f.owed) return
+    void look.current(opening)
+  })
+  const rootRef = useCallback((el: HTMLDivElement | null) => { root.current = el; watch(el) }, [watch])
+  const changes = useCallback((listener: (change: undefined) => void) => onMailMayHaveChanged(card.companyId, () => listener(undefined)), [card.companyId])
+  useIpcEvent(changes, () => { void look.current() })
   const startEdit = () => (slack ? Promise.resolve().then(() => { setBody(filled.body); setStep('edit') }) : run(() => outbound.getOutboundMailRecipients(card.companyId, draft.id), r => {
     setChoices(r.recipients?.recipients ?? [])
     setTo(draft.to.map(x => x.ref))
@@ -347,13 +414,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     let shown = draft
     if (filled.subject !== draft.subject || filled.body !== (draft.body ?? '')) {
       const saved = await outbound.updateOutboundMail(card.companyId, draft.id, { expectedVersion: draft.version, ...(slack ? {} : { subject: filled.subject }), body: filled.body }, card.conversationId ?? undefined)
-      if (!saved.success) {
-        if (saved.code !== 'VERSION_CONFLICT') return saved
-        // Changed elsewhere meanwhile: the text as it is now is shown, nothing sent.
-        setStep('view')
-        const now = await outbound.getOutboundMail(card.companyId, draft.id)
-        return now.success ? { ...saved, draft: now.draft } : saved
-      }
+      // Changed elsewhere meanwhile (VERSION_CONFLICT): nothing sent, what was filled in stays, and the change is said (`run`).
+      if (!saved.success) return saved
       shown = saved.draft
       setDraft(shown)
       setBody(shown.body ?? '')
@@ -477,7 +539,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const canFill = draft.state === 'draft' && draft.byMe !== false && !boxShown
 
   return (
-    <div ref={root} role="group" aria-label={slack ? MAIL_WORDS.slackDraft : `メール：${draft.subject}`} data-state={draft.state} className="my-2 rounded-card border border-gray-200 p-3 dark:border-zinc-700">
+    <div ref={rootRef} role="group" aria-label={slack ? MAIL_WORDS.slackDraft : `メール：${draft.subject}`} data-state={draft.state} className="my-2 rounded-card border border-gray-200 p-3 dark:border-zinc-700">
       <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-gray-900 dark:text-zinc-100">
         {draft.state === 'sent' ? <CheckCircle size={15} weight="bold" aria-hidden className="text-emerald-600" />
           : draft.state === 'unknown' ? <Warning size={15} weight="bold" aria-hidden className="text-amber-500" />
@@ -511,7 +573,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <label className="block">本文<textarea value={body} onChange={e => setBody(e.target.value)} rows={10} className="mt-0.5 w-full rounded-small border border-gray-300 px-2 py-1 font-sans dark:border-zinc-600 dark:bg-zinc-900" /></label>
           <div className="flex gap-2">
             <button type="button" className={PRIMARY} disabled={busy} onClick={() => void save()}>{MAIL_WORDS.save}</button>
-            <button type="button" className={BUTTON} disabled={busy} onClick={() => setStep('view')}>やめる</button>
+            <button type="button" className={BUTTON} disabled={busy} onClick={() => { if (moved) show(moved); else setStep('view') }}>やめる</button>
           </div>
         </div>
       ) : (
@@ -530,6 +592,10 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       )}
 
       {checking && files.length > 0 && <p role="status" className="mt-1 text-caption text-text-muted">{MAIL_WORDS.attachmentsChecking}</p>}
+      {moved && <div role="status" className={`mt-2 flex flex-wrap items-center gap-2 rounded-control border px-2 py-1.5 text-xs ${NOTICE_CLASS.warn}`}>
+        {MAIL_WORDS.movedKept(moved.lastChangedBy === 'ai')}
+        <button type="button" className={BUTTON} disabled={busy} onClick={() => show(moved)}>{MAIL_WORDS.seeMoved}</button>
+      </div>}
       {notice && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-xs ${NOTICE_CLASS[notice.tone]}`}>{notice.text}</div>}
       {draft.state === 'sent' && draft.awaitReply?.chosenUntil && <p className="mt-2 text-xs text-gray-600 dark:text-zinc-400">{MAIL_WORDS.waitingReply(awaitDayLabel(draft.awaitReply.chosenUntil))}</p>}
       {draft.state === 'unknown' && !notice && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{unknownText(draft.channel, draft.byMe !== false)}</p>}
