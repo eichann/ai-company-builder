@@ -469,9 +469,6 @@ const agentInteractions = new AgentInteractions((owner, event, request) => {
   const target = webContentsById(owner)
   if (target && !target.isDestroyed()) target.send(`agent-interaction:${event}`, request)
 })
-// The send stays unguarded, as it always was: a destroyed window rejects the approval.
-const toolApprovals = createToolApprovals(request => webContentsForSession(request.appSessionId)?.send('tool-approval-request', request))
-registerAgentInteractionsIpc(ipc, { interactions: agentInteractions, approvals: toolApprovals })
 
 // Server API URL - read from config.json (set during first-launch setup) with env fallback
 const getServerApiUrl = (): string => config.serverUrl()
@@ -1169,6 +1166,10 @@ const pluginRuns = createPluginRuns({
     return r.code === 'MAIL_NOT_FOUND' ? 'gone' : null
   },
 })
+// The approval banner, unasked in a step that works by itself behind a plugin's screen (features/agent-interactions).
+// The send stays unguarded, as it always was: a destroyed window rejects the approval.
+const toolApprovals = createToolApprovals(request => webContentsForSession(request.appSessionId)?.send('tool-approval-request', request), id => pluginRuns.worksAlone(id))
+registerAgentInteractionsIpc(ipc, { interactions: agentInteractions, approvals: toolApprovals })
 // A screen's `documents.read` (係 C3): the company's own clone on this PC, known from the clone itself (company-roots.ts).
 const cloneFacts = {
   originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
