@@ -1057,6 +1057,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     concerned,
     calendarGrantNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.calendarEventsReadonly),
     mailReadNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.gmailReadonly),
+    reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
   })
 
   const records = createRecordService({
