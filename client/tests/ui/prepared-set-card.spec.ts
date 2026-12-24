@@ -79,3 +79,14 @@ test('a change of many fields is shown whole: nothing of what goes is folded awa
   await expect(c.locator('[data-slot="amount"] details')).toHaveCount(0)
   expectNoPageErrors(state)
 })
+
+test('a press out elsewhere: the button is off with when it may be pressed again, and ［読み直す］ shows what went', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'pressing' })
+  const c = card(page)
+  await expect(c).toContainText('いま送っています')
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
+  await c.getByRole('button', { name: '読み直す' }).click()
+  await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
+  expect(await pressed(page)).toEqual([])
+  expectNoPageErrors(state)
+})

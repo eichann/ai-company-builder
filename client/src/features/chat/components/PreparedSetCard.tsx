@@ -149,7 +149,11 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
         </li>)}
       </ol>
       {note && <p role="status" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX[note.tone]}`}>{note.text}</p>}
-      {pressing && <p role="status" className="text-small text-text-muted">{SET_WORDS.inProgress(timeOf(pressing.pressAgainAt))}</p>}
+      {/* A press out elsewhere (another window, or one that never finished): its time is the server's, read again here. */}
+      {pressing && <div className="flex flex-wrap items-center gap-2">
+        <p role="status" className="text-small text-text-muted">{SET_WORDS.inProgress(timeOf(pressing.pressAgainAt))}</p>
+        <RereadButton busy={reading} onRead={() => { setNote(null); void read() }} />
+      </div>}
       {toGo.length > 0 && set.readiness === 'ready' && <div className="flex flex-wrap items-center gap-2">
         {mail
           ? <MailSendButton key={`${set.hash}:${mail.draft.id}:${mail.draft.hash}`} draft={mail.draft} disabled={!canPress} onSend={() => void press()}

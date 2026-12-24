@@ -9,6 +9,7 @@
 //   lost       the press's answer never arrives: 届いたか分かりません, read again; the second read says what went
 //   waiting    the change waits for someone else's OK; the mail went
 //   many       the change has many fields: all of them shown, none folded
+//   pressing   a press is out elsewhere when the card opens; it ends, and ［読み直す］ shows what went
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
@@ -52,9 +53,10 @@ const draft: OutboundMailView = {
 
 type Slot = PreparedSetView['slots'][number]
 let states: { amount: Slot['state']; thanks: Slot['state'] } = { amount: 'ready', thanks: 'ready' }
+let reads = 0
 let presses = 0
 const set = (): PreparedSetView => ({
-  runId: 'run-preview01', readiness: 'ready', hash: SET_HASH, pressing: null,
+  runId: 'run-preview01', readiness: 'ready', hash: SET_HASH, pressing: CASE === 'pressing' && reads === 1 ? { pressAgainAt: '2099-01-01T01:10:00.000Z' } : null,
   slots: [
     { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount },
     { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
@@ -66,7 +68,11 @@ const log = (input: PreparedPressInput) => {
 }
 
 installElectronAPI({
-  getPreparedSet: async () => ({ success: true, prepared: set() }),
+  getPreparedSet: async () => {
+    reads++
+    if (CASE === 'pressing' && reads > 1) states = { amount: 'sent', thanks: 'sent' }
+    return { success: true, prepared: set() }
+  },
   getApproval: async () => ({ success: true, approval, names: {} }),
   getOutboundMail: async () => ({ success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : draft }),
   pressPreparedSet: async (_c: string, _r: string, input: PreparedPressInput): Promise<PreparedPressResult> => {
