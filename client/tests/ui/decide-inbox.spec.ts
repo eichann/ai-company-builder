@@ -10,6 +10,32 @@ const strip = (page: Page) => page.locator('[data-destination-strip]')
 const inboxPlace = (page: Page) => strip(page).locator('[data-destination="inbox"]')
 const decideList = (page: Page) => page.locator('[data-inbox-place="decide"]')
 
+// The AI's own change is the member's only chance to notice a wrong write: its row says what changed first and wraps to a
+// second line instead of being cut after the 案件's name (owner FB 12-24); an older server's notice keeps its line.
+for (const [look, wraps] of [['old', false], ['1', true]] as const) {
+  test(`an AI change in お知らせ: ${wraps ? 'what changed first, on two lines' : 'an older server keeps its one cut line'}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: '1', aichange: look })
+    await inboxPlace(page).click()
+    await decideList(page).getByRole('tab', { name: /お知らせ/ }).click()
+    await decideList(page).getByRole('button', { name: /確認したもの/ }).click()
+    const row = page.locator('[data-inbox-row="record:deal-aichg001"]')
+    await expect(row).toBeVisible()
+    if (wraps) {
+      const line = row.locator('[data-inbox-line-text]')
+      await expect(line).toHaveText('確度 C（低） → B（中）、次のアクション （なし） → 見積を送る、金額 800,000 → 1,500,000 — AI が変えました（顧客の台帳）')
+      // Under the 案件's name, whole: never cut, the reason left to the opened view.
+      expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && getComputedStyle(el).textOverflow !== 'ellipsis')).toBe(true)
+      const [name, changes] = await Promise.all([row.getByText('みなと商事 研修導入', { exact: true }).boundingBox(), line.boundingBox()])
+      expect(changes!.y).toBeGreaterThan(name!.y)
+      await expect(row).not.toContainText('理由')
+      await expect(row).not.toContainText('さんの AI')
+    }
+    if (process.env.SCREENSHOTS) await row.screenshot({ path: `${process.env.SCREENSHOTS}/ai-change-row-${wraps ? 'after' : 'before'}.png` })
+    expectNoPageErrors(state)
+  })
+}
+
 test('switch on: 決めること one line a row, an approval opens its card, お知らせ is today\'s 受け箱, ⑦\'s mark on the やること row', async ({ page }) => {
   const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: '1' })
   await expect(inboxPlace(page).locator('[data-decide-count]')).toHaveText('3')

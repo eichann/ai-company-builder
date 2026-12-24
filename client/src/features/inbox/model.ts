@@ -8,7 +8,7 @@ import { UNDOABLE_NOTIFICATION_KINDS, type NotificationItem, type NotificationKi
 import { STOP_LOOK, type StopMeaning } from '../../../../shared/design-tokens/stop-meaning'
 import type { MeetingNews, NoticesState, TurnItem } from '../../../shared/notifications-app'
 import { jobNoticeTarget } from '../../../shared/jobs'
-import { CONTACT_NAME, thingKindOf, thingName, type ThingKind } from '../../../shared/thing-words'
+import { CALM, CONTACT_NAME, thingKindOf, thingName, type ThingKind } from '../../../shared/thing-words'
 import type { BrowserInboxPlans } from '../../../shared/browser-plans'
 import { BROWSER_WAITING_WORDS, browserWaitingText } from '../../../shared/browser-waiting-cards'
 import type { ContactView } from '../../../shared/contact-card'
@@ -82,6 +82,8 @@ export interface InboxItem {
   meetingId?: string
   /** 「どの〇〇の会議か」 waits for an answer on the row (`MeetingNews.asks`). */
   asks?: true
+  /** The line says what the AI changed (its only chance to be noticed): it wraps to a second line instead of being cut. */
+  lineWraps?: true
   /** A finished meeting's 「読み終わりました」: opening it or ［確認した］ marks it looked at on this PC (no notice holds it). */
   meetingNews?: true
   /** 「あと1日で読めなくなります」: a meeting still waiting to be read that the server drops tomorrow. */
@@ -160,6 +162,9 @@ const NEWS_DEFAULT = { tone: 'neutral' as const, word: 'お知らせ' }
 
 /** 「AI が…を始めました」 whose turn ended with nothing changed (the server sends it read, `aiTurnOver`). */
 const AI_TURN_OVER_WORDS = { tone: 'neutral' as const, word: '読みました' }
+
+/** 「AI が…を始めました」 whose prepared changes wait for a person (`aiWaiting`): the line says for whom. */
+const AI_WAITING_WORDS = { tone: 'ai' as const, word: '準備しました' }
 
 /** An unread notice the server marks settled (`shared/core/notification-settle.ts`): news that its matter is over. */
 const SETTLED_WORDS = { tone: 'success' as const, word: '片付きました' }
@@ -267,21 +272,33 @@ function noticeAction(n: NotificationItem): InboxAction {
   return { kind: 'openRecord', recordId: n.recordId, title: n.recordTitle }
 }
 
+/** Where an AI's change wrote: `places` from a server that names the spreadsheets too; `place` alone from one before it. */
+const placesOf = (n: NotificationItem): string[] => n.aiChange?.places ?? (n.aiChange?.place ? [n.aiChange.place] : [])
+
 /**
  * 「Nか所直しました（顧客の台帳・係数表）」: a record's unread notices (newest first) whose newest is an AI's change not written
  * back — N the fields its changes named (each once), then the places it wrote — and the plugin whose screen shows them.
  * Null when the newest is something else, or a server before `changed` said nothing of the fields (the notice's own text stays).
  */
-export function aiChangesSummary(unreadNewestFirst: readonly NotificationItem[]): { line: string; pluginId: string } | null {
+export function aiChangesSummary(unreadNewestFirst: readonly NotificationItem[]): { line: string; pluginId: string; wraps: boolean } | null {
   const newest = unreadNewestFirst[0]
   if (newest?.kind !== 'ai_changed' || !newest.aiChange || newest.aiChange.undone || !newest.aiChange.changed) return null
   const changes = unreadNewestFirst.filter(n => n.kind === 'ai_changed' && n.aiChange && !n.aiChange.undone)
   const fields = new Set(changes.flatMap(n => n.aiChange?.changed ?? []))
   if (fields.size === 0) return null
   // In the order it wrote (oldest first).
-  // `places` from a server that names the spreadsheets too; `place` alone from one before it.
-  const places = [...new Set([...changes].reverse().flatMap(n => n.aiChange?.places ?? (n.aiChange?.place ? [n.aiChange.place] : [])))]
-  return { line: `${fields.size}か所直しました${places.length > 0 ? `（${places.join('・')}）` : ''}`, pluginId: newest.aiChange.pluginId }
+  const places = [...new Set([...changes].reverse().flatMap(placesOf))]
+  // What changed, first (a server that sends each change as read); else how many.
+  const shown = changes.every(n => n.aiChange?.shown?.length) ? [...changes].reverse().flatMap(n => n.aiChange?.shown ?? []) : null
+  return { line: shown ? CALM.aiChanged(shown, places) : `${fields.size}か所直しました${places.length > 0 ? `（${places.join('・')}）` : ''}`, pluginId: newest.aiChange.pluginId, wraps: shown !== null }
+}
+
+/** A row's line from a notice: an AI's change says what changed first and wraps (the notice's own text otherwise). */
+function setLine(row: InboxItem, n: NotificationItem): void {
+  const shown = n.kind === 'ai_changed' ? n.aiChange?.shown : undefined
+  if (!shown?.length) { row.line = n.text; delete row.lineWraps; return }
+  row.line = `${CALM.aiChanged(shown, placesOf(n))}${n.aiChange?.undone ? '（元に戻しました）' : ''}`
+  row.lineWraps = true
 }
 
 /** ［元に戻す］ of a notice that offers it (UNDOABLE_NOTIFICATION_KINDS, an `ai_changed` not yet written back). */
@@ -293,7 +310,7 @@ function undoOf(n: NotificationItem): InboxItem['undo'] {
 function noticeRow(n: NotificationItem, section: InboxSection, badge: InboxItem['badge']): InboxItem {
   const action = noticeAction(n)
   const undo = undoOf(n)
-  return {
+  const row: InboxItem = {
     key: n.recordId ? `record:${n.recordId}` : `notice:${n.id}`, section, rank: section === 'waiting' ? RANK.stopped : RANK.other,
     thing: n.recordId ? thingKindOf({ type: n.recordType }) : 'notice',
     title: n.recordTitle || (n.kind.startsWith('job_') ? '自動の仕事' : n.kind === 'ok_waiver' ? 'OK を省いている決まり' : '知らせ'),
@@ -301,6 +318,8 @@ function noticeRow(n: NotificationItem, section: InboxSection, badge: InboxItem[
     action, actionLabel: action.kind === 'none' ? '確認した' : action.kind === 'openJobAccept' ? '引き受ける…' : '開く',
     ...(undo ? { undo } : {}),
   }
+  setLine(row, n)
+  return row
 }
 
 /**
@@ -420,16 +439,16 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
       // A read notice is no news, but a change it offers to undo stays on the one row (its newest such notice).
       if (n.read) { if (!row.undo) { const undo = undoOf(n); if (undo) row.undo = undo } continue }
       // A meeting keeps its own line (where its reading stands is newer than 「議事録が届きました」).
-      if (row.unreadNoticeIds.length === 0) { row.at = n.createdAt; if (!row.meetingId) row.line = n.text }
+      if (row.unreadNoticeIds.length === 0) { row.at = n.createdAt; if (!row.meetingId) setLine(row, n) }
       row.unreadNoticeIds.push(n.id)
       if (!row.undo) { const undo = undoOf(n); if (undo) row.undo = undo }
       // A stop about a row makes it a stop of あなた待ち (first, its look); a news row of 確認したもの becomes 新着.
       if (stop && !row.stop) Object.assign(row, { section: 'waiting', rank: RANK.stopped, stop: true, badge: { tone: stop, word: STOP_LOOK[stop].word }, line: n.text })
-      else if (row.section === 'seen' && !row.meetingId && fresh(n.createdAt)) { row.section = 'new'; row.line = n.text; row.at = n.createdAt }
+      else if (row.section === 'seen' && !row.meetingId && fresh(n.createdAt)) { row.section = 'new'; setLine(row, n); row.at = n.createdAt }
       continue
     }
     if (stop) { rows.set(key, asContact({ ...noticeRow(n, 'waiting', { tone: stop, word: STOP_LOOK[stop].word }), stop: true }, contact)); continue }
-    const badge = n.settled === true && !n.read ? SETTLED_WORDS : n.aiTurnOver === true ? AI_TURN_OVER_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
+    const badge = n.settled === true && !n.read ? SETTLED_WORDS : n.aiTurnOver === true ? AI_TURN_OVER_WORDS : n.aiWaiting === true ? AI_WAITING_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
     rows.set(key, asContact(noticeRow(n, !n.read && fresh(n.createdAt) ? 'new' : 'seen', badge), contact))
   }
   // A contact's one row says where it stands (the card's words); its reply over with a やること left → 確認したもの.
@@ -457,7 +476,11 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
     row.action = { kind: 'openPluginScreen', pluginId, recordId: id, title: row.title }
     row.actionLabel = '開く'
     if (!summary) continue
-    row.line = summary.line
+    // Some of the turn still waits for a person: its line says both what was written and what waits.
+    const waiting = unread.find(n => n.aiWaiting === true)
+    row.line = waiting?.text ?? summary.line
+    if (!waiting && summary.wraps) row.lineWraps = true
+    else delete row.lineWraps
     delete row.undo
   }
 

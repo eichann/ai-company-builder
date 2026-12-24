@@ -310,6 +310,11 @@ export interface NotificationItem {
     pluginId: string; operationId: string; undone: boolean
     /** What it changed, by the type's field labels (state left out). Absent from a server before it. */
     changed?: string[]
+    /**
+     * Each change as the member reads it, in `changed`'s order: label, the value before → after (choices by their label,
+     * money in yen). Absent from a server before it.
+     */
+    shown?: string[]
     /** Where it wrote outside, by the outside system's display name (「顧客の台帳」); absent when unknown. */
     place?: string
     /**

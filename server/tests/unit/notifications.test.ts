@@ -859,6 +859,21 @@ actions:
     expect(ofKind('u-alice', 'ai_started').find(n => n.id === third.id)).toMatchObject({ read: false, settled: true })
   })
 
+  it('an AI change in the notice: a number with its commas, the member\'s own AI without their name', async () => {
+    const parsed = parseTypeFile('deal', DEAL)
+    if (!parsed.ok) throw new Error(parsed.errors.join())
+    source.forCompany('a').records.insertTypeVersion({ name: 'deal', version: 1, definition: canonicalTypeJson(parsed.definition), source: 'plugin', commitSha: null, createdAt: TS })
+    const d = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: 'みなと商事', fields: { assignee: 'u-alice', amount: 800000 } })).record
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 1 }))
+    ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'set_amount', { expectedVersion: 2, args: { amount: 1500000 } }))
+    const row = (id: string, actor: string) => conn.prepare("INSERT INTO notifications (company_id, id, user_id, kind, record_id, record_version, action, actor_id, actor_kind, dedupe_key, created_at) VALUES ('a', ?, 'u-alice', 'ai_changed', ?, 3, 'set_amount', ?, 'ai', ?, ?)").run(id, d.id, actor, `ai_changed:op-${id}`, TS)
+    row('n-own', 'u-alice')
+    row('n-bob', 'u-bob')
+    const [bob, own] = ['n-bob', 'n-own'].map(id => ofKind('u-alice', 'ai_changed').find(n => n.id === id)!)
+    expect(own.text).toBe('AI が「みなと商事」を自動で変えました：金額 800,000 → 1,500,000')
+    expect(bob.text).toBe('Bobさんの AIが「みなと商事」を自動で変えました：金額 800,000 → 1,500,000')
+  })
+
   it('a turn that only prepared says what waits and for whom, never 「直す所はありませんでした」 nor settled; one that also changed says both', async () => {
     const parsed = parseTypeFile('deal', DEAL.replace('storage: server', 'storage: server\nimplements: [bundle]').replace('fields:\n', 'fields:\n  owner: { label: 持ち主, kind: person, source: server }\n  purpose: { label: 目的, kind: text, source: server }\n').replace('states: [open, after_meeting]', 'states: [open, after_meeting, closed]').replace('initial: open', 'initial: open\nfinal: [closed]'))
     if (!parsed.ok) throw new Error(parsed.errors.join())
