@@ -40,6 +40,8 @@ import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { createFrameWriter, type AfterSendLook, type FrameWritesApi } from '../electron/features/browser/frame-writes'
 import { trialStopOf, wireBrowserWork } from '../electron/features/browser/work'
+import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
+import { CARRIED_WORDS } from '../shared/browser-carried'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
 import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
@@ -463,6 +465,7 @@ test('a refused write\'s line: the address in the kept form (digits {n}, other w
   assert.equal(workRefusedWriteLine('POST', `https://${HOST}/api/tags?return=88123`, HOST), 'POST /api/tags?return=…（枠の外）')
   assert.equal(workRefusedWriteLine('POST', `https://${HOST}/api/tags/88123/Yamada?return&page=2#x`, HOST), 'POST /api/tags/{n}/{x}?return&page=…（枠の外）')
   assert.equal(workRefusedWriteLine('PUT', `https://${HOST}/api/tags`, HOST), 'PUT /api/tags（枠の外）')
+  assert.equal(workRefusedWriteLine('PUT', `https://${HOST}/api/tags`, HOST, ['kind', 'open']), 'PUT /api/tags（枠の外）：決めた値と違う項目「kind」「open」')
   assert.equal(workRefusedWriteLine('POST', 'https://other.example.test/api/tags?return=1', HOST), 'POST （枠の外）')
 })
 
@@ -1136,6 +1139,41 @@ test('a pre-approved Skill runs without the card or a preview; one whose text ch
   assert.equal(changed.w.calls.some(c => c.startsWith('framePermit')), false)
   await changed.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   assert.equal((await words).startsWith(W.doneUnconfirmed), true)
+})
+
+test('a value carried from another site: the card names where it was read before ［任せる］, the operator types it, the consultation AI is told nothing of it', async () => {
+  const carried = createCarriedValues(undefined, 1)
+  carried.keep({ userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }, 'keihi.example.test', ['申請番号'], [{ value: { kind: 'code', value: '0012' }, line: '申請番号 | 0012' }])
+  const ask = (world: ReturnType<typeof workWorld>, skill: string | null) => workWithCarried(world.wiring.work, carried, () => 'u-1')({
+    companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '番号を入れる', skill, items: [], values: [{ label: '名前', value: '<<読んだ値1>>' }, { label: '件名', value: '見本' }],
+    signal: new AbortController().signal, onCard: id => world.cards.push(id),
+  })
+  const world = workWorld({ answers: [SKILL_PLAN, '{"do":"type","ref":3,"text":"<<値1>>"}', CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
+  const words = ask(world, 'coupons')
+  for (let i = 0; i < 50 && world.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  const shown = world.wiring.card(COMPANY, FRAME_RUN)
+  // As the renderer reads it: the source comes through whole.
+  const view = readBrowserWriteView(shown?.ok ? shown.view : null, () => null)
+  assert.equal(view?.phase, 'ready')
+  assert.equal(view?.mine?.[0].value, '0012')
+  assert.deepEqual([view?.mine?.[0].from?.site, view?.mine?.[0].from?.line], ['keihi.example.test', '申請番号 | 0012'])
+  assert.deepEqual(view?.mine?.[1], { label: '件名', value: '見本' })
+  // A source out of shape: no card to press, never the value alone.
+  assert.equal(readBrowserWriteView({ ...view, mine: [{ label: '名前', value: '0012', from: { site: 1 } }] }, () => null), null)
+  await world.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  assert.doesNotMatch((await words).words, /0012|申請番号/)
+  assert.deepEqual(world.w.typed, ['0012'])
+
+  // A Skill that writes with no card first: stopped before the operator, the words saying how to go on.
+  const pre = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
+  assert.equal((await ask(pre, 'coupons')).words, CARRIED_WORDS.noCard)
+  assert.equal(pre.w.calls.some(c => c.startsWith('step') || c === 'enter'), false)
+  assert.ok(pre.w.calls.includes('frameEnd'), 'the site is let go')
+  // Every write waits for the person's press on the card: that card shows it, so the run goes on.
+  const pressed = { ...started({ needsApproval: false }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 1, used: 0, left: 1, confirm: 'person', body: ['title'], show: {} }] }
+  const own = workWorld({ answers: [DONE_PLAIN], press: true, frameStart: () => ({ kind: 'ok', value: pressed }) })
+  assert.notEqual((await ask(own, 'coupons')).words, CARRIED_WORDS.noCard)
+  assert.ok(own.w.calls.includes('step work'))
 })
 
 test('the operator says done without sending anything (trial 12/23: it stopped before the send a person presses): nobody is told it was sent', async () => {
@@ -1893,6 +1931,26 @@ test('readBackLanded: every sent value and a change, on the whole answers, nothi
   assert.equal(readBackLanded({ title: 'new' }, j({ title: { deep: 1 } }), j({ title: 'new' })), false, 'not plain before')
 })
 
+test('a write refused at an approved address names the fixed fields that were not as approved: on the person\'s card only, never a value, never to an AI or the server', async () => {
+  const at = (path: string, fields: Record<string, string>, left = 1): WorkFrame => ({ frame: 1, method: 'POST', path, query: null, fields, max: 1, left })
+  const differs = (frames: WorkFrame[], body: string, path = '/coupons') => (pickFrame(frames, shape('POST', `https://${HOST}${path}`, FORM, text(body))) as { differs?: string[] }).differs
+  assert.deepEqual(differs([at('/notes', {}), at('/coupons', { kind: 'draft', open: '0', lang: 'ja' })], 'kind=public&lang=ja'), ['kind', 'open'], 'another value and left out; the one as approved is not named')
+  assert.deepEqual(differs([at('/coupons', { kind: 'draft' })], 'kind=draft&kind=draft'), ['kind'], 'given twice')
+  assert.equal(differs([at('/notes', { kind: 'draft' })], 'kind=public'), undefined, 'another address')
+  assert.equal(differs([at('/coupons', { kind: 'draft' }), at('/coupons', {}, 0)], 'kind=public'), undefined, 'used up: another reason')
+
+  const { w, wiring, tool } = workWorld({
+    answers: [CLICK_SAVE, DONE_PLAIN], saveBody: '{"title":"冬","kind":"public-88123"}',
+    frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: { kind: 'draft-4242' }, max: 1, used: 0, left: 1 }] } }),
+  })
+  const said = await tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
+  assert.equal(w.site.requests.length, 0)
+  // The approved value stands in the plan's own sentence, as before; what the page sent stands nowhere.
+  assert.deepEqual(viewOf(wiring)?.result?.notDone, [`POST /coupons（枠の外）${CW.fieldsDiffer(['kind'])}`])
+  assert.equal(JSON.stringify(viewOf(wiring)).includes('88123'), false)
+  for (const [where, text] of [['words', String(said)], ['operator', JSON.stringify(w.materials)], ['server', JSON.stringify(w.calls)]]) assert.equal(text.includes('決めた値と違う項目'), false, where)
+})
+
 test('sentBodyWhole: only a body read whole (no repeated or nested field) may be read back', () => {
   const ok = readHeldWrite({ method: 'POST', url: `https://${HOST}/coupons/7`, host: HOST, contentType: JSON_TYPE, body: text('{"title":"冬","_token":"t"}') })
   const nested = readHeldWrite({ method: 'POST', url: `https://${HOST}/coupons/7`, host: HOST, contentType: JSON_TYPE, body: text('{"title":"冬","tags":["a"]}') })
@@ -1958,6 +2016,9 @@ test('a bound field holding another value than the person\'s is never sent and n
   assert.equal(w.calls.includes('framePromiseAdd'), false)
   const material = w.materials.at(-1) as { writes: Array<{ why?: string }> }
   assert.equal(material.writes[0].why, WORK_WRITE_WHY_WORDS['outside-promise'])
+  // The person's card alone names the field.
+  assert.deepEqual(viewOf(wiring)?.result?.notDone, [`POST /coupons${CW.fieldsDiffer(['title'])}`])
+  assert.equal(JSON.stringify([w.materials, w.calls]).includes('決めた値と違う項目'), false)
   assert.equal(viewOf(wiring)?.ask, undefined)
 })
 
