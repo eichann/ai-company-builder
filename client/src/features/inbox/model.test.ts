@@ -488,3 +488,10 @@ test('a PC made usable by an admin is news with its own word and nothing to open
   assert.equal(row?.actionLabel, '確認した')
   assert.deepEqual(row?.badge, { tone: 'neutral', word: 'PC を使えるようにしました' })
 })
+
+test('a browser run waiting for a sign-in is news with its own word; its card is in the consultation, so the row opens nothing (not the task list)', () => {
+  const waiting = notice('browser_login_waiting', '', AFTER, false, { text: 'ブラウザの仕事が、ログインのところで止まりました（サイト：shop.example.com）' })
+  const row = inboxView(state([], [waiting])).news.find(i => i.key === `notice:${waiting.id}`)
+  assert.deepEqual(row?.action, { kind: 'none' })
+  assert.deepEqual(row?.badge, { tone: 'neutral', word: 'ログインを待っています' })
+})

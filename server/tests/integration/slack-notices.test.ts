@@ -33,6 +33,7 @@ import { createSlackClient } from '../../src/services/slack-client'
 import { createSlackConnector, type SlackConnector } from '../../src/services/slack-connector'
 import { createSlackNotices, noticeDmText } from '../../src/services/slack-notices'
 import type { Member } from '../../src/services/access'
+import { createBrowserRunService, type BrowserRunService } from '../../src/services/browser-runs'
 import { createFakeSlack, type FakeSlack } from '../fakes/slack/fake-slack'
 import { fakeUpstream } from '../helpers/fake-upstream'
 import { captureLogOutput, collectLines, type LogOutput } from '../helpers/log-output'
@@ -49,6 +50,7 @@ let engine: RecordEngine
 let fake: FakeSlack
 let oauth: MemberOAuth
 let connector: SlackConnector
+let loginWaits: BrowserRunService['loginWaits']
 let pending: Array<Promise<number>>
 let warnings: string[]
 let output: LogOutput
@@ -97,8 +99,13 @@ beforeEach(async () => {
     redirectUri: () => 'https://acb.example/api/oauth/slack/callback', eventsUrl: c => `https://acb.example/api/slack/events/${c}`, operatorStopped, isMember,
   })
   // Its own log is the server's (lib/error-log.ts), captured: 「ログに出るもの」 below reads it.
-  const slackNotices = createSlackNotices({ companyData: source, sendNoticeDm: connector.sendNoticeDm })
+  const slackNotices = createSlackNotices({ companyData: source, sendNoticeDm: connector.sendNoticeDm, recordlessText: (co, row) => loginWaits.outsideText(co, row) })
   const shared = { companyData: source, transactions: sqliteTransactions(conn), clock: systemClock, ids: randomIds }
+  loginWaits = createBrowserRunService({
+    ...shared, browserPolicy: () => ({ mode: 'on', sites: [{ host: 'shop.example.com', level: 'write', assetHosts: [] }] }),
+    aiStops: () => ({ all: false, tools: [] }), siteGrants: { allows: () => false }, devices: { check: () => { throw new Error('no run starts here') } },
+    outside: (co, rows) => { pending.push(slackNotices.deliver(co, rows)) },
+  }).loginWaits
   const notices = createNotificationService({
     ...shared, roleOf, accounts, push: () => {},
     // composition.ts: the outside hook (fire and forget there; awaited here).
@@ -205,6 +212,45 @@ describe('notice DMs (あなたの番)', () => {
   it('the company\'s Slack off: none', async () => {
     ok(await connector.setEnabled(m('u-admin'), { enabled: false }))
     ok(engine.create(m('u-alice'), HUMAN, { type: 'task', title: '提案書', fields: { assignee: 'u-bob' } }))
+    expect(await dms()).toEqual([])
+  })
+})
+
+describe('a browser run waiting for its member\'s sign-in', () => {
+  /** bob's run, stopped at the site's sign-in ten minutes ago. */
+  const stopped = () => {
+    const id = `bo_${'a'.repeat(32)}`
+    const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+    const runs = source.forCompany('c1').browserRuns
+    runs.insert({
+      id, userId: 'u-bob', host: 'shop.example.com', deviceId: null, conversationId: 'c-1', state: 'running', reason: null, startedAt: at(11), leaseUntil: at(9),
+      endedAt: null, budget: 'standard', steps: 0, frameRunId: null, endsAt: at(1),
+    })
+    runs.end(id, 'stopped', 'need-login', at(10))
+    return id
+  }
+
+  it('one DM to that member\'s own account, however often it is asked', async () => {
+    await allow('u-bob', 'U0ONE')
+    await allow('u-alice', 'U0TWO')
+    const id = stopped()
+    for (let i = 0; i < 2; i++) ok(loginWaits.tell(m('u-bob'), id))
+    expect((await dms()).map(d => [d.channel, d.text])).toEqual([['D0ONE', 'ACB：ブラウザの仕事が、ログインのところで止まりました（サイト：shop.example.com）。\nACB を開いてログインすると、続けられます。時間がたっていたら、もう一度頼んでください。']])
+  })
+
+  it('no connection: no DM and no warning; the notice in ACB is there', async () => {
+    const id = stopped()
+    ok(loginWaits.tell(m('u-bob'), id))
+    expect(await dms()).toEqual([])
+    expect(warnings).toEqual([])
+    expect(output.text()).not.toContain('notice DM')
+    expect(source.forCompany('c1').notifications.list('u-bob', 10).map(n => n.kind)).toEqual(['browser_login_waiting'])
+  })
+
+  it('with 知らせの DM turned off: none', async () => {
+    await allow('u-bob', 'U0ONE')
+    ok(await connector.setFeature(m('u-bob'), { feature: 'notices', on: false }))
+    ok(loginWaits.tell(m('u-bob'), stopped()))
     expect(await dms()).toEqual([])
   })
 })

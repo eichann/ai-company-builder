@@ -14,7 +14,9 @@
  * company's Slack on). Like the Mac notification (E-27), it follows
  * 「あなたの番」, not the bell's kind switches (being handed a task is the
  * bell's `others`, off by default); the member's own switch is the Slack
- * permission's `notices` feature. Nothing is stored; nothing of the text is
+ * permission's `notices` feature. A notice about no record is sent only when
+ * its owner gives its fixed words (`recordlessText`: 「ブラウザ操作」 waiting for
+ * a sign-in, services/browser-runs.ts `loginWaits`). Nothing is stored; nothing of the text is
  * logged.
  */
 import { implementsInterface, noTurnStates } from '../../shared/core/record-types'
@@ -31,6 +33,8 @@ const TITLE_MAX = 120
 export interface SlackNoticesDeps {
   companyData: CompanyDataSource
   sendNoticeDm(companyId: string, userId: string, text: string): Promise<SlackResult>
+  /** The whole DM for a notice about no record, or null (no DM). Absent: none is sent. */
+  recordlessText?: (companyId: string, row: NotificationRow) => string | null
   log?: Pick<SafeLog, 'warn'>
 }
 
@@ -47,16 +51,21 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
   const log = deps.log ?? safeLog
 
   /** The notices (of one company) whose record now waits for their member: one per member and record. */
-  function turnNotices(companyId: string, rows: NotificationRow[]): Array<{ userId: string; title: string; delegate: boolean }> {
+  function turnNotices(companyId: string, rows: NotificationRow[]): Array<{ userId: string; text: string }> {
     if (rows.length === 0) return []
     const records = deps.companyData.forCompany(companyId).records
     const types = currentTypes(records)
     const ids = [...new Set(rows.map(r => r.recordId))]
     const recs = new Map(records.byIds(ids).map(r => [r.id, r]))
     const states = new Map(records.states(ids).map(s => [s.recordId, s]))
-    const out: Array<{ userId: string; title: string; delegate: boolean }> = []
+    const out: Array<{ userId: string; text: string }> = []
     const seen = new Set<string>()
     for (const row of rows) {
+      if (row.recordId === '') {
+        const text = deps.recordlessText?.(companyId, row) ?? null
+        if (text !== null) out.push({ userId: row.userId, text })
+        continue
+      }
       const rec = recs.get(row.recordId)
       const def = rec ? types.get(rec.type)?.definition : undefined
       const state = states.get(row.recordId)
@@ -69,7 +78,7 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
       const key = `${row.userId}\n${row.recordId}`
       if (seen.has(key)) continue
       seen.add(key)
-      out.push({ userId: row.userId, title: rec.title, delegate: who !== row.userId })
+      out.push({ userId: row.userId, text: noticeDmText(rec.title, who !== row.userId) })
     }
     return out.slice(0, NOTICE_DMS_PER_BATCH)
   }
@@ -86,7 +95,7 @@ export function createSlackNotices(deps: SlackNoticesDeps) {
     }
     for (const n of todo) {
       try {
-        const r = await deps.sendNoticeDm(companyId, n.userId, noticeDmText(n.title, n.delegate))
+        const r = await deps.sendNoticeDm(companyId, n.userId, n.text)
         if (r.ok) sent++
         else if (!QUIET.has(r.reason)) log.warn('slack', 'notice DM not sent', { company: logId(companyId), reason: logCode(r.reason), slack: r.slackError ? logCode(r.slackError) : null })
       } catch {
