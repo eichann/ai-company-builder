@@ -1135,6 +1135,23 @@ describe('「直す」: a new run corrects what the step prepared, and only its 
     expect((await view(b.id)).data.prepared.correction).toMatchObject({ changes: [], left: [OTHERS_REQUEST_LINE] })
   })
 
+  it('the other records it wrote are named only where the member reads them now', async () => {
+    const a = await prepared('ほかの記録も直す')
+    const b = (await correct(a.runId)).body.data.run
+    const wrote = (title: string, hiddenFrom: string | null = null) => {
+      const r = services.recordEngine.create(owner, { kind: 'human' }, { type: 'task', title, folder: '営業部', fields: { assignee: owner.userId } })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      db.prepare('UPDATE record_ledger SET run_id = ? WHERE company_id = ? AND record_id = ?').run(b.id, CO, r.value.record.id)
+      if (hiddenFrom) db.prepare('UPDATE records SET personal_owner = ? WHERE company_id = ? AND id = ?').run(member.userId, CO, r.value.record.id)
+    }
+    wrote('見積りを作り直す')
+    wrote('ほかの人だけの記録', owner.userId)
+    const others = services.approvals.corrections.otherWrites(owner, b.id)
+    expect(others).toHaveLength(2)
+    expect(others).toEqual(expect.arrayContaining([{ title: '見積りを作り直す' }, { title: null }]))
+    expect((await as('POST', `/ai-runs/${b.id}/stop-correcting`, {})).status).toBe(200)
+  })
+
   it('a correction that changed nothing and says nothing is left never looks corrected: its person is told', async () => {
     const a = await prepared('このまま')
     const b = (await correct(a.runId)).body.data.run

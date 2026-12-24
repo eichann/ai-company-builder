@@ -287,7 +287,7 @@ export function createApprovalService(deps: ApprovalDeps) {
   /** Every reader of other records here also reads approval requests by the one rule (precedents, similar requests). */
   const concerned = deps.concerned ?? concernedReadingOf(companyData, access)
   // 「直す」: nothing of a set being corrected is approved, and a correction's request takes the place of the set's.
-  const corrections = createRunCorrections({ companyData, reads: (m, row) => recordReader(m, companyData.forCompany(m.companyId).scopes.listWithRules(), concerned).record(row) })
+  const corrections = createRunCorrections({ companyData, reads: (m, row) => readsRecordNow(companyData.forCompany(m.companyId), m, row.id, deps.roleOf, concerned) })
   /** Bound once by composition (`useMeetings`); without it neither 「同じ」 nor an approved create links the meeting. */
   let meetings: MeetingJoinPort | null = null
   const locks = new Map<string, Promise<unknown>>()
