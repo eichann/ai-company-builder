@@ -1153,7 +1153,7 @@ test('the number a site answered to a write goes on to the next site by its refe
     { receipt: { label: '受付番号', number: 'R-{n}' }, body: '{"message":"受け付けました 社外秘","no":"R-2041"}', value: 'R-2041' },
     { receipt: { label: 'お問い合わせ番号', number: '{n}' }, body: '<p>伝票ができました</p><b>00417</b>', value: '00417' },
   ]) {
-    const carried = createCarriedValues(undefined, 1)
+    const carried = createCarriedValues({ first: 1 })
     const start = (world: ReturnType<typeof workWorld>, values: WorkValue[]) => workWithCarried(world.wiring.work, carried, () => 'u-1')({
       companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '番号を入れる', skill: 'coupons', items: [], values,
       signal: new AbortController().signal, onCard: id => world.cards.push(id),
