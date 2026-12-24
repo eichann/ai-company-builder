@@ -122,7 +122,11 @@ function interactionLine(interaction: AgentInteraction): ConsultationStatus {
 }
 
 /** A card that waits for the member's press now, as its owner lists it (one list: 受け箱 shows the same). */
-export interface WaitingCard { cardId: string }
+export interface WaitingCard {
+  cardId: string
+  /** When it stops waiting (ISO); null or absent: not known. */
+  until?: string | null
+}
 
 /** Whether a card this conversation holds is on the list of those waiting now. Only the ids are compared: what waits, and until when, is the list's. */
 export function holdsWaitingCard(messages: readonly UIMessage[], waiting: readonly WaitingCard[]): boolean {

@@ -1,0 +1,39 @@
+// Which values of a write the member wrote in the consultation themselves: compared by machine, never the AI's word for it.
+// A display aid only (which rows to look at first): every row is shown either way, and it changes nothing that is sent.
+// When unsure the answer is no, so a row is marked rather than left unmarked.
+
+const KIND: ReadonlyArray<RegExp> = [/[0-9]/, /[A-Za-z]/, /[\p{sc=Han}々]/u, /[\p{sc=Katakana}ー]/u]
+const kindOf = (c: string | undefined) => (c === undefined ? -1 : KIND.findIndex(re => re.test(c)))
+
+/** One spelling: full and half width, spaces, digit grouping, and a whole date's ways of writing it. */
+function plain(text: string): string {
+  return text.normalize('NFKC').replace(/\s+/g, '').replace(/(\d),(?=\d{3}(?!\d))/g, '$1')
+    .replace(/(?<!\d)(\d{4})[年/.-](\d{1,2})[月/.-](\d{1,2})(?!\d)日?/g, (_, y: string, m: string, d: string) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`)
+}
+
+/**
+ * Whether `value`, as the card shows it, stands in one of `texts` as a word of its own: 「3000」 is not in 「13000」, nor
+ * 「部長」 in 「営業部長」. Never said to be there: a value of one letter, a number of one or two digits (it is in any date) or
+ * one followed by a unit of time, and a value in hiragana alone (「あり」 is in 「ありがとう」, 「しない」 in 「送信しないで」:
+ * nothing tells where such a word begins or ends).
+ */
+export function writtenByMember(value: string, texts: readonly string[]): boolean {
+  const v = plain(value).replace(/^(-?\d+)円$/, '$1')
+  if (v.length < 2 || /^-?\d{1,2}$/.test(v)) return false
+  if (!/[\p{L}\p{N}]/u.test(v.replace(/[\p{sc=Hiragana}ー]/gu, ''))) return false
+  const number = /^-?\d+$/.test(v)
+  return texts.some(raw => {
+    const text = plain(raw)
+    for (let at = text.indexOf(v); at !== -1; at = text.indexOf(v, at + 1)) {
+      const before = text[at - 1]
+      const after = text[at + v.length]
+      if (kindOf(before) !== -1 && kindOf(before) === kindOf(v[0])) continue
+      if (kindOf(after) !== -1 && kindOf(after) === kindOf(v[v.length - 1])) continue
+      // Cut short in the middle of a name (「みほん」 of 「みほん食品」): not the word they wrote.
+      if (kindOf(after) >= 2 && /\p{sc=Hiragana}$/u.test(v)) continue
+      if (number && (/[.,\-/:]$/.test(text.slice(0, at)) || /^([年月日時分秒:/\-万億千]|[.,]\d)/.test(text.slice(at + v.length)))) continue
+      return true
+    }
+    return false
+  })
+}

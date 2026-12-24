@@ -970,6 +970,17 @@ describe('「どのまとまりの会議ですか？」 (the server decides what
       db.prepare("UPDATE record_state SET state = 'lost' WHERE company_id = ? AND record_id = ?").run(CO, support)
       expect(await asked()).toMatchObject({ suggested: null, likely: [{ id: training }] })
       expect((await textOf('mn-sato', salesId)).body.data.candidates).toEqual([])
+      // Nobody has a record of the company the title writes: a 案件 with no 相手 whose own title says that company, only.
+      const early = make('deal', '架空テクノ 生成AI研修', [])
+      titleIs('架空テクノ株式会社様 2回目のお打ち合わせ')
+      expect(await asked()).toMatchObject({ suggested: { id: early }, likely: [{ id: early }] })
+      expect(linkOf(salesId, 'bundle')).toBeNull()
+      titleIs('架空テクノロジー株式会社様 2回目のお打ち合わせ')
+      expect(await asked()).toMatchObject({ suggested: null, likely: [] })
+      // A 相手 on it that is another company decides, whatever its title says.
+      titleIs('架空テクノ株式会社様 2回目のお打ち合わせ')
+      db.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, ?, 'customer', 0, ?)").run(CO, early, ntt)
+      expect(await asked()).toMatchObject({ suggested: null, likely: [] })
       // It names nobody: the 案件's own name is enough.
       titleIs('研修のご相談')
       expect((await asked()).suggested.id).toBe(training)
@@ -977,7 +988,7 @@ describe('「どのまとまりの会議ですか？」 (the server decides what
     } finally {
       db.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run(kept.title, CO, salesId)
       for (const d of [deal, other]) db.prepare("UPDATE record_state SET state = 'open' WHERE company_id = ? AND record_id = ?").run(CO, d)
-      for (const id of [nttDeal, 'deal-mnnear200000', 'deal-mnnear400000', ntt]) {
+      for (const id of [nttDeal, 'deal-mnnear200000', 'deal-mnnear400000', 'deal-mnnear1200000', ntt]) {
         for (const [table, col] of [['record_links', 'source_id'], ['record_state', 'record_id'], ['records', 'id']]) db.prepare(`DELETE FROM ${table} WHERE company_id = ? AND ${col} = ?`).run(CO, id)
       }
     }

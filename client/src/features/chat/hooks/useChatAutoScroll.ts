@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { UIMessage } from 'ai'
 import { useEventListener } from '../../../shared/hooks/useEventListener'
+import { useInView } from '../../../shared/hooks/useInView'
 import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 
 export interface ChatAutoScrollOptions {
@@ -8,6 +9,8 @@ export interface ChatAutoScrollOptions {
   isRestoringSession: boolean
   messages: UIMessage[]
   status: string
+  /** The member is writing in the composer (its text would be lost sight of if the list moved). */
+  isTyping: () => boolean
 }
 
 /**
@@ -17,10 +20,14 @@ export interface ChatAutoScrollOptions {
  * after composition ends). Opening a conversation (tab shown, history
  * restored) always starts at the bottom.
  *
+ * A card that waits for the member's press comes first (`onCardWaits`): it is brought into view when it appears or the
+ * conversation is opened — unless the member scrolled up to read or is writing; then `waitingAway` says it is out of view
+ * (`showWaiting` goes there). While it is shown so, new words below do not move the list.
+ *
  * All refs: scroll position and composition change constantly and nothing
- * renders from them.
+ * renders from them (`waitingAway` alone changes with a card).
  */
-export function useChatAutoScroll({ isShown, isRestoringSession, messages, status }: ChatAutoScrollOptions) {
+export function useChatAutoScroll({ isShown, isRestoringSession, messages, status, isTyping }: ChatAutoScrollOptions) {
   // Composition state for auto-scroll
   const isInputComposingRef = useRef(false)
   const compositionEndTimerRef = useRef<number | null>(null)
@@ -32,6 +39,32 @@ export function useChatAutoScroll({ isShown, isRestoringSession, messages, statu
   const shouldAutoScrollRef = useRef(true)
   const isShownRef = useLatestRef(isShown)
 
+  // The part of a card that waits for the member, and whether the list stays at it.
+  const waitingRef = useRef<HTMLElement | null>(null)
+  const atWaitingRef = useRef(false)
+  const [waitingAway, setWaitingAway] = useState(false)
+  const watchWaiting = useInView<HTMLElement>(inView => setWaitingAway(!inView && waitingRef.current !== null))
+  const showWaiting = useCallback(() => {
+    const el = waitingRef.current
+    if (!el) return
+    atWaitingRef.current = true
+    ;(el.closest('section') ?? el).scrollIntoView({ block: 'start' })
+  }, [])
+  const isTypingRef = useLatestRef(isTyping)
+  const onCardWaits = useCallback((el: HTMLElement, waits: boolean) => {
+    if (waits) {
+      waitingRef.current = el
+      watchWaiting(el)
+      if (isShownRef.current && shouldAutoScrollRef.current && !isInputComposingRef.current && !isTypingRef.current()) showWaiting()
+    } else if (waitingRef.current === el) {
+      waitingRef.current = null
+      watchWaiting(null)
+      // Answered (or its time passed) where the list stood: what the AI does next is followed again.
+      if (atWaitingRef.current) shouldAutoScrollRef.current = true
+      atWaitingRef.current = false
+    }
+  }, [isShownRef, isTypingRef, showWaiting, watchWaiting])
+
   // History content mounts after restoration; hidden tabs have no layout.
   // Reset only on opening a chat, so reading older messages stays possible.
   useLayoutEffect(() => {
@@ -40,7 +73,8 @@ export function useChatAutoScroll({ isShown, isRestoringSession, messages, statu
     pendingAutoScrollRef.current = false
     const container = messagesContainerRef.current
     if (container) container.scrollTop = container.scrollHeight
-  }, [isShown, isRestoringSession])
+    showWaiting()
+  }, [isShown, isRestoringSession, showWaiting])
 
   // Attach after the message list actually mounts, not while the spinner is shown.
   // Only a move up stops following: the browser's own scroll anchoring moves the
@@ -63,14 +97,16 @@ export function useChatAutoScroll({ isShown, isRestoringSession, messages, statu
       pendingAutoScrollRef.current = true
       return
     }
-    if (!shouldAutoScrollRef.current) return
+    // The member's own new message is followed, whatever waits.
+    if (messages[messages.length - 1]?.role === 'user') atWaitingRef.current = false
+    if (!shouldAutoScrollRef.current || atWaitingRef.current) return
     pendingAutoScrollRef.current = false
     messagesEndRef.current?.scrollIntoView({ behavior: 'auto' })
   }, [messages, status, isShown, isRestoringSession])
 
   // Content that grew after its render (a rich reply's frame, ChatFollowContext): the same rule as new messages.
   const followIfFollowing = useCallback(() => {
-    if (!isShownRef.current || isInputComposingRef.current || !shouldAutoScrollRef.current) return
+    if (!isShownRef.current || isInputComposingRef.current || !shouldAutoScrollRef.current || atWaitingRef.current) return
     messagesEndRef.current?.scrollIntoView({ behavior: 'auto' })
   }, [isShownRef])
 
@@ -78,7 +114,7 @@ export function useChatAutoScroll({ isShown, isRestoringSession, messages, statu
   const flushAfterComposition = useCallback(() => {
     if (pendingAutoScrollRef.current) {
       pendingAutoScrollRef.current = false
-      if (shouldAutoScrollRef.current) {
+      if (shouldAutoScrollRef.current && !atWaitingRef.current) {
         messagesEndRef.current?.scrollIntoView({ behavior: 'auto' })
       }
     }
@@ -111,5 +147,5 @@ export function useChatAutoScroll({ isShown, isRestoringSession, messages, statu
     }
   }, [])
 
-  return { messagesEndRef, messagesContainerRef, onCompositionStateChange, followIfFollowing }
+  return { messagesEndRef, messagesContainerRef, onCompositionStateChange, followIfFollowing, onCardWaits, waitingAway, showWaiting }
 }

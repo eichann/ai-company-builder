@@ -1114,7 +1114,11 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         e.card = workTrialCard(seen, tried.line, confirmed)
         e.readAt = new Date(now()).toISOString()
         e.phase = 'finished'
-        e.result = { outcome: 'stopped', headline: e.card.headline, done: [], notDone: tried.line ? [tried.line] : [], unknown: [], byHand: [], confirm: null }
+        const line = tried.line ? [tried.line] : []
+        // Unknown stays unknown in the result too: a write that may have left is never listed as not done.
+        e.result = seen.outcome === 'unknown'
+          ? { outcome: 'unknown', headline: e.card.headline, done: [], notDone: [], unknown: line, byHand: [], confirm: null }
+          : { outcome: 'stopped', headline: e.card.headline, done: [], notDone: line, unknown: [], byHand: [], confirm: null }
         return said(TW.forAi[seen.outcome])
       }
       const held = writer.records()

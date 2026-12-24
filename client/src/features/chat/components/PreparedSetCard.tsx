@@ -37,6 +37,8 @@ const SET_WORDS = {
   awaitPast: '知らせる日が過ぎているので、返事は待ちません。待つときは、メールのカードを開いて、そこから送ってください。',
   unknown: '届いたか分かりません。送った先で確かめてください',
   waiting: 'ほかの人の OK を待っています',
+  // A slot (a mail too) resting on an OK still to come: nothing goes by itself once the OK is given — the person presses again.
+  waitingAfter: 'ほかの人の OK が出てから送ります。OK が出たら、もう一度［確かめて送る］を押してください',
   held: '前のものが送れてから送ります',
   absent: '今回はありません',
   changed: '内容が変わったので、読み直しました。もう一度確かめてください',
@@ -266,7 +268,7 @@ function SlotLine({ slot, last, item }: { slot: PreparedSlotView; last: PressSlo
   const s = last?.state === 'not-sent' && (slot.state === 'ready' || slot.state === 'unknown') ? 'not-sent' : slot.state
   if (s === 'ready') return null
   const text = s === 'sent' ? SET_WORDS.sent : s === 'not-sent' ? SET_WORDS.notSent : s === 'unknown' ? SET_WORDS.unknown
-    : s === 'waiting' ? SET_WORDS.waiting : s === 'held' ? SET_WORDS.held : null
+    : s === 'waiting' ? (slot.kind === 'mail' ? SET_WORDS.waitingAfter : SET_WORDS.waiting) : s === 'held' ? SET_WORDS.held : null
   if (text === null) return null
   const tone = s === 'sent' ? 'ok' : s === 'waiting' || s === 'held' ? 'info' : 'warn'
   const why = s === 'not-sent' && last?.state === 'not-sent' ? last.error ?? null : null

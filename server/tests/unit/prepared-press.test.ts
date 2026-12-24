@@ -37,9 +37,13 @@ describe('a slot goes only when what it rests on went (slotGate)', () => {
     expect(slotGate(slots, 1, ['sent'])).toBe('go')
   })
 
-  it('an OK someone else still gives makes what follows wait, except a mail that names nothing it rests on', () => {
+  it('an OK someone else still gives makes what follows wait, a mail that names nothing it rests on too; rests_on: [] goes', () => {
     expect(slotGate([AMOUNT, NOTE], 1, ['waiting'])).toBe('wait')
-    expect(slotGate([AMOUNT, MAIL], 1, ['waiting'])).toBe('go')
+    // A quote attached to the mail never leaves before the OK on its amount.
+    expect(slotGate([AMOUNT, MAIL], 1, ['waiting'])).toBe('wait')
+    // Said so, a mail that rests on nothing goes whatever came before.
+    expect(slotGate([AMOUNT, { ...MAIL, restsOn: [] }], 1, ['waiting'])).toBe('go')
+    expect(slotGate([AMOUNT, { ...MAIL, restsOn: [] }], 1, ['not-sent'])).toBe('go')
     // Written, rests_on is kept for a mail too.
     expect(slotGate([AMOUNT, { ...MAIL, restsOn: ['amount'] }], 1, ['waiting'])).toBe('wait')
     // Named, only those: a slot that does not rest on the waiting one goes.
@@ -76,6 +80,12 @@ describe('a step\'s sends: (the order is the declaration\'s)', () => {
       { slot: 'thanks', kind: 'mail', optional: false },
       { slot: 'amount', kind: 'operation', operation: 'update_deal', optional: true, restsOn: ['thanks'] },
     ])
+  })
+
+  it('rests_on: [] is kept as resting on nothing, never read as not written (which rests on every earlier slot)', () => {
+    const r = withSends('      - { slot: amount, kind: operation, operation: update_deal }\n      - { slot: thanks, kind: mail, rests_on: [] }\n')
+    expect(errorsOf(r)).toBe('')
+    expect(r.ok && r.value.manifest.steps.read_minutes.sends?.[1]).toEqual({ slot: 'thanks', kind: 'mail', optional: false, restsOn: [] })
   })
 
   it('refuses what would leave the order or the slot to a guess', () => {
@@ -262,17 +272,24 @@ describe('a request closed before it went fills no slot', () => {
   })
 })
 
-describe('someone else\'s OK: the mail goes first, what rests on it waits', () => {
-  it('a request only someone else approves waits; the mail after it goes; a slot resting on it waits', async () => {
+describe('someone else\'s OK: what rests on it waits, a mail that names nothing too', () => {
+  it('a request only someone else approves waits; the mail after it waits for it; nothing is sent', async () => {
     const w = world({
       sends: [AMOUNT, MAIL, { ...NOTE, restsOn: ['amount'] }],
       approvals: [approval('apr-1', { viewerMayApprove: false }), approval('apr-2', { operation: 'add_note' })], drafts: [draft('mail-1')],
     })
     const r = await w.pressNow()
     expect(r.ok && r.value.press.outcome).toBe('waiting')
-    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['waiting', 'sent', 'waiting'])
-    expect(w.calls).toEqual(['claim', 'send:mail-1'])
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['waiting', 'waiting', 'waiting'])
+    expect(w.calls).toEqual(['claim'])
     expect(w.pressState()).toBe('waiting')
+  })
+
+  it('a mail declared rests_on: [] goes first', async () => {
+    const w = world({ sends: [AMOUNT, { ...MAIL, restsOn: [] }], approvals: [approval('apr-1', { viewerMayApprove: false })], drafts: [draft('mail-1')] })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['waiting', 'sent'])
+    expect(w.calls).toEqual(['claim', 'send:mail-1'])
   })
 })
 
@@ -459,7 +476,7 @@ describe('the set as shown is the set as a press would meet it', () => {
       approvals: [approval('apr-1', { viewerMayApprove: false }), approval('apr-2', { operation: 'add_note' })], drafts: [draft('mail-1')],
     })
     const v = await w.service.view(member, 'run-1')
-    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['waiting', 'ready', 'waiting'])
+    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['waiting', 'waiting', 'waiting'])
   })
 
   it('a slot after one of unknown outcome reads as held', async () => {

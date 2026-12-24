@@ -138,6 +138,26 @@ describe('a record read by its people (approvals.md, outbound-mail.md; Codex rou
   })
 })
 
+describe('a sent mail’s receipt', () => {
+  it('its 「やりとり」 and the 返事のお願い made from it are labelled by the mail’s readers, not by a task’s at the same place', () => {
+    record('task-sales', { folder: '営業部' })
+    record('outbound_message-1', { folder: '営業部' }, 'outbound_message')
+    record('interaction-1', { folder: '営業部' }, 'interaction')
+    record('reply_request-1', { folder: '営業部' }, 'reply_request')
+    const state = conn.prepare('INSERT INTO record_state (company_id, record_id, state, fields, version, updated_at) VALUES (?, ?, ?, ?, 1, ?)')
+    state.run(CO, 'outbound_message-1', 'sent', JSON.stringify({ requested_by: 'sato' }), TS)
+    state.run(CO, 'reply_request-1', 'waiting', JSON.stringify({ assignee: 'sato' }), TS)
+    conn.prepare("INSERT INTO outbound_mails (company_id, message_id, author_id, from_email, deal_id, created_at, receipt_id) VALUES (?, 'outbound_message-1', 'sato', 'sato@example.com', NULL, ?, 'interaction-1')").run(CO, TS)
+    conn.prepare("INSERT INTO record_links (company_id, source_id, name, position, target_id) VALUES (?, 'reply_request-1', 'interaction', 0, 'interaction-1')").run(CO)
+    const asked = ['task-sales', 'interaction-1', 'reply_request-1']
+    const { records } = ask('sato', { records: asked })
+    expect(records['task-sales'].text).not.toBe('あなただけ')
+    expect(records['interaction-1']).toEqual(ask('sato', { records: ['interaction-1'] }).records['interaction-1'])
+    expect(records['reply_request-1']).toEqual(ask('sato', { records: ['reply_request-1'] }).records['reply_request-1'])
+    expect(records['interaction-1']).not.toEqual(records['task-sales'])
+  })
+})
+
 describe('「〇人はこのファイルを開けません」 (linked → cannotOpen)', () => {
   /** 人事 readable only by abe (and owners / admins): a department rule, not a private folder. */
   function restrictHr() {

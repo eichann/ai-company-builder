@@ -545,7 +545,10 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     const last = entries[entries.length - 1]
     expect(last).toMatchObject({ action: 'meeting_held', actorId: member.userId, actorKind: 'ai' })
     expect(last.note).toContain(m)
-    expect((services.pluginSteps.turns(member).value.turns as Json[]).some(t => t.recordId === deal && t.step === 'reflect_meeting')).toBe(true)
+    const turn = (services.pluginSteps.turns(member).value.turns as Json[]).find(t => t.recordId === deal && t.step === 'reflect_meeting')
+    expect(turn).toBeDefined()
+    // The AI read it by itself: nobody pressed.
+    expect(turn.pressed).toBeUndefined()
     setState(deal, 'talking')
   })
 
@@ -610,7 +613,8 @@ describe('a meeting read moves its まとまり to the business plugin\'s step (
     expect(stateOf(deal).state).toBe('after_meeting')
     const entries = services.recordEngine.history(member, deal).value.entries as Json[]
     expect(entries[entries.length - 1]).toMatchObject({ action: 'meeting_held', actorId: member.userId, actorKind: 'ai' })
-    expect((services.pluginSteps.turns(member).value.turns as Json[]).some(t => t.recordId === deal && t.step === 'reflect_meeting')).toBe(true)
+    // Their own press put it there: it does not wait behind what the AI began by itself.
+    expect((services.pluginSteps.turns(member).value.turns as Json[]).find(t => t.recordId === deal && t.step === 'reflect_meeting')).toMatchObject({ pressed: true })
     setState(deal, 'talking')
     // Chosen again (a まとまり was there): only the link changes, nothing moves a second time.
     expect(await services.minutes.linkBundle(member, { kind: 'human', source: null }, m, { bundleId: deal })).toMatchObject({ ok: true })

@@ -305,4 +305,35 @@ describe('記録から作った資料をメールに付ける（添付の ask �
     const d = await drafted(make(member, '形', { seats: 3, next_step: 'x' }))
     expect(attach(d, { name: 'a.pdf', record: { id: deal, plugin: '../x', document: 'quote', digest: 'a'.repeat(64) } })).toMatchObject({ ok: false, body: { code: 'ATTACHMENT_INVALID' } })
   })
+
+  // Last: the plugin moves on to a newer version here, for good.
+  it('プラグインを新しくしても、前の版で進行中の仕事があるために「どちらか選んで」にならない。付け終えた見積書は、今の版で確かめ直す', async () => {
+    const id = make(member, '版が上がる', { seats: 2, next_step: 'x' })
+    const d = await drafted(id)
+    const older = join(shelfDir, 'sample-flow@0.6.0')
+    const newer = join(shelfDir, 'sample-flow@0.7.0')
+    cpSync(older, newer, { recursive: true })
+    writeFileSync(join(newer, 'plugin.yaml'), readFileSync(join(newer, 'plugin.yaml'), 'utf8').replace('version: 0.6.0', 'version: 0.7.0'))
+    writeFileSync(join(newer, 'ui', 'quote.html'), PAGE.replace('<body>', '<body><h1>新しい見積書</h1>'))
+    expect((await services.pluginShelf.load()).refused).toEqual([])
+    // A step of another deal's work goes on with the version it began with.
+    db.prepare(`INSERT INTO plugin_step_pins (company_id, record_id, plugin_id, step, source, version, skill, fingerprint, pinned_at, updated_at) VALUES (?, ?, 'sample-flow', 'x', 'plugin', '0.6.0', NULL, ?, ?, ?)`)
+      .run(CO, deal, services.pluginShelf.find(CO, 'sample-flow', '0.6.0').fingerprint, ts(), ts())
+    const moved = await services.plugins.install(owner, 'sample-flow', { version: '0.7.0', keyId: null })
+    expect(moved.ok, JSON.stringify(moved)).toBe(true)
+    const listed = async () => (await services.pluginDistribution.pluginsFor(CO)).map((p: Json) => `${p.version} ${p.use}`)
+    expect(await listed()).toEqual(['0.6.0 pinned', '0.7.0 current'])
+
+    const asked = await services.outboundMail.askDocument(member, asking.id, { recordId: id, document: '見積書' })
+    expect(asked, JSON.stringify(asked)).toMatchObject({ ok: true })
+    expect(asked.value.page.html).toContain('新しい見積書')
+    // The one attached before is made again the way its send makes it (its record, plugin and document): by the version of
+    // now. It looks different, so it is renewed and sent, not stuck.
+    const { plugin, document } = asked.value.page.record
+    const again = await services.outboundMail.askDocument(member, asking.id, { recordId: id, plugin, document })
+    expect(again.value.page).toEqual(asked.value.page)
+    expect(asked.value.page.record.digest).not.toBe((await page(id)).value.record.digest)
+    const renewed = attach(d, asked.value.page, d.attachments[0].sha256).value.draft
+    expect(renewed.attachments[0].record).toMatchObject({ digest: asked.value.page.record.digest })
+  })
 })

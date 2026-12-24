@@ -403,7 +403,7 @@ export function createOperationSending(
     return repo.operation(op.id)!
   }
 
-  return { readBeforeWrite, writeUnsettled, sendAndSettle, reconcileUpdate, sendCreate, reconcileCreate, sendNewRecord, reconcileArchive }
+  return { sameOutside, readBeforeWrite, writeUnsettled, sendAndSettle, reconcileUpdate, sendCreate, reconcileCreate, sendNewRecord, reconcileArchive }
 }
 
 export type OperationSending = ReturnType<typeof createOperationSending>

@@ -1048,7 +1048,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // A record's document for a mail, through the operations' door (all built below; called only after construction).
     documents: {
       typeOf: (member, recordId) => { const r = records.detailNow(member, recordId); return r.ok ? r.value.record.type : null },
-      plugins: async companyId => (await pluginsLane.pluginDistribution.pluginsFor(companyId)).flatMap(p => {
+      plugins: async companyId => (await pluginsLane.pluginDistribution.pluginsFor(companyId)).filter(p => p.use === 'current').flatMap(p => {
         const found = pluginShelf.find(companyId, p.id, p.version)
         return found ? [{ id: p.id, version: p.version, manifest: found.pkg.manifest }] : []
       }),
