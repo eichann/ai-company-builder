@@ -30,7 +30,9 @@ export const NOT_EMPTIED_TEXT: Record<string, string> = {
   'tab-gone': 'ACB のタブが、表からなくなっています',
   'shape-changed': '業務の表の形が変わりました',
   'approval-ended': 'この表に写すのが、途中で終わりました',
-  'reads-again': 'その記録は、また全員が見られるようになりました',
+  'reads-again': 'その記録は、またこの表に置けるようになりました',
+  'row-moved': '空にする間に、表の行が並べ替えられました。次の見回りでもう一度空にします',
+  'not-checked': '空にした後の表を確かめられませんでした。次の見回りでもう一度確かめます',
   'over-cap': '今日の Google の回数が上限になりました。明日また空にします',
   unknown: '空にしたかどうか、Google から答えが返りませんでした。少し待ってから表を開いて確かめてください',
   failed: '空にできませんでした。少し待ってから、もう一度押してください',
@@ -74,7 +76,7 @@ const VIEWERS_LABEL = 'この表を開ける人には、この業務の「見ら
 const COMPANY_WIDE_TEXT = '会社の全員が開ける表なので、一部の人だけが見られる記録は写せません。'
 const UNSEEN_TEXT: Record<string, string> = {
   'keeper-gone': '写し先を決めた人が、いまは管理者ではないため、この表を開ける人を確かめられていません。写すのをやめて、表を決め直してください。',
-  'over-cap': '写し先を決めた人の、今日の Google の回数が上限になったため、この表を開ける人を確かめられていません。明日また確かめます。',
+  'over-cap': 'この表の見回りの、今日の Google の回数が上限になったため、この表を開ける人を確かめられていません。明日また確かめます。',
 }
 const FILL_STOPPED_TEXT: Record<string, string> = {
   'keeper-gone': '写し先を決めた人が、いまは管理者ではないため止まっています。写すのをやめて、表を決め直してください。',
@@ -161,7 +163,7 @@ function SheetCard({ pluginId, sheet, nameOf, members, onView, onReload, askedLi
         </div>
       ))}
       <ConfirmDialog open={confirmEnd} onOpenChange={setConfirmEnd} title={`「${sheet.label}」を写すのをやめますか？`}
-        description={`これからは写しません。もう書いた行は表に残ります。${sheet.current?.viewers?.allowed ? '「見られる人」だけが見られる記録の行と、' : ''}全員が見られなくなった記録の行は、${sheet.current?.viewers?.allowed ? '順に' : 'これまでどおり'}空にします。`}
+        description={`これからは写しません。もう書いた行は表に残ります。${sheet.current?.viewers?.allowed ? '「見られる人」だけが見られる記録の行と、' : ''}この表に置けなくなった記録の行は、${sheet.current?.viewers?.allowed ? '順に' : 'これまでどおり'}空にします。`}
         confirmLabel="写すのをやめる" cancelLabel="やめる" onConfirm={end} />
     </fieldset>
   )
@@ -202,7 +204,8 @@ function ViewersPart({ pluginId, sheet, place, members, onView }: {
       </p>
       {place.viewers?.fill && (
         <p role="status" className="text-small">
-          前からある記録は、{place.viewers.fill.total}件中{place.viewers.fill.done}件を写しました。{place.viewers.fill.stopped ? fillStoppedText(place.viewers.fill.stopped) : '残りは順に写します。'}
+          前からある記録は、{place.viewers.fill.total}件中{place.viewers.fill.done}件を写しました。{place.viewers.fill.refused > 0 && `${place.viewers.fill.refused}件は写せませんでした（文字が長すぎる、同じ記録の行が2つあるなど）。`}
+          {place.viewers.fill.stopped ? fillStoppedText(place.viewers.fill.stopped) : place.viewers.fill.total > place.viewers.fill.done + place.viewers.fill.refused ? '残りは順に写します。' : ''}
         </p>
       )}
       {allowed && place.viewers?.unseen && <p className="text-small text-danger-text">{unseenText(place.viewers.unseen)}</p>}
@@ -212,7 +215,7 @@ function ViewersPart({ pluginId, sheet, place, members, onView }: {
       {allowed ? (
         <div className="space-y-1">
           <Button size="sm" variant="outline" disabled={busy} onClick={() => choose(false)}>一部の人だけの記録は写さない</Button>
-          <p className="text-small text-muted-foreground">やめると、写した行は順に空にします。全員が見られる記録は、これまでどおり写します。会社の全員や外の人が開けるようになったときは、写すのをやめて行を空にします。気づくまで、最長で15分ほどかかります。</p>
+          <p className="text-small text-muted-foreground">やめると、写した行は順に空にします。全員が見られる記録は、これまでどおり写します。会社の全員や外の人が開けるようになったときは、写すのをやめて行を空にします。気づくまで、ふつうは15分ほどかかります。</p>
         </div>
       ) : now && (mayAllow ? (
         <div className="space-y-1">
@@ -347,12 +350,12 @@ function LeftRows({ pluginId, place, onReload }: { pluginId: string; place: Shee
   return (
     <div className="space-y-1">
       <p role="status" className="text-small">
-        全員が見られなくなった記録の行が {place.toEmpty} 件、まだ表に残っています。
+        この表に置けなくなった記録の行が {place.toEmpty} 件、まだ表に残っています。
         {place.notEmptied > 0 ? `空にできていない理由：${notEmptiedText(place.notEmptiedReason)}。` : 'ACB が順に空にしています。'}
       </p>
       <Button size="sm" variant="destructive" onClick={() => setConfirm(true)}>残った内容を消す</Button>
       <ConfirmDialog open={confirm} onOpenChange={setConfirm} title="残った内容を消しますか？"
-        description="全員が見られなくなった記録の行を、あなたの Google のアカウントで空にします。ACB の番号だけ残ります。"
+        description="この表に置けなくなった記録の行を、あなたの Google のアカウントで空にします。ACB の番号だけ残ります。"
         confirmLabel="残った内容を消す" cancelLabel="やめる" onConfirm={empty} />
     </div>
   )

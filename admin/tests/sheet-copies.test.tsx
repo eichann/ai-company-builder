@@ -195,7 +195,7 @@ describe('表に写す', () => {
   })
 
   it('もう写している表でも、開ける人を見て1回押せば写し、やめられる。確かめられない時はそう言う', async () => {
-    const chosen = (unseen: string | null = null) => view(place({ viewers: { allowed: true, by: 'u_owner', at: '2026-12-24T00:00:00.000Z', reason: null, unseen, fill: unseen ? { total: 12, done: 5, stopped: null } : null } }), [], true)
+    const chosen = (unseen: string | null = null) => view(place({ viewers: { allowed: true, by: 'u_owner', at: '2026-12-24T00:00:00.000Z', reason: null, unseen, fill: unseen ? { total: 12, done: 5, refused: 7, stopped: null } : null } }), [], true)
     const calls = stub(view(place(), [], true), {
       [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: ['sales@div.example'], people: ['tanaka@example.com'], companyWide: false }) },
       [`POST ${base}/plugins/sales/sheets/forecast/approve`]: (call) => ({ body: ok((call.body as { viewers: boolean }).viewers ? chosen('unreadable') : view(place(), [], true)) }),
@@ -207,7 +207,10 @@ describe('表に写す', () => {
     await userEvent.click(within(s).getByRole('button', { name: '一部の人だけの記録も写す' }))
     expect(await within(s).findByText(/いま確かめられていません/)).toBeInTheDocument()
     expect(within(s).getByText(/12件中5件を写しました/)).toBeInTheDocument()
-    expect(within(s).getByText(/最長で15分ほど/)).toBeInTheDocument()
+    expect(within(s).getByText(/ふつうは15分ほど/)).toBeInTheDocument()
+    // Nothing is left to come: not promised.
+    expect(within(s).getByText(/7件は写せませんでした/)).toBeInTheDocument()
+    expect(within(s).queryByText(/残りは順に写します/)).toBeNull()
     await userEvent.click(within(s).getByRole('button', { name: '一部の人だけの記録は写さない' }))
     expect(await within(s).findByRole('button', { name: '一部の人だけの記録も写す' })).toBeInTheDocument()
     expect(posts(calls, '/approve').map((c) => c.body)).toEqual([{ viewers: true }, { viewers: false }])

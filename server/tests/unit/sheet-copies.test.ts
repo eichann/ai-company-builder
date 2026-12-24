@@ -72,6 +72,8 @@ let fileGroups: string[]
 let service: SheetCopyService
 /** The file lets in the whole company; only the business's viewers narrow the record; the company chose those viewers. */
 let companyWide: boolean
+/** Each call to the file, in order: made as upkeep. */
+let upkeep: boolean[] = []
 let onlyViewers: boolean
 let viewersChosen: boolean
 
@@ -80,19 +82,19 @@ const value = (c: SheetCell): SheetValue => ('number' in c ? c.number : c.text)
 function fakeCells(): SheetCells {
   return {
     async audience(c, _id, approvedGroups) {
-      calls.audience++; callers.push({ userId: c.userId, ai: c.ai }); seenGroups.push(approvedGroups)
+      calls.audience++; callers.push({ userId: c.userId, ai: c.ai }); upkeep.push(c.upkeep !== undefined); seenGroups.push(approvedGroups)
       duringAudience?.()
       return audienceAnswer ?? { ok: true, verdict, groups: fileGroups, people: [], companyWide }
     },
     async readCells(c, _id, tabId) {
-      calls.read++; io.push({ userId: c.userId, ai: c.ai })
+      calls.read++; io.push({ userId: c.userId, ai: c.ai }); upkeep.push(c.upkeep !== undefined)
       duringRead?.()
       const at = tabId === TAB ? tab : added.get(tabId) ?? null
       return readAnswer ?? { ok: true, rows: at ? at.rows.map(r => [...r]) : null }
     },
     async addTab(c, _id, tabId, titles, beforeSend) {
       addedNames.push([...titles])
-      io.push({ userId: c.userId, ai: c.ai })
+      io.push({ userId: c.userId, ai: c.ai }); upkeep.push(c.upkeep !== undefined)
       if (!beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
       // A lost answer may still have added it (server-error): the tab is there either way.
       if (addAnswer.ok || addAnswer.kind === 'server-error') added.set(tabId, { title: titles[0], rows: [] })
@@ -102,7 +104,7 @@ function fakeCells(): SheetCells {
     linkOf: (id, tabId) => `https://sheets.example/${id}#${tabId}`,
     async writeCells(c, _id, tabId, rows, beforeSend) {
       const target = tabId === TAB ? tab : added.get(tabId) ?? null
-      io.push({ userId: c.userId, ai: c.ai })
+      io.push({ userId: c.userId, ai: c.ai }); upkeep.push(c.upkeep !== undefined)
       duringWrite?.()
       if (!beforeSend()) return { ok: false, kind: 'not-sent', reason: 'call-not-allowed' }
       calls.write++
@@ -877,8 +879,8 @@ describe('emptying the rows of records that no longer go to everyone (sweep)', (
     everyone = false
     expect(await service.sweep(CO)).toBe(1)
     expect(row1()).toEqual(['rec-1', '', '', ''])
-    expect(calls).toMatchObject({ audience: 0, read: 1, write: 1 })
-    expect(io).toEqual([{ userId: 'u-admin', ai: false }, { userId: 'u-admin', ai: false }])
+    expect(calls).toMatchObject({ audience: 0, read: 2, write: 1 })
+    expect(io).toEqual(Array(3).fill({ userId: 'u-admin', ai: false }))
     expect(copies()[0]).toMatchObject({ state: 'applied', reason: 'cleared', cause: 'sweep', actorKind: 'human', actorId: 'u-admin' })
   })
 
@@ -1435,7 +1437,7 @@ describe('a place that takes the records only the business\'s viewers read (owne
     expect(rowOne()![1]).toBe('架空商事の研修')
   })
 
-  it('hundreds of rows leave in one sweep: one read and one write per 200, only their own rows and ACB\'s columns; a row every member reads and a column a person added stay', async () => {
+  it('hundreds of rows leave in one sweep: a read, a write and a read back per 200, only their own rows and ACB\'s columns; a row every member reads and a column a person added stay', async () => {
     const d = await chosenAndCopied()
     const ids = Array.from({ length: 450 }, (_, i) => `rec-x${String(i).padStart(3, '0')}`)
     for (const recordId of [...ids, 'rec-open']) repo().insertCopy({ id: `c-${recordId}`, destinationId: d.id, recordId, recordVersion: 1, state: 'applied', reason: null, cause: 'correct', actorKind: 'human', actorId: 'u-sato', runId: null, rowNumber: null, written: '[]', createdAt: TS, settledAt: TS })
@@ -1452,7 +1454,7 @@ describe('a place that takes the records only the business\'s viewers read (owne
     expect(tab!.rows[2]).toEqual([ids[0], '架空の案件', 'B', 2])
     expect(tab!.rows.slice(3, -1).every((r, i) => r[0] === ids[i + 1] && r.slice(1).every(c => c === ''))).toBe(true)
     expect(tab!.rows.at(-1)).toEqual(['手で足した行', 'メモ', '', ''])
-    expect(calls.read).toBe(3)
+    expect(calls.read).toBe(6)
     expect(calls.write).toBe(3)
     expect(written.flat().every(r => r.cells.length === HEADER.length)).toBe(true)
   })
@@ -1578,7 +1580,7 @@ describe('a place that takes the records only the business\'s viewers read (owne
       readAnswer = { ok: false, kind: 'not-sent', reason: 'over-cap' }
       await choose(true)
       await settled()
-      expect((await viewers())!.fill).toEqual({ total: 2, done: 0, stopped: 'over-cap' })
+      expect((await viewers())!.fill).toEqual({ total: 2, done: 0, refused: 0, stopped: 'over-cap' })
       const tries = calls.read
       await service.sweep(CO)
       expect(calls.read).toBe(tries)
@@ -1589,6 +1591,16 @@ describe('a place that takes the records only the business\'s viewers read (owne
       minutes(15); await service.sweep(CO)
       expect(keys()).toEqual(many.slice(0, 2))
       expect((await viewers())!.fill).toBeNull()
+    })
+
+    it('one that cannot go in by itself is counted apart, and the rest goes', async () => {
+      approve()
+      everyone = false; onlyViewers = true
+      plant(many.slice(0, 3))
+      tab!.rows = [[...HEADER], [many[0]!, 'a', '', ''], [many[0]!, 'b', '', '']]
+      await choose(true)
+      await settled()
+      expect((await viewers())!.fill).toEqual({ total: 3, done: 2, refused: 1, stopped: null })
     })
 
     it('a lost answer is not sent again blindly: read back, then settled', async () => {
@@ -1616,6 +1628,44 @@ describe('a place that takes the records only the business\'s viewers read (owne
     expect(await service.sweep(CO)).toBe(0)
     expect(rowOne()![1]).toBe('架空商事の研修')
     expect(copies()[0]).toMatchObject({ state: 'refused', reason: 'keeper-gone' })
+  })
+
+  it('looking at who opens the file and emptying are upkeep, apart from the admin\'s own day; copying is not', async () => {
+    approve()
+    everyone = false; onlyViewers = true
+    upkeep = []
+    await choose(true)
+    await copy()
+    expect(upkeep.length).toBeGreaterThan(0)
+    expect(upkeep.some(Boolean)).toBe(false)
+    minutes(15); upkeep = []
+    companyWide = true
+    expect(await service.sweep(CO)).toBe(1)
+    expect(upkeep).toEqual([true, true, true, true])
+  })
+
+  it('rows sorted by someone while the emptying waits: the record still there is not called emptied, and goes at the next sweep', async () => {
+    await chosenAndCopied()
+    tab!.rows.push(['rec-open', '全員が見る案件', 'A', 1])
+    onlyViewers = false
+    // Between the read and the write the two rows change places: the other record's row is the one emptied.
+    duringWrite = () => { duringWrite = null; tab!.rows = [tab!.rows[0]!, tab!.rows[2]!, tab!.rows[1]!] }
+    expect(await service.sweep(CO)).toBe(0)
+    expect(tab!.rows.some(r => r[0] === 'rec-1' && r[1] !== '')).toBe(true)
+    expect(copies()[0]).toMatchObject({ state: 'failed', reason: 'row-moved' })
+    expect(await service.sweep(CO)).toBe(1)
+    expect(tab!.rows.some(r => r[0] === 'rec-1' && r[1] !== '')).toBe(false)
+  })
+
+  it('an emptying that cannot be read back is not called done: it is looked at again at the next sweep', async () => {
+    await chosenAndCopied()
+    onlyViewers = false
+    duringWrite = () => { readAnswer = { ok: false, kind: 'server-error', reason: 'http-500' } }
+    expect(await service.sweep(CO)).toBe(0)
+    expect(copies()[0]).toMatchObject({ state: 'unknown', reason: 'not-checked' })
+    duringWrite = null; readAnswer = null
+    await service.sweep(CO)
+    expect(copies()[0]).toMatchObject({ state: 'unchanged', reason: 'cleared' })
   })
 
   it('a choice is never rewritten, and belongs to its place\'s company', () => {

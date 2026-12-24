@@ -612,10 +612,11 @@ export interface SheetViewersView {
   /** Why the last look at who can open the file did not tell (a code: `keeper-gone`, `audience-unknown`, `over-cap`, `unreadable`), else null. */
   unseen: string | null
   /**
-   * The records there already when it was chosen, copied a batch at a time: how many of them, how many are in the sheet, and
+   * The records there already when it was chosen, copied a batch at a time: how many of them, how many are in the sheet, how many
+   * could not go in by themselves (a value too long, two rows of it already), and
    * why the last batch was not copied (a code, as `unseen`), null while it goes on. Null when all are in, or none is wanted.
    */
-  fill: { total: number; done: number; stopped: string | null } | null
+  fill: { total: number; done: number; refused: number; stopped: string | null } | null
 }
 
 /** Who can open a file now, as the admin's own account reads it. */

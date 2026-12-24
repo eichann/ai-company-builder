@@ -15,7 +15,7 @@ import { createGoogleSheetCells } from '../../src/adapters/google-sheet-cells'
 import type { GoogleClient, GoogleRequest, GoogleResult } from '../../src/services/google-client'
 import type { CompanyDataSource } from '../../src/ports/company-data'
 import type { GoogleRelaySettingsRow } from '../../src/ports/connectors'
-import { coreCallKind, createGoogleRelay, type GoogleRelayDeps } from '../../src/services/google-relay'
+import { coreCallKind, createGoogleRelay, SHEET_UPKEEP_PER_TAB_PER_DAY, type GoogleRelayDeps } from '../../src/services/google-relay'
 import type { AgentStopPolicy } from '../../../shared/types/agent-stop'
 
 const D = 'div.example'
@@ -135,15 +135,17 @@ describe('the Google cells', () => {
     const companyData = { forCompany: () => ({ connectors: { client: () => client, relaySettings: () => settings } }) } as unknown as CompanyDataSource
     const policy = { current: stop }
     const used = { n: opts.used ?? 0 }
+    const upkeep = new Map<string, number>()
     const relay = createGoogleRelay({
       companyData, google,
       clock: { nowMs: () => 0, now: () => '2026-12-23T00:00:00.000Z' },
       aiStops: () => policy.current ?? NO_STOP,
       dayOf: () => '2026-12-23',
       usage: { count: () => used.n, add: () => { used.n++ }, release: () => { used.n-- } },
+      upkeep: { count: (_c: string, _u: string, f: string) => upkeep.get(f) ?? 0, add: (_c: string, _u: string, f: string) => { upkeep.set(f, (upkeep.get(f) ?? 0) + 1) }, release: (_c: string, _u: string, f: string) => { upkeep.set(f, (upkeep.get(f) ?? 0) - 1) } },
     } as unknown as GoogleRelayDeps)
     const cells = createGoogleSheetCells({ call: req => relay.coreCall(req), domainOf: () => D })
-    return { sent, tried, policy, used, cells, relay }
+    return { sent, tried, policy, used, upkeep, cells, relay }
   }
   const who = { companyId: 'co', userId: 'u', ai: false }
   const ai = { ...who, ai: true }
@@ -311,6 +313,23 @@ describe('the Google cells', () => {
     const lost = world([{ ok: false, kind: 'server-error', reason: 'server-error', status: 503 }])
     await lost.cells.writeCells(who, FILE, 9, [{ at: 'append', cells: [{ number: 1 }] }], () => true)
     expect(lost.used.n).toBe(1)
+  })
+
+  it('upkeep goes on when the member\'s own day is used up, on a share per tab of its own, and only reads or empties', async () => {
+    const w = world([], null, { used: 500 })
+    const keeping = { ...who, upkeep: 'tab-1' }
+    const empty = [{ at: 1, cells: [{ text: 'rec-1' }, { text: '' }] }]
+    expect((await w.cells.writeCells(keeping, FILE, 9, empty, () => true)).ok).toBe(true)
+    await w.cells.audience(keeping, FILE, [])
+    expect([w.used.n, w.upkeep.get('tab-1')]).toEqual([500, 2])
+    expect(await w.cells.writeCells(keeping, FILE, 9, [{ at: 1, cells: [{ text: 'rec-1' }, { text: '架空商事' }] }], () => true)).toMatchObject({ reason: 'not-relayed' })
+    expect(await w.cells.writeCells(keeping, FILE, 9, [{ at: 'append', cells: [{ text: 'rec-1' }, { text: '' }] }], () => true)).toMatchObject({ reason: 'not-relayed' })
+    w.upkeep.set('tab-1', SHEET_UPKEEP_PER_TAB_PER_DAY)
+    expect(await w.cells.writeCells(keeping, FILE, 9, empty, () => true)).toMatchObject({ kind: 'not-sent', reason: 'over-cap' })
+    expect((await w.cells.writeCells({ ...who, upkeep: 'tab-2' }, FILE, 9, empty, () => true)).ok).toBe(true)
+    // The admin's stop of the relay stops it too.
+    const off = world([], null, { settings: { stopped: true } as never })
+    expect(await off.cells.writeCells(keeping, FILE, 9, empty, () => true)).toMatchObject({ reason: 'relay-stopped' })
   })
 
   it('a call the relay does not list leaves nothing, whoever builds it', async () => {

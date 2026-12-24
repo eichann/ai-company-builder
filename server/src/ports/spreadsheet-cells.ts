@@ -14,6 +14,12 @@ export interface SheetCaller {
   userId: string
   /** The copy is an AI's (its run's): the member's emergency stop applies (a read with 読み取り, a write with 書き込み). */
   ai: boolean
+  /**
+   * ACB looking after a tab by itself: who opens the file, reading the tab, emptying rows (never writing a value). Counted
+   * apart from the member's own day, a small share per tab (this names it: the approved destination's id), so a day used
+   * up never leaves rows in sight that must go.
+   */
+  upkeep?: string
 }
 
 /**
