@@ -1244,12 +1244,16 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   /** The やること states a sent mail may finish (not yet done, not waiting for a check or someone's acceptance). */
   const FINISHABLE = new Set(['todo', 'in_progress', 'waiting'])
   /**
-   * What a やること's run prepared is all carried out: every `prepared` link a mail that was sent or an approval that was
-   * approved (carried out), at least one mail among them. Anything else prepared (another kind, gone, still open) keeps it.
+   * What a やること's run prepared is all carried out: every `prepared` link and every mail drafted for it (its `task` link,
+   * as `taskOf` reads it) a mail that was sent or an approval that was approved (carried out), at least one mail among them.
+   * Anything else prepared (another kind, gone, still open) keeps it.
    */
   function preparedAllDone(companyId: string, recordId: string): boolean {
     const { records } = companyData.forCompany(companyId)
-    const ids = records.linksFrom([recordId]).filter(l => l.name === 'prepared').map(l => l.targetId)
+    const ids = [
+      ...records.linksFrom([recordId]).filter(l => l.name === 'prepared').map(l => l.targetId),
+      ...records.linksTo([recordId]).filter(l => l.name === 'task').map(l => l.sourceId),
+    ]
     if (ids.length === 0 || ids.some(id => id === null)) return false
     const rows = new Map(records.byIds(ids as string[]).map(r => [r.id, r]))
     const states = new Map(records.states(ids as string[]).map(st => [st.recordId, st.state]))
@@ -1268,14 +1272,15 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * A mail went out (its send confirmed: the record is `sent`): the work it finished is done, so its person presses nothing
    * more (owner decisions 2026-12-24, 押しを4回に ⑤). Each is put done by the app (`MAIL_SENT_ACTOR`) and comes back with
    * 「やり直す」 from the やること's screen. The mail is sent whatever happens here.
-   * - The やること an AI run made for this mail: made by the run, never written by a person since (their own work is theirs
-   *   to finish), the mail's author its assignee, not waiting for a check (「確かめてから」), and every mail it prepared sent.
-   *   A mail of unknown outcome is not sent: the やること stays.
+   * - The やること an AI run made for this mail (it links the mail as `prepared`, or the same run drafted the mail for it:
+   *   `taskId`, when the step made the やること first): made by the run, never written by a person since (their own work is
+   *   theirs to finish), the mail's author its assignee, not waiting for a check (「確かめてから」), its run finished, and
+   *   every mail it prepared sent. A mail of unknown outcome is not sent: the やること stays. A nudge (催促) finishes nothing.
    * - 「議事録を確認する」 of the mail's meeting (owner decision 2026-12-24, replacing 11/2's 「人が自分で終える」): the author's
    *   own, once their mail of that meeting to someone outside is sent and no proposal (案) of the meeting is left to add or put
    *   away — unless a job of theirs waits for them to finish it (`reviewDoneAwaited`): then they finish it, as before.
    */
-  function finishWorkSent(companyId: string, mail: OutboundMailRow, recipients: readonly string[]): void {
+  function finishWorkSent(companyId: string, mail: OutboundMailRow, recipients: readonly string[], awaitsReply: boolean): void {
     try {
       const handle = companyData.forCompany(companyId)
       const { records } = handle
@@ -1291,13 +1296,26 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         const fields = fieldsOf(handle, id).fields
         return !!st && st.state !== null && FINISHABLE.has(st.state) && fields.assignee === mail.authorId && fields.when_done !== 'check' ? fields : null
       }
-      const preparers = [...new Set(records.linksTo([mail.messageId]).filter(l => l.name === 'prepared').map(l => l.sourceId))]
-      for (const row of records.byIds(preparers)) {
+      // The やること the mail was made for — never by a nudge: a nudge asks for what the やること waits for, it does not finish it.
+      // - one that links it as `prepared` (what its run prepared);
+      // - the one its own `task` link names (drafted with `taskId`) only when the same run made both: a mail drafted in a
+      //   consultation about the やること, or by another run, is about it, not the end of it (independent review of #1758).
+      //   Not a send that waits for an answer (返事を待つ), nor a やること that is waiting: what it waits for is still to come.
+      const nudge = sourceOfDraft(companyId, mail)?.kind === 'follow-up'
+      const prepared = new Set(nudge ? [] : records.linksTo([mail.messageId]).filter(l => l.name === 'prepared').map(l => l.sourceId))
+      const mailRun = records.ledger(mail.messageId)[0]?.runId ?? null
+      const named = nudge || awaitsReply || mailRun === null ? [] : records.linksFrom([mail.messageId]).filter(l => l.name === 'task' && l.targetId).map(l => l.targetId as string)
+      for (const row of records.byIds([...new Set([...prepared, ...named])])) {
         if (row.type !== 'task' || row.removedAt !== null) continue
         const fields = open(row.id)
         if (!fields || fields[TASK_KIND_FIELD] !== undefined && fields[TASK_KIND_FIELD] !== null) continue
         const ledger = records.ledger(row.id)
-        if (!ledger[0]?.runId || ledger[0].actorKind !== 'ai' || ledger.some(e => e.actorKind === 'human')) continue
+        const run = ledger[0]?.runId ?? null
+        if (!run || ledger[0].actorKind !== 'ai' || ledger.some(e => e.actorKind === 'human')) continue
+        if (!prepared.has(row.id) && (run !== mailRun || stateOf(row.id) === 'waiting')) continue
+        // Its run not finished (working, or stopped for a person and may go on): its last mail may be still to come.
+        const runNow = handle.aiRuns.byId(run)
+        if (runNow && runNow.state !== 'done') continue
         if (!preparedAllDone(companyId, row.id)) continue
         done(row.id, '用意していたメールを送ったので、完了にしました')
       }
@@ -1333,7 +1351,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
     else {
       putProposalsAway(member.companyId, mail)
-      finishWorkSent(member.companyId, mail, recipients)
+      finishWorkSent(member.companyId, mail, recipients, awaiting.waitDay !== null)
     }
     handle.outbound.setFinished(mail.messageId, at)
     dropUnsentFiles(member.companyId, mail.messageId, at)

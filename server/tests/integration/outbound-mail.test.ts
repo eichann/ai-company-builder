@@ -1670,6 +1670,71 @@ describe('one send per source: what was already sent is shown, a reason lets it 
     expect(stateOf(task).state).toBe('in_progress')
   })
 
+  it('the やること a run made first and then drafted its mail for (`taskId`, as a step that writes the files first does) is done once that run\'s mail is sent — not a mail of the deal only, nor one drafted in a consultation or by another run, nor before every mail for it is sent or the run is over; not a nudge, a send that waits for an answer, or a waiting やること', async () => {
+    // As a step does (7th trial, 12/24): the やること on the deal, the files it wrote linked to it, then the mail drafted for it.
+    const runTask = async (title: string) => {
+      const made = await ai(satoToken, 'POST', '/item', { type: 'task', title, folder: '営業部', fields: { assignee: 'm-sato', requested_by: 'm-sato', prep_summary: '先方にお渡しする提案書を用意しました' }, links: { bundle: [bundleId] } })
+      expect(made.status, made.text).toBe(201)
+      const id = made.body.data.record.id as string
+      db.prepare('UPDATE record_ledger SET run_id = ? WHERE company_id = ? AND record_id = ? AND version = 1').run(`run-${id}`, CO, id)
+      return id
+    }
+    /** A mail drafted for the やること, by its run (`run`: whose run made it; null: a consultation). */
+    const forTask = async (taskId: string, run: string | null = `run-${taskId}`, context: Record<string, unknown> = { bundleId }) => {
+      const d = (await drafted(satoToken, { ...context, taskId })).draft
+      if (run) db.prepare('UPDATE record_ledger SET run_id = ? WHERE company_id = ? AND record_id = ? AND version = 1').run(run, CO, d.id)
+      return d
+    }
+    const proposal = await runTask('提案書を用意する：架空商事')
+    for (const path of ['営業部/提案書.md', '営業部/提案書.html']) {
+      const linked = await ai(satoToken, 'POST', `/item/${proposal}/file-links`, { path, expectedVersion: stateOf(proposal).version })
+      expect(linked.status, linked.text).toBe(200)
+    }
+    // A mail of the deal only (the 7th trial's shape): nothing says it was this やること's, so it stays.
+    expect((await send('m-sato', (await drafted(satoToken, { bundleId })).draft)).body.data?.outcome).toBe('sent')
+    expect(stateOf(proposal).state).toBe('todo')
+    // Drafted in a consultation about it (①: 先方に確かめるメール), or by another run: about it, not its end.
+    expect((await send('m-sato', await forTask(proposal, null))).body.data?.outcome).toBe('sent')
+    expect((await send('m-sato', await forTask(proposal, 'run-another'))).body.data?.outcome).toBe('sent')
+    expect(stateOf(proposal).state).toBe('todo')
+    // Its run's two mails, the run still open when the first goes: not yet (the second may be still to come).
+    db.prepare(`INSERT INTO ai_runs (company_id, id, subject_kind, record_id, step, user_id, state, generation, created_at, updated_at) VALUES (?, ?, 'record', ?, 'prep', 'm-sato', 'open', 1, ?, ?)`)
+      .run(CO, `run-${proposal}`, bundleId, '2026-12-24T10:00:00.000Z', '2026-12-24T10:00:00.000Z')
+    const first = await forTask(proposal)
+    expect((await send('m-sato', first)).body.data?.outcome).toBe('sent')
+    expect(stateOf(proposal).state).toBe('todo')
+    db.prepare(`UPDATE ai_runs SET state = 'done', closed_at = ? WHERE company_id = ? AND id = ?`).run('2026-12-24T10:05:00.000Z', CO, `run-${proposal}`)
+    const second = await forTask(proposal)
+    const third = await forTask(proposal)
+    expect((await send('m-sato', second)).body.data?.outcome).toBe('sent')
+    expect(stateOf(proposal).state).toBe('todo')
+    expect((await send('m-sato', third)).body.data?.outcome).toBe('sent')
+    expect(stateOf(proposal).state).toBe('done')
+    expect(services.recordEngine.history(owner, proposal).value.entries.at(-1)).toMatchObject({ action: 'complete', actorId: 'acb:mail-sent' })
+
+    // ② Sent waiting for an answer (返事を待つ): what it waits for is still to come.
+    const asked = await runTask('先方に日程を聞く')
+    const ask = await forTask(asked)
+    const awaited = await send('m-sato', ask, { awaitReply: { until: '2027-01-08' } })
+    expect(awaited.body.data?.outcome, awaited.text).toBe('sent')
+    expect(stateOf(asked).state).toBe('todo')
+
+    // ③ A waiting やること: a mail before its day (not a nudge yet) is not what it waits for, and after the day a nudge neither.
+    const waited = await runTask('先方の返事をもらう')
+    const wait = await ai(satoToken, 'POST', `/item/${waited}/actions/wait`, { expectedVersion: stateOf(waited).version, args: { waiting_on: '先方', wait_until: '2027-01-05' } })
+    expect(wait.status, wait.text).toBe(200)
+    const early = await forTask(waited)
+    expect(sendRow(early.id)?.source_key ?? null).toBeNull()
+    expect((await send('m-sato', early)).body.data?.outcome).toBe('sent')
+    expect(stateOf(waited).state).toBe('waiting')
+    const { CLOCK_ACTOR, WAIT_OVER_ACTION } = await import('../../../shared/core/core-types')
+    expect(writer.transition(CO, { recordId: waited, action: WAIT_OVER_ACTION, expectedVersion: stateOf(waited).version, to: 'todo', actor: CLOCK_ACTOR }).ok).toBe(true)
+    const nudge = await forTask(waited, `run-${waited}`, {})
+    expect((await send('m-sato', nudge)).body.data?.outcome).toBe('sent')
+    expect(sendRow(nudge.id).source_key).toMatch(/^follow-up:/)
+    expect(stateOf(waited).state).toBe('todo')
+  })
+
   it('an app that knows no 「それでも送る」 sends nothing a second time: it gets the 409 with a sentence asking to update', async () => {
     const m = meeting('古いアプリの商談')
     const first = (await drafted(satoToken, { meetingId: m })).draft
