@@ -26,7 +26,7 @@ import { readCliVersionOutput } from './agents/codex-version'
 import { killAgentProcess, spawnAgentProcess } from './agents/process'
 import { createClaudeCli } from './services/claude-cli'
 import { createClaudeSignIn } from './services/claude-sign-in'
-import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
+import { applyBlinkSettings, closeAppSessionExits, createAppPages, createBroadcastPort, createChatWindowHost, createMainWindowHost, createMessageBoxHost, desktopShell, guardEverySession, personAtApp, receiveAppLinks, secretBox, registerLocalFileScheme, serveLocalFiles } from './electron-adapter'
 import { createDocViewShell, createDrivePlayerShell } from './doc-view'
 import { createDocFrames } from './features/doc-frames/protocol'
 import { createDocViews } from './features/doc-frames/views'
@@ -218,6 +218,7 @@ import { wireBrowserWork } from './features/browser/work'
 import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
+import { createLoginWaits } from './features/browser/login-wait'
 import { readBrowserSkillSteps } from './features/browser/skill-steps'
 import { createBrowserLinesHttp } from './features/browser/lines-api'
 import { createBrowserBlockedHttp } from './features/browser/blocked-api'
@@ -1293,6 +1294,9 @@ lifecycle.beforeQuit(() => browserPlans.context.quitting())
 // Ends of the operator's and frames runs the server did not hear (a network drop): retried until heard or the run's own
 // time is over, and sent again before this member's next browser task (agent-browser.md "Letting a domain go").
 const browserPendingEnds = createPendingEnds()
+const browserRunsHttp = createBrowserLinesHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header })
+// A run stopped at a sign-in while the member is away from ACB: the server tells them outside ACB, once (login-wait.ts).
+const browserLoginWaits = createLoginWaits({ userId: session.userId, person: personAtApp, tell: browserRunsHttp.runLoginWait })
 const browserBrowses = wireBrowserBrowse({
   aiSwitch: browserAiSwitch,
   userId: session.userId,
@@ -1302,7 +1306,7 @@ const browserBrowses = wireBrowserBrowse({
   registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
   // A window closed meanwhile opens again by itself while this app run holds the login (agent-browser.md "The window a run needs").
   openWindow: (companyId, host, signal) => browser.windowForRun(companyId, host, signal),
-  api: createBrowserLinesHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
+  api: browserLoginWaits.watching(browserRunsHttp),
   operator: () => browserOperatorOf(config.authMode()),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
@@ -1324,7 +1328,7 @@ const browserWorks = wireBrowserWork({
   reader: (companyId, host) => browser.previewWindow(companyId, host),
   registered: (companyId, host) => browser.siteNow(companyId, host) !== null,
   openWindow: (companyId, host, signal) => browser.windowForRun(companyId, host, signal),
-  api: createBrowserLinesHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
+  api: browserLoginWaits.watching(browserRunsHttp),
   operator: () => browserOperatorOf(config.authMode()),
   cliPath: () => claudeCli.path(),
   parentEnv: () => shellEnv.env(),
@@ -1409,7 +1413,11 @@ const browserWrites = wireBrowserWriteLines(ipc, {
   },
   // A stopped card's ［そのまま進める］／［やめる］ (a `bo_` or `bf_` card) is the work wiring's too.
   stopCards: {
-    decide: (companyId, cardId, choice) => browserWorks.decide(companyId, cardId, choice),
+    decide: (companyId, cardId, choice) => {
+      const place = browserWorks.decidePlace(companyId, cardId)
+      if (place) browserLoginWaits.answered(companyId, place.conversationId)
+      return browserWorks.decide(companyId, cardId, choice)
+    },
     placeOf: (companyId, cardId) => browserWorks.decidePlace(companyId, cardId),
   },
 })
@@ -1481,6 +1489,7 @@ const auth = registerAuthIpc(ipc, {
     browserBrowses.clear()
     browserWorks.clear()
     browserPendingEnds.clear()
+    browserLoginWaits.clear()
     browserWrites.clear()
     browserDevice.clear()
     browserRecordings.clear()
