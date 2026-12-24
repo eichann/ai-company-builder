@@ -25,8 +25,7 @@
  */
 import { pressOutcome, PRESSED_REASON, slotGate, type SlotState } from '../../shared/core/prepared-press'
 import { canonicalJson } from '../../shared/core/fixed-content'
-import { marksLeft } from '../../shared/core/unfilled-marks'
-import { unfilledText } from './mail/outbound-mail'
+import { unfilledLeftText } from '../../shared/core/unfilled-marks'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { MAX_STEP_SENDS } from '../../shared/core/plugin-flow-declaration'
 import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
@@ -348,10 +347,9 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       if (first.value.hash !== b.hash || !sameAsSeen(first.value)) return changed(first.value)
       // A mail still marked 「要確認」 would be refused at its own send, maybe after a write went: the whole set is refused
       // before anything starts (the content is the one hashed above, so the marks read here are the ones that would go).
-      const marked = first.value.filled.find(f => f.draft && readBack(member, f) === null && [...marksLeft(f.draft.subject), ...marksLeft(f.draft.body ?? '')].length > 0)
-      if (marked?.draft) {
-        const left = [...marksLeft(marked.draft.subject), ...marksLeft(marked.draft.body ?? '')]
-        return refuse('conflict', unfilledText(left[0]!.what), { code: 'UNFILLED_LEFT' })
+      for (const f of first.value.filled) {
+        const left = f.draft && readBack(member, f) === null ? unfilledLeftText(f.draft.subject, f.draft.body ?? '') : null
+        if (left !== null) return refuse('conflict', left, { code: 'UNFILLED_LEFT' })
       }
       const r = deps.companyData.forCompany(member.companyId).aiRuns
       const claim = deps.newClaim()
