@@ -416,6 +416,8 @@ async function browseScenarios(win: BrowserShellWindow, sites: Sites) {
   // An address that would name another host (the parser refuses it first; the window checks again).
   out.goOther = await act({ do: 'go', path: '@evil.test/x' }, signal)
   out.go = await act({ do: 'go', path: '/browse-next' }, signal)
+  await act({ do: 'go', path: '/browse-rows' }, signal)
+  out.rows = await win.browse.words?.()
   out.urlAfterGo = page.getURL()
   // A navigation to a page that never answers ends when the run is stopped (and the load is stopped).
   const stop = new AbortController()

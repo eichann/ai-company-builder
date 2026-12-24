@@ -1,0 +1,49 @@
+// The values read off sites, held for the consultation that read them until it uses them (shared/browser-carried.ts): main's
+// memory only, by member × company × consultation, for two hours. Numbers go up and are never given twice, so one always
+// names the same value; without a consultation nothing is held or found.
+import { carriedText, withCarriedValues, type CarriedValue } from '../../../shared/browser-carried'
+import type { Pointed } from '../../../shared/browser-point'
+import type { BrowserWorkInput } from './work'
+
+export const CARRIED_LIMITS = Object.freeze({ ms: 2 * 60 * 60_000, perConversation: 200, conversations: 100 })
+
+export interface CarriedScope { userId: string; companyId: string; conversationId: string | null }
+
+export function createCarriedValues(now: () => number = Date.now) {
+  const held = new Map<string, { next: number; values: CarriedValue[] }>()
+  const key = (s: CarriedScope) => (s.conversationId ? JSON.stringify([s.userId, s.companyId, s.conversationId]) : null)
+  return {
+    /** Keeps what was read under `labels`; answers the ones that can be carried, each with its number. */
+    keep(scope: CarriedScope, site: string, labels: readonly string[], read: readonly Pointed[]): CarriedValue[] {
+      const k = key(scope)
+      if (k === null) return []
+      const mine = held.get(k) ?? { next: 1, values: [] }
+      const at = new Date(now()).toISOString()
+      const added = read.flatMap((r, i): CarriedValue[] => {
+        const v = carriedText(r.value)
+        return v && r.line !== null ? [{ number: mine.next++, label: labels[i], ...v, from: { site, at, line: r.line } }] : []
+      })
+      mine.values = [...mine.values, ...added].slice(-CARRIED_LIMITS.perConversation)
+      held.delete(k)
+      held.set(k, mine)
+      while (held.size > CARRIED_LIMITS.conversations) held.delete(held.keys().next().value as string)
+      return added
+    },
+    find(scope: CarriedScope, n: number): CarriedValue | null {
+      const k = key(scope)
+      const v = k === null ? undefined : held.get(k)?.values.find(x => x.number === n)
+      return v && now() - Date.parse(v.from.at) <= CARRIED_LIMITS.ms ? v : null
+    },
+    /** Sign-out: nothing of the previous account stays. */
+    clear: () => held.clear(),
+  }
+}
+export type CarriedValues = ReturnType<typeof createCarriedValues>
+
+/** The write task with its references to read values replaced before anything of it starts. */
+export const workWithCarried = (work: (input: BrowserWorkInput) => Promise<{ words: string }>, carried: CarriedValues, userId: () => string | null) =>
+  async (input: BrowserWorkInput): Promise<{ words: string }> => {
+    const scope = { userId: userId() ?? '', companyId: input.companyId, conversationId: input.conversationId }
+    const r = withCarriedValues(input, n => carried.find(scope, n))
+    return 'refused' in r ? { words: r.refused } : work({ ...input, values: r.values })
+  }

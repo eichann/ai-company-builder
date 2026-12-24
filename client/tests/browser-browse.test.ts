@@ -19,6 +19,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { wireBrowserBrowse } from '../electron/features/browser/browse'
+import { createCarriedValues, workWithCarried, CARRIED_LIMITS } from '../electron/features/browser/carried-values'
+import { CARRIED_WORDS } from '../shared/browser-carried'
 import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { browserInspectForTurn, browserBrowseDescription } from '../electron/browser-request/inspect-tool'
@@ -79,6 +81,9 @@ interface World {
   /** The controller's `windowForRun` (absent: main hands none). */
   openWindow?: (w: World, surface: BrowserBrowseSurface) => BrowserRunWindow
   opens: number
+  /** The page's words row by row (absent: the window cannot give them), and what main holds of the values read. */
+  words?: string
+  carried?: ReturnType<typeof createCarriedValues>
   /** This PC's tool set (absent: main hands none, so `current`). */
   toolset?: BrowserOperatorToolset
 }
@@ -104,6 +109,7 @@ function world(over: Partial<World> = {}) {
     async act(action) { w.acted.push(action); return { outcome: 'ok' } },
     pageClean: () => true,
     closed: () => false,
+    ...(over.words !== undefined ? { async words() { return { lines: over.words!.split('\n').map(l => ({ row: l.includes('\t'), places: l.split('\t') })), truncated: false, frames: false } } } : {}),
   }
   let shots = 0
   w.window = over.window === undefined ? surface : over.window
@@ -133,9 +139,10 @@ function world(over: Partial<World> = {}) {
     window: () => w.window, registered: () => w.registered, api, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}),
     ...(w.openWindow ? { openWindow: async () => { w.opens++; return w.openWindow!(w, surface) } } : {}),
     ...(w.toolset ? { toolset: () => w.toolset! } : {}),
+    ...(w.carried ? { carried: w.carried } : {}),
   })
-  const run = (input: Partial<{ task: string; items: string[]; signal: AbortSignal }> = {}) => wiring.browse({
-    companyId: COMPANY, conversationId: 'conv-1', site: HOST, task: input.task ?? '一覧の受付の終わりを並べて',
+  const run = (input: Partial<{ task: string; items: string[]; signal: AbortSignal; conversationId: string | null }> = {}) => wiring.browse({
+    companyId: COMPANY, conversationId: input.conversationId === undefined ? 'conv-1' : input.conversationId, site: HOST, task: input.task ?? '一覧の受付の終わりを並べて',
     items: input.items ?? ['受付の終わり', '定員'], signal: input.signal ?? new AbortController().signal,
   })
   return { w, wiring, run, prompts, toolsets, materials, images }
@@ -752,4 +759,109 @@ test('a window on a company account screen (「ログインの時に移る先」
   // Refused for another reason: the words as before.
   w.window = { ...base, async enter() { return false }, signingIn: () => false }
   assert.deepEqual(await run(), { kind: 'refused', words: W.failed })
+})
+
+// ── Values carried to another site (shared/browser-carried.ts) ──────────────────────────────────────────────────────
+
+const ROWS = `合計\t1,200,000円\n申請日\t2026年12月24日\n申請番号\tR-1042\n会社名\t株式会社みほん\n${INJECTION}`
+const HEADINGS = ['合計', '申請日', '申請番号', '会社名']
+const pointed = JSON.stringify({ answers: [
+  { item: 1, line: 1, words: '1,200,000円' }, { item: 2, line: 2, words: '2026年12月24日' }, { item: 3, line: 3, words: 'R-1042' }, { item: 4, line: 4, words: '株式会社みほん' },
+] })
+
+test('the values the app read: the AI hears a number and a date, of an identifier only that there is one, of free text and the rows nothing; the card shows each with its row', async () => {
+  const carried = createCarriedValues()
+  const { run, wiring, prompts, materials, images, w } = world({ words: ROWS, carried, answers: [done('読みました'), pointed] })
+  const r = await run({ items: HEADINGS })
+  const words = r.kind === 'card' ? r.words : ''
+  assert.ok(words.includes('<<読んだ値1>>「合計」：1200000'), words)
+  assert.ok(words.includes('<<読んだ値2>>「申請日」：2026-12-24'))
+  assert.ok(words.includes(`<<読んだ値3>>「申請番号」：${CARRIED_WORDS.code}`))
+  for (const s of ['1042', 'みほん', INJECTION, '1,200,000円', '|']) assert.ok(!words.includes(s), s)
+  const card = JSON.stringify(readBrowserCard(wiring.card('u-1', COMPANY, RUN)!.card))
+  for (const s of ['1200000（画面の行：「合計 | 1,200,000円」）', 'R-1042（画面の行：「申請番号 | R-1042」）', '数字と日付は相談の AI にも渡しました']) assert.ok(card.includes(s), s)
+  // A second closed step that only points, on the page's rows: no screen, the server asked again before it, no new line for the operator.
+  assert.deepEqual(prompts, ['browse', 'point'])
+  assert.equal(images[1], null)
+  assert.deepEqual(Object.keys(materials[1] as object), ['target', 'items', 'page'])
+  assert.deepEqual(w.calls, [`start ${COMPANY} ${HOST}`, `continue ${RUN}`, `continue ${RUN}`, `finish ${RUN}`])
+  assert.ok(!JSON.stringify(w.finished).includes('1042'))
+})
+
+test('no value is read without headings, a consultation, or for a heading the operator could not read; a reader that fails costs only the values', async () => {
+  for (const [over, input] of [
+    [{ answers: [done('x')] }, { items: [] }],
+    [{ answers: [done('x')] }, { items: HEADINGS, conversationId: null }],
+    [{ answers: [done('x', [1])] }, { items: ['合計'] }],
+  ] as const) {
+    const { run, prompts } = world({ words: ROWS, carried: createCarriedValues(), ...over, answers: [...over.answers] })
+    assert.equal((await run({ ...input, items: [...input.items] })).kind, 'card')
+    assert.deepEqual(prompts, ['browse'])
+  }
+  const failed = world({ words: ROWS, carried: createCarriedValues(), answers: [done('x'), '読めません'] })
+  const r = await failed.run({ items: ['合計'] })
+  assert.equal(r.kind === 'card' && r.words, W.done)
+  // The server's no before the reader: the page is not shown to it.
+  const no = world({ words: ROWS, carried: createCarriedValues(), answers: [done('x')], continue: n => (n < 2 ? { kind: 'ok', value: {} } : { kind: 'refused', code: 'BROWSER_NOT_ALLOWED' }) })
+  assert.equal((await no.run({ items: ['合計'] })).kind, 'card')
+  assert.deepEqual(no.prompts, ['browse'])
+})
+
+test('a reference becomes the value only for the member, company and consultation that read it, in time; anything else starts nothing', async () => {
+  let t = Date.parse('2026-12-24T01:12:00Z')
+  const carried = createCarriedValues(() => t)
+  const scope = { userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }
+  const at = { value: { kind: 'code' as const, value: '0012' }, line: '取引先コード | 0012' }
+  carried.keep(scope, HOST, ['取引先コード'], [at])
+  assert.deepEqual(carried.keep({ ...scope, conversationId: null }, HOST, ['取引先コード'], [at]), [])
+  let user: string | null = 'u-1'
+  const got: unknown[] = []
+  const work = workWithCarried(async input => { got.push(input.values); return { words: 'started' } }, carried, () => user)
+  const ask = async (over: Partial<Parameters<typeof work>[0]> = {}) => (await work({
+    companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: 'other.example.test', task: '入れて', skill: null, items: [], signal: new AbortController().signal, onCard: () => {},
+    values: [{ label: 'コード', value: '<<読んだ値1>>' }], ...over,
+  })).words
+  assert.equal(await ask(), 'started')
+  assert.deepEqual(got, [[{ label: 'コード', value: '0012', from: { site: HOST, at: '2026-12-24T01:12:00.000Z', line: '取引先コード | 0012' } }]])
+  // The person's own values go as they are, and claim no source.
+  assert.equal(await ask({ values: [{ label: '名前', value: '見本' }] }), 'started')
+  assert.deepEqual(got.pop(), [{ label: '名前', value: '見本' }])
+  got.length = 0
+  for (const over of [{ conversationId: 'conv-2' }, { conversationId: null }, { companyId: 'company-2' }, { values: [{ label: 'コード', value: '<<読んだ値2>>' }] }]) assert.equal(await ask(over), CARRIED_WORDS.gone(over.values ? 2 : 1), JSON.stringify(over))
+  // The letters of a reference never reach a site: beside other text, in another width, or anywhere but a value.
+  for (const over of [
+    { values: [{ label: 'コード', value: '<<読んだ値1>>円' }] }, { values: [{ label: 'コード', value: '＜＜読んだ値 １＞＞' }] }, { values: [{ label: '<<読んだ値1>>', value: 'x' }] },
+    { task: '<<読んだ値1>> を入れて' }, { said: ['<<読んだ値1>> だけ'] }, { items: ['<<読んだ値1>>'] },
+  ]) assert.equal(await ask(over), CARRIED_WORDS.misplaced, JSON.stringify(over))
+  user = 'u-2'
+  assert.equal(await ask(), CARRIED_WORDS.gone(1))
+  user = 'u-1'
+  t += CARRIED_LIMITS.ms + 1
+  assert.equal(await ask(), CARRIED_WORDS.gone(1))
+  // A number is never given to another value.
+  assert.equal(carried.keep(scope, HOST, ['取引先コード'], [at])[0].number, 2)
+  carried.clear()
+  assert.equal(carried.find(scope, 2), null)
+  assert.deepEqual(got, [])
+})
+
+test('two unlike subjects go through the same parts, nothing of either known to them: a stock list\'s part and count, a clinic\'s booking and day', async () => {
+  const subjects = [
+    { rows: '倉庫 北\n品番\tKB-20-A7\n残り：48個\n棚\tC列', items: ['品番', '残りの数'], points: [[2, 'KB-20-A7'], [3, '48']], fields: ['Part', 'Qty'], typed: ['KB-20-A7', '48'], hidden: 'KB-20-A7' },
+    { rows: '予約の確認\nRef: 0031\n受診日 2027/2/3（水）10:30\n持ち物\tなし', items: ['受付の番号', '受診日'], points: [[2, '0031'], [3, '2027/2/3']], fields: ['番号', '日にち'], typed: ['0031', '2027-02-03'], hidden: '0031' },
+  ]
+  for (const s of subjects) {
+    const carried = createCarriedValues()
+    const { run } = world({ words: s.rows, carried, answers: [done('読みました'), JSON.stringify({ answers: s.points.map(([line, words], i) => ({ item: i + 1, line, words })) })] })
+    const r = await run({ task: '読んで', items: s.items })
+    const words = r.kind === 'card' ? r.words : ''
+    assert.ok(!words.includes(s.hidden), words)
+    const refs = [...words.matchAll(/・(<<読んだ値\d+>>)/g)].map(m => m[1])
+    let got: unknown
+    await workWithCarried(async input => { got = input.values?.map(v => [v.label, v.value, v.from?.site]); return { words: '' } }, carried, () => 'u-1')({
+      companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: 'other.example.test', task: '入れて', skill: null, items: [], signal: new AbortController().signal, onCard: () => {},
+      values: refs.map((value, i) => ({ label: s.fields[i], value })),
+    })
+    assert.deepEqual(got, s.fields.map((label, i) => [label, s.typed[i], HOST]))
+  }
 })

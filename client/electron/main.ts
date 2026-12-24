@@ -212,6 +212,7 @@ import { wireBrowserWriteLines } from './features/browser/write-lines'
 import { wireBrowserBrowse } from './features/browser/browse'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { wireBrowserWork } from './features/browser/work'
+import { createCarriedValues, workWithCarried } from './features/browser/carried-values'
 import { createRunAttachments } from './features/browser/attach-files'
 import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
@@ -1282,7 +1283,10 @@ lifecycle.beforeQuit(() => browserPlans.context.quitting())
 // Ends of the operator's and frames runs the server did not hear (a network drop): retried until heard or the run's own
 // time is over, and sent again before this member's next browser task (agent-browser.md "Letting a domain go").
 const browserPendingEnds = createPendingEnds()
+// Values read off a site, held for the same consultation's next write task (carried-values.ts).
+const browserCarried = createCarriedValues()
 const browserBrowses = wireBrowserBrowse({
+  carried: browserCarried,
   aiSwitch: browserAiSwitch,
   userId: session.userId,
   context: browserPlans.context,
@@ -1467,6 +1471,7 @@ const auth = registerAuthIpc(ipc, {
     browserPlans.context.advance()
     browserInspections.clear()
     browserBrowses.clear()
+    browserCarried.clear()
     browserWorks.clear()
     browserPendingEnds.clear()
     browserWrites.clear()
@@ -1760,7 +1765,7 @@ app.whenReady().then(async () => {
         domains: companyId => browser.sites(companyId).sites.map(s => s.host),
         browse: input => browserBrowses.browse(input),
       },
-      browserWorks: { available: browserWorks.available, work: input => browserWorks.work(input) },
+      browserWorks: { available: browserWorks.available, work: workWithCarried(browserWorks.work, browserCarried, session.userId) },
       // The member's own Skill drafts from their own recordings (agent-browser.md "A Skill's draft from a recording"):
       // the session only, beside `browser_work`.
       browserSkillDrafts: { available: browserWorks.available, ...browserSkillDraftsHttp, offer: input => companySkill.offer(input), askExample: input => showExample.offer(input) },
