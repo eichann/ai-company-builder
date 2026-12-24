@@ -23,7 +23,7 @@
  * an item are computed once per set of folders above it (items in the same
  * place share one answer), so a list of 200 rows costs a few evaluations.
  */
-import { findPrivateScope, FULL_ACCESS_ROLES, isSameOrAncestorPath, normalizeScopePath, scopesKnownTo, type ScopeWithRules } from '../../shared/core/permissions'
+import { findPrivateScope, FULL_ACCESS_ROLES, isSameOrAncestorPath, normalizeScopePath, openToEveryone, scopesKnownTo, type ScopeWithRules } from '../../shared/core/permissions'
 import { pathKey } from '../../shared/core/paths'
 import { VIEWERS_LIMITS, viewersLabel, type ViewersLabel } from '../../shared/core/viewers'
 import type { CanOpenAnswer, ViewersAnswer } from '../../shared/types/viewers'
@@ -88,8 +88,6 @@ export function createViewersService(deps: ViewersDeps) {
     // 案件・プロジェクト and its tasks, records.md "Private 案件・プロジェクト"), which `scopes` leaves out for a
     // non-reader — read through it, the record would look like everyone's.
     const callerOverAll = recordReader(member, all, deps.concerned)
-    // Someone who joins next, named nowhere: a place they could not read was opened to some people only.
-    const newcomer = recordReader({ companyId: member.companyId, userId: '', role: 'member' }, scopes, deps.concerned)
     const fullAccess = new Set(members.filter(m => FULL_ACCESS_ROLES.has(m.role)).map(m => m.user_id))
     const departments = handle.departments.list().map(d => ({ id: d.id, name: d.name, key: pathKey(d.folder) }))
     const departmentMembers = new Map<string, string[]>()
@@ -122,7 +120,7 @@ export function createViewersService(deps: ViewersDeps) {
         viewerId: member.userId,
         readers: readers.filter(r => canRead(r.reader)).map(r => r.userId),
         ownerOnly: false,
-        narrowed: !canRead(newcomer),
+        narrowed: !openToEveryone(scopes, member.companyId, path),
         companyMembers: members.length,
         privateFolder: privateFolder?.path ?? null,
         department: departmentOf(path),
