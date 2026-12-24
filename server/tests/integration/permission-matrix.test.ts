@@ -487,6 +487,9 @@ const MATRIX: Row[] = [
   r('GET /api/companies/:companyId/ai-runs/:runId/prepared', w => ({ path: `${C(w)}/ai-runs/no-such-run/prepared` }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/prepared-sets', w => ({ path: `${C(w)}/prepared-sets?record=task-nosuch1` }), MEMBERS),
   r('POST /api/companies/:companyId/ai-runs/:runId/prepared/press', w => ({ path: `${C(w)}/ai-runs/no-such-run/prepared/press`, body: { hash: 'sha256:x', slots: [] } }), [404, 404, 404, 404, 404, 401]),
+  // 「直す」 and its 「やめる」: the run's own person alone
+  r('POST /api/companies/:companyId/ai-runs/:runId/correct', w => ({ path: `${C(w)}/ai-runs/no-such-run/correct`, body: { deviceId: 'device-aaaa' } }), [404, 404, 404, 404, 404, 401]),
+  r('POST /api/companies/:companyId/ai-runs/:runId/stop-correcting', w => ({ path: `${C(w)}/ai-runs/no-such-run/stop-correcting`, body: {} }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/me/agent-policy', w => ({ path: `${C(w)}/me/agent-policy` }), MEMBERS),
   r('GET /api/companies/:companyId/agent-stops', w => ({ path: `${C(w)}/agent-stops` }), [200, 200, 403, 403, 404, 401]),
   r('POST /api/companies/:companyId/agent-stops', w => ({ path: `${C(w)}/agent-stops`, body: { tool: 'no-such-tool' } }), [400, 400, 403, 403, 404, 401]),
@@ -1113,6 +1116,8 @@ const CROSS: CrossRow[] = [
   x('POST /api/companies/:companyId/ai-runs/:runId/retry', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/retry` }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/ai-runs/:runId/operations/:key/reconcile', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/operations/k1/reconcile`, body: { done: true } }), w => w.other.aiRun),
   x('GET /api/companies/:companyId/ai-runs/:runId/prepared', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/prepared` }), w => w.other.aiRun),
+  x('POST /api/companies/:companyId/ai-runs/:runId/correct', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/correct`, body: { deviceId: 'device-aaaa', conversationId: 'conv-1' } }), w => w.other.aiRun),
+  x('POST /api/companies/:companyId/ai-runs/:runId/stop-correcting', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/stop-correcting`, body: {} }), w => w.other.aiRun),
   x('POST /api/companies/:companyId/ai-runs/:runId/prepared/press', (w, id) => ({ path: `${C(w)}/ai-runs/${id}/prepared/press`, body: { hash: 'sha256:x', slots: [] } }), w => w.other.aiRun),
 
   x('DELETE /api/companies/:companyId/me/record-tokens/:tokenId', (w, id) => ({ path: `${C(w)}/me/record-tokens/${id}` }), w => w.other.recordToken),

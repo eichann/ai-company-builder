@@ -114,6 +114,7 @@ beforeEach(() => {
   viewers = createViewersService({ companyData: source, concerned, memberships, accounts: accounts as never })
   decisions = createDecisionService({ companyData: source, concerned, writer, ids, roleOf, tokenDigest: { digest: (t: string) => createHash('sha256').update(t).digest('hex') } })
   mail = createOutboundMailService({
+      corrections: { sendRefusal: () => null },
     dailySendLimit: 300,
     companyData: source, transactions: sqliteTransactions(conn), clock, ids, writer, roleOf,
     payloads: createFixedPayloads({ companyData: source, clock }), digest: t => createHash('sha256').update(t).digest('hex'),

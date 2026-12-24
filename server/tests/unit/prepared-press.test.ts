@@ -139,6 +139,8 @@ function world(o: {
     newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
     byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z' }),
     press: () => press,
+    correctionOf: () => null,
+    correctionLeft: () => null,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
       calls.push('claim')
       if (press && press.state === 'pressing' && press.leaseUntil >= nowIso) return false
@@ -175,6 +177,7 @@ function world(o: {
     },
   }
   const mail: PressMail = {
+    lines: () => [],
     get: (_m, id) => {
       const d = drafts.get(id as string)
       return d && !o.unreadable?.includes(id as string) ? ok({ draft: d }) : refuse('not-found', 'ありません')
@@ -189,8 +192,8 @@ function world(o: {
   }
   let claims = 0
   const service = createPreparedPress({
-    companyData, approvals: presses, mail, now: () => new Date(clock), newClaim: () => `claim-${++claims}`,
-    runs: { get: (_m, runId) => runId === 'run-1' ? ok({ run: { id: 'run-1' } as AiRunView }) : refuse('not-found', '実行の記録が見つかりません', { code: 'RUN_NOT_FOUND' }) },
+    companyData, approvals: presses, mail, corrections: { heldBy: () => [], otherWrites: () => [] }, now: () => new Date(clock), newClaim: () => `claim-${++claims}`,
+    runs: { claimCorrection: async () => { throw new Error('not here') }, get: (_m, runId) => runId === 'run-1' ? ok({ run: { id: 'run-1' } as AiRunView }) : refuse('not-found', '実行の記録が見つかりません', { code: 'RUN_NOT_FOUND' }) },
     plugin: async () => ({ version: '1.0.0', fingerprint: 'fp', sends: step => (step === 'after_meeting' ? o.sends : undefined) }),
   })
   /** What the person saw: the set's hash and each slot's, as the app sends them back with the press. */

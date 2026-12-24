@@ -80,6 +80,7 @@ import { parseDraftBasis, type StoredDraftBasis } from '../../../shared/core/rep
 import { createReplyContextService } from './reply-context'
 import { documentAsked, documentFileName, type DocumentPlugin } from './record-documents'
 import type { Role } from '../../../shared/core/roles'
+import type { PressLine } from '../../../shared/core/run-correction'
 
 /** How long a sent / discarded mail's body stays on the server (§9 q9); its files' bytes go with it. */
 export const MAIL_BODY_RETENTION_DAYS = 30
@@ -168,6 +169,8 @@ const NO_DOCUMENT = () => refuse('not-found', 'この記録から作れる資料
 const RECORD_CHANGED_TEXT = 'もとの記録が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。新しい PDF にならないときは、ファイルを外すと、メールだけを送れます。'
 
 export interface OutboundMailDeps {
+  /** 「直す」 (prepared-press.ts): nothing of a set being corrected is sent. */
+  corrections: { sendRefusal(companyId: string, kind: 'mail', messageId: string): Refusal | null }
   companyData: CompanyDataSource
   clock: Clock
   /**
@@ -927,6 +930,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       const now = ownDraft(member, messageId)
       if (!now) return notFound()
       if (now.state !== 'draft') return refuse('conflict', 'この下書きはもう送ったか、捨てたか、結果を確かめている途中です。', { code: 'NOT_DRAFT', state: now.state })
+      // Asked in the send's own transaction: a correction that began while something was awaited holds it too.
+      const correcting = deps.corrections.sendRefusal(member.companyId, 'mail', messageId)
+      if (correcting) return correcting
       const payload = deps.payloads.current(member.companyId, KIND, messageId)
       // The content itself still there (retention may have erased it meanwhile: the hash stays, the body is gone).
       if (!payload || payload.canonical === null) return notFound()
@@ -1785,6 +1791,29 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   return {
+    /**
+     * What the member's own mail says now, or said at `asOf` (its newest version by then), line by line: what a correction
+     * (「直す」, prepared-press.ts) is compared by. A version whose text retention cleared says nothing.
+     */
+    lines(member: Member, messageId: string, asOf: string | null): PressLine[] {
+      const d = ownDraft(member, messageId)
+      if (!d) return []
+      const { outbound } = companyData.forCompany(member.companyId)
+      let version = typeof d.fields.payload_version === 'number' ? d.fields.payload_version : 1
+      while (asOf !== null && version > 1 && (outbound.version(messageId, version)?.createdAt ?? '') > asOf) version--
+      const row = outbound.version(messageId, version)
+      const text = deps.payloads.at(member.companyId, KIND, messageId, version)?.canonical ?? null
+      if (!row || text === null) return []
+      const content = JSON.parse(text) as { subject?: string; body?: string }
+      const people = (label: string, list: OutboundRecipientRow[]) => list.map(r => ({ label, text: r.name ? `${r.name}（${r.email}）` : r.email, same: r.email }))
+      return [
+        ...(content.subject ? [{ label: '件名', text: content.subject, same: content.subject }] : []),
+        ...people('宛先', row.to), ...people('CC', row.cc),
+        { label: '本文', text: content.body ?? '', same: content.body ?? '' },
+        ...(row.attachments ?? []).map(a => ({ label: '添付', text: a.name, same: `${a.name}\n${a.sha256}` })),
+      ]
+    },
+
     /** Verified recipients of a context (POST /outbound-recipients; the AI's mail_recipients). */
     async recipients(member: Member, rawBody: unknown): Promise<Outcome<MailRecipientsView>> {
       const off = enabled(member.companyId)

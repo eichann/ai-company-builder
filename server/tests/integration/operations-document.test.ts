@@ -170,6 +170,7 @@ describe('記録から作った資料をメールに付ける（添付の ask �
     const companyData = sqliteCompanyData(db)
     const base = { companyData, transactions: sqliteTransactions(db), clock: systemClock, ids: randomIds, roleOf: () => 'member' as const }
     mail = createOutboundMailService({
+      corrections: { sendRefusal: () => null },
       ...base, dailySendLimit: 300, writer: createServiceRecordWriter({ ...base, isMember: () => true, notify: () => {} }), payloads: createFixedPayloads({ companyData, clock: systemClock }),
       digest: text => sha256TokenDigest.digest(text), digestBytes: sha256Bytes, companyIds: () => [CO], meetingAttendees: async () => null,
       members: () => [member, colleague].map(m => ({ userId: m.userId, email: `${m.userId}@example.com`, name: m.userId })), bundleContacts: async () => ({ ok: false, reason: 'x' }),

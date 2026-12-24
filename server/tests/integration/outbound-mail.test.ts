@@ -618,6 +618,7 @@ describe('retention (fake clock)', () => {
     expect(sent.length).toBe(2)
     let nowMs = Date.parse(sent[1].finished_at)
     const service = createOutboundMailService({
+      corrections: { sendRefusal: () => null },
       dailySendLimit: 300,
       companyData, transactions: sqliteTransactions(db),
       clock: { nowMs: () => nowMs, now: () => new Date(nowMs).toISOString() },
@@ -1050,6 +1051,46 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     expect(old.body.code).toBe('CONTENT_CHANGED')
   })
 
+  // 「直す」 (services/prepared-press.ts): the mail's own card is a door of the set too, and its 前 is what it said then.
+  it('a mail of a set being corrected is not sent from its own card until the correction ends; its lines then and now', async () => {
+    const d = await draft()
+    const { insertRun } = await import('../helpers/run-move')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const { aiRuns } = sqliteCompanyData(db).forCompany(CO)
+    const at = ts()
+    const run = (id: string, more: Json) => insertRun(aiRuns, {
+      id, subject: { kind: 'record', id: bundleId }, step: 'sample-sales__prepare', userId: 'm-sato', state: 'running', generation: 1, deviceId: 'device-mail-01', conversationId: id,
+      claimExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), failureClass: null, failureCode: null, retryAt: null, attempts: 0, pluginVersion: null, stepsVersion: null, procedure: null,
+      createdAt: at, updatedAt: at, closedAt: null, ...more,
+    })
+    const close = (id: string) => db.prepare("UPDATE ai_runs SET state = 'done', device_id = NULL, claim_expires_at = NULL, closed_at = ? WHERE company_id = ? AND id = ?").run(ts(), CO, id)
+    run('run-first', {})
+    db.prepare("INSERT INTO ai_run_operations (company_id, run_id, key, kind, fingerprint, generation, state, ref_kind, ref_id, created_at, updated_at) VALUES (?, 'run-first', 'k', 'mail-draft', 'f', 1, 'done', 'outbound', ?, ?, ?)").run(CO, d.id, at, at)
+    close('run-first')
+    // Corrected twice over: the mail the first run made is held by the newest correction.
+    run('run-second', { revises: 'run-first' })
+    close('run-second')
+    run('run-third', { revises: 'run-second' })
+    const sent = sentCount()
+    expect(await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: d.hash })).toMatchObject({ status: 409, body: { code: 'BEING_CORRECTED' } })
+    expect(sentCount()).toBe(sent)
+
+    const then = new Date().toISOString()
+    await new Promise(r => setTimeout(r, 5))
+    const file = pdf(2_000)
+    expect((await attach({ token }, d.id, 1, file)).status).toBe(200)
+    const lines = (asOf: string | null) => services.outboundMail.lines({ companyId: CO, userId: 'm-sato', role: 'member' }, d.id, asOf)
+    expect(lines(then).map((l: Json) => l.label)).toEqual(['件名', '宛先', '本文'])
+    expect(lines(null)).toEqual([...lines(then), { label: '添付', text: NAME, same: `${NAME}\n${sha(file)}` }])
+    // Nobody else's.
+    expect(services.outboundMail.lines({ companyId: CO, userId: 'm-tanaka', role: 'member' }, d.id, null)).toEqual([])
+
+    close('run-third')
+    const now = (await person('m-sato', 'GET', `/outbound/${d.id}`)).body.data.draft
+    const ok = await person('m-sato', 'POST', `/outbound/${d.id}/send`, { hash: now.hash, attachmentsShown: true })
+    expect(ok.body.code, ok.text).not.toBe('BEING_CORRECTED')
+  })
+
   it('only PDFs, 3 at most, 10 MB together, a name ending in .pdf; a stale version refused — nothing written', async () => {
     const d = await draft()
     const notPdf = await attach({ token }, d.id, 1, Buffer.concat([Buffer.from('MZ'), randomBytes(100)]))
@@ -1226,6 +1267,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
     const nowMs = Date.now() + 31 * 24 * 3600_000
     const clock = { nowMs: () => nowMs, now: () => new Date(nowMs).toISOString() }
     const service = createOutboundMailService({
+      corrections: { sendRefusal: () => null },
       dailySendLimit: 300,
       companyData, transactions: sqliteTransactions(db), clock, ids: { newId: () => 'x', newToken: () => 'x' },
       writer: null as never, digest: () => '', members: () => [], meetingAttendees: async () => null,
@@ -1256,6 +1298,7 @@ describe('attachments: a PDF fixed with the version (outbound-mail.md "Attachmen
       const companyData = sqliteCompanyData(db)
       const clock = { nowMs: () => nowMs, now: () => new Date(nowMs).toISOString() }
       return createOutboundMailService({
+      corrections: { sendRefusal: () => null },
         companyData, transactions: sqliteTransactions(db), clock, ids: { newId: () => 'x', newToken: () => 'x' },
         writer: null as never, digest: () => '', members: () => [], meetingAttendees: async () => null,
         bundleContacts: async () => ({ ok: false, reason: 'x' }), mail: { senderAccount: async () => ({ ok: false, reason: 'unavailable' }), send: async () => ({ ok: false, kind: 'not-sent', reason: 'x' }) },
@@ -1875,6 +1918,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
     const { concernedOver } = await import('../helpers/concerned')
     store.writer = writer
     service = createOutboundMailService({
+      corrections: { sendRefusal: () => null },
       dailySendLimit: 300,
       companyData, concerned: concernedOver(companyData), transactions, clock, ids: randomIds, writer, roleOf: () => world.role,
       payloads: (store.fixed = createFixedPayloads({ companyData, clock: systemClock })),
@@ -3169,6 +3213,7 @@ describe('「議事録を確認する」 finished by the meeting\'s thank-you se
     const transactions = sqliteTransactions(db)
     writer = createServiceRecordWriter({ companyData, transactions, clock: systemClock, ids: randomIds, isMember: () => true, roleOf: () => 'member', notify: () => {} })
     service = createOutboundMailService({
+      corrections: { sendRefusal: () => null },
       dailySendLimit: 300, companyData, concerned: concernedOver(companyData), transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => 'member',
       payloads: createFixedPayloads({ companyData, clock: systemClock }),
       digest: text => createHash('sha256').update(text).digest('hex'),

@@ -1039,6 +1039,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
 
   // Outbound mail (milestone 4 G8, outbound-mail.md; composition/outbound-mail.ts).
   const { outboundMail } = wireOutboundMail({
+    corrections: approvals.corrections,
     shared, companies: repos.companies, memberships: repos.memberships, memberOf: access.memberOf,
     sourceSlots, serviceRecords, fixedPayloads, minutes, pluginImport, taskSettings,
     roleProviders: coreConnectors.roleProviders,
@@ -1296,7 +1297,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // 「確かめて1回押す」: what an AI run prepared (its own keyed operations), sent by its person's one press — through the
   // one approve and the one mail send, the mail only after the person's own requests were taken.
   const preparedPress = createPreparedPress({
-    companyData: shared.companyData, runs: aiRuns, approvals, mail: outboundMail, newClaim: () => shared.ids.newToken().slice(0, 32),
+    companyData: shared.companyData, corrections: approvals.corrections, runs: aiRuns,
+    approvals, mail: outboundMail, newClaim: () => shared.ids.newToken().slice(0, 32),
     // The step's `sends:` as the plugin is installed now (its version and fingerprint are part of the set's hash).
     plugin: async (companyId, pluginId) => {
       const a = await plugins.active(companyId, pluginId).catch(() => null)

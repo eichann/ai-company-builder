@@ -79,6 +79,7 @@ import { canonicalJson } from '../../shared/core/fixed-content'
 import { RULE_NOT_MET, okNeededBy } from '../../shared/core/type-rules'
 import { approvalGlance, isLinkChange, isStateChange } from '../../shared/core/approval-glance'
 import { RECORD_TITLE_CHANGE } from '../../shared/core/record-ledger'
+import { createRunCorrections } from './prepared-press'
 
 const TYPE = 'approval'
 /** 「決めたこと」's reason when the approver left the request's draft as it was and the record is read by fewer people. */
@@ -284,6 +285,8 @@ export function createApprovalService(deps: ApprovalDeps) {
   const access = deps.access ?? createApprovalAccess({ companyData, fixed, managedFolders: deps.managedFolders, actsFor: deps.actsFor })
   /** Every reader of other records here also reads approval requests by the one rule (precedents, similar requests). */
   const concerned = deps.concerned ?? concernedReadingOf(companyData, access)
+  // 「直す」: nothing of a set being corrected is approved, and a correction's request takes the place of the set's.
+  const corrections = createRunCorrections({ companyData, reads: (m, row) => recordReader(m, companyData.forCompany(m.companyId).scopes.listWithRules(), concerned).record(row) })
   /** Bound once by composition (`useMeetings`); without it neither 「同じ」 nor an approved create links the meeting. */
   let meetings: MeetingJoinPort | null = null
   const locks = new Map<string, Promise<unknown>>()
@@ -946,6 +949,8 @@ export function createApprovalService(deps: ApprovalDeps) {
         }
         failure = held?.check() ?? null
         if (failure) throw new Error('refused-by-caller')
+        const replaced = actor.kind === 'ai' ? corrections.replacing(member.companyId, actor.runId, r.opName) : []
+        if (!Array.isArray(replaced)) { failure = replaced; throw new Error('too-late-to-correct') }
         // The same content asked by the same person and still pending: that request is the answer
         // (what the caller holds is kept with it).
         const same = handle.records.candidates({
@@ -977,6 +982,16 @@ export function createApprovalService(deps: ApprovalDeps) {
           note: '承認をお願いしました',
         })
         if (!made.ok) { failure = writeFailure(made); throw new Error('not-created') }
+        // The set's request it takes the place of is withdrawn in this same write: never two to press for one thing. Its
+        // approver is told by the new one.
+        for (const old of replaced) {
+          const next = approvalNext(old.state, 'withdraw')
+          const t = next.ok ? writer.transition(member.companyId, {
+            recordId: old.id, action: 'withdraw', expectedVersion: old.version, to: next.to, fields: { next_actor: null }, quiet: true,
+            actor: { id: member.userId, kind: actor.kind, source: actor.source ?? null, conversationId: actor.conversationId ?? null, runId: actor.runId ?? null }, note: '直した内容で頼み直したため、前のお願いは取り下げました',
+          }) : null
+          if (!t?.ok) { failure = t ? writeFailure(t) : refuse('conflict', 'このお願いはもう決まっています', { code: 'NOT_PENDING' }); throw new Error('not-replaced') }
+        }
         held?.keep(id)
       })
     } catch (err) {
@@ -1000,6 +1015,8 @@ export function createApprovalService(deps: ApprovalDeps) {
   }
 
   const service = {
+    /** 「直す」's rules (prepared-press.ts), for the other doors of a prepared set: the outgoing mail and the one press. */
+    corrections,
     /** Bound once by the plugins lane (composition/plugins.ts): who holds a business role (plan C3). */
     useRoles(r: ApprovalRoleHolders): void { access.useRoles(r) },
     /** Bound once by composition: a meeting's まとまり, as a member may choose it (minutes.ts). */
@@ -1428,6 +1445,9 @@ export function createApprovalService(deps: ApprovalDeps) {
         const b = isObj(body) ? body : {}
         const stand = standing(member, a)
         if (!stand.ok) return refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
+        const correcting = () => corrections.sendRefusal(member.companyId, 'approval', a.row.id)
+        const held = correcting()
+        if (held) return held
         const reasonProblem = approvalReasonProblem(b.reason)
         if (reasonProblem) return refuse('bad-request', reasonProblem, { code: 'REASON_REQUIRED' })
         const reason = (b.reason as string).normalize('NFC')
@@ -1486,7 +1506,8 @@ export function createApprovalService(deps: ApprovalDeps) {
         // review follow-up round 3): still a member, still the one who may approve it, still reading its record.
         const approverNow = (): boolean => {
           const role = deps.roleOf(member.companyId, member.userId)
-          if (role === null) return false
+          // A correction of its set that began while something was awaited: nothing leaves.
+          if (role === null || correcting()) return false
           const asNow = { ...member, role }
           const again = load(asNow, a.row.id)
           if (!again || !approvalNext(again.state, 'approve').ok || !standing(asNow, again).ok) return false
@@ -1754,6 +1775,8 @@ export function createApprovalService(deps: ApprovalDeps) {
     let kept = false
     const held: HeldInWrite<Refusal> = {
       check: () => {
+        const correcting = corrections.sendRefusal(member.companyId, 'approval', a.row.id)
+        if (correcting) return correcting
         if (!asAsked()) return refuse('conflict', OK_REQUEST_STALE.error, { code: 'APPROVAL_STALE' })
         if (!approverNow()) return refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
         return null

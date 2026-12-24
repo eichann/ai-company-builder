@@ -468,13 +468,16 @@ export function createPluginStepService(deps: PluginStepDeps) {
      * (`<pluginId>__<step>`): readable, at the step's state, the step `start:
      * ai_turn`, the member (or whom they cover) its assignee or next actor.
      */
-    turnOf(member: Member, recordId: string, runStep: string): AiTurnCheck {
+    turnOf(member: Member, recordId: string, runStep: string, correcting = false): AiTurnCheck {
       if (!companyData.forCompany(member.companyId).records.settings().enabled) return 'disabled'
       const rec = readable(member, recordId)
       if (!rec) return 'not-found'
       const bound = parsePluginRunStep(runStep)
       const inst = bound ? installedStep(member.companyId, bound.pluginId, bound.step) : null
-      if (!inst || !atStep(rec, inst.step) || !isMine(member, rec.fields)) return 'not-ai-turn'
+      if (!inst || !isMine(member, rec.fields)) return 'not-ai-turn'
+      // 「直す」: the member's earlier run of this step took the record on already.
+      if (correcting) return 'yes'
+      if (!atStep(rec, inst.step)) return 'not-ai-turn'
       if (inst.step.start === 'ai_turn') return 'yes'
       // A person's step: only when the company starts it by itself and a meeting asked for it.
       return bound && startsByItself(member.companyId, bound.pluginId, bound.step, inst.step)
