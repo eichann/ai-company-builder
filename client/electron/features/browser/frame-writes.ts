@@ -27,7 +27,7 @@
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
-  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workRefusedWriteLine, workWriteLogStep, workWriteLine,
+  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
 import { browserPathSegments, browserPromiseVerdict, browserValueText, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
@@ -359,7 +359,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         }
         h.asking = true
         asking++
-        const answer = await promise.ask({ frame: frame.frame, line, items, addition }).catch(() => 'failed' as const)
+        const answer = await promise.ask({ frame: frame.frame, line: workWaitingLine(frame), items, addition }).catch(() => 'failed' as const)
         const allowed = answer === 'allowed'
         asking--
         askEnded = performance.now()
@@ -397,7 +397,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       }
       h.asking = true
       asking++
-      const answer = await pressPort.ask({ frame: frame.frame, line, items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
+      const answer = await pressPort.ask({ frame: frame.frame, line: workWaitingLine(frame), items, verb: frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT, fingerprint })
         .catch(() => ({ kind: 'failed' as const }))
       asking--
       askEnded = performance.now()

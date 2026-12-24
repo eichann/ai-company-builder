@@ -44,6 +44,16 @@ export const HOLDING_DIR = process.env.HOLDING_DIR?.trim() || join(DATA_DIR, 'ho
 export const BROKER_KEK_FILE = process.env.BROKER_KEK_FILE?.trim() || null
 
 /**
+ * Where the KEK that wraps new secrets is: `file` (BROKER_KEK_FILE, the default) or `kms` (a symmetric key in AWS
+ * KMS: BROKER_KMS_KEY_ARN, with the access key in BROKER_KMS_CREDENTIALS_FILE). While secrets are moved from one to
+ * the other both are configured: the other one only opens what it wrapped (composition/broker-cipher.ts, which
+ * turns the broker off on an unknown value or a half-made setting, never falling back to the file).
+ */
+export const BROKER_KEK_SOURCE = process.env.BROKER_KEK_SOURCE?.trim() || 'file'
+export const BROKER_KMS_KEY_ARN = process.env.BROKER_KMS_KEY_ARN?.trim() || null
+export const BROKER_KMS_CREDENTIALS_FILE = process.env.BROKER_KMS_CREDENTIALS_FILE?.trim() || null
+
+/**
  * The plugin shelf (「プラグインの棚」, milestone 3, `.claude/rules/plugins.md`):
  * a folder of connector plugin packages, one `<id>@<version>/` folder each,
  * put there by the operator (div). Read at startup. Unset → an empty shelf.

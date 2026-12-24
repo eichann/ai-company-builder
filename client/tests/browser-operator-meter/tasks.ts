@@ -102,6 +102,25 @@ export const TASKS: Task[] = [
     ],
   },
   {
+    id: 'person-press',
+    label: '手順に「［申請する］は本人が押す」とある申請',
+    kind: 'work',
+    start: '/request',
+    task: '押印を申請して',
+    steps:
+      '# 押印を申請する\n1. 「押印を申請する」（/request）を開く\n2. 件名・種類・金額・希望日・理由を、本人の値のとおりに入れる\n3. ［申請する］は本人が押す\n確かめること：「受け付けました」と受付番号が出ていること',
+    values: FORM.map(v => (v.label === '種類' ? { ...v, value: '押印' } : v)),
+    items: ['受付番号'],
+    frame: frame('/request/submit', FORM_NAMES, { confirm: 'person', button: '申請する' }),
+    ok: s => one(s, '/request/submit') && has(s.writes[0].body, { kind: '押印', due: '2027-01-15' }),
+    script: [
+      ...typed(['件名'], FORM),
+      { do: 'select', name: '種類', option: '押印' },
+      ...typed(['金額', '希望日', '理由'], FORM, { 金額: '金額（税抜）' }),
+      { do: 'click', name: '申請する', last: true },
+    ],
+  },
+  {
     id: 'options',
     label: '候補が60件ある選択欄',
     kind: 'work',

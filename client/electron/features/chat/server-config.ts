@@ -340,7 +340,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         const origin = originOfFile(companyRoot, file.trim(), privates)
         const { madeFrom, ...attached } = read
         if (madeFrom) deps.madePdfs?.note(companyId, attached.sha256, madeFrom)
-        return { ...attached, ...(origin ? { origin } : {}) }
+        return { ...attached, ...(origin ? { origin } : {}), ...(madeFrom?.unfilled ? { unfilled: madeFrom.unfilled } : {}) }
       } : undefined
       return createRecordTools(access, signal, { tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment, pagePdf: deps.pagePdf,
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })

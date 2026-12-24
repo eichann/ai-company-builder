@@ -48,6 +48,12 @@ export function noWindowWords(noWindow: string, found: BrowserRunWindow | undefi
   return found?.kind === 'none' && found.loginRemoved ? `${BROWSER_WORDS.loginRemoved}${noWindow}` : noWindow
 }
 
+/**
+ * Said wherever a card is about to have the member sign in to a site (the card that asks for an example, the card a run
+ * stopped on at the login): what is written in the consultation is read by the AI.
+ */
+export const BROWSER_SIGN_IN_PLACE = 'ID とパスワードは、相談に書かず、サイトの窓に直接入れてください。'
+
 export const BROWSER_WORDS = {
   section: 'ブラウザ操作',
   intro: '会社が許可したサイトを、アプリの中の窓で開けます。ログインはご自分でしてください。AI に頼んだときに窓が閉じていれば、ログインが残っている間は自動で開きます。',
@@ -61,6 +67,9 @@ export const BROWSER_WORDS = {
   /** An AI turn could not start because a kept login could not be removed first. */
   keptNotRemoved: 'この PC に覚えていたサイトのログインを消せなかったため、AI を始めませんでした。もう一度お試しください。',
   open: '開いてログインする',
+  /** The site's window again (it may be behind ACB's): brought to the front, or opened when it was closed. */
+  showWindow: 'サイトの窓を開く',
+  showFailed: '窓を開けませんでした。少し待ってから、もう一度押してください。',
   clearLogin: 'ログインを消す',
   cleared: 'このサイトのログインを消しました。',
   none: 'いま開けるサイトはありません。',

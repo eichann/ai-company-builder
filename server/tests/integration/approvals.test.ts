@@ -32,6 +32,7 @@ import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { canonicalTypeJson, parseTypeFile } from '../../../shared/core/record-types'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
 import { openFirstApproval, runPhonePage } from '../helpers/phone-page'
+import { vaultDown } from '../helpers/vault-down'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -1715,5 +1716,88 @@ describe('the screen\'s ［元に戻す］ after a real approval: the button sta
     const before = patches()
     await sameAsButton(id, op.id, ['ap-member', 'ap-boss', 'ap-admin'])
     expect(patches()).toBe(before)
+  })
+})
+
+describe('the vault that keeps the key goes out of reach while an approval is pressed', () => {
+  // When it goes: before anything is asked, once the account is confirmed, and once the record was read (only the write's own opening is left).
+  for (const [when, arrives, code, words] of [
+    ['from the start', null, 'KEY_VAULT_BUSY', '何も送っていません'],
+    ['once the account is confirmed', (path: string) => path.startsWith('/account-info/'), 'OUTSIDE_UNAVAILABLE', '何も変えていません'],
+    ['right before the write', (path: string) => path.endsWith('/deals/1000000001'), 'KEY_VAULT_BUSY', '何も送っていません'],
+  ] as const) {
+    it(`${when}: nothing written, said so, the request neither used nor stale, and the next press writes once`, async () => {
+      const { approval } = await aiAsksAmount('1000000001', 2600000 + when.length)
+      const n = patches()
+      let down: ReturnType<typeof vaultDown> | null = null
+      if (arrives) arrival.on = (method, path) => { if (method === 'GET' && arrives(path)) { arrival.on = null; down = vaultDown(services.brokerVault) } }
+      else down = vaultDown(services.brokerVault)
+      const press = () => person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      try {
+        const r = await press()
+        expect(down).not.toBeNull()
+        expect(r).toMatchObject({ status: 503, body: { code, error: expect.stringContaining(words) } })
+        expect(patches()).toBe(n)
+        expect(stateOf(approval.id).state).toBe('pending')
+      } finally {
+        arrival.on = null
+        ;(down as ReturnType<typeof vaultDown> | null)?.back()
+      }
+      const again = await press()
+      expect(again.body.data?.approval.state, JSON.stringify(again.body)).toBe('approved')
+      expect(patches()).toBe(n + 1)
+    })
+  }
+
+  it('something new made at the outside (a note on a record, a new record) is stopped the same way right before the write', async () => {
+    const requester = { companyId: CO, userId: 'ap-member', role: 'member' }
+    const note = await services.approvals.request(requester, { kind: 'human' }, 'sample-sales', recordOf('1000000001'), 'log_meeting',
+      { title: '金庫で止まる記録', body: '打ち合わせの中身', at: '2026-12-01T10:00:00+09:00', basis: { meetingId: null, quote: '架空の引用' }, note: '相談で決まったため' })
+    expect(note.ok, JSON.stringify(note)).toBe(true)
+    const deal = await call({
+      token: await tokenFor('ap-member'), method: 'POST', path: '/api/records-ai/plugins/sample-sales/create/create_deal',
+      body: { title: '金庫で止まる新規案件', fields: { stage: 'first_meeting', next_step: '提案書を送る' }, note: '新しい相談があったため' },
+    })
+    expect(deal.status, JSON.stringify(deal.body)).toBe(202)
+    const made = () => fake.requests.filter(r => r.method === 'POST' && !/\/search$/.test(r.path)).length
+    for (const approval of [note.value.approval, deal.body.data.approval] as Json[]) {
+      const n = made()
+      let down: ReturnType<typeof vaultDown> | null = null
+      arrival.on = (method, path) => { if (method === 'GET' && path.startsWith('/account-info/')) { arrival.on = null; down = vaultDown(services.brokerVault) } }
+      const press = () => person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+      try {
+        expect(await press()).toMatchObject({ status: 503, body: { code: 'KEY_VAULT_BUSY' } })
+        expect(down).not.toBeNull()
+        expect([made(), stateOf(approval.id).state]).toEqual([n, 'pending'])
+      } finally {
+        arrival.on = null
+        ;(down as ReturnType<typeof vaultDown> | null)?.back()
+      }
+      const again = await press()
+      expect(again.body.data?.approval.state, JSON.stringify(again.body)).toBe('approved')
+      expect(made()).toBe(n + 1)
+    }
+  })
+
+  it('gone once the write has left and its answer is lost: never 「送っていません」, and never written again', async () => {
+    const { approval } = await aiAsksAmount('1000000001', 2700000)
+    const n = patches()
+    let down: ReturnType<typeof vaultDown> | null = null
+    arrival.on = method => { if (method === 'PATCH') { arrival.on = null; fake.faults.failNext(1, 503); down = vaultDown(services.brokerVault) } }
+    const press = () => person('ap-boss', 'POST', `/${approval.id}/approve`, { hash: approval.hash, reason: '妥当' })
+    try {
+      const r = await press()
+      expect(down).not.toBeNull()
+      expect(JSON.stringify(r.body)).not.toContain('送っていません')
+      expect(r.body.code).not.toBe('KEY_VAULT_BUSY')
+      expect(db.prepare('SELECT state FROM plugin_operations WHERE company_id = ? AND approval_id = ?').get(CO, approval.id)).toEqual({ state: 'sent-unknown' })
+    } finally {
+      arrival.on = null
+      ;(down as ReturnType<typeof vaultDown> | null)?.back()
+    }
+    await press()
+    expect(patches()).toBe(n + 1)
+    // Settled for the tests that write the same record.
+    db.prepare("UPDATE plugin_operations SET state = 'failed' WHERE company_id = ? AND approval_id = ?").run(CO, approval.id)
   })
 })

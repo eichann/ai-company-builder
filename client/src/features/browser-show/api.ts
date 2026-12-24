@@ -20,3 +20,7 @@ export type ShowExamplePort = ElectronPort<'showExample'>
 export function showExample(companyId: string, conversationId: string | null, call: ShowExampleCall, port: ShowExamplePort = window.electronAPI) {
   return port.showExample(companyId, conversationId, call)
 }
+
+export function openBrowserSite(companyId: string, host: string, site: ElectronPort<'openBrowserSite'> = window.electronAPI) {
+  return site.openBrowserSite(companyId, host)
+}

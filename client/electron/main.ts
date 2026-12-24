@@ -469,9 +469,6 @@ const agentInteractions = new AgentInteractions((owner, event, request) => {
   const target = webContentsById(owner)
   if (target && !target.isDestroyed()) target.send(`agent-interaction:${event}`, request)
 })
-// The send stays unguarded, as it always was: a destroyed window rejects the approval.
-const toolApprovals = createToolApprovals(request => webContentsForSession(request.appSessionId)?.send('tool-approval-request', request))
-registerAgentInteractionsIpc(ipc, { interactions: agentInteractions, approvals: toolApprovals })
 
 // Server API URL - read from config.json (set during first-launch setup) with env fallback
 const getServerApiUrl = (): string => config.serverUrl()
@@ -668,25 +665,6 @@ lifecycle.beforeQuit(() => drivePlayers.closeAll())
 const calendarApi = createCalendarApi({ baseUrl: getServerApiUrl, cookies: session.cookies })
 const calendarToday = createCalendarTodayReads({ reads: inFlightReads, read: calendarApi.today })
 registerCalendarIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, today: calendarToday.today })
-// The task list (features/tasks): read and changed with the session here; the server decides who may.
-registerTasksIpc(ipc, {
-  baseUrl: getServerApiUrl, cookies: session.cookies,
-  turns: turnReads,
-  changed: companyId => inFlightReads.changed(companyId),
-  // Tag suggestions: a Haiku model through the company's key (the broker's relay), text only.
-  tagSuggest: { brokerEnv: request => brokerTokens.envFor(request), aiAllowed: () => agentControl.stop.oneShotAiAllowed() },
-  // 「Google Drive のファイルをつなぐ」 (every company, owner decision 2026-11-13): the Picker flow the AI's tool uses.
-  // A pick for linking offers every file type (owner decision 2026-11-14: Word, Excel, images… 「AI では中身を読めません」);
-  // what was picked but not kept is said (how many, why), never dropped silently.
-  pickDriveFiles: async (companyId, fileIds, signal) => {
-    const r = await drivePicking.pick(companyId, 'files', signal, { fileIds, purpose: 'link' })
-    if (!r.ok) return { ok: false, ended: r.reason === 'cancelled' || r.reason === 'timed-out' ? r.reason : null, message: r.message }
-    const notUsable = drivePickRefusedText(r.refused, r.refusedWhy)
-    return { ok: true, files: r.picks.filter(p => p.kind === 'file').map(p => ({ id: p.id, name: p.name })), ...(notUsable ? { notUsable } : {}) }
-  },
-  // …offered first from the member's own picked / put files (their names, the member's own).
-  driveChoices: async companyId => (await drivePicking.ownFiles(companyId)).map(f => ({ id: f.id, name: f.name, source: f.source })),
-})
 // The chat card's 「変更前の値を書き戻す」: the person's own action, with the session (never the AI's token).
 registerPluginOperationsIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies })
 // Search hits, the record card and a file's 「つながっているもの」 (features/record-views).
@@ -1169,6 +1147,10 @@ const pluginRuns = createPluginRuns({
     return r.code === 'MAIL_NOT_FOUND' ? 'gone' : null
   },
 })
+// The approval banner, unasked in a step that works by itself behind a plugin's screen (features/agent-interactions).
+// The send stays unguarded, as it always was: a destroyed window rejects the approval.
+const toolApprovals = createToolApprovals(request => webContentsForSession(request.appSessionId)?.send('tool-approval-request', request), id => pluginRuns.worksAlone(id))
+registerAgentInteractionsIpc(ipc, { interactions: agentInteractions, approvals: toolApprovals })
 // A screen's `documents.read` (係 C3): the company's own clone on this PC, known from the clone itself (company-roots.ts).
 const cloneFacts = {
   originOf: async folder => (await appGit.create(folder).raw(['config', '--local', '--get', 'remote.origin.url']).catch(() => '')).trim() || null,
@@ -1248,14 +1230,14 @@ const browserAiSwitch = createRegisteredPcSwitch({ registered: () => browserDevi
 // company. In main's memory only; it needs this PC allowed (the switch above) and the site in the policy; this PC's key
 // goes only on the send.
 // Where a recording's end goes: the consultation's waiting 「やって見せてください」, bound once it is built (just below).
-let recordingSettled: (companyId: string, outcome: BrowserRecordingSettled) => void = () => {}
+let recordingSettled: (companyId: string, outcome: BrowserRecordingSettled, startedBy: string | null) => void = () => {}
 const browserRecordings = createBrowserRecordings({
   windows: browser,
   userId: session.userId,
   mayRecord: browserAiSwitch,
   api: createBrowserRecordingsHttp({ baseUrl: getServerApiUrl, cookies: session.cookies, deviceKey: browserDeviceKey.header }),
   changed: companyId => appWindow.send('browser:changed', { companyId }),
-  settled: (companyId, outcome) => recordingSettled(companyId, outcome),
+  settled: (companyId, outcome, startedBy) => recordingSettled(companyId, outcome, startedBy),
 })
 registerBrowserRecordingIpc(ipc, { recordings: browserRecordings, fromMainWindow: event => isMainFrameSender(event, id => mainWindowHost.isWindow(id)) })
 // 「手順ができました」 → ［会社で使えるようにする］ (features/browser/show): the AI draws the card, the person presses it from any
@@ -1274,7 +1256,7 @@ const showExample = createShowExample({
   sites: companyId => browser.sites(companyId).sites.map(s => s.host), recordings: browserRecordings,
   newId: () => randomUUID(), now: () => new Date().toISOString(),
 })
-recordingSettled = (companyId, outcome) => showExample.settled(companyId, outcome)
+recordingSettled = (companyId, outcome, startedBy) => showExample.settled(companyId, outcome, startedBy)
 registerShowExampleIpc(ipc, { showExample, showsConsultation: (event, companyId, conversationId) => chatWindows.showsConsultation(event, companyId, conversationId) })
 const browserPlans = wireBrowserPlans(ipc, {
   aiSwitch: browserAiSwitch,
@@ -1673,6 +1655,26 @@ const madePdfs = createMadePdfs({
 })
 // The chat's mail card: drafts edited and sent by the person, with the session.
 registerOutboundMailIpc(ipc, { baseUrl: getServerApiUrl, cookies: session.cookies, shell: desktopShell, madePdfs, pagePdf })
+// The task list (features/tasks): read and changed with the session here; the server decides who may.
+registerTasksIpc(ipc, {
+  baseUrl: getServerApiUrl, cookies: session.cookies,
+  turns: turnReads,
+  changed: companyId => inFlightReads.changed(companyId),
+  filesRefused: (companyId, shown) => madePdfs.refusal(companyId, shown),
+  // Tag suggestions: a Haiku model through the company's key (the broker's relay), text only.
+  tagSuggest: { brokerEnv: request => brokerTokens.envFor(request), aiAllowed: () => agentControl.stop.oneShotAiAllowed() },
+  // 「Google Drive のファイルをつなぐ」 (every company, owner decision 2026-11-13): the Picker flow the AI's tool uses.
+  // A pick for linking offers every file type (owner decision 2026-11-14: Word, Excel, images… 「AI では中身を読めません」);
+  // what was picked but not kept is said (how many, why), never dropped silently.
+  pickDriveFiles: async (companyId, fileIds, signal) => {
+    const r = await drivePicking.pick(companyId, 'files', signal, { fileIds, purpose: 'link' })
+    if (!r.ok) return { ok: false, ended: r.reason === 'cancelled' || r.reason === 'timed-out' ? r.reason : null, message: r.message }
+    const notUsable = drivePickRefusedText(r.refused, r.refusedWhy)
+    return { ok: true, files: r.picks.filter(p => p.kind === 'file').map(p => ({ id: p.id, name: p.name })), ...(notUsable ? { notUsable } : {}) }
+  },
+  // …offered first from the member's own picked / put files (their names, the member's own).
+  driveChoices: async companyId => (await drivePicking.ownFiles(companyId)).map(f => ({ id: f.id, name: f.name, source: f.source })),
+})
 // Views open in the main window only (the IPC's sender check), so their events go to it.
 const docViews = createDocViews({
   frames: docFrames,

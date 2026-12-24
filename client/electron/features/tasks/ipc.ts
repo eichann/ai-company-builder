@@ -27,6 +27,8 @@
 //                 refuses an origin link, a record the member cannot read, or one of another type)
 //   tasks:dropLink  something dropped on a record (a record, a file, a folder): the link its type
 //                 allows (client/shared/link-drop.ts), made at the versions read now, or the choices
+//   tasks:preparedSet / tasks:pressPreparedSet   「確かめて送る」: what the member's own run on a task prepared, and its
+//                 one press (the server checks every slot again; main only shapes the request)
 //   tasks:retryRun / tasks:reconcile   a run held for a person: 「もう一度」, or what the member
 //                 found in the outside system about an operation whose result was unknown
 // The server answers only what the member may read; main adds nothing to it.
@@ -49,9 +51,12 @@ import { taskCardOf, type TaskCardResult } from '../../../shared/task-card'
 import { linkedPaths, makePrivateOfferOf, type MakePrivatePlanResult } from '../../../shared/record-views'
 import { dropLinkPlan, type DroppedThing, type DropLinkResult } from '../../../shared/link-drop'
 import { OPERATION_KEY_RE } from '../../../../shared/core/ai-runs'
+import { MAX_STEP_SENDS } from '../../../../shared/core/plugin-flow-declaration'
+import type { PreparedSetView, PressAnswer } from '../../../../shared/types/prepared-press'
+import { isAwaitReply, isContentHash, isShownAttachments } from '../../../shared/outbound-mail'
 import {
   type TaskDriveChoice, type TaskDriveLinkResult, type TypedFileTarget, ARCHIVE_PAGE, TASK_DRIVE_CHOICES_MAX, ARCHIVE_SHOWN_DAYS, archivedTasks, archivePage, classifyTasks, isArchiveCursor, OPEN_TASK_STATES, proposalMay, similarOf, TASKS_OFFLINE_TEXT,
-  type ArchivedTasksResult, type SimilarItem, type BundleChoicesResult, type BundleCreateInput, type BundleKindsAnswer, type TaskActInput, type TaskCreateInput, type TaskListResult, type TaskProposalsResult, type TaskWriteResult,
+  type ArchivedTasksResult, type PreparedPressInput, type PreparedPressResult, type PreparedSetResult, type SimilarItem, type BundleChoicesResult, type BundleCreateInput, type BundleKindsAnswer, type TaskActInput, type TaskCreateInput, type TaskListResult, type TaskProposalsResult, type TaskWriteResult,
 } from '../../../shared/tasks'
 import type { IpcRegistrar } from '../../ipc/registrar'
 import type { AiTurnReads, MyTurnReads } from '../../services/turn-reads'
@@ -86,6 +91,8 @@ const BUNDLE_PAGES = 5
 const BUNDLE_TEXT_MAX = 100
 
 export interface TasksDeps {
+  /** Why these attached files may not be sent now (outbound-mail/made-pdfs.ts `refusal`); null or absent → nothing known. */
+  filesRefused?: (companyId: string, shown: readonly string[]) => Promise<{ code: string; error: string } | null>
   baseUrl: () => string
   cookies: () => string[]
   fetch?: typeof fetch
@@ -128,6 +135,16 @@ const MEMBER = /^[A-Za-z0-9_-]{1,100}$/
 const RUN_ID = /^[A-Za-z0-9_-]{1,100}$/
 const opKey = (key: unknown): key is string => typeof key === 'string' && OPERATION_KEY_RE.test(key) && !/^\.+$/.test(key)
 const BAD_INPUT = { success: false as const, offline: false, code: 'BAD_REQUEST', error: '入力が正しくありません。' }
+/** A press as the card draws it: the set's hash, at most `MAX_STEP_SENDS` slots each with its own hash (or null), and the files' sha256. */
+function isPressInput(v: unknown): v is PreparedPressInput {
+  if (typeof v !== 'object' || v === null) return false
+  const o = v as Record<string, unknown>
+  return isContentHash(o.hash) && Array.isArray(o.slots) && o.slots.length <= MAX_STEP_SENDS
+    && o.slots.every(x => typeof x === 'object' && x !== null && typeof (x as { slot?: unknown }).slot === 'string' && ((x as { slot: string }).slot.length <= 64)
+      && ((x as { hash?: unknown }).hash === null || isContentHash((x as { hash?: unknown }).hash)))
+    && (o.attachmentsShown === undefined || isShownAttachments(o.attachmentsShown))
+    && (o.awaitReply === undefined || isAwaitReply(o.awaitReply))
+}
 /** At most this many records get their まとまり looked up per read (the rest show without it). */
 const BUNDLE_LOOKUPS = 150
 /** A 「議事録を確認する」 whose meeting the member did not read at its detail read is read again at most this often. */
@@ -655,6 +672,34 @@ export function createTasksApi(deps: TasksDeps) {
       return a?.status === 200 ? { success: true, recordId: '' } : failure('retry run', a)
     },
 
+    async preparedSet(companyId: string, recordId: string): Promise<PreparedSetResult> {
+      if (!COMPANY.test(companyId) || typeof recordId !== 'string' || !RECORD_ID_RE.test(recordId)) return { success: false, offline: false, error: BAD_INPUT.error }
+      const which = await call(companyId, 'GET', `/prepared-sets?record=${encodeURIComponent(recordId)}`)
+      const runId = which?.status === 200 ? (which.json?.data as { runId?: unknown } | undefined)?.runId : undefined
+      if (runId === null) return { success: true, prepared: null }
+      if (typeof runId !== 'string' || !RUN_ID.test(runId)) { const f = failure('prepared set', which); return { success: false, offline: f.offline, error: f.error } }
+      const a = await call(companyId, 'GET', `/ai-runs/${encodeURIComponent(runId)}/prepared`)
+      // A run the set cannot be read of (nothing declared, a slot not readable): nothing to press here.
+      if (a?.status === 404 || a?.status === 403) return { success: true, prepared: null }
+      const prepared = a?.status === 200 ? (a.json?.data as { prepared?: PreparedSetView } | undefined)?.prepared : undefined
+      if (!prepared) { const f = failure('prepared set', a); return { success: false, offline: f.offline, error: f.error } }
+      return { success: true, prepared }
+    },
+
+    async pressPreparedSet(companyId: string, runId: string, input: PreparedPressInput): Promise<PreparedPressResult> {
+      if (!COMPANY.test(companyId) || typeof runId !== 'string' || !RUN_ID.test(runId) || !isPressInput(input)) return BAD_INPUT
+      // The attached documents by the mail's own rule; one press for all has no 「印を残したまま送る」: the mail's own card does.
+      const held = input.attachmentsShown ? await deps.filesRefused?.(companyId, input.attachmentsShown) : null
+      if (held) return { success: false, offline: false, ...held }
+      const a = await call(companyId, 'POST', `/ai-runs/${encodeURIComponent(runId)}/prepared/press`, {
+        hash: input.hash, slots: input.slots.map(x => ({ slot: x.slot, hash: x.hash })),
+        ...(input.attachmentsShown && input.attachmentsShown.length > 0 ? { attachmentsShown: [...input.attachmentsShown] } : {}),
+        ...(input.awaitReply ? { awaitReply: { until: input.awaitReply.until } } : {}),
+      })
+      const press = a?.status === 200 ? (a.json?.data as { press?: PressAnswer } | undefined)?.press : undefined
+      return press ? { success: true, press } : failure('press prepared set', a)
+    },
+
     async reconcile(companyId: string, runId: string, key: string, done: boolean, seen?: string): Promise<TaskWriteResult> {
       if (!COMPANY.test(companyId) || typeof runId !== 'string' || !RUN_ID.test(runId) || !opKey(key) || typeof done !== 'boolean' || (seen !== undefined && typeof seen !== 'string')) return BAD_INPUT
       const a = await call(companyId, 'POST', `/ai-runs/${encodeURIComponent(runId)}/operations/${encodeURIComponent(key)}/reconcile`, { done, ...(seen !== undefined ? { seen } : {}) })
@@ -888,6 +933,8 @@ export function registerTasksIpc(ipc: IpcRegistrar, deps: TasksDeps): void {
   ipc.handle('tasks:makeBundlePrivatePlan', (_event, companyId, recordId) =>
     api.makeBundlePrivatePlan(typeof companyId === 'string' ? companyId : '', recordId))
   ipc.handle('tasks:retryRun', (_event, companyId, runId) => api.retryRun(typeof companyId === 'string' ? companyId : '', runId))
+  ipc.handle('tasks:preparedSet', (_event, companyId, recordId) => api.preparedSet(typeof companyId === 'string' ? companyId : '', recordId))
+  ipc.handle('tasks:pressPreparedSet', (_event, companyId, runId, input) => api.pressPreparedSet(typeof companyId === 'string' ? companyId : '', runId, input))
   ipc.handle('tasks:createBundle', (_event, companyId, input) => api.createBundle(typeof companyId === 'string' ? companyId : '', input))
   ipc.handle('tasks:linkRecord', (_event, companyId, recordId, input) => api.linkRecord(typeof companyId === 'string' ? companyId : '', recordId, input, false))
   ipc.handle('tasks:unlinkRecord', (_event, companyId, recordId, input) => api.linkRecord(typeof companyId === 'string' ? companyId : '', recordId, input, true))

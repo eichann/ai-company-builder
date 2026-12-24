@@ -104,6 +104,7 @@ import { LinkToTaskDialog } from '../features/tasks/components/LinkToTaskDialog'
 import { linkFileToTask, makeExistingBundlePrivate } from '../features/tasks/api'
 import { TaskCard } from '../features/tasks/components/TaskCard'
 import { PreparedMailCard } from '../features/chat/components/PreparedMailCard'
+import { PreparedSetCard } from '../features/chat/components/PreparedSetCard'
 import { ContactReply } from '../features/chat/components/ContactReply'
 import { ContactMessage } from '../features/threads/components/ContactMessage'
 import { VoiceInputControl } from '../features/chat/components/VoiceInputControl'
@@ -587,7 +588,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     if (recordId.startsWith('task-')) {
       // Keyed by id only: a new version (the AI linked a file, a press in the list) updates it in place.
       // 「続きをする」 sits above a やること an automatic step run handed over (plugin-steps.md).
-      return <div key={recordId}><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><TaskCard knownVersion={taskList.data?.items.find(i => i.id === recordId)?.version} onLoaded={look => noteRecordLook(recordId, look)} companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderSource={record => renderRecordSource(currentCompany.id, record)} renderSections={plugins.renderSections} shareFolders={shareFolders} onConsult={consultAbout} onNudge={draftNudge} onEnded={ended} consultations={recordConsultations.get(recordId)} tagsInUse={tagCounts(taskList.data?.items ?? []).map(t => t.tag)} onChanged={taskList.reload} bundleKind={deptBundleKind} bundleFolder={homeFolder} bundlePlaces={bundlePlaces} createTodayFile={createTodayFile} notDownloadedFolderOf={notDownloadedFolderOf} sharedFolder={sharedFolder} renderMeetingQuestion={meetingQuestion}
+      return <div key={recordId}><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><PreparedSetCard companyId={currentCompany.id} recordId={recordId} /><TaskCard knownVersion={taskList.data?.items.find(i => i.id === recordId)?.version} onLoaded={look => noteRecordLook(recordId, look)} companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderSource={record => renderRecordSource(currentCompany.id, record)} renderSections={plugins.renderSections} shareFolders={shareFolders} onConsult={consultAbout} onNudge={draftNudge} onEnded={ended} consultations={recordConsultations.get(recordId)} tagsInUse={tagCounts(taskList.data?.items ?? []).map(t => t.tag)} onChanged={taskList.reload} bundleKind={deptBundleKind} bundleFolder={homeFolder} bundlePlaces={bundlePlaces} createTodayFile={createTodayFile} notDownloadedFolderOf={notDownloadedFolderOf} sharedFolder={sharedFolder} renderMeetingQuestion={meetingQuestion}
         // A やること a scheduled job made (its id is the occurrence's, jobs.md "The set watch (schema 5)" "The app (PR6)").
         {...(OCCURRENCE_TASK_ID_RE.test(recordId) ? {
           meetingBesideTitle: true,
@@ -602,6 +603,8 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
     }
     // A business plugin's `start: person` steps at the record's state (plugin-steps.md) sit above its card.
     // A まとまり chosen from the list or the title bar: a meeting's open card reads again (its key).
+    // 「確かめて送る」 sits above any record the member's own AI run prepared a set on (the server answers whether there is one).
+    const set = <PreparedSetCard companyId={currentCompany.id} recordId={recordId} />
     const readOnly = <div key={meetings.cardKey(recordId)}><PersonStepButtons companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><ContinueStepButton companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} /><StepDeliverables companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} renderPrepared={renderPrepared} renderFile={f => <FileLinkRow rootPath={rootPath} path={f.path} broken={f.broken} />} /><RecordCard companyId={currentCompany.id} rootPath={rootPath} recordId={recordId} shareFolders={shareFolders} renderSections={plugins.renderSections} renderSource={record => renderRecordSource(currentCompany.id, record, renderContactReply)} renderApproval={id => approvalCard(id, '')} consultations={recordConsultations.get(recordId)} onConsult={consultAbout} onEnded={ended} notDownloadedFolderOf={notDownloadedFolderOf}
       // A 案件's やること worked through beside it: its own card, and finishing it there closes its automatic consultations too.
       renderPeek={(taskId, peekEnded) => recordCard(taskId, (id, undo) => {
@@ -618,9 +621,9 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
       renderMeeting={(r, parts) => renderMeetingPanel(currentCompany.id, r.id, { parts, members: (taskList.data?.members ?? []).filter(p => p.id !== taskList.data?.me), onConsult: m => consultAbout(m), onChanged: meetings.changed })} onLoaded={r => noteRecordLook(recordId, { title: r.title, type: r.type, typeLabel: r.typeLabel, ...(r.kind === 'bundle' ? { implements: ['bundle'] } : {}) })} /></div>
     // An approval request also gets its own card on top: approving or sending back is the person's press.
     if (recordId.startsWith('approval-')) {
-      return <div key={recordId}><div className="px-5 pt-5">{approvalCard(recordId, '')}</div>{readOnly}</div>
+      return <div key={recordId}>{set}<div className="px-5 pt-5">{approvalCard(recordId, '')}</div>{readOnly}</div>
     }
-    return readOnly
+    return <div key={recordId}>{set}{readOnly}</div>
   }
   // A record's card in the middle; one of the task list's, while the list is beside it, under 「3 / 11」 and its keys.
   const middleCard = (recordId: string) => {
@@ -1020,6 +1023,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
       consultationList={paneId === 'chat' ? consultationList : undefined}
       pinned={paneId === 'chat' ? tomari.pinned : undefined}
       full={paneId === 'chat' && chatFull}
+      waitingCards={waitingBrowserCards}
     />
   )
   const parts: FrameParts = {

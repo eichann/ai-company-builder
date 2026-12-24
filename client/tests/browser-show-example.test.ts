@@ -38,7 +38,7 @@ function world(opts: { readiness?: unknown; waitMs?: number; sendAnswer?: Browse
     mayRecord: () => true,
     api: { send: async () => (await opts.sendGate, opts.sendAnswer ?? { kind: 'ok', draft: { made: true, note: null, draftId: DRAFT } }) },
     changed: () => {},
-    settled: (companyId, outcome) => show?.settled(companyId, outcome),
+    settled: (companyId, outcome, startedBy) => show?.settled(companyId, outcome, startedBy),
   })
   let cards_n = 0
   const seen: Array<[string, string]> = []
@@ -55,7 +55,8 @@ function world(opts: { readiness?: unknown; waitMs?: number; sendAnswer?: Browse
   })
   const ask = (host = HOST, test: 'yes' | 'none' = 'none', signal?: AbortSignal) => show!.offer({ companyId: CO, conversationId: 'conv-1', host, test, onAppCard: p => cards.push(p as never), ...(signal ? { signal } : {}) })
   const typed = () => observer?.observe({ kind: 'action', payload: JSON.stringify({ type: 'change', inputType: 'text', label: '件名', name: 'title', value: '試験' }) })
-  return { show, recordings, ask, cards, seen, asks, typed, close: () => observer?.ended('closed') }
+  const sent = (id: string, method = 'POST') => observer?.observe({ kind: 'request', id, method, url: `https://${HOST}/requests`, resourceType: 'Fetch', hasBody: false })
+  return { show, recordings, ask, cards, seen, asks, typed, sent, close: () => observer?.ended('closed') }
 }
 
 const tick = () => new Promise(res => setTimeout(res, 5))
@@ -76,8 +77,8 @@ test('the AI\'s call waits for the member and is answered with the draft made fr
   // The member shows the work from the card and sends it: the AI goes on with the draft.
   assert.equal((await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1' })).ok, true)
   w.typed()
-  assert.equal((await w.show.press(CO, { kind: 'stop' })).ok, true)
-  assert.equal((await w.show.press(CO, { kind: 'send' })).ok, true)
+  assert.equal((await w.show.press(CO, { kind: 'stop', cardId: 'card-1' })).ok, true)
+  assert.equal((await w.show.press(CO, { kind: 'send', cardId: 'card-1' })).ok, true)
   assert.equal(await answer, AI.sent(DRAFT))
 })
 
@@ -88,7 +89,7 @@ test('dropped (the window closed), or not yet after the wait: the AI is told so;
   assert.equal(await w.ask(), AI.busy)
   await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1' })
   w.close()
-  assert.equal(await answer, AI.dropped)
+  assert.equal(await answer, AI.dropped(0))
   // ［やめる］ before showing: answered at once.
   const no = world()
   const noAnswer = no.ask()
@@ -97,13 +98,13 @@ test('dropped (the window closed), or not yet after the wait: the AI is told so;
   await tick()
   assert.equal(await Promise.race([noAnswer, Promise.resolve('still waiting')]), 'still waiting')
   await no.show.press(CO, { kind: 'decline', cardId: 'card-1' })
-  assert.equal(await noAnswer, AI.dropped)
+  assert.equal(await noAnswer, AI.declined)
   // A send without a draft says so.
   const nod = world({ sendAnswer: { kind: 'ok', draft: { made: false, note: '短すぎます', draftId: null } } })
   const nodAnswer = nod.ask()
   await tick()
   await nod.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1' }); nod.typed()
-  await nod.show.press(CO, { kind: 'stop' }); await nod.show.press(CO, { kind: 'send' })
+  await nod.show.press(CO, { kind: 'stop', cardId: 'card-1' }); await nod.show.press(CO, { kind: 'send', cardId: 'card-1' })
   assert.equal(await nodAnswer, AI.sentNoDraft)
   // Nothing within the wait: the card stays; the next ask is possible again.
   const slow = world({ waitMs: 10 })
@@ -121,12 +122,12 @@ test('a second ask while the first reads what is missing is busy; a send of a re
   await tick()
   assert.equal(w.cards.length, 1)
   await w.show.press(CO, { kind: 'decline', cardId: 'card-1' })
-  assert.equal(await first, AI.dropped)
+  assert.equal(await first, AI.declined)
   // A card left in review after its recording was thrown away in Settings.
   await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1' }); w.typed()
-  await w.show.press(CO, { kind: 'stop' })
+  await w.show.press(CO, { kind: 'stop', cardId: 'card-1' })
   await w.recordings.discard(CO)
-  assert.deepEqual(await w.show.press(CO, { kind: 'send' }), { ok: false, message: W.gone })
+  assert.deepEqual(await w.show.press(CO, { kind: 'send', cardId: 'card-1' }), { ok: false, message: W.gone })
 })
 
 test('stopping or closing the consultation ends its wait at once: the next ask is not busy', async () => {
@@ -141,7 +142,7 @@ test('stopping or closing the consultation ends its wait at once: the next ask i
   await tick()
   assert.equal(w.cards.length, 2)
   await w.show.press(CO, { kind: 'decline', cardId: 'card-2' })
-  assert.equal(await next, AI.dropped)
+  assert.equal(await next, AI.declined)
 })
 
 test('a left-over card\'s recording never answers a newer ask (only the card that started it)', async () => {
@@ -157,12 +158,41 @@ test('a left-over card\'s recording never answers a newer ask (only the card tha
   await tick()
   // The member uses the old card: start, show, send.
   await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1' }); w.typed()
-  await w.show.press(CO, { kind: 'stop' })
-  assert.equal((await w.show.press(CO, { kind: 'send' })).ok, true)
+  await w.show.press(CO, { kind: 'stop', cardId: 'card-1' })
+  assert.equal((await w.show.press(CO, { kind: 'send', cardId: 'card-1' })).ok, true)
   await tick()
   assert.equal(await Promise.race([second, Promise.resolve('still waiting')]), 'still waiting')
   stop.abort()
   assert.equal(await second, AI.waiting)
+})
+
+test('a card acts only on the recording it started: one from another consultation or from Settings is only said, untouched', async () => {
+  for (const start of ['card-B', 'Settings']) {
+    const w = world()
+    if (start === 'card-B') await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-B' })
+    else await w.recordings.start(CO, HOST)
+    w.typed()
+    const untouched = async (state: string) => {
+      const before = w.recordings.view(CO)
+      assert.equal(before.state, state)
+      const change = { kind: 'line' as const, id: 1 }
+      for (const call of [{ kind: 'stop' }, { kind: 'edit', change }, { kind: 'send' }, { kind: 'discard' }, { kind: 'start', host: HOST }]) {
+        assert.deepEqual(await w.show.press(CO, { ...call, cardId: 'card-A' }), { ok: false, message: W.elsewhere }, `${start} ${state} ${call.kind}`)
+      }
+      // Nothing of the other's recording (its site, its lines) is shown on this card either.
+      assert.deepEqual(await w.show.press(CO, { kind: 'get', cardId: 'card-A' }), { ok: true, view: { state: 'none', message: W.elsewhere, notes: [] } })
+      assert.deepEqual(w.recordings.view(CO), before)
+    }
+    await untouched('recording')
+    await w.recordings.stop(CO)
+    await untouched('review')
+  }
+  // The card that started it goes on as before.
+  const mine = world()
+  await mine.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-B' }); mine.typed()
+  assert.equal((await mine.show.press(CO, { kind: 'stop', cardId: 'card-B' })).ok, true)
+  const sent = await mine.show.press(CO, { kind: 'send', cardId: 'card-B' })
+  assert.ok(sent.ok && sent.view.state === 'none')
 })
 
 test('［やめる］ while a recording is under way ends nothing and says so; with nothing recorded it ends its own wait', async () => {
@@ -173,8 +203,42 @@ test('［やめる］ while a recording is under way ends nothing and says so; w
   assert.deepEqual(await w.show.press(CO, { kind: 'decline', cardId: 'card-1' }), { ok: false, message: W.stillRecording })
   assert.equal(w.recordings.view(CO).state, 'recording')
   assert.equal(await Promise.race([answer, tick().then(() => 'still waiting')]), 'still waiting')
-  await w.show.press(CO, { kind: 'discard' })
-  assert.equal(await answer, AI.dropped)
+  await w.show.press(CO, { kind: 'discard', cardId: 'card-1' })
+  assert.equal(await answer, AI.dropped(0))
+})
+
+test('dropped after the member sent something on the site: neither the AI nor the screen says nothing was sent', async () => {
+  // Trial of 2026-12-24: the shown request had reached the site, and both said 「何も送っていません」.
+  const w = world()
+  const answer = w.ask()
+  await tick()
+  await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1' }); w.typed()
+  w.sent('r1', 'GET'); w.sent('r2', 'OPTIONS'); w.sent('r3'); w.sent('r3') // the same request, redirected
+  await w.show.press(CO, { kind: 'stop', cardId: 'card-1' })
+  // A line the member deletes from the list was still sent.
+  const review = w.recordings.view(CO)
+  assert.ok(review.state === 'review')
+  await w.show.press(CO, { kind: 'edit', cardId: 'card-1', change: { kind: 'line', id: review.lines.at(-1)!.id } })
+  const r = await w.show.press(CO, { kind: 'discard', cardId: 'card-1' })
+  assert.ok(r.ok && r.view.state === 'none')
+  assert.deepEqual(r.view.dropped, { writes: 1 })
+  assert.equal(r.view.message, '記録を捨てました。サイトでの操作は取り消されません。送る操作が1回ありました。サイトの一覧で確かめてください。')
+  assert.equal(await answer, AI.dropped(1))
+  for (const words of [AI.dropped(1), W.dropped(1)]) assert.match(words, /送る操作が1回ありました/)
+  for (const words of [AI.dropped(0), AI.dropped(1), AI.declined, W.dropped(0), W.dropped(1), W.declined]) assert.doesNotMatch(words, /何も送(って|られて)いません|申請済み/)
+})
+
+test('discarded while its send is on the way: the screen is not told it was dropped', async () => {
+  let release: () => void = () => {}
+  const w = world({ sendGate: new Promise<void>(r => { release = r }) })
+  await w.recordings.start(CO, HOST); w.typed()
+  await w.recordings.stop(CO)
+  const sending = w.recordings.send(CO)
+  const r = await w.recordings.discard(CO)
+  assert.ok(r.ok && r.view.state === 'none')
+  assert.equal(r.view.dropped, undefined)
+  release()
+  await sending
 })
 
 test('thrown away while its send is in flight: the AI is told what the server answered (sent), not dropped', async () => {
@@ -183,8 +247,8 @@ test('thrown away while its send is in flight: the AI is told what the server an
   const answer = w.ask()
   await tick()
   await w.show.press(CO, { kind: 'start', host: HOST, cardId: 'card-1' }); w.typed()
-  await w.show.press(CO, { kind: 'stop' })
-  const sending = w.show.press(CO, { kind: 'send' })
+  await w.show.press(CO, { kind: 'stop', cardId: 'card-1' })
+  const sending = w.show.press(CO, { kind: 'send', cardId: 'card-1' })
   await tick()
   await w.recordings.discard(CO)
   release()

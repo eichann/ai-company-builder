@@ -22,7 +22,7 @@ import type { LedgerEntry } from '../../../../shared/core/record-ledger'
 import { fileLinkPath, RECORD_ID_RE } from '../../../../shared/core/records'
 import { MAX_RECORD_TOPIC_IDS, type RecordDetail, type RecordFindHome, type RecordFindResult, type RecordQueryResult, type RecordSummary, type RecordTopic, type RecordTypeView } from '../../../../shared/types/records'
 import {
-  cardFields, findHitView, historyEntries, historyLines, linkedPathOf, linkedPaths, makePrivateOfferOf, participantsOf, RECORD_VIEWS_OFFLINE_TEXT, removableOf, summaryView,
+  cardFields, findHitView, historyEntries, historyLines, linkedPathOf, linkedPaths, makePrivateOfferOf, participantsOf, RECORD_VIEWS_OFFLINE_TEXT, removableOf, summaryView, waitsToBeSent,
   type FindHomeResult, type FindResult, type RecordCardLink, type RecordCardResult, type RecordCardView, type RecordListResult,
 } from '../../../shared/record-views'
 import { bundleActionsOf, bundleDetailOf, DETAIL_FIELDS, incomingHandle, recordDetailOf } from '../../../shared/record-details'
@@ -277,7 +277,7 @@ export function createRecordViewsApi(deps: RecordViewsDeps) {
         const label = l.direction === 'out' ? def?.links[l.name]?.label ?? l.name : ''
         const removable = removableOf(detail.record, l)
         return l.record
-          ? { label, record: summaryView(l.record, defs.get(l.record.type)), ...(l.direction === 'out' && l.name === 'bundle' ? { bundle: true as const } : {}), ...(l.direction === 'out' && l.name === 'counterpart' ? { counterpart: true as const } : {}), recordVersion: l.record.version, ...(removable ? { removable } : {}) }
+          ? { label, record: { ...summaryView(l.record, defs.get(l.record.type)), ...(waitsToBeSent(l.record, me) ? { toSend: true as const } : {}) }, ...(l.direction === 'out' && l.name === 'bundle' ? { bundle: true as const } : {}), ...(l.direction === 'out' && l.name === 'counterpart' ? { counterpart: true as const } : {}), recordVersion: l.record.version, ...(removable ? { removable } : {}) }
           : { label, ...linkedPathOf({ ...l, path: l.path as string }, cannotOpen) }
       })
       const isBundle = implementsInterface(def, 'bundle')

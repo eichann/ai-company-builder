@@ -8,6 +8,8 @@
  * - a send while a document differs from its PDF does not reach the server; once the card has read the draft again it does;
  * - a document gone or not printable keeps the PDF attached, said to be as of its time, and that one may be sent;
  * - a draft changed elsewhere meanwhile is read again, never overwritten; two openings at once print once;
+ * - a document still showing 「要確認」 is not sent by one press, after a restart too; the person's second yes sends it, and
+ *   filling the document in is enough (the next opening's PDF is clean);
  * - what a PDF was made from is still known after a restart, and never reaches the server or the renderer.
  */
 import { test } from 'node:test'
@@ -52,7 +54,7 @@ async function world() {
       w.printed++
       const page = await (await frames.serve({ url, method: 'GET' })).text()
       const logo = await (await frames.serve({ url: new URL('logo.png', url).href, method: 'GET' })).text()
-      return { ok: true as const, bytes: new Uint8Array(Buffer.from(`%PDF-1.7 ${w.printed} ${page} ${logo}`)), blocked: [], missed: 0, broken: w.broken, hiddenSlides: 0 }
+      return { ok: true as const, bytes: new Uint8Array(Buffer.from(`%PDF-1.7 ${w.printed} ${page} ${logo}`)), blocked: [], missed: 0, broken: w.broken, hiddenSlides: 0, text: page.replace(/<[^>]*>/g, '') }
     },
   }
   const docPdf = createDocPdf({ frames, shell, log: quiet })
@@ -95,8 +97,10 @@ async function world() {
   w.printed = 0
   const open = async () => { const r = await app.api.get('co', MAIL); assert.ok(r.success); return r.draft }
   const send = (draft: OutboundMailView) => app.api.send('co', MAIL, draft.hash, null, draft.attachments!.map(a => a.sha256), null, false, draft.attachments!.filter(a => a.made?.asOf).map(a => a.sha256))
+  const sendAnyway = (draft: OutboundMailView) => app.api.send('co', MAIL, draft.hash, null, draft.attachments!.map(a => a.sha256), null, true)
   const text = (draft: OutboundMailView) => Buffer.from(w.attached.find(a => sha(Buffer.from(a.contentBase64, 'base64')) === draft.attachments![0].sha256)?.contentBase64 ?? '', 'base64').toString()
-  return { w, open, send, text, first, restart: () => { app = start() }, done: () => fs.rmSync(base, { recursive: true, force: true }) }
+  const inSet = (draft: OutboundMailView) => app.made.refusal('co', draft.attachments!.map(a => a.sha256))
+  return { w, inSet, open, send, sendAnyway, text, first, restart: () => { app = start() }, done: () => fs.rmSync(base, { recursive: true, force: true }) }
 }
 
 test('an unchanged document: its PDF is left as it is, said when it was made, and sent in one press', async () => {
@@ -237,5 +241,46 @@ test('a server that does not know `replaces` and only adds: the old PDF is taken
     assert.match(text({ ...now, attachments: [...now.attachments!].reverse() }), /12万円/)
     assert.equal(w.printed, 1)
     assert.equal((await send(now)).success, true)
+  } finally { done() }
+})
+
+test('a document still showing 「要確認」 is not sent in one press; filled in, it is; or the person says it may go so', async () => {
+  const { w, open, send, sendAnyway, restart, done } = await world()
+  try {
+    fs.writeFileSync(w.html, '<p>回数（要確認：回数）</p><p>講師（要確認）</p>')
+    await open()
+    restart()
+    const seen = await open()
+    assert.equal(seen.attachments![0].made!.unfilled, 2)
+    const refused = await send(seen)
+    assert.ok(!refused.success && refused.code === 'UNFILLED_LEFT')
+    assert.match(refused.error, /「提案書\.pdf」に「要確認」の印が残っています/)
+    assert.deepEqual(w.sends, [])
+
+    fs.writeFileSync(w.html, '<p>回数 2回</p><p>要確認事項はありません</p>')
+    const clean = await open()
+    assert.equal(clean.attachments![0].made!.unfilled, undefined)
+    assert.equal((await send(clean)).success, true)
+
+    fs.writeFileSync(w.html, '<p>回数（要確認：回数）</p>')
+    const again = await open()
+    assert.equal((await sendAnyway(again)).success, true)
+    assert.equal((w.sends[1] as { leaveUnfilled?: boolean }).leaveUnfilled, true)
+  } finally { done() }
+})
+
+test('the one press of a set takes the same refusal: a document changed since is not sent; read again it is; one that cannot be made again names the mail\'s own card', async () => {
+  const { w, inSet, open, done } = await world()
+  try {
+    const seen = await open()
+    assert.equal(await inSet(seen), null)
+    fs.writeFileSync(w.html, '<p>12万円</p>')
+    assert.equal((await inSet(seen))?.code, 'DOCUMENT_CHANGED')
+    const now = await open()
+    assert.equal(await inSet(now), null)
+    fs.rmSync(w.html)
+    const stuck = await inSet(await open())
+    assert.equal(stuck?.code, 'DOCUMENT_CHANGED')
+    assert.match(stuck!.error, /メールのカードから/)
   } finally { done() }
 })

@@ -2,6 +2,7 @@
 // above the composer) and tool approvals (the D5 / dangerous-command banner).
 //   agent-interaction:list, agent-interaction:respond, tool-approval-response
 
+import { dangerousCommandOf } from '../../../shared/dangerous-commands'
 import type { AgentInteractionResponse } from '../../../shared/agent-interaction'
 import type { ToolApprovalRequest } from '../../../shared/ipc-contract'
 import type { AgentInteractions } from '../../agent-interactions'
@@ -15,12 +16,19 @@ export interface ToolApprovals {
   cancel(appSessionId: string): void
 }
 
-/** `notify` shows the request in the window (tool-approval-request). */
-export function createToolApprovals(notify: (request: ToolApprovalRequest) => void): ToolApprovals {
+/**
+ * `notify` shows the request in the window (tool-approval-request). `nobodyThere`: the conversation works by itself behind
+ * a screen (a step begun there, never opened). A command that deletes or overwrites is refused there at once, unasked: no
+ * one would see the banner, and the screen would say that the AI asks the person something. Only ever refuses.
+ */
+export function createToolApprovals(notify: (request: ToolApprovalRequest) => void, nobodyThere: (appSessionId: string) => boolean = () => false): ToolApprovals {
   // Tool approval IPC (chat-server → renderer → response)
   const pendingApprovals = new Map<string, { resolve: (result: { approved: boolean }) => void; appSessionId?: string }>()
   return {
     request(toolName, toolInput, toolUseId, appSessionId, reason) {
+      const command = Array.isArray(toolInput.command) ? toolInput.command.join(' ') : toolInput.command
+      // `reason`: another question (may a private folder be read): the person's to answer, as ever.
+      if (!reason && toolName === 'Bash' && typeof command === 'string' && dangerousCommandOf(command) && appSessionId && nobodyThere(appSessionId)) return Promise.resolve({ approved: false })
       return new Promise((resolve) => {
         pendingApprovals.set(toolUseId, { resolve, appSessionId })
         notify({

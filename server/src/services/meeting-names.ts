@@ -69,3 +69,23 @@ export function companiesNamed(companies: Iterable<string>): (meetingTitle: stri
     return new Set(found.filter(n => !found.some(o => o.bare !== n.bare && o.bare.includes(n.bare))).map(n => n.company))
   }
 }
+
+const FORM = '(?:株式会社|有限会社|合同会社|\\((?:株|有|同)\\))'
+const HONORIFICS = ['様', 'さま', '殿', '御中']
+const NAME = '[^\\s()「」【】\\[\\]〔〕『』、。,:;/|×_]+'
+const WRITTEN_RE = new RegExp(`${FORM}\\s*(${NAME})|(${NAME})${FORM}`, 'g')
+
+/**
+ * The companies a meeting's title writes with their form (「架空テクノ株式会社」, 「株式会社架空様」), without it: a company
+ * nobody has a record of can still be told by name. A name with no form is not guessed at.
+ */
+export function companiesWritten(meetingTitle: string): string[] {
+  const names = [...meetingTitle.normalize('NFKC').matchAll(WRITTEN_RE)].map(m => {
+    if (m[2]) return m[2]
+    // Behind the form only an honorific ends a name nobody knows: a word like 「の」 or 「研修」 may be part of it
+    // (「株式会社架空の森様」 is not 「架空」), so the longer reading stays, which matches less.
+    const ends = HONORIFICS.map(w => m[1].indexOf(w, 2)).filter(at => at > 0)
+    return ends.length > 0 ? m[1].slice(0, Math.min(...ends)) : m[1]
+  })
+  return [...new Set(names.filter(n => n.length >= 2))]
+}

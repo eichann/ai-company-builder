@@ -363,14 +363,14 @@ describe('the page', () => {
     renderInCompany(<JobsRoute />)
     await userEvent.click(within(await toDo('週の報告')).getByRole('button', { name: '承認する' }))
     const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByRole('note')).toHaveTextContent('アプリの「設定」→「仕事」→「自分の自動の仕事」で選んで受け取って')
+    expect(await within(dialog).findByRole('note')).toHaveTextContent('アプリの「設定」→「AI」→「自分の自動の仕事」で選んで受け取って')
     expect(dialog).toHaveTextContent('Google Drive のフォルダ')
     await userEvent.click(within(dialog).getByRole('button', { name: '承認する' }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(base, ''))).toEqual([`/jobs/${JOB_ID}/approve`]))
     expect(calls.some((c) => c.url.includes('/me/jobs/'))).toBe(false)
     // Accepted in the app (where the place is chosen): 「今あなたがすること」 says so and offers no 受け取る here.
     const own = await screen.findByRole('listitem', { name: /置き先を選んで受け取ると動きます/ })
-    expect(own).toHaveTextContent('あなたのアプリの「設定」→「仕事」→「自分の自動の仕事」で置き先を選んで受け取ると動きます')
+    expect(own).toHaveTextContent('あなたのアプリの「設定」→「AI」→「自分の自動の仕事」で置き先を選んで受け取ると動きます')
     expect(screen.queryByRole('button', { name: '責任者として受け取る' })).not.toBeInTheDocument()
   })
 
@@ -544,7 +544,7 @@ describe('a definition of a shape this console does not read', () => {
     expect(job.headers['X-ACB-Job-Schemas']).toBe('1,2,3,4,5,6')
   })
 
-  it('the list says 「画面を新しくしてください」 instead of a time, offers no edit, and a trigger of an unknown shape never crashes it', async () => {
+  it('the list says it cannot show it, and both ways on, instead of a time, offers no edit, and a trigger of an unknown shape never crashes it', async () => {
     const newer = jobView({ trigger: undefined, placement: undefined, needsUpdate: true })
     const odd = jobView({ id: 'job.' + 'e'.repeat(32), name: '変わった仕事', trigger: event.trigger })
     mockApi({
@@ -553,10 +553,18 @@ describe('a definition of a shape this console does not read', () => {
     })
     renderInCompany(<JobsRoute />)
     const row = await screen.findByRole('listitem', { name: '週の報告' })
-    expect(row).toHaveTextContent('この画面では編集できません。画面を新しくしてください')
+    expect(row).toHaveTextContent('その業務の画面の「手順」で動かす人を選べます。そうでなければ、画面を新しくしてください')
     expect(within(row).getByRole('button', { name: '直す' })).toBeDisabled()
     const oddRow = screen.getByRole('listitem', { name: '変わった仕事' })
     expect(oddRow).not.toHaveTextContent('いつ：')
+  })
+
+  it('one\'s own 受け取る of a version this console cannot show (a business\'s step) is sent to the app, with no press here that could not work', async () => {
+    const step = jobView({ trigger: undefined, placement: undefined, needsUpdate: true, waiting: 'NOT_ACCEPTED', accepted: false, you: { named: true, controls: true, mustAccept: true } })
+    mockApi({ ...companyRoutes(), [`GET ${base}/jobs`]: { body: ok({ stopped: false, canManage: true, jobs: [step] }) } })
+    renderInCompany(<JobsRoute />)
+    expect(await screen.findByLabelText('今あなたがすること')).toHaveTextContent('アプリの「設定」→「AI」→「自分の自動の仕事」で内容を確かめて受け取ると動きます')
+    expect(screen.queryByRole('button', { name: '責任者として受け取る' })).not.toBeInTheDocument()
   })
 
   it('the approval shows the sentence and approves nothing', async () => {

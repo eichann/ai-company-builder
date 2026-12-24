@@ -58,6 +58,14 @@ export const CHAT_START_WORDS = Object.freeze({
 })
 
 /**
+ * A message whose send must name whom it was shown to (`recipientsShown`): a first Slack message to one colleague, which
+ * answers no 来た連絡 — only its own card shows that person, so nothing else may press it (a set's one press refuses it).
+ */
+export function sendNamesWhomShown(m: { channel: OutboundChannel; interactionId: string | null }): boolean {
+  return m.channel === 'slack' && m.interactionId === null
+}
+
+/**
  * The card's line for a send whose result is unknown: its sender checks where it went (`unknown`); anyone else who may
  * read it is told only that its sender checks — never sent to look in a Gmail or a thread that is not theirs.
  */

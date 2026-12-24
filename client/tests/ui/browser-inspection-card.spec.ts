@@ -114,6 +114,10 @@ for (const stop of ['decide', 'work'] as const) {
     // A stop before any write leaves no empty inner card behind.
     await expect(page.getByRole('group', { name: 'AI がサイトで書いたこと' })).toHaveCount(0)
     if (SCREENSHOTS) await card.screenshot({ path: `${SCREENSHOTS}/stopped-${stop}.png` })
+    // The site's window from the card: the window only, no answer.
+    await ask.getByRole('button', { name: 'サイトの窓を開く' }).click()
+    expect(await calls(page)).toEqual(['openBrowserSite shop.example.test'])
+    expect(await said(page)).toEqual([])
     await card.getByRole('button', { name: 'そのまま進める' }).click()
     const id = stop === 'work' ? `bf_${'5d'.repeat(16)}` : `bo_${'5d'.repeat(16)}`
     // Fixed plain words only, in the member's own bubble: no card number, no tool word, never the operator's question
@@ -123,7 +127,7 @@ for (const stop of ['decide', 'work'] as const) {
     expect((await said(page)).join('').includes('見本セミナー参加')).toBe(false)
     await expect(card.getByRole('button', { name: 'そのまま進める' })).toHaveCount(0)
     // The answer is kept in main for that card; no new way to the site: no run, cancel, confirm or window call.
-    expect(await calls(page)).toEqual([`decideBrowserStop ${id} proceed`])
+    expect(await calls(page)).toEqual(['openBrowserSite shop.example.test', `decideBrowserStop ${id} proceed`])
     expectNoPageErrors(state)
   })
 }
@@ -198,6 +202,9 @@ test('a login stop of a run that wrote nothing: ［開いてログインする�
   const state = await openPreview(page, 'browser-inspection-card', q({ stop: 'resume' }))
   const card = page.getByRole('group', { name: 'ブラウザ操作：AI が書く作業の下見' })
   await expect(card.getByText('ログインしたら ACB の画面に戻ってください。続きから再開します。')).toBeVisible()
+  await expect(card.getByText('ID とパスワードは、相談に書かず、サイトの窓に直接入れてください。')).toBeVisible()
+  await expect(card.getByRole('button', { name: '開いてログインする' })).toBeInViewport({ ratio: 1 })
+  await card.screenshot({ path: test.info().outputPath('login-ask.png') })
   await card.getByRole('button', { name: '開いてログインする' }).click()
   // The wait is kept in main before the window opens; nothing is sent until the member comes back.
   await expect.poll(() => calls(page)).toEqual([`decideBrowserStop bo_${'5d'.repeat(16)} login`, 'openBrowserSite shop.example.test'])

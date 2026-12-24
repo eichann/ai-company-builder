@@ -4,7 +4,9 @@ import { Button } from '../../shared/ui/primitives'
 import { STATE_BOX } from '../../shared/ui/stateStyles'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
 import { Review } from '../settings/components/BrowserRecordingSection'
-import { showExample, type ShowExamplePort } from './api'
+import { openBrowserSite, showExample, type ShowExamplePort } from './api'
+import { OpenSiteWindow } from '../../shared/ui/OpenSiteWindow'
+import { BROWSER_SIGN_IN_PLACE } from '../../../shared/browser-operation'
 import type { BrowserRecordingEdit, BrowserRecordingResult, BrowserRecordingView } from '../../../shared/browser-recorder'
 import { SHOW_EXAMPLE_WORDS as W, type ShowExampleCall, type ShowExampleCardRef, type ShowExampleLine } from '../../../shared/browser-show/example-card'
 
@@ -18,7 +20,7 @@ const WHO: Record<ShowExampleLine['who'], string> = { you: W.whoYou, admin: W.wh
 export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { card: ShowExampleCardRef; port?: ShowExamplePort }) {
   const [view, setView] = useState<BrowserRecordingView | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  const [ended, setEnded] = useState<'sent' | 'dropped' | null>(null)
+  const [ended, setEnded] = useState<'sent' | 'declined' | { writes: number } | null>(null)
   const [busy, setBusy] = useState(false)
 
   const run = async (call: ShowExampleCall, after?: (r: Extract<BrowserRecordingResult, { ok: true }>) => void) => {
@@ -29,7 +31,7 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
       if (r.ok) { setView(r.view); setMessage(null); after?.(r) } else {
         setMessage(r.message)
         // What main holds now (the recording may have ended elsewhere): the card follows it.
-        const now = await showExample(card.companyId, card.conversationId, { kind: 'get' }, port).catch(() => null)
+        const now = await showExample(card.companyId, card.conversationId, { kind: 'get', cardId: card.id }, port).catch(() => null)
         if (now?.ok) setView(now.view)
       }
     } catch {
@@ -39,13 +41,29 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
     }
   }
 
-  // Read once the card is seen: a recording already under way (this card's, or one started in Settings) shows as it is.
+  // Main says what was dropped; without it the recording ended another way (sent from another window), and is not called dropped.
+  const discarded = (r: Extract<BrowserRecordingResult, { ok: true }>) => {
+    if (r.view.state === 'none' && r.view.dropped) setEnded(r.view.dropped)
+    else setMessage(W.gone)
+  }
+
+  // A recording ends with its window: opened again after that it would record nothing, so main is asked first.
+  const openWindow = async () => {
+    const now = await showExample(card.companyId, card.conversationId, { kind: 'get', cardId: card.id }, port)
+    if (!now.ok) return now
+    setView(now.view)
+    if (now.view.state === 'recording') return openBrowserSite(card.companyId, card.host)
+    if (now.view.state === 'none') setMessage(W.gone)
+    return { ok: true as const }
+  }
+
+  // Read once the card is seen: this card's recording already under way shows as it is; one started elsewhere is only said.
   const asked = useRef(false)
   const visibleRef = useWhenVisible<HTMLDivElement>(() => {
     if (asked.current) return
     asked.current = true
-    showExample(card.companyId, card.conversationId, { kind: 'get' }, port)
-      .then(r => { if (r.ok) setView(v => v ?? r.view) })
+    showExample(card.companyId, card.conversationId, { kind: 'get', cardId: card.id }, port)
+      .then(r => { if (r.ok) { setView(v => v ?? r.view); if (r.view.state === 'none' && r.view.message === W.elsewhere) setMessage(m => m ?? W.elsewhere) } })
       .catch(() => { /* drawn with its button: the press says what happened */ })
   })
 
@@ -57,6 +75,7 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
         {W.heading(card.host)}
       </div>
       <p className="mt-2 text-small text-text">{W.intro}</p>
+      <p className="mt-1 text-small text-text">{BROWSER_SIGN_IN_PLACE}</p>
       <p className={`mt-2 rounded-control border px-2 py-1.5 text-small ${card.test === 'none' ? STATE_BOX.warn : STATE_BOX.info}`}>
         {card.test === 'none' ? W.testNone : W.testYes}
       </p>
@@ -69,19 +88,21 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
           {card.asked && <p className={`mt-1 rounded-control border px-2 py-1.5 text-small ${STATE_BOX.ok}`}>{card.asked}</p>}
         </div>
       )}
-      {ended && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${ended === 'sent' ? STATE_BOX.ok : STATE_BOX.plain}`}>{ended === 'sent' ? W.sentAi : W.dropped}</div>}
+      {ended && <div role="status" className={`mt-2 rounded-control border px-2 py-1.5 text-small ${ended === 'sent' ? STATE_BOX.ok : STATE_BOX.plain}`}>{ended === 'sent' ? W.sentAi : ended === 'declined' ? W.declined : W.dropped(ended.writes)}</div>}
       {!ended && state === 'none' && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'start', host: card.host, cardId: card.id })}>{W.start}</Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'decline', cardId: card.id }, () => setEnded('dropped'))}>{W.discard}</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'decline', cardId: card.id }, () => setEnded('declined'))}>{W.discard}</Button>
         </div>
       )}
       {!ended && state === 'recording' && (
         <div className="mt-2 space-y-2">
           <p role="status" className="text-small text-text-muted">{W.recording}</p>
+          <p className="text-small text-text-muted">{W.talk}</p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'stop' })}>{W.stop}</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'discard' }, () => setEnded('dropped'))}>{W.discard}</Button>
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'stop', cardId: card.id })}>{W.stop}</Button>
+            <OpenSiteWindow open={openWindow} />
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'discard', cardId: card.id }, discarded)}>{W.discard}</Button>
           </div>
         </div>
       )}
@@ -89,10 +110,11 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
         <div className="mt-2 space-y-2">
           <Review
             view={view} busy={busy}
-            onEdit={(change: BrowserRecordingEdit) => void run({ kind: 'edit', change })}
+            // Deleting the last line drops the recording too.
+            onEdit={(change: BrowserRecordingEdit) => void run({ kind: 'edit', cardId: card.id, change }, r => { if (r.view.state === 'none') discarded(r) })}
             // Sent: main answers `none` once the server took it (a refusal keeps it in review with the server's words).
-            onSend={() => void run({ kind: 'send' }, r => { if (r.view.state === 'none') setEnded('sent') })}
-            onDiscard={() => void run({ kind: 'discard' }, () => setEnded('dropped'))}
+            onSend={() => void run({ kind: 'send', cardId: card.id }, r => { if (r.view.state === 'none') setEnded('sent') })}
+            onDiscard={() => void run({ kind: 'discard', cardId: card.id }, discarded)}
           />
         </div>
       )}

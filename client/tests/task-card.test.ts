@@ -106,6 +106,41 @@ test('a run id or operation key that could reshape the URL never reaches the ser
   assert.equal(calls, 0)
 })
 
+test('「確かめて送る」: a press reaches the server only as the card drew it — the set\'s hash and each slot\'s, nothing else', async () => {
+  const sent: Array<{ url: string; body: unknown }> = []
+  const api = createTasksApi({ baseUrl: () => 'https://acb.test', cookies: () => ['s=1'], log: { warn: () => {} }, fetch: (async (u: string, init: RequestInit) => {
+    sent.push({ url: u, body: init.body ? JSON.parse(String(init.body)) : null })
+    return new Response(JSON.stringify({ success: true, data: { press: { outcome: 'done', slots: [] } } }))
+  }) as unknown as typeof fetch })
+  const H = `sha256:${'a'.repeat(64)}`
+  const bad: unknown[] = [
+    { hash: 'not-a-hash', slots: [] },
+    { hash: H, slots: [{ slot: 'thanks', hash: 'x' }] },
+    { hash: H, slots: Array.from({ length: 11 }, (_, i) => ({ slot: `s${i}`, hash: H })) },
+    { hash: H, slots: [], attachmentsShown: ['../etc'] },
+    { hash: H, slots: [], awaitReply: { until: 'tomorrow' } },
+  ]
+  for (const input of bad) assert.equal((await api.pressPreparedSet('co1', 'run-1', input as never)).success, false)
+  assert.equal((await api.pressPreparedSet('co1', '../x', { hash: H, slots: [] })).success, false)
+  assert.equal(sent.length, 0)
+  const r = await api.pressPreparedSet('co1', 'run-1', { hash: H, slots: [{ slot: 'thanks', hash: H }, { slot: 'note', hash: null }], awaitReply: { until: '2099-01-07' }, extra: 1 } as never)
+  assert.equal(r.success, true)
+  assert.deepEqual(sent, [{ url: 'https://acb.test/api/companies/co1/ai-runs/run-1/prepared/press', body: { hash: H, slots: [{ slot: 'thanks', hash: H }, { slot: 'note', hash: null }], awaitReply: { until: '2099-01-07' } } }])
+})
+
+test('one press for all is refused here while an attached document may not go (changed since, or still marked 「要確認」): nothing reaches the server', async () => {
+  const H = `sha256:${'a'.repeat(64)}`
+  const FILE = 'b'.repeat(64)
+  let sent = 0
+  const api = createTasksApi({ baseUrl: () => 'https://acb.test', cookies: () => ['s=1'], log: { warn: () => {} },
+    filesRefused: async (companyId, shown) => (companyId === 'co1' && shown.includes(FILE) ? { code: 'UNFILLED_LEFT', error: '印が残っています。' } : null),
+    fetch: (async () => { sent++; return new Response(JSON.stringify({ data: { press: {} } }), { status: 200 }) }) as unknown as typeof fetch })
+  const press = (attachmentsShown: string[]) => api.pressPreparedSet('co1', 'run-1', { hash: H, slots: [{ slot: 'thanks', hash: H }], attachmentsShown })
+  assert.deepEqual(await press([FILE]), { success: false, offline: false, code: 'UNFILLED_LEFT', error: '印が残っています。' })
+  assert.equal(sent, 0)
+  assert.equal((await press(['c'.repeat(64)])).success, true)
+})
+
 test('「タグの候補」 adds tags only where the member may set them: requester or assignee, not a finished task', () => {
   assert.equal(card(task('todo', { assignee: ME, requested_by: BOSS })).canSetTags, true)
   assert.equal(card(task('in_progress', { assignee: 'u-tanaka', requested_by: ME })).canSetTags, true)

@@ -32,7 +32,7 @@
  *
  * Never logged: subjects, bodies, addresses (only ids and fixed words).
  */
-import { marksLeft } from '../../../shared/core/unfilled-marks'
+import { unfilledLeftText } from '../../../shared/core/unfilled-marks'
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
 import { CLOCK_ACTOR, MAIL_SENT_ACTOR, PROPOSALS } from '../../../shared/core/core-types'
 import { CONTENT_HASH_RE } from '../../../shared/core/fixed-content'
@@ -64,6 +64,8 @@ import { approvedText, approveShown, chatReplyToSend, mailToSend, stillApproved,
 import { logError, logId, logCode } from '../../lib/error-log'
 import type { Member } from '../access'
 import { ok, refuse, type Outcome, type Refusal } from '../outcome'
+import { VAULT_UNAVAILABLE } from '../../ports/secret-cipher'
+import { NOT_SENT_VAULT_TEXT } from '../../../shared/core/vault-words'
 import { primed, recordReader, type ConcernedReading } from '../record-access'
 import { actorGone, credentialGone, listReadsSources, placeOfRow, restrictedPlaceOf, type ActorInput, type ServicePlace, type ServiceRecordWriter, type ServiceWriteFailed } from '../record-engine'
 import { currentTypes } from '../record-index'
@@ -124,8 +126,6 @@ export const MAIL_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.email.unknown
  * attachments: it echoes the hash but never lists the files). Said so that such an app's card,
  * which shows the server's sentence as is, tells the person what to do.
  */
-/** A mark for something still to be checked is in the text (shared/core/unfilled-marks.ts); whoever wrote it. */
-const unfilledText = (what: string) => `「要確認」の印${what ? `（${what}）` : ''}が残っています。書き直してから送ってください。何も送っていません。`
 export const ATTACHMENTS_NOT_SHOWN_TEXT = 'このメールにはファイル（PDF）が付いていますが、お使いのアプリでは表示できません。アプリを新しくして、付いているファイルを確かめてから送ってください。何も送っていません。'
 /**
  * The daily send limit reached (outbound-mail.md "Daily send limit"): how many sends were started today — every attempt
@@ -992,8 +992,9 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     let content: { from: string; to: string[]; cc: string[]; subject: string; body: string; reply?: MailReplyHeaders; attachments?: MailAttachment[] }
     try { content = JSON.parse(approvedText(approved, member.companyId)) as typeof content } catch { return notFound() }
     // A place marked as not known yet never goes unless the person said to leave it, for this very content (the hash above).
-    const unfilled = [...marksLeft(content.subject), ...marksLeft(content.body)]
-    if (unfilled.length > 0 && body.leaveUnfilled !== true) return refuse('conflict', unfilledText(unfilled[0].what), { code: 'UNFILLED_LEFT' })
+    // (shared/core/unfilled-marks.ts: whoever wrote the mark.)
+    const unfilled = unfilledLeftText(content.subject, content.body)
+    if (unfilled !== null && body.leaveUnfilled !== true) return refuse('conflict', unfilled, { code: 'UNFILLED_LEFT' })
     // Files go only when the person was shown each one: the request names them (an app that knows no
     // attachments echoes the hash, which the server made, but cannot name files it never showed).
     const files = Array.isArray(content.attachments) ? content.attachments : []
@@ -1116,7 +1117,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         return refuse('conflict', 'メールを送るには、Google で「メールを送る許可」が要ります。', { code: 'GOOGLE_CONSENT_NEEDED', needsGoogleConsent: 'mail' })
       }
       if (result.kind === 'not-sent' && result.reason === 'feature-off') return refuse('conflict', MAIL_TURNED_OFF, { code: 'GOOGLE_FEATURE_OFF', feature: 'mail' })
-      if (result.kind === 'not-sent') return refuse('unavailable', MAIL_UNAVAILABLE, { code: 'GOOGLE_UNAVAILABLE', reason: result.reason })
+      if (result.kind === 'not-sent') return refuse('unavailable', result.reason === VAULT_UNAVAILABLE ? NOT_SENT_VAULT_TEXT : MAIL_UNAVAILABLE, { code: 'GOOGLE_UNAVAILABLE', reason: result.reason })
       return refuse('conflict', 'Gmail が受け付けませんでした。何も送っていません。', { code: 'SEND_REFUSED', ...(result.googleReason ? { googleReason: result.googleReason } : {}) })
     }
     // A lost answer or a 5xx: it may have been sent. Never re-sent; the person checks Gmail.
@@ -1276,8 +1277,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return refuse('conflict', CHAT_NOT_SHOWN_TEXT, { code: 'RECIPIENT_NOT_SHOWN' })
     }
     // As for a mail.
-    const unfilled = marksLeft(content.body)
-    if (unfilled.length > 0 && given.leaveUnfilled !== true) return refuse('conflict', unfilledText(unfilled[0].what), { code: 'UNFILLED_LEFT' })
+    const unfilled = unfilledLeftText(content.body)
+    if (unfilled !== null && given.leaveUnfilled !== true) return refuse('conflict', unfilled, { code: 'UNFILLED_LEFT' })
     if (!deps.chat) return chatRefused('unavailable')
     const account = await deps.chat.replierAccount(member.companyId, member.userId)
     if (!account.ok) return chatRefused(account.reason)
@@ -1335,7 +1336,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         return refuse('conflict', SLACK_CONSENT, { code: 'SLACK_CONSENT_NEEDED', needsSlackConsent: 'reply' })
       }
       if (result.kind === 'not-sent' && result.reason === 'feature-off') return refuse('conflict', SLACK_TURNED_OFF, { code: 'SLACK_FEATURE_OFF', feature: 'reply' })
-      if (result.kind === 'not-sent') return refuse('unavailable', SLACK_UNAVAILABLE, { code: 'SLACK_UNAVAILABLE', reason: result.reason })
+      if (result.kind === 'not-sent') return refuse('unavailable', result.reason === VAULT_UNAVAILABLE ? NOT_SENT_VAULT_TEXT : SLACK_UNAVAILABLE, { code: 'SLACK_UNAVAILABLE', reason: result.reason })
       return refuse('conflict', 'Slack が受け付けませんでした。何も送っていません。', { code: 'SEND_REFUSED' })
     }
     // A lost answer or a 5xx: it may have been posted. Never re-sent; the person looks at the thread.

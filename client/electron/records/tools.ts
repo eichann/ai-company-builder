@@ -1249,7 +1249,7 @@ export interface RecordToolsOptions {
    * consultation's company folder), with where it comes from when the card must say so (private-origin.ts);
    * absent = no company folder, no files can be attached.
    */
-  readMailAttachment?: (path: string) => Promise<MailAttachmentRead & { origin?: AttachmentOrigin }>
+  readMailAttachment?: (path: string) => Promise<MailAttachmentRead & { origin?: AttachmentOrigin; unfilled?: number }>
   /** Prints a record's document for a mail draft; absent = this app cannot. */
   pagePdf?: PdfOfPage
   /** Card ids (default: random). */
@@ -1501,6 +1501,8 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
   async function mailWithFiles(spec: RecordToolSpec, input: Record<string, unknown>): Promise<string> {
     const { attachments, ...rest } = input as { attachments: MailAttachmentAsk[] } & Record<string, unknown>
     const files: Array<{ name: string; bytes: Uint8Array; sha256: string; origin?: AttachmentOrigin; record?: AttachmentRecord }> = []
+    /** The documents still showing 「要確認」 as they are attached: told to the AI, whose member cannot send them so in one press. */
+    const unfilled: string[] = []
     if (attachments.some(a => (a.path === undefined) === (a.record === undefined))) return JSON.stringify({ error: 'attachments の1つごとに、path か record の、どちらか1つを渡してください。何も変えていません。' })
     if (attachments.some(a => a.record !== undefined) && !options.pagePdf) return JSON.stringify({ error: 'ここでは、記録から資料を作れません。何も変えていません。' })
     for (const a of attachments) {
@@ -1508,9 +1510,10 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
       if (!options.readMailAttachment) return JSON.stringify({ error: 'この相談には会社フォルダがないため、ファイルを付けられません。' })
       const read = await options.readMailAttachment(a.path)
       if ('error' in read) return JSON.stringify({ error: `${read.error}（${a.path}）何も変えていません。` })
+      if (read.unfilled) unfilled.push(`${read.name}（${read.unfilled}）`)
       const twice = files.find(f => f.sha256 === read.sha256)
       if (twice) twice.origin = carefulOrigin(twice.origin, read.origin)
-      else files.push({ ...read })
+      else files.push({ name: read.name, bytes: read.bytes, sha256: read.sha256, ...(read.origin ? { origin: read.origin } : {}) })
     }
     if (files.reduce((n, f) => n + f.bytes.byteLength, 0) > 10 * 1024 * 1024) return JSON.stringify({ error: '付けるファイルは、合わせて 10 MB までです。何も変えていません。' })
     const isUpdate = spec.name === 'mail_draft_update'
@@ -1567,6 +1570,7 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     if (options.companyId) options.onAppCard?.(appCardPart(MAIL_DRAFT_CARD, { id: newId(), companyId: options.companyId, conversationId: options.conversationId ?? null, draft, byAi: true, at: now().toISOString() }))
     return JSON.stringify({
       ...aiMailSummary(draft), ...(reused ? { reused: true, note: MEETING_OUTPUT_REUSED_NOTE } : {}),
+      ...(unfilled.length > 0 ? { attachmentUnfilled: `資料に「要確認」の印が残っています：${unfilled.join('、')}。送る前に埋める所です。分かるものは資料を直し、分からないものは1回にまとめて本人に聞いてください。もとの資料を直せば、カードを開いた時に PDF も新しくなります。` } : {}),
       ...(problem ? { attachmentProblem: `ファイルを付けきれませんでした：${problem}（カードには、いま付いているファイルだけが出ています）` } : {}),
     })
   }

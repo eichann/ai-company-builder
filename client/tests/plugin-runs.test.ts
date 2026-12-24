@@ -645,3 +645,32 @@ test('a run\'s start takes the person\'s press to the server\'s door (it decides
   await w.call('runs.list', { recordId: DEAL })
   assert.deepEqual(w.doorMarks, [['runs.start', true], ['runs.start', false], ['runs.list', false]])
 })
+
+test('a run works alone until the person opens its consultation, and no longer once it ended', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  assert.equal(w.runs.worksAlone('conv-1'), true)
+  assert.equal(w.runs.worksAlone('conv-other'), false)
+  w.tick(60_000)
+  assert.deepEqual(await w.call('runs.open', { runId }), { ok: true, data: { opened: true, consultation: { id: 'conv-1' } } })
+  assert.equal(w.runs.worksAlone('conv-1'), false)
+
+  const ended = world()
+  await started(ended)
+  ended.runs.turnEnded('conv-1')
+  ended.runLater()
+  assert.equal(ended.runs.worksAlone('conv-1'), false)
+})
+
+test('its turn over with a draft still waiting: the person who comes to the consultation is asked as usual', async () => {
+  const w = world()
+  const { runId } = await started(w)
+  w.mails.set(MAIL1, 'draft')
+  w.runs.cardShown('conv-1', mailCard(MAIL1))
+  assert.equal(w.runs.worksAlone('conv-1'), true)
+  w.runs.turnEnded('conv-1')
+  w.runLater()
+  // The run itself still waits for the mail's result.
+  assert.ok(!(await eventsOf(w, runId)).events.some(e => e.kind === 'run_done'))
+  assert.equal(w.runs.worksAlone('conv-1'), false)
+})

@@ -26,6 +26,7 @@ export const ENDPOINT_PROBLEM_TEXT: Record<string, string> = {
   off: '止めています', 'connector-missing': 'つなぎ先が入っていません', 'connector-off': 'つなぎ先が止まっています',
   'connector-stopped': '運用担当者が止めています', 'package-changed': 'つなぎ先の版が変わりました', 'no-signature': 'このつなぎ先は受け口を使えません',
   'connection-changed': 'つなぎ先のアカウントが変わりました。秘密を作り直してください', 'secret-unreadable': '秘密が読めません。作り直してください', 'vault-off': '鍵の金庫が使えません',
+  'vault-unavailable': 'いま、鍵の金庫につながりません。秘密は作り直さなくて大丈夫です。続くときは、運用担当者に確かめてください',
 }
 export const ROUTE_PROBLEM_TEXT: Record<string, string> = {
   'not-set': '担当者が決まっていません', off: '止めています', 'plugin-not-running': 'この業務が動いていません（業務とつなぎ先がオンか、確かめてください）',

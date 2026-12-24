@@ -4,7 +4,7 @@
  * member's 「Slack で許可」 (services/slack-connector.ts), the Web API on a
  * member's behalf with their own user token (`userCall`: reading their DMs and
  * mentions, replying), the company bot's calls (`botCall`: notice DMs) and the
- * check of an event's signature (`verifySignature`).
+ * check of an event's signature (`checkSignature`).
  *
  * Every call re-checks every switch, so each stop works from the next call:
  * the operator's stop file (`slack` or `*`), the company's app present and on,
@@ -36,6 +36,7 @@ import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorGrantRow } from '../ports/connectors'
 import type { Clock } from '../ports/clock'
 import type { HmacSigner, SlackDataSource } from '../ports/slack'
+import { openedNow, VAULT_UNAVAILABLE } from '../ports/secret-cipher'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import { grantSealContext, slackAppSealContext, type BrokerVault } from './broker-vault'
 import { formWithSecrets, isPracticeKeyOf, secretNotYetSealed, withSecretHeader, type OpenedSecret } from '../ports/opened-secret'
@@ -125,7 +126,7 @@ export const SLACK_SIGNATURE_WINDOW_SECONDS = 5 * 60
 const BEFORE_SENDING: readonly UpstreamFailure[] = ['private-address', 'dns', 'tls', 'practice-real-secret']
 
 export type SlackStopReason =
-  | 'operator-stopped' | 'not-configured' | 'off' | 'vault-off' | 'not-member'
+  | 'operator-stopped' | 'not-configured' | 'off' | 'vault-off' | typeof VAULT_UNAVAILABLE | 'not-member'
   | 'no-grant' | 'grant-revoked' | 'grant-stopped' | 'scope-not-granted' | 'feature-off' | 'no-bot' | 'bad-method' | 'bad-search' | 'call-not-allowed'
 
 export type SlackResult =
@@ -182,6 +183,9 @@ export interface SlackClientDeps {
    */
   practiceSlack?: boolean
 }
+
+/** A signature as checked: Slack's own, not (or nothing to check it against), or not checkable now (the vault). */
+export type SlackSignatureCheck = 'signed' | 'not-signed' | typeof VAULT_UNAVAILABLE
 
 const METHOD_RE = /^[a-z]+(\.[a-zA-Z]+)+$/
 const SLACK_ID_RE = /^[A-Z0-9]{2,32}$/
@@ -308,7 +312,9 @@ export function createSlackClient(deps: SlackClientDeps) {
       const off = await appSwitchesOff(companyId)
       if (off) return { ok: false, reason: off }
       const app = appOf(companyId).app()!
-      const secret = await openAppSecret(companyId, 'client-secret')
+      const opened = await openedNow(openAppSecret(companyId, 'client-secret'))
+      if ('stop' in opened) return { ok: false, reason: opened.stop }
+      const secret = opened.value
       if (!secret) return { ok: false, reason: 'not-configured' }
       if (deps.practiceSlack && !isPracticeKeyOf('slack', secret)) return { ok: false, reason: 'practice-real-secret' }
       const answer = await post('oauth.v2.access', { code, client_id: app.clientId, redirect_uri: redirectUri }, null, { client_secret: secret })
@@ -371,17 +377,19 @@ export function createSlackClient(deps: SlackClientDeps) {
         const teamId = appOf(companyId).app()!.teamId
         const wait = searchPace(teamId, companyId, userId)
         if (wait !== null) return { ok: false, kind: 'rate-limited', reason: 'rate-limited', retryAfterSeconds: wait }
-        const token = await deps.brokerVault.openConnector(grantSealContext('slack', companyId, stored.grantId), stored.sealed)
-        const result = await call(companyId, userId, token, req)
+        const opened = await openedNow(deps.brokerVault.openConnector(grantSealContext('slack', companyId, stored.grantId), stored.sealed))
+        if ('stop' in opened) return notSent(opened.stop)
+        const result = await call(companyId, userId, opened.value, req)
         // Slack's own wait holds for every member of the workspace.
         // The longest wait asked holds: a shorter one answered to another member never ends it early.
         if (!result.ok && result.retryAfterSeconds) searchBlockedUntil.set(teamId, Math.max(searchBlockedUntil.get(teamId) ?? 0, deps.clock.nowMs() + result.retryAfterSeconds * 1000))
         connectors.touchGrant('slack', userId, deps.clock.now())
         return result
       }
-      const token = await deps.brokerVault.openConnector(grantSealContext('slack', companyId, stored.grantId), stored.sealed)
+      const opened = await openedNow(deps.brokerVault.openConnector(grantSealContext('slack', companyId, stored.grantId), stored.sealed))
+      if ('stop' in opened) return notSent(opened.stop)
       if (req.beforeSend && !req.beforeSend()) return notSent('call-not-allowed')
-      const result = await call(companyId, userId, token, req)
+      const result = await call(companyId, userId, opened.value, req)
       connectors.touchGrant('slack', userId, deps.clock.now())
       return result
     },
@@ -391,27 +399,28 @@ export function createSlackClient(deps: SlackClientDeps) {
       if (!METHOD_RE.test(req.method)) return { ok: false, kind: 'not-sent', reason: 'bad-method' }
       const off = await appSwitchesOff(companyId)
       if (off) return { ok: false, kind: 'not-sent', reason: off }
-      const token = await openAppSecret(companyId, 'bot-token')
-      if (!token) return { ok: false, kind: 'not-sent', reason: 'no-bot' }
-      return call(companyId, logUser, token, req)
+      const opened = await openedNow(openAppSecret(companyId, 'bot-token'))
+      if ('stop' in opened) return { ok: false, kind: 'not-sent', reason: opened.stop }
+      if (!opened.value) return { ok: false, kind: 'not-sent', reason: 'no-bot' }
+      return call(companyId, logUser, opened.value, req)
     },
 
     /**
      * Slack's request signature (`v0=` HMAC-SHA256 of `v0:<timestamp>:<body>`
-     * with the company's signing secret), within 5 minutes of now. False when
-     * the company has no app or the vault is off (nothing to check against).
+     * with the company's signing secret), within 5 minutes of now. `not-signed`
+     * when the company has no app; `vault-unavailable` when its secret cannot be
+     * opened now, which says nothing of the signature.
      */
-    async verifySignature(companyId: string, timestamp: string | undefined, signature: string | undefined, rawBody: string): Promise<boolean> {
-      if (!timestamp || !signature || !/^\d{1,12}$/.test(timestamp) || !/^v0=[0-9a-f]{64}$/.test(signature)) return false
-      if (Math.abs(deps.clock.nowMs() / 1000 - Number(timestamp)) > SLACK_SIGNATURE_WINDOW_SECONDS) return false
-      let secret: string | null
-      try {
-        secret = await openSigningSecret(companyId)
-      } catch {
-        return false
-      }
-      if (!secret) return false
-      return deps.hmac.same(`v0=${deps.hmac.sha256Hex(secret, `v0:${timestamp}:${rawBody}`)}`, signature)
+    async checkSignature(companyId: string, timestamp: string | undefined, signature: string | undefined, rawBody: string): Promise<SlackSignatureCheck> {
+      if (!timestamp || !signature || !/^\d{1,12}$/.test(timestamp) || !/^v0=[0-9a-f]{64}$/.test(signature)) return 'not-signed'
+      if (Math.abs(deps.clock.nowMs() / 1000 - Number(timestamp)) > SLACK_SIGNATURE_WINDOW_SECONDS) return 'not-signed'
+      if (!deps.brokerVault.status().enabled && appOf(companyId).secret('signing-secret')) return VAULT_UNAVAILABLE
+      const opened = await openedNow(openSigningSecret(companyId)).catch(() => null)
+      if (!opened) return 'not-signed'
+      if ('stop' in opened) return opened.stop
+      const secret = opened.value
+      if (!secret) return 'not-signed'
+      return deps.hmac.same(`v0=${deps.hmac.sha256Hex(secret, `v0:${timestamp}:${rawBody}`)}`, signature) ? 'signed' : 'not-signed'
     },
   }
 }

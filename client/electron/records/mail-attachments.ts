@@ -24,8 +24,11 @@ export interface MailAttachmentFile {
   sha256: string
 }
 
-/** The document a PDF was made from: its place on this PC, and the files its page used (features/doc-frames/pdf.ts). */
-export interface MadeFrom { file: string; parts: Readonly<Record<string, string>> }
+/**
+ * The document a PDF was made from: its place on this PC, the files its page used, and how many places marked 「要確認」 it
+ * still shows (features/doc-frames/pdf.ts).
+ */
+export interface MadeFrom { file: string; parts: Readonly<Record<string, string>>; unfilled?: number }
 
 export type MailAttachmentRead = MailAttachmentFile | { error: string }
 
@@ -79,14 +82,14 @@ export function readMailAttachment(input: unknown, companyRoot: string): MailAtt
 }
 
 /** The PDF of the HTML document at an absolute path (features/doc-frames/pdf.ts), or why there is none. */
-export type PdfOfDocument = (filePath: string, signal?: AbortSignal) => Promise<{ ok: true; name: string; bytes: Uint8Array; parts: MadeFrom['parts'] } | { ok: false; message: string }>
+export type PdfOfDocument = (filePath: string, signal?: AbortSignal) => Promise<{ ok: true; name: string; bytes: Uint8Array; parts: MadeFrom['parts']; unfilled: number } | { ok: false; message: string }>
 
 /** The PDF of the document at `from` (absolute) as a mail can carry it, with what it was made from. */
 export async function attachmentOfDocument(from: string, pdfOf: PdfOfDocument, signal?: AbortSignal): Promise<MailAttachmentFile & { madeFrom: MadeFrom } | { error: string }> {
   const pdf = await pdfOf(from, signal)
   if (!pdf.ok) return { error: pdf.message }
   const file = attachmentOfPdf(pdf.name, pdf.bytes)
-  return 'error' in file ? file : { ...file, madeFrom: { file: from, parts: pdf.parts } }
+  return 'error' in file ? file : { ...file, madeFrom: { file: from, parts: pdf.parts, ...(pdf.unfilled > 0 ? { unfilled: pdf.unfilled } : {}) } }
 }
 
 /** The server's answer as a document to print, or null. */

@@ -142,6 +142,8 @@ export const MAIL_WORDS = {
     return asOf ? `${when} に作った PDF です。もとの資料から作り直せなかったため、このときのままです。`
       : remade ? `資料が変わったので PDF を作り直しました（${when}）` : `資料から作った PDF（${when}）`
   },
+  /** The document still shows places marked 「要確認」. */
+  attachmentUnfilled: (n: number) => `この資料に「要確認」の印が ${n} つ残っています。もとの資料を直すと（AI にも頼めます）、次にこのカードを開いた時に PDF を作り直します。`,
   attachmentOfRecord: '記録から作った PDF です。',
   /** The document is another one than when the mail's words were written. */
   attachmentRecordChanged: 'この下書きを書いたあとに記録が変わり、PDF を作り直しました。本文は前に書いたままです。金額などが合っているか確かめてください。',
@@ -359,6 +361,13 @@ export const OUTBOUND_MAIL_OFFLINE_TEXT = 'サーバーに接続できないた�
 export const DOCUMENT_CHANGED = 'DOCUMENT_CHANGED'
 export const DOCUMENT_CHANGED_TEXT = 'もとの資料が変わったため、まだ送っていません。付いているファイルを確かめてから、もう一度押してください。'
 
+/** In a set sent with one press: a PDF whose document changed or went and could not be made again. */
+export const DOCUMENT_STUCK_IN_SET_TEXT = '付いている資料のもとが変わったか無くなり、PDF を作り直せなかったため、まとめては送れません。まだ何も送っていません。このメールは、メールのカードから送ってください。'
+
+/** A place marked 「要確認」 is left in what would go: the server's code for the text, the app's own for a document it made a PDF of. */
+export const UNFILLED_LEFT = 'UNFILLED_LEFT'
+export const documentUnfilledText = (name: string) => `付いている資料「${name}」に「要確認」の印が残っています。資料を直してから送ってください。何も送っていません。`
+
 export type MailAttachmentOpenResult = { success: true } | { success: false; offline: boolean; error: string; code?: string }
 
 /** The answer of the card's own actions (IPC `outboundMail:*`), sent with the person's session. */
@@ -391,6 +400,19 @@ export interface MailAwaitReply { until: string }
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 export function isAwaitReply(v: unknown): v is MailAwaitReply {
   return !!v && typeof v === 'object' && Object.keys(v).length === 1 && typeof (v as MailAwaitReply).until === 'string' && DAY_RE.test((v as MailAwaitReply).until)
+}
+
+/** Today on this PC's calendar (`YYYY-MM-DD`): the date picker's first day. */
+export function localDay(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * 「返事を待つ」 as a card first shows it: ticked when the AI marked the mail, on its default day — none when that day is past
+ * (a card shown again days later: the member picks one). `today` is this PC's `YYYY-MM-DD`. One rule for every card.
+ */
+export function awaitReplyDefault(offer: { expected: boolean; defaultUntil: string } | null, today: string): { on: boolean; day: string } {
+  return { on: offer?.expected === true, day: offer && offer.defaultUntil >= today ? offer.defaultUntil : '' }
 }
 
 /** `2026-11-06` → 11月6日（金）. */

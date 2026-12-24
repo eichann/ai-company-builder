@@ -25,7 +25,7 @@ import os from 'os'
 import path from 'path'
 import { MAIL_LIMITS, looksLikePdf, sanitizeAttachmentName } from '../../../../shared/core/mail'
 import {
-  DOCUMENT_CHANGED, DOCUMENT_CHANGED_TEXT, INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, readAlreadySent,
+  INTERACTION_ID_RE, MESSAGE_ID_RE, OUTBOUND_MAIL_OFFLINE_TEXT, isAttachmentId, isAwaitReply, isContentHash, isResendReason, isShownAttachments, readAlreadySent,
   type MailAttachmentOpenResult, type MailAwaitReply, type MailDraftEdit, type MailReplyInput, type OutboundMailResult,
 } from '../../../shared/outbound-mail'
 import type { MailRecipientsView, MailRecipientView, OutboundMailView } from '../../../../shared/types/outbound-mail'
@@ -49,7 +49,7 @@ export interface OutboundMailDeps {
   filesDir?: () => string
   now?: () => number
   /** The PDFs this app made from documents (made-pdfs.ts). */
-  madePdfs?: Pick<MadePdfs, 'mark' | 'refresh' | 'moved'>
+  madePdfs?: Pick<MadePdfs, 'mark' | 'refresh' | 'refusal'>
   /** The PDF of a record's document (record-pdfs.ts); absent: none is made again here. */
   pagePdf?: PdfOfPage
 }
@@ -224,7 +224,9 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       // Nothing is made here: the card reads the draft again (`get`), which makes the new PDF, and shows it before another press.
       // `asOfShown`: the files this very card says are as of their time (another card may not have said so).
       if (asOfShown !== undefined && asOfShown !== null && !isShownAttachments(asOfShown)) return BAD
-      if (attachmentsShown && await deps.madePdfs?.moved(companyId, attachmentsShown, asOfShown ?? [])) return { success: false, offline: false, code: DOCUMENT_CHANGED, error: DOCUMENT_CHANGED_TEXT }
+      // A document changed since, or still marked 「要確認」 (the text's own marks are the server's to refuse).
+      const held = attachmentsShown ? await deps.madePdfs?.refusal(companyId, attachmentsShown, { asOfShown: asOfShown ?? [], leaveUnfilled: leaveUnfilled === true }) : null
+      if (held) return { success: false, offline: false, ...held }
       return request(companyId, messageId, 'POST', '/send', {
         hash, ...(awaitReply ? { awaitReply: { until: awaitReply.until } } : {}), ...(attachmentsShown && attachmentsShown.length > 0 ? { attachmentsShown: [...attachmentsShown] } : {}),
         ...(resendReason ? { resendReason } : {}),

@@ -77,6 +77,10 @@ export interface AiRunRepository {
   liveOtherStep(subject: RunSubject, step: string, nowIso: string): boolean
   /** Every run of a subject, closed ones too, oldest first (at most 100). */
   runsOf(subject: RunSubject): AiRunRow[]
+  /** A subject's runs, newest first (by when they were made), at most `limit`: the latest is never cut off as in `runsOf`. */
+  newestRunsOf(subject: RunSubject, limit: number): AiRunRow[]
+  /** Whether a run of the subject was made at or after `atIso` (however many it has had). */
+  madeSince(subject: RunSubject, atIso: string): boolean
   /** Runs of the member not closed yet, newest first — of every subject kind (callers choose what to show). */
   openOf(userId: string): AiRunRow[]
   /**

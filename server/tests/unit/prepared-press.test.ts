@@ -20,6 +20,8 @@ import type { ApprovalView } from '../../../shared/types/approvals'
 import type { OutboundMailView } from '../../../shared/types/outbound-mail'
 import type { AiRunView } from '../../../shared/types/ai-runs'
 import { ok, refuse } from '../../src/services/outcome'
+import { notSentVault } from '../../src/services/plugins/plugin-operation-common'
+import { NOT_SENT_VAULT_TEXT } from '../../../shared/core/vault-words'
 
 const MAIL: PluginStepSend = { slot: 'thanks', kind: 'mail', optional: false }
 const AMOUNT: PluginStepSend = { slot: 'amount', kind: 'operation', operation: 'update_deal', optional: false }
@@ -35,9 +37,13 @@ describe('a slot goes only when what it rests on went (slotGate)', () => {
     expect(slotGate(slots, 1, ['sent'])).toBe('go')
   })
 
-  it('an OK someone else still gives makes what follows wait, except a mail that names nothing it rests on', () => {
+  it('an OK someone else still gives makes what follows wait, a mail that names nothing it rests on too; rests_on: [] goes', () => {
     expect(slotGate([AMOUNT, NOTE], 1, ['waiting'])).toBe('wait')
-    expect(slotGate([AMOUNT, MAIL], 1, ['waiting'])).toBe('go')
+    // A quote attached to the mail never leaves before the OK on its amount.
+    expect(slotGate([AMOUNT, MAIL], 1, ['waiting'])).toBe('wait')
+    // Said so, a mail that rests on nothing goes whatever came before.
+    expect(slotGate([AMOUNT, { ...MAIL, restsOn: [] }], 1, ['waiting'])).toBe('go')
+    expect(slotGate([AMOUNT, { ...MAIL, restsOn: [] }], 1, ['not-sent'])).toBe('go')
     // Written, rests_on is kept for a mail too.
     expect(slotGate([AMOUNT, { ...MAIL, restsOn: ['amount'] }], 1, ['waiting'])).toBe('wait')
     // Named, only those: a slot that does not rest on the waiting one goes.
@@ -76,6 +82,12 @@ describe('a step\'s sends: (the order is the declaration\'s)', () => {
     ])
   })
 
+  it('rests_on: [] is kept as resting on nothing, never read as not written (which rests on every earlier slot)', () => {
+    const r = withSends('      - { slot: amount, kind: operation, operation: update_deal }\n      - { slot: thanks, kind: mail, rests_on: [] }\n')
+    expect(errorsOf(r)).toBe('')
+    expect(r.ok && r.value.manifest.steps.read_minutes.sends?.[1]).toEqual({ slot: 'thanks', kind: 'mail', optional: false, restsOn: [] })
+  })
+
   it('refuses what would leave the order or the slot to a guess', () => {
     expect(errorsOf(withSends('      - { slot: amount, kind: operation, operation: update_deal, rests_on: [thanks] }\n      - { slot: thanks, kind: mail }\n')))
       .toMatch(/rests_on「thanks」は、この slot より前にありません/)
@@ -90,7 +102,7 @@ const member = { companyId: 'c1', userId: 'u1', role: 'member' } as Member
 const decidedByMe = { at: 'x', by: 'u1', onBehalfOf: null, note: null, resultOperationId: 'op' }
 const approval = (id: string, over: Partial<ApprovalView> = {}): ApprovalView =>
   ({ id, state: 'pending', hash: `sha256:${id}`, viewerMayApprove: true, outcome: null, pluginId: 'p', operation: 'update_deal', ...over }) as ApprovalView
-const draft = (id: string, over: Partial<OutboundMailView> = {}): OutboundMailView => ({ id, state: 'draft', hash: `sha256:${id}`, ...over }) as OutboundMailView
+const draft = (id: string, over: Partial<OutboundMailView> = {}): OutboundMailView => ({ id, state: 'draft', hash: `sha256:${id}`, subject: 'お礼', body: '本文', ...over }) as OutboundMailView
 const op = (o: Partial<AiRunOperationRow> & Pick<AiRunOperationRow, 'key' | 'kind'>): AiRunOperationRow => ({
   runId: 'run-1', fingerprint: 'f', state: 'done', generation: 1, refKind: null, refId: null, status: 200, reconciledBy: null,
   createdAt: '2026-12-23T00:00:00Z', updatedAt: '2026-12-23T00:00:00Z', ...o,
@@ -99,12 +111,18 @@ const op = (o: Partial<AiRunOperationRow> & Pick<AiRunOperationRow, 'key' | 'kin
 /** A run that made `approvals` and `drafts` (in that order: the AI's order, never the press's), its step declaring `sends`. */
 function world(o: {
   sends: PluginStepSend[]; approvals: ApprovalView[]; drafts: OutboundMailView[]; unreadable?: string[]; runState?: string
+  /** Requests the member reads that no run here made. */
+  elsewhere?: ApprovalView[]
+  /** The record's runs, oldest first (`runsOf`). */
+  runsOf?: Array<{ id: string; userId: string; step: string }>
+  /** The plugin operations a decided request's outcome names (`resultOperationId` → its state). */
+  pluginOps?: Record<string, string>
   approve?: (id: string) => ReturnType<PressApprovals['approve']>
   send?: (id: string) => ReturnType<PressMail['send']>
 }) {
   const calls: string[] = []
   const seenByApprove: { id: string; hash: string; showsOkReasons: boolean }[] = []
-  const approvals = new Map(o.approvals.map(a => [a.id, a]))
+  const approvals = new Map([...o.approvals, ...(o.elsewhere ?? [])].map(a => [a.id, a]))
   const drafts = new Map(o.drafts.map(d => [d.id, d]))
   const ops = [
     ...o.approvals.map((a, i) => op({ key: `a${i}`, kind: 'plugin-operation', refKind: 'approval', refId: a.id })),
@@ -114,6 +132,8 @@ function world(o: {
   let clock = Date.parse('2026-12-23T10:00:00Z')
   const aiRuns = {
     operations: () => ops,
+    runsOf: () => o.runsOf ?? [],
+    newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
     byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done' }),
     press: () => press,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
@@ -128,7 +148,8 @@ function world(o: {
       return true
     },
   }
-  const companyData = { forCompany: () => ({ aiRuns }) } as unknown as CompanyDataSource
+  const plugins = { operation: (id: string) => (o.pluginOps?.[id] ? { id, state: o.pluginOps[id] } : null) }
+  const companyData = { forCompany: () => ({ aiRuns, plugins }) } as unknown as CompanyDataSource
   const presses: PressApprovals = {
     async get(_m, id) {
       const a = approvals.get(id)
@@ -251,17 +272,24 @@ describe('a request closed before it went fills no slot', () => {
   })
 })
 
-describe('someone else\'s OK: the mail goes first, what rests on it waits', () => {
-  it('a request only someone else approves waits; the mail after it goes; a slot resting on it waits', async () => {
+describe('someone else\'s OK: what rests on it waits, a mail that names nothing too', () => {
+  it('a request only someone else approves waits; the mail after it waits for it; nothing is sent', async () => {
     const w = world({
       sends: [AMOUNT, MAIL, { ...NOTE, restsOn: ['amount'] }],
       approvals: [approval('apr-1', { viewerMayApprove: false }), approval('apr-2', { operation: 'add_note' })], drafts: [draft('mail-1')],
     })
     const r = await w.pressNow()
     expect(r.ok && r.value.press.outcome).toBe('waiting')
-    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['waiting', 'sent', 'waiting'])
-    expect(w.calls).toEqual(['claim', 'send:mail-1'])
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['waiting', 'waiting', 'waiting'])
+    expect(w.calls).toEqual(['claim'])
     expect(w.pressState()).toBe('waiting')
+  })
+
+  it('a mail declared rests_on: [] goes first', async () => {
+    const w = world({ sends: [AMOUNT, { ...MAIL, restsOn: [] }], approvals: [approval('apr-1', { viewerMayApprove: false })], drafts: [draft('mail-1')] })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['waiting', 'sent'])
+    expect(w.calls).toEqual(['claim', 'send:mail-1'])
   })
 })
 
@@ -305,6 +333,51 @@ describe('分からない is never sent again', () => {
     const v = await w.service.view(member, 'run-1')
     expect(v.ok && v.value.prepared.slots.find(x => x.slot === 'amount')!.state).toBe('unknown')
     expect(w.calls).not.toContain('send:mail-1')
+  })
+})
+
+describe('the vault goes out of reach in the middle of the press', () => {
+  const STAGE: PluginStepSend = { slot: 'stage', kind: 'operation', operation: 'move_stage', optional: false, restsOn: ['amount'] }
+
+  it('that slot says why it did not go, only what rests on it stops, and pressing again sends just what is left', async () => {
+    let down = true
+    const w = world({
+      sends: [MAIL, AMOUNT, { ...NOTE, restsOn: ['thanks'] }, STAGE],
+      approvals: [approval('apr-1'), approval('apr-2', { operation: 'add_note' }), approval('apr-3', { operation: 'move_stage' })], drafts: [draft('mail-1')],
+      approve: async id => {
+        if (id === 'apr-1' && down) return notSentVault()
+        const a = { ...w.approvals.get(id)!, state: 'approved' as const, outcome: decidedByMe }
+        w.approvals.set(id, a)
+        return ok({ approval: a })
+      },
+    })
+    const r = await w.pressNow()
+    if (!r.ok) throw new Error(JSON.stringify(r))
+    expect(r.value.press.slots.map(s => [s.slot, s.state])).toEqual([['thanks', 'sent'], ['amount', 'not-sent'], ['note', 'sent'], ['stage', 'held']])
+    expect(r.value.press.slots[1].error).toBe(NOT_SENT_VAULT_TEXT)
+    expect(r.value.press.outcome).toBe('stopped')
+    down = false
+    const again = await w.pressNow()
+    expect(again.ok && again.value.press.slots.map(s => s.state)).toEqual(['sent', 'sent', 'sent', 'sent'])
+    expect(again.ok && again.value.press.outcome).toBe('done')
+    const reached = w.calls.filter(c => c !== 'claim').map(c => c.split(':')[1])
+    expect(reached).toEqual(['mail-1', 'apr-1', 'apr-2', 'apr-1', 'apr-3'])
+  })
+
+  it('a mail the vault stopped before it left stays pressable, with its reason', async () => {
+    let down = true
+    const w = world({
+      sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1')],
+      send: async id => {
+        if (down) return refuse('unavailable', NOT_SENT_VAULT_TEXT, { code: 'GOOGLE_UNAVAILABLE', reason: 'vault-unavailable' })
+        const d = draft(id, { state: 'sent' }); w.drafts.set(id, d); return ok({ outcome: 'sent' as const, draft: d })
+      },
+    })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots.map(s => [s.state, s.error ?? null])).toEqual([['not-sent', NOT_SENT_VAULT_TEXT], ['held', null]])
+    down = false
+    const again = await w.pressNow()
+    expect(again.ok && again.value.press.outcome).toBe('done')
   })
 })
 
@@ -364,5 +437,122 @@ describe('one claim per set, and the crash points', () => {
     const r = await w.pressNow()
     expect(r.ok && r.value.press.slots.map(s => s.state)).toEqual(['unknown', 'held'])
     expect(w.calls).not.toContain('send:mail-1')
+  })
+})
+
+describe('the record\'s set is found from the record, for its own person only', () => {
+  it('the newest run of the member whose step declares sends; someone else\'s run, or a step without sends, is never answered', async () => {
+    const w = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [
+      { id: 'run-old', userId: 'u1', step: 'p__after_meeting' },
+      { id: 'run-plain', userId: 'u1', step: 'p__other_step' },
+      { id: 'run-theirs', userId: 'u2', step: 'p__after_meeting' },
+    ] })
+    expect(await w.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: 'run-old' }))
+    const theirs = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [{ id: 'run-theirs', userId: 'u2', step: 'p__after_meeting' }] })
+    expect(await theirs.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
+    const builtIn = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [{ id: 'run-core', userId: 'u1', step: 'after_meeting' }] })
+    expect(await builtIn.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
+  })
+})
+
+describe('an approval request opened on its own finds the set that made it', () => {
+  it('the run on the record it is about, only when that run made it; one the member cannot read finds nothing', async () => {
+    const mine = approval('approval-abc123', { recordId: 'deal-abc123' })
+    const w = world({ sends: [AMOUNT], approvals: [mine], drafts: [], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await w.service.ofRecord(member, 'approval-abc123')).toEqual(ok({ runId: 'run-1' }))
+    const other = world({ sends: [AMOUNT], approvals: [mine], elsewhere: [approval('approval-zzz999', { recordId: 'deal-abc123' })], drafts: [], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await other.service.ofRecord(member, 'approval-zzz999')).toEqual(ok({ runId: null }))
+    const hidden = world({ sends: [AMOUNT], approvals: [mine], drafts: [], unreadable: ['approval-abc123'], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await hidden.service.ofRecord(member, 'approval-abc123')).toEqual(ok({ runId: null }))
+    const create = world({ sends: [AMOUNT], approvals: [approval('approval-abc123', { recordId: null })], drafts: [], runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await create.service.ofRecord(member, 'approval-abc123')).toEqual(ok({ runId: null }))
+  })
+})
+
+describe('the set as shown is the set as a press would meet it', () => {
+  it('a slot resting on one that waits for someone else reads as waiting, not as ready to press', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL, { ...NOTE, restsOn: ['amount'] }],
+      approvals: [approval('apr-1', { viewerMayApprove: false }), approval('apr-2', { operation: 'add_note' })], drafts: [draft('mail-1')],
+    })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['waiting', 'waiting', 'waiting'])
+  })
+
+  it('a slot after one of unknown outcome reads as held', async () => {
+    const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1', { state: 'unknown' })] })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['unknown', 'held'])
+  })
+})
+
+describe('a mail still marked 「要確認」 refuses the whole set before anything starts', () => {
+  it('nothing is approved or sent, and no claim is taken; the mail\'s own words say why', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { subject: 'お礼', body: '次回は（要確認：日程）に伺います' })],
+    })
+    const r = await w.pressNow()
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.body.code).toBe('UNFILLED_LEFT')
+    expect(!r.ok && String(r.body.error)).toContain('日程')
+    expect(w.calls).toEqual([])
+  })
+})
+
+describe('a first Slack message is sent on its own card, never inside the set', () => {
+  it('the whole set is refused before anything starts: its send must name whom it was shown to', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { channel: 'slack', interactionId: null, subject: '', body: '見積もりを送りました' })],
+    })
+    const r = await w.pressNow()
+    expect(!r.ok && r.body.code).toBe('CHAT_START_ALONE')
+    expect(w.calls).toEqual([])
+  })
+
+  it('a Slack reply in a thread still goes with the set', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { channel: 'slack', interactionId: 'int-1', subject: '', body: '承知しました' })],
+    })
+    const r = await w.pressNow()
+    expect(r.ok).toBe(true)
+  })
+})
+
+describe('a slot that did not go says why, in its refusal\'s own words', () => {
+  it('a mail refused at its send carries the mail\'s words with not-sent', async () => {
+    const w = world({
+      sends: [MAIL], approvals: [], drafts: [draft('mail-1')],
+      send: async () => refuse('conflict', '資料が変わりました。新しい PDF を確かめてから送ってください。', { code: 'DOCUMENT_CHANGED' }),
+    })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.outcome).toBe('stopped')
+    expect(r.ok && r.value.press.slots[0]).toMatchObject({ state: 'not-sent', code: 'DOCUMENT_CHANGED', error: '資料が変わりました。新しい PDF を確かめてから送ってください。' })
+  })
+})
+
+describe('a write the outside refused for sure is 送れていない, with its words; one that may have landed stays 分からない', () => {
+  const failedBy = (op: string) => ({ state: 'failed' as const, outcome: { ...decidedByMe, resultOperationId: op } })
+
+  it('refused at the press: not-sent with the refusal\'s words; read back after, still not-sent (its write recorded failed)', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1')], pluginOps: { 'op-1': 'failed' },
+      approve: async id => { w.approvals.set(id, approval(id, failedBy('op-1'))); return refuse('unavailable', 'サンプルCRM が書き込みを断りました。', { code: 'WRITE_FAILED', operation: { state: 'failed' } }) },
+    })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots[0]).toMatchObject({ state: 'not-sent', code: 'WRITE_FAILED', error: 'サンプルCRM が書き込みを断りました。' })
+    // The outside service failed first: the mail after it is not sent (the set stops there).
+    expect(w.calls.some(c => c.startsWith('send:'))).toBe(false)
+    expect(r.ok && r.value.press.outcome).toBe('stopped')
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['not-sent', 'held'])
+  })
+
+  it('a used request whose write may have landed, or whose write is not found, is never read as not-sent', async () => {
+    const maybe = world({ sends: [AMOUNT], approvals: [approval('apr-1', failedBy('op-1'))], drafts: [], pluginOps: { 'op-1': 'sent-unknown' } })
+    const v1 = await maybe.service.view(member, 'run-1')
+    expect(v1.ok && v1.value.prepared.slots[0]!.state).toBe('unknown')
+    const none = world({ sends: [AMOUNT], approvals: [approval('apr-1', failedBy('op-gone'))], drafts: [] })
+    const v2 = await none.service.view(member, 'run-1')
+    expect(v2.ok && v2.value.prepared.slots[0]!.state).toBe('unknown')
   })
 })

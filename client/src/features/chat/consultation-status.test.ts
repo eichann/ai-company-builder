@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { UIMessage } from 'ai'
-import { deriveConsultationStatus, groupConversationRows, runningSubagentId, shortPath, toolActivity, type ConsultationStatus } from './consultationStatus'
+import { deriveConsultationStatus, groupConversationRows, holdsWaitingCard, runningSubagentId, shortPath, toolActivity, type ConsultationStatus } from './consultationStatus'
 import { buildConversationRows, isEmptyConversation } from './conversationRows'
 import type { ChatSessionSummary } from '../../../shared/chat-history'
 
@@ -37,6 +37,17 @@ test('the member\'s turn comes before anything else: a permission or a question'
   assert.deepEqual(derive({ status: 'streaming', approval, interaction: choices }), { state: 'needs-you', kind: 'question', line: '形式はどれにしますか？' })
   const permissions = { kind: 'permissions' as const, reason: 'ネットワーク', cwd: ROOT, entries: [{ label: 'example.com への接続', access: 'network' }], network: true, supported: true }
   assert.deepEqual(derive({ interaction: permissions }), { state: 'needs-you', kind: 'approve', line: '許可を待っています：example.com への接続' })
+})
+
+test('a card waiting for the press: the member\'s turn though the AI\'s turn still runs, with no site, value or address in the line', () => {
+  const card = { type: 'data-browser-inspection', id: 'x', data: { id: 'bf_1', host: 'shop.example.test' } }
+  const messages = [assistant([card]), assistant([{ type: 'text', text: 'はい' }])]
+  assert.equal(holdsWaitingCard(messages, [{ cardId: 'bf_1' }]), true)
+  assert.equal(holdsWaitingCard(messages, [{ cardId: 'bf_2' }]), false, 'another consultation\'s card')
+  assert.equal(holdsWaitingCard(messages, []), false)
+  const status = derive({ status: 'streaming', cardWaits: true, lastMessage: messages[0] })
+  assert.deepEqual([status.state, status.kind], ['needs-you', 'approve'])
+  assert.doesNotMatch(status.line, /example/)
 })
 
 test('after a turn: failed, unseen (finished while away) or idle', () => {
