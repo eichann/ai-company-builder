@@ -1195,7 +1195,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const business = workBusinessOf(doneRecords.length, reads, records.filter(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused').length)
       // The page made no write at all, so no card the person sends from came up: which ones the approved frames have.
       const notReached = held.length === 0 ? workPersonButtons(run.frames) : []
-      // A held write refused as outside the frames is why the operator then stopped: said first (incident 2026-11-27).
+      // A held write refused as outside the frames is why the operator could not go on: said (incident 2026-11-27).
       const end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown') ? { kind: 'unknown', ...(records.some(r => r.signedOut) ? { signedOut: true as const } : {}) }
         : worked.kind === 'refused' ? { kind: 'stopped', why: worked.why }
           // The work stopped at the lost answer; the read-back found that write landed.
@@ -1226,7 +1226,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // A draft's run that stopped where the draft can be mended, asking nothing else and with nothing written (done, in doubt
       // or answered by the site): the AI's fix is one press on this card. After a write, none: the card says what was done.
       const wrote = records.some(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused')
-      e.fixDraft = draft !== null && e.next === null && !wrote && draftCanMend(end) ? true : null
+      e.fixDraft = draft !== null && (e.next === null || e.next.kind === 'question') && !wrote && draftCanMend(end) ? true : null
       // The write in doubt the server knows (it had a permit): the person may answer about it on the card, past its window —
       // an unknown one, else a refused one nobody found unchanged (agent-browser.md "Sent is not done").
       const doubt = records.find(r => r.outcome === 'unknown' && typeof r.write === 'number') ?? openRefusals(records).find(r => typeof r.write === 'number')
