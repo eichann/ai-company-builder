@@ -11,10 +11,14 @@ import path from 'node:path'
 import { browserSkillPathOf, parseBrowserSkillPath } from '../../../../shared/core/browser-skill'
 import { BROWSER_SKILL_STEP_FILES, BROWSER_SKILL_STEPS_LIMITS, browserSkillStepsText, type BrowserSkillStepFile, type BrowserSkillStepsText } from '../../../../shared/core/browser-skill-steps'
 import { isValidSkillName } from '../../../../shared/core/names'
+import type { CompanyFileContent } from '../../../../shared/types/company-files'
+import type { CompanyFilesApi } from '../../company-files/api'
+
+const placeOf = (skill: string) => parseBrowserSkillPath(isValidSkillName(skill) ? browserSkillPathOf(null, skill) : skill)
 
 /** The Skill's steps on this PC (none when no step file is there), or null when `skill` names no Skill place. */
 export async function readBrowserSkillSteps(companyRoot: string, skill: string, validate: (p: string) => string): Promise<BrowserSkillStepsText | null> {
-  const place = parseBrowserSkillPath(isValidSkillName(skill) ? browserSkillPathOf(null, skill) : skill)
+  const place = placeOf(skill)
   if (!place) return null
   const files: BrowserSkillStepFile[] = []
   for (const name of BROWSER_SKILL_STEP_FILES) {
@@ -34,6 +38,36 @@ export async function readBrowserSkillSteps(companyRoot: string, skill: string, 
       files.push({ name, text: await fs.readFile(file, 'utf8') })
     } catch {
       continue
+    }
+  }
+  return browserSkillStepsText(files)
+}
+
+/** A file's own text from the read's lines, which leave out the last line break and any `\r`; null when that is not every byte of it. */
+function wholeText(got: Partial<CompanyFileContent> | null): string | null {
+  if (!got || typeof got.content !== 'string' || got.hasMore !== false || got.truncated !== false) return null
+  return [got.content, `${got.content}\n`].find(text => Buffer.byteLength(text, 'utf8') === got.size) ?? null
+}
+
+/**
+ * The Skill's steps from this PC; when none of them is here (a Skill the company got after the last sync, a department not
+ * downloaded), as the company's shared folder has them on the server, read with the member's own session and right to read.
+ * Nothing is written to the PC and no sync runs. Which text may be used is the seal's to say, as for the PC's own: steps
+ * here that differ are never replaced. A file that cannot be read whole gives no steps, never a part of them.
+ */
+export async function skillStepsHereOrShared(deps: { validate: (p: string) => string; files: Pick<CompanyFilesApi, 'get'> }, companyId: string, companyRoot: string, skill: string): Promise<BrowserSkillStepsText | null> {
+  const here = await readBrowserSkillSteps(companyRoot, skill, deps.validate)
+  const place = placeOf(skill)
+  if (here?.kind !== 'none' || !place) return here
+  const files: BrowserSkillStepFile[] = []
+  for (const name of BROWSER_SKILL_STEP_FILES) {
+    try {
+      const got = await deps.files.get(companyId, 'content', { path: `${place.path}/${name}` }) as Partial<CompanyFileContent> | null
+      const text = wholeText(got)
+      if (text === null) return here
+      files.push({ name, text })
+    } catch (e) {
+      if ((e as { code?: unknown } | null)?.code !== 'NOT_FOUND') return here
     }
   }
   return browserSkillStepsText(files)
