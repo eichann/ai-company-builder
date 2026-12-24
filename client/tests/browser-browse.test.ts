@@ -807,6 +807,15 @@ test('no value is read without headings, a consultation, or for a heading the op
   assert.deepEqual(no.prompts, ['browse'])
 })
 
+test('stopped while the values are read: the card of what was read stays, with no value and none held', async () => {
+  const stop = new AbortController()
+  const { run, prompts, w } = world({ words: ROWS, carried: createCarriedValues(undefined, 1), answers: [done('読みました'), pointed], continue: n => { if (n === 2) stop.abort(); return { kind: 'ok', value: {} } } })
+  const r = await run({ items: HEADINGS, signal: stop.signal })
+  assert.equal(r.kind === 'card' && r.words, W.done)
+  assert.deepEqual(prompts, ['browse'])
+  assert.ok(w.calls.includes(`finish ${RUN}`))
+})
+
 test('a reference becomes the value only for the member, company and consultation that read it, in time; anything else starts nothing', async () => {
   let t = Date.parse('2026-12-24T01:12:00Z')
   const carried = createCarriedValues(() => t, 1)

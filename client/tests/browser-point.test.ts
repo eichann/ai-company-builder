@@ -18,14 +18,48 @@ const ANY: PointItem = { label: '値', kind: 'any' }
 const page = (text: string, row = false, truncated = false) => pointPage({ lines: text.split('\n').map(l => ({ row, places: l.split('\t') })), truncated })
 const read = (item: PointItem, line: string, words = line) => readPointedValue(item, page(line).lines[0].text, words)
 
-test('a number is taken only when it stands alone and can be held as written: never a part, a range, a negative in brackets\' style', () => {
-  for (const [line, words, value] of [['合計 １，２００円', '200', 1200], ['合計\t1,200,000円', '1,200,000', 1_200_000], ['合計：1,200円', '1,200円', 1200], ['税率 8.5%', '8.5', 8.5], ['差額 -300', '-300', -300]] as const) {
-    assert.deepEqual(read(AMOUNT, line, words), { kind: 'number', value }, line)
+/** Lines of unlike subjects, each pointed at whole: what is read as (number, code or null for unsure), by item kind `any`. */
+const expectAll = (rows: ReadonlyArray<readonly [string, number | string | null, string?]>) => {
+  for (const [drawn, value, label] of rows) {
+    const line = page(drawn).lines[0].text
+    const want = value === null ? UNSURE : typeof value === 'number' ? { kind: 'number', value } : { kind: 'code', value }
+    assert.deepEqual(read({ label: label ?? '値', kind: 'any' }, line), want, line)
+    if (typeof value !== 'string') assert.deepEqual(read({ label: label ?? '値', kind: 'number' }, line), want, `${line} (number)`)
   }
-  for (const [line, words] of [
-    ['約 120万円', '120'], ['1万2000円', '1万2000円'], ['1億 2,000万円', '1億 2,000万円'], ['R-1042', '1042'], ['2026/12/24', '12'], ['▲1,200', '1,200'], ['12月24日', '24'], ['3 件中 1 件', '3 件中 1 件'],
-    ['10:12', '12'], ['100〜200円', '100'], ['100〜200円', '200'], ['100 ~ 200', '200'], ['100 - 200', '100'], ['100 - 200', '200'], ['(1,200)', '1,200'], ['0012', '0012'], ['1234567890123456', '1234567890123456'],
-  ]) assert.deepEqual(read(AMOUNT, line, words), UNSURE, `${line} / ${words}`)
+}
+
+test('a number has its sign: a plain minus, with its currency and a space or not; ▲, brackets and a minus nobody can be sure of give nothing', () => {
+  expectAll([
+    ['-300', -300], ['差額 -300', -300], ['差額：-300円', -300], ['-¥1,200', -1200], ['-￥1,200', -1200], ['- 1,200', -1200], ['¥-1,200', -1200], ['−$1,200.50', -1200.5], ['差額 －￥１，２００', -1200], ['残高: - 1,200円', -1200], ['¥ 1,200', 1200], ['合計 ¥-1,200', -1200], ['-0', 0],
+    ['▲1,200', null], ['▲¥1,200', null], ['▲ 1,200', null], ['△ 1,200', null], ['▲\t1,200', null], ['(1,200)', null], ['(¥1,200)', null], ['（1,200円）', null], ['1,200-', null], ['--5', null], ['+5', null], ['±5', null], ['気温 マイナス 5', null], ['-¥-5', null], ['差額 - 300', null], ['100 -200', null],
+  ])
+})
+
+test('a number is taken only when all beside it is explained: a scale, a share, a range, a part or a word nobody listed gives nothing', () => {
+  expectAll([
+    ['合計 １，２００円', 1200], ['合計\t1,200,000円', 1_200_000], ['合計：1,200円', 1200], ['合計1,200円', 1200, '合計'], ['1,200円（税込）', 1200], ['残り：48個', 48], ['参加 12 名', 12], ['受付番号は 1042 です。', 1042], ['0.125', 0.125],
+    ['1,200千円', null], ['1,200 千円', null], ['1,200\t千円', null], ['1,200百万円', null], ['約 120万円', null], ['1万2000円', null], ['1億 2,000万円', null], ['8.5%', null], ['8.5 ％', null], ['8.5㌫', null], ['3割', null], ['12kg', '12kg'], ['5㎏', null], ['1,200円/月', null], ['1,200円以上', null], ['約1,200円', null], ['3件中1件', null],
+    ['100〜200円', null], ['100 ~ 200', null], ['100 - 200', null], ['100円 〜 200円', null], ['800→1,200円', null], ['3×4', null], ['1/2', null], ['1½', null], ['1200①', null], ['10²', null], ['1200¹', null],
+    ['1.200', null], ['1.200,00', null], ['1 200 000円', null], ["1'200", null], ['1、200', null], ['12,00', null], ['12月24日', null], ['10:12', null], ['1234567890.123456789', null],
+  ])
+  // Pointed at a part of it, the whole still counts.
+  for (const [line, words] of [['1,200千円', '1,200'], ['R-1042', '1042'], ['2026/12/24', '12'], ['100〜200円', '200'], ['▲ 1,200', '1,200'], ['8.5%', '8.5'], ['0012', '12'], ['1234567890123456', '1234567890123456']]) assert.deepEqual(read(AMOUNT, line, words), UNSURE, `${line} / ${words}`)
+  assert.deepEqual(read(AMOUNT, '合計 1,200円 / 3件', '1,200'), UNSURE)
+  assert.deepEqual(read(AMOUNT, '数量 3個 単価 1,200円', '1,200'), { kind: 'number', value: 1200 })
+})
+
+test('an identifier is the whole of what is written: words of another kind on it, or the rest of a longer one, give nothing, never a number or a part', () => {
+  expectAll([
+    ['営業-1042', null], ['営業-1042', null, '営業'], ['営業−1042', null], ['稟議1042', null], ['稟議0042', null], ['稟議R-1042', null], ['第1042号', null], ['1042号室', null], ['R-1042改', null], ['R-1042①', null], ['No.1042', null], ['05月', null], ['部材A-7', null], ['03 1234 5678', null], ['(03)1234-5678', null], ['(03) 1234-5678', null], ['03 - 1234 - 5678', null], ['R-1042:01', null],
+    ['申請番号1042', 1042, '申請番号'], ['申請番号はR-1042です', 'R-1042', '申請番号'], ['旧申請番号1042', null, '申請番号'], ['申請番号1042', null, '番号'], ['部屋 1042', 1042], ['#1042', 1042], ['申請しました（R-1042）', 'R-1042'], ['R-1042 - 教材の購入', 'R-1042'], ['【重要】KB-20-A7', 'KB-20-A7'],
+  ])
+  // Pointed at a part of a longer one written with spaces or brackets.
+  for (const [line, words] of [['03 1234 5678', '03'], ['1234 0012', '0012'], ['(03)1234-5678', '1234-5678'], ['(03) 1234-5678', '1234-5678']]) assert.deepEqual(read(ANY, line, words), UNSURE, `${line} / ${words}`)
+})
+
+test('a date is no part of an identifier', () => {
+  for (const line of ['R-2026-12-24', '2026-12-24-001', '営業2026-12-24', '2026/12/24/5']) for (const item of [DAY, ANY]) assert.notEqual(read(item, line).kind, 'date', line)
+  for (const line of ['申請日2026年12月24日まで', '日2026-12-24', '2026-12-24T10:12', '2026/12/24 10:12', '期限（2026/12/24）']) assert.deepEqual(read(DAY, line), { kind: 'date', value: '2026-12-24' }, line)
 })
 
 test('an identifier keeps every letter and digit, a leading zero and a long run of digits included; it is never a number', () => {

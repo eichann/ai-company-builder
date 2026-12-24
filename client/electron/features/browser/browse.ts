@@ -223,14 +223,14 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
           let read: Pointed[] = []
           if (deps.carried && input.conversationId && answer.do === 'done' && items.length > 0 && win.words
             && (await deps.api.runContinue(companyId, runId)).kind === 'ok') {
-            const words = await win.words()
+            const words = await win.words().catch(() => null)
             const page = words ? pointPage(words) : null
             const left = deadline - now() - VALUES_MARGIN_MS
             const step = page && page.lines.length > 0 && left > 0 && current() ? await operator.step({
               cli: resolved.cli, model: operator.model, signal: cut.signal, timeoutMs: Math.min(L.roundMs, left), parentEnv, prompt: 'point', material: pointMaterial(input.task, items, page),
             }) : null
-            if (!current()) { outcome = 'stopped'; reason = whyNot(); return refused(W.interrupted) }
-            if (page && step?.ok) read = readPointed(step.text, items, page) ?? []
+            // Stopped meanwhile: no value, but what the operator had read by then is still the member's card.
+            if (page && step?.ok && current()) read = readPointed(step.text, items, page) ?? []
           }
           // Kept for this member only, in memory: the card is the one place what the operator read is shown.
           if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }

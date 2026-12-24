@@ -167,8 +167,11 @@ export function readBrowserPageWords(answer: unknown): BrowserPageWords | null {
 
 // ── Reading a value where the AI pointed ────────────────────────────────────────────────────────────────────────────
 
-/** Compared in one form: full-width letters and digits as the narrow ones, every kind of dash as one, brackets as outside text shows them. */
-export const said = (s: string): string => outsideValue(s.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g, '-')).outside.replace(/\s+/g, ' ').trim()
+/**
+ * Compared in one form: full-width letters and digits as the narrow ones, every kind of dash as one, brackets as outside
+ * text shows them. A sign that only holds a digit (①, ², ½, ㏠) stays as it is: 1200① is never 12001.
+ */
+export const said = (s: string): string => outsideValue(s.replace(/[^\p{No}\p{Nl}\p{So}]+/gu, run => run.normalize('NFKC')).replace(/[\u2010-\u2015\u2212]/g, '-')).outside.replace(/\s+/g, ' ').trim()
 
 const CELLS = ' | '
 const LINK_MARKS = /[‹›]/g
@@ -194,25 +197,91 @@ export function spansOf(line: string, words: string): Span[] {
 /** One answer the line gives, and where it stands on it. */
 type Reading = Span & { value: PointValue }
 
-const DATE_RE = /(?<!\p{N})\d{4} ?(?:[-/.]|年) ?\d{1,2} ?(?:[-/.]|月) ?\d{1,2}(?!\p{N})/gu
-/**
- * A number standing alone: not a part of a date, a time, a code (R-1042), a part of 1万2000, a negative in brackets' style
- * (▲) or an end of a range (100〜200, 100 - 200).
- */
-const NUMBER_RE = /(?<![\p{N}A-Za-z.,/_▲△年月-]|\p{N}:|[兆億万千百] ?|[〜~] ?|\p{N} - ?)-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\p{N}A-Za-z/:_-]|[.,]\p{N}| ?[兆億万千百年月〜~]| - ?\p{N})/gu
-/** An identifier's whole run of letters, digits, `-` and `_`: never a part of an address, a mail address, a time or a longer one. */
-const CODE_RE = new RegExp(`(?<![\\p{Script=Latin}\\p{N}_./@%,+▲△-]|\\p{N}:)[A-Za-z0-9][A-Za-z0-9_-]{0,${L.code - 1}}(?![\\p{Script=Latin}\\p{N}_/:@%-]|[.,][\\p{Script=Latin}\\p{N}])`, 'gu')
+/** Whole: never the middle of something longer (R-2026-12-24, 2026-12-24-001). */
+const DATE_RE = /(?<![\p{Script=Latin}\p{N}_./:@%+-])\d{4} ?(?:[-/.]|年) ?\d{1,2} ?(?:[-/.]|月) ?\d{1,2}(?![\p{N}_/@%+-]|(?!T\d{2}:)\p{Script=Latin}|[.,:]\p{N})/gu
+const TIME_RE = /(?<![\p{N}:])\d{1,2}:\d{2}(?::\d{2})?(?![\p{N}:])/gu
 
+/** All that is written in one go with a digit in it: letters, digits and what joins them. A number or an identifier is the whole of one. */
+const RUN_RE = /[\p{Script=Latin}\p{N}](?:[\p{Script=Latin}\p{N}_.,/@+-]*[\p{Script=Latin}\p{N}])?/gu
+/** 1.200 is none: a thousand and more in some countries' writing, one and a bit in others'. */
+const NUMBER = /^(?![1-9]\d{0,2}\.\d{3}$)(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/
+const CODE = new RegExp(`^(?=.*\\d)[A-Za-z0-9][A-Za-z0-9_-]{0,${L.code - 1}}$`)
 /** Digits a number would lose something of: a leading zero (0012), or more of them than a number holds. */
 const digitsAsWritten = (digits: string) => /^0\d/.test(digits) || digits.replace('.', '').length > L.digits
 
-/** The number written there; null when it cannot be held as written, or stands as (1,200) (a negative in accounts). */
-function numberOf(line: string, m: RegExpMatchArray): number | null {
-  if (digitsAsWritten(m[0].replace(/[,-]/g, ''))) return null
-  const at = m.index as number
-  if (line[at - 1] === '(' && line[at + m[0].length] === ')') return null
-  const value = Number(m[0].replace(/,/g, ''))
+// What may stand right beside a value without changing it. Anything else there (a unit of scale, %, ▲, a range, another
+// word) is not explained, and the value is not taken: these lists only let through, so what nobody thought of stops.
+/** Brackets, bullets and a heading's end before it. ( is not here: (1,200) is a negative in accounts. */
+const OPENS = /[‹「『〔・●•■◆★#:=]$/
+const CLOSES = /^[)›」』〕。、;,](?!\d)|^[.:](?= |$)|^\((?!\d)/
+/** Counted one by one, so the number is as it is. */
+const UNIT = /^(?:円|個|件|名|人|点|枚|台|本|冊|部|回|箱)/
+const PARTICLE = /^(?:です|でした|でございます|を|は|が|の|に|と|で)/
+
+/** How far beside a value is looked at (a heading is far shorter), so a very long line costs no more. */
+const BESIDE = 300
+
+/** What stands before `at` on the line's own place, and a neighbour place that is only signs (▲ | 1,200). */
+function placeBefore(line: string, at: number): { text: string; signs: boolean } {
+  const places = line.slice(Math.max(0, at - BESIDE), at).split(/ \| ?/)
+  const text = places.pop() as string
+  const next = places.pop()
+  return { text, signs: text.trim() === '' && next !== undefined && !/[\p{L}\p{N}¥$€£:]/u.test(next) }
+}
+
+/** Nothing unexplained before a value: `text` is what is left of its place (for a number, without its sign and currency). */
+function explainedBefore(text: string, label: string, code: boolean): boolean {
+  const spaced = text === '' || text.endsWith(' ')
+  const t = text.trimEnd()
+  if (t === '') return true
+  if (OPENS.test(t) || (code && t.endsWith('('))) return !/\d ?.$/.test(t)
+  // The end of a sentence or of a bracket; one with digits in it may be the value's own beginning: (03) 1234.
+  if (/[)›」』〕。、;,]$/.test(t)) return !/\d[^(]{0,20}.$/.test(t)
+  if (/\p{L}$/u.test(t)) {
+    if (spaced) return !/マイナス$/.test(t)
+    const heading = [t, t.replace(/[はが]$/, '')].find(h => label !== '' && h.endsWith(label))
+    return heading !== undefined && !/[\p{L}\p{N}]$/u.test(heading.slice(0, -label.length))
+  }
+  // A sign apart from an identifier says nothing of it; digits there may be its own beginning (03 1234, 03 - 1234).
+  return code && spaced && !/\p{N}[^\p{L}\p{N}]*$/u.test(t)
+}
+
+/** Nothing unexplained after a value; `rest`: the line from its end on. */
+function explainedAfter(rest: string, code: boolean): boolean {
+  const [text, next] = rest.slice(0, BESIDE).split(/ ?\| /)
+  if (text.trim() === '') return code || next === undefined || !/^(?:[十百千万億兆割]+\p{L}{0,2}|[^\p{L}\p{N}¥$€£]+)$/u.test(next.trim())
+  const unit = code ? null : UNIT.exec(text.trimStart())
+  const after = unit ? text.trimStart().slice(unit[0].length) : text
+  if (after === '' || CLOSES.test(after) || PARTICLE.test(after)) return true
+  if (!after.startsWith(' ')) return false
+  const apart = after.trimStart()
+  if (code) return !/^[^\p{L}\p{N}]*\p{N}/u.test(apart)
+  return apart === '' || CLOSES.test(apart) || /^[‹「『〔]/.test(apart) || PARTICLE.test(apart) || (unit !== null && /^\p{L}/u.test(apart))
+}
+
+/** The number written there with its sign; null when anything beside it is not explained or it cannot be held as written. */
+function numberAt(line: string, at: Span, label: string): number | null {
+  const run = line.slice(at.from, at.to)
+  if (!NUMBER.test(run) || digitsAsWritten(run.replace(/,/g, ''))) return null
+  const { text, signs } = placeBefore(line, at.from)
+  // -1,200 -¥1,200 ¥-1,200; a dash apart from its number is a minus only where nothing is before it.
+  const m = /(?:(-)( ?))?(?:([¥$€£]) ?(-)?)?$/.exec(text) as RegExpExecArray
+  const before = text.slice(0, m.index)
+  const minus = m[1] ?? m[4]
+  if (signs || (m[1] && m[4]) || !explainedBefore(before, label, false)) return null
+  if (m[1] && /[\p{L}\p{N}]$/u.test(before)) return null
+  if (m[2] === ' ' && !/^$|[:=] ?$/.test(before)) return null
+  if (!explainedAfter(line.slice(at.to), false)) return null
+  const value = Number(run.replace(/,/g, '')) * (minus ? -1 : 1) || 0
   return String(value).includes('e') ? null : value
+}
+
+function codeAt(line: string, at: Span, label: string): string | null {
+  const run = line.slice(at.from, at.to)
+  // Digits alone are an identifier only where a number would lose something of them.
+  if (!CODE.test(run) || (/^\d+$/.test(run) && !digitsAsWritten(run))) return null
+  const { text, signs } = placeBefore(line, at.from)
+  return !signs && explainedBefore(text, label, true) && explainedAfter(line.slice(at.to), true) ? run : null
 }
 
 /**
@@ -245,36 +314,35 @@ function choiceOf(item: Extract<PointItem, { kind: 'choice' }>, line: string): s
 
 const spanOf = (m: RegExpMatchArray): Span => ({ from: m.index as number, to: (m.index as number) + m[0].length })
 
-function codesOf(line: string): Reading[] {
-  const dates = [...line.matchAll(DATE_RE)].map(spanOf)
-  // Digits alone are an identifier only where a number could stand (「05月」 and 「1万2000」 give none) and would lose something.
-  const alone = new Set([...line.matchAll(NUMBER_RE)].filter(m => digitsAsWritten(m[0])).map(m => m.index))
-  return [...line.matchAll(CODE_RE)].flatMap(m => {
-    const s = spanOf(m)
-    if (!/\d/.test(m[0]) || dates.some(d => d.from < s.to && s.from < d.to)) return []
-    return /^\d+$/.test(m[0]) && !alone.has(m.index) ? [] : [{ ...s, value: { kind: 'code' as const, value: m[0] } }]
+const datesOf = (line: string, label: string): Reading[] => [...line.matchAll(DATE_RE)].flatMap(m => {
+  const value = dateFieldValue('date', m[0])
+  const { text } = placeBefore(line, m.index)
+  // 営業2026-12-24 may be an identifier; 2026年 is a date whatever is before it.
+  const whole = m[0].includes('年') || !/\p{L}$/u.test(text) || explainedBefore(text, label, true)
+  return value && whole ? [{ ...spanOf(m), value: { kind: 'date' as const, value } }] : []
+})
+
+/** Every run with a digit in it that is no date or time, each read or `unsure`: one not explained beside the value makes the whole unsure. */
+function runsOf(item: PointItem, line: string): Reading[] {
+  const label = said(item.label)
+  const whens = [DATE_RE, TIME_RE].flatMap(re => [...line.matchAll(re)].map(spanOf))
+  return [...line.matchAll(RUN_RE)].filter(m => /\p{N}/u.test(m[0])).map(spanOf).filter(s => !whens.some(w => w.from < s.to && s.from < w.to)).map(s => {
+    const number = numberAt(line, s, label)
+    const code = item.kind === 'any' ? codeAt(line, s, label) : null
+    return { ...s, value: number !== null ? { kind: 'number', value: number } : code !== null ? { kind: 'code', value: code } : { kind: 'unsure' } }
   })
 }
 
-/** Everything on the line that could answer the item. */
+/** Everything on the line that could answer the item, and what stands there unread. */
 function readings(item: PointItem, line: string): Reading[] {
   switch (item.kind) {
-    case 'number':
-      return [...line.matchAll(NUMBER_RE)].flatMap(m => {
-        const value = numberOf(line, m)
-        return value === null ? [] : [{ ...spanOf(m), value: { kind: 'number' as const, value } }]
-      })
-    case 'date':
-      return [...line.matchAll(DATE_RE)].flatMap(m => {
-        const value = dateFieldValue('date', m[0])
-        return value ? [{ ...spanOf(m), value: { kind: 'date' as const, value } }] : []
-      })
+    case 'number': return runsOf(item, line)
+    case 'date': return datesOf(line, said(item.label))
     case 'choice': {
       const value = choiceOf(item, line)
       return value === null ? [] : [{ from: 0, to: line.length, value: { kind: 'choice', value } }]
     }
-    case 'any':
-      return [...readings({ label: item.label, kind: 'number' }, line), ...readings({ label: item.label, kind: 'date' }, line), ...codesOf(line)]
+    case 'any': return [...runsOf(item, line), ...datesOf(line, said(item.label))]
   }
 }
 
