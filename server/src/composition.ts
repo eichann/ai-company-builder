@@ -1095,7 +1095,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // business plugin's step by the plugins lane (bound below in wirePluginsLane).
   const runSubjects = createRecordRunSubjects({
     aiTurnOf: (member, recordId, step) => records.aiTurnOf(member, recordId, step),
-    stepDone: ({ companyId, userId }) => push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
+    stepEnded: ({ companyId, userId }) => push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
     // An unfinished minutes reading goes back to 「届いた」 at once, as the run's doing (the app's step name).
     // A message's judgement that failed because its original is gone goes to its person (inbox.md "When the original is
     // gone"; the lane is built below and called only after construction).
@@ -1254,6 +1254,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
       sheetStatus: (companyId, pluginId, recordId) => sheetCopies.statusOf(companyId, pluginId, recordId),
+      sheetsLeftOut: (companyId, pluginId, recordId) => sheetCopies.leftOutOf(companyId, pluginId, recordId),
       shownEntries: (m, recordId) => {
         const h = recordEngine.shownHistory(m, recordId)
         return h.ok ? new Map(h.value.entries.map(e => [e.version, {
@@ -1311,6 +1312,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // one approve and the one mail send, the mail only after the person's own requests were taken.
   const preparedPress = createPreparedPress({
     companyData: shared.companyData, runs: aiRuns, approvals, mail: outboundMail, newClaim: () => shared.ids.newToken().slice(0, 32),
+    // The 案 offered beside a set are added by the type's own action, as the presser (every rule of adding one by hand).
+    records: { whoMay: (m, id, actions) => recordEngine.whoMay(m, id, actions), act: (m, actor, id, action, b) => recordEngine.act(m, actor, id, action, b) },
     // The step's `sends:` as the plugin is installed now (its version and fingerprint are part of the set's hash).
     plugin: async (companyId, pluginId) => {
       const a = await plugins.active(companyId, pluginId).catch(() => null)

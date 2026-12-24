@@ -276,12 +276,17 @@ export function fileOwnership(meta: unknown, domain: string, sharedDrives: reado
  * - anything else, or a list Drive did not give → `unknown`.
  * The worst finding wins (link, outside, unknown, new-group). `groups` are the groups listed, for the admin's screen.
  * Unsure is never `company`: the server must not allow when unsure.
+ * `people` are the persons listed, and `companyWide` says the whole company is let in (its `domain`): both for a sheet that
+ * also takes records only some of the company read.
  */
 export type FileAudienceVerdict = 'company' | 'outside' | 'link' | 'new-group' | 'unknown'
-export function fileAudience(permissions: unknown, domain: string, approvedGroups: readonly string[] = []): { verdict: FileAudienceVerdict; groups: string[] } {
+export interface FileAudience { verdict: FileAudienceVerdict; groups: string[]; people: string[]; companyWide: boolean }
+export function fileAudience(permissions: unknown, domain: string, approvedGroups: readonly string[] = []): FileAudience {
   const want = domain.trim().toLowerCase()
   const groups: string[] = []
-  if (!want || !Array.isArray(permissions) || permissions.length === 0) return { verdict: 'unknown', groups }
+  const people: string[] = []
+  let companyWide = false
+  if (!want || !Array.isArray(permissions) || permissions.length === 0) return { verdict: 'unknown', groups, people, companyWide }
   const ofDomain = (email: unknown): email is string => {
     if (typeof email !== 'string') return false
     const at = email.lastIndexOf('@')
@@ -296,8 +301,11 @@ export function fileAudience(permissions: unknown, domain: string, approvedGroup
     const { type, domain: pd, emailAddress, deleted } = p as { type?: unknown; domain?: unknown; emailAddress?: unknown; deleted?: unknown }
     if (deleted === true) continue
     if (type === 'anyone') worse('link')
-    else if (type === 'domain') { if (typeof pd !== 'string' || pd.toLowerCase() !== want) worse('outside') }
-    else if (type === 'user') { if (!ofDomain(emailAddress)) worse(typeof emailAddress === 'string' ? 'outside' : 'unknown') }
+    else if (type === 'domain') { if (typeof pd !== 'string' || pd.toLowerCase() !== want) worse('outside'); else companyWide = true }
+    else if (type === 'user') {
+      if (typeof emailAddress === 'string' && !people.includes(emailAddress.toLowerCase())) people.push(emailAddress.toLowerCase())
+      if (!ofDomain(emailAddress)) worse(typeof emailAddress === 'string' ? 'outside' : 'unknown')
+    }
     else if (type === 'group') {
       if (typeof emailAddress !== 'string') { worse('unknown'); continue }
       const g = emailAddress.toLowerCase()
@@ -306,7 +314,7 @@ export function fileAudience(permissions: unknown, domain: string, approvedGroup
       else if (!approved.has(g)) worse('new-group')
     } else worse('unknown')
   }
-  return { verdict, groups }
+  return { verdict, groups, people, companyWide }
 }
 
 /** The same rule under its first name (sheets): one copy, two names. */

@@ -104,6 +104,11 @@ export interface OutboundMailView {
   providerMessageId: string | null
   /** The member wrote it on the screen, or their AI (the latest version's author). */
   lastChangedBy: 'human' | 'ai'
+  /**
+   * Who wrote its words as they are now — subject, body, recipients: the author of the latest version that changed them (a
+   * version that only attached files or kept a basis changes none). Absent from an older server.
+   */
+  wordsBy?: 'human' | 'ai'
   updatedAt: string
   /**
    * 「返事を待つ」 at この内容で送る — only for a new mail (absent for a reply, a Slack reply, or from an

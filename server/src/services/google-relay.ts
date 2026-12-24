@@ -76,11 +76,12 @@ const sharedDriveMessage = (service: GoogleRelayService) => `この${SERVICE_WOR
 /**
  * A call the core makes for itself with one member's own Google permission (a sheet copy, services/sheet-copies.ts,
  * through adapters/google-sheet-cells.ts): no script and no broker token, so it skips the HTTP checks of `relay`, but
- * passes the same admin stops, AI emergency stop (only when `ai`), company switch and daily cap, and only the few calls
+ * passes the same admin stops, AI emergency stop (only when `ai`), company switch and daily cap (upkeep: its own), and only the few calls
  * `coreCallKind` lists leave. Every call is recorded by the Google client (the AI action log), never its cells.
  */
 export interface RelayCoreRequest {
-  who: { companyId: string; userId: string; ai: boolean }
+  /** `upkeep`: looking after a tab (ports/spreadsheet-cells.ts `SheetCaller`): only what `keepsUp` allows, on the tab's own share. */
+  who: { companyId: string; userId: string; ai: boolean; upkeep?: string }
   api: 'sheets' | 'drive'
   method: 'GET' | 'POST'
   path: string
@@ -157,6 +158,19 @@ export function coreCallKind(r: Pick<RelayCoreRequest, 'api' | 'method' | 'path'
   return null
 }
 
+/**
+ * Upkeep calls a day for one tab, apart from the member's own cap. A look every 15 minutes is about 100 (a page of the
+ * file's openers each); emptying 200 rows is three. The rest is room; past it the tab's upkeep stops for the day.
+ */
+export const SHEET_UPKEEP_PER_TAB_PER_DAY = 300
+
+/** An upkeep call only reads, or empties rows: every row it writes keeps its first cell (the record's id) and blanks the others. */
+function keepsUp(r: Pick<RelayCoreRequest, 'body'>, kind: 'read' | 'write'): boolean {
+  if (kind === 'read') return true
+  const { requests } = r.body as { requests: Array<{ updateCells?: { rows: Array<{ values: Array<{ userEnteredValue: { stringValue?: unknown } }> }> } }> }
+  return requests.every(q => q.updateCells?.rows.every(row => row.values.slice(1).every(c => c.userEnteredValue.stringValue === '')) === true)
+}
+
 export interface GoogleRelayDeps {
   companyData: CompanyDataSource
   google: GoogleClient
@@ -173,6 +187,8 @@ export interface GoogleRelayDeps {
     /** Give back one call counted for the day that never left (refused by the stop right before it was sent). */
     release(companyId: string, userId: string, day: string): void
   }
+  /** The upkeep calls counted for a day per member and tab (`SHEET_UPKEEP_PER_TAB_PER_DAY`), never in `usage`. */
+  upkeep: { count(companyId: string, userId: string, tabKey: string, day: string): number; add(companyId: string, userId: string, tabKey: string, day: string): void; release(companyId: string, userId: string, tabKey: string, day: string): void }
   /** The member's refused calls counted for a day (only for how many are recorded). */
   refusals: { count(companyId: string, userId: string, day: string): number; add(companyId: string, userId: string, day: string): void }
   /**
@@ -608,8 +624,13 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
     const first = coreStopped(req.who, write)
     if ('reason' in first) return { ok: false, kind: 'not-sent', reason: first.reason }
     const day = deps.dayOf(clock.nowMs())
-    if (deps.usage.count(req.who.companyId, req.who.userId, day) >= capOf(first.settings)) return { ok: false, kind: 'not-sent', reason: 'over-cap' }
-    deps.usage.add(req.who.companyId, req.who.userId, day)
+    const { companyId, userId } = req.who
+    const { upkeep } = req.who
+    if (upkeep !== undefined && !keepsUp(req, kind)) return { ok: false, kind: 'not-sent', reason: 'not-relayed' }
+    const [used, cap] = upkeep === undefined ? [deps.usage.count(companyId, userId, day), capOf(first.settings)] : [deps.upkeep.count(companyId, userId, upkeep, day), SHEET_UPKEEP_PER_TAB_PER_DAY]
+    if (used >= cap) return { ok: false, kind: 'not-sent', reason: 'over-cap' }
+    if (upkeep === undefined) deps.usage.add(companyId, userId, day)
+    else deps.upkeep.add(companyId, userId, upkeep, day)
     let stoppedAtSend: string | null = null
     const result = await google.request(req.who.companyId, req.who.userId, {
       api: req.api, method: req.method, path: req.path,
@@ -631,7 +652,8 @@ export function createGoogleRelay(deps: GoogleRelayDeps) {
       // Given back only for a stop seen right before it left (like the script relay): a read the client tried again
       // may have gone out once before.
       if (stoppedAtSend !== null) {
-        deps.usage.release(req.who.companyId, req.who.userId, day)
+        if (upkeep === undefined) deps.usage.release(companyId, userId, day)
+        else deps.upkeep.release(companyId, userId, upkeep, day)
         return { ok: false, kind: 'not-sent', reason: stoppedAtSend }
       }
       return { ok: false, kind: 'not-sent', reason: String(result.reason) }

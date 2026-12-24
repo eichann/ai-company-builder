@@ -289,3 +289,10 @@ test('a reply that settles a time: the AI is shown the time it carries and told 
   const update = MAIL_ACTION_TOOLS.find(t => t.name === 'mail_draft_update')!
   assert.match(update.description, /schedule/)
 })
+
+test('the AI is told who wrote the words as they are: a person\'s words stay theirs when the AI only attached a file', () => {
+  const read = readMailDraft({ ...draft({ lastChangedBy: 'ai' }), wordsBy: 'human' })!
+  assert.equal(aiMailSummary(read).lastChangedBy, 'human')
+  // An older server says no more than the latest version's author.
+  assert.equal(aiMailSummary(readMailDraft(draft({ lastChangedBy: 'ai' }))!).lastChangedBy, 'ai')
+})
