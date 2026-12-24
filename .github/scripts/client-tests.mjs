@@ -45,6 +45,8 @@ const MACOS = {
   'tests/pdf-pages-electron.test.ts': 'launches the real Electron app, which needs a display',
   // A held page write when the window's DevTools connection goes (agent-browser.md "Writes within frames, in the app"): same reason.
   'tests/browser-write-detach-electron.test.ts': 'launches the real Electron app, which needs a display',
+  // What the app stops while the AI operates a page is told to it: same reason.
+  'tests/browser-app-stopped-electron.test.ts': 'launches the real Electron app, which needs a display',
   // The page opened afresh when the AI takes the window and when it gives it back: same reason.
   'tests/browser-fresh-page-electron.test.ts': 'launches the real Electron app, which needs a display',
   // Scrolling, words and what cannot be used, as the operator AI has them: same reason.

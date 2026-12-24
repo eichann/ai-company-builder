@@ -284,6 +284,32 @@ export interface BrowserActDialog {
 export const BROWSER_TYPED_RESULTS = ['value-same', 'value-cut', 'value-empty', 'value-changed', 'value-unknown', 'date-not-understood', 'line-breaks-dropped'] as const
 export type BrowserTypedResult = typeof BROWSER_TYPED_RESULTS[number]
 
+/**
+ * What the app itself stopped while the operator had the window, told with the next result (else a press looks done and the
+ * operator does it again): the app's fixed words only, never an address, a host or a word of the page.
+ */
+export type BrowserStoppedWord = 'new-window-not-opened' | 'download-not-saved' | 'move-to-other-site-stopped' | 'data-from-other-site-stopped' | 'file-dialog-not-opened' | 'page-send-stopped'
+
+/**
+ * The word for one refusal of the window (`reason` as its log names it; `resourceType` of a refused request), or null when
+ * there is nothing the operator could do otherwise: a picture, a style, a counter's program.
+ */
+export function browserStoppedWord(reason: string, resourceType?: string): BrowserStoppedWord | null {
+  if (reason.startsWith('ai-write:')) return 'page-send-stopped'
+  switch (reason) {
+    case 'popup': return 'new-window-not-opened'
+    case 'download': return 'download-not-saved'
+    case 'navigation':
+    case 'redirect': return 'move-to-other-site-stopped'
+    case 'file-chooser': return 'file-dialog-not-opened'
+    case 'host':
+    case 'asset-use':
+    case 'port':
+    case 'scheme': return resourceType === 'xhr' ? 'data-from-other-site-stopped' : null
+    default: return null
+  }
+}
+
 /** At most this many dialogs are told per action; each text at most this long. */
 export const BROWSER_ACT_LIMITS = Object.freeze({ dialogs: 5, dialogText: 200 })
 
@@ -301,6 +327,8 @@ export interface BrowserActResult {
   pageWrite?: boolean
   /** The page's JavaScript dialogs since the previous action (each dismissed — a confirm and a prompt cancelled, an alert closed — unless `answered`). */
   dialogs?: BrowserActDialog[]
+  /** What the app stopped since the previous action, each word once. */
+  appStopped?: BrowserStoppedWord[]
   /** Typing: what the field holds against what was typed (the field's value when not the same: page text, the operator's only). */
   typed?: { result: BrowserTypedResult; value?: string }
   /** A scroll: how far it went once the page settled (more may have loaded), and which place of the words it went to. */
@@ -869,6 +897,8 @@ export interface BrowserBrowseHistoryEntry {
   pressed?: { role: BrowserElementRole; name: OutsideValue; row?: 'row-same' | 'row-changed' } | 'click-unknown'
   pageWrite?: 'page-wrote' | 'no-page-write'
   dialogs?: Array<{ said: BrowserDialogWord; text: OutsideValue }>
+  /** What the app stopped meanwhile (`BrowserStoppedWord`): its own words, no page text. */
+  appStopped?: BrowserStoppedWord[]
   typed?: BrowserTypedResult
   value?: OutsideValue
   scrolled?: BrowserScrolled['result']
@@ -899,6 +929,7 @@ export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActRes
   }
   if (r.pageWrite !== undefined) entry.pageWrite = r.pageWrite ? 'page-wrote' : 'no-page-write'
   if (r.dialogs && r.dialogs.length > 0) entry.dialogs = r.dialogs.slice(0, BROWSER_ACT_LIMITS.dialogs).map(d => ({ said: dialogWord(d), text: o(d.text) }))
+  if (r.appStopped && r.appStopped.length > 0) entry.appStopped = [...r.appStopped]
   if (r.state) entry.state = stateWord(r.state)
   if (r.typed) {
     entry.typed = r.typed.result
