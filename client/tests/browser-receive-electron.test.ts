@@ -18,7 +18,7 @@ const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
 const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
 
-interface Case { told: Array<string | null>; taken: boolean; got: Array<[name: string, text: string]>; left: string[]; downloads: string[] }
+interface Case { told: Array<string | null>; taken: number; got: Array<[name: string, text: string]>; left: string[]; downloads: string[] }
 let result: Record<string, Case>
 
 function freePort(): Promise<number> {
@@ -78,19 +78,33 @@ test('a file of a kind it cannot read, too large, or one of two is told so and n
 })
 
 test('every other download is refused as before: by way of another site, by the page itself, without a receiver, in a write run, in the person\'s own use, once the press is over', { skip }, () => {
-  for (const name of ['away', 'byItself', 'noReceiver', 'write', 'person', 'between', 'nextAction', 'gateGone']) {
-    assert.equal(result[name]!.taken, false, name)
+  for (const name of ['away', 'byItself', 'noReceiver', 'write', 'person', 'nextAction', 'gateGone']) {
+    assert.equal(result[name]!.taken, 0, name)
     assert.ok(result[name]!.told.every(t => t === null), name)
   }
 })
 
+test('a file that comes while the AI thinks after its press is handed over by its wait', { skip }, () => {
+  assert.deepEqual(seen('thinking'), { told: [null, 'file-received'], got: [['made.csv', CSV]] })
+  const { told, got } = seen('waitsAtLast')
+  assert.deepEqual([told.filter(t => t !== null), got], [['file-received'], [['made.csv', CSV]]])
+})
+
+test('one of two that came while the AI thought, one that came too late, and one it did not wait for are told and not handed over', { skip }, () => {
+  assert.deepEqual(seen('twoMeanwhile'), { told: [null, 'several-files'], got: [] })
+  assert.deepEqual(seen('tooLate'), { told: [null, 'came-but-not-received-in-time'], got: [] })
+  assert.equal(result.tooLate!.taken, 0)
+  assert.deepEqual(seen('notWaitedFor'), { told: [null, 'came-but-not-received-in-time'], got: [] })
+})
+
 test('a press brings one file at most: after it, waiting takes no other', { skip }, () => {
+  assert.equal(result.waitAfterFile!.taken, 1)
   assert.deepEqual(result.waitAfterFile!.got, [['made.csv', CSV]])
 })
 
 test('a file still on its way when the window closes, the gate goes or the window is opened anew is handed to nobody', { skip }, () => {
   for (const name of ['closedMeanwhile', 'gateMeanwhile', 'openedMeanwhile']) {
-    assert.equal(result[name]!.taken, true, name)
+    assert.equal(result[name]!.taken, 1, name)
     assert.deepEqual([result[name]!.got, result[name]!.told], [[], [null]], name)
   }
 })

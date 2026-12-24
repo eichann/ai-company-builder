@@ -20,6 +20,6 @@
       "@/*": ["src/*"]
     }
   },
-  "include": ["src", "electron", "shared", "connectors", "connector-maps", "browser-lines", "tests/browser-result-later.test.ts"],
+  "include": ["src", "electron", "shared", "connectors", "connector-maps", "browser-lines", "tests/browser-result-later.test.ts", "tests/browser-receive-file.test.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

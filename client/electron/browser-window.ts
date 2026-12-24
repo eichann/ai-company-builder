@@ -1440,17 +1440,17 @@ export function createBrowserWindowShell(options: {
         // click reached, typing what the field holds afterwards, and every action the page's dialogs (each dismissed, but a
         // write run's press may have its confirm answered OK, once: `answerDialog`).
         async act(action, signal) {
+          /** The last press's file that came and was not waited for. */
+          let missed: BrowserActResult['download'] | null = null
           const result = (r: BrowserActResult): BrowserActResult => {
             pressMayOk = false
-            // Between two actions nobody can say whose press a file is of: none is taken.
-            state.files?.close()
             const dialogs = dialogsSeen.splice(0)
-            return dialogs.length > 0 ? { ...r, dialogs } : r
+            return { ...(missed ? { download: missed } : {}), ...r, ...(dialogs.length > 0 ? { dialogs } : {}) }
           }
           const failed = () => result({ outcome: 'failed' })
           const refused = (why: BrowserAimRefusal) => result({ outcome: 'refused', why })
           if (!browseReady() || signal.aborted) return failed()
-          if (action.do !== 'wait') { actedOnPage = true; okUnsent = null; fileDue = false }
+          if (action.do !== 'wait') { actedOnPage = true; okUnsent = null; fileDue = false; missed = state.files?.close() ?? null }
           /** A real press of the window's own input (trusted, as a person's), only while the gate holds the window. */
           const pressAt = (x: number, y: number) => {
             pressMayOk = true
@@ -1476,7 +1476,8 @@ export function createBrowserWindowShell(options: {
             const download = await files?.settled(signal, () => state.files === files && browseReady())
             if (!download) return {}
             fileDue = false
-            if (download !== 'file-received') refuse(state, state.site?.host ?? '', 'download')
+            // One too late was refused, and counted, as it came.
+            if (download !== 'file-received' && download !== 'came-but-not-received-in-time') refuse(state, state.site?.host ?? '', 'download')
             return { download }
           }
           let pressed: BrowserActResult['pressed']

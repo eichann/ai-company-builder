@@ -55,6 +55,8 @@ export function createFileReceiver(deps: {
   const now = deps.now ?? Date.now
   /** One file may come until then; 0: none may. */
   let openUntil = 0
+  /** The press's file came after that: it was refused, and no other is the press's. */
+  let late = false
   let arrival: Arrival | null = null
   let received = 0
 
@@ -92,9 +94,12 @@ export function createFileReceiver(deps: {
   return {
     open() { openUntil = received < RECEIVE_LIMITS.perRun ? now() + RECEIVE_LIMITS.openMs : 0 },
     close() {
+      const missed = late || arrival !== null
       openUntil = 0
+      late = false
       arrival?.end('broken-off')
       arrival = null
+      return missed ? 'came-but-not-received-in-time' : null
     },
     // Every address it came by, the page included, is on the operated site; a page's own `blob:` counts as the page that made it.
     take(item, page, allowed) {
@@ -102,13 +107,14 @@ export function createFileReceiver(deps: {
       if (chain.length === 0 || ![page, ...chain].every(u => allowed(u.replace(/^blob:/, '')))) return false
       // A second one for the same press: nobody can say which was meant, so neither is taken.
       if (arrival) { arrival.several = true; arrival.end('several-files'); return false }
-      if (now() >= openUntil) return false
+      if (openUntil === 0 || late) return false
+      if (now() >= openUntil) { late = true; return false }
       openUntil = 0
       try { arrival = arrive(item) } catch { return false }
       return true
     },
     async settled(signal, still) {
-      if (!arrival) return null
+      if (!arrival) return late ? this.close() : null
       const one = arrival
       const { name, end, ended } = one
       const stop = () => end('broken-off')
@@ -117,7 +123,7 @@ export function createFileReceiver(deps: {
       const came = await ended
       const e: Ended = one.several ? { why: 'several-files' } : signal.aborted || !still() ? { why: 'broken-off' } : came
       signal.removeEventListener('abort', stop)
-      if (arrival === one) arrival = null
+      if (arrival === one) { arrival = null; openUntil = 0 }
       const kind = 'bytes' in e ? fileKind(e.bytes) : null
       const readable = deps.accepts.find(k => k === kind)
       const word: BrowserDownloadWord = 'why' in e ? e.why : readable ? 'file-received' : kind === 'excel' ? 'excel-not-readable' : kind === 'pdf' ? 'pdf-not-readable' : 'kind-not-readable'

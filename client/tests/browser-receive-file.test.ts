@@ -88,6 +88,37 @@ test('a press that is not followed up is over by itself after a time', () => {
   assert.equal(w.receiver.take(new Item(), PAGE, allowed), false)
 })
 
+test('a file that comes after the time is refused, and the AI is told so once: by its wait, or by its next action', async () => {
+  for (const ask of ['settled', 'close'] as const) {
+    let t = 0
+    const w = world({ now: () => t })
+    w.receiver.open()
+    t = RECEIVE_LIMITS.openMs
+    assert.equal(w.receiver.take(new Item(), PAGE, allowed), false)
+    // The AI's wait opens again: what comes then is a second one of the same press.
+    w.receiver.open()
+    assert.equal(w.receiver.take(new Item(), PAGE, allowed), false)
+    const told = () => (ask === 'close' ? w.receiver.close() : w.receiver.settled(w.signal, () => true))
+    assert.equal(await told(), 'came-but-not-received-in-time')
+    assert.equal(await told(), null)
+    assert.equal(w.receiver.take(new Item(), PAGE, allowed), false)
+    w.receiver.open()
+    assert.equal(w.receiver.take(new Item(), PAGE, allowed), true)
+    assert.equal(w.receiver.close(), 'came-but-not-received-in-time')
+  }
+})
+
+test('once its file is handed over the press is over, also when the AI had waited on', async () => {
+  const w = world()
+  w.receiver.open()
+  const item = new Item()
+  w.receiver.take(item, PAGE, allowed)
+  item.done(SJIS)
+  w.receiver.open()
+  assert.equal(await w.receiver.settled(w.signal, () => true), 'file-received')
+  assert.equal(w.receiver.take(new Item(), PAGE, allowed), false)
+})
+
 test('a file already whole goes to nobody once the window is no longer the run\'s', async () => {
   const w = world()
   w.receiver.open()
