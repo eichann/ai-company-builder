@@ -8,7 +8,7 @@
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { builtinModules } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { PIECE_FILES } from './demo/pieces'
@@ -20,8 +20,11 @@ export const PROGRAM = 'acb-kit-demo.mjs'
 
 export async function pack(given: string): Promise<string> {
   const out = resolve(given)
-  // Only a folder this command made is written over.
-  if (existsSync(out) && readdirSync(out).some(f => f !== PROGRAM && f !== PIECES_DIR)) throw new Error(`${out} には、ほかのファイルがあります。新しいフォルダを選んでください`)
+  // Only a folder holding nothing but what this command writes is written over: it is emptied, folders in it included.
+  const own = new Set([PROGRAM, ...Object.values(PIECE_FILES).map(f => join(PIECES_DIR, f))])
+  if (existsSync(out) && readdirSync(out, { recursive: true, withFileTypes: true }).some(f => !own.has(relative(out, join(f.parentPath, f.name))) && !(f.isDirectory() && f.parentPath === out && f.name === PIECES_DIR))) {
+    throw new Error(`${out} には、ほかのファイルがあります。新しいフォルダを選んでください`)
+  }
   const pieces = piecesFolder()
   const making = `${out}.${process.pid}`
   try {

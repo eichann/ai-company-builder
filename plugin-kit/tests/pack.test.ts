@@ -68,10 +68,17 @@ test('確かめられない物（ui-src の画面）は、黙って通さずに�
   assert.match(answer.problems.join(), /ui-src/)
 })
 
-test('ほかのファイルがあるフォルダには書かない', async () => {
-  const mine = join(root, 'mine')
-  mkdirSync(mine)
-  writeFileSync(join(mine, 'memo.txt'), 'x')
-  await assert.rejects(pack(mine), /ほかのファイル/)
-  assert.deepEqual(readdirSync(mine), ['memo.txt'])
+test('自分が書いた物だけのフォルダは書き直し、ほかの物があるフォルダは（demo の中にあっても）消さない', async () => {
+  const made = join(root, 'made')
+  await pack(made)
+  await pack(made)
+  assert.deepEqual(readdirSync(made).sort(), [PROGRAM, 'demo'].sort())
+  // A plugin's repository has a `demo` folder too.
+  for (const [folder, file] of [['', 'memo.txt'], ['demo', 'script.yaml'], ['demo/sites', 'site.yaml']]) {
+    const mine = mkdtempSync(join(root, 'mine-'))
+    mkdirSync(join(mine, folder), { recursive: true })
+    writeFileSync(join(mine, folder, file), 'x')
+    await assert.rejects(pack(mine), /ほかのファイル/)
+    assert.equal(readFileSync(join(mine, folder, file), 'utf8'), 'x')
+  }
 })
