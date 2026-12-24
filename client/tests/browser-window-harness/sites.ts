@@ -38,6 +38,13 @@ const BROWSE_PAGE = `<!doctype html><meta charset="utf-8"><title>events</title>
 <a id="next" href="/browse-next">次のページ</a>
 <script>document.addEventListener('click', e => { (window.__clicks = window.__clicks || []).push(e.target.id || e.target.tagName) }, true)</script>`
 
+const APPROVAL_PAGES: Record<string, string> = {
+  '/approval/1042': '<!doctype html><meta charset="utf-8"><table><tr><td>申請番号</td><td>R-1042</td></tr><tr><td>状態</td><td>承認済み</td></tr><tr><td>承認日</td><td>2026/12/24 10:12</td></tr></table>',
+  '/approval/by-write': `<!doctype html><meta charset="utf-8"><p id="p">読み込み中</p>
+<script>fetch('/approval/data', { method: 'POST', body: '{}' }).then(() => { document.getElementById('p').textContent = 'R-1042 承認済み' }, () => {})</script>`,
+  '/approval/lapsed': '<!doctype html><meta charset="utf-8"><form><input name="id"><input type="password" name="pw"></form>',
+}
+
 /**
  * A fictional folder tree driven by script alone (agent-browser.md "The operator sees the screen"): no link or button —
  * the list has a pointer cursor and one click handler for its items (event delegation), each item made of spans; a card (a focusable part inside it)
@@ -560,6 +567,12 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
       if (host === 'op.test' && url === '/browse-tree') {
         res.setHeader('content-type', 'text/html; charset=utf-8')
         res.end(TREE_PAGE)
+        return
+      }
+      // A fictional approval site for a look at one page: drawn by GET, drawn by a write, gone, and a login that ran out.
+      if (host === 'op.test' && url.startsWith('/approval/')) {
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end(APPROVAL_PAGES[url] ?? '<!doctype html><meta charset="utf-8"><p>申請が見つかりません</p>')
         return
       }
       if (host === 'op.test' && (url === '/browse' || url === '/browse-next')) {

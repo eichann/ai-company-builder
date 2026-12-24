@@ -58,6 +58,7 @@ interface Result {
   signIns: Record<string, unknown>
   recording: Record<string, unknown>
   browse: Record<string, unknown>
+  look: Record<'read' | 'missing' | 'byWrite' | 'lapsed', { outcome: Record<string, unknown>; urlAfter: string }> & { writes: number }
   work: Record<string, unknown>
   workPress: Record<string, unknown>
   attach: Record<string, unknown>
@@ -806,4 +807,15 @@ test('a sign-in page (「ログインの時に移る先」): the person moves th
   assert.equal(JSON.stringify(s.recorded).includes('secret-pw-9999'), false)
   assert.equal(s.onIdpBeforeRemoval, 'https://idp.test/login/removed')
   assert.equal(s.afterRemoval, 'https://op.test/', 'a sign-in page the admin removed: the window goes back to the site')
+})
+
+test('a look at one page: the asked address by reads only, the person\'s page back afterwards', { skip: !canRun }, () => {
+  const r = result.look
+  assert.deepEqual(r.read.outcome, { kind: 'read', answers: [{ kind: 'choice', value: 'approved' }, { kind: 'date', value: '2026-12-24' }], memberOnly: { lines: ['状態 承認済み', '承認日 2026/12/24 10:12'] } })
+  assert.deepEqual(r.missing.outcome, { kind: 'not-read', why: 'not-found' })
+  // A page that asks its site by a write: the write never left, and the answer says this way cannot see it.
+  assert.deepEqual(r.byWrite.outcome, { kind: 'not-read', why: 'cannot-see' })
+  assert.deepEqual(r.lapsed.outcome, { kind: 'not-read', why: 'need-login' })
+  assert.equal(r.writes, 0)
+  for (const one of [r.read, r.missing, r.byWrite, r.lapsed]) assert.equal(one.urlAfter, 'https://op.test/browse-next')
 })

@@ -44,7 +44,7 @@ import {
   type BrowserRecordingObservation, type BrowserRecordingObserver, type BrowserRecordSurface,
 } from '../shared/browser-recorder'
 import {
-  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
+  browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, browsePathProblem, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
 } from '../shared/browser-browse'
 import {
@@ -1175,10 +1175,14 @@ export function createBrowserWindowShell(options: {
       }
       /** The page's writes so far in this run (held or refused by the gate). */
       let pageWrites = 0
+      /** Of those, the ones to the site itself the gate refused since `enter` (`writesRefused`). */
+      let refusedWrites = 0
+      /** The address the window goes back to after a look at another page (`enter`'s `at`); null: none. */
+      let returnTo: string | null = null
       /** Whether the operator did anything in this run (then the page is loaded afresh before the member gets it back). */
       let actedOnPage = false
       // While the operator has the window (and while it is given back), a page's beforeunload never keeps its document.
-      contents.on('will-prevent-unload', event => { if (browsing || actedOnPage) event.preventDefault() })
+      contents.on('will-prevent-unload', event => { if (browsing || actedOnPage || returnTo !== null) event.preventDefault() })
       /**
        * After an action: a moment, then until the page stops loading (at most `settleMs`). A window closed meanwhile is never
        * asked again (`settlePage`); the caller's `browseReady()` then ends the action as failed.
@@ -1195,8 +1199,9 @@ export function createBrowserWindowShell(options: {
         return outcome
       }
       const browse: BrowserBrowseSurface = {
-        async enter(stopped, work) {
+        async enter(stopped, work, at) {
           if (closed() || pageDebugger.record.active()) return false
+          if (at !== undefined && browsePathProblem(at) !== null) return false
           if (!(await offSignIn())) return false
           // The operator works in a window the member may have behind others or minimized: a hidden page takes no
           // presses, so it is kept as a shown one while the operator has it (restored when it is given back).
@@ -1205,8 +1210,9 @@ export function createBrowserWindowShell(options: {
           confirmed = work?.confirmed ?? null
           pressMayOk = false
           okUnsent = null
+          refusedWrites = 0
           await setMode('ai', {
-            decide: () => false, stopped, dismissDialogs: true,
+            decide: () => { refusedWrites++; return false }, stopped, dismissDialogs: true,
             onDialog: (kind, message) => answerDialog(kind, message, stopped),
             readAfterOk,
             onPageWrite: () => { pageWrites++ },
@@ -1225,8 +1231,11 @@ export function createBrowserWindowShell(options: {
           // through it. A GET of the address it shows (else the site's start page); a load that does not end refuses the run.
           const host = state.site.host
           const shown = contents.getURL()
-          browsing = await navigate(() => contents.loadURL(sameDomainPath(shown, host) !== null ? shown : `https://${host}/`), new AbortController().signal)
+          const own = sameDomainPath(shown, host) !== null ? shown : `https://${host}/`
+          browsing = await navigate(() => contents.loadURL(at === undefined ? own : `https://${host}${at}`), new AbortController().signal)
           browsing &&= browseReady()
+          // Only from a page that came: a sign-in screen the site moved to stays for the person.
+          if (browsing && at !== undefined) returnTo = own
           return browsing
         },
         async leave() {
@@ -1239,17 +1248,18 @@ export function createBrowserWindowShell(options: {
           // The page cannot refuse to go (a beforeunload is let go: `will-prevent-unload` and the dialog handler). When the
           // fresh load cannot be made under the gate — the gate gone, the load refused or not ending — the window is closed
           // instead of handed back with that document (its login stays: the next run opens it again, agent-browser.md "The window a run needs"; review M, L1).
-          if (actedOnPage) {
+          if (actedOnPage || returnTo !== null) {
             let fresh = false
             if (browseReady() && state.site) {
               const host = state.site.host
               const now = contents.getURL()
-              const url = sameDomainPath(now, host) !== null ? now : `https://${host}/`
+              const url = returnTo ?? (sameDomainPath(now, host) !== null ? now : `https://${host}/`)
               fresh = await navigate(() => contents.loadURL(url), new AbortController().signal)
             }
             if (!fresh) {
               log.warn('[browser] the page could not be loaded afresh after the operator; the window is closed')
               actedOnPage = false
+              returnTo = null
               browsing = false
               revoke()
               if (!win.isDestroyed()) win.destroy()
@@ -1257,10 +1267,12 @@ export function createBrowserWindowShell(options: {
             }
           }
           actedOnPage = false
+          returnTo = null
           browsing = false
           if (!contents.isDestroyed()) contents.setBackgroundThrottling(true)
           if (state.contentsId === contentsId) await setMode('human')
         },
+        writesRefused: () => refusedWrites,
         // The account marker's content, digested here (never kept, logged or sent as itself).
         async accountMarker(meta: string) {
           const v = await inWorld(browserAccountMarkerScript(meta))

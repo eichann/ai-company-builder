@@ -410,10 +410,13 @@ export interface BrowserBrowseSurface {
   /**
    * `ai` mode with a gate that refuses every write; false when it could not (closed, a recording, not loaded). With `work`
    * (a write run, step ⑤b) every write the page makes is held and handed to `work.holdWrite` instead, and a read
-   * `work.neverRead` names is refused.
+   * `work.neverRead` names is refused. With `at` (a look at one page, browser-look.ts) the window goes to that address of
+   * the domain under the gate instead of loading the page it shows, and `leave` brings it back to that page.
    */
-  enter(stopped: () => boolean, work?: BrowserWorkHooks): Promise<boolean>
+  enter(stopped: () => boolean, work?: BrowserWorkHooks, at?: string): Promise<boolean>
   leave(): Promise<void>
+  /** The writes to the site itself the gate refused since `enter`: a page that asks by a write does not draw by reading alone. */
+  writesRefused?(): number
   /** The page now (the main frame), or null when it cannot be read. */
   snapshot(): Promise<BrowserPageSnapshot | null>
   /**

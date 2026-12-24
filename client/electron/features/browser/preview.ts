@@ -44,7 +44,7 @@ export interface PreviewOperator {
     cli: PreviewOperatorCli; model: string; material: unknown; signal: AbortSignal; timeoutMs: number
     parentEnv: Readonly<Record<string, string | undefined>>
     /** The window tools' fixed prompt (agent-browser.md "The operator's window tools"); absent: the preview's. */
-    prompt?: 'browse' | 'work-preview' | 'work'
+    prompt?: 'browse' | 'work-preview' | 'work' | 'look'
     /** The window tools' tool set (this PC's setting; agent-browser.md "The operator's tool sets"); absent: `current`. */
     toolset?: BrowserOperatorToolset
     /** The window tools' screen image (memory only, for this step: agent-browser.md "The operator sees the screen"). */

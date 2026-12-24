@@ -35,6 +35,8 @@ import { createFrameWriter } from '../../electron/features/browser/frame-writes'
 import { browserPromiseState } from '../../../shared/core/browser-run-promise'
 import type { HeldPageWrite, HeldPageWriteAnswer } from '../../shared/browser-frame-writes'
 import { wireBrowserWork } from '../../electron/features/browser/work'
+import { createBrowserLook } from '../../electron/features/browser/look'
+import type { LookQuestion } from '../../shared/browser-look'
 import { createBrowserContext } from '../../electron/features/browser/context'
 import type { PreviewOperator } from '../../electron/features/browser/preview'
 import type { BrowserLinesAnswer } from '../../electron/features/browser/lines-api'
@@ -219,6 +221,7 @@ async function run() {
   result.runner = await runnerScenarios(win, site, sites, js, partition)
   result.recording = await recordingScenarios(win, shell, site, js)
   result.browse = await browseScenarios(win, sites)
+  result.look = await lookScenarios(win, sites)
   result.work = await workScenarios(win, sites)
   result.workPress = await workPressScenario(win, sites)
   result.attach = await attachScenario(win, sites, dir)
@@ -342,6 +345,37 @@ async function recordingScenarios(win: BrowserShellWindow, shell: ReturnType<typ
   await page.loadURL('https://op.test/')
   await wait(800)
   return out
+}
+
+/**
+ * A look at one page through the real window (electron/features/browser/look.ts): it goes to the asked address under the
+ * gate, the person's own page is back afterwards, and a page that draws by a write is told as one this way cannot see.
+ */
+async function lookScenarios(win: BrowserShellWindow, sites: Sites) {
+  const page = win.webContents
+  await page.loadURL('https://op.test/browse-next')
+  const from = sites.hits.length
+  const look = createBrowserLook({
+    aiSwitch: () => true, userId: () => 'user-1', context: createBrowserContext({ userId: () => 'user-1', aiSwitch: () => true }), stopped: () => false,
+    window: () => win.browse, registered: () => true, busyWindows: new Set(), cliPath: () => '', parentEnv: () => ({}),
+    api: {
+      runStart: async () => ({ kind: 'ok', value: { runId: `bo_${'c'.repeat(32)}` } }), runContinue: async () => ({ kind: 'ok', value: {} }), runFinish: async () => ({ kind: 'ok', value: {} }),
+    },
+    operator: () => ({
+      model: 'm', resolve: async () => ({ ok: true, cli: { path: '', pathDirs: [] } }),
+      step: async () => ({ ok: true, text: '{"answers":[{"item":1,"line":2,"words":"承認済み"},{"item":2,"line":3,"words":"2026/12/24"}]}' }),
+    }),
+  })
+  const ask = async (name: string) => {
+    const question: LookQuestion = {
+      path: `/approval/${name}`, target: 'R-1042',
+      items: [{ label: '状態', kind: 'choice', choices: [{ value: 'approved', words: ['承認済み'] }, { value: 'waiting', words: ['承認待ち'] }] }, { label: '承認日', kind: 'date' }],
+    }
+    const outcome = await look({ companyId: 'company-1', host: 'op.test', question, signal: new AbortController().signal })
+    return { outcome, urlAfter: page.isDestroyed() ? '' : page.getURL() }
+  }
+  const out = { read: await ask('1042'), missing: await ask('9'), byWrite: await ask('by-write'), lapsed: await ask('lapsed') }
+  return { ...out, writes: sites.hits.slice(from).filter(h => h.method !== 'GET' && h.method !== 'HEAD').length }
 }
 
 /**
