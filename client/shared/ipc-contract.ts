@@ -67,7 +67,7 @@ import type { AfterMeetingChange, AfterMeetingNoteResult, AfterMeetingRead } fro
 import type { ConsultationTopicsResult } from './consultation-topics'
 import type { RecordLineage } from './record-lineage'
 import type { CalendarTodayOptions, CalendarTodayResult } from './calendar'
-import type { ArchiveCursor, ArchivedTasksResult, BundleChoicesResult, BundleCreateInput, BundleKindsAnswer, RecordLinkInput, TaskActInput, TaskCreateInput, TaskDriveChoice, TaskDriveLinkOptions, TaskDriveLinkResult, TaskListOptions, TaskListResult, TaskProposalsResult, TaskWriteResult, TypedFileTarget } from './tasks'
+import type { ArchiveCursor, ArchivedTasksResult, BundleChoicesResult, PreparedPressInput, PreparedPressResult, PreparedSetResult, BundleCreateInput, BundleKindsAnswer, RecordLinkInput, TaskActInput, TaskCreateInput, TaskDriveChoice, TaskDriveLinkOptions, TaskDriveLinkResult, TaskListOptions, TaskListResult, TaskProposalsResult, TaskWriteResult, TypedFileTarget } from './tasks'
 import type { DroppedThing, DropLinkResult } from './link-drop'
 import type { TagSuggestions } from './tag-suggest'
 import type { TaskCardResult } from './task-card'
@@ -778,6 +778,8 @@ export interface IpcInvokeChannels {
   /** Tags in use that fit a title (AI through the company's key, else local matching); only suggestions. */
   'tasks:suggestTags': { args: [companyId: string, title: string, tagsInUse: string[]]; result: TagSuggestions }
   'tasks:retryRun': { args: [companyId: string, runId: string]; result: TaskWriteResult }
+  'tasks:preparedSet': { args: [companyId: string, recordId: string]; result: PreparedSetResult }
+  'tasks:pressPreparedSet': { args: [companyId: string, runId: string, input: PreparedPressInput]; result: PreparedPressResult }
   /** What the member found in the outside system about an operation whose result was unknown. */
   'tasks:reconcile': { args: [companyId: string, runId: string, key: string, done: boolean, seen?: string]; result: TaskWriteResult }
   /** 「取り消す」 right after the member's own action: the ledger's undo of that version (the server checks the actor and later changes). */
@@ -1568,6 +1570,8 @@ export interface ElectronAPI {
   linkDriveFilesToTask: Invoke<'tasks:linkDriveFiles'>
   getTaskDriveChoices: Invoke<'tasks:driveChoices'>
   retryTaskRun: Invoke<'tasks:retryRun'>
+  getPreparedSet: Invoke<'tasks:preparedSet'>
+  pressPreparedSet: Invoke<'tasks:pressPreparedSet'>
   shareTask: Invoke<'tasks:share'>
   shareTaskToCompany: Invoke<'tasks:shareCompany'>
   shareTaskToBundle: Invoke<'tasks:shareToBundle'>

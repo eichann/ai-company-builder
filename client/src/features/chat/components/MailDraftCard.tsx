@@ -3,7 +3,7 @@
 import { memo, useCallback, useImperativeHandle, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { CheckCircle, EnvelopeSimple, FilePdf, LinkSimple, Robot, Warning } from '@phosphor-icons/react'
 import {
-  DOCUMENT_CHANGED, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, fileSizeLabel, recipientLine, replyNeedsConfirm, type MailDraftCard as Card, type OutboundMailResult,
+  DOCUMENT_CHANGED, MAIL_STATE_LABELS, MAIL_WORDS, awaitDayLabel, awaitReplyDefault, localDay, fileSizeLabel, recipientLine, replyNeedsConfirm, type MailDraftCard as Card, type OutboundMailResult,
 } from '../../../../shared/outbound-mail'
 import { linksIn, RESEND_REASON_MAX } from '../../../../../shared/core/mail'
 import { bodyGoneText, OUTBOUND_CHANNEL_WORDS, unknownText } from '../../../../../shared/core/outbound-words'
@@ -168,12 +168,6 @@ function EarlierSend({ earlier, reason, onReason, busy }: { earlier: MailAlready
   )
 }
 
-/** Today on this PC's calendar (`YYYY-MM-DD`): the date picker's first day. */
-function localDay(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
 /**
  * The reply box's ［送る］, pressed for the card from outside: a reply the member wrote on a 連絡's card is made a draft
  * first (`ContactReply`), and that same press sends it through this card — the draft named by id and hash, or nothing.
@@ -191,8 +185,15 @@ export interface ReplyBoxHandle { send(intent: { draftId: string; hash: string; 
  * repeating the same content was dropped 2026-12-23: it added a press, not a check. The reply box, whose text is typed in
  * the card, keeps its confirm step for what it warns of: `replyNeedsConfirm`.)
  */
-export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mailOutbound(), onDone, replyBox = false, handle, justRead = false }: {
+export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mailOutbound(), onDone, onResolved, replyBox = false, handle, justRead = false, inSet = false }: {
+  /** 「届いていた / 届いていなかった」 recorded here: where the card stands in a set, the set reads itself again. */
+  onResolved?: () => void
   card: Card
+  /**
+   * Drawn in a set that one press sends (`PreparedSetCard`): shown as it will go, with none of its own buttons — no send,
+   * no change, nothing taken off — so what is pressed is what is drawn. The caller keys it by the draft's id, version and hash.
+   */
+  inSet?: boolean
   /** `card.draft` was read from the server for this drawing: not read again as the card opens. */
   justRead?: boolean
   /** The reply box pressed from outside (`ReplyBoxHandle`); only with `replyBox`. */
@@ -355,7 +356,8 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   })
   const look = useLatestRef(async (opening = false) => {
     const f = following.current
-    if (draft.state !== 'draft' || draft.byMe === false) return
+    // In a set the set reads its items together, checked against its own hashes: the card never reads itself.
+    if (inSet || draft.state !== 'draft' || draft.byMe === false) return
     if (!f.inView || f.busy || f.looking) { f.owed = true; return }
     f.owed = false
     f.looking = true
@@ -406,7 +408,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const offer = !slack && draft.awaitReply ? draft.awaitReply : null
   const today = localDay()
   // A card shown again days later: a default already past is not offered (the member picks a day).
-  const { on: awaitOn, day: awaitDay } = awaitPick ?? { on: offer?.expected === true, day: offer && offer.defaultUntil >= today ? offer.defaultUntil : '' }
+  const { on: awaitOn, day: awaitDay } = awaitPick ?? awaitReplyDefault(offer, today)
   const waitChoice = offer && awaitOn ? { until: awaitDay } : null
   const files = draft.attachments ?? []
   // A file whose copy was removed cannot be sent: its line says to attach it again (the server refuses too).
@@ -498,6 +500,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   }))
   const resolve = (sent: boolean) => run(() => outbound.resolveOutboundMail(card.companyId, draft.id, sent), r => {
     setDraft(r.draft)
+    onResolved?.()
     setNotice(sent ? { tone: 'ok', text: '送られていたと記録しました。' } : { tone: 'ok', text: '下書きに戻しました。送るときは、もう一度送るボタンを押してください。' })
   })
   const discard = () => run(() => outbound.discardOutboundMail(card.companyId, draft.id), r => { setDraft(r.draft); onDone?.('discarded') })
@@ -539,17 +542,17 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   const shownKey = `${draft.id}:${draft.hash}`
 
   // Where the send is pressed: the card itself; for the reply box, its confirm step.
-  const atSend = draft.state === 'draft' && (step === 'confirm' || (step === 'view' && !replyBox))
+  const atSend = !inSet && draft.state === 'draft' && (step === 'confirm' || (step === 'view' && !replyBox))
 
   // Said once: beside the send button while there is one, else in the folded line.
-  const unconfirmed = atSend || (replyBox && draft.state === 'draft' && step === 'view')
+  const unconfirmed = atSend || (inSet && draft.state === 'draft') || (replyBox && draft.state === 'draft' && step === 'view')
     ? unconfirmedWrittenFirst(draft.basis?.unconfirmed ?? [], [textOf(draft), ...files.map(f => f.name)].join('\n')) : []
 
   const toggle = (list: string[], set: (v: string[]) => void, ref: string) => set(list.includes(ref) ? list.filter(r => r !== ref) : [...list, ref])
   const heading = draft.state === 'draft' ? (slack ? MAIL_WORDS.slackDraft : 'メールの下書き') : MAIL_STATE_LABELS[draft.state]
 
   const boxShown = replyBox && draft.state === 'draft' && step === 'view' && draft.body !== null
-  const canFill = draft.state === 'draft' && draft.byMe !== false && !boxShown
+  const canFill = !inSet && draft.state === 'draft' && draft.byMe !== false && !boxShown
 
   return (
     <div ref={rootRef} role="group" aria-label={slack ? MAIL_WORDS.slackDraft : `メール：${draft.subject}`} data-state={draft.state} className="my-2 rounded-card border border-gray-200 p-3 dark:border-zinc-700">
@@ -601,8 +604,10 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
             </label>
             : undefined} />
           {draft.state === 'draft' && <UnfilledNote left={boxShown ? [...marksLeft(draft.subject), ...marksLeft(body)] : left} reply={boxShown} />}
-          <AttachmentList files={files} busy={busy} onOpen={f => void openFile(f)} onRemove={draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} />
+          <AttachmentList files={files} busy={busy} onOpen={f => void openFile(f)} onRemove={!inSet && draft.state === 'draft' && step === 'view' ? f => void removeFile(f) : null} />
           {atSend && files.length > 0 && <p className="mt-1 text-caption font-normal text-gray-600 dark:text-zinc-400">{MAIL_WORDS.attachmentsConfirm}</p>}
+          {/* In a set, what could not be confirmed stands open here, just above the set's one button. */}
+          {inSet && unconfirmed.length > 0 && <div className="mt-2"><UnconfirmedList lines={unconfirmed} /></div>}
         </>
       )}
 
@@ -616,7 +621,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <span className="text-xs text-gray-700 dark:text-zinc-300">{MAIL_WORDS.consentNote}</span>
           <button type="button" className={PRIMARY} disabled={busy} onClick={() => void consent()}>{MAIL_WORDS.consent}</button>
         </>}
-        {replyBox && draft.state === 'draft' && step === 'view' && <>
+        {!inSet && replyBox && draft.state === 'draft' && step === 'view' && <>
           <UnconfirmedList lines={unconfirmed} />
           <span className="w-full text-caption text-text-muted">{draft.channel === 'email' ? MAIL_WORDS.replyBoxNoUndoMail : MAIL_WORDS.replyBoxNoUndo}</span>
           <MailSendButton key={shownKey} draft={draft} disabled={busy || draft.body === null || body.trim() === ''} onSend={() => void sendBox()} onEarly={pressedEarly}>{busy ? '送っています…' : MAIL_WORDS.sendNow}</MailSendButton>

@@ -420,6 +420,12 @@ export function onFileRequestedFromChatWindow(callback: Args<'onFileRequestedFro
  */
 export type PluginOperationOutbound = ElectronPort<'undoPluginOperation' | 'reconcilePluginOperation' | 'recreatePluginOperation'>
 
+/**
+ * 「確かめて送る」: what the member's own run on a task prepared (each item read as for its own card), and the one press —
+ * with their session (never the AI's).
+ */
+export type PreparedSetOutbound = ElectronPort<'getPreparedSet' | 'pressPreparedSet' | 'getApproval' | 'getOutboundMail'>
+
 /** The approval card: reading a request and the person's own acts on it, with their session (never the AI's). */
 export type ApprovalOutbound = ElectronPort<'getApproval' | 'approveApproval' | 'sendBackApproval' | 'withdrawApproval' | 'sameAsApproval'>
 
@@ -544,6 +550,10 @@ export function createReplyDraft(companyId: string, interactionId: string, reply
 }
 
 /** The port the mail card uses (preview pages pass their own). */
+export function preparedSetOutbound(): PreparedSetOutbound {
+  return window.electronAPI
+}
+
 export function mailOutbound(): MailOutbound {
   return window.electronAPI
 }

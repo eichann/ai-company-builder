@@ -65,3 +65,14 @@ export function marksLeft(text: string): Array<{ what: string; box: boolean }> {
     return marked(text, at) ? [{ what: '', box: false }] : []
   })
 }
+
+/**
+ * A text that must not leave yet: the member's words when any mark is still in what goes (its first mark named), else
+ * null. One rule and one sentence for every place that refuses such a send (a mail's own send, a set's one press).
+ */
+export function unfilledLeftText(...texts: string[]): string | null {
+  const left = texts.flatMap(t => marksLeft(t))
+  if (left.length === 0) return null
+  const what = left[0]!.what
+  return `「要確認」の印${what ? `（${what}）` : ''}が残っています。書き直してから送ってください。何も送っていません。`
+}

@@ -31,8 +31,9 @@ function ChangeRow({ c, small }: { c: ApprovalFieldView; small?: boolean }) {
  * asking for the OK speak of, money, the state and the links, with the rules' own words; the other changes fold below.
  * Nothing on top is left out of what the request changes, and nothing it changes is hidden: the fold opens to all.
  */
-export function ChangeSection({ view }: { view: ApprovalView }) {
-  const { top, rest } = glanceSplit(view.changes, foldsRest(view))
+/** `unfolded`: every change in the open (a set one press sends shows all of what goes, nothing behind a fold). */
+export function ChangeSection({ view, unfolded = false }: { view: ApprovalView; unfolded?: boolean }) {
+  const { top, rest } = glanceSplit(view.changes, !unfolded && foldsRest(view))
   const glance = view.glance
   const hidden = hiddenText(view)
   return (

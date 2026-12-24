@@ -485,6 +485,7 @@ const MATRIX: Row[] = [
   r('POST /api/companies/:companyId/ai-runs/:runId/operations/:key/reconcile', w => ({ path: `${C(w)}/ai-runs/no-such-run/operations/k1/reconcile`, body: {} }), [404, 404, 404, 404, 404, 401]),
   // 「確かめて1回押す」: what the member's own run prepared, and its one press (services/prepared-press.ts)
   r('GET /api/companies/:companyId/ai-runs/:runId/prepared', w => ({ path: `${C(w)}/ai-runs/no-such-run/prepared` }), [404, 404, 404, 404, 404, 401]),
+  r('GET /api/companies/:companyId/prepared-sets', w => ({ path: `${C(w)}/prepared-sets?record=task-nosuch1` }), MEMBERS),
   r('POST /api/companies/:companyId/ai-runs/:runId/prepared/press', w => ({ path: `${C(w)}/ai-runs/no-such-run/prepared/press`, body: { hash: 'sha256:x', slots: [] } }), [404, 404, 404, 404, 404, 401]),
   r('GET /api/companies/:companyId/me/agent-policy', w => ({ path: `${C(w)}/me/agent-policy` }), MEMBERS),
   r('GET /api/companies/:companyId/agent-stops', w => ({ path: `${C(w)}/agent-stops` }), [200, 200, 403, 403, 404, 401]),
