@@ -57,6 +57,8 @@ const refused = (code: string): Answer => ({ kind: 'refused', code } as Answer)
 interface World {
   /** The card the run meets (a run without one: `none`). */
   card: Kind | 'none'
+  /** How long a stopped card waits (default: the app's half hour). */
+  decisionMs?: number
   /** The operator's answers, in order (default: what the card needs, then done). */
   answers?: string[]
   now?: () => number
@@ -164,7 +166,7 @@ function world(o: World) {
   const wire = () => wireBrowserWork({
     aiSwitch: () => true, userId: () => state.member, context, stopped: () => state.stopped,
     window: (_c, host) => surfaces.get(host) ?? null, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }), registered: () => true,
-    api: api as never, operator: () => operator, cliPath: () => '/bin/operator', parentEnv: () => ({}), now, writeStartMs: 1, pressGapMs: 1, log: { info() {} }, onWaiting: c => told.push(c),
+    api: api as never, operator: () => operator, cliPath: () => '/bin/operator', parentEnv: () => ({}), now, writeStartMs: 1, pressGapMs: 1, log: { info() {} }, onWaiting: c => told.push(c), ...(o.decisionMs ? { decisionMs: o.decisionMs } : {}),
   })
   return { calls, sent, told, heard, state, context, wire, wiring: wire() }
 }
@@ -566,6 +568,51 @@ test('a stopped card\'s question is answered once, the first answer stands, and 
   assert.deepEqual(no.wiring.decide(COMPANY, RUN, 'stop'), { ok: true })
   assert.deepEqual(no.wiring.decide(COMPANY, RUN, 'proceed'), { ok: false, message: CW.askGone })
   assert.equal(await request(no, { decision: RUN }).words, W.badDecision, '［やめる］ never goes on')
+})
+
+test('a stopped card that asks is listed as waiting until it is answered: its member\'s only, with the time it stops waiting, and the window is told when it comes and goes', async () => {
+  const ASK = '{"do":"stop","why":"need-person","unread":[],"question":"同じ名前があります。使ってよいですか？"}'
+  const PREVIEW = SKILLS.coupons.preview
+  for (const [stop, kind, answers] of [[ASK, 'decide', ['stop']], [LOGIN, 'login', ['login', 'signedIn']]] as const) {
+    let t = T0
+    const w = world({ card: 'approve', answers: [stop], now: () => t })
+    await request(w).words
+    assert.deepEqual(w.wiring.waiting(COMPANY), [{
+      cardId: PREVIEW, kind, host: SKILLS.coupons.host, verb: null, since: new Date(T0).toISOString(), until: new Date(T0 + 30 * MIN).toISOString(),
+    }])
+    assert.deepEqual(w.told, [COMPANY], 'told once it waits')
+    assert.deepEqual(w.wiring.waiting('company-2'), [])
+    w.state.member = 'u-2'
+    assert.deepEqual(w.wiring.waiting(COMPANY), [], 'another member lists none')
+    w.state.member = 'u-1'
+    // Past its time nobody waits for it; a login card pressed late in it waits for the member to come back.
+    t = T0 + 30 * MIN
+    assert.deepEqual(w.wiring.waiting(COMPANY), [])
+    t = T0 + 25 * MIN
+    for (const answer of answers) {
+      if (answer === 'signedIn') assert.equal(w.wiring.waiting(COMPANY)[0].until, new Date(T0 + 35 * MIN).toISOString())
+      assert.equal(w.wiring.decide(COMPANY, PREVIEW, answer)?.ok, true)
+    }
+    assert.deepEqual(w.wiring.waiting(COMPANY), [], 'answered')
+    assert.deepEqual(w.told, [COMPANY, COMPANY], 'told once it is answered')
+  }
+  // A question after a write has no answer button, so nobody is waited for.
+  const wrote = world({ card: 'none', answers: [SAVE, ASK] })
+  await request(wrote).words
+  assert.equal(view(wrote.wiring).next?.kind, 'question')
+  assert.deepEqual(wrote.wiring.waiting(COMPANY), [])
+})
+
+test('nobody answers a stopped card: the window is told once when its time is over', async () => {
+  let t = T0
+  const w = world({ card: 'approve', answers: [LOGIN], decisionMs: 40, now: () => t })
+  await request(w).words
+  assert.deepEqual(w.told, [COMPANY])
+  t += 40
+  await until('told', () => w.told.length === 2)
+  assert.deepEqual(w.wiring.waiting(COMPANY), [])
+  await pause(100)
+  assert.equal(w.told.length, 2)
 })
 
 test('a stopped card\'s answer is the member\'s who saw it: another member, or the app started again, has none to answer', async () => {
