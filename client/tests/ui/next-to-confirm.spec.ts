@@ -3,6 +3,8 @@
 // meeting's card (where a notice leads). Guards: a double press on ［はい］ never sends; nothing prepared, sent already or
 // about something else opens and says nothing; one ready later comes in without moving what is read; a member who went
 // elsewhere, and a link that failed, open nothing; the card shows nothing before the question is answered.
+// With one likely 案件 the meeting's card has both in one press, ［つないで、お礼を送る］: linked first, sent once, exactly what is
+// shown; what did not go, or may not have, stays there. (`others`: another 案件 is near too, today's form.)
 import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
@@ -57,7 +59,7 @@ test('chosen in ［ちがう／選ぶ］: the same card comes next', async ({ pa
 })
 
 test('the meeting\'s card (a notice\'s way in): nothing before the answer, the prepared mail right under it after', async ({ page }) => {
-  const state = await openPreview(page, 'next-to-confirm', { open: '1' })
+  const state = await openPreview(page, 'next-to-confirm', { open: '1', others: '1' })
   const field = page.getByTestId('middle').getByRole('group', { name: '『E社 研修導入』の会議ですか？' })
   await expect(field).toBeVisible()
   await settle(page)
@@ -70,14 +72,14 @@ test('the meeting\'s card (a notice\'s way in): nothing before the answer, the p
 
 test('on the meeting\'s card, found only a moment after the answer: still brought into view', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 420 })
-  await openPreview(page, 'next-to-confirm', { open: '1', slowcard: '1' })
+  await openPreview(page, 'next-to-confirm', { open: '1', others: '1', slowcard: '1' })
   await page.getByTestId('middle').getByRole('button', { name: 'はい' }).click()
   await expect(section(page).getByRole('button', { name: '捨てる' })).toBeInViewport({ ratio: 1 })
 })
 
 test('a double press on ［はい］ never sends, wherever the prepared mail\'s button comes up', async ({ page }) => {
   for (const open of ['', '1']) {
-    await openPreview(page, 'next-to-confirm', open ? { open } : {})
+    await openPreview(page, 'next-to-confirm', open ? { open, others: '1' } : {})
     if (open) {
       await page.getByTestId('middle').getByRole('button', { name: 'はい' }).dblclick()
     } else await row(page).getByRole('button', { name: 'はい', exact: true }).dblclick()
@@ -121,7 +123,7 @@ test('nothing prepared, sent already, or about something else: nothing opens and
     await settle(page)
     await expect(page.getByTestId('middle')).toBeEmpty()
     // The same on the meeting's card.
-    await openPreview(page, 'next-to-confirm', { prepared, open: '1' })
+    await openPreview(page, 'next-to-confirm', { prepared, open: '1', others: '1' })
     await page.getByTestId('middle').getByRole('button', { name: 'はい' }).click()
     await expect(log(page)).toHaveText(LINKED)
     await settle(page)
@@ -141,7 +143,7 @@ test('sent on another PC meanwhile: あなた待ち is read again, so nothing op
 
 test('ready while the member is on the card: it comes in below, and what they read does not move', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 300 })
-  await openPreview(page, 'next-to-confirm', { prepared: 'no', open: '1' })
+  await openPreview(page, 'next-to-confirm', { prepared: 'no', open: '1', others: '1' })
   await page.getByTestId('middle').getByRole('button', { name: 'はい' }).click()
   await expect(log(page)).toHaveText(LINKED)
   await settle(page)
@@ -167,4 +169,167 @@ test('a member who opened something else meanwhile, and a link that failed: noth
   await expect(page.getByText('つなげませんでした。もう一度お試しください。')).toBeVisible()
   await settle(page)
   await expect(page.getByTestId('middle')).toBeEmpty()
+})
+
+const middle = (page: Page) => page.getByTestId('middle')
+const both = (page: Page) => middle(page).getByRole('button', { name: 'つないで、お礼を送る' })
+/** The one press, by the mouse itself, once the mail has been in sight long enough to count. */
+const pressBoth = async (page: Page, clickCount = 1) => {
+  await both(page).scrollIntoViewIfNeeded()
+  await page.waitForTimeout(1200)
+  await both(page).click({ clickCount })
+}
+
+test('one likely 案件 and a thanks ready: 案件, who sees it, whom it goes to and the whole mail are shown, and one press links, then sends', async ({ page }) => {
+  const state = await openPreview(page, 'next-to-confirm', { open: '1' })
+  await expect(both(page)).toBeVisible()
+  await expect(middle(page).getByRole('group', { name: '『E社 研修導入』の会議ですか？' })).toContainText('営業部のみんなに見えます')
+  await expect(middle(page)).toContainText('tamura@e-sha.example')
+  await expect(middle(page)).toContainText('お見積りを、今週中にお送りします')
+  await expect(middle(page).getByRole('button', { name: '違う案件' })).toBeVisible()
+  await expect(middle(page).getByRole('button', { name: 'はい', exact: true })).toHaveCount(0)
+  await expect(middle(page).locator('[data-mail-send]')).toHaveCount(1)
+  await shoot(page, 'both')
+  await expect(middle(page)).toContainText('送ったメールは取り消せません')
+  await pressBoth(page, 2)
+  await expect(middle(page)).toContainText('お礼を送りました。')
+  await expect(middle(page)).toContainText('「E社 研修導入」につなぎました')
+  await settle(page)
+  await expect(log(page)).toHaveText(`${LINKED}\nSEND`)
+  await expect(middle(page).locator('[data-mail-send]')).toHaveCount(0)
+  await expect(section(page)).toHaveCount(0)
+  await shoot(page, 'both-sent')
+  expectNoPageErrors(state)
+})
+
+test('a press before the mail could be read does nothing but say so', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1' })
+  await expect(both(page)).toBeVisible()
+  const at = (await both(page).boundingBox())!
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+  await settle(page)
+  await expect(log(page)).toBeEmpty()
+})
+
+test('linked but the mail did not go: said, and one more press sends it', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1', send: 'fail' })
+  await pressBoth(page)
+  await expect(middle(page)).toContainText('Google が混み合っていて、送れませんでした。')
+  await expect(middle(page)).toContainText('「E社 研修導入」につなぎました')
+  await shoot(page, 'both-failed')
+  const again = section(page).locator('[data-mail-send]')
+  await again.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(1200)
+  await again.click()
+  await expect(section(page)).toContainText('送りました')
+  await expect(middle(page)).not.toContainText('送れませんでした')
+  await expect(log(page)).toHaveText(`${LINKED}\nSEND\nSEND`)
+})
+
+test('nobody knows whether it arrived: said, never sent again by itself, and still there when the card is opened again', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1', send: 'unknown' })
+  await pressBoth(page)
+  await expect(section(page)).toContainText('届いたか')
+  await expect(middle(page)).not.toContainText('お礼を送りました')
+  await expect(section(page).locator('[data-mail-send]')).toHaveCount(0)
+  await expect(log(page)).toHaveText(`${LINKED}\nSEND`)
+  await openPreview(page, 'next-to-confirm', { open: '1', linked: '1', prepared: 'unknown' })
+  await expect(section(page)).toContainText('届いたか')
+  await shoot(page, 'both-unknown')
+})
+
+test('the answer lost on the way: the mail is read again: sent is said so; else neither sent nor unsent is claimed, and nothing goes by itself', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1', send: 'lost' })
+  await pressBoth(page)
+  await expect(middle(page)).toContainText('お礼を送りました。')
+  await expect(middle(page).locator('[data-mail-send]')).toHaveCount(0)
+  await openPreview(page, 'next-to-confirm', { open: '1', send: 'lostunsent' })
+  await pressBoth(page)
+  await expect(middle(page)).toContainText('お礼が送れたか確かめられませんでした')
+  await expect(section(page).locator('[data-mail-send]')).toHaveCount(1)
+  await settle(page)
+  await expect(log(page)).toHaveText(`${LINKED}\nSEND`)
+})
+
+test('while it goes, no second button for the same mail stands under it', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1', send: 'slow' })
+  await pressBoth(page)
+  await expect(middle(page).locator('[data-mail-send]')).toHaveCount(1)
+  await expect(middle(page).locator('[data-mail-send]')).toBeDisabled()
+  await expect(middle(page).getByRole('button', { name: '違う案件' })).toBeDisabled()
+  await expect(middle(page)).toContainText('お礼を送りました。')
+})
+
+test('not linked: nothing is sent; linked to this 案件 on another PC: it goes; linked to another 案件: it does not', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1', link: 'fail' })
+  await pressBoth(page)
+  await expect(middle(page)).toContainText('つなげませんでした。もう一度お試しください。お礼は送っていません。')
+  await expect(log(page)).toHaveText(LINKED)
+  await expect(both(page)).toBeEnabled()
+
+  await openPreview(page, 'next-to-confirm', { open: '1', link: 'taken' })
+  await pressBoth(page)
+  await expect(middle(page)).toContainText('お礼を送りました。')
+  await expect(log(page)).toHaveText(`${LINKED}\nSEND`)
+
+  await openPreview(page, 'next-to-confirm', { open: '1', link: 'elsewhere' })
+  await pressBoth(page)
+  await expect(middle(page)).toContainText('先に別のところへつながれていました。お礼は送っていません。')
+  await expect(middle(page).getByRole('button', { name: 'F社 新人研修' })).toBeVisible()
+  await expect(log(page)).toHaveText(LINKED)
+})
+
+test('rewritten meanwhile: the new text is shown before any press; one pressed unseen is not sent', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1' })
+  await expect(middle(page)).toContainText('今週中にお送りします')
+  await page.evaluate(() => { (window as unknown as { __next: { rewrite: (told: boolean) => void } }).__next.rewrite(true) })
+  await expect(middle(page)).toContainText('来週の月曜にお送りします')
+  await openPreview(page, 'next-to-confirm', { open: '1' })
+  await expect(both(page)).toBeVisible()
+  await page.evaluate(() => { (window as unknown as { __next: { rewrite: (told: boolean) => void } }).__next.rewrite(false) })
+  await pressBoth(page)
+  await expect(middle(page)).toContainText('下書きが変わったので、送っていません。')
+  await expect(section(page)).toContainText('来週の月曜にお送りします')
+  await expect(log(page)).toHaveText(`${LINKED}\nSEND of another text`)
+})
+
+test('another 案件 near too, a place still to fill, or nothing prepared: today\'s question, no press for both', async ({ page }) => {
+  for (const params of [{ others: '1' }, { marks: '1' }, { prepared: 'no' }, { prepared: 'sent' }, { prepared: 'unknown' }]) {
+    await openPreview(page, 'next-to-confirm', { open: '1', ...params })
+    await expect(middle(page).getByRole('button', { name: 'はい', exact: true })).toBeVisible()
+    await settle(page)
+    await expect(both(page)).toHaveCount(0)
+  }
+})
+
+test('［つなぐだけ］ and ［違う案件］ send nothing: the mail comes next in its own card, to put right or send', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1' })
+  await middle(page).getByRole('button', { name: 'つなぐだけ' }).click()
+  await expect(section(page).getByRole('button', { name: '捨てる' })).toBeVisible()
+  await expect(log(page)).toHaveText(LINKED)
+  await openPreview(page, 'next-to-confirm', { open: '1' })
+  await middle(page).getByRole('button', { name: '違う案件' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: /F社 新人研修/ }).click()
+  await page.getByRole('button', { name: 'つなぐ', exact: true }).click()
+  await expect(section(page)).toContainText('本日のお打ち合わせのお礼')
+  await expect(log(page)).toHaveText('link meeting-00cc31=deal-e00002')
+})
+
+test('the 〇〇 stands large with ［違う案件］ beside it, and the other near one is named before the press', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1', near: '1' })
+  await expect(both(page)).toBeVisible()
+  await expect(middle(page).getByText('ほかに近い案件：F社 新人研修', { exact: true })).toBeVisible()
+  const name = middle(page).getByRole('group', { name: '『E社 研修導入』の会議ですか？' }).getByText('E社 研修導入', { exact: true })
+  const [at, other, note] = await Promise.all([name.boundingBox(), middle(page).getByRole('button', { name: '違う案件' }).boundingBox(), middle(page).getByText('営業部のみんなに見えます', { exact: false }).boundingBox()])
+  expect(other!.x - (at!.x + at!.width)).toBeLessThan(24)
+  expect(at!.height).toBeGreaterThan(note!.height)
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/both-near.png` })
+})
+
+test('a colleague\'s thanks for the meeting went first: said in the app\'s own words, nothing sent, the mail below', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { open: '1', send: 'already' })
+  await pressBoth(page)
+  await expect(middle(page)).toContainText('この会議のお礼メールは鈴木さんが 12/22 15:30 に送りました。このお礼は送っていません。下のメールで確かめてください。')
+  await expect(middle(page)).not.toContainText('アプリを新しくしてから')
+  await expect(section(page).getByRole('button', { name: '捨てる' })).toBeVisible()
 })

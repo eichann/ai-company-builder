@@ -21,8 +21,11 @@ interface QuestionArgs {
   onDeclined: () => void
 }
 
+/** The question, with the one 〇〇 it suggests when there is no other near one and who will see part of the meeting is known. */
+export type MeetingQuestion = BundleQuestion & { only?: { id: string; title: string } }
+
 /** The question as the field shows it; null while it is read, undefined when it is not the member's to answer. */
-export function useMeetingQuestion({ companyId, meetingId, linkedId = null, word, onLinked, onDeclined }: QuestionArgs): BundleQuestion | null | undefined {
+export function useMeetingQuestion({ companyId, meetingId, linkedId = null, word, onLinked, onDeclined }: QuestionArgs): MeetingQuestion | null | undefined {
   const { asked, again } = useMeetingBundleQuestion(companyId, meetingId, linkedId)
   const [declined, setDeclined] = useState(false)
   if (!meetingId) return undefined
@@ -49,6 +52,7 @@ export function useMeetingQuestion({ companyId, meetingId, linkedId = null, word
       // Who will see it not known (the read failed): no ［はい］, which would link without having said it.
       ...(!asked.viewers ? { note: 'だれに見えるかを確かめられませんでした', again: { label: 'もう一度確かめる', press: async () => { await again(); return null } } } : {
         note: meetingLinkSentence(s.typeLabel ?? word, asked.viewers),
+        ...(s.others ? {} : { only: { id: s.id, title: s.title } }),
         yes: async () => {
           // The question was read earlier: linked only while none is, never over what someone chose meanwhile.
           const r = await linkMeetingBundle(companyId, meetingId, s.id, { onlyWhileUnlinked: true })

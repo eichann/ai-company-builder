@@ -37,6 +37,11 @@ export interface PluginStepRuns {
 export interface RecordRunSubjectDeps {
   aiTurnOf: (member: Member, recordId: string, step: string) => AiTurnCheck
   /**
+   * A business plugin's step ended done: what it prepared is a set to press from now on (決めること, `prepared-press.ts`), and
+   * no record changed with it — the run's person is told to read again, once.
+   */
+  stepDone?: (member: Member) => void
+  /**
    * A run finished as failed: its step may give the record back to 「AI の番」 (minutes reading:
    * still 「読んでいる」 → 「届いた」), recorded as caused by the run, not by the member.
    */
@@ -74,7 +79,8 @@ export function createRecordRunSubjects(deps: RecordRunSubjectDeps) {
 
     afterDone(member, run: RunSubjectRun) {
       if (run.subject.kind !== 'record') return
-      if (pluginSteps?.isPluginStep(run.step)) pluginSteps.afterDoneRun?.(member, { recordId: run.subject.id, step: run.step, createdAt: run.createdAt })
+      if (!pluginSteps?.isPluginStep(run.step)) return
+      try { pluginSteps.afterDoneRun?.(member, { recordId: run.subject.id, step: run.step, createdAt: run.createdAt }) } finally { deps.stepDone?.(member) }
     },
 
     afterFailed(member, run: RunSubjectRun) {

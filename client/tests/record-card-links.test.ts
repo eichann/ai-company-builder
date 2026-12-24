@@ -38,20 +38,20 @@ test('only links not marked fixed can be taken off, each from the record that ho
   ])
 })
 
-test('a mail prepared from the meeting is marked as the reader\'s to send only while it is their own draft', async () => {
+test('a mail prepared from the meeting is marked as the reader\'s to press on only while it is their own draft, or theirs and nobody knows whether it arrived', async () => {
   const mail = (id: string, state: string, assignee: string) => ({ name: 'meeting', direction: 'in', record: { ...summary(id, 'outbound_message', 1), state, fields: { assignee } } })
   const api = createRecordViewsApi({
     baseUrl: () => 'https://acb.test', cookies: () => ['session=abc'], log: { warn: () => {} },
     fetch: (async (url: string) => {
       const path = new URL(url).pathname
       if (path === '/api/me') return new Response(JSON.stringify({ data: { id: 'u-me' } }), { status: 200 })
-      if (path.endsWith('/records/item/meeting-0000aa')) return new Response(JSON.stringify({ data: { ...DETAIL, links: [mail('outbound_message-000001', 'draft', 'u-me'), mail('outbound_message-000002', 'sent', 'u-me'), mail('outbound_message-000003', 'draft', 'u-other')] } }), { status: 200 })
+      if (path.endsWith('/records/item/meeting-0000aa')) return new Response(JSON.stringify({ data: { ...DETAIL, links: [mail('outbound_message-000001', 'draft', 'u-me'), mail('outbound_message-000002', 'sent', 'u-me'), mail('outbound_message-000003', 'draft', 'u-other'), mail('outbound_message-000004', 'unknown', 'u-me'), mail('outbound_message-000005', 'unknown', 'u-other')] } }), { status: 200 })
       return new Response(JSON.stringify({ data: { entries: [], types: [], runs: [] } }), { status: 200 })
     }) as unknown as typeof fetch,
   })
   const r = await api.card('co1', 'meeting-0000aa')
   assert.ok(r.success)
-  if (r.success) assert.deepEqual(r.card.links.map(l => l.record?.toSend ?? false), [true, false, false])
+  if (r.success) assert.deepEqual(r.card.links.map(l => l.record?.toSend ?? false), [true, false, false, true, false])
 })
 
 // A 案件・プロジェクト's Drive files (owner decision 2026-11-13, records.md "Drive and PC file links"): their own list
