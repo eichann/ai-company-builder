@@ -296,9 +296,13 @@ function rowNamed(page: PointPage, key: string): PointLine | null {
   return rows.length === 1 ? rows[0] : null
 }
 
-/** A value of a table row, each cell read by itself: a choice only when no other cell of the row says another one. */
+/**
+ * A value of a table row, each cell read by itself, the cell that is exactly the pointed words before one that only has them
+ * in it (7 beside 2027/2/3); a choice only when no other cell of the row says another one.
+ */
 function readRowValue(item: PointItem, cells: readonly string[], words: string): PointValue {
-  const value = oneValue(cells.flatMap(c => touching(item, c, words)))
+  const whole = cells.filter(c => c.replace(LINK_MARKS, '') === said(words).replace(LINK_MARKS, ''))
+  const value = oneValue((whole.length > 0 ? whole : cells).flatMap(c => touching(item, c, words)))
   if (item.kind !== 'choice' || value.kind === 'unsure') return value
   return oneValue(cells.flatMap(c => readings(item, c).map(r => r.value)))
 }
@@ -346,7 +350,9 @@ export function readPointed(text: string, items: readonly PointItem[], page: Poi
     const [a] = own
     const line = own.length === 1 && Number.isSafeInteger(a.line) ? page.lines[(a.line as number) - 1] : undefined
     if (!line || typeof a.words !== 'string' || (line.cells && page.truncated) || (key !== undefined && line !== row)) return { value: { kind: 'unsure' }, line: null }
-    const value = key === undefined ? readPointedValue(item, line.text, a.words) : readRowValue(item, line.cells!, a.words)
+    // A choice off a row nobody named is read as one line: the row's other cells may be another thing's.
+    const byCell = line.cells && (key !== undefined || item.kind !== 'choice')
+    const value = byCell ? readRowValue(item, line.cells!, a.words) : readPointedValue(item, line.text, a.words)
     return { value, line: value.kind === 'unsure' ? null : evidence(line.text, a.words) }
   })
 }

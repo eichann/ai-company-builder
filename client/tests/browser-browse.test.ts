@@ -770,7 +770,7 @@ const pointed = JSON.stringify({ answers: [
 ] })
 
 test('the values the app read: the AI hears a number and a date, of an identifier only that there is one, of free text and the rows nothing; the card shows each with its row', async () => {
-  const carried = createCarriedValues()
+  const carried = createCarriedValues(undefined, 1)
   const { run, wiring, prompts, materials, images, w } = world({ words: ROWS, carried, answers: [done('読みました'), pointed] })
   const r = await run({ items: HEADINGS })
   const words = r.kind === 'card' ? r.words : ''
@@ -809,7 +809,7 @@ test('no value is read without headings, a consultation, or for a heading the op
 
 test('a reference becomes the value only for the member, company and consultation that read it, in time; anything else starts nothing', async () => {
   let t = Date.parse('2026-12-24T01:12:00Z')
-  const carried = createCarriedValues(() => t)
+  const carried = createCarriedValues(() => t, 1)
   const scope = { userId: 'u-1', companyId: COMPANY, conversationId: 'conv-1' }
   const at = { value: { kind: 'code' as const, value: '0012' }, line: '取引先コード | 0012' }
   carried.keep(scope, HOST, ['取引先コード'], [at])
@@ -842,6 +842,10 @@ test('a reference becomes the value only for the member, company and consultatio
   assert.equal(carried.keep(scope, HOST, ['取引先コード'], [at])[0].number, 2)
   carried.clear()
   assert.equal(carried.find(scope, 2), null)
+  // Not after a sign-out, nor by an app started again on the same chat.
+  assert.equal(carried.keep(scope, HOST, ['取引先コード'], [at])[0].number, 3)
+  const before = createCarriedValues(() => t).keep(scope, HOST, ['取引先コード'], [at])[0].number
+  assert.ok(createCarriedValues(() => t + 60_000).keep(scope, HOST, ['取引先コード'], [at])[0].number > before)
   assert.deepEqual(got, [])
 })
 

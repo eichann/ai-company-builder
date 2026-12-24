@@ -1,6 +1,6 @@
 // The values read off sites, held for the consultation that read them until it uses them (shared/browser-carried.ts): main's
-// memory only, by member × company × consultation, for two hours. Numbers go up and are never given twice, so one always
-// names the same value; without a consultation nothing is held or found.
+// memory only, by member × company × consultation, for two hours. Numbers start at the second the app started and go up for every
+// consultation alike, so one still written in an old chat never names another value, a restart or a sign-out included; without a consultation nothing is held or found.
 import { carriedText, withCarriedValues, type CarriedValue } from '../../../shared/browser-carried'
 import type { Pointed } from '../../../shared/browser-point'
 import type { BrowserWorkInput } from './work'
@@ -9,21 +9,21 @@ export const CARRIED_LIMITS = Object.freeze({ ms: 2 * 60 * 60_000, perConversati
 
 export interface CarriedScope { userId: string; companyId: string; conversationId: string | null }
 
-export function createCarriedValues(now: () => number = Date.now) {
-  const held = new Map<string, { next: number; values: CarriedValue[] }>()
+export function createCarriedValues(now: () => number = Date.now, first = Math.floor(now() / 1000)) {
+  const held = new Map<string, CarriedValue[]>()
+  let next = first
   const key = (s: CarriedScope) => (s.conversationId ? JSON.stringify([s.userId, s.companyId, s.conversationId]) : null)
   return {
     /** Keeps what was read under `labels`; answers the ones that can be carried, each with its number. */
     keep(scope: CarriedScope, site: string, labels: readonly string[], read: readonly Pointed[]): CarriedValue[] {
       const k = key(scope)
       if (k === null) return []
-      const mine = held.get(k) ?? { next: 1, values: [] }
       const at = new Date(now()).toISOString()
       const added = read.flatMap((r, i): CarriedValue[] => {
         const v = carriedText(r.value)
-        return v && r.line !== null ? [{ number: mine.next++, label: labels[i], ...v, from: { site, at, line: r.line } }] : []
+        return v && r.line !== null ? [{ number: next++, label: labels[i], ...v, from: { site, at, line: r.line } }] : []
       })
-      mine.values = [...mine.values, ...added].slice(-CARRIED_LIMITS.perConversation)
+      const mine = [...(held.get(k) ?? []), ...added].slice(-CARRIED_LIMITS.perConversation)
       held.delete(k)
       held.set(k, mine)
       while (held.size > CARRIED_LIMITS.conversations) held.delete(held.keys().next().value as string)
@@ -31,7 +31,7 @@ export function createCarriedValues(now: () => number = Date.now) {
     },
     find(scope: CarriedScope, n: number): CarriedValue | null {
       const k = key(scope)
-      const v = k === null ? undefined : held.get(k)?.values.find(x => x.number === n)
+      const v = k === null ? undefined : held.get(k)?.find(x => x.number === n)
       return v && now() - Date.parse(v.from.at) <= CARRIED_LIMITS.ms ? v : null
     },
     /** Sign-out: nothing of the previous account stays. */

@@ -82,6 +82,8 @@ test('one thing of a list: the value comes from the cell of the one table row th
   const stock = '品番\t棚\t残り\t入荷日\nKB-20\t\t48\t2027/1/8\nKB-21\tC\t\t2027/2/3'
   assert.deepEqual(at(stock, 'KB-20', AMOUNT, 2, '48'), { kind: 'number', value: 48 })
   assert.deepEqual(at(stock, 'KB-21', DAY, 3, '2027/2/3'), { kind: 'date', value: '2027-02-03' })
+  // A cell that is the pointed words whole wins over a number that has them in it, named row or not.
+  for (const key of [undefined, 'KB-9']) assert.deepEqual(readPointed('{"answers":[{"item":1,"line":1,"words":"7"}]}', [ANY], page('KB-9\tC\t7\t2027/2/3', true), key)![0].value, { kind: 'number', value: 7 })
   // An empty cell keeps its place, shown to the AI as it is.
   assert.equal(page(stock, true).lines[1].text, 'KB-20 |  | 48 | 2027/1/8')
 
