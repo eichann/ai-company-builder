@@ -101,7 +101,7 @@ beforeEach(() => {
     members: () => [],
   })
   mail = createOutboundMailService({
-      corrections: { sendRefusal: () => null, chainOf: (_co, runId) => [runId] },
+      corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => [runId] },
     dailySendLimit: 300,
     companyData: source, transactions, clock, ids, writer, roleOf: (_co: string, userId: string) => (PEOPLE.includes(userId) ? 'member' : null),
     payloads: createFixedPayloads({ companyData: source, clock }),

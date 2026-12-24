@@ -103,7 +103,7 @@ function cleanupAfter(days: number, companyData: CompanyDataSource = source) {
   const later = nowMs + days * DAY
   const clock = { nowMs: () => later, now: () => new Date(later).toISOString() }
   return createOutboundMailService({
-      corrections: { sendRefusal: () => null, chainOf: (_co, runId) => [runId] },
+      corrections: { sendRefusal: () => null, standsFor: (_co, id) => id, chainOf: (_co, runId) => [runId] },
     dailySendLimit: 300, companyData, transactions: sqliteTransactions(conn), clock, ids: { newId: () => 'x', newToken: () => 'x' },
     writer, roleOf: () => 'member', digest: () => '', members: () => [], meetingAttendees: async () => null,
     bundleContacts: async () => ({ ok: false, reason: 'x' }), mail: {} as never, companyIds: () => ['a'],
