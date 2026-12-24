@@ -162,7 +162,7 @@ test('who presses the last send is asked, never assumed: a save of the steps or 
   assert.deepEqual(seen.map(r => r.method), ['GET', 'PUT', 'PUT', 'PUT'])
   assert.equal(await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, steps: '# 手順', last_send: 'everyone' }), W.badInput)
   // The question is one of the 2–4 the AI already asks.
-  assert.match(BROWSER_SKILL_DRAFT_DESCRIPTION, /2〜4問だけ聞く：[^\n]*最後の送るボタン/)
+  assert.match(BROWSER_SKILL_DRAFT_DESCRIPTION, /2〜4問だけ聞く：[^\n]*最後の送るボタン[^\n]*答えが無ければご本人：last_send は "person"/)
 })
 
 test('a few calls per turn', async () => {
