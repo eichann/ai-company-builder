@@ -23,6 +23,7 @@ import type { ChatWindowsChange, HiddenStartRequest } from '../shared/chat-windo
 import type { RelayOffer } from '../shared/relay'
 import type { RelayCardStatus } from '../shared/relay-card'
 import { emitter, installElectronAPI } from './ui/fixtures/electron-api'
+import { renderTeachWorkStart } from '../src/app/teachWorkSlot'
 import { inboxTriageFirstMessage } from '../shared/ai-turn-steps/inbox-triage'
 import { commands, runCommand } from '../src/shared/commands/commands'
 import { TaskListPanel } from '../src/features/tasks/components/TaskListPanel'
@@ -323,7 +324,13 @@ const PREVIEW_TODAY = '営業部/.personal/inbox/日付別/2026/20261128'
 const pagesSaved: Array<{ rootPath: string; todayFolder: string; consultation: unknown; html: string }> = []
 // Pages on "disk" (a spec removes one through __acbChat.pagesOnDisk, as the member deleting it would).
 const pagesOnDisk = new Set<string>()
+// ?teach=owner|admin|member, &sites=0: 「仕事を AI に教える」 as AppShell composes it.
+const teach = params.get('teach')
 installElectronAPI({
+  ...(teach ? {
+    getCompanies: async () => ({ success: true as const, data: [{ id: 'preview-company', name: 'デモ株式会社', role: teach }] as never }),
+    getBrowserSites: async () => ({ sites: params.get('sites') === '0' ? [] : [{ host: 'ringi.example.com' }] }),
+  } : {}),
   exists: async filePath => pagesOnDisk.has(filePath),
   saveReplyPage: async (rootPath, todayFolder, consultation, html) => {
     pagesSaved.push({ rootPath, todayFolder, consultation, html })
@@ -815,7 +822,7 @@ const NONE_WAITING: ReadonlyArray<{ cardId: string }> = []
 function PreviewChatPanel(props: PreviewPanelProps) {
   const [waitingCards, setCards] = useState<ReadonlyArray<{ cardId: string; until?: string }>>([])
   setWaitingCards = setCards
-  return params.get('tomari') === '1' ? <TomariChatPanel {...props} /> : <ChatPanel {...props} waitingCards={waitingCards} />
+  return params.get('tomari') === '1' ? <TomariChatPanel {...props} /> : <ChatPanel {...props} waitingCards={waitingCards} emptyStart={teach ? renderTeachWorkStart : undefined} />
 }
 function TomariChatPanel(props: PreviewPanelProps) {
   const { pinned, calls } = useTomariPreview(sessionId => void runCommand('chat.openConsultation', { sessionId }))

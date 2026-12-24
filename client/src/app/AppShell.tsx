@@ -133,6 +133,7 @@ import { destinationLeftTabs } from './frames/destinationOrder'
 import { useRecordSwitches } from '../features/settings/hooks/useRecordSwitches'
 import { screenShows } from '../../shared/record-switches'
 import type { FrameParts } from './frames/frameParts'
+import { renderTeachWorkStart } from './teachWorkSlot'
 import { DESTINATION_LAYOUT_STORAGE, consultationListOpen, type ConsultationListChoice } from '../features/workspace/destinationLayout'
 import { Tray } from '@phosphor-icons/react'
 
@@ -1038,6 +1039,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
       pinned={paneId === 'chat' ? tomari.pinned : undefined}
       full={paneId === 'chat' && chatFull}
       waitingCards={waitingBrowserCards}
+      emptyStart={renderTeachWorkStart}
     />
   )
   const parts: FrameParts = {

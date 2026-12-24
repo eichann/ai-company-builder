@@ -24,3 +24,10 @@ export function showExample(companyId: string, conversationId: string | null, ca
 export function openBrowserSite(companyId: string, host: string, site: ElectronPort<'openBrowserSite'> = window.electronAPI) {
   return site.openBrowserSite(companyId, host)
 }
+
+/** ［仕事を AI に教える］'s access: whether the member has a site to use now. */
+export type TeachWorkSites = ElectronPort<'getBrowserSites'>
+
+export function getBrowserSites(companyId: string, port: TeachWorkSites = window.electronAPI) {
+  return port.getBrowserSites(companyId)
+}

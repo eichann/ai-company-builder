@@ -7,7 +7,7 @@ import { OpenConsultationContext } from '../consultation-context'
 import { type SlashCommandItem } from './SlashCommandDropdown'
 import { ChatSidebar, type PinnedStarted } from './ChatSidebar'
 import type { WaitingCard } from '../consultationStatus'
-import { ChatPanelChat, type ChatInputRequest, type KeptConversation } from './ChatConversation'
+import { ChatPanelChat, type ChatInputRequest, type EmptyConversationSlot, type KeptConversation } from './ChatConversation'
 import { AuthSettings } from './ChatAuthSettings'
 import { ChatAuthChecking, ChatSetupNeeded } from './ChatAuthGate'
 import { AgentLogNotice } from './AgentLogNotice'
@@ -82,6 +82,8 @@ interface ChatPanelProps {
    * deleted, not one of the tabs (never remembered or closed with them). Its row opens it in this pane.
    */
   pinned?: PinnedConversation | null
+  /** Under an empty consultation's hint (composed by the app). */
+  emptyStart?: EmptyConversationSlot
   /** The app's cards that wait for the member's press now (the app's one list, 受け箱's too): the consultation holding one is 「あなたの番」. */
   waitingCards: readonly WaitingCard[]
   /**
@@ -130,7 +132,7 @@ export function ChatPanel(props: ChatPanelProps) {
   return <CompanyChatPanel key={`${userId}:${companyId}`} userId={userId} {...props} />
 }
 
-function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, ownDepartments, listOpenAtStart = false, consultationList, pinned, full = false, waitingCards }: ChatPanelProps & { userId: string }) {
+function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashCommands, paneId = 'chat', aiTurnQueue = NO_AI_TURNS, onAiTurnItems, features, focus, todayFolder, ownDepartments, listOpenAtStart = false, consultationList, pinned, full = false, waitingCards, emptyStart }: ChatPanelProps & { userId: string }) {
   const { t } = useTranslation()
   const chatServer = useChatServer()
   const currentCompany = useAppStore((s) => s.currentCompany)
@@ -507,6 +509,7 @@ function CompanyChatPanel({ userId, departmentPath, activeDepartment, slashComma
                 inputRequest={behind.requestFor(tab.id) ?? (tab.id === activeTabId && !showPinned ? inputRequest : null)}
                 onInputRequestConsumed={behind.requestFor(tab.id) ? behind.consumedFor(tab.id) : consumeInputRequest}
                 onOpenInWindow={openInWindow}
+                emptyStart={emptyStart}
               />
             </div>
           </div>
