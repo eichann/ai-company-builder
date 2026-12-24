@@ -11,7 +11,7 @@ import { PRIMARY_ACTION } from '../../../shared/ui/buttonStyles'
 import { preparedSetOutbound, type PreparedSetOutbound } from '../api'
 import { useOnOpen } from '../hooks/useOutboundMail'
 import { runCommand } from '../../../shared/commands/commands'
-import { ChangeSection } from './ApprovalCardParts'
+import { BasisFolds, ChangeSection } from './ApprovalCardParts'
 import { MailDraftCard } from './MailDraftCard'
 import { MailSendButton } from './MailSendButton'
 
@@ -41,6 +41,8 @@ const SET_WORDS = {
   waitingAfter: 'ほかの人の OK が出てから送ります。OK が出たら、もう一度［確かめて送る］を押してください',
   held: '前のものが送れてから送ります',
   absent: '今回はありません',
+  // A mail slot left empty: this press sends no mail (said as what is true of this set, not as something missing).
+  noMail: 'この確かめで送るメールはありません',
   changed: '内容が変わったので、読み直しました。もう一度確かめてください',
   lost: '届いたか分かりません。いまの様子を読み直しています',
   inProgress: (at: string) => `いま送っています。終わらないままなら ${at} からもう一度押せます`,
@@ -49,7 +51,8 @@ const SET_WORDS = {
   unread: '読み込めませんでした。少し待ってから読み直してください',
 } as const
 
-type Item = { kind: 'mail'; draft: OutboundMailView } | { kind: 'operation'; approval: ApprovalView }
+/** A request's item keeps the names its answer came with (who asked a similar request), as its own card draws them. */
+type Item = { kind: 'mail'; draft: OutboundMailView } | { kind: 'operation'; approval: ApprovalView; names: Record<string, string> }
 interface Drawn { set: PreparedSetView; items: Record<string, Item> }
 type Note = { tone: 'info' | 'warn'; text: string } | null
 
@@ -72,7 +75,7 @@ async function readItems(companyId: string, set: PreparedSetView, outbound: Prep
       const r = await outbound.getApproval(companyId, s.id).catch(() => undefined)
       if (!r?.success) return null
       if (r.approval.hash !== s.hash) return false
-      items[s.slot] = { kind: 'operation', approval: r.approval }
+      items[s.slot] = { kind: 'operation', approval: r.approval, names: r.names ?? {} }
     }
   }
   return items
@@ -245,12 +248,17 @@ function RereadButton({ busy, onRead }: { busy: boolean; onRead: () => void }) {
 }
 
 function SlotItem({ n, slot, item, companyId, onResolved, onFileRead }: { n: number; slot: PreparedSlotView; item: Item | undefined; companyId: string; onResolved: () => void; onFileRead: (sha256: string) => void }) {
-  if (!item) return <p className="text-small text-text-muted">{n}. {SET_WORDS.absent}</p>
+  if (!item) {
+    const text = slot.kind === 'mail' ? SET_WORDS.noMail : SET_WORDS.absent
+    return <p data-slot-absent className="text-small text-text-muted">{n}. {text}</p>
+  }
   if (item.kind === 'operation') {
     const a = item.approval
+    // What the change rests on, as the request's own card shows it (根拠・前例・似ているお願い), folded.
     return <div>
       <p className="text-small font-strong text-text">{n}. {a.systemLabel}：{a.operationLabel}</p>
       <ChangeSection view={a} unfolded />
+      <BasisFolds view={a} names={item.names} />
     </div>
   }
   const d = item.draft

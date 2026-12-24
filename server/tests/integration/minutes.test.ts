@@ -881,6 +881,30 @@ describe('「どのまとまりの会議ですか？」 (the server decides what
     expect([again.status, again.body.code]).toEqual([409, 'MINUTES_HAS_BUNDLE'])
   })
 
+  it('a meeting that says a 案件\'s name without the company in its brackets: that 案件 is the guess, not a tie between the company\'s two', async () => {
+    const other = dealIdOf('生成AI研修 2期（株式会社サンプル）')
+    const deal = dealIdOf('研修導入（株式会社サンプル）')
+    const asked = async () => (await call('mn-sato', 'GET', `${C()}/me/minutes/item/${salesId}/bundle-question`)).body.data as Json
+    const titleOf = (id: string) => (db.prepare('SELECT title FROM records WHERE company_id = ? AND id = ?').get(CO, id) as { title: string }).title
+    const titleIs = (id: string, t: string) => db.prepare('UPDATE records SET title = ? WHERE company_id = ? AND id = ?').run(t, CO, id)
+    const kept = [titleOf(salesId), titleOf(other)]
+    try {
+      titleIs(salesId, '生成AI研修 2期のお打ち合わせ')
+      expect((await asked()).suggested).toMatchObject({ id: other })
+      // The company written without its form: the 案件's own 相手, so its brackets are left out too.
+      titleIs(other, '生成AI研修 2期（サンプル）')
+      expect((await asked()).suggested).toMatchObject({ id: other })
+      // A word every title has says neither: the two stay together in the list.
+      titleIs(salesId, '研修のお打ち合わせ')
+      const tie = await asked()
+      expect([tie.suggested, tie.likely.map((x: Json) => x.id).sort()]).toEqual([null, [deal, other].sort()])
+      expect(linkOf(salesId, 'bundle')).toBeNull()
+    } finally {
+      titleIs(salesId, kept[0])
+      titleIs(other, kept[1])
+    }
+  })
+
   it('「『…』の会議ですか？」: the 相手\'s one open まとまり the member reads is suggested, never linked until はい', async () => {
     const suggestedOf = async (user: string) => (await questions(user)).questions.find(q => q.recordId === salesId)?.suggested
     // Two open deals of the 相手: the plain question.
