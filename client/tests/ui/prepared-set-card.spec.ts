@@ -95,7 +95,8 @@ test('a refused mail: the press says it stopped, and the mail read back as ready
   const state = await openPreview(page, 'prepared-set-card', { case: 'refused' })
   const c = card(page)
   await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
-  await expect(c).toContainText('送れなかったものがあったので、そこで止めました')
+  // One thing to do: the stop line points at the slot's own reason, never at something else (16段 4回目, 写真90).
+  await expect(c.locator('[data-set-stopped]')).toHaveText('送れなかったものがあったので、そこで止めました。上の「送っていません」の理由のとおりにしてから、もう一度押してください。')
   await expect(c.locator('[data-slot="thanks"] [data-slot-state="not-sent"]')).toHaveText('送っていません：資料が変わりました。新しい PDF を確かめてから送ってください。')
   await expect(c.locator('[data-slot="amount"] [data-slot-state="sent"]')).toBeVisible()
   expectNoPageErrors(state)
