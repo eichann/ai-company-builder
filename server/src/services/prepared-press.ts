@@ -195,10 +195,15 @@ export function createPreparedPress(deps: PreparedPressDeps) {
   }
 
   /** What a decided request recorded (a second press, after a crash, or after a refusal), read back. */
-  function decided(v: ApprovalView): SlotState {
+  function decided(member: Member, v: ApprovalView): SlotState {
     if (v.state === 'approved') return storedWriteOutcome('plugin-write', 'applied').state
-    // Used, and the write did not end well: it may have landed (never 送れていない from here).
-    if (v.state === 'failed') return 'unknown'
+    // Used, and the write did not end well: what its own write recorded — 送れていない only when the outside refused it for
+    // sure (`failed`); a write that may have landed, or none found, stays 分からない (never made twice from here).
+    if (v.state === 'failed') {
+      const id = v.outcome?.resultOperationId ?? null
+      const op = id ? deps.companyData.forCompany(member.companyId).plugins.operation(id) : null
+      return op ? storedWriteOutcome('plugin-write', op.state).state : 'unknown'
+    }
     // Stale, sent back, withdrawn: nothing written by it.
     return 'not-sent'
   }
@@ -208,7 +213,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     if (!f.approval && !f.draft) return 'absent'
     if (f.approval) {
       if (f.approval.state === 'pending') return mine(member, f.approval) ? null : 'waiting'
-      return decided(f.approval)
+      return decided(member, f.approval)
     }
     const st = f.draft!.state
     if (st === 'draft') return null
@@ -237,14 +242,17 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     const code = typeof answer.body.code === 'string' ? answer.body.code : null
     const op = isObj(answer.body.operation) ? answer.body.operation : null
     // A write was started (refused by the service, or still open from an earlier press): what it recorded.
-    if (op) return { state: storedWriteOutcome('plugin-write', op.state as string).state, code }
+    if (op) {
+      const state = storedWriteOutcome('plugin-write', op.state as string).state
+      return { state, code, error: state === 'not-sent' ? wordsOf(answer.body) : null }
+    }
     // A write that may have gone but is not settled (an earlier one still open, the outside holding another value after
     // our own write): never said to be not sent.
     if (code !== null && MAY_HAVE_GONE.has(code)) return { state: 'unknown', code }
     // Any other refusal (NOT_PENDING after another press, CONTENT_CHANGED…): the request as it is now.
     const again = await approvals.get(member, v.id)
     if (!again.ok) return { state: 'unknown', code }
-    const state = again.value.approval.state === 'pending' ? 'not-sent' : decided(again.value.approval)
+    const state = again.value.approval.state === 'pending' ? 'not-sent' : decided(member, again.value.approval)
     return { state, code, error: state === 'not-sent' ? wordsOf(answer.body) : null }
   }
 

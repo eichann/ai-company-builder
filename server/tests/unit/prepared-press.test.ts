@@ -101,6 +101,8 @@ function world(o: {
   sends: PluginStepSend[]; approvals: ApprovalView[]; drafts: OutboundMailView[]; unreadable?: string[]; runState?: string
   /** The record's runs, oldest first (`runsOf`). */
   runsOf?: Array<{ id: string; userId: string; step: string }>
+  /** The plugin operations a decided request's outcome names (`resultOperationId` → its state). */
+  pluginOps?: Record<string, string>
   approve?: (id: string) => ReturnType<PressApprovals['approve']>
   send?: (id: string) => ReturnType<PressMail['send']>
 }) {
@@ -131,7 +133,8 @@ function world(o: {
       return true
     },
   }
-  const companyData = { forCompany: () => ({ aiRuns }) } as unknown as CompanyDataSource
+  const plugins = { operation: (id: string) => (o.pluginOps?.[id] ? { id, state: o.pluginOps[id] } : null) }
+  const companyData = { forCompany: () => ({ aiRuns, plugins }) } as unknown as CompanyDataSource
   const presses: PressApprovals = {
     async get(_m, id) {
       const a = approvals.get(id)
@@ -424,5 +427,29 @@ describe('a slot that did not go says why, in its refusal\'s own words', () => {
     const r = await w.pressNow()
     expect(r.ok && r.value.press.outcome).toBe('stopped')
     expect(r.ok && r.value.press.slots[0]).toMatchObject({ state: 'not-sent', code: 'DOCUMENT_CHANGED', error: '資料が変わりました。新しい PDF を確かめてから送ってください。' })
+  })
+})
+
+describe('a write the outside refused for sure is 送れていない, with its words; one that may have landed stays 分からない', () => {
+  const failedBy = (op: string) => ({ state: 'failed' as const, outcome: { ...decidedByMe, resultOperationId: op } })
+
+  it('refused at the press: not-sent with the refusal\'s words; read back after, still not-sent (its write recorded failed)', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1')], pluginOps: { 'op-1': 'failed' },
+      approve: async id => { w.approvals.set(id, approval(id, failedBy('op-1'))); return refuse('unavailable', 'サンプルCRM が書き込みを断りました。', { code: 'WRITE_FAILED', operation: { state: 'failed' } }) },
+    })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.slots[0]).toMatchObject({ state: 'not-sent', code: 'WRITE_FAILED', error: 'サンプルCRM が書き込みを断りました。' })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['not-sent', 'held'])
+  })
+
+  it('a used request whose write may have landed, or whose write is not found, is never read as not-sent', async () => {
+    const maybe = world({ sends: [AMOUNT], approvals: [approval('apr-1', failedBy('op-1'))], drafts: [], pluginOps: { 'op-1': 'sent-unknown' } })
+    const v1 = await maybe.service.view(member, 'run-1')
+    expect(v1.ok && v1.value.prepared.slots[0]!.state).toBe('unknown')
+    const none = world({ sends: [AMOUNT], approvals: [approval('apr-1', failedBy('op-gone'))], drafts: [] })
+    const v2 = await none.service.view(member, 'run-1')
+    expect(v2.ok && v2.value.prepared.slots[0]!.state).toBe('unknown')
   })
 })

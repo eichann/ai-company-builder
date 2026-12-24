@@ -113,7 +113,7 @@ test('a mail still marked 「要確認」: no place to fill it here, the button 
 test('a new record like existing ones: the button is off and the request\'s own card is named for 同じ／別', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { case: 'similar' })
   const c = card(page)
-  await expect(c.locator('[data-set-blocked]')).toContainText('似ている記録があります')
+  await expect(c.locator('[data-set-blocked]')).toContainText('似ている案件があります。下の承認のカードで、同じか別かを選んでください。別なら、そこで［別の案件として作る］と［承認する］まで押してから')
   await expect(c.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
   expectNoPageErrors(state)
 })
@@ -150,5 +150,16 @@ test('［届いていなかった］ on a mail of unknown outcome reads the set 
   await c.getByRole('button', { name: '送られていなかった' }).click()
   await expect(c.locator('[data-slot="thanks"] [data-slot-state]')).toHaveCount(0)
   await expect(c.getByRole('button', { name: '確かめて送る' })).toBeVisible()
+  expectNoPageErrors(state)
+})
+
+test('the outside refused the change: 送っていません with its words even if read back as not known, and what to do next when nothing is left to press', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'writefail' })
+  const c = card(page)
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  await expect(c.locator('[data-slot="amount"] [data-slot-state="not-sent"]')).toHaveText('送っていません：サンプルCRM が書き込みを断りました。')
+  await expect(c.locator('[data-slot="thanks"] [data-slot-state="held"]')).toBeVisible()
+  await expect(c.locator('[data-set-stopped]')).toHaveText('送れなかったものがあったので、そこで止めました。AI にもう一度準備してもらってください。メールだけなら、下のカードから送れます。')
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toHaveCount(0)
   expectNoPageErrors(state)
 })

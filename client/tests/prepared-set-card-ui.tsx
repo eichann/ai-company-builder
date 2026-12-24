@@ -16,6 +16,8 @@
 //   allwait    both slots wait for someone else's OK: no button that would do nothing
 //   await      the AI marked the mail to await a reply: said on the card, and the press carries the day
 //   unknown    the mail's outcome is not known; ［届いていなかった］ reads the set again
+//   writefail  the outside refused the change: it did not go (read back as unknown here, as an older server would), the
+//              mail after it is held — nothing left to press
 //   pressing   a press is out elsewhere when the card opens; it ends, and ［読み直す］ shows what went
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
@@ -97,6 +99,13 @@ installElectronAPI({
       return { success: true, press: { outcome: 'stopped', slots: [
         { slot: 'amount', kind: 'operation', id: approval.id, state: 'sent', code: null },
         { slot: 'thanks', kind: 'mail', id: draft.id, state: 'not-sent', code: 'DOCUMENT_CHANGED', error: '資料が変わりました。新しい PDF を確かめてから送ってください。' },
+      ] } }
+    }
+    if (CASE === 'writefail') {
+      states = { amount: 'unknown', thanks: 'held' }
+      return { success: true, press: { outcome: 'stopped', slots: [
+        { slot: 'amount', kind: 'operation', id: approval.id, state: 'not-sent', code: 'WRITE_FAILED', error: 'サンプルCRM が書き込みを断りました。' },
+        { slot: 'thanks', kind: 'mail', id: draft.id, state: 'held', code: null },
       ] } }
     }
     if (CASE === 'lost') { states = { amount: 'sent', thanks: 'unknown' }; return { success: false, offline: true, code: null, error: 'つながりませんでした' } }

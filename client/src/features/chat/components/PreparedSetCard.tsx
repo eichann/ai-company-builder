@@ -23,7 +23,8 @@ const SET_WORDS = {
   notSent: '送っていません',
   stopped: '送れなかったものがあったので、そこで止めました。下の「AI が用意したもの」のカードで直してから、もう一度押してください。',
   marked: '「要確認」の印が残っています。下の「AI が用意したもの」のメールのカードで書き直してから、［読み直す］を押してください。',
-  similar: '似ている記録があります。下の「AI が用意したもの」の承認のカードで、同じか別かを選んでから、［読み直す］を押してください。',
+  similar: (kind: string) => `似ている${kind}があります。下の承認のカードで、同じか別かを選んでください。別なら、そこで［別の${kind}として作る］と［承認する］まで押してから、［読み直す］を押してください。`,
+  stoppedNoMore: '送れなかったものがあったので、そこで止めました。AI にもう一度準備してもらってください。メールだけなら、下のカードから送れます。',
   awaitReply: (day: string) => `送ったあと、相手の返事を待ちます（来なければ ${day}の朝に知らせます）`,
   awaitPast: '知らせる日が過ぎているので、返事は待ちません。待つときは、下のメールのカードから送ってください。',
   unknown: '届いたか分かりません。送った先で確かめてください',
@@ -88,6 +89,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const [note, setNote] = useState<Note>(null)
   /** The last press's answer per slot: a slot read back as ready again still says why it did not go. */
   const [last, setLast] = useState<Record<string, PressSlotResult>>({})
+  /** The last press stopped on a slot that did not go: said with what can be done next (below). */
+  const [stopped, setStopped] = useState(false)
   /** A set was drawn here: a read failing after that is said (a task that never had one stays quiet offline). */
   const shown = useRef(false)
 
@@ -125,8 +128,8 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const mail = toGo.map(s => items[s.slot]).find((x): x is Extract<Item, { kind: 'mail' }> => x?.kind === 'mail' && x.draft.state === 'draft')
   // What this card cannot settle itself: said, and pressing waits until it is settled on its own card below.
   const marked = mail ? [...marksLeft(mail.draft.subject), ...marksLeft(mail.draft.body ?? '')].length > 0 : false
-  const similar = toGo.some(s => { const x = items[s.slot]; return x?.kind === 'operation' && (x.approval.similar?.items.length ?? 0) > 0 })
-  const blocked = marked ? SET_WORDS.marked : similar ? SET_WORDS.similar : null
+  const similar = toGo.map(s => items[s.slot]).find((x): x is Extract<Item, { kind: 'operation' }> => x?.kind === 'operation' && (x.approval.similar?.items.length ?? 0) > 0)
+  const blocked = marked ? SET_WORDS.marked : similar ? SET_WORDS.similar(similar.approval.similar!.typeLabel) : null
   // 「返事を待つ」 as the mail's own card would first show it (one rule: awaitReplyDefault).
   const offer = mail && mail.draft.channel !== 'slack' ? mail.draft.awaitReply ?? null : null
   const wait = offer ? awaitReplyDefault(offer, localDay()) : null
@@ -137,6 +140,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   const press = async () => {
     setBusy(true)
     setNote(null)
+    setStopped(false)
     try {
       const r = await outbound.pressPreparedSet(companyId, set.runId, {
         hash: set.hash, slots: set.slots.map(s => ({ slot: s.slot, hash: s.hash })),
@@ -146,7 +150,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
       if (r.success) {
         setLast(Object.fromEntries(r.press.slots.map((x: PressSlotResult) => [x.slot, x])))
         if (r.press.outcome === 'changed') setNote({ tone: 'warn', text: SET_WORDS.changed })
-        if (r.press.outcome === 'stopped') setNote({ tone: 'warn', text: SET_WORDS.stopped })
+        setStopped(r.press.outcome === 'stopped')
       } else {
         // Refused before anything (not ready, a press already out) or lost on the way: what the server holds says which.
         setNote({ tone: 'warn', text: r.offline || r.code === null ? SET_WORDS.lost : r.error })
@@ -172,6 +176,7 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
         <RereadButton busy={reading} onRead={reread} />
       </div>}
       {wait?.on && toGo.length > 0 && <p data-await-reply className="text-small text-text-muted">{awaitReply ? SET_WORDS.awaitReply(awaitDayLabel(awaitReply.until)) : SET_WORDS.awaitPast}</p>}
+      {stopped && <p role="status" data-set-stopped className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX.warn}`}>{toGo.length > 0 ? SET_WORDS.stopped : SET_WORDS.stoppedNoMore}</p>}
       {note && <p role="status" className={`rounded-control border px-2 py-1.5 text-small ${STATE_BOX[note.tone]}`}>{note.text}</p>}
       {/* A press out elsewhere (another window, or one that never finished): its time is the server's, read again here. */}
       {pressing && <div className="flex flex-wrap items-center gap-2">
@@ -225,7 +230,9 @@ function SlotItem({ n, slot, item, companyId, onResolved }: { n: number; slot: P
  * (read back as ready again): then why, in the refusal's own words, and where to put it right.
  */
 function SlotLine({ slot, last }: { slot: PreparedSlotView; last: PressSlotResult | undefined }) {
-  const s = slot.state === 'ready' && last?.state === 'not-sent' ? 'not-sent' : slot.state
+  // The last press said it did not go; read back as ready again, or as 分からない (a used request whose write is not
+  // found), what that press was told still stands.
+  const s = last?.state === 'not-sent' && (slot.state === 'ready' || slot.state === 'unknown') ? 'not-sent' : slot.state
   if (s === 'ready') return null
   const text = s === 'sent' ? SET_WORDS.sent : s === 'not-sent' ? SET_WORDS.notSent : s === 'unknown' ? SET_WORDS.unknown
     : s === 'waiting' ? SET_WORDS.waiting : s === 'held' ? SET_WORDS.held : null
