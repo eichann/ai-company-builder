@@ -133,6 +133,10 @@ const RECORDING_ANSWER_MAX = 1024 * 1024
 const RECORDING_BODY_MAX = 64 * 1024
 /** How long a recording waits for the window's first page before it gives up (and is discarded). */
 const RECORDING_START_MS = 20_000
+/** The empty page `openAfresh` goes through. */
+const EMPTY_PAGE = 'about:blank'
+/** Said when the site's page could not be opened again and its window was closed. */
+const PAGE_NOT_REOPENED = 'サイトのページを開き直せなかったため、サイトの窓を閉じました。少し待ってから、もう一度開いてください。'
 /** How long a run waits for the first page of a window it opened again (then it goes on, and the run's own checks decide). */
 const RUN_WINDOW_LOAD_MS = 20_000
 
@@ -1142,6 +1146,44 @@ export function createBrowserWindowShell(options: {
           signal.removeEventListener('abort', onStop)
         }
       }
+      /** Loads `url` and says whether a new document is there: the load ended and the main frame changed documents on the way. */
+      const loadDocument = async (url: string): Promise<boolean> => {
+        let changed = false
+        // Told for a new document only (a move within the page is `did-navigate-in-page`); the empty page is no page of the site's.
+        const onNavigate = (_event: unknown, at: string) => { if ((at === EMPTY_PAGE) === (url === EMPTY_PAGE)) changed = true }
+        if (contents.isDestroyed()) return false
+        contents.on('did-navigate', onNavigate)
+        try {
+          return (await navigate(() => contents.loadURL(url), new AbortController().signal)) && changed
+        } finally {
+          if (!contents.isDestroyed()) contents.removeListener('did-navigate', onNavigate)
+        }
+      }
+      /**
+       * The page around the AI's use of the window is always opened afresh, and this is the one place that does it (`enter`,
+       * `leave`), in `ai` mode with the gate as it is: `fresh` only once a new document of `url` was seen to load (a GET: a
+       * form's answer is asked again as a page, never its form sent again). An address with a fragment is opened from an
+       * empty page, both seen to load; the login and the fragment stay. `kept`: not opened afresh, nothing emptied. `gone`:
+       * the page was emptied and its address did not open, asked twice — never left empty for the person: the caller closes
+       * the window.
+       */
+      const openAfresh = async (url: string): Promise<'fresh' | 'kept' | 'gone'> => {
+        if (!url.includes('#')) return (await loadDocument(url)) ? 'fresh' : 'kept'
+        if (!(await loadDocument(EMPTY_PAGE))) return !contents.isDestroyed() && contents.getURL() === EMPTY_PAGE ? 'gone' : 'kept'
+        if (!(await loadDocument(url)) && !(await loadDocument(url))) return 'gone'
+        // 「戻る」 as before: the empty page and the entry this page replaces go (at most: the empty page, one failed load, the
+        // entry). Tidying only: an entry that stays changes nothing about the new page (going back to it opens an empty page).
+        try {
+          const history = contents.navigationHistory
+          for (let i = 0, replaced = false; i < 3 && !replaced; i++) {
+            const before = history.getActiveIndex() - 1
+            const entry = before >= 0 ? history.getEntryAtIndex(before) : null
+            if (!entry || (entry.url !== EMPTY_PAGE && entry.url !== url) || !history.removeEntryAtIndex(before)) break
+            replaced = entry.url === url
+          }
+        } catch { /* the entries stay */ }
+        return 'fresh'
+      }
       /** The page's dialogs since the last action's result, told with the next result ("What a press did"). */
       const dialogsSeen: BrowserActDialog[] = []
       /** The write run's own record of a confirm answered OK (`BrowserWorkHooks.confirmed`); null: every confirm is cancelled. */
@@ -1177,6 +1219,17 @@ export function createBrowserWindowShell(options: {
       let pageWrites = 0
       /** Whether the operator did anything in this run (then the page is loaded afresh before the member gets it back). */
       let actedOnPage = false
+      /** The window goes instead of being handed back with its page (its login stays: the next run opens it again); `say`: the person is told why. */
+      const closeInstead = (say: boolean) => {
+        log.warn('[browser] the page could not be loaded afresh around the operator; the window is closed')
+        actedOnPage = false
+        browsing = false
+        const open = !win.isDestroyed()
+        revoke()
+        if (!open) return
+        win.destroy()
+        if (say) void dialog.showMessageBox({ type: 'info', message: PAGE_NOT_REOPENED, buttons: [BROWSER_WORDS.closeNotice] }).catch(() => { /* the app is going */ })
+      }
       // While the operator has the window (and while it is given back), a page's beforeunload never keeps its document.
       contents.on('will-prevent-unload', event => { if (browsing || actedOnPage) event.preventDefault() })
       /**
@@ -1225,8 +1278,9 @@ export function createBrowserWindowShell(options: {
           // through it. A GET of the address it shows (else the site's start page); a load that does not end refuses the run.
           const host = state.site.host
           const shown = contents.getURL()
-          browsing = await navigate(() => contents.loadURL(sameDomainPath(shown, host) !== null ? shown : `https://${host}/`), new AbortController().signal)
-          browsing &&= browseReady()
+          const opened = await openAfresh(sameDomainPath(shown, host) !== null ? shown : `https://${host}/`)
+          if (opened === 'gone') { closeInstead(true); return false }
+          browsing = opened === 'fresh' && browseReady()
           return browsing
         },
         async leave() {
@@ -1240,21 +1294,13 @@ export function createBrowserWindowShell(options: {
           // fresh load cannot be made under the gate — the gate gone, the load refused or not ending — the window is closed
           // instead of handed back with that document (its login stays: the next run opens it again, agent-browser.md "The window a run needs"; review M, L1).
           if (actedOnPage) {
-            let fresh = false
+            let opened: 'fresh' | 'kept' | 'gone' = 'kept'
             if (browseReady() && state.site) {
               const host = state.site.host
               const now = contents.getURL()
-              const url = sameDomainPath(now, host) !== null ? now : `https://${host}/`
-              fresh = await navigate(() => contents.loadURL(url), new AbortController().signal)
+              opened = await openAfresh(sameDomainPath(now, host) !== null ? now : `https://${host}/`)
             }
-            if (!fresh) {
-              log.warn('[browser] the page could not be loaded afresh after the operator; the window is closed')
-              actedOnPage = false
-              browsing = false
-              revoke()
-              if (!win.isDestroyed()) win.destroy()
-              return
-            }
+            if (opened !== 'fresh' || !browseReady()) { closeInstead(opened === 'gone'); return }
           }
           actedOnPage = false
           browsing = false

@@ -1,0 +1,161 @@
+/**
+ * The page around the AI's use of the browser window is always opened afresh (`openAfresh`, electron/browser-window.ts): when
+ * the AI takes the window and when the person gets it back, in a real Electron window against a fictional local HTTPS site
+ * (tests/browser-window-harness/fresh-page.ts). Runs where a window can be made (macOS in CI, `client-tests.mjs` MACOS).
+ */
+import test, { before } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
+import fs from 'node:fs'
+import net from 'node:net'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+
+const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
+const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
+
+interface Entered { run: string; url: string; entered: boolean; another: boolean; sameAddress: boolean; sameBack: boolean; storage: unknown; loggedIn: boolean; pressed: string; reached: string[] }
+interface Left { run: string; url: string; pressed: string; during: string[]; another: boolean; sameAddress: boolean; sameBack: boolean; loggedIn: boolean; personSaves: unknown; after: string[] }
+interface NotOpening { entered: boolean | null; pressed: string | null; sameBack: boolean; url: string; another: boolean; told: string[]; reached: string[] }
+interface Result {
+  error?: string
+  enter: Entered[]
+  leave: Left[]
+  forms: Array<{ url: string; entered: boolean; another: boolean; sameAddress: boolean; reached: string[] }>
+  openedAtSecondTry: Record<'enter' | 'leave', NotOpening>
+  notOpened: Record<'enter' | 'leave', NotOpening>
+  notSeen: Record<'enterEmpty' | 'leaveEmpty' | 'enterPage' | 'leavePage', NotOpening>
+  historyThrows: Record<'enter' | 'leave', NotOpening>
+  gateGoes: Record<'enter' | 'leave', NotOpening>
+  between: Array<{ at: string; tried: unknown; url: string; reached: string[]; evil: number }>
+}
+let result: Result
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as net.AddressInfo
+      server.close(() => resolve(port))
+    })
+    server.on('error', reject)
+  })
+}
+
+before(async () => {
+  if (!canRun) return
+  const dir = makeTempDir('acb-fresh-page-')
+  fs.writeFileSync(path.join(dir, 'cert.cnf'), ['[req]', 'distinguished_name = dn', 'x509_extensions = ext', 'prompt = no', '[dn]', 'CN = op.test', '[ext]', 'subjectAltName = DNS:op.test, DNS:evil.test'].join('\n'))
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem'), '-config', path.join(dir, 'cert.cnf')], { stdio: 'ignore' })
+  const port = await freePort()
+  const electron = createRequire(import.meta.url)('electron') as string
+  const output = await new Promise<string>((resolve, reject) => {
+    const child = spawn(electron, [path.join(clientDir, 'tests/browser-window-harness/fresh-page.ts')], {
+      cwd: clientDir,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', BROWSER_TEST_DIR: dir, BROWSER_TEST_PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    stopWithTempDirs(child)
+    let out = ''
+    child.stdout.on('data', chunk => { out += chunk })
+    child.stderr.on('data', chunk => { out += chunk })
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, 300_000)
+    child.on('close', () => { clearTimeout(timer); if (timedOut) reject(new Error(`the Electron harness did not finish:\n${out.slice(-4000)}`)); else resolve(out.slice(-4000)) })
+  })
+  const file = path.join(dir, 'result.json')
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
+  fs.rmSync(dir, { recursive: true, force: true })
+  assert.ok(text !== null, `no result from the Electron harness:\n${output}`)
+  result = JSON.parse(text) as Result
+  assert.equal(result.error, undefined, result.error)
+})
+
+test('when the AI takes the window, the page is always opened afresh, whatever its address', { skip }, () => {
+  assert.equal(result.enter.length, 9)
+  for (const c of result.enter) {
+    const label = `${c.run} at ${c.url}`
+    assert.equal(c.entered, true, label)
+    assert.equal(c.another, true, `${label}: a new document`)
+    assert.equal(c.pressed, 'ok', label)
+    assert.deepEqual(c.reached, [], `${label}: nothing of the earlier page reaches the site`)
+  }
+})
+
+test('when the person gets the window back, the page is always opened afresh, whatever its address and its last press', { skip }, () => {
+  assert.equal(result.leave.length, 10)
+  for (const c of result.leave) {
+    const label = `${c.run} at ${c.url}`
+    assert.equal(c.pressed, 'ok', label)
+    assert.deepEqual(c.during, c.run === 'work' ? ['approved by copy'] : [], label)
+    assert.equal(c.another, true, `${label}: a new document`)
+    assert.deepEqual(c.after, ['person by page'], `${label}: only what the person does next`)
+    assert.equal(c.personSaves, 201, `${label}: the page works for the person`)
+  }
+})
+
+test('opened afresh, the page is where it was: the same address to its fragment, the same 「戻る」, the login kept', { skip }, () => {
+  for (const c of [...result.enter, ...result.leave]) {
+    const label = `${c.run} at ${c.url}`
+    assert.equal(c.sameAddress, true, label)
+    assert.equal(c.sameBack, true, `${label}: no entry more or less`)
+    assert.equal(c.loggedIn, true, label)
+  }
+  for (const c of result.enter) assert.equal(c.storage, 'yes', c.url)
+})
+
+test('a form\'s answer is opened afresh as a page: the form is never sent again', { skip }, () => {
+  assert.deepEqual(result.forms.map(f => f.url), ['https://op.test/p/posted', 'https://op.test/p/posted#x'])
+  for (const f of result.forms) assert.deepEqual({ ...f, url: '' }, { url: '', entered: true, another: true, sameAddress: true, reached: ['form by page'] }, f.url)
+})
+
+test('an address that does not open at once is asked once more; the window is never left empty: it is closed and the person told why', { skip }, () => {
+  for (const [when, c] of Object.entries(result.openedAtSecondTry)) {
+    assert.equal(c.url, 'https://op.test/p/a#sec', when)
+    assert.equal(c.another, true, when)
+    assert.deepEqual([c.told, c.reached], [[], []], when)
+    assert.equal(c.sameBack, true, `${when}: the same 「戻る」`)
+  }
+  assert.equal(result.openedAtSecondTry.enter.entered, true)
+  for (const [when, c] of Object.entries(result.notOpened)) {
+    assert.equal(c.url, 'closed', when)
+    assert.equal(c.told.length, 1, when)
+    assert.match(c.told[0]!, /開き直せなかったため、サイトの窓を閉じました/)
+    assert.deepEqual(c.reached, [], when)
+  }
+  assert.equal(result.notOpened.enter.entered, false)
+})
+
+test('a page not seen to be a new one is never taken for one: the AI does not start, the person does not get it back', { skip }, () => {
+  const { enterEmpty, leaveEmpty, enterPage, leavePage } = result.notSeen
+  // Nothing was emptied: the person's own page stays theirs.
+  assert.deepEqual([enterEmpty.entered, enterEmpty.url, enterEmpty.another], [false, 'https://op.test/p/a#sec', false])
+  assert.deepEqual([enterPage.entered, enterPage.url], [false, 'closed'])
+  for (const c of [leaveEmpty, leavePage]) {
+    assert.equal(c.pressed, 'ok')
+    assert.equal(c.url, 'closed')
+    assert.deepEqual(c.reached, [])
+  }
+})
+
+test('between the two pages the window\'s guards hold: nothing is sent, no other site is reached', { skip }, () => {
+  const held = { at: 'about:blank', tried: ['refused', 'refused'], url: 'https://op.test/p/a#sec', reached: [], evil: 0 }
+  assert.deepEqual(result.between, [held, held])
+})
+
+test('without the window\'s write gate the page is not handed over: the AI does not start, the person\'s window is closed', { skip }, () => {
+  assert.equal(result.gateGoes.enter.entered, false)
+  assert.equal(result.gateGoes.leave.pressed, 'ok')
+  assert.equal(result.gateGoes.leave.url, 'closed')
+  assert.deepEqual(result.gateGoes.leave.reached, [])
+})
+
+test('a 「戻る」 that cannot be tidied does not stop the handover: the page is a new one all the same', { skip }, () => {
+  assert.equal(result.historyThrows.enter.entered, true)
+  for (const [when, c] of Object.entries(result.historyThrows)) {
+    assert.deepEqual([c.url, c.another, c.told, c.reached], ['https://op.test/p/a#sec', true, [], []], when)
+  }
+})
