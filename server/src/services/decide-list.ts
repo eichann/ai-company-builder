@@ -35,7 +35,7 @@ import { MESSAGE_TYPE, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '.
 import { SKILL_SHARE_OPERATION } from '../../shared/core/approvals'
 import { turnHolder } from '../../shared/core/record-turns'
 import { aiTurnStates, implementsInterface, noTurnStates, type TypeDefinition } from '../../shared/core/record-types'
-import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer } from '../../shared/types/decide-list'
+import type { AiDoneAnswer, AiDoneItemView, DecideItemView, DecideListAnswer, DecideSetRef } from '../../shared/types/decide-list'
 import type { Clock } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { RecordAccessRow, RecordCandidateFilter, RecordRepository, RecordStateFieldsRow } from '../ports/records'
@@ -109,7 +109,7 @@ export function createDecideListService(deps: DecideListDeps) {
      * shows a Skill asked to be shared (approvals.md "Skills asked to be shared"); to any other app such an approval
      * is no decision (it would approve it without placing it).
      */
-    list(member: Member, ask: { handed?: boolean; skillShare?: boolean } = {}): DecideListAnswer {
+    list(member: Member, ask: { handed?: boolean; skillShare?: boolean; sets?: readonly SetToPress[] } = {}): DecideListAnswer {
       const checkedAt = deps.clock.now()
       const handle = deps.companyData.forCompany(member.companyId)
       const records = handle.records
@@ -264,6 +264,9 @@ export function createDecideListService(deps: DecideListDeps) {
         ...(contacts.has(s.view.recordId) ? { contactId: contacts.get(s.view.recordId)! } : {}),
         ...askOf(s),
       }))
+      // 「確かめて送る」 (one job, one row): the items of a set still to press, named only while the member reads its record.
+      const setOf = setsOf(records, reads, items.map(i => i.recordId), ask.sets ?? [])
+      for (const i of items) { const ref = setOf.get(i.recordId); if (ref) Object.assign(i, { set: ref }) }
       return { available: true, items, total: verdicts.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt, ...(ask.handed === true ? { handed: { total: handed.length } } : {}) }
     },
 
@@ -361,6 +364,29 @@ function openProposalsOf(records: RecordRepository, reads: (r: RecordAccessRow) 
 }
 
 /** Each reply request's contact (its `interaction` origin link) when live, allowed and read by the member. */
+/** A set the member's own run prepared, still to press (`prepared-press.ts` `pendingSets`). */
+export interface SetToPress { runId: string; recordId: string; itemIds: readonly string[] }
+
+/**
+ * Each answered item that is in a set to press → the set's ref. A set whose record is gone or not read by the member names
+ * nothing (its items stay rows of their own); an item in two sets keeps the first (the newest). `count` = every item of the set ready to
+ * press (each read by the member: `pendingSets` leaves out a set holding anything they cannot read).
+ */
+function setsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, answered: readonly string[], sets: readonly SetToPress[]): Map<string, DecideSetRef> {
+  const out = new Map<string, DecideSetRef>()
+  if (sets.length === 0) return out
+  const here = new Set(answered)
+  const rows = new Map(records.byIds([...new Set(sets.map(s => s.recordId))]).map(r => [r.id, r]))
+  for (const s of sets) {
+    const mine = s.itemIds.filter(id => here.has(id) && !out.has(id))
+    const row = rows.get(s.recordId)
+    if (mine.length === 0 || !row || row.removedAt !== null || !reads(row)) continue
+    const ref: DecideSetRef = { key: `set:${s.runId}`, recordId: s.recordId, title: row.title, count: s.itemIds.length }
+    for (const id of mine) out.set(id, ref)
+  }
+  return out
+}
+
 function contactsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, requests: RecordAccessRow[]): Map<string, string> {
   const out = new Map<string, string>()
   if (requests.length === 0) return out

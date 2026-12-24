@@ -14,11 +14,14 @@ import { companyMember } from './guards'
 import { APPROVAL_KINDS_HEADER, approvalKindsOf } from '../../shared/types/approvals'
 
 export const decideRoute = new Hono()
-const { decideList } = services
+const { decideList, preparedPress } = services
 
-decideRoute.get('/me/decide', companyMember, (c) => {
+decideRoute.get('/me/decide', companyMember, async (c) => {
   c.header('Cache-Control', 'no-store')
+  // The member's own sets still to press, so one set is one row (「確かめて送る（N件）」); a failed read leaves the rows as they were.
+  const sets = await preparedPress.pendingSets(c.var.member).catch(() => [])
   return c.json({ success: true, data: decideList.list(c.var.member, {
+    sets,
     handed: c.req.query('include') === 'handed',
     // A Skill asked to be shared only for an app that shows its card (approvals.md "Skills asked to be shared").
     skillShare: approvalKindsOf(c.req.header(APPROVAL_KINDS_HEADER)).skillShare,

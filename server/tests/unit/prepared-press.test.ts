@@ -101,6 +101,8 @@ const op = (o: Partial<AiRunOperationRow> & Pick<AiRunOperationRow, 'key' | 'kin
 /** A run that made `approvals` and `drafts` (in that order: the AI's order, never the press's), its step declaring `sends`. */
 function world(o: {
   sends: PluginStepSend[]; approvals: ApprovalView[]; drafts: OutboundMailView[]; unreadable?: string[]; runState?: string
+  /** The member's runs closed lately, newest closed first (`closedOnRecordsSince`). */
+  closed?: Array<{ id: string; userId: string; step: string; subject: { kind: 'record'; id: string } }>
   /** The record's runs, oldest first (`runsOf`). */
   runsOf?: Array<{ id: string; userId: string; step: string }>
   /** The plugin operations a decided request's outcome names (`resultOperationId` → its state). */
@@ -121,6 +123,7 @@ function world(o: {
   const aiRuns = {
     operations: () => ops,
     runsOf: () => o.runsOf ?? [],
+    closedOnRecordsSince: () => o.closed ?? [],
     byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done' }),
     press: () => press,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
@@ -432,6 +435,25 @@ describe('the record\'s set is found from the record, for its own person only', 
     expect(await theirs.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
     const builtIn = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [{ id: 'run-core', userId: 'u1', step: 'after_meeting' }] })
     expect(await builtIn.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
+  })
+})
+
+describe('the sets still to press, for 決めること (one job, one row)', () => {
+  const onDeal = [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting', subject: { kind: 'record' as const, id: 'deal-abc123' } }]
+  it('the newest set of each record with its items ready to press; one waiting for someone else\'s OK is not among them', async () => {
+    const w = world({
+      sends: [AMOUNT, { ...AMOUNT, slot: 'stage', operation: 'add_note' }], approvals: [approval('apr-1'), approval('apr-2', { operation: 'add_note', viewerMayApprove: false })], drafts: [],
+      closed: onDeal, runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }],
+    })
+    expect(await w.service.pendingSets(member)).toEqual([{ runId: 'run-1', recordId: 'deal-abc123', itemIds: ['apr-1'] }])
+  })
+
+  it('a set holding something the member cannot read, or not the record\'s newest, is left out whole', async () => {
+    const hidden = world({ sends: [AMOUNT], approvals: [approval('apr-1')], drafts: [], unreadable: ['apr-1'], closed: onDeal, runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await hidden.service.pendingSets(member)).toEqual([])
+    const older = world({ sends: [AMOUNT], approvals: [approval('apr-1')], drafts: [], closed: onDeal,
+      runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }, { id: 'run-2', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await older.service.pendingSets(member)).toEqual([])
   })
 })
 

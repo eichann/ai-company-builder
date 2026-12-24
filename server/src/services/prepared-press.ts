@@ -125,6 +125,12 @@ export function setOfOperations(ops: readonly AiRunOperationRow[]): { items: Set
   return { items: [...approvals, ...mails], incomplete }
 }
 
+/** A set still to press (`pendingSets`): its run, the record it was prepared on, and its items ready to press now. */
+export interface PendingSet { runId: string; recordId: string; itemIds: string[] }
+/** How far back 決めること looks for sets still to press, and how many runs at most. */
+export const PENDING_SET_DAYS = 14
+export const PENDING_SET_RUNS = 30
+
 export function createPreparedPress(deps: PreparedPressDeps) {
   const { runs, approvals, mail } = deps
   const now = () => (deps.now ? deps.now() : new Date())
@@ -298,7 +304,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     return p && p.state === 'pressing' && p.leaseUntil !== null && Date.parse(p.leaseUntil) > now().getTime() ? { pressAgainAt: p.leaseUntil } : null
   }
 
-  return {
+  const service = {
     /**
      * GET /prepared-sets?record=<id>: the member's own latest run on this record whose step declares `sends:` (newest
      * first), or null. Only the id: what it holds is read by `view`, with its own checks. Another person's run is never
@@ -315,6 +321,32 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         if (plugin?.sends(run.step.slice(sep + PLUGIN_RUN_STEP_SEPARATOR.length))) return ok({ runId: run.id })
       }
       return ok({ runId: null })
+    },
+
+    /**
+     * 「確かめて送る」 of 決めること (one job, one row): the member's own sets still to press, each the newest set of its record
+     * (the one the record's card shows, `ofRecord`), with the items of it that are ready to press now. Read as the member
+     * (`readSet`: a set holding anything they cannot read is left out whole, nothing of it named). Runs closed in the last
+     * `PENDING_SET_DAYS` days only, at most `PENDING_SET_RUNS` of them: an older set's items stay rows of their own.
+     */
+    async pendingSets(member: Member): Promise<PendingSet[]> {
+      const r = deps.companyData.forCompany(member.companyId).aiRuns
+      const since = new Date(now().getTime() - PENDING_SET_DAYS * 86_400_000).toISOString()
+      const out: PendingSet[] = []
+      const looked = new Set<string>()
+      for (const run of r.closedOnRecordsSince(member.userId, since, PENDING_SET_RUNS)) {
+        const recordId = run.subject.id
+        if (looked.has(recordId)) continue
+        looked.add(recordId)
+        const newest = await service.ofRecord(member, recordId)
+        if (!newest.ok || newest.value.runId !== run.id) continue
+        const set = await readSet(member, run.id)
+        if (!set.ok || set.value.readiness !== 'ready') continue
+        const views = slotViews(member, set.value.filled)
+        const itemIds = set.value.filled.flatMap((f, i) => (views[i]?.state === 'ready' && idOf(f) ? [idOf(f)!] : []))
+        if (itemIds.length > 0) out.push({ runId: run.id, recordId, itemIds })
+      }
+      return out
     },
 
     /** GET /ai-runs/:runId/prepared: the set as the run's person may press it now. */
@@ -401,6 +433,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       }
     },
   }
+  return service
 }
 
 export type PreparedPressService = ReturnType<typeof createPreparedPress>
