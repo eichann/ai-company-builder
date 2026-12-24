@@ -516,7 +516,7 @@ export function declineMinutesBundle(companyId: string, minutesId: string, write
  * version shown), settles an unknown send or discards — through main, with their session. Sending
  * reaches outside the company; 「メールを送る許可」 opens Google's page in the member's browser.
  */
-export type MailOutbound = ElectronPort<'getOutboundMail' | 'getOutboundMailRecipients' | 'updateOutboundMail' | 'addOutboundMailRecipient' | 'sendOutboundMail' | 'resolveOutboundMail' | 'discardOutboundMail' | 'connectGoogle' | 'openOutboundMailAttachment' | 'removeOutboundMailAttachment'>
+export type MailOutbound = ElectronPort<'getOutboundMail' | 'getOutboundMailRecipients' | 'updateOutboundMail' | 'addOutboundMailRecipient' | 'sendOutboundMail' | 'resolveOutboundMail' | 'discardOutboundMail' | 'connectGoogle' | 'openOutboundMailAttachment' | 'readOutboundMailAttachmentPages' | 'removeOutboundMailAttachment'>
 
 /** Reading one draft as the server holds it now (a task's 「AI が用意したもの」 shows the latest). */
 export type MailReads = ElectronPort<'getOutboundMail'>
@@ -803,4 +803,9 @@ export function reportHiddenStatus(startId: string, status: Args<'reportHiddenSt
 export type ChatAttentionOutbound = ElectronPort<'reportChatAttention'>
 export function reportChatAttention(companyId: string, report: ChatAttentionReport, outbound: ChatAttentionOutbound = window.electronAPI) {
   return outbound.reportChatAttention(companyId, report)
+}
+
+/** ［見る］ on the row of an AI working in a site: that site's window comes to the front. */
+export function openBrowserSite(companyId: string, host: string, site: ElectronPort<'openBrowserSite'> = window.electronAPI) {
+  return site.openBrowserSite(companyId, host)
 }

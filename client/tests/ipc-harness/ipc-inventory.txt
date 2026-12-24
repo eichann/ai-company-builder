@@ -297,6 +297,7 @@ contract.invoke okWaivers:grant
 contract.invoke okWaivers:list
 contract.invoke okWaivers:stopAll
 contract.invoke outboundMail:addRecipient
+contract.invoke outboundMail:attachmentPages
 contract.invoke outboundMail:createReply
 contract.invoke outboundMail:discard
 contract.invoke outboundMail:get
@@ -843,6 +844,7 @@ contract.type ElectronAPI.readDirectory = readDirectory: Invoke<'fs:readDirector
 contract.type ElectronAPI.readDirectoryTree = readDirectoryTree: (path: string, maxDepth?: number) => Promise<InvokeResult<'fs:readDirectoryTree'>>
 contract.type ElectronAPI.readFile = readFile: Invoke<'fs:readFile'>
 contract.type ElectronAPI.readFileBinary = readFileBinary: Invoke<'fs:readFileBinary'>
+contract.type ElectronAPI.readOutboundMailAttachmentPages = readOutboundMailAttachmentPages: Invoke<'outboundMail:attachmentPages'>
 contract.type ElectronAPI.readStepContinuation = readStepContinuation: Invoke<'pluginSteps:continuation'>
 contract.type ElectronAPI.readStepDeliverables = readStepDeliverables: Invoke<'pluginSteps:deliverables'>
 contract.type ElectronAPI.rebuildWritingStyle = rebuildWritingStyle: Invoke<'writingStyle:rebuild'>
@@ -1378,6 +1380,7 @@ contract.type IpcInvokeChannels.'okWaivers:grant' = 'okWaivers:grant': { args: [
 contract.type IpcInvokeChannels.'okWaivers:list' = 'okWaivers:list': { args: [companyId: string]; result: OkWaiverListResult }
 contract.type IpcInvokeChannels.'okWaivers:stopAll' = 'okWaivers:stopAll': { args: [companyId: string]; result: OkWaiverActResult }
 contract.type IpcInvokeChannels.'outboundMail:addRecipient' = 'outboundMail:addRecipient': { args: [companyId: string, messageId: string, email: string, name?: string]; result: OutboundMailResult }
+contract.type IpcInvokeChannels.'outboundMail:attachmentPages' = 'outboundMail:attachmentPages': { args: [companyId: string, messageId: string, sha256: string]; result: MailAttachmentPagesResult }
 contract.type IpcInvokeChannels.'outboundMail:createReply' = 'outboundMail:createReply': { args: [companyId: string, interactionId: string, reply: MailReplyInput]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:discard' = 'outboundMail:discard': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
 contract.type IpcInvokeChannels.'outboundMail:get' = 'outboundMail:get': { args: [companyId: string, messageId: string]; result: OutboundMailResult }
@@ -1393,7 +1396,7 @@ contract.type IpcInvokeChannels.'pluginOperations:recreate' = 'pluginOperations:
 contract.type IpcInvokeChannels.'pluginOperations:undo' = 'pluginOperations:undo': { args: [companyId: string, pluginId: string, operationId: string, conversationId?: string]; result: PluginOperationResult }
 contract.type IpcInvokeChannels.'pluginSteps:continuation' = 'pluginSteps:continuation': { args: [companyId: string, recordId: string]; result: PluginStepContinuation | null }
 contract.type IpcInvokeChannels.'pluginSteps:continue' = 'pluginSteps:continue': { args: [companyId: string, recordId: string, companyRoot?: string]; result: PluginStepContinueResult }
-contract.type IpcInvokeChannels.'pluginSteps:deliverables' = 'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
+contract.type IpcInvokeChannels.'pluginSteps:deliverables' = 'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | 'unread' | null }
 contract.type IpcInvokeChannels.'pluginSteps:onRecord' = 'pluginSteps:onRecord': { args: [companyId: string, recordId: string]; result: PluginStepButton[] }
 contract.type IpcInvokeChannels.'pluginSteps:start' = 'pluginSteps:start': { args: [companyId: string, recordId: string, pluginId: string, step: string, companyRoot?: string]; result: PluginStepStartResult }
 contract.type IpcInvokeChannels.'plugins:bridge' = 'plugins:bridge': { args: [companyId: string, plugin: PluginPackageRef, op: string, args: unknown, pressed?: true]; result: PluginBridgeAnswer }
@@ -1856,6 +1859,7 @@ main.handle okWaivers:grant @ features/approvals/ipc.ts (companyId, input)
 main.handle okWaivers:list @ features/approvals/ipc.ts (companyId)
 main.handle okWaivers:stopAll @ features/approvals/ipc.ts (companyId)
 main.handle outboundMail:addRecipient @ features/outbound-mail/ipc.ts (companyId, messageId, email, name)
+main.handle outboundMail:attachmentPages @ features/outbound-mail/ipc.ts (companyId, messageId, sha256)
 main.handle outboundMail:createReply @ features/outbound-mail/ipc.ts (companyId, interactionId, reply)
 main.handle outboundMail:discard @ features/outbound-mail/ipc.ts (companyId, messageId)
 main.handle outboundMail:get @ features/outbound-mail/ipc.ts (companyId, messageId)
@@ -2644,10 +2648,12 @@ preload readFile -> invoke fs:readFile($0)
 preload readFile : (path: string) => Promise<string | null>
 preload readFileBinary -> invoke fs:readFileBinary($0)
 preload readFileBinary : (path: string) => Promise<ArrayBuffer | null>
+preload readOutboundMailAttachmentPages -> invoke outboundMail:attachmentPages($0, $1, $2)
+preload readOutboundMailAttachmentPages : (companyId: string, messageId: string, sha256: string) => Promise<MailAttachmentPagesResult>
 preload readStepContinuation -> invoke pluginSteps:continuation($0, $1)
 preload readStepContinuation : (companyId: string, recordId: string) => Promise<PluginStepContinuation | null>
 preload readStepDeliverables -> invoke pluginSteps:deliverables($0, $1)
-preload readStepDeliverables : (companyId: string, recordId: string) => Promise<StepDeliverablesView | null>
+preload readStepDeliverables : (companyId: string, recordId: string) => Promise<StepDeliverablesView | "unread" | null>
 preload rebuildWritingStyle -> invoke writingStyle:rebuild($0)
 preload rebuildWritingStyle : (companyId: string) => Promise<WritingStyleResult>
 preload reconcileJobOccurrence -> invoke jobs:reconcileOccurrence($0, $1, $2, $3, $4, $5)

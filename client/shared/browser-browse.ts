@@ -27,6 +27,16 @@ export const BROWSER_BROWSE_TOOL_ID = `mcp__${BROWSER_REQUEST_SERVER}__${BROWSER
 export const BROWSER_WORK_TOOL = 'browser_work'
 export const BROWSER_WORK_TOOL_ID = `mcp__${BROWSER_REQUEST_SERVER}__${BROWSER_WORK_TOOL}`
 
+/**
+ * The site a call of these two tools works in while it runs, and what it was asked, for the chat's live row; null for any
+ * other tool. The AI wrote both: shown as text, and whether the site may be opened is main's answer.
+ */
+export function siteAtWork(toolName: string, input: unknown): { host: string; task: string } | null {
+  if (toolName !== BROWSER_BROWSE_TOOL_ID && toolName !== BROWSER_WORK_TOOL_ID) return null
+  const { site, task } = (input ?? {}) as { site?: unknown; task?: unknown }
+  return typeof site === 'string' && site ? { host: site, task: typeof task === 'string' ? task : '' } : null
+}
+
 export const BROWSER_BROWSE_LIMITS = Object.freeze({
   /** Steps (one closed CLI start each) per request, and the whole request: the `standard` budget (browser-run-budget.ts). */
   rounds: BROWSER_RUN_BUDGETS.standard.steps,
@@ -449,6 +459,15 @@ export type BrowserBrowseAnswer =
   | { do: 'done'; result: string; unread: number[] }
   | { do: 'stop'; why: BrowserBrowseStop; unread: number[] }
 
+/** The page's words as drawn (`BROWSER_POINT_SCRIPT`); outside text. */
+export interface BrowserPageWords {
+  /** `row`: a table's row, its places the cells in order (an empty one is ''); else what is drawn side by side. */
+  lines: Array<{ row: boolean; places: string[] }>
+  truncated: boolean
+  /** A frame of the same site is shown, whose words are not here. */
+  frames: boolean
+}
+
 /** What the window does with the operator's actions (the shell's `browse`, electron/browser-window.ts). */
 export interface BrowserBrowseSurface {
   /**
@@ -460,6 +479,8 @@ export interface BrowserBrowseSurface {
   leave(): Promise<void>
   /** The page now (the main frame), or null when it cannot be read. */
   snapshot(): Promise<BrowserPageSnapshot | null>
+  /** The page's words row by row, for reading a value off them (browser-point.ts); null when they cannot be read. Optional: a surface without it gives no values. */
+  words?(): Promise<BrowserPageWords | null>
   /**
    * The screen as the window draws it now, with `page`'s elements marked by their numbers (agent-browser.md "The operator
    * sees the screen"): for the operator's next step only, memory only; null when it cannot be made (the step goes on with
@@ -992,6 +1013,9 @@ export const BROWSER_BROWSE_CARD_WORDS = {
   section: 'ブラウザ操作の係の AI のまとめ（係の AI がページを読んで書いたものです。相談の AI には渡していません。機械で確かめた値ではありません）',
   asked: '頼んだもの',
   readOk: '読めました（AI の判断です）',
+  /** A value the app read off the page itself, where the AI pointed. */
+  readFrom: (text: string, line: string) => `${text}（画面の行：「${line}」）`,
+  toldAi: '「頼んだもの」のうち、数字と日付は相談の AI にも渡しました。番号と画面の行は渡していません。',
   note: 'AI がサイトの画面を読んでまとめたものです。機械で確かめた値ではありません。大事な値は、サイトの画面で確かめてください。',
 } as const
 
@@ -1001,10 +1025,13 @@ export function browseCard(input: {
   items: readonly string[]
   outcome: { kind: 'done'; result: string } | { kind: 'stopped'; why: BrowserBrowseStop }
   unread: readonly number[]
+  /** The headings whose value the app read off the page itself (browser-carried.ts), each shown with the page's line. */
+  carried?: ReadonlyArray<{ label: string; text: string; from: { line: string } }>
 }): BrowserCard {
   const C = BROWSER_BROWSE_CARD_WORDS
   const done = input.outcome.kind === 'done'
   const all = done && input.unread.length === 0
+  const carriedOf = (h: string) => input.carried?.find(v => v.label === h)
   const result = input.outcome.kind === 'done' && input.outcome.result.trim() !== '' ? input.outcome.result : null
   return {
     title: C.title,
@@ -1016,12 +1043,12 @@ export function browseCard(input: {
         heading: C.asked,
         rows: input.items.map((h, i) => ({
           label: h,
-          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: C.readOk } : { status: 'unreadable' as const },
+          value: done && !input.unread.includes(i + 1) ? { status: 'read' as const, text: carriedOf(h) ? C.readFrom(carriedOf(h)!.text, carriedOf(h)!.from.line) : C.readOk } : { status: 'unreadable' as const },
         })),
       }] : []),
     ],
     checks: [],
-    notes: [C.note],
+    notes: [C.note, ...(input.carried?.length ? [C.toldAi] : [])],
   }
 }
 

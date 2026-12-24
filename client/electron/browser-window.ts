@@ -54,6 +54,7 @@ import {
 import { drawScreenMarks, screenMarks } from '../shared/browser-screen-marks'
 import { settlePage } from './features/browser/page-settle'
 import { BrowserNotSentError, createSessionLanes, exactRead, throughSession, writeThroughSession, type PagelessSession, type SessionAnswer, type SessionRequest } from './features/browser/read-session'
+import { BROWSER_POINT_SCRIPT, readBrowserPageWords } from '../shared/browser-point'
 import { workWindowSend, type BrowserWorkHooks, type HeldBody, type HeldPageWriteAnswer } from '../shared/browser-frame-writes'
 import { builtBodySendable, heldPartsOf, type HeldPart } from '../shared/browser-attach'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-runner'
@@ -1376,6 +1377,8 @@ export function createBrowserWindowShell(options: {
           if (!contents.isDestroyed()) contents.setBackgroundThrottling(true)
           if (state.contentsId === contentsId) await setMode('human')
         },
+        // The page's words row by row, read as the snapshot is (the isolated world): nothing of the page is changed or allowed by it.
+        words: async () => readBrowserPageWords(await inWorld(BROWSER_POINT_SCRIPT)),
         // The account marker's content, digested here (never kept, logged or sent as itself).
         async accountMarker(meta: string) {
           const v = await inWorld(browserAccountMarkerScript(meta))

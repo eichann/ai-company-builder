@@ -213,13 +213,57 @@ test('a set that is over, or broken by a request taken back and a mail sent by h
   }
 })
 
-test('a change shows what it rests on, as its own card does: the quote from the meeting, folded under the change', async ({ page }) => {
+test('an attached proposal is read in the card, without a press; the one press waits for its pages and names that file', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'file' })
+  const c = card(page)
+  const send = c.getByRole('button', { name: '確かめて送る' })
+  await expect(c).toContainText('中身を読み込んでいます')
+  await expect(send).toHaveAttribute('disabled', '')
+  await page.evaluate(() => (window as unknown as { givePages: () => void }).givePages())
+  const pages = c.getByRole('region', { name: '提案書（架空商事様）.pdfの中身（3ページ）' })
+  await expect(pages.getByRole('img')).toHaveCount(3)
+  // Pictures only: nothing in them can be pressed.
+  await expect(pages.locator('a, button, iframe, object, embed')).toHaveCount(0)
+  // The last page is reached by scrolling inside the card.
+  await pages.getByRole('img', { name: '提案書（架空商事様）.pdfの3ページ目（全3ページ）' }).scrollIntoViewIfNeeded()
+  await expect(pages.getByRole('img').nth(2)).toBeInViewport()
+  // What the AI assumed stands open before the press.
+  await expect(c.getByRole('list', { name: '確かめられなかったこと' })).toContainText('開始の時期（2月と想定しました）')
+  if (process.env.SET_CARD_SCREENSHOT) await c.screenshot({ path: process.env.SET_CARD_SCREENSHOT })
+  await pressMailSend(send)
+  await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
+  expect(await pressed(page)).toEqual([{ hash: H('5'), slots: [{ slot: 'amount', hash: H('a') }, { slot: 'thanks', hash: H('b') }], attachmentsShown: ['e'.repeat(64)] }])
+  expectNoPageErrors(state)
+})
+
+test('a proposal whose pages cannot be shown keeps ［開いて確かめる］ and can be sent, as before', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'nofile' })
+  const c = card(page)
+  await expect(c).toContainText('中身をここに出せませんでした。「開いて確かめる」で見てください。')
+  await expect(c.getByRole('button', { name: '提案書（架空商事様）.pdfを開いて確かめる' })).toBeEnabled()
+  await expect(c.getByRole('button', { name: '確かめて送る' })).not.toHaveAttribute('disabled')
+  expectNoPageErrors(state)
+})
+
+test('what was read is not the file that will be sent: nothing of it is shown and nothing can be sent, until it is read again and is', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'otherfile' })
+  const c = card(page)
+  await expect(c.getByRole('alert')).toContainText('送るファイルと同じ物か、確かめられませんでした。このままでは送れません。')
+  await expect(c.getByRole('img', { name: /ページ目/ })).toHaveCount(0)
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toHaveAttribute('disabled', '')
+  await c.getByRole('button', { name: '読み直す' }).click()
+  await expect(c.getByRole('img', { name: /ページ目/ })).toHaveCount(3)
+  await expect(c).toContainText('2ページ目は、空か、前のページと同じに見えます。')
+  await expect(c.getByRole('button', { name: '確かめて送る' })).not.toHaveAttribute('disabled')
+  expectNoPageErrors(state)
+})
+
+test('a change shows what it rests on, as its own card does: the meeting\'s quote under it, open without a press when it is short', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card')
   const change = card(page).locator('[data-slot]').nth(0)
   await expect(change).toContainText('根拠：『金額は 150 万円で進めることになりました』（材料 1）')
   await expect(change).toContainText('前例：なし')
-  await change.getByText('根拠：『金額は 150 万円で進めることになりました』（材料 1）').click()
-  await expect(change).toContainText('会議「研修導入のお打ち合わせ」の議事録から')
+  await expect(change.getByText('会議「研修導入のお打ち合わせ」の議事録から')).toBeVisible()
   expectNoPageErrors(state)
 })
 
@@ -232,3 +276,56 @@ test('no mail in the set: said plainly, and only the change is pressed', async (
   expectNoPageErrors(state)
 })
 
+
+test('the AI\'s 確かめる点 of what this set sends stand just above its press, once; what the change rests on is open', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { points: 'own' })
+  const c = card(page)
+  const points = c.getByRole('region', { name: '確かめる点' })
+  await expect(points).toContainText('人数は30名としました')
+  await expect(page.getByText('人数は30名としました')).toHaveCount(1)
+  await expect(page.getByRole('region', { name: 'AI が用意したもの', exact: true })).toBeVisible()
+  await expect(c.locator('blockquote')).toBeVisible()
+  const [box, button] = [await points.boundingBox(), await c.getByRole('button', { name: '確かめて送る' }).boundingBox()]
+  expect(button!.y - (box!.y + box!.height)).toBeLessThan(40)
+  if (process.env.SET_CARD_SCREENSHOT) await c.screenshot({ path: process.env.SET_CARD_SCREENSHOT })
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
+  expectNoPageErrors(state)
+})
+
+test('another preparation\'s 確かめる点 stay below, never beside this press; 「ありません」 is no box', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { points: 'other' })
+  await expect(page.getByRole('region', { name: 'AI が用意したもの', exact: true })).toContainText('人数は30名としました')
+  await expect(card(page)).not.toContainText('人数は30名')
+  await openPreview(page, 'prepared-set-card', { points: 'none' })
+  await expect(card(page).getByRole('button', { name: '確かめて送る' })).toBeEnabled()
+  await expect(card(page).getByRole('region', { name: '確かめる点' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('the mail says itself what it could not confirm: that list alone stands above the press, the AI\'s points stay below', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { points: 'own', unconfirmed: '1' })
+  const c = card(page)
+  await expect(c.getByRole('list', { name: '確かめられなかったこと' })).toHaveCount(1)
+  await expect(c).not.toContainText('人数は30名')
+  await expect(page.getByRole('region', { name: 'AI が用意したもの', exact: true })).toContainText('人数は30名としました')
+  expectNoPageErrors(state)
+})
+
+test('the press waits while the points are read, but not for ever; not read is said, with the way to read again', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { points: 'slow' })
+  const c = card(page)
+  const button = c.getByRole('button', { name: '確かめて送る' })
+  await expect(c).toContainText('確かめる点を読み込んでいます')
+  // Past the moment the mail has to be in plain sight anyway: only the read keeps it off now.
+  await page.waitForTimeout(2_500)
+  await expect(c).toContainText('確かめる点を読み込んでいます')
+  expect(await button.isDisabled()).toBe(true)
+  await expect(c.locator('[data-points-unread]')).toBeVisible({ timeout: 10_000 })
+  await expect(button).toBeEnabled()
+  await openPreview(page, 'prepared-set-card', { points: 'unread' })
+  await expect(c.locator('[data-points-unread]')).toContainText('読み込めませんでした')
+  await c.getByRole('button', { name: '読み直す' }).click()
+  await expect(c.getByRole('region', { name: '確かめる点' })).toContainText('人数は30名としました')
+  expectNoPageErrors(state)
+})

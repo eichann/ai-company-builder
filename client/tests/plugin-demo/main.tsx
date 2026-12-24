@@ -414,6 +414,7 @@ const api: Partial<ElectronAPI> = {
     return { success: true, draft: draftOf(s) }
   },
   openOutboundMailAttachment: async () => ({ success: false, offline: false, error: 'デモなので、添付のファイルは開けません。中身はプラグインの画面で読めます。' }),
+  readOutboundMailAttachmentPages: async () => ({ success: true, pages: null }),
   removeOutboundMailAttachment: async () => {
     return { success: false, offline: false, code: null, error: 'デモなので、付いているファイルは外せません。' }
   },

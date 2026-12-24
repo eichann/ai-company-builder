@@ -526,15 +526,21 @@ export function isBrowserSkillReceipt(v: unknown): v is BrowserSkillReceipt {
 }
 
 /**
- * The first number of the receipt's shape in the site's answer to the write (its body as text), standing on its own (no
- * letter, digit, `_` or `-` right before or after it); null when there is none. Only that value ever leaves this function.
+ * The one number of the receipt's shape in the site's answer to the write (its body as text), standing on its own (no
+ * letter, digit, `_` or `-` right before or after it); null when there is none, or when the answer holds two different ones:
+ * which of them this write made cannot be told, and the first would be a guess (an earlier application's number listed
+ * above it went into the record). The same number written twice is one. Only that value ever leaves this function.
  */
 export function browserReceiptIn(receipt: BrowserSkillReceipt, answer: string): string | null {
   if (!isBrowserSkillReceipt(receipt) || typeof answer !== 'string') return null
   const source = receipt.number.split(/(\{[nx]\})/).filter(p => p !== '')
     .map(p => (p === '{n}' ? '[0-9]{1,12}' : p === '{x}' ? '[A-Za-z0-9]{1,24}' : p.replace(/-/g, '\\-'))).join('')
-  const m = new RegExp(`(?<![A-Za-z0-9_-])(${source})(?![A-Za-z0-9_-])`).exec(answer.slice(0, 512 * 1024))
-  return m ? m[1] : null
+  let found: string | null = null
+  for (const m of answer.slice(0, 512 * 1024).matchAll(new RegExp(`(?<![A-Za-z0-9_-])(${source})(?![A-Za-z0-9_-])`, 'g'))) {
+    if (found !== null && m[1] !== found) return null
+    found = m[1]
+  }
+  return found
 }
 
 /**
@@ -593,14 +599,15 @@ function showOf(v: unknown, fixed: Readonly<Record<string, string>>, body: reado
 /**
  * The fields of a held write to a `confirm: person` target that nobody could explain to the person (sorted): every name
  * that is not fixed, bound, shown or one of the frameworks' anti-forgery fields. Such a write is refused, never asked
- * (browser design 12-22 §2-2). A target without `confirm`: none (its rules are the run's promise).
+ * (browser design 12-22 §2-2). A target without `confirm`: none (its rules are the run's promise); one with `showAll`: none
+ * either, since its card shows every field the write carries, by the site's own name when there is no better one.
  */
 export function browserConfirmUnexplained(
-  frame: Pick<BrowserSkillWrite, 'fields' | 'bind' | 'show' | 'confirm'>,
+  frame: Pick<BrowserSkillWrite, 'fields' | 'bind' | 'show' | 'confirm'> & { showAll?: true },
   fieldNames: readonly string[],
   isImplicit: (name: string) => boolean,
 ): string[] {
-  if (frame.confirm !== 'person') return []
+  if (frame.confirm !== 'person' || frame.showAll) return []
   const has = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
   return [...new Set(fieldNames)].filter(k => !has(frame.fields, k) && !has(frame.bind, k) && !has(frame.show, k) && !isImplicit(k)).sort()
 }
@@ -762,7 +769,7 @@ function patternCovers(other: string, made: string): boolean {
  * anything); the query is not looked at. Wider than
  * `browserFramesMayMeet` on purpose (the safe side, and no import of the match from here).
  */
-function writesMayMeet(a: BrowserSkillWrite, b: BrowserSkillWrite): boolean {
+export function writesMayMeet(a: BrowserSkillWrite, b: BrowserSkillWrite): boolean {
   // The method the site acts on (a POST with `_method: PUT` is a PUT to it).
   if ((a.fields._method ?? a.method) !== (b.fields._method ?? b.method)) return false
   // A–Z folded and a trailing `/` dropped: a site may read `/Requests/submit/` as `/requests/submit`.

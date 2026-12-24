@@ -17,7 +17,7 @@ export interface BrowserRequestView {
   pressedAt?: string
 }
 
-/** The card's one-time value for one press of 1 to 5 applications (answered only by the registration). */
+/** The card's one-time value for one press of 1 to 5 applications, or of a list (answered only by the registration). */
 export interface BrowserRequestPressRegistered {
   pressToken: string
   expiresAt: string

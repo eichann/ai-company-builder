@@ -112,6 +112,14 @@ const SENSITIVE_RE = /pass|pwd|secret|token|csrf|xsrf|session|sess_?id|auth|api[
 const PW_RE = /(^|[^a-z])pw([^a-z]|$)/i
 export const isSensitiveFieldName = (name: string): boolean => SENSITIVE_RE.test(name) || PW_RE.test(name)
 
+const SECRET_WORDS_RE = /password|passwd|passcode|passphrase|csrf|xsrf|captcha|パスワード|パスコード|パスフレーズ|暗証番号|(?:pwd|token|secret|credential)s?(?= |$)|(?:^| )(?:pw|otp|nonce)(?= |$)|(?<!s)sess(?:ion)? ?(?:id|key)(?= |$)|(?:api|access|private|auth) ?key(?= |$)|(?:^| )auth ?code(?= |$)/
+/**
+ * Names whose value a card the person checks before a send leaves out: by whole words. Not `isSensitiveFieldName`: a record
+ * drops too much on the safe side, but a card that hides `passenger_name` keeps from the person what they are there to check.
+ */
+export const isSecretFieldName = (name: string): boolean =>
+  SECRET_WORDS_RE.test(name.normalize('NFKC').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/[^\p{L}]+/gu, ' ').toLowerCase())
+
 /**
  * A word a recording keeps as written (a path segment, a query key, one part of a key): lowercase ASCII letters joined by
  * `-` or `_` (a leading `_` too: `_method`), at most 24. Anything else — a digit, a capital, a dot, `@`, `%`, a character
