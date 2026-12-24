@@ -1908,7 +1908,7 @@ test('the read-back: a write whose answer was lost is found done when its own ad
     reads: { '/coupons': '{"title":"秋のクーポン"}' },
   })
   nested.w.onStep = () => { nested.w.reads['/coupons'] = '{"title":"冬のクーポン"}' }
-  assert.equal(await nested.tool.execute({ site: HOST, task: 'x', skill: 'coupons' }), workWordsForAi({ kind: 'unknown' }, [], []))
+  assert.equal(await nested.tool.execute({ site: HOST, task: 'x', skill: 'coupons' }), workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   assert.equal(nested.w.calls.includes('frameReport done read-back'), false)
 
   // Nothing changed (the value was already so), or the read differs: no proof → the person is asked as before.
@@ -1921,7 +1921,7 @@ test('the read-back: a write whose answer was lost is found done when its own ad
     not.w.onStep = () => { not.w.reads['/coupons'] = `{"title":"${after}"}` }
     const words = await not.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
     assert.equal(not.w.calls.includes('frameReport done read-back'), false, `${before} → ${after}`)
-    assert.equal(words, workWordsForAi({ kind: 'unknown' }, [], []))
+    assert.equal(words, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   }
 })
 
