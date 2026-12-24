@@ -9,7 +9,7 @@ import path from 'node:path'
 import { createParagraphRewrites } from '../electron/features/plugins/paragraph-rewrites'
 import { documentVersion, paragraphSpans, paragraphsOf } from '../electron/features/plugins/documents'
 import { paragraphProposalProvider } from '../electron/records/paragraph-proposal-tool'
-import { PARAGRAPH_PROPOSAL_PART_TYPE, type ParagraphProposalCardRef } from '../shared/paragraph-proposals'
+import { markedChange, PARAGRAPH_PROPOSAL_PART_TYPE, readParagraphProposalCard, shownChange, type ParagraphProposalCardRef } from '../shared/paragraph-proposals'
 import type { RecordTurnAccess } from '../electron/records/api'
 
 const REC = 'deal-abc123'
@@ -43,9 +43,10 @@ function world(listed: string[] = [DOC], viaLink = false) {
     return fs.existsSync(dir) ? fs.readdirSync(dir).map(d => fs.readFileSync(path.join(dir, d, ...DOC.split('/')), 'utf8')) : []
   }
   const para = (i: number) => paragraphSpans(fs.readFileSync(file, 'utf8'))[i]
-  const propose = (i: number, text: string) => rewrites.propose('c1', { conversationId: 'conv-1', recordId: REC, path: DOC, version: documentVersion(fs.readFileSync(file, 'utf8')), paragraphId: para(i).id, text })
+  const propose = (i: number, text: string) => rewrites.propose('c1', { conversationId: 'conv-1', recordId: REC, path: DOC, version: documentVersion(fs.readFileSync(file, 'utf8')), changes: [{ paragraphId: para(i).id, text }] })
+  const proposeAll = (at: Array<[number, string]>) => rewrites.propose('c1', { conversationId: 'conv-1', recordId: REC, path: DOC, version: documentVersion(fs.readFileSync(file, 'utf8')), changes: at.map(([i, text]) => ({ paragraphId: para(i).id, text })) })
   return {
-    root, file, rewrites, kept, para, propose, list: (ps: string[] | null) => { files = ps }, as: (m: string | null) => { member = m },
+    root, file, rewrites, kept, para, propose, proposeAll, list: (ps: string[] | null) => { files = ps }, as: (m: string | null) => { member = m },
     whileNaming: (f: (() => void) | null) => { onId = f }, afterAside: (f: (() => void) | null) => { onAside = f }, done: () => fs.rmSync(real, { recursive: true, force: true }),
   }
 }
@@ -55,7 +56,7 @@ test('the AI\'s proposal writes nothing; the member\'s press rewrites that parag
   const p = await w.propose(1, '導入の効果は月30時間です。\n根拠は下のとおり。')
   assert.equal(p.ok, true)
   const card = (p as { card: ParagraphProposalCardRef }).card
-  assert.deepEqual({ fileName: card.fileName, before: card.before }, { fileName: '提案書.md', before: '導入の効果は月20時間です。\n根拠は下のとおり。' })
+  assert.deepEqual({ fileName: card.fileName, changes: card.changes }, { fileName: '提案書.md', changes: [{ before: '導入の効果は月20時間です。\n根拠は下のとおり。', after: '導入の効果は月30時間です。\n根拠は下のとおり。' }] })
   assert.ok(!JSON.stringify(card).includes('.personal'), 'the card holds the name, not the path')
   assert.equal(fs.readFileSync(w.file, 'utf8'), TEXT, 'a proposal changes nothing')
   assert.deepEqual(w.kept(), [])
@@ -114,8 +115,8 @@ test('only a file the step made for the record, read as the screen reads it; the
   const w = world(['営業部/.personal/ほかの.md']); t.after(w.done)
   assert.deepEqual(await w.propose(1, '書き換えた段落'), { ok: false, code: 'NOT_MADE' })
   w.list([DOC])
-  assert.deepEqual(await w.propose(1, '一つ目\n\n二つ目'), { ok: false, code: 'NOT_ONE_PARAGRAPH' })
-  assert.deepEqual(await w.propose(1, '導入の効果は月20時間です。\n根拠は下のとおり。'), { ok: false, code: 'SAME' })
+  assert.deepEqual(await w.propose(1, '一つ目\n\n二つ目'), { ok: false, code: 'NOT_ONE_PARAGRAPH', paragraphId: w.para(1).id })
+  assert.deepEqual(await w.propose(1, '導入の効果は月20時間です。\n根拠は下のとおり。'), { ok: false, code: 'SAME', paragraphId: w.para(1).id })
   const p = await w.propose(1, '書き換えた段落')
   // Off the record's list by the time of the press (the やること closed, the folder no longer readable): nothing written.
   w.list([])
@@ -128,7 +129,7 @@ test('only a file the step made for the record, read as the screen reads it; the
   // A file with other line ends is not rewritten from here (its bytes could not be kept as they are).
   fs.writeFileSync(w.file, TEXT.replace(/\n/g, '\r\n'))
   const crlf = await w.rewrites.read('c1', REC, DOC) as { version: string; paragraphs: Array<{ id: string }> }
-  assert.deepEqual(await w.rewrites.propose('c1', { conversationId: null, recordId: REC, path: DOC, version: crlf.version, paragraphId: crlf.paragraphs[1].id, text: 'x' }), { ok: false, code: 'CANNOT' })
+  assert.deepEqual(await w.rewrites.propose('c1', { conversationId: null, recordId: REC, path: DOC, version: crlf.version, changes: [{ paragraphId: crlf.paragraphs[1].id, text: 'x' }] }), { ok: false, code: 'CANNOT' })
 })
 
 function access(memberTurn: boolean): RecordTurnAccess {
@@ -145,9 +146,10 @@ test('the AI\'s tools: only in a turn the member started; the proposal becomes t
   const listed = JSON.parse(await tools.execute('records_made_documents', { recordId: REC })) as { files: string[] }
   assert.deepEqual(listed.files, [DOC])
   const doc = JSON.parse(await tools.execute('records_made_documents', { recordId: REC, path: DOC })) as { version: string; paragraphs: Array<{ id: string; text: string }> }
-  const answer = JSON.parse(await tools.execute('records_propose_paragraph', { recordId: REC, path: DOC, version: doc.version, paragraphId: doc.paragraphs[4].id, text: '以上です。' })) as { proposed?: boolean }
+  const answer = JSON.parse(await tools.execute('records_propose_paragraph', { recordId: REC, path: DOC, version: doc.version, changes: [{ paragraphId: doc.paragraphs[4].id, text: '以上です。' }, { paragraphId: doc.paragraphs[1].id, text: '導入の効果は月30時間です。' }] })) as { proposed?: boolean }
   assert.equal(answer.proposed, true)
-  assert.equal(cards.length, 1)
+  assert.equal(cards.length, 1, 'one card for every paragraph of the document')
+  assert.equal((cards[0].data as ParagraphProposalCardRef).changes.length, 2)
   assert.equal(cards[0].type, PARAGRAPH_PROPOSAL_PART_TYPE)
   assert.equal(fs.readFileSync(w.file, 'utf8'), TEXT, 'the AI\'s tool writes nothing')
 })
@@ -196,4 +198,65 @@ test('an editor that had the file open and writes to it during the swap: what it
   assert.deepEqual(await w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id), { kind: 'done' })
   assert.deepEqual([...w.kept()].sort(), [TEXT, TEXT + '開いたままのエディタの保存\n'].sort(), 'the late write is in the backup history')
   assert.deepEqual(fs.readdirSync(path.dirname(w.file)), ['提案書.md'])
+})
+
+test('several paragraphs of a document are one card and one press: every one rewritten, all else byte for byte, one version kept', async t => {
+  const w = world(); t.after(w.done)
+  // Given out of order: the card shows them in the document's order.
+  const p = await w.proposeAll([[4, '以上です'], [1, '導入の効果は月30時間です。'], [3, '違う段落']])
+  const card = (p as { card: ParagraphProposalCardRef }).card
+  assert.deepEqual(card.changes.map(c => c.after), ['導入の効果は月30時間です。', '違う段落', '以上です'])
+  assert.deepEqual(await w.rewrites.apply('c1', card.id), { kind: 'done' })
+  assert.equal(fs.readFileSync(w.file, 'utf8'), '# 架空商事さま ご提案  \n\n導入の効果は月30時間です。\n\n\n\n同じ段落\n\n違う段落\n\n以上です\n')
+  assert.deepEqual(w.kept(), [TEXT])
+  assert.deepEqual(await w.rewrites.undo('c1', card.id), { kind: 'undone' })
+  assert.equal(fs.readFileSync(w.file, 'utf8'), TEXT)
+})
+
+test('one change that cannot be made proposes none; a save after the proposal leaves every paragraph as the member has it', async t => {
+  const w = world(); t.after(w.done)
+  const at = (id: string, text: string) => ({ paragraphId: id, text })
+  const ask = (changes: Array<{ paragraphId: string; text: string }>) => w.rewrites.propose('c1', { conversationId: null, recordId: REC, path: DOC, version: documentVersion(TEXT), changes })
+  const [one, two] = [w.para(1).id, w.para(2).id]
+  assert.deepEqual(await ask([at(one, '書き換えた段落'), at('no-such', '別の段落')]), { ok: false, code: 'NO_PARAGRAPH', paragraphId: 'no-such' })
+  assert.deepEqual(await ask([at(one, '書き換えた段落'), at(one, '別の段落')]), { ok: false, code: 'TWICE', paragraphId: one })
+  assert.deepEqual(await ask([]), { ok: false, code: 'TOO_MANY' })
+  const p = await ask([at(one, '書き換えた段落'), at(two, '別の段落')])
+  // The member rewrote one of the two meanwhile: neither is touched.
+  const theirs = TEXT.replace('月20時間', '月25時間')
+  fs.writeFileSync(w.file, theirs)
+  assert.deepEqual(await w.rewrites.apply('c1', (p as { card: ParagraphProposalCardRef }).card.id), { kind: 'changed' })
+  assert.equal(fs.readFileSync(w.file, 'utf8'), theirs)
+  assert.deepEqual(w.kept(), [])
+})
+
+test('a card stored with one paragraph beside its name still reads; one with a change that does not read is not drawn', () => {
+  const base = { id: 'x', companyId: 'c1', conversationId: null, fileName: '提案書.md', at: '2026-12-24T00:00:00.000Z' }
+  assert.deepEqual(readParagraphProposalCard({ ...base, before: '前', after: '後' })?.changes, [{ before: '前', after: '後' }])
+  assert.equal(readParagraphProposalCard({ ...base, changes: [{ before: '前', after: '後' }, { before: '前' }] }), undefined)
+  assert.equal(readParagraphProposalCard({ ...base, changes: [] }), undefined)
+})
+
+test('an HTML document\'s marks are left out only while they are the same and the words still differ', () => {
+  const row = (n: string) => `<tr>\n<td>回数</td><td>${n}</td>\n</tr>`
+  assert.deepEqual(shownChange('提案書.html', { before: row('全4回'), after: row('全3回') }), { before: '回数 全4回', after: '回数 全3回' })
+  const link = { before: '<a href="https://a.example">資料1</a>', after: '<a href="https://b.example">資料2</a>' }
+  assert.deepEqual(shownChange('提案書.html', link), link, 'a changed link is shown as it is')
+  const moved = { before: '<b>80</b>万円', after: '<b>80 </b>万円' }
+  assert.deepEqual(shownChange('提案書.html', moved), moved, 'a change the words alone do not show is shown as it is')
+  const note = { before: '<b>a</b>', after: '<b>b</b>' }
+  assert.deepEqual(shownChange('提案書.md', note), note)
+})
+
+test('what differs is marked, an amount or a date with its unit; nothing of either text is left out', () => {
+  const c = { before: '研修は全4回、金額は132万円、部長会は1月25日です。', after: '研修は全3回、金額は120万円（税抜）、部長会は1月15日です。' }
+  const m = markedChange(c)
+  const changed = (ps: Array<{ text: string; changed: boolean }>) => ps.filter(p => p.changed).map(p => p.text)
+  assert.deepEqual(changed(m.before), ['4回', '132万円', '25日'])
+  assert.deepEqual(changed(m.after), ['3回', '120万円（税抜）', '15日'])
+  assert.equal(m.before.map(p => p.text).join(''), c.before)
+  assert.equal(m.after.map(p => p.text).join(''), c.after)
+  // Too long to compare word by word: the whole middle is marked, never taken for the same.
+  const long = { before: 'あ1'.repeat(1500), after: 'い2'.repeat(1500) }
+  assert.deepEqual(changed(markedChange(long).after), [long.after])
 })
