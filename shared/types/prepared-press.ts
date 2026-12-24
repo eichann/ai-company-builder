@@ -48,6 +48,8 @@ export interface PressSlotResult {
   state: SlotState
   /** The refusal's code when it was refused (CONTENT_CHANGED, NOT_PENDING, a mail's own codes…), else null. */
   code: string | null
+  /** When it did not go (`not-sent`): the refusal's own words for the member (the mail's or the request's). Added later. */
+  error?: string
 }
 
 export interface PressAnswer {

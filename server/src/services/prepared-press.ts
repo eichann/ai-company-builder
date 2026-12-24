@@ -25,6 +25,8 @@
  */
 import { pressOutcome, PRESSED_REASON, slotGate, type SlotState } from '../../shared/core/prepared-press'
 import { canonicalJson } from '../../shared/core/fixed-content'
+import { marksLeft } from '../../shared/core/unfilled-marks'
+import { unfilledText } from './mail/outbound-mail'
 import { RECORD_ID_RE } from '../../shared/core/records'
 import { MAX_STEP_SENDS } from '../../shared/core/plugin-flow-declaration'
 import { PLUGIN_RUN_STEP_SEPARATOR } from '../../shared/core/plugin-run-step-name'
@@ -181,6 +183,10 @@ export function createPreparedPress(deps: PreparedPressDeps) {
   /** The content hash of what fills a slot (its card's), or null for an empty optional slot. */
   const itemHash = (f: Filled): string | null => f.approval?.hash ?? f.draft?.hash ?? null
 
+  /** One slot tried: its state, the refusal's code, and — only when it did not go — the refusal's own words for the member. */
+  type SlotTry = { state: SlotState; code: string | null; error?: string | null }
+  const wordsOf = (body: Record<string, unknown>): string | null => (typeof body.error === 'string' ? body.error : null)
+
   /** A request the presser approves themselves: pending and theirs, or decided by them. Else it waits for someone else. */
   function mine(member: Member, v: ApprovalView): boolean {
     if (v.state === 'pending') return v.viewerMayApprove
@@ -218,7 +224,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
    * - a mail: `outbound.startSend` (outbound-mail.ts, in the same transaction as the busy check) inserts the send row
    *   before the provider is called; a second gets SEND_IN_PROGRESS.
    */
-  async function pressRequest(member: Member, v: ApprovalView, seen: string, showsOkReasons: boolean): Promise<{ state: SlotState; code: string | null }> {
+  async function pressRequest(member: Member, v: ApprovalView, seen: string, showsOkReasons: boolean): Promise<SlotTry> {
     // The hash the person saw on this slot; an OK (`ok_by`) only when the press says its reasons were shown.
     const answer = await approvals.approve(member, v.id, { hash: seen, reason: PRESSED_REASON }, { showsOkReasons })
     if (answer.ok) {
@@ -238,10 +244,11 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     // Any other refusal (NOT_PENDING after another press, CONTENT_CHANGED…): the request as it is now.
     const again = await approvals.get(member, v.id)
     if (!again.ok) return { state: 'unknown', code }
-    return { state: again.value.approval.state === 'pending' ? 'not-sent' : decided(again.value.approval), code }
+    const state = again.value.approval.state === 'pending' ? 'not-sent' : decided(again.value.approval)
+    return { state, code, error: state === 'not-sent' ? wordsOf(answer.body) : null }
   }
 
-  async function pressMail(member: Member, v: OutboundMailView, seen: string, given: Record<string, unknown>): Promise<{ state: SlotState; code: string | null }> {
+  async function pressMail(member: Member, v: OutboundMailView, seen: string, given: Record<string, unknown>): Promise<SlotTry> {
     const body: Record<string, unknown> = { hash: seen }
     if (given.attachmentsShown !== undefined) body.attachmentsShown = given.attachmentsShown
     if (given.awaitReply !== undefined) body.awaitReply = given.awaitReply
@@ -252,12 +259,25 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     const again = mail.get(member, v.id)
     const st = again.ok ? again.value.draft.state : null
     const state: SendState = st === 'sent' ? 'sent' : (st === 'draft' && code !== 'SEND_IN_PROGRESS') || st === 'discarded' ? 'not-sent' : 'unknown'
-    return { state, code }
+    return { state, code, error: state === 'not-sent' ? wordsOf(sent.body) : null }
   }
 
-  const slotView = (member: Member, f: Filled): PreparedSlotView => ({
-    slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), hash: itemHash(f), state: readBack(member, f) ?? 'ready',
-  })
+  /**
+   * Each slot as a press now would meet it: what its item recorded, else whether what it rests on lets it go
+   * (`slotGate`, as the press itself judges) — a slot that would wait or be held never reads as ready to press. A slot
+   * still to go before it counts as going (the press tries it first).
+   */
+  const slotViews = (member: Member, filled: Filled[]): PreparedSlotView[] => {
+    const slots = filled.map(f => f.slot)
+    const before: SlotState[] = []
+    return filled.map((f, i) => {
+      const back = readBack(member, f)
+      const gate = back === null ? slotGate(slots, i, before) : null
+      const state: SlotState | 'ready' = back ?? (gate === 'hold' ? 'held' : gate === 'wait' ? 'waiting' : 'ready')
+      before.push(state === 'ready' ? 'sent' : state)
+      return { slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), hash: itemHash(f), state }
+    })
+  }
 
   /**
    * A press under way now (its lease not run out), and when the set may be pressed again if it never finishes (a press
@@ -291,7 +311,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     async view(member: Member, runId: string): Promise<Outcome<{ prepared: PreparedSetView }>> {
       const set = await readSet(member, runId)
       if (!set.ok) return set
-      return ok({ prepared: { runId, readiness: set.value.readiness, hash: set.value.hash, slots: set.value.filled.map(f => slotView(member, f)), pressing: pressingNow(member, runId) } })
+      return ok({ prepared: { runId, readiness: set.value.readiness, hash: set.value.hash, slots: slotViews(member, set.value.filled), pressing: pressingNow(member, runId) } })
     },
 
     /**
@@ -318,13 +338,20 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       }
       // What was shown is not what is there: nothing starts, and no claim is taken.
       if (first.value.hash !== b.hash || !sameAsSeen(first.value)) return changed(first.value)
+      // A mail still marked 「要確認」 would be refused at its own send, maybe after a write went: the whole set is refused
+      // before anything starts (the content is the one hashed above, so the marks read here are the ones that would go).
+      const marked = first.value.filled.find(f => f.draft && readBack(member, f) === null && [...marksLeft(f.draft.subject), ...marksLeft(f.draft.body ?? '')].length > 0)
+      if (marked?.draft) {
+        const left = [...marksLeft(marked.draft.subject), ...marksLeft(marked.draft.body ?? '')]
+        return refuse('conflict', unfilledText(left[0]!.what), { code: 'UNFILLED_LEFT' })
+      }
       const r = deps.companyData.forCompany(member.companyId).aiRuns
       const claim = deps.newClaim()
       const at = now()
       if (!r.claimPress(runId, { hash: b.hash, claim, by: member.userId, at: at.toISOString(), leaseUntil: new Date(at.getTime() + PRESS_LEASE_MS).toISOString() }, at.toISOString())) {
         // What already went (each item's own record) and when it may be pressed again: never an endless wait.
         return refuse('conflict', PRESS_IN_PROGRESS.error, {
-          code: PRESS_IN_PROGRESS.code, pressing: pressingNow(member, runId), slots: first.value.filled.map(f => slotView(member, f)),
+          code: PRESS_IN_PROGRESS.code, pressing: pressingNow(member, runId), slots: slotViews(member, first.value.filled),
         })
       }
       let ending: 'pressed' | 'waiting' | 'released' = 'released'
@@ -339,6 +366,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         for (const [i, f] of set.value.filled.entries()) {
           let state = readBack(member, f)
           let code: string | null = null
+          let error: string | null | undefined = null
           if (state === null) {
             const gate = slotGate(slots, i, states)
             if (gate === 'hold') state = 'held'
@@ -346,12 +374,12 @@ export function createPreparedPress(deps: PreparedPressDeps) {
             else {
               // A slot that throws is that slot's unknown (it may have gone); the answer still lists the others.
               try {
-                ({ state, code } = f.approval ? await pressRequest(member, f.approval, itemHash(f)!, route.showsOkReasons === true) : await pressMail(member, f.draft!, itemHash(f)!, b))
+                ({ state, code, error } = f.approval ? await pressRequest(member, f.approval, itemHash(f)!, route.showsOkReasons === true) : await pressMail(member, f.draft!, itemHash(f)!, b))
               } catch { state = 'unknown'; code = null }
             }
           }
           states.push(state)
-          results.push({ slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), state, code })
+          results.push({ slot: f.slot.slot, kind: f.slot.kind, id: idOf(f), state, code, ...(error ? { error } : {}) })
         }
         const outcome = pressOutcome(states)
         ending = outcome === 'waiting' ? 'waiting' : 'pressed'

@@ -675,5 +675,7 @@ export interface PreparedPressInput {
   slots: Array<{ slot: string; hash: string | null }>
   /** The files the card showed with its mail (their sha256): the server sends a mail with files only when it gets them. */
   attachmentsShown?: string[]
+  /** 「返事を待つ」 for the set's mail, as its card's default shows it (the server checks the day). */
+  awaitReply?: { until: string }
 }
 export type PreparedPressResult = { success: true; press: PressAnswer } | { success: false; offline: boolean; code: string | null; error: string }

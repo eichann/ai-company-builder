@@ -9,6 +9,13 @@
 //   lost       the press's answer never arrives: 届いたか分かりません, read again; the second read says what went
 //   waiting    the change waits for someone else's OK; the mail went
 //   many       the change has many fields: all of them shown, none folded
+//   refused    the mail is refused at its send (its document changed): the press stops; read back, the mail is ready again
+//              and still says why it did not go
+//   marked     the mail still holds 「（要確認：日程）」: not pressable here, sent to the mail's own card
+//   similar    the change would make a new record like existing ones: not pressable here, sent to the request's own card
+//   allwait    both slots wait for someone else's OK: no button that would do nothing
+//   await      the AI marked the mail to await a reply: said on the card, and the press carries the day
+//   unknown    the mail's outcome is not known; ［届いていなかった］ reads the set again
 //   pressing   a press is out elsewhere when the card opens; it ends, and ［読み直す］ shows what went
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
@@ -41,18 +48,20 @@ const approval: ApprovalView = {
   ...(many ? { glance: { reasons: [], rulesChanged: false, steady: [] } } : {}),
   create: null, similar: null, basis: null, precedents: { total: 0, items: [] }, materials: [], proposedReason: '商談で金額が決まったため',
   requestedBy: 'u-sato', requestedByAi: true, approver: 'u-sato', approverRule: 'requester', approverRuleLabel: '頼んだ人',
+  ...(CASE === 'similar' ? { create: { title: '架空商事 研修', fields: [] }, similar: { items: [{ recordId: 'deal-preview02', title: '架空商事 研修（昨年）' }], typeLabel: '案件', outside: 'checked' } } : {}),
   hash: H('a'), version: 1, createdAt: '2026-12-24T01:00:00.000Z', viewerMayApprove: true, viewerIsRequester: true, outcome: null,
 } as unknown as ApprovalView
 const draft: OutboundMailView = {
   id: 'outbound_message-0123456789abcdef', state: 'draft', version: 1, hash: H('b'), channel: 'email', interactionId: null, from: 'sato@div.example', byMe: true,
   to: [{ ref: `r${'1'.repeat(24)}`, email: 'yamada@kakuu.example', name: '山田 太郎', source: 'calendar', firstTime: false }], cc: [],
-  subject: '本日はありがとうございました', body: '山田様\n\n本日はありがとうございました。\nお見積りは 1,500,000 円で進めます。\n',
+  subject: '本日はありがとうございました', body: `山田様\n\n本日はありがとうございました。\nお見積りは 1,500,000 円で進めます。\n${CASE === 'marked' ? '次回は（要確認：日程）に伺います。\n' : ''}`,
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null,
-  lastChangedBy: 'ai', updatedAt: '2026-12-24T01:00:00Z', awaitReply: null,
+  lastChangedBy: 'ai', updatedAt: '2026-12-24T01:00:00Z', awaitReply: CASE === 'await' ? { expected: true, defaultUntil: '2099-01-07', chosenUntil: null } : null,
+  basis: { lookedUp: true, sources: [], unconfirmed: ['次回の日程'], leftOut: [] },
 } as unknown as OutboundMailView
 
 type Slot = PreparedSetView['slots'][number]
-let states: { amount: Slot['state']; thanks: Slot['state'] } = { amount: 'ready', thanks: 'ready' }
+let states: { amount: Slot['state']; thanks: Slot['state'] } = CASE === 'allwait' ? { amount: 'waiting', thanks: 'waiting' } : CASE === 'unknown' ? { amount: 'sent', thanks: 'unknown' } : { amount: 'ready', thanks: 'ready' }
 let reads = 0
 let presses = 0
 const set = (): PreparedSetView => ({
@@ -74,11 +83,22 @@ installElectronAPI({
     return { success: true, prepared: set() }
   },
   getApproval: async () => ({ success: true, approval, names: {} }),
-  getOutboundMail: async () => ({ success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : draft }),
+  getOutboundMail: async () => ({ success: true, draft: CASE === 'drift' ? { ...draft, hash: H('c'), version: 2 } : { ...draft, state: states.thanks === 'unknown' ? 'unknown' : states.thanks === 'sent' ? 'sent' : 'draft' } as OutboundMailView }),
+  resolveOutboundMail: async (_c: string, _id: string, sent: boolean) => {
+    states = { ...states, thanks: sent ? 'sent' : 'ready' }
+    return { success: true, draft: { ...draft, state: sent ? 'sent' : 'draft' } as OutboundMailView }
+  },
   pressPreparedSet: async (_c: string, _r: string, input: PreparedPressInput): Promise<PreparedPressResult> => {
     log(input)
     presses++
     if (CASE === 'changed' && presses === 1) return { success: true, press: { outcome: 'changed', slots: [] } }
+    if (CASE === 'refused') {
+      states = { amount: 'sent', thanks: 'ready' }
+      return { success: true, press: { outcome: 'stopped', slots: [
+        { slot: 'amount', kind: 'operation', id: approval.id, state: 'sent', code: null },
+        { slot: 'thanks', kind: 'mail', id: draft.id, state: 'not-sent', code: 'DOCUMENT_CHANGED', error: '資料が変わりました。新しい PDF を確かめてから送ってください。' },
+      ] } }
+    }
     if (CASE === 'lost') { states = { amount: 'sent', thanks: 'unknown' }; return { success: false, offline: true, code: null, error: 'つながりませんでした' } }
     states = CASE === 'waiting' ? { amount: 'waiting', thanks: 'sent' } : { amount: 'sent', thanks: 'sent' }
     return { success: true, press: { outcome: CASE === 'waiting' ? 'waiting' : 'done', slots: [

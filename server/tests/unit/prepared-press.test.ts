@@ -90,7 +90,7 @@ const member = { companyId: 'c1', userId: 'u1', role: 'member' } as Member
 const decidedByMe = { at: 'x', by: 'u1', onBehalfOf: null, note: null, resultOperationId: 'op' }
 const approval = (id: string, over: Partial<ApprovalView> = {}): ApprovalView =>
   ({ id, state: 'pending', hash: `sha256:${id}`, viewerMayApprove: true, outcome: null, pluginId: 'p', operation: 'update_deal', ...over }) as ApprovalView
-const draft = (id: string, over: Partial<OutboundMailView> = {}): OutboundMailView => ({ id, state: 'draft', hash: `sha256:${id}`, ...over }) as OutboundMailView
+const draft = (id: string, over: Partial<OutboundMailView> = {}): OutboundMailView => ({ id, state: 'draft', hash: `sha256:${id}`, subject: 'お礼', body: '本文', ...over }) as OutboundMailView
 const op = (o: Partial<AiRunOperationRow> & Pick<AiRunOperationRow, 'key' | 'kind'>): AiRunOperationRow => ({
   runId: 'run-1', fingerprint: 'f', state: 'done', generation: 1, refKind: null, refId: null, status: 200, reconciledBy: null,
   createdAt: '2026-12-23T00:00:00Z', updatedAt: '2026-12-23T00:00:00Z', ...o,
@@ -382,5 +382,47 @@ describe('the record\'s set is found from the record, for its own person only', 
     expect(await theirs.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
     const builtIn = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [{ id: 'run-core', userId: 'u1', step: 'after_meeting' }] })
     expect(await builtIn.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
+  })
+})
+
+describe('the set as shown is the set as a press would meet it', () => {
+  it('a slot resting on one that waits for someone else reads as waiting, not as ready to press', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL, { ...NOTE, restsOn: ['amount'] }],
+      approvals: [approval('apr-1', { viewerMayApprove: false }), approval('apr-2', { operation: 'add_note' })], drafts: [draft('mail-1')],
+    })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['waiting', 'ready', 'waiting'])
+  })
+
+  it('a slot after one of unknown outcome reads as held', async () => {
+    const w = world({ sends: [MAIL, AMOUNT], approvals: [approval('apr-1')], drafts: [draft('mail-1', { state: 'unknown' })] })
+    const v = await w.service.view(member, 'run-1')
+    expect(v.ok && v.value.prepared.slots.map(s => s.state)).toEqual(['unknown', 'held'])
+  })
+})
+
+describe('a mail still marked 「要確認」 refuses the whole set before anything starts', () => {
+  it('nothing is approved or sent, and no claim is taken; the mail\'s own words say why', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { subject: 'お礼', body: '次回は（要確認：日程）に伺います' })],
+    })
+    const r = await w.pressNow()
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.body.code).toBe('UNFILLED_LEFT')
+    expect(!r.ok && String(r.body.error)).toContain('日程')
+    expect(w.calls).toEqual([])
+  })
+})
+
+describe('a slot that did not go says why, in its refusal\'s own words', () => {
+  it('a mail refused at its send carries the mail\'s words with not-sent', async () => {
+    const w = world({
+      sends: [MAIL], approvals: [], drafts: [draft('mail-1')],
+      send: async () => refuse('conflict', '資料が変わりました。新しい PDF を確かめてから送ってください。', { code: 'DOCUMENT_CHANGED' }),
+    })
+    const r = await w.pressNow()
+    expect(r.ok && r.value.press.outcome).toBe('stopped')
+    expect(r.ok && r.value.press.slots[0]).toMatchObject({ state: 'not-sent', code: 'DOCUMENT_CHANGED', error: '資料が変わりました。新しい PDF を確かめてから送ってください。' })
   })
 })

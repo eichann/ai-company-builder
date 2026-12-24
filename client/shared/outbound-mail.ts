@@ -388,6 +388,19 @@ export function isAwaitReply(v: unknown): v is MailAwaitReply {
   return !!v && typeof v === 'object' && Object.keys(v).length === 1 && typeof (v as MailAwaitReply).until === 'string' && DAY_RE.test((v as MailAwaitReply).until)
 }
 
+/** Today on this PC's calendar (`YYYY-MM-DD`): the date picker's first day. */
+export function localDay(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * 「返事を待つ」 as a card first shows it: ticked when the AI marked the mail, on its default day — none when that day is past
+ * (a card shown again days later: the member picks one). `today` is this PC's `YYYY-MM-DD`. One rule for every card.
+ */
+export function awaitReplyDefault(offer: { expected: boolean; defaultUntil: string } | null, today: string): { on: boolean; day: string } {
+  return { on: offer?.expected === true, day: offer && offer.defaultUntil >= today ? offer.defaultUntil : '' }
+}
+
 /** `2026-11-06` → 11月6日（金）. */
 export function awaitDayLabel(day: string): string {
   if (!DAY_RE.test(day)) return day

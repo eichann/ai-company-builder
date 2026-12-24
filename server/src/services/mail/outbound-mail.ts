@@ -125,7 +125,7 @@ export const MAIL_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.email.unknown
  * which shows the server's sentence as is, tells the person what to do.
  */
 /** A mark for something still to be checked is in the text (shared/core/unfilled-marks.ts); whoever wrote it. */
-const unfilledText = (what: string) => `「要確認」の印${what ? `（${what}）` : ''}が残っています。書き直してから送ってください。何も送っていません。`
+export const unfilledText = (what: string) => `「要確認」の印${what ? `（${what}）` : ''}が残っています。書き直してから送ってください。何も送っていません。`
 export const ATTACHMENTS_NOT_SHOWN_TEXT = 'このメールにはファイル（PDF）が付いていますが、お使いのアプリでは表示できません。アプリを新しくして、付いているファイルを確かめてから送ってください。何も送っていません。'
 /**
  * The daily send limit reached (outbound-mail.md "Daily send limit"): how many sends were started today — every attempt

@@ -90,3 +90,65 @@ test('a press out elsewhere: the button is off with when it may be pressed again
   expect(await pressed(page)).toEqual([])
   expectNoPageErrors(state)
 })
+
+test('a refused mail: the press says it stopped, and the mail read back as ready still says why it did not go', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'refused' })
+  const c = card(page)
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  await expect(c).toContainText('送れなかったものがあったので、そこで止めました')
+  await expect(c.locator('[data-slot="thanks"] [data-slot-state="not-sent"]')).toHaveText('送っていません：資料が変わりました。新しい PDF を確かめてから送ってください。')
+  await expect(c.locator('[data-slot="amount"] [data-slot-state="sent"]')).toBeVisible()
+  expectNoPageErrors(state)
+})
+
+test('a mail still marked 「要確認」: no place to fill it here, the button is off, and the mail\'s own card is named', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'marked' })
+  const c = card(page)
+  await expect(c.locator('[data-set-blocked]')).toContainText('「要確認」の印が残っています')
+  await expect(c.getByRole('textbox')).toHaveCount(0)
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
+  expectNoPageErrors(state)
+})
+
+test('a new record like existing ones: the button is off and the request\'s own card is named for 同じ／別', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'similar' })
+  const c = card(page)
+  await expect(c.locator('[data-set-blocked]')).toContainText('似ている記録があります')
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
+  expectNoPageErrors(state)
+})
+
+test('every slot waits for someone else\'s OK: no button that would do nothing', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'allwait' })
+  const c = card(page)
+  await expect(c.locator('[data-slot-state="waiting"]')).toHaveCount(2)
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toHaveCount(0)
+  expectNoPageErrors(state)
+})
+
+test('the AI marked the mail to await a reply: said on the card, and the press carries that day as the mail\'s card would', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'await' })
+  const c = card(page)
+  await expect(c.locator('[data-await-reply]')).toContainText('来なければ 1月7日')
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  await expect(c.locator('[data-slot-state="sent"]')).toHaveCount(2)
+  expect(await pressed(page)).toEqual([{ hash: H('5'), slots: [{ slot: 'amount', hash: H('a') }, { slot: 'thanks', hash: H('b') }], awaitReply: { until: '2099-01-07' } }])
+  expectNoPageErrors(state)
+})
+
+test('what could not be confirmed stands open on the mail, above the set\'s button', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card')
+  const c = card(page)
+  await expect(c.getByRole('list', { name: '確かめられなかったこと' })).toContainText('次回の日程')
+  expectNoPageErrors(state)
+})
+
+test('［届いていなかった］ on a mail of unknown outcome reads the set again: the mail is ready to press', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'unknown' })
+  const c = card(page)
+  await expect(c.locator('[data-slot="thanks"] [data-slot-state="unknown"]')).toBeVisible()
+  await c.getByRole('button', { name: '送られていなかった' }).click()
+  await expect(c.locator('[data-slot="thanks"] [data-slot-state]')).toHaveCount(0)
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toBeVisible()
+  expectNoPageErrors(state)
+})
