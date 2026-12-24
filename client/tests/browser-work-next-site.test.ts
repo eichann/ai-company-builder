@@ -7,6 +7,8 @@
  * - the same site never twice in a reply, three at most, one at a time; no word of finishing (an error included): no more;
  * - a number the site shows after a write, on the same page or the one it moves to, goes on with nothing declared: read by
  *   the app where the operator points, its words never the consultation AI's, its line on the next site's card;
+ * - a run the connection cut with nothing written may be asked again on the same site, once; one that held a write, or whose
+ *   window lost its hold on the page, never: the card and the consultation AI say the same of it;
  * - a request refused before anything began is as if not asked (only its own word says so): put right, it goes on;
  * - through the real wiring: the first site's number is typed into the second, and a refused, unanswered, unsent, stopped
  *   or tested first task starts nothing on the second.
@@ -21,7 +23,7 @@ import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
 import { CARRIED_WORDS } from '../shared/browser-carried'
-import { BROWSER_WORK_LIMITS, BROWSER_WORK_WORDS as W, workSettled, type BrowserWorkHooks, type WorkAnswered } from '../shared/browser-frame-writes'
+import { BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS, BROWSER_WORK_WORDS as W, workEndOfRun, workMayAskAgain, workSettled, type BrowserWorkHooks, type WorkAnswered } from '../shared/browser-frame-writes'
 import type { BrowserWriteSteps } from '../shared/browser-runner'
 
 /** Two unlike pairs: an application's number into another application, a parcel's into a ledger. */
@@ -98,6 +100,26 @@ test('a request that never began uses up nothing: put right, the same site and t
   assert.deepEqual(t.ran.slice(5), SITES.slice(0, 3))
 })
 
+test('nothing of a run reached the site: said only of a stop that held no write in a window that kept its hold', () => {
+  const cut = { kind: 'stopped', why: 'network' } as const
+  assert.deepEqual(workEndOfRun(cut, 0, false), { ...cut, nothingWritten: true })
+  assert.deepEqual(workEndOfRun(cut, 1, false), cut, 'a held write, whatever became of it')
+  for (const end of [cut, { kind: 'done' as const }]) assert.deepEqual(workEndOfRun(end, 0, true), { kind: 'unknown' }, 'a write may have left with no record')
+  assert.equal(workMayAskAgain({ ...cut, nothingWritten: true }), true)
+  for (const end of [cut, { kind: 'unknown' as const }, { kind: 'stopped' as const, why: 'stop-button' as const, nothingWritten: true as const }]) assert.equal(workMayAskAgain(end), false)
+})
+
+test('a stop that wrote nothing is asked again on the same site once, within the three; a second one ends the reply\'s writing', async () => {
+  const again: WorkAnswered = { words: 'later', again: 'now' }
+  const twice = toolOf(async () => again)
+  assert.equal(await twice.ask(SITES[0]), 'now')
+  assert.equal(await twice.ask(SITES[0]), 'later')
+  for (const site of SITES.slice(0, 2)) assert.equal(await twice.ask(site), W.notSettled)
+  const last = toolOf(async site => (site === SITES[2] ? again : SETTLED))
+  for (const site of SITES.slice(0, 2)) await last.ask(site)
+  assert.equal(await last.ask(SITES[2]), 'later', 'no task left in this reply')
+})
+
 // ── Through the real wiring ─────────────────────────────────────────────────────────────────────────────────────────
 
 const SAVE = '{"do":"click","ref":1}'
@@ -105,7 +127,7 @@ const TYPE = '{"do":"type","ref":2,"text":"<<値1>>"}'
 const DONE = '{"do":"done","result":"登録しました","unread":[]}'
 
 /** Both sites' windows and one wiring. `first`: the first site's answer to its write (null: none came back). */
-function world(pair: typeof PAIRS[number], first: { status: number } | null = { status: 201 }, over: { steps?: string[]; stopWhenDone?: boolean; start?: BrowserLinesAnswer; after?: string[][]; point?: string; noReceipt?: true } = {}) {
+function world(pair: typeof PAIRS[number], first: { status: number } | null = { status: 201 }, over: { steps?: string[]; stopWhenDone?: boolean; start?: BrowserLinesAnswer; after?: string[][]; point?: string; noReceipt?: true; cutAt?: number; detached?: true } = {}) {
   const sent: string[] = []
   const typed: string[] = []
   const turn = new AbortController()
@@ -129,7 +151,8 @@ function world(pair: typeof PAIRS[number], first: { status: number } | null = { 
       async aim() { return { ok: true, role: 'textbox', logLabel: '番号' } },
       async act(a) {
         if (a.do === 'type') typed.push(`${host} ${a.text}`)
-        if (a.do === 'click') {
+        if (a.do === 'click' && over.detached) hooks?.detached?.(true)
+        else if (a.do === 'click') {
           await hooks?.holdWrite({
             method: 'POST', url: `https://${host}/items`, contentType: 'application/json', body: { kind: 'text', text: '{"title":"x"}' },
             async send(steps: BrowserWriteSteps) {
@@ -149,10 +172,11 @@ function world(pair: typeof PAIRS[number], first: { status: number } | null = { 
   const surfaces = new Map([pair.from, pair.to].map(h => [h, surfaceOf(h)]))
   const ok = (value: unknown) => ({ kind: 'ok', value }) as BrowserLinesAnswer
   let runs = 0
+  let continued = 0
   const id = (kind: string) => `${kind}_${(++runs).toString(16).padStart(32, '0')}`
   const api = {
     async runStart() { return ok({ runId: id('bo'), leaseMs: 120_000 }) },
-    async runContinue() { return ok({}) },
+    async runContinue() { return ++continued === over.cutAt ? { kind: 'no-answer' } as BrowserLinesAnswer : ok({}) },
     // The operator has already said it was done here: only the turn's own stop is left to say no.
     async runFinish() { if (over.stopWhenDone) turn.abort(); return ok({}) },
     async frameStart(_c: string, body: { trial?: 1 }) {
@@ -209,6 +233,39 @@ test('one reply: the number the first site answered is typed into the second, af
     assert.ok((await second).startsWith(W.doneOnward(false)), await second)
     assert.deepEqual(w.typed, [`${pair.to} ${pair.value}`])
     assert.deepEqual(w.sent, [pair.from, pair.to])
+  }
+})
+
+test('the connection cut before anything was sent: the card and the AI both say so, and the same request goes through in the same reply', async () => {
+  for (const pair of PAIRS) {
+    const w = world(pair, undefined, { steps: ['{"do":"wait","seconds":1}', SAVE, DONE], cutAt: 2 })
+    const ask = () => w.tool.execute({ site: pair.from, task: '登録する', skill: 'items' })
+    const words = await ask()
+    assert.ok(words.includes(W.nothingWrittenFooter) && words.includes(W.askAgainNow) && !words.includes(W.stoppedFooter), words)
+    const card = w.wiring.card('co-1', w.cards[0])
+    assert.ok(card?.ok && card.view.card?.headline === `${W.stoppedBy.network}${CW.stoppedNothingSent}`, JSON.stringify(card))
+    assert.deepEqual(w.sent, [])
+    assert.ok((await ask()).startsWith(W.doneOnward(false)))
+    assert.deepEqual(w.sent, [pair.from], 'sent once')
+  }
+})
+
+test('the connection cut after a write was held, or a window that lost its hold: never said as nothing written, never asked again', async () => {
+  for (const pair of PAIRS) {
+    for (const [name, w, sent] of [
+      ['sent, then cut', world(pair, undefined, { cutAt: 2 }), 1],
+      ['no answer to the send', world(pair, null, { cutAt: 2 }), 1],
+      ['lost its hold, then cut', world(pair, undefined, { detached: true, cutAt: 2 }), 0],
+      ['lost its hold, said done', world(pair, undefined, { detached: true }), 0],
+    ] as const) {
+      const words = await w.tool.execute({ site: pair.from, task: '登録する', skill: 'items' })
+      const card = w.wiring.card('co-1', w.cards[0])
+      const headline = card?.ok ? card.view.card?.headline ?? '' : ''
+      assert.ok(!words.includes('何も書いていません') && !words.includes('何も送っていません') && !words.includes(W.askAgainNow), `${name}: ${words}`)
+      assert.ok(headline !== '' && !headline.includes(CW.stoppedNothingSent) && !headline.includes(CW.doneNothingSent), `${name}: ${headline}`)
+      assert.equal(await w.tool.execute({ site: pair.from, task: '登録する', skill: 'items' }), W.notSettled, name)
+      assert.equal(w.sent.length, sent, name)
+    }
   }
 })
 

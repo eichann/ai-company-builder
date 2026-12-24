@@ -23,7 +23,7 @@ import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
 import { browserPageAsksSignIn, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot } from '../../../shared/browser-browse'
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
-  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPersonButtons, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
+  readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workEndOfRun, workMayAskAgain, workFrameOf, workMaterial, workPersonButtons, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
   workCardButtons, type WorkCardButtons, workWordsForAi, workWriteLine, workSettled, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
   type AfterReadResult, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason,
 } from '../../../shared/browser-frame-writes'
@@ -1205,12 +1205,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The page made no write at all, so no card the person sends from came up: which ones the approved frames have.
       const notReached = held.length === 0 ? workPersonButtons(run.frames) : []
       // A held write refused as outside the frames is why the operator could not go on: said (incident 2026-11-27).
-      const end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown') ? { kind: 'unknown', ...(records.some(r => r.signedOut) ? { signedOut: true as const } : {}) }
+      const end: WorkEnd = workEndOfRun(writer.locked() && records.some(r => r.outcome === 'unknown') ? { kind: 'unknown', ...(records.some(r => r.signedOut) ? { signedOut: true as const } : {}) }
         : worked.kind === 'refused' ? { kind: 'stopped', why: worked.why }
           // The work stopped at the lost answer; the read-back found that write landed.
           : landed && worked.kind === 'end' && worked.end.kind === 'unknown' ? { kind: 'stopped', why: 'read-back' }
           : workEndAfterRefusals(worked.kind === 'end' ? worked.end
-            : worked.answer.do === 'done' ? { kind: 'done', business, ...(notReached.length > 0 ? { notReached } : {}) } : { kind: 'stopped', why: worked.answer.do === 'stop' ? worked.answer.why : 'blocked' }, records.map(r => r.outcome))
+            : worked.answer.do === 'done' ? { kind: 'done', business, ...(notReached.length > 0 ? { notReached } : {}) } : { kind: 'stopped', why: worked.answer.do === 'stop' ? worked.answer.why : 'blocked' }, records.map(r => r.outcome)), records.length, writer.gaveUp() || writer.locked())
       const answer = worked.kind === 'answer' ? worked.answer : null
       const checks = answer?.do === 'done' ? answer.checks : []
       // The numbers the site answered for what the run made, of the approved Skill's shape only (gap 20, 12/23).
@@ -1252,6 +1252,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const carried = toCarry.length > 0 && deps.userId() === userId
         ? carriedWordsForAi(deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? []) : ''
       const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
+      if (!input.signal.aborted && workMayAskAgain(end)) return { ...said(answered(false)), again: answered(true) }
       return {
         ...said(answered(false)),
         ...(!input.signal.aborted && workSettled(end, records.map(r => r.outcome)) ? { onward: answered(true) } : {}),
