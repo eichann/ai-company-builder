@@ -1215,7 +1215,7 @@ export interface IpcInvokeChannels {
   /** 「続きをする」 pressed: the person's consultation of that step, with what the automatic run left. */
   'pluginSteps:continue': { args: [companyId: string, recordId: string, companyRoot?: string]; result: PluginStepContinueResult }
   /** What a step made for a record (its やること's 確かめる点, files, mail draft) for the record's card. */
-  'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | null }
+  'pluginSteps:deliverables': { args: [companyId: string, recordId: string]; result: StepDeliverablesView | 'unread' | null }
   /** 「段落の書き換え案」's ［この段落を書き換える］ / ［元に戻す］: the card's id only (main holds what it stands for). */
   'documents:rewriteParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }
   'documents:undoParagraph': { args: [companyId: string, cardId: string]; result: ParagraphRewriteOutcome }

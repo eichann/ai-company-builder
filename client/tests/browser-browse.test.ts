@@ -25,11 +25,12 @@ import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/br
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { browserInspectForTurn, browserBrowseDescription } from '../electron/browser-request/inspect-tool'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseLogStep, browserPageAsksSignIn, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, typedResult,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_WORDS as W, BROWSER_OPERATOR_BROWSE_PROMPT, browseHistoryEntry, browseLogStep, browserPageAsksSignIn, pageMaterial, browserDialog, pageWithScreen, parseBrowseAnswer, readBrowserAim, readBrowserPageSnapshot, readBrowserPressPoint, typedResult,
   type BrowserActResult, type BrowserAim, type BrowserBrowseAction, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../shared/browser-browse'
 import { BROWSER_OPERATOR_WORK_PREVIEW_PROMPT, BROWSER_OPERATOR_WORK_PROMPT } from '../shared/browser-frame-writes'
 import { browserRunLogProblem } from '../../shared/core/browser-run-log'
+import { createOperatorTrail, readBrowserOperatorTrail } from '../shared/browser-operator-trail'
 import { readBrowserCard } from '../shared/browser-inspection'
 import { BROWSER_CATALOG_NONE } from '../shared/browser-tool-catalog'
 import { BROWSER_WORDS, type BrowserRunWindow } from '../shared/browser-operation'
@@ -626,6 +627,24 @@ test('the snapshot and the log step: a password value never kept, another site\'
   assert.deepEqual(browseLogStep({ do: 'go', path: '/entries/88123' }, page(), HOST), { page: '/entries/{n}', action: 'go', label: null })
   assert.deepEqual(browseLogStep({ do: 'click', ref: 6 }, page(), HOST), { page: '/events?page&q', action: 'click', label: null }, 'a row\'s text is never a stored label')
   assert.ok('problem' in parseBrowseAnswer('{"do":"wait","seconds":9}', { snapshot: p, items: 0 }))
+})
+
+test('a scroll is told to the operator and on the card as what it was; the stored log, whose words the server fixed, keeps it as a wait', () => {
+  assert.deepEqual(browseHistoryEntry({ do: 'scroll', text: '条' }, { outcome: 'ok', scrolled: { result: 'moved', place: { at: 2, of: 5 } } }), { do: 'scroll', outcome: 'ok', scrolled: 'moved', place: { at: 2, of: 5 } })
+  assert.deepEqual(browseHistoryEntry({ do: 'scroll', to: 'down', x: 1, y: 1 }, { outcome: 'ok', scrolled: { result: 'already-at-end' } }), { do: 'scroll', outcome: 'ok', scrolled: 'already-at-end' })
+  const step = browseLogStep({ do: 'scroll', to: 'down', ref: 1 }, page('/a', ''), HOST)
+  assert.deepEqual(step, { page: '/a', action: 'wait', label: null })
+  const trail = createOperatorTrail('browse')
+  trail.step(step, '続きを見る', 'scroll')
+  assert.equal(readBrowserOperatorTrail([trail.view()])?.[0].steps[0].action, 'scroll')
+})
+
+test('a cut page tells how much is before and after the part shown, in both materials; a whole page says nothing', () => {
+  const cut = readBrowserPageSnapshot(JSON.stringify({ address: `https://${HOST}/`, title: '', text: 'x', truncated: true, textBefore: 1200, textAfter: 300, elements: [{ ref: 0, role: 'button', name: '送る', disabled: true }] }), HOST)!
+  const shown = pageMaterial(cut) as { textLeftOut?: string; elements: Array<{ disabled?: boolean }> }
+  assert.match(shown.textLeftOut!, /前に1200字、後に300字/)
+  assert.equal(shown.elements[0].disabled, true)
+  assert.equal('textLeftOut' in (pageMaterial(page()) as object), false)
 })
 
 // ── Pressing by position (owner 2026-11-27: the operator points at the screen image; agent-browser.md "Pressing by position")

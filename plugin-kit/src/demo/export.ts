@@ -26,6 +26,7 @@ import { clockScript } from '../sample-clock'
 import { slotsOf } from '../preview-server'
 import { dataSourceProblem, strayContacts } from './guard'
 import type { DemoData } from './data'
+import { recordedWords, sitePlayFiles } from './site/play'
 import { readDemoScript } from './script'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -67,6 +68,8 @@ function packagePath(from: string, ref: string): string | null {
  * pressed, presses it for ［次へ］, and answers whether the script's texts are seen. Talks only to its parent.
  */
 export const FRAME_HELPER = `(() => {
+  // The app opens a screen at a secure address, where this exists; a page opened from a file has none.
+  if (window.crypto && !crypto.randomUUID) crypto.randomUUID = () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16))
   const CARD = 'li, tr, article, section, [data-record], .acb-card'
   let target = null, pressed = false, lastFound = -1, observing = false
   const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -260,8 +263,11 @@ export function demoHost(): { js: string; css: string } {
   return { js: readFileSync(join(dir, 'demo.js'), 'utf8'), css: existsSync(join(dir, 'demo.css')) ? readFileSync(join(dir, 'demo.css'), 'utf8') : '' }
 }
 
-/** Build the demo. Throws DemoRefused with every problem (sentences for the FDE) when it may not be written. */
-export async function buildDemo(opts: { dir: string; data: string; script: string }): Promise<string> {
+/**
+ * Build the demo. Throws DemoRefused with every problem (sentences for the FDE) when it may not be written. `wordsOk`: the
+ * FDE looked through the words a site sample made from someone's recording shows (`browser replica`'s rule: a name may hide).
+ */
+export async function buildDemo(opts: { dir: string; data: string; script: string; wordsOk?: boolean }): Promise<string> {
   const source = dataSourceProblem(opts.data)
   if (source) throw new DemoRefused([source])
   const loaded = loadPlugin(opts.dir, opts.data)
@@ -269,6 +275,8 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   const read = readDemoScript(opts.script, loaded, slots)
   if (!read.ok) throw new DemoRefused(read.problems)
   const { script } = read
+  const shownWords = recordedWords(script.sites)
+  if (shownWords.length > 0 && !opts.wordsOk) throw new DemoRefused(['見せてもらった操作から作った画面が入ります。次の言葉に、お客さんや人の名前・業務の中身が混ざっていないか確かめてから、--words-ok をつけてもう一度', ...shownWords.map(w => `  ${w}`)])
   const files = new Map(loaded.check.pkg.files.filter(f => f.path.startsWith('ui/')).map(f => [f.path, f.bytes]))
   // The declaration and the types go into the page too (as written, comments included).
   const declared = loaded.check.pkg.files.filter(f => f.path === 'plugin.yaml' || f.path.startsWith('types/')).map(f => ({ where: f.path, text: Buffer.from(f.bytes).toString('utf8') }))
@@ -295,10 +303,11 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   if (unsupported) throw new DemoRefused([`手順「${unsupported.title}」: ファイルの操作の画面（${unsupported.screen.label}）は、本体の画面のデモでは、まだ見せられません（タブと記録のカードの画面だけです）`])
   const host = demoHost()
   const js = inlineSafe(host.js, 'script')
+  const sites = sitePlayFiles(script.steps, CSP_SLOT)
   // One policy for the page and its screens' frames: nothing from the network, only these scripts.
   const policy = [
     "default-src 'none'",
-    `script-src ${[...new Set([js, ...functionScripts, ...scripts])].map(sha256).join(' ')}`,
+    `script-src ${[...new Set([js, ...functionScripts, ...scripts, ...(sites?.scripts ?? [])])].map(sha256).join(' ')}`,
     "style-src 'unsafe-inline'", 'img-src data: blob:', 'font-src data:', 'frame-src blob:', 'worker-src blob:', "base-uri 'none'", "form-action 'none'",
   ].join('; ')
   for (const entry of Object.keys(frames)) frames[entry] = frames[entry].replace(CSP_SLOT, () => policy)
@@ -308,7 +317,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
     plugin: { id: manifest.id, version: manifest.version, label: manifest.label },
     manifest, manifestText: Buffer.from(loaded.check.pkg.files.find(f => f.path === 'plugin.yaml')!.bytes).toString('utf8'),
     packageFiles: loaded.check.pkg.files.map(f => f.path),
-    types: [...loaded.world.types], sample: loaded.data, frames, steps: script.steps,
+    types: [...loaded.world.types], sample: loaded.data, frames, steps: script.steps.map(({ browser: _browser, ...step }) => step),
     runs: script.runs, consult: script.consult, outside: script.outside,
     // AI runs play between a press and what it shows (a few seconds each): the checks wait for them.
     checkWaitMs: script.runs.length > 0 ? 30_000 : 8000,
@@ -326,7 +335,7 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
 <div id="root"></div>
 <script type="application/json" id="acb-demo-data">${json}</script>
 ${functionScripts.map(s => `<script>${s}</script>`).join('\n')}
-<script type="module">${js}</script>
+<script type="module">${js}</script>${sites ? `\n${sites.html(policy)}` : ''}
 </body></html>
 `
 }
