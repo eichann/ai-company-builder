@@ -70,10 +70,15 @@ app.whenReady().then(async () => {
     },
     neverRead: (at: string) => at.startsWith('/changes'),
   } as unknown as BrowserWorkHooks
-  // The person's screen: a shell told not to show has nothing on it, the site's own window included.
-  let seenOnScreen = false
-  setInterval(() => { seenOnScreen ||= BrowserWindow.getAllWindows().some(w => w.isVisible()) }, 20)
-  const windows = () => { seenOnScreen ||= BrowserWindow.getAllWindows().some(w => w.isVisible()); return BrowserWindow.getAllWindows().length }
+  // A shell told not to show keeps the site's own window out of sight. The first window is another matter: `enter` shows it
+  // whatever the shell was told (a hidden page takes no presses), so it is told apart here.
+  let secondSeen = false
+  let firstSeen = false
+  const look = () => {
+    for (const w of BrowserWindow.getAllWindows()) if (w.isVisible()) { if (w.webContents === win.webContents) firstSeen = true; else secondSeen = true }
+  }
+  setInterval(look, 20)
+  const windows = () => { look(); return BrowserWindow.getAllWindows().length }
   const enter = async () => { await win.webContents.loadURL('https://op.test/order'); return win.browse.enter(() => false, work) }
   const see = async () => (await win.browse.snapshot()) ?? { elements: [], text: '' }
   const does = async (kind: 'click' | 'type', name: string, text = '') => {
@@ -186,6 +191,6 @@ app.whenReady().then(async () => {
   win.close()
   await wait(300)
   out.afterClose = windows()
-  writeResult({ ...out, got, seenOnScreen })
+  writeResult({ ...out, got, secondSeen, firstSeen })
   app.exit(0)
 }).catch(error => { writeResult({ error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })
