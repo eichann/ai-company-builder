@@ -1200,7 +1200,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const unreadAddresses = reads.filter(r => !r.after).map(r => r.pattern)
       // Sent is not done (agent-browser.md "Sent is not done"): what reading back says of the writes the site took.
       // None of the run's writes reached the site (the operator ended before the send): said as it is (trial 12/23).
-      const business = workBusinessOf(doneRecords.length, reads, records.filter(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused').length)
+      const business = workBusinessOf(doneRecords.length, reads, records.filter(r => r.outcome === 'done' || r.outcome === 'unknown' || r.outcome === 'site-refused').length, stillRefused(records).length)
       // The page made no write at all, so no card the person sends from came up: which ones the approved frames have.
       const notReached = held.length === 0 ? workPersonButtons(run.frames) : []
       // A held write refused as outside the frames is why the operator could not go on: said (incident 2026-11-27).
@@ -1533,7 +1533,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     const open = new Set(openRefusals(records))
     const unknown = records.filter(r => r.outcome === 'unknown' || open.has(r)).map(r => r.line)
     return {
-      outcome: end.kind === 'done' ? (end.business === 'nothing-sent' ? 'stopped' : 'succeeded') : end.kind === 'unknown' ? 'unknown' : records.some(r => r.outcome === 'done') ? 'partial' : 'stopped',
+      // A done run with a write still refused is no success: not known while that write is open, else by what was done.
+      outcome: end.kind === 'done' && end.business !== 'refused' ? (end.business === 'nothing-sent' ? 'stopped' : 'succeeded') : end.kind === 'unknown' || (end.kind === 'done' && open.size > 0) ? 'unknown' : records.some(r => r.outcome === 'done') ? 'partial' : 'stopped',
       headline: headline ?? (end.kind === 'stopped' ? W.stoppedBy[end.why] : end.kind === 'unknown' ? CW.unknown : CW.doneUnconfirmed),
       done: records.filter(r => r.outcome === 'done').map(r => r.line),
       notDone: records.filter(r => r.outcome === 'not-sent' || r.outcome === 'refused' || (r.outcome === 'site-refused' && !open.has(r))).map(r => r.line),
@@ -1544,12 +1545,17 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   }
 
   /**
-   * The refused writes whether saved or not is not known (agent-browser.md "Sent is not done"): not read again and found
-   * unchanged, and not followed by a done write of this run to the very same address (its corrected try settled it).
+   * The writes the site refused that no later done write of this run to the very same address put right (its corrected try
+   * settles it).
    */
-  function openRefusals(records: readonly FrameWriteRecord[]): FrameWriteRecord[] {
-    return records.filter((r, i) => r.outcome === 'site-refused' && r.refusal !== 'unchanged'
+  function stillRefused(records: readonly FrameWriteRecord[]): FrameWriteRecord[] {
+    return records.filter((r, i) => r.outcome === 'site-refused'
       && !records.slice(i + 1).some(o => o.outcome === 'done' && o.path !== null && o.path === r.path && o.line === r.line))
+  }
+
+  /** Of those, the ones whether saved or not is not known (agent-browser.md "Sent is not done"): not read again and found unchanged. */
+  function openRefusals(records: readonly FrameWriteRecord[]): FrameWriteRecord[] {
+    return stillRefused(records).filter(r => r.refusal !== 'unchanged')
   }
 
   /** This member's card (the main window's IPC asks it; the renderer never gets the approval value). */
