@@ -35,7 +35,8 @@ const PAGES: Record<string, string> = {
   '/long': page(`<nav style="position:fixed;left:0;top:0;width:120px">いつも見える目次</nav><main style="margin-left:140px;width:500px">${
     Array.from({ length: 200 }, (_, i) => `<h3>第${i + 1}条</h3><p>${i + 1 === 170 ? '測定器は<b>６日前</b>までに届け出る。' : ''}${FILLER}</p>`).join('')}<p>測定器の一覧は別に定める。</p></main>`),
   // The same length in one piece of text, inside a pane of its own.
-  '/one': page(`<pre id="one" style="height:300px;overflow:auto">${Array.from({ length: 2000 }, (_, i) => `${i + 1}行目 見本の記録がここに続きます。${i + 1 === 1500 ? '探している値は 4821 です。' : ''}`).join('\n')}</pre>`),
+  // Before it, choices and a text whose words are part of the page's text but not of what is read on the screen.
+  '/one': page(`<select>${Array.from({ length: 900 }, (_, i) => `<option>見本の取引先の名前がここに長く入ります 見本の取引先の名前 ${i + 1}</option>`).join('')}</select><pre id="one" style="height:300px;overflow:auto">${Array.from({ length: 2000 }, (_, i) => `${i + 1}行目 見本の記録がここに続きます。${i + 1 === 1500 ? '探している値は 4821 です。' : ''}`).join('\n')}</pre>`),
   // A pane whose rows load as it is scrolled, beside one of its own; the page itself does not scroll.
   '/panes': page('<div style="display:flex;gap:20px"><div id="feed" style="height:300px;width:300px;overflow:auto"></div><div id="side" style="height:300px;width:200px;overflow:auto"><button>横の枠のボタン</button><div style="height:900px"></div></div></div>', `
     const feed = document.getElementById('feed'); let n = 0

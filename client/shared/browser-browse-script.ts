@@ -674,7 +674,14 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       const caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(vw * fx, vh * fy) : null
       const i = caret ? order.get(caret.startContainer) : undefined
       if (i === undefined) continue
-      const at = offsetOf(text, w.starts[i] + letters(caret.startContainer.nodeValue.slice(0, caret.startOffset)).length)
+      // The page's text also holds what the words leave out (a select's options, a text area's): the same words, the same
+      // time they come, are the place in it.
+      const here = w.starts[i] + letters(caret.startContainer.nodeValue.slice(0, caret.startOffset)).length
+      const words = w.text.slice(here, here + 40), whole = letters(text)
+      let nth = 0, place = -1
+      for (let k = w.text.indexOf(words); k >= 0 && k < here; k = w.text.indexOf(words, k + 1)) nth++
+      for (let k = whole.indexOf(words); words && k >= 0; k = whole.indexOf(words, k + 1)) { place = k; if (nth-- === 0) break }
+      const at = offsetOf(text, place < 0 ? here : place)
       return Math.max(0, Math.min(at - Math.floor(MAX_TEXT / 3), text.length - MAX_TEXT))
     }
     return 0
