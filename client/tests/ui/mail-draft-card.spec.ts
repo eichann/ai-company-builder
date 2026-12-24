@@ -502,3 +502,15 @@ test('a reading that answers after the mail was sent here does not bring the dra
   await expect(card).toHaveAttribute('data-state', 'sent')
   expectNoPageErrors(state)
 })
+
+test('only the recipient changed: said, and asking for the new draft drops what was filled in, as its button says', async ({ page }) => {
+  const state = await openPreview(page, 'mail-draft-card', { follow: '1' })
+  const card = page.getByRole('group', { name: 'メール：見積の件' })
+  const box = card.locator('input[data-unfilled]').first()
+  await box.fill('123万円')
+  await change(page, { to: [{ ref: `r${'8'.repeat(24)}`, email: 'inoue@other.example', name: '井上 健', source: 'thread', firstTime: true }] })
+  await card.getByRole('button', { name: SEE }).click()
+  await expect(card.getByRole('list', { name: '宛先' })).toContainText('井上 健')
+  await expect(box).toHaveValue('')
+  expectNoPageErrors(state)
+})

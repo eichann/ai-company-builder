@@ -326,6 +326,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
     setDraft(fresh)
     setBody(fresh.body ?? '')
     boxFrom.current = fresh.body ?? ''
+    setFills({ of: '', subject: [], body: [] })
     setResendReason('')
     setNewer(null)
     setNotice(null)
