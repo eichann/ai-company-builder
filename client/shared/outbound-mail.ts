@@ -368,6 +368,10 @@ export const DOCUMENT_STUCK_IN_SET_TEXT = '付いている資料のもとが変�
 export const UNFILLED_LEFT = 'UNFILLED_LEFT'
 export const documentUnfilledText = (name: string) => `付いている資料「${name}」に「要確認」の印が残っています。資料を直してから送ってください。何も送っていません。`
 
+/** The bytes read are not the file the draft lists: nothing of them is shown or opened. */
+export const ATTACHMENT_NOT_THE_SAME = 'ATTACHMENT_NOT_THE_SAME'
+/** Each page of the very file that will be sent, as a picture; `pages: null`: they cannot be shown here. */
+export type MailAttachmentPagesResult = { success: true; pages: Array<{ src: string; width: number; height: number }> | null } | Extract<MailAttachmentOpenResult, { success: false }>
 export type MailAttachmentOpenResult = { success: true } | { success: false; offline: boolean; error: string; code?: string }
 
 /** The answer of the card's own actions (IPC `outboundMail:*`), sent with the person's session. */

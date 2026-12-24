@@ -1,0 +1,85 @@
+/**
+ * The pages of a mail's PDF as pictures, for the card that sends it (`createPdfPagesShell`, electron/doc-view.ts;
+ * features/doc-frames/pdf-pages.ts), in a real Electron. Protects: every page, whole and in order, or none; the PDF's own
+ * programs do not run and it reaches nothing outside; no window is left. Runs where a window can be made (macOS in CI,
+ * `client-tests.mjs` MACOS). What needs no window is checked at the top.
+ */
+import test, { before } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
+import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import path from 'node:path'
+import vm from 'node:vm'
+import { fileURLToPath } from 'node:url'
+import { makeTempDir, stopWithTempDirs } from '../../shared/testing/temp-dirs'
+import { oneColour, PAGE_COUNT_CODE, pagePlace, pdfPagesAllowed } from '../electron/features/doc-frames/pdf-pages'
+
+test('the drawing session loads the one PDF and the viewer\'s own files, nothing else', () => {
+  const address = 'acb-pdf://00ff/file.pdf'
+  for (const url of [address, `${address}#toolbar=0`, 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html', 'chrome://resources/js/assert.js']) assert.equal(pdfPagesAllowed(url, address), true, url)
+  for (const url of ['acb-pdf://00fe/file.pdf', `${address}x`, 'https://example.com/', 'file:///etc/hosts', 'chrome-extension://aaaa/index.html', 'chrome://settings/', 'local-file:///a']) assert.equal(pdfPagesAllowed(url, address), false, url)
+  assert.equal(pdfPagesAllowed(address, null), false)
+})
+
+test('a viewer that would run the PDF\'s programs, or could not read it, shows no page', () => {
+  const count = (loadState_: string | undefined, javascript: string) => vm.runInNewContext(PAGE_COUNT_CODE, { document: { querySelector: () => ({ loadState_, plugin_: { getAttribute: () => javascript }, viewport_: { documentDimensions_: { pageDimensions: [1, 2] } } }) } }) as unknown
+  assert.deepEqual([count(undefined, 'block'), count('loading', 'block'), count('success', 'block'), count('success', 'allow'), count('failed', 'block')], [null, null, 2, 0, 0])
+})
+
+test('a page not wholly in the window is not taken; a page all one colour is told', () => {
+  assert.deepEqual(pagePlace({ x: 3.4, y: 2, width: 893, height: 502.3, right: 900, bottom: 1200 }), { x: 4, y: 2, width: 892, height: 502 })
+  assert.equal(pagePlace({ x: 3, y: 900, width: 893, height: 502, right: 900, bottom: 1200 }), null)
+  assert.equal(pagePlace(undefined), null)
+  assert.deepEqual([oneColour(new Uint8Array(16).fill(7)), oneColour(Uint8Array.from([1, 1, 1, 1, 1, 1, 2, 1]))], [true, false])
+})
+
+const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+const canRun = process.platform === 'darwin' || (process.platform === 'linux' && !!process.env.DISPLAY)
+const skip = canRun ? false : 'needs a window (macOS, or Linux with a display)'
+interface Page { jpeg: boolean; sameSize: boolean; width: number; ratio: number; middle: string }
+let result: { error?: string; three: Page[]; beside: Page[]; broken: unknown; brokenQuick: boolean; tooLong: unknown; field: Page[]; programChangesNothing: boolean; goesNowhere: boolean; windowsLeft: number }
+const reached: string[] = []
+
+before(async () => {
+  if (!canRun) return
+  const outside = http.createServer((req, res) => { reached.push(req.url ?? ''); res.end() })
+  await new Promise<void>(resolve => outside.listen(0, '127.0.0.1', resolve))
+  const dir = fs.realpathSync(makeTempDir('acb-pdf-pages-'))
+  const output = await new Promise<string>(resolve => {
+    const child = spawn(createRequire(import.meta.url)('electron') as string, [path.join(clientDir, 'tests/doc-frame-harness/pdf-pages.ts')], {
+      cwd: clientDir, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '--import tsx', DOC_TEST_DIR: dir, DOC_TEST_OUTSIDE: `http://127.0.0.1:${(outside.address() as AddressInfo).port}/` },
+    })
+    stopWithTempDirs(child)
+    let out = ''
+    child.stdout.on('data', chunk => { out += chunk })
+    child.stderr.on('data', chunk => { out += chunk })
+    const timer = setTimeout(() => child.kill('SIGKILL'), 120_000)
+    child.on('close', () => { clearTimeout(timer); resolve(out.slice(-4000)) })
+  })
+  outside.close()
+  const file = path.join(dir, 'result.json')
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
+  fs.rmSync(dir, { recursive: true, force: true })
+  assert.ok(text !== null, `no result from the Electron harness:\n${output}`)
+  result = JSON.parse(text) as typeof result
+  assert.equal(result.error, undefined)
+})
+
+test('every page whole and in order, an empty one too, each a JPEG; two PDFs asked for at once are not mixed', { skip }, () => {
+  assert.deepEqual(result.three.map(p => p.middle), ['256,0,0', '256,256,256', '0,0,256'])
+  for (const p of result.three) assert.ok(p.jpeg && p.sameSize && p.width >= 900 && p.width <= 1400 && Math.abs(p.ratio - 1.78) < 0.02, JSON.stringify(p))
+  assert.deepEqual(result.beside.map(p => p.middle), ['0,256,0'])
+  assert.ok(Math.abs(result.field[0].ratio - 0.71) < 0.02, 'an A4 page is whole')
+})
+
+test('a broken PDF and one of more than 20 pages give none, never a part; no window stays', { skip }, () => {
+  assert.deepEqual([result.broken, result.brokenQuick, result.tooLong, result.windowsLeft], [null, true, null, 0])
+})
+
+test('the PDF\'s own program changes nothing shown, and nothing it opens is reached', { skip }, () => {
+  assert.deepEqual([result.programChangesNothing, result.goesNowhere, reached], [true, true, []])
+})

@@ -262,6 +262,34 @@ test('the card\'s send names the files shown (sha256 only); anything else never 
   assert.deepEqual(readMailDraft({ ...draft(), attachments: [{ name: '../a.pdf', size: 3, sha256: file }] })?.attachments, [])
 })
 
+test('a file\'s pages for the card: drawn from the very bytes asked for, as pictures only; other bytes are never drawn, and say so', async () => {
+  const bytes = pdf('the proposal')
+  let answer = bytes
+  const seen: Seen[] = []
+  const fetch = (async (url: string, init: RequestInit) => {
+    seen.push({ url, method: init.method ?? 'GET', headers: init.headers as Record<string, string> })
+    return new Response(answer, { status: 200, headers: { 'content-type': 'application/pdf' } })
+  }) as unknown as typeof globalThis.fetch
+  const drawn: Buffer[] = []
+  const page = { src: 'data:image/jpeg;base64,AA==', width: 1000, height: 1414 }
+  let pages: Array<typeof page> | null = [page]
+  const api = createOutboundMailApi({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch, log: { warn: () => {} },
+    pdfPages: async b => { drawn.push(Buffer.from(b)); return pages },
+  })
+  assert.deepEqual(await api.attachmentPages('co', MAIL, sha(bytes)), { success: true, pages: [page] })
+  assert.deepEqual([seen[0].url, seen[0].headers.Cookie], [`https://acb.example.jp/api/companies/co/outbound/${MAIL}/attachments/${sha(bytes)}`, SESSION])
+  assert.deepEqual(drawn, [bytes])
+  // Too long, locked or broken: said as no pages (the card keeps 「開いて確かめる」).
+  pages = null
+  assert.deepEqual(await api.attachmentPages('co', MAIL, sha(bytes)), { success: true, pages: null })
+  answer = pdf('something else')
+  const other = await api.attachmentPages('co', MAIL, sha(bytes))
+  assert.deepEqual([other.success, 'code' in other && other.code, drawn.length], [false, 'ATTACHMENT_NOT_THE_SAME', 2])
+  assert.equal((await api.attachmentPages('co', MAIL, 'not-a-hash')).success, false)
+  assert.equal(seen.length, 3)
+})
+
 test('「開いて確かめる」: the bytes asked for, fetched with the session, saved apart and opened; other bytes are not opened', async () => {
   const filesDir = makeTempDir('acb-mail-open-test-')
   try {

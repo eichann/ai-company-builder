@@ -94,6 +94,11 @@ test('attached PDFs: each shown with its size, opened as stored, one taken off; 
   await expect(files.getByRole('listitem').first()).toContainText('限られた人だけが見られる資料です')
   await card.getByRole('button', { name: '提案書（株式会社サンプル様）.pdfを開いて確かめる' }).click()
   await expect(page.getByLabel('開いたファイル')).toHaveText('c'.repeat(64))
+  // Each file's pages in the card; the send waits for the last file's (`window.givePages()`).
+  await expect(card.getByRole('region', { name: '提案書（株式会社サンプル様）.pdfの中身（1ページ）' })).toBeVisible()
+  await expect(card.getByRole('button', { name: 'この内容で送る' })).toHaveAttribute('disabled', '')
+  await page.evaluate(() => (window as unknown as { givePages: () => void }).givePages())
+  await expect(card.getByRole('region', { name: '別紙_見積.pdfの中身（1ページ）' })).toBeVisible()
   await card.getByRole('button', { name: '別紙_見積.pdfを外す' }).click()
   await expect(files.getByRole('listitem')).toHaveCount(1)
   await expect(card.getByRole('status')).toContainText('外しました')
