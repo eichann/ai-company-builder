@@ -71,6 +71,8 @@ test('the operator picks in the site\'s own window with its ordinary actions, an
   assert.equal(result.screen, true)
   assert.deepEqual(result.picked, { outcome: 'ok', window: 'new-window-closed-first-window-shown', windows: 1 })
   assert.equal(result.value, '青空文具')
+  assert.deepEqual([result.whileEmpty, result.addressed], [{ sees: true, windows: 2 }, true])
+  assert.deepEqual(result.frontAsked, { windows: 2, focused: false })
   assert.deepEqual(result.detail, { windows: 2, text: true })
   assert.deepEqual(result.back, { outcome: 'ok', window: 'new-window-closed-first-window-shown', windows: 1 })
 })
@@ -80,6 +82,8 @@ test('a write of the second window is held for the run and answered by it; none 
   assert.equal(result.fulfilled, true)
   assert.deepEqual(POSTS(), [])
   assert.equal((result.closing as { windows: number }).windows, 1)
+  // The run's later writes are not given up because of it.
+  assert.deepEqual(result.detached, [])
 })
 
 test('no other window opens: from the second one, another site\'s, a second at once, one that sends, one no press asked for, one whose reading changes something', { skip }, () => {

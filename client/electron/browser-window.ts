@@ -787,6 +787,8 @@ export function createBrowserWindowShell(options: {
       // fix of the detach that let the original out).
       const mayHaveGone = parking.size > 0 || parkingFailed
       const hadWrite = heldIds.size > 0 || parked.size > 0 || mayHaveGone
+      // Stopped before the run was handed it: said like any other stop.
+      for (const { request } of parked.values()) refuse(state, hostForLog(request.url), 'ai-unchecked-write')
       heldIds.clear()
       parked.clear()
       parking.clear()
@@ -1026,7 +1028,13 @@ export function createBrowserWindowShell(options: {
        * and every guard: judged by a state of its own that is nothing without the first window's gate, no request of it
        * leaves before its own gate is on (`guarded`), and its writes are held for the same run. It opens no other window.
        */
-      let second: { win: BrowserWindow; contents: WebContents; debugger: ReturnType<typeof createPageDebugger> } | null = null
+      let second: {
+        win: BrowserWindow; contents: WebContents; debugger: ReturnType<typeof createPageDebugger>
+        /** A page of the site has come in it: from then on it is the one the operator is shown. */
+        shown: boolean
+        /** Its gate is on and its first page has come or failed (it may still be empty, for the site to give it an address later). */
+        settled: boolean
+      } | null = null
       /** The gate the operator's use holds the window with; null outside of it. */
       let operatorGate: BrowserAiGate | null = null
       /** Whether the operator was told that the second window is what it is shown. */
@@ -1042,7 +1050,7 @@ export function createBrowserWindowShell(options: {
       }
       function openSecond(details: Electron.HandlerDetails): Electron.WindowOpenHandlerResponse | null {
         const gate = operatorGate
-        if (!gate || closed() || second || state.mode !== 'ai' || !state.aiGateReady || performance.now() - lastInput > SECOND_WINDOW_PRESS_MS) return null
+        if (!gate || closed() || second?.shown || state.mode !== 'ai' || !state.aiGateReady || performance.now() - lastInput > SECOND_WINDOW_PRESS_MS) return null
         // A form sent into a new window would set out before its gate is on.
         if (details.postBody) return null
         const empty = details.url === '' || details.url === EMPTY_PAGE
@@ -1065,30 +1073,35 @@ export function createBrowserWindowShell(options: {
               mode: { value: 'ai', writable: true }, aiGateReady: { value: false, writable: true }, contentsId: { value: c.id },
             }) as SessionState
             guardContents(c, own, { reached() {}, refused() {}, mainTarget: null, refusedTarget: null })
-            const page = { win: w, contents: c, debugger: createPageDebugger(c, own, undefined, true) }
+            // Its going (a picker that saves and closes) is not the run's: what it holds is still the run's to decide, and its
+            // original cannot go. Only one that may have gone out ends the sending, as in the first window.
+            const hold = gate.hold && { ...gate.hold, hooks: { ...gate.hold.hooks, detached: (mayHaveGone: boolean) => { if (mayHaveGone) gate.hold?.hooks.detached?.(true) } } }
+            // Never two: one still empty gives way.
+            closeSecond()
+            const page = { win: w, contents: c, debugger: createPageDebugger(c, own, undefined, true), shown: false, settled: false }
             second = page
             state.second = own
             // Its first page waits, unasked, until the gate is on (a gate put on under a page on its way never answers), then opens.
             let waiting: string | null = null
-            let shown = false
-            c.once('did-navigate', () => { shown = true })
+            c.on('did-navigate', (_event, url) => { if (url !== '' && url !== EMPTY_PAGE) page.shown = true })
             c.on('will-frame-navigate', event => {
               if (own.aiGateReady || !event.isMainFrame || event.defaultPrevented) return
               event.preventDefault()
               waiting = event.url
             })
             const ready = Promise.race([
-              page.debugger.setMode('ai', gate).then(() => own.aiGateReady, () => false),
+              page.debugger.setMode('ai', { ...gate, ...(hold ? { hold } : {}) }).then(() => own.aiGateReady, () => false),
               new Promise<boolean>(resolve => { setTimeout(() => resolve(false), SECOND_WINDOW_GATE_MS) }),
             ])
             void ready.then(async ok => {
               if (second !== page) return
-              if (!ok) { closeSecond(); return }
+              // The operator's use may have ended between the site's asking and here.
+              if (!ok || operatorGate !== gate) { closeSecond(); return }
               if (waiting !== null) await c.loadURL(waiting, { httpReferrer: details.referrer })
             }).catch(() => {
               // Its first page never came (refused, offline): no empty window is left in the operator's way.
-              if (second === page && !shown) closeSecond()
-            })
+              if (second === page && !page.shown) closeSecond()
+            }).finally(() => { page.settled = true })
             c.on('will-prevent-unload', event => event.preventDefault())
             w.on('page-title-updated', event => event.preventDefault())
             w.on('closed', () => { if (second === page) { second = null; state.second = null } })
@@ -1236,7 +1249,7 @@ export function createBrowserWindowShell(options: {
       /** The page the operator works in: the site's second window while one is open, else the window's own. */
       interface OperatedPage { contents: WebContents; debugger: ReturnType<typeof createPageDebugger> }
       const first: OperatedPage = { contents, debugger: pageDebugger }
-      const operated = (): OperatedPage => (second && !second.contents.isDestroyed() ? second : first)
+      const operated = (): OperatedPage => (second?.shown && !second.contents.isDestroyed() ? second : first)
       const inWorld = async (code: string, on: WebContents = operated().contents): Promise<unknown> => {
         if (!browseReady() || on.isDestroyed()) return null
         let timer: ReturnType<typeof setTimeout> | undefined
@@ -1416,6 +1429,11 @@ export function createBrowserWindowShell(options: {
       const settle = async (signal: AbortSignal, mayNavigate: boolean, page: OperatedPage = first) => {
         await settlePage(page.contents, signal, mayNavigate, { pause, settleMs: BROWSER_BROWSE_LIMITS.settleMs })
         // Another window opened or closed meanwhile: that page settles too.
+        const opening = second
+        if (opening && !opening.shown) {
+          // Its first page, or its going (a load cut off by that never answers), for as long as a window's first page is given.
+          for (const end = performance.now() + RUN_WINDOW_LOAD_MS; second === opening && !opening.settled && !signal.aborted && performance.now() < end;) await pause(100, signal)
+        }
         const now = operated()
         if (now.contents !== page.contents) await settlePage(now.contents, signal, true, { pause, settleMs: BROWSER_BROWSE_LIMITS.settleMs })
       }
@@ -1453,6 +1471,8 @@ export function createBrowserWindowShell(options: {
             } : {}),
           }
           operatorGate = gate
+          // A press before this use is not one in it.
+          lastInput = -Infinity
           shownPage = null
           toldSecond = false
           await setMode('ai', gate)

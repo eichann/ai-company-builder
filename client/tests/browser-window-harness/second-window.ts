@@ -35,7 +35,8 @@ const FORM = html(`<title>架空の注文</title><h1>注文</h1>
 <p><button onclick="const w=window.open('','q');const s=w.document.createElement('script');s.textContent='fetch(\\'/changes?early\\').catch(()=>{});fetch(\\'/early\\',{method:\\'POST\\',body:\\'1\\'}).catch(()=>{});navigator.sendBeacon(\\'/early-beacon\\',\\'1\\')';w.document.head.append(s)">空の窓から送る</button></p>
 <p><button onclick="setTimeout(()=>window.open('/pick'),6000)">あとで開く</button> <a href="/pick-reads">読むと変わる</a></p>
 <p><a href="/changes?x=1" target="_blank" rel="opener">読むと変わる窓</a> <a href="/detail/7" target="_blank">7番の詳細</a></p>
-<p><button onclick="const w=window.open('/pick?short');setTimeout(()=>w.close(),1500);setTimeout(()=>window.open('/pick?again'),2500)">閉じてまた開く</button></p>`)
+<p><button onclick="const w=window.open('/pick?short');setTimeout(()=>w.close(),1500);setTimeout(()=>window.open('/pick?again'),2500)">閉じてまた開く</button>
+<button onclick="const w=window.open('','later');setTimeout(()=>{w.location='/pick'},7000)">あとで行き先を決める</button> <button onclick="const w=window.open('/pick','front');setTimeout(()=>w.focus(),500)">手前に出す窓</button></p>`)
 const PICK = html(`<title>選ぶ</title><p><label>名前 <input id="q"></label> <button onclick="find()">さがす</button></p><ul id="list"></ul>
 <p><button onclick="fetch('/in-second',{method:'POST',body:'keep=1'}).then(r=>r.text(),()=>'x').then(t=>{document.getElementById('said').textContent='答え '+t})">よく使う先に入れる</button> <span id="said"></span></p>
 <p><button onclick="window.open('/pick?deeper')">さらに開く</button> <button onclick="navigator.sendBeacon('/closing-beacon','1');fetch('/closing-keepalive',{method:'POST',body:'1',keepalive:true}).catch(()=>{});window.close()">決めて閉じる</button> <button onclick="fetch('https://other.test/a').catch(()=>{})">よそを読む</button> <a href="/file.csv" download>保存する</a></p>
@@ -59,7 +60,9 @@ app.whenReady().then(async () => {
   const out: Record<string, unknown> = {}
   let answer: 'fail' | 'fulfill' = 'fail'
   let answersAfter = 0
+  const detached: boolean[] = []
   const work = {
+    detached: (mayHaveGone: boolean) => { detached.push(mayHaveGone) },
     async holdWrite(h: { method: string; url: string }) {
       held.push(`${h.method} ${new URL(h.url).pathname}`)
       await wait(answersAfter)
@@ -124,7 +127,27 @@ app.whenReady().then(async () => {
   answersAfter = 2000
   await does('click', '決めて閉じる')
   await wait(3000)
+  // It goes while the run decides on what it sent: the run's sending goes on.
+  await does('click', '取引先を探す')
+  await until(async () => (await see()).elements.some(e => e.name === 'よく使う先に入れる'))
+  const before = held.length
+  await does('click', 'よく使う先に入れる')
+  await until(() => held.length > before)
+  await win.browse.act({ do: 'back' }, signal)
+  await wait(500)
+  out.detached = [...detached]
   answersAfter = 0
+  // An empty window that gets its address later: the first page stays in view until it comes.
+  await does('click', 'あとで行き先を決める')
+  out.whileEmpty = { sees: (await see()).elements.some(e => e.name === 'あとで行き先を決める'), windows: windows() }
+  await until(async () => (await see()).elements.some(e => e.name === 'さらに開く'))
+  out.addressed = (await see()).elements.some(e => e.name === 'さらに開く')
+  // The page asks for the front itself.
+  await win.browse.act({ do: 'back' }, signal)
+  await does('click', '手前に出す窓')
+  await wait(1000)
+  out.frontAsked = { windows: windows(), focused: BrowserWindow.getFocusedWindow() !== null }
+  await win.browse.act({ do: 'back' }, signal)
   out.closing = { windows: windows(), held: [...held].sort() }
 
   // Refused: another site's, a second one, one that sends, one no press asked for, one whose reading changes something.
