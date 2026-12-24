@@ -539,7 +539,7 @@ export function AppShell({ inboxNewsSince, pluginPreview }: AppShellProps = {}) 
   // 「『…』の会議ですか？」 where the member looks first: the meeting's row in 受け箱, the top of 「議事録を確認する」.
   // Answered on a row, what was prepared for the meeting is brought on screen; 「議事録を確認する」 is being read and stays.
   const meetingQuestion = (meetingId: string, then?: (meetingId: string) => void) => currentCompany
-    ? <MeetingQuestion key={meetingId} companyId={currentCompany.id} meetingId={meetingId} word={bundleWord} onAnswered={title => { meetings.questionAnswered(meetingId, title); if (title !== null) then?.(meetingId) }} />
+    ? <MeetingQuestion key={meetingId} companyId={currentCompany.id} meetingId={meetingId} word={bundleWord} thanks={{ waiting: next.waiting, ...(activeRecordId === meetingId ? {} : { openCard: () => openTab(recordTabKey(meetingId)) }) }} onAnswered={title => { meetings.questionAnswered(meetingId, title); if (title !== null) then?.(meetingId) }} />
     : null
   const rowQuestion = (meetingId: string) => meetingQuestion(meetingId, next.show)
   // The same on a 決めること row. The server says it no longer asks: what it was answered with on this screen, while the row

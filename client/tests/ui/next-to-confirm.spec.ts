@@ -3,6 +3,7 @@
 // meeting's card (where a notice leads). Guards: a double press on ［はい］ never sends; nothing prepared, sent already or
 // about something else opens and says nothing; one ready later comes in without moving what is read; a member who went
 // elsewhere, and a link that failed, open nothing; the card shows nothing before the question is answered.
+// ［はい］ on a row stands only where nothing can be sent together (`others`: another 案件 is near too); else the row leads to the card.
 // With one likely 案件 the meeting's card has both in one press, ［つないで、お礼を送る］: linked first, sent once, exactly what is
 // shown; what did not go, or may not have, stays there. (`others`: another 案件 is near too, today's form.)
 import { test, expect, type Page } from '@playwright/test'
@@ -18,7 +19,7 @@ const shoot = async (page: Page, name: string) => { if (process.env.SCREENSHOTS)
 const settle = (page: Page) => page.waitForTimeout(400)
 
 test('［はい］ on the row: the meeting opens with the prepared mail in view, its one card', async ({ page }) => {
-  const state = await openPreview(page, 'next-to-confirm')
+  const state = await openPreview(page, 'next-to-confirm', { others: '1' })
   await expect(page.getByTestId('middle')).toBeEmpty()
   await row(page).getByRole('button', { name: 'はい', exact: true }).click()
   await expect(section(page)).toContainText('本日のお打ち合わせのお礼')
@@ -31,7 +32,7 @@ test('［はい］ on the row: the meeting opens with the prepared mail in view,
 
 test('on a small window the whole card is brought into view, not only its first line; the member\'s own scrolling is left alone after', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 420 })
-  await openPreview(page, 'next-to-confirm')
+  await openPreview(page, 'next-to-confirm', { others: '1' })
   await row(page).getByRole('button', { name: 'はい', exact: true }).click()
   await expect(section(page).getByRole('button', { name: '捨てる' })).toBeInViewport({ ratio: 1 })
   const middle = page.getByTestId('middle')
@@ -42,7 +43,7 @@ test('on a small window the whole card is brought into view, not only its first 
 })
 
 test('［はい］ under the meeting\'s row of 受け箱: the same', async ({ page }) => {
-  await openPreview(page, 'next-to-confirm', { inbox: '1' })
+  await openPreview(page, 'next-to-confirm', { inbox: '1', others: '1' })
   await page.getByTestId('inbox-row').getByRole('button', { name: 'はい', exact: true }).dblclick()
   await expect(section(page)).toContainText('本日のお打ち合わせのお礼')
   await settle(page)
@@ -50,7 +51,7 @@ test('［はい］ under the meeting\'s row of 受け箱: the same', async ({ pa
 })
 
 test('chosen in ［ちがう／選ぶ］: the same card comes next', async ({ page }) => {
-  await openPreview(page, 'next-to-confirm')
+  await openPreview(page, 'next-to-confirm', { others: '1' })
   await row(page).getByRole('button', { name: 'ちがう／選ぶ' }).click()
   await page.getByRole('dialog').getByRole('button', { name: /E社 研修導入/ }).click()
   await page.getByRole('button', { name: 'つなぐ', exact: true }).click()
@@ -79,7 +80,7 @@ test('on the meeting\'s card, found only a moment after the answer: still brough
 
 test('a double press on ［はい］ never sends, wherever the prepared mail\'s button comes up', async ({ page }) => {
   for (const open of ['', '1']) {
-    await openPreview(page, 'next-to-confirm', open ? { open, others: '1' } : {})
+    await openPreview(page, 'next-to-confirm', open ? { open, others: '1' } : { others: '1' })
     if (open) {
       await page.getByTestId('middle').getByRole('button', { name: 'はい' }).dblclick()
     } else await row(page).getByRole('button', { name: 'はい', exact: true }).dblclick()
@@ -100,7 +101,7 @@ test('a double press on ［はい］ never sends, wherever the prepared mail\'s 
 })
 
 test('a press that follows ［はい］ at once does not send; the same button sends once the mail has been on screen', async ({ page }) => {
-  await openPreview(page, 'next-to-confirm')
+  await openPreview(page, 'next-to-confirm', { others: '1' })
   await row(page).getByRole('button', { name: 'はい', exact: true }).click()
   const send = section(page).locator('[data-mail-send]')
   // The mouse itself: Playwright's `click` would wait until the button counts.
@@ -132,7 +133,7 @@ test('nothing prepared, sent already, or about something else: nothing opens and
 })
 
 test('sent on another PC meanwhile: あなた待ち is read again, so nothing opens', async ({ page }) => {
-  await openPreview(page, 'next-to-confirm')
+  await openPreview(page, 'next-to-confirm', { others: '1' })
   await expect(row(page)).toBeVisible()
   await page.evaluate(() => { (window as unknown as { __next: { sentElsewhere: () => void } }).__next.sentElsewhere() })
   await row(page).getByRole('button', { name: 'はい', exact: true }).click()
@@ -158,13 +159,13 @@ test('ready while the member is on the card: it comes in below, and what they re
 })
 
 test('a member who opened something else meanwhile, and a link that failed: nothing takes the middle', async ({ page }) => {
-  await openPreview(page, 'next-to-confirm', { slow: '1' })
+  await openPreview(page, 'next-to-confirm', { slow: '1', others: '1' })
   await row(page).getByRole('button', { name: 'はい', exact: true }).click()
   await expect(log(page)).toHaveText(LINKED)
   await page.getByRole('button', { name: '別のものを開く' }).click()
   await page.waitForTimeout(900)
   await expect(page.getByTestId('middle')).toHaveText('別のもの')
-  await openPreview(page, 'next-to-confirm', { link: 'fail' })
+  await openPreview(page, 'next-to-confirm', { link: 'fail', others: '1' })
   await row(page).getByRole('button', { name: 'はい', exact: true }).click()
   await expect(page.getByText('つなげませんでした。もう一度お試しください。')).toBeVisible()
   await settle(page)
@@ -333,4 +334,93 @@ test('a colleague\'s thanks for the meeting went first: said in the app\'s own w
   await expect(middle(page)).toContainText('この会議のお礼メールは鈴木さんが 12/22 15:30 に送りました。このお礼は送っていません。下のメールで確かめてください。')
   await expect(middle(page)).not.toContainText('アプリを新しくしてから')
   await expect(section(page).getByRole('button', { name: '捨てる' })).toBeVisible()
+})
+
+/** Buttons in the primary colour, on the whole screen. */
+const blue = (page: Page) => page.locator('button.bg-primary').allInnerTexts()
+
+test('the press for both stands right under the summary, a long one folded, and is the one blue button on the screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 760 })
+  const state = await openPreview(page, 'next-to-confirm', { open: '1', review: '1', inbox: '1' })
+  await expect(both(page)).toBeVisible()
+  await expect(middle(page).getByRole('heading', { name: '用意したお礼' })).toBeInViewport()
+  const [thanks, decisions, tasks] = await Promise.all([both(page).boundingBox(), middle(page).getByRole('heading', { name: '決めたことの案' }).boundingBox(), middle(page).getByRole('heading', { name: 'やることの案' }).boundingBox()])
+  expect(thanks!.y).toBeLessThan(decisions!.y)
+  expect(decisions!.y).toBeLessThan(tasks!.y)
+  expect(await blue(page)).toEqual(['つないで、お礼を送る'])
+  await shoot(page, 'first')
+  await middle(page).getByRole('button', { name: '要約を全部見る' }).click()
+  await expect(middle(page).getByRole('button', { name: '要約を全部見る' })).toHaveCount(0)
+  // What the press did is read where it was made, and nothing there is lost.
+  await pressBoth(page)
+  await expect(middle(page).getByText('お礼を送りました。')).toBeInViewport()
+  expect((await middle(page).getByText('お礼を送りました。').boundingBox())!.y).toBeLessThan((await middle(page).getByRole('heading', { name: '決めたことの案' }).boundingBox())!.y)
+  await expect(log(page)).toHaveText(`${LINKED}\nSEND`)
+  expectNoPageErrors(state)
+})
+
+test('nothing to send with it: the summary whole, the proposals first with ［全部足す］ blue, the question under them, also in a narrow window', async ({ page }) => {
+  const others: Array<Record<string, string>> = [{ prepared: 'no' }, { others: '1' }, { marks: '1' }]
+  for (const width of [1100, 760]) for (const params of others) {
+    await page.setViewportSize({ width, height: 760 })
+    await openPreview(page, 'next-to-confirm', { open: '1', review: '1', ...params })
+    const yes = middle(page).getByRole('button', { name: 'はい', exact: true })
+    await expect(yes).toBeVisible()
+    await settle(page)
+    await expect(middle(page).getByRole('button', { name: '要約を全部見る' })).toHaveCount(0)
+    expect(await middle(page).locator('button.bg-primary').allInnerTexts()).toEqual(['全部足す', 'はい'])
+    if (params.prepared) await shoot(page, `link-only-${width}`)
+  }
+})
+
+test('a row whose meeting has a thanks to send together has no ［はい］: it leads to the card, and never sends', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { inbox: '1', review: '1' })
+  const asked = page.getByTestId('inbox-row')
+  await expect(asked).toContainText('お礼のメールも用意できています')
+  await expect(asked.getByRole('button', { name: 'はい', exact: true })).toHaveCount(0)
+  await expect(asked.getByRole('button', { name: 'ちがう／選ぶ' })).toBeVisible()
+  await shoot(page, 'row-closed')
+  await asked.getByRole('button', { name: 'お礼と一緒に確かめる' }).click()
+  await expect(both(page)).toBeVisible()
+  await expect(asked).toContainText('右のカードで、お礼と一緒に確かめて送れます。')
+  await expect(asked.getByRole('button', { name: 'お礼と一緒に確かめる' })).toHaveCount(0)
+  await settle(page)
+  await expect(log(page)).toBeEmpty()
+})
+
+test('a row while it is not known yet whether a thanks goes with it: no ［はい］ to press too soon; none prepared: ［はい］ as before', async ({ page }) => {
+  await openPreview(page, 'next-to-confirm', { inbox: '1', slowmail: '1' })
+  const asked = page.getByTestId('inbox-row')
+  await expect(asked.getByRole('button', { name: 'ちがう／選ぶ' })).toBeVisible()
+  await expect(asked.getByRole('button', { name: 'はい', exact: true })).toHaveCount(0)
+  await expect(asked).toContainText('お礼のメールも用意できています')
+  await openPreview(page, 'next-to-confirm', { inbox: '1', prepared: 'no' })
+  await expect(asked.getByRole('button', { name: 'はい', exact: true })).toBeVisible()
+  await expect(asked).toContainText('営業部のみんなに見えます')
+  // The thanks becomes ready while the row is on screen.
+  await page.evaluate(() => { (window as unknown as { __next: { ready: () => void } }).__next.ready() })
+  await expect(asked).toContainText('お礼のメールも用意できています')
+  await expect(asked.getByRole('button', { name: 'はい', exact: true })).toHaveCount(0)
+})
+
+test('a thanks that becomes ready on the open card: up under the summary at once, never while the reader has gone down', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 420 })
+  const ready = () => page.evaluate(() => { (window as unknown as { __next: { ready: () => void } }).__next.ready() })
+  const decisions = middle(page).getByRole('heading', { name: '決めたことの案' })
+  const above = async () => (await both(page).boundingBox())!.y < (await decisions.boundingBox())!.y
+  await openPreview(page, 'next-to-confirm', { prepared: 'no', open: '1', review: '1' })
+  await expect(middle(page).getByRole('button', { name: 'はい', exact: true })).toBeVisible()
+  const reading = middle(page).getByText('日程の候補を出す')
+  await middle(page).evaluate(e => { e.scrollTop = 260 })
+  const before = (await reading.boundingBox())!.y
+  await ready()
+  await expect(both(page)).toBeAttached()
+  await settle(page)
+  expect((await reading.boundingBox())!.y).toBe(before)
+  expect(await above()).toBe(false)
+  // Back at the top, the next reading brings it up.
+  await middle(page).evaluate(e => { e.scrollTop = 0 })
+  await ready()
+  await expect.poll(above).toBe(true)
+  await expect(log(page)).toBeEmpty()
 })
