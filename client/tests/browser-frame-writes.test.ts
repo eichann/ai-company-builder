@@ -1224,6 +1224,7 @@ test('the operator says done without sending anything (trial 12/23: it stopped b
   // A write the site answered (even refusing it) did reach it: that is not "nothing sent".
   assert.equal(workBusinessOf(0, [], 1), 'unconfirmed')
   assert.equal(workBusinessOf(0, [], 0), 'nothing-sent')
+  assert.equal(workBusinessOf(1, [], 2, 1), 'refused')
 })
 
 test('a person at 見るだけ never starts a write task: refused before the operator, the window or the frames', async () => {
@@ -1492,6 +1493,27 @@ test('a write the site refused leaves the run going: the operator corrects and s
   assert.deepEqual(view.result?.notDone, ['POST /coupons'])
   assert.equal(view.result?.confirm, null)
   assert.match(JSON.stringify(view.card), /サイトが「422」を返しました。保存されたかどうかは確かめられていません/)
+})
+
+test('a run whose write the site left refused is never told as taken, on the card or to the consultation AI, though the operator says it is done', async () => {
+  const twice = { ...started({ needsApproval: false }), frames: [{ frame: 1, method: 'POST', path: '/coupons', fields: {}, max: 2, used: 0, left: 2 }] }
+  // Two unlike sites: one refuses the only form sent, one takes a first write and refuses the next.
+  const sites: Array<{ over: Partial<WorkWorld>; done: string[] }> = [
+    { over: { answers: [CLICK_SAVE, DONE_PLAIN], saveBody: '{"amount":"1200"}', site: { requests: [], answer: () => ({ status: 422, body: '<p>金額が正しくありません</p>' }) } }, done: [] },
+    { over: { answers: [CLICK_SAVE, CLICK_SAVE, DONE_PLAIN], site: { requests: [], answer: n => (n === 1 ? ok201() : { status: 400, body: '{"error":"closed"}' }) } }, done: ['POST /coupons'] },
+  ]
+  for (const { over, done } of sites) {
+    const w = workWorld({ frameStart: () => ({ kind: 'ok', value: twice }), ...over })
+    const said = await w.tool.execute({ site: HOST, task: '登録する', skill: 'coupons' })
+    const view = (w.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view
+    assert.ok(said.startsWith(W.doneRefused), said)
+    assert.equal(view.card?.headline, CW.doneRefused)
+    assert.equal(view.card?.state, 'ng')
+    for (const words of [said, view.card!.headline]) assert.doesNotMatch(words, /サイトは受け付け|送りました/)
+    // Not known, never "not sent": the person looks at the site, and nothing is sent again by itself.
+    assert.equal(view.result?.outcome, 'unknown')
+    assert.deepEqual([view.result?.done, view.result?.notDone, view.result?.unknown], [done, [], ['POST /coupons']])
+  }
 })
 
 test('an older server (no `refused`): the refused report is not recorded → kept unknown and locked; a run log it refuses as bad is sent once more with those steps unknown', async () => {
