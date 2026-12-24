@@ -111,6 +111,8 @@ const op = (o: Partial<AiRunOperationRow> & Pick<AiRunOperationRow, 'key' | 'kin
 /** A run that made `approvals` and `drafts` (in that order: the AI's order, never the press's), its step declaring `sends`. */
 function world(o: {
   sends: PluginStepSend[]; approvals: ApprovalView[]; drafts: OutboundMailView[]; unreadable?: string[]; runState?: string
+  /** The member's runs closed lately, newest closed first (`closedOnRecordsSince`). */
+  closed?: Array<{ id: string; userId: string; step: string; subject: { kind: 'record'; id: string } }>
   /** Requests the member reads that no run here made. */
   elsewhere?: ApprovalView[]
   /** The record's runs, oldest first (`runsOf`). */
@@ -133,8 +135,9 @@ function world(o: {
   const aiRuns = {
     operations: () => ops,
     runsOf: () => o.runsOf ?? [],
+    closedOnRecordsSince: () => o.closed ?? [],
     newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
-    byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done' }),
+    byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z' }),
     press: () => press,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
       calls.push('claim')
@@ -150,10 +153,17 @@ function world(o: {
   }
   const plugins = { operation: (id: string) => (o.pluginOps?.[id] ? { id, state: o.pluginOps[id] } : null) }
   const companyData = { forCompany: () => ({ aiRuns, plugins }) } as unknown as CompanyDataSource
+  /** The requests whose card (`get`) was read. */
+  const cards: string[] = []
   const presses: PressApprovals = {
     async get(_m, id) {
+      cards.push(id)
       const a = approvals.get(id)
       return a && !o.unreadable?.includes(id) ? ok({ approval: a }) : refuse('not-found', 'ありません')
+    },
+    glance(_m, id) {
+      const a = approvals.get(id)
+      return a && !o.unreadable?.includes(id) ? a : null
     },
     async approve(_m, id, body, route) {
       calls.push(`approve:${id}:${(body as { reason: string }).reason}`)
@@ -186,7 +196,7 @@ function world(o: {
   /** What the person saw: the set's hash and each slot's, as the app sends them back with the press. */
   const hash = async () => { const v = await service.view(member, 'run-1'); if (!v.ok) throw new Error(JSON.stringify(v)); return { hash: v.value.prepared.hash, slots: v.value.prepared.slots.map(x => ({ slot: x.slot, hash: x.hash })) } }
   return {
-    service, calls, hash, approvals, drafts, seenByApprove,
+    service, calls, cards, hash, approvals, drafts, seenByApprove,
     pressNow: async () => service.press(member, 'run-1', await hash()),
     /** A crash: a press took the claim and the process died (its finally never ran). */
     leftClaim: () => { press = { state: 'pressing', hash: 'h', claim: 'claim-dead', by: 'u1', at: new Date(clock).toISOString(), leaseUntil: new Date(clock + PRESS_LEASE_MS).toISOString() } },
@@ -452,6 +462,34 @@ describe('the record\'s set is found from the record, for its own person only', 
     expect(await theirs.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
     const builtIn = world({ sends: [MAIL], approvals: [], drafts: [], runsOf: [{ id: 'run-core', userId: 'u1', step: 'after_meeting' }] })
     expect(await builtIn.service.ofRecord(member, 'task-abc123')).toEqual(ok({ runId: null }))
+  })
+})
+
+describe('the sets still to press, for 決めること (one job, one row)', () => {
+  const onDeal = [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting', subject: { kind: 'record' as const, id: 'deal-abc123' } }]
+  it('the newest set of each record with its items ready to press; one waiting for someone else\'s OK is not among them', async () => {
+    const w = world({
+      sends: [AMOUNT, { ...AMOUNT, slot: 'stage', operation: 'add_note' }], approvals: [approval('apr-1'), approval('apr-2', { operation: 'add_note', viewerMayApprove: false })], drafts: [],
+      closed: onDeal, runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }],
+    })
+    expect(await w.service.pendingSets(member)).toStrictEqual([{ runId: 'run-1', recordId: 'deal-abc123', itemIds: ['apr-1'], at: '2026-12-20T09:00:00.000Z' }])
+    // A list reads no request's card (the card looks outside for similar records and may bring one in): only `glance`.
+    expect(w.cards).toEqual([])
+  })
+
+  it('a set holding something the member cannot read, or not the record\'s newest, is left out whole', async () => {
+    const hidden = world({ sends: [AMOUNT], approvals: [approval('apr-1')], drafts: [], unreadable: ['apr-1'], closed: onDeal, runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await hidden.service.pendingSets(member)).toEqual([])
+    const older = world({ sends: [AMOUNT], approvals: [approval('apr-1')], drafts: [], closed: onDeal,
+      runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }, { id: 'run-2', userId: 'u1', step: 'p__after_meeting' }] })
+    expect(await older.service.pendingSets(member)).toEqual([])
+  })
+
+  it('a later run on the record without a set does not hide the set the record\'s card shows', async () => {
+    const w = world({ sends: [AMOUNT], approvals: [approval('apr-1')], drafts: [],
+      closed: [{ id: 'run-9', userId: 'u1', step: 'p__other_step', subject: { kind: 'record', id: 'deal-abc123' } }, ...onDeal],
+      runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }, { id: 'run-9', userId: 'u1', step: 'p__other_step' }] })
+    expect(await w.service.pendingSets(member)).toEqual([{ runId: 'run-1', recordId: 'deal-abc123', itemIds: ['apr-1'], at: '2026-12-20T09:00:00.000Z' }])
   })
 })
 

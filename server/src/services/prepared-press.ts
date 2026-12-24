@@ -48,9 +48,15 @@ export interface PressRuns {
   get(member: Member, runId: string): Outcome<{ run: AiRunView }>
 }
 
+/** What a set reads of a request: what its press is decided by (a card's `ApprovalView` has it, and so has `glance`). */
+export type PressRequest = Pick<ApprovalView, 'id' | 'state' | 'pluginId' | 'operation' | 'hash' | 'viewerMayApprove'> &
+  { outcome: { by: string; resultOperationId?: string | null } | null }
+
 /** What the press needs of the approvals (services/approvals.ts). */
 export interface PressApprovals {
   get(member: Member, id: string): Promise<Outcome<{ approval: ApprovalView }>>
+  /** The same request's few facts without its card (no look outside, nothing written); null where `get` finds none. */
+  glance(member: Member, id: string): PressRequest | null
   approve(member: Member, id: string, body: unknown, route?: { showsOkReasons?: boolean }): Promise<Outcome<{ approval: ApprovalView; operation?: PluginOperationRecordView }>>
 }
 
@@ -129,18 +135,24 @@ export function setOfOperations(ops: readonly AiRunOperationRow[]): { items: Set
   return { items: [...approvals, ...mails], incomplete }
 }
 
+/** A set still to press (`pendingSets`): its run, the record it was prepared on, its items ready to press now, and when the run last moved. */
+export interface PendingSet { runId: string; recordId: string; itemIds: string[]; at: string }
+/** How far back 決めること looks for sets still to press, and how many runs at most. */
+export const PENDING_SET_DAYS = 14
+export const PENDING_SET_RUNS = 30
+
 export function createPreparedPress(deps: PreparedPressDeps) {
   const { runs, approvals, mail } = deps
   const now = () => (deps.now ? deps.now() : new Date())
 
-  type Filled = { slot: PluginStepSend; approval?: ApprovalView; draft?: OutboundMailView }
+  type Filled = { slot: PluginStepSend; approval?: PressRequest; draft?: OutboundMailView }
   type SetRead = { readiness: PreparedSetView['readiness']; hash: string; filled: Filled[] }
 
   /**
    * The run, if it is the member's, and its set read for the member now: each declared slot with what fills it. A slot
    * filled twice, a thing no slot takes, or a required slot left empty make it `incomplete`.
    */
-  async function readSet(member: Member, runId: string): Promise<Outcome<SetRead>> {
+  async function readSet(member: Member, runId: string, glance = false): Promise<Outcome<SetRead>> {
     const got = runs.get(member, runId)
     if (!got.ok) return got
     const run = deps.companyData.forCompany(member.companyId).aiRuns.byId(runId)
@@ -157,9 +169,9 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     for (const item of items) {
       let at: number
       if (item.kind === 'approval') {
-        const a = await approvals.get(member, item.id)
-        if (!a.ok) return refuse('forbidden', PREPARED_UNREADABLE.error, { code: PREPARED_UNREADABLE.code })
-        const v = a.value.approval
+        // A list (`glance`) reads no card: no look outside for similar records, nothing written.
+        const v = glance ? approvals.glance(member, item.id) : await approvals.get(member, item.id).then(a => (a.ok ? a.value.approval : null))
+        if (!v) return refuse('forbidden', PREPARED_UNREADABLE.error, { code: PREPARED_UNREADABLE.code })
         // A request withdrawn, sent back or gone stale fills no slot (nothing of it went; the AI may ask again).
         if (CLOSED_UNSENT.has(v.state)) continue
         at = v.pluginId === pluginId ? slots.findIndex(s => s.kind === 'operation' && s.operation === v.operation) : -1
@@ -194,14 +206,14 @@ export function createPreparedPress(deps: PreparedPressDeps) {
   const wordsOf = (body: Record<string, unknown>): string | null => (typeof body.error === 'string' ? body.error : null)
 
   /** A request the presser approves themselves: pending and theirs, or decided by them. Else it waits for someone else. */
-  function mine(member: Member, v: ApprovalView): boolean {
+  function mine(member: Member, v: PressRequest): boolean {
     if (v.state === 'pending') return v.viewerMayApprove
     if (v.state === 'approved' || v.state === 'failed') return v.outcome?.by === member.userId
     return true
   }
 
   /** What a decided request recorded (a second press, after a crash, or after a refusal), read back. */
-  function decided(member: Member, v: ApprovalView): SlotState {
+  function decided(member: Member, v: PressRequest): SlotState {
     if (v.state === 'approved') return storedWriteOutcome('plugin-write', 'applied').state
     // Used, and the write did not end well: what its own write recorded — 送れていない only when the outside refused it for
     // sure (`failed`); a write that may have landed, or none found, stays 分からない (never made twice from here).
@@ -235,7 +247,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
    * - a mail: `outbound.startSend` (outbound-mail.ts, in the same transaction as the busy check) inserts the send row
    *   before the provider is called; a second gets SEND_IN_PROGRESS.
    */
-  async function pressRequest(member: Member, v: ApprovalView, seen: string, showsOkReasons: boolean): Promise<SlotTry> {
+  async function pressRequest(member: Member, v: PressRequest, seen: string, showsOkReasons: boolean): Promise<SlotTry> {
     // The hash the person saw on this slot; an OK (`ok_by`) only when the press says its reasons were shown.
     const answer = await approvals.approve(member, v.id, { hash: seen, reason: PRESSED_REASON }, { showsOkReasons })
     if (answer.ok) {
@@ -302,7 +314,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     return p && p.state === 'pressing' && p.leaseUntil !== null && Date.parse(p.leaseUntil) > now().getTime() ? { pressAgainAt: p.leaseUntil } : null
   }
 
-  return {
+  const service = {
     /**
      * GET /prepared-sets?record=<id>: the member's own latest run on this record whose step declares `sends:` (newest
      * first), or null. Only the id: what it holds is read by `view`, with its own checks. Another person's run is never
@@ -332,6 +344,34 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         return ok({ runId: run.id })
       }
       return ok({ runId: null })
+    },
+
+    /**
+     * 「確かめて送る」 of 決めること (one job, one row): the member's own sets still to press, each the newest set of its record
+     * (the one the record's card shows, `ofRecord`), with the items of it that are ready to press now. Read as the member
+     * (`readSet`: a set holding anything they cannot read is left out whole, nothing of it named). Runs closed in the last
+     * `PENDING_SET_DAYS` days only, at most `PENDING_SET_RUNS` of them: an older set's items stay rows of their own.
+     */
+    async pendingSets(member: Member): Promise<PendingSet[]> {
+      const r = deps.companyData.forCompany(member.companyId).aiRuns
+      const since = new Date(now().getTime() - PENDING_SET_DAYS * 86_400_000).toISOString()
+      const out: PendingSet[] = []
+      const looked = new Set<string>()
+      for (const run of r.closedOnRecordsSince(member.userId, since, PENDING_SET_RUNS)) {
+        const recordId = run.subject.id
+        if (looked.has(recordId)) continue
+        looked.add(recordId)
+        // The record's set is the one its card shows (its newest), whichever of the member's runs closed last there.
+        const newest = await service.ofRecord(member, recordId)
+        const runId = newest.ok ? newest.value.runId : null
+        if (runId === null) continue
+        const set = await readSet(member, runId, true)
+        if (!set.ok || set.value.readiness !== 'ready') continue
+        const views = slotViews(member, set.value.filled)
+        const itemIds = set.value.filled.flatMap((f, i) => (views[i]?.state === 'ready' && idOf(f) ? [idOf(f)!] : []))
+        if (itemIds.length > 0) out.push({ runId, recordId, itemIds, at: r.byId(runId)?.updatedAt ?? run.updatedAt })
+      }
+      return out
     },
 
     /** GET /ai-runs/:runId/prepared: the set as the run's person may press it now. */
@@ -418,6 +458,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       }
     },
   }
+  return service
 }
 
 export type PreparedPressService = ReturnType<typeof createPreparedPress>

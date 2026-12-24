@@ -2,7 +2,7 @@
 // AppShell reaches this feature only here; the feature uses today's parts (the inbox's list, the cards, the task list)
 // through what AppShell hands in, and none of them knows this one (architecture-boundaries.test.ts).
 import { useMemo, useState, type ReactNode } from 'react'
-import { decideOpenOf, decideRecordIds, decideTakesHanded, fallsBackToToday, meetingsAskedOn, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
+import { withSetRows, decideOpenOf, decideRecordIds, decideTakesHanded, fallsBackToToday, meetingsAskedOn, rowMarksOf, type RowMark } from '../../../../shared/decide-inbox'
 import type { DecideItemView } from '../../../../../shared/types/decide-list'
 import { runCommand } from '../../../shared/commands/commands'
 import { useWorkThrough } from '../../../shared/hooks/useWorkThrough'
@@ -85,12 +85,14 @@ export function useDecideSlot({ companyId, store, onOpenRecord, activeRecordId, 
   const [tab, setTab] = useState<DecideTab>('decide')
   const [shownKey, setShownKey] = useState<string | null>(null)
   const reading = (switchOn || tasksOff) && !!companyId
-  const state = useDecideState(companyId, reading, tasksOff)
+  const read = useDecideState(companyId, reading, tasksOff)
+  // The list as drawn: one set still to press is one row (what is left out elsewhere still names each of its items).
+  const state = useMemo(() => withSetRows(read), [read])
   // An older server, or no 決めること for the member here: today's 受け箱 and やること, without a word.
   const on = reading && !fallsBackToToday(state)
   const aiDone = useAiDone(companyId, on)
-  const marks = useMemo(() => rowMarksOf(state), [state])
-  const shownHere = useMemo(() => decideRecordIds(state), [state])
+  const marks = useMemo(() => rowMarksOf(read), [read])
+  const shownHere = useMemo(() => decideRecordIds(read), [read])
   const asksMeetings = useMemo(() => meetingsAskedOn(state), [state])
   const items = state.status === 'ready' ? state.answer.items : []
   const itemOf = (key: string) => items.find(i => i.key === key)

@@ -6,11 +6,13 @@
 import type { InFlightReads, SharedRead } from './in-flight-reads'
 import type { DecideRead } from '../../shared/decide-inbox'
 import { APPROVAL_KINDS_HEADER, APPROVAL_KIND_SKILL_SHARE } from '../../../shared/types/approvals'
+import { DECIDE_SET_ROWS_QUERY } from '../../../shared/types/decide-list'
 
 export interface DecideReads {
   /**
    * `GET /me/decide` of the company, shared with whoever asks it at the same time (null value: no answer at all);
-   * `handed`: `?include=handed`, 頼まれごと too (a read of its own: the two answers are never shared).
+   * `handed`: `?include=handed`, 頼まれごと too (a read of its own: the two answers are never shared). Both say the app draws
+   * a set's row (`DECIDE_SET_ROWS_QUERY`).
    */
   decide(companyId: string, handed?: boolean): Promise<SharedRead<DecideRead>>
   /** `GET /me/decide/ai-done` (「AI が済ませたもの」), shared the same way. */
@@ -43,8 +45,8 @@ export function createDecideReads(deps: DecideReadsDeps): DecideReads {
   }
   return {
     decide: (companyId, handed) => handed === true
-      ? deps.reads.read(companyId, 'decideHanded', () => get(companyId, '/me/decide?include=handed'))
-      : deps.reads.read(companyId, 'decide', () => get(companyId)),
+      ? deps.reads.read(companyId, 'decideHanded', () => get(companyId, `/me/decide?include=handed&${DECIDE_SET_ROWS_QUERY}`))
+      : deps.reads.read(companyId, 'decide', () => get(companyId, `/me/decide?${DECIDE_SET_ROWS_QUERY}`)),
     aiDone: companyId => deps.reads.read(companyId, 'decideAiDone', () => get(companyId, '/me/decide/ai-done')),
   }
 }

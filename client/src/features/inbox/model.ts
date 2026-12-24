@@ -166,6 +166,9 @@ const AI_TURN_OVER_WORDS = { tone: 'neutral' as const, word: '読みました' }
 /** 「AI が…を始めました」 whose prepared changes wait for a person (`aiWaiting`): the line says for whom. */
 const AI_WAITING_WORDS = { tone: 'ai' as const, word: '準備しました' }
 
+/** 「AI が…をこれから始めます」 (`aiToStart`): the server says the AI has not started yet, so the badge never says it began. */
+const AI_TO_START_WORDS = { tone: 'ai' as const, word: 'これから始めます' }
+
 /** An unread notice the server marks settled (`shared/core/notification-settle.ts`): news that its matter is over. */
 const SETTLED_WORDS = { tone: 'success' as const, word: '片付きました' }
 
@@ -448,7 +451,7 @@ export function inboxView(source: NoticesState, meetings: readonly MeetingNews[]
       continue
     }
     if (stop) { rows.set(key, asContact({ ...noticeRow(n, 'waiting', { tone: stop, word: STOP_LOOK[stop].word }), stop: true }, contact)); continue }
-    const badge = n.settled === true && !n.read ? SETTLED_WORDS : n.aiTurnOver === true ? AI_TURN_OVER_WORDS : n.aiWaiting === true ? AI_WAITING_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
+    const badge = n.settled === true && !n.read ? SETTLED_WORDS : n.aiTurnOver === true ? AI_TURN_OVER_WORDS : n.aiWaiting === true ? AI_WAITING_WORDS : n.aiToStart === true ? AI_TO_START_WORDS : NEWS_WORDS[n.kind] ?? NEWS_DEFAULT
     rows.set(key, asContact(noticeRow(n, !n.read && fresh(n.createdAt) ? 'new' : 'seen', badge), contact))
   }
   // A contact's one row says where it stands (the card's words); its reply over with a やること left → 確認したもの.
