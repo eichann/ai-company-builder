@@ -44,7 +44,6 @@ export interface DocPrintPort {
  * `broken` counts the pictures there at the end that cannot be drawn (a damaged file is served all the same).
  * `hiddenSlides`: the elements of class `slide` not drawn while another is — a deck that shows one slide at a time prints
  * that one only (the common sign; a deck built another way is not told).
- * `text`: its words as they are drawn for the print, for the marks left in them.
  * Links into the document's own folder are taken off (outside the app their address leads nowhere), and a
  * page without a title is named after its file: Chromium would write the page's address into the PDF.
  */
@@ -85,8 +84,11 @@ export const SETTLE_CODE = `(async () => {
   }
   const slides = [...document.querySelectorAll('.slide')]
   const hidden = slides.filter(e => !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).length
-  return { broken: drawn.filter(ok => !ok).length, hiddenSlides: hidden < slides.length ? hidden : 0, text: document.body ? document.body.innerText : '' }
+  return { broken: drawn.filter(ok => !ok).length, hiddenSlides: hidden < slides.length ? hidden : 0 }
 })()`
+
+/** The page's words as they are drawn for the print, read once it is printed (a page may write more as it is), for the marks left in them. */
+export const WORDS_CODE = `document.body ? document.body.innerText : ''`
 
 /**
  * Printed again this much later, the page must give the same PDF: what no script of ours can see moving

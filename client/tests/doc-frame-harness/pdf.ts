@@ -35,7 +35,7 @@ const PAGES: Record<string, string> = {
   'a4.html': page('<h1>御見積書</h1><p style="break-before: page">2ページ目</p><img src="logo.png">'),
   'slide.html': page('<section>提案</section><section style="break-before: page">2枚目</section>', '<style>@page { size: 1280px 720px; margin: 0 }</style>'),
   // Its words as printed: one the script writes, one only the print shows, one it hides, one no reader sees.
-  'words.html': page('<p id="w"></p><p class="p">印刷だけ</p><p class="s">画面だけ</p><!-- 注釈 --><script>document.getElementById("w").textContent = "（要確認：回数）"</script>', '<style>.p { display: none } @media print { .p { display: block } .s { display: none } }</style>'),
+  'words.html': page('<p id="w"></p><p class="p">印刷だけ</p><p class="s">画面だけ</p><!-- 注釈 --><script>document.getElementById("w").textContent = "（要確認：回数）"; addEventListener("beforeprint", () => { document.querySelector(".p").textContent = "印刷だけ（要確認：日程）" })</script>', '<style>.p { display: none } @media print { .p { display: block } .s { display: none } }</style>'),
   // One page as loaded; its script adds two more after the load, one at a time.
   'late.html': page('<p>1</p>', `<script>addEventListener('load', () => { for (const i of [1, 2]) setTimeout(() => { const p = document.createElement('p'); p.style.breakBefore = 'page'; p.textContent = 'x'; document.body.append(p) }, i * 300) })</script>`),
   'web-image.html': page('<img src="https://img.test/secret-path/a.png">'),

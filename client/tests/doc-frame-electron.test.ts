@@ -397,7 +397,7 @@ describe('printed to PDF', () => {
   })
 
   test('the words read of a page are those its PDF shows', { skip }, () => {
-    assert.match(printedPages['words.html'].text ?? '', /（要確認：回数）\s+印刷だけ/)
+    assert.match(printedPages['words.html'].text ?? '', /（要確認：回数）\s+印刷だけ（要確認：日程）/)
     assert.doesNotMatch(printedPages['words.html'].text ?? '', /画面だけ|注釈/)
   })
 
