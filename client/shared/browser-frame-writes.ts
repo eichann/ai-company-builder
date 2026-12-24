@@ -1071,7 +1071,8 @@ export type WorkEnd =
    * ended with no write of the page at all — so no such card came up (trial 12/24: the steps said "the person presses").
    */
   | { kind: 'done'; business?: WorkBusiness; notReached?: readonly string[] }
-  | { kind: 'unknown' }
+  /** `signedOut`: the site's sign-in page came right after the send. */
+  | { kind: 'unknown'; signedOut?: true }
   | { kind: 'stopped'; why: WorkStopReason }
 
 /** Why one of the work's files cannot go, and what the consultation AI does next (fixed words; never the path). */
@@ -1149,7 +1150,9 @@ export const BROWSER_WORK_WORDS = {
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。したことと読み直した結果はカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見るよう伝えて、次の作業に進んでください。',
   doneUnconfirmed: '書き込みは送り、サイトは受け付けました。ただ、読み直して約束どおりになったかは確かめられませんでした（止まってはいません）。したことはカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   doneDiffers: '書き込みは送り、サイトは受け付けましたが、読み直すと、約束した値や送った値と違う項目がありました。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
-  unknown: '分からない書き込みがあります（送ったあと、サイトから答えが来ませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
+  unknown: '分からない書き込みがあります（送ったあと、サイトが受け付けたか確かめられませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
+  /** After `unknown`: the login ran out at the send. */
+  unknownSignedOut: '送った直後に、サイトがログインの画面になりました。ユーザーにログインしてもらい、入っているかを見てもらってから、カードの［済んでいた］か［されていなかった］を押してもらってください。確かめる前に、もう一度入れることを勧めないでください。',
   doneNothingSent: 'ブラウザ操作の係の AI は終わったと答えましたが、この作業ではサイトに何も送っていません（送った書き込みは0件です）。サイトに入れる・申請するなどの作業なら、まだ済んでいません。済んだ・送ったと伝えず、ユーザーにそのまま伝えて、カードとサイトの画面を見てもらってください。',
   /** The same, when the approved steps hold a write the person sends from a card and that card never came up. */
   doneNotReached: (buttons: readonly string[]) => `この作業では、まだ${buttonList(buttons)}は済んでいません。ブラウザ操作の係の AI は、送る前にユーザーへ見せるカードが出る前に終わりました（サイトに送った書き込みは0件です）。済んだ・送ったと伝えず、このとおり伝えてください。ユーザーに自分で入力し直すよう勧めず、カードを見てもらって続けるか聞き、続けるなら同じ作業をもう一度頼んでください（サイトに送るのは、ユーザーがカードの${buttonList(buttons)}を押した時だけです）。`,
@@ -1206,7 +1209,7 @@ const WW = BROWSER_WORK_WORDS
 export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = []): string {
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
   const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'nothing-sent' ? (end.notReached?.length ? WW.doneNotReached(end.notReached) : WW.doneNothingSent) : WW.doneUnconfirmed) : ''
-  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown] : [WW.stoppedBy[end.why], asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
+  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown, ...(end.signedOut ? [WW.unknownSignedOut] : [])] : [WW.stoppedBy[end.why], asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
   if (headings.length > 0) lines.push(WW.unread(headings))
   // Only a run that sent something: a receipt is the site's answer to a write it took.
   if (end.kind === 'done' && end.business !== 'nothing-sent') for (const r of receipts) lines.push(WW.receipt(r))
@@ -1252,6 +1255,7 @@ export const BROWSER_WORK_CARD_WORDS = {
     ? `サイトが「${status}」を返しました。読み直して変わっていないことを確かめました（保存されていません）`
     : `サイトが「${status}」を返しました。保存されたかどうかは確かめられていません`),
   failedStatus: (status: number) => `サイトが「${status}」を返しました。届いたかどうか、変わったかどうかは分かりません（${BROWSER_CARD_CHECKED_BY_WORDS.none}）`,
+  signedOut: `送った直後に、サイトがログインの画面になりました。届いたか分かりません（${BROWSER_CARD_CHECKED_BY_WORDS.none}）`,
   reread: (address: string) => `読み直し：${address}`,
   created: 'なし（この作業で作ったもの）',
   // Who checked each row is its own mark (`BROWSER_CARD_CHECKED_BY_WORDS`) and the card's one folded line
@@ -1425,7 +1429,7 @@ export function afterReadSection(r: AfterReadResult): { section: BrowserCardSect
 export interface WorkCardInput {
   end: WorkEnd
   summary: string | null
-  writes: ReadonlyArray<{ line: string; outcome: BrowserRunWriteOutcome; status: number | null; refusal?: 'unchanged' | 'unconfirmed' }>
+  writes: ReadonlyArray<{ line: string; outcome: BrowserRunWriteOutcome; status: number | null; refusal?: 'unchanged' | 'unconfirmed'; signedOut?: true }>
   afterReads: readonly AfterReadResult[]
   checks: readonly WorkCheck[]
   comparedName: string | null
@@ -1456,7 +1460,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
       heading: CW.writes,
       rows: input.writes.map((w, i) => ({
         label: `${i + 1}. ${w.line}`,
-        value: read(w.status === null ? CW.writeOutcome[w.outcome]
+        value: read(w.signedOut ? CW.signedOut : w.status === null ? CW.writeOutcome[w.outcome]
           : w.outcome === 'unknown' ? CW.failedStatus(w.status) : w.outcome === 'site-refused' ? CW.siteRefusedStatus(w.status, w.refusal) : CW.writeOutcome[w.outcome]),
       })),
     })

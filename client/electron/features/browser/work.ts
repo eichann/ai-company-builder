@@ -20,7 +20,7 @@
 // memory, per signed-in member); the consultation AI gets `workWordsForAi`. No Electron.
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { BROWSER_COMPANY_ID_RE } from '../../../shared/browser-plans'
-import type { BrowserBrowseStop, BrowserBrowseSurface, BrowserOperatorImage } from '../../../shared/browser-browse'
+import { browserPageAsksSignIn, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserOperatorImage, type BrowserPageSnapshot } from '../../../shared/browser-browse'
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
   readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPersonButtons, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
@@ -49,7 +49,7 @@ import type { PreparedAttach, RunAttachments } from './attach-files'
 import { attachOperatorLabel, carriesFileLabel, ownWordsWithhold, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
 import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
 import type { ChoiceQuestion, ChoiceResult } from '../../../shared/choice-prompt'
-import { createFrameWriter, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
+import { createFrameWriter, type AfterSendLook, type FrameWriteRecord, type FrameWriter, type PressAsk, type PromiseAsk, type WriterPress, type WriterPromise } from './frame-writes'
 import { BROWSER_PRESS_HOLD_MS } from '../../../../shared/core/browser-press'
 import { pressValueShowable, WORK_VALUE_ASK, workPlanPromiseValues, workValueNamed, workValueQuestion, type PressCardItem } from '../../../shared/browser-frame-writes'
 import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
@@ -350,6 +350,9 @@ export function trialStopOf(worked: { kind: 'refused'; why: WorkStopReason } | {
 }
 /** The work's files by number (`attachOperatorLabel`: never a name), and how one goes into a file field. */
 type WorkAttach = PageAttach & { labels: readonly string[] }
+/** What the page after a send shows (`FrameWriter.look`): the site's sign-in page, a company account's screen too, is no success. */
+const afterSendLook = (win: BrowserBrowseSurface, page: BrowserPageSnapshot | null): AfterSendLook =>
+  win.signingIn?.() || (page && browserPageAsksSignIn(page)) ? 'sign-in' : page ? 'page' : 'unread'
 /**
  * The person's cards still to come: a frame with a unit left whose write the page has not made yet (after ［やめる］ nothing
  * invites another press). None when any frame is sent without that card: "the app stops it first" would not be true of it.
@@ -359,7 +362,7 @@ const personSendsNow = (writer: FrameWriter) => {
   return frames.every(f => f.confirm === 'person') ? workPersonButtons(frames.filter(f => f.left > 0 && !writer.seen().some(w => w.frame === f.frame))) : []
 }
 /** The preview: the page's writes are all refused, so there is none to wait for. */
-const NO_PAGE_WRITES: PageWrites = { settle: async () => true, unknown: () => false, sending: () => 0, heldCount: () => 0, cameLate: async () => false, acting: () => {} }
+const NO_PAGE_WRITES: PageWrites = { settle: async () => true, unknown: () => false, sending: () => 0, heldCount: () => 0, cameLate: async () => false, look: () => async () => {}, acting: () => {} }
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
 /** The screen the operator stopped on, as its card keeps it (memory only). */
 const stopScreen = (image: BrowserOperatorImage | null | undefined) => browserStopScreen(image, bytes => Buffer.from(bytes).toString('base64'))
@@ -540,7 +543,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     }
     // Past the limit or cut by a stop with a write still on its way: given up as at the end (unknown, the run locked).
     if (writer.sending() > 0 && (ranOut || signal.aborted)) { writer.abandon('timeout'); return false }
-    if (answered && !signal.aborted) await win.settled?.(signal)
+    if ((answered || writer.unlooked()) && !signal.aborted) await win.settled?.(signal)
     return true
   }
 
@@ -1046,6 +1049,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const writer = createFrameWriter({
         companyId, runId: run.runId, host, frames: workFrames(run.frames), api: deps.api,
         going: current, stepsSoFar: () => workLog.length, actionsSoFar: () => actions.n, now, ...(deps.monoMs ? { monoMs: deps.monoMs } : {}),
+        lookedAfter: async () => afterSendLook(win, await win.snapshot()),
         // A pattern after-read address the held write fits is read right before it (its "before").
         readBefore: async (heldPath) => {
           lastBefore.delete(heldPath)
@@ -1164,7 +1168,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // The page made no write at all, so no card the person sends from came up: which ones the approved frames have.
       const notReached = held.length === 0 ? workPersonButtons(run.frames) : []
       // A held write refused as outside the frames is why the operator then stopped: said first (incident 2026-11-27).
-      const end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown') ? { kind: 'unknown' }
+      const end: WorkEnd = writer.locked() && records.some(r => r.outcome === 'unknown') ? { kind: 'unknown', ...(records.some(r => r.signedOut) ? { signedOut: true as const } : {}) }
         : worked.kind === 'refused' ? { kind: 'stopped', why: worked.why }
           // The work stopped at the lost answer; the read-back found that write landed.
           : landed && worked.kind === 'end' && worked.end.kind === 'unknown' ? { kind: 'stopped', why: 'read-back' }
@@ -1176,7 +1180,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const receipts = workReceipts(records, workFrames(run.frames))
       e.card = workResultCard({
         end, summary: answer?.do === 'done' ? answer.result : null,
-        writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}) })),
+        writes: records.map(r => ({ line: r.line, outcome: r.outcome, status: r.status, ...(r.refusal ? { refusal: r.refusal } : {}), ...(r.signedOut ? { signedOut: true as const } : {}) })),
         afterReads: reads, checks, comparedName: answer?.do === 'done' ? answer.comparedName : null, receipts, confirmed,
       })
       // Said once on the card, so the person knows the app (not the site's answer) found it done.
@@ -1357,8 +1361,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         },
         writes: writer ? {
           settle: afterAction => settleWrites(writer, o.win, afterAction, o.cut.signal),
-          unknown: () => writer.locked(), sending: () => writer.sending(), heldCount: () => writer.heldCount(),
+          unknown: () => writer.locked(), sending: () => writer.sending() + (writer.unlooked() ? 1 : 0), heldCount: () => writer.heldCount(),
           cameLate: (since, at) => writeCameLate(writer, since, at, o.cut.signal),
+          look: () => { const told = writer.look(); return page => told(afterSendLook(o.win, page)) },
           acting: n => { if (o.actions) o.actions.n = n },
         } : NO_PAGE_WRITES,
         going: {
@@ -1385,6 +1390,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (writer) {
         writer.close()
         if (!writer.gaveUp()) await idleOrGiveUp(writer)
+        // Sent by the run's last step: the page after it is looked at once more, unless the run was stopped.
+        if (writer.unlooked()) {
+          if (o.current()) await o.win.settled?.(o.cut.signal).catch(() => {})
+          const told = writer.look()
+          await told(o.current() ? await o.win.snapshot().then(page => afterSendLook(o.win, page), () => 'unread' as const) : 'none')
+        }
       }
       if (entered) await o.win.leave().catch(() => {})
       const writes: BrowserRunWriteStep[] = writer?.log() ?? []
