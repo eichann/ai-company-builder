@@ -1055,6 +1055,15 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     inboxOn: featureOn('inbox'),
     // The inbox lane is built below; called only after construction (a draft's view).
     scheduleOnCalendar: (companyId, userId, interactionId, recipients) => inboxLane.inbox.replyTimeWouldBePut(companyId, userId, interactionId, recipients),
+    // A record's document for a mail, through the operations' door (all built below; called only after construction).
+    documents: {
+      typeOf: (member, recordId) => { const r = records.detailNow(member, recordId); return r.ok ? r.value.record.type : null },
+      plugins: async companyId => (await pluginsLane.pluginDistribution.pluginsFor(companyId)).flatMap(p => {
+        const found = pluginShelf.find(companyId, p.id, p.version)
+        return found ? [{ id: p.id, version: p.version, manifest: found.pkg.manifest }] : []
+      }),
+      make: (member, plugin, args) => inboxLane.operationsDoor.outboundMail(member, { pluginId: plugin.id, version: plugin.version, args }),
+    },
     concerned,
     calendarGrantNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.calendarEventsReadonly),
     mailReadNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.gmailReadonly),

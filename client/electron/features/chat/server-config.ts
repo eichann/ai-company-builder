@@ -15,7 +15,7 @@ import type { AppCardPart, AppCardSink } from '../../../shared/app-card'
 import type { CompanyFilesApi } from '../../company-files/api'
 import { missingReasonOf, type RecordsApi } from '../../records/api'
 import { createRecordTools, type ExtraRecordTools } from '../../records/tools'
-import { mailAttachmentReader, type MadeFrom, type PdfOfDocument } from '../../records/mail-attachments'
+import { mailAttachmentReader, type MadeFrom, type PdfOfDocument, type PdfOfPage } from '../../records/mail-attachments'
 import { originOfFile } from '../../private-origin'
 import { recordToolProviders, type RecordToolProviderDeps } from '../../records/tool-providers'
 import type { JobWriteArea } from '../../../shared/ai-turn-steps/job'
@@ -171,6 +171,8 @@ export interface ChatServerConfigDeps {
   docPdf: PdfOfDocument
   /** … and what it was made from, kept for when the draft is opened again (features/outbound-mail/made-pdfs.ts). */
   madePdfs?: { note(companyId: string, sha256: string, from: MadeFrom): void }
+  /** Prints a record's document for a mail draft (features/doc-frames/pdf.ts `createPagePdf`). */
+  pagePdf?: PdfOfPage
   /** A Drive put of a consultation made a new file (records/tool-providers.ts): とまり's 「作ったもの」. */
   driveMade?: RecordToolProviderDeps['driveMade']
   paragraphRewrites?: RecordToolProviderDeps['paragraphRewrites']
@@ -340,7 +342,7 @@ export function createChatServerConfig(deps: ChatServerConfigDeps): ChatServerCo
         if (madeFrom) deps.madePdfs?.note(companyId, attached.sha256, madeFrom)
         return { ...attached, ...(origin ? { origin } : {}) }
       } : undefined
-      return createRecordTools(access, signal, { tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment,
+      return createRecordTools(access, signal, { tools, companyId, conversationId, department, largeContext, onRecordChanged, onRecordCreated, onAppCard, jobProposals: jobProposals && !readOnly, memberId: deps.memberId?.() ?? null, toolProviders, readMailAttachment: readAttachment, pagePdf: deps.pagePdf,
         ...(deps.jobMinutesRead ? { onMinutesText: (recordId: string, text: string, docVersion: string | null) => deps.jobMinutesRead?.(conversationId, recordId, text, docVersion) } : {}) })
         .catch(error => ({ unavailable: missingReasonOf(error) }))
     },

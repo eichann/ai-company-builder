@@ -11,6 +11,7 @@
  *   GET  /outbound/:messageId/recipients    → MailRecipientsView (the draft's sources, typed ones included)
  *   POST /outbound/:messageId/recipients    { email, name? } → { recipient, draft } (「あなたが入力」, a person only)
  *   POST /outbound/:messageId/attachments   MailAttachInput → { draft } (a new version with the PDF attached)
+ *                                           { ask: { recordId, document?, plugin? } } → { draft, page: RecordDocument } (nothing attached yet)
  *   DELETE /outbound/:messageId/attachments/:sha256?expectedVersion=N → { draft } (a new version without it)
  *   GET  /outbound/:messageId/attachments/:sha256 → the PDF's bytes (a person only: what will be sent)
  *   POST /outbound/:messageId/send          { hash, awaitReply?, attachmentsShown? } → MailSendAnswer (a person only)
@@ -54,7 +55,7 @@
  * The view's `awaitReply` offers it (absent: not offered). Codes: AWAIT_REPLY_NOT_OFFERED (400),
  * AWAIT_REPLY_DATE (400). An app that sends only `{ hash }` waits for nothing (as before).
  */
-import type { AttachmentOrigin, RecipientSource, VerifiedRecipient } from '../core/mail'
+import type { AttachmentOrigin, AttachmentRecord, RecipientSource, VerifiedRecipient } from '../core/mail'
 import type { SourceKind } from '../core/source-slots'
 import type { DraftBasisView } from '../core/reply-context'
 import type { OutboundChannel, OutboundMailState } from '../core/outbound-words'
@@ -144,6 +145,13 @@ export interface MailAttachmentView {
   /** The file came from a folder only some members read (`private`), or the app could not tell (`unknown`). Never a name. */
   origin?: AttachmentOrigin
   /**
+   * Made from a record (its author's alone to know): at the send the server makes the document again and refuses when it
+   * is another one (409 `DOCUMENT_CHANGED`). `changed` (a draft only): it is not the one the mail's words were written beside.
+   * `now`: only in the answer to an AI's change of words that are older than the record: the digest of the document of now.
+   * `notRenewed`: said by the app, never by the server: the record changed and no new PDF could be made.
+   */
+  record?: AttachmentRecord & { changed?: true; now?: string; notRenewed?: true }
+  /**
    * Said by the app on the computer that made this PDF from a document, never by the server: when it was made,
    * `remade` when it was made again because the document changed, and `asOf` when the document has changed or gone since and a new PDF could not be made (it is as of that time).
    */
@@ -182,6 +190,8 @@ export interface MailDraftChange {
   subject?: string
   body?: string
   expectsReply?: boolean
+  /** An AI's only, with `subject` / `body`: the digests of the records' documents it read again before writing these words. */
+  documentsRead?: string[]
 }
 
 /** 「この内容で送る」's body. */
@@ -241,8 +251,22 @@ export interface MailAttachInput {
   contentBase64: string
   /** Where the app took the file from (absent: a folder the whole company reads, or an older app). */
   origin?: AttachmentOrigin
+  /** The record's document this PDF was printed from, as `RecordDocument.record` gave it. */
+  record?: AttachmentRecord
   /** The sha256 of a file of the draft whose place this one takes, in the same new version. */
   replaces?: string
+}
+
+/**
+ * A record's document as it is now, asked for a draft (`ask`): the app prints it, then attaches the PDF with `record`.
+ * `document`: its name or its label; left out when the record has one only.
+ */
+export interface RecordDocument {
+  record: AttachmentRecord
+  /** The file name the PDF gets. */
+  name: string
+  /** The filled page (plugin-documents-declaration.ts): no script, nothing loaded from outside. */
+  html: string
 }
 
 export type MailSendAnswer =

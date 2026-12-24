@@ -29,3 +29,6 @@ export function attachmentAnswer(c: Context, result: Outcome<{ name: string; byt
     },
   })
 }
+
+/** What the attachments' route is asked for in place of a file: a record's document to print (outbound-mail.ts `askDocument`). */
+export const documentAsk = (body: unknown): unknown => (body && typeof body === 'object' ? (body as { ask?: unknown }).ask : undefined)

@@ -12,7 +12,8 @@
 import { createHash } from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import { ATTACHMENT_LIMITS, looksLikePdf, sanitizeAttachmentName } from '../../../shared/core/mail'
+import { ATTACHMENT_LIMITS, attachmentRecordOf, looksLikePdf, sanitizeAttachmentName, type AttachmentRecord } from '../../../shared/core/mail'
+import type { RecordDocument } from '../../../shared/types/outbound-mail'
 import { isHtmlDocumentName } from '../../shared/doc-frame'
 
 export interface MailAttachmentFile {
@@ -80,15 +81,38 @@ export function readMailAttachment(input: unknown, companyRoot: string): MailAtt
 /** The PDF of the HTML document at an absolute path (features/doc-frames/pdf.ts), or why there is none. */
 export type PdfOfDocument = (filePath: string, signal?: AbortSignal) => Promise<{ ok: true; name: string; bytes: Uint8Array; parts: MadeFrom['parts'] } | { ok: false; message: string }>
 
-/** The PDF of the document at `file` (absolute) as a mail can carry it, with what it was made from. */
-export async function attachmentOfDocument(file: string, pdfOf: PdfOfDocument, signal?: AbortSignal): Promise<MailAttachmentFile & { madeFrom: MadeFrom } | { error: string }> {
-  const pdf = await pdfOf(file, signal)
+/** The PDF of the document at `from` (absolute) as a mail can carry it, with what it was made from. */
+export async function attachmentOfDocument(from: string, pdfOf: PdfOfDocument, signal?: AbortSignal): Promise<MailAttachmentFile & { madeFrom: MadeFrom } | { error: string }> {
+  const pdf = await pdfOf(from, signal)
   if (!pdf.ok) return { error: pdf.message }
-  const name = sanitizeAttachmentName(pdf.name)
+  const file = attachmentOfPdf(pdf.name, pdf.bytes)
+  return 'error' in file ? file : { ...file, madeFrom: { file: from, parts: pdf.parts } }
+}
+
+/** The server's answer as a document to print, or null. */
+export function readRecordDocument(v: unknown): RecordDocument | null {
+  const d = (v ?? {}) as { record?: unknown; name?: unknown; html?: unknown }
+  const record = attachmentRecordOf(d.record)
+  return record && typeof d.name === 'string' && typeof d.html === 'string' ? { record, name: d.name, html: d.html } : null
+}
+
+/** The PDF of a page the server filled from a record (features/doc-frames/pdf.ts `createPagePdf`), or why there is none. */
+export type PdfOfPage = (html: string, signal?: AbortSignal) => Promise<{ ok: true; bytes: Uint8Array } | { ok: false; message: string }>
+
+/** A record's document as a mail can carry it, with the record it was made from. */
+export async function attachmentOfPage(page: RecordDocument, pdfOf: PdfOfPage, signal?: AbortSignal): Promise<MailAttachmentFile & { record: AttachmentRecord } | { error: string }> {
+  const pdf = await pdfOf(page.html, signal)
+  if (!pdf.ok) return { error: pdf.message }
+  const file = attachmentOfPdf(page.name, pdf.bytes)
+  return 'error' in file ? file : { ...file, record: page.record }
+}
+
+function attachmentOfPdf(pdfName: string, bytes: Uint8Array): MailAttachmentRead {
+  const name = sanitizeAttachmentName(pdfName)
   if (!name) return { error: 'ファイルの名前が長すぎるか、使えない名前です。名前を変えてください。' }
-  if (!looksLikePdf(pdf.bytes)) return { error: 'PDF にできませんでした。もう一度お試しください。' }
-  if (pdf.bytes.byteLength > ATTACHMENT_LIMITS.totalBytes) return { error: `PDF にすると${TOO_LARGE}画像を小さくしてください。` }
-  return { name, bytes: pdf.bytes, sha256: sha256Of(pdf.bytes), madeFrom: { file, parts: pdf.parts } }
+  if (!looksLikePdf(bytes)) return { error: 'PDF にできませんでした。もう一度お試しください。' }
+  if (bytes.byteLength > ATTACHMENT_LIMITS.totalBytes) return { error: `PDF にすると${TOO_LARGE}画像を小さくしてください。` }
+  return { name, bytes, sha256: sha256Of(bytes) }
 }
 
 /** Reads what the AI names for a draft of a consultation in `companyRoot`: a PDF as it is, an HTML document as its PDF. */

@@ -15,6 +15,8 @@ import { installElectronAPI } from './ui/fixtures/electron-api'
 
 useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュー株式会社', rootPath: '/preview', departments: [], createdAt: new Date() } })
 
+// `?record=1`: the PDF is of a record's document, the record settled at another amount after the draft was written.
+const RECORD = new URLSearchParams(location.search).get('record') === '1'
 const GONE = new URLSearchParams(location.search).get('gone') === '1'
 const version = (n: number, made?: { at: string; remade?: true; asOf?: true }): OutboundMailView => ({
   id: 'outbound_message-0123456789abcdef', state: 'draft', version: n, hash: `sha256:${String(n).repeat(64)}`, channel: 'email', interactionId: null, from: 'sato@kensho-a.example', byMe: true,
@@ -22,9 +24,13 @@ const version = (n: number, made?: { at: string; remade?: true; asOf?: true }): 
   bodyDeleted: false, linkCount: 0, meetingId: null, bundleId: null, sentAt: null, providerMessageId: null, lastChangedBy: 'ai', updatedAt: '2026-12-24T05:05:00Z',
   attachments: [{ name: '提案書.pdf', size: 52_000, sha256: String(n).repeat(64), bytesDeleted: false, ...(made ? { made } : {}) }],
 })
+const ofRecord = (n: number, changed: boolean): OutboundMailView => {
+  const v = version(n)
+  return { ...v, basis: { lookedUp: true, sources: [], unconfirmed: ['お支払いの時期'], leftOut: [] }, body: '鈴木様\n\nお見積もりは 1,800,000 円です。\n', attachments: [{ ...v.attachments![0], name: '見積書_見本の案件.pdf', record: { id: 'deal-0123456789', plugin: 'sample-flow', document: 'quote', digest: String(n).repeat(64), ...(changed ? { changed: true as const } : {}) } }] }
+}
 const at = (hour: number, minute: number) => new Date(2026, 11, 24, hour, minute).toISOString()
-const drawn = version(1)
-let now = version(2, { at: at(14, 5) })
+const drawn = RECORD ? ofRecord(1, false) : version(1)
+let now = RECORD ? ofRecord(2, true) : version(2, { at: at(14, 5) })
 let reads = 0
 let report: (hash: string) => void = () => {}
 
@@ -34,6 +40,7 @@ installElectronAPI({
     return { success: true, draft: now }
   },
   sendOutboundMail: async (_companyId, _messageId, hash, _awaitReply, _shown, _reason, _unfilled, asOfShown) => {
+    if (RECORD) { report(hash); return { success: true, outcome: 'sent', draft: { ...ofRecord(2, false), state: 'sent', sentAt: at(15, 31), providerMessageId: 'gm-1' } } }
     if (now.version === 2 && !now.attachments![0].made!.asOf) {
       now = GONE ? version(2, { at: at(14, 5), asOf: true }) : version(3, { at: at(15, 30), remade: true })
       return { success: false, offline: false, code: DOCUMENT_CHANGED, error: DOCUMENT_CHANGED_TEXT }
