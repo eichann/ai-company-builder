@@ -8,13 +8,14 @@
  *   and is reached by no route. Nothing that answers an HTTP request returns
  *   its result.
  * - `rewrapAll` moves every data key to the current key-encryption key (a new
- *   KEK file, later a KMS) without touching the ciphertext.
+ *   KEK file, a KMS, or back) without touching the ciphertext; `checkAll` says
+ *   whether everything stored really opens under it.
  *
- * Without a KEK (BROKER_KEK_FILE unset or unusable) the broker is off: the
+ * Without a KEK (none configured, or not usable: composition/broker-cipher.ts) the broker is off: the
  * server runs, `status()` says why, and sealing / revealing refuse.
  */
 import type { BrokerCipherState, BrokerKeyRepository, BrokerStatusReason } from '../ports/key-broker'
-import type { SealedSecret, SecretContext } from '../ports/secret-cipher'
+import { KekUnavailableError, type SealedSecret, type SecretContext } from '../ports/secret-cipher'
 import { openSealed, sealOpened, type OpenedSecret } from '../ports/opened-secret'
 import type { ConnectorProvider, ConnectorSecretRewrap } from '../ports/connectors'
 import type { SlackAppSecret, SlackSecretRewrap } from '../ports/slack'
@@ -98,6 +99,35 @@ export function createBrokerVault(deps: BrokerVaultDeps) {
     return brokerCipher.cipher
   }
 
+  /**
+   * Everything the server keeps sealed under the KEK, each with the binding it was sealed under and the write that
+   * replaces it only while it is unchanged: the broker's keys, webhook signing secrets (current and previous), the
+   * Google client secret, members' refresh tokens and the Slack app's secrets. Left out: a sign-in started in the
+   * last 10 minutes (`oauth_pending`, single use: it fails and the member presses 「… で許可」 again).
+   * Each kind is read when its turn comes, not all at the start.
+   */
+  function* everySealed(): Generator<{ sealed: SealedSecret; context: SecretContext; save: (next: SealedSecret) => boolean }> {
+    for (const { companyId, keyId, sealed } of brokerKeys.allSealed()) {
+      yield { sealed, context: brokerSecretContext(companyId, keyId), save: next => brokerKeys.rewrap(companyId, keyId, sealed, next.wrappedKey, next.kekId) }
+    }
+    for (const s of deps.webhookSecrets?.all() ?? []) {
+      yield {
+        sealed: s.sealed, context: connectorSecretContext(webhookSealContext(s.companyId, s.endpointId)),
+        save: next => deps.webhookSecrets!.save(s.companyId, s.endpointId, s.which, s.sealed, next),
+      }
+    }
+    for (const s of deps.connectorSecrets?.all() ?? []) {
+      yield {
+        sealed: s.sealed,
+        context: connectorSecretContext(s.kind === 'google-client' ? googleClientSealContext(s.companyId) : grantSealContext(s.provider, s.companyId, s.grantId)),
+        save: next => deps.connectorSecrets!.save(s, next),
+      }
+    }
+    for (const s of deps.slackSecrets?.all() ?? []) {
+      yield { sealed: s.sealed, context: connectorSecretContext(slackAppSealContext(s.companyId, s.which)), save: next => deps.slackSecrets!.save(s, next) }
+    }
+  }
+
   return {
     /** On, with the KEK's one-way id; or off, with why (`detail` is for the operator's log). */
     status(): { enabled: true; kekId: string } | { enabled: false; reason: BrokerStatusReason; detail: string } {
@@ -150,61 +180,61 @@ export function createBrokerVault(deps: BrokerVaultDeps) {
     },
 
     /**
-     * Re-wrap every data key not yet under the current KEK (rotation, KMS
-     * migration): the broker's keys, webhook secrets, the Google client secret,
-     * members' refresh tokens and the Slack app's secrets — everything sealed
-     * under the KEK except a sign-in started in the last 10 minutes (`oauth_pending`,
-     * single use: it fails and the member presses 「… で許可」 again). Secrets
-     * whose KEK is not loaded, and rows changed while it ran, are counted as
-     * failed and left as they are (run it again).
-     * The operator's command: cli/rotate-broker-kek.ts (key-broker.md "Rotating the KEK").
+     * Whether the current KEK can be used now: wraps and unwraps a data key of nothing. Rejects with
+     * `KekUnavailableError` otherwise (a KMS that does not answer, or refuses).
+     */
+    async probe(): Promise<void> {
+      const context = { purpose: 'acb-kek-probe', companyId: 'none', keyId: 'none' }
+      await cipher().open(await cipher().seal('probe', context), context)
+    },
+
+    /**
+     * Re-wrap every data key not yet under the current KEK (rotation, moving to
+     * a KMS or back). Secrets whose KEK is not loaded, and rows changed while it
+     * ran, are counted as failed and left as they are (run it again). Each row
+     * is moved in one write, so a stop halfway leaves every secret whole. Once a
+     * KEK cannot be used the rest is counted as failed without asking again.
+     * The operator's commands: cli/rewrap-broker-secrets.ts, cli/rotate-broker-kek.ts.
      */
     async rewrapAll(): Promise<{ rewrapped: number; current: number; failed: number }> {
       const c = cipher()
-      let rewrapped = 0
-      let current = 0
-      let failed = 0
-      for (const { companyId, keyId, sealed } of brokerKeys.allSealed()) {
-        if (sealed.kekId === c.kekId) { current++; continue }
+      const count = { rewrapped: 0, current: 0, failed: 0 }
+      let kekGone = false
+      for (const s of everySealed()) {
+        if (s.sealed.kekId === c.kekId) { count.current++; continue }
+        if (kekGone) { count.failed++; continue }
         try {
-          const next = await c.rewrap(sealed, brokerSecretContext(companyId, keyId))
-          // Replaced meanwhile: the new secret stays, counted as failed like the others below.
-          if (brokerKeys.rewrap(companyId, keyId, sealed, next.wrappedKey, next.kekId)) rewrapped++
-          else failed++
-        } catch {
-          failed++
+          // Not saved: the row changed meanwhile. Its newer value stays; it may still be under the previous KEK.
+          if (s.save(await c.rewrap(s.sealed, s.context))) count.rewrapped++
+          else count.failed++
+        } catch (err) {
+          count.failed++
+          kekGone = err instanceof KekUnavailableError
         }
       }
-      // Webhook endpoints' signing secrets (current and previous) and the connections' secrets, each bound as when it
-      // was sealed. A row changed meanwhile (rotated, revoked, stopped) keeps its newer value — never overwritten — and
-      // counts as failed: it may still be under the previous KEK, so the operator runs the re-wrap again.
-      const others = [
-        ...(deps.webhookSecrets?.all() ?? []).map(s => ({
-          sealed: s.sealed,
-          context: webhookSealContext(s.companyId, s.endpointId),
-          save: (next: SealedSecret) => deps.webhookSecrets!.save(s.companyId, s.endpointId, s.which, s.sealed, next),
-        })),
-        ...(deps.connectorSecrets?.all() ?? []).map(s => ({
-          sealed: s.sealed,
-          context: s.kind === 'google-client' ? googleClientSealContext(s.companyId) : grantSealContext(s.provider, s.companyId, s.grantId),
-          save: (next: SealedSecret) => deps.connectorSecrets!.save(s, next),
-        })),
-        ...(deps.slackSecrets?.all() ?? []).map(s => ({
-          sealed: s.sealed,
-          context: slackAppSealContext(s.companyId, s.which),
-          save: (next: SealedSecret) => deps.slackSecrets!.save(s, next),
-        })),
-      ]
-      for (const s of others) {
-        if (s.sealed.kekId === c.kekId) { current++; continue }
+      return count
+    },
+
+    /**
+     * Opens everything stored, to count it: `current` under the current KEK, `other` under another one that is
+     * loaded, `unopened` not at all. Only `other` and `unopened` both 0 mean the other KEK is no longer needed.
+     * The values are dropped at once.
+     */
+    async checkAll(): Promise<{ current: number; other: number; unopened: number }> {
+      const c = cipher()
+      const count = { current: 0, other: 0, unopened: 0 }
+      let kekGone = false
+      for (const s of everySealed()) {
+        if (kekGone) { count.unopened++; continue }
         try {
-          if (s.save(await c.rewrap(s.sealed, connectorSecretContext(s.context)))) rewrapped++
-          else failed++
-        } catch {
-          failed++
+          await c.open(s.sealed, s.context)
+          count[s.sealed.kekId === c.kekId ? 'current' : 'other']++
+        } catch (err) {
+          count.unopened++
+          kekGone = err instanceof KekUnavailableError
         }
       }
-      return { rewrapped, current, failed }
+      return count
     },
   }
 }

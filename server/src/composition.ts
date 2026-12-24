@@ -46,8 +46,6 @@ import { createCloudDispatch, nightAfterQuota } from './services/jobs/cloud-disp
 import { createCloudRuns } from './services/jobs/cloud-runs'
 import { companyCloudLimits, createCloudHandover } from './services/jobs/cloud-handover'
 import { processCompanyLock, randomIds, sha256TokenDigest, systemClock, systemMonotonicClock } from './adapters/system'
-import { loadKekFile } from './adapters/kek-file'
-import { localSecretCipher } from './adapters/local-secret-cipher'
 import { httpsUpstream } from './adapters/upstream-https'
 import { practiceUpstream } from './adapters/upstream-practice'
 import { timedUpstream } from './adapters/upstream-timed'
@@ -55,7 +53,7 @@ import { timeSqliteCalls } from './adapters/sqlite/timing'
 import { requestOperations } from './lib/request-log'
 import { createTextSealer } from './adapters/sealed-text'
 import { diskPluginShelf } from './adapters/plugin-shelf'
-import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEK_FILE, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, DATA_DIR, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams, cloudRunnerKey, cloudRunnerSetup } from './lib/config'
+import { BROKER_DAY_UTC_OFFSET_MINUTES, BROKER_KEY_CHECK, BROKER_MAX_REQUEST_MB, BROKER_TOKEN_TTL_MINUTES, BROKER_UPSTREAM_TIMEOUT_SECONDS, COMPANY_CREATION_POLICY, HOLDING_DIR, PLUGINS_DIR, PRACTICE_UPSTREAMS, REPOS_DIR, operatorUserIds, publicUrl, pushLimits, type PracticeUpstreams, cloudRunnerKey, cloudRunnerSetup } from './lib/config'
 import { statfsDiskSpace } from './adapters/disk-space'
 import { createPushLimits } from './services/push-limits'
 import type { BrokerCipherState } from './ports/key-broker'
@@ -111,6 +109,7 @@ import { createAgentPolicyService } from './services/agent-policy'
 import { createSecondOpinionSettingService } from './services/second-opinion-setting'
 import { createMailVisibilityService } from './services/mail'
 import { createPushChannel } from './services/push-channel'
+import { brokerCipherFromEnv } from './composition/broker-cipher'
 import { brokerVaultOver } from './composition/broker-vault'
 import { createKeyBrokerService } from './services/key-broker'
 import { createBrokerTokenService } from './services/broker-tokens'
@@ -194,18 +193,6 @@ import { wireGoogle } from './composition/google'
 import { wireMeetings } from './composition/meetings'
 import { wireOutboundMail } from './composition/outbound-mail'
 import { wireJobOccurrences, wireJobRetry, wireJobs } from './composition/jobs'
-
-/**
- * The key broker's cipher: envelope encryption under the KEK file named by
- * BROKER_KEK_FILE, or "off" with the reason (the server runs without it).
- */
-export function brokerCipherFromEnv(): BrokerCipherState {
-  const loaded = loadKekFile(BROKER_KEK_FILE, DATA_DIR)
-  if (!loaded.ok) return { enabled: false, reason: loaded.reason, detail: loaded.detail }
-  const cipher = localSecretCipher(loaded.kek)
-  loaded.kek.fill(0)
-  return { enabled: true, cipher }
-}
 
 /** The relay's day for daily caps (YYYY-MM-DD at BROKER_DAY_UTC_OFFSET_MINUTES, default Japan). */
 export function brokerDayOf(ms: number): string {
