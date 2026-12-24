@@ -2,6 +2,7 @@
 // memory only, by member × company × consultation, for two hours — then deleted, not only refused. Numbers start at the app's start in milliseconds (far more than are ever read) and go up for every
 // consultation alike, so one still written in an old chat never names another value, a restart or a sign-out included; without a consultation nothing is held or found.
 import { CARRIED_WORDS, carriedText, carriedWordsForAi, withCarriedValues, type CarriedValue } from '../../../shared/browser-carried'
+import type { WorkAnswered } from '../../../shared/browser-frame-writes'
 import type { Pointed } from '../../../shared/browser-point'
 import type { BrowserWorkDeps, BrowserWorkInput } from './work'
 
@@ -69,11 +70,11 @@ export function createCarriedValues({ now = Date.now, first = now(), every = (fn
 export type CarriedValues = ReturnType<typeof createCarriedValues>
 
 /** The write task with its references to read values replaced before anything of it starts. */
-export const workWithCarried = (work: (input: BrowserWorkInput) => Promise<{ words: string }>, carried: CarriedValues, userId: () => string | null) =>
-  async (input: BrowserWorkInput): Promise<{ words: string }> => {
+export const workWithCarried = (work: (input: BrowserWorkInput) => Promise<WorkAnswered>, carried: CarriedValues, userId: () => string | null) =>
+  async (input: BrowserWorkInput): Promise<WorkAnswered> => {
     const scope = { userId: userId() ?? '', companyId: input.companyId, conversationId: input.conversationId }
     const r = withCarriedValues(input, n => carried.find(scope, n))
-    return 'refused' in r ? { words: r.refused } : work({ ...input, values: r.values })
+    return 'refused' in r ? { words: r.refused, notStarted: true } : work({ ...input, values: r.values })
   }
 
 /** The numbers a site answered to a write, kept like any value read there; their source is the app's word, never the answer's text. */
