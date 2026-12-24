@@ -114,7 +114,7 @@ export interface BrowserFrameDeps {
   /** The person's own level on the registered site (agent-browser.md "Who may use a site"). */
   siteGrants: Pick<BrowserSiteGrants, 'allows'>
   /** 「Skill の承認」 (services/browser-skills.ts): the frames of an approved declaration, read by the server. */
-  skills: Pick<BrowserSkillService, 'resolve' | 'readsSkill' | 'approvedFrames' | 'stillApproved' | 'runCardShown' | 'stepsSeal'>
+  skills: Pick<BrowserSkillService, 'resolve' | 'readsSkill' | 'approvedFrames' | 'stillApproved' | 'approvalMode' | 'runCardShown' | 'stepsSeal'>
   /**
    * Whether an operator run (services/browser-runs.ts, step ④) holds the domain now: step ⑤b joins the two locks, so a
    * frames run never starts while another run operates the domain. Absent: no operator runs (tests of ⑤a).
@@ -374,6 +374,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     repo, clock, monotonic, ids, tokenDigest,
     gate: (member, host, deviceKey) => gate(member, host, deviceKey, null),
     pc: (member, deviceKey) => deps.devices.check(member, deviceKey, null),
+    approvalMode: (member, skill, hash, approval) => deps.skills.approvalMode(member, skill, hash, approval),
   })
 
   /** Permit + 5 s + 30 s on both clocks, from this write's permit (a restart counts from the start). */
@@ -1285,7 +1286,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     requestGet(member: Member, id: string): Outcome<BrowserRequestView> {
       return transactions.run(() => requests.get(member, id))
     },
-    /** POST /browser-request-presses: one card for 1 to 5 applications of one origin; its one-time value answered only here. */
+    /** POST /browser-request-presses: one card for 1 to 5 applications of one origin, or a list's rest (`list`); its one-time value answered only here. */
     requestRegisterPress(member: Member, body: unknown, deviceKey?: string): Outcome<BrowserRequestPressRegistered> {
       return transactions.run(() => requests.registerPress(member, body, deviceKey))
     },
@@ -1300,7 +1301,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
 
     /**
      * `Admit` — POST /browser-frame-runs/:runId/requests/:id/admit with this PC's key: this open run (its own PC, gate and
-     * Skill still allowing writing) is admitted to send the application, within 10 minutes of its press, once. A closed
+     * Skill still allowing writing) is admitted to send the application, within its press's time, once. A closed
      * gate ends the run, as at a permit.
      */
     async requestAdmit(member: Member, runId: string, id: string, deviceKey?: string): Promise<Outcome<BrowserRequestView>> {

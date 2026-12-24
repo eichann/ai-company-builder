@@ -286,7 +286,7 @@ export function readBrowserOperatorTrail(v: unknown): BrowserOperatorTrail | nul
  *   a sign from the page (design memo 「ログインで止まったら続きから」 12-23, Codex review 2 and 5).
  * Any other stop asks nothing: its fixed words are the first line, and there is no button.
  */
-export type BrowserStopNext = { kind: 'decide' | 'question'; question: string } | { kind: 'login'; resume?: true }
+export type BrowserStopNext = { kind: 'decide' | 'question'; question: string } | { kind: 'login'; resume?: true; look?: true }
 
 /**
  * The screen at the moment a write task stopped to ask (agent-browser.md "The stopped card shows the screen"): the image the
@@ -324,6 +324,8 @@ export const BROWSER_STOP_WORDS = {
   loginNote: 'ログインしたら ACB の画面に戻ってください。続きから再開します。',
   /** Under ［開いてログインする］ of a run that already wrote: no going on by itself. */
   loginAskAgain: 'ログインしてから、相談でもう一度頼んでください。',
+  /** The login ran out at a send (`look`): the person looks and answers; never asked to ask again (it may be there already). */
+  loginLook: 'ログインして、入っているかを見てください。そのあと、このカードの［済んでいた］か［されていなかった］を押してください。',
   /** Sent the continuation (never "ログインできました": the app cannot know, Codex review 2). */
   loginResuming: '続きから再開しています。',
   /**
@@ -396,6 +398,7 @@ export function readBrowserStopNext(v: unknown): BrowserStopNext | null {
   if (!isMap(v)) return null
   if (v.kind === 'login' && Object.keys(v).length === 1) return { kind: 'login' }
   if (v.kind === 'login' && Object.keys(v).length === 2 && v.resume === true) return { kind: 'login', resume: true }
+  if (v.kind === 'login' && Object.keys(v).length === 2 && v.look === true) return { kind: 'login', look: true }
   if ((v.kind === 'decide' || v.kind === 'question') && Object.keys(v).length === 2 && typeof v.question === 'string' && stopQuestion(v.question) === v.question) {
     return { kind: v.kind, question: v.question }
   }

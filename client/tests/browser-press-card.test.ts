@@ -163,6 +163,7 @@ test('a field the card cannot explain is refused before any card (an older serve
   assert.equal((await writer.hold(held(sent, BODY))).kind, 'fail')
   assert.deepEqual([asks, permits.length, sent.length], [0, 0, 0])
   assert.deepEqual(writer.records().map(r => r.why), ['outside-promise'])
+  assert.deepEqual(writer.records().map(r => r.line), ['POST /orders/submit：承認した時にはなかった項目「note」「price」'])
 })
 
 test('the renderer keeps the press main sends (else the card never shows ［申請する］); a press off its shape is left off', () => {
@@ -327,4 +328,21 @@ test('a write nobody declared the fields of: a password or a session is never on
     ['login', `{"access_token":"${CW.pressSecret}","area":"東"}`], ['note', `{"otp":"${CW.pressSecret}"}`],
   ])
   assert.ok(items?.slice(1).every(i => i.byAi))
+})
+
+test('a write refused because the site sends fields the approval never named says which on the card: names only, one the card cannot show as it is or a long list as a count', async () => {
+  const lineOf = async (extra: Array<[string, string]>, first = 'コピー用紙') => {
+    const { writer, permits } = world({ press: { ask: async () => ({ kind: 'denied' as const }), sha256Hex: digest } })
+    const body = new URLSearchParams([['item', first], ['price', '1'], ['note', ''], ...extra]).toString()
+    const h = held([], body)
+    await writer.hold(h)
+    assert.equal(permits.length, 0)
+    return writer.records()[0].line
+  }
+  assert.equal(await lineOf([['費目', '88123']]), 'POST /orders/submit：承認した時にはなかった項目「費目」')
+  assert.equal(await lineOf([['a\u202eb', '1'], ['x'.repeat(65), '1']]), 'POST /orders/submit：承認した時にはなかった項目2個')
+  assert.equal(await lineOf([['c\nd', '1']]), 'POST /orders/submit', 'a line break: the write is not read at all')
+  assert.equal(await lineOf(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(k => [k, '1'])), 'POST /orders/submit：承認した時にはなかった項目「a」「b」「c」「d」「e」ほか2個')
+  // The person's own value sent as another one: the field's name, neither value.
+  assert.equal(await lineOf([], '別の品'), 'POST /orders/submit：決めた値と違う項目「item」')
 })
