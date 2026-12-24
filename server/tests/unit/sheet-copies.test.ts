@@ -70,6 +70,10 @@ let seenGroups: Array<readonly string[]>
 /** The groups the file is shared with (what `audience` reads). */
 let fileGroups: string[]
 let service: SheetCopyService
+/** The file lets in the whole company; only the business's viewers narrow the record; the company chose those viewers. */
+let companyWide: boolean
+let onlyViewers: boolean
+let viewersChosen: boolean
 
 const value = (c: SheetCell): SheetValue => ('number' in c ? c.number : c.text)
 
@@ -78,7 +82,7 @@ function fakeCells(): SheetCells {
     async audience(c, _id, approvedGroups) {
       calls.audience++; callers.push({ userId: c.userId, ai: c.ai }); seenGroups.push(approvedGroups)
       duringAudience?.()
-      return audienceAnswer ?? { ok: true, verdict, groups: fileGroups }
+      return audienceAnswer ?? { ok: true, verdict, groups: fileGroups, people: [], companyWide }
     },
     async readCells(c, _id, tabId) {
       calls.read++; io.push({ userId: c.userId, ai: c.ai })
@@ -154,6 +158,7 @@ beforeEach(() => {
   audienceAnswer = null
   record = { type: 'deal', title: '架空商事の研修', version: 3, fields: { confidence: 'B', amount: 1200000 } }
   everyone = true
+  companyWide = false; onlyViewers = false; viewersChosen = true
   actorReads = true
   readAnswer = null
   callers = []
@@ -167,6 +172,8 @@ beforeEach(() => {
     sheetsFor: (_co, type) => (type === 'deal' && pluginOn ? [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF, words }] : []),
     recordNow: () => (record ? { ...record, fields: { ...record.fields } } : null),
     everyoneReads: () => everyone,
+    onlyViewersNarrow: () => onlyViewers,
+    viewersChosen: () => viewersChosen,
     actorReads: () => actorReads,
     keepsSheets: (_co, userId) => (keeper && userId === 'u-admin') || otherAdmins.has(userId),
     pluginSheets: (_co, pluginId) => (pluginId === 'sales' ? { enabled: pluginOn, sheets: [{ pluginId: 'sales', name: 'forecast', sheet: SHEET, def: DEF }] } : null),
@@ -1053,7 +1060,7 @@ describe('the admin chooses where a sheet is copied, and empties what is left', 
 
   it('who can open the file is read with the admin\'s own permission, and nothing is written', async () => {
     verdict = 'new-group'
-    expect(await service.checkFile(ADMIN as never, 'sales', 'forecast', LINK)).toEqual({ ok: true, value: { verdict: 'new-group', groups: [] } })
+    expect(await service.checkFile(ADMIN as never, 'sales', 'forecast', LINK)).toEqual({ ok: true, value: { verdict: 'new-group', groups: [], people: [], companyWide: false } })
     expect(callers).toEqual([{ userId: 'u-admin', ai: false }])
     expect(calls.write).toBe(0)
     expect(added.size).toBe(0)
@@ -1258,6 +1265,7 @@ describe('who reads the record (createSheetCopyReach)', () => {
     const handle = {
       records: { settings: () => ({ enabled: true }), byIds: () => [row], find: () => row, states: () => [] },
       scopes: { listWithRules: () => scopes },
+      plugins: { audience: (id: string) => (id === 'sales' ? { audienceId: 'a' } : null) },
     }
     return createSheetCopyReach({
       companyData: { forCompany: () => handle } as unknown as CompanyDataSource,
@@ -1298,9 +1306,176 @@ describe('who reads the record (createSheetCopyReach)', () => {
     const inPrivate = { ...ROW, scopeId: 'scope-1', path: '経営/案件.md' }
     expect(reach(inPrivate, undefined, [{ id: 'root', path: '', kind: 'company', departmentId: null, repoId: null, rules: [] }, priv]).everyoneReads(CO, 'rec-1')).toBe(false)
   })
+  it('only the business\'s own viewers narrow it: never owner-only, members-only, a private folder, a folder some cannot read, a field that names people, or another audience', () => {
+    const viewers = { id: 'a', subjects: [{ type: 'department', id: 'd-sales', memberIds: [] }] }
+    const narrows = (row: Record<string, unknown>, scopes: unknown[] = [ROOT], plugin = 'sales') => reach({ ...ROW, audience: viewers, ...row }, undefined, scopes).onlyViewersNarrow(CO, plugin, 'rec-1')
+    expect(narrows({})).toBe(true)
+    expect(reach({ ...ROW, audience: viewers }, undefined, [ROOT]).everyoneReads(CO, 'rec-1')).toBe(false)
+    expect(narrows({ audience: null })).toBe(false)
+    expect(narrows({ audience: { ...viewers, id: 'b' } })).toBe(false)
+    expect(narrows({}, [ROOT], 'other')).toBe(false)
+    expect(narrows({ personalOwner: 'u-owner' })).toBe(false)
+    expect(narrows({ members: ['u-owner'] })).toBe(false)
+    expect(narrows({ removedAt: TS })).toBe(false)
+    expect(narrows({ scopeId: 'scope-1', path: '経営/案件.md' }, [ROOT, { id: 'scope-1', path: '経営', kind: 'folder', departmentId: null, repoId: 'repo-1', rules: [] }])).toBe(false)
+    expect(narrows({ folder: '営業' }, [{ ...ROOT, rules: [] }, { id: 'sales', path: '営業', kind: 'folder', departmentId: null, repoId: null, rules: [{ subjectType: 'user', subjectId: 'u-owner', canRead: true, canWrite: true }] }])).toBe(false)
+    expect(narrows({ typeAudience: [{ type: 'field', id: 'owner', memberIds: ['u-owner'] }] })).toBe(false)
+  })
   it('a removed record, or a company without members, is not read by everyone', () => {
     expect(reach({ ...ROW, removedAt: TS }).everyoneReads(CO, 'rec-1')).toBe(false)
     expect(reach(ROW, []).everyoneReads(CO, 'rec-1')).toBe(false)
+  })
+})
+
+describe('a place that takes the records only the business\'s viewers read (owner decision 12/24)', () => {
+  const ADMIN = { userId: 'u-admin', companyId: CO }
+  const repo = () => source.forCompany(CO).sheetCopies
+  const choose = (allowed: unknown) => service.chooseViewers(ADMIN, 'sales', 'forecast', allowed)
+  const viewers = async () => {
+    const v = await service.sheetsView(ADMIN, 'sales')
+    return v.ok ? v.value.sheets[0].current?.viewers ?? null : null
+  }
+  const rowOne = () => tab!.rows.find(r => r[0] === 'rec-1')
+  const minutes = (n: number) => { clockMs += n * 60_000 }
+  /** An approved place an admin let the viewers-only records into, with one copied. */
+  async function chosenAndCopied() {
+    const d = approve()
+    everyone = false; onlyViewers = true
+    expect((await choose(true)).ok).toBe(true)
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+    expect(rowOne()).toEqual(['rec-1', '架空商事の研修', 'B', 1200000])
+    minutes(5)
+    calls = { audience: 0, read: 0, write: 0 }; io = []; callers = []
+    return d
+  }
+
+  it('until an admin chooses it nothing changes: such a record is not copied, no opener is looked at by the sweep, and the record\'s screen is told', async () => {
+    approve()
+    everyone = false; onlyViewers = true
+    expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'narrow-record' })
+    await service.sweep(CO)
+    expect(calls).toMatchObject({ audience: 0, write: 0 })
+    expect(service.statusOf(CO, 'sales', 'rec-1')).toEqual([])
+    expect(service.leftOutOf(CO, 'sales', 'rec-1')).toEqual(['係数表'])
+    expect(await viewers()).toBeNull()
+  })
+
+  it('chosen: it is copied and its place told; one narrowed any other way still is not', async () => {
+    await chosenAndCopied()
+    expect(service.statusOf(CO, 'sales', 'rec-1')).toEqual([{ label: '係数表', status: 'copied' }])
+    expect(service.leftOutOf(CO, 'sales', 'rec-1')).toEqual([])
+    expect(service.writtenAt(CO, 'sales', 'rec-1', 3, ['amount'])).toEqual(['係数表'])
+    onlyViewers = false
+    expect((await copy())[0]).toMatchObject({ state: 'applied', reason: 'cleared' })
+    expect(rowOne()).toEqual(['rec-1', '', '', ''])
+    expect(service.leftOutOf(CO, 'sales', 'rec-1')).toEqual([])
+  })
+
+  it('stopped, or the approval ended: the rows leave, and nothing more goes in', async () => {
+    await chosenAndCopied()
+    expect((await choose(false)).ok).toBe(true)
+    expect(await service.sweep(CO)).toBe(1)
+    expect(rowOne()).toEqual(['rec-1', '', '', ''])
+    expect((await copy())[0]).toMatchObject({ reason: 'cleared' })
+    expect(calls.audience).toBe(0)
+    expect((await choose(true)).ok).toBe(true)
+    await copy()
+    expect(rowOne()![1]).toBe('架空商事の研修')
+    await service.end(ADMIN, 'sales', 'forecast')
+    expect(await service.sweep(CO)).toBe(1)
+    expect(rowOne()).toEqual(['rec-1', '', '', ''])
+  })
+
+  it('a file opened to the whole company: found by the sweep, the choice is taken back and the rows leave; what every member reads goes on', async () => {
+    const d = await chosenAndCopied()
+    companyWide = true
+    expect(await service.sweep(CO)).toBe(1)
+    expect(rowOne()).toEqual(['rec-1', '', '', ''])
+    expect(repo().destination(d.id)?.endedAt).toBeNull()
+    expect(await viewers()).toMatchObject({ allowed: false, by: 'acb', reason: 'company-wide' })
+    everyone = true
+    expect((await copy())[0]).toMatchObject({ state: 'applied' })
+  })
+
+  it('a file opened to the whole company, found by a copy: that record is not written', async () => {
+    await chosenAndCopied()
+    companyWide = true; record!.version = 4; record!.fields = { confidence: 'A', amount: 5 }
+    expect((await copy())[0]).toMatchObject({ state: 'refused', reason: 'narrow-record' })
+    expect(calls.write).toBe(0)
+    expect(await viewers()).toMatchObject({ allowed: false, reason: 'company-wide' })
+  })
+
+  for (const v of ['link', 'outside', 'new-group'] as const) {
+    it(`a file found ${v} by the sweep: the approval ends and the rows leave, with no copy asked for`, async () => {
+      const d = await chosenAndCopied()
+      verdict = v
+      expect(await service.sweep(CO)).toBe(1)
+      expect(rowOne()).toEqual(['rec-1', '', '', ''])
+      expect(repo().destination(d.id)).toMatchObject({ endReason: `audience-${v}`, endedBy: 'acb' })
+    })
+  }
+
+  it('who opens it could not be told: nothing is emptied or ended, the admin sees why, and it is asked again only after a while', async () => {
+    const d = await chosenAndCopied()
+    audienceAnswer = { ok: false, kind: 'refused', reason: 'forbidden' }
+    expect(await service.sweep(CO)).toBe(0)
+    expect(callers).toEqual([{ userId: 'u-admin', ai: false }])
+    minutes(5)
+    await service.sweep(CO)
+    expect(calls).toEqual({ audience: 1, read: 0, write: 0 })
+    expect(await viewers()).toMatchObject({ allowed: true, unseen: 'unreadable' })
+    minutes(11); audienceAnswer = null; verdict = 'unknown'
+    await service.sweep(CO)
+    expect(calls).toEqual({ audience: 2, read: 0, write: 0 })
+    expect(await viewers()).toMatchObject({ unseen: 'audience-unknown' })
+    minutes(16); verdict = 'company'
+    await service.sweep(CO)
+    expect(await viewers()).toMatchObject({ allowed: true, unseen: null })
+    expect(repo().destination(d.id)?.endedAt).toBeNull()
+    expect(rowOne()![1]).toBe('架空商事の研修')
+  })
+
+  it('one call per file and sweep, however many changes of readers come in between', async () => {
+    await chosenAndCopied()
+    for (let i = 0; i < 5; i++) await service.sweep(CO)
+    expect(calls).toEqual({ audience: 1, read: 0, write: 0 })
+  })
+
+  it('cannot be chosen for a file the whole company opens, one opened wider since, a business without viewers, or by someone who is not an admin', async () => {
+    approve()
+    companyWide = true
+    expect(await choose(true)).toMatchObject({ ok: false, body: { code: 'SHEET_COMPANY_WIDE' } })
+    companyWide = false; verdict = 'outside'
+    expect(await choose(true)).toMatchObject({ ok: false, body: { code: 'SHEET_AUDIENCE_CHANGED' } })
+    verdict = 'company'; viewersChosen = false
+    expect(await choose(true)).toMatchObject({ ok: false, body: { code: 'SHEET_NO_VIEWERS' } })
+    viewersChosen = true
+    expect(await choose('yes')).toMatchObject({ ok: false, kind: 'bad-request' })
+    duringAudience = () => { keeper = false }
+    expect(await choose(true)).toMatchObject({ ok: false, kind: 'forbidden' })
+    duringAudience = null; keeper = false; otherAdmins = new Set(['u-other'])
+    expect(await service.chooseViewers({ userId: 'u-other', companyId: CO }, 'sales', 'forecast', true)).toMatchObject({ ok: false, body: { code: 'SHEET_KEEPER_GONE' } })
+    expect(await viewers()).toBeNull()
+  })
+
+  it('chosen together with the file, in the one press; a file the whole company opens is then refused before anything is added', async () => {
+    const link = 'https://docs.google.com/spreadsheets/d/file-new/edit'
+    companyWide = true
+    expect(await service.approve(ADMIN, 'sales', 'forecast', link, [], true)).toMatchObject({ ok: false, body: { code: 'SHEET_COMPANY_WIDE' } })
+    expect(added.size).toBe(0)
+    expect((await service.approve(ADMIN, 'sales', 'forecast', link, [])).ok).toBe(true)
+    expect(await viewers()).toBeNull()
+    await service.end(ADMIN, 'sales', 'forecast')
+    companyWide = false
+    expect((await service.approve(ADMIN, 'sales', 'forecast', link, [], true)).ok).toBe(true)
+    expect(await viewers()).toMatchObject({ allowed: true, by: 'u-admin', reason: null })
+  })
+
+  it('a choice is never rewritten, and belongs to its place\'s company', () => {
+    const d = approve()
+    repo().addViewerChoice(d.id, { allowed: true, by: 'u-admin', reason: null, at: TS })
+    expect(() => conn.prepare('UPDATE sheet_viewer_choices SET allowed = 0').run()).toThrow(/never rewritten/)
+    expect(() => source.forCompany('co-other').sheetCopies.addViewerChoice(d.id, { allowed: true, by: 'x', reason: null, at: TS })).toThrow()
   })
 })
 

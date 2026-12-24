@@ -29,10 +29,10 @@ const item: PluginListItem = {
   install: { version: '1.0.0', enabled: true, keyId: null, mappingVersion: 0, connectionId: 'c', accountId: null, managedSince: null, updatedAt: '2026-12-11T00:00:00.000Z', updatedBy: 'u_owner', problem: null },
 }
 const place = (over: Partial<SheetDestinationView> = {}): SheetDestinationView => ({
-  id: 'd1', link: `${LINK}#gid=7`, approvedBy: 'u_owner', approvedAt: '2026-12-23T00:00:00.000Z', groups: [], endedAt: null, endReason: null, toEmpty: 0, notEmptied: 0, notEmptiedReason: null, ...over,
+  id: 'd1', link: `${LINK}#gid=7`, approvedBy: 'u_owner', approvedAt: '2026-12-23T00:00:00.000Z', groups: [], endedAt: null, endReason: null, toEmpty: 0, notEmptied: 0, notEmptiedReason: null, viewers: null, ...over,
 })
-const view = (current: SheetDestinationView | null, left: SheetDestinationView[] = []): PluginSheetsView => ({
-  pluginId: 'sales', sheets: [{ name: 'forecast', label: '係数表', typeLabel: '案件', declared: true, headings: ['ACB の番号', '名前', '確度', '金額'], current, left }],
+const view = (current: SheetDestinationView | null, left: SheetDestinationView[] = [], viewersChosen = false): PluginSheetsView => ({
+  pluginId: 'sales', sheets: [{ name: 'forecast', label: '係数表', typeLabel: '案件', declared: true, viewersChosen, headings: ['ACB の番号', '名前', '確度', '金額'], current, left }],
 })
 
 type Reply = { status?: number; body: unknown }
@@ -62,7 +62,7 @@ describe('表に写す', () => {
   it('AI が渡したリンクは開いた時に確かめて案を出し、［認める］1回で決まる', async () => {
     nav.query = `tab=settings&sheet=forecast&link=${encodeURIComponent(LINK)}`
     const calls = stub(view(null), {
-      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [] }) },
+      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [], people: [], companyWide: false }) },
       [`POST ${base}/plugins/sales/sheets/forecast/approve`]: { body: ok(view(place())) },
     })
     renderInCompany(<BusinessDetailPage pluginId="sales" />)
@@ -80,7 +80,7 @@ describe('表に写す', () => {
   it('まだ選んでいないグループが開ける表は、そのグループを言い、認めるとそのグループを送る', async () => {
     nav.query = `tab=settings&link=${encodeURIComponent(LINK)}`
     const calls = stub(view(null), {
-      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'new-group', groups: ['sales@div.example'] }) },
+      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'new-group', groups: ['sales@div.example'], people: [], companyWide: false }) },
       [`POST ${base}/plugins/sales/sheets/forecast/approve`]: { body: ok(view(place())) },
     })
     renderInCompany(<BusinessDetailPage pluginId="sales" />)
@@ -97,7 +97,7 @@ describe('表に写す', () => {
     ['unknown', /確かめきれませんでした/],
   ])('%s の表は、直し方を言い、認められない', async (verdict, says) => {
     nav.query = `tab=settings&sheet=forecast&link=${encodeURIComponent(LINK)}`
-    stub(view(null), { [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict, groups: [] }) } })
+    stub(view(null), { [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict, groups: [], people: [], companyWide: false }) } })
     renderInCompany(<BusinessDetailPage pluginId="sales" />)
     const s = await section()
     expect(await within(s).findByText(says)).toBeInTheDocument()
@@ -108,7 +108,7 @@ describe('表に写す', () => {
     const OTHER = 'https://docs.google.com/spreadsheets/d/other456/edit'
     nav.query = `tab=settings&sheet=forecast&link=${encodeURIComponent(LINK)}`
     const calls = stub(view(null), {
-      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [] }) },
+      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [], people: [], companyWide: false }) },
       [`POST ${base}/plugins/sales/sheets/forecast/approve`]: { body: ok(view(place())) },
     })
     const r = renderInCompany(<BusinessDetailPage pluginId="sales" />)
@@ -127,7 +127,7 @@ describe('表に写す', () => {
   it('認めるのを断られたら、確かめた案は消え、もう一度確かめるまで押せない', async () => {
     nav.query = `tab=settings&sheet=forecast&link=${encodeURIComponent(LINK)}`
     stub(view(null), {
-      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [] }) },
+      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [], people: [], companyWide: false }) },
       [`POST ${base}/plugins/sales/sheets/forecast/approve`]: { status: 409, body: { error: 'この表を開ける人が、確かめたときと変わっています。もう一度確かめてください', code: 'SHEET_AUDIENCE_CHANGED' } },
     })
     renderInCompany(<BusinessDetailPage pluginId="sales" />)
@@ -138,7 +138,7 @@ describe('表に写す', () => {
   })
 
   it('ページのリンクが無いときは、表のリンクを貼って確かめられる', async () => {
-    const calls = stub(view(null), { [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [] }) } })
+    const calls = stub(view(null), { [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [], people: [], companyWide: false }) } })
     renderInCompany(<BusinessDetailPage pluginId="sales" />)
     const s = await section()
     expect(posts(calls, '/check')).toHaveLength(0)
@@ -165,6 +165,61 @@ describe('表に写す', () => {
     await waitFor(() => expect(posts(calls, '/empty')).toHaveLength(1))
     // Shown again from the server: nothing is left.
     await waitFor(() => expect(within(s).queryByRole('button', { name: '残った内容を消す' })).toBeNull())
+  })
+
+  it('「見られる人」がいる業務では、開ける人を名前で見せ、選んで［認める］1回で、その人たちだけの記録も写す', async () => {
+    nav.query = `tab=settings&link=${encodeURIComponent(LINK)}`
+    const calls = stub(view(null, [], true), {
+      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [], people: ['sato@example.com', 'outsider@example.com'], companyWide: false }) },
+      [`POST ${base}/plugins/sales/sheets/forecast/approve`]: { body: ok(view(place())) },
+    })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    const s = await section()
+    expect(await within(s).findByText('開ける人：佐藤 花子、outsider@example.com')).toBeInTheDocument()
+    const box = within(s).getByRole('checkbox', { name: /見せてよい/ })
+    expect(box).not.toBeChecked()
+    await userEvent.click(box)
+    await userEvent.click(within(s).getByRole('button', { name: '認める' }))
+    await waitFor(() => expect(posts(calls, '/approve')).toHaveLength(1))
+    expect(posts(calls, '/approve')[0].body).toEqual({ link: LINK, groups: [], viewers: true })
+  })
+
+  it('会社の全員が開ける表では選べず、わけを言う', async () => {
+    nav.query = `tab=settings&link=${encodeURIComponent(LINK)}`
+    stub(view(null, [], true), { [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [], people: [], companyWide: true }) } })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    const s = await section()
+    expect(await within(s).findByRole('checkbox', { name: /見せてよい/ })).toBeDisabled()
+    expect(within(s).getByText(/会社の全員が開ける表なので/)).toBeInTheDocument()
+    expect(within(s).getByRole('button', { name: '認める' })).toBeEnabled()
+  })
+
+  it('もう写している表でも、開ける人を見て1回押せば写し、やめられる。確かめられない時はそう言う', async () => {
+    const chosen = (unseen: string | null = null) => view(place({ viewers: { allowed: true, by: 'u_owner', at: '2026-12-24T00:00:00.000Z', reason: null, unseen } }), [], true)
+    const calls = stub(view(place(), [], true), {
+      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: ['sales@div.example'], people: ['tanaka@example.com'], companyWide: false }) },
+      [`POST ${base}/plugins/sales/sheets/forecast/approve`]: (call) => ({ body: ok((call.body as { viewers: boolean }).viewers ? chosen('unreadable') : view(place(), [], true)) }),
+    })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    const s = await section()
+    expect(await within(s).findByText('開ける人：田中 太郎')).toBeInTheDocument()
+    expect(within(s).getByText(/グループの中にだれがいるかは、ここでは分かりません/)).toBeInTheDocument()
+    await userEvent.click(within(s).getByRole('button', { name: '一部の人だけの記録も写す' }))
+    expect(await within(s).findByText(/いま確かめられていません/)).toBeInTheDocument()
+    await userEvent.click(within(s).getByRole('button', { name: '一部の人だけの記録は写さない' }))
+    expect(await within(s).findByRole('button', { name: '一部の人だけの記録も写す' })).toBeInTheDocument()
+    expect(posts(calls, '/approve').map((c) => c.body)).toEqual([{ viewers: true }, { viewers: false }])
+  })
+
+  it('会社の全員が開ける表になって写すのをやめた時は、そう言い、もう選べない', async () => {
+    stub(view(place({ viewers: { allowed: false, by: 'acb', at: '2026-12-24T00:00:00.000Z', reason: 'company-wide', unseen: null } }), [], true), {
+      [`POST ${base}/plugins/sales/sheets/forecast/check`]: { body: ok({ verdict: 'company', groups: [], people: [], companyWide: true }) },
+    })
+    renderInCompany(<BusinessDetailPage pluginId="sales" />)
+    const s = await section()
+    expect(await within(s).findByText(/会社の全員が開ける表になったので/)).toBeInTheDocument()
+    expect(await within(s).findByText(/会社の全員が開ける表なので/)).toBeInTheDocument()
+    expect(within(s).queryByRole('button', { name: '一部の人だけの記録も写す' })).toBeNull()
   })
 
   it('表を使わない業務では、何も出さない', async () => {

@@ -28,7 +28,7 @@ const group = (emailAddress: string) => ({ type: 'group', emailAddress })
 describe('fileAudience: who can open the file', () => {
   it('company: only people, approved groups and the domain of the company', () => {
     expect(fileAudience([user('sato@div.example'), { type: 'domain', domain: 'DIV.example' }, group('sales@div.example')], D, ['Sales@div.example']))
-      .toEqual({ verdict: 'company', groups: ['sales@div.example'] })
+      .toEqual({ verdict: 'company', groups: ['sales@div.example'], people: ['sato@div.example'], companyWide: true })
   })
 
   it('a shared drive\'s members (inherited permissions) are judged like the file\'s own', () => {
@@ -38,6 +38,9 @@ describe('fileAudience: who can open the file', () => {
 
   it('link, outside, a group the admin did not see, or anything unclear is never company', () => {
     expect(fileAudience([user('sato@div.example'), { type: 'anyone' }], D).verdict).toBe('link')
+    // The whole company let in is told apart (a sheet of records only some read is not for it), and who is let in is named.
+    expect(fileAudience([user('Sato@div.example'), { type: 'domain', domain: 'DIV.example' }], D)).toMatchObject({ verdict: 'company', companyWide: true, people: ['sato@div.example'] })
+    expect(fileAudience([user('sato@div.example')], D).companyWide).toBe(false)
     expect(fileAudience([user('x@sub.div.example')], D).verdict).toBe('outside')
     expect(fileAudience([user('x@div.example.evil')], D).verdict).toBe('outside')
     expect(fileAudience([{ type: 'domain', domain: 'a-corp.example' }], D).verdict).toBe('outside')
@@ -151,7 +154,7 @@ describe('the Google cells', () => {
       { ok: true, status: 200, json: { permissions: [user('sato@div.example'), group('sales@div.example')], nextPageToken: 'p2' }, text: null },
       { ok: true, status: 200, json: { permissions: [{ type: 'domain', domain: D }, user('guest@a-corp.example')] }, text: null },
     ])
-    expect(await cells.audience(who, FILE, ['sales@div.example'])).toEqual({ ok: true, verdict: 'outside', groups: ['sales@div.example'] })
+    expect(await cells.audience(who, FILE, ['sales@div.example'])).toEqual({ ok: true, verdict: 'outside', groups: ['sales@div.example'], people: ['sato@div.example', 'guest@a-corp.example'], companyWide: true })
     expect(sent.map(r => r.query?.pageToken ?? null)).toEqual([null, 'p2'])
     expect(sent.every(r => r.query?.supportsAllDrives === 'true' && driveMetadataCallAllowed(r as never))).toBe(true)
   })

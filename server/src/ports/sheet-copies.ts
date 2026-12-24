@@ -49,7 +49,20 @@ export interface SheetCopyRow {
   settledAt: string | null
 }
 
+/** An admin's choice (or ACB taking it back) of whether a destination also takes the records only the business's viewers read. */
+export interface SheetViewerChoice {
+  allowed: boolean
+  /** The admin, or `acb` (then with a reason). */
+  by: string
+  reason: string | null
+  at: string
+}
+
 export interface SheetCopyRepository {
+  /** The choice in force for a destination: the newest one; null = never made (off). */
+  viewerChoice(destinationId: string): SheetViewerChoice | null
+  /** Add a choice (never rewritten). */
+  addViewerChoice(destinationId: string, choice: SheetViewerChoice): void
   /** Any destination of the company still approved (a cheap check before following a change). */
   anyLive(): boolean
   /** Every destination of the company still approved. */

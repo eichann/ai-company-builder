@@ -303,7 +303,7 @@ export function BusinessDetail({ item, connector, nameOf, onChanged, members }: 
         <>
           {versionCard}
           {connectorCard}
-          {install && <SheetCopiesSection pluginId={item.id} nameOf={nameOf} />}
+          {install && <SheetCopiesSection pluginId={item.id} nameOf={nameOf} members={members} />}
           {install && (
             install.enabled ? (
               <SettingsCard title="危険な操作" danger>

@@ -197,6 +197,8 @@ const LATER_TABLES = [
   // Copies of records into ACB's own tab of a company spreadsheet (services/sheet-copies.ts).
   'sheet_destinations',
   'sheet_copies',
+  // Whether such a place also takes the records only the business's viewers read (an admin's choice).
+  'sheet_viewer_choices',
   // 「OK を省く」 (services/ok-waivers.ts): the waivers given, the writes through them, who declined.
   'ok_waivers',
   'ok_waiver_uses',

@@ -36,6 +36,15 @@ function uniqueOrFalse(insert: () => unknown): boolean {
 
 export function sqliteSheetCopyRepository(conn: Database.Database, companyId: string): SheetCopyRepository {
   return {
+    viewerChoice(destinationId) {
+      const r = conn.prepare('SELECT allowed, chosen_by, reason, chosen_at FROM sheet_viewer_choices WHERE company_id = ? AND destination_id = ? ORDER BY seq DESC LIMIT 1')
+        .get(companyId, destinationId) as { allowed: number; chosen_by: string; reason: string | null; chosen_at: string } | undefined
+      return r ? { allowed: r.allowed === 1, by: r.chosen_by, reason: r.reason, at: r.chosen_at } : null
+    },
+    addViewerChoice(destinationId, choice) {
+      conn.prepare('INSERT INTO sheet_viewer_choices (company_id, destination_id, allowed, chosen_by, reason, chosen_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(companyId, destinationId, choice.allowed ? 1 : 0, choice.by, choice.reason, choice.at)
+    },
     anyLive() {
       return conn.prepare('SELECT 1 FROM sheet_destinations WHERE company_id = ? AND ended_at IS NULL LIMIT 1').get(companyId) !== undefined
     },

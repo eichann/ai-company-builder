@@ -598,6 +598,30 @@ export interface SheetDestinationView {
   /** Of those, the ones the last try did not empty, and why (a code: `keeper-gone`, `tab-changed`, `failed` …). */
   notEmptied: number
   notEmptiedReason: string | null
+  /** Whether it also takes the records only the business's viewers read; null = never chosen (they are not copied). */
+  viewers: SheetViewersView | null
+}
+
+export interface SheetViewersView {
+  allowed: boolean
+  /** The admin, or `acb` when ACB took the choice back. */
+  by: string
+  at: string
+  /** Why ACB took it back (`company-wide`), else null. */
+  reason: string | null
+  /** Why the last look at who can open the file did not tell (a code: `keeper-gone`, `audience-unknown`, `unreadable`), else null. */
+  unseen: string | null
+}
+
+/** Who can open a file now, as the admin's own account reads it. */
+export interface SheetOpenersView {
+  verdict: SheetAudienceVerdict
+  /** Groups let in: who is in one cannot be told. */
+  groups: string[]
+  /** The persons let in (addresses). */
+  people: string[]
+  /** The whole company is let in: records only some read are never copied there. */
+  companyWide: boolean
 }
 
 /** The most records counted in `toEmpty` (more reads as "this many or more"). */
@@ -616,6 +640,8 @@ export interface PluginSheetsView {
     declared: boolean
     /** The headings ACB's tab gets (the number, the name, then each field's label); [] when not declared. */
     headings: string[]
+    /** The company chose who sees the business's records (見られる人): only then can they be let into a sheet. */
+    viewersChosen: boolean
     /** The approved destination, or null. */
     current: SheetDestinationView | null
     /** Ended destinations whose tab still holds rows to empty. */
