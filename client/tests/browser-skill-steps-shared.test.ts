@@ -27,7 +27,8 @@ const server = (files: Record<string, string>, over: Record<string, object | 'do
       if (files[p] === undefined) throw Object.assign(new Error('x'), { code: 'NOT_FOUND' })
       const lines = files[p].split('\n').map(l => l.replace(/\r$/, ''))
       if (lines.at(-1) === '') lines.pop()
-      return { content: lines.join('\n'), size: Buffer.byteLength(files[p]), hasMore: false, truncated: false, ...over[p] as object | undefined }
+      const limit = Number(q.limit ?? 2000)
+      return { content: lines.slice(0, limit).join('\n'), size: Buffer.byteLength(files[p]), hasMore: lines.length > limit, truncated: false, ...over[p] as object | undefined }
     },
   }
 }
@@ -38,6 +39,7 @@ const at = '.claude/skills/shelf'
 
 for (const [what, skill, dir, text] of [
   ['the company\'s', 'shelf', at, steps],
+  ['the company\'s, longer than one read\'s usual 2000 lines', 'shelf', at, '1\n'.repeat(3000)],
   ['a department\'s, its last line without a break', '営業/.claude/skills/seats', '営業/.claude/skills/seats', '# 席を予約する\n1. 開く'],
 ] as const) {
   it(`${what}: none here, so the server's are read, exactly as sealed, and nothing is written here`, async () => {

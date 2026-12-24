@@ -62,7 +62,7 @@ export async function skillStepsHereOrShared(deps: { validate: (p: string) => st
   const files: BrowserSkillStepFile[] = []
   for (const name of BROWSER_SKILL_STEP_FILES) {
     try {
-      const got = await deps.files.get(companyId, 'content', { path: `${place.path}/${name}` }) as Partial<CompanyFileContent> | null
+      const got = await deps.files.get(companyId, 'content', { path: `${place.path}/${name}`, limit: BROWSER_SKILL_STEPS_LIMITS.chars }) as Partial<CompanyFileContent> | null
       const text = wholeText(got)
       if (text === null) return here
       files.push({ name, text })
