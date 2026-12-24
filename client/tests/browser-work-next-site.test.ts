@@ -1,0 +1,209 @@
+/**
+ * One reply goes on from a write on one site to a write on another, by the app's own word that the first surely finished
+ * (`workSettled`), never by the consultation AI's. Fictional sites and made windows only.
+ *
+ * Guards (each test fails when its guard is removed or inverted):
+ * - only a run that wrote something, all of it taken by the site and nothing read back otherwise, opens the next one;
+ * - the same site never twice in a reply, three at most, one at a time; no word of finishing (an error included): no more;
+ * - through the real wiring: the first site's number is typed into the second, and a refused, unanswered, unsent, stopped
+ *   or tested first task starts nothing on the second.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
+import { createCarriedValues, receiptsCarried, workWithCarried } from '../electron/features/browser/carried-values'
+import { createBrowserContext } from '../electron/features/browser/context'
+import { wireBrowserWork } from '../electron/features/browser/work'
+import type { BrowserLinesAnswer } from '../electron/features/browser/lines-api'
+import type { PreviewOperator } from '../electron/features/browser/preview'
+import { readBrowserPageSnapshot, type BrowserBrowseSurface } from '../shared/browser-browse'
+import { BROWSER_WORK_LIMITS, BROWSER_WORK_WORDS as W, workSettled, type BrowserWorkHooks, type WorkAnswered } from '../shared/browser-frame-writes'
+import type { BrowserWriteSteps } from '../shared/browser-runner'
+
+/** Two unlike pairs: an application's number into another application, a parcel's into a ledger. */
+const PAIRS = [
+  { from: 'shinsei.example.test', to: 'keihi.example.test', receipt: { label: '受付番号', number: 'R-{n}' }, body: '{"no":"R-2041"}', value: 'R-2041' },
+  { from: 'haiso.example.test', to: 'daicho.example.test', receipt: { label: '伝票番号', number: '{n}' }, body: '<b>00417</b>', value: '00417' },
+]
+const SITES = ['a.example.test', 'b.example.test', 'c.example.test', 'd.example.test']
+const SETTLED: WorkAnswered = { words: 'one', settled: true }
+
+function toolOf(answer: (site: string) => Promise<WorkAnswered>) {
+  const ran: string[] = []
+  const tool = createBrowserWorkTool(input => { ran.push(input.site); return answer(input.site) }, SITES)
+  return { ran, ask: (site: string) => tool.execute({ site, task: '登録する' }) }
+}
+
+test('a task surely finished only when it wrote something and the site took every write, with nothing read back otherwise', () => {
+  assert.equal(workSettled({ kind: 'done', business: 'matched' }, ['done']), true)
+  assert.equal(workSettled({ kind: 'done', business: 'unconfirmed' }, ['done', 'done']), true, 'a plan of the card is not read back')
+  assert.equal(workSettled({ kind: 'done', business: 'differs' }, ['done']), false)
+  assert.equal(workSettled({ kind: 'done', business: 'nothing-sent' }, []), false)
+  for (const other of ['unknown', 'site-refused', 'refused', 'not-sent'] as const) assert.equal(workSettled({ kind: 'done', business: 'unconfirmed' }, ['done', other]), false, other)
+  assert.equal(workSettled({ kind: 'unknown' }, ['done']), false)
+  assert.equal(workSettled({ kind: 'stopped', why: 'need-person' }, ['done']), false)
+  assert.equal(workSettled({ kind: 'stopped', why: 'need-login' }, ['done']), false)
+})
+
+test('after a task that surely finished the reply goes on to another site, three at most, the words saying so while one is left', async () => {
+  const t = toolOf(async () => SETTLED)
+  assert.equal(await t.ask(SITES[0]), `one\n${W.nextSite}`)
+  assert.equal(await t.ask(SITES[1]), `one\n${W.nextSite}`)
+  assert.equal(await t.ask(SITES[2]), 'one')
+  assert.equal(await t.ask(SITES[3]), W.tooMany)
+  assert.deepEqual(t.ran, SITES.slice(0, 3))
+  assert.equal(BROWSER_WORK_LIMITS.callsPerTurn, 3)
+})
+
+test('the same site is never written twice in one reply, not even after another site', async () => {
+  for (const [first, second] of [[SITES[0], SITES[1]], [SITES[2], SITES[3]]]) {
+    const t = toolOf(async () => SETTLED)
+    await t.ask(first)
+    assert.equal(await t.ask(first), W.sameSite)
+    await t.ask(second)
+    assert.equal(await t.ask(first), W.sameSite)
+    assert.deepEqual(t.ran, [first, second])
+  }
+})
+
+test('a task with no word that it surely finished, or an error, ends the reply\'s writing', async () => {
+  for (const answer of [async () => ({ words: W.done }), async () => { throw new Error('x') }]) {
+    const t = toolOf(answer)
+    await t.ask(SITES[0])
+    assert.equal(await t.ask(SITES[1]), W.notSettled)
+    assert.deepEqual(t.ran, [SITES[0]])
+  }
+})
+
+test('two tasks asked for at the same time: only the first runs', async () => {
+  let finish = (_: WorkAnswered) => {}
+  const t = toolOf(() => new Promise(resolve => { finish = resolve }))
+  const first = t.ask(SITES[0])
+  assert.equal(await t.ask(SITES[1]), W.notSettled)
+  finish(SETTLED)
+  await first
+  assert.deepEqual(t.ran, [SITES[0]])
+})
+
+// ── Through the real wiring ─────────────────────────────────────────────────────────────────────────────────────────
+
+const SAVE = '{"do":"click","ref":1}'
+const TYPE = '{"do":"type","ref":2,"text":"<<値1>>"}'
+const DONE = '{"do":"done","result":"登録しました","unread":[]}'
+
+/** Both sites' windows and one wiring. `first`: the first site's answer to its write (null: none came back). */
+function world(pair: typeof PAIRS[number], first: { status: number } | null = { status: 201 }, over: { steps?: string[]; stopWhenDone?: boolean } = {}) {
+  const sent: string[] = []
+  const typed: string[] = []
+  const turn = new AbortController()
+  const surfaceOf = (host: string): BrowserBrowseSurface => {
+    let hooks: BrowserWorkHooks | null = null
+    return {
+      async enter(_stopped, h) { hooks = h ?? null; return true }, async leave() {}, async settled() {},
+      async snapshot() {
+        return readBrowserPageSnapshot(JSON.stringify({
+          address: `https://${host}/new`, title: '登録', text: '登録', truncated: false,
+          elements: [{ ref: 1, role: 'button', name: '登録', logLabel: '登録' }, { ref: 2, role: 'textbox', name: '番号', value: '', logLabel: '番号' }],
+        }), host)
+      },
+      async screenshot() { return null },
+      async aim() { return { ok: true, role: 'textbox', logLabel: '番号' } },
+      async act(a) {
+        if (a.do === 'type') typed.push(`${host} ${a.text}`)
+        if (a.do === 'click') {
+          await hooks?.holdWrite({
+            method: 'POST', url: `https://${host}/items`, contentType: 'application/json', body: { kind: 'text', text: '{"title":"x"}' },
+            async send(steps: BrowserWriteSteps) {
+              if (!(await steps.ready())) return { sent: false, stage: 'ready' }
+              if (!steps.beforeSend()) return { sent: false, stage: 'before-send' }
+              sent.push(host)
+              const answer = host === pair.from ? first : { status: 201 }
+              return { sent: true, answer: answer && { status: answer.status, body: pair.body, headers: [['content-type', 'text/html']], bytes: new TextEncoder().encode(pair.body) } }
+            },
+          })
+        }
+        return { outcome: 'ok' }
+      },
+      pageClean: () => true, closed: () => false, address: () => null,
+    }
+  }
+  const surfaces = new Map([pair.from, pair.to].map(h => [h, surfaceOf(h)]))
+  const ok = (value: unknown) => ({ kind: 'ok', value }) as BrowserLinesAnswer
+  let runs = 0
+  const id = (kind: string) => `${kind}_${(++runs).toString(16).padStart(32, '0')}`
+  const api = {
+    async runStart() { return ok({ runId: id('bo'), leaseMs: 120_000 }) },
+    async runContinue() { return ok({}) },
+    // The operator has already said it was done here: only the turn's own stop is left to say no.
+    async runFinish() { if (over.stopWhenDone) turn.abort(); return ok({}) },
+    async frameStart(_c: string, body: { trial?: 1 }) {
+      const host = asked[asked.length - 1]
+      return ok({
+        runId: id('bf'), state: 'open', endReason: null, host, source: 'skill', skill: 'items', planHash: `sha256:${'c'.repeat(64)}`, needsApproval: host === pair.to, approval: null,
+        createdAt: '', expiresAt: '', endedAt: null, writes: [], approvalToken: host === pair.to ? 'f'.repeat(64) : null, afterRead: [], neverRead: [], ...(body.trial ? { trial: true } : {}),
+        frames: [{ frame: 1, method: 'POST', path: '/items', fields: {}, max: 1, used: 0, left: 1, ...(host === pair.from ? { receipt: pair.receipt } : {}) }],
+      })
+    },
+    async frameApprove() { return ok({}) },
+    async framePermit(_c: string, _r: string, body: { frame: number }) { return ok({ write: 1, frame: body.frame, permittedAt: new Date().toISOString(), validMs: 5000 }) },
+    async frameGet() { return { kind: 'no-answer' } as BrowserLinesAnswer },
+    async frameReport() { return ok({}) },
+    async frameEnd() { return ok({}) },
+    async frameTrialCheck() { return ok({ outcome: 'would_permit', code: null, card: null }) },
+  }
+  const answers = [...(over.steps ?? [SAVE, DONE]), '{"do":"plan","summary":"番号を入れて登録します","affects":"","values":[],"unread":[]}', TYPE, SAVE, DONE]
+  const operator: PreviewOperator = {
+    model: 'm',
+    async resolve() { return { ok: true, cli: { path: '/bin/claude', pathDirs: [] } } },
+    async step() { return { ok: true, text: answers.shift() ?? '{"do":"stop","why":"blocked","unread":[]}' } },
+  }
+  const carried = createCarriedValues({ first: 1 })
+  const wiring = wireBrowserWork({
+    aiSwitch: () => true, userId: () => 'u-1', context: createBrowserContext({ userId: () => 'u-1', aiSwitch: () => true }), stopped: () => false, registered: () => true,
+    window: (_c, host) => surfaces.get(host) ?? null, reader: () => ({ async read() { return { status: 404, body: '' } }, closed: () => false }),
+    api: api as never, operator: () => operator, cliPath: () => '/bin/claude', parentEnv: () => ({}), writeStartMs: 5, pressGapMs: 5, carryReceipts: receiptsCarried(carried),
+  })
+  const cards: string[] = []
+  const asked: string[] = []
+  const work = workWithCarried(wiring.work, carried, () => 'u-1')
+  const tool = createBrowserWorkTool((input) => {
+    asked.push(input.site)
+    return work({ ...input, companyId: 'co-1', conversationId: 'c-1', companyRoot: null, signal: turn.signal, onCard: c => cards.push(c) })
+  }, [pair.from, pair.to])
+  return { tool, wiring, cards, sent, typed, asked, stop: () => turn.abort() }
+}
+
+test('one reply: the number the first site answered is typed into the second, after the member\'s own ［任せる］ there', async () => {
+  for (const pair of PAIRS) {
+    const w = world(pair)
+    const first = await w.tool.execute({ site: pair.from, task: '登録する', skill: 'items' })
+    assert.ok(first.includes(`<<読んだ値1>>「${pair.receipt.label}」`) && first.endsWith(W.nextSite), first)
+    const second = w.tool.execute({ site: pair.to, task: '番号を入れて登録する', skill: 'items', values: [{ label: '番号', value: '<<読んだ値1>>' }] })
+    for (let i = 0; i < 200 && w.cards.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.deepEqual(w.sent, [pair.from], 'nothing is written on the second site before the press')
+    await w.wiring.approve('co-1', w.cards[1], `sha256:${'c'.repeat(64)}`)
+    assert.ok((await second).startsWith(W.doneUnconfirmed), await second)
+    assert.deepEqual(w.typed, [`${pair.to} ${pair.value}`])
+    assert.deepEqual(w.sent, [pair.from, pair.to])
+  }
+})
+
+test('nothing starts on the second site after a first task that was refused by the site, unanswered, never sent, stopped, or only a test', async () => {
+  for (const pair of PAIRS) {
+    const cases: Array<{ name: string; w: ReturnType<typeof world>; more?: { trial: true }; sent: number }> = [
+      { name: 'refused by the site', w: world(pair, { status: 422 }), sent: 1 },
+      { name: 'no answer', w: world(pair, null), sent: 1 },
+      { name: 'nothing sent', w: world(pair, undefined, { steps: [DONE] }), sent: 0 },
+      { name: 'the turn stopped once it was done', w: world(pair, undefined, { stopWhenDone: true }), sent: 1 },
+      { name: 'a test', w: world(pair), more: { trial: true }, sent: 0 },
+    ]
+    for (const { name, w, more, sent } of cases) {
+      await w.tool.execute({ site: pair.from, task: '登録する', skill: 'items', ...more })
+      // A second task that did start would wait for its card: stopped, so the test fails instead of hanging.
+      const giveUp = setTimeout(w.stop, 2000)
+      assert.equal(await w.tool.execute({ site: pair.to, task: '登録する', skill: 'items' }), W.notSettled, name)
+      clearTimeout(giveUp)
+      assert.deepEqual([w.asked, w.sent.length], [[pair.from], sent], name)
+    }
+  }
+})

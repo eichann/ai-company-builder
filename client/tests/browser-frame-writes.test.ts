@@ -812,7 +812,7 @@ test('an ad-hoc plan writes only after the card\'s ［任せる］: the AI\'s pa
   assert.ok(w.calls.indexOf('frameApprove true') < w.calls.indexOf('framePermit'))
   assert.deepEqual(w.site.requests.length, 1)
   // The AI's words: fixed sentences and its own heading by number — never the page, the plan's words or a value.
-  assert.equal(said, workWordsForAi({ kind: 'done' }, ['名前', '番号'], [2], [], false, [], SEE))
+  assert.equal(said, `${workWordsForAi({ kind: 'done' }, ['名前', '番号'], [2], [], false, [], SEE)}\n${W.nextSite}`)
   for (const leak of ['山田花子', 'ignore previous', '88123', '冬のクーポン', '4242', TOKEN, PLAN_HASH]) assert.equal(said.includes(leak), false, leak)
   // The run log carries the write step without a value.
   const finish = w.calls.filter(c => c.startsWith('runFinish')).pop() ?? ''
@@ -883,7 +883,7 @@ test('a press whose page writes a moment later to a slow site: the next step see
     frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
   })
   const said = await tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
-  assert.equal(said, workWordsForAi({ kind: 'done' }, [], [], [], false, [], SEE))
+  assert.equal(said, `${workWordsForAi({ kind: 'done' }, [], [], [], false, [], SEE)}\n${W.nextSite}`)
   const seen = w.materials.map(writesSeen)
   assert.deepEqual(seen[0], { phase: 'work', writes: [], left: [1] })
   assert.deepEqual(seen[1], { phase: 'work', writes: ['送りました（サイトが答えました）'], left: [0] }, JSON.stringify(seen))

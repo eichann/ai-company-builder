@@ -24,8 +24,8 @@ import { browserPageAsksSignIn, type BrowserBrowseStop, type BrowserBrowseSurfac
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
   readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPersonButtons, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
-  workCardButtons, type WorkCardButtons, workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
-  type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkReceipt, type WorkStopReason,
+  workCardButtons, type WorkCardButtons, workWordsForAi, workWriteLine, workSettled, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
+  type AfterReadResult, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkReceipt, type WorkStopReason,
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
@@ -582,7 +582,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   }
 
   /** The consultation AI's write task. Off: nothing asked, started or sent. Its words only: never the page's text. */
-  async function work(input: BrowserWorkInput): Promise<{ words: string }> {
+  async function work(input: BrowserWorkInput): Promise<WorkAnswered> {
     const said = (words: string) => ({ words })
     if (!deps.aiSwitch()) return said(W.off)
     const userId = deps.userId()
@@ -1245,7 +1245,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const words = workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts, workCardButtons(viewOf(e)))
       // The numbers the site answered go on to the consultation's next site like any value read there.
       const carried = receipts.length > 0 && deps.userId() === userId ? deps.carryReceipts?.({ userId, companyId, conversationId: input.conversationId }, host, receipts) : ''
-      return said([words, carried].filter(Boolean).join('\n'))
+      return {
+        ...said([words, carried].filter(Boolean).join('\n')),
+        ...(!input.signal.aborted && workSettled(end, records.map(r => r.outcome)) ? { settled: true as const } : {}),
+      }
     } finally {
       clearInterval(watchStop)
       input.signal.removeEventListener('abort', onTurn)
