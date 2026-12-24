@@ -193,7 +193,7 @@ import { wireGoogle } from './composition/google'
 import { wireMeetings } from './composition/meetings'
 import { wireOutboundMail } from './composition/outbound-mail'
 import { parsePluginRunStep } from './services/plugins'
-import { sendsOneMail } from '../../shared/core/plugin-declaration'
+import { sendsOneMail } from '../shared/core/plugin-declaration'
 import { wireJobOccurrences, wireJobRetry, wireJobs } from './composition/jobs'
 
 /** The relay's day for daily caps (YYYY-MM-DD at BROKER_DAY_UTC_OFFSET_MINUTES, default Japan). */
