@@ -198,7 +198,7 @@ test('a value is what the line says at that place: a part of a word or number, t
   assert.deepEqual(read(STATE, '柏木 承認済み / 森下 承認待ち', '承認済み / 森下 承認待ち'), UNSURE)
   assert.deepEqual(read(STATE, '柏木 承認済み / 森下 承認待ち', '承認待ち'), { kind: 'choice', value: 'waiting' })
   assert.deepEqual(read(AMOUNT, '合計 １，２００円', '200'), { kind: 'number', value: 1200 })
-  for (const [line, words] of [['約 120万円', '120'], ['R-1042', '1042'], ['2026/12/24', '12'], ['▲1,200', '1,200'], ['12月24日', '24'], ['3 件中 1 件', '3 件中 1 件']]) {
+  for (const [line, words] of [['約 120万円', '120'], ['1万2000円', '1万2000円'], ['1億 2,000万円', '1億 2,000万円'], ['R-1042', '1042'], ['2026/12/24', '12'], ['▲1,200', '1,200'], ['12月24日', '24'], ['3 件中 1 件', '3 件中 1 件']]) {
     assert.deepEqual(read(AMOUNT, line, words), UNSURE, line)
   }
   assert.deepEqual(read(DAY, '2026年12月4日（金）', '12月4日'), { kind: 'date', value: '2026-12-04' })

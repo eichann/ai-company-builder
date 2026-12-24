@@ -1234,8 +1234,9 @@ export function createBrowserWindowShell(options: {
           const own = sameDomainPath(shown, host) !== null ? shown : `https://${host}/`
           browsing = await navigate(() => contents.loadURL(at === undefined ? own : `https://${host}${at}`), new AbortController().signal)
           browsing &&= browseReady()
-          // Only from a page that came: a sign-in screen the site moved to stays for the person.
-          if (browsing && at !== undefined) returnTo = own
+          // The person's page comes back: at `leave`, or now when the asked one did not load. A sign-in screen the site moved to stays for them.
+          if (at !== undefined && browsing) returnTo = own
+          else if (at !== undefined && !closed() && !signingIn()) await navigate(() => contents.loadURL(own), new AbortController().signal)
           return browsing
         },
         async leave() {

@@ -366,15 +366,15 @@ async function lookScenarios(win: BrowserShellWindow, sites: Sites) {
       step: async () => ({ ok: true, text: '{"answers":[{"item":1,"line":2,"words":"承認済み"},{"item":2,"line":3,"words":"2026/12/24"}]}' }),
     }),
   })
-  const ask = async (name: string) => {
+  const ask = async (path: string) => {
     const question: LookQuestion = {
-      path: `/approval/${name}`, target: 'R-1042',
+      path, target: 'R-1042',
       items: [{ label: '状態', kind: 'choice', choices: [{ value: 'approved', words: ['承認済み'] }, { value: 'waiting', words: ['承認待ち'] }] }, { label: '承認日', kind: 'date' }],
     }
     const outcome = await look({ companyId: 'company-1', host: 'op.test', question, signal: new AbortController().signal })
     return { outcome, urlAfter: page.isDestroyed() ? '' : page.getURL() }
   }
-  const out = { read: await ask('1042'), missing: await ask('9'), byWrite: await ask('by-write'), lapsed: await ask('lapsed') }
+  const out = { read: await ask('/approval/1042'), missing: await ask('/approval/9'), byWrite: await ask('/approval/by-write'), lapsed: await ask('/approval/lapsed'), hung: await ask('/browse-hang') }
   return { ...out, writes: sites.hits.slice(from).filter(h => h.method !== 'GET' && h.method !== 'HEAD').length }
 }
 

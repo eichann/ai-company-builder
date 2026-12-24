@@ -93,8 +93,8 @@ export function lookTargetOn(lines: readonly string[], target: string): boolean 
 type Reading = Span & { value: LookValue }
 
 const DATE_RE = /(?<!\p{N})\d{4} ?(?:[-/.]|年) ?\d{1,2} ?(?:[-/.]|月) ?\d{1,2}(?!\p{N})/gu
-/** A number standing alone: not a part of a date, a time, a code (R-1042), a cut number or a negative in brackets' style (▲). */
-const NUMBER_RE = /(?<![\p{N}A-Za-z.,/:_▲△−年月-])-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\p{N}A-Za-z/:_-]|[.,]\p{N}| ?[兆億万千百年月])/gu
+/** A number standing alone: not a part of a date, a time, a code (R-1042), a part of 1万2000 or a negative in brackets' style (▲). */
+const NUMBER_RE = /(?<![\p{N}A-Za-z.,/:_▲△−年月-]|[兆億万千百] ?)-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\p{N}A-Za-z/:_-]|[.,]\p{N}| ?[兆億万千百年月])/gu
 
 /** Everything on the line that could answer the item. */
 function readings(item: LookItem, line: string): Reading[] {

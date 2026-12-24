@@ -58,7 +58,7 @@ interface Result {
   signIns: Record<string, unknown>
   recording: Record<string, unknown>
   browse: Record<string, unknown>
-  look: Record<'read' | 'missing' | 'byWrite' | 'lapsed', { outcome: Record<string, unknown>; urlAfter: string }> & { writes: number }
+  look: Record<'read' | 'missing' | 'byWrite' | 'lapsed' | 'hung', { outcome: Record<string, unknown>; urlAfter: string }> & { writes: number }
   work: Record<string, unknown>
   workPress: Record<string, unknown>
   attach: Record<string, unknown>
@@ -816,6 +816,7 @@ test('a look at one page: the asked address by reads only, the person\'s page ba
   // A page that asks its site by a write: the write never left, and the answer says this way cannot see it.
   assert.deepEqual(r.byWrite.outcome, { kind: 'not-read', why: 'cannot-see' })
   assert.deepEqual(r.lapsed.outcome, { kind: 'not-read', why: 'need-login' })
+  assert.deepEqual(r.hung.outcome, { kind: 'not-read', why: 'cannot-see' })
   assert.equal(r.writes, 0)
-  for (const one of [r.read, r.missing, r.byWrite, r.lapsed]) assert.equal(one.urlAfter, 'https://op.test/browse-next')
+  for (const one of [r.read, r.missing, r.byWrite, r.lapsed, r.hung]) assert.equal(one.urlAfter, 'https://op.test/browse-next')
 })
