@@ -15,6 +15,8 @@ import type { BrowserWorkHooks } from '../../shared/browser-frame-writes'
 
 const dir = process.env.BROWSER_TEST_DIR!
 const port = Number(process.env.BROWSER_TEST_PORT)
+// Never the app in front on the Mac it runs on.
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
 app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}, MAP evil.test 127.0.0.1:${port}, MAP idp.test 127.0.0.1:${port}`)
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.setPath('userData', path.join(dir, 'userData'))
@@ -114,11 +116,11 @@ function startSite() {
 }
 
 const site: BrowserSiteSetting & { signIns: BrowserSignInProvider[] } = { host: 'op.test', level: 'write', assetHosts: [], signIns: [{ host: 'idp.test', pathPrefixes: ['/login/'] }] }
-const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} } })
+const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} }, notify: (_title, words) => { notices.push(words) } })
 let opened = 0
 async function open(at: string, move = '') {
   const id = `w${opened++}`
-  const win = shell.open({ partition: browserPartition(id, 'company-1', 'op.test'), site, onClosed: () => {} })
+  const win = shell.open({ partition: browserPartition(id, 'company-1', 'op.test'), site, openedBy: 'ai', onClosed: () => {} })
   const page = win.webContents
   await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
   await page.loadURL(`https://op.test${at}`)
