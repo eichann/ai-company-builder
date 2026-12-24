@@ -1381,6 +1381,12 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         const turn = r.kind === 'ai_started' ? turns.get(r.id) : undefined
         const aiWaiting = turn !== undefined && turn.waitingOn.length > 0
         if (aiWaiting) text = aiTurnWaitingText(rec.title, turn, id => (id === member.userId ? 'あなた' : personText(id, names)))
+        // The notice is written when the record becomes the AI's turn; its app starts the work later (one at a time, a few in
+        // ten minutes). Until a run began or an AI wrote something, and while it is still the turn, only 「これから」 is true.
+        const aiToStart = r.kind === 'ai_started' && !aiWaiting
+          && !ledgerOf(rec.id).some(e => e.version > r.recordVersion && (e.actorKind === 'ai' || e.fromState !== e.toState))
+          && !handle.aiRuns.runsOf({ kind: 'record', id: rec.id }).some(run => run.createdAt >= r.createdAt)
+        if (aiToStart) text = text.replace(/を始めました$/, 'をこれから始めます')
         let aiChange: NotificationItem['aiChange']
         if (r.kind === 'ai_changed') {
           const op = handle.plugins.operation(r.dedupeKey?.slice('ai_changed:'.length) ?? '')
@@ -1401,7 +1407,7 @@ export function createNotificationService(deps: NotificationServiceDeps) {
         return {
           id: r.id, kind: r.kind as NotificationKind, recordId: rec.id, recordType: rec.type, recordTitle: rec.title,
           version: r.recordVersion, text, createdAt: r.createdAt, read, ...(r.forUserId ? { forUserId: r.forUserId } : {}), ...(desktop ? { desktop } : {}),
-          ...(aiChange ? { aiChange } : {}), ...(aiWaiting ? { aiWaiting: true as const } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final), aiTurnEnded: r.kind === 'ai_started' ? turnOverAndDone(r.id) : null }),
+          ...(aiChange ? { aiChange } : {}), ...(aiWaiting ? { aiWaiting: true as const } : {}), ...(aiToStart ? { aiToStart: true as const } : {}), ...settledMark(r, { meetingState: meetingStates.get(rec.id) ?? null, recordFinal: finalNow(rec.id, def?.final), aiTurnEnded: r.kind === 'ai_started' ? turnOverAndDone(r.id) : null }),
         }
       })
       return ok({ available: true, unread: visible.filter(r => r.readAt === null && !turnNothing(r.id)).length, items })

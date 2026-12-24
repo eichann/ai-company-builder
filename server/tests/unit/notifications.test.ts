@@ -787,7 +787,19 @@ actions:
     dealType()
     const d = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: 'みなと商事', fields: { assignee: 'u-alice' } })).record
     ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 1 }))
-    expect(ofKind('u-alice', 'ai_started')).toMatchObject([{ recordId: d.id, text: 'AI が「みなと商事」の「商談のあとを反映する」を始めました' }])
+    // Not started yet (other work may be ahead, the app may be closed): said so, until a run of the record begins.
+    expect(ofKind('u-alice', 'ai_started')).toMatchObject([{ recordId: d.id, text: 'AI が「みなと商事」の「商談のあとを反映する」をこれから始めます', aiToStart: true }])
+    // What came in from outside meanwhile starts nothing.
+    conn.prepare("INSERT INTO record_ledger (company_id, record_id, version, action, from_state, to_state, actor_id, actor_kind, at, changes, attachments, is_decision, delivery_seq) SELECT company_id, record_id, 90, 'import', to_state, to_state, 'sales', 'external', at, '[]', '[]', 0, NULL FROM record_ledger WHERE record_id = ? AND version = 2").run(d.id)
+    expect(ofKind('u-alice', 'ai_started')[0].aiToStart).toBe(true)
+    conn.prepare('DELETE FROM record_ledger WHERE record_id = ? AND version = 90').run(d.id)
+    const run = (id: string, at: string) => conn.prepare("INSERT INTO ai_runs (company_id, id, record_id, step, user_id, state, generation, created_at, updated_at, closed_at) VALUES ('a', ?, ?, 's__reflect', 'u-alice', 'done', 1, ?, ?, ?)").run(id, d.id, at, at, at)
+    run('run-before', '2000-01-01T00:00:00.000Z')
+    expect(ofKind('u-alice', 'ai_started')[0].aiToStart).toBe(true)
+    run('run-now', '2099-01-01T00:00:00.000Z')
+    const [started] = ofKind('u-alice', 'ai_started')
+    expect(started.text).toBe('AI が「みなと商事」の「商談のあとを反映する」を始めました')
+    expect(started.aiToStart).toBeUndefined()
     // Leaving the AI's turn is no start; nobody else (not the assignee) hears of it.
     ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 2 }))
     expect(ofKind('u-alice', 'ai_started')).toHaveLength(1)
@@ -836,7 +848,7 @@ actions:
     source.forCompany('a').records.insertTypeVersion({ name: 'deal', version: 1, definition: canonicalTypeJson(parsed.definition), source: 'plugin', commitSha: null, createdAt: TS })
     const d = ok(engine.create(m('u-alice'), HUMAN, { type: 'deal', title: 'みなと商事', fields: { assignee: 'u-alice' } })).record
     ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 1 }))
-    expect(ofKind('u-alice', 'ai_started')).toMatchObject([{ read: false, text: 'AI が「みなと商事」の「商談のあとを反映する」を始めました' }])
+    expect(ofKind('u-alice', 'ai_started')).toMatchObject([{ read: false, text: 'AI が「みなと商事」の「商談のあとを反映する」をこれから始めます' }])
     const unreadBefore = list('u-alice').unread
     ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'finish', { expectedVersion: 2 }))
     const [over] = ofKind('u-alice', 'ai_started')
@@ -918,7 +930,7 @@ actions:
     ok(await engine.act(m('u-alice'), AI_ACTOR, d.id, 'meeting_held', { expectedVersion: 6 }))
     ask('u-carol', '経理')
     const hidden = ofKind('u-alice', 'ai_started').find(n => n.version === 7)!
-    expect(hidden.text).toBe('AI が「みなと商事」の「商談のあとを反映する」を始めました')
+    expect(hidden.text).toBe('AI が「みなと商事」の「商談のあとを反映する」をこれから始めます')
     expect(hidden.aiWaiting).toBeUndefined()
   })
 })

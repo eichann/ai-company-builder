@@ -78,11 +78,14 @@ const TURNS_SHOWN = 500
 /**
  * Whether the member's own press brought the record to its state (`PluginStepTurn.pressed`): the ledger row of that
  * move is this member's own action — ACB's own screens, or a plugin screen whose writes the door lets through only on
- * a press (`PRESS_NEEDS_UI_APP` and up: an older screen may write without one, so it never counts). The AI, another
- * member, an outside system, a sync or the server's own rules never count.
+ * a press (`PRESS_NEEDS_UI_APP` and up: an older screen may write without one, so it never counts) — or their AI's move
+ * they asked for (`askedBy`: a meeting they linked to the record). The AI by itself, another member, an outside system, a
+ * sync or the server's own rules never count.
  */
 export function pressedBy(member: Member, arrival: RecordArrivalRow | undefined, uiAppOf: (pluginId: string, version: string) => number | null | undefined): boolean {
-  if (!arrival || arrival.actorKind !== 'human' || arrival.actorId !== member.userId) return false
+  if (!arrival || arrival.actorId !== member.userId) return false
+  if (arrival.actorKind === 'ai') return arrival.askedBy === member.userId
+  if (arrival.actorKind !== 'human') return false
   return arrival.via === null || (uiAppOf(arrival.via.plugin, arrival.via.version) ?? 1) >= PRESS_NEEDS_UI_APP
 }
 /** A やること put away: what it carried is not shown as made. */
@@ -453,8 +456,10 @@ export function createPluginStepService(deps: PluginStepDeps) {
       const gated = !!row && place !== '' && handle.scopes.listWithRules().some(s => isGate(s) && isSameOrAncestorPath(s.path, place))
       const restricted = !row || row.personalOwner !== null || row.members !== null || row.audience !== null || gated
       const note = restricted ? '会議を読んだあと' : `会議「${row.title.slice(0, 80)}」（${done.recordId}）を読んだあと`.slice(0, 200)
-      // A person's choice moves it as their AI too: the step it leads to is the AI's turn.
-      const ai: ActorInput = actor.kind === 'ai' ? actor : { kind: 'ai', conversationId: null, runId: null }
+      // A person's choice moves it as their AI too: the step it leads to is the AI's turn, asked for by their press.
+      // (Not through a plugin's screen, which may write without a press, nor from an outside system.)
+      const pressed = actor.kind === 'human' && !actor.via
+      const ai: ActorInput = actor.kind === 'ai' ? actor : { kind: 'ai', conversationId: null, runId: null, ...(pressed ? { afterPress: true as const } : {}) }
       await deps.act(member, ai, bundleId, moves[0][0], { expectedVersion: bundle.version, note })
     },
 

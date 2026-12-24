@@ -218,6 +218,12 @@ export interface ActorInput {
    */
   askedTurn?: { tokenId: string } | null
   /**
+   * For the AI, set by the server only (never from a token or a body): it moves the record right after this member's
+   * own press (they said which 案件 a meeting is about), so the entry keeps who asked (`LedgerEntry.askedBy`). It
+   * authorizes nothing.
+   */
+  afterPress?: true
+  /**
    * For the AI: whether the credential it acts by (its record token) still holds now — synchronous, from the route
    * (routes/record-ai-auth.ts `aiActor`). A service that awaited something asks it before anything leaves for the
    * outside and before a write (`actorGone`); absent (a person, a server service) = nothing to ask.
