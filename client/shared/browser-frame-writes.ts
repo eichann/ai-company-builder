@@ -126,6 +126,11 @@ export interface BrowserWorkHooks {
    */
   detached?(originalMayHaveGone: boolean): void
   /**
+   * Only the approved work has it (its test too), never the preview: a `confirm` the operator's own press opened is answered
+   * OK, and told here with its text (page text: for the member's card, never a log or the consultation AI). Absent: cancelled.
+   */
+  confirmed?(text: string): void
+  /**
    * A run under test (事前テスト): the window is given no way to send a held write at all (its `send` never sends), so
    * nothing this run holds can reach the site whatever decides it.
    */
@@ -1201,6 +1206,9 @@ export const BROWSER_WORK_CARD_WORDS = {
   afterRead: (addresses: readonly string[]) => `書いたあと確かめに読むところ：${addresses.join('、')}`,
   resultTitle: 'AI がサイトで書いたこと',
   writes: '書いたこと',
+  /** The page's own confirm windows the app answered OK during the work, as the site wrote them. */
+  confirmed: 'サイトの確かめの窓で、AI が「OK」を押したもの（窓の文です）',
+  confirmedNoText: '（文のない窓）',
   writeOutcome: {
     done: `サイトが成功を返しました（${BROWSER_CARD_CHECKED_BY_WORDS.machine}）`,
     'not-sent': '送っていません',
@@ -1393,7 +1401,13 @@ export interface WorkCardInput {
   comparedName: string | null
   /** The receipts read from the site's answers (`workReceipts`). */
   receipts?: readonly WorkReceipt[]
+  /** The site's confirm windows answered OK, by their text (`BrowserWorkHooks.confirmed`). */
+  confirmed?: readonly string[]
 }
+
+/** The card's rows for the site's confirm windows answered OK (none: no section). */
+const confirmedSections = (texts: readonly string[] | undefined): BrowserCardSection[] =>
+  texts?.length ? [{ heading: CW.confirmed, rows: texts.map((t, i) => ({ label: `${i + 1}.`, value: read(t || CW.confirmedNoText) })) }] : []
 
 const receiptsLine = (receipts: readonly WorkReceipt[] | undefined): string =>
   receipts?.length ? `（${receipts.map(r => `${r.label} ${r.value}`).join('、')}）` : ''
@@ -1417,6 +1431,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
       })),
     })
   }
+  sections.push(...confirmedSections(input.confirmed))
   const machineDiffers: string[] = []
   const promisedDiffers: string[] = []
   for (const r of input.afterReads) {
@@ -1613,10 +1628,11 @@ export function workTrialHeadline(t: WorkTrialSeen): string {
  * The result card of a run under test: its headline, the write it stopped at (the frame's line, never the page's address)
  * marked as not sent, and for a write the person would press in ACB the card's headings (labels the Skill declares).
  */
-export function workTrialCard(t: WorkTrialSeen, line: string | null): BrowserCard {
+export function workTrialCard(t: WorkTrialSeen, line: string | null, confirmed?: readonly string[]): BrowserCard {
   const TW = BROWSER_TRIAL_WORDS
   const sections: BrowserCardSection[] = []
   if (line !== null) sections.push({ heading: CW.writes, rows: [{ label: `1. ${line}`, value: read(TW.notSent) }] })
+  sections.push(...confirmedSections(confirmed))
   if (t.card && t.card.length > 0) sections.push({ heading: TW.cardHeadings, rows: t.card.map(h => ({ label: h, value: read('（本番では、ここに送る値が出ます）') })) })
   return {
     title: TW.title,

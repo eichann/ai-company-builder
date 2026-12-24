@@ -63,6 +63,7 @@ interface Result {
   attach: Record<string, unknown>
   workFlows: Record<string, Record<string, unknown>>
   verify: Record<string, unknown>
+  confirms: Record<'read' | 'preview' | 'work' | 'trial', Record<string, unknown>>
   kept: Record<string, unknown>
   whenLoadedCut: boolean
   whenLoaded: boolean
@@ -745,6 +746,47 @@ test('what a press did (the real-window probe of 2026-11-27): a ref whose row wa
   // The read page's own confirm (「消す」) is told too, and typing into its search field holds what was typed.
   assert.deepEqual((result.browse.confirmResult as { dialogs?: unknown }).dialogs, [{ kind: 'confirm', text: '消しますか？' }])
   assert.deepEqual((result.browse.typedResult as { typed?: unknown }).typed, { result: 'value-same' })
+})
+
+test('「送信しますか？」 in the approved work: the operator\'s press gets one OK, told with its text, and the write behind it is still sent only within the frames; reading and the preview cancel it; a prompt, a second window and one the page opens by itself are cancelled', { skip }, () => {
+  const { read, preview, work } = result.confirms
+  const at = (r: Record<string, unknown>, name: string) => r[name] as { heard: string[]; dialogs?: unknown; url: string }
+  for (const r of [read, preview, work]) { assert.equal(r.error, undefined); assert.equal(r.entered, true) }
+  for (const r of [read, preview]) {
+    assert.deepEqual(at(r, '申請する').heard, ['send:cancel'])
+    assert.deepEqual(at(r, '申請する').dialogs, [{ kind: 'confirm', text: '送信しますか？' }])
+    assert.deepEqual([r.told, r.saved, r.reached], [[], [], []])
+  }
+  // The save within the frame goes out once, and the page's reads pass again after it.
+  assert.deepEqual(at(work, '申請する').heard, ['send:ok', 'confirmed:201', 'list:200'])
+  assert.deepEqual(at(work, '申請する').dialogs, [{ kind: 'confirm', text: '送信しますか？', answered: 'ok' }])
+  // The OK is no permission: a write outside the frames is refused as ever.
+  assert.deepEqual(at(work, '枠の外へ送る').heard, ['outside:ok', 'outside:failed'])
+  assert.deepEqual(work.saved, ['confirmed'])
+  assert.deepEqual(work.reached, ['POST /work/save'])
+  assert.deepEqual(at(work, '二度たずねる').heard, ['first:ok', 'second:cancel'])
+  assert.deepEqual(at(work, '書いてもらう').heard, ['prompt:null'])
+  for (const r of [read, preview, work]) assert.deepEqual(r.byItself, ['alone:cancel'])
+  assert.deepEqual(work.told, ['送信しますか？', '枠の外へ送りますか？', '消しますか？', 'リンクで消しますか？', '裏で消しますか？', '一つ目'])
+})
+
+test('an OK never lets the page change the site by a plain address (a move, a link, a request of its script): stopped, told, and the page stays where it was', { skip }, () => {
+  const { work } = result.confirms
+  for (const [name, id, text] of [['移って消す', 'move', '消しますか？'], ['リンクで消す', 'link', 'リンクで消しますか？'], ['裏で消す', 'fetch', '裏で消しますか？']]) {
+    const r = work[name] as { heard: string[]; dialogs?: unknown; url: string }
+    assert.equal(r.heard[0], `${id}:ok`)
+    assert.deepEqual(r.dialogs, [{ kind: 'confirm', text, answered: 'ok-read-stopped' }])
+    assert.equal(r.url, 'https://op.test/confirm')
+  }
+  assert.equal((work.reached as string[]).some(h => h.includes('/confirm-gone')), false)
+})
+
+test('a 事前テスト may get past 「送信しますか？」 and still sends nothing', { skip }, () => {
+  const { trial } = result.confirms
+  assert.equal(trial.error, undefined)
+  assert.deepEqual((trial['申請する'] as { heard: string[] }).heard, ['send:ok', 'confirmed:failed'])
+  assert.deepEqual(trial.told, ['送信しますか？', '消しますか？'])
+  assert.deepEqual([trial.saved, trial.reached], [[], []])
 })
 
 test('a sign-in page (「ログインの時に移る先」): the person moves there and back; the AI never starts there nor reaches it; a recording is discarded before it', { skip }, () => {

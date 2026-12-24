@@ -68,12 +68,18 @@ export interface BrowserAiGate {
   stopped: () => boolean
   /**
    * The operator's window tools (agent-browser.md "The operator's window tools"): every JavaScript dialog the page opens
-   * (alert / confirm / prompt / beforeunload) is dismissed — never accepted — so a page cannot hold the window and a
-   * confirm never says yes.
+   * (alert / confirm / prompt / beforeunload) is answered at once, so a page cannot hold the window: dismissed, unless
+   * `onDialog` says OK to a confirm.
    */
   dismissDialogs?: boolean
-  /** Told of each dialog dismissed (its kind and text as the page wrote them), so the operator hears of it ("What a press did"). */
-  onDialog?: (kind: unknown, message: unknown) => void
+  /**
+   * Told of each dialog before it is answered (its kind and text as the page wrote them), so the operator hears of it ("What
+   * a press did"). True: OK — taken for a `confirm` only; anything else dismisses it. An OK permits no write: the page's
+   * writes are held as ever.
+   */
+  onDialog?: (kind: unknown, message: unknown) => boolean
+  /** A read of the operated host after an OK, asked last: false refuses it (`BrowserBrowseSurface.enter` says when). */
+  readAfterOk?: BrowserReadDecider
   /** Told of each write the page makes (held or refused), so a press whose click was not told says whether the page wrote. */
   onPageWrite?: () => void
   /**
@@ -84,6 +90,8 @@ export interface BrowserAiGate {
   hold?: { hooks: BrowserWorkHooks; send(request: SessionRequest, steps: BrowserWriteSteps): Promise<BrowserWriteOutcome> }
 }
 
+/** What a page loads to draw itself (DevTools' resource types): the only reads of the site that pass between an OK and its write. */
+const PAGE_PART_TYPES = new Set(['Stylesheet', 'Script', 'Image', 'Font', 'Media'])
 /** Request headers a held write's copy never carries (the session sets them, or they belong to the connection). */
 const HELD_DROPPED_HEADERS = new Set(['host', 'content-length', 'content-type', 'cookie', 'cookie2', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'expect', 'accept-encoding'])
 const heldHeaders = (headers: Record<string, string>): Array<[string, string]> =>
@@ -563,14 +571,14 @@ export function createBrowserWindowShell(options: {
       }
     }
     const onMessage = async (_event: unknown, method: string, params: Record<string, unknown>) => {
-      // The operator's window tools: a page's dialog is dismissed at once (never accepted), so nothing waits on it.
+      // The operator's window tools: a page's dialog is answered at once, so nothing waits on it.
       if (method === 'Page.javascriptDialogOpening') {
         if (owner.holder() === 'ai' && gate?.dismissDialogs) {
-          // Never a yes to the page (alert / confirm / prompt dismissed), except a beforeunload: the page is always let go
-          // (a page cannot keep its document — and the timers in it — alive by asking to stay; independent review M).
-          const tell = gate.onDialog
-          try { await contents.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: params.type === 'beforeunload' }) } catch { /* gone */ }
-          try { tell?.(params.type, params.message) } catch { /* the listener's own failure changes nothing */ }
+          // Dismissed (alert / confirm / prompt), except a beforeunload — the page is always let go (a page cannot keep its
+          // document, and the timers in it, alive by asking to stay; independent review M) — and a confirm `onDialog` says OK to.
+          let ok = false
+          try { ok = gate.onDialog?.(params.type, params.message) === true } catch { /* the listener's own failure: dismissed */ }
+          try { await contents.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: params.type === 'beforeunload' || (params.type === 'confirm' && ok) }) } catch { /* gone */ }
           return
         }
       }
@@ -614,11 +622,19 @@ export function createBrowserWindowShell(options: {
         return
       }
       let allow = true
+      let errorReason = 'BlockedByClient'
       if (isReadMethod(request.method)) {
         // A run's read rule: the page's parts, else only a declared read path.
         if (state.site && state.mode === 'ai' && gate?.decideRead) {
           allow = decideAiRead(state.site, { url: request.url, resourceType: String(params.resourceType ?? '') }, gate.decideRead)
           if (!allow) refuse(state, hostForLog(request.url), 'ai-read')
+        }
+        if (allow && state.site && state.mode === 'ai' && gate?.readAfterOk
+          && !decideAiRead(state.site, { url: request.url, resourceType: String(params.resourceType ?? '') }, gate.readAfterOk)) {
+          allow = false
+          // `Aborted`: a page move given up leaves the page where it is (the other reason would show an error page).
+          errorReason = 'Aborted'
+          refuse(state, hostForLog(request.url), 'ai-read-after-ok')
         }
       } else {
         // A file the page holds on disk is left out of postData (Electron 45: the text parts only, no sign of the file), and a
@@ -636,7 +652,7 @@ export function createBrowserWindowShell(options: {
       }
       try {
         if (allow) await contents.debugger.sendCommand('Fetch.continueRequest', { requestId })
-        else await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
+        else await contents.debugger.sendCommand('Fetch.failRequest', { requestId, errorReason })
       } catch { /* the request or the window is gone */ }
     }
     /** The page's writes held now (failed before the gate lets go: Chromium would send a paused request on its own). */
@@ -1126,8 +1142,37 @@ export function createBrowserWindowShell(options: {
           signal.removeEventListener('abort', onStop)
         }
       }
-      /** The page's dialogs since the last action's result (each dismissed), told with the next result ("What a press did"). */
+      /** The page's dialogs since the last action's result, told with the next result ("What a press did"). */
       const dialogsSeen: BrowserActDialog[] = []
+      /** The write run's own record of a confirm answered OK (`BrowserWorkHooks.confirmed`); null: every confirm is cancelled. */
+      let confirmed: ((text: string) => void) | null = null
+      /** A press of the operator's is under way and has not had its one OK yet: only then may a confirm be answered OK. */
+      let pressMayOk = false
+      /**
+       * The confirm answered OK whose write has not been sent yet. Until it is (or the operator does the next thing), the
+       * page's own reads of the site are refused: a site that deletes by a plain address behind 「削除しますか？」 would
+       * otherwise change something no frame, promise or press was asked about. The page's parts still load.
+       */
+      let okUnsent: BrowserActDialog | null = null
+      const answerDialog = (kind: unknown, message: unknown, stopped: () => boolean): boolean => {
+        const d = browserDialog(kind, message)
+        // Past the told dialogs: neither told nor OK (an OK is always told).
+        if (!d || dialogsSeen.length >= BROWSER_ACT_LIMITS.dialogs) return false
+        const ok = d.kind === 'confirm' && confirmed !== null && pressMayOk && !stopped()
+        if (ok) {
+          pressMayOk = false
+          d.answered = 'ok'
+          okUnsent = d
+          confirmed?.(d.text)
+        }
+        dialogsSeen.push(d)
+        return ok
+      }
+      const readAfterOk: BrowserReadDecider = read => {
+        if (!okUnsent || PAGE_PART_TYPES.has(read.resourceType)) return true
+        okUnsent.answered = 'ok-read-stopped'
+        return false
+      }
       /** The page's writes so far in this run (held or refused by the gate). */
       let pageWrites = 0
       /** Whether the operator did anything in this run (then the page is loaded afresh before the member gets it back). */
@@ -1140,11 +1185,14 @@ export function createBrowserWindowShell(options: {
        */
       const settle = (signal: AbortSignal, mayNavigate: boolean) => settlePage(contents, signal, mayNavigate, { pause, settleMs: BROWSER_BROWSE_LIMITS.settleMs })
       /** A write run's held write, sent once through the window's write session (exactly the page's request: step ⑤b). */
-      const sendHeld = (request: SessionRequest, steps: BrowserWriteSteps): Promise<BrowserWriteOutcome> => {
-        if (closed()) return Promise.resolve({ sent: false, stage: 'prepare' })
+      const sendHeld = async (request: SessionRequest, steps: BrowserWriteSteps): Promise<BrowserWriteOutcome> => {
+        if (closed()) return { sent: false, stage: 'prepare' }
         // Only while the gate still holds the page (the window's write gate gone: nothing more of the run is sent).
         const asks = (r: BrowserSessionRequest) => state.contentsId === contentsId && state.mode === 'ai' && state.aiGateReady && r.url === request.url && r.method === request.method
-        return writeThroughSession(lanes, writeKey, writes, request, asks, steps, () => !closed())
+        const outcome = await writeThroughSession(lanes, writeKey, writes, request, asks, steps, () => !closed())
+        // What the OK was for went out: the page goes on with the site's answer (its reads pass again).
+        if (outcome.sent && okUnsent) { okUnsent.answered = 'ok'; okUnsent = null }
+        return outcome
       }
       const browse: BrowserBrowseSurface = {
         async enter(stopped, work) {
@@ -1154,9 +1202,13 @@ export function createBrowserWindowShell(options: {
           // presses, so it is kept as a shown one while the operator has it (restored when it is given back).
           contents.setBackgroundThrottling(false)
           if (!win.isDestroyed() && !win.isVisible()) win.showInactive()
+          confirmed = work?.confirmed ?? null
+          pressMayOk = false
+          okUnsent = null
           await setMode('ai', {
             decide: () => false, stopped, dismissDialogs: true,
-            onDialog: (kind, message) => { const d = browserDialog(kind, message); if (d && dialogsSeen.length < BROWSER_ACT_LIMITS.dialogs) dialogsSeen.push(d) },
+            onDialog: (kind, message) => answerDialog(kind, message, stopped),
+            readAfterOk,
             onPageWrite: () => { pageWrites++ },
             // A write run: the page's writes are held for the run, and a Skill's never-read addresses are refused.
             ...(work ? {
@@ -1178,6 +1230,8 @@ export function createBrowserWindowShell(options: {
           return browsing
         },
         async leave() {
+          confirmed = null
+          okUnsent = null
           // What the operator's presses started on the page (a timer that sends later, an autosave, a retry) must not go out
           // once the member has the window back: while the write gate still holds, the page is loaded afresh (a GET of the
           // address it shows, else the site's start page) — that document and its timers are gone. A load that does not end
@@ -1251,18 +1305,21 @@ export function createBrowserWindowShell(options: {
         // One action and what it did (agent-browser.md "What a press did"): a ref is acted on only while its element is still
         // what the snapshot showed (its role, its name, its row's words) and — for a press — is itself on top where it is
         // pressed; otherwise nothing is done and the answer is `refused` (`moved` / `covered`). A press tells the element its
-        // click reached, typing what the field holds afterwards, and every action the page's dialogs (each dismissed).
+        // click reached, typing what the field holds afterwards, and every action the page's dialogs (each dismissed, but a
+        // write run's press may have its confirm answered OK, once: `answerDialog`).
         async act(action, signal) {
           const result = (r: BrowserActResult): BrowserActResult => {
+            pressMayOk = false
             const dialogs = dialogsSeen.splice(0)
             return dialogs.length > 0 ? { ...r, dialogs } : r
           }
           const failed = () => result({ outcome: 'failed' })
           const refused = (why: BrowserAimRefusal) => result({ outcome: 'refused', why })
           if (!browseReady() || signal.aborted) return failed()
-          if (action.do !== 'wait') actedOnPage = true
+          if (action.do !== 'wait') { actedOnPage = true; okUnsent = null }
           /** A real press of the window's own input (trusted, as a person's), only while the gate holds the window. */
           const pressAt = (x: number, y: number) => {
+            pressMayOk = true
             contents.sendInputEvent({ type: 'mouseMove', x, y })
             contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
             contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })

@@ -573,6 +573,9 @@ interface WorkWorld {
   toolsets: Array<string | null>
   /** The server's answer to a 事前テスト's check (default: would_permit, no card). */
   trialCheck?: () => BrowserLinesAnswer
+  /** The site's own confirm window on each press (its text), and whether the run let the window say OK. */
+  siteAsks?: string
+  confirmHeard?: string[]
   /** Asked as the 事前テスト's check is asked, with the hooks the window was given. */
   onTrialCheck?: (hooks: Parameters<BrowserBrowseSurface['enter']>[1]) => void
   /** The files the request names (the page then shows a file field, ref 5), and main's run files for them. */
@@ -625,6 +628,8 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     async aim() { return { ok: true, role: 'textbox', logLabel: '名前' } },
     async act(action) {
       w.calls.push(`act ${action.do}`)
+      if (action.do === 'click' && w.siteAsks) w.confirmHeard = [...(w.confirmHeard ?? []), hooks?.confirmed ? 'ok' : 'cancel']
+      if (action.do === 'click' && w.siteAsks) hooks?.confirmed?.(w.siteAsks)
       if (action.do === 'type') w.typed.push(action.text)
       // A press on the name field writes nothing and reaches the field.
       if (action.do === 'click' && 'ref' in action && action.ref === 3) return { outcome: 'ok', pressed: { role: 'textbox', name: '名前' } }
@@ -802,6 +807,28 @@ test('an ad-hoc plan writes only after the card\'s ［任せる］: the AI\'s pa
   const finish = w.calls.filter(c => c.startsWith('runFinish')).pop() ?? ''
   assert.match(finish, /"writes":\[\{"after":1,"frame":1,"method":"POST","outcome":"done","page":"\/coupons"\}\]/)
   for (const leak of ['冬のクーポン', 'csrf-9']) assert.equal(finish.includes(leak), false, leak)
+})
+
+test('the site\'s own 「送信しますか？」: only the approved work may have it answered OK, never the preview; its text is on the member\'s card (a test\'s too) and in nothing the AI, the server or the log gets', async () => {
+  const asks = '山田花子さんに送信しますか？'
+  const rows = [{ label: '1.', value: { status: 'read', text: asks } }]
+  const cardOf = (world: ReturnType<typeof workWorld>) => {
+    const view = world.wiring.card(COMPANY, FRAME_RUN)
+    assert.ok(view?.ok)
+    return readBrowserCard(view.view.card)!.sections.find(s => s.heading === CW.confirmed)?.rows
+  }
+  const t = workWorld({ siteAsks: asks, answers: ['{"do":"click","ref":3}', PLAN, CLICK_SAVE, DONE_PLAIN] })
+  const words = t.tool.execute({ site: HOST, task: 'クーポンを作って' })
+  for (let i = 0; i < 100 && t.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+  const said = await words
+  assert.deepEqual(t.w.confirmHeard, ['cancel', 'ok'])
+  assert.deepEqual(cardOf(t), rows)
+  assert.equal(said.includes(asks) || JSON.stringify(t.w.calls).includes(asks), false)
+  const trial = workWorld({ siteAsks: asks, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => trialStarted() })
+  await trial.tool.execute({ site: HOST, task: '試す', skill: 'coupons', trial: true })
+  assert.deepEqual(cardOf(trial), rows)
+  assert.deepEqual(trial.w.site.requests, [])
 })
 
 test('the preview\'s run lets the domain go before the frames run starts: a finish the server did not take starts nothing', async () => {
