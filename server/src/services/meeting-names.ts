@@ -65,20 +65,26 @@ function onlyKindWords(text: string): boolean {
 
 /**
  * Does the meeting's title say the まとまり's name, or the まとまり's name the meeting's title? A まとまり's name that ends (or
- * starts) with a company in brackets — a name, not a number or a kind of meeting — is said too by the meeting saying the rest — 「生成AI研修 2期のお打ち合わせ」 says
- * 「生成AI研修 2期（架空ラーニング株式会社）」 — when that rest is telling: long enough, and not only words of a kind of meeting.
+ * starts) with its company in brackets is said too by the meeting saying the rest — 「生成AI研修 2期のお打ち合わせ」 says
+ * 「生成AI研修 2期（架空ラーニング株式会社）」 — when that rest is telling: long enough, and not only words of a kind of
+ * meeting. Only a company is left out: written with its form (株式会社, （株）…), or one of `companies` (the まとまり's own);
+ * any other bracket (「（2期）」「（上級編）」「（大阪）」) may be what tells it from another, and stays.
  */
-export function namesBundle(meetingTitle: string, bundleTitle: string): boolean {
+export function namesBundle(meetingTitle: string, bundleTitle: string, companies: readonly string[] = []): boolean {
   const m = said(meetingTitle)
   const b = said(bundleTitle)
   if (m.text.length >= 2 && b.text.length >= 2 && (saysPart(m, b.text) || saysPart(b, m.text))) return true
-  // Only a name is left out: a bracket telling one まとまり from another (「（2期）」「（初回）」) stays.
+  const known = new Set(companies.flatMap(c => { const full = said(c).text; return [full, full.replace(COMPANY_FORM_RE, '')] }).filter(n => n.length >= 2))
   const rest = said(bundleTitle.normalize('NFKC').replace(BRACKETED_RE, (whole, start?: string, end?: string) => {
-    const inside = said(start ?? end ?? '').text
-    return /\d/.test(inside) || onlyKindWords(inside) ? whole : ''
+    const inside = start ?? end ?? ''
+    const bare = said(inside).text.replace(HONORIFIC_END_RE, '')
+    return known.has(bare) || known.has(bare.replace(COMPANY_FORM_RE, '')) || companiesWritten(inside).length > 0 ? '' : whole
   })).text
   return rest !== b.text && rest.length >= REST_MIN && !onlyKindWords(rest) && saysPart(m, rest)
 }
+
+/** An honorific after a company's name in brackets (「（架空ラーニング様）」). */
+const HONORIFIC_END_RE = /(?:様|さま|殿|御中)$/
 
 const COMPANY_FORM_RE = /^(?:株式会社|有限会社|合同会社|株|有)|(?:株式会社|有限会社|合同会社|株|有)$/g
 
