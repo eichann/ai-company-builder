@@ -403,7 +403,7 @@ test('answers that would act outside what is offered act on nothing', async () =
   for (const bad of [
     '{"do":"go","path":"https://evil.example/steal"}', '{"do":"go","path":"//evil.example/x"}', '{"do":"go","path":"/a\\\\b"}',
     '{"do":"click","ref":99}', '{"do":"type","ref":3,"text":"x"}', '{"do":"type","ref":1,"text":"x"}',
-    '{"do":"select","ref":4,"option":"ほかの順"}', '{"do":"click","ref":1,"extra":1}', 'here: {"do":"click","ref":1}',
+    '{"do":"select","ref":4,"option":"ほかの順"}', '{"do":"click","ref":1,"extra":1}', 'here: {"do":"click","ref":1} or {"do":"back"}',
     '{"do":"done","result":"x","unread":[3]}', '{"do":"stop","why":"bored","unread":[]}',
   ]) {
     const { w, run } = world({ answers: [bad] })
