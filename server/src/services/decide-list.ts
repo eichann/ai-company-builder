@@ -265,9 +265,10 @@ export function createDecideListService(deps: DecideListDeps) {
         ...askOf(s),
       }))
       // 「確かめて送る」 (one job, one row): the items of a set still to press, named only while the member reads its record.
-      const setOf = setsOf(records, reads, items.map(i => i.recordId), ask.sets ?? [])
-      for (const i of items) { const ref = setOf.get(i.recordId); if (ref) Object.assign(i, { set: ref }) }
-      return { available: true, items, total: verdicts.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt, ...(ask.handed === true ? { handed: { total: handed.length } } : {}) }
+      const sets = setsOf(records, reads, items.map(i => i.recordId), ask.sets ?? [])
+      for (const i of items) { const ref = sets.refs.get(i.recordId); if (ref) Object.assign(i, { set: ref }) }
+      const all = sets.alone.length === 0 ? items : [...items, ...sets.alone].sort(compareItems)
+      return { available: true, items: all, total: verdicts.length + sets.alone.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt, ...(ask.handed === true ? { handed: { total: handed.length } } : {}) }
     },
 
     /**
@@ -364,27 +365,33 @@ function openProposalsOf(records: RecordRepository, reads: (r: RecordAccessRow) 
 }
 
 /** Each reply request's contact (its `interaction` origin link) when live, allowed and read by the member. */
-/** A set the member's own run prepared, still to press (`prepared-press.ts` `pendingSets`). */
-export interface SetToPress { runId: string; recordId: string; itemIds: readonly string[] }
+/** A set the member's own run prepared, still to press (`prepared-press.ts` `pendingSets`); `at` = when its run closed. */
+export interface SetToPress { runId: string; recordId: string; itemIds: readonly string[]; at: string }
 
 /**
  * Each answered item that is in a set to press → the set's ref. A set whose record is gone or not read by the member names
  * nothing (its items stay rows of their own); an item in two sets keeps the first (the newest). `count` = every item of the set ready to
  * press (each read by the member: `pendingSets` leaves out a set holding anything they cannot read).
+ * A set none of whose items is a row here (only a mail draft: a draft is no decision of its own) comes back in `alone`, as the
+ * row 「案ができました」 on its record — unless that record is already a row, which opens the same card.
  */
-function setsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, answered: readonly string[], sets: readonly SetToPress[]): Map<string, DecideSetRef> {
-  const out = new Map<string, DecideSetRef>()
-  if (sets.length === 0) return out
+function setsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, answered: readonly string[], sets: readonly SetToPress[]):
+  { refs: Map<string, DecideSetRef>; alone: DecideItemView[] } {
+  const refs = new Map<string, DecideSetRef>()
+  const alone: DecideItemView[] = []
+  if (sets.length === 0) return { refs, alone }
   const here = new Set(answered)
   const rows = new Map(records.byIds([...new Set(sets.map(s => s.recordId))]).map(r => [r.id, r]))
   for (const s of sets) {
-    const mine = s.itemIds.filter(id => here.has(id) && !out.has(id))
+    const mine = s.itemIds.filter(id => here.has(id) && !refs.has(id))
     const row = rows.get(s.recordId)
-    if (mine.length === 0 || !row || row.removedAt !== null || !reads(row)) continue
+    if (!row || row.removedAt !== null || !reads(row)) continue
     const ref: DecideSetRef = { key: `set:${s.runId}`, recordId: s.recordId, title: row.title, count: s.itemIds.length }
-    for (const id of mine) out.set(id, ref)
+    for (const id of mine) refs.set(id, ref)
+    if (mine.length > 0 || s.itemIds.some(id => here.has(id)) || here.has(s.recordId) || alone.some(a => a.recordId === s.recordId)) continue
+    alone.push({ key: `record:${s.recordId}`, kind: 'came_back', back: 'draft_ready', recordId: s.recordId, recordType: row.type, title: row.title, at: s.at, due: null, set: ref })
   }
-  return out
+  return { refs, alone }
 }
 
 function contactsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, requests: RecordAccessRow[]): Map<string, string> {

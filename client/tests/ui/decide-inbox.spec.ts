@@ -402,3 +402,40 @@ test('決めること shows the member\'s outside works still moving or waiting 
   await expect(works.getByRole('button', { name: '片付ける' })).toHaveCount(1)
   expectNoPageErrors(state)
 })
+
+// 「確かめて送る」 (one job, one row): the approvals and the mail the member's AI prepared on a 案件 are one row with the 案件's
+// name, and a job of only a thank-you mail has its row too; a server before sets keeps one row per approval.
+for (const look of ['sets-before', 'sets'] as const) {
+  test(`prepared jobs in 決めること: ${look === 'sets' ? 'one row a job, 「確かめて送る（N件）」' : 'an older server, one row an approval'}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', decide: look })
+    await inboxPlace(page).click()
+    const list = decideList(page)
+    if (look === 'sets') {
+      await expect(list.locator('[data-decide-row="set:run-deal01"]')).toContainText('みなと商事 研修導入')
+      await expect(list.locator('[data-decide-row="set:run-deal01"]')).toContainText('確かめて送る（3件）')
+      await expect(list.locator('[data-decide-row="set:run-mail01"]')).toContainText('あおば工業 研修導入')
+      await expect(list.locator('[data-decide-row="set:run-mail01"]')).toContainText('確かめて送る（1件）')
+      // A job to press is no やること coming back.
+      await expect(list.locator('[data-decide-row="set:run-mail01"] [data-decide-tasks-tag]')).toHaveCount(0)
+      await expect(list.locator('[data-decide-row^="record:approval-0000s"]')).toHaveCount(0)
+    } else {
+      await expect(list.locator('[data-decide-row^="record:approval-0000s"]')).toHaveCount(2)
+      await expect(list.locator('[data-decide-row^="set:"]')).toHaveCount(0)
+    }
+    if (process.env.SCREENSHOTS) await list.screenshot({ path: `${process.env.SCREENSHOTS}/decide-${look}.png` })
+    expectNoPageErrors(state)
+  })
+}
+
+test('受け箱: an AI about to start says 「これから始めます」, never 「AI が始めました」 before it began', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  // The badge is drawn in today's 受け箱 (the new one's お知らせ shows the line, the server's own words).
+  const state = await openPreview(page, 'skill-layout', { inbox: '1', tasks: '1', tostart: '1' })
+  await inboxPlace(page).click()
+  await expect(page.locator('[data-inbox-row="record:deal-soon0001"]')).toContainText('これから始めます')
+  await expect(page.locator('[data-inbox-row="record:deal-soon0001"]')).not.toContainText('AI が始めました')
+  await expect(page.locator('[data-inbox-row="record:deal-began001"]')).toContainText('AI が始めました')
+  if (process.env.SCREENSHOTS) await page.screenshot({ path: `${process.env.SCREENSHOTS}/notices-tostart.png` })
+  expectNoPageErrors(state)
+})

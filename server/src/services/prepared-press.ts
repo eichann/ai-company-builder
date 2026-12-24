@@ -129,8 +129,8 @@ export function setOfOperations(ops: readonly AiRunOperationRow[]): { items: Set
   return { items: [...approvals, ...mails], incomplete }
 }
 
-/** A set still to press (`pendingSets`): its run, the record it was prepared on, and its items ready to press now. */
-export interface PendingSet { runId: string; recordId: string; itemIds: string[] }
+/** A set still to press (`pendingSets`): its run, the record it was prepared on, its items ready to press now, and when the run last moved. */
+export interface PendingSet { runId: string; recordId: string; itemIds: string[]; at: string }
 /** How far back 決めること looks for sets still to press, and how many runs at most. */
 export const PENDING_SET_DAYS = 14
 export const PENDING_SET_RUNS = 30
@@ -363,7 +363,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         if (!set.ok || set.value.readiness !== 'ready') continue
         const views = slotViews(member, set.value.filled)
         const itemIds = set.value.filled.flatMap((f, i) => (views[i]?.state === 'ready' && idOf(f) ? [idOf(f)!] : []))
-        if (itemIds.length > 0) out.push({ runId, recordId, itemIds })
+        if (itemIds.length > 0) out.push({ runId, recordId, itemIds, at: r.byId(runId)?.updatedAt ?? run.updatedAt })
       }
       return out
     },

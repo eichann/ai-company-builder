@@ -137,7 +137,7 @@ function world(o: {
     runsOf: () => o.runsOf ?? [],
     closedOnRecordsSince: () => o.closed ?? [],
     newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
-    byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done' }),
+    byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z' }),
     press: () => press,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {
       calls.push('claim')
@@ -465,7 +465,7 @@ describe('the sets still to press, for 決めること (one job, one row)', () =
       sends: [AMOUNT, { ...AMOUNT, slot: 'stage', operation: 'add_note' }], approvals: [approval('apr-1'), approval('apr-2', { operation: 'add_note', viewerMayApprove: false })], drafts: [],
       closed: onDeal, runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }],
     })
-    expect(await w.service.pendingSets(member)).toEqual([{ runId: 'run-1', recordId: 'deal-abc123', itemIds: ['apr-1'] }])
+    expect(await w.service.pendingSets(member)).toStrictEqual([{ runId: 'run-1', recordId: 'deal-abc123', itemIds: ['apr-1'], at: '2026-12-20T09:00:00.000Z' }])
   })
 
   it('a set holding something the member cannot read, or not the record\'s newest, is left out whole', async () => {
@@ -480,7 +480,7 @@ describe('the sets still to press, for 決めること (one job, one row)', () =
     const w = world({ sends: [AMOUNT], approvals: [approval('apr-1')], drafts: [],
       closed: [{ id: 'run-9', userId: 'u1', step: 'p__other_step', subject: { kind: 'record', id: 'deal-abc123' } }, ...onDeal],
       runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }, { id: 'run-9', userId: 'u1', step: 'p__other_step' }] })
-    expect(await w.service.pendingSets(member)).toEqual([{ runId: 'run-1', recordId: 'deal-abc123', itemIds: ['apr-1'] }])
+    expect(await w.service.pendingSets(member)).toEqual([{ runId: 'run-1', recordId: 'deal-abc123', itemIds: ['apr-1'], at: '2026-12-20T09:00:00.000Z' }])
   })
 })
 
