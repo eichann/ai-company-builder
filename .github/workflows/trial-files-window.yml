@@ -10,14 +10,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   window:
-    name: Guard ${{ matrix.guard }}
+    name: Guards off ${{ matrix.guards }}
     runs-on: macos-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     strategy:
       fail-fast: false
-      max-parallel: 4
       matrix:
-        guard: [0, 1, 2, 3, 4, 5, 6]
+        guards: ['0', '1 2 3 4', '5 6 7 8']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -26,9 +25,5 @@ jobs:
       - name: Fetch the Electron binary
         working-directory: client
         run: npx --no install-electron
-      - name: Guard off (0 = none)
-        run: node .github/scripts/trial-files-window.mjs ${{ matrix.guard }}
-      - name: Window test
-        working-directory: client
-        timeout-minutes: 6
-        run: npx tsx --test tests/browser-receive-electron.test.ts
+      - name: The window test, with each guard off in turn (0 = none, as the code is)
+        run: node .github/scripts/trial-files-window.mjs ${{ matrix.guards }}
