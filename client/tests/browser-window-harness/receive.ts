@@ -1,0 +1,132 @@
+// The Electron side of tests/browser-receive-electron.test.ts: the app's real browser window and its real receiver against
+// a fictional local HTTPS site that hands out files each way a site does. Writes `<BROWSER_TEST_DIR>/result.json`. Its
+// window is drawn see-through and lets the mouse through: it opens on a machine somebody is using.
+import { app, dialog, type WebContents } from 'electron'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import https from 'node:https'
+import path from 'node:path'
+import { createBrowserWindowShell } from '../../electron/browser-window'
+import { browserPartition } from '../../electron/features/browser/controller'
+import { createFileReceiver, type ReceivedFile } from '../../electron/features/browser/receive-file'
+import type { BrowserFileReceiver } from '../../shared/browser-receive'
+import type { BrowserSiteSetting } from '../../../shared/core/browser-operation'
+import type { BrowserBrowseSurface } from '../../shared/browser-browse'
+import type { BrowserWorkHooks } from '../../shared/browser-frame-writes'
+
+const dir = process.env.BROWSER_TEST_DIR!
+const port = Number(process.env.BROWSER_TEST_PORT)
+if (process.platform === 'darwin') { app.setActivationPolicy('accessory'); app.dock?.hide() }
+app.on('browser-window-created', (_e, win) => { win.setOpacity(0); win.setIgnoreMouseEvents(true) })
+app.on('window-all-closed', () => {})
+app.commandLine.appendSwitch('host-rules', `MAP op.test 127.0.0.1:${port}, MAP parts.test 127.0.0.1:${port}`)
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+app.setPath('userData', path.join(dir, 'userData'))
+app.setPath('downloads', path.join(dir, 'downloads'))
+fs.mkdirSync(path.join(dir, 'downloads'), { recursive: true })
+const certificate = new crypto.X509Certificate(fs.readFileSync(path.join(dir, 'cert.pem')))
+const fingerprint = `sha256/${crypto.createHash('sha256').update(certificate.raw).digest('base64')}`
+app.on('session-created', s => s.setCertificateVerifyProc((r, cb) => cb(['op.test', 'parts.test'].includes(r.hostname) && r.certificate.fingerprint === fingerprint ? 0 : -3)))
+// The person's notices are never shown here (a closed window tells them one).
+dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+const writeResult = (value: unknown) => {
+  const file = path.join(dir, 'result.json')
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
+  fs.renameSync(`${file}.tmp`, file)
+}
+let running = ''
+setTimeout(() => { writeResult({ error: `the harness timed out at ${running}` }); app.exit(1) }, 200_000)
+process.on('uncaughtException', e => { writeResult({ error: String(e.stack) }); app.exit(1) })
+
+const CSV = '\ufeff品番,残り\r\n0012,48\r\n'
+const XLSX = Buffer.concat([Buffer.from('504b0304', 'hex'), Buffer.from('....xl/workbook.xml')])
+const PAGE = `<!doctype html><meta charset="utf-8"><title>p</title><button id="b" type="button">go</button><script>
+window.link = (href, name) => { const a = document.createElement('a'); a.href = href; if (name) a.download = name; document.body.append(a); a.click() }
+window.made = () => link(URL.createObjectURL(new Blob([${JSON.stringify(CSV)}])), 'made.csv')
+</script>`
+
+function startSite() {
+  https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
+    const file = (body: string | Buffer | null, type: string) => {
+      res.writeHead(200, { 'content-type': type, 'content-disposition': 'attachment; filename="stock.csv"' })
+      if (body !== null) { res.end(body); return }
+      const more = setInterval(() => res.write(Buffer.alloc(512 * 1024, 'a,')), 20)
+      res.on('close', () => clearInterval(more))
+      res.on('error', () => {})
+    }
+    switch (req.url) {
+      case '/export': res.writeHead(302, { location: '/files/1' }); res.end(); return
+      case '/files/1': file(CSV, 'text/csv'); return
+      case '/slow': setTimeout(() => file(CSV, 'text/csv'), 1_500); return
+      case '/book': file(XLSX, 'application/octet-stream'); return
+      case '/endless': file(null, 'text/csv'); return
+      case '/away': res.writeHead(302, { location: 'https://parts.test/files/1' }); res.end(); return
+      default: res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(PAGE)
+    }
+  }).listen(port, '127.0.0.1')
+}
+
+const root = path.join(dir, 'receive')
+const site: BrowserSiteSetting = { host: 'op.test', level: 'write', assetHosts: [] }
+const preview: BrowserWorkHooks = { holdWrite: async () => ({ kind: 'fail' }), neverRead: () => false }
+const filesUnder = (at: string): string[] => (fs.existsSync(at) ? fs.readdirSync(at, { recursive: true }).map(String) : [])
+
+app.whenReady().then(async () => {
+  startSite()
+  const shell = createBrowserWindowShell({ show: false, log: { warn: () => {} } })
+  let opened = 0
+  /** One window; `run`: whom the window is given to; `code`: what its button does; `press` false: the page does it by itself. */
+  async function one(run: 'read' | 'read without a receiver' | 'write' | 'person', code: string, { press = true, waits = 0, then }: { press?: boolean; waits?: number; then?: (page: WebContents, js: (c: string) => Promise<unknown>, act: BrowserBrowseSurface['act']) => Promise<unknown> } = {}) {
+    const files: ReceivedFile[] = []
+    const real = createFileReceiver({ root, accepts: ['csv'], onFile: f => files.push(f), log: { info: () => {} } })
+    /** Whether the window was ever told yes: a file taken but not asked for would otherwise go unseen. */
+    let taken = false
+    const receiver: BrowserFileReceiver = { ...real, take: (...a) => { const yes = real.take(...a); taken ||= yes; return yes } }
+    const win = shell.open({ partition: browserPartition(`w${opened++}`, 'company-1', 'op.test'), site, onClosed: () => {} })
+    const page = win.webContents
+    await new Promise<void>(resolve => { if (!page.isLoading() && page.getURL()) resolve(); else page.once('did-stop-loading', () => resolve()) })
+    await page.loadURL('https://op.test/p')
+    // A frame that goes away meanwhile may never answer.
+    const js = (c: string): Promise<unknown> => (page.isDestroyed() ? Promise.resolve(null) : Promise.race([page.mainFrame.executeJavaScript(`${c}; 0`, true).catch(() => null), wait(3_000)]))
+    if (run === 'person') receiver.open()
+    else if (!(await win.browse.enter(() => false, run === 'write' ? preview : undefined, run === 'read without a receiver' ? undefined : receiver))) return 'not entered'
+    const signal = new AbortController().signal
+    const told: Array<string | null> = []
+    if (press && run !== 'person') {
+      await js(`document.getElementById('b').onclick = () => { ${code} }`)
+      const ref = (await win.browse.snapshot())?.elements.find(e => e.name === 'go')?.ref
+      if (ref === undefined) return 'no button'
+      told.push((await win.browse.act({ do: 'click', ref }, signal)).download ?? null)
+      for (let i = 0; i < waits; i++) told.push((await win.browse.act({ do: 'wait', seconds: 3 }, signal)).download ?? null)
+    } else {
+      await js(code)
+      await wait(1_000)
+    }
+    if (then) { await then(page, js, win.browse.act); await wait(1_000) }
+    if (run !== 'person') await win.browse.leave()
+    win.close()
+    await wait(300)
+    return { told, taken, got: files.map(f => [f.name, f.bytes.toString('utf8')]), left: filesUnder(root).filter(f => path.basename(f) === 'file'), downloads: filesUnder(path.join(dir, 'downloads')) }
+  }
+  const cases: Record<string, () => Promise<unknown>> = {
+    link: () => one('read', `link('/export')`),
+    madeByPage: () => one('read', 'made()'),
+    slow: () => one('read', `setTimeout(() => link('/slow'), 1200)`, { waits: 1 }),
+    excel: () => one('read', `link('/book')`),
+    endless: () => one('read', `link('/endless')`),
+    several: () => one('read', `made(); setTimeout(made, 50)`),
+    away: () => one('read', `link('/away')`),
+    byItself: () => one('read', 'made()', { press: false }),
+    noReceiver: () => one('read without a receiver', 'made()'),
+    write: () => one('write', 'made()'),
+    person: () => one('person', 'made()'),
+    // The press that brought nothing is over: with the AI's next action, or when the gate goes and the window is the person's again.
+    nextAction: () => one('read', '0', { then: async (_page, js, act) => { await act({ do: 'go', path: '/p' }, new AbortController().signal); await js('made()') } }),
+    gateGone: () => one('read', '0', { then: async (page, js) => { page.debugger.detach(); await js('made()') } }),
+  }
+  const out: Record<string, unknown> = {}
+  for (const [name, run] of Object.entries(cases)) { running = `${name} after ${JSON.stringify(out)}`; out[name] = await run() }
+  writeResult(out)
+  app.exit(0)
+}).catch(error => { writeResult({ error: error instanceof Error ? error.stack : String(error) }); app.exit(1) })

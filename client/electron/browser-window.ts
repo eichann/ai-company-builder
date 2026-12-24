@@ -35,9 +35,10 @@ import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
 import {
   BROWSER_WORDS, blockedLoadOf, browserProxyScript, createBlockedCollector, browserReadPartition, browserWritePartition, browserResponseHeaders, createRefusalTally, decideAiRead, decideAiWrite, decideWindowRequest,
-  foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, onSignInHost, proxyHelperHosts, windowNavigationAllowed,
+  foreignFrameCount, frameSeenByPageGate, hostForLog, isReadMethod, navigationAllowed, onSignInHost, proxyHelperHosts, windowNavigationAllowed,
   type BrowserReadDecider, type BrowserWindowMode, type BrowserWindowState, type BrowserWriteAttempt, type BrowserWriteDecider,
 } from '../shared/browser-operation'
+import type { BrowserFileReceiver } from '../shared/browser-receive'
 import type { BrowserGateDecision, BrowserPreviewSurface, BrowserRunSurface, BrowserSessionRequest } from '../shared/browser-runner'
 import type { BrowserShell, BrowserWindowHandle, BrowserWindowSpec } from './features/browser/controller'
 import {
@@ -226,6 +227,8 @@ interface SessionState extends BrowserWindowState {
   blocked: ReturnType<typeof createBlockedCollector>
   /** The open window's `spec.onBlocked`, told at each flush (null: no window, or it asked for none). */
   onBlocked: ((found: BrowserBlockedLoad[]) => void) | null
+  /** The read run that has the window now: asked for each file the site hands out (null: every one is refused). */
+  files: BrowserFileReceiver | null
 }
 
 const REFUSAL_LOG_MS = 10_000
@@ -352,7 +355,7 @@ export function createBrowserWindowShell(options: {
     if (state) return { ses, state }
     const created: SessionState = {
       site: null, mode: 'human', aiGateReady: false, helpers: [], signIns: [], contentsId: null, tally: createRefusalTally(), flushTimer: null,
-      blocked: createBlockedCollector(), onBlocked: null,
+      blocked: createBlockedCollector(), onBlocked: null, files: null,
     }
     states.set(partition, created)
     state = created
@@ -379,7 +382,11 @@ export function createBrowserWindowShell(options: {
     ses.webRequest.onHeadersReceived((details, callback) => {
       callback({ responseHeaders: browserResponseHeaders(details.responseHeaders ?? {}, details.resourceType) })
     })
-    ses.on('will-download', (event, item) => {
+    // Every download is refused but the one a press of a read run's AI brings (`BrowserFileReceiver.take`, the one place that says yes).
+    ses.on('will-download', (event, item, contents) => {
+      const { site, files } = created
+      if (site && files && contents && created.aiGateReady
+        && files.take(item, contents.getURL(), url => navigationAllowed(site, url, true))) return
       event.preventDefault()
       refuse(created, hostForLog(item.getURL()), 'download')
     })
@@ -911,6 +918,7 @@ export function createBrowserWindowShell(options: {
       state.signIns = signInsOf(spec.site)
       state.blocked.drain()
       state.onBlocked = spec.onBlocked ?? null
+      state.files = null
       state.mode = 'human'
       state.aiGateReady = false
       const win = new BrowserWindow({
@@ -1302,7 +1310,7 @@ export function createBrowserWindowShell(options: {
         return outcome
       }
       const browse: BrowserBrowseSurface = {
-        async enter(stopped, work) {
+        async enter(stopped, work, files) {
           if (closed() || pageDebugger.record.active()) return false
           if (!(await offSignIn())) return false
           // The operator works in a window the member may have behind others or minimized: a hidden page takes no
@@ -1310,6 +1318,7 @@ export function createBrowserWindowShell(options: {
           contents.setBackgroundThrottling(false)
           if (!win.isDestroyed() && !win.isVisible()) win.showInactive()
           confirmed = work?.confirmed ?? null
+          state.files = work ? null : files ?? null
           pressMayOk = false
           okUnsent = null
           await setMode('ai', {
@@ -1349,6 +1358,8 @@ export function createBrowserWindowShell(options: {
           return browsing
         },
         async leave() {
+          state.files?.close()
+          state.files = null
           confirmed = null
           okUnsent = null
           // What the operator's presses started on the page (a timer that sends later, an autosave, a retry) must not go out
@@ -1428,10 +1439,11 @@ export function createBrowserWindowShell(options: {
           const failed = () => result({ outcome: 'failed' })
           const refused = (why: BrowserAimRefusal) => result({ outcome: 'refused', why })
           if (!browseReady() || signal.aborted) return failed()
-          if (action.do !== 'wait') { actedOnPage = true; okUnsent = null }
+          if (action.do !== 'wait') { actedOnPage = true; okUnsent = null; state.files?.close() }
           /** A real press of the window's own input (trusted, as a person's), only while the gate holds the window. */
           const pressAt = (x: number, y: number) => {
             pressMayOk = true
+            state.files?.open()
             contents.sendInputEvent({ type: 'mouseMove', x, y })
             contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
             contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
@@ -1445,6 +1457,13 @@ export function createBrowserWindowShell(options: {
               if (seen !== 'none') return seen
             }
             return seen
+          }
+          /** A file the last press brought, once it is here or given up. */
+          const fileCame = async (): Promise<Pick<BrowserActResult, 'download'>> => {
+            const download = await state.files?.settled(signal)
+            if (!download) return {}
+            if (download !== 'file-received') refuse(state, state.site?.host ?? '', 'download')
+            return { download }
           }
           let pressed: BrowserActResult['pressed']
           let typed: string | null = null
@@ -1512,11 +1531,12 @@ export function createBrowserWindowShell(options: {
               break
             case 'wait':
               await pause(Math.min(action.seconds, BROWSER_BROWSE_LIMITS.waitSeconds) * 1000, signal)
-              return browseReady() ? result({ outcome: 'ok' }) : failed()
+              return browseReady() ? result({ outcome: 'ok', ...(await fileCame()) }) : failed()
           }
           await settle(signal, action.do === 'click' || action.do === 'back')
           if (!browseReady()) return failed()
-          const done: BrowserActResult = { outcome: 'ok' }
+          const done: BrowserActResult = { outcome: 'ok', ...(await fileCame()) }
+          if (!browseReady()) return failed()
           // A click the page took after the first moments (a busy machine) is still told: read once more once it settled
           // (the capture stays armed until a click comes; Codex review).
           if (pressed === 'none') pressed = readBrowserPressed(await inWorld(BROWSE_CLICKED_SCRIPT))

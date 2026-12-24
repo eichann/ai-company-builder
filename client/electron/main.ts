@@ -216,6 +216,7 @@ import { wireBrowserBrowse } from './features/browser/browse'
 import { browserOperatorToolset } from '../shared/browser-operator-toolsets'
 import { wireBrowserWork } from './features/browser/work'
 import { createRunAttachments } from './features/browser/attach-files'
+import { emptyReceiveRoot } from './features/browser/receive-file'
 import { createPrivateFoldersApi } from './private-folders-api'
 import { createPendingEnds } from './features/browser/pending-ends'
 import { readBrowserSkillSteps } from './features/browser/skill-steps'
@@ -1193,6 +1194,8 @@ const lstep = lstepConnector()
 // leaves none behind); the window puts nothing but a stand-in from here into a page.
 const browserStandInRoot = () => path.join(userDataDir(), 'browser-attach')
 try { fs.rmSync(browserStandInRoot(), { recursive: true, force: true }) } catch { /* emptied at the next start */ }
+// A file a site hands out to a read run lies here only while it arrives (receive-file.ts): emptied at start for the same reason.
+emptyReceiveRoot(path.join(userDataDir(), 'browser-receive'))
 const browserShell = createBrowserWindowShell({ standInRoot: browserStandInRoot })
 const browserPartitionsDir = () => path.join(userDataDir(), 'Partitions')
 const keptLogins = createKeptLogins({

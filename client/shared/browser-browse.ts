@@ -19,6 +19,7 @@ import type { BrowserCard } from '../../shared/core/browser-card'
 import { BROWSER_REQUEST_SERVER } from './browser-plans'
 import { trailLine } from './browser-operator-trail'
 import type { BrowserWorkHooks } from './browser-frame-writes'
+import type { BrowserDownloadWord, BrowserFileReceiver } from './browser-receive'
 
 /** The chat AI's one generic tool (`mcp__acb_browser__browser_browse`). */
 export const BROWSER_BROWSE_TOOL = 'browser_browse'
@@ -266,6 +267,8 @@ export interface BrowserActResult {
   typed?: { result: BrowserTypedResult; value?: string }
   /** A press on a tick box, radio or option: its state read again once the page settled (absent: gone or not said). */
   state?: { role: 'checkbox' | 'radio' | 'option'; on: boolean }
+  /** A file the site handed out for the AI's press (browser-receive.ts): what became of it, never its name or a word of it. */
+  download?: BrowserDownloadWord
 }
 
 /** A pressed element's state now (`browseStateScript`), checked; anything else: not told. */
@@ -410,9 +413,9 @@ export interface BrowserBrowseSurface {
   /**
    * `ai` mode with a gate that refuses every write; false when it could not (closed, a recording, not loaded). With `work`
    * (a write run, step ⑤b) every write the page makes is held and handed to `work.holdWrite` instead, and a read
-   * `work.neverRead` names is refused.
+   * `work.neverRead` names is refused. `files` (a read run alone): a file a press brings is taken instead of refused.
    */
-  enter(stopped: () => boolean, work?: BrowserWorkHooks): Promise<boolean>
+  enter(stopped: () => boolean, work?: BrowserWorkHooks, files?: BrowserFileReceiver): Promise<boolean>
   leave(): Promise<void>
   /** The page now (the main frame), or null when it cannot be read. */
   snapshot(): Promise<BrowserPageSnapshot | null>
@@ -759,6 +762,8 @@ export interface BrowserBrowseHistoryEntry {
   value?: OutsideValue
   /** A press on a tick box, radio or option: what it is now (so a second press never un-ticks what was meant). */
   state?: BrowserStateWord
+  /** A file the press brought: what became of it. */
+  download?: BrowserDownloadWord
 }
 
 /** A dialog in the history: its kind and what the app did. */
@@ -782,6 +787,7 @@ export function browseHistoryEntry(action: BrowserBrowseAction, r: BrowserActRes
   if (r.pageWrite !== undefined) entry.pageWrite = r.pageWrite ? 'page-wrote' : 'no-page-write'
   if (r.dialogs && r.dialogs.length > 0) entry.dialogs = r.dialogs.slice(0, BROWSER_ACT_LIMITS.dialogs).map(d => ({ said: dialogWord(d), text: o(d.text) }))
   if (r.state) entry.state = stateWord(r.state)
+  if (r.download) entry.download = r.download
   if (r.typed) {
     entry.typed = r.typed.result
     if (r.typed.value !== undefined) entry.value = o(r.typed.value)
