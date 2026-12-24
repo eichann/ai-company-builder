@@ -159,12 +159,12 @@ installElectronAPI({
     move(id, { state: 'asked', by: ME, clockAsked: false })
     return { success: true, version: find(id).version }
   },
-  // `?after=1`: what follows the meeting did not begin, `?after=fail`: nor does the first ［もう一度］.
+  // `?after=1`: what follows the meeting did not begin, `?after=fail`: nor does the first ［もう一度］, `?after=elsewhere`: another PC moved it first.
   meetingAfter: async (_c, id, start) => {
     if (start) say(`start ${id}`)
     if (start && afterPresses++ === 0 && params.get('after') === 'fail') return { success: false, error: 'サーバーに接続できません。' }
     if (start) afterStarted = true
-    return { success: true, notStarted: params.has('after') && !afterStarted }
+    return { success: true, notStarted: params.has('after') && !afterStarted, started: start && params.get('after') !== 'elsewhere' }
   },
   getMeetingFindings: async () => {
     if (FINDINGS !== null) say('findings')

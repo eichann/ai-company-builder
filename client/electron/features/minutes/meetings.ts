@@ -244,9 +244,9 @@ export function createMeetingsApi(deps: MeetingsDeps) {
       if (!COMPANY.test(companyId) || !MINUTES_ID_RE.test(id)) return BAD_INPUT
       const a = await call(companyId, start ? 'POST' : 'GET', `/me/plugin-steps/meetings/${encodeURIComponent(id)}${start ? '/start' : ''}`)
       if (!a) return { success: false, error: MINUTES_OFFLINE_TEXT }
-      const notStarted = (a.json?.data as { notStarted?: unknown } | undefined)?.notStarted
-      if (a.status === 200 && typeof notStarted === 'boolean') return { success: true, notStarted }
-      if (!start && a.status === 404) return { success: true, notStarted: false }
+      const data = a.json?.data as { notStarted?: unknown; started?: unknown } | undefined
+      if (a.status === 200 && typeof data?.notStarted === 'boolean') return { success: true, notStarted: data.notStarted, started: data.started === true }
+      if (!start && a.status === 404) return { success: true, notStarted: false, started: false }
       log.warn('[minutes] after: answered', { status: a.status })
       return { success: false, error: memberText(a, 'できませんでした。少し待ってからもう一度お試しください。') }
     },

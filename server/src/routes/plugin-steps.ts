@@ -12,8 +12,8 @@
  *   POST /me/plugin-steps/records/:recordId/:pluginId/:step/start   a `start: person` step: pins the work's procedure, answers it
  *   GET  /me/plugin-steps/records/:recordId/made-files              the files a step's run made for the member on the record
  *                                                               (any plugin's; their own `.personal/` files they read now)
- *   GET  /me/plugin-steps/meetings/:recordId                    { notStarted }: what follows a read meeting did not begin
- *   POST /me/plugin-steps/meetings/:recordId/start              ［もう一度］: begin it (nothing twice)
+ *   GET  /me/plugin-steps/meetings/:recordId                    { notStarted }: a read meeting's まとまり did not move on
+ *   POST /me/plugin-steps/meetings/:recordId/start              ［もう一度］: move it, once: { notStarted, started }
  *   POST /me/plugin-steps/consultations                         { conversationId, recordId, pluginId, step }: that consultation's
  *                                                               plugin power is the step's, for good (the C4 gate)
  *   GET  /me/plugin-steps/consultations/:conversationId         the step a consultation is bound to + its deliverable folder (or null)

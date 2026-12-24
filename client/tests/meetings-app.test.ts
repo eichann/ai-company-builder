@@ -267,12 +267,12 @@ test('what follows a read meeting: only the server says it did not begin; a serv
     return new Response(JSON.stringify(answer.body), { status: answer.status })
   }) as unknown as typeof globalThis.fetch
   const api = createMeetingsApi({ baseUrl: () => 'https://acb.example', cookies: () => [SESSION], fetch, log: { warn: () => {} } })
-  assert.deepEqual(await api.after('co', ID, false), { success: true, notStarted: true })
-  answer = { status: 200, body: { data: { notStarted: false } } }
-  assert.deepEqual(await api.after('co', ID, true), { success: true, notStarted: false })
+  assert.deepEqual(await api.after('co', ID, false), { success: true, notStarted: true, started: false })
+  answer = { status: 200, body: { data: { notStarted: false, started: true } } }
+  assert.deepEqual(await api.after('co', ID, true), { success: true, notStarted: false, started: true })
   assert.deepEqual(seen, [['GET', `/api/companies/co/me/plugin-steps/meetings/${ID}`], ['POST', `/api/companies/co/me/plugin-steps/meetings/${ID}/start`]])
   answer = { status: 404, body: { error: 'Not found' } }
-  assert.deepEqual(await api.after('co', ID, false), { success: true, notStarted: false })
+  assert.deepEqual(await api.after('co', ID, false), { success: true, notStarted: false, started: false })
   assert.equal((await api.after('co', ID, true)).success, false)
   answer = { status: 500, body: null }
   assert.equal((await api.after('co', ID, false)).success, false)
