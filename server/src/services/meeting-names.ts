@@ -70,18 +70,30 @@ function onlyKindWords(text: string): boolean {
  * meeting. Only a company is left out: written with its form (株式会社, （株）…), or one of `companies` (the まとまり's own);
  * any other bracket (「（2期）」「（上級編）」「（大阪）」) may be what tells it from another, and stays.
  */
-export function namesBundle(meetingTitle: string, bundleTitle: string, companies: readonly string[] = []): boolean {
+export function bundleNaming(meetingTitle: string, bundleTitle: string, companies: readonly string[] = []): BundleNaming {
   const m = said(meetingTitle)
   const b = said(bundleTitle)
-  if (m.text.length >= 2 && b.text.length >= 2 && (saysPart(m, b.text) || saysPart(b, m.text))) return true
   const known = new Set(companies.flatMap(c => { const full = said(c).text; return [full, full.replace(COMPANY_FORM_RE, '')] }).filter(n => n.length >= 2))
   const rest = said(bundleTitle.normalize('NFKC').replace(BRACKETED_RE, (whole, start?: string, end?: string) => {
     const inside = start ?? end ?? ''
     const bare = said(inside).text.replace(HONORIFIC_END_RE, '')
     return known.has(bare) || known.has(bare.replace(COMPANY_FORM_RE, '')) || companiesWritten(inside).length > 0 ? '' : whole
   })).text
-  return rest !== b.text && rest.length >= REST_MIN && !onlyKindWords(rest) && saysPart(m, rest)
+  const long = m.text.length >= 2 && b.text.length >= 2
+  const whole = (long && saysPart(m, b.text)) || (rest !== b.text && rest.length >= REST_MIN && !onlyKindWords(rest) && saysPart(m, rest))
+  return { said: whole ? 'whole' : long && saysPart(b, m.text) ? 'part' : null, name: rest }
 }
+
+/** `whole`: the title says the まとまり's name; `part`: its name says the title (shorter). `name`: its name without its company. */
+export interface BundleNaming { said: 'whole' | 'part' | null; name: string }
+
+/**
+ * 「生成AI研修 2期」 goes on from 「生成AI研修」: the longer name begins with the shorter, or holds it anywhere when the shorter is
+ * telling (「研修」 is inside most names and says nothing of them).
+ */
+export const goesOnFrom = (longer: BundleNaming, shorter: BundleNaming): boolean =>
+  shorter.name.length >= 2 && longer.name !== shorter.name && (longer.name.startsWith(shorter.name)
+    || (shorter.name.length >= REST_MIN && !onlyKindWords(shorter.name) && longer.name.includes(shorter.name)))
 
 /** An honorific after a company's name in brackets (「（架空ラーニング様）」). */
 const HONORIFIC_END_RE = /(?:様|さま|殿|御中)$/

@@ -12,6 +12,7 @@ import { GOOGLE_OPENED_TEXT, GOOGLE_RENEW_MINUTES_TEXT } from '../../../../share
 import { renewMinutesPermission, requestMeetingReading, setMeetingAutoSeries, skipMeetingReading, undoMeetingSkip } from '../api'
 import { useMeetingCardState } from '../hooks/useMeetingCardState'
 import { meetingBanner, readingWords, SERIES_CHOICES } from '../model'
+import { MeetingAfter } from './MeetingAfter'
 import { InviteDialog } from './InviteDialog'
 import { MeetingFindings } from './MeetingFindings'
 
@@ -200,6 +201,7 @@ export function MeetingPanel({ companyId, meetingId, members, onConsult, summary
         </div>
       )}
       {bundle}
+      {m?.status === 'read' && <MeetingAfter companyId={companyId} meetingId={m.recordId} />}
       {inviting && m && <InviteDialog companyId={companyId} meetingId={m.recordId} version={m.version} members={members}
         onDone={added => { setInviting(false); if (added) { setNote(added); changed() } }} />}
     </section>

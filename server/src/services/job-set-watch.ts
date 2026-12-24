@@ -71,6 +71,20 @@ export function skillsTakenBySetWatches(handle: CompanyData): ReadonlyMap<string
   return taken
 }
 
+/**
+ * Whether a job of `userId` (its responsible person) waits for their 「議事録を確認する」 to be done by a person (the `review_done`
+ * line): approved and active or paused (a paused one may be resumed). Its event is a person's row only (`ledgerRowIsEvent`), so
+ * nothing else may finish such a review for them (outbound-mail.ts `finishWorkSent`).
+ */
+export function awaitsReviewDone(handle: CompanyData, userId: string): boolean {
+  return handle.jobs.list().some(job => {
+    if (job.approvedVersion === null || (job.state !== 'active' && job.state !== 'paused')) return false
+    const version = handle.jobs.version(job.id, job.approvedVersion)
+    const definition = version ? storedJobDefinition(version) : null
+    return isSetWatchDefinition(definition) && definition.actingUser === userId && jobSetWatchLine(definition.trigger) === 'review_done'
+  })
+}
+
 /** An occurrence of a set watch (its record and the meeting it was made for, pinned when made). */
 export function isSetWatchOccurrence(occ: { eventRecordId?: string | null; eventMeetingId?: string | null }, definition: JobDefinition | null): boolean {
   return !!occ.eventRecordId && !!occ.eventMeetingId && isSetWatchDefinition(definition)

@@ -374,6 +374,12 @@ export interface DistributedPlugin {
 }
 
 /**
+ * `GET …/me/plugin-steps/meetings/:recordId` (and its `/start`): a read meeting's まとまり should have moved to its step and did
+ * not. `started` (`/start` only): this press moved it — never said of what another press or PC began.
+ */
+export interface PluginStepAfterMeeting { notStarted: boolean; started?: boolean }
+
+/**
  * A business plugin's step as it applies to a record (plan C5,
  * plugin-steps.md): the step's ceiling — its `tools` and `connector_roles`,
  * never more whichever procedure runs.

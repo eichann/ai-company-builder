@@ -42,6 +42,7 @@ export function registerMinutesIpc(ipc: IpcRegistrar, minutes: MinutesChecker, m
   ipc.handle('minutes:skipReading', (_event, companyId, meetingId, expectedVersion) =>
     str(companyId) && str(meetingId) ? meetings.skip(companyId, meetingId, expectedVersion) : invalid)
   ipc.handle('minutes:findings', (_event, companyId, meetingId) => str(companyId) && str(meetingId) ? meetings.findings(companyId, meetingId) : invalid)
+  ipc.handle('minutes:after', (_event, companyId, meetingId, start) => str(companyId) && str(meetingId) ? meetings.after(companyId, meetingId, start === true) : invalid)
   ipc.handle('minutes:pressFindings', (_event, companyId, meetingId, press, version, finding) =>
     str(companyId) && str(meetingId) && (press === 'hide' || press === 'put-back') && str(version) && str(finding)
       ? meetings.pressFindings(companyId, meetingId, press, version, finding) : invalid)

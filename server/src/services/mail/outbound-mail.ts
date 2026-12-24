@@ -34,7 +34,7 @@
  */
 import { unfilledLeftText } from '../../../shared/core/unfilled-marks'
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
-import { CLOCK_ACTOR, MAIL_SENT_ACTOR, PROPOSALS } from '../../../shared/core/core-types'
+import { CLOCK_ACTOR, MAIL_SENT_ACTOR, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
 import { CONTENT_HASH_RE } from '../../../shared/core/fixed-content'
 import {
   ATTACHMENT_LIMITS, attachmentListProblems, attachmentRecordOf, carefulOrigin, isAttachmentOrigin, looksLikePdf, sameRecordDocument, sanitizeAttachmentName, SHA256_HEX_RE, type AttachmentRecord, type MailAttachment,
@@ -212,6 +212,12 @@ export interface OutboundMailDeps {
   /** The company's members with their ACB email and display name. */
   members: (companyId: string) => Array<{ userId: string; email: string; name: string | null }>
   /**
+   * Whether a job of the member waits for their 「議事録を確認する」 to be done by them (a set watch's `review_done` line,
+   * job-set-watch.ts `awaitsReviewDone`): then the app never finishes it (the app's row is no event; the job would not start).
+   * Absent: taken as yes.
+   */
+  reviewDoneAwaited?: (companyId: string, userId: string) => boolean
+  /**
    * The meeting's calendar attendees, re-read from Google now; null when they cannot be read (minutes, G7). `still`: the
    * right they were read with, asked again synchronously after every later await (minutes.ts `attendsNow`).
    */
@@ -220,6 +226,11 @@ export interface OutboundMailDeps {
    * The まとまり's contacts in its outside system, read now through the plugin connector (plugin-import.ts `recordContacts`);
    * `still` as for the attendees.
    */
+  /**
+   * Whether the AI run `runId` works a step that declares exactly one mail to send (its `sends:`): what it drafts is that
+   * one mail, so a draft it makes again revises its own earlier one. Absent, or false: every draft is a mail of its own.
+   */
+  oneMailOfRun?: (companyId: string, runId: string) => Promise<boolean>
   bundleContacts: (member: Member, bundleId: string) => Promise<{ ok: true; contacts: Array<{ email: string | null; name: string | null }>; still: () => boolean } | { ok: false; reason: string }>
   /** The display names of the company's connectors that can provide contacts (`plugins.contactProviders`); absent → none. */
   contactSources?: (companyId: string) => string[]
@@ -289,6 +300,15 @@ export interface ReplySent {
 }
 
 const CHAT_NOT_SHOWN_TEXT = 'お使いのアプリでは、だれに送るかを表示できません。アプリを新しくして、相手を確かめてから送ってください。何も送っていません。'
+/** What the AI is told when it drafted again the one mail of its run (`runsOwnDraft`). */
+const RUN_DRAFT_REVISED_NOTE =
+  'この手順のメールは1通です。前に作った下書きを、今回の内容に直しました（新しくは作っていません）。 / This step sends one mail: your earlier draft was revised to this content; nothing new was made.'
+const RUN_DRAFT_KEPT_TEXT =
+  'この手順のメールは1通です。前の下書きは本人が直しているので、そのまま残しました（上書きも、ファイルを付けることも、新しく作ることもしていません）。このメールはこれで用意できています。作り直さず、残りの作業を続けて終えてください。 / This step sends one mail and its draft was edited by the person: it was kept as it is; nothing was written over, attached or made. The mail is ready as it is: do not make it again; go on with the rest of the work and finish it.'
+/** Told when the files of before came off with the new words (an app that does not attach after: `filesAfter`). */
+const RUN_DRAFT_FILES_OFF_NOTE = ' 前に付けたファイルは外したので、付けるものは今回の attachments で付けてください。 / Its earlier files were taken off: attach what it needs with this call\'s attachments.'
+/** `bundleContacts`' answer for a まとまり tied to no outside record (plugin-import.ts `recordContacts`). */
+const NOT_LINKED = 'not-linked'
 const CHAT_PERSON_GONE_TEXT = 'この相手には、いま Slack で送れません（会社のメンバーでなくなったか、Slack で見つかりません）。何も送っていません。'
 const CHAT_REPLY_TITLE = 'Slack の返事'
 const CHAT_UNKNOWN_TEXT = OUTBOUND_CHANNEL_WORDS.slack.unknown
@@ -487,13 +507,21 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         for (const a of got.attendees) if (normalizeEmail(a.email) && isExternalAddress(normalizeEmail(a.email)!, internal)) add('calendar', a.email, a.name)
       }
     }
-    if (ctx.bundleId && wants(CONTACTS_SOURCE)) {
+    // The まとまり has no contact to offer: read, with none (or not tied to an outside record at all) — not unreadable.
+    let noContacts = false
+    // Read for the calendar's too (a send checking only those): whether it has none decides what else is offered.
+    if (ctx.bundleId && (wants(CONTACTS_SOURCE) || wants('calendar'))) {
       let r: Awaited<ReturnType<OutboundMailDeps['bundleContacts']>>
       try { r = await deps.bundleContacts(member, ctx.bundleId) } catch (err) { logError('outbound-mail', 'contacts could not be read', err); r = { ok: false, reason: 'error' } }
-      if (!r.ok) unreadable.push(CONTACTS_SOURCE)
-      else {
-        rights.push({ source: CONTACTS_SOURCE, still: r.still })
-        for (const c of r.contacts) add(CONTACTS_SOURCE, c.email, c.name)
+      if (!r.ok) {
+        if (wants(CONTACTS_SOURCE)) unreadable.push(CONTACTS_SOURCE)
+        noContacts = r.reason === NOT_LINKED
+      } else {
+        noContacts = !r.contacts.some(c => normalizeEmail(c.email))
+        if (wants(CONTACTS_SOURCE)) {
+          rights.push({ source: CONTACTS_SOURCE, still: r.still })
+          for (const c of r.contacts) add(CONTACTS_SOURCE, c.email, c.name)
+        }
       }
     }
     // A reply: everyone on the thread in the member's own mailbox, read now (the member left out).
@@ -510,6 +538,15 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }
     // The company's members and the typed addresses are read after the last await (authorization review follow-up
     // round 3: a member removed while the thread was looked up was still offered).
+    // A まとまり with no contact: the meeting attendees the member already wrote to about it (their own sent mails, the
+    // thank-you too), as the calendar's — what they were. Only offered: the new mail names no meeting, so it is never
+    // counted as that meeting's thank-you (its one-send guard is untouched).
+    if (ctx.bundleId && noContacts && wants('calendar')) {
+      for (const sent of service.ownMailsAbout(member, ctx.bundleId)) {
+        if (sent.state !== 'sent') continue
+        for (const r of [...sent.to, ...sent.cc]) if (r.source === 'calendar') add('calendar', r.email, r.name)
+      }
+    }
     if (wants('member')) {
       for (const m of deps.members(member.companyId)) if (m.userId !== member.userId) add('member', m.email, m.name)
     }
@@ -1208,6 +1245,85 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     } catch (err) { logError('outbound-mail', 'proposals not put away', err, { message: logId(mail.messageId) }) }
   }
 
+  /** The やること states a sent mail may finish (not yet done, not waiting for a check or someone's acceptance). */
+  const FINISHABLE = new Set(['todo', 'in_progress', 'waiting'])
+  /**
+   * What a やること's run prepared is all carried out: every `prepared` link a mail that was sent or an approval that was
+   * approved (carried out), at least one mail among them. Anything else prepared (another kind, gone, still open) keeps it.
+   */
+  function preparedAllDone(companyId: string, recordId: string): boolean {
+    const { records } = companyData.forCompany(companyId)
+    const ids = records.linksFrom([recordId]).filter(l => l.name === 'prepared').map(l => l.targetId)
+    if (ids.length === 0 || ids.some(id => id === null)) return false
+    const rows = new Map(records.byIds(ids as string[]).map(r => [r.id, r]))
+    const states = new Map(records.states(ids as string[]).map(st => [st.recordId, st.state]))
+    let mails = 0
+    for (const id of ids as string[]) {
+      const row = rows.get(id)
+      if (!row || row.removedAt !== null) return false
+      const done = row.type === KIND ? states.get(id) === 'sent' : row.type === 'approval' && states.get(id) === 'approved'
+      if (!done) return false
+      if (row.type === KIND) mails++
+    }
+    return mails > 0
+  }
+
+  /**
+   * A mail went out (its send confirmed: the record is `sent`): the work it finished is done, so its person presses nothing
+   * more (owner decisions 2026-12-24, 押しを4回に ⑤). Each is put done by the app (`MAIL_SENT_ACTOR`) and comes back with
+   * 「やり直す」 from the やること's screen. The mail is sent whatever happens here.
+   * - The やること an AI run made for this mail: made by the run, never written by a person since (their own work is theirs
+   *   to finish), the mail's author its assignee, not waiting for a check (「確かめてから」), and every mail it prepared sent.
+   *   A mail of unknown outcome is not sent: the やること stays.
+   * - 「議事録を確認する」 of the mail's meeting (owner decision 2026-12-24, replacing 11/2's 「人が自分で終える」): the author's
+   *   own, once their mail of that meeting to someone outside is sent and no proposal (案) of the meeting is left to add or put
+   *   away — unless a job of theirs waits for them to finish it (`reviewDoneAwaited`): then they finish it, as before.
+   */
+  function finishWorkSent(companyId: string, mail: OutboundMailRow, recipients: readonly string[]): void {
+    try {
+      const handle = companyData.forCompany(companyId)
+      const { records } = handle
+      const stateOf = (id: string) => records.states([id])[0]?.state ?? null
+      const done = (id: string, note: string) => {
+        const now = records.states([id])[0]
+        if (!now) return
+        const finished = writer.transition(companyId, { recordId: id, action: 'complete', expectedVersion: now.version, to: 'done', quiet: true, note, actor: MAIL_SENT_ACTOR })
+        if (!finished.ok) logError('outbound-mail', 'work not finished', undefined, { message: logId(mail.messageId), reason: logCode(finished.reason) })
+      }
+      const open = (id: string) => {
+        const st = records.states([id])[0]
+        const fields = fieldsOf(handle, id).fields
+        return !!st && st.state !== null && FINISHABLE.has(st.state) && fields.assignee === mail.authorId && fields.when_done !== 'check' ? fields : null
+      }
+      const preparers = [...new Set(records.linksTo([mail.messageId]).filter(l => l.name === 'prepared').map(l => l.sourceId))]
+      for (const row of records.byIds(preparers)) {
+        if (row.type !== 'task' || row.removedAt !== null) continue
+        const fields = open(row.id)
+        if (!fields || fields[TASK_KIND_FIELD] !== undefined && fields[TASK_KIND_FIELD] !== null) continue
+        const ledger = records.ledger(row.id)
+        if (!ledger[0]?.runId || ledger[0].actorKind !== 'ai' || ledger.some(e => e.actorKind === 'human')) continue
+        if (!preparedAllDone(companyId, row.id)) continue
+        done(row.id, '用意していたメールを送ったので、完了にしました')
+      }
+      // The meeting's thank-you: to someone outside the company (a mail among members thanks nobody for a meeting), and
+      // no job of its person waiting for them to finish the review themselves.
+      const ours = new Set(deps.members(companyId).map(m => normalizeEmail(m.email)).filter(e => e !== null))
+      const outside = recipients.some(e => { const n = normalizeEmail(e); return n !== null && !ours.has(n) })
+      const awaited = deps.reviewDoneAwaited?.(companyId, mail.authorId) ?? true
+      if (mail.meetingId && outside && !awaited && interactionOf(companyId, mail.messageId) === null && stateOf(mail.messageId) === 'sent') {
+        const proposal = PROPOSALS.task
+        const fromMeeting = [...new Set(records.linksTo([mail.meetingId]).filter(l => l.name === (proposal?.origin ?? 'meeting')).map(l => l.sourceId))]
+        const rows = records.byIds(fromMeeting).filter(r => r.type === 'task' && r.removedAt === null)
+        // A proposal still there is the person's to add or put away: the review stays.
+        if (proposal && rows.some(r => stateOf(r.id) === proposal.state)) return
+        for (const r of rows) {
+          const fields = open(r.id)
+          if (fields && fields[TASK_KIND_FIELD] === MINUTES_REVIEW_KIND) done(r.id, 'この会議のお礼を送ったので、確認も終わりにしました')
+        }
+      }
+    } catch (err) { logError('outbound-mail', 'work not finished', err, { message: logId(mail.messageId) }) }
+  }
+
   /** The record → sent, the retention clock, and the 「やりとり」 on its まとまり (design §1-6 step 19). */
   function finishSent(
     member: Member, mail: OutboundMailRow, recordVersion: number, at: string, gmailId: string | null, recipients: string[], actor: { id: string; kind: 'human'; source: null }, sendId: string | null,
@@ -1219,7 +1335,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       fields: { sent_at: at, ...(gmailId ? { provider_message_id: gmailId } : {}), ...(awaiting.waitDay ? { reply_wait_until: awaiting.waitDay } : {}) },
     })
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
-    else putProposalsAway(member.companyId, mail)
+    else {
+      putProposalsAway(member.companyId, mail)
+      finishWorkSent(member.companyId, mail, recipients)
+    }
     handle.outbound.setFinished(mail.messageId, at)
     dropUnsentFiles(member.companyId, mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)
@@ -1725,7 +1844,39 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     }, current.basis ?? null)
   }
 
-  return {
+  /**
+   * An AI run that drafts again the one mail its step sends (it was retried, or wrote it anew): the draft this run made
+   * (created — a draft it only revised, like the meeting's thank-you made by the reading, is never taken), the member's,
+   * still a draft, about the same meeting, まとまり, 連絡 and やること — and only that one. Null: make a new draft as always (no run, a step that sends more than one mail or none, nothing of the run's, or
+   * more than one: a thank-you and a proposal are never made one).
+   */
+  async function runsOwnDraft(member: Member, actor: ActorInput, ctx: { meetingId: string | null; bundleId: string | null; interactionId: string | null; taskId: string | null }): Promise<string | null> {
+    if (actor.kind !== 'ai' || !actor.runId || !deps.oneMailOfRun) return null
+    const runId = actor.runId
+    const handle = companyData.forCompany(member.companyId)
+    const about = [ctx.interactionId, ctx.taskId, ctx.meetingId, ctx.bundleId]
+    // Made by this run: its keyed write named it, and the draft's first entry is the run's (a mail the create only
+    // returned — the meeting's thank-you made before, `findMeetingOutput` — is another's).
+    const mine = () => [...new Set(handle.aiRuns.operations(runId).flatMap(o => (o.kind === 'mail-draft' && o.refKind === 'outbound' && o.refId ? [o.refId] : [])))]
+      .filter(id => handle.records.ledger(id)[0]?.runId === runId)
+      .flatMap(id => { const d = ownDraft(member, id); return d && d.state !== 'discarded' ? [d] : [] })
+    const before = mine()
+    if (before.length !== 1 || before[0].state !== 'draft' || aboutOf(member.companyId, before[0].mail).some((v, i) => v !== about[i])) return null
+    if (!(await deps.oneMailOfRun(member.companyId, runId))) return null
+    // Read again after the await: still the run's one draft.
+    const now = mine()
+    return now.length === 1 && now[0].mail.messageId === before[0].mail.messageId && now[0].state === 'draft' ? now[0].mail.messageId : null
+  }
+
+  /** Whether a person wrote any version of a draft (their words are never written over by their AI's draft made again). */
+  // Any version by a person, not only words (`wordsBy`, #1750): a file a person attached would be lost when the run drafts again.
+  function touchedByPerson(companyId: string, messageId: string, latest: number): boolean {
+    const outbound = companyData.forCompany(companyId).outbound
+    for (let v = 1; v <= latest; v++) if (outbound.version(messageId, v)?.actorKind === 'human') return true
+    return false
+  }
+
+  const service = {
     /** Verified recipients of a context (POST /outbound-recipients; the AI's mail_recipients). */
     async recipients(member: Member, rawBody: unknown): Promise<Outcome<MailRecipientsView>> {
       const off = enabled(member.companyId)
@@ -1797,6 +1948,24 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (expects !== undefined && typeof expects !== 'boolean') return expects
       const schedule = draftScheduleOf(body, actor, ctx.interactionId !== null)
       if (schedule !== null && 'ok' in schedule) return schedule
+      // The run's one mail drafted again: its earlier draft is that mail — revised (the AI's own words), or kept as it is
+      // when a person wrote on it. Never a second draft the set could not send as one.
+      const redraft = await runsOwnDraft(asked, actor, ctx)
+      if (redraft) {
+        const d = ownDraft(asked, redraft)!
+        const version = typeof d.fields.payload_version === 'number' ? d.fields.payload_version : 0
+        // A refusal, so an app attaches nothing after it (it adds the files only to a draft it was given).
+        if (touchedByPerson(asked.companyId, redraft, version)) return refuse('conflict', RUN_DRAFT_KEPT_TEXT, { code: 'RUN_DRAFT_KEPT' })
+        // This call says the whole mail. An app that attaches its files after it and then takes off the ones it did not
+        // name (`filesAfter`: it adds first, so a failed upload leaves the files of before) keeps them; for any other the
+        // files of before come off with the new words, in the same version (a document made again is another file:
+        // kept, the mail would carry both). Refused: nothing changed, the files stay.
+        const filesAfter = body.filesAfter === true
+        const given: Record<string, unknown> = { expectedVersion: version }
+        for (const k of ['toRefs', 'ccRefs', 'subject', 'body', 'expectsReply', 'schedule', 'basis', 'documentsRead'] as const) if (body[k] !== undefined) given[k] = body[k]
+        const revised = await service.update(asked, actor, redraft, given, !filesAfter)
+        return revised.ok ? ok({ ...revised.value, reused: true as const, note: filesAfter ? RUN_DRAFT_REVISED_NOTE : `${RUN_DRAFT_REVISED_NOTE}${RUN_DRAFT_FILES_OFF_NOTE}`, ...(filesAfter ? { replaceFiles: true as const } : {}) }) : revised
+      }
       const to = refList(body.toRefs, MAIL_LIMITS.to, 'toRefs')
       if (!Array.isArray(to)) return to
       const cc = refList(body.ccRefs, MAIL_LIMITS.cc, 'ccRefs')
@@ -1903,7 +2072,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     },
 
     /** A new version (person or their AI): PUT /outbound/:id { expectedVersion, toRefs?, ccRefs?, subject?, body? }. */
-    async update(member: Member, actor: ActorInput, messageId: unknown, rawBody: unknown): Promise<Outcome<{ draft: OutboundMailView }>> {
+    /**
+     * PUT /outbound/:id (person or their AI). `dropFiles` (the create's own, never a route's): the run's one mail drafted
+     * again — its files of before come off in the same version as its new words.
+     */
+    async update(member: Member, actor: ActorInput, messageId: unknown, rawBody: unknown, dropFiles = false): Promise<Outcome<{ draft: OutboundMailView }>> {
       const off = enabled(member.companyId)
       if (off) return off
       const d = ownDraft(member, messageId)
@@ -1951,7 +2124,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       }
       // The card sends the subject and the body with every save: only words that differ are written now.
       const rewritten = (['subject', 'body'] as const).some(k => typeof body[k] === 'string' && canonicalMailText(body[k]) !== old[k])
-      const { files: kept, moved } = !rewritten ? { files: current.attachments ?? [], moved: new Map<string, string>() } : await besideWords(member, actor, current.attachments ?? [], body.documentsRead)
+      const { files: kept, moved } = dropFiles ? { files: [] as MailAttachment[], moved: new Map<string, string>() }
+        : !rewritten ? { files: current.attachments ?? [], moved: new Map<string, string>() } : await besideWords(member, actor, current.attachments ?? [], body.documentsRead)
       const resolved = await resolveRefs(member, { to: toRefs ?? current.to.map(r => r.ref), cc: ccRefs ?? current.cc.map(r => r.ref) },
         [...current.to, ...current.cc, ...handle.outbound.typedRecipients(d.mail.messageId)],
         draftCtx(member.companyId, d.mail))
@@ -2273,6 +2447,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       return { deleted, draftFiles }
     },
   }
+  return service
 }
 
 export type OutboundMailService = ReturnType<typeof createOutboundMailService>

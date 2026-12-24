@@ -106,6 +106,11 @@ export function sqlitePluginStepRepository(conn: Database.Database, companyId: s
         .get(companyId, recordId, pluginId, step) as { requested_at: string; meeting_id: string | null } | undefined
       return r ? { requestedAt: r.requested_at, meetingId: r.meeting_id } : null
     },
+    requestMade(recordId, pluginId, step) {
+      const r = conn.prepare('SELECT requested_at, meeting_id FROM plugin_step_requests WHERE company_id = ? AND record_id = ? AND plugin_id = ? AND step = ?')
+        .get(companyId, recordId, pluginId, step) as { requested_at: string; meeting_id: string | null } | undefined
+      return r ? { requestedAt: r.requested_at, meetingId: r.meeting_id } : null
+    },
     openRequests(pluginId, step) {
       const rows = conn.prepare(`SELECT record_id FROM plugin_step_requests
         WHERE company_id = ? AND plugin_id = ? AND step = ? AND done_at IS NULL ORDER BY requested_at, record_id LIMIT 2000`)

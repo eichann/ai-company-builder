@@ -66,7 +66,7 @@ import type { RecordRow } from '../ports/records'
 import { checkFindings, FINDINGS_MAX, type FindingProblem, type MeetingFindingInput, type MinutesDocument } from '../../shared/core/meeting-findings'
 import type { Member } from './access'
 import { isMeetingPerson, meetingAttendeeIds } from './meeting-people'
-import { companiesNamed, companiesWritten, namesBundle } from './meeting-names'
+import { bundleNaming, companiesNamed, companiesWritten, goesOnFrom, type BundleNaming } from './meeting-names'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
 import { onList, recordReader, type RecordReader } from './record-access'
 import type { ActorInput, RecordEngine, ServiceActor, ServiceRecordWriter } from './record-engine'
@@ -279,7 +279,7 @@ function fieldsOf(records: CompanyData['records'], id: string): { state: string 
 
 /**
  * What makes a まとまり a likely one for a meeting (`likelyBundles`), each outweighing those below it together: it is with
- * the participants' company; the meeting's title says its name; the title says its 相手's name — or, of a まとまり with no
+ * the participants' company; the meeting's title says its name (one that goes on from a name said is as near); the title says its 相手's name — or, of a まとまり with no
  * 相手 on it, its own title says the company the meeting is with.
  */
 const WITH_COMPANY = 4
@@ -497,11 +497,26 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       const isWith = known.size > 0 ? (c: RecordRow) => known.has(c.id) : said.size > 0 ? (c: RecordRow) => said.has(c.title) : null
       // By name only, for a まとまり that has no 相手 (made before anyone had a record of the company).
       const saysCompany = companiesNamed(metRow ? [metRow.title] : [...said, ...companiesWritten(meeting.title)])
-      return near.map(({ row, own, clients, alone }) => ({
-        row, own, against: isWith !== null && clients.length > 0 && !clients.some(isWith),
-        score: (withCompany.has(row.id) ? WITH_COMPANY : 0) + (namesBundle(meeting.title, row.title, clients.map(c => c.title)) ? NAMED : 0)
-          + ((alone ? saysCompany(row.title).size > 0 : clients.some(c => counterparts.has(c.type) && said.has(c.title))) ? CLIENT_NAMED : 0),
-      })).filter(x => x.score > 0).sort((a, b) => Number(a.against) - Number(b.against) || b.score - a.score || Number(b.own) - Number(a.own))
+      const scored = near.map(({ row, own, clients, alone }) => {
+        const naming = bundleNaming(meeting.title, row.title, clients.map(c => c.title))
+        return {
+          row, own, naming, against: isWith !== null && clients.length > 0 && !clients.some(isWith),
+          score: (withCompany.has(row.id) ? WITH_COMPANY : 0) + (naming.said ? NAMED : 0)
+            + ((alone ? saysCompany(row.title).size > 0 : clients.some(c => counterparts.has(c.type) && said.has(c.title))) ? CLIENT_NAMED : 0),
+        }
+      })
+      // A name another one goes on from (「生成AI研修」 and its 「生成AI研修 2期」) is said by 「生成AI研修の2期」 or 「… 3期」 too:
+      // the title tells the longer one only by saying it whole, else the two are as near.
+      const named = scored.filter(x => x.naming.said && !x.against)
+      /** The title says whole a name that goes on from this one: it is the longer one it says. */
+      const overtaken = (g: BundleNaming) => g.said !== null && named.some(o => o.naming.said === 'whole' && goesOnFrom(o.naming, g))
+      return scored.map(({ naming, ...x }) => {
+        if (x.against) return x
+        const saidLonger = overtaken(naming)
+        // …and one overtaken by 「… 2期」 said whole lends its nearness to that one only, never to its 「… 3期」.
+        const shorter = named.filter(n => goesOnFrom(naming, n.naming) && ((naming.said === 'whole' && !saidLonger) || !overtaken(n.naming)))
+        return { ...x, score: Math.max(x.score - (saidLonger ? NAMED : 0), ...shorter.map(n => n.score)) }
+      }).filter(x => x.score > 0).sort((a, b) => Number(a.against) - Number(b.against) || b.score - a.score || Number(b.own) - Number(a.own))
     }
   }
 
