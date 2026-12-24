@@ -1520,15 +1520,19 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     let draft: ReturnType<typeof readMailDraft>
     let reused = false
     let note = MEETING_OUTPUT_REUSED_NOTE
+    /** The server kept the files of before for the files of this call (a run's one mail drafted again): off once these are on. */
+    let replaceFiles = false
     try {
       // Only the files change: no text edit (a new version would say nothing new).
       const onlyFiles = isUpdate && Object.keys(rest).every(k => k === 'id' || k === 'expectedVersion')
       const answer = onlyFiles
         ? await access.call('GET', `/outbound/${enc(String(rest.id))}`, undefined, signal)
-        : await (async () => { const req = spec.request(rest); return access.call(req.method, req.path, req.body, signal) })()
+        // A new draft's files go up after it: said, so a draft drafted again keeps its files of before until these are on.
+        : await (async () => { const req = spec.request(isUpdate ? rest : { ...rest, filesAfter: true }); return access.call(req.method, req.path, req.body, signal) })()
       draft = readMailDraft((answer as { draft?: unknown } | undefined)?.draft)
       reused = (answer as { reused?: unknown } | undefined)?.reused === true
       note = reusedNote(answer)
+      replaceFiles = !isUpdate && (answer as { replaceFiles?: unknown } | undefined)?.replaceFiles === true
       if (draft && onlyFiles && draft.version !== rest.expectedVersion) {
         return JSON.stringify({ error: 'ほかの変更が先にありました。下書きを読み直してください。', code: 'VERSION_CONFLICT', version: draft.version })
       }
@@ -1561,6 +1565,14 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
           ...(f.record ? { record: f.record } : {}), ...(old ? { replaces: old.sha256 } : {}),
         }, signal, { timeoutMs: 120_000 })
         draft = readMailDraft((on as { draft?: unknown } | undefined)?.draft) ?? draft
+      }
+      // Every file of this call is on: the ones of before it did not name come off (one that failed above leaves them).
+      if (replaceFiles) {
+        for (const a of draft?.attachments ?? []) {
+          if (wanted.has(a.sha256) || files.some(f => f.sha256 === a.sha256) || !draft) continue
+          const off = await access.call('DELETE', `/outbound/${enc(draft.id)}/attachments/${a.sha256}?expectedVersion=${draft.version}`, undefined, signal)
+          draft = readMailDraft((off as { draft?: unknown } | undefined)?.draft) ?? draft
+        }
       }
     } catch (error) {
       if (!(error instanceof RecordsApiError || error instanceof DocumentNotMade)) throw error

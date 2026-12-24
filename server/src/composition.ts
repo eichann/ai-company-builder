@@ -192,7 +192,7 @@ import { wirePluginsLane } from './composition/plugins'
 import { wireGoogle } from './composition/google'
 import { wireMeetings } from './composition/meetings'
 import { wireOutboundMail } from './composition/outbound-mail'
-import { parsePluginRunStep } from './services/plugin-operation-checks'
+import { parsePluginRunStep } from './services/plugins'
 import { sendsOneMail } from '../../shared/core/plugin-declaration'
 import { wireJobOccurrences, wireJobRetry, wireJobs } from './composition/jobs'
 

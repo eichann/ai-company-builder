@@ -3147,9 +3147,9 @@ describe('the one mail of a run drafted again, and the addresses a まとまり 
   const drafts = () => (db.prepare('SELECT COUNT(*) AS n FROM outbound_mails WHERE company_id = ?').get(CO) as Json).n as number
   const ref = (offered: Json, email: string, source?: string) => offered.value.recipients.find((r: Json) => r.email === email && (!source || r.source === source))?.ref
   /** The run's AI drafts a mail to a colleague, keyed as the run's write. */
-  async function aiDrafts(runId: string, subject: string, body: string, about: Record<string, unknown> = { bundleId }) {
+  async function aiDrafts(runId: string, subject: string, body: string, about: Record<string, unknown> = { bundleId }, extra: Record<string, unknown> = {}) {
     const offered = await service.recipients(sato, about)
-    const made = await service.create(sato, aiIn(runId), { ...about, toRefs: [ref(offered, EMAILS['m-tanaka'])], subject, body })
+    const made = await service.create(sato, aiIn(runId), { ...about, toRefs: [ref(offered, EMAILS['m-tanaka'])], subject, body, ...extra })
     if (made.ok) ops.push({ runId, kind: 'mail-draft', refKind: 'outbound', refId: made.value.draft.id })
     return made
   }
@@ -3181,16 +3181,45 @@ describe('the one mail of a run drafted again, and the addresses a まとまり 
     expect([still.value.draft.body, still.value.draft.version]).toEqual(['本人が直した本文', 2])
   })
 
-  it('drafted again, its files of before come off (the app attaches this call\'s): a document made again is never there twice', async () => {
-    const first = await aiDrafts('run-redraft-files', '提案書のご送付', '一つ目')
-    const pdf = Buffer.from('%PDF-1.7\n%提案書 10:00\n')
-    const on = service.attach(sato, aiIn('run-redraft-files'), first.value.draft.id, { expectedVersion: first.value.draft.version, name: '提案書.pdf', contentBase64: pdf.toString('base64') })
+  /** The run's mail with a proposal PDF on it (version 2). */
+  async function withProposal(runId: string) {
+    const first = await aiDrafts(runId, '提案書のご送付', '提案書を添付します。')
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    const pdf = Buffer.from(`%PDF-1.7\n%提案書 ${runId}\n`)
+    const on = service.attach(sato, aiIn(runId), first.value.draft.id, { expectedVersion: first.value.draft.version, name: '提案書.pdf', contentBase64: pdf.toString('base64') })
     expect(on.ok, JSON.stringify(on)).toBe(true)
-    expect(on.value.draft.attachments).toHaveLength(1)
+    return on.value.draft
+  }
+
+  it('drafted again by an app that attaches after (filesAfter): its files stay until the app has put this call\'s on', async () => {
+    const d = await withProposal('run-redraft-files-after')
+    const again = await aiDrafts('run-redraft-files-after', '提案書のご送付', '二つ目', { bundleId }, { filesAfter: true })
+    expect(again.ok, JSON.stringify(again)).toBe(true)
+    expect([again.value.draft.id, again.value.draft.body, again.value.draft.attachments.map((a: Json) => a.name), again.value.replaceFiles]).toEqual([d.id, '二つ目', ['提案書.pdf'], true])
+  })
+
+  it('drafted again by an older app: its files of before come off with the new words, in one version (a document made again is never there twice)', async () => {
+    const d = await withProposal('run-redraft-files')
     const again = await aiDrafts('run-redraft-files', '提案書のご送付', '二つ目')
     expect(again.ok, JSON.stringify(again)).toBe(true)
-    expect([again.value.draft.id, again.value.draft.body, again.value.draft.attachments ?? []]).toEqual([first.value.draft.id, '二つ目', []])
+    expect([again.value.draft.id, again.value.draft.body, again.value.draft.attachments ?? [], again.value.draft.version]).toEqual([d.id, '二つ目', [], d.version + 1])
     expect(again.value.note).toMatch(/前に付けたファイルは外した/)
+  })
+
+  it('a redraft refused (an unknown recipient, an empty body or subject, too long): nothing changed — the words and the files stay', async () => {
+    const d = await withProposal('run-redraft-refused')
+    const offered = await service.recipients(sato, { bundleId })
+    for (const wrong of [
+      { toRefs: [`r${'9'.repeat(24)}`], subject: '提案書のご送付', body: '二つ目' },
+      { toRefs: [ref(offered, EMAILS['m-tanaka'])], subject: '提案書のご送付', body: '' },
+      { toRefs: [ref(offered, EMAILS['m-tanaka'])], subject: '', body: '二つ目' },
+      { toRefs: [ref(offered, EMAILS['m-tanaka'])], subject: '提案書のご送付', body: 'あ'.repeat(200_001) },
+    ]) {
+      const r = await service.create(sato, aiIn('run-redraft-refused'), { bundleId, ...wrong })
+      expect(r.ok, JSON.stringify(wrong).slice(0, 80)).toBe(false)
+      const now = (await service.get(sato, d.id)).value.draft
+      expect([now.version, now.body, now.attachments.map((a: Json) => a.name)]).toEqual([d.version, '提案書を添付します。', ['提案書.pdf']])
+    }
   })
 
   it('a mail the create only gave back (the meeting\'s thank-you made by another run) is not this run\'s to revise', async () => {

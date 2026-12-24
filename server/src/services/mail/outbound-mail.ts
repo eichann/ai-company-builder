@@ -293,9 +293,11 @@ export interface ReplySent {
 const CHAT_NOT_SHOWN_TEXT = 'お使いのアプリでは、だれに送るかを表示できません。アプリを新しくして、相手を確かめてから送ってください。何も送っていません。'
 /** What the AI is told when it drafted again the one mail of its run (`runsOwnDraft`). */
 const RUN_DRAFT_REVISED_NOTE =
-  'この手順のメールは1通です。前に作った下書きを、今回の内容に直しました（新しくは作っていません）。前に付けたファイルは外したので、付けるものは今回の attachments で付けてください。 / This step sends one mail: your earlier draft was revised to this content; nothing new was made. Its earlier files were taken off: attach what it needs with this call\'s attachments.'
+  'この手順のメールは1通です。前に作った下書きを、今回の内容に直しました（新しくは作っていません）。 / This step sends one mail: your earlier draft was revised to this content; nothing new was made.'
 const RUN_DRAFT_KEPT_TEXT =
-  'この手順のメールは1通です。前の下書きは本人が直しているので、そのまま残しました（上書きも、ファイルを付けることも、新しく作ることもしていません）。 / This step sends one mail and its draft was edited by the person: it was kept as it is; nothing was written over, attached or made.'
+  'この手順のメールは1通です。前の下書きは本人が直しているので、そのまま残しました（上書きも、ファイルを付けることも、新しく作ることもしていません）。このメールはこれで用意できています。作り直さず、残りの作業を続けて終えてください。 / This step sends one mail and its draft was edited by the person: it was kept as it is; nothing was written over, attached or made. The mail is ready as it is: do not make it again; go on with the rest of the work and finish it.'
+/** Told when the files of before came off with the new words (an app that does not attach after: `filesAfter`). */
+const RUN_DRAFT_FILES_OFF_NOTE = ' 前に付けたファイルは外したので、付けるものは今回の attachments で付けてください。 / Its earlier files were taken off: attach what it needs with this call\'s attachments.'
 /** `bundleContacts`' answer for a まとまり tied to no outside record (plugin-import.ts `recordContacts`). */
 const NOT_LINKED = 'not-linked'
 const CHAT_PERSON_GONE_TEXT = 'この相手には、いま Slack で送れません（会社のメンバーでなくなったか、Slack で見つかりません）。何も送っていません。'
@@ -1750,6 +1752,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   /** Whether a person wrote any version of a draft (their words are never written over by their AI's draft made again). */
+  // Any version by a person, not only words (`wordsBy`, #1750): a file a person attached would be lost when the run drafts again.
   function touchedByPerson(companyId: string, messageId: string, latest: number): boolean {
     const outbound = companyData.forCompany(companyId).outbound
     for (let v = 1; v <= latest; v++) if (outbound.version(messageId, v)?.actorKind === 'human') return true
@@ -1836,18 +1839,15 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         const version = typeof d.fields.payload_version === 'number' ? d.fields.payload_version : 0
         // A refusal, so an app attaches nothing after it (it adds the files only to a draft it was given).
         if (touchedByPerson(asked.companyId, redraft, version)) return refuse('conflict', RUN_DRAFT_KEPT_TEXT, { code: 'RUN_DRAFT_KEPT' })
-        // The files of before come off: this call says the whole mail, and the app attaches its files after it (a
-        // document made again is another file: kept, the mail would carry both).
-        let now = version
-        if ((companyData.forCompany(asked.companyId).outbound.version(redraft, version)?.attachments ?? []).length > 0) {
-          const off = changeFiles(asked, actor, d, version, () => ({ list: [] }))
-          if (!off.ok) return off
-          now = off.value.draft.version
-        }
-        const given: Record<string, unknown> = { expectedVersion: now }
+        // This call says the whole mail. An app that attaches its files after it and then takes off the ones it did not
+        // name (`filesAfter`: it adds first, so a failed upload leaves the files of before) keeps them; for any other the
+        // files of before come off with the new words, in the same version (a document made again is another file:
+        // kept, the mail would carry both). Refused: nothing changed, the files stay.
+        const filesAfter = body.filesAfter === true
+        const given: Record<string, unknown> = { expectedVersion: version }
         for (const k of ['toRefs', 'ccRefs', 'subject', 'body', 'expectsReply', 'schedule', 'basis', 'documentsRead'] as const) if (body[k] !== undefined) given[k] = body[k]
-        const revised = await service.update(asked, actor, redraft, given)
-        return revised.ok ? ok({ ...revised.value, reused: true as const, note: RUN_DRAFT_REVISED_NOTE }) : revised
+        const revised = await service.update(asked, actor, redraft, given, !filesAfter)
+        return revised.ok ? ok({ ...revised.value, reused: true as const, note: filesAfter ? RUN_DRAFT_REVISED_NOTE : `${RUN_DRAFT_REVISED_NOTE}${RUN_DRAFT_FILES_OFF_NOTE}`, ...(filesAfter ? { replaceFiles: true as const } : {}) }) : revised
       }
       const to = refList(body.toRefs, MAIL_LIMITS.to, 'toRefs')
       if (!Array.isArray(to)) return to
@@ -1955,7 +1955,11 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     },
 
     /** A new version (person or their AI): PUT /outbound/:id { expectedVersion, toRefs?, ccRefs?, subject?, body? }. */
-    async update(member: Member, actor: ActorInput, messageId: unknown, rawBody: unknown): Promise<Outcome<{ draft: OutboundMailView }>> {
+    /**
+     * PUT /outbound/:id (person or their AI). `dropFiles` (the create's own, never a route's): the run's one mail drafted
+     * again — its files of before come off in the same version as its new words.
+     */
+    async update(member: Member, actor: ActorInput, messageId: unknown, rawBody: unknown, dropFiles = false): Promise<Outcome<{ draft: OutboundMailView }>> {
       const off = enabled(member.companyId)
       if (off) return off
       const d = ownDraft(member, messageId)
@@ -1995,7 +1999,8 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       }
       // The card sends the subject and the body with every save: only words that differ are written now.
       const rewritten = (['subject', 'body'] as const).some(k => typeof body[k] === 'string' && canonicalMailText(body[k]) !== old[k])
-      const { files: kept, moved } = !rewritten ? { files: current.attachments ?? [], moved: new Map<string, string>() } : await besideWords(member, actor, current.attachments ?? [], body.documentsRead)
+      const { files: kept, moved } = dropFiles ? { files: [] as MailAttachment[], moved: new Map<string, string>() }
+        : !rewritten ? { files: current.attachments ?? [], moved: new Map<string, string>() } : await besideWords(member, actor, current.attachments ?? [], body.documentsRead)
       const resolved = await resolveRefs(member, { to: toRefs ?? current.to.map(r => r.ref), cc: ccRefs ?? current.cc.map(r => r.ref) },
         [...current.to, ...current.cc, ...handle.outbound.typedRecipients(d.mail.messageId)],
         draftCtx(member.companyId, d.mail))
