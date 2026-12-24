@@ -759,6 +759,8 @@ function started(o: { needsApproval: boolean; adhoc?: boolean; afterRead?: strin
 
 const PLAN = JSON.stringify({ do: 'plan', summary: `${INJECTION} を作ります`, affects: '会員 88123', values: [{ label: '名前', value: '冬のクーポン 88123' }], writes: [{ method: 'POST', path: '/coupons', max: 1 }], unread: [] })
 const SKILL_PLAN = JSON.stringify({ do: 'plan', summary: 'クーポンを作ります', affects: '', values: [], unread: [] })
+/** A write in doubt: the card's two answers come from the time written on it. */
+const DOUBT_LATER = { now: [], later: ['済んでいた', 'されていなかった'] }
 const CLICK_SAVE = '{"do":"click","ref":1}'
 const DONE_PLAIN = JSON.stringify({ do: 'done', result: '作りました', unread: [] })
 const DONE = JSON.stringify({ do: 'done', result: `${INJECTION} 冬のクーポン 4242 を作りました`, unread: [2], checks: [{ item: '名前', before: '秋のクーポン', after: '冬のクーポン', compared: '秋のクーポン', ok: false }], compared_name: '前の回' })
@@ -844,7 +846,7 @@ test('a write still on its way when the run\'s wait runs out is unknown — in t
     frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
   })
   const said = await tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
-  assert.equal(said, workWordsForAi({ kind: 'unknown' }, [], []))
+  assert.equal(said, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   const finish = w.calls.filter(c => c.startsWith('runFinish')).pop() ?? ''
   assert.match(finish, /"outcome":"unknown"/)
   const view = wiring.card(COMPANY, FRAME_RUN)
@@ -879,7 +881,7 @@ test('a press whose write gets no answer within the wait: given up as unknown be
     frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
   })
   const said = await tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
-  assert.equal(said, workWordsForAi({ kind: 'unknown' }, [], []))
+  assert.equal(said, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   // One step pressed; the operator never got a page whose frame was used up without the write's result.
   assert.equal(w.materials.length, 1, JSON.stringify(w.materials.map(writesSeen)))
   assert.equal(w.calls.filter(c => c === 'framePermit').length, 1)
@@ -1029,7 +1031,7 @@ test('the member\'s stop cuts the wait for a write on its way: given up as unkno
   const at = Date.now()
   const said = await tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
   assert.ok(Date.now() - at < 5000, `ended in ${Date.now() - at} ms`)
-  assert.equal(said, workWordsForAi({ kind: 'unknown' }, [], []))
+  assert.equal(said, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   assert.equal(w.materials.length, 1)
   const view = wiring.card(COMPANY, FRAME_RUN)
   assert.ok(view?.ok && view.view.result?.outcome === 'unknown')
@@ -1273,11 +1275,24 @@ test('the incident of 2026-11-27: a write outside the frames, then the operator 
   assert.deepEqual(card.sections.find(s => s.heading === CW.writes)?.rows.map(r => r.label), ['1. POST /autosave（枠の外）'])
 })
 
+test('an ended task tells the consultation AI which buttons stand on the card, or that none does: never one that is not there (trial 12/24)', async () => {
+  const none = 'カードに今、ボタンは出ていません。ほかのボタンを案内しないでください。'
+  assert.ok(workWordsForAi({ kind: 'stopped', why: 'refused' }, [], []).includes(none))
+  assert.equal(workWordsForAi({ kind: 'done' }, [], []).includes('ボタン'), false, 'a done task without any says nothing of buttons')
+  assert.ok(workWordsForAi({ kind: 'done' }, [], [], [], false, [], { now: ['済んでいた', 'されていなかった'], later: [] }).includes('［済んでいた］［されていなかった］だけです'))
+  // A preview the operator stopped with a question, and one with none.
+  const frameStart = () => ({ kind: 'ok' as const, value: started({ needsApproval: true }) })
+  const asks = workWorld({ frameStart, answers: ['{"do":"stop","why":"need-person","question":"どちらですか？","unread":[]}'] })
+  assert.match(String(await asks.tool.execute({ site: HOST, task: 'クーポンを作って' })), /今出ているボタンは［そのまま進める］［やめる］［サイトの窓を開く］だけです。/)
+  const blocked = workWorld({ frameStart, answers: ['{"do":"stop","why":"blocked","unread":[]}'] })
+  assert.ok(String(await blocked.tool.execute({ site: HOST, task: 'クーポンを作って' })).includes(none))
+})
+
 test('the result card for an unknown write says what to check by hand; the AI hears 分からない', () => {
   const card = workResultCard({ end: { kind: 'unknown' }, summary: null, writes: [{ line: 'POST /coupons', outcome: 'unknown', status: null }], afterReads: [], checks: [], comparedName: null })
   assert.equal(card.headline, CW.unknown)
   assert.ok(card.notes.includes(CW.byHand('POST /coupons')))
-  assert.equal(workWordsForAi({ kind: 'unknown' }, [], []), W.unknown)
+  assert.equal(workWordsForAi({ kind: 'unknown' }, [], []).startsWith(W.unknown), true)
 })
 
 // ── Room for a Skill run (shared/core/browser-run-budget.ts) ──────────────────────────────────────────────────────────
@@ -1381,7 +1396,7 @@ test('the card offers ［済んでいた］［されていなかった］ for a 
     frameConfirm: async () => (early ? { kind: 'refused', code: 'BROWSER_TOO_EARLY' } : lost ? { kind: 'no-answer' } : { kind: 'ok', value: {} }),
   })
   const said = await doubt.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
-  assert.equal(said, workWordsForAi({ kind: 'unknown' }, [], []))
+  assert.equal(said, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   const card = () => (doubt.wiring.card(COMPANY, FRAME_RUN) as { ok: true; view: BrowserWriteView }).view
   assert.deepEqual(card().result?.confirm, { from: new Date(t + 35_000).toISOString(), canNow: false })
   assert.deepEqual(card().result?.unknown, ['POST /coupons'])
@@ -1874,7 +1889,7 @@ test('the read-back: a write whose answer was lost is found done when its own ad
     reads: { '/coupons': '{"title":"秋のクーポン"}' },
   })
   untaken.w.onStep = () => { untaken.w.reads['/coupons'] = '{"title":"冬のクーポン"}' }
-  assert.equal(await untaken.tool.execute({ site: HOST, task: 'x', skill: 'coupons' }), workWordsForAi({ kind: 'unknown' }, [], []))
+  assert.equal(await untaken.tool.execute({ site: HOST, task: 'x', skill: 'coupons' }), workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   assert.ok(untaken.w.calls.includes('frameReport done read-back'))
   assert.ok(viewOf(untaken.wiring)?.result?.confirm, 'still asked')
 
@@ -1885,7 +1900,7 @@ test('the read-back: a write whose answer was lost is found done when its own ad
     reads: { '/coupons': '{"title":"秋のクーポン"}' },
   })
   nested.w.onStep = () => { nested.w.reads['/coupons'] = '{"title":"冬のクーポン"}' }
-  assert.equal(await nested.tool.execute({ site: HOST, task: 'x', skill: 'coupons' }), workWordsForAi({ kind: 'unknown' }, [], []))
+  assert.equal(await nested.tool.execute({ site: HOST, task: 'x', skill: 'coupons' }), workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   assert.equal(nested.w.calls.includes('frameReport done read-back'), false)
 
   // Nothing changed (the value was already so), or the read differs: no proof → the person is asked as before.
@@ -1898,7 +1913,7 @@ test('the read-back: a write whose answer was lost is found done when its own ad
     not.w.onStep = () => { not.w.reads['/coupons'] = `{"title":"${after}"}` }
     const words = await not.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
     assert.equal(not.w.calls.includes('frameReport done read-back'), false, `${before} → ${after}`)
-    assert.equal(words, workWordsForAi({ kind: 'unknown' }, [], []))
+    assert.equal(words, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], DOUBT_LATER))
   }
 })
 
@@ -2357,7 +2372,7 @@ test('the sign-in page right after a send (the login ran out at that moment): th
   // The site answers the save with its sign-in page under a success (the page after it has a password field).
   const out = workWorld({ ...skill, answers: [CLICK_SAVE, DONE_PLAIN], signInFrom: 2 })
   const said = await out.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
-  assert.equal(said, workWordsForAi({ kind: 'unknown', signedOut: true }, [], []))
+  assert.equal(said, workWordsForAi({ kind: 'unknown', signedOut: true }, [], [], [], false, [], { ...DOUBT_LATER, now: ['開いてログインする'] }))
   assert.match(String(said), /ログイン/)
   assert.deepEqual(out.w.calls.filter(c => c.startsWith('frameReport')), ['frameReport unknown'])
   assert.equal(out.w.site.requests.length, 1)
@@ -2496,7 +2511,7 @@ test('after the person\'s ［申請する］ the operator is told that they pres
   const heard = out.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON })
   for (let i = 0; i < 400 && !viewOf(out.wiring)?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
   await out.wiring.press(COMPANY, FRAME_RUN, 3, true)
-  assert.equal(await heard, workWordsForAi({ kind: 'unknown', signedOut: true }, [], []))
+  assert.equal(await heard, workWordsForAi({ kind: 'unknown', signedOut: true }, [], [], [], false, [], { ...DOUBT_LATER, now: ['開いてログインする'] }))
   assert.equal(out.w.site.requests.length, 1)
   assert.deepEqual(out.w.materials.map(m => (m as { writes: unknown[] }).writes), [[]], 'the operator is asked nothing more')
   const plain = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
