@@ -241,6 +241,12 @@ else installElectronAPI({
     opened(sha256)
     return { success: true }
   },
+  getOutboundMailRecipients: async () => ({ success: true, draft: withFiles, recipients: { recipients: withFiles.to, unreadable: [] } }),
+  // The second file's pages come only once the spec says so.
+  readOutboundMailAttachmentPages: async (_companyId, _messageId, sha256) => {
+    if (sha256 === ESTIMATE) await new Promise<void>(resolve => { (window as unknown as { givePages: () => void }).givePages = resolve })
+    return { success: true, pages: [{ width: 1280, height: 720, src: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><rect width="1280" height="720" fill="#eef"/></svg>')}` }] }
+  },
   removeOutboundMailAttachment: async (_companyId, _messageId, sha256, expectedVersion) => (
     sha256 === ESTIMATE && expectedVersion === withFiles.version
       ? { success: true, draft: afterRemoval }

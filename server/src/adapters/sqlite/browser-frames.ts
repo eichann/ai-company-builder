@@ -171,13 +171,13 @@ export function sqliteBrowserFrameRepository(conn: Database.Database, companyId:
       return row ? { requestId: row.request_id, page: row.page } : null
     },
     requestCard(tokenHash) {
-      const row = conn.prepare('SELECT user_id, registered_mono_ms, registered_boot FROM browser_request_cards WHERE company_id = ? AND token_hash = ?').get(companyId, tokenHash) as
-        { user_id: string; registered_mono_ms: number; registered_boot: string } | undefined
-      return row ? { userId: row.user_id, registeredMonoMs: row.registered_mono_ms, registeredBoot: row.registered_boot } : null
+      const row = conn.prepare('SELECT user_id, registered_mono_ms, registered_boot, list_approval_seq FROM browser_request_cards WHERE company_id = ? AND token_hash = ?').get(companyId, tokenHash) as
+        { user_id: string; registered_mono_ms: number; registered_boot: string; list_approval_seq: number | null } | undefined
+      return row ? { userId: row.user_id, registeredMonoMs: row.registered_mono_ms, registeredBoot: row.registered_boot, listApprovalSeq: row.list_approval_seq } : null
     },
     insertRequestCard(c) {
-      conn.prepare('INSERT INTO browser_request_cards (company_id, token_hash, user_id, registered_mono_ms, registered_boot, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(companyId, c.tokenHash, c.userId, c.registeredMonoMs, c.registeredBoot, c.createdAt)
+      conn.prepare('INSERT INTO browser_request_cards (company_id, token_hash, user_id, registered_mono_ms, registered_boot, created_at, list_approval_seq) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(companyId, c.tokenHash, c.userId, c.registeredMonoMs, c.registeredBoot, c.createdAt, c.listApprovalSeq)
     },
     insertRequestWrite(runId, seq, requestId, page) {
       conn.prepare('INSERT INTO browser_request_writes (company_id, run_id, seq, request_id, page) VALUES (?, ?, ?, ?, ?)').run(companyId, runId, seq, requestId, page)

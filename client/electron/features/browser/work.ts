@@ -24,7 +24,7 @@ import { browserPageAsksSignIn, type BrowserBrowseStop, type BrowserBrowseSurfac
 import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
   readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPersonButtons, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
-  workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
+  workCardButtons, type WorkCardButtons, workWordsForAi, workWriteLine, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
   type AfterReadResult, type WorkAnswer, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkReceipt, type WorkStopReason,
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
@@ -871,9 +871,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewNext = previewEnd && previewed.kind === 'answer' && previewed.answer.do === 'stop'
           ? workStopNext(previewEnd, operatorQuestion(previewed.answer, previewTrail)) : previewEnd ? workStopNext(previewEnd, null) : null
         let asked = false
+        let buttons: WorkCardButtons | undefined
         if (previewEnd && previewRan.runId && deps.userId() === userId) {
           const shot = previewed.kind === 'answer' ? stopScreen(previewed.screen) : null
-          keepPreview(userId, companyId, previewRan.runId, previewStoppedView(host, previewEnd, now(), previewTrail.view(), previewNext, shot, draft !== null))
+          const view = previewStoppedView(host, previewEnd, now(), previewTrail.view(), previewNext, shot, draft !== null)
+          keepPreview(userId, companyId, previewRan.runId, view)
+          buttons = workCardButtons(view)
           if (previewNext?.kind === 'decide') keepDecidable(userId, companyId, previewRan.runId, { host, skill: follows, conversationId: input.conversationId, question: previewNext.question, trial, task: sameTask(input.task) })
           if (previewNext?.kind === 'login' && previewNext.resume) keepDecidable(userId, companyId, previewRan.runId, { host, skill: follows, conversationId: input.conversationId, question: '', login: 'shown', trial, task: sameTask(input.task), signInAt: previewed.kind === 'answer' ? previewed.signInAt : null })
           input.onCard(previewRan.runId)
@@ -881,8 +884,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         }
         // The preview's run must have let the domain go before the frames run starts (one lock across both, Codex review).
         if (!previewFinished.ok) return said(W.offline)
-        if (previewed.kind === 'end') return said(workWordsForAi(previewed.end, input.items, []))
-        if (previewed.answer.do === 'stop') return said(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked && previewed.answer.why === 'need-login' ? 'login' : asked))
+        if (previewed.kind === 'end') return said(workWordsForAi(previewed.end, input.items, [], [], false, [], buttons))
+        if (previewed.answer.do === 'stop') return said(workWordsForAi({ kind: 'stopped', why: previewed.answer.why }, input.items, previewed.answer.unread, [], asked && previewed.answer.why === 'need-login' ? 'login' : asked, [], buttons))
         if (previewed.answer.do !== 'plan') return said(W.failed)
         plan = previewed.answer
         // [ad hoc] the frames from the plan, checked by the server with the declaration's rules; never pre-approvable.
@@ -1232,7 +1235,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (e.inDoubt) await syncDoubt(e)
       const unread = answer && answer.do !== 'plan' ? answer.unread : []
       if (worked.kind === 'refused') return said(worked.words)
-      const words = workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts)
+      const words = workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts, workCardButtons(viewOf(e)))
       // The numbers the site answered go on to the consultation's next site like any value read there.
       const carried = receipts.length > 0 && deps.userId() === userId ? deps.carryReceipts?.({ userId, companyId, conversationId: input.conversationId }, host, receipts) : ''
       return said([words, carried].filter(Boolean).join('\n'))
