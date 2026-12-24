@@ -1709,7 +1709,7 @@ test('two drafts in a row: the number the first site answers, of the draft\'s re
       return (await words).words
     }
     const first = (answer: { status: number; body: string; headers: Array<[string, string]> }) => run(workWorld({
-      answers: [SKILL_PLAN, CLICK_SAVE, DONE_PLAIN], draftSteps: () => DRAFT_STEPS, carryReceipts: receiptsCarried(carried), site: { requests: [], answer: () => answer },
+      answers: [SKILL_PLAN, CLICK_SAVE, DONE_PLAIN], draftSteps: () => DRAFT_STEPS, carried, site: { requests: [], answer: () => answer },
       frameStart: () => { const f = draftStarted(); return { ...f, value: { ...f.value, frames: [{ ...f.value.frames[0], receipt: s.receipt }] } } },
     }), [])
     const words = await first({ status: 200, body: s.body, headers: [['content-type', 'text/html']] })
