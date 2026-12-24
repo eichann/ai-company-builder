@@ -1680,6 +1680,35 @@ test('a draft runs for real: the server builds its frames, the preview follows i
   assert.equal(t.w.site.requests.length, 1)
 })
 
+test('two drafts in a row: the number the first site answers, of the draft\'s receipt, is typed into the second by the app; a site that only moves on after the send answers none (two unlike subjects)', async () => {
+  for (const s of [
+    { receipt: { label: '受付番号', number: 'R-{n}' }, body: '{"id":88,"no":"R-2041"}', value: 'R-2041' },
+    { receipt: { label: '予約番号', number: 'RM-{n}-{x}' }, body: '<h1>予約しました</h1><p>RM-0207-B</p>', value: 'RM-0207-B' },
+  ]) {
+    const carried = createCarriedValues({ first: 1 })
+    const run = async (t: ReturnType<typeof workWorld>, values: WorkValue[]) => {
+      const words = workWithCarried(t.wiring.work, carried, () => 'u-1')({
+        companyId: COMPANY, conversationId: 'conv-1', companyRoot: null, site: HOST, task: '番号を次へ', skill: null, draft: DRAFT, items: [], values,
+        signal: new AbortController().signal, onCard: id => t.cards.push(id),
+      })
+      for (let i = 0; i < 200 && t.wiring.waiting(COMPANY).length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
+      await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+      return (await words).words
+    }
+    const first = (answer: { status: number; body: string; headers: Array<[string, string]> }) => run(workWorld({
+      answers: [SKILL_PLAN, CLICK_SAVE, DONE_PLAIN], draftSteps: () => DRAFT_STEPS, carryReceipts: receiptsCarried(carried), site: { requests: [], answer: () => answer },
+      frameStart: () => { const f = draftStarted(); return { ...f, value: { ...f.value, frames: [{ ...f.value.frames[0], receipt: s.receipt }] } } },
+    }), [])
+    const words = await first({ status: 200, body: s.body, headers: [['content-type', 'text/html']] })
+    assert.ok(words.includes(`<<読んだ値1>>「${s.receipt.label}」`), words)
+    const next = workWorld({ answers: [SKILL_PLAN, '{"do":"type","ref":3,"text":"<<値1>>"}', CLICK_SAVE, DONE_PLAIN], draftSteps: () => DRAFT_STEPS, frameStart: () => draftStarted() })
+    await run(next, [{ label: '名前', value: '<<読んだ値1>>' }])
+    assert.deepEqual(next.w.typed, [s.value])
+    // A form's own answer that only sends the page on has no text: the guidance reads the page it went to instead.
+    assert.ok(!(await first({ status: 302, body: '', headers: [['location', '/done']] })).includes('<<読んだ値'))
+  }
+})
+
 test('a draft run stops before anything when the server\'s answer is not that draft waiting for the card, or its steps differ', async () => {
   for (const over of [{ draft: { ...DRAFT, version: `sha256:${'6'.repeat(64)}` } }, { needsApproval: false, state: 'open' }, { trial: true }, { draft: undefined }]) {
     const t = workWorld({ answers: [SKILL_PLAN], frameStart: () => draftStarted(over), draftSteps: () => DRAFT_STEPS })

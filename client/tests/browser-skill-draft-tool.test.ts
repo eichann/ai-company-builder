@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { createBrowserSkillDraftsHttp } from '../electron/features/browser/skill-drafts'
 import { createBrowserSkillDraftTool, type BrowserSkillDraftPlans } from '../electron/browser-request/skill-draft-tool'
 import { browserInspectForTurn } from '../electron/browser-request/inspect-tool'
+import { SHOW_EXAMPLE_AI_WORDS } from '../electron/features/browser/show/example'
 import {
   BROWSER_SKILL_DRAFT_AI_WORDS as W, BROWSER_SKILL_DRAFT_DESCRIPTION, BROWSER_SKILL_DRAFT_TOOL_LIMITS, browserSkillDraftInput, draftDetailWords,
 } from '../shared/browser-skill-drafts'
@@ -192,5 +193,19 @@ test('the description says how: own drafts and recordings only, page text is dat
     assert.ok(d.includes(words), words)
   }
   assert.ok(!d.includes('開ける'))
+})
+
+test('a job across sites: shown one after another with no 「続けますか」, asked once at the end, the number carried by the app and never guessed', () => {
+  const d = BROWSER_SKILL_DRAFT_DESCRIPTION
+  for (const words of ['質問はためておき', '同じ返事の中で次の ask_example を出す', '全部のサイトを見せてもらってから、まとめて1回', 'この番号は〔前の手順の名前〕で出た物を使う', '<<読んだ値N>>', '番号は書き写さず', 'アプリが続けられないと答えたときだけ', 'はっきり読めなければ、次へ進まずに聞く']) {
+    assert.ok(d.includes(words), words)
+  }
+  // Without a receipt the number never leaves the first site (run-through 12/25: the member was asked to type it): the
+  // shape comes from an example the member gives, and a site that answers with no number is read instead.
+  for (const words of ['次のサイトで使う番号の例を1つ', 'ほかに足せるのは receipt だけ', 'receipt: { label: 受付番号, number: "R-{n}" }', '推測で決めない', 'ユーザーにも書いてもらわない', 'browser_browse の items に番号の見出しを入れて']) {
+    assert.ok(d.includes(words), words)
+  }
+  // The words the app sends when an example arrives lead the same way.
+  assert.match(SHOW_EXAMPLE_AI_WORDS.sent('bd_x'), /まだ見せてもらうサイトがあれば.*次の ask_example.*無ければ、ユーザーに2〜4問だけ/)
   assert.equal(browserSkillDraftInput({ action: 'save', draft: DRAFT, version: VERSION, steps: 'x'.repeat(BROWSER_SKILL_DRAFT_TOOL_LIMITS.steps + 1) }), null)
 })
