@@ -804,6 +804,13 @@ describe('決めること follows a set as its run prepares and closes it', () =
       return res.body.data.items.filter((i: Json) => i.kind === 'approval' && i.recordId === approvalId).map((i: Json) => i.set?.count ?? null)
     }
     let approvalId = ''
+    // お知らせ's row and the Mac notice 「承認のお願いが来ました」 are both made from the person's turn; the AI's look-up is not theirs.
+    const inTurn = async (path = `/api/companies/${CO}/records/my-turn`, token?: string) => {
+      const res = await call({ ...(token ? { token } : { user: owner.userId }), method: 'GET', path })
+      expect(res.status).toBe(200)
+      return { listed: res.body.data.records.some((x: Json) => x.id === approvalId), total: res.body.data.total as number }
+    }
+    const before = (await inTurn()).total
     // As the app: every signal is a moment to read, and nothing else is.
     const opened = services.push.open(CO, owner.userId, { send: (e: Json) => { seen.push(e.kind) } })
     const other = services.push.open(CO, 'rg-lead', { send: (e: Json) => { others.push(e.kind) } })
@@ -823,13 +830,16 @@ describe('決めること follows a set as its run prepares and closes it', () =
       const asked = await res.json() as Json
       expect(res.status, JSON.stringify(asked)).toBeLessThan(300)
       approvalId = (db.prepare("SELECT ref_id FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND ref_kind = 'approval'").get(CO, runId) as Json).ref_id
-      // The run still prepares the rest of the set: no row to press apart from it.
+      // The run still prepares the rest of the set: no row to press apart from it, in 決めること or in the turn.
       expect(await decide()).toEqual([])
+      expect(await inTurn()).toEqual({ listed: false, total: before })
+      expect(await inTurn('/api/records-ai/my-turn', t.body.data.token)).toMatchObject({ listed: true })
       // Never hidden behind a run that is not at work: its claim run out (the app closed), or at it for too long.
       const column = (name: string, value: string) => db.prepare(`UPDATE ai_runs SET ${name} = ? WHERE company_id = ? AND id = ?`).run(value, CO, runId)
       const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
       column('claim_expires_at', ago(1000))
       expect(await decide()).toEqual([null])
+      expect(await inTurn()).toEqual({ listed: true, total: before + 1 })
       column('claim_expires_at', run.claimExpiresAt)
       column('created_at', ago(16 * 60_000))
       expect(await decide()).toEqual([null])
@@ -848,6 +858,7 @@ describe('決めること follows a set as its run prepares and closes it', () =
       seen.length = 0
       expect(services.aiRuns.finish(owner, runId, { generation: 1, outcome: 'failed', failure: { class: 'bad-input' } })).toMatchObject({ ok: true, value: { run: { state: 'waiting_person' } } })
       expect(await decide()).toEqual([null])
+      expect(await inTurn()).toEqual({ listed: true, total: before + 1 })
       expect(seen).toEqual(['records'])
       db.prepare("UPDATE ai_runs SET state = 'running', device_id = ?, claim_expires_at = ?, failure_class = NULL, failure_code = NULL WHERE company_id = ? AND id = ?").run(run.deviceId, run.claimExpiresAt, CO, runId)
       expect(await decide()).toEqual([])
@@ -855,6 +866,7 @@ describe('決めること follows a set as its run prepares and closes it', () =
       others.length = 0
       expect(services.aiRuns.finish(owner, runId, { generation: 1, outcome: 'done' })).toMatchObject({ ok: true, value: { run: { state: 'done' } } })
       expect(await decide()).toEqual([1])
+      expect(await inTurn()).toEqual({ listed: true, total: before + 1 })
       expect(seen).toEqual(['records'])
       expect(others).toEqual([])
     } finally { opened.close?.(); other.close?.() }
