@@ -13,7 +13,7 @@
  * Skill's names: the incident of 2026-11-27, agent-browser.md "Letting a domain go").
  */
 import { browserRecordingLine } from '../../shared/core/browser-recording'
-import { parseBrowserSkillDeclaration } from '../../shared/core/browser-skill'
+import { BROWSER_SKILL_LIMITS, parseBrowserSkillDeclaration } from '../../shared/core/browser-skill'
 import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft'
 import { outsideBracketsNote, wrapOutsideText } from '../../shared/core/outside-text'
 import type { BrowserSkillDraftDetail, BrowserSkillDraftsList } from '../../shared/types/browser-skill-drafts'
@@ -32,9 +32,9 @@ const VERSION_RE = /^sha256:[0-9a-f]{64}$/
 export const BROWSER_SKILL_DRAFT_TOOL_LIMITS = Object.freeze({
   /** Calls of the tool in one turn (reading, writing again after a 409 included). */
   callsPerTurn: 20,
-  /** What the AI may send (the server checks again: SKILL.md 32 KB, browser.yaml 8 KB). */
+  /** What the AI may send (the server checks again: SKILL.md 32 KB, browser.yaml `BROWSER_SKILL_LIMITS.bytes`). */
   steps: 32 * 1024,
-  declaration: 8 * 1024,
+  declaration: BROWSER_SKILL_LIMITS.bytes,
   recordings: 5,
 })
 

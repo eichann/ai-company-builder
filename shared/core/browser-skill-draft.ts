@@ -36,7 +36,7 @@
  *   delete, never a path beginning with a placeholder, the same domain. Reads (`never_read`, `after_read`) and the account
  *   marker may be added: they only narrow.
  */
-import { browserRecordingProblem, type BrowserRecordedSend, type BrowserRecordingContent } from './browser-recording'
+import { BROWSER_RECORDING_LIMITS, browserRecordingProblem, type BrowserRecordedSend, type BrowserRecordingContent } from './browser-recording'
 import { browserMadeSegmentPlace, browserPromiseFieldName, browserSkillQueryFits, browserSkillQueryHasPlaceholder, browserSkillQueryProblem, BROWSER_SKILL_LIMITS, isBrowserSkillPath, parseBrowserSkillDeclaration, type BrowserSkillDeclaration, type BrowserSkillWrite } from './browser-skill'
 import { browserPromiseImplicitField } from './browser-run-promise'
 
@@ -135,6 +135,8 @@ interface DraftTarget {
    * `body` is drafted and no field is "outside the promise" for it.
    */
   bodyNames: Set<string> | null
+  /** A send with as many fields as a recording keeps: more may have been sent than it says. */
+  bodyCut: boolean
 }
 
 /** A recorded send as a write target, or why it is left out. */
@@ -171,7 +173,7 @@ const saysDelete = (path: string, query: string | null) =>
 
 /** The draft's `body` of a target: the names its sends carried, or null when none can be declared (none, unread, masked, too many). */
 const bodyOf = (g: DraftTarget): string[] | null =>
-  g.bodyNames && g.bodyNames.size > 0 && g.bodyNames.size <= BROWSER_SKILL_LIMITS.body ? [...g.bodyNames].sort() : null
+  g.bodyNames && !g.bodyCut && g.bodyNames.size > 0 && g.bodyNames.size <= BROWSER_SKILL_LIMITS.body ? [...g.bodyNames].sort() : null
 
 /** A body field's last word ends with `id` (`aid`, `group_id`, `items[{n}][id]`): it may name an existing thing. */
 const namesAnId = (name: string) => /id$/i.test(name.split(/[.[\]]+/).filter(Boolean).pop() ?? '')
@@ -223,7 +225,7 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
       const key = JSON.stringify([t.method, t.override, t.path, t.query])
       let g = groups.get(key)
       if (!g) {
-        g = { ...t, seen: [], perRecording: new Map(), idFields: new Set(), first: order, answersId: false, recording, bodyNames: new Set() }
+        g = { ...t, seen: [], perRecording: new Map(), idFields: new Set(), first: order, answersId: false, recording, bodyNames: new Set(), bodyCut: false }
         groups.set(key, g)
         g.answersId = t.method === 'POST' && t.override === null && (s.answerKeys ?? []).some((k: string) => ANSWER_ID_KEYS.includes(k))
       }
@@ -232,6 +234,7 @@ export function browserSkillDraftFrom(recordings: readonly BrowserRecordingConte
       for (const f of s.fields ?? []) if (f.from === null && f.value !== 'empty' && namesAnId(f.name)) g.idFields.add(f.name)
       // The draft's `body`: every name the sends carried (never `_method` or a login / CSRF / session one); one the promise
       // cannot name, or a body not read, leaves it undeclared.
+      if (s.fields !== null && s.fields.length >= BROWSER_RECORDING_LIMITS.fieldsPerSend) g.bodyCut = true
       if (g.bodyNames !== null) {
         if (s.fields === null) g.bodyNames = null
         else for (const f of s.fields) {

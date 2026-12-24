@@ -14,8 +14,8 @@
  * marked). Names only — a recording holds no value.
  */
 import { describe, expect, it } from 'vitest'
-import { browserQueryKeptExactly, browserRecordingProblem, type BrowserRecordedSend, type BrowserRecordingContent, type BrowserRecordingStep } from '../../../shared/core/browser-recording'
-import { BROWSER_SKILL_LIMITS, parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../../shared/core/browser-skill'
+import { BROWSER_RECORDING_LIMITS, browserQueryKeptExactly, browserRecordingProblem, type BrowserRecordedSend, type BrowserRecordingContent, type BrowserRecordingStep } from '../../../shared/core/browser-recording'
+import { parseBrowserSkillDeclaration, type BrowserSkillDeclaration } from '../../../shared/core/browser-skill'
 import { browserFrameMismatch } from '../../../shared/core/browser-frame-match'
 import {
   BROWSER_SKILL_DRAFT_WORDS, browserSkillDraftConfirmDropped, browserSkillDraftCoveredProblem, browserSkillDraftFieldsUnknown, browserSkillDraftFrom, browserSkillDraftWriteBodyNotes, browserSkillDraftWriteMarks, type BrowserSkillDraft,
@@ -555,7 +555,7 @@ describe('the draft\'s `body` (agent-browser.md "The run\'s promise": the fields
   })
 
   it('a write with no body drafted is marked so the card says it (review of #1652): no field sent, a body not read, masked names, more fields than a body holds', () => {
-    const many = Array.from({ length: BROWSER_SKILL_LIMITS.body + 1 }, (_, k) => ({ name: `field_${String.fromCharCode(97 + Math.floor(k / 26))}${String.fromCharCode(97 + (k % 26))}`, value: '値1', from: null }))
+    const many = Array.from({ length: BROWSER_RECORDING_LIMITS.fieldsPerSend }, (_, k) => ({ name: `field_${String.fromCharCode(97 + Math.floor(k / 26))}${String.fromCharCode(97 + (k % 26))}`, value: '値1', from: null }))
     const d = draftOf([recording(SHOP, [
       send(1, 'POST', '/api/a'),
       send(2, 'POST', '/api/b', { fields: null }),

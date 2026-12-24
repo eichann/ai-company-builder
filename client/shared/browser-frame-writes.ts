@@ -150,6 +150,8 @@ export interface HeldWriteShape {
   query: string | null
   /** Every body field by name (form, multipart text parts, a JSON object's top-level keys), values as text. */
   fields: ReadonlyMap<string, readonly string[]>
+  /** The file fields of a form sent with no file chosen. Only a target that declares each (`files`) may carry them. */
+  noFile?: readonly string[]
 }
 
 const formFields = (text: string): Map<string, string[]> => {
@@ -174,32 +176,37 @@ function jsonFields(text: string): Map<string, string[]> | null {
   return out
 }
 
+/** The head and content Chromium gives a file field nobody chose a file for: exactly this, any other `filename` is a file. */
+const NO_FILE_PART_RE = /^Content-Disposition: form-data; name="([^"\r\n]*)"; filename=""\r\nContent-Type: application\/octet-stream\r\n\r\n$/
+
 /**
- * A multipart body's text parts; a part carrying a file (`filename`) refuses the whole write (design memo 追記). A file field
- * nobody chose a file for (`filename=""` and nothing in it, as every form sends it) carries none: it is left out.
+ * A multipart body's text parts, and the file fields sent with no file (`noFile`); a part carrying a file (`filename`)
+ * refuses the whole write (design memo 追記). Every delimiter must stand at a line's start, as a browser writes it: one
+ * inside a value would be read here as a part the site never sees (null: unreadable).
  */
-function multipartFields(text: string, contentType: string): Map<string, string[]> | 'file' | null {
+function multipartFields(text: string, contentType: string): { fields: Map<string, string[]>; noFile: string[] } | 'file' | null {
   const m = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType)
   const boundary = m ? (m[1] ?? m[2]) : null
   if (!boundary) return null
   const parts = text.split(`--${boundary}`)
-  if (parts.length < 2 || !parts[parts.length - 1].startsWith('--')) return null
-  const out = new Map<string, string[]>()
+  if (parts.length < 2 || parts[0] !== '' || !/^--(\r\n)?$/.test(parts[parts.length - 1])) return null
+  const fields = new Map<string, string[]>()
+  const noFile: string[] = []
   for (const raw of parts.slice(1, -1)) {
-    const part = raw.startsWith('\r\n') ? raw.slice(2) : raw
+    if (!raw.startsWith('\r\n') || !raw.endsWith('\r\n')) return null
+    const part = raw.slice(2, -2)
+    const none = NO_FILE_PART_RE.exec(part)
+    if (none) { noFile.push(none[1]); continue }
     const end = part.indexOf('\r\n\r\n')
     if (end === -1) return null
-    const head = part.slice(0, end)
-    const disposition = head.split('\r\n').find(l => /^content-disposition:/i.test(l))
-    if (!disposition || !/form-data/i.test(disposition)) return null
-    if (/;\s*filename=""\s*$/i.test(disposition) && part.slice(end + 4) === '\r\n') continue
-    if (/;\s*filename\*?=/i.test(disposition)) return 'file'
-    const name = /;\s*name="([^"]*)"/i.exec(disposition)?.[1]
+    const dispositions = part.slice(0, end).split('\r\n').filter(l => /^content-disposition:/i.test(l))
+    if (dispositions.length !== 1 || !/form-data/i.test(dispositions[0])) return null
+    if (/;\s*filename\*?=/i.test(dispositions[0])) return 'file'
+    const name = /;\s*name="([^"]*)"/i.exec(dispositions[0])?.[1]
     if (name === undefined) return null
-    const value = part.slice(end + 4).replace(/\r\n$/, '')
-    out.set(name, [...(out.get(name) ?? []), value])
+    fields.set(name, [...(fields.get(name) ?? []), part.slice(end + 4)])
   }
-  return out
+  return { fields, noFile }
 }
 
 /**
@@ -212,6 +219,7 @@ export function readHeldWrite(input: { method: string; url: string; host: string
   try { u = new URL(input.url) } catch { return { ok: false, problem: 'host' } }
   if (u.protocol !== 'https:' || u.hostname !== input.host || u.port !== '' || u.username !== '' || u.password !== '') return { ok: false, problem: 'host' }
   let fields: Map<string, string[]>
+  let noFile: string[] = []
   const type = input.contentType.toLowerCase()
   if (input.body.kind === 'unreadable') return { ok: false, problem: 'unreadable' }
   // A file element only the run can fill (from the copy it read): never read as it is.
@@ -232,12 +240,13 @@ export function readHeldWrite(input: { method: string; url: string; host: string
     const mp = multipartFields(input.body.text, input.contentType)
     if (mp === 'file') return { ok: false, problem: 'file' }
     if (!mp) return { ok: false, problem: 'unreadable' }
-    fields = mp
+    fields = mp.fields
+    noFile = mp.noFile
   } else return { ok: false, problem: 'unreadable' }
   if ((fields.get('_method')?.length ?? 0) > 1) return { ok: false, problem: 'repeated-method' }
   // `search` is '' both for no `?` and for a bare one; the address (without its fragment) tells them apart.
   const query = u.search !== '' ? u.search.slice(1) : u.href.split('#')[0].includes('?') ? '' : null
-  return { ok: true, shape: { method: input.method.toUpperCase(), path: u.pathname, query, fields } }
+  return { ok: true, shape: { method: input.method.toUpperCase(), path: u.pathname, query, fields, ...(noFile.length > 0 ? { noFile } : {}) } }
 }
 
 /** One frame of the run as the app holds it: the server's view (its fixed fields, how many units are left). */
@@ -323,11 +332,11 @@ export const pressValueShowable = (value: string): boolean => !PRESS_VALUE_BAD_R
 /**
  * What the person's card shows of a held write to a `confirm: person` frame: the address's open parts (which record it
  * writes to), then every body field it carries that is bound or shown, in the order the page sent them, with the value as
- * sent (several values joined; an empty one said so). Fixed fields (the Skill's own) and the frameworks' anti-forgery
+ * sent (several values joined); the fields and file fields sent empty in one row, but an amount. Fixed fields (the Skill's own) and the frameworks' anti-forgery
  * fields are left out; a field nobody can explain never gets here (the promise refused it first). Null when a value
  * cannot be shown as it is sent (`pressValueShowable`): such a write is refused, never pressed.
  */
-export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'money'>, shape: HeldWriteShape): PressCardItem[] | null {
+export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'money' | 'files'>, shape: HeldWriteShape): PressCardItem[] | null {
   const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
   const money = new Set(frame.money ?? [])
   const items: PressCardItem[] = []
@@ -347,10 +356,12 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
     const values = sent.map(browserValueText)
     const label = bound ? (frame.bind as Record<string, string>)[k] : (frame.show as Record<string, string>)[k]
     if (!values.every(pressValueShowable)) return null
-    if (values.every(v => v === '')) { empty.push(label); continue }
+    // An amount left out keeps a row of its own, first as every amount.
+    if (!money.has(k) && values.every(v => v === '')) { empty.push(label); continue }
     const shown = values.map(v => (money.has(k) ? pressMoneyText(v) : v))
-    items.push({ label, value: shown.join('、'), byAi: !bound, ...(money.has(k) ? { money: true } : {}) })
+    items.push({ label, value: shown.every(v => v === '') ? BROWSER_WORK_CARD_WORDS.pressNoValue : shown.join('、'), byAi: !bound, ...(money.has(k) ? { money: true } : {}) })
   }
+  for (const k of shape.noFile ?? []) if (own(frame.files, k)) empty.push((frame.files as Record<string, string>)[k])
   if (empty.length > 0) items.push({ label: BROWSER_WORK_CARD_WORDS.pressEmpty, value: empty.join('、'), byAi: false })
   // What changes from one application to the next first (owner 12-23: the person looks at those): amounts, then the values
   // the person did not give (the record it writes to among them), then the person's own; the page's order within each.
@@ -1292,6 +1303,7 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressByAi: 'あなたが入れた値ではありません',
   pressTarget: '書く先',
   pressEmpty: '空のまま送る欄',
+  pressNoValue: '（空）',
   pressCancel: 'やめる',
   pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',
   pressFailed: '押したことを ACB に記録できませんでした。サイトには送っていません。少し待ってから、もう一度押してください。',

@@ -9,7 +9,7 @@
  * - a file element for a field the target does not declare, with no approved file, or given twice refuses the write;
  * - a file element without a head right before it, or with a head the app does not know, is unreadable;
  * - the core's text has no filled file part (so it reads the write's fields), but a file the page read into memory and
- *   sent as bytes stays in it (the core refuses that as before); an empty optional file field is left out of it;
+ *   sent as bytes stays in it (the core refuses that as before); an empty file field is told by its name;
  * - main reads only a regular file inside the company folder (no `..`, no link on the way, not `.git`), at most 10 MB and
  *   8 per run, and the stand-in the page gets holds zeros of the same name and size.
  */
@@ -89,7 +89,7 @@ test('a file element without the head right before it, or with a head the app do
   assert.deepEqual(assembleHeldParts({ contentType: CT, parts: formParts(), declared, approved: new Map([['contract', smuggling]]) }), unreadable)
 })
 
-test('a file the page read into memory and sent as bytes stays for the core, which refuses it; an empty optional field is left out', () => {
+test('a file the page read into memory and sent as bytes stays for the core, which refuses it; an empty file field is told by its name', () => {
   const inMemory = assembleHeldParts({ contentType: CT, parts: [text(`${head('contract', 'a.pdf')}%PDF\r\n--${B}--\r\n`)], declared, approved })
   assert.ok(inMemory.ok)
   assert.equal(readHeldWrite({ method: 'POST', url: 'https://example.test/a', host: 'example.test', contentType: CT, body: { kind: 'text', text: inMemory.fieldsText } }).ok, false)
@@ -102,6 +102,7 @@ test('a file the page read into memory and sent as bytes stays for the core, whi
   const read = readHeldWrite({ method: 'POST', url: 'https://example.test/a', host: 'example.test', contentType: CT, body: { kind: 'text', text: withEmpty.fieldsText } })
   assert.ok(read.ok)
   assert.deepEqual([...read.shape.fields.keys()], ['title'])
+  assert.deepEqual(read.shape.noFile, ['optional'], 'told to the frame, which must declare it')
   assert.ok(new TextDecoder().decode(withEmpty.body).includes('name="optional"; filename=""'), 'the empty field still goes to the site as the page made it')
 })
 

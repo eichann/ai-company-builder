@@ -98,7 +98,7 @@ export function browserSkillRef(skill: unknown): string | null {
 
 export const BROWSER_SKILL_LIMITS = Object.freeze({
   /** The file's size in UTF-8 bytes. */
-  bytes: 8 * 1024,
+  bytes: 32 * 1024,
   writes: 16,
   /** A write target's most uses in one run. */
   max: 20,
@@ -114,13 +114,16 @@ export const BROWSER_SKILL_LIMITS = Object.freeze({
   fieldName: 64,
   fieldValue: 100,
   marker: 64,
-  /** The body fields a write target lists as free to carry (`body`; agent-browser.md "The run's promise"). */
-  body: 64,
+  /**
+   * The body fields a write target lists as free to carry (`body`; agent-browser.md "The run's promise"): as many as a permit
+   * checks (`checkFields`, browser-run-promise.ts) — what guards a long form is that the card names every field, not a count.
+   */
+  body: 200,
   /** The body fields bound to a promised value (`bind`) and each value's label. */
   bind: 8,
   bindLabel: 40,
   /** The body fields shown to the person under a heading before they send (`show`) and each heading's length. */
-  show: 64,
+  show: 200,
   showLabel: 40,
   /** The words on the button the person presses to send a `confirm: person` write (`button`; default 「申請する」). */
   button: 8,
@@ -254,7 +257,7 @@ export type BrowserSkillProblem =
 
 /** Plain Japanese for each problem (the admin's 「Skill の承認」 and refusals). */
 export const BROWSER_SKILL_PROBLEM_WORDS: Readonly<Record<BrowserSkillProblem, string>> = Object.freeze({
-  'too-large': '宣言のファイルが大きすぎます（8KB まで）。',
+  'too-large': '宣言のファイルが大きすぎます（32KB まで）。',
   'not-yaml': '宣言のファイルを読めません（書き方が決まりに合っていません）。',
   'not-object': '宣言のファイルの形が決まりに合っていません。',
   'unknown-key': '宣言に、決まりにない項目があります。',
@@ -559,7 +562,7 @@ function filesOf(
   return out
 }
 
-/** `money`: 1–64 distinct field names, each a `bind` or `show` field. Absent → undefined; anything else → false. */
+/** `money`: 1–200 distinct field names, each a `bind` or `show` field. Absent → undefined; anything else → false. */
 function moneyOf(v: unknown, bind: Readonly<Record<string, string>> | undefined, show: Readonly<Record<string, string>> | undefined): string[] | undefined | false {
   if (v === undefined) return undefined
   if (!Array.isArray(v) || v.length === 0 || v.length > BROWSER_SKILL_LIMITS.show || new Set(v).size !== v.length) return false
@@ -573,7 +576,7 @@ const isCleanLabel = (label: unknown, max: number): label is string =>
   && label.normalize('NFC') === label && !LABEL_BAD_RE.test(label)
 
 /**
- * `show`: 1–64 `field: heading`; a field listed in `body` (so `body` must be declared), never fixed, never bound, never a
+ * `show`: 1–200 `field: heading`; a field listed in `body` (so `body` must be declared), never fixed, never bound, never a
  * login / CSRF / session one. Absent → undefined; anything else → false.
  */
 function showOf(v: unknown, fixed: Readonly<Record<string, string>>, body: readonly string[] | undefined, bind: Readonly<Record<string, string>> | undefined): Record<string, string> | undefined | false {
@@ -617,7 +620,7 @@ const bindFieldName = (k: unknown): k is string => browserPromiseFieldName(k) &&
 // eslint-disable-next-line no-control-regex
 const LABEL_BAD_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
 
-/** `body`: 1–64 distinct field names, none of them fixed; absent → undefined; anything else → false. */
+/** `body`: 1–200 distinct field names, none of them fixed; absent → undefined; anything else → false. */
 function bodyOf(v: unknown, fixed: Readonly<Record<string, string>>): string[] | undefined | false {
   if (v === undefined) return undefined
   if (!Array.isArray(v) || v.length === 0 || v.length > BROWSER_SKILL_LIMITS.body) return false
