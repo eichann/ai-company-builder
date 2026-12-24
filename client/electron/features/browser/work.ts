@@ -56,7 +56,7 @@ import type { BrowserWaitingCard } from '../../../shared/browser-waiting-cards'
 import { browserPromiseState, browserPromiseValueKey, buildBrowserRunPromise, type BrowserRunPromiseAddition, type BrowserRunPromiseInput } from '../../../../shared/core/browser-run-promise'
 import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lines-api'
 import { sendEnd, type PendingEnds } from './pending-ends'
-import { operatePage, signInPlace, type PageAttach, type PageOperationEnd, type PageTask, type PageWrites } from './page-operation'
+import { NO_PAGE_WRITES, operatePage, pause, signInPlace, type PageAttach, type PageOperationEnd, type PageTask } from './page-operation'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
 import { CARRIED_WORDS, carriedUnseen, type WorkValue } from '../../../shared/browser-carried'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
@@ -99,6 +99,8 @@ export interface BrowserWorkDeps {
   writeStartMs?: number
   /** How long after a press that made no write yet the next press waits (default `BROWSER_WORK_LIMITS.pressGapMs`; tests shorten it). */
   pressGapMs?: number
+  /** The waits before the operator is asked again after no answer (tests shorten them). */
+  againMs?: readonly number[]
   /** Ends the server did not hear (a lost `end` / `finish`): retried, and flushed before this member's next task. */
   pendingEnds?: PendingEnds
   /**
@@ -366,18 +368,9 @@ const personSendsNow = (writer: FrameWriter) => {
   const frames = writer.frames()
   return frames.every(f => f.confirm === 'person') ? workPersonButtons(frames.filter(f => f.left > 0 && !writer.seen().some(w => w.frame === f.frame))) : []
 }
-/** The preview: the page's writes are all refused, so there is none to wait for. */
-const NO_PAGE_WRITES: PageWrites = { settle: async () => true, unknown: () => false, sending: () => 0, heldCount: () => 0, cameLate: async () => false, look: () => async () => {}, acting: () => {} }
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
 /** The screen the operator stopped on, as its card keeps it (memory only). */
 const stopScreen = (image: BrowserOperatorImage | null | undefined) => browserStopScreen(image, bytes => Buffer.from(bytes).toString('base64'))
-/** A short wait that ends at once when the run is cut. */
-const pause = (ms: number, signal: AbortSignal): Promise<void> => new Promise((resolve) => {
-  const timer = setTimeout(done, ms)
-  function done() { clearTimeout(timer); signal.removeEventListener('abort', done); resolve() }
-  signal.addEventListener('abort', done, { once: true })
-})
-
 /** The trails that did anything, as a view's field (absent when none). */
 const trailOf = (trails: readonly OperatorTrailRecorder[]) => {
   const trail = trailForCard(trails.map(t => t.view()))
@@ -1406,7 +1399,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           acting: n => { if (o.actions) o.actions.n = n },
         } : NO_PAGE_WRITES,
         going: {
-          current: o.current, whyNot: o.whyNot, steps: budget.steps, timeLeft: () => deadline - now(), signal: o.cut.signal,
+          current: o.current, whyNot: o.whyNot, steps: budget.steps, timeLeft: () => deadline - now(), signal: o.cut.signal, ...(deps.againMs ? { againMs: deps.againMs } : {}),
           nextStep: async () => {
             const a = await deps.api.runContinue(o.companyId, browseRunId)
             return a.kind === 'ok' ? null : { reason: a.kind === 'no-answer' ? 'no-answer' : 'refused', why: continueStop(a) }

@@ -912,6 +912,8 @@ export function browseMaterial(input: {
   /** The operator's notes from its previous step (its own words, outside text to it as well). */
   notes?: string
   round: number
+  /** What was wrong with its last answer (the app's fixed sentence), or null: none. */
+  retry?: string | null
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
   return {
@@ -922,6 +924,7 @@ export function browseMaterial(input: {
     notes: o(input.notes ?? ''),
     round: input.round,
     roundsLeft: L.rounds - input.round,
+    ...(input.retry ? { retry: input.retry } : {}),
   }
 }
 

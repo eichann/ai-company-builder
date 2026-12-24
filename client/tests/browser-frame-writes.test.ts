@@ -188,34 +188,25 @@ test('a plan\'s slips of form are taken where that is safe: a Skill run\'s write
   assert.deepEqual(parseWorkAnswer(plan({ values: [{ label: 'a', value: 'b', note: 'c' }] }), { ...ctx, adhoc: false }), { problem: 'plan-value' })
 })
 
-test('an answer out of form is asked again once, within the run\'s steps, with the app\'s fixed words; a second slip ends the run and the card\'s trail names the rule', async () => {
+test('an answer out of form does nothing and is asked again with the app\'s fixed words, as often as the run\'s steps allow; one at the last step ends the run and the card\'s trail names the rule', async () => {
   // A slip, then a good plan: the card comes, and the re-ask told only the rule, in the app's words.
-  const once = workWorld({ answers: [JSON.stringify({ do: 'plan', summary: 'x', values: [], unread: [], color: 'red' }), SKILL_PLAN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
+  const once = workWorld({ answers: ['not json at all', JSON.stringify({ do: 'plan', summary: '', values: [], unread: [] }), JSON.stringify({ do: 'plan', summary: 'x', values: [], unread: [], color: 'red' }), SKILL_PLAN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
   const running = once.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
   try {
     for (let i = 0; i < 100 && once.cards.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
-    assert.deepEqual(once.cards, [FRAME_RUN], 'the plan of the second answer reached the card')
-    assert.equal(once.w.materials.length, 2)
+    assert.deepEqual(once.cards, [FRAME_RUN], 'the plan of the fourth answer reached the card')
+    assert.equal(once.w.materials.length, 4)
     assert.equal((once.w.materials[0] as { retry?: unknown }).retry, undefined)
-    assert.equal((once.w.materials[1] as { retry?: unknown }).retry, workRetrySentence('plan-keys'))
-    assert.ok(!JSON.stringify(once.w.materials[1]).includes('red'), 'never the operator\'s own slip')
+    assert.deepEqual(once.w.materials.slice(1).map(m => (m as { retry?: unknown }).retry), [workRetrySentence('not-json'), workRetrySentence('plan-summary'), workRetrySentence('plan-keys')])
+    assert.ok(!JSON.stringify(once.w.materials[3]).includes('red'), 'never the operator\'s own slip')
     // Each answer is one of the run's steps (the server was asked before each).
-    assert.equal(once.w.continues, 2)
+    assert.equal(once.w.continues, 4)
   } finally {
     // The card waits for ［任せる］ (minutes): let it go whatever was asserted, so the test never hangs on it.
     once.wiring.cancel(COMPANY, FRAME_RUN)
     await Promise.race([running, new Promise(resolve => setTimeout(resolve, 1000).unref())])
   }
 
-  // Two slips in a row: the run ends (bad-answer), the stopped preview's card names the rule in fixed words.
-  const twice = workWorld({ answers: ['not json at all', JSON.stringify({ do: 'plan', summary: '', values: [], unread: [] })], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
-  const said = await twice.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
-  assert.equal(said, workWordsForAi({ kind: 'stopped', why: 'operator' }, [], [], [], false, [], SEE))
-  assert.equal(twice.w.materials.length, 2)
-  assert.ok(String(twice.w.calls.find(c => c.startsWith('runFinish'))).includes('bad-answer'))
-  const card = twice.wiring.previewCard('u-1', COMPANY, `bo_${'a'.repeat(32)}`)
-  assert.equal(card?.trail?.[0].problem, 'plan-summary')
-  assert.equal(readBrowserCard(card?.card) !== null, true)
   // Out of form at the last of the run's steps: no re-ask past the budget — the run ends on the slip, named, not on rounds.
   const steps = BROWSER_RUN_BUDGETS.standard.steps
   const last = workWorld({ answers: [...new Array(steps - 1).fill('{"do":"wait","seconds":1}'), 'nope'], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }) })
