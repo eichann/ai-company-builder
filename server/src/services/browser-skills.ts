@@ -52,7 +52,6 @@ import type { MembershipRepository } from '../ports/memberships'
 import { logError, logId, type Fixed } from '../lib/error-log'
 import { hasFullAccess, type Member } from './access'
 import { ok, refuse, type Outcome, type Refusal } from './outcome'
-import { createBrowserFlowService } from './browser-flows'
 
 /** True when the declaration before (text) had a write the person sends that `after` no longer asks them for; unreadable before: false. */
 const confirmDroppedBy = (before: string, after: BrowserSkillDeclaration): boolean => {
@@ -358,7 +357,7 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
     return textOf !== 'admins' && textOf !== `user:${member.userId}` && !r.textSeen(path, files, member.userId)
   }
 
-  const service = {
+  return {
     /** GET /browser-skill-approvals (owner/admin): every company and department Skill with `browser.yaml`, as read now. */
     async list(member: Member): Promise<Outcome<BrowserSkillsView>> {
       if (!hasFullAccess(member.role)) return forbidden()
@@ -613,11 +612,6 @@ export function createBrowserSkillService(deps: BrowserSkillDeps) {
         : `ブラウザ操作：${skill}の手順が直りました。書いてよい送り先と回数は変わらないので、止めずに動きます。直した中身を一度確かめてください`
     },
   }
-  /** A flow's approval over exactly its steps' approvals of this service (services/browser-flows.ts). */
-  const flows = createBrowserFlowService({
-    companyData: deps.companyData, clock: deps.clock, source: deps.source, sha256: deps.sha256, placeOf: browserSkillPlaceOf, skills: service,
-  })
-  return { ...service, flows }
 }
 
 export type BrowserSkillService = ReturnType<typeof createBrowserSkillService>

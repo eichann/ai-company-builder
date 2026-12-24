@@ -141,6 +141,7 @@ export function MappingEditor({ pluginId, system, detail, busy, nameOf, onSave, 
                         {(Object.keys(WRITE_CHOICE_LABELS) as WriteChoice[]).filter((c) => !(autoUnavailable(r) && c === 'auto'))
                           .map((c) => <option key={c} value={c}>{WRITE_CHOICE_LABELS[c]}</option>)}
                       </select>
+                      {r.aiAsks && r.choice === 'auto' && <p className="mt-1 text-small text-muted-foreground">AI が書くときは、頼んだ本人が確かめて押してから書き戻します。</p>}
                       {closingNote(r) && <p className="mt-1 text-small text-muted-foreground">{closingNote(r)}</p>}
                     </td>
                   </tr>

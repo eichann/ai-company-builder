@@ -121,8 +121,8 @@ export function desktopNoticeFor(item: TurnItem): { title: string; body: string 
       : { title: 'あなたの番に新しく来ました', body: item.title }
 }
 
-/** What clicking a Mac notification opens: the task list (the morning summary), else just the app. */
-export type DesktopTarget = 'tasks' | 'app'
+/** What clicking a Mac notification opens: 受け箱 (the morning summary), a record's card with 受け箱 beside it, else just the app. */
+export type DesktopTarget = 'tasks' | 'app' | { recordId: string }
 
 export interface DesktopNotice {
   /** The notice's id (kept as shown on this PC), or `turn:<item key>` for a new item in あなたの番. */
@@ -149,11 +149,11 @@ export function desktopNoticesOf(before: ReadonlySet<string> | null, turn: TurnI
   const fresh = notices.filter(n => n.desktop && !n.read)
   const askedFor = new Set(fresh.filter(n => n.kind === 'asked').map(n => n.recordId))
   const out: DesktopNotice[] = fresh.filter(n => !shown.has(n.id)).map(n => ({
-    key: n.id, title: n.desktop!.title, body: n.desktop!.body, target: n.kind === 'morning_summary' ? 'tasks' as const : 'app' as const,
+    key: n.id, title: n.desktop!.title, body: n.desktop!.body, target: n.kind === 'morning_summary' ? 'tasks' as const : n.recordId ? { recordId: n.recordId } : 'app' as const,
   }))
   for (const item of newTurnItems(before, turn)) {
     if (askedFor.has(item.id) && !item.waitCameBack) continue
-    out.push({ key: `turn:${turnItemKey(item)}`, ...desktopNoticeFor(item), target: 'app' })
+    out.push({ key: `turn:${turnItemKey(item)}`, ...desktopNoticeFor(item), target: { recordId: item.id } })
   }
   return out.slice(0, DESKTOP_NOTICES_PER_CHECK)
 }

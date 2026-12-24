@@ -90,6 +90,8 @@ const findingsView = (): MeetingFindingsView | null => FINDINGS === null || FIND
   hidden: FINDINGS === 'later' ? null : FINDING_ROWS.filter(f => hiddenBy.has(f.id)).map(f => ({ id: f.id, by: hiddenBy.get(f.id)!, mine: hiddenBy.get(f.id) === ME, text: hiddenBy.get(f.id) === ME ? f.text : null })),
   version: FINDINGS === 'later' ? null : `v${findingsAt}`,
 }
+let afterStarted = false
+let afterPresses = 0
 const THREE = params.get('three') === '1'
 // How main answers the card (`?card=fail|off|throw`, or `__acbMeetings.cardAnswer` later): null = the meeting.
 let cardAnswer: 'fail' | 'off' | 'throw' | null = (['fail', 'off', 'throw'] as const).find(k => k === params.get('card')) ?? null
@@ -156,6 +158,13 @@ installElectronAPI({
     if (CLOCK === 'taken') return { success: false, error: 'この会議は、もう AI が読んでいるか、読み終わっています。' }
     move(id, { state: 'asked', by: ME, clockAsked: false })
     return { success: true, version: find(id).version }
+  },
+  // `?after=1`: what follows the meeting did not begin, `?after=fail`: nor does the first ［もう一度］, `?after=elsewhere`: another PC moved it first.
+  meetingAfter: async (_c, id, start) => {
+    if (start) say(`start ${id}`)
+    if (start && afterPresses++ === 0 && params.get('after') === 'fail') return { success: false, error: 'サーバーに接続できません。' }
+    if (start) afterStarted = true
+    return { success: true, notStarted: params.has('after') && !afterStarted, started: start && params.get('after') !== 'elsewhere' }
   },
   getMeetingFindings: async () => {
     if (FINDINGS !== null) say('findings')

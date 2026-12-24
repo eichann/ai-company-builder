@@ -230,6 +230,14 @@ export function resolveAccess(
 }
 
 /**
+ * Is `path` open to everyone: could a plain member no rule names — whoever joins next — read it? Not the same as "all the
+ * members of now read it": a place opened to each of them by name is still opened to some people only.
+ */
+export function openToEveryone(scopes: ScopeWithRules[], companyId: string, path: string): boolean {
+  return resolveAccess(companyId, '', path, { getMemberRole: () => 'member', listScopes: () => scopes }).read
+}
+
+/**
  * Does this scope gate everything inside it (resolveAccess step 5)? A private
  * folder, or a read-restricted place of a company without the shared folder.
  */

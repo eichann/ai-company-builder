@@ -3,7 +3,7 @@
 // consultation — and ［招待する］) with whether the card could be read; a meeting not read yet asks for the
 // reading where its summary would be; then the summary, the proposals (drawn by the screen), the
 // series' automatic reading and the 案件. An older server answers nothing here: no buttons, plain lists, said so.
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { ChatCircleDots, CircleNotch, UserPlus } from '@phosphor-icons/react'
 import type { MeetingArrivalView } from '../../../../shared/minutes-app'
 import type { MinutesReviewView } from '../../../../shared/task-card'
@@ -12,6 +12,7 @@ import { GOOGLE_OPENED_TEXT, GOOGLE_RENEW_MINUTES_TEXT } from '../../../../share
 import { renewMinutesPermission, requestMeetingReading, setMeetingAutoSeries, skipMeetingReading, undoMeetingSkip } from '../api'
 import { useMeetingCardState } from '../hooks/useMeetingCardState'
 import { meetingBanner, readingWords, SERIES_CHOICES } from '../model'
+import { MeetingAfter } from './MeetingAfter'
 import { InviteDialog } from './InviteDialog'
 import { MeetingFindings } from './MeetingFindings'
 
@@ -28,6 +29,8 @@ interface Props {
   hasSummary: boolean
   outputs: ReactNode
   bundle: ReactNode
+  /** The 案件 field holds the one thing to press here: right under the summary, above what the AI proposes. */
+  bundleFirst: boolean
   /** The proposals and decisions of a read meeting (the tasks feature's part). */
   renderReview: (review: MinutesReviewView) => ReactNode
   /** Something changed on the server (the list and the banner read again). */
@@ -45,7 +48,7 @@ function readOffered(companyId: string): Set<string> {
   } catch { return new Set() }
 }
 
-export function MeetingPanel({ companyId, meetingId, members, onConsult, summary, hasSummary, outputs, bundle, renderReview, onChanged }: Props) {
+export function MeetingPanel({ companyId, meetingId, members, onConsult, summary, hasSummary, outputs, bundle, bundleFirst, renderReview, onChanged }: Props) {
   const { load, reloading, reload } = useMeetingCardState(companyId, meetingId)
   const [inviting, setInviting] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -117,6 +120,8 @@ export function MeetingPanel({ companyId, meetingId, members, onConsult, summary
   const canSkip = m?.status === 'arrived' || m?.status === 'failed' || (readingBanner?.kind === 'reading' && readingBanner.canSkip)
   const skipButton = m && canSkip && <button type="button" disabled={busy} onClick={() => void skip(m.version)} className={SMALL_BUTTON}>読まない</button>
   const again = <button type="button" disabled={reloading} onClick={reload} className={SMALL_BUTTON}>{reloading ? '読み込んでいます…' : 'もう一度'}</button>
+  // Keyed, so the field keeps what it shows and what was pressed in it when it moves up.
+  const field = <Fragment key="bundle">{bundle}</Fragment>
   return (
     <section aria-label="この会議の議事録" className="space-y-5">
       <div data-meeting-actions className="space-y-2">
@@ -170,6 +175,7 @@ export function MeetingPanel({ companyId, meetingId, members, onConsult, summary
           <div className="flex flex-wrap items-center gap-1.5">{readButton}{skipButton}</div>
         </section>
       ) : summary}
+      {[...(bundleFirst ? [field] : []), <Fragment key="rest">
       {m?.status === 'read' && <MeetingFindings companyId={companyId} meetingId={m.recordId} members={members} />}
       {review ? renderReview(review) : load.kind !== 'loading' && outputs}
       {!threeChoices && m?.status === 'read' && m.series && !m.autoSeries && !offered.has(meetingId) && (
@@ -199,7 +205,8 @@ export function MeetingPanel({ companyId, meetingId, members, onConsult, summary
           })}
         </div>
       )}
-      {bundle}
+      </Fragment>, ...(bundleFirst ? [] : [field])]}
+      {m?.status === 'read' && <MeetingAfter companyId={companyId} meetingId={m.recordId} />}
       {inviting && m && <InviteDialog companyId={companyId} meetingId={m.recordId} version={m.version} members={members}
         onDone={added => { setInviting(false); if (added) { setNote(added); changed() } }} />}
     </section>

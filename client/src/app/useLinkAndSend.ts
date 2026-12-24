@@ -45,6 +45,42 @@ async function readThanks(companyId: string, meetingId: string): Promise<Outboun
 }
 
 /**
+ * The thanks that can go together with the link to `targetId`, read again with every reading of the notices and every
+ * change of a mail. One rule for the meeting's card and for a row that asks its question (`MeetingQuestion`).
+ * undefined: not known yet; null: none (also when it could not be read).
+ */
+export function useReadyThanks({ companyId, meetingId, targetId, waiting, onReady }: {
+  companyId: string
+  meetingId: string | null
+  /** The one 〇〇 the meeting is likely about; null: nothing is offered. */
+  targetId: string | null
+  /** Made anew each time the notices were read; null: nothing is offered here. */
+  waiting: ReadonlySet<string> | null
+  onReady?: () => void
+}): OutboundMailView | null | undefined {
+  const [read, setRead] = useState<{ targetId: string; draft: OutboundMailView | null } | null>(null)
+  const reads = useRef(0)
+  const changes = useCallback((listener: (at: { meetingId: string | null; targetId: string | null; waiting: ReadonlySet<string> | null }) => void) => {
+    const now = () => listener({ meetingId, targetId, waiting })
+    now()
+    return onMailMayHaveChanged(companyId, now)
+  }, [companyId, meetingId, targetId, waiting])
+  useIpcEvent(changes, at => {
+    const mine = ++reads.current
+    const { targetId: to } = at
+    if (at.meetingId === null || to === null || at.waiting === null) { setRead(null); return }
+    // Only the latest reading counts; one that failed offers nothing.
+    void readThanks(companyId, at.meetingId).catch(() => null).then(draft => {
+      if (mine !== reads.current) return
+      setRead({ targetId: to, draft })
+      if (draft) onReady?.()
+    })
+  })
+  if (targetId === null || waiting === null) return null
+  return read?.targetId === targetId ? read.draft : undefined
+}
+
+/**
  * Invariants:
  * - The link comes first; without it nothing is sent. The link is asked only while the meeting has none, so it never
  *   replaces what someone chose meanwhile; already linked to this very 〇〇 (another PC, an answer lost) counts as linked.
@@ -52,37 +88,25 @@ async function readThanks(companyId: string, meetingId: string): Promise<Outboun
  * - Never sent twice, never again by itself: one press at a time here, one send per draft on the server.
  * Each result is told by itself: the link stands though the mail did not go, and then the mail's own card has the button.
  */
-export function useLinkAndSend({ companyId, meetingId, target, waiting, onLinked, onElsewhere }: {
+export function useLinkAndSend({ companyId, meetingId, target, waiting, onReady, onLinked, onElsewhere }: {
   companyId: string
   meetingId: string
   /** The one 〇〇 the server suggests, with who sees it known; null: this press is not offered. */
   target: Bundle | null
   /** Made anew each time the notices were read: the draft is then read again. */
   waiting: ReadonlySet<string> | null
+  /** The press is offered now. */
+  onReady: () => void
   onLinked: (bundle: Bundle) => void
   /** Linked to another one meanwhile: the card is to be read again. */
   onElsewhere: () => void
 }) {
-  const [draft, setDraft] = useState<OutboundMailView | null>(null)
+  const draft = useReadyThanks({ companyId, meetingId, targetId: target?.id ?? null, waiting, onReady })
   // What the press was for stays drawn while it is out, though the card is read again under it.
   const [out, setOut] = useState<{ target: Bundle; draft: OutboundMailView } | null>(null)
   const [note, setNote] = useState<SendNote | null>(null)
   const [sentId, setSentId] = useState<string | null>(null)
   const pressing = useRef(false)
-  const reads = useRef(0)
-
-  const targetId = target?.id ?? null
-  const changes = useCallback((listener: (at: { targetId: string | null; waiting: ReadonlySet<string> | null }) => void) => {
-    const now = () => listener({ targetId, waiting })
-    now()
-    return onMailMayHaveChanged(companyId, now)
-  }, [companyId, targetId, waiting])
-  useIpcEvent(changes, at => {
-    const read = ++reads.current
-    if (at.targetId === null || at.waiting === null) { setDraft(null); return }
-    // Only the latest reading counts; one that failed offers nothing.
-    void readThanks(companyId, meetingId).catch(() => null).then(d => { if (read === reads.current) setDraft(d) })
-  })
 
   const press = async (to: Bundle, shown: OutboundMailView) => {
     if (pressing.current) return
@@ -118,5 +142,5 @@ export function useLinkAndSend({ companyId, meetingId, target, waiting, onLinked
   }
 
   const shown = out ?? (target && draft ? { target, draft } : null)
-  return { shown, busy: out !== null, note, setNote, sentId, press: () => { if (shown) void press(shown.target, shown.draft) } }
+  return { shown, reading: target !== null && draft === undefined && out === null, busy: out !== null, note, setNote, sentId, press: () => { if (shown) void press(shown.target, shown.draft) } }
 }

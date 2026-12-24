@@ -192,6 +192,8 @@ import { wirePluginsLane } from './composition/plugins'
 import { wireGoogle } from './composition/google'
 import { wireMeetings } from './composition/meetings'
 import { wireOutboundMail } from './composition/outbound-mail'
+import { parsePluginRunStep } from './services/plugins'
+import { sendsOneMail } from '../shared/core/plugin-declaration'
 import { wireJobOccurrences, wireJobRetry, wireJobs } from './composition/jobs'
 
 /** The relay's day for daily caps (YYYY-MM-DD at BROKER_DAY_UTC_OFFSET_MINUTES, default Japan). */
@@ -432,8 +434,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     },
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
   })
-  // A browser flow's approval (services/browser-flows.ts): over exactly its steps' Skill approvals.
-  const browserFlows = browserSkills.flows
   const browserBlockedHosts = agentBrowser.blockedHosts
   // Writes within frames (agent-browser.md "Writes within frames"): the frames from an approved Skill or the card's plan.
   const browserFrames = createBrowserFrameService({
@@ -476,6 +476,9 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
     devices: browserDevices.gate, siteGrants: browserSiteGrants,
     frameRunOn: (companyId, host) => browserFrames.holderOn(companyId, host),
+    // A run waiting for its member's sign-in: they are told, outside ACB too (the way out is built below, called only then).
+    noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
+    outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
   })
   const brokerTokens = createBrokerTokenService({
     ...repos, ...shared, brokerVault, keyBroker, tokenDigest: sha256TokenDigest, ttlMinutes: BROKER_TOKEN_TTL_MINUTES,
@@ -679,6 +682,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     // 「OK を省く」's digest and stop (services/ok-waivers.ts); bound late: built below.
     okWaiverNoticeOf: (member, dedupeKey) => okWaivers.noticeText(member, dedupeKey),
     browserPcReadyNoticeOf: (member, dedupeKey) => browserDevices.readyNoticeText(member, dedupeKey),
+    browserLoginWaitNoticeOf: (member, dedupeKey) => browserRuns.loginWaits.noticeText(member, dedupeKey),
     // The admin-only browser notices: a Skill's approval (`browser_skill:`), else a refused 「外部の読み込み先」, a PC or a
     // site's shape.
     browserShapeNoticeOf: (member, dedupeKey) => (dedupeKey?.startsWith(BROWSER_SKILL_NOTICE_PREFIX) ? browserSkills.noticeText(member, dedupeKey)
@@ -1054,9 +1058,21 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       }),
       make: (member, plugin, args) => inboxLane.operationsDoor.outboundMail(member, { pluginId: plugin.id, version: plugin.version, args }),
     },
+    // A PDF kept in the member's Drive and linked to a mail's case (called only after construction).
+    linked: { record: (member, recordId) => records.detailNow(member, recordId), pdf: googleDrive.pdfForMail },
     concerned,
     calendarGrantNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.calendarEventsReadonly),
     mailReadNow: (companyId, userId) => googleClient.callableNow(companyId, userId, GOOGLE_SCOPE.gmailReadonly),
+    // A run's step that declares one mail in its `sends:` (as the plugin is installed now, like the set it fills).
+    oneMailOfRun: async (companyId, runId) => {
+      const run = shared.companyData.forCompany(companyId).aiRuns.byId(runId)
+      const bound = run ? parsePluginRunStep(run.step) : null
+      if (!bound) return false
+      const a = await plugins.active(companyId, bound.pluginId).catch(() => null)
+      if (!a || !a.ok) return false
+      const steps = a.plugin.manifest.steps ?? {}
+      return sendsOneMail(Object.prototype.hasOwnProperty.call(steps, bound.step) ? steps[bound.step].sends : undefined)
+    },
     reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
   })
 
@@ -1081,7 +1097,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // business plugin's step by the plugins lane (bound below in wirePluginsLane).
   const runSubjects = createRecordRunSubjects({
     aiTurnOf: (member, recordId, step) => records.aiTurnOf(member, recordId, step),
-    stepDone: ({ companyId, userId }) => push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
+    stepEnded: ({ companyId, userId }) => push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
     // An unfinished minutes reading goes back to 「届いた」 at once, as the run's doing (the app's step name).
     // A message's judgement that failed because its original is gone goes to its person (inbox.md "When the original is
     // gone"; the lane is built below and called only after construction).
@@ -1140,7 +1156,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // only its own call, and the marker lines keep the three calls apart for git.
   // lane A ▼
   const connectorsLane = wireConnectorsLane({
-    concerned,
+    concerned, recordlessNoticeText: (companyId, row) => browserRuns.loginWaits.outsideText(companyId, row),
     conn, core: coreConnectors, ...shared, brokerVault, upstream, practiceList, memberOAuth,
     isMember: (companyId, userId) => access.memberOf(companyId, userId) !== null,
     operatorStopped: connectorId => pluginShelf.isStopped(connectorId, ''),
@@ -1240,6 +1256,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       approvalCard: (m, approvalId) => approvals.get(m, approvalId),
       operationsOn: (m, pluginId, recordId) => pluginOperations.operationsOn(m, pluginId, recordId),
       sheetStatus: (companyId, pluginId, recordId) => sheetCopies.statusOf(companyId, pluginId, recordId),
+      sheetsLeftOut: (companyId, pluginId, recordId) => sheetCopies.leftOutOf(companyId, pluginId, recordId),
       shownEntries: (m, recordId) => {
         const h = recordEngine.shownHistory(m, recordId)
         return h.ok ? new Map(h.value.entries.map(e => [e.version, {
@@ -1297,6 +1314,8 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // one approve and the one mail send, the mail only after the person's own requests were taken.
   const preparedPress = createPreparedPress({
     companyData: shared.companyData, runs: aiRuns, approvals, mail: outboundMail, newClaim: () => shared.ids.newToken().slice(0, 32),
+    // The 案 offered beside a set are added by the type's own action, as the presser (every rule of adding one by hand).
+    records: { whoMay: (m, id, actions) => recordEngine.whoMay(m, id, actions), act: (m, actor, id, action, b) => recordEngine.act(m, actor, id, action, b) },
     // The step's `sends:` as the plugin is installed now (its version and fingerprint are part of the set's hash).
     plugin: async (companyId, pluginId) => {
       const a = await plugins.active(companyId, pluginId).catch(() => null)
@@ -1588,7 +1607,6 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     browserSkillDrafts,
     browserSkillRequests,
     browserSkills,
-    browserFlows,
     browserBlockedHosts,
     browserRuns,
     browserFrames,

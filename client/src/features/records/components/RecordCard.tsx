@@ -94,6 +94,8 @@ export interface MeetingCardParts {
   outputs: ReactNode
   /** The 案件・プロジェクト field. */
   bundle: ReactNode
+  /** The field holds the one thing to press on this card: it goes right under the summary (`BundleFieldContext.onToPress`). */
+  bundleFirst: boolean
   /** The tasks its reading made, proposals and tasks alike (not its 「議事録を確認する」). */
   tasks: RecordViewSummary[]
   /** Something it shows changed: the card reads again. */
@@ -113,6 +115,8 @@ export interface BundleFieldContext {
   homework: Array<{ id: string; version: number }>
   /** After a change: the card reads again and says `text`, with 取り消す of `undo` when given. */
   onChanged: (text: string, undo: { recordId: string; version: number } | null) => void
+  /** The field now holds the card's one thing to press. It stays so while the card is open: what the press did is read there. */
+  onToPress: () => void
 }
 
 /**
@@ -131,6 +135,8 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   })
   const work = useWorkThrough({ listKey: workKey, shownId: peek, open: setPeek })
   const [makingPrivate, setMakingPrivate] = useState(false)
+  // The record whose field holds the one thing to press (`onToPress`).
+  const [toPress, setToPress] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ text: string; undo: { recordId: string; version: number } | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -233,7 +239,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   const bundleLink = card.links.find(l => l.bundle && l.record)
   const field = !viewOnly && renderBundleField && (card.detail?.kind === 'meeting' || card.detail?.kind === 'incoming') && card.version !== undefined
     ? renderBundleField({
-      record: card.record, version: card.version, bundle: bundleLink?.record ?? null, removable: bundleLink?.removable ?? null, onChanged: changed,
+      record: card.record, version: card.version, bundle: bundleLink?.record ?? null, removable: bundleLink?.removable ?? null, onChanged: changed, onToPress: () => setToPress(card.record.id),
       counterpart: card.links.flatMap(l => (l.counterpart && l.record ? [{ id: l.record.id, title: l.record.title }] : []))[0] ?? null,
       homework: card.detail?.kind === 'meeting' ? card.links.flatMap(l => (l.record?.thing === 'task' && !l.record.minutesReview && l.recordVersion !== undefined && !l.record.finished ? [{ id: l.record.id, version: l.recordVersion }] : [])) : [],
     })
@@ -330,7 +336,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   const detail = card.detail
   const workable = detail?.kind === 'bundle' && renderPeek
   const cardBody = <CardBody seenByOwn={seenBy} shareOwn={shareButton} bundleEdit={bundleEdit} {...(renderPeek && detail?.kind === 'bundle' ? { bundleWork: { listKey: workKey, shown: peek, onOpen: work.show } } : {})} participants={participants} card={card} rootPath={rootPath} incoming={incoming} renderMeeting={viewOnly ? undefined : renderMeeting} onReload={reload} sections={renderSections?.(card.record)} source={renderSource?.(card.record)} renderApproval={renderApproval}
-    field={field} notes={notes} notDownloadedFolderOf={notDownloadedFolderOf} driveRows={driveRows} driveExtra={driveExtra}
+    field={field} fieldFirst={toPress === card.record.id} notes={notes} notDownloadedFolderOf={notDownloadedFolderOf} driveRows={driveRows} driveExtra={driveExtra}
     drop={{ label: `ファイル・フォルダ・${driveExtra ? 'Drive のリンク・' : ''}やること・相談`,
       // A Drive link dragged from the browser is linked too, where the card offers Drive.
       accepts: e => linkDrop.accepts(e) || (!!driveExtra && !busy && mayCarryLink(e.dataTransfer)),
@@ -371,7 +377,7 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
   )
 }
 
-function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork, seenByOwn, shareOwn }: {
+function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections, source, renderApproval, consult, field, fieldFirst, notes, drop, notDownloadedFolderOf, onUnlink, participants, driveRows, driveExtra, bundleEdit, bundleWork, seenByOwn, shareOwn }: {
   /** The 「あなただけ」 badge that shows it to more people (`ShareWider`), in place of the plain one. */
   seenByOwn: ReactNode
   /** ［部署・全社に出す］ beside the title (`ShareWider as="button"`), for the same record as `seenByOwn`. */
@@ -391,7 +397,7 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
   onReload: () => void
   notDownloadedFolderOf?: NotDownloadedFolderOf
   card: RecordCardView; rootPath: string; sections?: ReactNode; source?: ReactNode; renderApproval?: (approvalId: string) => ReactNode
-  consult: ReturnType<typeof consultationLinks>; field: ReactNode; notes: ReactNode; onUnlink: (link: RemovableLink, label: string) => void
+  consult: ReturnType<typeof consultationLinks>; field: ReactNode; fieldFirst: boolean; notes: ReactNode; onUnlink: (link: RemovableLink, label: string) => void
 }) {
   const { record, detail } = card
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -408,9 +414,9 @@ function CardBody({ card, rootPath, incoming, renderMeeting, onReload, sections,
     from = <MeetingLine m={detail} />
     const decisions = linked.filter(r => r.thing === 'decision')
     const tasks = linked.filter(r => r.thing === 'task' && !r.minutesReview)
-    const summary = <MeetingSummary m={detail} />
+    const summary = <MeetingSummary m={detail} brief={fieldFirst} />
     const outputs = <MeetingOutputs decisions={decisions} tasks={tasks} />
-    body = renderMeeting ? renderMeeting(record, { summary, hasSummary: !!detail.summary, outputs, bundle: field, tasks, onChanged: onReload }) : <>{summary}{outputs}{field}</>
+    body = renderMeeting ? renderMeeting(record, { summary, hasSummary: !!detail.summary, outputs, bundle: field, bundleFirst: fieldFirst, tasks, onChanged: onReload }) : <>{summary}{outputs}{field}</>
   } else if (detail?.kind === 'incoming') {
     from = <IncomingLine m={detail} />
     actions = <>{incoming}{detail.open && <OpenButton link={detail.open} />}</>

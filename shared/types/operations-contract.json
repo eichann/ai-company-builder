@@ -1978,6 +1978,10 @@
               },
               "required": ["label", "status"]
             }
+          },
+          "sheetsLeftOut": {
+            "type": "array",
+            "items": { "type": "string" }
           }
         },
         "required": ["entries"]

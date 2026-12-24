@@ -320,10 +320,12 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
 
     /**
      * The report of an application's page write (frames `report`, same transaction): done → the page done (the last page:
-     * the application done); not sent or refused by the site → nothing more of it (`not_sent` before any page went,
-     * `partial` after); unknown → the page and the application unknown (nothing more of its origin until it is settled).
+     * the application done); not sent, or refused by the site and read again unchanged (`checked`) → nothing more of it
+     * (`not_sent` before any page went, `partial` after); unknown, or refused and not read again (the site's error is no
+     * proof that nothing was saved, as the write ledger has it) → the page and the application unknown: nothing more of
+     * its origin until it is settled.
      */
-    pageReported(companyId: string, runId: string, seq: number, result: 'done' | 'not_sent' | 'unknown' | 'refused'): void {
+    pageReported(companyId: string, runId: string, seq: number, result: 'done' | 'not_sent' | 'unknown' | 'refused', checked = false): void {
       const r = repo(companyId)
       const link = r.requestWrite(runId, seq)
       if (!link) return
@@ -334,13 +336,27 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
       if (result === 'done') {
         const last = link.page === row.pages
         r.updateRequest(row.id, 'sending', row.version, { pageStates: at('done'), ...(last ? { state: 'done', endedAt: now } : {}) })
-      } else if (mayHaveLeft(sendOutcomeOf({ ok: false, kind: result === 'not_sent' ? 'not-sent' : result }))) {
+      } else if (mayHaveLeft(sendOutcomeOf({ ok: false, kind: result === 'not_sent' ? 'not-sent' : result === 'refused' && !checked ? 'unknown' : result }))) {
         // The page may have gone (send-outcome.ts judges the words): stopped here until a person settles it.
         r.updateRequest(row.id, 'sending', row.version, { pageStates: at('unknown'), state: 'unknown' })
       } else {
         const anyDone = row.pageStates.some(p => p === 'done')
         r.updateRequest(row.id, 'sending', row.version, { state: anyDone ? 'partial' : 'not_sent', endReason: result === 'refused' ? 'refused' : 'not-sent', endedAt: now })
       }
+    },
+
+    /**
+     * `Reconcile` by the write itself (frames `report` / `confirm`, same transaction): the doubt about an application's page
+     * write is over — the site's sure answer came late, or the person answered about the write — so the application's is
+     * too, and nobody is asked twice. Only an `unknown` application moves; it ends there, never back to sending.
+     */
+    pageSettled(companyId: string, runId: string, seq: number, landed: boolean, by: 'person' | 'site'): void {
+      const r = repo(companyId)
+      const link = r.requestWrite(runId, seq)
+      const row = link ? r.request(link.requestId) : null
+      if (!link || !row || row.state !== 'unknown' || row.pageStates[link.page - 1] !== 'unknown') return
+      const state = landed && link.page === row.pages ? 'done' : landed || row.pageStates.includes('done') ? 'partial' : 'not_sent'
+      r.updateRequest(row.id, 'unknown', row.version, { state, endReason: by, endedAt: iso(clock.nowMs()) })
     },
 
     /**

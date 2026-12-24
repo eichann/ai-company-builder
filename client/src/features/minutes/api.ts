@@ -3,7 +3,7 @@
 // Main asks the company server with the member's session; nothing here holds minutes text.
 import type { ElectronPort } from '../../shared/ipc/electron-api'
 import type { MeetingAutoReadMode } from '../../../../shared/core/minutes'
-import type { MeetingFindingsPressKind, MeetingFindingsResult, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, InviteSet, MeetingPressResult, MinutesNoticesResult } from '../../../shared/minutes-app'
+import type { MeetingFindingsPressKind, MeetingFindingsResult, MeetingAfterResult, MeetingArrivalsResult, MeetingAutoReadResult, MeetingBundleQuestionResult, MeetingCardStateResult, MeetingInviteChoicesResult, MeetingInviteResult, InviteSet, MeetingPressResult, MinutesNoticesResult } from '../../../shared/minutes-app'
 
 /** Watching a company's received minutes: main checks with the server (start, every 10 minutes) while subscribed. */
 export type MinutesReads = ElectronPort<'watchMinutes' | 'getMinutesNotices' | 'onMinutesChanged'>
@@ -85,6 +85,13 @@ export function onMeetingsMayHaveChanged(companyId: string, listener: () => void
 
 export async function requestMeetingReading(companyId: string, meetingId: string, expectedVersion: number, writes: MeetingWrites = window.electronAPI): Promise<MeetingPressResult> {
   return (await writes.requestMeetingReading(companyId, meetingId, expectedVersion)) ?? { success: false, error: 'できませんでした。' }
+}
+
+/** Whether what follows a read meeting has not begun; `start`: ［もう一度］. */
+export type MeetingAfterPort = ElectronPort<'meetingAfter'>
+
+export async function afterMeeting(companyId: string, meetingId: string, start: boolean, port: MeetingAfterPort = window.electronAPI): Promise<MeetingAfterResult> {
+  return (await port.meetingAfter(companyId, meetingId, start)) ?? { success: false, error: 'できませんでした。' }
 }
 
 /** 「会議で分かったこと」 on the meeting card, and hiding it from the meeting's people (the server decides who may). */

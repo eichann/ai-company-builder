@@ -1111,7 +1111,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           // `unknown`: nothing more is sent in this run (the run locks; an ended run stays ended). `refused` (the site said
           // no): the run goes on; the unit stays used, and trying again is a new write with its own permit.
           if (result === 'unknown') r.setRunState(run.id, 'open', 'locked', {})
-          requests.pageReported(member.companyId, run.id, seq, result)
+          requests.pageReported(member.companyId, run.id, seq, result, checked)
           if ((r.run(run.id) as FrameRunRow).state === 'ended') requests.runEnded(member.companyId, run.id)
           return answer('applied')
         }
@@ -1122,7 +1122,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
             return refuse('conflict', W.reportConflict, { code: 'BROWSER_REPORT_CONFLICT' })
           }
           // The same refusal again, now read again and found unchanged (its first report's answer lost): kept once.
-          if (checked && w.state === 'refused' && !r.confirms(run.id).some(c => c.seq === seq)) r.insertRefusalCheck(run.id, seq, iso(now))
+          if (checked && w.state === 'refused' && !r.confirms(run.id).some(c => c.seq === seq)) {
+            r.insertRefusalCheck(run.id, seq, iso(now))
+            requests.pageSettled(member.companyId, run.id, seq, false, 'site')
+          }
           return answer('same')
         }
         // Once the person answered about it, no report changes it. One that agrees is kept as it was; one that contradicts
@@ -1140,6 +1143,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
           r.setWriteState(run.id, seq, 'unknown', result, { settledAt: iso(now), reason })
           // A late refusal ends the doubt only once the app read it again and found it unchanged ("Sent is not done").
           if (checked && result === 'refused') r.insertRefusalCheck(run.id, seq, iso(now))
+          if (checked || result === 'done') requests.pageSettled(member.companyId, run.id, seq, result === 'done', 'site')
           return answer('applied')
         }
         // `not_sent` after `unknown`: it may have been sent all the same — kept as it was.
@@ -1184,6 +1188,7 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
         if (!r.insertConfirm(run.id, { seq, answer: given, confirmedBy: member.userId, confirmedAt: iso(now) })) {
           return refuse('conflict', W.confirmDone, { code: 'BROWSER_FRAME_CONFIRMED' })
         }
+        requests.pageSettled(member.companyId, run.id, seq, given === 'done', 'person')
         return ok(view(member.companyId, r.run(run.id) as FrameRunRow))
       })
     },

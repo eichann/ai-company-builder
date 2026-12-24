@@ -157,6 +157,19 @@ describe('server layering', () => {
     }
   })
 
+  // The same image holds server/ alone, its shared/ the link server/shared → ../shared copied in: a value import that
+  // climbs out of server/ to the repository's shared/ ('../../shared/…' from src/) runs here and fails only in the image
+  // (#1745's composition.ts, 12/24). A type-only import is erased at build, so it may.
+  it('a value import from src/ stays inside server/ (shared/ through server/shared)', () => {
+    const out: string[] = []
+    for (const file of tsFiles(SRC)) {
+      for (const spec of valueImportsOf(readFileSync(file, 'utf8'))) {
+        if (spec.startsWith('.') && target(file, spec).startsWith('../../')) out.push(`${relative(SRC, file)}: ${spec}`)
+      }
+    }
+    expect(out, 'import shared/ through server/shared (one ../ fewer)').toEqual([])
+  })
+
   // Operator commands (cli/) are composition roots of their own: nothing the server runs reaches them, so a command's
   // unguarded handle (the migration writer's, server.md "Layers") never ends up in a request. And one business type's
   // conversion (cli/type-migrations/) is reached only through the migration command.
