@@ -112,6 +112,8 @@ export interface BrowserWorkDeps {
    * so 受け箱 and a business plugin's screen show it at once. Absent: nobody is told.
    */
   onWaiting?(companyId: string): void
+  /** How long a stopped card's question is listed as waiting (default `DECISION_MS`; tests shorten it). */
+  decisionMs?: number
   /**
    * The files of one run that the person sends (design 「ブラウザの添付」 12-23; attach-files.ts), read from this company
    * folder. Absent: a request naming files is refused before anything opens.
@@ -443,12 +445,31 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
 
   /** Stopped cards that ask the member to decide, and their answers (main's memory, per member; agent-browser.md "The stopped card's answer"). */
   const decidables = new Map<string, Decidable>()
+  /**
+   * Until when a stopped card waits for the member, or null: it does not (answered, used). A login card waits on after its
+   * ［開いてログインする］, until they came back.
+   */
+  const decidableUntil = (d: Decidable): number | null => {
+    if (d.used || d.choice !== null || d.login === 'returned') return null
+    const until = d.shownAt + (deps.decisionMs ?? DECISION_MS)
+    return d.login === 'waiting' ? Math.max(until, d.at + LOGIN_WAIT_MS) : until
+  }
+  /** Tells the window once when a card nobody answered stops waiting. */
+  const tellExpiry = (companyId: string, d: Decidable) => {
+    const until = decidableUntil(d)
+    if (until === null || !deps.onWaiting) return
+    // A login card's wait may have moved on meanwhile: looked at again then.
+    setTimeout(() => { const later = decidableUntil(d); if (later !== null && later > now()) tellExpiry(companyId, d); else if (later !== null) deps.onWaiting?.(companyId) }, Math.max(1, until - now())).unref?.()
+  }
   const keepDecidable = (userId: string, companyId: string, cardId: string, d: Omit<Decidable, 'choice' | 'at' | 'used' | 'login' | 'shownAt' | 'signInAt'> & { login?: 'shown'; signInAt?: string | null }) => {
     const k = key(userId, companyId, cardId)
     decidables.delete(k)
     const { signInAt, ...rest } = d
-    decidables.set(k, { ...rest, ...(signInAt ? { signInAt } : {}), choice: null, at: now(), shownAt: now(), used: false })
+    const kept: Decidable = { ...rest, ...(signInAt ? { signInAt } : {}), choice: null, at: now(), shownAt: now(), used: false }
+    decidables.set(k, kept)
     while (decidables.size > KEPT_CARDS) decidables.delete(decidables.keys().next().value as string)
+    deps.onWaiting?.(companyId)
+    tellExpiry(companyId, kept)
   }
 
   // A stopped preview's card (no plan, so no frames run card): named by the preview's operator run (`bo_…`), shown by the
@@ -1617,6 +1638,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           if (at !== null && at === d.signInAt) return { ok: false, waiting: true, message: BROWSER_STOP_WORDS.loginNotYet }
           d.login = 'returned'
           d.at = now()
+          deps.onWaiting?.(companyId)
           return { ok: true }
         }
         return { ok: false, message: BROWSER_STOP_WORDS.loginGone }
@@ -1625,6 +1647,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (d.choice !== null && d.choice !== choice) return { ok: false, message: CW.askGone }
       d.choice = choice
       d.at = now()
+      deps.onWaiting?.(companyId)
       return { ok: true }
     },
     /** A stopped card's consultation (the caller lets only a window showing it answer). */
@@ -1642,7 +1665,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     },
     /**
      * The signed-in member's cards of the company that wait for them now (受け箱 and a business plugin's screen list them):
-     * the site, what it waits for and until when — never what the site showed or what is sent. Oldest first.
+     * the site, what it waits for and until when — never what the site showed or what is sent. A stopped card's question
+     * nobody answered yet is one too (its consultation's: only there can it be answered). Oldest first.
      */
     waiting(companyId: string): BrowserWaitingCard[] {
       const userId = deps.userId()
@@ -1657,6 +1681,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
           cardId: e.runId, kind, host: e.host, verb: kind === 'press' ? e.press!.verb : null,
           until: new Date(e.waits.until).toISOString(), since: new Date(e.waits.since).toISOString(),
         })
+      }
+      const own = `${userId}|${companyId}|`
+      for (const [k, d] of decidables) {
+        const until = k.startsWith(own) ? decidableUntil(d) : null
+        if (until === null || until <= at) continue
+        out.push({ cardId: k.slice(own.length), kind: d.login !== undefined ? 'login' : 'decide', host: d.host, verb: null, until: new Date(until).toISOString(), since: new Date(d.shownAt).toISOString() })
       }
       return out.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
     },
