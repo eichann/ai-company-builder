@@ -13,7 +13,7 @@ import { answerHint, approvable, dayText, pressFinished, type ApprovalPress } fr
 import { useApproval } from '../hooks/useApproval'
 import { useUnknownResult } from '../hooks/useUnknownResult'
 import { unknownMessage, type PressOutcome, type UnknownWords } from '../unknownResult'
-import { BasisFolds, ChangeSection, DuplicateCheck } from './ApprovalCardParts'
+import { BasisFolds, ChangeSection, DuplicateCheck, JoinSection } from './ApprovalCardParts'
 import { SkillShareContent } from './ApprovalSkillParts'
 import { OkWaiverAsk } from './OkWaiverParts'
 import { OkWaiversDialog } from './OkWaiversDialog'
@@ -134,7 +134,7 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
     setMessage(null)
     try {
       const r = kind === 'approve'
-        ? await (outbound ? approveApproval(card.companyId, shown.id, shown.hash, reason, outbound) : approveApproval(card.companyId, shown.id, shown.hash, reason))
+        ? await (outbound ? approveApproval(card.companyId, shown.id, shown.hash, reason, shown.join?.digest ?? null, outbound) : approveApproval(card.companyId, shown.id, shown.hash, reason, shown.join?.digest ?? null))
         : kind === 'send-back'
           ? await (outbound ? sendBackApproval(card.companyId, shown.id, reason, outbound) : sendBackApproval(card.companyId, shown.id, reason))
           : await (outbound ? withdrawApproval(card.companyId, shown.id, outbound) : withdrawApproval(card.companyId, shown.id))
@@ -207,6 +207,7 @@ export const ApprovalCard = memo(function ApprovalCard({ card, outbound, skillPl
         {!pending && view.state !== 'sent_back' && view.outcome && <p className="mt-0.5 text-caption font-normal text-text-subtle">{outcomeByText(view.outcome, names)}・{dayText(view.outcome.at)}</p>}
         {skillView ? <SkillShareContent view={skillView} /> : <>
           <ChangeSection view={view} />
+          {view.join && <JoinSection join={view.join} pending={pending} />}
           <BasisFolds view={view} names={names} />
         </>}
         {view.similar && <DuplicateCheck view={view} names={names} chosen={distinct} actable={(canAnswer || canWithdraw) && !unknown.unsure} locked={locked}

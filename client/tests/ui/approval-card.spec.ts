@@ -2,7 +2,7 @@
 // the app from the request the server answers (laid out to decide: owner decision 2026-11-28, 12番 案A). Guards: 「承認する」 sends the hash of the content the
 // card shows (the server acts only when it is still the content it holds) with the reason the
 // approver may edit; someone who may not approve gets no approve button; no jargon on the card.
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { expectNoPageErrors, openPreview } from './helpers'
 
 // A press whose answer never came (owner 2026-11-28, outside UX review): the card reads the server again by itself, and while
@@ -314,5 +314,40 @@ test.describe('a Skill asked to be shared', () => {
     await expect(card).toContainText('承認して置きました')
     await expect(card.getByRole('button', { name: 'もう一度置く' })).toHaveCount(0)
     expectNoPageErrors(state)
+  })
+})
+
+// A new record prepared from a meeting (owner decision 2026-12-24): what it is joined to, and who will read the meeting, is said
+// before the press; the press sends back what was drawn; after it the card says how the meeting stands.
+test.describe('a create prepared from a meeting', () => {
+  const open = async (page: Page, join: string, extra: Record<string, string> = {}) => {
+    const state = await openPreview(page, 'approval-card', { kind: 'create', join, ...extra })
+    const card = page.getByRole('group', { name: '承認のお願い' })
+    await card.getByRole('button', { name: /別の案件として作る/ }).click()
+    return { state, joined: card.getByRole('region', { name: 'つながるもの' }), press: card.getByRole('button', { name: '承認する', exact: true }) }
+  }
+  test('the 相手, the meeting and who will read it before the press; the press carries the digest; then 「つながっています」', async ({ page }) => {
+    const { state, joined, press } = await open(page, 'link')
+    await expect(joined).toContainText('取引先：検証A社')
+    await expect(joined).toContainText('会議：11/5 商談')
+    await expect(joined).toContainText('営業部のみんなに見えます')
+    await press.click()
+    await expect(page.locator('#sent')).toContainText(`"join":"sha256:${'7'.repeat(64)}"`)
+    await expect(joined).toHaveText('会議も、作った案件につながっています。')
+    expectNoPageErrors(state)
+  })
+  test('not the approver\'s to choose: said before the press, with nobody promised to read it', async ({ page }) => {
+    const { joined, press } = await open(page, 'not-yours')
+    await expect(joined).toContainText('会議はつなぎません。あとで会議の担当の人が選びます。')
+    await expect(joined).not.toContainText('見えます')
+    await press.click()
+    await expect(joined).toHaveText('会議はまだつながっていません。会議の担当の人が選びます。')
+  })
+  test('the meeting could not be linked: the card says so and leads to the meeting', async ({ page }) => {
+    const { joined, press } = await open(page, 'fails', { openLarge: '1' })
+    await press.click()
+    await expect(joined).toContainText('会議はまだ、作った案件につながっていません。')
+    await joined.getByRole('button', { name: '会議を開いて選ぶ' }).click()
+    await expect(page.locator('#opened')).toHaveText('meeting-preview01')
   })
 })

@@ -20,7 +20,7 @@ import {
 } from './plugin-operation-common'
 import { attachedInput, newRecordWrite, noteOf, recordInput } from './plugin-operation-inputs'
 import { kindOf, type OperationRecords } from './plugin-operation-records'
-import { refusedByRules, type OperationSending } from './plugin-operation-sending'
+import { refusedByRules, type NewLinks, type OperationSending } from './plugin-operation-sending'
 import type { ActivePlugin } from './plugins'
 import { RECORDS_DISABLED } from '../records'
 
@@ -200,15 +200,15 @@ export function createOperationApprovals(
      * decision with the approver's reason, the approver on the receipt and the
      * operation record. Never re-sent on a lost answer. `rulesAsAsked` (synchronous): the `ok_by` rules the write needs
      * are still those recorded in the request; when not — at the start, after the outside was read, or right before the
-     * request leaves — nothing is sent and the request is stale (APPROVAL_STALE).
+     * request leaves — nothing is sent and the request is stale (APPROVAL_STALE). `newLinks`: what a new record is linked to.
      */
     async executeApproved(
       approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null },
       payload: PluginApprovalPayload, reason: string, approverNow: () => boolean = () => true, approvedOnBehalfOf: string | null = null,
-      rulesAsAsked: () => boolean = () => true,
+      rulesAsAsked: () => boolean = () => true, newLinks?: NewLinks,
     ): Promise<Outcome<OperationView>> {
       const approvalId = requestedFor.approvalId ?? null
-      const run = () => api.executeNow(approver, requestedFor, payload, reason, approverNow, approvedOnBehalfOf, rulesAsAsked)
+      const run = () => api.executeNow(approver, requestedFor, payload, reason, approverNow, approvedOnBehalfOf, rulesAsAsked, newLinks)
       if (approvalId === null) return run()
       // One approval's executions run one after another in this process, so a row found here is never one another press
       // is still sending: it is what an earlier one left. Looked up before any other check (they would trip over what that
@@ -223,7 +223,7 @@ export function createOperationApprovals(
     async executeNow(
       approver: Member, requestedFor: { userId: string; actorKind: 'human' | 'ai'; conversationId: string | null; source?: string | null; approvalId?: string | null },
       payload: PluginApprovalPayload, reason: string, approverNow: () => boolean, approvedOnBehalfOf: string | null,
-      rulesAsAsked: () => boolean,
+      rulesAsAsked: () => boolean, newLinks?: NewLinks,
     ): Promise<Outcome<OperationView>> {
       // The approver lost the right while something was awaited: nothing sent, the request stays pending (no operation).
       const approverGone = () => refuse('forbidden', 'この承認のお願いを承認できるのは、決められた人だけです', { code: 'NOT_APPROVER' })
@@ -296,7 +296,7 @@ export function createOperationApprovals(
         if (createPolicy(plugin, operation, op) === 'off') return operationOff()
         const precheck = asApproved(precheckFor(member, actor, plugin, op.who, null, place, p => createPolicy(p, operation, op) !== 'off', { creates: op.object }))
         const asked = { title: payload.create.title, ...stripTitle(externalToAcb({ manifest: plugin.manifest, types: plugin.types }, plugin.mapping, op.object, payload.create.properties).values) }
-        const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId, author: () => approverWrites(place), approvalId: requestedFor.approvalId ?? null }, payload.accountId)
+        const sent = await sending.sendNewRecord(member, actor, plugin, operation, op, { fields: asked, properties: payload.create.properties }, precheck, { ...decided, approvedBy: approver.userId, author: () => approverWrites(place), approvalId: requestedFor.approvalId ?? null, newLinks }, payload.accountId)
         if (sent.ok && sent.value.operation && stoppedForApprover(sent.value.operation)) return approverGone()
         if (sent.ok && sent.value.operation && stoppedForRules(sent.value.operation)) return rulesChanged()
         // The requester's AI stopped while the account was read or right before the send: nothing left, still pending.

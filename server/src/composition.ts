@@ -949,7 +949,10 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // operations' approval seam are handed to it only; its routes take a session (no AI route approves).
   // 出どころ (source-slots.ts): one rule for what work came from, shared by approvals and outbound mail.
   const sourceSlots = createSourceSlots(shared)
+  // 見られる人; the plugins lane is built below, asked only after construction.
+  const viewers = createViewersService({ ...repos, ...shared, concerned, hasCompanyFolder: companyFolders.has, roleLabel: (companyId, type, role) => pluginsLane.pluginRoles.resolver.labelOnType(companyId, type, role) })
   const approvals = createApprovalService({
+    readersOf: viewers.ofRow,
     slots: sourceSlots,
     memberName: (companyId, userId) => (repos.memberships.listByCompany(companyId).some(m => m.user_id === userId) ? shared.accounts.byIds([userId]).get(userId)?.name ?? null : null),
     ...shared,
@@ -1496,7 +1499,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     recordUse: createRecordUse({ transactions: shared.transactions, features, recordSwitches }),
     workSwitches,
     // 見られる人 for the lists (records.md "Who can see it").
-    viewers: createViewersService({ ...repos, ...shared, concerned, hasCompanyFolder: companyFolders.has, roleLabel: (companyId, type, role) => pluginsLane.pluginRoles.resolver.labelOnType(companyId, type, role) }),
+    viewers,
     // The server clock (notifications.md "The server clock"): started once per process by index.ts.
     serverClock: createServerClock({
       // Scheduled jobs (jobs.md): occurrences first for every company, then the runner, not awaited.

@@ -35,6 +35,9 @@ export function refusedByRules(settled: Pick<PluginOperationRow, 'state'>, unmet
   return settled.state === 'failed' ? unmet() : null
 }
 
+/** The links a new record is written with, asked right as it is written (services/create-join.ts). */
+export type NewLinks = () => Record<string, string[]>
+
 export function createOperationSending(
   deps: Pick<PluginOperationDeps, 'companyData' | 'transactions' | 'clock' | 'plugins' | 'connector' | 'writer' | 'importer' | 'wire'>
     & Pick<OperationChecks, 'valuesOf' | 'unmetRules'> & Pick<OperationRecords, 'newRow' | 'answerFor'>,
@@ -220,7 +223,7 @@ export function createOperationSending(
    * import); a create attached to a record gets an entry on that record's
    * ledger (no field changes; the receipt names the new object).
    */
-  function settleCreated(companyId: string, plugin: ActivePlugin, op: PluginOperationRow, externalId: string, how: { note?: string; decision?: boolean; reason?: string | null; proposedBy?: 'ai' | null } = {}): PluginOperationRow {
+  function settleCreated(companyId: string, plugin: ActivePlugin, op: PluginOperationRow, externalId: string, how: { note?: string; decision?: boolean; reason?: string | null; proposedBy?: 'ai' | null; newLinks?: NewLinks } = {}): PluginOperationRow {
     const repo = companyData.forCompany(companyId).plugins
     if (op.externalId === null) repo.updateOperation(op.id, { externalId, state: 'external-ok' }, clock.now())
     const declared = plugin.manifest.operations[op.operation]
@@ -242,6 +245,7 @@ export function createOperationSending(
         const made = writer.apply(companyId, {
           ...common, recordId: null, type: plugin.manifest.objects[op.object].recordType as string,
           folder: plugin.mapping.objects[op.object]?.visibleToFolder ?? null, title, fields: fields as Record<string, LedgerValue>,
+          links: how.newLinks?.() ?? {},
         })
         if (made.ok) {
           repo.saveLink({
@@ -280,7 +284,7 @@ export function createOperationSending(
    */
   async function sendCreate(
     companyId: string, plugin: ActivePlugin, op: PluginOperationRow, attachTo: string | null, precheck: () => Promise<string | null>,
-    how: { note?: string; decision?: boolean; proposedBy?: 'ai' | null },
+    how: { note?: string; decision?: boolean; proposedBy?: 'ai' | null; newLinks?: NewLinks },
   ): Promise<PluginOperationRow> {
     const repo = companyData.forCompany(companyId).plugins
     const declared = plugin.manifest.operations[op.operation]
@@ -292,7 +296,7 @@ export function createOperationSending(
     if (!r.ok) {
       if (mayHaveLeft(sendOutcomeOf(r))) {
         repo.updateOperation(op.id, { state: 'sent-unknown', reason: r.reason }, clock.now())
-        return reconcileCreate(companyId, plugin, repo.operation(op.id)!)
+        return reconcileCreate(companyId, plugin, repo.operation(op.id)!, how.newLinks)
       }
       repo.updateOperation(op.id, { state: 'failed', reason: r.reason }, clock.now())
       return repo.operation(op.id)!
@@ -301,7 +305,7 @@ export function createOperationSending(
     const id = answered !== null && EXTERNAL_ID_RE.test(answered) ? answered : null
     if (!id) {
       repo.updateOperation(op.id, { state: 'sent-unknown', reason: 'unreadable-answer' }, clock.now())
-      return reconcileCreate(companyId, plugin, repo.operation(op.id)!)
+      return reconcileCreate(companyId, plugin, repo.operation(op.id)!, how.newLinks)
     }
     return settleCreated(companyId, plugin, op, id, how)
   }
@@ -312,9 +316,9 @@ export function createOperationSending(
    * else the declared search — only `CREATE_SEARCH_DELAY_MS` after the send.
    * Found → ours (`applied`, reason `found-by-correlation`). Not found → stays
    * `sent-unknown` (`not-found`, never "does not exist"); too early →
-   * `too-early`. Only reads; never re-sends.
+   * `too-early`. Only reads; never re-sends. `newLinks`: only within the press that drew them, never on a later look.
    */
-  async function reconcileCreate(companyId: string, plugin: ActivePlugin, op: PluginOperationRow): Promise<PluginOperationRow> {
+  async function reconcileCreate(companyId: string, plugin: ActivePlugin, op: PluginOperationRow, newLinks?: NewLinks): Promise<PluginOperationRow> {
     const repo = companyData.forCompany(companyId).plugins
     const declared = plugin.manifest.operations[op.operation]
     const property = declared?.correlationProperty
@@ -348,7 +352,7 @@ export function createOperationSending(
         foundId = hit?.id ?? null
       }
     }
-    if (decided === 'found' && foundId) return settleCreated(companyId, plugin, op, foundId, { reason: 'found-by-correlation' })
+    if (decided === 'found' && foundId) return settleCreated(companyId, plugin, op, foundId, { reason: 'found-by-correlation', newLinks })
     return mark(decided === 'not-found' ? 'not-found' : 'unreachable')
   }
 
@@ -356,7 +360,7 @@ export function createOperationSending(
   async function sendNewRecord(
     member: Member, actor: OperationActor, plugin: ActivePlugin, operation: string, op: PluginOperation,
     input: { fields: Record<string, AcbValue>; properties: Record<string, string> }, precheck: Precheck,
-    how: { note: string; decision?: boolean; approvedBy: string | null; author?: () => OperationWrite['author']; approvalId?: string | null }, expectedAccount?: string,
+    how: { note: string; decision?: boolean; approvedBy: string | null; author?: () => OperationWrite['author']; approvalId?: string | null; newLinks?: NewLinks }, expectedAccount?: string,
   ): Promise<Outcome<RunAnswer>> {
     // What is written grows by the correlation property below: the rules are asked again of all of it before sending.
     let sent: Record<string, string> = input.properties
@@ -379,7 +383,7 @@ export function createOperationSending(
       if (!start.started) return deps.answerFor(member, start.existing!, false)
       row0.approvalId = how.approvalId
     } else companyData.forCompany(member.companyId).plugins.insertOperation(row0)
-    const settled = await sendCreate(member.companyId, plugin, row0, null, rulesNow(member.companyId, plugin, precheck, unmet), { note: how.note || undefined, decision: how.decision })
+    const settled = await sendCreate(member.companyId, plugin, row0, null, rulesNow(member.companyId, plugin, precheck, unmet), { note: how.note || undefined, decision: how.decision, newLinks: how.newLinks })
     const stopped = refusedByRules(settled, unmet)
     if (stopped) return stopped
     // Answered to the approver who executed it (approvals.ts `approve`), who saw the request: the approval must learn what

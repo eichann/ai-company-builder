@@ -530,7 +530,18 @@ export function createMinutesService(deps: MinutesServiceDeps) {
 
   /** A person closed 「どのまとまりの会議ですか？」 for this meeting (its ledger keeps the choice). */
   const noBundleChosen = (handle: CompanyData, id: string) => handle.records.ledger(id).some(e => e.action === MEETING_NO_BUNDLE_ACTION)
-  const hasBundleLink = (handle: CompanyData, id: string) => handle.records.linksFrom([id]).some(l => l.name === 'bundle' && l.targetId)
+  /** The まとまり a meeting belongs to now: one that is gone, or whose making was undone, is none, for the question, the choice and the next step alike. */
+  const bundleOf = (handle: CompanyData, id: string): string | null => {
+    const targets = handle.records.linksFrom([id]).filter(l => l.name === 'bundle').map(l => l.targetId).filter((t): t is string => !!t)
+    return handle.records.byIds(targets).find(r => r.removedAt === null && !createUndone(handle, r.id))?.id ?? null
+  }
+  /** A record an outside operation made, taken back outside since (「作ったものを取り消す」): ACB's copy stays, as history. */
+  const createUndone = (handle: CompanyData, id: string): boolean => {
+    if (!handle.plugins.linkOfRecord(id)) return false
+    const receipt = handle.records.ledger(id).find(e => e.version === 1)?.receipt
+    return !!receipt?.operationId && (handle.plugins.operation(receipt.operationId)?.undoneBy ?? null) !== null
+  }
+  const hasBundleLink = (handle: CompanyData, id: string) => bundleOf(handle, id) !== null
   /**
    * Who chooses a meeting's まとまり: its assignee, an owner / admin (for a meeting they may read), and
    * on a members-only meeting anyone on its list (design §2: the attendees choose to share it) —
@@ -1417,10 +1428,12 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       const expected = typeof b.expectedVersion === 'number' ? b.expectedVersion : now.version
       // Read without a まとまり: the meeting stays read (no AI run of its own); the まとまり moves to the
       // business plugin's step for it, as after a reading — once (minutes.md "A まとまり chosen later").
-      const firstAfterReading = now.state === 'read' && !records.linksFrom([row.id]).some(l => l.name === 'bundle' && l.targetId)
+      const unlinked = !hasBundleLink(handle, row.id)
+      const firstAfterReading = now.state === 'read' && unlinked
       const r = writer.transition(member.companyId, {
         recordId: row.id, action: MEETING_BUNDLE_LINKED_ACTION, expectedVersion: expected, to: null,
-        links: { bundle: [bundleRow.id], counterpart: counterpart ? [counterpart] : [] },
+        // A まとまり without a 相手 never empties the one the meeting came with; moved from another まとまり, that one's goes.
+        links: { bundle: [bundleRow.id], ...(counterpart || !unlinked ? { counterpart: counterpart ? [counterpart] : [] } : {}) },
         actor: { id: member.userId, ...actor },
       })
       if (!r.ok) {
@@ -1435,6 +1448,23 @@ export function createMinutesService(deps: MinutesServiceDeps) {
         } catch { /* the link stands; the まとまり's step is best effort */ }
       }
       return ok({ recordId: row.id, bundleId: bundleRow.id, counterpartId: counterpart, version: r.entry.version })
+    },
+
+    /** A meeting as this member may choose its まとまり now (the approvals' `MeetingStanding`); null when they do not read it, or meetings are off. */
+    bundleStanding(member: Member, recordId: string): { title: string; how: 'link' | 'not-yours' | 'taken'; bundleId: string | null; counterpart: { id: string; title: string; type: string } | null } | null {
+      const handle = companyData.forCompany(member.companyId)
+      if (!handle.records.settings().enabled || !featureOn(member.companyId)) return null
+      const reader = recordReader(member, handle.scopes.listWithRules())
+      const row = readableMeeting(handle, reader, recordId)
+      if (!row) return null
+      const bundleId = bundleOf(handle, row.id)
+      const counterpartId = handle.records.linksFrom([row.id]).find(l => l.name === 'counterpart' && l.targetId)?.targetId
+      const counterpart = counterpartId ? handle.records.byIds([counterpartId]).find(r => r.removedAt === null && reader.record(r)) : undefined
+      return {
+        title: row.title, bundleId,
+        how: !mayChooseBundle(member, fieldsOf(handle.records, row.id).fields, row) ? 'not-yours' : bundleId !== null ? 'taken' : 'link',
+        counterpart: counterpart ? { id: counterpart.id, title: counterpart.title, type: counterpart.type } : null,
+      }
     },
 
     /**

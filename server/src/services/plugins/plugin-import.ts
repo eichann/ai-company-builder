@@ -184,6 +184,22 @@ export function createPluginImportService(deps: PluginImportDeps) {
   }
 
   /**
+   * A link a member's create wrote (its `create` entry says it) that the outside knows nothing of — it names no record for
+   * it — stays while it is still the one written then: ACB does not link the two outside, so an import would empty it. What
+   * the outside names replaces it as always.
+   */
+  function keepMadeLinks(companyId: string, recordId: string, links: Record<string, string[]>): Record<string, string[]> {
+    const empty = Object.keys(links).filter(name => links[name].length === 0)
+    if (empty.length === 0) return links
+    const records = companyData.forCompany(companyId).records
+    const now = records.linksFrom([recordId]).filter(l => empty.includes(l.name) && l.targetId !== null)
+    if (now.length === 0) return links
+    const made = records.ledger(recordId).find(e => e.version === 1)?.changes ?? []
+    const kept = now.filter(l => made.some(c => c.field === `links.${l.name}` && c.after === l.targetId))
+    return { ...links, ...Object.fromEntries(kept.map(l => [l.name, [l.targetId as string]])) }
+  }
+
+  /**
    * Translate one outside object and hand it to the engine; remember the
    * link. Returns what happened, or null when it could not be applied.
    */
@@ -216,7 +232,7 @@ export function createPluginImportService(deps: PluginImportDeps) {
         audience: pluginAudience(companyData.forCompany(companyId), plugin.pluginId),
         title: typeof title === 'string' ? title : null,
         fields: fields as Record<string, LedgerValue>,
-        links,
+        links: existing ? keepMadeLinks(companyId, existing.recordId, links) : links,
         action: `${plugin.pluginId}.import`,
         source: plugin.pluginId,
         receipt: receiptOf(plugin, accountId, object, item.id, updatedAt),

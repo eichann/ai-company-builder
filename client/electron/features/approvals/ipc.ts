@@ -155,11 +155,12 @@ export function createApprovalsApi(deps: ApprovalsDeps) {
         : Promise.resolve<OkWaiverActResult>({ success: false, offline: false, code: 'BAD_REQUEST', error: '入力が正しくありません。' }),
     stopAllOkWaivers: (companyId: string) => waiverPress(companyId, '/ok-waivers/stop-all'),
     get: (companyId: string, approvalId: string) => request(companyId, approvalId, ''),
-    approve: (companyId: string, approvalId: string, hash: string, reason: string) => {
-      if (typeof hash !== 'string' || !HASH.test(hash) || typeof reason !== 'string') {
+    /** `join`: the digest of what the card said it joins (`ApprovalView.join`); null: nothing was said, nothing is joined. */
+    approve: (companyId: string, approvalId: string, hash: string, reason: string, join: string | null) => {
+      if (typeof hash !== 'string' || !HASH.test(hash) || typeof reason !== 'string' || (join !== null && (typeof join !== 'string' || !HASH.test(join)))) {
         return Promise.resolve<ApprovalResult>({ success: false, offline: false, code: 'BAD_REQUEST', error: '入力が正しくありません。' })
       }
-      return request(companyId, approvalId, '/approve', { hash, reason })
+      return request(companyId, approvalId, '/approve', { hash, reason, ...(join !== null ? { join } : {}) })
     },
     sendBack: (companyId: string, approvalId: string, reason: string) =>
       typeof reason === 'string'
@@ -176,7 +177,7 @@ export function createApprovalsApi(deps: ApprovalsDeps) {
 export function registerApprovalsIpc(ipc: IpcRegistrar, deps: ApprovalsDeps) {
   const api = createApprovalsApi(deps)
   ipc.handle('approvals:get', (_event, companyId, approvalId) => api.get(companyId, approvalId))
-  ipc.handle('approvals:approve', (_event, companyId, approvalId, hash, reason) => api.approve(companyId, approvalId, hash, reason))
+  ipc.handle('approvals:approve', (_event, companyId, approvalId, hash, reason, join) => api.approve(companyId, approvalId, hash, reason, join))
   ipc.handle('approvals:sendBack', (_event, companyId, approvalId, reason) => api.sendBack(companyId, approvalId, reason))
   ipc.handle('approvals:withdraw', (_event, companyId, approvalId) => api.withdraw(companyId, approvalId))
   ipc.handle('approvals:sameAs', (_event, companyId, approvalId, recordId, linkMeeting) => api.sameAs(companyId, approvalId, recordId, linkMeeting))
