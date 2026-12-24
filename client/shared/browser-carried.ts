@@ -31,7 +31,7 @@ export function carriedText(v: PointValue): Pick<CarriedValue, 'kind' | 'text'> 
 }
 
 const refOf = (n: number) => `<<読んだ値${n}>>`
-const REF_RE = /^<<読んだ値(\d{1,12})>>$/
+const REF_RE = /^<<読んだ値(\d{1,15})>>$/
 /** Anything that looks like a reference, wherever it stands and however its width and spaces are. */
 const looksLikeRef = (text: string) => /<<読んだ値/.test(text.normalize('NFKC').replace(/\s+/g, ''))
 

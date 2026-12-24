@@ -1,5 +1,5 @@
 // The values read off sites, held for the consultation that read them until it uses them (shared/browser-carried.ts): main's
-// memory only, by member × company × consultation, for two hours. Numbers start at the second the app started and go up for every
+// memory only, by member × company × consultation, for two hours. Numbers start at the app's start in milliseconds (far more than are ever read) and go up for every
 // consultation alike, so one still written in an old chat never names another value, a restart or a sign-out included; without a consultation nothing is held or found.
 import { carriedText, withCarriedValues, type CarriedValue } from '../../../shared/browser-carried'
 import type { Pointed } from '../../../shared/browser-point'
@@ -9,7 +9,7 @@ export const CARRIED_LIMITS = Object.freeze({ ms: 2 * 60 * 60_000, perConversati
 
 export interface CarriedScope { userId: string; companyId: string; conversationId: string | null }
 
-export function createCarriedValues(now: () => number = Date.now, first = Math.floor(now() / 1000)) {
+export function createCarriedValues(now: () => number = Date.now, first = now()) {
   const held = new Map<string, CarriedValue[]>()
   let next = first
   const key = (s: CarriedScope) => (s.conversationId ? JSON.stringify([s.userId, s.companyId, s.conversationId]) : null)

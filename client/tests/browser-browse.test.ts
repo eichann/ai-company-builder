@@ -20,7 +20,7 @@ import assert from 'node:assert/strict'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { wireBrowserBrowse } from '../electron/features/browser/browse'
 import { createCarriedValues, workWithCarried, CARRIED_LIMITS } from '../electron/features/browser/carried-values'
-import { CARRIED_WORDS } from '../shared/browser-carried'
+import { CARRIED_WORDS, withCarriedValues } from '../shared/browser-carried'
 import type { BrowserLinesAnswer, BrowserRunsApi } from '../electron/features/browser/lines-api'
 import type { PreviewOperator } from '../electron/features/browser/preview'
 import { browserInspectForTurn, browserBrowseDescription } from '../electron/browser-request/inspect-tool'
@@ -844,8 +844,12 @@ test('a reference becomes the value only for the member, company and consultatio
   assert.equal(carried.find(scope, 2), null)
   // Not after a sign-out, nor by an app started again on the same chat.
   assert.equal(carried.keep(scope, HOST, ['取引先コード'], [at])[0].number, 3)
-  const before = createCarriedValues(() => t).keep(scope, HOST, ['取引先コード'], [at])[0].number
-  assert.ok(createCarriedValues(() => t + 60_000).keep(scope, HOST, ['取引先コード'], [at])[0].number > before)
+  const before = createCarriedValues(() => t)
+  const many = Array.from({ length: 150 }, () => before.keep(scope, HOST, ['取引先コード'], [at])[0].number)
+  const [later] = createCarriedValues(() => t + 1_000).keep(scope, HOST, ['取引先コード'], [at])
+  assert.ok(later.number > Math.max(...many))
+  // The number is one a reference can hold.
+  assert.ok('values' in withCarriedValues({ task: '', items: [], values: [{ label: 'コード', value: `<<読んだ値${later.number}>>` }] }, () => later))
   assert.deepEqual(got, [])
 })
 
