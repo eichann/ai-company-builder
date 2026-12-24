@@ -24,7 +24,7 @@ import type { BrowserRecordings, BrowserRecordingSettled } from '../recording'
 export const SHOW_EXAMPLE_AI_WORDS = Object.freeze({
   notASite: (host: string) => `「${host}」は、このユーザーが使えるブラウザ操作のサイトにありません。サイトの名前を確かめるか、管理者にサイトを足してもらうよう伝えてください。`,
   busy: 'このユーザーは、いま別の見本を見せている途中です。終わってから、もう一度頼んでください。',
-  sent: (draftId: string) => `見本が届き、下書き ${draftId} ができました。show で読み、まだ見せてもらうサイトがあれば、一区切りを短く言って次の ask_example を出してください。無ければ、ユーザーに2〜4問だけ聞いてから SKILL.md を書いて save し、offer してください。`,
+  sent: (draftId: string) => `見本が届き、下書き ${draftId} ができました。show で読み、まだ見せてもらうサイトがあれば次の ask_example を出してください。無ければ、分からないことをまとめて聞き、SKILL.md を書いて save し、offer してください。`,
   sentNoDraft: '見本は届きましたが、下書きはできませんでした（記録が短すぎるなど）。list で確かめ、必要ならもう一度見せてもらってください。',
   /** Dropped after showing: what the member did on the site stands, and only that something was sent is known. */
   dropped: (writes: number) => `ユーザーは見本を捨てました。記録はあなたに渡っていません。${writes > 0

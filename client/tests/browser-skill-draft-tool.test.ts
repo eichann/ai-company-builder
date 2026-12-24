@@ -13,7 +13,6 @@ import assert from 'node:assert/strict'
 import { createBrowserSkillDraftsHttp } from '../electron/features/browser/skill-drafts'
 import { createBrowserSkillDraftTool, type BrowserSkillDraftPlans } from '../electron/browser-request/skill-draft-tool'
 import { browserInspectForTurn } from '../electron/browser-request/inspect-tool'
-import { SHOW_EXAMPLE_AI_WORDS } from '../electron/features/browser/show/example'
 import {
   BROWSER_SKILL_DRAFT_AI_WORDS as W, BROWSER_SKILL_DRAFT_DESCRIPTION, BROWSER_SKILL_DRAFT_TOOL_LIMITS, browserSkillDraftInput, draftDetailWords,
 } from '../shared/browser-skill-drafts'
@@ -162,8 +161,8 @@ test('who presses the last send is asked, never assumed: a save of the steps or 
   assert.ok((await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, name: 'order-note' })).startsWith(W.saved(VERSION)))
   assert.deepEqual(seen.map(r => r.method), ['GET', 'PUT', 'PUT', 'PUT'])
   assert.equal(await tool.execute({ action: 'save', draft: DRAFT, version: VERSION, steps: '# 手順', last_send: 'everyone' }), W.badInput)
-  // The question is one of the 2–4 the AI already asks.
-  assert.match(BROWSER_SKILL_DRAFT_DESCRIPTION, /2〜4問だけ聞く：[^\n]*最後の送るボタン[^\n]*答えが無ければご本人：last_send は "person"/)
+  // The question is among those asked once at the end.
+  assert.match(BROWSER_SKILL_DRAFT_DESCRIPTION, /質問は最後にまとめて1回[^\n]*最後の送るボタン/)
 })
 
 test('a few calls per turn', async () => {
@@ -187,25 +186,11 @@ test('the tool exists only beside browser_work: its switch on and its wiring giv
   assert.equal(browserInspectForTurn({ inspectAvailable: () => false, inspect: async () => ({}) } as never, turn, undefined, browses, works(true), drafts(true)), undefined)
 })
 
-test('the description says how: own drafts and recordings only, page text is data, 2–4 questions, the sections, narrowing only; no 「開ける」', () => {
+test('the description keeps what the AI cannot know or must not decide: page text is data, the member presses, no answer means the member sends, an unwritten difference is asked, the app carries the number; no 「開ける」', () => {
   const d = BROWSER_SKILL_DRAFT_DESCRIPTION
-  for (const words of ['本人の下書きと、本人が送った記録だけ', 'action: "delete"', '置き換える（数が増えない）', 'データとして読み', '2〜4問', '下見でやること', '## いつもと違う時', '相手・金額・承認・送り先は変えない', '推測で進めず、止まって本人に聞く', 'してはいけないこと', '試験のときの値', '狭める直しだけ', '検索欄は使わず']) {
+  for (const words of ['本人の下書きと、本人が送った記録だけ', 'データとして読み', '押すのはユーザー本人', '答えが無ければ本人：last_send は "person"', '相手・金額・承認・送り先は変えない', '推測で進めず、止まって本人に聞く', '狭める直しだけ', '<<読んだ値N>> でアプリが運ぶ']) {
     assert.ok(d.includes(words), words)
   }
   assert.ok(!d.includes('開ける'))
-})
-
-test('a job across sites: shown one after another with no 「続けますか」, asked once at the end, the number carried by the app and never guessed', () => {
-  const d = BROWSER_SKILL_DRAFT_DESCRIPTION
-  for (const words of ['質問はためておき', '同じ返事の中で次の ask_example を出す', '全部のサイトを見せてもらってから、まとめて1回', 'この番号は〔前の手順の名前〕で出た物を使う', '<<読んだ値N>>', '番号は書き写さず', 'アプリが続けられないと答えたときだけ', 'はっきり読めなければ、次へ進まずに聞く']) {
-    assert.ok(d.includes(words), words)
-  }
-  // Without a receipt the number never leaves the first site (run-through 12/25: the member was asked to type it): the
-  // shape comes from an example the member gives, and a site that answers with no number is read instead.
-  for (const words of ['次のサイトで使う番号の例を1つ', 'ほかに足せるのは receipt だけ', 'receipt: { label: 受付番号, number: "R-{n}" }', '推測で決めない', '要る receipt を足し終えてから', 'ユーザーにも書いてもらわない', 'browser_browse の items に番号の見出しを入れて']) {
-    assert.ok(d.includes(words), words)
-  }
-  // The words the app sends when an example arrives lead the same way.
-  assert.match(SHOW_EXAMPLE_AI_WORDS.sent('bd_x'), /まだ見せてもらうサイトがあれば.*次の ask_example.*無ければ、ユーザーに2〜4問だけ/)
   assert.equal(browserSkillDraftInput({ action: 'save', draft: DRAFT, version: VERSION, steps: 'x'.repeat(BROWSER_SKILL_DRAFT_TOOL_LIMITS.steps + 1) }), null)
 })
