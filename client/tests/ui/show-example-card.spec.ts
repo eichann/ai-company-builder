@@ -32,3 +32,23 @@ test('show, check and send inside the consultation; each press carries this cons
   ])
   expectNoPageErrors(state)
 })
+
+test('dropped after showing: the card says the site keeps what was done there, and that something was sent', async ({ page }) => {
+  const state = await openPreview(page, 'show-example-card')
+  const card = page.getByRole('group', { name: 'やって見せてください：shop.example.test' })
+  await card.getByRole('button', { name: '窓を開いて見せる' }).click()
+  await card.getByRole('button', { name: '見せ終わった' }).click()
+  await card.getByRole('button', { name: '捨てる' }).click()
+  await expect(card.getByRole('status')).toHaveText('やめました。AI には記録を渡していません。サイトでの操作は取り消されません。送る操作が1回ありました。サイトの一覧で確かめてください。')
+  expectNoPageErrors(state)
+})
+
+test('dropping a recording that already ended in another window is not called dropped; ［やめる］ before showing speaks of no operation', async ({ page }) => {
+  await openPreview(page, 'show-example-card', { ended: 'elsewhere' })
+  const card = page.getByRole('group', { name: 'やって見せてください：shop.example.test' })
+  await card.getByRole('button', { name: '窓を開いて見せる' }).click()
+  await card.getByRole('button', { name: 'やめる' }).click()
+  await expect(card.getByRole('alert')).toContainText('もう残っていません')
+  await card.getByRole('button', { name: 'やめる' }).click()
+  await expect(card.getByRole('status')).toHaveText('やめました。AI には記録を渡していません。')
+})

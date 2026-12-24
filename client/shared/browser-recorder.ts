@@ -65,6 +65,8 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
   let nextId = 1
   let lastAction: { id: number; at: number } | null = null
   let full = false
+  /** Requests of the operated host that were not reads (see `writes`). */
+  let writes = 0
 
   type NewStep = BrowserRecordingStep extends infer S ? S extends BrowserRecordingStep ? Omit<S, 'id'> : never : never
   const push = (step: NewStep): number | null => {
@@ -156,9 +158,9 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
     const after = lastAction && deps.now() - lastAction.at <= AFTER_MS ? lastAction.id : null
     // Whether the query sent is exactly its kept form (names only): a Skill's draft may name only such a query.
     const bareQuery = browserQueryKeptExactly(o.url, domain)
+    if (!isRead(method) && method !== 'OPTIONS') writes++
     const id = push({ kind: 'send', method, override, address, fields, status: null, answerKeys: null, after, count: 1, bareQuery })
-    if (id === null) return
-    if (isRead(method)) reads.set(`${method} ${address}`, id)
+    if (id !== null && isRead(method)) reads.set(`${method} ${address}`, id)
     requests.set(o.id, { step: id, host: null })
   }
 
@@ -211,6 +213,11 @@ export function createBrowserRecorder(deps: BrowserRecorderDeps) {
       }
     },
     lines: () => steps.length,
+    /**
+     * How many times the window sent something other than a read to the operated host while recording, lines past the
+     * limit included. Only that it was sent: never whether the site took it, nor what it was (a sign-in counts too).
+     */
+    writes: () => writes,
     /** True once the step limit stopped the recording from growing. */
     full: () => full,
   }
@@ -229,7 +236,8 @@ export interface BrowserRecordingLineView { id: number; kind: string; text: stri
  * `notes` are main's sentences for the screen (the renderer's bundle holds only short button words).
  */
 export type BrowserRecordingView =
-  | { state: 'none'; message: string | null; notes: string[] }
+  /** `dropped`: the last recording ended without being handed over; how many times the member sent something meanwhile. */
+  | { state: 'none'; message: string | null; notes: string[]; dropped?: { writes: number } }
   | { state: 'recording'; host: string; lines: number; notes: string[] }
   | {
     state: 'review'; host: string; lines: BrowserRecordingLineView[]; message: string | null; notes: string[]
@@ -245,6 +253,13 @@ export type BrowserRecordingResult = { ok: true; view: BrowserRecordingView } | 
 
 /** One change the person makes before sending: delete a line, hide a word everywhere, remove another host. */
 export type BrowserRecordingEdit = { kind: 'line'; id: number } | { kind: 'word'; word: string } | { kind: 'host'; host: string }
+
+/**
+ * What a dropped recording leaves behind on the site. Dropping it takes nothing back there, and what the member sent while
+ * showing really went out: only that it was sent is known, so the member is asked to look (never 「申請済み」, never 「何も送っていません」).
+ */
+export const browserRecordingLeftWords = (writes: number): string =>
+  `サイトでの操作は取り消されません。${writes > 0 ? `送る操作が${writes}回ありました。サイトの一覧で確かめてください。` : ''}`
 
 /** The screen's words (the renderer's bundle holds only these; main's sentences are in features/browser/recording.ts). */
 export const BROWSER_RECORDING_APP_WORDS = {

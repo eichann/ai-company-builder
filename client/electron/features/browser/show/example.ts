@@ -25,7 +25,12 @@ export const SHOW_EXAMPLE_AI_WORDS = Object.freeze({
   busy: 'このユーザーは、いま別の見本を見せている途中です。終わってから、もう一度頼んでください。',
   sent: (draftId: string) => `見本が届き、下書き ${draftId} ができました。show で読み、ユーザーに2〜4問だけ聞いてから SKILL.md を書いて save し、offer してください。`,
   sentNoDraft: '見本は届きましたが、下書きはできませんでした（記録が短すぎるなど）。list で確かめ、必要ならもう一度見せてもらってください。',
-  dropped: 'ユーザーは見本を見せるのをやめました（何も送られていません）。無理に勧めず、どうしたいか聞いてください。',
+  /** Dropped after showing: what the member did on the site stands, and only that something was sent is known. */
+  dropped: (writes: number) => `ユーザーは見本を捨てました。記録はあなたに渡っていません。${writes > 0
+    ? `見せている間に、ユーザーがサイトへ送る操作が${writes}回ありました。届いたかは確かめていないので、サイトの一覧で確かめてもらってください。`
+    : '見せている間にサイトでした操作は、取り消されていません。'}無理に勧めず、どうしたいか聞いてください。`,
+  /** ［やめる］ before showing. */
+  declined: 'ユーザーは、見本を見せる前にやめました。無理に勧めず、どうしたいか聞いてください。',
   waiting: 'カードを出しました。ユーザーはまだ見せている途中です。終わったと言われたら、list で新しい下書きを読んでください。',
 })
 
@@ -46,10 +51,13 @@ export interface ShowExampleDeps {
   waitMs?: number
 }
 
+/** How the AI's waiting call ends: the recording's own end, or ［やめる］ before one began. */
+type ShowExampleEnd = BrowserRecordingSettled | { kind: 'declined' }
+
 export function createShowExample(deps: ShowExampleDeps) {
   const waitMs = deps.waitMs ?? 10 * 60_000
   /** The AI's call waiting per company (one at a time: a second ask while one waits is refused). */
-  const waiting = new Map<string, { cardId: string; done: (o: BrowserRecordingSettled) => void }>()
+  const waiting = new Map<string, { cardId: string; done: (o: ShowExampleEnd) => void }>()
   /** Each company's recordings that ended as sent, counted: a press of ［送る］ claims 「送りました」 only when one ended so. */
   const sentCount = new Map<string, number>()
   /** Which card started the company's recording now under way (a start from Settings: none). Its end answers that card's ask only. */
@@ -64,10 +72,10 @@ export function createShowExample(deps: ShowExampleDeps) {
       if (waiting.has(input.companyId) || deps.recordings.view(input.companyId).state !== 'none') return SHOW_EXAMPLE_AI_WORDS.busy
       // Reserved before anything is awaited: a second ask meanwhile (another consultation) is told busy.
       const cardId = deps.newId()
-      const settled = new Promise<BrowserRecordingSettled | null>(resolve => {
+      const settled = new Promise<ShowExampleEnd | null>(resolve => {
         let timer: ReturnType<typeof setTimeout> | null = null
         let stopped: (() => void) | null = null
-        const done = (o: BrowserRecordingSettled | null) => {
+        const done = (o: ShowExampleEnd | null) => {
           if (timer) clearTimeout(timer)
           if (stopped) input.signal?.removeEventListener('abort', stopped)
           if (waiting.get(input.companyId)?.done === done) waiting.delete(input.companyId)
@@ -93,7 +101,8 @@ export function createShowExample(deps: ShowExampleDeps) {
       input.onAppCard(appCardPart(SHOW_EXAMPLE_CARD, card))
       const o = await settled
       if (!o) return SHOW_EXAMPLE_AI_WORDS.waiting
-      if (o.kind === 'dropped') return SHOW_EXAMPLE_AI_WORDS.dropped
+      if (o.kind === 'declined') return SHOW_EXAMPLE_AI_WORDS.declined
+      if (o.kind === 'dropped') return SHOW_EXAMPLE_AI_WORDS.dropped(o.writes)
       return o.draftId ? SHOW_EXAMPLE_AI_WORDS.sent(o.draftId) : SHOW_EXAMPLE_AI_WORDS.sentNoDraft
     },
 
@@ -135,7 +144,7 @@ export function createShowExample(deps: ShowExampleDeps) {
           if (view.state !== 'none') return { ok: false, message: W.stillRecording }
           // Only this card's own wait: a card left from an earlier ask never ends a newer consultation's.
           const w = waiting.get(companyId)
-          if (w && w.cardId === c.cardId) w.done({ kind: 'dropped' })
+          if (w && w.cardId === c.cardId) w.done({ kind: 'declined' })
           return { ok: true, view }
         }
       }

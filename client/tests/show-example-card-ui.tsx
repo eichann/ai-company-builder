@@ -38,7 +38,8 @@ installElectronAPI({
     if (call.kind === 'start') view = { state: 'recording', host: HOST, lines: 0, notes: [] }
     if (call.kind === 'stop') view = review([1, 2])
     if (call.kind === 'edit') view = review([1])
-    if (call.kind === 'send' || call.kind === 'discard') view = { state: 'none', message: null, notes: [] }
+    if (call.kind === 'send') view = { state: 'none', message: null, notes: [] }
+    if (call.kind === 'discard') view = { state: 'none', message: null, notes: [], ...(new URLSearchParams(location.search).get('ended') === 'elsewhere' ? {} : { dropped: { writes: 1 } }) }
     return { ok: true, view }
   },
 })
