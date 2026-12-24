@@ -854,6 +854,8 @@ describe('letting a domain go: a Skill run whose one work run is over (agent-bro
       devices: { check: (_m, key) => ({ ok: true, value: { deviceId: key === undefined ? null : `bd_${key}` } }) },
       siteGrants: { allows: (m, host, effect) => host === DOMAIN && (effect === 'read' ? level[m.userId] !== 'none' : level[m.userId] === 'write') },
       frameRunOn: (companyId, host) => joined.holderOn(companyId, host),
+      sends: { sendsOf: (companyId, ids) => joined.sendsOf(companyId, ids), runsInDoubt: companyId => joined.runsInDoubt(companyId) },
+      readsSkill: (m, skill) => skills.readsSkill(m, skill), accounts: { byIds: () => new Map() },
     })
   })
   const runState = (id: string) => conn.prepare('SELECT state, end_reason AS reason FROM browser_frame_runs WHERE id = ?').get(id)

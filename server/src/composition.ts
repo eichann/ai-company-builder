@@ -476,6 +476,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
     ...shared, browserPolicy: member => agentBrowser.policyFor(member), aiStops: member => agentStops.policyFor(member),
     devices: browserDevices.gate, siteGrants: browserSiteGrants,
     frameRunOn: (companyId, host) => browserFrames.holderOn(companyId, host),
+    sends: browserFrames, readsSkill: (member, skill) => browserSkills.readsSkill(member, skill),
     // A run waiting for its member's sign-in: they are told, outside ACB too (the way out is built below, called only then).
     noticesChanged: (companyId, userIds) => push.notify(companyId, userIds, { kind: 'notifications', version: shared.ids.newToken().slice(0, 32) }),
     outside: (companyId, rows) => connectorsLane.noticesOutside(companyId, rows),
