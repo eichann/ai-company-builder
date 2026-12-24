@@ -189,6 +189,13 @@ test('a set ready to press is told once, with its record: not what waited at the
   withSets(['run-2', 'deal-bbb222'])
   await w.decideWatch.look('co')
   assert.equal(w.setsReady.length, 1)
+  // Many at once (the PC opened in the morning): three are told, and the others are not told later one by one.
+  const many = ['3', '4', '5', '6', '7'].map(n => [`run-${n}`, `deal-ccc${n}${n}${n}`] as [string, string])
+  withSets(...many)
+  await w.decideWatch.look('co')
+  await w.decideWatch.look('co')
+  assert.deepEqual(w.setsReady.slice(1), many.slice(0, 3).map(([, deal]) => `co/${deal}`))
+  w.setsReady.splice(1)
   // Another watch starts from nothing: what waits there is not news.
   await w.decideWatch.watch('co2')
   assert.equal(w.setsReady.length, 1)
