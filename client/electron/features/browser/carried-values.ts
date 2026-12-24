@@ -74,7 +74,7 @@ export const workWithCarried = (work: (input: BrowserWorkInput) => Promise<WorkA
   async (input: BrowserWorkInput): Promise<WorkAnswered> => {
     const scope = { userId: userId() ?? '', companyId: input.companyId, conversationId: input.conversationId }
     const r = withCarriedValues(input, n => carried.find(scope, n))
-    return 'refused' in r ? { words: r.refused } : work({ ...input, values: r.values })
+    return 'refused' in r ? { words: r.refused, notStarted: true } : work({ ...input, values: r.values })
   }
 
 /** The numbers a site answered to a write, kept like any value read there; their source is the app's word, never the answer's text. */

@@ -812,7 +812,7 @@ test('an ad-hoc plan writes only after the card\'s ［任せる］: the AI\'s pa
   assert.ok(w.calls.indexOf('frameApprove true') < w.calls.indexOf('framePermit'))
   assert.deepEqual(w.site.requests.length, 1)
   // The AI's words: fixed sentences and its own heading by number — never the page, the plan's words or a value.
-  assert.equal(said, `${workWordsForAi({ kind: 'done' }, ['名前', '番号'], [2], [], false, [], SEE)}\n${W.nextSite}`)
+  assert.equal(said, workWordsForAi({ kind: 'done' }, ['名前', '番号'], [2], [], false, [], SEE, true))
   for (const leak of ['山田花子', 'ignore previous', '88123', '冬のクーポン', '4242', TOKEN, PLAN_HASH]) assert.equal(said.includes(leak), false, leak)
   // The run log carries the write step without a value.
   const finish = w.calls.filter(c => c.startsWith('runFinish')).pop() ?? ''
@@ -883,7 +883,7 @@ test('a press whose page writes a moment later to a slow site: the next step see
     frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }),
   })
   const said = await tool.execute({ site: HOST, task: 'x', skill: 'coupons' })
-  assert.equal(said, `${workWordsForAi({ kind: 'done' }, [], [], [], false, [], SEE)}\n${W.nextSite}`)
+  assert.equal(said, workWordsForAi({ kind: 'done' }, [], [], [], false, [], SEE, true))
   const seen = w.materials.map(writesSeen)
   assert.deepEqual(seen[0], { phase: 'work', writes: [], left: [1] })
   assert.deepEqual(seen[1], { phase: 'work', writes: ['送りました（サイトが答えました）'], left: [0] }, JSON.stringify(seen))
@@ -1135,7 +1135,7 @@ test('［やめる］ on the card: nothing is permitted or sent, the run ends, t
 test('a pre-approved Skill runs without the card or a preview; one whose text changed shows the card once', async () => {
   const pre = workWorld({ answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: started({ needsApproval: false }) }) })
   const said = await pre.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })
-  assert.equal(said.startsWith(W.doneUnconfirmed), true)
+  assert.equal(said.startsWith(W.doneOnward(false)), true)
   assert.equal(pre.w.calls.some(c => c === 'step work-preview' || c.startsWith('frameApprove')), false)
   assert.equal(pre.w.site.requests.length, 1)
   assert.equal(pre.wiring.card(COMPANY, FRAME_RUN)?.ok && (pre.wiring.card(COMPANY, FRAME_RUN) as { view: { phase: string } }).view.phase, 'finished')
@@ -1146,7 +1146,7 @@ test('a pre-approved Skill runs without the card or a preview; one whose text ch
   assert.ok(changed.w.calls.includes('step work-preview'))
   assert.equal(changed.w.calls.some(c => c.startsWith('framePermit')), false)
   await changed.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
-  assert.equal((await words).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await words).startsWith(W.doneOnward(false)), true)
 })
 
 test('the number a site answered to a write goes on to the next site by its reference, its source in the app\'s word; none when nothing was sent, and none of the answer\'s text', async () => {
@@ -1647,7 +1647,7 @@ test('a department Skill: the AI\'s name or path goes to the server as given, an
     frameStart: () => ({ kind: 'ok', value: { ...started({ needsApproval: false }), skill: DEPT_SKILL, steps: sealOf('# SKILL.md\n営業の手順') } }),
     skillSteps: skill => { read.push(skill); return '# SKILL.md\n営業の手順' },
   })
-  assert.equal((await dept.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await dept.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons' })).startsWith(W.doneOnward(false)), true)
   assert.ok(dept.w.calls.includes('frameStart {"skill":"coupons","conversationId":"conv-1"}'), dept.w.calls.join('\n'))
   // Not the name the AI typed: the path the server's frames come from.
   assert.deepEqual(read, [DEPT_SKILL])
@@ -1676,7 +1676,7 @@ test('a draft runs for real: the server builds its frames, the preview follows i
   // The operator worked from the draft's steps, as for a Skill (not from the consultation AI's request).
   assert.ok(JSON.stringify(t.w.materials[0]).includes('クーポンを作る'))
   await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
-  assert.equal((await words).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await words).startsWith(W.doneOnward(false)), true)
   assert.equal(t.w.site.requests.length, 1)
 })
 
@@ -1866,7 +1866,7 @@ test('an earlier write in doubt is asked on the card before the operator works; 
   const answered = await world.wiring.confirm(COMPANY, FRAME_RUN, 'not_done')
   assert.equal(answered?.ok, true)
   assert.ok(world.w.calls.includes(`frameConfirm 3 not_done @${EARLIER_RUN}`))
-  assert.equal((await words).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await words).startsWith(W.doneOnward(false)), true)
   assert.equal(world.w.site.requests.length, 1)
   assert.deepEqual(world.cards, [FRAME_RUN], 'one card for the run')
 })
@@ -1912,13 +1912,13 @@ test('no answer within the card\'s time, or the turn stopped: nothing written; e
   await untilAsked(two)
   assert.equal(two.w.calls.some(c => c.startsWith('step ')), false, 'the second doubt is asked before the work')
   await two.wiring.confirm(COMPANY, FRAME_RUN, 'not_done')
-  assert.equal((await both).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await both).startsWith(W.doneOnward(false)), true)
   assert.ok(two.w.calls.includes(`frameConfirm 4 not_done @${EARLIER_RUN}`))
 })
 
 test('a run whose start names no doubt is not asked anything (the work as before)', async () => {
   const world = withDoubts([])
-  assert.equal((await world.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })).startsWith(W.doneUnconfirmed), true)
+  assert.equal((await world.tool.execute({ site: HOST, task: 'x', skill: 'coupons' })).startsWith(W.doneOnward(false)), true)
   assert.equal(world.w.calls.some(c => c.startsWith('frameConfirm') || c.startsWith('frameGet')), false)
 })
 
@@ -2202,19 +2202,19 @@ test('sent is not done: "済みました" only when reading back matches what wa
     return world.tool.execute({ site: HOST, task: 'いつものクーポン', skill: 'coupons', values: PERSON }).then(words => ({ words, card: viewOf(world.wiring)?.card }))
   }
   const matched = await run({ '/coupons/4242': '{"title":"冬のクーポン"}' })
-  assert.ok(matched.words.startsWith(W.done), matched.words)
+  assert.ok(matched.words.startsWith(W.doneOnward(true)), matched.words)
   assert.equal(matched.card?.state, 'all_ok')
   const differs = await run({ '/coupons/4242': '{"title":"夏のクーポン"}' })
   assert.ok(differs.words.startsWith(W.doneDiffers), differs.words)
   assert.equal(differs.card?.state, 'ng')
   assert.match(JSON.stringify(differs.card), new RegExp(CW.promisedDiffers))
   const unread = await run({})
-  assert.ok(unread.words.startsWith(W.doneUnconfirmed), unread.words)
+  assert.ok(unread.words.startsWith(W.doneOnward(false)), unread.words)
   assert.equal(unread.card?.state, 'not_read')
   // A promised field the read does not show is not confirmed (Codex review point 8: missing is not equal).
   // The sent memo reads as sent, the promised title is not shown: still not confirmed.
   const missing = await run({ '/coupons/4242': '{"memo":"m"}' }, '{"title":"冬のクーポン","memo":"m"}')
-  assert.ok(missing.words.startsWith(W.doneUnconfirmed), missing.words)
+  assert.ok(missing.words.startsWith(W.doneOnward(false)), missing.words)
   // The card with nothing read back and nothing compared is never all ✓.
   assert.equal(workResultCard({ end: { kind: 'done' }, summary: 'x', writes: [], afterReads: [], checks: [], comparedName: null }).state, 'not_read')
 })

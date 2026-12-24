@@ -148,7 +148,7 @@ export function createBrowserWorkTool(
 ): { description: string; execute(args: unknown): Promise<string> } {
   let calls = 0
   // Whether the turn may go on: shut before a task starts (a second call beside it finds it shut), opened again only by the
-  // task's own answer that it surely finished.
+  // task's own answer that it surely finished, or never began.
   let settled = true
   const asked = new Set<string>()
   return {
@@ -193,8 +193,15 @@ export function createBrowserWorkTool(
       asked.add(a.site)
       try {
         const got = await run({ site: a.site, task: a.task, skill, draft, said: person.said, values: person.values, items, files: files as string[], picked: picked as string[], decision: (a.decision as string | undefined) ?? null, trial })
-        settled = got.settled === true
-        return settled && calls < BROWSER_WORK_LIMITS.callsPerTurn ? `${got.words}\n${KW.nextSite}` : got.words
+        if (got.notStarted) {
+          // Nothing began: as if it had not been asked.
+          calls--
+          asked.delete(a.site)
+          settled = true
+          return got.words
+        }
+        settled = got.onward !== undefined
+        return calls < BROWSER_WORK_LIMITS.callsPerTurn ? got.onward ?? got.words : got.words
       } catch {
         return KW.failed
       }

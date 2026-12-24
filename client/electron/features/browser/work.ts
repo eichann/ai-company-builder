@@ -584,19 +584,21 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
   /** The consultation AI's write task. Off: nothing asked, started or sent. Its words only: never the page's text. */
   async function work(input: BrowserWorkInput): Promise<WorkAnswered> {
     const said = (words: string) => ({ words })
+    // Refused before the site, the operator or the person was asked anything: only where that is sure.
+    const refused = (words: string) => ({ words, notStarted: true as const })
     if (!deps.aiSwitch()) return said(W.off)
     const userId = deps.userId()
     if (!userId || !BROWSER_COMPANY_ID_RE.test(input.companyId)) return said(W.failed)
-    if (input.skill !== null && browserSkillRef(input.skill) !== input.skill) return said(W.badInput)
+    if (input.skill !== null && browserSkillRef(input.skill) !== input.skill) return refused(W.badInput)
     const trial = input.trial === true
-    if (trial && input.skill === null) return said(TW.needsSkill)
+    if (trial && input.skill === null) return refused(TW.needsSkill)
     const draft = input.draft ?? null
-    if (draft !== null && (input.skill !== null || trial || !deps.draftRead)) return said(W.badInput)
+    if (draft !== null && (input.skill !== null || trial || !deps.draftRead)) return refused(W.badInput)
     // What the run follows, as a stopped card keeps it: the Skill as named, or the member's own draft by its id.
     const follows = input.skill ?? (draft ? `draft:${draft.id}` : null)
     const { companyId } = input
     const host = input.site
-    if (!deps.registered(companyId, host)) return said(W.notAllowed)
+    if (!deps.registered(companyId, host)) return refused(W.notAllowed)
     if (deps.stopped(companyId)) return said(W.stopped)
     // A stopped card this request continues: the member answered it here, for this site and Skill, not used yet, in time.
     // Its question goes back only to the next operator, never to the consultation AI (agent-browser.md "The stopped card's answer").
@@ -608,9 +610,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // after ［そのまま進める］. The AI naming a card is never enough.
       const pressed = d ? (d.login !== undefined ? d.login === 'returned' : d.choice === 'proceed') : false
       if (!d || d.used || !pressed || d.host !== host || d.skill !== follows || now() - d.at > DECISION_MS
-        || (d.conversationId !== null && d.conversationId !== input.conversationId)) return said(W.badDecision)
+        || (d.conversationId !== null && d.conversationId !== input.conversationId)) return refused(W.badDecision)
       // A 事前テスト's card goes on only as a 事前テスト (it never becomes a run that writes), and a real card never as one.
-      if (d.trial !== trial) return said(d.trial ? TW.decisionTrial : W.badDecision)
+      if (d.trial !== trial) return refused(d.trial ? TW.decisionTrial : W.badDecision)
       // Used once the run really starts (below): a refusal before that (no window, busy, the Skill) keeps the answer.
       decision = d
       // A login carries no decision of the person's (Codex review 1): nothing goes to the operator or into the promise.
@@ -625,7 +627,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         && d.conversationId === input.conversationId && d.host === host && d.skill === follows && d.task === task && now() - d.at <= DECISION_MS)
       const d = pressed.length === 1 ? pressed[0][1] : null
       // A 事前テスト's card goes on only as a 事前テスト: a real request right after it is stopped once with the trial words.
-      if (d && d.trial && !trial && !d.warned) { d.warned = true; return said(TW.decisionTrialPressed) }
+      if (d && d.trial && !trial && !d.warned) { d.warned = true; return refused(TW.decisionTrialPressed) }
       if (d && d.trial === trial) {
         decision = d
         decided = { question: d.question, answer: 'proceed' }
@@ -641,9 +643,9 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     if (found && deps.stopped(companyId)) return said(W.stopped)
     const win = deps.window(companyId, host)
     const reader = deps.reader(companyId, host)
-    if (!win || win.closed() || !reader) return said(noWindowWords(W.noWindow, found))
+    if (!win || win.closed() || !reader) return refused(noWindowWords(W.noWindow, found))
     const windowKey = `${companyId}\0${host}`
-    if (busyWindows.has(windowKey)) return said(W.busy)
+    if (busyWindows.has(windowKey)) return refused(W.busy)
     if (!stillCurrent()) return said(W.stoppedBy[input.signal.aborted ? 'stop-button' : 'context-changed'])
     busyWindows.add(windowKey)
 
@@ -670,16 +672,16 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const files = input.files ?? []
       const picked = input.picked ?? []
       if (files.length + picked.length > 0) {
-        if ((files.length > 0 && !input.companyRoot) || !deps.attachments) return said(W.attachUnavailable)
+        if ((files.length > 0 && !input.companyRoot) || !deps.attachments) return refused(W.attachUnavailable)
         runFiles = deps.attachments(companyId, input.companyRoot)
         for (const [i, f] of files.entries()) {
           const p = await runFiles.prepare(f)
-          if (!p.ok) return said(W.attachRefused(i + 1, p.why))
+          if (!p.ok) return refused(W.attachRefused(i + 1, p.why))
           prepared.push(p.prepared)
         }
         for (const [i, id] of picked.entries()) {
           const p = await runFiles.preparePicked(id, cut.signal)
-          if (!p.ok) return said(W.attachPickedRefused(i + 1, p.why))
+          if (!p.ok) return refused(W.attachPickedRefused(i + 1, p.why))
           prepared.push(p.prepared)
         }
       }
@@ -696,14 +698,14 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       // again with the name only), and a private folder's name only when the person's own words of this turn hold it or
       // they press for it once here, before anything opens (independent review of #1629).
       const withPath = valueWithFilePath(personValues, labelled)
-      if (withPath >= 0) return said(W.valueHasPath(withPath + 1))
+      if (withPath >= 0) return refused(W.valueHasPath(withPath + 1))
       // Their own words count only when they do not also say to leave something out (then they are asked).
       const ownSaid = (name: string) => isOwnWordsFragment(name, input.ownWords) && !ownWordsWithhold(input.ownWords?.texts ?? [])
       const toAsk = (input.values ?? []).flatMap(v => (privateNamesIn(v.value, labelled).some(n => !ownSaid(n)) ? [v] : []))
       if (toAsk.length > 0) {
         if (!input.askPerson) return said(W.valueNeedsPerson)
         // The question shows each value exactly: one with an invisible or text-turning character cannot be, so it is refused.
-        if (!toAsk.every(v => pressValueShowable(v.label) && pressValueShowable(v.value))) return said(W.valueNotShowable)
+        if (!toAsk.every(v => pressValueShowable(v.label) && pressValueShowable(v.value))) return refused(W.valueNotShowable)
         const answer = await input.askPerson([{
           question: workValueQuestion(toAsk), header: WORK_VALUE_ASK.header, multiSelect: false,
           options: [{ label: WORK_VALUE_ASK.yes, description: WORK_VALUE_ASK.yesAbout }, { label: WORK_VALUE_ASK.no, description: WORK_VALUE_ASK.noAbout }],
@@ -774,12 +776,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' && deps.api.framePressRegister && deps.api.framePress) {
           started = await deps.api.frameStart(companyId, { skill: input.skill, ...conversation, press: 1, ...asTrial })
         }
-        if (started.kind !== 'ok') return said(refusedWords(started, now()))
+        // The server's own no: no run was made. Without an answer one may have been.
+        if (started.kind !== 'ok') return (started.kind === 'refused' ? refused : said)(refusedWords(started, now()))
         frameRun = frameStartOf(started.value)
         if (!frameRun || frameRun.host !== host) return said(W.failed)
         // A test only on a run the server marked under test (it permits nothing there); never the other way round either.
         if (trial !== (frameRun.trial === true)) return said(W.failed)
-        if (carriedUnseen(input.values, frameRun)) return said(CARRIED_WORDS.noCard)
+        if (carriedUnseen(input.values, frameRun)) return refused(CARRIED_WORDS.noCard)
       }
       // [the member's own draft] the server builds the frames from the draft's declaration it reads itself (the member's own,
       // at exactly this version); never pre-approved: the preview, then ［任せる］ on the card, then the work.
@@ -788,7 +791,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         if (started.kind === 'refused' && started.code === 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' && deps.api.framePressRegister && deps.api.framePress) {
           started = await deps.api.frameStart(companyId, { draft, ...conversation, press: 1 })
         }
-        if (started.kind !== 'ok') return said(refusedWords(started, now()))
+        if (started.kind !== 'ok') return (started.kind === 'refused' ? refused : said)(refusedWords(started, now()))
         frameRun = frameStartOf(started.value)
         // Exactly the draft asked for, never pre-approved, never under test (an older server only tried a draft).
         if (!frameRun || frameRun.host !== host || !frameRun.needsApproval || frameRun.trial === true
@@ -1242,12 +1245,13 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       if (e.inDoubt) await syncDoubt(e)
       const unread = answer && answer.do !== 'plan' ? answer.unread : []
       if (worked.kind === 'refused') return said(worked.words)
-      const words = workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts, workCardButtons(viewOf(e)))
+      const wordsFor = (onward: boolean) => workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts, workCardButtons(viewOf(e)), onward)
       // The numbers the site answered go on to the consultation's next site like any value read there.
       const carried = receipts.length > 0 && deps.userId() === userId ? deps.carryReceipts?.({ userId, companyId, conversationId: input.conversationId }, host, receipts) : ''
+      const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
       return {
-        ...said([words, carried].filter(Boolean).join('\n')),
-        ...(!input.signal.aborted && workSettled(end, records.map(r => r.outcome)) ? { settled: true as const } : {}),
+        ...said(answered(false)),
+        ...(!input.signal.aborted && workSettled(end, records.map(r => r.outcome)) ? { onward: answered(true) } : {}),
       }
     } finally {
       clearInterval(watchStop)
