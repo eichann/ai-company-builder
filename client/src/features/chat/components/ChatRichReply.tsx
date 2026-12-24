@@ -15,6 +15,7 @@ import { useLatestRef } from '../../../shared/hooks/useLatestRef'
 import { ChatFollowContext } from '../chatFollow'
 import { RICH_MAX_HEIGHT, RICH_UPDATE_MS, richPiecesOf } from '../richReply'
 import { frameContentOf, frameDocument, measureReply, shownFrame, type ReplyHeight } from '../richReplyFrame'
+import { scrollParent } from '../../../shared/lib/scrollParent'
 
 /** Heights already measured, by width, theme and text: a reply drawn again (scrolled back, the window moved) keeps its place. */
 const knownHeights = new Map<string, ReplyHeight>()
@@ -28,12 +29,6 @@ function rememberHeight(key: string, height: ReplyHeight) {
 const NEAR_MARGIN = '600px 0px'
 const observers = new Map<Element | null, { observer: IntersectionObserver; watching: number }>()
 const nearWatchers = new Map<Element, (near: boolean) => void>()
-function scrollParent(element: Element): Element | null {
-  for (let el = element.parentElement; el; el = el.parentElement) {
-    if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) return el
-  }
-  return null
-}
 /** One observer per scrolling list (a margin on the window would be clipped by the list), gone with its last reply. */
 function watchNear(element: Element, onChange: (near: boolean) => void): () => void {
   const root = scrollParent(element)

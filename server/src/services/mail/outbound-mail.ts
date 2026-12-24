@@ -161,6 +161,9 @@ export type { MailSendResult }
 /** Fixed content (services/fixed-payloads.ts, shared with approvals): mail is owner kind `outbound_message`. */
 /** The real service (`createFixedPayloads`): the approved-content gate reads versions only through it. */
 export type MailPayloadStore = FixedPayloadService
+/** A run's edit refused: the draft's words are a person's (`wordsBy`). Told to the AI. */
+const PERSON_WORDS_KEPT_TEXT =
+  'この下書きの件名・本文・宛先は本人が直したものなので、何も変えていません。今回のファイルも付けていません。ファイルや調べたことを付けるときは、件名・本文・宛先を渡さず、添付と調べたことだけで、もう一度呼んでください。直したいところは、本人に伝えてください。 / The subject, body and recipients of this draft were written by the person: nothing was changed, and this call\'s files were not attached either. To attach files or a basis, call again with only those (no subject, body or recipients). Tell the person what you would change.'
 const KIND = 'outbound_message' as const
 
 /** One answer for a record not there, not theirs to read, and a plugin turned off: none of them is told apart. */
@@ -658,6 +661,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       sentAt: typeof fields.sent_at === 'string' ? fields.sent_at : null,
       providerMessageId: typeof fields.provider_message_id === 'string' ? fields.provider_message_id : null,
       lastChangedBy: v.actorKind,
+      wordsBy: wordsBy(companyId, mail.messageId, version),
       updatedAt: s.updatedAt,
       attachments: attachmentViews(companyId, member.userId, mail, s.state ?? '', v.attachments ?? []),
       // What the AI looked up (「調べたこと」): its author's alone, read again for them now; an AI version that kept none says so.
@@ -1244,12 +1248,16 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   /** The やること states a sent mail may finish (not yet done, not waiting for a check or someone's acceptance). */
   const FINISHABLE = new Set(['todo', 'in_progress', 'waiting'])
   /**
-   * What a やること's run prepared is all carried out: every `prepared` link a mail that was sent or an approval that was
-   * approved (carried out), at least one mail among them. Anything else prepared (another kind, gone, still open) keeps it.
+   * What a やること's run prepared is all carried out: every `prepared` link and every mail drafted for it (its `task` link,
+   * as `taskOf` reads it) a mail that was sent or an approval that was approved (carried out), at least one mail among them.
+   * Anything else prepared (another kind, gone, still open) keeps it.
    */
   function preparedAllDone(companyId: string, recordId: string): boolean {
     const { records } = companyData.forCompany(companyId)
-    const ids = records.linksFrom([recordId]).filter(l => l.name === 'prepared').map(l => l.targetId)
+    const ids = [
+      ...records.linksFrom([recordId]).filter(l => l.name === 'prepared').map(l => l.targetId),
+      ...records.linksTo([recordId]).filter(l => l.name === 'task').map(l => l.sourceId),
+    ]
     if (ids.length === 0 || ids.some(id => id === null)) return false
     const rows = new Map(records.byIds(ids as string[]).map(r => [r.id, r]))
     const states = new Map(records.states(ids as string[]).map(st => [st.recordId, st.state]))
@@ -1268,14 +1276,15 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    * A mail went out (its send confirmed: the record is `sent`): the work it finished is done, so its person presses nothing
    * more (owner decisions 2026-12-24, 押しを4回に ⑤). Each is put done by the app (`MAIL_SENT_ACTOR`) and comes back with
    * 「やり直す」 from the やること's screen. The mail is sent whatever happens here.
-   * - The やること an AI run made for this mail: made by the run, never written by a person since (their own work is theirs
-   *   to finish), the mail's author its assignee, not waiting for a check (「確かめてから」), and every mail it prepared sent.
-   *   A mail of unknown outcome is not sent: the やること stays.
+   * - The やること an AI run made for this mail (it links the mail as `prepared`, or the same run drafted the mail for it:
+   *   `taskId`, when the step made the やること first): made by the run, never written by a person since (their own work is
+   *   theirs to finish), the mail's author its assignee, not waiting for a check (「確かめてから」), its run finished, and
+   *   every mail it prepared sent. A mail of unknown outcome is not sent: the やること stays. A nudge (催促) finishes nothing.
    * - 「議事録を確認する」 of the mail's meeting (owner decision 2026-12-24, replacing 11/2's 「人が自分で終える」): the author's
    *   own, once their mail of that meeting to someone outside is sent and no proposal (案) of the meeting is left to add or put
    *   away — unless a job of theirs waits for them to finish it (`reviewDoneAwaited`): then they finish it, as before.
    */
-  function finishWorkSent(companyId: string, mail: OutboundMailRow, recipients: readonly string[]): void {
+  function finishWorkSent(companyId: string, mail: OutboundMailRow, recipients: readonly string[], awaitsReply: boolean): void {
     try {
       const handle = companyData.forCompany(companyId)
       const { records } = handle
@@ -1291,13 +1300,26 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         const fields = fieldsOf(handle, id).fields
         return !!st && st.state !== null && FINISHABLE.has(st.state) && fields.assignee === mail.authorId && fields.when_done !== 'check' ? fields : null
       }
-      const preparers = [...new Set(records.linksTo([mail.messageId]).filter(l => l.name === 'prepared').map(l => l.sourceId))]
-      for (const row of records.byIds(preparers)) {
+      // The やること the mail was made for — never by a nudge: a nudge asks for what the やること waits for, it does not finish it.
+      // - one that links it as `prepared` (what its run prepared);
+      // - the one its own `task` link names (drafted with `taskId`) only when the same run made both: a mail drafted in a
+      //   consultation about the やること, or by another run, is about it, not the end of it (independent review of #1758).
+      //   Not a send that waits for an answer (返事を待つ), nor a やること that is waiting: what it waits for is still to come.
+      const nudge = sourceOfDraft(companyId, mail)?.kind === 'follow-up'
+      const prepared = new Set(nudge ? [] : records.linksTo([mail.messageId]).filter(l => l.name === 'prepared').map(l => l.sourceId))
+      const mailRun = records.ledger(mail.messageId)[0]?.runId ?? null
+      const named = nudge || awaitsReply || mailRun === null ? [] : records.linksFrom([mail.messageId]).filter(l => l.name === 'task' && l.targetId).map(l => l.targetId as string)
+      for (const row of records.byIds([...new Set([...prepared, ...named])])) {
         if (row.type !== 'task' || row.removedAt !== null) continue
         const fields = open(row.id)
         if (!fields || fields[TASK_KIND_FIELD] !== undefined && fields[TASK_KIND_FIELD] !== null) continue
         const ledger = records.ledger(row.id)
-        if (!ledger[0]?.runId || ledger[0].actorKind !== 'ai' || ledger.some(e => e.actorKind === 'human')) continue
+        const run = ledger[0]?.runId ?? null
+        if (!run || ledger[0].actorKind !== 'ai' || ledger.some(e => e.actorKind === 'human')) continue
+        if (!prepared.has(row.id) && (run !== mailRun || stateOf(row.id) === 'waiting')) continue
+        // Its run not finished (working, or stopped for a person and may go on): its last mail may be still to come.
+        const runNow = handle.aiRuns.byId(run)
+        if (runNow && runNow.state !== 'done') continue
         if (!preparedAllDone(companyId, row.id)) continue
         done(row.id, '用意していたメールを送ったので、完了にしました')
       }
@@ -1333,7 +1355,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
     else {
       putProposalsAway(member.companyId, mail)
-      finishWorkSent(member.companyId, mail, recipients)
+      finishWorkSent(member.companyId, mail, recipients, awaiting.waitDay !== null)
     }
     handle.outbound.setFinished(mail.messageId, at)
     dropUnsentFiles(member.companyId, mail.messageId, at)
@@ -1751,6 +1773,31 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
   }
 
   /** A new version of a draft: the content, the record's fields and the recipients, all or nothing. */
+  /**
+   * Who wrote a draft's words as they are at `latest` (subject, body, recipients): the author of the newest version whose
+   * words differ from the version before it — one that only attached files or kept a basis is passed over. A version whose
+   * text retention cleared counts as a change (nothing to compare with). The one rule: the view's `wordsBy` and the run's
+   * refusal to write over a person's words (`update`) read it.
+   */
+  function wordsBy(companyId: string, messageId: string, latest: number): 'human' | 'ai' {
+    const outbound = companyData.forCompany(companyId).outbound
+    const wordsAt = (v: number): string | null => {
+      const text = deps.payloads.at(companyId, KIND, messageId, v)?.canonical ?? null
+      if (text === null) return null
+      try {
+        const c = JSON.parse(text) as { to?: unknown; cc?: unknown; subject?: unknown; body?: unknown }
+        return JSON.stringify([c.to ?? null, c.cc ?? null, c.subject ?? null, c.body ?? null])
+      } catch { return null }
+    }
+    let here = wordsAt(latest)
+    for (let v = latest; v > 1; v--) {
+      const before = wordsAt(v - 1)
+      if (here === null || before === null || here !== before) return outbound.version(messageId, v)?.actorKind ?? 'human'
+      here = before
+    }
+    return outbound.version(messageId, 1)?.actorKind ?? 'human'
+  }
+
   function newVersion(
     member: Member, actor: ActorInput, d: NonNullable<ReturnType<typeof ownDraft>>, version: number, canonical: string, subject: string, to: OutboundRecipientRow[], cc: OutboundRecipientRow[],
     extra: Record<string, LedgerValue> = {}, files: { list: readonly MailAttachment[]; store?: () => void; writtenBy?: ActorInput['kind'] } = { list: [] }, basis: StoredDraftBasis | null = null,
@@ -2073,6 +2120,14 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       if (!current || !payload || payload.canonical === null || payload.version !== version) return notFound()
       let old: { subject: string; body: string; reply?: MailReplyHeaders; from?: string; thread?: { channel: string; ts: string } }
       try { old = JSON.parse(payload.canonical) as typeof old } catch { return notFound() }
+      // A run (nobody there) never writes over words a person wrote: their files and basis it may still give. A person's own
+      // AI in a consultation may (they asked it to).
+      const sameRefs = (given: string[] | null, now: OutboundRecipientRow[]) => given === null || (given.length === now.length && given.every((r, i) => r === now[i].ref))
+      const changesWords = (['subject', 'body'] as const).some(k => typeof body[k] === 'string' && canonicalMailText(body[k]) !== old[k])
+        || !sameRefs(toRefs, current.to) || !sameRefs(ccRefs, current.cc)
+      if (actor.kind === 'ai' && actor.runId && changesWords && wordsBy(member.companyId, d.mail.messageId, version) === 'human') {
+        return refuse('conflict', PERSON_WORDS_KEPT_TEXT, { code: 'PERSON_WORDS_KEPT' })
+      }
       if (d.fields.channel === 'slack') {
         if ((toRefs?.length ?? 0) > 0 || (ccRefs?.length ?? 0) > 0) return bad('Slack への返事には宛先がありません（スレッドに返します）。', 'MAIL_INVALID')
         const start = chatStartTo(payload.canonical)

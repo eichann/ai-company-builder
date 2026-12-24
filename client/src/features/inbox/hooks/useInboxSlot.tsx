@@ -126,6 +126,8 @@ export interface InboxDestinations {
   listShown: boolean
   /** Choose a place (the title bar's ［受け箱］, ⌘J). */
   select: (id: string) => void
+  /** The member opened that place themselves (⌘J, the title bar's button), not a card that comes with it. */
+  open: (id: string) => void
   /**
    * The middle's one tab that shows the card: whether it is open now, whether it is the tab selected (open and shown —
    * the member may have moved to another tab), open (and select) it, close it.
@@ -456,7 +458,7 @@ export function useInboxSlot({ companyId, notices, meetings = NO_MEETINGS, onMee
       {listPane}
     </section>
   )
-  const show = () => destinations.select(INBOX_DESTINATION.id)
+  const show = () => destinations.open(INBOX_DESTINATION.id)
 
   return {
     dialog,

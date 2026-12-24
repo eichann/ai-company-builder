@@ -1657,6 +1657,7 @@ export type {
   PluginMoneyBatchesView,
   PluginSheetsView,
   SheetAudienceVerdict,
+  SheetOpenersView,
   SheetDestinationView,
   PluginRolesView,
   PluginStepSkillsView,
@@ -1717,8 +1718,14 @@ export const pluginsApi = {
   checkSheetFile: (companyId: string, pluginId: string, sheet: string, link: string) =>
     getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/check`, sheetCheckSchema, { method: 'POST', body: { link } }),
   /** Copy the sheet into the file at `link`: ACB's tab is added with its headings (the groups are those the admin saw). */
-  approveSheet: (companyId: string, pluginId: string, sheet: string, link: string, groups: string[]) =>
-    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/approve`, pluginSheetsSchema, { method: 'POST', body: { link, groups } }),
+  approveSheet: (companyId: string, pluginId: string, sheet: string, link: string, groups: string[], viewers: boolean) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/approve`, pluginSheetsSchema, { method: 'POST', body: { link, groups, ...(viewers ? { viewers } : {}) } }),
+  /** Who can open the file the sheet is copied into now, read with the asking admin's own account. */
+  sheetOpeners: (companyId: string, pluginId: string, sheet: string) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/check`, sheetCheckSchema, { method: 'POST', body: {} }),
+  /** Whether whoever opens the file may also see the records only the business's viewers read. */
+  chooseSheetViewers: (companyId: string, pluginId: string, sheet: string, allowed: boolean) =>
+    getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/approve`, pluginSheetsSchema, { method: 'POST', body: { viewers: allowed } }),
   /** Stop copying the sheet (rows already written stay until emptied). */
   endSheet: (companyId: string, pluginId: string, sheet: string) =>
     getData(`${pluginPath(companyId, pluginId)}/sheets/${enc(sheet)}/end`, pluginSheetsSchema, { method: 'POST', body: {} }),
