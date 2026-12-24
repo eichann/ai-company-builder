@@ -63,7 +63,8 @@ export interface BrowserSkillFiles {
 }
 
 /**
- * - `written`: the company's `.claude/skills/<name>` now holds exactly these two files (and nothing else was there).
+ * - `written`: the company's `.claude/skills/<name>` now holds exactly these two files (nothing else was there, or exactly
+ *   the `earlier` ones).
  * - `same`: they were already there exactly (a write done before, e.g. by a press that stopped halfway).
  * - `taken`: something else stands there: nothing written.
  */
@@ -71,12 +72,12 @@ export type BrowserSkillWriteResult = 'written' | 'same' | 'taken'
 
 /**
  * Writes a company Skill where the company keeps its Skills (the company repository's shared branch through the push
- * checker, or the Skill shelf for a company without the shared folder). Never overwrites anything. Throws when it could
- * not write or could not tell.
+ * checker, or the Skill shelf for a company without the shared folder). Writes over nothing but `earlier`: the two files the
+ * same draft's last approved request put there, still exactly so. Throws when it could not write or could not tell.
  */
 export interface BrowserSkillWriter {
   /** `approver`: the owner / admin whose press this is, as the route read them (the shelf publishes with their authority). */
-  writeCompanySkill(approver: { companyId: string; userId: string; role: Role }, files: BrowserSkillFiles): Promise<BrowserSkillWriteResult>
-  /** Something stands at the company's `.claude/skills/<name>` now; null when it cannot be told. */
-  companySkillTaken(companyId: string, name: string): Promise<boolean | null>
+  writeCompanySkill(approver: { companyId: string; userId: string; role: Role }, files: BrowserSkillFiles, earlier?: BrowserSkillFiles | null): Promise<BrowserSkillWriteResult>
+  /** Something other than exactly `earlier` stands at the company's `.claude/skills/<name>` now; null when it cannot be told. */
+  companySkillTaken(companyId: string, name: string, earlier?: BrowserSkillFiles | null): Promise<boolean | null>
 }

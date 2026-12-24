@@ -7,7 +7,7 @@
  * Guards (each mutation-checked): a member's press writes nothing and asks every owner / admin once; an owner / admin's own
  * press writes and approves at once; only an owner / admin approves or declines, and a request is seen by its sender and
  * them only; exactly the texts the press was for are written (a draft changed since is refused) and exactly that
- * `browser.yaml` is approved; nothing is ever overwritten; one approver wins; a press that stopped halfway is taken again
+ * `browser.yaml` is approved; nothing is overwritten but what the same draft put there, still exactly so; one approver wins; a press that stopped halfway is taken again
  * without writing twice; a write the push checker refuses leaves the request open and nothing written; a site no longer
  * in the company's list is refused before anything is written.
  */
@@ -89,6 +89,12 @@ function draft(m: Member, name: string, steps = STEPS, declaration = YAML): { id
     VALUES (?, ?, ?, ?, ?, '[]', ?, '{"writes":[],"leftOut":[]}', ?, ?, ?, NULL, ?, ?, ?)`)
     .run(m.companyId, id, m.userId, name, DOMAIN, declaration, declaration, steps, version, now, now, new Date(Date.now() + 86_400_000).toISOString())
   return { id, version }
+}
+/** `d` put right: the same draft with new texts, as the draft service saves it. */
+function putRight(m: Member, d: { id: string }, name: string, steps: string, declaration = YAML): { id: string; version: string } {
+  const version = draftVersion({ name, declaration, steps })
+  db.prepare('UPDATE browser_skill_drafts SET steps = ?, declaration = ?, version = ? WHERE company_id = ? AND id = ?').run(steps, declaration, version, m.companyId, d.id)
+  return { id: d.id, version }
 }
 /** A press as the route makes it: the presser read again after the awaits (routes/guards.ts `stillStanding`). */
 const STANDS = () => true
@@ -234,6 +240,97 @@ describe('an owner / admin\'s own press is the approval', () => {
     // Nobody is asked: it never waited.
     expect(noticeKeys(CO, owner.userId).filter(k => k.endsWith(v.id))).toEqual([])
     expect(noticeKeys(CO, admin.userId).filter(k => k.endsWith(v.id))).toEqual([])
+  })
+})
+
+describe('a draft put right takes the place of what it put there itself', () => {
+  const WIDER = `${YAML}  - { method: POST, path: /api/notes, max: 1 }\n`
+  const edit = (path: string, text: string) => commitFileEdit(bare, path, {
+    message: 'edit', identity: { name: 't', email: 't@example.com' }, timeouts: { local: 10_000, push: 30_000 },
+  }, () => text)
+
+  it('the approval is the same as the first: a member\'s press changes nothing until an owner / admin\'s, which writes and approves the new texts', async () => {
+    const PATH = '.claude/skills/better-entry'
+    const first = draft(sakura, 'better-entry')
+    expect(value(await approve(owner, value(await ask(sakura, first)).id, 'pre_approved')).state).toBe('approved')
+    const old = latestApproval(CO, PATH)!
+    const again = value(await ask(sakura, putRight(sakura, first, 'better-entry', '直した手順\n', WIDER)))
+    expect(again.state).toBe('pending')
+    // What it would write is in the request the approver reads: the new address too.
+    expect(again.writes).toHaveLength(2)
+    // ... and that it takes the place of the one in use, where a first request does not say so.
+    expect(value(services.browserSkillRequests.get(owner as never, again.id)).replaces).toBe(true)
+    expect(value(await ask(sakura, draft(sakura, 'brand-new-entry')))).not.toHaveProperty('replaces')
+    expect(fileAt(`${PATH}/SKILL.md`)).toBe(STEPS)
+    expect(latestApproval(CO, PATH)).toEqual(old)
+    expect(value(await approve(admin, again.id, 'per_run')).state).toBe('approved')
+    expect(fileAt(`${PATH}/SKILL.md`)).toBe('直した手順\n')
+    expect(fileAt(`${PATH}/browser.yaml`)).toBe(WIDER)
+    const now = latestApproval(CO, PATH)!
+    expect(now).toMatchObject({ mode: 'per_run', approved_by: 'u-admin' })
+    expect(now.declaration_hash).not.toBe(old.declaration_hash)
+    // And again, over the second one now.
+    expect(value(await ask(sakura, putRight(sakura, first, 'better-entry', '三回目\n'))).state).toBe('pending')
+  })
+
+  it('put right by someone since, or with a file more: refused before and at the write, and left as it is', async () => {
+    const d = draft(sakura, 'edited-entry')
+    await approve(owner, value(await ask(sakura, d)).id, 'per_run')
+    // Asked while it was still as written; edited before the approver's press.
+    const m = draft(sakura, 'edited-late-entry')
+    await approve(owner, value(await ask(sakura, m)).id, 'per_run')
+    const waiting = value(await ask(sakura, putRight(sakura, m, 'edited-late-entry', '直した手順\n')))
+    await edit('.claude/skills/edited-late-entry/SKILL.md', '同僚が直した手順\n')
+    await edit('.claude/skills/edited-entry/notes.md', 'メモ\n')
+    const before = commits()
+    const refused = await ask(sakura, putRight(sakura, d, 'edited-entry', '直した手順\n'))
+    expect(code(refused)).toBe('BROWSER_SKILL_REQUEST_TAKEN')
+    expect(JSON.stringify(refused)).toContain('前に入れた時と中身が変わっています')
+    expect(code(await approve(owner, waiting.id, 'per_run'))).toBe('BROWSER_SKILL_REQUEST_TAKEN')
+    expect(commits()).toBe(before)
+    expect(fileAt('.claude/skills/edited-late-entry/SKILL.md')).toBe('同僚が直した手順\n')
+  })
+
+  it('one of its two files gone is a change too', async () => {
+    await edit('.claude/skills/half-entry/SKILL.md', STEPS)
+    expect(await gitBrowserSkillWriter().writeCompanySkill(owner as never, { name: 'half-entry', steps: '直した手順\n', declaration: YAML }, { name: 'half-entry', steps: STEPS, declaration: YAML })).toBe('taken')
+    expect(fileAt('.claude/skills/half-entry/SKILL.md')).toBe(STEPS)
+  })
+
+  it('another draft, even the same member\'s with the same name, replaces nothing', async () => {
+    expect(value(await ask(owner, draft(owner, 'other-draft-entry'))).state).toBe('approved')
+    expect(code(await ask(owner, draft(owner, 'other-draft-entry', '別の下書き\n')))).toBe('BROWSER_SKILL_REQUEST_TAKEN')
+    expect(fileAt('.claude/skills/other-draft-entry/SKILL.md')).toBe(STEPS)
+  })
+
+  it('on the shelf too: the next version of the same item, unless its files are no longer those', async () => {
+    const d = draft(shelfOwner, 'shelf-better')
+    const item = () => shelfOf().skillShelf.itemAt('skill', null, 'shelf-better')!
+    const stepsNow = () => Buffer.from(shelfOf().skillShelf.versionFiles(item().id, item().currentVersion!)!.find(f => f.path === 'SKILL.md')!.base64, 'base64').toString('utf8')
+    await ask(shelfOwner, d)
+    const id = item().id
+    expect(value(await ask(shelfOwner, putRight(shelfOwner, d, 'shelf-better', '直した手順\n'))).state).toBe('approved')
+    expect(item().id).toBe(id)
+    expect(stepsNow()).toBe('直した手順\n')
+    value(services.skillShelf.publish(shelfOwner as never, {
+      kind: 'skill', departmentId: null, name: 'shelf-better', expectedVersion: item().currentVersion,
+      files: [{ path: 'SKILL.md', base64: Buffer.from('同僚が直した手順\n').toString('base64') }],
+    }) as never)
+    expect(code(await ask(shelfOwner, putRight(shelfOwner, d, 'shelf-better', '三回目\n')))).toBe('BROWSER_SKILL_REQUEST_TAKEN')
+    expect(stepsNow()).toBe('同僚が直した手順\n')
+  })
+  it('on the shelf, put right by someone between the request and the approval: refused at the write, and left as it is', async () => {
+    const d = draft(shelfSakura, 'shelf-edited-late')
+    expect(value(await approve(shelfOwner, value(await ask(shelfSakura, d)).id, 'per_run')).state).toBe('approved')
+    const waiting = value(await ask(shelfSakura, putRight(shelfSakura, d, 'shelf-edited-late', '直した手順\n')))
+    const version = () => shelfOf().skillShelf.itemAt('skill', null, 'shelf-edited-late')!.currentVersion
+    value(services.skillShelf.publish(shelfOwner as never, {
+      kind: 'skill', departmentId: null, name: 'shelf-edited-late', expectedVersion: version(),
+      files: [{ path: 'SKILL.md', base64: Buffer.from('同僚が直した手順\n').toString('base64') }],
+    }) as never)
+    const theirs = version()
+    expect(code(await approve(shelfOwner, waiting.id, 'per_run'))).toBe('BROWSER_SKILL_REQUEST_TAKEN')
+    expect(version()).toBe(theirs)
   })
 })
 
