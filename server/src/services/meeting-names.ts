@@ -44,11 +44,36 @@ function saysPart(title: ReturnType<typeof said>, name: string): boolean {
   return false
 }
 
-/** Does the meeting's title say the まとまり's name, or the まとまり's name the meeting's title? */
+/** A name in brackets at the start or the end of a title (「…（架空ラーニング株式会社）」, 「【A社】…」). */
+const BRACKETED_RE = /^\s*[(（【［[][^()（）【】［］[\]]+[)）】］\]]|[(（【［[][^()（）【】［］[\]]+[)）】］\]]\s*$/g
+/** What is left must be this long (in comparison form) to be told by: 「研修」 or 「定例」 alone is in every title. */
+const REST_MIN = 4
+/** Words that say what kind of meeting, not which: a rest made only of them (and digits) tells no まとまり from another. */
+const KIND_WORDS = [...new Set([...AFTER, ...BEFORE, '期'])].map(w => said(w).text).sort((a, b) => b.length - a.length)
+
+/** Whether `text` is nothing but the words of a kind of meeting and digits (「研修2期」, 「定例会議」). */
+function onlyKindWords(text: string): boolean {
+  let rest = text
+  while (rest !== '') {
+    const digits = /^\d+/.exec(rest)
+    const word = digits ? digits[0] : KIND_WORDS.find(w => rest.startsWith(w))
+    if (!word) return false
+    rest = rest.slice(word.length)
+  }
+  return true
+}
+
+/**
+ * Does the meeting's title say the まとまり's name, or the まとまり's name the meeting's title? A まとまり's name that ends (or
+ * starts) with a company in brackets is said too by the meeting saying the rest — 「生成AI研修 2期のお打ち合わせ」 says
+ * 「生成AI研修 2期（架空ラーニング株式会社）」 — when that rest is telling: long enough, and not only words of a kind of meeting.
+ */
 export function namesBundle(meetingTitle: string, bundleTitle: string): boolean {
   const m = said(meetingTitle)
   const b = said(bundleTitle)
-  return m.text.length >= 2 && b.text.length >= 2 && (saysPart(m, b.text) || saysPart(b, m.text))
+  if (m.text.length >= 2 && b.text.length >= 2 && (saysPart(m, b.text) || saysPart(b, m.text))) return true
+  const rest = said(bundleTitle.normalize('NFKC').replace(BRACKETED_RE, '')).text
+  return rest !== b.text && rest.length >= REST_MIN && !onlyKindWords(rest) && saysPart(m, rest)
 }
 
 const COMPANY_FORM_RE = /^(?:株式会社|有限会社|合同会社|株|有)|(?:株式会社|有限会社|合同会社|株|有)$/g
