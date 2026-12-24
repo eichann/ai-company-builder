@@ -49,11 +49,14 @@ function world(over: Partial<OutboundMailView> = {}) {
     if (url.endsWith('/plugins')) return json(200, { plugins: [] })
     if (url.endsWith('/attachments')) {
       const input = JSON.parse(String(init.body)) as MailAttachInput & { ask?: unknown; linked?: string }
+      // The server's limit, counted on what the change leaves (shared/core/mail.ts `ATTACHMENT_LIMITS`).
+      const leaves = w.draft.attachments!.filter(a => a.sha256 !== input.replaces).length + 1
+      if (input.linked && leaves > 3 && !w.draft.attachments!.some(a => a.sha256 === sha(input.linked!))) return json(400, { error: '付けるファイルは 3 つまでです', code: 'MAIL_INVALID' })
       if (input.linked) {
         w.linked.push(input.linked)
         if (w.refuse) return json(403, { error: w.refuse, code: 'DRIVE_NOT_PICKED' })
         const file = { name: '見積書.pdf', size: 5, sha256: sha(input.linked), bytesDeleted: false }
-        w.draft = { ...w.draft, version: w.draft.version + 1, attachments: [...w.draft.attachments!.filter(a => a.sha256 !== file.sha256), file] }
+        w.draft = { ...w.draft, version: w.draft.version + 1, attachments: [...w.draft.attachments!.filter(a => a.sha256 !== file.sha256 && a.sha256 !== input.replaces), file] }
         return json(200, { draft: w.draft, attached: file.sha256 })
       }
       if (input.ask) { w.asked.push(input.ask); return w.refuse ? json(409, { error: w.refuse, code: 'DOCUMENT_EMPTY' }) : json(200, { draft: w.draft, page: page() }) }
@@ -200,6 +203,16 @@ test('a Drive PDF linked to the case: the AI names it, the server copies it; wha
   assert.match(kept.attachmentProblem, /付けていません/)
   assert.equal(w.draft.attachments!.length, 1)
   assert.equal(w.urls.some(u => u.includes(`/attachments/`)), false)
+})
+
+test('a full draft takes a linked PDF in the place of the file not named again, in one change', async () => {
+  const { w, tools } = world()
+  const t = await tools()
+  const ids = [1, 2, 3, 4].map(n => ({ driveFileId: `fake-drive-file-000${n}` }))
+  await t.execute('mail_draft_create', { ...CREATE, attachments: ids.slice(0, 3) })
+  const told = JSON.parse(await t.execute('mail_draft_update', { id: MAIL, expectedVersion: w.draft.version, attachments: ids.slice(1) }))
+  assert.equal(told.attachmentProblem, undefined)
+  assert.deepEqual(new Set(w.draft.attachments!.map(a => a.sha256)), new Set(ids.slice(1).map(a => sha(a.driveFileId))))
 })
 
 test('見積書がつながっていない案件では、カードも AI の言葉も今と何も変わらない', async () => {

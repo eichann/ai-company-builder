@@ -1547,20 +1547,26 @@ export async function createRecordTools(access: RecordTurnAccess, signal?: Abort
     let problem: string | null = null
     try {
       for (const a of attachments) if (a.record !== undefined) files.push(await documentOf(draft.id, a.record, a.document))
-      // A linked Drive file: the server takes the copy and puts it on the draft. First, so a file it replaces stays when it cannot be read.
+      // A record's document already on the draft: the same one stays, another one takes its place (never both).
+      const madeOf = ({ record }: { record?: AttachmentRecord }) => (record ? (draft?.attachments ?? []).find(a => a.record && sameRecordDocument(a.record, record)) : undefined)
       const linked: string[] = []
+      const wanted = () => new Set([...linked, ...files.map(f => madeOf(f)?.sha256 ?? f.sha256)])
+      // A linked Drive file: the server takes the copy and puts it on the draft, in the place of a file not named again (one
+      // new version, so the limits count only what stays). It comes first: a file that cannot be read takes nothing off.
       for (const a of attachments) {
         if (a.driveFileId === undefined) continue
-        const on = await access.call('POST', `/outbound/${enc(draft.id)}/attachments`, { linked: a.driveFileId, expectedVersion: draft.version }, signal, { timeoutMs: 120_000 }) as { draft?: unknown; attached?: unknown } | undefined
+        const kept = wanted()
+        const old = isUpdate ? (draft.attachments ?? []).find(x => !kept.has(x.sha256)) : undefined
+        const on = await access.call('POST', `/outbound/${enc(draft.id)}/attachments`, {
+          linked: a.driveFileId, expectedVersion: draft.version, ...(old ? { replaces: old.sha256 } : {}),
+        }, signal, { timeoutMs: 120_000 }) as { draft?: unknown; attached?: unknown } | undefined
         draft = readMailDraft(on?.draft) ?? draft
         if (typeof on?.attached === 'string') linked.push(on.attached)
       }
-      // A record's document already on the draft: the same one stays, another one takes its place (never both).
-      const madeOf = ({ record }: { record?: AttachmentRecord }) => (record ? (draft?.attachments ?? []).find(a => a.record && sameRecordDocument(a.record, record)) : undefined)
-      const wanted = new Set([...linked, ...files.map(f => madeOf(f)?.sha256 ?? f.sha256)])
       if (isUpdate) {
+        const kept = wanted()
         for (const a of draft.attachments ?? []) {
-          if (wanted.has(a.sha256) || !draft) continue
+          if (kept.has(a.sha256) || !draft) continue
           const off = await access.call('DELETE', `/outbound/${enc(draft.id)}/attachments/${a.sha256}?expectedVersion=${draft.version}`, undefined, signal)
           draft = readMailDraft((off as { draft?: unknown } | undefined)?.draft) ?? draft
         }

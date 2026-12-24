@@ -2417,13 +2417,13 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     ...service,
     /**
      * A PDF linked to the mail's case and kept outside, attached by the member's AI in a consultation: POST
-     * /outbound/:id/attachments { linked, expectedVersion } → the new version and the file's sha256 (rules: linked-files.ts).
+     * /outbound/:id/attachments { linked, expectedVersion, replaces? } → the new version and the file's sha256 (rules: linked-files.ts).
      */
-    async attachLinked(asked: Member, actor: ActorInput, messageId: unknown, body: { linked: unknown; expectedVersion?: unknown }, signal?: AbortSignal): Promise<Outcome<{ draft: OutboundMailView; attached: string }>> {
+    async attachLinked(asked: Member, actor: ActorInput, messageId: unknown, body: { linked: unknown; expectedVersion?: unknown; replaces?: unknown }, signal?: AbortSignal): Promise<Outcome<{ draft: OutboundMailView; attached: string }>> {
       const taken = await linkedFile(deps.linked, asked, actor, member => service.get(member, messageId), body, signal)
       if (!taken.ok) return taken
       const { member, sha256, file } = taken.value
-      const done = service.attach(member, actor, messageId, { ...file, expectedVersion: body.expectedVersion })
+      const done = service.attach(member, actor, messageId, { ...file, expectedVersion: body.expectedVersion, replaces: body.replaces })
       return done.ok ? ok({ ...done.value, attached: sha256 }) : done
     },
   }

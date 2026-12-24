@@ -177,6 +177,9 @@ describe('a PDF linked to a mail\'s case in Drive', () => {
       google.setDriveFileBytes(QUOTE, new Uint8Array(Buffer.from('%PDF-1.7 another')), 'application/pdf')
       expect((await person('m-sato', 'GET', `/outbound/${d.id}/attachments/${sha(was)}`)).bytes.equals(was)).toBe(true)
       expect((await now(d)).attachments.map((a: Json) => a.sha256)).toEqual([sha(was)])
+      // Attached anew in the place of the earlier copy: one new version, one file.
+      const swapped = await ai('POST', `/outbound/${d.id}/attachments`, { linked: QUOTE, expectedVersion: 2, replaces: sha(was) })
+      expect(swapped.body.data.draft).toMatchObject({ version: 3, attachments: [{ sha256: sha(Buffer.from('%PDF-1.7 another')) }] })
     } finally { google.setDriveFileBytes(QUOTE, new Uint8Array(was), 'application/pdf') }
     expect(logLines.some(l => l.includes('手書きメモ') || l.includes(QUOTE))).toBe(false)
   })
