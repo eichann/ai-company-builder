@@ -114,7 +114,7 @@ function PressRows({ label, disabled = false, onPress }: { label: string; disabl
  * to, and one press. Then where each row stands, in words; a stop says which row, why, and what to do.
  * Draws what it is given: the rules are shared/browser-list.ts, what may be sent is the server's.
  */
-export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, stop, first, leftOut = [], leaving, message, busy = false, onFirst, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn }: BrowserListCardProps) {
+export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel, verb, table, edits, states, phase, stop, first, respelled = [], leftOut = [], leaving, message, busy = false, onFirst, onEdits, onPress, onCancel, onPause, onAnswer, onOpenSite, onGoOn }: BrowserListCardProps) {
   const view = listTableView(table, edits, states)
   const nameOf = (row: number) => W.rowName(row, view.rows[row]?.cells[view.nameColumn]?.text)
   // A row left out (or refused before) that is put right is judged by its values again; a row chosen stays chosen.
@@ -238,6 +238,7 @@ export const BrowserListCard = memo(function BrowserListCard({ title, siteLabel,
       <RowsTable view={view} choosing={choosing} look={stop && 'row' in stop ? stop.row : null} onCell={setCell}
         editable={row => !busy && ((choosing && row.state === 'todo') || (phase === 'finished' && row.state !== 'done'))} />
 
+      {respelled.length > 0 && <p data-respelled className="mt-1 text-small text-text-muted">{W.respelled(respelled)}</p>}
       {leftOut.length > 0 && <p className="mt-1 text-small text-text-muted">{W.leftOut(leftOut)}</p>}
       {message && <p role="alert" className="mt-2 text-small font-strong text-warning-text">{message}</p>}
 

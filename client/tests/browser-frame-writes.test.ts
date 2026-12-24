@@ -3346,12 +3346,12 @@ test('a draft run meets the long-text road: "<<値N>>" types the person\'s text 
 
 // ── One row of a list (work.ts `row`; list-work.ts asks the member on its own card) ───────────────────────────────────
 
-const rowRun = (row: Partial<BrowserWorkRow>, over: Partial<WorkWorld> = {}) => {
+const rowRun = (row: Partial<BrowserWorkRow>, over: Partial<WorkWorld> = {}, signal = new AbortController().signal) => {
   const t = workWorld({ promise: true, answers: [CLICK_SAVE, DONE_PLAIN], frameStart: () => ({ kind: 'ok', value: BOUND({ max: 1, left: 1 }) }), ...over })
   const seen: Array<Parameters<BrowserWorkRow['ended']>[0] & { ends: number }> = []
   const ends = () => t.w.calls.filter(c => c.startsWith('frameEnd')).length
   const run = t.wiring.work({
-    companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: HOST, task: '一覧の1行', skill: 'coupons', said: [], values: PERSON, items: [], signal: new AbortController().signal, onCard: () => {},
+    companyId: COMPANY, conversationId: 'c-1', companyRoot: null, site: HOST, task: '一覧の1行', skill: 'coupons', said: [], values: PERSON, items: [], signal, onCard: () => {},
     row: { unfit: () => null, let: async () => ({ id: 'br_1', part: 'p' }), ask: async () => 'denied', ended: e => { seen.push({ ...e, ends: ends() }) }, ...row },
   })
   return { ...t, run, seen, ends }
@@ -3374,6 +3374,16 @@ test('a list\'s row the list does not let go: no permit, nothing sent; without t
   const bare = rowRun({ let: async () => { asked++; return { id: 'br_1', part: 'p' } } }, { promise: false })
   await bare.run
   assert.deepEqual([asked, bare.w.site.requests.length], [0, 0])
+})
+
+test('a list\'s row whose write broke the run\'s promise is refused first, then told to the list, which may cut the run: no permit, nothing sent', async () => {
+  const cut = new AbortController()
+  const told: string[] = []
+  let asked = 0
+  const t = rowRun({ let: async () => { asked++; return { id: 'br_1', part: 'p' } }, broke: ({ shape: s }) => { told.push(s.fields.get('title')![0]); cut.abort() } }, { saveBody: '{"title":"夏のクーポン"}' }, cut.signal)
+  await t.run
+  assert.deepEqual([told, asked, t.w.calls.includes('framePermit'), t.w.site.requests.length], [['夏のクーポン'], 0, false, 0])
+  assert.deepEqual([t.seen[0].end.kind, t.seen[0].records.map(r => r.why)], ['stopped', ['outside-promise']])
 })
 
 test('a list\'s row asks nobody itself: an unfit Skill ends before the site, a write outside the promise goes to the list, a stop offers no answer of its own', async () => {

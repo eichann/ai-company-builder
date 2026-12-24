@@ -17,7 +17,8 @@ export type ListSent = Readonly<Record<string, ListPlace>>
 export interface ListSeen { sent: ListSent; row: Readonly<Record<string, string>> }
 
 const text = (v: string) => browserValueText(v).normalize('NFC')
-const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => text(v) === text(b[i]))
+/** The same values, letter by letter (line breaks as one, NFC): what the promise's digest compares too. */
+export const listSame = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => text(v) === text(b[i]))
 const own = <T>(o: Readonly<Record<string, T>> | undefined, k: string): T | undefined => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined)
 
 /** Every place of a held write but the page's own anti-forgery tokens. */
@@ -47,7 +48,7 @@ export function listDiffers(expected: ListSent, held: ListSent): string | null {
   for (const key of new Set([...Object.keys(expected), ...Object.keys(held)])) {
     const e = own(expected, key)
     const h = own(held, key)
-    if (!e || !h || !same(e.values, h.values)) return (e ?? h)?.name ?? key
+    if (!e || !h || !listSame(e.values, h.values)) return (e ?? h)?.name ?? key
   }
   return null
 }
@@ -69,10 +70,10 @@ export function listExpected(seen: readonly ListSeen[], row: Readonly<Record<str
       could = value === undefined ? [] : [[value]]
     } else {
       const held = places as ListPlace[]
-      could = Object.keys(row).filter(label => seen.every((s, i) => { const v = own(s.row, label); return v !== undefined && v !== '' && same(held[i].values, [v]) })).map(label => [row[label]])
-      if (held.every(p => same(p.values, first.values))) could.push([...first.values])
+      could = Object.keys(row).filter(label => seen.every((s, i) => { const v = own(s.row, label); return v !== undefined && v !== '' && listSame(held[i].values, [v]) })).map(label => [row[label]])
+      if (held.every(p => listSame(p.values, first.values))) could.push([...first.values])
     }
-    if (could.length === 0 || could.some(v => !same(v, could[0]))) return { open: first.name }
+    if (could.length === 0 || could.some(v => !listSame(v, could[0]))) return { open: first.name }
     sent[key] = { ...first, values: could[0] }
   }
   return { sent }

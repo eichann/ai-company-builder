@@ -48,7 +48,7 @@ const phase: BrowserListView['phase'] = at === 'rest' || at === 'running' || at 
 
 /** Main's half stood in for: the first row waits for its press, then the rest; a login stop goes on when the window comes back. */
 let live: BrowserListView = {
-  title: TRAINING ? '研修の席を予約する' : '取引先を登録する', siteLabel: 'daicho.example.test', verb: '入れる', table, edits: NO_LIST_EDITS, states: { 0: { state: 'sending' } }, phase: 'first', busy: false, leftOut: ['メモ'],
+  title: TRAINING ? '研修の席を予約する' : '取引先を登録する', siteLabel: 'daicho.example.test', verb: '入れる', table, edits: NO_LIST_EDITS, states: { 0: { state: 'sending' } }, phase: 'first', busy: false, leftOut: ['メモ'], respelled: [{ column: '年間見込み', from: '1,200', to: '1200' }],
   first: { row: 0, nth: 1, places: [...table.columns.map((c, i) => ({ column: c, name: c, value: table.rows[0][i] })), { column: null, name: 'status', value: 'open' }] },
 }
 if (at === 'live-login') live = { ...live, first: undefined, phase: 'stopped', stop: { kind: 'login', row: 22 }, states }

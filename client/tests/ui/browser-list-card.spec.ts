@@ -96,6 +96,7 @@ test('a first row: what goes where, which column it came from, and its own press
   await expect(first.getByRole('row').filter({ hasText: '会社名' })).toContainText('あおば製作所')
   await expect(first.getByRole('row').filter({ hasText: 'status' })).toContainText('（表にない値）')
   await expect(page.getByText('「メモ」の列は、サイトに入れません')).toBeVisible()
+  await expect(page.locator('[data-respelled]')).toHaveText('年間見込み（1,200 → 1200）を、サイトの書き方にそろえました。値は同じです。')
   await page.getByRole('button', { name: 'この1件を入れる' }).click()
   await expect(page.getByRole('button', { name: '45件を入れる' })).toBeVisible()
   await page.locator('[data-odd-row="16"]').getByRole('button', { name: 'この行も入れる' }).click()
