@@ -654,7 +654,8 @@ function createdAnswer(answer: unknown): string {
       // A members-only one (a meeting's people) is not the whole company: never told so.
       : placed.membersOnly === true ? (task ? `決まった人だけに見えるやることに、${whose}入れました` : '決まった人だけに見える記録として置きました')
         : task ? `${typeof placed.folder === 'string' ? `「${placed.folder}」` : '会社全体'}のやることに、${whose}入れました`
-          : `${typeof placed.folder === 'string' ? `「${placed.folder}」を見られる人` : '会社のみんな'}に見える記録として置きました`
+          // Where only: a business plugin may have narrowed who sees its records there, which the card says.
+          : `${typeof placed.folder === 'string' ? `「${placed.folder}」` : '全社'}の記録として置きました（だれに見えるかは、記録のカードに出ます）`
   const tellMember = where && where.includes('<担当の名前>') ? `${where}（<担当の名前> は担当にした人の名前に置き換える）` : where
   const out = JSON.stringify(tellMember ? { ...(answer as object), tellMember } : answer)
   return out.length > MAX_OUTPUT ? `${out.slice(0, MAX_OUTPUT)}…（長いため切り詰めました / truncated）` : out

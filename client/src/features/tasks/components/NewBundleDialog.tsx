@@ -36,7 +36,7 @@ export function NewBundleDialog({ companyId, word, source, places, privateRights
   /** 「〇〇部の案件」 and ［変える］; absent = the department on screen, as the caller decides. */
   places?: NewBundlePlaces
   /**
-   * 「公開（会社のみんな）」／「非公開（参加者だけ）」: the member's private-folder rights (undefined while read,
+   * 「公開（〇〇部の案件を見られる人みんな）」 (never 「会社のみんな」: a business plugin may have narrowed who sees them)／「非公開（参加者だけ）」: the member's private-folder rights (undefined while read,
    * null = not known). Absent = no choice offered.
    */
   privateRights?: { role: string; managedDepartmentIds: readonly string[] } | null
@@ -106,7 +106,7 @@ export function NewBundleDialog({ companyId, word, source, places, privateRights
           )}
           {offersPrivate && place && (
             <div role="radiogroup" aria-label="見られる人" className="space-y-1 text-small"><span className="text-small text-gray-500">見られる人</span>
-              <label className="flex items-center gap-2"><input type="radio" name="bundle-visibility" checked={!isPrivate} onChange={() => setWantsPrivate(false)} />公開（会社のみんな）</label>
+              <label className="flex items-center gap-2"><input type="radio" name="bundle-visibility" checked={!isPrivate} onChange={() => setWantsPrivate(false)} />公開（{place.name}の{kindWord}を見られる人みんな）</label>
               <label className={`flex items-center gap-2 ${privateAllowed ? '' : 'text-gray-400'}`}>
                 <input type="radio" name="bundle-visibility" checked={isPrivate} disabled={!privateAllowed} onChange={() => setWantsPrivate(true)} />非公開（参加者だけ）
               </label>

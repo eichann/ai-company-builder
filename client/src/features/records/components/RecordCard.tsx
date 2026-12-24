@@ -316,10 +316,11 @@ export function RecordCard({ companyId, rootPath, recordId, renderSections, rend
       r = await shareWithLinked({ id: card.record.id, version: card.version }, alsoLinked ? linkedOwn : [], (id, v) => shareRecord(companyId, id, target, v))
     } finally { setBusy(false) }
     if (r.error !== null) { reload(); return r.error }
-    const who = 'company' in target ? '会社のみんな' : `「${target.name}」を見られる人`
+    // Where only: who sees it there may be fewer (its type's own people), and the card read again says it.
+    const where = 'company' in target ? '全社' : `「${target.name}」`
     const more = r.shown > 0 ? `（つながっている${r.shown}件も）` : ''
     const refused = r.refused > 0 ? `。つながっている${r.refused}件は出せませんでした：${r.firstRefusal ?? ''}` : ''
-    changed(`${who}に見えるようにしました${more}${refused}`, null)
+    changed(`${where}に出しました${more}${refused}`, null)
     return null
   }
   const widenable = !viewOnly && card.record.personal === true && card.version !== undefined && (card.record.kind === 'bundle' || card.record.kind === 'decision')
