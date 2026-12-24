@@ -27,7 +27,7 @@
 // page's own retry is a new hold that needs a new unit. A write held when the run stops or the window goes is failed,
 // never sent. No Electron; the HTTP client and the clocks are injected.
 import {
-  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
+  BROWSER_WORK_CARD_WORDS as CW, createdIdOf, pickFrame, pressCardItems, pressValueShowable, type PressCardItem, promiseCheckOf, readHeldWrite, sentBodyWhole, sentFields, workBrokenWriteLine, workRefusedWriteLine, workWaitingLine, workWriteLogStep, workWriteLine,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type HeldWriteShape, type WorkFrame, type WorkWriteSeen, type WorkWriteWhy,
 } from '../../../shared/browser-frame-writes'
 import { browserPathSegments, browserPromiseVerdict, browserValueText, type BrowserPermitCheck, type BrowserPromiseState, type BrowserRunPromiseAddition } from '../../../../shared/core/browser-run-promise'
@@ -335,7 +335,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
       const verdictNow = () => browserPromiseVerdict({ frameIdx: frame.frame, frame, path: shape.path, check: c, promise: promise.state(), made: madeAll })
       let verdict = verdictNow()
       if (verdict.kind === 'broken') {
-        keep({ line, outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'outside-promise' }, 'refused')
+        keep({ line: workBrokenWriteLine(line, frame, verdict, Object.keys(c.fields)), outcome: 'refused', status: null, sent: null, path: null, answerText: null, why: 'outside-promise' }, 'refused')
         return fail
       }
       if (verdict.kind === 'ask') {

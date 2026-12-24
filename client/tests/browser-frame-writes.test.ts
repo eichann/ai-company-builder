@@ -1966,6 +1966,9 @@ test('a bound field holding another value than the person\'s is never sent and n
   assert.equal(w.calls.includes('framePromiseAdd'), false)
   const material = w.materials.at(-1) as { writes: Array<{ why?: string }> }
   assert.equal(material.writes[0].why, WORK_WRITE_WHY_WORDS['outside-promise'])
+  // The person's card alone names the field.
+  assert.deepEqual(viewOf(wiring)?.result?.notDone, [`POST /coupons${CW.fieldsDiffer(['title'])}`])
+  assert.equal(JSON.stringify([w.materials, w.calls]).includes('決めた値と違う項目'), false)
   assert.equal(viewOf(wiring)?.ask, undefined)
 })
 

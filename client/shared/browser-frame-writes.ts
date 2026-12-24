@@ -16,9 +16,9 @@
  */
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
-import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
+import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, BROWSER_SKILL_LIMITS, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
 import { isSensitiveFieldName } from '../../shared/core/browser-recording'
-import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserValueText, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
+import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserValueText, type BrowserPermitCheck, type BrowserPromiseBroken, type BrowserPromiseFrame } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
 import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardCheck, type BrowserCardRow, type BrowserCardSection, type BrowserCardValue } from '../../shared/core/browser-card'
 import type { BrowserFrameView } from '../../shared/types/browser-frames'
@@ -1285,6 +1285,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   askHeadline: 'この書き込みは、この作業の約束にないものを含みます。書いてよいか確かめてください（答えるまで送りません）。',
   /** After the line of a write refused at an approved address: the fixed fields that were not as approved (names only). */
   fieldsDiffer: (names: readonly string[]) => `：決めた値と違う項目${names.map(n => `「${n}」`).join('')}`,
+  /** After the line of a write the person sends that carries fields their card has no heading for (names only). */
+  fieldsAdded: (names: readonly string[], others: number) => `：承認した時にはなかった項目${names.map(n => `「${n}」`).join('')}${others > 0 ? `${names.length > 0 ? 'ほか' : ''}${others}個` : ''}`,
   askField: (name: string) => `約束にない項目「${name}」も送ります`,
   askTarget: (segment: string) => `書く先「${segment}」は、この作業で作ったものでも、頼みの値でもありません`,
   askValue: (name: string, value: string) => `項目「${name}」に「${value}」を入れます（この作業で約束した値がありません）`,
@@ -1551,6 +1553,19 @@ export function workRefusedWriteLine(method: string, url: string, host: string, 
   } catch { /* the pattern was read from it: never here */ }
   const names = pattern.slice(at + 1).split('&').map(k => (valued.has(k) ? `${k}=…` : k))
   return `${method} ${pattern.slice(0, at)}?${names.join('&')}（枠の外）`
+}
+
+/**
+ * The card's line of a write its promise never permits (`broken`), with the names that kept it out: a bound field that is not
+ * as promised, or the fields the page sends and the approval never named (a site that got a new field). Names only. An added
+ * one is the page's own text: only a short name the card can show as it is stands there, the rest as a count (one with a line break or another
+ * control character never gets here: `promiseCheckOf`).
+ */
+export function workBrokenWriteLine(line: string, frame: BrowserPromiseFrame, broken: { reason: BrowserPromiseBroken; field: string }, sent: readonly string[]): string {
+  if (broken.reason !== 'unexplained') return `${line}${BROWSER_WORK_CARD_WORDS.fieldsDiffer([broken.field])}`
+  const added = browserConfirmUnexplained(frame, sent, browserPromiseImplicitField)
+  const names = added.filter(n => n.length <= BROWSER_SKILL_LIMITS.fieldName && pressValueShowable(n)).slice(0, 5)
+  return `${line}${BROWSER_WORK_CARD_WORDS.fieldsAdded(names, added.length - names.length)}`
 }
 
 /**
