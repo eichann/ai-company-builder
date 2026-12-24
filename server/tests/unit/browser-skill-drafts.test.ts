@@ -14,6 +14,7 @@
  * compare-and-set on the version; 10 drafts per person; 30 days after the last change.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
+import { parseBrowserSkillDeclaration } from '../../../shared/core/browser-skill'
 import { BROWSER_SKILL_STEPS_LIMITS } from '../../../shared/core/browser-skill-steps'
 import Database from 'better-sqlite3'
 import { randomBytes } from 'crypto'
@@ -446,6 +447,28 @@ describe('30 days after the last change (D5)', () => {
     expect(value(drafts.remove(alice, d.id))).toEqual({ deleted: true })
     expect(code(drafts.get(alice, d.id))).toBe('BROWSER_SKILL_DRAFT_NOT_FOUND')
     expect(conn.prepare('SELECT COUNT(*) AS n FROM browser_skill_drafts').get()).toEqual({ n: 0 })
+  })
+})
+
+describe('a one-off plan never makes a send its member decided to press themselves (personSendsIn, trial 12/24)', () => {
+  const plan = (writes: string, domain = DOMAIN) => {
+    const p = parseBrowserSkillDeclaration(`domain: ${domain}\nwrites:\n${writes}\n`)
+    if (!p.ok) throw new Error(p.problem)
+    return p.declaration
+  }
+  const create = '  - { method: POST, path: /api/orders, max: 1 }'
+  it('names the author\'s own drafts whose press the plan would leave out, however the plan spells the address; none for another address, another domain, another person, or a draft without that press', () => {
+    const d = draftOf()
+    expect(drafts.personSendsIn(alice, plan(create))).toEqual([])
+    const asked = value(drafts.save(alice, d.id, { expectedVersion: d.version, declaration: d.declaration.replace('body: ["name"] }', 'body: ["name"], bind: { name: 注文名 }, confirm: person }') }))
+    const named = [{ id: d.id, version: asked.version }]
+    expect(drafts.personSendsIn(alice, plan(create))).toEqual(named)
+    expect(drafts.personSendsIn(alice, plan(`  - { method: POST, path: /api/other, max: 1 }\n  - { method: POST, path: '/api/{x}', max: 1 }`))).toEqual(named)
+    expect(drafts.personSendsIn(alice, plan('  - { method: POST, path: /api/other, max: 1 }'))).toEqual([])
+    expect(drafts.personSendsIn(alice, plan(create, OTHER_DOMAIN))).toEqual([])
+    expect(drafts.personSendsIn(bob, plan(create))).toEqual([])
+    leave(CO, alice.userId)
+    expect(drafts.personSendsIn(alice, plan(create))).toEqual([])
   })
 })
 

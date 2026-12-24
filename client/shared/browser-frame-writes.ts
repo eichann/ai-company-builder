@@ -1135,6 +1135,8 @@ export const BROWSER_WORK_WORDS = {
   /** The Skill (or its newest version) is not approved yet. */
   skillNotApproved: 'その Skill は、まだ管理者に承認されていないため使えません（直した版も、承認されるまで使えません）。サイトには何も書いていません。ユーザーに、管理者に頼んで、管理画面の「詳しい設定 › AI の安全 › ブラウザ操作」の「Skill の承認」で承認してもらうよう伝えてください。',
   /** A draft run's start refused: the member's own draft changed, gone or past its days (the AI reads it again). */
+  /** A one-off plan would make a send the person decided to press themselves, kept in more than one of their drafts. */
+  draftPersonSends: 'この送信は、ユーザーが「最後は自分で押す」と決めた手順の下書きにあります（2つ以上）。サイトには何も書いていません。browser_skill_draft で下書きを読み、今回の仕事に合うものの id と version を draft に入れて、頼み直してください。',
   draftChanged: '手順の下書きが直されたか、なくなっていました。何もしていません。browser_skill_draft の show で今の下書きを読み、その version で頼み直してください。下書きがなければ、ユーザーにもう一度やって見せてもらってください。',
   /** A draft an admin declined: it runs no more until an admin approves it (owner decision 2026-12-23). */
   draftDeclined: 'この手順の下書きは、管理者が会社で使うのを見送ったので、動かせません。何もしていません。手順を直したら［会社で使えるようにする］でもう一度頼めます。急ぐときは、オーナーか管理者に相談するようユーザーに伝えてください。',
@@ -1306,6 +1308,8 @@ export const BROWSER_WORK_CARD_WORDS = {
   earlierDoubt: '前回の結果が分からない書き込みがあります。サイトの画面で確かめて、下で答えてください。答えるまで、この作業はサイトに書きません。',
   /** The app read the address again and found what the write sent: machine-checked, so the person is not asked. */
   readBackDone: '読み直したところ、送った値になっていました（機械で確かめた）。済んでいたとして記録しました。アプリはもう一度は送りません。',
+  /** On the plan card of a run the app took over to the member's own draft. */
+  draftTaken: '「最後は自分で押す」と決めた手順の下書きで進めます。送る前に、もう一度確かめるカードが出ます。',
   defaultCompared: '比べ元',
   previewTitle: 'ブラウザ操作：AI が書く作業の下見',
   previewStopped: '下見の途中で止まりました。サイトには何も書いていません。',

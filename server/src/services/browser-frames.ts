@@ -131,7 +131,7 @@ export interface BrowserFrameDeps {
    * drafts' own service (services/browser-skill-drafts.ts: whose, a member this time, within its 30 days) at the start,
    * the approval and every permit. Absent: no draft runs.
    */
-  drafts?: Pick<BrowserSkillDraftService, 'forRun'>
+  drafts?: Pick<BrowserSkillDraftService, 'forRun' | 'personSendsIn'>
   /** Where a report that contradicts the person's answer is noted (ids and fixed words only; default console). */
   log?: Pick<SafeLog, 'warn'>
   /** 「管理者に頼む」's people and inbox (the end of this file). Absent: no one can be asked (tests of the gate). */
@@ -198,6 +198,7 @@ export const BROWSER_FRAME_WORDS = {
   notTrial: 'この実行は事前テストではありません',
   trialPlan: '事前テストは、承認された会社の Skill か、自分の手順の下書きでだけできます',
   draftNoTrial: '手順の下書きに送らない試しはありません。trial を入れずに draft だけで頼むと、送る前にユーザーがカードで［任せる］を押してから動きます',
+  draftPersonSends: '最後は本人が押すと決めた手順の下書きがあります。その下書きで頼んでください',
   draftChanged: '手順の下書きが直されたか、消されました。今の下書きで、もう一度頼んでください',
   draftQueryOpen: '手順の下書きに、送り先のアドレスの ? のあと（query）の値が {x} や {n} のままの書き込みがあります。その値をユーザーに聞いて、下書きの browser.yaml に書いて save してから頼んでください',
   draftTrialsGone: '手順の下書きの送らない試しは、もうありません',
@@ -684,6 +685,10 @@ export function createBrowserFrameService(deps: BrowserFrameDeps) {
     // And never `{made}` (only a reviewed company Skill's declaration says "only what this run made").
     const adhoc = browserAdhocWritesProblem(parsed.declaration.writes)
     if (adhoc) return refuse('bad-request', adhoc === 'made' ? W.madePlan : adhoc === 'query' ? W.queryPlan : adhoc === 'confirm' ? W.confirmPlan : W.widePlan, { code: 'BROWSER_FRAME_BAD_PLAN' })
+    // A send the member decided to press themselves in a draft of theirs is made by that draft's run only (its card asks
+    // for the press). The one draft is named, so the app goes on with it by itself; several: the AI is told to name one.
+    const kept = deps.drafts?.personSendsIn(member, parsed.declaration) ?? []
+    if (kept.length > 0) return refuse('conflict', W.draftPersonSends, { code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS', ...(kept.length === 1 ? { draft: kept[0] } : {}) })
     // Its domain must be a registered one with writes allowed: the gate below (the same check as every permit's).
     // An ad-hoc plan is never pre-approvable: the person approves it on the card.
     // An AI-written plan binds nothing: its frames carry no promise fields (only a reviewed Skill's do).

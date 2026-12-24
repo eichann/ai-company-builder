@@ -388,6 +388,21 @@ export function createBrowserSkillDraftService(deps: BrowserSkillDraftDeps) {
       return ok({ id: row.id, version: row.version, declaration: parsed.declaration, steps: row.steps, fieldsUnknown: base.ok ? browserSkillDraftFieldsUnknown(parsed.declaration, base.declaration) : parsed.declaration.writes.map(() => true) })
     },
 
+    /**
+     * The author's own drafts whose send they decided to press themselves (`confirm: person`) that `plan` would make
+     * without that press: the same rule a draft's own save is held to (`browserSkillDraftConfirmDropped`). A one-off plan an
+     * AI writes never goes around that decision, whether or not the AI says it knows the draft (trial 12/24).
+     */
+    personSendsIn(member: Member, plan: BrowserSkillDeclaration): Array<{ id: string; version: string }> {
+      const since = sinceOf(member)
+      if (since === null) return []
+      return drafts(member.companyId).list(member.userId, now(), since).filter((row) => {
+        if (row.domain !== plan.domain) return false
+        const kept = parseBrowserSkillDeclaration(row.declaration)
+        return kept.ok && browserSkillDraftConfirmDropped(kept.declaration, plan, null)
+      }).map(row => ({ id: row.id, version: row.version }))
+    },
+
     /** DELETE /browser-skill-drafts/:draftId: the author only. */
     remove(member: Member, draftId: string): Outcome<{ deleted: true }> {
       if (!DRAFT_ID_RE.test(draftId)) return missing()

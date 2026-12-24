@@ -38,6 +38,7 @@ import { browserSkillStepsText } from '../../shared/core/browser-skill-steps'
 import { BROWSER_SKILL_DRAFT_WORDS } from '../../shared/core/browser-skill-draft'
 import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
+import { createBrowserLinesHttp } from '../electron/features/browser/lines-api'
 import { createFrameWriter, type FrameWritesApi } from '../electron/features/browser/frame-writes'
 import { trialStopOf, wireBrowserWork } from '../electron/features/browser/work'
 import { createBrowserContext } from '../electron/features/browser/context'
@@ -1582,6 +1583,52 @@ test('a draft runs for real: the server builds its frames, the preview follows i
   await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
   assert.equal((await words).startsWith(W.doneUnconfirmed), true)
   assert.equal(t.w.site.requests.length, 1)
+})
+
+test('a one-off plan for a send the member presses themselves goes on by itself as their draft: one preview more, ［任せる］, then their press — the AI never named the draft (trial 12/24)', async () => {
+  const PERSON = { confirm: 'person', body: ['title'], show: {}, button: '申請する' }
+  const t = workWorld({
+    promise: true, press: true, answers: [PLAN, SKILL_PLAN, CLICK_SAVE, DONE_PLAIN], draftSteps: id => (id === DRAFT.id ? DRAFT_STEPS : null),
+    frameStart: (body) => {
+      const b = body as { plan?: unknown; press?: number }
+      if (b.plan) return { kind: 'refused', code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS', draft: DRAFT }
+      return b.press === 1 ? draftStarted({ frames: BOUND(PERSON as never).frames }) : { kind: 'refused', code: 'BROWSER_SKILL_PERSON_PRESS_NOT_YET' }
+    },
+  })
+  const words = t.tool.execute({ site: HOST, task: '備品のクーポン', values: [{ label: '名前', value: '冬のクーポン' }] })
+  try {
+    for (let i = 0; i < 400 && viewOf(t.wiring)?.phase !== 'ready'; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.ok(viewOf(t.wiring)?.sentences.includes(CW.draftTaken), 'the card says it goes on as the draft')
+    assert.deepEqual(t.cards, [FRAME_RUN], 'one card')
+    // The operator now works from the draft's steps.
+    assert.ok(JSON.stringify(t.w.materials[1]).includes('クーポンを作る'))
+    await t.wiring.approve(COMPANY, FRAME_RUN, PLAN_HASH)
+    for (let i = 0; i < 400 && !viewOf(t.wiring)?.press; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.equal(viewOf(t.wiring)?.press?.verb, '申請する')
+    assert.deepEqual(t.w.site.requests, [], '［任せる］ alone sends nothing')
+    await t.wiring.press(COMPANY, FRAME_RUN, 3, true)
+    await words
+    assert.equal(t.w.site.requests.length, 1)
+  } finally {
+    // The card waits for minutes: let it go whatever was asserted.
+    t.wiring.cancel(COMPANY, FRAME_RUN)
+  }
+
+  // Several drafts (none named): nothing starts, the AI is told to name one. An app without drafts: the same words, never a run.
+  for (const [draft, draftSteps] of [[undefined, () => DRAFT_STEPS], [DRAFT, undefined]] as const) {
+    const none = workWorld({ answers: [PLAN], frameStart: () => ({ kind: 'refused', code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS', ...(draft ? { draft } : {}) }), ...(draftSteps ? { draftSteps } : {}) })
+    assert.equal(await none.tool.execute({ site: HOST, task: 'x' }), W.draftPersonSends)
+    assert.equal(none.w.calls.filter(c => c.startsWith('frameStart')).length, 1)
+    assert.deepEqual([none.cards, none.w.site.requests], [[], []])
+  }
+})
+
+test('the draft the server names is taken only in its own shape', async () => {
+  for (const [draft, kept] of [[DRAFT, true], [{ ...DRAFT, id: '../x' }, false], [{ id: DRAFT.id }, false], ['x', false], [null, false]] as const) {
+    const http = createBrowserLinesHttp({ baseUrl: () => 'https://acb.example.test', cookies: () => ['s=1'],
+      fetch: (async () => new Response(JSON.stringify({ code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS', draft }), { status: 409 })) as typeof fetch })
+    assert.deepEqual(await http.frameStart(COMPANY, { plan: { domain: HOST, writes: [] } }), { kind: 'refused', code: 'BROWSER_SKILL_DRAFT_PERSON_SENDS', ...(kept ? { draft: DRAFT } : {}) })
+  }
 })
 
 test('a draft run stops before anything when the server\'s answer is not that draft waiting for the card, or its steps differ', async () => {
