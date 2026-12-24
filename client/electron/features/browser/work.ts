@@ -497,6 +497,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     typesLabel?: (text: string) => boolean
     /** The work's files by number (`attachOperatorLabel`: never a name) and how one goes into a file field; absent: none. */
     attach?: { labels: readonly string[]; put(ref: number, file: number, signal: AbortSignal): Promise<{ ok: true } | { ok: false; why: 'moved' | 'not-file' | 'failed' }> }
+    /** The preview: the labels alone of the files the work will attach (it has no `attach`). */
+    files?: readonly string[]
     /** How many held writes are being sent now (0 in the preview). */
     sending?: () => number
     /**
@@ -568,7 +570,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         material: workMaterial({
           phase: o.phase, request: o.task, person: o.person, skill: o.skill, items: o.items, steps: o.steps, plan: o.plan, frames: o.frames(), page,
           history: toolsetHistory(o.toolset, history),
-          writes: o.writes(), notes, round, rounds: o.budget.steps, retry, ...(o.attach ? { files: o.attach.labels } : {}),
+          writes: o.writes(), notes, round, rounds: o.budget.steps, retry, files: o.attach?.labels ?? o.files,
         }),
         image,
       })
@@ -1029,7 +1031,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         const previewFinished = { ok: false }
         const previewRan: { runId: string | null } = { runId: null }
         const previewed = await runOperator({
-          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, ...(typesLabel ? { typesLabel } : {}),
+          phase: 'preview', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: null, items: operatorItems, steps, files: labelled.map(l => l.label), ...(typesLabel ? { typesLabel } : {}),
           adhoc: frameRun === null, frames: frameRun ? workFrames(frameRun.frames) : null, frameRunId: frameRun?.runId ?? null,
           cut, current, whyNot, conversation, neverReadFits, writer: null, trail: previewTrail, finished: previewFinished, ran: previewRan,
         })
@@ -1462,6 +1464,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     writer: FrameWriter | null
     /** The work's files (operate's `attach`); absent: none. */
     attach?: Parameters<typeof operate>[0]['attach']
+    files?: readonly string[]
     typesLabel?: Parameters<typeof operate>[0]['typesLabel']
     log?: BrowserRunLogStep[]
     actions?: { n: number }
@@ -1526,7 +1529,7 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
         phase: o.phase, companyId: o.companyId, browseRunId, host: o.host, win: o.win, operator: o.operator, toolset: o.toolset, cli: o.cli, parentEnv: deps.parentEnv(),
         task: o.task, person: o.person, skill: o.skill, plan: o.plan, items: o.items, steps: o.steps, adhoc: o.adhoc,
         frames: () => (typeof o.frames === 'function' ? o.frames() : o.frames),
-        writes: () => writer?.seen() ?? [], locked: () => writer?.locked() ?? false, ...(o.actions ? { actions: o.actions } : {}), ...(o.attach ? { attach: o.attach } : {}), ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}),
+        writes: () => writer?.seen() ?? [], locked: () => writer?.locked() ?? false, ...(o.actions ? { actions: o.actions } : {}), ...(o.attach ? { attach: o.attach } : {}), files: o.files, ...(o.typesLabel ? { typesLabel: o.typesLabel } : {}),
         ...(writer ? {
           sending: () => writer.sending(), heldCount: () => writer.heldCount(),
           writeCameLate: (since: number, at: number) => writeCameLate(writer, since, at, o.cut.signal),

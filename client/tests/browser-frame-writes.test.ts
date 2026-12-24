@@ -24,7 +24,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_LABEL_NOT_TYPED, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
+  BROWSER_WORK_CARD_WORDS as CW, WORK_NOT_PRESSED_WHILE_SENDING, WORK_LABEL_NOT_TYPED, WORK_PREVIEW_FILES, WORK_VALUE_NOT_TYPED, BROWSER_WORK_WORDS as W, afterReadAddress, beforeReadAddress, createdIdOf, frameRequestFor, parseWorkAnswer, readBackUnchanged,
   WORK_WRITE_SENDING, WORK_WRITE_SENDING_WORDS, WORK_WRITE_WHY_WORDS, WORK_WRITE_WORDS, pickFrame, readBackLanded, readHeldWrite, sentBodyWhole, sentFields, workEndAfterRefusals, workMaterial, workFrameOf, workRefusedWriteLine, workResultCard, workRetrySentence, workStopNext, workWordsForAi, workBusinessOf,
   type HeldBody, type HeldPageWrite, type HeldPageWriteAnswer, type WorkFrame,
   BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, workWindowSend,
@@ -2619,6 +2619,22 @@ test('the work offers its files by number; an attach puts only the stand-in into
   // The stored run log keeps only the read run's words (an attach is not one of them).
   const finish = w.calls.filter(c => c.startsWith('runFinish')).pop() ?? ''
   assert.equal(finish.includes('attach'), false)
+})
+
+test('the preview is told the files are at hand by their labels only, and still attaches none', async () => {
+  const files = runFiles()
+  const { w, tool } = workWorld({
+    files: ['営業/春の提案書.pdf'], attachments: files.make,
+    answers: ['{"do":"attach","ref":5,"file":1}', '{"do":"stop","why":"not-found","unread":[]}'],
+    frameStart: () => ({ kind: 'ok', value: started({ needsApproval: true }) }),
+  })
+  await tool.execute({ site: HOST, task: 'x', skill: 'coupons', files: ['営業/春の提案書.pdf'] })
+  const first = w.materials[0] as { phase: string; files?: { how: string } }
+  assert.equal(first.phase, 'preview')
+  assert.deepEqual(first.files, { how: WORK_PREVIEW_FILES, list: [{ file: 1, about: { outside: 'ファイル1（.pdf・1 バイト）' } }] })
+  assert.equal(JSON.stringify(w.materials).includes('春の提案書'), false, 'never the name or the folder')
+  assert.equal(w.calls.some(c => c.startsWith('attach')), false)
+  assert.deepEqual(files.kept, [])
 })
 
 test('the operator never learns a file\'s name or folder from the request, the person\'s limits or the headings to read: only its number, type and size (independent review)', async () => {

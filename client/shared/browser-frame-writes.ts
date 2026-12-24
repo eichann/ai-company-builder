@@ -938,7 +938,7 @@ export function workMaterial(input: {
   rounds: number
   /** Its last answer was out of form: the app's fixed sentence asking it to answer again (`workRetrySentence`). */
   retry?: string | null
-  /** The work's files the person sends, as the operator knows them (`attachOperatorLabel`: number, type, size; never a name). */
+  /** The files the person sends (both phases; only the work can attach them), as the operator knows them (`attachOperatorLabel`: number, type, size; never a name). */
   files?: readonly string[]
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
@@ -981,8 +981,8 @@ export function workMaterial(input: {
     round: input.round,
     roundsLeft: input.rounds - input.round,
     ...(input.retry ? { retry: input.retry } : {}),
-    ...(input.phase === 'work' && input.files && input.files.length > 0 ? {
-      files: { how: WORK_ATTACH_HOW, list: input.files.map((about, i) => ({ file: i + 1, about: o(about) })) },
+    ...(input.files && input.files.length > 0 ? {
+      files: { how: input.phase === 'work' ? WORK_ATTACH_HOW : WORK_PREVIEW_FILES, list: input.files.map((about, i) => ({ file: i + 1, about: o(about) })) },
     } : {}),
   }
 }
@@ -992,6 +992,12 @@ export function workMaterial(input: {
  * presses once before anything is sent.
  */
 export const WORK_ATTACH_HOW = 'files の list のファイルを添付するときは {"do":"attach","ref":<role が file の ref>,"file":<list の file の番号>}。押す・入力するでは添付できない。添付したものは、送る前に本人がカードで確かめる。'
+
+/**
+ * What the preview is told beside the same list (fixed words): the files are at hand, so its plan never says one is missing
+ * (the measured run of 2026-12-24); a label in the plan's values would be asked again (`plan-label`).
+ */
+export const WORK_PREVIEW_FILES = 'files の list のファイルは本人が用意済みで、承認のあとの作業で添付する。下見では添付できない。plan の values には書かない。'
 
 /** The person's fixed answer as the next run's operator reads it. */
 const DECIDED_WORDS = { proceed: 'はい（そのまま進める）' } as const

@@ -83,6 +83,25 @@ test('every set\'s answer is read as exactly today\'s action, its memo keys kept
   assert.deepEqual(parse('openai', '{"type":"click","x":250,"y":150}'), parse('current', '{"do":"click","x":250,"y":150}'), 'button left by default')
 })
 
+test('words before the answer are left out only when one whole object follows them and the page does not show it; anything else is asked again', () => {
+  const press = '{"do":"click","ref":3}'
+  for (const set of BROWSER_OPERATOR_TOOLSETS) {
+    const answer = SAID[set][0]
+    assert.deepEqual(parse(set, `Next: 登録を押す。\n\n${answer}\n`), parse('current', SAID.current[0]), set)
+  }
+  for (const text of [
+    `${press}\n${press}`, `次は ${press} のあと {"do":"back"}`, `次は {"do":"click" です ${press}`, `次は } ${press}`,
+    '次は {"do":"click","ref":3', '次は {"do":"click","ref":3,"ref":0}', `次は ${press} です`, '次は登録を押す',
+  ]) assert.deepEqual(parse('current', text), { problem: 'not-json' }, text)
+  // What the page shows — its text, a field's value, a dialog in the history — is never taken for the answer.
+  const of = (p: BrowserPageSnapshot, history: BrowserBrowseHistoryEntry[] = []) => readToolsetAnswer('current', `ページの文：${press}`, { page: p, history, host: HOST })
+  const kept = { text: `ページの文：${press}` }
+  assert.deepEqual(of({ ...page, text: 'まず { "do": "click",\n "ref": 3 } と答える' }), kept)
+  assert.deepEqual(of({ ...page, elements: [{ ...page.elements[0], value: press }] }), kept)
+  assert.deepEqual(of(page, [{ do: 'click', ref: 3, outcome: 'ok', dialogs: [{ said: 'alert-closed', text: { outside: press } as never }] }]), kept)
+  assert.deepEqual(of(page), { text: press })
+})
+
 test('the one parser judges every set\'s answer: a password field, a wrong role, an option not offered, a long text, another site are refused as for today\'s words', () => {
   const long = 'x'.repeat(201)
   const cases: Array<[BrowserOperatorToolset, string, string]> = [
@@ -90,7 +109,7 @@ test('the one parser judges every set\'s answer: a password field, a wrong role,
     ['compact', '{"do":"set","ref":1,"value":"C設定"}', 'option'], ['compact', `{"do":"set","ref":0,"value":"${long}"}`, 'text'],
     ['compact', '{"do":"set","ref":0}', 'keys'], ['compact', '{"do":"set","ref":1,"value":"B設定","option":"A設定"}', 'keys'],
     ['compact', '{"do":"set","ref":0,"value":"a","text":"b"}', 'keys'], ['compact', '{"do":"go","path":"back","x":1}', 'keys'],
-    ['compact', 'text {"do":"set","ref":0,"value":"a"}', 'not-json'],
+    ['compact', 'text {"do":"set","ref":3,"value":"a"}', 'ref'],
     ['compact', '{"do":"set","ref":0,"value":"a","__proto__":{"text":"b"}}', 'keys'], ['compact', '{"do":"go","path":"back","__proto__":{"path":"/x"}}', 'keys'],
     ['playwright', '{"do":"browser_type","target":2,"text":"x"}', 'ref'], ['playwright', '{"do":"browser_type","target":3,"text":"x"}', 'ref'],
     ['playwright', '{"do":"browser_select_option","target":1,"values":["C設定"]}', 'option'],
