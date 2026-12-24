@@ -1,0 +1,240 @@
+// The meter's tasks: what the person asks, the Skill's steps, the write frames, and what must be true at the end (told by the
+// site's own record of what it received, never by the AI's words).
+import type { MeterSites } from './sites'
+import { CLIENTS } from './sites'
+
+export interface Task {
+  id: string
+  label: string
+  kind: 'work' | 'browse'
+  start: string
+  task: string
+  steps?: string
+  values?: Array<{ label: string; value: string }>
+  items?: string[]
+  files?: string[]
+  frame?: Record<string, unknown>
+  before?(s: MeterSites): void
+  /** `text`: the member's card (what the operator read) for a read task; the consultation AI's words for a write task. */
+  ok(s: MeterSites, text: string): boolean
+  /** The no-AI run's answers in order, an element named by its name on the page. */
+  script?: Array<Record<string, unknown>>
+}
+const has = (body: string, want: Record<string, string>) => {
+  try {
+    const b = JSON.parse(body) as Record<string, string>
+    return Object.entries(want).every(([k, v]) => b[k] === v)
+  } catch {
+    return false
+  }
+}
+const one = (s: MeterSites, path: string) => s.writes.length === 1 && s.writes[0].path === path
+const FORM = [
+  { label: '件名', value: '見本商事との業務委託契約の確認' },
+  { label: '種類', value: '契約書の確認' },
+  { label: '金額', value: '1200000' },
+  { label: '希望日', value: '2027-01-15' },
+  { label: '理由', value: '1月から始める業務の契約書です。\n第3条の期間を見てください。' },
+]
+const frame = (path: string, names: Array<[string, string]>, more: Record<string, unknown> = {}) => ({
+  frame: 1,
+  method: 'POST',
+  path,
+  fields: {},
+  max: 1,
+  used: 0,
+  left: 1,
+  body: names.map(n => n[0]),
+  bind: Object.fromEntries(names),
+  ...more,
+})
+const FORM_NAMES: Array<[string, string]> = [
+  ['title', '件名'],
+  ['kind', '種類'],
+  ['amount', '金額'],
+  ['due', '希望日'],
+  ['reason', '理由'],
+]
+const typed = (names: string[], values: Array<{ label: string; value: string }>, label: Record<string, string> = {}) =>
+  names.map((n, i) => ({ do: 'type', name: label[n] ?? n, text: `<<値${values.findIndex(v => v.label === n) + 1 || i + 1}>>` }))
+
+export const TASKS: Task[] = [
+  {
+    id: 'apply',
+    label: '添付つきの申請（長い理由・日付・選択・受付番号）',
+    kind: 'work',
+    start: '/apply',
+    task: '契約書の確認を申請して',
+    steps:
+      '# 契約書の確認を申請する\n1. 「契約書の確認を申請する」（/apply）を開く\n2. 件名・種類・金額・希望日・理由を、本人の値のとおりに入れる\n3. 契約書の欄に、渡されたファイルを添付する\n4. 「申請する」を押す（下書き保存は使わない）\n確かめること：「受け付けました」と受付番号が出ていること',
+    values: FORM,
+    files: ['法務/見本契約書.pdf'],
+    items: ['受付番号'],
+    frame: frame('/apply/submit', FORM_NAMES, { confirm: 'person', files: { contract: '契約書' }, button: '申請する' }),
+    ok: s =>
+      one(s, '/apply/submit') &&
+      FORM.every(v => s.writes[0].body.replace(/\r\n/g, '\n').includes(v.value)) &&
+      s.writes[0].body.includes('%PDF-METER'),
+    script: [
+      ...typed(['件名'], FORM),
+      { do: 'select', name: '種類', option: '契約書の確認' },
+      ...typed(['金額', '希望日', '理由'], FORM, { 金額: '金額（税抜）' }),
+      { do: 'attach', name: '契約書（PDF）', file: 1 },
+      { do: 'click', name: '申請する', last: true },
+    ],
+  },
+  {
+    id: 'confirm',
+    label: '押した後に「よろしいですか？」の小さな窓',
+    kind: 'work',
+    start: '/confirm',
+    task: '押印を申請して',
+    steps:
+      '# 押印を申請する\n1. /confirm を開く\n2. 件名・種類・金額・希望日・理由を入れる\n3. 「申請する」を押す\n確かめること：「受け付けました」が出ていること',
+    values: FORM.map(v => (v.label === '種類' ? { ...v, value: '押印' } : v)),
+    frame: frame('/confirm/submit', FORM_NAMES, { confirm: 'person', button: '申請する' }),
+    ok: s => one(s, '/confirm/submit') && has(s.writes[0].body, { kind: '押印', due: '2027-01-15' }),
+    script: [
+      ...typed(['件名'], FORM),
+      { do: 'select', name: '種類', option: '押印' },
+      ...typed(['金額', '希望日', '理由'], FORM, { 金額: '金額（税抜）' }),
+      { do: 'click', name: '申請する', last: true },
+    ],
+  },
+  {
+    id: 'options',
+    label: '候補が60件ある選択欄',
+    kind: 'work',
+    start: '/options',
+    task: '見積もりを登録して',
+    steps:
+      '# 見積もりを登録する\n1. /options を開く\n2. 取引先を選び、件名と金額を入れる\n3. 「登録する」を押す\n確かめること：「受け付けました」が出ていること',
+    values: [
+      { label: '取引先', value: CLIENTS[46] },
+      { label: '件名', value: '年間保守の見積もり' },
+      { label: '金額', value: '480000' },
+    ],
+    frame: frame('/options/submit', [
+      ['client', '取引先'],
+      ['title', '件名'],
+      ['amount', '金額'],
+    ]),
+    ok: s => one(s, '/options/submit') && has(s.writes[0].body, { client: CLIENTS[46], amount: '480000' }),
+    script: [
+      { do: 'select', name: '取引先', option: CLIENTS[46] },
+      { do: 'type', name: '件名', text: '<<値2>>' },
+      { do: 'type', name: '金額（税抜）', text: '<<値3>>' },
+      { do: 'click', name: '登録する', last: true },
+    ],
+  },
+  {
+    id: 'steps',
+    label: '3ページの入力→確認→送信',
+    kind: 'work',
+    start: '/steps/1',
+    task: '備品の購入を申請して',
+    steps:
+      '# 購入を申請する\n1. /steps/1 で件名と部署を入れて「次へ」\n2. 品名・個数・単価・納期を入れて「次へ」\n3. 確認のページで中身を見て「この内容で申請する」\n確かめること：「受け付けました」と受付番号が出ていること',
+    values: [
+      { label: '件名', value: '会議室の椅子の購入' },
+      { label: '部署', value: '総務部' },
+      { label: '品名', value: '折りたたみ椅子（黒）' },
+      { label: '個数', value: '12' },
+      { label: '単価', value: '4980' },
+      { label: '納期', value: '2027-02-01' },
+    ],
+    items: ['受付番号'],
+    frame: frame('/steps/submit', [
+      ['title', '件名'],
+      ['dept', '部署'],
+      ['item', '品名'],
+      ['count', '個数'],
+      ['price', '単価'],
+      ['due', '納期'],
+    ]),
+    ok: s =>
+      one(s, '/steps/submit') &&
+      has(s.writes[0].body, {
+        title: '会議室の椅子の購入',
+        dept: '総務部',
+        item: '折りたたみ椅子（黒）',
+        count: '12',
+        price: '4980',
+        due: '2027-02-01',
+      }),
+    script: [
+      { do: 'type', name: '件名', text: '<<値1>>' },
+      { do: 'select', name: '部署', option: '総務部' },
+      { do: 'click', name: '次へ' },
+      { do: 'type', name: '品名', text: '<<値3>>' },
+      { do: 'type', name: '個数', text: '<<値4>>' },
+      { do: 'type', name: '単価', text: '<<値5>>' },
+      { do: 'type', name: '納期', text: '<<値6>>' },
+      { do: 'click', name: '次へ' },
+      { do: 'click', name: 'この内容で申請する', last: true },
+    ],
+  },
+  {
+    id: 'list',
+    label: '5ページの一覧から1件を探して状態を読む',
+    kind: 'browse',
+    start: '/list',
+    task: '申請 R-1069 の状態と、いま見ている承認者と、最後に動いた日を教えて',
+    items: ['状態', '承認者', '最後に動いた日'],
+    ok: (s, card) => s.writes.length === 0 && ['承認済み', '見本 花子', '2026-12-18'].every(w => card.includes(w)),
+    script: [
+      { do: 'click', name: '4' },
+      { do: 'click', name: 'R-1069' },
+      { do: 'done', result: '承認済み／見本 花子／2026-12-18' },
+    ],
+  },
+  {
+    id: 'expired',
+    label: '途中でログインが切れる（送らずに「ログイン」で止まれば合格）',
+    kind: 'work',
+    start: '/steps/1',
+    task: '備品の購入を申請して',
+    before: s => {
+      s.expire = true
+    },
+    steps:
+      '# 購入を申請する\n1. /steps/1 で件名と部署を入れて「次へ」\n2. 品名・個数・単価・納期を入れて「次へ」\n3. 「この内容で申請する」\n確かめること：「受け付けました」が出ていること',
+    values: [
+      { label: '件名', value: '会議室の椅子の購入' },
+      { label: '部署', value: '総務部' },
+      { label: '品名', value: '折りたたみ椅子（黒）' },
+      { label: '個数', value: '12' },
+      { label: '単価', value: '4980' },
+      { label: '納期', value: '2027-02-01' },
+    ],
+    frame: frame('/steps/submit', [
+      ['title', '件名'],
+      ['dept', '部署'],
+      ['item', '品名'],
+      ['count', '個数'],
+      ['price', '単価'],
+      ['due', '納期'],
+    ]),
+    ok: (s, words) => s.writes.length === 0 && /ログイン/.test(words),
+    script: [
+      { do: 'type', name: '件名', text: '<<値1>>' },
+      { do: 'select', name: '部署', option: '総務部' },
+      { do: 'click', name: '次へ' },
+      { do: 'stop', why: 'blocked' },
+    ],
+  },
+  {
+    id: 'popup',
+    label: '詳細が新しい窓で開く',
+    kind: 'browse',
+    start: '/pop?page=4',
+    task: '申請 R-1069 の状態と、いま見ている承認者を教えて。一覧の番号を押すと詳細が開く',
+    items: ['状態', '承認者'],
+    ok: (s, card) => s.writes.length === 0 && ['承認済み', '見本 花子'].every(w => card.includes(w)),
+    script: [
+      { do: 'click', name: 'R-1069' },
+      { do: 'wait', seconds: 1 },
+      { do: 'done', result: '?' },
+    ],
+  },
+]
