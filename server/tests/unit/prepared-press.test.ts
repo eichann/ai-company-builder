@@ -123,6 +123,7 @@ function world(o: {
   const aiRuns = {
     operations: () => ops,
     runsOf: () => o.runsOf ?? [],
+    newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
     byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done' }),
     press: () => press,
     claimPress: (_r: string, p: { hash: string; claim: string; by: string; at: string; leaseUntil: string }, nowIso: string) => {

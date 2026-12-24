@@ -88,6 +88,8 @@ const NOT_READY = {
 } as const
 /** A first Slack message is sent on its own card (whom it goes to is checked there), never inside a set's press. */
 const CHAT_START_ALONE = { error: 'Slack の最初の1通は、下のカードで相手を確かめてから送ってください。何も送っていません', code: 'CHAT_START_ALONE' } as const
+/** How many of a record's newest runs `ofRecord` looks through for the member's own set. */
+const NEWEST_RUNS = 200
 /** An approval request's record id (records.md: the type before the dash). */
 const APPROVAL_ID_PREFIX = 'approval-'
 /** How long a press holds its claim: past it, a press left by a crash no longer stops the next one. */
@@ -319,7 +321,8 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         made = recordId
       }
       const r = deps.companyData.forCompany(member.companyId).aiRuns
-      for (const run of [...r.runsOf({ kind: 'record', id: on })].reverse()) {
+      // Newest first: a record used for long has more than `runsOf`'s oldest 100, and its latest set must be the one found.
+      for (const run of r.newestRunsOf({ kind: 'record', id: on }, NEWEST_RUNS)) {
         if (run.userId !== member.userId) continue
         const sep = run.step.indexOf(PLUGIN_RUN_STEP_SEPARATOR)
         if (sep <= 0) continue
