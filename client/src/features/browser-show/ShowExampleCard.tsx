@@ -4,7 +4,8 @@ import { Button } from '../../shared/ui/primitives'
 import { STATE_BOX } from '../../shared/ui/stateStyles'
 import { useWhenVisible } from '../../shared/hooks/useWhenVisible'
 import { Review } from '../settings/components/BrowserRecordingSection'
-import { showExample, type ShowExamplePort } from './api'
+import { openBrowserSite, showExample, type ShowExamplePort } from './api'
+import { OpenSiteWindow } from '../../shared/ui/OpenSiteWindow'
 import { BROWSER_SIGN_IN_PLACE } from '../../../shared/browser-operation'
 import type { BrowserRecordingEdit, BrowserRecordingResult, BrowserRecordingView } from '../../../shared/browser-recorder'
 import { SHOW_EXAMPLE_WORDS as W, type ShowExampleCall, type ShowExampleCardRef, type ShowExampleLine } from '../../../shared/browser-show/example-card'
@@ -44,6 +45,17 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
   const discarded = (r: Extract<BrowserRecordingResult, { ok: true }>) => {
     if (r.view.state === 'none' && r.view.dropped) setEnded(r.view.dropped)
     else setMessage(W.gone)
+  }
+
+  // A recording ends with its window: opened again after that it would record nothing, so main is asked first
+  // — and the window is the recorded site's (one started in Settings may be of another site).
+  const openWindow = async () => {
+    const now = await showExample(card.companyId, card.conversationId, { kind: 'get' }, port)
+    if (!now.ok) return now
+    setView(now.view)
+    if (now.view.state === 'recording') return openBrowserSite(card.companyId, now.view.host)
+    if (now.view.state === 'none') setMessage(W.gone)
+    return { ok: true as const }
   }
 
   // Read once the card is seen: a recording already under way (this card's, or one started in Settings) shows as it is.
@@ -87,8 +99,10 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
       {!ended && state === 'recording' && (
         <div className="mt-2 space-y-2">
           <p role="status" className="text-small text-text-muted">{W.recording}</p>
+          <p className="text-small text-text-muted">{W.talk}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="primary" disabled={busy} onClick={() => void run({ kind: 'stop' })}>{W.stop}</Button>
+            <OpenSiteWindow open={openWindow} />
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: 'discard' }, discarded)}>{W.discard}</Button>
           </div>
         </div>

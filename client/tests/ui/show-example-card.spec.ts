@@ -56,3 +56,29 @@ test('dropping a recording that already ended in another window is not called dr
   await card.getByRole('button', { name: 'やめる' }).click()
   await expect(card.getByRole('status')).toHaveText('やめました。AI には記録を渡していません。')
 })
+
+test('while showing: the site\'s window comes back from the card, the consultation can be written in; a window that was closed (its recording gone) is not opened as if it recorded', async ({ page }) => {
+  await openPreview(page, 'show-example-card')
+  const card = page.getByRole('group', { name: 'やって見せてください：shop.example.test' })
+  const opened = page.getByRole('list', { name: '受け取った押し' }).getByText('窓を開く co-preview shop.example.test')
+  await card.getByRole('button', { name: '窓を開いて見せる' }).click()
+  await expect(card).toContainText('この相談に書けます')
+  await card.getByRole('button', { name: 'サイトの窓を開く' }).click()
+  await expect(opened).toHaveCount(1)
+  await expect(card.getByRole('button', { name: '見せ終わった' })).toBeVisible()
+
+  await openPreview(page, 'show-example-card', { window: 'closed' })
+  await card.getByRole('button', { name: '窓を開いて見せる' }).click()
+  await card.getByRole('button', { name: 'サイトの窓を開く' }).click()
+  await expect(card.getByRole('alert')).toContainText('もう残っていません')
+  await expect(opened).toHaveCount(0)
+  await expect(card.getByRole('button', { name: '見せ終わった' })).toHaveCount(0)
+})
+
+test('a recording of another site under way (started in Settings): the button brings up the recorded site\'s window', async ({ page }) => {
+  await openPreview(page, 'show-example-card', { other: 'other.example.test' })
+  const card = page.getByRole('group', { name: 'やって見せてください：shop.example.test' })
+  await card.getByRole('button', { name: '窓を開いて見せる' }).click()
+  await card.getByRole('button', { name: 'サイトの窓を開く' }).click()
+  await expect(page.getByRole('list', { name: '受け取った押し' })).toContainText('窓を開く co-preview other.example.test')
+})

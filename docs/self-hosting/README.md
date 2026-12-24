@@ -390,6 +390,7 @@ their id at `https://your-domain.com/api/me`) and restart the api service
 | `DATA_DIR` | No | `./data` | Directory for SQLite databases. |
 | `REPOS_DIR` | No | `${DATA_DIR}/repos` | Directory for Git bare repositories. |
 | `BROKER_KEK_HOST_FILE` | No | — | Host path of the key broker's key-encryption key (mounted read-only into the api container as `BROKER_KEK_FILE`). Unset = the key broker ("API キー") is off. |
+| `BROKER_KEK_SOURCE` | No | `file` | `kms`: the KEK is a key in AWS KMS, with `BROKER_KMS_KEY_ARN` and `BROKER_KMS_CREDENTIALS_HOST_FILE` (“Keeping the KEK in AWS KMS”). |
 | `BROKER_TOKEN_TTL_MINUTES` | No | `30` | Lifetime (15–60 minutes) of the key broker's short-lived tokens. |
 | `BROKER_MAX_REQUEST_MB` | No | `100` | Largest request body the key broker's relay (`/api/broker/…`) forwards. |
 | `BROKER_UPSTREAM_TIMEOUT_SECONDS` | No | `600` | How long the relay waits for the provider's answer. |
@@ -456,6 +457,66 @@ moves to the new KEK; nobody has to register anything again.
 - A member who was signing in with Google or Slack at that moment presses the button again.
 - Store the new file's copy in the password manager. Keep the old one as long as you keep backups
   taken before the rotation (they open only with it); then destroy it.
+
+#### Keeping the KEK in AWS KMS (optional)
+
+With `BROKER_KEK_SOURCE=kms` the KEK is a key in [AWS KMS](https://docs.aws.amazon.com/kms/latest/developerguide/overview.html):
+it cannot be copied off the server, each use is in the account's CloudTrail, and disabling it there
+stops the stored keys from opening. The file stays the default, and nothing changes unless you set this.
+The server asks KMS each time a secret is opened, so while KMS cannot be reached the stored keys cannot be used.
+
+1. In AWS, create a symmetric encryption key (`ENCRYPT_DECRYPT`) and an IAM user for this server alone, with an
+   access key and only this policy (the server's public address in `aws:SourceIp`):
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [{
+       "Effect": "Allow",
+       "Action": ["kms:Encrypt", "kms:Decrypt"],
+       "Resource": "<the key's ARN>",
+       "Condition": {
+         "StringLike": { "kms:EncryptionContext:purpose": "acb-*" },
+         "IpAddress": { "aws:SourceIp": "<server address>/32" }
+       }
+     }]
+   }
+   ```
+
+2. Put the access key in a file with the same owner, mode and place rules as the KEK file:
+
+   ```bash
+   sudo install -m 600 -o 1000 -g 1000 /dev/null /etc/acb/broker-kms-credentials   # ACB_UID, ACB_GID
+   sudo nano /etc/acb/broker-kms-credentials
+   # AWS_ACCESS_KEY_ID=...
+   # AWS_SECRET_ACCESS_KEY=...
+   ```
+
+3. Back up `data/`, then set these in `.env`, **leaving `BROKER_KEK_HOST_FILE` as it is** (the file still opens what it
+   wrapped), and restart. The log says `Key broker: on` with `kek=kms:…`, and no `cannot be used now` line:
+
+   ```bash
+   # BROKER_KEK_SOURCE=kms
+   # BROKER_KMS_KEY_ARN=arn:aws:kms:<region>:<account>:key/<key id>     (the full ARN, not an alias)
+   # BROKER_KMS_CREDENTIALS_HOST_FILE=/etc/acb/broker-kms-credentials
+   docker compose up -d api
+   ```
+
+4. Move what is stored, with the api running. It may be stopped and repeated; it ends with
+   `Every stored secret is under kms:…` (exit 0) once each one was opened under the new KEK:
+
+   ```bash
+   docker compose exec api node --import tsx src/cli/rewrap-broker-secrets.ts --check   # counts only
+   docker compose exec api node --import tsx src/cli/rewrap-broker-secrets.ts
+   ```
+
+5. At least 10 minutes after the restart in step 3, comment out `BROKER_KEK_HOST_FILE`, restart, and run `--check` once
+   more. Delete the file from the server only when this last check passes too (a request under way during step 4 may have
+   stored an old copy); if it does not, put `BROKER_KEK_HOST_FILE` back, restart and repeat step 4. Keep the file's copy in the password manager as long as you keep backups taken before the move.
+
+**Back to the file**: configure both again with `BROKER_KEK_SOURCE=file`, restart, and run step 4: it ends with `under local:…`.
+Do this **before** going back to a server version without this setting; such a version cannot open what KMS wrapped (nothing is lost:
+it opens again on this version). Never schedule the KMS key's deletion while anything, a backup included, is under it: it cannot be undone.
 
 ### Ports
 

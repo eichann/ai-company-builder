@@ -19,6 +19,7 @@
     "manual-admin:build": "tsx src/cli/build-manual.ts manual-admin ../manual-admin manual-admin-site"
   },
   "dependencies": {
+    "@aws-sdk/client-kms": "^3.1190.0",
     "@hono/node-server": "^1.19.17",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "better-auth": "1.7.14",

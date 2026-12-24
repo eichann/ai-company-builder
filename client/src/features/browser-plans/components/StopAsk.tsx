@@ -4,6 +4,7 @@ import { Question } from '@phosphor-icons/react'
 import { Button } from '../../../shared/ui/primitives'
 import { BROWSER_STOP_WORDS as W, loginResumeMessage, stopAnswerMessage, type BrowserStopNext, type BrowserStopScreen } from '../../../../shared/browser-operator-trail'
 import { BROWSER_SIGN_IN_PLACE } from '../../../../shared/browser-operation'
+import { OpenSiteWindow } from '../../../shared/ui/OpenSiteWindow'
 import { decideBrowserStop, openBrowserSite, type BrowserStopDecisions } from '../api'
 
 /**
@@ -56,6 +57,7 @@ export function StopAsk({ next, companyId, cardId, host, say, screen, decisions 
               <p className="mt-1 text-small text-text-muted">{W.sendsNote}</p>
             </>
           ))}
+      <div className="mt-2 flex flex-wrap gap-2"><OpenSiteWindow open={() => openBrowserSite(companyId, host)} /></div>
       {shot}
     </div>
   )

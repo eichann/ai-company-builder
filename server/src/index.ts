@@ -41,13 +41,16 @@ initDatabase()
   logInfo('startup', 'bare repositories configured', { configured: total - failed, total, failed: failed || null })
 }
 
-// The key broker (API keys): on only with a usable key-encryption key file.
+// The key broker (API keys): on only with a usable key-encryption key.
 {
   const broker = services.brokerVault.status()
   // Off: the reason code (not the detail, which names a file path); key-broker.md says what each means.
   // The words "Key broker: on" / "Key broker: off" are what the Docker smoke test and the self-hosting guide look for.
-  if (broker.enabled) logInfo('startup', 'Key broker: on (key-encryption key)', { kek: logId(broker.kekId) })
-  else logWarn('startup', 'Key broker: off', { reason: logCode(broker.reason) })
+  if (broker.enabled) {
+    logInfo('startup', 'Key broker: on (key-encryption key)', { kek: logId(broker.kekId) })
+    // A KMS may refuse or not answer: said here, not at the first member's request. The broker stays on (it may come back).
+    services.brokerVault.probe().catch((err: unknown) => logError('startup', 'Key broker: the key-encryption key cannot be used now', err))
+  } else logWarn('startup', 'Key broker: off', { reason: logCode(broker.reason) })
   // Staging only (lib/config.ts): say loudly where HubSpot / Google go, or why the setting was not used.
   if (PRACTICE_UPSTREAMS.state === 'on') {
     for (const u of PRACTICE_UPSTREAMS.upstreams) {

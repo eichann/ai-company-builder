@@ -365,6 +365,7 @@ curl -sI https://your-domain.com/api/me 2>&1 | head -5
 | `DATA_DIR` | いいえ | `./data` | SQLite データベースのディレクトリ。 |
 | `REPOS_DIR` | いいえ | `${DATA_DIR}/repos` | Git ベアリポジトリのディレクトリ。 |
 | `BROKER_KEK_HOST_FILE` | いいえ | — | API キーを預かる機能（キーブローカー）の「鍵の鍵」のホスト上のパス（api コンテナには読み取り専用で `BROKER_KEK_FILE` として渡ります）。未設定なら機能はオフ。 |
+| `BROKER_KEK_SOURCE` | いいえ | `file` | `kms` にすると、鍵の鍵を AWS KMS に置きます。`BROKER_KMS_KEY_ARN` と `BROKER_KMS_CREDENTIALS_HOST_FILE` も要ります（「鍵の鍵（KEK）を AWS KMS に置く」）。 |
 | `BROKER_TOKEN_TTL_MINUTES` | いいえ | `30` | キーブローカーの短命の通行証の有効期間（15〜60分）。 |
 | `BROKER_MAX_REQUEST_MB` | いいえ | `100` | キーブローカーの中継（`/api/broker/…`）が送る内容の上限（MB）。 |
 | `BROKER_UPSTREAM_TIMEOUT_SECONDS` | いいえ | `600` | 中継が送り先の返事を待つ時間（秒）。 |
@@ -416,6 +417,56 @@ docker compose up -d api   # ログに "Key broker: on" と出ます
 - **`rotate-broker-kek.ts` が失敗を出したら**（終了コード 1）、`.env` も api もそのままですが、一部の秘密はもう新しい KEK に移っています。**api を起動しないでください。** 2つのファイルを残したまま、そのコマンドを（`OLD` は `.env` にあるファイル、`NEW` は今日の `/etc/acb/broker-kek-<日付>`）もう一度実行し、`0 failed` になってから `sed` と `up` の行を実行します（2回目は残りだけを移します）。直らなければ `data/` を控えから戻し、古い KEK のまま起動します。それより前（作る・止める・控え）で止まったときは何も移っていません。原因を直し、止めていたら api を起動し直し、作りかけの新しい KEK ファイルを消してから最初からやり直します。
 - ちょうどそのとき Google・Slack の許可をしていたメンバーは、もう一度ボタンを押します。
 - 新しいファイルの控えをパスワード管理ツールに保管します。古いものは、入れ替え前のバックアップを残している間は残し（それを開くのに要ります）、その後に消します。
+
+#### 鍵の鍵（KEK）を AWS KMS に置く（任意）
+
+`BROKER_KEK_SOURCE=kms` にすると、鍵の鍵は [AWS KMS](https://docs.aws.amazon.com/kms/latest/developerguide/overview.html) の中の鍵になります。サーバーから写し取れず、使うたびに AWS の記録（CloudTrail）に残り、AWS 側で無効にすると預けたキーが開かなくなります。標準はこれまでどおりファイルで、設定しなければ何も変わりません。サーバーは秘密を開くたびに KMS に尋ねるので、KMS につながらない間は預けたキーを使えません。
+
+1. AWS で、対称の暗号化キー（`ENCRYPT_DECRYPT`）と、このサーバー専用の IAM ユーザーを作ります。アクセスキーを1つ作り、権限は次だけにします（`aws:SourceIp` はサーバーの公開アドレス）。
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [{
+       "Effect": "Allow",
+       "Action": ["kms:Encrypt", "kms:Decrypt"],
+       "Resource": "<キーの ARN>",
+       "Condition": {
+         "StringLike": { "kms:EncryptionContext:purpose": "acb-*" },
+         "IpAddress": { "aws:SourceIp": "<サーバーのアドレス>/32" }
+       }
+     }]
+   }
+   ```
+
+2. アクセスキーをファイルに入れます。持ち主・モード・置き場所の決まりは KEK のファイルと同じです。
+
+   ```bash
+   sudo install -m 600 -o 1000 -g 1000 /dev/null /etc/acb/broker-kms-credentials   # ACB_UID、ACB_GID
+   sudo nano /etc/acb/broker-kms-credentials
+   # AWS_ACCESS_KEY_ID=...
+   # AWS_SECRET_ACCESS_KEY=...
+   ```
+
+3. `data/` の控えを取り、`.env` に次を書いて起動し直します。**`BROKER_KEK_HOST_FILE` はそのまま残します**（これまでの分はファイルで開きます）。ログに `Key broker: on` と `kek=kms:…` が出て、`cannot be used now` の行が出ないことを確かめます。
+
+   ```bash
+   # BROKER_KEK_SOURCE=kms
+   # BROKER_KMS_KEY_ARN=arn:aws:kms:<リージョン>:<アカウント>:key/<キーの ID>     （別名ではなく完全な ARN）
+   # BROKER_KMS_CREDENTIALS_HOST_FILE=/etc/acb/broker-kms-credentials
+   docker compose up -d api
+   ```
+
+4. api を動かしたまま、預けてあるものを移します。途中で止めても、もう一度実行してもかまいません。すべてを新しい鍵の鍵で開けたら `Every stored secret is under kms:…` と出て終わります（終了コード 0）。
+
+   ```bash
+   docker compose exec api node --import tsx src/cli/rewrap-broker-secrets.ts --check   # 数えるだけ
+   docker compose exec api node --import tsx src/cli/rewrap-broker-secrets.ts
+   ```
+
+5. 手順3の起動から10分以上たってから、`BROKER_KEK_HOST_FILE` をコメントにして起動し直し、もう一度 `--check` を実行します。サーバーからファイルを消すのは、この最後の確かめにも通ってからです（手順4の最中に動いていた処理が、古い形の写しを残すことがあるため）。通らなければ `BROKER_KEK_HOST_FILE` を戻して起動し直し、手順4をもう一度行います。パスワード管理ツールの控えは、移す前のバックアップを残している間は残します。
+
+**ファイルに戻すとき**：両方を設定したまま `BROKER_KEK_SOURCE=file` にして起動し直し、手順4を実行します（`under local:…` で終わります）。この設定がない古い版のサーバーに戻すなら、**その前に**行ってください。古い版は KMS で包んだものを開けません（なくなりはせず、この版に戻せばまた開きます）。バックアップを含め、使っているものが残っている間は、KMS のキーの削除を予約しないでください。元に戻せません。
 
 ### ポート
 

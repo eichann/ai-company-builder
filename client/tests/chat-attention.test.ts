@@ -1,5 +1,5 @@
 // The chat's Mac notification and badge (chat UI memo 2026-12-16 item 3, owner decision 2026-12-16): no content, at most
-// 5 a day of finished work and 20 of 「あなたの番」 per company on this PC (owner 2026-12-24), one per consultation until it is opened, the badge counting what waits now; main
+// 5 a day of finished work and 20 of 「あなたの番」 per company on this PC (coordinator's choice 2026-12-24, told to the owner), one per consultation until it is opened, the badge counting what waits now; main
 // writes before it shows and only the main window may report.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

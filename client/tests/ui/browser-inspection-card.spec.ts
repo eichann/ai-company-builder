@@ -114,6 +114,10 @@ for (const stop of ['decide', 'work'] as const) {
     // A stop before any write leaves no empty inner card behind.
     await expect(page.getByRole('group', { name: 'AI がサイトで書いたこと' })).toHaveCount(0)
     if (SCREENSHOTS) await card.screenshot({ path: `${SCREENSHOTS}/stopped-${stop}.png` })
+    // The site's window from the card: the window only, no answer.
+    await ask.getByRole('button', { name: 'サイトの窓を開く' }).click()
+    expect(await calls(page)).toEqual(['openBrowserSite shop.example.test'])
+    expect(await said(page)).toEqual([])
     await card.getByRole('button', { name: 'そのまま進める' }).click()
     const id = stop === 'work' ? `bf_${'5d'.repeat(16)}` : `bo_${'5d'.repeat(16)}`
     // Fixed plain words only, in the member's own bubble: no card number, no tool word, never the operator's question
@@ -123,7 +127,7 @@ for (const stop of ['decide', 'work'] as const) {
     expect((await said(page)).join('').includes('見本セミナー参加')).toBe(false)
     await expect(card.getByRole('button', { name: 'そのまま進める' })).toHaveCount(0)
     // The answer is kept in main for that card; no new way to the site: no run, cancel, confirm or window call.
-    expect(await calls(page)).toEqual([`decideBrowserStop ${id} proceed`])
+    expect(await calls(page)).toEqual(['openBrowserSite shop.example.test', `decideBrowserStop ${id} proceed`])
     expectNoPageErrors(state)
   })
 }

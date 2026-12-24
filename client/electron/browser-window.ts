@@ -28,7 +28,8 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { BrowserWindow, dialog, nativeImage, net as electronNet, session, type Session, type WebContents, type WebFrameMain } from 'electron'
+import { BrowserWindow, dialog, nativeImage, net as electronNet, screen, session, type Session, type WebContents, type WebFrameMain } from 'electron'
+import { SITE_WINDOW_MIN, SITE_WINDOW_SIZE, siteWindowPlace, type Rect } from './browser-window-place'
 import { normalizeBrowserHost, type BrowserSiteSetting } from '../../shared/core/browser-operation'
 import type { BrowserSignInProvider } from '../../shared/core/browser-sign-ins'
 import { exploreAddressProblem, type BrowserLoginHelper } from '../../shared/core/plugin-browser-declaration'
@@ -277,6 +278,15 @@ export function startRefusingProxy(): Promise<number> {
       resolve((server.address() as net.AddressInfo).port)
     })
   })
+}
+
+/** Where the window opens, from ACB's window in front (none: the system places it). */
+function placeBesideFront(): Rect | null {
+  const front = BrowserWindow.getFocusedWindow()
+  if (!front) return null
+  const app = front.getBounds()
+  const own = screen.getDisplayMatching(app)
+  return siteWindowPlace(app, [own, ...screen.getAllDisplays().filter(d => d.id !== own.id)].map(d => d.workArea), screen.getCursorScreenPoint())
 }
 
 export function createBrowserWindowShell(options: {
@@ -895,10 +905,11 @@ export function createBrowserWindowShell(options: {
       state.mode = 'human'
       state.aiGateReady = false
       const win = new BrowserWindow({
-        width: 1200,
-        height: 860,
-        minWidth: 480,
-        minHeight: 400,
+        ...SITE_WINDOW_SIZE,
+        minWidth: SITE_WINDOW_MIN.width,
+        minHeight: SITE_WINDOW_MIN.height,
+        // Only as it opens: from then on it is where the member puts it.
+        ...(options.show === false ? {} : placeBesideFront()),
         title: `${BROWSER_WORDS.section} — ${spec.site.host}`,
         show: false,
         // Never the app pages' preferences (they carry the app's preload): nothing of the app here.

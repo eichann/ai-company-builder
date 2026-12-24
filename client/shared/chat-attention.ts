@@ -8,7 +8,7 @@
  *   told again while it keeps wanting the member (leaving it on screen unanswered tells nothing); once it no longer does
  *   (answered, read), the next time it wants the member is new (whatever it waits for
  *   next) until the member has had it on screen.
- * - **Two caps a day per company on this PC**, counted apart (owner decision 2026-12-24): 「あなたの番」
+ * - **Two caps a day per company on this PC**, counted apart (coordinator's choice 2026-12-24, told to the owner): 「あなたの番」
  *   (`CHAT_ATTENTION_WAITS_PER_DAY`, 20: work stands still until the member acts) and finished work
  *   (`CHAT_ATTENTION_DONE_PER_DAY`, 5). Past a cap that kind is not shown, the badge still counts.
  * - **The badge** is the number of consultations waiting now (shown or not).
