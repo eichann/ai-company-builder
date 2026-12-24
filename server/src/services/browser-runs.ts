@@ -94,8 +94,8 @@ export const BROWSER_OPERATOR_RUN_WORDS = {
   elsewhere: 'この作業は、別の PC で始めたものです',
   workTaken: 'この計画の作業は、もう始まっています。もう一度頼んでください',
   notWaiting: 'この作業は、いまログインを待っていません',
-  loginNotice: (site: string) => `ブラウザの仕事が、ログインのところで止まりました（サイト：${site}）。「AIへの相談」を開いてログインすると、続けられます`,
-  loginOutside: (site: string) => `ACB：ブラウザの仕事が、ログインのところで止まりました（サイト：${site}）。\nACB を開いてログインすると、続けられます。`,
+  loginNotice: (site: string) => `ブラウザの仕事が、ログインのところで止まりました（サイト：${site}）。「AIへの相談」を開いてログインすると、続けられます。時間がたっていたら、もう一度頼んでください`,
+  loginOutside: (site: string) => `ACB：ブラウザの仕事が、ログインのところで止まりました（サイト：${site}）。\nACB を開いてログインすると、続けられます。時間がたっていたら、もう一度頼んでください。`,
   tooLate: '時間切れです。計画の残り時間が足りないため、作業を始めませんでした。もう一度頼んでください',
 } as const
 const W = BROWSER_OPERATOR_RUN_WORDS

@@ -235,7 +235,7 @@ describe('a browser run waiting for its member\'s sign-in', () => {
     await allow('u-alice', 'U0TWO')
     const id = stopped()
     for (let i = 0; i < 2; i++) ok(loginWaits.tell(m('u-bob'), id))
-    expect((await dms()).map(d => [d.channel, d.text])).toEqual([['D0ONE', 'ACB：ブラウザの仕事が、ログインのところで止まりました（サイト：shop.example.com）。\nACB を開いてログインすると、続けられます。']])
+    expect((await dms()).map(d => [d.channel, d.text])).toEqual([['D0ONE', 'ACB：ブラウザの仕事が、ログインのところで止まりました（サイト：shop.example.com）。\nACB を開いてログインすると、続けられます。時間がたっていたら、もう一度頼んでください。']])
   })
 
   it('no connection: no DM and no warning; the notice in ACB is there', async () => {

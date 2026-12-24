@@ -67,7 +67,7 @@ describe('telling a member their browser work waits for their sign-in', () => {
     const id = run(1)
     expect(code(waits.tell(alice, id))).toBe('told')
     expect(sent.map(s => [s.companyId, s.rows.map(r => r.userId)])).toEqual([['c1', ['u-alice']]])
-    expect(waits.outsideText('c1', sent[0].rows[0])).toBe(`ACB：ブラウザの仕事が、ログインのところで止まりました（サイト：${HOST}）。\nACB を開いてログインすると、続けられます。`)
+    expect(waits.outsideText('c1', sent[0].rows[0])).toBe(`ACB：ブラウザの仕事が、ログインのところで止まりました（サイト：${HOST}）。\nACB を開いてログインすると、続けられます。時間がたっていたら、もう一度頼んでください。`)
     expect(waits.noticeText(alice, `browser_login_waiting:${id}`)).toContain(HOST)
   })
 
