@@ -34,7 +34,7 @@
  */
 import { unfilledLeftText } from '../../../shared/core/unfilled-marks'
 import { DEFAULT_COMPANY_TIME_ZONE, companyNow, companyTimeMs } from '../../../shared/core/calendar'
-import { CLOCK_ACTOR, MAIL_SENT_ACTOR, PROPOSALS } from '../../../shared/core/core-types'
+import { CLOCK_ACTOR, MAIL_SENT_ACTOR, MINUTES_REVIEW_KIND, PROPOSALS, TASK_KIND_FIELD } from '../../../shared/core/core-types'
 import { CONTENT_HASH_RE } from '../../../shared/core/fixed-content'
 import {
   ATTACHMENT_LIMITS, attachmentListProblems, attachmentRecordOf, carefulOrigin, isAttachmentOrigin, looksLikePdf, sameRecordDocument, sanitizeAttachmentName, SHA256_HEX_RE, type AttachmentRecord, type MailAttachment,
@@ -1204,6 +1204,63 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     } catch (err) { logError('outbound-mail', 'proposals not put away', err, { message: logId(mail.messageId) }) }
   }
 
+  /** The やること states a sent mail may finish (not yet done, not waiting for a check or someone's acceptance). */
+  const FINISHABLE = new Set(['todo', 'in_progress', 'waiting'])
+  /** The mails linked from a record under `name` (ids only). */
+  const mailsOf = (companyId: string, recordId: string) => companyData.forCompany(companyId).records.linksFrom([recordId])
+    .filter(l => l.name === 'prepared' && l.targetId !== null && l.targetId.startsWith('outbound_message-')).map(l => l.targetId as string)
+
+  /**
+   * A mail went out (its send confirmed: the record is `sent`): the work it finished is done, so its person presses nothing
+   * more (owner decisions 2026-12-24, 押しを4回に ⑤). Each is put done by the app (`MAIL_SENT_ACTOR`) and comes back with
+   * 「やり直す」 from the やること's screen. The mail is sent whatever happens here.
+   * - The やること an AI run made for this mail: made by the run, never written by a person since (their own work is theirs
+   *   to finish), the mail's author its assignee, not waiting for a check (「確かめてから」), and every mail it prepared sent.
+   *   A mail of unknown outcome is not sent: the やること stays.
+   * - 「議事録を確認する」 of the mail's meeting (owner decision 2026-12-24, replacing 11/2's 「人が自分で終える」): the author's
+   *   own, once their mail of that meeting is sent and no proposal (案) of the meeting is left to add or put away.
+   */
+  function finishWorkSent(companyId: string, mail: OutboundMailRow): void {
+    try {
+      const handle = companyData.forCompany(companyId)
+      const { records } = handle
+      const stateOf = (id: string) => records.states([id])[0]?.state ?? null
+      const done = (id: string, note: string) => {
+        const now = records.states([id])[0]
+        if (!now) return
+        const r = writer.transition(companyId, { recordId: id, action: 'complete', expectedVersion: now.version, to: 'done', quiet: true, note, actor: MAIL_SENT_ACTOR })
+        if (!r.ok) logError('outbound-mail', 'work not finished', undefined, { message: logId(mail.messageId), reason: logCode(r.reason) })
+      }
+      const open = (id: string) => {
+        const st = records.states([id])[0]
+        const fields = fieldsOf(handle, id).fields
+        return !!st && st.state !== null && FINISHABLE.has(st.state) && fields.assignee === mail.authorId && fields.when_done !== 'check' ? fields : null
+      }
+      const preparers = [...new Set(records.linksTo([mail.messageId]).filter(l => l.name === 'prepared').map(l => l.sourceId))]
+      for (const row of records.byIds(preparers)) {
+        if (row.type !== 'task' || row.removedAt !== null) continue
+        const fields = open(row.id)
+        if (!fields || fields[TASK_KIND_FIELD] !== undefined && fields[TASK_KIND_FIELD] !== null) continue
+        const ledger = records.ledger(row.id)
+        if (!ledger[0]?.runId || ledger[0].actorKind !== 'ai' || ledger.some(e => e.actorKind === 'human')) continue
+        const mails = mailsOf(companyId, row.id)
+        if (mails.length === 0 || !mails.every(id => stateOf(id) === 'sent')) continue
+        done(row.id, '用意していたメールを送ったので、完了にしました')
+      }
+      if (mail.meetingId && interactionOf(companyId, mail.messageId) === null && stateOf(mail.messageId) === 'sent') {
+        const proposal = PROPOSALS.task
+        const fromMeeting = [...new Set(records.linksTo([mail.meetingId]).filter(l => l.name === (proposal?.origin ?? 'meeting')).map(l => l.sourceId))]
+        const rows = records.byIds(fromMeeting).filter(r => r.type === 'task' && r.removedAt === null)
+        // A proposal still there is the person's to add or put away: the review stays.
+        if (proposal && rows.some(r => stateOf(r.id) === proposal.state)) return
+        for (const r of rows) {
+          const fields = open(r.id)
+          if (fields && fields[TASK_KIND_FIELD] === MINUTES_REVIEW_KIND) done(r.id, 'この会議のお礼を送ったので、確認も終わりにしました')
+        }
+      }
+    } catch (err) { logError('outbound-mail', 'work not finished', err, { message: logId(mail.messageId) }) }
+  }
+
   /** The record → sent, the retention clock, and the 「やりとり」 on its まとまり (design §1-6 step 19). */
   function finishSent(
     member: Member, mail: OutboundMailRow, recordVersion: number, at: string, gmailId: string | null, recipients: string[], actor: { id: string; kind: 'human'; source: null }, sendId: string | null,
@@ -1215,7 +1272,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
       fields: { sent_at: at, ...(gmailId ? { provider_message_id: gmailId } : {}), ...(awaiting.waitDay ? { reply_wait_until: awaiting.waitDay } : {}) },
     })
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
-    else putProposalsAway(member.companyId, mail)
+    else {
+      putProposalsAway(member.companyId, mail)
+      finishWorkSent(member.companyId, mail)
+    }
     handle.outbound.setFinished(mail.messageId, at)
     dropUnsentFiles(member.companyId, mail.messageId, at)
     const interactionId = interactionOf(member.companyId, mail.messageId)

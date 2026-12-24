@@ -1608,6 +1608,98 @@ describe('one send per source: what was already sent is shown, a reason lets it 
     expect(stateOf(thanks).state).toBe('proposed')
   })
 
+  it('the やること an automatic run made for its mail is done once every mail it prepared is sent — not one a person wrote on, nor one of unknown outcome; 「やり直す」 brings it back', async () => {
+    const sato = { companyId: CO, userId: 'm-sato', role: 'member' }
+    const m = meeting('提案書を送る商談')
+    /** As a run makes it: the AI's やること with the mails it prepared, its first entry the run's. */
+    const runTask = async (title: string, prepared: string[], fields: Record<string, unknown> = {}) => {
+      const made = await ai(satoToken, 'POST', '/item', { type: 'task', title, folder: '営業部', fields: { assignee: 'm-sato', requested_by: 'm-sato', ...fields }, links: { prepared } })
+      expect(made.status, made.text).toBe(201)
+      const id = made.body.data.record.id as string
+      db.prepare('UPDATE record_ledger SET run_id = ? WHERE company_id = ? AND record_id = ? AND version = 1').run(`run-${id}`, CO, id)
+      return id
+    }
+    const one = (await drafted(satoToken, { meetingId: m })).draft
+    const a = (await drafted(satoToken, { meetingId: m })).draft
+    const b = (await drafted(satoToken, { meetingId: m })).draft
+    const touched = (await drafted(satoToken, { meetingId: m })).draft
+    const checked = (await drafted(satoToken, { meetingId: m })).draft
+    const consult = (await drafted(satoToken, { meetingId: m })).draft
+    const task = await runTask('提案書をお送りする', [one.id])
+    const two = await runTask('お礼とご提案を送る', [a.id, b.id])
+    const written = await runTask('本人が直したやること', [touched.id])
+    expect((await services.recordEngine.act(sato, { kind: 'human' }, written, 'start', { expectedVersion: stateOf(written).version })).ok).toBe(true)
+    const toCheck = await runTask('確かめてから終えるやること', [checked.id], { when_done: 'check' })
+    // Made in a consultation (no run): its person's to finish.
+    const consulted = await ai(satoToken, 'POST', '/item', { type: 'task', title: '相談で作ったやること', folder: '営業部', fields: { assignee: 'm-sato' }, links: { prepared: [consult.id] } })
+    const fromConsultation = consulted.body.data.record.id as string
+    const before = { two: stateOf(two).state, written: stateOf(written).state, toCheck: stateOf(toCheck).state, fromConsultation: stateOf(fromConsultation).state }
+
+    expect((await send('m-sato', one)).body.data?.outcome).toBe('sent')
+    expect(stateOf(task).state).toBe('done')
+    expect(services.recordEngine.history(owner, task).value.entries.at(-1)).toMatchObject({ action: 'complete', actorId: 'acb:mail-sent', note: '用意していたメールを送ったので、完了にしました' })
+    // One of two sent: not yet.
+    expect((await send('m-sato', a, { resendReason: '別の用件のため' })).body.data?.outcome).toBe('sent')
+    expect(stateOf(two).state).toBe(before.two)
+    for (const [d, reason] of [[touched, '本人の分'], [checked, '確かめる分'], [consult, '相談の分']] as const) {
+      expect((await send('m-sato', d, { resendReason: reason })).body.data?.outcome).toBe('sent')
+    }
+    expect([stateOf(written).state, stateOf(toCheck).state, stateOf(fromConsultation).state]).toEqual([before.written, before.toCheck, before.fromConsultation])
+    // The other one too: now it is done.
+    expect((await send('m-sato', b, { resendReason: '提案書の分' })).body.data?.outcome).toBe('sent')
+    expect(stateOf(two).state).toBe('done')
+
+    // Unknown outcome (the provider did not answer): not sent, the やること stays.
+    const unsure = (await drafted(satoToken, { meetingId: m })).draft
+    const waiting = await runTask('届いたか分からないメールのやること', [unsure.id])
+    google.faults.dropAnswerAfterSend(1)
+    expect((await send('m-sato', unsure, { resendReason: '届いたか分からない分' })).body.data?.outcome).toBe('unknown')
+    expect(stateOf(waiting).state).toBe('todo')
+
+    // Done too soon: its person brings it back from the やること, and it stays back.
+    const back = await services.recordEngine.act(sato, { kind: 'human' }, task, 'reopen', { expectedVersion: stateOf(task).version })
+    expect(back.ok, JSON.stringify(back)).toBe(true)
+    expect(stateOf(task).state).toBe('in_progress')
+  })
+
+  it('「議事録を確認する」 is done with the meeting\'s thank-you sent by its person — only when no 案 of the meeting is left; otherwise they finish it', async () => {
+    const sato = { companyId: CO, userId: 'm-sato', role: 'member' }
+    const review = (m: string) => {
+      const made = writer.create(CO, {
+        type: 'task', title: `議事録を確認する：${m}`, folder: '営業部', fields: { assignee: 'm-sato', requested_by: 'm-sato', task_kind: 'minutes_review' },
+        links: { meeting: [m] }, actor: { id: 'acb:minutes', kind: 'external', source: 'ACB の議事録の受付' },
+      })
+      expect(made.ok, JSON.stringify(made)).toBe(true)
+      return made.record.id as string
+    }
+    // A 案 still there: the review stays, for its person to add or put it away.
+    const withProposal = meeting('案が残る会議')
+    const r1 = review(withProposal)
+    const proposal = await ai(satoToken, 'POST', '/item', { type: 'task', title: '資料を送る', folder: '営業部', fields: { assignee: 'm-sato' }, links: { meeting: [withProposal] } })
+    expect(stateOf(proposal.body.data.record.id).state).toBe('proposed')
+    expect((await send('m-sato', (await drafted(satoToken, { meetingId: withProposal })).draft)).body.data?.outcome).toBe('sent')
+    expect(stateOf(r1).state).toBe('todo')
+
+    // A colleague sends it: the review is its own person's.
+    const byColleague = meeting('同僚が送る会議')
+    const r2 = review(byColleague)
+    expect((await send('m-tanaka', (await drafted(tanakaToken, { meetingId: byColleague })).draft)).body.data?.outcome).toBe('sent')
+    expect(stateOf(r2).state).toBe('todo')
+
+    // Nothing left: the thank-you finishes it.
+    const clear = meeting('案の無い会議')
+    const r3 = review(clear)
+    const d = (await drafted(satoToken, { meetingId: clear })).draft
+    expect(stateOf(r3).state).toBe('todo')
+    expect((await send('m-sato', d)).body.data?.outcome).toBe('sent')
+    expect(stateOf(r3).state).toBe('done')
+    expect(services.recordEngine.history(owner, r3).value.entries.at(-1)).toMatchObject({ action: 'complete', actorId: 'acb:mail-sent', note: 'この会議のお礼を送ったので、確認も終わりにしました' })
+    // And the person can still finish it themselves (the path of before), and bring it back.
+    const back = await services.recordEngine.act(sato, { kind: 'human' }, r3, 'reopen', { expectedVersion: stateOf(r3).version })
+    expect(back.ok, JSON.stringify(back)).toBe(true)
+    expect((await services.recordEngine.act(sato, { kind: 'human' }, r3, 'complete', { expectedVersion: stateOf(r3).version })).ok).toBe(true)
+  })
+
   it('an app that knows no 「それでも送る」 sends nothing a second time: it gets the 409 with a sentence asking to update', async () => {
     const m = meeting('古いアプリの商談')
     const first = (await drafted(satoToken, { meetingId: m })).draft
