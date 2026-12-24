@@ -23,6 +23,7 @@ const SET_WORDS = {
   notSent: '送っていません',
   stopped: '送れなかったものがあったので、そこで止めました。下の「AI が用意したもの」のカードで直してから、もう一度押してください。',
   marked: '「要確認」の印が残っています。下の「AI が用意したもの」のメールのカードで書き直してから、［読み直す］を押してください。',
+  chatStart: 'Slack の最初の1通は、下の「AI が用意したもの」のカードで相手を確かめてから送ってください。送ったら［読み直す］を押してください。',
   similar: (kind: string) => `似ている${kind}があります。下の承認のカードで、同じか別かを選んでください。別なら、そこで［別の${kind}として作る］と［承認する］まで押してから、［読み直す］を押してください。`,
   stoppedNoMore: '送れなかったものがあったので、そこで止めました。AI にもう一度準備してもらってください。メールだけなら、下のカードから送れます。',
   awaitReply: (day: string) => `送ったあと、相手の返事を待ちます（来なければ ${day}の朝に知らせます）`,
@@ -131,7 +132,9 @@ export function PreparedSetCard({ companyId, recordId, outbound = preparedSetOut
   // What this card cannot settle itself: said, and pressing waits until it is settled on its own card below.
   const marked = mail ? [...marksLeft(mail.draft.subject), ...marksLeft(mail.draft.body ?? '')].length > 0 : false
   const similar = toGo.map(s => items[s.slot]).find((x): x is Extract<Item, { kind: 'operation' }> => x?.kind === 'operation' && (x.approval.similar?.items.length ?? 0) > 0)
-  const blocked = marked ? SET_WORDS.marked : similar ? SET_WORDS.similar(similar.approval.similar!.typeLabel) : null
+  // A first Slack message names whom it goes to on its own card only (the server refuses it inside a set).
+  const chatStart = mail ? mail.draft.channel === 'slack' && mail.draft.interactionId === null : false
+  const blocked = marked ? SET_WORDS.marked : chatStart ? SET_WORDS.chatStart : similar ? SET_WORDS.similar(similar.approval.similar!.typeLabel) : null
   // 「返事を待つ」 as the mail's own card would first show it (one rule: awaitReplyDefault).
   const offer = mail && mail.draft.channel !== 'slack' ? mail.draft.awaitReply ?? null : null
   const wait = offer ? awaitReplyDefault(offer, localDay()) : null

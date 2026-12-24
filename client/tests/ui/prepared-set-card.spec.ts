@@ -110,6 +110,14 @@ test('a mail still marked 「要確認」: no place to fill it here, the button 
   expectNoPageErrors(state)
 })
 
+test('a first Slack message: the button is off and its own card is named, where whom it goes to is checked', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'chatstart' })
+  const c = card(page)
+  await expect(c.locator('[data-set-blocked]')).toContainText('Slack の最初の1通は、下の「AI が用意したもの」のカードで相手を確かめてから送ってください')
+  await expect(c.getByRole('button', { name: '確かめて送る' })).toBeDisabled()
+  expectNoPageErrors(state)
+})
+
 test('a new record like existing ones: the button is off and the request\'s own card is named for 同じ／別', async ({ page }) => {
   const state = await openPreview(page, 'prepared-set-card', { case: 'similar' })
   const c = card(page)

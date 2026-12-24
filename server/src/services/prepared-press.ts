@@ -85,6 +85,8 @@ const NOT_READY = {
   stopped: { error: '準備が途中で止まりました。止まった理由を見てから、もう一度頼んでください', code: 'PREPARE_STOPPED' },
   incomplete: { error: '準備したものが、この手順で送るものとそろっていません。AI にもう一度準備してもらってください', code: 'PREPARE_INCOMPLETE' },
 } as const
+/** A first Slack message is sent on its own card (whom it goes to is checked there), never inside a set's press. */
+const CHAT_START_ALONE = { error: 'Slack の最初の1通は、下のカードで相手を確かめてから送ってください。何も送っていません', code: 'CHAT_START_ALONE' } as const
 /** How long a press holds its claim: past it, a press left by a crash no longer stops the next one. */
 export const PRESS_LEASE_MS = 10 * 60_000
 
@@ -347,9 +349,12 @@ export function createPreparedPress(deps: PreparedPressDeps) {
       if (first.value.hash !== b.hash || !sameAsSeen(first.value)) return changed(first.value)
       // A mail still marked 「要確認」 would be refused at its own send, maybe after a write went: the whole set is refused
       // before anything starts (the content is the one hashed above, so the marks read here are the ones that would go).
+      // So is a first Slack message to a colleague: its send must name whom it was shown to, which only its own card does.
       for (const f of first.value.filled) {
-        const left = f.draft && readBack(member, f) === null ? unfilledLeftText(f.draft.subject, f.draft.body ?? '') : null
+        if (!f.draft || readBack(member, f) !== null) continue
+        const left = unfilledLeftText(f.draft.subject, f.draft.body ?? '')
         if (left !== null) return refuse('conflict', left, { code: 'UNFILLED_LEFT' })
+        if (f.draft.channel === 'slack' && f.draft.interactionId === null) return refuse('conflict', CHAT_START_ALONE.error, { code: CHAT_START_ALONE.code })
       }
       const r = deps.companyData.forCompany(member.companyId).aiRuns
       const claim = deps.newClaim()

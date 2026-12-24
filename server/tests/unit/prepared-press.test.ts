@@ -418,6 +418,25 @@ describe('a mail still marked 「要確認」 refuses the whole set before anyth
   })
 })
 
+describe('a first Slack message is sent on its own card, never inside the set', () => {
+  it('the whole set is refused before anything starts: its send must name whom it was shown to', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { channel: 'slack', interactionId: null, subject: '', body: '見積もりを送りました' })],
+    })
+    const r = await w.pressNow()
+    expect(!r.ok && r.body.code).toBe('CHAT_START_ALONE')
+    expect(w.calls).toEqual([])
+  })
+
+  it('a Slack reply in a thread still goes with the set', async () => {
+    const w = world({
+      sends: [AMOUNT, MAIL], approvals: [approval('apr-1')], drafts: [draft('mail-1', { channel: 'slack', interactionId: 'int-1', subject: '', body: '承知しました' })],
+    })
+    const r = await w.pressNow()
+    expect(r.ok).toBe(true)
+  })
+})
+
 describe('a slot that did not go says why, in its refusal\'s own words', () => {
   it('a mail refused at its send carries the mail\'s words with not-sent', async () => {
     const w = world({
