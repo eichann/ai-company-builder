@@ -38,7 +38,7 @@ installElectronAPI({
     // `?window=closed`: the recording ended with the site's window (the member closed it).
     if (call.kind === 'get' && view.state === 'recording' && new URLSearchParams(location.search).get('window') === 'closed') view = { state: 'none', message: null, notes: [] }
     report(`${companyId} ${conversationId} ${JSON.stringify(call)}`)
-    if (call.kind === 'start') view = { state: 'recording', host: HOST, lines: 0, notes: [] }
+    if (call.kind === 'start') view = { state: 'recording', host: new URLSearchParams(location.search).get('other') ?? HOST, lines: 0, notes: [] }
     if (call.kind === 'stop') view = review([1, 2])
     if (call.kind === 'edit') view = review([1])
     if (call.kind === 'send') view = { state: 'none', message: null, notes: [] }

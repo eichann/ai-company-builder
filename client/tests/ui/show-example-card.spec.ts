@@ -74,3 +74,11 @@ test('while showing: the site\'s window comes back from the card, the consultati
   await expect(opened).toHaveCount(0)
   await expect(card.getByRole('button', { name: '見せ終わった' })).toHaveCount(0)
 })
+
+test('a recording of another site under way (started in Settings): the button brings up the recorded site\'s window', async ({ page }) => {
+  await openPreview(page, 'show-example-card', { other: 'other.example.test' })
+  const card = page.getByRole('group', { name: 'やって見せてください：shop.example.test' })
+  await card.getByRole('button', { name: '窓を開いて見せる' }).click()
+  await card.getByRole('button', { name: 'サイトの窓を開く' }).click()
+  await expect(page.getByRole('list', { name: '受け取った押し' })).toContainText('窓を開く co-preview other.example.test')
+})

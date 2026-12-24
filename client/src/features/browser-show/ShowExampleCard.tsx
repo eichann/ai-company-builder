@@ -47,12 +47,13 @@ export const ShowExampleCard = memo(function ShowExampleCard({ card, port }: { c
     else setMessage(W.gone)
   }
 
-  // A recording ends with its window: opened again after that it would record nothing, so main is asked first.
+  // A recording ends with its window: opened again after that it would record nothing, so main is asked first
+  // — and the window is the recorded site's (one started in Settings may be of another site).
   const openWindow = async () => {
     const now = await showExample(card.companyId, card.conversationId, { kind: 'get' }, port)
     if (!now.ok) return now
     setView(now.view)
-    if (now.view.state === 'recording') return openBrowserSite(card.companyId, card.host)
+    if (now.view.state === 'recording') return openBrowserSite(card.companyId, now.view.host)
     if (now.view.state === 'none') setMessage(W.gone)
     return { ok: true as const }
   }
