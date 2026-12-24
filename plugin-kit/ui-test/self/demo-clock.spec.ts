@@ -9,12 +9,13 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { SAMPLE_DATA, SAMPLE_DIR } from '../../src/create'
-import { buildDemo, demoHost, demoScriptFor } from '../../src/demo/export'
+import { buildDemo, demoScriptFor } from '../../src/demo/export'
+import { demoPieces } from '../../src/demo/pieces-built'
 
 const roots: string[] = []
 test.afterAll(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
 // The real app's page is built once (then cached); a busy machine takes minutes for it, which is no test's own time.
-test.beforeAll(() => { test.setTimeout(600_000); demoHost() })
+test.beforeAll(() => { test.setTimeout(600_000); demoPieces() })
 
 /** The sample plugin with a step started at 08:00, and its script's 「AI が案を出す」 played as that step's run. */
 function timedSample(): { dir: string; script: string } {

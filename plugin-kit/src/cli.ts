@@ -37,6 +37,8 @@
  *                                                    the demo's script (demo/script.yaml) runs too, when there is one (not with --no-demo)
  *   acb-kit export-demo <version folder> [--data f] [--script f] [--out f] [--words-ok] [--no-play]   (plays the script once in Chromium first)
  *                                                    one HTML file a client opens without ACB (src/demo/export.ts)
+ *   acb-kit pack <new folder>                         check + export-demo as one program that needs neither this repository nor
+ *                                                    a first build (src/packed.ts); its script is not played
  *   acb-kit build-ui <version folder>                  screens written in ui-src/<version folder>/<entry>/page.tsx built into ui/
  *   acb-kit beside <demo.html> <model.html> [--out dir]   two demos pictured step by step side by side (judges nothing)
  *   acb-kit browser replica|try <site folder> [--skill f] [--values f] [--out d] [--words-ok] [--press]
@@ -67,7 +69,7 @@ import { DemoRefused, buildDemo, demoScriptFor } from './demo/export'
 import { demoRunsFor } from './demo/runs-for'
 import { PLUGIN_KINDS, createPlugin, type PluginKind } from './create'
 import { partNames, syncParts } from './parts'
-import { loadPlugin } from './load'
+import { loadPlugin, sampleBeside } from './load'
 import { PARTS, renderReference, type Part } from './reference'
 import { renderPreview } from './preview'
 import { startPreviewServer } from './preview-server'
@@ -102,20 +104,8 @@ function parseArgs(argv: string[]): { pos: string[]; flags: Record<string, strin
   return { pos, flags }
 }
 
-/**
- * The sample beside the folder when `--data` is not given: the version's own (`<id>@<version>.sample.json`, kept with
- * a released version so it keeps passing after the current sample moves on), else the current one (`<id>.sample.json`).
- */
-function dataFor(dir: string, given: string | true | undefined): string | null {
-  if (typeof given === 'string') return given
-  const folder = dir.replace(/\/+$/, '').split('/').pop() ?? ''
-  const id = folder.split('@')[0]
-  for (const name of [`${folder}.sample.json`, `${id}.sample.json`]) {
-    const beside = join(dirname(resolve(dir)), name)
-    if (existsSync(beside)) return beside
-  }
-  return null
-}
+/** The sample a command works on: the one given, else the one beside the folder (load.ts). */
+const dataFor = (dir: string, given: string | true | undefined): string | null => (typeof given === 'string' ? given : sampleBeside(dir))
 
 const MARK: Record<Finding['severity'], string> = { error: '✗ 直す', warning: '! 確かめる', info: '・ 参考' }
 
@@ -337,6 +327,11 @@ async function main(): Promise<number> {
         console.log(`手順ごとに並べた写真を ${r.rows.length} 段残しました: ${r.index}\n良し悪しは判定していません。見劣りする所を目で挙げて、直してから人に見せてください`)
         if (r.problems.length) { console.error(r.problems.join('\n')); return 1 }
       } catch (err) { console.error((err as Error).message); return 1 }
+      return 0
+    }
+    case 'pack': {
+      if (!pos[0]) { console.error('使い方: acb-kit pack <新しいフォルダ>'); return 2 }
+      console.log(`固めました: ${await (await import('./pack')).pack(pos[0])}`)
       return 0
     }
     case 'build-ui': {

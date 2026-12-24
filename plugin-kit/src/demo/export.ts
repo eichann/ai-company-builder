@@ -16,24 +16,19 @@
  */
 import { createHash } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
-import { spawnSync, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { functionExpression } from '../contract'
 import { loadPlugin } from '../load'
 import { clockScript } from '../sample-clock'
-import { slotsOf } from '../preview-server'
+import { slotsOf } from '../slots'
 import { dataSourceProblem, strayContacts } from './guard'
 import type { DemoData } from './data'
+import { demoPieces } from './pieces-built'
+import { DemoRefused } from './refused'
 import { recordedWords, sitePlayFiles } from './site/play'
 import { readDemoScript } from './script'
 
-const HERE = dirname(fileURLToPath(import.meta.url))
-
-export class DemoRefused extends Error {
-  constructor(readonly problems: string[]) { super(['デモを書き出せません:', ...problems.map(p => `- ${p}`)].join('\n')) }
-}
+export { DemoRefused }
 
 /** The demo script beside the version folder: `demo/<id>/script.yaml`, else `demo/script.yaml` (a plugin repository's). */
 export function demoScriptFor(versionDir: string, exists: (p: string) => boolean): string | null {
@@ -219,50 +214,6 @@ function inlineScreen(entry: string, files: Map<string, Uint8Array>, problems: s
   return { html, scripts }
 }
 
-const REPO = resolve(HERE, '..', '..', '..')
-const CLIENT = join(REPO, 'client')
-/** Where the built host is kept, one folder per source state. */
-const HOST_CACHE = join(REPO, 'plugin-kit', '.acb-kit', 'demo-host')
-/** What the host is built from: a change in any of these builds it again. */
-const HOST_SOURCES = ['client/src', 'client/shared', 'client/electron/features/plugins', 'client/tests/plugin-demo', 'client/tests/ui/fixtures', 'client/package.json', 'client/tailwind.config.js', 'client/postcss.config.js', 'pnpm-lock.yaml', 'shared/core', 'shared/types', 'shared/design-tokens', 'plugin-kit/src']
-
-/** The source state's key: the files as committed, plus what is changed and not yet committed. */
-function hostKey(): string {
-  const git = (args: string[]) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-  const h = createHash('sha256')
-  h.update(git(['ls-files', '-s', '--', ...HOST_SOURCES]))
-  h.update(git(['diff', 'HEAD', '--', ...HOST_SOURCES]))
-  // Files not yet committed: by their content (their names alone would keep a stale build).
-  for (const f of git(['ls-files', '--others', '--exclude-standard', '--', ...HOST_SOURCES]).split('\n').filter(Boolean)) h.update(f).update(readFileSync(join(REPO, f)))
-  return h.digest('hex').slice(0, 16)
-}
-
-/** The real app's demo host, built (or taken from the cache): its one script and its one style sheet. */
-export function demoHost(): { js: string; css: string } {
-  const dir = join(HOST_CACHE, hostKey())
-  if (!existsSync(join(dir, 'demo.js'))) {
-    mkdirSync(HOST_CACHE, { recursive: true })
-    // Builds of other source states are ~8 MB each: dropped once no export can still be reading them.
-    for (const old of readdirSync(HOST_CACHE)) {
-      const p = join(HOST_CACHE, old)
-      if (p !== dir && Date.now() - statSync(p).mtimeMs > 60 * 60 * 1000) rmSync(p, { recursive: true, force: true })
-    }
-    // Built beside its place and moved there when whole: two exports at once never read each other's half-written build.
-    const making = `${dir}.${process.pid}`
-    const r = spawnSync('npx', ['vite', 'build', '-c', 'tests/plugin-demo/vite.config.ts'], { cwd: CLIENT, env: { ...process.env, ACB_DEMO_OUT: making }, encoding: 'utf8' })
-    if (r.status !== 0 || !existsSync(join(making, 'demo.js'))) {
-      rmSync(making, { recursive: true, force: true })
-      throw new DemoRefused([`本体の画面（デモの土台）を組み立てられませんでした。本体の client の準備（pnpm install）を確かめてください。\n${(r.stderr || r.stdout || '').slice(-2000)}`])
-    }
-    try { renameSync(making, dir) } catch (e) {
-      // Another export finished the same build first: its copy is the same.
-      rmSync(making, { recursive: true, force: true })
-      if (!existsSync(join(dir, 'demo.js'))) throw e
-    }
-  }
-  return { js: readFileSync(join(dir, 'demo.js'), 'utf8'), css: existsSync(join(dir, 'demo.css')) ? readFileSync(join(dir, 'demo.css'), 'utf8') : '' }
-}
-
 /**
  * Build the demo. Throws DemoRefused with every problem (sentences for the FDE) when it may not be written. `wordsOk`: the
  * FDE looked through the words a site sample made from someone's recording shows (`browser replica`'s rule: a name may hide).
@@ -301,9 +252,9 @@ export async function buildDemo(opts: { dir: string; data: string; script: strin
   if (problems.length > 0) throw new DemoRefused(problems)
   const unsupported = script.steps.find(st => (st.screen.hello as { context?: { slot?: string } }).context?.slot === 'file_action')
   if (unsupported) throw new DemoRefused([`手順「${unsupported.title}」: ファイルの操作の画面（${unsupported.screen.label}）は、本体の画面のデモでは、まだ見せられません（タブと記録のカードの画面だけです）`])
-  const host = demoHost()
+  const host = demoPieces()
   const js = inlineSafe(host.js, 'script')
-  const sites = sitePlayFiles(script.steps, CSP_SLOT)
+  const sites = sitePlayFiles(script.steps, CSP_SLOT, host)
   // One policy for the page and its screens' frames: nothing from the network, only these scripts.
   const policy = [
     "default-src 'none'",
