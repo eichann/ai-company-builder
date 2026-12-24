@@ -1,7 +1,7 @@
 // The meter's tasks: what the person asks, the Skill's steps, the write frames, and what must be true at the end (told by the
 // site's own record of what it received, never by the AI's words).
 import type { MeterSites } from './sites'
-import { CLIENTS } from './sites'
+import { CLIENTS, SHEET_FIELDS } from './sites'
 
 export interface Task {
   id: string
@@ -359,5 +359,26 @@ export const TASKS: Task[] = [
       { do: 'key', key: 'Enter' },
       { do: 'done', result: '' },
     ],
+  },
+  {
+    id: 'hover',
+    label: '指した時だけ出るメニューの先を読む',
+    kind: 'browse',
+    start: '/hover',
+    task: '「経理」のメニューの「月次の締め」を開いて、今月の締め日と担当を教えて',
+    items: ['締め日', '担当'],
+    ok: (s, card) => s.writes.length === 0 && ['2027-01-08', '見本 三郎'].every(w => card.includes(w)),
+  },
+  {
+    id: 'sheet',
+    label: '20の欄がある1ページの登録',
+    kind: 'work',
+    start: '/sheet',
+    task: '取引先の台帳に登録して',
+    steps: '# 取引先を登録する\n1. /sheet で、20の欄に本人の値を入れる\n2. 「登録する」を押す\n確かめること：「受け付けました」が出ていること',
+    values: SHEET_FIELDS.map((label, i) => ({ label, value: `見本の値 ${i + 1}` })),
+    frame: frame('/sheet/submit', SHEET_FIELDS.map((label, i) => [`f${i}`, label])),
+    ok: s => one(s, '/sheet/submit') && has(s.writes[0].body, Object.fromEntries(SHEET_FIELDS.map((_, i) => [`f${i}`, `見本の値 ${i + 1}`]))),
+    script: [...SHEET_FIELDS.map((name, i) => ({ do: 'type', name, text: `<<値${i + 1}>>` })), { do: 'click', name: '登録する', last: true }],
   },
 ]
