@@ -154,7 +154,7 @@ ${domains.length > 0 ? domains.map(d => `- ${d}`).join('\n') : BROWSER_CATALOG_N
 export function createBrowserWorkTool(
   run: (input: { site: string; task: string; skill: string | null; draft: { id: string; version: string } | null; said: string[]; values: Array<{ label: string; value: string }>; items: string[]; files: string[]; picked: string[]; decision: string | null; trial: boolean }) => Promise<{ words: string }>,
   domains: readonly string[] = [],
-  list?: (input: { site: string; task: string; skill: string; said: string[] } & BrowserWorkList) => Promise<{ words: string; started?: true }>,
+  list?: (input: { site: string; task: string; skill: string; said: string[] } & BrowserWorkList) => Promise<{ words: string; notStarted?: true }>,
 ): { description: string; execute(args: unknown): Promise<string> } {
   let calls = 0
   return {
@@ -201,7 +201,7 @@ export function createBrowserWorkTool(
         if (rows && list) {
           const got = await list({ site: a.site, task: a.task, skill: skill as string, said: person.said, ...rows })
           // Nothing began (a heading misspelt, say): it may ask again, or for one row.
-          if (!got.started) calls--
+          if (got.notStarted) calls--
           return got.words
         }
         return (await run({ site: a.site, task: a.task, skill, draft, said: person.said, values: person.values, items, files: files as string[], picked: picked as string[], decision: (a.decision as string | undefined) ?? null, trial })).words
@@ -245,7 +245,7 @@ export interface BrowserWorkList { file: string; columns: Array<{ column: string
 export interface BrowserWorkPlans {
   available(): boolean
   /** The same input for every row of a table (features/browser/list-work.ts); it answers once its card is up. */
-  list(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string; said: readonly string[]; onCard(cardId: string): void } & BrowserWorkList): Promise<{ words: string; started?: true }>
+  list(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string; said: readonly string[]; onCard(cardId: string): void } & BrowserWorkList): Promise<{ words: string; notStarted?: true }>
   work(input: { companyId: string; conversationId: string | null; companyRoot: string | null; site: string; task: string; skill: string | null; draft?: { id: string; version: string } | null; said: readonly string[]; values: ReadonlyArray<{ label: string; value: string }>; items: readonly string[]; files?: readonly string[]; picked?: readonly string[]; decision?: string | null; trial?: boolean; signal: AbortSignal; onCard(runId: string): void; ownWords?: OwnWords | null; askPerson?: (questions: ChoiceQuestion[], signal: AbortSignal) => Promise<ChoiceResult> }): Promise<{ words: string }>
 }
 

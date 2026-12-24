@@ -159,7 +159,8 @@ const states = (v: BrowserListView) => v.table.rows.map((_, i) => v.states[i]?.s
 for (const [name, subject] of [['a register of furniture', FURNITURE], ['bookings of a room', LECTURES]] as const) {
   it(`${name}: two rows each on their own card, one press for the rest, each row in once with its own values`, async () => {
     const w = world(subject)
-    assert.equal(w.start().words, T.started(subject.table.rows.length))
+    // Begun, and nobody can say yet that it surely finished: no mark for the turn to go by.
+    assert.deepEqual(w.start(), { words: T.started(subject.table.rows.length) })
     const one = await w.first()
     // The card says, for every place of the write, which column it came from.
     for (const c of subject.columns) assert.ok(one.places!.some(p => p.column === c.column && p.name === c.label && p.value === subject.table.rows[one.row][subject.table.columns.indexOf(c.column)]), c.column)

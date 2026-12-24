@@ -44,7 +44,7 @@ it('the AI names a CSV and headings, with nothing beside them; the table goes fr
   let disposed = 0
   let why: 'letters' | null = null
   const list = startListFromFile({
-    lists: { start: (i) => { started.push(i); return { words: T.started(i.table.rows.length), started: true } } },
+    lists: { start: (i) => { started.push(i); return { words: T.started(i.table.rows.length) } } },
     files: () => ({ prepare: async (p) => (p === '表/机.csv' ? { ok: true, prepared: { file: { bytes: new TextEncoder().encode('品名\n窓の机') } } as never } : { ok: false, why: 'place' }), dispose: async () => { disposed++ } }),
     readTable: (b) => { const [h, ...r] = new TextDecoder().decode(b).split('\n'); return why ? { ok: false, why } : { ok: true, table: { columns: [h], rows: r.map(x => [x]) } } },
   })
@@ -54,7 +54,7 @@ it('the AI names a CSV and headings, with nothing beside them; the table goes fr
   assert.equal(words, T.started(1))
   assert.ok(!words.includes('窓の机'))
   assert.deepEqual([started[0].table, started[0].columns, disposed], [{ columns: ['品名'], rows: [['窓の机']] }, ask.list.columns, 1])
-  const other = createBrowserWorkTool(async () => ({ words: 'one' }), [], async () => ({ words: 'list', started: true as const }))
+  const other = createBrowserWorkTool(async () => ({ words: 'one' }), [], async () => ({ words: 'list' }))
   assert.equal(await other.execute({ ...ask, skill: undefined }), T.noSkill)
   for (const more of [{ values: [{ label: 'a', value: 'b' }] }, { trial: true }, { items: ['x'] }, { files: ['a.pdf'] }]) assert.equal(await other.execute({ ...ask, ...more }), T.alone, JSON.stringify(more))
   assert.equal(await createBrowserWorkTool(async () => ({ words: 'one' })).execute(ask), W.badInput)

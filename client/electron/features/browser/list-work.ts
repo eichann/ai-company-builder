@@ -496,20 +496,21 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
 
   return {
     /** The AI's request: the card goes up and the first row starts. Its words never hold a value. */
-    start(input: BrowserListStart): { words: string; started?: true } {
+    start(input: BrowserListStart): { words: string; notStarted?: true } {
+      const no = (words: string) => ({ words, notStarted: true as const })
       const userId = deps.userId()
-      if (!userId) return { words: BROWSER_WORK_WORDS.failed }
+      if (!userId) return no(BROWSER_WORK_WORDS.failed)
       const problem = listTableProblem(input.table)
-      if (problem) return { words: T.badTable(problem) }
-      if (input.table.rows.length > LIST_ROWS_MAX) return { words: T.tooManyRows(input.table.rows.length, LIST_ROWS_MAX) }
+      if (problem) return no(T.badTable(problem))
+      if (input.table.rows.length > LIST_ROWS_MAX) return no(T.tooManyRows(input.table.rows.length, LIST_ROWS_MAX))
       const headings = input.table.columns.map(flat)
       const lost = input.columns.find(c => !headings.includes(flat(c.column)))
-      if (lost) return { words: T.noColumn(lost.column) }
+      if (lost) return no(T.noColumn(lost.column))
       // In the file's order; only the columns that go somewhere, so that the table shows what is entered.
       const columns = input.columns.map(c => ({ at: headings.indexOf(flat(c.column)), label: c.label.trim() })).sort((a, b) => a.at - b.at)
       if (columns.length === 0 || columns.length > L.personValues || new Set(columns.map(c => c.label)).size !== columns.length || new Set(columns.map(c => c.at)).size !== columns.length
-        || columns.some(c => c.label === '' || c.label.length > L.personLabel || !valueOk(c.label))) return { words: T.badColumns }
-      if (mine(input.companyId).some(l => l.driving && l.kept.task.site === input.site)) return { words: T.otherList }
+        || columns.some(c => c.label === '' || c.label.length > L.personLabel || !valueOk(c.label))) return no(T.badColumns)
+      if (mine(input.companyId).some(l => l.driving && l.kept.task.site === input.site)) return no(T.otherList)
       const table: ListTable = { columns: columns.map(c => input.table.columns[c.at]), rows: input.table.rows.map(r => columns.map(c => r[c.at])) }
       const owner = { server: deps.server(), userId, companyId: input.companyId, cardId: `bq_${crypto.randomBytes(16).toString('hex')}` }
       const kept: KeptList = {
@@ -520,11 +521,11 @@ export function wireBrowserLists(deps: BrowserListsDeps) {
         run: startList(table, () => crypto.randomUUID()), seen: {}, doubt: null, since: new Date(now()).toISOString(),
       }
       // What cannot be kept (no OS keychain) is not begun: one by one, the member presses for each and nothing is to be remembered.
-      if (!deps.store.save(owner, kept)) return { words: T.oneByOne }
+      if (!deps.store.save(owner, kept)) return no(T.oneByOne)
       const l = live(owner, kept, false)
       input.onCard(owner.cardId)
       drive(l)
-      return { words: T.started(table.rows.length), started: true }
+      return { words: T.started(table.rows.length) }
     },
 
     view(companyId: string, cardId: string): BrowserListResult {

@@ -49,13 +49,13 @@ export function startListFromFile(deps: {
   files: (companyId: string, companyRoot: string | null) => Pick<RunAttachments, 'prepare' | 'dispose'>
   readTable: ReadTable
 }) {
-  return async ({ file, ...input }: Omit<BrowserListStart, 'table'> & { file: string }): Promise<{ words: string; started?: true }> => {
+  return async ({ file, ...input }: Omit<BrowserListStart, 'table'> & { file: string }): Promise<{ words: string; notStarted?: true }> => {
     const files = deps.files(input.companyId, input.companyRoot)
     try {
       const got = await files.prepare(file)
-      if (!got.ok) return { words: got.why === 'too-large' ? T.fileTooLarge : T.badFile }
+      if (!got.ok) return { words: got.why === 'too-large' ? T.fileTooLarge : T.badFile, notStarted: true }
       const read = deps.readTable(got.prepared.file.bytes)
-      if (!read.ok) return { words: WHY[read.why] }
+      if (!read.ok) return { words: WHY[read.why], notStarted: true }
       return deps.lists.start({ ...input, table: read.table })
     } finally {
       await files.dispose()
