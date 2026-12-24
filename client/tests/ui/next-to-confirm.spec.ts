@@ -304,7 +304,8 @@ test('rewritten meanwhile: the new text is shown before any press; one pressed u
 })
 
 test('another 案件 near too, a place still to fill, or nothing prepared: today\'s question, no press for both', async ({ page }) => {
-  for (const params of [{ others: '1' }, { marks: '1' }, { prepared: 'no' }, { prepared: 'sent' }, { prepared: 'unknown' }]) {
+  const asked: Array<Record<string, string>> = [{ others: '1' }, { marks: '1' }, { prepared: 'no' }, { prepared: 'sent' }, { prepared: 'unknown' }]
+  for (const params of asked) {
     await openPreview(page, 'next-to-confirm', { open: '1', ...params })
     await expect(middle(page).getByRole('button', { name: 'はい', exact: true })).toBeVisible()
     await settle(page)

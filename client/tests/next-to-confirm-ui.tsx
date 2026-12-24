@@ -136,7 +136,7 @@ function Preview() {
   const [answered, setAnswered] = useState(false)
   const next = usePreparedNext({ companyId: CO, notices: state, middle, openRecord: setMiddle })
   const items = answered ? NO_ITEMS : ITEMS
-  const reload = () => setAnswered(linked)
+  const reload = () => setAnswered(linked !== null)
   const slots = useMinutesSlots({ companyId: CO, features: DEFAULT_FEATURES, taskItems: items, reloadTasks: reload, aiTurnItems: null, tasksShown: !INBOX, bundleWord: '案件',
     openRecord: setMiddle, recordsOn: true, showMeetingTable: () => {} })
   const rowQuestion = (id: string) => <MeetingQuestion key={id} companyId={CO} meetingId={id} word="案件" onAnswered={title => { slots.questionAnswered(id, title); if (title !== null) next.show(id) }} />
