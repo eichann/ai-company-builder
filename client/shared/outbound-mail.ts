@@ -120,6 +120,7 @@ export const MAIL_WORDS = {
   unconfirmed: '確かめられなかったこと',
   consent: 'メールを送る許可',
   consentNote: 'メールを送るには、Google で「メールを送る許可」が要ります。',
+  openSlackSettings: 'Slack の設定を開く',
   byAi: 'AI が下書き',
   awaitReply: (day: string) => `返事を待つ（来なければ ${day}の朝に知らせる）`,
   awaitReplyDay: '知らせる日',
@@ -373,7 +374,7 @@ export type MailAttachmentOpenResult = { success: true } | { success: false; off
 /** The answer of the card's own actions (IPC `outboundMail:*`), sent with the person's session. */
 export type OutboundMailResult =
   | { success: true; draft: OutboundMailView; outcome?: 'sent' | 'unknown'; message?: string; recipients?: MailRecipientsView; recipient?: MailRecipientView }
-  | { success: false; offline: boolean; code: string | null; error: string; needsGoogleConsent?: 'mail'; draft?: OutboundMailView; alreadySent?: MailAlreadySent }
+  | { success: false; offline: boolean; code: string | null; error: string; needsGoogleConsent?: 'mail'; needsSlackConsent?: 'reply'; draft?: OutboundMailView; alreadySent?: MailAlreadySent }
 
 /** A version change the card makes (the person's own edit). */
 export interface MailDraftEdit {

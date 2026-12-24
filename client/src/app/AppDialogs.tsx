@@ -59,7 +59,7 @@ interface Props {
   onOpenConsultation: (sessionId: string) => void
   showSettings: boolean
   /** Open settings on 「自分の鍵」 for this service (a new request remounts the panel). */
-  settingsFocus: { service?: string; tab?: 'ownkeys' | 'jobs' | 'google'; at: number } | null
+  settingsFocus: { service?: string; tab?: 'ownkeys' | 'jobs' | 'google' | 'slack'; at: number } | null
   onCloseSettings: () => void
   /** AI に任せること's 「今日のフォルダ」 row. */
   todayFolderSetting?: ReactNode

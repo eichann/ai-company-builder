@@ -301,3 +301,10 @@ test('「開いて確かめる」: the bytes asked for, fetched with the session
     fs.rmSync(filesDir, { recursive: true, force: true })
   }
 })
+
+test('a send refused for a missing Slack permission keeps what is missing for the card', async () => {
+  const fetch = (async () => new Response(JSON.stringify({ error: '許可が要ります。', code: 'SLACK_CONSENT_NEEDED', needsSlackConsent: 'reply' }), { status: 409 })) as unknown as typeof globalThis.fetch
+  const api = createOutboundMailApi({ baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch, log: { warn: () => {} } })
+  const r = await api.send('co', MAIL, HASH)
+  assert.equal(!r.success && r.needsSlackConsent, 'reply')
+})

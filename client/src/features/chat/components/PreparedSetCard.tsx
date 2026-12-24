@@ -12,7 +12,7 @@ import { preparedSetOutbound, type PreparedSetOutbound } from '../api'
 import { useOnOpen } from '../hooks/useOutboundMail'
 import { runCommand } from '../../../shared/commands/commands'
 import { ChangeSection } from './ApprovalCardParts'
-import { MailDraftCard } from './MailDraftCard'
+import { MailDraftCard, OpenSlackSettings } from './MailDraftCard'
 import { MailSendButton } from './MailSendButton'
 
 /** What a slot says once the server has said it (never before). */
@@ -276,7 +276,7 @@ function SlotLine({ slot, last, item }: { slot: PreparedSlotView; last: PressSlo
     {why ? `${text}：${why}` : text}
   </p>
   // What did not go is settled on its own card: the way there is beside what it says.
-  return s === 'not-sent' && item ? <div className="flex flex-wrap items-center gap-2">{line}<OpenCardButton item={item} /></div> : line
+  return s === 'not-sent' && item ? <div className="flex flex-wrap items-center gap-2">{line}{last?.code === 'SLACK_CONSENT_NEEDED' && <OpenSlackSettings />}<OpenCardButton item={item} /></div> : line
 }
 
 /** Opens the item's own card (`card.open`): every press there is that card's own (fill, send, 同じ／別, approve). */

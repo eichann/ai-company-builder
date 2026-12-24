@@ -11,6 +11,7 @@
 //   many       the change has many fields: all of them shown, none folded
 //   refused    the mail is refused at its send (its document changed): the press stops; read back, the mail is ready again
 //              and still says why it did not go
+//   consent    the mail is a Slack reply whose permission is missing
 //   marked     the mail still holds 「（要確認：日程）」: not pressable here, sent to the mail's own card
 //   similar    the change would make a new record like existing ones: not pressable here, sent to the request's own card
 //   allwait    both slots wait for someone else's OK: no button that would do nothing
@@ -84,6 +85,7 @@ const log = (input: PreparedPressInput) => {
   el.textContent = `${el.textContent ?? ''}${JSON.stringify(input)}\n`
 }
 
+commands.register('settings.openSlack', () => { document.getElementById('opened')!.textContent += 'slack-settings' })
 commands.register('card.open', args => { const el = document.getElementById('opened')!; el.textContent = `${el.textContent ?? ''}${args.kind}:${args.id}\n` })
 
 let recordsListener: ((c: { companyId: string }) => void) | null = null
@@ -107,6 +109,13 @@ installElectronAPI({
     log(input)
     presses++
     if (CASE === 'changed' && presses === 1) return { success: true, press: { outcome: 'changed', slots: [] } }
+    if (CASE === 'consent') {
+      states = { amount: 'sent', thanks: 'ready' }
+      return { success: true, press: { outcome: 'stopped', slots: [
+        { slot: 'amount', kind: 'operation', id: approval.id, state: 'sent', code: null },
+        { slot: 'thanks', kind: 'mail', id: draft.id, state: 'not-sent', code: 'SLACK_CONSENT_NEEDED', error: 'Slack で「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。' },
+      ] } }
+    }
     if (CASE === 'refused') {
       states = { amount: 'sent', thanks: 'ready' }
       return { success: true, press: { outcome: 'stopped', slots: [

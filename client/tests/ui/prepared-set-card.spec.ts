@@ -210,3 +210,12 @@ test('a set that is over, or broken by a request taken back and a mail sent by h
     expectNoPageErrors(state)
   }
 })
+
+test('a Slack message of the set without the permission: the way to Slack\'s settings is beside why it did not go', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'consent' })
+  const c = card(page)
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  await c.locator('[data-slot="thanks"]').getByRole('button', { name: 'Slack の設定を開く' }).click()
+  await expect(page.locator('#opened')).toHaveText('slack-settings')
+  expectNoPageErrors(state)
+})

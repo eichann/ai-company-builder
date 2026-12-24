@@ -154,7 +154,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       log.warn('[outbound-mail] the server could not be reached', { method: logCode(method), op: logCode(label.replace(/^\//, '').replace(/\s+/g, '_')) })
       return { success: false, offline: true, code: null, error: OUTBOUND_MAIL_OFFLINE_TEXT }
     }
-    const json = (await res.json().catch(() => null)) as { data?: Data; error?: unknown; code?: unknown; needsGoogleConsent?: unknown; draft?: OutboundMailView; alreadySent?: unknown } | null
+    const json = (await res.json().catch(() => null)) as { data?: Data; error?: unknown; code?: unknown; needsGoogleConsent?: unknown; needsSlackConsent?: unknown; draft?: OutboundMailView; alreadySent?: unknown } | null
     const data = json?.data
     if (res.ok && data && (data.draft || !needsDraft)) {
       take?.(data)
@@ -171,6 +171,7 @@ export function createOutboundMailApi(deps: OutboundMailDeps) {
       success: false, offline: res.status >= 500 && !SAID_BY_SERVER.has(code ?? ''), code,
       error: typeof json?.error === 'string' && (res.status < 500 || SAID_BY_SERVER.has(code ?? '')) ? json.error : `サーバーでエラーが起きました（HTTP ${res.status}）。`,
       ...(json?.needsGoogleConsent === 'mail' ? { needsGoogleConsent: 'mail' as const } : {}),
+      ...(json?.needsSlackConsent === 'reply' ? { needsSlackConsent: 'reply' as const } : {}),
       ...(json?.draft ? { draft: marked(companyId, json.draft) } : {}),
       ...(code === 'ALREADY_SENT_FOR_SOURCE' ? { alreadySent: readAlreadySent(json?.alreadySent) ?? undefined } : {}),
     }

@@ -18,6 +18,7 @@ import { useAppStore } from '../src/stores/appStore'
 import { MAIL_DRAFT_PART_TYPE, type MailDraftCard } from '../shared/outbound-mail'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import { installElectronAPI } from './ui/fixtures/electron-api'
+import { commands } from '../src/shared/commands/commands'
 
 useAppStore.setState({ currentCompany: { id: 'co-preview', name: 'プレビュー株式会社', rootPath: '/preview', departments: [], createdAt: new Date() } })
 
@@ -183,7 +184,22 @@ if (new URLSearchParams(location.search).get('long') === '1') Object.assign(draf
 
 let report: (hash: string, awaitReply: string, shown?: string, reason?: string) => void = () => {}
 let opened: (sha256: string) => void = () => {}
-if (FOLLOW) installElectronAPI({
+// `?slack=consent`: a reply in a Slack thread whose permission is missing; the settings opened from the card are counted.
+const SLACK = new URLSearchParams(location.search).get('slack')
+const slackDraft: OutboundMailView = {
+  ...draft, id: 'outbound_message-51ac51ac51ac51ac', channel: 'slack', subject: '', to: [], cc: [], linkCount: 0, meetingId: null, awaitReply: undefined, basis: undefined,
+  interactionId: 'interaction-51ac51ac51ac51ac', body: '承知しました。明日までにお送りします。',
+}
+if (SLACK) commands.register('settings.openSlack', () => { document.body.dataset.slackSettings = 'opened' })
+if (SLACK) installElectronAPI({
+  getOutboundMail: async () => ({ success: true, draft: slackDraft }),
+  sendOutboundMail: async (_companyId, _messageId, hash) => {
+    report(hash, 'null')
+    if (SLACK === 'consent') return { success: false, offline: false, code: 'SLACK_CONSENT_NEEDED', needsSlackConsent: 'reply', error: '返事を Slack に送るには、Slack で「返事を送る許可」が要ります（設定 → Slack）。何も送っていません。' }
+    return { success: true, outcome: 'sent', draft: { ...slackDraft, state: 'sent', sentAt: '2026-11-05T06:52:00Z', providerMessageId: '1.2' } }
+  },
+})
+else if (FOLLOW) installElectronAPI({
   onRecordsChanged: callback => { heard.add(callback); return () => { heard.delete(callback) } },
   getOutboundMail: async () => { followReads++; const read = followed; if (held) await held; return { success: true, draft: read } },
   getOutboundMailRecipients: async () => ({ success: true, draft: followed, recipients: { recipients: followed.to, unreadable: [] } }),
@@ -276,7 +292,7 @@ const storedUnknownCard: MailDraftCard = { ...card, id: 'card-stored-unknown', d
 
 const message: UIMessage = {
   id: 'm', role: 'assistant',
-  parts: UNFILLED ? [{ type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-u', data: { ...card, id: 'card-u', draft: unfilled } }] as UIMessage['parts'] : [
+  parts: SLACK ? [{ type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-sl', data: { ...card, id: 'card-sl', draft: slackDraft } }] as UIMessage['parts'] : UNFILLED ? [{ type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-u', data: { ...card, id: 'card-u', draft: unfilled } }] as UIMessage['parts'] : [
     { type: 'text', text: 'お礼メールの下書きを作りました。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-1', data: card },
     { type: 'text', text: 'お見積りのメールも用意しました。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-2', data: askingCard },
     { type: 'text', text: '提案書を付けたメールです。' }, { type: MAIL_DRAFT_PART_TYPE, id: 'mail-draft-card-3', data: filesCard },

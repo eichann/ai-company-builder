@@ -46,6 +46,12 @@ function RecipientList({ label, list }: { label: string; list: MailRecipientView
   )
 }
 
+/** Beside 「…許可が要ります（設定 → Slack）」: the way there, where this window has it (a set's line of a Slack send too). */
+export function OpenSlackSettings() {
+  return useCommandAvailable('settings.openSlack')
+    ? <button type="button" className={PRIMARY} onClick={() => void runCommand('settings.openSlack', {})}>{MAIL_WORDS.openSlackSettings}</button> : null
+}
+
 /** Does a document attached here still show a place marked 「要確認」 (as far as this computer made its PDF)? */
 const showsUnfilled = (draft: OutboundMailView) => draft.attachments?.some(f => !!f.made?.unfilled) === true
 
@@ -219,6 +225,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
   // The draft as it is now, changed under what the member is writing: said, and shown when they ask for it.
   const [newer, setNewer] = useState<OutboundMailView | null>(null)
   const [needsConsent, setNeedsConsent] = useState(false)
+  const [needsSlack, setNeedsSlack] = useState(false)
   // Edit step.
   const [subject, setSubject] = useState(draft.subject)
   const [body, setBody] = useState(draft.body ?? '')
@@ -266,6 +273,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
       if (kept) { setNotice({ tone: 'warn', text: `${toMoved ? MAIL_WORDS.recipientsChanged : ''}${MAIL_WORDS.replyBoxChangedKept}` }); return }
     }
     if (r.needsGoogleConsent === 'mail') setNeedsConsent(true)
+    setNeedsSlack(r.needsSlackConsent === 'reply')
     // ATTACHMENT_GONE: back to the draft, whose list (read again) says which file to attach again.
     if (r.code === 'CONTENT_CHANGED' || r.code === 'ATTACHMENT_GONE') setStep('view')
     // One press sends, so a text that took the shown one's place says so (and `MailSendButton` waits anew).
@@ -628,6 +636,7 @@ export const MailDraftCard = memo(function MailDraftCard({ card, outbound = mail
           <span className="text-xs text-gray-700 dark:text-zinc-300">{MAIL_WORDS.consentNote}</span>
           <button type="button" className={PRIMARY} disabled={busy} onClick={() => void consent()}>{MAIL_WORDS.consent}</button>
         </>}
+        {needsSlack && draft.state === 'draft' && <OpenSlackSettings />}
         {!inSet && replyBox && draft.state === 'draft' && step === 'view' && <>
           <UnconfirmedList lines={unconfirmed} />
           <span className="w-full text-caption text-text-muted">{draft.channel === 'email' ? MAIL_WORDS.replyBoxNoUndoMail : MAIL_WORDS.replyBoxNoUndo}</span>
