@@ -121,6 +121,9 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
     (row.pressTokenHash === null ? null : repo(companyId).requestCard(row.pressTokenHash)?.listApprovalSeq ?? null)
   const holdOf = (companyId: string, row: BrowserRequestRow): number => BROWSER_REQUEST_PRESSES[listOf(companyId, row) === null ? 'each' : 'list'].holdMs
 
+  /** The rows pressed together with this one. */
+  const batchRows = (companyId: string, row: BrowserRequestRow) => repo(companyId).requestsOfOrigin(row.origin).filter(x => x.pressBatch === row.pressBatch)
+
   /** Past the press's time (10 minutes; a list's: 2 hours), or the press made by another start of the server. */
   function pressPast(companyId: string, row: BrowserRequestRow): boolean {
     const age = monotonic.monoMs() - (row.pressedMonoMs as number)
@@ -322,7 +325,7 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
       if (list !== null) {
         // A list's press is for the runs of the approval its first rows went with, and ends with refusals in a row: the rows
         // not sent yet go back to `drafted` (the model's `Lapse`), to be seen and pressed again.
-        const batch = r.requestsOfOrigin(row.origin).filter(x => x.pressBatch === row.pressBatch)
+        const batch = batchRows(member.companyId, row)
         const stopped = browserRequestListStopped(batch)
         if (stopped || run.approvalSeq !== list) {
           for (const x of batch) if (x.state === 'approved') r.updateRequest(x.id, 'approved', x.version, { state: 'drafted', ...PRESS_CLEARED })
@@ -357,7 +360,11 @@ export function createBrowserRequests(deps: BrowserRequestDeps) {
         readBack: row.readBack, pressedMonoMs: row.pressedMonoMs as number, pressedBoot: row.pressedBoot as string, holdMs: holdOf(companyId, row),
         nowMonoMs: monotonic.monoMs(), bootId: monotonic.bootId, gateOpen: true,
       })
-      if (!why) return null
+      if (!why) {
+        // A row admitted before the list stopped does not start either; one whose first page went is let finish.
+        const stopped = application.page === 1 && listOf(companyId, row) !== null && browserRequestListStopped(batchRows(companyId, row))
+        return stopped ? refuse('conflict', W.listStopped, { code: 'BROWSER_REQUEST_LIST_STOPPED' }) : null
+      }
       if (why === 'part') return refuse('conflict', W.part, { code: 'BROWSER_REQUEST_PART_MISMATCH' })
       if (why === 'read-back') return refuse('conflict', W.readBack, { code: 'BROWSER_REQUEST_READ_BACK' })
       if (why === 'late') return refuse('conflict', listOf(companyId, row) === null ? W.pressLate : W.listLate, { code: 'BROWSER_REQUEST_PRESS_LATE' })

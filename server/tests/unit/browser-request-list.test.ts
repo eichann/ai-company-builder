@@ -113,8 +113,30 @@ async function world(subject: Subject, over: { writes?: string; mode?: 'per_run'
       now += 1000
     }
   }
+  /** Rows let in all at once by one run (each its own write of it), then sent in this order. */
+  async function sendLetInTogether(rows: Array<{ n: number; report: Record<string, unknown> }>) {
+    const run = value(await frames.start(me, { skill: path, press: 1 }, PC))
+    const title = (n: number) => D(subject.row(n).bound.title)
+    value(frames.promise(me, run.runId, {
+      values: rows.map(x => ({ digest: title(x.n), source: 'person' })), binds: rows.map((x, i) => ({ frame: i + 1, field: 'title', digest: title(x.n) })), decisions: [],
+    }, PC))
+    for (const x of rows) value(await frames.requestAdmit(me, run.runId, draft(x.n).id, PC))
+    const said: unknown[] = []
+    for (const [i, x] of rows.entries()) {
+      const permit = await frames.permit(me, run.runId, {
+        frame: i + 1, request: { method: 'POST', path: `/assets/new${i + 1}`, fields: {} }, application: { id: draft(x.n).id, page: 1, part: part(x.n) },
+        check: { fields: { title: title(x.n) }, segments: [null, null] },
+      }, PC)
+      if (permit.ok) value(frames.report(me, run.runId, { write: permit.value.write, ...x.report }, PC))
+      said.push(code(permit))
+      now += 1000
+    }
+    frames.end(me, run.runId, {})
+    now += 1000
+    return said
+  }
   const one = async (n: number, report?: Parameters<typeof send>[1]) => { value(press([n], false)); return send(n, report) }
-  return { conn, frames, draft, register, press, send, one, approve, state: (n: number) => draft(n).state }
+  return { conn, frames, draft, register, press, send, sendLetInTogether, one, approve, state: (n: number) => draft(n).state }
 }
 const REFUSED = { result: 'refused', checked: 'unchanged' }
 const rest = Array.from({ length: 50 }, (_, i) => i + 3)
@@ -202,6 +224,16 @@ describe('when a list stops', () => {
     expect([3, 4, 5, 6, 7, 8].map(w.state)).toEqual(['not_sent', 'done', 'not_sent', 'not_sent', 'drafted', 'drafted'])
     value(w.press([7, 8]))
     expect(await w.send(7)).toBe('sent')
+  })
+
+  it('a row let in before the two refusals is not sent either, and its own end does not start the list again', async () => {
+    const three: Subject = { ...EQUIPMENT, row: n => ({ method: 'POST', path: '/assets/new1', bound: { title: `机 ${n}` }, segments: [null, null], values: [`机 ${n}`] }) }
+    const w = await world(three, { writes: [1, 2, 3].map(i => `  - { method: POST, path: /assets/new${i}, max: 1, body: [title], bind: { title: 品名 } }\n`).join('') })
+    await w.one(1); await w.one(2)
+    value(w.press([3, 4, 5, 6]))
+    expect(await w.sendLetInTogether([{ n: 3, report: REFUSED }, { n: 4, report: REFUSED }, { n: 5, report: { result: 'done' } }])).toEqual(['ok', 'ok', 'BROWSER_REQUEST_LIST_STOPPED'])
+    expect(w.state(5)).toBe('not_sent')
+    expect(await w.send(6)).toBe('BROWSER_REQUEST_LIST_STOPPED')
   })
 
   it('a refusal the app read again only afterwards counts as one too', async () => {

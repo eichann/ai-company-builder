@@ -56,11 +56,16 @@ export const BROWSER_REQUEST_PRESSES = Object.freeze({
 })
 export const BROWSER_REQUEST_LIST = Object.freeze({ firstDone: 2, refusedInRow: 2 })
 
-/** Do the rows of one list press end with refusals in a row, so that nothing more of it is sent? (Rows not ended are left out.) */
-export function browserRequestListStopped(rows: ReadonlyArray<{ endedAt: string | null; endReason: string | null }>): boolean {
-  const ended = rows.filter(r => r.endedAt !== null).sort((a, b) => ((a.endedAt as string) < (b.endedAt as string) ? -1 : 1))
-  const last = ended.slice(-BROWSER_REQUEST_LIST.refusedInRow)
-  return last.length === BROWSER_REQUEST_LIST.refusedInRow && last.every(r => r.endReason === 'refused')
+/**
+ * Did the site refuse `refusedInRow` rows of one list press in a row, so that nothing more of it is sent? Only rows the
+ * site answered count (done, or refused): one that ended for another reason neither breaks nor makes a row of refusals.
+ * Once so, always so: a row done afterwards (it was on its way) does not start the list again.
+ */
+export function browserRequestListStopped(rows: ReadonlyArray<{ state: BrowserRequestState; endedAt: string | null; endReason: string | null }>): boolean {
+  const answered = rows.filter(r => r.endedAt !== null && (r.state === 'done' || r.endReason === 'refused'))
+    .sort((a, b) => ((a.endedAt as string) < (b.endedAt as string) ? -1 : 1))
+  let inRow = 0
+  return answered.some((r) => { inRow = r.state === 'done' ? 0 : inRow + 1; return inRow >= BROWSER_REQUEST_LIST.refusedInRow })
 }
 
 /** Most pages one application may have (a guard on what the server keeps, not a site's limit). */

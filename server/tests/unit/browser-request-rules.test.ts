@@ -2,6 +2,7 @@
 // rules the server applies and the app asks before it holds a page, each guard on its own.
 import { describe, expect, it } from 'vitest'
 import {
+  browserRequestListStopped,
   BROWSER_REQUEST_HOLD_MS, BROWSER_REQUEST_MOVES, browserRequestAdmitRefusal, browserRequestFinal, browserRequestMoves, browserRequestPartText, browserRequestPermitRefusal,
   type BrowserRequestAdmitInput, type BrowserRequestPermitInput, type BrowserRequestState,
 } from '../../../shared/core/browser-request'
@@ -80,5 +81,23 @@ describe('a part\'s text: one canonical form, so the same contents give one dige
     expect(browserRequestPartText({ b: ['2'], a: ['カ\u3099'] })).toBe(browserRequestPartText({ a: ['ガ'], b: ['2'] }))
     expect(browserRequestPartText({ a: ['1', '2'] })).not.toBe(browserRequestPartText({ a: ['2', '1'] }))
     expect(browserRequestPartText({ a: [' x'] })).not.toBe(browserRequestPartText({ a: ['x'] }))
+  })
+})
+
+describe('a list stops after two refusals in a row', () => {
+  const rows = (...ends: string[]) => ends.map((e, i) => ({ state: e === 'done' ? 'done' as const : 'not_sent' as const, endedAt: `2026-12-24T00:00:0${i}.000Z`, endReason: e === 'done' ? null : e }))
+  it.each([
+    [['refused', 'done', 'refused'], false],
+    [['refused', 'refused'], true],
+    // A row never sent (its run ended, its time passed) is no refusal, and does not hide two.
+    [['run-ended', 'late'], false],
+    [['refused', 'run-ended'], false],
+    [['refused', 'run-ended', 'refused'], true],
+    // One that was on its way and done afterwards does not start the list again.
+    [['refused', 'refused', 'done'], true],
+  ])('%j: %s', (ends, stopped) => { expect(browserRequestListStopped(rows(...ends).reverse())).toBe(stopped) })
+  it('in the order they ended, however the rows come', () => {
+    const [first, done, last] = rows('refused', 'done', 'refused')
+    expect(browserRequestListStopped([first, last, done])).toBe(false)
   })
 })
