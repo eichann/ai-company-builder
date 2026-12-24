@@ -38,6 +38,8 @@ const looksLikeRef = (text: string) => /<<読んだ値/.test(text.normalize('NFK
 export const CARRIED_WORDS = {
   intro: '次の値だけは、アプリがサイトから読みました。別のサイトに入れるときは、browser_work の values の value に <<読んだ値N>> とだけ書いてください（アプリが元の値に置き換え、どこで読んだかを送る前のカードに出します）。値を自分で書き写さないでください。',
   code: '番号（ここには書いていません）',
+  /** Asked for by its heading and not read: said as it is, never filled in. */
+  missing: (labels: readonly string[]) => `次のサイトへ渡せる値として読めなかったもの：${labels.map(l => `「${l}」`).join('、')}。値を推測して書かないでください。`,
   misplaced: '<<読んだ値N>> は、browser_work の values の value に、それだけを書いてください（ほかの文字と混ぜない・task や said や items や label には書かない）。サイトには何も書いていません。直して、もう一度呼んでください。',
   gone: (n: number) => `読んだ値${n} は、もう使えません（この相談で読んだ値ではないか、読んでから時間がたっています）。サイトには何も書いていません。元のサイトをもう一度読んでから、新しい番号で頼み直してください。`,
   /** A Skill that writes with no card to look at first, given a carried value: what the person can do next. */
@@ -49,10 +51,12 @@ export const CARRIED_WORDS = {
   answered: '送った時に、サイトが答えた番号',
 } as const
 
-/** What the consultation AI is told of the values just read; '' for none. */
-export function carriedWordsForAi(values: readonly CarriedValue[]): string {
-  if (values.length === 0) return ''
-  return [CARRIED_WORDS.intro, ...values.map(v => `・${refOf(v.number)}「${v.label}」：${v.kind === 'code' ? CARRIED_WORDS.code : v.text}`)].join('\n')
+/** What the consultation AI is told of the values just read, and of the asked headings (`missing`) no value was read for; '' for neither. */
+export function carriedWordsForAi(values: readonly CarriedValue[], missing: readonly string[] = []): string {
+  return [
+    ...(values.length > 0 ? [CARRIED_WORDS.intro, ...values.map(v => `・${refOf(v.number)}「${v.label}」：${v.kind === 'code' ? CARRIED_WORDS.code : v.text}`)] : []),
+    ...(missing.length > 0 ? [CARRIED_WORDS.missing(missing)] : []),
+  ].join('\n')
 }
 
 /** A write task's values with each reference replaced by the value it names, or why the task does not start. */
