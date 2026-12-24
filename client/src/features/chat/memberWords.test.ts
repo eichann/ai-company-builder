@@ -7,7 +7,7 @@ import { memberWords } from './chatSessionMessages'
 
 const message = (role: 'user' | 'assistant', text: string, metadata?: unknown) => ({ id: text, role, parts: [{ type: 'text', text }], ...(metadata ? { metadata } : {}) }) as UIMessage
 
-test('only what the member wrote: not the app\'s own message for them, nor the AI\'s reply', () => {
+void test('only what the member wrote: not the app\'s own message for them, nor the AI\'s reply', () => {
   assert.deepEqual(memberWords([
     message('user', '88,000円で申請して'),
     message('user', '議事録の本文：99,000円', { appSent: true }),
