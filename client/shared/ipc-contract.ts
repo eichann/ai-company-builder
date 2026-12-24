@@ -1258,7 +1258,7 @@ export interface IpcEventChannels {
    */
   'records:changed': [data: { companyId: string }]
   /** The morning's 「今日のあなたの番」 Mac notification was clicked: show the task list. */
-  'notifications:openTasks': [data: { companyId: string }]
+  'notifications:openTasks': [data: { companyId: string; recordId?: string }]
   'setup:progress': [data: DownloadProgress]
   'sparse:progress': [data: DownloadProgress]
   'agent-interaction:request': [request: AgentInteractionRequest]

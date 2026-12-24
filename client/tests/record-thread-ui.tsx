@@ -6,13 +6,15 @@
 // `?box=open|draft|other|none|waiting` (default `waiting`): the contact as the server's `inbox:contact` reads it — the member's
 // 返事のお願い open with no draft / with the thread's draft, someone else's, none at all, or 返事待ち — so 「連絡」1枚's reply box
 // shows under 元のスレッド only when that card would show it. `&record=reply`: the 返事のお願い's card instead of the 連絡's.
-// `&late=1`: the contact answers only when the spec says so.
+// `&late=1`: the contact answers only when the spec says so. `window.__screen`: the card leaves the screen and comes back (another tab
+// chosen), another company is on it, the member signs out, the draft is rewritten elsewhere.
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../src/i18n'
 import '../src/index.css'
 import { renderRecordSource } from '../src/app/recordSource'
 import { useAppStore } from '../src/stores/appStore'
+import { useAuthStore } from '../src/stores/authStore'
 import type { OutboundMailView } from '../../shared/types/outbound-mail'
 import type { ThreadView } from '../shared/threads'
 import type { ContactView } from '../shared/contact-card'
@@ -63,6 +65,8 @@ const MINE_HASH = `sha256:${'f7'.repeat(32)}`
 const late = params.get('late') === '1'
 const contactAnswered = new Promise<void>(resolve => { (window as unknown as { __answerContact: () => void }).__answerContact = resolve })
 let current: OutboundMailView = reply
+let onServer: OutboundMailView = reply
+useAuthStore.setState({ user: { id: 'u-me', email: 'sato@div.example', name: '佐藤' } as never })
 
 let report: (line: string) => void = () => {}
 installElectronAPI({
@@ -80,7 +84,7 @@ installElectronAPI({
     current = { ...reply, id: 'outbound_message-mine0123456789', hash: MINE_HASH, body: body.body, lastChangedBy: 'human' }
     return { success: true, draft: current }
   },
-  getOutboundMail: async () => ({ success: true, draft: reply }),
+  getOutboundMail: async () => ({ success: true, draft: onServer }),
   updateOutboundMail: async (_companyId, _messageId, edit) => {
     report(`edit ${JSON.stringify(edit)}`)
     return { success: true, draft: { ...reply, version: 2, body: edit.body ?? reply.body } }
@@ -94,17 +98,24 @@ installElectronAPI({
 const summary = (id: string, type: string) => ({ id, type, typeLabel: type, kind: 'other' as const, thing: 'other' as const, title: 't', summary: '', stateLabel: null, updatedAt: '2026-11-02T03:00:00Z' })
 
 // As AppShell composes it: the same reply box as 「連絡」1枚's (features/chat ContactReply).
+let company = 'co-preview'
 const renderReply = (id: string, box: { draftId: string | null; preparing: boolean; title: string }, onSent: () => void) =>
-  <ContactReply key={id} companyId="co-preview" interactionId={id} draftId={box.draftId} preparing={box.preparing} onDone={() => { report('sent'); onSent() }}
+  <ContactReply key={id} companyId={company} interactionId={id} draftId={box.draftId} preparing={box.preparing} onDone={() => { report('sent'); onSent() }}
     onAskAi={() => report(`ask ${id}`)} />
 
 function Preview() {
   const [lines, setLines] = useState<string[]>([])
+  const [away, setAway] = useState(false)
   report = line => setLines(l => [...l, line])
+  ;(window as unknown as { __screen: unknown }).__screen = {
+    away: (on: boolean, co = 'co-preview') => { company = co; setAway(on) },
+    signOut: () => useAuthStore.setState({ user: null }),
+    rewriteElsewhere: (body: string) => { onServer = { ...reply, version: 2, body } },
+  }
   return (
     <main className="min-h-screen bg-white p-8 text-gray-900">
       <p className="mb-4 text-xs text-gray-500">表示確認用の人工データ。本番の Slack には送りません。</p>
-      <section aria-label="連絡のカード" className="mx-auto max-w-xl">{params.get('record') === 'reply'
+      <section aria-label="連絡のカード" className="mx-auto max-w-xl">{away ? null : params.get('record') === 'reply'
         ? renderRecordSource('co-preview', summary(RID, 'reply_request'), renderReply)
         : renderRecordSource('co-preview', summary(thread.recordId, 'interaction'), renderReply)}</section>
       <section aria-label="見えない連絡のタスク" className="mx-auto mt-6 max-w-xl">{renderRecordSource('co-preview', summary('task-0123456789ab', 'task'), renderReply)}<p>ここまで</p></section>
