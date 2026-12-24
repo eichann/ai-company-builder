@@ -34,7 +34,7 @@ import type { RecordRow } from '../ports/records'
 import type { MembershipRepository } from '../ports/memberships'
 import type { Member } from './access'
 import { ok, refuse, type Outcome } from './outcome'
-import { CONCERNED_TYPES, recordReader, type RecordReader, type ConcernedReading } from './record-access'
+import { CONCERNED_TYPES, recordReader, recordReaders, type RecordReader, type ConcernedReading } from './record-access'
 import { currentTypes } from './record-index'
 import { implementsInterface } from '../../shared/core/record-types'
 
@@ -227,9 +227,8 @@ export function createViewersService(deps: ViewersDeps) {
       const label = answer(member, [row], [], null).records[row.id]
       if (!label) return null
       const scopes = deps.companyData.forCompany(member.companyId).scopes.listWithRules()
-      const readers = deps.memberships.listByCompany(member.companyId)
-        .filter(m => recordReader({ companyId: member.companyId, userId: m.user_id, role: m.role }, scopes, deps.concerned).record(row)).map(m => m.user_id)
-      return { label, readers }
+      const members = deps.memberships.listByCompany(member.companyId).map(m => ({ userId: m.user_id, role: m.role }))
+      return { label, readers: recordReaders(member.companyId, row, members, scopes, deps.concerned) }
     },
 
     /**

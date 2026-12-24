@@ -505,11 +505,11 @@ export function createMinutesService(deps: MinutesServiceDeps) {
   /**
    * The まとまり's 相手: the first record it links to whose type implements `actor` and that
    * the member reads, if any — one they cannot read does not exist for them (its id is never
-   * answered nor linked by them; records.md "No leaks").
+   * answered nor linked by them; records.md "No leaks"). `link`: only through that link (a meeting's own 相手).
    */
-  function counterpartOf(handle: CompanyData, reader: RecordReader, bundleId: string): string | null {
+  function counterpartOf(handle: CompanyData, reader: RecordReader, bundleId: string, link?: string): string | null {
     const counterparts = typesImplementing(handle, 'actor')
-    const targets = handle.records.linksFrom([bundleId]).map(l => l.targetId).filter((t): t is string => !!t)
+    const targets = handle.records.linksFrom([bundleId]).filter(l => link === undefined || l.name === link).map(l => l.targetId).filter((t): t is string => !!t)
     const live = new Map(handle.records.byIds(targets).filter(r => r.removedAt === null && counterparts.has(r.type) && reader.record(r)).map(r => [r.id, r]))
     return targets.find(t => live.has(t)) ?? null
   }
@@ -1458,8 +1458,8 @@ export function createMinutesService(deps: MinutesServiceDeps) {
       const row = readableMeeting(handle, reader, recordId)
       if (!row) return null
       const bundleId = bundleOf(handle, row.id)
-      const counterpartId = handle.records.linksFrom([row.id]).find(l => l.name === 'counterpart' && l.targetId)?.targetId
-      const counterpart = counterpartId ? handle.records.byIds([counterpartId]).find(r => r.removedAt === null && reader.record(r)) : undefined
+      const counterpartId = counterpartOf(handle, reader, row.id, 'counterpart')
+      const counterpart = counterpartId ? handle.records.byIds([counterpartId])[0] : undefined
       return {
         title: row.title, bundleId,
         how: !mayChooseBundle(member, fieldsOf(handle.records, row.id).fields, row) ? 'not-yours' : bundleId !== null ? 'taken' : 'link',
