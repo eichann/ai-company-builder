@@ -42,7 +42,7 @@ browserRunsRoute.post('/browser-runs/:runId/login-wait', companyMember, (c) => {
 })
 
 browserRunsRoute.get('/browser-runs', companyMember, (c) => {
-  const r = browserRuns.list(c.var.member, c.req.query())
+  const r = browserRuns.list(c.var.member, { user: c.req.query('user'), host: c.req.query('host'), from: c.req.query('from'), to: c.req.query('to') })
   if (!r.ok) return refusal(c, r)
   c.header('Cache-Control', 'no-store')
   return c.json({ success: true, data: r.value })

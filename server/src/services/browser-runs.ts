@@ -128,8 +128,16 @@ function grouped<T, K>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> 
   return groups
 }
 
-/** The list's query as a filter (only its four words are read), or null: a part that is there but not a time, a person or a site. */
-function listFilter(query: Readonly<Record<string, string>>): BrowserRunFilter | null {
+/** What GET /browser-runs may be asked, as it came. */
+export interface BrowserRunListQuery {
+  user?: string
+  host?: string
+  from?: string
+  to?: string
+}
+
+/** The list's query as a filter, or null: a part that is there but not a time, a person or a site. */
+function listFilter(query: BrowserRunListQuery): BrowserRunFilter | null {
   const { user, host, from, to } = query
   const time = (v: string) => (/^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v)) ? iso(Date.parse(v)) : null)
   const [since, until] = [from, to].map(v => (v === undefined ? undefined : time(v)))
@@ -355,7 +363,7 @@ export function createBrowserRunService(deps: BrowserRunDeps) {
      * that (a member's `user` is not read: theirs is always their own). Newest first with their logs, `more` when older ones
      * were left out; and apart from them every run with a send in doubt, whatever its age or the asked period.
      */
-    list(member: Member, query: Readonly<Record<string, string>> = {}): Outcome<BrowserRunsList> {
+    list(member: Member, query: BrowserRunListQuery = {}): Outcome<BrowserRunsList> {
       const asked = listFilter(query)
       if (!asked) return refuse('bad-request', W.badFilter, { code: 'BROWSER_BAD_RUN' })
       const own = hasFullAccess(member.role) ? undefined : member.userId
