@@ -69,7 +69,7 @@ export function runResult(run: Pick<BrowserRunView, 'state' | 'reason' | 'sends'
   const sent = run.sends.filter(left)
   if (sent.some(unknown)) return 'unknown'
   if (run.state === 'running') return 'running'
-  if (run.state === 'refused' || run.reason === 'refused' || (sent.length > 0 && sent.every((s) => s.outcome === 'site-refused'))) return 'refused'
+  if (run.state === 'refused' || run.reason === 'refused' || (sent.length > 0 && sent.every((s) => s.outcome === 'site-refused' && s.answer !== 'done'))) return 'refused'
   return run.state === 'done' ? 'done' : 'stopped'
 }
 
@@ -106,21 +106,23 @@ export function reasonWords(run: Pick<BrowserRunView, 'state' | 'reason' | 'send
   return null
 }
 
-/** 「2回送った（うち1回は、サイトが受け付けませんでした）」, and the member's own answers. */
+/** What there is to say of one send beyond that it went: the member's answer, then a doubt, then the site's refusal. */
+function sendNote(s: BrowserRunSend): string | null {
+  if (s.outcome === 'done') return null
+  if (s.answer !== null) return s.answer === 'done' ? '本人が「入っていた」と答えました' : '本人が「入っていなかった」と答えました'
+  if (unknown(s)) return '入ったか分かりません'
+  return s.outcome === 'site-refused' ? 'サイトが受け付けませんでした' : null
+}
+
+/** 「2回送った（うち1回は、サイトが受け付けませんでした）」. */
 export function sendWords(sends: readonly BrowserRunSend[]): string {
   const sent = sends.filter(left)
   if (sent.length === 0) return '送っていません'
-  const count = (test: (s: BrowserRunSend) => boolean) => sent.filter(test).length
-  const parts = [
-    [count((s) => s.outcome === 'site-refused'), 'サイトが受け付けませんでした'],
-    [count(unknown), '入ったか分かりません'],
-    [count((s) => s.outcome === 'unknown' && s.answer === 'done'), '本人が「入っていた」と答えました'],
-    [count((s) => s.outcome !== 'done' && s.answer === 'not_done'), '本人が「入っていなかった」と答えました'],
-  ] as const
-  const said = parts.filter(([n]) => n > 0)
+  const notes = sent.map(sendNote).filter((n) => n !== null)
+  const said = [...new Set(notes)].map((words) => ({ words, count: notes.filter((n) => n === words).length }))
   if (said.length === 0) return `${sent.length}回送った`
-  if (said[0][0] === sent.length) return `${sent.length}回送った（${said[0][1]}）`
-  return `${sent.length}回送った（うち${said.map(([n, words]) => `${n}回は、${words}`).join('。')}）`
+  if (said[0].count === sent.length) return `${sent.length}回送った（${said[0].words}）`
+  return `${sent.length}回送った（うち${said.map((x) => `${x.count}回は、${x.words}`).join('。')}）`
 }
 
 /** What the record masked (`{n}` a number, `{x}` …: shared/core/browser-recording.ts), as this page shows it. */

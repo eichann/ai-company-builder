@@ -128,6 +128,12 @@ describe('the result is what became of the sends', () => {
     expect(runResult(run('a', { state: 'timed_out', reason: 'timeout' }))).toBe('stopped')
     expect(runResult(run('a', { state: 'running' }))).toBe('running')
   })
+  it('a refusal of the site nobody checked is still a doubt, and the member\'s answer speaks before it', () => {
+    expect(sendWords([send('site-refused', { inDoubt: true })])).toBe('1回送った（入ったか分かりません）')
+    expect(sendWords([send('site-refused', { answer: 'done' })])).toBe('1回送った（本人が「入っていた」と答えました）')
+    expect(sendWords([send('site-refused', { answer: 'not_done' })])).toBe('1回送った（本人が「入っていなかった」と答えました）')
+    expect(runResult(run('a', { sends: [send('site-refused', { answer: 'done' })] }))).toBe('done')
+  })
   it('counts only what left, and gives the member\'s own answer', () => {
     expect(sendWords([send('not-sent')])).toBe('送っていません')
     expect(sendWords([send('unknown', { inDoubt: true })])).toBe('1回送った（入ったか分かりません）')
