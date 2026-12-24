@@ -5,6 +5,7 @@
 // `?inbox=1`: the question under the meeting's row of 受け箱.
 // `?others=1`: another 案件 is near too (no ［つないで、お礼を送る］). `?send=fail|unknown|lost|lostunsent|slow`, `?marks=1`: how the mail goes, or
 // stands. `?link=fail|taken|elsewhere`: the link refused, or made on another PC to this 案件 or another.
+// `?file=1`: a PDF goes with it, its pages there once the spec says so (`window.givePages`: none, they cannot be shown).
 // `?slowmail=1`: the mail's text is read only when the spec says so (`__next.mailRead`).
 // `?review=1`: read by the AI, a long summary, 決めたことの案 and やることの案 on the card (as the real one opens).
 // Fictional data only. `#log` lists what reached main; `?before=1` draws the card without it.
@@ -54,6 +55,7 @@ let mail: MailState | null = params.get('prepared') === 'no' ? null : (['sent', 
 /** Rewritten by the AI meanwhile. */
 let rewritten = false
 const draft = (): OutboundMailView => ({
+  ...(params.get('file') === '1' ? { attachments: [{ name: '研修のご案内.pdf', size: 51_000, sha256: 'c'.repeat(64), bytesDeleted: false }] } : {}),
   id: MAIL, state: mail ?? 'draft', version: 2, hash: `sha256:${(rewritten ? 'b2' : 'a1').repeat(32)}`, channel: 'email', interactionId: null, from: 'abe@acb.example', byMe: true,
   to: [{ ref: `r${'1'.repeat(24)}`, email: 'tamura@e-sha.example', name: '田村', source: 'calendar', firstTime: false }], cc: [],
   subject: '本日のお打ち合わせのお礼', body: `E社 田村様\n\n本日はお時間をいただき、ありがとうございました。\n研修の日程の候補とお見積りを、${rewritten ? '来週の月曜' : '今週中'}にお送りします。\n${params.get('marks') === '1' ? '（要確認：次回の日時）\n' : ''}\nよろしくお願いいたします。\n`,
@@ -116,6 +118,7 @@ installElectronAPI({
     return { success: true, card: { record: summaryView(meeting, defs.get('meeting')), version: 3, detail: recordDetailOf(meeting, { 'u-abe': '阿部', 'u-suzuki': '鈴木' }, 'u-abe') ?? undefined,
       fields: [], links, history: [], viewers: { kind: 'people' as const, text: '2人が見られます', count: 2 } } }
   },
+  readOutboundMailAttachmentPages: () => new Promise(resolve => { (window as unknown as { givePages: () => void }).givePages = () => resolve({ success: true, pages: null }) }),
   getOutboundMail: async () => { if (params.get('slowmail') === '1') await mailRead; return { success: true, draft: draft() } },
   sendOutboundMail: (async (_c: string, _id: string, hash: string) => {
     say(hash === draft().hash ? 'SEND' : 'SEND of another text')

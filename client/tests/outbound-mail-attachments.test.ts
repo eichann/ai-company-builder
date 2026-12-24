@@ -294,6 +294,45 @@ test('the card\'s send names the files shown (sha256 only); anything else never 
   assert.deepEqual(readMailDraft({ ...draft(), attachments: [{ name: '../a.pdf', size: 3, sha256: file }] })?.attachments, [])
 })
 
+test('a file\'s pages for the card: drawn from the very bytes asked for, as pictures only; other bytes are never drawn, and say so', async () => {
+  const bytes = pdf('the proposal')
+  let answer = bytes
+  const seen: Seen[] = []
+  const fetch = (async (url: string, init: RequestInit) => {
+    seen.push({ url, method: init.method ?? 'GET', headers: init.headers as Record<string, string> })
+    await new Promise(resolve => setTimeout(resolve, 250))
+    return new Response(answer, { status: 200, headers: { 'content-type': 'application/pdf' } })
+  }) as unknown as typeof globalThis.fetch
+  const drawn: Buffer[] = []
+  const left: number[] = []
+  const page = { src: 'data:image/jpeg;base64,AA==', width: 1000, height: 1414 }
+  let pages: Array<typeof page> | null = [page]
+  const api = createOutboundMailApi({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], fetch, log: { warn: () => {} },
+    pdfPages: async (b, until) => { drawn.push(Buffer.from(b)); left.push(until! - Date.now()); return pages },
+  })
+  assert.deepEqual(await api.attachmentPages('co', MAIL, sha(bytes)), { success: true, pages: [page] })
+  assert.deepEqual([seen[0].url, seen[0].headers.Cookie], [`https://acb.example.jp/api/companies/co/outbound/${MAIL}/attachments/${sha(bytes)}`, SESSION])
+  assert.deepEqual(drawn, [bytes])
+  // The file took a while to come: the drawing has only what is left of the one time for both.
+  assert.ok(left[0] <= 25_000 - 200 && left[0] > 20_000, String(left[0]))
+  // Too long, locked or broken: said as no pages (the card keeps 「開いて確かめる」).
+  pages = null
+  assert.deepEqual(await api.attachmentPages('co', MAIL, sha(bytes)), { success: true, pages: null })
+  answer = pdf('something else')
+  const other = await api.attachmentPages('co', MAIL, sha(bytes))
+  assert.deepEqual([other.success, 'code' in other && other.code, drawn.length], [false, 'ATTACHMENT_NOT_THE_SAME', 2])
+  assert.equal((await api.attachmentPages('co', MAIL, 'not-a-hash')).success, false)
+  assert.equal(seen.length, 3)
+  // Cut off on the way (a slow line, the time limit): not told as another file, which would stop the send.
+  const cut = createOutboundMailApi({
+    baseUrl: () => 'https://acb.example.jp', cookies: () => [SESSION], log: { warn: () => {} },
+    fetch: (async () => new Response(new ReadableStream({ start: c => { c.enqueue(bytes.subarray(0, 4)); c.error(new Error('cut')) } }), { status: 200 })) as unknown as typeof globalThis.fetch,
+  })
+  const answered = await cut.attachmentPages('co', MAIL, sha(bytes))
+  assert.deepEqual([answered.success, 'offline' in answered && answered.offline, 'code' in answered], [false, true, false])
+})
+
 test('「開いて確かめる」: the bytes asked for, fetched with the session, saved apart and opened; other bytes are not opened', async () => {
   const filesDir = makeTempDir('acb-mail-open-test-')
   try {

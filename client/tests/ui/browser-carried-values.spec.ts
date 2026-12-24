@@ -11,7 +11,7 @@ for (const [name, params] of [['［任せる］', { frame: '1', carried: '1' }],
     const carried = page.locator('[data-carried-values]')
     await expect(carried).toContainText('1200000')
     await expect(carried).toContainText('keihi.example.test で 12/24')
-    await expect(carried).toContainText('画面の行：「申請番号 | R-1042」')
+    await expect(carried).toContainText('元の文：「申請番号 | R-1042」')
     await expect(carried.getByText('1200000')).toBeVisible()
     await expect(carried).not.toContainText('件名')
     await expect(page.locator('[data-own-values]')).toContainText('件名')

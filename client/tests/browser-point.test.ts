@@ -39,6 +39,18 @@ test('what a neighbour cell says of a number counts on a table\'s row as in one 
   ])
 })
 
+test('the nearest neighbour with anything in it counts, past empty ones: a sign or a scale wherever it is written there, before the number or after it', () => {
+  expectAll([
+    ['金額\t1,200\t\t千円', null], ['差額\t▲\t\t1,200', null], ['差額\t-\t\t¥\t\t1,200', null], ['人数\t100\t\t-\t\t200', null], ['差額\tマイナス\t1,200', null], ['気温\tマイナス\t\t5\t度', null],
+    ['金額\t1,200\t千円（税抜）', null], ['金額\t1,200\t千円/月', null], ['金額\t1,200\t【千円】', null], ['金額\t1,200\t単位：千円', null], ['金額\t1,200\t税抜千円', null], ['出荷\t30\t千ケース', null], ['出荷\t30\t千株', null], ['達成\t85\t(%)', null],
+    ['売上高（千円）\t1,200', null], ['売上高（百万円） 1,200', null], ['税率(%)\t8.5', null], ['千円\t内訳\t1,200', null],
+    // A name with such a letter, or a number of its own with one, says nothing of the number beside it.
+    ['千葉県\t1,200', 1200], ['在庫\t48\t万年筆（黒）', 48], ['在庫\t48\t千代田の倉庫', 48], ['在庫\t48\t\t\tC列', 48], ['在庫\t48\t\t-', 48],
+  ])
+  // Beside a number of its own the pointed one still counts.
+  for (const line of ['消費税10%\t1,200', '3万円コース\t1,200', '売上\t1,200\t10%']) assert.deepEqual(read(AMOUNT, line, '1,200', true), { kind: 'number', value: 1200 }, line)
+})
+
 test('a number has its sign: a plain minus, with its currency and a space or not; ▲, brackets and a minus nobody can be sure of give nothing', () => {
   expectAll([
     ['-300', -300], ['差額 -300', -300], ['差額：-300円', -300], ['-¥1,200', -1200], ['-￥1,200', -1200], ['- 1,200', -1200], ['¥-1,200', -1200], ['−$1,200.50', -1200.5], ['差額 －￥１，２００', -1200], ['残高: - 1,200円', -1200], ['¥ 1,200', 1200], ['合計 ¥-1,200', -1200], ['-0', 0],
