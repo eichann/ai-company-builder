@@ -2049,6 +2049,8 @@ describe('申請の1回: one application as one operation (services/browser-requ
   const ref = (v: { id: string; version: number }) => ({ id: v.id, version: v.version })
   const pagePermit = (runId: string, id: string, page: number, part: string, frame = 1) =>
     frames.permit(alice, runId, { frame, request: FITS[frame], application: { id, page, part } }, PC)
+  /** The site said no, and the app read the same address again and found nothing changed. */
+  const refusedUnchanged = (runId: string, write: number) => frames.report(alice, runId, { write, result: 'refused', checked: 'unchanged' }, PC)
   /** An application pressed and admitted to an open ad-hoc run. */
   async function sending() {
     const a = value(draft())
@@ -2203,9 +2205,9 @@ describe('申請の1回: one application as one operation (services/browser-requ
     expect(code(await frames.permit(bob, bobRun.runId, { frame: 1, request: FITS[1], application: { id: b.id, page: 1, part: H('b') } }, PC))).toBe('BROWSER_REQUEST_NOT_ADMITTED')
   })
 
-  it('a page the site refused ends the application (not sent before any page went); a page with no answer by its time is unknown', async () => {
+  it('a page the site refused and the app read again unchanged ends the application (not sent before any page went); a page with no answer by its time is unknown', async () => {
     const { a, run } = await sending()
-    value(report(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write, 'refused'))
+    value(refusedUnchanged(run.runId, value(await pagePermit(run.runId, a.id, 1, H('b'))).write))
     expect(value(frames.requestGet(alice, a.id)).state).toBe('not_sent')
     value(frames.end(alice, run.runId))
     const b = value(draft(alice, { item: 'line-2' }))
@@ -2216,6 +2218,49 @@ describe('申請の1回: one application as one operation (services/browser-requ
     now += BROWSER_FRAME_TIMES.permit + BROWSER_FRAME_TIMES.grace
     value(frames.get(alice, run2.runId))
     expect(value(frames.requestGet(alice, b.id))).toMatchObject({ state: 'unknown', pages: ['unknown', 'none'] })
+  })
+
+  it('a refusal nobody read again is no proof that nothing was saved: the application is in doubt and the next one of its origin waits', async () => {
+    const { a, run } = await sending()
+    const b = value(draft(alice, { item: 'line-2' }))
+    value(pressAll([ref(b)]))
+    const { write } = value(await pagePermit(run.runId, a.id, 1, H('b')))
+    value(report(run.runId, write, 'refused'))
+    expect(value(frames.requestGet(alice, a.id))).toMatchObject({ state: 'unknown', pages: ['unknown', 'none'] })
+    expect(code(await frames.requestAdmit(alice, run.runId, b.id, PC))).toBe('BROWSER_REQUEST_IN_DOUBT')
+    // Read again after all and found unchanged (the first report said less): the doubt is over, and the next one goes.
+    value(refusedUnchanged(run.runId, write))
+    expect(value(frames.requestGet(alice, a.id)).state).toBe('not_sent')
+    value(await frames.requestAdmit(alice, run.runId, b.id, PC))
+  })
+
+  it.each([
+    ['されていなかった → not sent', 1, 'not_done', 'not_sent'], ['済んでいた → done', 1, 'done', 'done'],
+    ['済んでいた, but more pages were to come → partial', 2, 'done', 'partial'],
+  ])('the person\'s one answer about the write is the application\'s too: %s', async (_name, pages, answer, state) => {
+    const a = value(draft(alice, { pages, parts: [H('b'), H('c')].slice(0, pages) }))
+    value(pressAll([ref(a)]))
+    const run = await openAdhoc()
+    value(await frames.requestAdmit(alice, run.runId, a.id, PC))
+    const { write } = value(await pagePermit(run.runId, a.id, 1, H('b')))
+    value(report(run.runId, write, 'unknown'))
+    now += BROWSER_FRAME_TIMES.permit + BROWSER_FRAME_TIMES.grace
+    value(frames.confirm(alice, run.runId, { write, answer }, PC))
+    expect(value(frames.requestGet(alice, a.id)).state).toBe(state)
+  })
+
+  it('the site\'s sure answer that came late ends the application\'s doubt; a late refusal nobody read again does not', async () => {
+    for (const [i, late, state] of [[1, { result: 'done' }, 'done'], [2, { result: 'refused', checked: 'unchanged' }, 'not_sent'], [3, { result: 'refused' }, 'unknown']] as const) {
+      const a = value(draft(alice, { origin: `late-${i}`, pages: 1, parts: [H('b')] }))
+      value(pressAll([ref(a)]))
+      const run = await openAdhoc()
+      value(await frames.requestAdmit(alice, run.runId, a.id, PC))
+      const { write } = value(await pagePermit(run.runId, a.id, 1, H('b')))
+      value(report(run.runId, write, 'unknown'))
+      value(frames.report(alice, run.runId, { write, ...late }, PC))
+      expect(value(frames.requestGet(alice, a.id)).state).toBe(state)
+      value(frames.end(alice, run.runId))
+    }
   })
 
   it('a page not known locks the run until the person answers; unknown never goes back to sending', async () => {
