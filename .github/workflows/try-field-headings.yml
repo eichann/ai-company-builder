@@ -1,0 +1,22 @@
+# A trial branch's own check on GitHub's Mac; never merged into main.
+name: Try (macOS)
+on:
+  push:
+    branches: [try/field-headings-mac]
+permissions:
+  contents: read
+jobs:
+  window:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Fetch the Electron binary
+        working-directory: client
+        run: npx --no install-electron
+      - name: The browser window test
+        working-directory: client
+        run: npx tsx --test tests/browser-window-electron.test.ts
