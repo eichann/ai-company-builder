@@ -209,6 +209,12 @@ export interface OutboundMailDeps {
   /** The company's members with their ACB email and display name. */
   members: (companyId: string) => Array<{ userId: string; email: string; name: string | null }>
   /**
+   * Whether a job of the member waits for their 「議事録を確認する」 to be done by them (a set watch's `review_done` line,
+   * job-set-watch.ts `awaitsReviewDone`): then the app never finishes it (the app's row is no event; the job would not start).
+   * Absent: taken as yes.
+   */
+  reviewDoneAwaited?: (companyId: string, userId: string) => boolean
+  /**
    * The meeting's calendar attendees, re-read from Google now; null when they cannot be read (minutes, G7). `still`: the
    * right they were read with, asked again synchronously after every later await (minutes.ts `attendsNow`).
    */
@@ -1235,9 +1241,10 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
    *   to finish), the mail's author its assignee, not waiting for a check (「確かめてから」), and every mail it prepared sent.
    *   A mail of unknown outcome is not sent: the やること stays.
    * - 「議事録を確認する」 of the mail's meeting (owner decision 2026-12-24, replacing 11/2's 「人が自分で終える」): the author's
-   *   own, once their mail of that meeting is sent and no proposal (案) of the meeting is left to add or put away.
+   *   own, once their mail of that meeting to someone outside is sent and no proposal (案) of the meeting is left to add or put
+   *   away — unless a job of theirs waits for them to finish it (`reviewDoneAwaited`): then they finish it, as before.
    */
-  function finishWorkSent(companyId: string, mail: OutboundMailRow): void {
+  function finishWorkSent(companyId: string, mail: OutboundMailRow, recipients: readonly string[]): void {
     try {
       const handle = companyData.forCompany(companyId)
       const { records } = handle
@@ -1263,7 +1270,12 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
         if (!preparedAllDone(companyId, row.id)) continue
         done(row.id, '用意していたメールを送ったので、完了にしました')
       }
-      if (mail.meetingId && interactionOf(companyId, mail.messageId) === null && stateOf(mail.messageId) === 'sent') {
+      // The meeting's thank-you: to someone outside the company (a mail among members thanks nobody for a meeting), and
+      // no job of its person waiting for them to finish the review themselves.
+      const ours = new Set(deps.members(companyId).map(m => normalizeEmail(m.email)).filter(e => e !== null))
+      const outside = recipients.some(e => { const n = normalizeEmail(e); return n !== null && !ours.has(n) })
+      const awaited = deps.reviewDoneAwaited?.(companyId, mail.authorId) ?? true
+      if (mail.meetingId && outside && !awaited && interactionOf(companyId, mail.messageId) === null && stateOf(mail.messageId) === 'sent') {
         const proposal = PROPOSALS.task
         const fromMeeting = [...new Set(records.linksTo([mail.meetingId]).filter(l => l.name === (proposal?.origin ?? 'meeting')).map(l => l.sourceId))]
         const rows = records.byIds(fromMeeting).filter(r => r.type === 'task' && r.removedAt === null)
@@ -1290,7 +1302,7 @@ export function createOutboundMailService(deps: OutboundMailDeps) {
     if (!moved.ok) logError('outbound-mail', 'sent state not recorded', undefined, { message: logId(mail.messageId), reason: logCode(moved.reason) })
     else {
       putProposalsAway(member.companyId, mail)
-      finishWorkSent(member.companyId, mail)
+      finishWorkSent(member.companyId, mail, recipients)
     }
     handle.outbound.setFinished(mail.messageId, at)
     dropUnsentFiles(member.companyId, mail.messageId, at)

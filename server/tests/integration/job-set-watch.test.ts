@@ -294,6 +294,21 @@ describe('one set watch per responsible person (T14)', () => {
   })
 })
 
+describe('who waits for their 「議事録を確認する」 to be done by them (the app never finishes it for them: outbound-mail.ts)', () => {
+  it('the responsible person of an approved set watch, active or paused; not before its approval, not once retired, never someone else', async () => {
+    const { awaitsReviewDone } = await import('../../src/services/job-set-watch')
+    const handle = companyData.forCompany(CO)
+    const job = await made()
+    expect(awaitsReviewDone(handle, 'sw-alice')).toBe(false)
+    ok(await jobs.approve(owner(), job, { version: 1 }, READS))
+    expect([awaitsReviewDone(handle, 'sw-alice'), awaitsReviewDone(handle, 'sw-bob')]).toEqual([true, false])
+    ok(jobs.pause(owner(), job, READS))
+    expect(awaitsReviewDone(handle, 'sw-alice')).toBe(true)
+    db.prepare("UPDATE ai_jobs SET state = 'retired' WHERE company_id = ? AND id = ?").run(CO, job)
+    expect(awaitsReviewDone(handle, 'sw-alice')).toBe(false)
+  })
+})
+
 describe('business plugin steps and the set watch run the same Skill one way only (§3 ③ ④, T19)', () => {
   it('a step set to run one of its Skills keeps it from being approved, accepted or resumed', async () => {
     const job = await made()

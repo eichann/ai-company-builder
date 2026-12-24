@@ -1670,44 +1670,6 @@ describe('one send per source: what was already sent is shown, a reason lets it 
     expect(stateOf(task).state).toBe('in_progress')
   })
 
-  it('「議事録を確認する」 is done with the meeting\'s thank-you sent by its person — only when no 案 of the meeting is left; otherwise they finish it', async () => {
-    const sato = { companyId: CO, userId: 'm-sato', role: 'member' }
-    const review = (m: string) => {
-      const made = writer.create(CO, {
-        type: 'task', title: `議事録を確認する：${m}`, folder: '営業部', fields: { assignee: 'm-sato', requested_by: 'm-sato', task_kind: 'minutes_review' },
-        links: { meeting: [m] }, actor: { id: 'acb:minutes', kind: 'external', source: 'ACB の議事録の受付' },
-      })
-      expect(made.ok, JSON.stringify(made)).toBe(true)
-      return made.record.id as string
-    }
-    // A 案 still there: the review stays, for its person to add or put it away.
-    const withProposal = meeting('案が残る会議')
-    const r1 = review(withProposal)
-    const proposal = await ai(satoToken, 'POST', '/item', { type: 'task', title: '資料を送る', folder: '営業部', fields: { assignee: 'm-sato' }, links: { meeting: [withProposal] } })
-    expect(stateOf(proposal.body.data.record.id).state).toBe('proposed')
-    expect((await send('m-sato', (await drafted(satoToken, { meetingId: withProposal })).draft)).body.data?.outcome).toBe('sent')
-    expect(stateOf(r1).state).toBe('todo')
-
-    // A colleague sends it: the review is its own person's.
-    const byColleague = meeting('同僚が送る会議')
-    const r2 = review(byColleague)
-    expect((await send('m-tanaka', (await drafted(tanakaToken, { meetingId: byColleague })).draft)).body.data?.outcome).toBe('sent')
-    expect(stateOf(r2).state).toBe('todo')
-
-    // Nothing left: the thank-you finishes it.
-    const clear = meeting('案の無い会議')
-    const r3 = review(clear)
-    const d = (await drafted(satoToken, { meetingId: clear })).draft
-    expect(stateOf(r3).state).toBe('todo')
-    expect((await send('m-sato', d)).body.data?.outcome).toBe('sent')
-    expect(stateOf(r3).state).toBe('done')
-    expect(services.recordEngine.history(owner, r3).value.entries.at(-1)).toMatchObject({ action: 'complete', actorId: 'acb:mail-sent', note: 'この会議のお礼を送ったので、確認も終わりにしました' })
-    // And the person can still finish it themselves (the path of before), and bring it back.
-    const back = await services.recordEngine.act(sato, { kind: 'human' }, r3, 'reopen', { expectedVersion: stateOf(r3).version })
-    expect(back.ok, JSON.stringify(back)).toBe(true)
-    expect((await services.recordEngine.act(sato, { kind: 'human' }, r3, 'complete', { expectedVersion: stateOf(r3).version })).ok).toBe(true)
-  })
-
   it('an app that knows no 「それでも送る」 sends nothing a second time: it gets the 409 with a sentence asking to update', async () => {
     const m = meeting('古いアプリの商談')
     const first = (await drafted(satoToken, { meetingId: m })).draft
@@ -3183,5 +3145,93 @@ describe('who reads a sent mail: 案件のメンバー全員 / 当事者だけ�
     const rows = db.prepare("SELECT detail, by_user FROM permission_history WHERE company_id = ? AND action = 'mail-visibility' ORDER BY seq DESC LIMIT 2").all(CO) as Json[]
     expect(rows.map(r => [JSON.parse(r.detail), r.by_user])).toEqual([[{ from: 'parties_notice', to: 'parties' }, 'm-owner'], [{ from: 'parties', to: 'parties_notice' }, 'm-owner']])
     expect((db.prepare("SELECT COUNT(*) AS n FROM permission_history WHERE company_id = ? AND action = 'mail-visibility'").get(CO) as Json).n).toBe(before.n + 2)
+  })
+})
+
+describe('「議事録を確認する」 finished by the meeting\'s thank-you sent (owner decision 2026-12-24)', () => {
+  let service: Json
+  let writer: Json
+  const sato = { companyId: CO, userId: 'm-sato', role: 'member' }
+  const tanaka = { companyId: CO, userId: 'm-tanaka', role: 'member' }
+  const human = { kind: 'human' as const }
+  const ATTENDEE = { email: 'review-attendee@a-corp.example', name: '架空 先方' }
+  const world = { awaited: false as boolean | undefined }
+
+  beforeAll(async () => {
+    const { createOutboundMailService } = await import('../../src/services/mail/outbound-mail')
+    const { createFixedPayloads } = await import('../../src/services/fixed-payloads')
+    const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
+    const { sqliteTransactions } = await import('../../src/adapters/sqlite/transactions')
+    const { createServiceRecordWriter } = await import('../../src/services/record-engine')
+    const { systemClock, randomIds } = await import('../../src/adapters/system')
+    const { concernedOver } = await import('../helpers/concerned')
+    const companyData = sqliteCompanyData(db)
+    const transactions = sqliteTransactions(db)
+    writer = createServiceRecordWriter({ companyData, transactions, clock: systemClock, ids: randomIds, isMember: () => true, roleOf: () => 'member', notify: () => {} })
+    service = createOutboundMailService({
+      dailySendLimit: 300, companyData, concerned: concernedOver(companyData), transactions, clock: systemClock, ids: randomIds, writer, roleOf: () => 'member',
+      payloads: createFixedPayloads({ companyData, clock: systemClock }),
+      digest: text => createHash('sha256').update(text).digest('hex'),
+      members: () => [{ userId: 'm-sato', email: EMAILS['m-sato'], name: NAMES['m-sato'] }, { userId: 'm-tanaka', email: EMAILS['m-tanaka'], name: NAMES['m-tanaka'] }],
+      meetingAttendees: async () => ({ attendees: [ATTENDEE], still: () => true }),
+      bundleContacts: async () => ({ ok: true, contacts: [], still: () => true }),
+      reviewDoneAwaited: world.awaited === undefined ? undefined : () => world.awaited === true,
+      mail: {
+        senderAccount: async (_co: string, user: string) => ({ ok: true, account: EMAILS[user] }),
+        send: async () => ({ ok: true, json: { id: `rv${Math.random()}`, threadId: 't' } }),
+      },
+      companyIds: () => [CO],
+    })
+  })
+
+  const by = { id: 'm-sato', kind: 'human' as const, source: null }
+  function meetingWithReview(title: string): { meeting: string; review: string } {
+    const m = writer.create(CO, { type: 'meeting', title, folder: '営業部', state: 'received', fields: { assignee: 'm-sato' }, links: {}, actor: by })
+    expect(m.ok, JSON.stringify(m)).toBe(true)
+    const r = writer.create(CO, {
+      type: 'task', title: `議事録を確認する：${title}`, folder: '営業部', fields: { assignee: 'm-sato', requested_by: 'm-sato', task_kind: 'minutes_review' },
+      links: { meeting: [m.record.id] }, actor: { id: 'acb:minutes', kind: 'external', source: 'ACB の議事録の受付' },
+    })
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    return { meeting: m.record.id, review: r.record.id }
+  }
+  /** The member writes the meeting's thank-you to `whom` (the attendee, or a colleague) and sends it. */
+  async function thanks(who: Json, meetingId: string, whom: 'outside' | 'colleague') {
+    const offered = (await service.recipients(who, { meetingId })).value.recipients as Json[]
+    const ref = whom === 'outside' ? offered.find(r => r.email === ATTENDEE.email).ref : offered.find(r => r.source === 'member' && r.email !== EMAILS[who.userId]).ref
+    const made = await service.create(who, human, { meetingId, toRefs: [ref], subject: `本日のお礼 ${Math.random()}`, body: '本日はありがとうございました。' })
+    expect(made.ok, JSON.stringify(made)).toBe(true)
+    const sent = await service.send(who, made.value.draft.id, { hash: made.value.draft.hash })
+    expect(sent.value?.outcome, JSON.stringify(sent)).toBe('sent')
+  }
+
+  it('sent to the attendee with no 案 left: done by the app, and 「やり直す」 brings it back (the person can still finish it)', async () => {
+    const { meeting, review } = meetingWithReview('案の無い会議')
+    await thanks(sato, meeting, 'outside')
+    expect(stateOf(review).state).toBe('done')
+    expect(services.recordEngine.history(owner, review).value.entries.at(-1)).toMatchObject({ action: 'complete', actorId: 'acb:mail-sent', note: 'この会議のお礼を送ったので、確認も終わりにしました' })
+    const back = await services.recordEngine.act(sato, human, review, 'reopen', { expectedVersion: stateOf(review).version })
+    expect(back.ok, JSON.stringify(back)).toBe(true)
+    expect((await services.recordEngine.act(sato, human, review, 'complete', { expectedVersion: stateOf(review).version })).ok).toBe(true)
+  })
+
+  it('kept for its person: a 案 left, a colleague sent it, a mail among members only, or a job of theirs waiting for them to finish it', async () => {
+    const withProposal = meetingWithReview('案が残る会議')
+    // As the reading's AI leaves its homework: a 案 of the meeting.
+    const proposal = writer.create(CO, { type: 'task', title: '資料を送る', folder: '営業部', fields: { assignee: 'm-sato' }, links: { meeting: [withProposal.meeting] }, actor: by })
+    expect(proposal.ok, JSON.stringify(proposal)).toBe(true)
+    db.prepare("UPDATE record_state SET state = 'proposed' WHERE company_id = ? AND record_id = ?").run(CO, proposal.record.id)
+    await thanks(sato, withProposal.meeting, 'outside')
+    const byColleague = meetingWithReview('同僚が送る会議')
+    await thanks(tanaka, byColleague.meeting, 'outside')
+    const internal = meetingWithReview('社内だけに送った会議')
+    await thanks(sato, internal.meeting, 'colleague')
+    world.awaited = true
+    try {
+      const awaited = meetingWithReview('自動の仕事が待つ会議')
+      await thanks(sato, awaited.meeting, 'outside')
+      expect(stateOf(awaited.review).state).toBe('todo')
+    } finally { world.awaited = false }
+    expect([stateOf(withProposal.review).state, stateOf(byColleague.review).state, stateOf(internal.review).state]).toEqual(['todo', 'todo', 'todo'])
   })
 })
