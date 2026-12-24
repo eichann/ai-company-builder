@@ -897,7 +897,9 @@ export type WorkWriteWhy = keyof typeof WORK_WRITE_WHY_WORDS
  * or not matched yet), after which of the operator's actions (its history's number; 0 = before any) it was held, and a
  * refusal's or a not-sent write's fixed reason. Nothing the page or the site sent.
  */
-export interface WorkWriteSeen { state: WorkWriteState; frame: number | null; afterAction: number; why: WorkWriteWhy | null }
+export interface WorkWriteSeen { state: WorkWriteState; frame: number | null; afterAction: number; why: WorkWriteWhy | null; /** The person pressed this button on ACB's card before it was sent. */ pressed?: string }
+/** Told of a write the person sent: they read it and pressed, before anything left (trial 12/24: the operator wrote that it had sent before they checked). */
+export const workPersonPressed = (button: string): string => `本人が、ACB のカードで中身を確かめてから［${button}］を押しました`
 
 /**
  * What the person said, as handed to the operator: their prohibitions and limits, their values (each as said), and — when
@@ -985,6 +987,7 @@ export function workMaterial(input: {
       : { number: i + 1, ...h })),
     writes: input.writes.map((w, i) => ({
       number: i + 1, frame: w.frame, afterAction: w.afterAction,
+      ...(w.pressed ? { person: workPersonPressed(w.pressed) } : {}),
       result: w.state === WORK_WRITE_SENDING ? WORK_WRITE_SENDING_WORDS : WORK_WRITE_WORDS[w.state],
       ...(w.state === WORK_WRITE_SENDING ? { sending: true } : {}),
       ...(w.why ? { why: WORK_WRITE_WHY_WORDS[w.why] } : {}),

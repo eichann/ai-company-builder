@@ -124,6 +124,8 @@ export interface FrameWriteRecord {
   frame: number | null
   afterAction: number
   why: WorkWriteWhy | null
+  /** The button the person pressed on ACB's card for it, before it was sent. */
+  pressed?: string
   /** A refused write read again and found unchanged, or not (agent-browser.md "Sent is not done"). */
   refusal?: 'unchanged' | 'unconfirmed'
   /** What the run promised for its bound fields, as the write sent them (the card's read-back compares with it). */
@@ -238,8 +240,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
 
   /** One held write from the moment it is held until its outcome is kept (once: `abandon` may keep it first). */
   /** `write` / `permittedAt`: its permit once given, so a write given up as unknown can still be answered about on the card. */
-  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; asking: boolean; nth: number }
-  type Kept = Omit<FrameWriteRecord, 'frame' | 'afterAction' | 'why'> & { why?: WorkWriteWhy }
+  interface Held { method: string; path: string; line: string; frame: number | null; recorded: boolean; write: number | null; permittedAt: string | null; afterAction: number; asking: boolean; nth: number; pressed?: string }
+  type Kept = Omit<FrameWriteRecord, 'frame' | 'afterAction' | 'why' | 'pressed'> & { why?: WorkWriteWhy }
   const pending = new Set<Held>()
   /** A write the site answered with success, not told yet: the page after it was not looked at (`lookedAfter`). */
   let unseen: ((shown: AfterSendLook) => Promise<void>) | null = null
@@ -265,7 +267,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
     // In the order the page made them: a send told after its page was looked at stands before the writes that followed it.
     const at = keptNth.filter(n => n < h.nth).length
     keptNth.splice(at, 0, h.nth)
-    records.splice(at, 0, { ...r, frame: h.frame, afterAction: h.afterAction, why: r.why ?? null })
+    records.splice(at, 0, { ...r, frame: h.frame, afterAction: h.afterAction, why: r.why ?? null, ...(h.pressed ? { pressed: h.pressed } : {}) })
     if (log.length < 60) log.splice(at, 0, workWriteLogStep({ after: deps.stepsSoFar(), frame: h.frame, method: h.method, path: h.path, host: deps.host, outcome }))
   }
 
@@ -457,6 +459,7 @@ export function createFrameWriter(deps: FrameWriterDeps) {
         return fail
       }
       pressRef = { seq: answer.seq, fingerprint }
+      h.pressed = frame.button ?? BROWSER_CONFIRM_BUTTON_DEFAULT
     }
     // What the run promised for this frame's bound fields, as this write carries them (the card's read-back compares with it).
     const promised = promise && frame.bind ? Object.fromEntries(Object.keys(frame.bind).map(k => [k, (shape.fields.get(k) ?? [''])[0]])) : null
@@ -636,8 +639,8 @@ export function createFrameWriter(deps: FrameWriterDeps) {
      * (once matched), the action it followed, the outcome or `sending`, a refusal's fixed reason. No value, path or text.
      */
     seen: (): WorkWriteSeen[] => [
-      ...records.map(r => ({ state: r.outcome, frame: r.frame, afterAction: r.afterAction, why: r.why })),
-      ...[...pending, ...(unseen && unseenHeld ? [unseenHeld] : [])].map(h => ({ state: 'sending' as const, frame: h.frame, afterAction: h.afterAction, why: null })),
+      ...records.map(r => ({ state: r.outcome, frame: r.frame, afterAction: r.afterAction, why: r.why, ...(r.pressed ? { pressed: r.pressed } : {}) })),
+      ...[...pending, ...(unseen && unseenHeld ? [unseenHeld] : [])].map(h => ({ state: 'sending' as const, frame: h.frame, afterAction: h.afterAction, why: null, ...(h.pressed ? { pressed: h.pressed } : {}) })),
     ],
     gaveUp: () => gaveUp,
     locked: () => locked,
