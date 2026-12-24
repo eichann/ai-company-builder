@@ -164,3 +164,12 @@ test('one job, one row: a set still to press is one 「確かめて送る（N件
   const bad = withSetRows(nextDecideState(DECIDE_NONE, ok(answer([approval('approval-aaa111', { set: { ...set, key: 'run-1' } })])), NOW)) as typeof drawn
   assert.deepEqual(bad.answer.items.map(i => i.key), ['record:approval-aaa111'])
 })
+
+test('a set\'s own row (a mail draft only, on its 案件) leaves the 案件\'s notices in お知らせ: it shows the set, not the 案件', () => {
+  const mailOnly = item({ key: 'record:deal-mail01', recordId: 'deal-mail01', recordType: 'deal', title: '架空工業 研修導入',
+    set: { key: 'set:run-9', recordId: 'deal-mail01', title: '架空工業 研修導入', count: 1 } })
+  const ready = nextDecideState(DECIDE_NONE, ok(answer([mailOnly, item({})])), NOW)
+  assert.deepEqual([...decideRecordIds(ready)!], ['task-aaa111'])
+  const drawn = withSetRows(ready) as Extract<DecideState, { status: 'ready' }>
+  assert.equal(decideLine(drawn.answer.items[0]), '確かめて送る（1件）')
+})

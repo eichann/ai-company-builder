@@ -48,9 +48,15 @@ export interface PressRuns {
   get(member: Member, runId: string): Outcome<{ run: AiRunView }>
 }
 
+/** What a set reads of a request: what its press is decided by (a card's `ApprovalView` has it, and so has `glance`). */
+export type PressRequest = Pick<ApprovalView, 'id' | 'state' | 'pluginId' | 'operation' | 'hash' | 'viewerMayApprove'> &
+  { outcome: { by: string; resultOperationId?: string | null } | null }
+
 /** What the press needs of the approvals (services/approvals.ts). */
 export interface PressApprovals {
   get(member: Member, id: string): Promise<Outcome<{ approval: ApprovalView }>>
+  /** The same request's few facts without its card (no look outside, nothing written); null where `get` finds none. */
+  glance(member: Member, id: string): PressRequest | null
   approve(member: Member, id: string, body: unknown, route?: { showsOkReasons?: boolean }): Promise<Outcome<{ approval: ApprovalView; operation?: PluginOperationRecordView }>>
 }
 
@@ -139,14 +145,14 @@ export function createPreparedPress(deps: PreparedPressDeps) {
   const { runs, approvals, mail } = deps
   const now = () => (deps.now ? deps.now() : new Date())
 
-  type Filled = { slot: PluginStepSend; approval?: ApprovalView; draft?: OutboundMailView }
+  type Filled = { slot: PluginStepSend; approval?: PressRequest; draft?: OutboundMailView }
   type SetRead = { readiness: PreparedSetView['readiness']; hash: string; filled: Filled[] }
 
   /**
    * The run, if it is the member's, and its set read for the member now: each declared slot with what fills it. A slot
    * filled twice, a thing no slot takes, or a required slot left empty make it `incomplete`.
    */
-  async function readSet(member: Member, runId: string): Promise<Outcome<SetRead>> {
+  async function readSet(member: Member, runId: string, glance = false): Promise<Outcome<SetRead>> {
     const got = runs.get(member, runId)
     if (!got.ok) return got
     const run = deps.companyData.forCompany(member.companyId).aiRuns.byId(runId)
@@ -163,9 +169,9 @@ export function createPreparedPress(deps: PreparedPressDeps) {
     for (const item of items) {
       let at: number
       if (item.kind === 'approval') {
-        const a = await approvals.get(member, item.id)
-        if (!a.ok) return refuse('forbidden', PREPARED_UNREADABLE.error, { code: PREPARED_UNREADABLE.code })
-        const v = a.value.approval
+        // A list (`glance`) reads no card: no look outside for similar records, nothing written.
+        const v = glance ? approvals.glance(member, item.id) : await approvals.get(member, item.id).then(a => (a.ok ? a.value.approval : null))
+        if (!v) return refuse('forbidden', PREPARED_UNREADABLE.error, { code: PREPARED_UNREADABLE.code })
         // A request withdrawn, sent back or gone stale fills no slot (nothing of it went; the AI may ask again).
         if (CLOSED_UNSENT.has(v.state)) continue
         at = v.pluginId === pluginId ? slots.findIndex(s => s.kind === 'operation' && s.operation === v.operation) : -1
@@ -200,14 +206,14 @@ export function createPreparedPress(deps: PreparedPressDeps) {
   const wordsOf = (body: Record<string, unknown>): string | null => (typeof body.error === 'string' ? body.error : null)
 
   /** A request the presser approves themselves: pending and theirs, or decided by them. Else it waits for someone else. */
-  function mine(member: Member, v: ApprovalView): boolean {
+  function mine(member: Member, v: PressRequest): boolean {
     if (v.state === 'pending') return v.viewerMayApprove
     if (v.state === 'approved' || v.state === 'failed') return v.outcome?.by === member.userId
     return true
   }
 
   /** What a decided request recorded (a second press, after a crash, or after a refusal), read back. */
-  function decided(member: Member, v: ApprovalView): SlotState {
+  function decided(member: Member, v: PressRequest): SlotState {
     if (v.state === 'approved') return storedWriteOutcome('plugin-write', 'applied').state
     // Used, and the write did not end well: what its own write recorded — 送れていない only when the outside refused it for
     // sure (`failed`); a write that may have landed, or none found, stays 分からない (never made twice from here).
@@ -241,7 +247,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
    * - a mail: `outbound.startSend` (outbound-mail.ts, in the same transaction as the busy check) inserts the send row
    *   before the provider is called; a second gets SEND_IN_PROGRESS.
    */
-  async function pressRequest(member: Member, v: ApprovalView, seen: string, showsOkReasons: boolean): Promise<SlotTry> {
+  async function pressRequest(member: Member, v: PressRequest, seen: string, showsOkReasons: boolean): Promise<SlotTry> {
     // The hash the person saw on this slot; an OK (`ok_by`) only when the press says its reasons were shown.
     const answer = await approvals.approve(member, v.id, { hash: seen, reason: PRESSED_REASON }, { showsOkReasons })
     if (answer.ok) {
@@ -359,7 +365,7 @@ export function createPreparedPress(deps: PreparedPressDeps) {
         const newest = await service.ofRecord(member, recordId)
         const runId = newest.ok ? newest.value.runId : null
         if (runId === null) continue
-        const set = await readSet(member, runId)
+        const set = await readSet(member, runId, true)
         if (!set.ok || set.value.readiness !== 'ready') continue
         const views = slotViews(member, set.value.filled)
         const itemIds = set.value.filled.flatMap((f, i) => (views[i]?.state === 'ready' && idOf(f) ? [idOf(f)!] : []))

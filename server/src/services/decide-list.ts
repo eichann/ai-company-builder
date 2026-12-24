@@ -109,7 +109,7 @@ export function createDecideListService(deps: DecideListDeps) {
      * shows a Skill asked to be shared (approvals.md "Skills asked to be shared"); to any other app such an approval
      * is no decision (it would approve it without placing it).
      */
-    list(member: Member, ask: { handed?: boolean; skillShare?: boolean; sets?: readonly SetToPress[] } = {}): DecideListAnswer {
+    list(member: Member, ask: { handed?: boolean; skillShare?: boolean; sets?: readonly SetToPress[]; setRows?: boolean } = {}): DecideListAnswer {
       const checkedAt = deps.clock.now()
       const handle = deps.companyData.forCompany(member.companyId)
       const records = handle.records
@@ -265,7 +265,7 @@ export function createDecideListService(deps: DecideListDeps) {
         ...askOf(s),
       }))
       // 「確かめて送る」 (one job, one row): the items of a set still to press, named only while the member reads its record.
-      const sets = setsOf(records, reads, items.map(i => i.recordId), ask.sets ?? [])
+      const sets = setsOf(records, reads, items.map(i => i.recordId), ask.sets ?? [], ask.setRows === true)
       for (const i of items) { const ref = sets.refs.get(i.recordId); if (ref) Object.assign(i, { set: ref }) }
       const all = sets.alone.length === 0 ? items : [...items, ...sets.alone].sort(compareItems)
       return { available: true, items: all, total: verdicts.length + sets.alone.length, coverage: verdicts.length > DECIDE_MAX ? ['items_cap'] : [], checkedAt, ...(ask.handed === true ? { handed: { total: handed.length } } : {}) }
@@ -373,9 +373,10 @@ export interface SetToPress { runId: string; recordId: string; itemIds: readonly
  * nothing (its items stay rows of their own); an item in two sets keeps the first (the newest). `count` = every item of the set ready to
  * press (each read by the member: `pendingSets` leaves out a set holding anything they cannot read).
  * A set none of whose items is a row here (only a mail draft: a draft is no decision of its own) comes back in `alone`, as the
- * row 「案ができました」 on its record — unless that record is already a row, which opens the same card.
+ * row 「案ができました」 on its record — unless that record is already a row, which opens the same card — and only for an app
+ * that draws a set's row (`ownRows`, `?sets=rows`: an older one would take the row for its record and hide its notices).
  */
-function setsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, answered: readonly string[], sets: readonly SetToPress[]):
+function setsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolean, answered: readonly string[], sets: readonly SetToPress[], ownRows: boolean):
   { refs: Map<string, DecideSetRef>; alone: DecideItemView[] } {
   const refs = new Map<string, DecideSetRef>()
   const alone: DecideItemView[] = []
@@ -388,7 +389,7 @@ function setsOf(records: RecordRepository, reads: (r: RecordAccessRow) => boolea
     if (!row || row.removedAt !== null || !reads(row)) continue
     const ref: DecideSetRef = { key: `set:${s.runId}`, recordId: s.recordId, title: row.title, count: s.itemIds.length }
     for (const id of mine) refs.set(id, ref)
-    if (mine.length > 0 || s.itemIds.some(id => here.has(id)) || here.has(s.recordId) || alone.some(a => a.recordId === s.recordId)) continue
+    if (!ownRows || mine.length > 0 || s.itemIds.some(id => here.has(id)) || here.has(s.recordId) || alone.some(a => a.recordId === s.recordId)) continue
     alone.push({ key: `record:${s.recordId}`, kind: 'came_back', back: 'draft_ready', recordId: s.recordId, recordType: row.type, title: row.title, at: s.at, due: null, set: ref })
   }
   return { refs, alone }

@@ -153,10 +153,17 @@ function world(o: {
   }
   const plugins = { operation: (id: string) => (o.pluginOps?.[id] ? { id, state: o.pluginOps[id] } : null) }
   const companyData = { forCompany: () => ({ aiRuns, plugins }) } as unknown as CompanyDataSource
+  /** The requests whose card (`get`) was read. */
+  const cards: string[] = []
   const presses: PressApprovals = {
     async get(_m, id) {
+      cards.push(id)
       const a = approvals.get(id)
       return a && !o.unreadable?.includes(id) ? ok({ approval: a }) : refuse('not-found', 'ありません')
+    },
+    glance(_m, id) {
+      const a = approvals.get(id)
+      return a && !o.unreadable?.includes(id) ? a : null
     },
     async approve(_m, id, body, route) {
       calls.push(`approve:${id}:${(body as { reason: string }).reason}`)
@@ -189,7 +196,7 @@ function world(o: {
   /** What the person saw: the set's hash and each slot's, as the app sends them back with the press. */
   const hash = async () => { const v = await service.view(member, 'run-1'); if (!v.ok) throw new Error(JSON.stringify(v)); return { hash: v.value.prepared.hash, slots: v.value.prepared.slots.map(x => ({ slot: x.slot, hash: x.hash })) } }
   return {
-    service, calls, hash, approvals, drafts, seenByApprove,
+    service, calls, cards, hash, approvals, drafts, seenByApprove,
     pressNow: async () => service.press(member, 'run-1', await hash()),
     /** A crash: a press took the claim and the process died (its finally never ran). */
     leftClaim: () => { press = { state: 'pressing', hash: 'h', claim: 'claim-dead', by: 'u1', at: new Date(clock).toISOString(), leaseUntil: new Date(clock + PRESS_LEASE_MS).toISOString() } },
@@ -466,6 +473,8 @@ describe('the sets still to press, for 決めること (one job, one row)', () =
       closed: onDeal, runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }],
     })
     expect(await w.service.pendingSets(member)).toStrictEqual([{ runId: 'run-1', recordId: 'deal-abc123', itemIds: ['apr-1'], at: '2026-12-20T09:00:00.000Z' }])
+    // A list reads no request's card (the card looks outside for similar records and may bring one in): only `glance`.
+    expect(w.cards).toEqual([])
   })
 
   it('a set holding something the member cannot read, or not the record\'s newest, is left out whole', async () => {

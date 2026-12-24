@@ -162,6 +162,8 @@ export function decideRecordIds(state: DecideState): ReadonlySet<string> | undef
   if (state.status !== 'ready') return undefined
   const ids = new Set<string>()
   for (const i of state.answer.items) {
+    // A set's own row (a mail draft only, on its 案件) shows the set, not the 案件: the 案件's notices stay in お知らせ.
+    if (i.set && i.set.recordId === i.recordId) continue
     ids.add(i.recordId)
     if (i.contactId) ids.add(i.contactId)
   }

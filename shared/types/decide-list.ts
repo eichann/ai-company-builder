@@ -113,6 +113,13 @@ export interface DecideItemView {
   set?: DecideSetRef
 }
 
+/**
+ * The app's mark that it draws a set's row (`?sets=rows`): only then does a set none of whose items is a row (a mail draft
+ * only) come as a row of its own, on its record. An app without the mark would read that row as the record shown in
+ * 決めること and leave the record's notices out of お知らせ.
+ */
+export const DECIDE_SET_ROWS_QUERY = 'sets=rows'
+
 export interface DecideSetRef {
   /** `set:<run id>`. */
   key: string

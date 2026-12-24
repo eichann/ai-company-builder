@@ -1819,6 +1819,30 @@ describe('access taken away while the outside system answers (second authorizati
     expect(db.prepare("SELECT COUNT(*) AS n FROM plugin_external_links WHERE company_id = ? AND object = 'deal' AND external_id = ?").get(CO, outsideId)).toEqual({ n: 1 })
   })
 
+  it('a list reading a create request (決めること\'s sets, `glance`) looks nothing up outside and writes nothing; it says what the card says', async () => {
+    const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
+    const made = await person('op-member', 'POST', '/create/create_deal', { title: 'ゼミ研修（西の架空高校）', fields: { stage: 'proposal' } })
+    const id = made.body.data.approval.id as string
+    // Made outside after the request was asked: the card would look it up and bring it in; a list must not.
+    const outsideId = await dealMadeOutside('ゼミ研修 西の架空高校')
+    const outside = fake.requests.length
+    const rows = () => db.prepare('SELECT (SELECT COUNT(*) FROM records) + (SELECT COUNT(*) FROM plugin_external_links) AS n').get() as Json
+    const before = rows()
+    const glance = services.approvals.glance(opMember, id)
+    // Anything it started would have reached the outside system by now.
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(fake.requests.length).toBe(outside)
+    expect(rows()).toEqual(before)
+    expect(linked(outsideId)).toBeUndefined()
+    const card = await services.approvals.get(opMember, id)
+    const { id: cid, state, pluginId, operation, hash, viewerMayApprove } = card.value.approval
+    expect(glance).toEqual({ id: cid, state, pluginId, operation, hash, viewerMayApprove, outcome: null })
+    // What the list was kept from: the card did look outside.
+    expect(fake.requests.length).toBeGreaterThan(outside)
+    // Someone who may not read it gets nothing, as from the card.
+    expect(services.approvals.glance({ companyId: CO, userId: 'op-reader', role: 'member' }, id)).toBeNull()
+  })
+
   it('similar deals: taken away while the outside deal is read, nothing of it is brought in or shown', async () => {
     const opMember = { companyId: CO, userId: 'op-member', role: 'member' as const }
     const outsideId = await dealMadeOutside('ゼミ研修 南の架空大学')
