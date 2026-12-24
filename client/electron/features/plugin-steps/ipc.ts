@@ -116,15 +116,16 @@ export function registerPluginStepsIpc(ipc: IpcRegistrar, deps: PluginStepsIpcDe
     return steps.filter(s => s.start === 'person').map(s => ({ pluginId: s.pluginId, step: s.step, label: s.label }))
   })
 
-  ipc.handle('pluginSteps:deliverables', async (_event, companyId, recordId): Promise<StepDeliverablesView | null> => {
+  ipc.handle('pluginSteps:deliverables', async (_event, companyId, recordId): Promise<StepDeliverablesView | 'unread' | null> => {
     if (typeof companyId !== 'string' || !COMPANY.test(companyId) || typeof recordId !== 'string' || !ID.test(recordId)) return null
     const q = await session(companyId, 'POST', '/records/query', { type: 'task', link: { name: 'bundle', id: recordId }, limit: 20 })
     const records = q?.status === 200 ? (q.data as { records?: unknown } | undefined)?.records : undefined
-    const taskId = Array.isArray(records) ? deliverableTaskOf(records as RecordSummary[]) : null
+    if (!Array.isArray(records)) return 'unread'
+    const taskId = deliverableTaskOf(records as RecordSummary[])
     if (!taskId || !ID.test(taskId)) return null
     const d = await session(companyId, 'GET', `/records/item/${encodeURIComponent(taskId)}`)
     const detail = d?.status === 200 ? d.data as RecordDetail | undefined : undefined
-    return detail?.record && Array.isArray(detail.links) ? stepDeliverablesOf(detail) : null
+    return detail?.record && Array.isArray(detail.links) ? stepDeliverablesOf(detail) : 'unread'
   })
 
   /** A person's start of a step: the server pins it, main reads the pinned procedure on this PC and makes the first message. */

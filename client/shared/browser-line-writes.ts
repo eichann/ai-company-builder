@@ -23,6 +23,7 @@ import type { BrowserMap } from '../../shared/core/browser-map'
 import type { BrowserOpenedLine } from '../../shared/core/browser-opened'
 import type { BrowserLineWrite } from '../../shared/core/browser-write-line'
 import type { BrowserGateDecision, BrowserRunGateHooks } from './browser-runner'
+import type { WorkValue } from './browser-carried'
 import { readBrowserOperatorTrail, readBrowserStopNext, readBrowserStopScreen, readFixDraft, type BrowserOperatorTrail, type BrowserStopNext, type BrowserStopScreen } from './browser-operator-trail'
 
 /** A form write's value source: the written object's id, its parent's id, or the value the line adds. */
@@ -319,6 +320,8 @@ export interface BrowserWriteResultView {
 export interface BrowserWriteView {
   title: string
   siteLabel: string
+  /** The site's domain where `siteLabel` is a name (an opened line's card): what ［見る］ opens. */
+  siteHost?: string
   phase: BrowserWriteCardPhase
   values: BrowserWriteCardValue[]
   sentences: string[]
@@ -344,7 +347,7 @@ export interface BrowserWriteView {
    * A write run's own values the member gave (each label and the value whole, line breaks kept; the person's card only):
    * the card lists each with its length and opens to the full text (review of #1651). Absent: none given.
    */
-  mine?: Array<{ label: string; value: string }>
+  mine?: WorkValue[]
   /**
    * A write outside the run's promise waiting for the person's ［書いてよい］／［書かない］ (agent-browser.md "The run's promise"):
    * its line and what is outside the promise, in plain words (the person's card only); absent: none waiting.
@@ -407,12 +410,14 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
   const ask = a && typeof a === 'object' && Object.keys(a).length === 2 && isStrMax(a.line, 300) && askItems(a.items) ? { line: a.line, items: [...a.items] } : null
   // The member's own values only in their exact shape (else left off; the card still shows).
   const mine = readMine(x.mine)
+  // One carried from a site is never shown without where it came from: such a view out of shape is no card to press.
+  if (!mine && Array.isArray(x.mine) && x.mine.some(i => (i as WorkValue | null)?.from !== undefined)) return null
   // The person's press (a write sent from ACB) only in its exact shape (else left off: nothing can be pressed, the write
   // waits until the card's time and is not sent). Without this the card never shows its ［申請する］.
   const press = readPress(x.press)
   const fixDraft = readFixDraft(x.fixDraft)
   return {
-    title: x.title, siteLabel: x.siteLabel, phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], card,
+    title: x.title, siteLabel: x.siteLabel, ...(isStrMax(x.siteHost, 253) ? { siteHost: x.siteHost } : {}), phase: x.phase as BrowserWriteCardPhase, values, sentences: [...x.sentences], card,
     readAt: x.readAt as string | null, contentHash: x.contentHash as string | null, message: x.message as string | null, result,
     ...(x.cancellable === true ? { cancellable: true } : {}), ...(trail ? { trail } : {}), ...(next ? { next } : {}), ...(screen ? { screen } : {}),
     ...(ask ? { ask } : {}), ...(press ? { press } : {}), ...(fixDraft ? { fixDraft } : {}), ...(mine ? { mine } : {}),
@@ -422,11 +427,13 @@ export function readBrowserWriteView(v: unknown, readCard: (c: unknown) => Brows
 /** The member's own values as main sends them: at most 16, a label ≤ 200 and a value ≤ 10,000 characters each. */
 function readMine(v: unknown): NonNullable<BrowserWriteView['mine']> | null {
   if (!Array.isArray(v) || v.length === 0 || v.length > 16) return null
-  const out: Array<{ label: string; value: string }> = []
+  const out: WorkValue[] = []
   for (const raw of v) {
     const i = raw as Record<string, unknown>
     if (!i || typeof i !== 'object' || !isStrMax(i.label, 200) || !isStrMax(i.value, 10_000)) return null
-    out.push({ label: i.label, value: i.value })
+    const f = i.from as Record<string, unknown> | undefined
+    if (f !== undefined && (!f || !isStrMax(f.site, 300) || !isStrMax(f.at, 40) || !isStrMax(f.line, 400))) return null
+    out.push({ label: i.label, value: i.value, ...(f ? { from: { site: f.site as string, at: f.at as string, line: f.line as string } } : {}) })
   }
   return out
 }

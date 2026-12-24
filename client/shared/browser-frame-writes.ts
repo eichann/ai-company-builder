@@ -16,18 +16,20 @@
  */
 import { outsideValue, type OutsideValue } from '../../shared/core/outside-text'
 import { browserFrameMismatch, browserFramePathFits, browserAdhocWritesProblem, type BrowserFrameMismatch, type BrowserFrameRequest, type BrowserMadeIds } from '../../shared/core/browser-frame-match'
-import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
-import { isSensitiveFieldName } from '../../shared/core/browser-recording'
-import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserValueText, type BrowserPermitCheck } from '../../shared/core/browser-run-promise'
+import { BROWSER_CONFIRM_BUTTON_DEFAULT, browserConfirmUnexplained, BROWSER_SKILL_LIMITS, browserReceiptIn, browserSkillDeclarationFrom, browserSkillQueryWords, browserSkillWriteDoes, browserSkillWriteLine, isBrowserSkillReceipt, type BrowserSkillWrite } from '../../shared/core/browser-skill'
+import { isSecretFieldName, isSensitiveFieldName } from '../../shared/core/browser-recording'
+import { BROWSER_PROMISE_LIMITS, browserOpenSegments, browserPathSegments, browserPromiseImplicitField, browserPromiseLabelKey, browserPromiseValueKey, browserValueText, type BrowserPermitCheck, type BrowserPromiseBroken, type BrowserPromiseFrame } from '../../shared/core/browser-run-promise'
 import { browserRunAddressPattern, browserRunWriteMethod, type BrowserRunWriteOutcome, type BrowserRunWriteStep } from '../../shared/core/browser-run-log'
 import { BROWSER_CARD_CHECKED_BY_WORDS, type BrowserCard, type BrowserCardCheck, type BrowserCardRow, type BrowserCardSection, type BrowserCardValue } from '../../shared/core/browser-card'
 import type { BrowserFrameView } from '../../shared/types/browser-frames'
 import type { BrowserWriteOutcome, BrowserWriteSteps } from './browser-runner'
 import type { HeldPart } from './browser-attach'
-import { answerProblemWords, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
+import { BROWSER_WORDS } from './browser-operation'
+import { BROWSER_WRITE_CARD_WORDS, type BrowserWriteView } from './browser-line-writes'
+import { answerProblemWords, BROWSER_STOP_WORDS, DRAFT_FIX_WORDS, stopQuestion, type BrowserAnswerProblem, type BrowserStopNext } from './browser-operator-trail'
 import type { BrowserOperatorToolset } from './browser-operator-toolset-choice'
 import {
-  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, optionsLeftOutWords, parseBrowseAnswer,
+  BROWSER_BROWSE_LIMITS, BROWSER_BROWSE_STOPS, OPERATOR_ACTION_LINES, OPERATOR_MEMO_KEYS, OPERATOR_OUTSIDE_LINE, OPERATOR_REASON_LINE, OPERATOR_SCREEN_LINES, browseHeading, operatorReason, pageMaterial, parseBrowseAnswer,
   type BrowserAttachAction, type BrowserBrowseAction, type BrowserBrowseStop, type BrowserOperatorHistoryEntry, type BrowserPageSnapshot,
 } from './browser-browse'
 
@@ -150,6 +152,8 @@ export interface HeldWriteShape {
   query: string | null
   /** Every body field by name (form, multipart text parts, a JSON object's top-level keys), values as text. */
   fields: ReadonlyMap<string, readonly string[]>
+  /** A JSON body's fields whose value is a list or an object (`fields` cannot say it): the value as JSON text. */
+  nested?: ReadonlyMap<string, string>
 }
 
 const formFields = (text: string): Map<string, string[]> => {
@@ -163,15 +167,17 @@ const formFields = (text: string): Map<string, string[]> => {
  * or `null` carries what it sends without any field name, so no frame, promise or card could say what goes — it was read
  * as "no field" before and passed every field check (review of #1652). Refused as unreadable, never sent.
  */
-function jsonFields(text: string): Map<string, string[]> | null {
+function jsonFields(text: string): { fields: Map<string, string[]>; nested: Map<string, string> } | null {
   let v: unknown
   try { v = JSON.parse(text) } catch { return null }
   const out = new Map<string, string[]>()
+  const nested = new Map<string, string>()
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
     out.set(k, [typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : x === null ? '' : '\u0000'])
+    if (x !== null && typeof x === 'object') nested.set(k, JSON.stringify(x))
   }
-  return out
+  return { fields: out, nested }
 }
 
 /** A multipart body's text parts; a part carrying a file (`filename`) refuses the whole write (design memo 追記). */
@@ -208,6 +214,7 @@ export function readHeldWrite(input: { method: string; url: string; host: string
   try { u = new URL(input.url) } catch { return { ok: false, problem: 'host' } }
   if (u.protocol !== 'https:' || u.hostname !== input.host || u.port !== '' || u.username !== '' || u.password !== '') return { ok: false, problem: 'host' }
   let fields: Map<string, string[]>
+  let nested: Map<string, string> | null = null
   const type = input.contentType.toLowerCase()
   if (input.body.kind === 'unreadable') return { ok: false, problem: 'unreadable' }
   // A file element only the run can fill (from the copy it read): never read as it is.
@@ -223,7 +230,8 @@ export function readHeldWrite(input: { method: string; url: string; host: string
   else if (/^application\/([a-z0-9.+-]*\+)?json\b/.test(type)) {
     const j = jsonFields(input.body.text)
     if (!j) return { ok: false, problem: 'unreadable' }
-    fields = j
+    fields = j.fields
+    nested = j.nested
   } else if (type.startsWith('multipart/form-data')) {
     const mp = multipartFields(input.body.text, input.contentType)
     if (mp === 'file') return { ok: false, problem: 'file' }
@@ -233,11 +241,11 @@ export function readHeldWrite(input: { method: string; url: string; host: string
   if ((fields.get('_method')?.length ?? 0) > 1) return { ok: false, problem: 'repeated-method' }
   // `search` is '' both for no `?` and for a bare one; the address (without its fragment) tells them apart.
   const query = u.search !== '' ? u.search.slice(1) : u.href.split('#')[0].includes('?') ? '' : null
-  return { ok: true, shape: { method: input.method.toUpperCase(), path: u.pathname, query, fields } }
+  return { ok: true, shape: { method: input.method.toUpperCase(), path: u.pathname, query, fields, ...(nested?.size ? { nested } : {}) } }
 }
 
 /** One frame of the run as the app holds it: the server's view (its fixed fields, how many units are left). */
-export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'button' | 'money' | 'files' | 'receipt'> & {
+export type WorkFrame = Pick<BrowserFrameView, 'frame' | 'method' | 'path' | 'fields' | 'max' | 'left' | 'body' | 'bind' | 'confirm' | 'show' | 'showAll' | 'button' | 'money' | 'files' | 'receipt'> & {
   /** The exact query (null: none; the server's view leaves it out then). Required here so no copy of a frame drops it. */
   query: string | null
 }
@@ -252,7 +260,7 @@ export const workFrameOf = (f: BrowserFrameView): WorkFrame => ({
   // A write the person sends from ACB, and its card's words (an older server's view has no `show`: every body field it
   // carries is then unexplained, so the write is refused, never sent without the person seeing it).
   ...(f.confirm === 'person' ? {
-    confirm: 'person' as const, ...(f.show && typeof f.show === 'object' ? { show: { ...f.show } } : {}),
+    confirm: 'person' as const, ...(f.show && typeof f.show === 'object' ? { show: { ...f.show } } : {}), ...(f.showAll === true ? { showAll: true as const } : {}),
     ...(typeof f.button === 'string' ? { button: f.button } : {}), ...(Array.isArray(f.money) ? { money: [...f.money] } : {}),
     ...(f.files && typeof f.files === 'object' && !Array.isArray(f.files) ? { files: { ...f.files } } : {}),
   } : {}),
@@ -323,7 +331,8 @@ export const pressValueShowable = (value: string): boolean => !PRESS_VALUE_BAD_R
  * fields are left out; a field nobody can explain never gets here (the promise refused it first). Null when a value
  * cannot be shown as it is sent (`pressValueShowable`): such a write is refused, never pressed.
  */
-export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'money'>, shape: HeldWriteShape): PressCardItem[] | null {
+export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' | 'showAll' | 'money'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }> = []): PressCardItem[] | null {
+  if (frame.showAll) return pressEveryField(frame, shape, known)
   const own = (o: Readonly<Record<string, string>> | undefined, k: string) => o !== undefined && Object.prototype.hasOwnProperty.call(o, k)
   const money = new Set(frame.money ?? [])
   const items: PressCardItem[] = []
@@ -348,6 +357,56 @@ export function pressCardItems(frame: Pick<WorkFrame, 'path' | 'bind' | 'show' |
   // the person did not give (the record it writes to among them), then the person's own; the page's order within each.
   const rank = (i: PressCardItem) => (i.money ? 0 : i.byAi ? 1 : 2)
   return items.map((item, at) => ({ item, at })).sort((a, b) => rank(a.item) - rank(b.item) || a.at - b.at).map(({ item }) => ({ label: item.label, value: item.value, byAi: item.byAi }))
+}
+
+/** A value for the card with what stands under a password, token or session name inside its JSON left out (`isSecretFieldName`). */
+function withoutSecrets(value: string): string {
+  if (!/^\s*[[{]/.test(value)) return value
+  let found = false
+  try {
+    const kept = JSON.stringify(JSON.parse(value), (k, v: unknown) => {
+      if (k === '' || !isSecretFieldName(k)) return v
+      found = true
+      return BROWSER_WORK_CARD_WORDS.pressSecret
+    })
+    return found ? kept : value
+  } catch { return value }
+}
+
+/**
+ * The card of a write nobody declared the fields of (`showAll`: a one-off plan's write the member presses themselves):
+ * where it goes, then **every** field it carries but the frameworks' anti-forgery ones, which hold no business value. A value
+ * the person gave or saw in the preview (`known`) has its name and comes first — only when that value stands for one name
+ * and one field, so a number that happens to be the same is never named wrongly — and the site's own name of the field
+ * stands beside it: the right value in the wrong field (two dates the other way round) must be seen here. When the field's
+ * name is another thing the person asked for, the row says it may be the wrong field, before all others. Any other field has
+ * the site's own name and is marked as not the person's; a password's or a session's value is not shown. Null when a name or
+ * a value cannot be shown as it is sent: refused, never pressed.
+ */
+function pressEveryField(frame: Pick<WorkFrame, 'path'>, shape: HeldWriteShape, known: ReadonlyArray<{ label: string; value: string }>): PressCardItem[] | null {
+  // Where it goes: a part the plan left open, and one it wrote out itself that holds a number (which record; not an address's `v2`).
+  const open = frame.path.split('/').map(seg => (/\d/.test(seg) && !/^v\d+$/i.test(seg) ? '{x}' : seg)).join('/')
+  const target = pressCardItems({ path: open }, { ...shape, fields: new Map() })
+  if (!target) return null
+  const rows = [...shape.fields].filter(([k]) => !browserPromiseImplicitField(k)).map(([k, sent]) => ({ name: k, value: shape.nested?.get(k) ?? sent.map(browserValueText).join('、') }))
+  if (!rows.every(r => r.name.length <= 200 && pressValueShowable(r.name) && pressValueShowable(r.value))) return null
+  const key = (v: string) => browserPromiseValueKey(v)
+  const named = (value: string): string | null => {
+    const labels = new Set(known.filter(k => key(k.value) === key(value)).map(k => k.label))
+    // One letter or digit says too little to be the same thing.
+    return [...value].length > 1 && labels.size === 1 && rows.filter(r => key(r.value) === key(value)).length === 1 ? [...labels][0] : null
+  }
+  const items = rows.map((r) => {
+    if (isSecretFieldName(r.name)) return { rank: 2, label: r.name, value: BROWSER_WORK_CARD_WORDS.pressSecret, byAi: true }
+    const label = named(r.value)
+    const at = browserPromiseLabelKey(r.name)
+    const wrong = label !== null && at !== browserPromiseLabelKey(label) && known.some(k => browserPromiseLabelKey(k.label) === at)
+    const whole = label === null ? r.name : BROWSER_WORK_CARD_WORDS.pressField(label, r.name, wrong)
+    // Too long for a row's heading: the site's name alone, marked.
+    const fits = whole.length <= 200
+    return { rank: wrong ? 0 : label !== null && fits ? 1 : 2, label: fits ? whole : r.name, value: r.value === '' ? BROWSER_WORK_CARD_WORDS.pressEmpty : withoutSecrets(r.value), byAi: label === null || !fits }
+  })
+  return [...target, ...[0, 1, 2].flatMap(rank => items.filter(i => i.rank === rank).map(({ label, value, byAi }) => ({ label, value, byAi })))]
 }
 
 /**
@@ -393,10 +452,12 @@ export function frameRequestFor(frame: Pick<WorkFrame, 'fields'>, shape: HeldWri
 /**
  * The first frame with a unit left that the held write fits, or why none (`used-up` when one fits but is spent, else the
  * first frame's reason). `made`: what this run made so far (the ids the server recorded from this run's done writes), for a
- * `{made:<n>}` frame.
+ * `{made:<n>}` frame. `differs`: at a frame's own address, the names of its fixed fields this write leaves out or gives
+ * another value (never a value: for the person's card).
  */
-export function pickFrame(frames: readonly WorkFrame[], shape: HeldWriteShape, made?: BrowserMadeIds): { frame: WorkFrame; request: BrowserFrameRequest } | { mismatch: BrowserFrameMismatch | 'used-up' | 'none' } {
+export function pickFrame(frames: readonly WorkFrame[], shape: HeldWriteShape, made?: BrowserMadeIds): { frame: WorkFrame; request: BrowserFrameRequest } | { mismatch: BrowserFrameMismatch | 'used-up' | 'none'; differs?: string[] } {
   let first: BrowserFrameMismatch | null = null
+  const differs = new Set<string>()
   let usedUp = false
   for (const f of frames) {
     const request = frameRequestFor(f, shape)
@@ -407,8 +468,15 @@ export function pickFrame(frames: readonly WorkFrame[], shape: HeldWriteShape, m
       continue
     }
     first ??= why
+    // The same request with the frame's own fields fits: only they keep it out.
+    const asDeclared = { method: shape.method, path: shape.query === null ? shape.path : `${shape.path}?${shape.query}`, fields: { ...f.fields } }
+    if (browserFrameMismatch(frameWrite(f), asDeclared, made) !== null) continue
+    for (const [k, v] of Object.entries(f.fields)) {
+      const sent = shape.fields.get(k)
+      if (k !== '_method' && !(sent?.length === 1 && sent[0] === v)) differs.add(k)
+    }
   }
-  return { mismatch: usedUp ? 'used-up' : first ?? 'none' }
+  return { mismatch: usedUp ? 'used-up' : first ?? 'none', ...(!usedUp && differs.size > 0 ? { differs: [...differs] } : {}) }
 }
 
 /**
@@ -897,7 +965,9 @@ export type WorkWriteWhy = keyof typeof WORK_WRITE_WHY_WORDS
  * or not matched yet), after which of the operator's actions (its history's number; 0 = before any) it was held, and a
  * refusal's or a not-sent write's fixed reason. Nothing the page or the site sent.
  */
-export interface WorkWriteSeen { state: WorkWriteState; frame: number | null; afterAction: number; why: WorkWriteWhy | null }
+export interface WorkWriteSeen { state: WorkWriteState; frame: number | null; afterAction: number; why: WorkWriteWhy | null; /** The person pressed this button on ACB's card before it was sent. */ pressed?: string }
+/** Told of a write the person sent: they read it and pressed, before anything left (trial 12/24: the operator wrote that it had sent before they checked). */
+export const workPersonPressed = (button: string): string => `本人が、ACB のカードで中身を確かめてから［${button}］を押しました`
 
 /**
  * What the person said, as handed to the operator: their prohibitions and limits, their values (each as said), and — when
@@ -953,7 +1023,6 @@ export function workMaterial(input: {
   personSends?: readonly string[]
 }): unknown {
   const o = (s: string): OutsideValue => outsideValue(s)
-  const p = input.page
   return {
     phase: input.phase,
     person: {
@@ -966,25 +1035,13 @@ export function workMaterial(input: {
     request: input.skill ? null : input.request,
     items: input.items.map((heading, i) => ({ number: i + 1, heading: o(heading) })),
     frames: input.frames ? input.frames.map(f => ({ frame: f.frame, method: f.method, path: f.path, ...(f.query !== null ? { query: f.query } : {}), fields: f.fields, left: f.left })) : null,
-    page: {
-      address: o(p.address), title: o(p.title), text: o(p.text), truncated: p.truncated,
-      elements: p.elements.map(e => ({
-        ref: e.ref, role: e.role, name: o(e.name),
-        ...(e.path !== undefined ? { path: o(e.path) } : {}),
-        ...(e.value !== undefined ? { value: o(e.value) } : {}),
-        ...(e.options ? { options: e.options.map(o) } : {}),
-        ...(e.optionsLeftOut ? { optionsLeftOut: optionsLeftOutWords(e.optionsLeftOut) } : {}),
-        ...(e.checked !== undefined ? { checked: e.checked } : {}),
-        ...(e.selected !== undefined ? { selected: e.selected } : {}),
-      })),
-      ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
-      ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
-    },
+    page: pageMaterial(input.page),
     history: input.history.map((h, i) => (h.why === 'sending' || h.why === 'label' || h.why === 'no-value' || h.why === 'value-mixed'
       ? { number: i + 1, do: h.do, ...(h.ref !== undefined ? { ref: h.ref } : {}), outcome: h.outcome, result: h.why === 'label' ? WORK_LABEL_NOT_TYPED : h.why === 'sending' ? WORK_NOT_PRESSED_WHILE_SENDING : WORK_VALUE_NOT_TYPED[h.why] }
       : { number: i + 1, ...h })),
     writes: input.writes.map((w, i) => ({
       number: i + 1, frame: w.frame, afterAction: w.afterAction,
+      ...(w.pressed ? { person: workPersonPressed(w.pressed) } : {}),
       result: w.state === WORK_WRITE_SENDING ? WORK_WRITE_SENDING_WORDS : WORK_WRITE_WORDS[w.state],
       ...(w.state === WORK_WRITE_SENDING ? { sending: true } : {}),
       ...(w.why ? { why: WORK_WRITE_WHY_WORDS[w.why] } : {}),
@@ -1054,7 +1111,7 @@ export type WorkStopReason = typeof WORK_STOP_REASONS[number]
  * site): its card offers ［AI に手順を直してもらう］. Not a login, a question, the time, the network or a stop by a person.
  */
 const DRAFT_MENDABLE: readonly WorkStopReason[] = ['not-found', 'blocked', 'refused', 'operator', 'server-refused', 'rounds']
-export const draftCanMend = (end: { kind: string; why?: WorkStopReason }): boolean => end.kind === 'stopped' && end.why !== undefined && DRAFT_MENDABLE.includes(end.why)
+export const draftCanMend = (end: { kind: string; why?: WorkStopReason; refusedWrite?: true }): boolean => end.kind === 'stopped' && end.why !== undefined && (end.refusedWrite === true || DRAFT_MENDABLE.includes(end.why))
 
 /**
  * What reading back says of a finished run (agent-browser.md "Sent is not done"): every write the site took read again and
@@ -1071,8 +1128,10 @@ export type WorkEnd =
    * ended with no write of the page at all — so no such card came up (trial 12/24: the steps said "the person presses").
    */
   | { kind: 'done'; business?: WorkBusiness; notReached?: readonly string[] }
-  | { kind: 'unknown' }
-  | { kind: 'stopped'; why: WorkStopReason }
+  /** `signedOut`: the site's sign-in page came right after the send. */
+  | { kind: 'unknown'; signedOut?: true }
+  /** `refusedWrite`: the operator's own reason stands, and a write of the run was refused before that: both are told. */
+  | { kind: 'stopped'; why: WorkStopReason; refusedWrite?: true }
 
 /** Why one of the work's files cannot go, and what the consultation AI does next (fixed words; never the path). */
 const WORK_ATTACH_REFUSED = {
@@ -1149,7 +1208,9 @@ export const BROWSER_WORK_WORDS = {
   done: '済みました。読み直して、約束した値と送った値になっていることを確かめました。したことと読み直した結果はカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見るよう伝えて、次の作業に進んでください。',
   doneUnconfirmed: '書き込みは送り、サイトは受け付けました。ただ、読み直して約束どおりになったかは確かめられませんでした（止まってはいません）。したことはカードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
   doneDiffers: '書き込みは送り、サイトは受け付けましたが、読み直すと、約束した値や送った値と違う項目がありました。カードとして相談に出しました。サイトの内容はカードにだけ出ていて、あなたには見えません。内容を推測して書かず、ユーザーにカードを見て、サイトの画面で確かめるよう伝えてください。',
-  unknown: '分からない書き込みがあります（送ったあと、サイトから答えが来ませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
+  unknown: '分からない書き込みがあります（送ったあと、サイトが受け付けたか確かめられませんでした）。もう一度は送りません。ユーザーに、カードを見てサイトの画面で確かめてもらってください。',
+  /** After `unknown`: the login ran out at the send. */
+  unknownSignedOut: '送った直後に、サイトがログインの画面になりました。カードに［開いてログインする］を出しました。ユーザーにログインしてもらい、入っているかを見てもらってから、カードの［済んでいた］か［されていなかった］を押してもらってください。確かめる前に、もう一度入れることを勧めないでください。',
   doneNothingSent: 'ブラウザ操作の係の AI は終わったと答えましたが、この作業ではサイトに何も送っていません（送った書き込みは0件です）。サイトに入れる・申請するなどの作業なら、まだ済んでいません。済んだ・送ったと伝えず、ユーザーにそのまま伝えて、カードとサイトの画面を見てもらってください。',
   /** The same, when the approved steps hold a write the person sends from a card and that card never came up. */
   doneNotReached: (buttons: readonly string[]) => `この作業では、まだ${buttonList(buttons)}は済んでいません。ブラウザ操作の係の AI は、送る前にユーザーへ見せるカードが出る前に終わりました（サイトに送った書き込みは0件です）。済んだ・送ったと伝えず、このとおり伝えてください。ユーザーに自分で入力し直すよう勧めず、カードを見てもらって続けるか聞き、続けるなら同じ作業をもう一度頼んでください（サイトに送るのは、ユーザーがカードの${buttonList(buttons)}を押した時だけです）。`,
@@ -1171,7 +1232,7 @@ export const BROWSER_WORK_WORDS = {
     'server-refused': '止まりました：サーバーが続けることを断りました（会社の設定・許可・この PC の登録のどれかが変わりました）。',
     'earlier-done': '止まりました：前に送って結果が分からなかった書き込みについて、ユーザーが「済んでいた」と答えました。同じものを二重に作らないよう、この作業ではサイトに何も書いていません。',
     'earlier-unknown': '止まりました：前に送って結果が分からない書き込みがあり、ユーザーの答え（済んでいた／されていなかった）がなかったため、この作業ではサイトに何も書いていません。',
-    'read-back': '止まりました：書き込みの答えがサイトから来なかったため、作業をそこで止めました。読み直したところ、その書き込みは済んでいました（もう一度は送りません）。',
+    'read-back': '止まりました：書き込みをサイトが受け付けたか確かめられなかったため、作業をそこで止めました。読み直したところ、その書き込みは済んでいました（もう一度は送りません）。',
     'steps-unsealed': '始めませんでした：サーバーが Skill の手順の版を答えなかったため（サーバーが古い）、承認された手順か確かめられません。サイトには何も書いていません。',
     'steps-too-large': '始めませんでした：Skill の手順（SKILL.md と site-notes.md）が長すぎて、全部を係の AI に渡せません。サイトには何も書いていません。管理者に手順を短くしてもらってください。',
     'steps-missing': '始めませんでした：この PC に Skill の手順（SKILL.md・site-notes.md）がありません（その部署のフォルダをダウンロードしていないなど）。サイトには何も書いていません。',
@@ -1180,6 +1241,8 @@ export const BROWSER_WORK_WORDS = {
     'draft-steps-missing': '始めませんでした：手順の下書きを読めませんでした（サーバーに届かなかった、または下書きが消えた）。サイトには何も書いていません。少しあとで、もう一度頼んでください。',
     'draft-steps-changed': '始めませんでした：頼んだあとで、手順の下書きが直されました。サイトには何も書いていません。今の下書きを読んで、その版でもう一度頼んでください。',
   } satisfies Record<WorkStopReason, string>,
+  /** Beside the operator's own reason (`refusedWrite`), on the card and to the AI. */
+  alsoRefused: 'その前に、承認した範囲に合わない書き込みがあり、送らずに止めています。',
   stoppedFooter: 'ユーザーにカードを見て、サイトの画面で確かめてもらってください。',
   /**
    * In place of the footer when the card asks the member to decide (its question is never in these words). Only said for a
@@ -1190,6 +1253,12 @@ export const BROWSER_WORK_WORDS = {
   loginFooter: 'この作業では、サイトにまだ何も書いていません。カードに［開いてログインする］を出しました。ユーザーの返事を待ってください。ユーザーがログインして ACB の画面に戻ると、「続きから進めてください」という決まった言葉が届きます。そのときは同じ頼みをもう一度してください（decision は入れません）。',
   /** A login stop after a write was held: the card offers the window only; the member asks again (no going on by itself). */
   loginAgainFooter: 'カードに［開いてログインする］を出しました。この作業はもうサイトに書いているので、続きからは再開しません。ユーザーにカードを見て、ログインしてからもう一度頼むよう伝えてください（済んだことも書いてもらってください）。',
+  /** The buttons that stand on the ended card (`workCardButtons`), so none is named that is not there. */
+  buttons: ({ now, later }: WorkCardButtons) => {
+    const named = (labels: readonly string[]) => labels.map(l => `［${l}］`).join('')
+    const first = now.length > 0 ? `カードに今出ているボタンは${named(now)}だけです。` : 'カードに今、ボタンは出ていません。'
+    return `${first}${later.length > 0 ? `${named(later)}は、カードに書いてある時刻から出ます。` : ''}ほかのボタンを案内しないでください。`
+  },
   /** A `decision` that names no stopped card the member answered here (or one already used, or of another site or Skill). */
   badDecision: 'decision のカードの番号は、ユーザーが［そのまま進める］を押した、または［開いてログインする］から戻ったカードのものではありません（もう使った、別のサイトや Skill のもの、時間が過ぎたなど）。何もしていません。ユーザーにカードで答えてもらうか、新しく頼み直してください。',
   unread: (headings: readonly string[]) => `読めなかったもの：${headings.map(h => `「${h}」`).join('、')}`,
@@ -1203,10 +1272,11 @@ const WW = BROWSER_WORK_WORDS
  * the chat AI's own `items` by number, and the Skill's `after_read` patterns that could not be read (company-reviewed text,
  * shown as written) — never anything of the page, nor the operator's question (`asked` only says the card asks one).
  */
-export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = []): string {
+export function workWordsForAi(end: WorkEnd, items: readonly string[], unread: readonly number[], unreadAddresses: readonly string[] = [], asked: boolean | 'login' = false, receipts: readonly WorkReceipt[] = [], buttons: WorkCardButtons = { now: [], later: [] }): string {
   const headings = [...unread.map(n => items[n - 1]).filter((h): h is string => typeof h === 'string'), ...unreadAddresses]
   const doneWords = end.kind === 'done' ? (end.business === 'matched' ? WW.done : end.business === 'differs' ? WW.doneDiffers : end.business === 'nothing-sent' ? (end.notReached?.length ? WW.doneNotReached(end.notReached) : WW.doneNothingSent) : WW.doneUnconfirmed) : ''
-  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown] : [WW.stoppedBy[end.why], asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
+  const lines = end.kind === 'done' ? [doneWords] : end.kind === 'unknown' ? [WW.unknown, ...(end.signedOut ? [WW.unknownSignedOut] : [])] : [`${WW.stoppedBy[end.why]}${end.refusedWrite ? WW.alsoRefused : ''}`, asked === 'login' ? WW.loginFooter : asked ? WW.askedFooter : end.why === 'need-login' ? WW.loginAgainFooter : WW.stoppedFooter]
+  if (end.kind !== 'done' || buttons.now.length + buttons.later.length > 0) lines.push(WW.buttons(buttons))
   if (headings.length > 0) lines.push(WW.unread(headings))
   // Only a run that sent something: a receipt is the site's answer to a write it took.
   if (end.kind === 'done' && end.business !== 'nothing-sent') for (const r of receipts) lines.push(WW.receipt(r))
@@ -1252,6 +1322,7 @@ export const BROWSER_WORK_CARD_WORDS = {
     ? `サイトが「${status}」を返しました。読み直して変わっていないことを確かめました（保存されていません）`
     : `サイトが「${status}」を返しました。保存されたかどうかは確かめられていません`),
   failedStatus: (status: number) => `サイトが「${status}」を返しました。届いたかどうか、変わったかどうかは分かりません（${BROWSER_CARD_CHECKED_BY_WORDS.none}）`,
+  signedOut: `送った直後に、サイトがログインの画面になりました。届いたか分かりません（${BROWSER_CARD_CHECKED_BY_WORDS.none}）`,
   reread: (address: string) => `読み直し：${address}`,
   created: 'なし（この作業で作ったもの）',
   // Who checked each row is its own mark (`BROWSER_CARD_CHECKED_BY_WORDS`) and the card's one folded line
@@ -1271,6 +1342,10 @@ export const BROWSER_WORK_CARD_WORDS = {
   promisedDiffers: '約束した値と、読み直した値が違う項目があります。サイトの画面で確かめてください。',
   /** The card asks before a write outside the run's promise is sent (agent-browser.md "The run's promise"). */
   askHeadline: 'この書き込みは、この作業の約束にないものを含みます。書いてよいか確かめてください（答えるまで送りません）。',
+  /** After the line of a write refused at an approved address: the fixed fields that were not as approved (names only). */
+  fieldsDiffer: (names: readonly string[]) => `：決めた値と違う項目${names.map(n => `「${n}」`).join('')}`,
+  /** After the line of a write the person sends that carries fields their card has no heading for (names only). */
+  fieldsAdded: (names: readonly string[], others: number) => `：承認した時にはなかった項目${names.map(n => `「${n}」`).join('')}${others > 0 ? `${names.length > 0 ? 'ほか' : ''}${others}個` : ''}`,
   askField: (name: string) => `約束にない項目「${name}」も送ります`,
   askTarget: (segment: string) => `書く先「${segment}」は、この作業で作ったものでも、頼みの値でもありません`,
   askValue: (name: string, value: string) => `項目「${name}」に「${value}」を入れます（この作業で約束した値がありません）`,
@@ -1283,7 +1358,13 @@ export const BROWSER_WORK_CARD_WORDS = {
   pressNote: '押すと、このカードの中身のままサイトに送ります（中身が変わっていたら送りません）。送ったあとは、ACB からは取り消せません。',
   pressByAi: 'あなたが入れた値ではありません',
   pressTarget: '書く先',
+  /** On the plan's card, when a write of a one-off plan waits for the member's press as in a draft of theirs. */
+  pressKept: '「最後は自分で押す」と決めた手順と同じ所へ送る作業です。送る前に、送る中身を確かめるカードが出ます。',
   pressEmpty: '（空）',
+  /** A row of a write nobody declared the fields of: the person's own name for the value, and the site's name of its field. */
+  pressField: (label: string, field: string, wrong: boolean) => `${label}（サイトの欄：${field}${wrong ? '。欄が違うかもしれません' : ''}）`,
+  /** In place of the value of a password, token or session field on that card. */
+  pressSecret: '（パスワードなどの欄なので、表示しません）',
   pressCancel: 'やめる',
   pressGone: 'この申請は、もう押せません（中身が変わったか、作業が終わったか、時間が過ぎました）。',
   pressFailed: '押したことを ACB に記録できませんでした。サイトには送っていません。少し待ってから、もう一度押してください。',
@@ -1332,20 +1413,46 @@ const CW = BROWSER_WORK_CARD_WORDS
 /**
  * What a stopped write task's card asks of the member first (agent-browser.md "The stopped card asks one thing"): the
  * operator's question for its own `need-person` stop (`decide`), the window for a `need-login` stop (`login`), else
- * nothing. Only the operator's own stop words ask: the app's stops (a refused write, the time, a button…) never do —
- * a `need-person` turned into `refused` by `workEndAfterRefusals` asks nothing.
+ * nothing. Only the operator's own stop words ask: the app's stops (a refused write, the time, a button…) never do.
  *
  * `held`: how many page writes this run held. The answers start the work over as a new run (Codex review): the once-rules
  * hold within a run, not across runs, so after any write the card shows the question without them (`question`) and the
  * member asks again in their own words, having seen what was written.
  */
 export function workStopNext(end: WorkEnd, question: string | null, held = 0): BrowserStopNext | null {
+  // The login ran out at the send: the window to sign in and look, never a way on (the send is in doubt).
+  if (end.kind === 'unknown' && end.signedOut) return { kind: 'login', look: true }
   if (end.kind !== 'stopped') return null
   // Only a run that wrote nothing goes on after the login: a new run starts the work over from the site's own state.
   if (end.why === 'need-login') return held === 0 ? { kind: 'login', resume: true } : { kind: 'login' }
   const q = end.why === 'need-person' ? stopQuestion(question) : null
   if (q === null) return null
   return held === 0 ? { kind: 'decide', question: q } : { kind: 'question', question: q }
+}
+
+/** The labels of an ended card's buttons: those it shows now, and those that come at the time written on it. */
+export interface WorkCardButtons { now: readonly string[]; later: readonly string[] }
+
+/**
+ * The buttons an ended write card shows, in its order (BrowserWriteCard.tsx, StopAsk.tsx), each by its own label: what the
+ * consultation AI is told stands on the card (trial 12/24: it sent the person to a button that was not there).
+ * `browser-inspection-card.spec.ts` holds the drawn cards to this list.
+ */
+export function workCardButtons(view: Partial<Pick<BrowserWriteView, 'next' | 'fixDraft' | 'result'>>): WorkCardButtons {
+  const next = view.next
+  const doubt = view.result?.confirm ? [BROWSER_WRITE_CARD_WORDS.confirmDone, BROWSER_WRITE_CARD_WORDS.confirmNotDone] : []
+  return {
+    now: [
+      ...(next?.kind === 'decide' ? [BROWSER_STOP_WORDS.proceed, BROWSER_STOP_WORDS.cancel] : []),
+      ...(next?.kind === 'decide' || next?.kind === 'question' ? [BROWSER_WORDS.showWindow] : []),
+      ...(next?.kind === 'login' ? [BROWSER_STOP_WORDS.openSite] : []),
+      ...(view.fixDraft ? [DRAFT_FIX_WORDS.press] : []),
+      // However it ended, where nothing is asked: the site's own screen.
+      ...(next ? [] : [BROWSER_WORDS.see]),
+      ...(view.result?.confirm?.canNow ? doubt : []),
+    ],
+    later: view.result?.confirm?.canNow ? [] : doubt,
+  }
 }
 
 /** The plan card's sentences: what will be done, who else is affected, each frame with its count. */
@@ -1425,7 +1532,7 @@ export function afterReadSection(r: AfterReadResult): { section: BrowserCardSect
 export interface WorkCardInput {
   end: WorkEnd
   summary: string | null
-  writes: ReadonlyArray<{ line: string; outcome: BrowserRunWriteOutcome; status: number | null; refusal?: 'unchanged' | 'unconfirmed' }>
+  writes: ReadonlyArray<{ line: string; outcome: BrowserRunWriteOutcome; status: number | null; refusal?: 'unchanged' | 'unconfirmed'; signedOut?: true }>
   afterReads: readonly AfterReadResult[]
   checks: readonly WorkCheck[]
   comparedName: string | null
@@ -1456,7 +1563,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
       heading: CW.writes,
       rows: input.writes.map((w, i) => ({
         label: `${i + 1}. ${w.line}`,
-        value: read(w.status === null ? CW.writeOutcome[w.outcome]
+        value: read(w.signedOut ? CW.signedOut : w.status === null ? CW.writeOutcome[w.outcome]
           : w.outcome === 'unknown' ? CW.failedStatus(w.status) : w.outcome === 'site-refused' ? CW.siteRefusedStatus(w.status, w.refusal) : CW.writeOutcome[w.outcome]),
       })),
     })
@@ -1497,7 +1604,7 @@ export function workResultCard(input: WorkCardInput): BrowserCard {
     // A stop: its fixed reason once, then whether anything was sent at all (no write held: nothing reached the site).
     headline: input.end.kind === 'done' ? (business === 'matched' ? `${CW.done}${receiptsLine(input.receipts)}` : business === 'differs' ? `${CW.doneDiffers}${receiptsLine(input.receipts)}` : business === 'nothing-sent' ? (input.end.notReached?.length ? CW.doneNotReached(input.end.notReached) : CW.doneNothingSent)
       : input.receipts?.length ? CW.doneReceipt(input.receipts) : CW.doneUnconfirmed) : input.end.kind === 'unknown' ? CW.unknown
-      : `${WW.stoppedBy[input.end.why]}${input.writes.length === 0 ? CW.stoppedNothingSent : CW.stoppedSplit}`,
+      : `${WW.stoppedBy[input.end.why]}${input.end.refusedWrite ? WW.alsoRefused : ''}${input.writes.length === 0 ? CW.stoppedNothingSent : CW.stoppedSplit}`,
     sections,
     checks,
     notes: unknown.map(w => CW.byHand(w.line)),
@@ -1522,9 +1629,11 @@ export const workWaitingLine = (f: Pick<WorkFrame, 'method' | 'path' | 'query' |
  * The card's line of a held write refused as outside every frame (incident 2026-11-27: 「POST（枠の外）」 told nobody what
  * the page had sent): the address in the recording's kept form (`browserRunAddressPattern`: digits `{n}`, other words
  * `{x}`, query names only — never a value), a name that carried a value shown as `name=…`. Another host or an address
- * that cannot be read: the bare 「（枠の外）」 as before.
+ * that cannot be read: the bare 「（枠の外）」 as before. `differs` (`pickFrame`): the names of the approved fixed fields the
+ * write did not carry as approved, so the person sees what to look at; never what either value was.
  */
-export function workRefusedWriteLine(method: string, url: string, host: string): string {
+export function workRefusedWriteLine(method: string, url: string, host: string, differs: readonly string[] = []): string {
+  if (differs.length > 0) return `${workRefusedWriteLine(method, url, host)}${BROWSER_WORK_CARD_WORDS.fieldsDiffer(differs)}`
   const pattern = browserRunAddressPattern(url, host)
   if (pattern === null) return workWriteLine(method, null)
   const at = pattern.indexOf('?')
@@ -1538,14 +1647,29 @@ export function workRefusedWriteLine(method: string, url: string, host: string):
 }
 
 /**
- * Why a write run stopped, as the AI and the card say it: a held write refused as outside the frames comes first when the
- * operator then stopped on its own word (`blocked`, `need-person`, `not-found` — what the refusal led to), so the person
- * hears 「承認した範囲に合わなかった」 rather than 「画面が先に進めませんでした」 (incident 2026-11-27). The app's own stops (a
- * button, the time, the network…), `done` and `unknown` are kept as they are.
+ * The card's line of a write its promise never permits (`broken`), with the names that kept it out: a bound field that is not
+ * as promised, or the fields the page sends and the approval never named (a site that got a new field). Names only. An added
+ * one is the page's own text: only a short name the card can show as it is stands there, the rest as a count (one with a line break or another
+ * control character never gets here: `promiseCheckOf`).
+ */
+export function workBrokenWriteLine(line: string, frame: BrowserPromiseFrame, broken: { reason: BrowserPromiseBroken; field: string }, sent: readonly string[]): string {
+  if (broken.reason !== 'unexplained') return `${line}${BROWSER_WORK_CARD_WORDS.fieldsDiffer([broken.field])}`
+  const added = browserConfirmUnexplained(frame, sent, browserPromiseImplicitField)
+  const names = added.filter(n => n.length <= BROWSER_SKILL_LIMITS.fieldName && pressValueShowable(n)).slice(0, 5)
+  return `${line}${BROWSER_WORK_CARD_WORDS.fieldsAdded(names, added.length - names.length)}`
+}
+
+/**
+ * Why a write run stopped, as the AI and the card say it, when a held write was refused as outside the frames. The operator
+ * could not go on (`blocked`): the refusal is the reason, so the person hears 「承認した範囲に合わなかった」 rather than
+ * 「画面が先に進めませんでした」 (incident 2026-11-27). It asks the person or did not find something: its own reason and
+ * question stand and the refusal is told beside it (a page that saves by itself is refused without that being why it
+ * stopped). The app's own stops (a button, the time, the network…), `done` and `unknown` are kept as they are.
  */
 export function workEndAfterRefusals(end: WorkEnd, outcomes: readonly BrowserRunWriteOutcome[]): WorkEnd {
   if (end.kind !== 'stopped' || !outcomes.includes('refused')) return end
-  return end.why === 'blocked' || end.why === 'need-person' || end.why === 'not-found' ? { kind: 'stopped', why: 'refused' } : end
+  if (end.why === 'need-person' || end.why === 'not-found') return { ...end, refusedWrite: true }
+  return end.why === 'blocked' ? { kind: 'stopped', why: 'refused' } : end
 }
 
 // ── 事前テスト (design memo 「段14 事前テスト」 12-23; shared/core/browser-trial.ts) ─────────────────────────────────────

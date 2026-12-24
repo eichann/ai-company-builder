@@ -108,3 +108,43 @@ test('a text longer than the screen: its beginning and its end seen is not the w
   await expect(page.locator('[data-press-item]').last()).toContainText('相談に書いていない値：1行目')
   expect(await calls(page)).toEqual([])
 })
+
+/** The window is made so low that the button's lower edge is cut off; then presses land on the part that shows. */
+async function cutLowerEdge(page: import('@playwright/test').Page, button: import('@playwright/test').Locator) {
+  const width = page.viewportSize()!.width
+  const scrolled = await button.evaluate(el => { let top = 0; for (let p = el.parentElement; p; p = p.parentElement) top += p.scrollTop; return top })
+  const box = (await button.boundingBox())!
+  expect(scrolled).toBe(0)
+  await page.setViewportSize({ width, height: Math.floor(box.y + box.height - 6) })
+  await expect(button).not.toBeInViewport({ ratio: 1 })
+  // Long enough that only the hidden edge can be the reason.
+  await page.waitForTimeout(1600)
+}
+const clickShownPart = async (page: import('@playwright/test').Page, button: import('@playwright/test').Locator) => {
+  const box = (await button.boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + 5)
+}
+
+test('［任せる］ with its lower edge off the screen: the press entrusts nothing but brings the button whole; the next press goes', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1' }))
+  const button = page.getByRole('button', { name: '任せる' })
+  await button.waitFor()
+  await cutLowerEdge(page, button)
+  await clickShownPart(page, button)
+  await expect(page.getByText('まだ進めていません')).toBeVisible()
+  expect(await calls(page)).toEqual([])
+  await expect(button).toBeInViewport({ ratio: 1 })
+  await page.waitForTimeout(1600)
+  await clickShownPart(page, button)
+  await expect.poll(() => calls(page)).toEqual(['runBrowserWrite'])
+})
+
+test('the second click of a pair that began elsewhere entrusts nothing, and is answered', async ({ page }) => {
+  await openPreview(page, 'browser-inspection-card', q({ frame: '1' }))
+  const button = page.getByRole('button', { name: '任せる' })
+  await button.waitFor()
+  await page.waitForTimeout(1600)
+  await button.dispatchEvent('click', { detail: 2 })
+  await expect(page.getByText('まだ進めていません')).toBeVisible()
+  expect(await calls(page)).toEqual([])
+})

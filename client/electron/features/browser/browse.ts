@@ -14,6 +14,9 @@ import {
   BROWSER_BROWSE_LIMITS as L, BROWSER_BROWSE_WORDS as W, aimedAction, browseCard, browserAllUnread, browserPageAsksSignIn, browseHistoryEntry, browseLogStep, browseMaterial, browseWordsForAi, pageWithScreen, parseBrowseAnswer,
   type BrowserBrowseAction, type BrowserBrowseHistoryEntry, type BrowserBrowseStop, type BrowserBrowseSurface, type BrowserPageSnapshot,
 } from '../../../shared/browser-browse'
+import { carriedWordsForAi } from '../../../shared/browser-carried'
+import { pointMaterial, pointPage, readPointed, type PointItem, type Pointed } from '../../../shared/browser-point'
+import type { CarriedValues } from './carried-values'
 import type { BrowserInspectionView } from '../../../shared/browser-inspection'
 import { createOperatorTrail } from '../../../shared/browser-operator-trail'
 import { DEFAULT_BROWSER_OPERATOR_TOOLSET, readToolsetAnswer, toolsetHistory, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
@@ -55,6 +58,8 @@ export interface BrowserBrowseDeps {
   pendingEnds?: PendingEnds
   /** This PC's tool set for the operator (agent-browser.md "The operator's tool sets"), read once per run; absent: `current`. */
   toolset?: () => BrowserOperatorToolset
+  /** Where the values read for the consultation's headings are held for its next write task; absent: none is read. */
+  carried?: CarriedValues
 }
 
 export type BrowserBrowseOutcome =
@@ -63,6 +68,9 @@ export type BrowserBrowseOutcome =
 
 /** How often the AI stop is asked while a run goes on (an emergency stop ends the operator's step within this). */
 const STOP_CHECK_MS = 500
+
+/** Kept free at the end of a run's time, so reading its values never costs the run itself. */
+const VALUES_MARGIN_MS = 5_000
 
 /** The cards kept in memory (per signed-in member), at most this many: the oldest go first. */
 const KEPT_CARDS = 100
@@ -159,7 +167,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
       // Left in `finally` whatever `enter` answers or throws (a gate attached late must not keep the window in `ai` mode).
       entered = true
       // On a company account screen (or moving there) the AI never starts: the person finishes the login first.
-      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
+      if (!(await win.enter(() => deps.stopped(companyId) || !current()))) { reason = win.signingIn?.() ? 'need-login' : 'refused'; return refused(win.signingIn?.() ? BROWSER_WORDS.signingIn : W.failed) }
 
       const history: BrowserBrowseHistoryEntry[] = []
       // The operator's own working memory between its fresh, tool-less steps (never the chat AI's).
@@ -209,13 +217,34 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
           const end = answer.do === 'done' ? { kind: 'done' as const, result: answer.result } : { kind: 'stopped' as const, why: answer.why as BrowserBrowseStop }
           outcome = answer.do === 'done' ? 'done' : 'stopped'
           if (answer.do === 'stop') reason = answer.why
+          // The headings' values off the page the operator ended on: a second closed AI only points at them, the app reads
+          // them (browser-point.ts). Nothing pointed at, or this step failing, costs only the values: the card stays.
+          const items = input.items.filter((_, i) => !answer.unread.includes(i + 1)).map((label): PointItem => ({ label, kind: 'any' }))
+          let read: Pointed[] = []
+          if (deps.carried && input.conversationId && answer.do === 'done' && items.length > 0 && win.words
+            && (await deps.api.runContinue(companyId, runId)).kind === 'ok') {
+            const words = await win.words().catch(() => null)
+            const page = words ? pointPage(words) : null
+            const left = deadline - now() - VALUES_MARGIN_MS
+            const step = page && page.lines.length > 0 && left > 0 && current() ? await operator.step({
+              cli: resolved.cli, model: operator.model, signal: cut.signal, timeoutMs: Math.min(L.roundMs, left), parentEnv, prompt: 'point', material: pointMaterial(input.task, items, page),
+            }) : null
+            // Stopped meanwhile: no value, but what the operator had read by then is still the member's card.
+            if (page && step?.ok && current()) read = readPointed(step.text, items, page) ?? []
+          }
           // Kept for this member only, in memory: the card is the one place what the operator read is shown.
           if (deps.userId() !== userId) { outcome = 'stopped'; reason = 'context-changed'; return refused(W.interrupted) }
-          keep(key(userId, companyId, runId), {
-            card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread }),
-            readAt: new Date(now()).toISOString(), siteLabel: host, trail: [trail.view()],
+          const carried = deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, items.map(i => i.label), read) ?? []
+          const k = key(userId, companyId, runId)
+          const readAt = new Date(now()).toISOString()
+          const view = (values: typeof carried): BrowserInspectionView => ({
+            card: browseCard({ host, items: input.items, outcome: end, unread: answer.unread, carried: values }),
+            readAt, siteLabel: host, trail: [trail.view()],
           })
-          return { kind: 'card', runId, words: browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : { kind: 'stopped', why: end.why }, input.items, answer.unread) }
+          keep(k, view(carried))
+          // The card's copy of the values goes when they do; the rest of the card stays.
+          if (carried.length > 0) deps.carried?.whenGone(() => { if (cards.has(k)) cards.set(k, view([])) })
+          return { kind: 'card', runId, words: [browseWordsForAi(end.kind === 'done' ? { kind: 'done' } : { kind: 'stopped', why: end.why }, input.items, answer.unread), carriedWordsForAi(carried)].filter(w => w !== '').join('\n') }
         }
         const action: BrowserBrowseAction = answer
         // A press by position or a typing without a ref: what the window's hit-test finds there now; refused → nothing done.
@@ -223,7 +252,7 @@ export function wireBrowserBrowse(deps: BrowserBrowseDeps) {
         if (aimed && !aimed.ok) { history.push({ do: action.do, outcome: 'refused', why: aimed.why }); continue }
         const logStep = browseLogStep(action, page, host, aimed)
         if (steps.length < BROWSER_RUN_LIMITS.steps) steps.push(logStep)
-        trail.step(logStep, parsed.reason)
+        trail.step(logStep, parsed.reason, action.do)
         const done = await win.act(action, cut.signal)
         history.push(browseHistoryEntry(action, done))
       }

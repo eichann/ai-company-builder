@@ -4,7 +4,7 @@
  * spreadsheet speaks is the implementation's (adapters/google-sheet-cells.ts), whose calls pass the relay's checks for
  * a member's own permission (services/google-relay.ts `coreCall`: the admin's stops, the AI emergency stop, the cap).
  */
-import type { FileAudienceVerdict } from '../../shared/core/google-relay'
+import type { FileAudience } from '../../shared/core/google-relay'
 import type { SendFailureKind } from '../../shared/core/send-outcome'
 import type { SheetCell } from '../../shared/core/plugin-sheets-declaration'
 
@@ -14,6 +14,12 @@ export interface SheetCaller {
   userId: string
   /** The copy is an AI's (its run's): the member's emergency stop applies (a read with 読み取り, a write with 書き込み). */
   ai: boolean
+  /**
+   * ACB looking after a tab by itself: who opens the file, reading the tab, emptying rows (never writing a value). Counted
+   * apart from the member's own day, a small share per tab (this names it: the approved destination's id), so a day used
+   * up never leaves rows in sight that must go.
+   */
+  upkeep?: string
 }
 
 /**
@@ -37,7 +43,7 @@ export interface SheetCells {
    * Who can open the file now, read fresh (never from a cache): the file's own permissions and, for a shared drive's
    * file, its members (`fileAudience`). A group passes only when it is one of `approvedGroups`; `groups` lists those seen.
    */
-  audience(caller: SheetCaller, spreadsheetId: string, approvedGroups: readonly string[]): Promise<{ ok: true; verdict: FileAudienceVerdict; groups: string[] } | SheetCallFailure>
+  audience(caller: SheetCaller, spreadsheetId: string, approvedGroups: readonly string[]): Promise<({ ok: true } & FileAudience) | SheetCallFailure>
   /** Every row of the tab, from its first column to `width` columns (values as stored, not as shown); null when the tab is gone. */
   readCells(caller: SheetCaller, spreadsheetId: string, tabId: number, width: number): Promise<{ ok: true; rows: SheetValue[][] | null } | SheetCallFailure>
   /**

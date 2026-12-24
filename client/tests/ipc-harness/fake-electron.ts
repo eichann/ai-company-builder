@@ -202,6 +202,9 @@ export const nativeImage = {
 /** Keeping the PC awake while a PC job runs (main.ts `keepAwake`): which blockers are on, nothing else. */
 const awake = new Set<number>()
 let nextBlocker = 1
+/** Nobody has been away from the keyboard. */
+export const powerMonitor = { getSystemIdleTime: () => 0 }
+
 export const powerSaveBlocker = {
   start: () => { const id = nextBlocker++; awake.add(id); return id },
   stop: (id: number) => { awake.delete(id) },
@@ -321,5 +324,5 @@ function removeRendererListener(channel: string, listener: unknown) {
 
 export default {
   app, BrowserWindow, ipcMain, dialog, shell, net, protocol, nativeImage, Notification, session, systemPreferences, contextBridge, ipcRenderer, webUtils, screen,
-  WebContentsView, webContents, powerSaveBlocker,
+  WebContentsView, webContents, powerMonitor, powerSaveBlocker,
 }

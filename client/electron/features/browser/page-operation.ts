@@ -73,6 +73,8 @@ export interface PageWrites {
    * meanwhile (the press is then not done: the operator sees it first).
    */
   cameLate(since: number, at: number): Promise<boolean>
+  /** A look at the page begins; what is told of the page speaks for the send answered before it (a sign-in page: unknown). */
+  look(): (page: BrowserPageSnapshot | null) => Promise<void>
   /** The operator's action number `n` (its history's numbering) is about to be done, so a held write says which one it followed. */
   acting(n: number): void
 }
@@ -149,8 +151,12 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     if (!o.win.pageClean()) return { kind: 'end', reason: 'other-frames', end: stopped('blocked') }
     const refused = await o.going.nextStep()
     if (refused) return { kind: 'end', reason: refused.reason, end: stopped(refused.why) }
+    const looked = o.writes.look()
     const shown: BrowserPageSnapshot | null = await o.win.snapshot()
     if (!o.going.current()) return { kind: 'end', reason: 'context-changed', end: stopped(o.going.whyNot()) }
+    // The page right after a send is what says whether the site took it: a sign-in page there is no success.
+    await looked(shown)
+    if (o.writes.unknown()) return { kind: 'end', reason: 'write-unknown', end: { kind: 'unknown' } }
     if (!shown) return { kind: 'end', reason: 'blocked', end: stopped('blocked') }
     // A sign-in page (a password field): stopped before its screen is taken — the person signs in in the window.
     if (browserPageAsksSignIn(shown)) {
@@ -244,7 +250,7 @@ export async function operatePage(o: PageOperation): Promise<PageOperationEnd> {
     if (aimed && !aimed.ok) { history.push({ do: action.do, outcome: 'refused', why: aimed.why }); continue }
     const logStep = browseLogStep(action, page, o.task.host, aimed)
     if (o.record.log.length < BROWSER_RUN_LIMITS.steps) o.record.log.push(logStep)
-    o.record.trail.step(logStep, parsed.reason)
+    o.record.trail.step(logStep, parsed.reason, action.do)
     // A write names the last action that could have made it: set before a press, typing, choice or back is done (a write
     // held during a wait, a read or a refused action names the press before it).
     if (mayWrite) {

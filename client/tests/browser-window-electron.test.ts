@@ -448,6 +448,15 @@ test('recording and the AI never hold the window together; the preview reads not
   assert.deepEqual(r.endedOnClose, ['closed'])
 })
 
+test('the page\'s words row by row (what a value is read off): a table\'s row keeps every cell, an empty one too; what only stands side by side, a table laying out the page and a cell shared by rows give no row; an unchosen option, a typed field, what is hidden and a button give nothing', { skip }, () => {
+  const { lines } = result.browse.rows as { lines: Array<{ row: boolean; places: string[] }> }
+  assert.deepEqual(lines.filter(l => l.row).map(l => l.places), [['合計', '1,200,000円'], ['R-1', '', '申請中', '‹教材›'], ['内 1', '内 2'], ['未']])
+  assert.ok(lines.some(l => !l.row && l.places.join() === '品番,KB-20-A7'))
+  const rows = JSON.stringify(lines)
+  assert.match(rows, /発注 222/)
+  assert.doesNotMatch(rows, /111|333|444|555/)
+})
+
 test('the operator\'s window tools read only: a submit, a fetch button, a confirmed button and a write scheduled for after the run send nothing; another site is never reached; a stopped navigation ends', { skip }, () => {
   const r = result.browse
   assert.equal(r.entered, true)

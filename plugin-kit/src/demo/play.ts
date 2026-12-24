@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { guideNow } from './guide-now'
 
 const STEP_MS = 30_000
 
@@ -22,12 +23,7 @@ export async function playDemo(html: string): Promise<string[]> {
     writeFileSync(file, html)
     const page = await browser.newPage()
     await page.goto(pathToFileURL(file).href)
-    // The end is player.ts `finish`'s own words (a step may be titled anything, 「おしまい」 included).
-    // No named function in here: tsx marks names with a helper the page does not have.
-    const at = () => page.evaluate(() => {
-      const [count, title, check] = ['step-count', 'step-title', 'check'].map(id => document.getElementById(id)?.textContent ?? '')
-      return { count, title, check, state: document.getElementById('check')?.dataset.state, ended: check === 'デモはここまでです' }
-    })
+    const at = () => guideNow(page)
     /** Until the page says something settled that is not `before` (a step's text says when it is entered and pressed). */
     const settled = async (done: (s: Awaited<ReturnType<typeof at>>) => boolean) => {
       const until = Date.now() + STEP_MS
@@ -40,7 +36,7 @@ export async function playDemo(html: string): Promise<string[]> {
     }
     for (;;) {
       const open = await settled(s => s.state === 'ok')
-      const wrong = (s: typeof open) => [`手順 ${open.count}「${open.title}」: ${s.check}。台本のボタンと文字は、画面に見えている文字で書きます（読み上げ用の名前 aria-label では見つかりません）`]
+      const wrong = (s: typeof open) => [`手順 ${open.count}「${open.title}」: ${s.check}${s.check.startsWith('台本') ? '。台本のボタンと文字は、画面に見えている文字で書きます（読み上げ用の名前 aria-label では見つかりません）' : ''}`]
       if (open.state === 'ng') return wrong(open)
       await page.click('#next')
       const next = await settled(s => s.ended || s.count !== open.count)

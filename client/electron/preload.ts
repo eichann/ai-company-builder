@@ -364,6 +364,7 @@ const api: ElectronAPI = {
   resolveOutboundMail: (companyId: string, messageId: string, sent: boolean) => invoke('outboundMail:resolve', companyId, messageId, sent),
   discardOutboundMail: (companyId: string, messageId: string) => invoke('outboundMail:discard', companyId, messageId),
   openOutboundMailAttachment: (companyId: string, messageId: string, sha256: string) => invoke('outboundMail:openAttachment', companyId, messageId, sha256),
+  readOutboundMailAttachmentPages: (companyId: string, messageId: string, sha256: string) => invoke('outboundMail:attachmentPages', companyId, messageId, sha256),
   removeOutboundMailAttachment: (companyId: string, messageId: string, sha256: string, expectedVersion: number) => invoke('outboundMail:removeAttachment', companyId, messageId, sha256, expectedVersion),
   getReplyRecipients: (companyId: string, interactionId: string) => invoke('outboundMail:replyRecipients', companyId, interactionId),
   createReplyDraft: (companyId: string, interactionId: string, reply: MailReplyInput) => invoke('outboundMail:createReply', companyId, interactionId, reply),

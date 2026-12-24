@@ -86,10 +86,10 @@ export function JoinSection({ join, pending }: { join: ApprovalJoin; pending: bo
 }
 
 /** One folded row: its summary says what is inside, so an empty one is a single quiet line, never a block. */
-function Fold({ summary, empty, children }: { summary: ReactNode; empty?: boolean; children?: ReactNode }) {
+function Fold({ summary, empty, open, children }: { summary: ReactNode; empty?: boolean; open?: boolean; children?: ReactNode }) {
   if (empty) return <p className="flex items-center gap-1 py-1 text-small text-text-subtle"><span className="inline-block w-3" aria-hidden />{summary}</p>
   return (
-    <details className="group">
+    <details className="group" open={open}>
       <summary className="flex cursor-pointer list-none items-center gap-1 rounded-small py-1 text-small text-text-muted hover:text-text [&::-webkit-details-marker]:hidden">
         <CaretRight size={12} aria-hidden className="flex-shrink-0 transition-transform group-open:rotate-90" />
         <span className="min-w-0 truncate">{summary}</span>
@@ -100,12 +100,17 @@ function Fold({ summary, empty, children }: { summary: ReactNode; empty?: boolea
 }
 
 /** The basis (the minutes' quote, the materials), precedents and similar requests: one line each, unfolded on demand. */
-export function BasisFolds({ view, names }: { view: ApprovalView; names: Record<string, string> }) {
+export function BasisFolds({ view, names, openShort = false }: {
+  view: ApprovalView
+  names: Record<string, string>
+  /** Beside a press that sends: what the change rests on stands open when it is a few lines. */
+  openShort?: boolean
+}) {
   const basis = basisSummary(view)
   const requests = view.similarRequests ?? []
   return (
     <div className="mt-2 border-t border-[color:var(--color-border)] pt-1">
-      {basis ? <Fold summary={basis}>
+      {basis ? <Fold summary={basis} open={openShort && (view.basis.quote?.length ?? 0) <= 160 && view.materials.length <= 3}>
         {view.basis.quote && <>
           <p className="text-caption text-text-muted">{view.basis.meetingTitle ? `会議「${view.basis.meetingTitle}」の議事録から` : '議事録から'}</p>
           <blockquote className="mt-0.5 whitespace-pre-wrap border-l-2 border-border-control pl-2">{view.basis.quote}</blockquote>

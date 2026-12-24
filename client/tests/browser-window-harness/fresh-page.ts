@@ -29,8 +29,11 @@ const writeResult = (value: unknown) => {
   fs.renameSync(`${file}.tmp`, file)
 }
 /** The case under way (told when the time is up). */
-let running = ''
-setTimeout(() => { writeResult({ error: `the harness timed out at ${running}` }); app.exit(1) }, 280_000)
+let running = 'the start'
+const took: string[] = []
+let since = performance.now()
+const seconds = () => `${Math.round((performance.now() - since) / 1000)} s`
+setTimeout(() => { writeResult({ error: `the harness timed out at ${running} (${seconds()} into it; before it: ${took.join(', ') || 'nothing'})` }); app.exit(1) }, 280_000)
 // The person's notices, told here instead of shown.
 const notices: string[] = []
 dialog.showMessageBox = (async (...args: unknown[]) => { notices.push((args.at(-1) as { message: string }).message); return { response: 0, checkboxChecked: false } }) as typeof dialog.showMessageBox
@@ -377,7 +380,9 @@ app.whenReady().then(async () => {
   const out: Record<string, unknown> = {}
   for (const [name, run] of Object.entries(process.env.BROWSER_TEST_PART === 'page' ? page : notOpened)) {
     running = name
+    since = performance.now()
     out[name] = await run()
+    took.push(`${name} ${seconds()}`)
   }
   writeResult(out)
   app.exit(0)

@@ -118,6 +118,8 @@ export interface ConnectorsLaneDeps {
   conn: Database.Database
   /** Who reads an approval request or a draft (services/record-access.ts `CONCERNED_TYPES`): 元のスレッド's record. */
   concerned: ConcernedReading
+  /** The words outside ACB for a notice about no record (「ブラウザ操作」 waiting for a sign-in); null: that notice stays inside. */
+  recordlessNoticeText?: (companyId: string, row: NotificationRow) => string | null
   core: CoreConnectorsWiring
   companyData: CompanyDataSource
   accounts: AccountDirectory
@@ -192,7 +194,7 @@ export function wireConnectorsLane(deps: ConnectorsLaneDeps) {
   })
 
   // 大事な知らせを Slack の DM で (notifications.md `outside`): 「あなたの番」 notices, by the company's bot.
-  const slackNotices = createSlackNotices({ companyData, sendNoticeDm: (companyId, userId, text) => slackConnector.sendNoticeDm(companyId, userId, text) })
+  const slackNotices = createSlackNotices({ companyData, recordlessText: deps.recordlessNoticeText, sendNoticeDm: (companyId, userId, text) => slackConnector.sendNoticeDm(companyId, userId, text) })
 
   // 「つないでいるサービス」: each built-in connector's own switches (its app's / client's on / off, the operator's stop file).
   const coreConnectors = createCoreConnectors({

@@ -13,14 +13,6 @@ import type Database from 'better-sqlite3'
  *   (`migrateBrowserSkillTextVersions`); owners / admins are told 「手順が直りました」 once per folder version by the
  *   notice's own dedupe key, and a text change adds a card only as services/browser-skills.ts says (owner decision 2026-12-23).
  * - Who, what and when are fixed once written (trigger); revoking sets `revoked_at` / `revoked_by` once.
- *
- * `browser_flow_approvals` (design 12-23 §3-2, B2a): which version of a browser **flow** (`flow.yaml`, shared/core/browser-flow.ts)
- * an owner / admin approved, **with the exact approval of each step's Skill it was approved over** (`children`: the
- * ordered `[{ skill, declarationHash, approval }]`, the Skill approvals' `seq`) and the flow's text as approved (`flow_text`,
- * at most the file's 4 KB: what a run of it follows, never re-read from a later version). Only a flow's latest row counts;
- * it is in force only while the flow's file hashes the same and every step's Skill approval is still exactly the pinned
- * one (services/browser-flows.ts). A flow approval has no mode of its own: each step keeps its own Skill's card.
- * Fixed once written (trigger); revoking sets `revoked_at` / `revoked_by` once.
  */
 export const browserSkillSchema = `
     CREATE TABLE IF NOT EXISTS browser_skill_approvals (
@@ -44,27 +36,6 @@ export const browserSkillSchema = `
       OR (OLD.revoked_at IS NOT NULL AND (NEW.revoked_at IS NOT OLD.revoked_at OR NEW.revoked_by IS NOT OLD.revoked_by))
     BEGIN
       SELECT RAISE(ABORT, 'an approval is fixed once written (approve again instead)');
-    END;
-    CREATE TABLE IF NOT EXISTS browser_flow_approvals (
-      seq INTEGER PRIMARY KEY AUTOINCREMENT,
-      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-      flow_path TEXT NOT NULL,
-      flow_hash TEXT NOT NULL CHECK (flow_hash GLOB 'sha256:*'),
-      flow_text TEXT NOT NULL CHECK (length(CAST(flow_text AS BLOB)) <= 4096),
-      children TEXT NOT NULL CHECK (json_valid(children) AND json_type(children) = 'array'),
-      approved_by TEXT NOT NULL,
-      approved_at TEXT NOT NULL,
-      revoked_at TEXT,
-      revoked_by TEXT,
-      CHECK ((revoked_at IS NULL) = (revoked_by IS NULL))
-    );
-    CREATE INDEX IF NOT EXISTS idx_browser_flow_approvals_flow ON browser_flow_approvals(company_id, flow_path, seq);
-    CREATE TRIGGER IF NOT EXISTS browser_flow_approvals_fixed BEFORE UPDATE ON browser_flow_approvals
-    WHEN NEW.seq IS NOT OLD.seq OR NEW.company_id IS NOT OLD.company_id OR NEW.flow_path IS NOT OLD.flow_path OR NEW.flow_hash IS NOT OLD.flow_hash
-      OR NEW.flow_text IS NOT OLD.flow_text OR NEW.children IS NOT OLD.children OR NEW.approved_by IS NOT OLD.approved_by
-      OR NEW.approved_at IS NOT OLD.approved_at OR (OLD.revoked_at IS NOT NULL AND (NEW.revoked_at IS NOT OLD.revoked_at OR NEW.revoked_by IS NOT OLD.revoked_by))
-    BEGIN
-      SELECT RAISE(ABORT, 'a flow approval is fixed once written (approve again instead)');
     END;
 `
 
