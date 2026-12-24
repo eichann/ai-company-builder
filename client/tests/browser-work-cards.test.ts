@@ -481,7 +481,7 @@ const DOUBT_LINE = 'POST /items'
 /** A run whose write got no answer from the site: its card offers ［済んでいた］／［されていなかった］. */
 async function inDoubt(over: Partial<World> = {}) {
   const w = world({ card: 'none', noSiteAnswer: true, now: () => T0 + MIN, ...over })
-  assert.equal(await request(w).words, workWordsForAi({ kind: 'unknown' }, [], []))
+  assert.equal(await request(w).words, workWordsForAi({ kind: 'unknown' }, [], [], [], false, [], { now: [], later: ['済んでいた', 'されていなかった'] }))
   assert.deepEqual([view(w.wiring).result?.outcome, view(w.wiring).result?.unknown, view(w.wiring).result?.notDone], ['unknown', [DOUBT_LINE], []])
   return w
 }
