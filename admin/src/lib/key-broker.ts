@@ -195,9 +195,9 @@ export const OWN_KEYS_SWITCH_HELP =
 /** Why API keys cannot be registered (the server has no usable key-encryption key). */
 export const BROKER_OFF_TEXT: Record<BrokerStatusReason, string> = {
   'not-configured': 'サーバーに、API キーを暗号化するための「鍵の鍵」がまだ設定されていません。',
-  'kek-unreadable': 'サーバーの「鍵の鍵」のファイルを開けませんでした。',
-  'kek-invalid': 'サーバーの「鍵の鍵」のファイルの中身が正しくありません。',
-  'kek-insecure': 'サーバーの「鍵の鍵」のファイルが安全な置き方になっていないため、使っていません（他の人が読める、またはデータのフォルダの中にある）。',
+  'kek-unreadable': 'サーバーの「鍵の鍵」に使うファイルを開けませんでした。',
+  'kek-invalid': 'サーバーの「鍵の鍵」の設定が正しくありません。',
+  'kek-insecure': 'サーバーの「鍵の鍵」に使うファイルが安全な置き方になっていないため、使っていません（他の人が読める、またはデータのフォルダの中にある）。',
 }
 export const BROKER_OFF_HELP = 'このあいだは API キーを登録・差し替えできません。サーバーの管理者に、セルフホストの手順書の「Key broker」の設定を依頼してください。'
 

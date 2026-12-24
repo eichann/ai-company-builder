@@ -22,6 +22,12 @@ vi.mock('../../src/lib/auth', async () => {
         const { ClosedAtWrite } = await import('../../src/services/record-engine/refusals')
         throw new ClosedAtWrite({ ok: false, kind: 'conflict', body: { error: '見るだけです', code: 'TYPE_RETIRED' } })
       }
+      // `x-test-kek`: what is sealed cannot be opened now (ports/secret-cipher.ts).
+      const kek = req.headers.get('x-test-kek')
+      if (kek) {
+        const { KekUnavailableError } = await import('../../src/ports/secret-cipher')
+        throw new KekUnavailableError(kek as 'KEK_REFUSED')
+      }
       if (req.headers.get('x-test-fail')) {
         const sent = req.method === 'GET' ? '' : await req.clone().text()
         const err = new Error(`git ls-tree failed for 営業部/${SECRET_FOLDER}: ${sent}`) as Error & { code?: number }
@@ -63,6 +69,17 @@ describe('errors no route handled', () => {
     const res: Response = await app.request('http://acb.test/api/companies', { method: 'GET', headers: { 'x-test-closed': '1' } })
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({ error: '見るだけです', code: 'TYPE_RETIRED' })
+  })
+
+  it('a key-encryption key that cannot be used answers 503: try again, or ask the administrator; the log holds the code', async () => {
+    printed.length = 0
+    const ask = async (kek: string) => {
+      const res: Response = await app.request('http://acb.test/api/companies', { headers: { 'x-test-kek': kek } })
+      return [res.status, await res.json()] as const
+    }
+    expect(await ask('KEK_UNREACHABLE')).toEqual([503, { error: '鍵の金庫に、いまつながりません。少し待ってから、もう一度お試しください。', code: 'KEY_VAULT_BUSY' }])
+    expect(await ask('KEK_REFUSED')).toEqual([503, { error: '鍵の金庫が使えなくなっています。管理者に相談してください。', code: 'KEY_VAULT_STOPPED' }])
+    expect(printed.some(l => l.includes('KekUnavailableError code=KEK_REFUSED'))).toBe(true)
   })
 
   it('a handler that throws answers the fixed 500, and the log line has no message or body', async () => {
