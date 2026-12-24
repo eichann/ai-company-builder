@@ -16,6 +16,8 @@ import type { Transactions } from '../../ports/transactions'
 import type { PluginOperationRow, PluginRepository } from '../../ports/plugins'
 import type { Member } from '../access'
 import { refuse } from '../outcome'
+import { VAULT_UNAVAILABLE } from '../../ports/secret-cipher'
+import { KEY_VAULT_BUSY, NOT_SENT_VAULT_TEXT } from '../vault-words'
 import type { PluginConnector } from './plugin-connector'
 import type { PluginImportService } from './plugin-import'
 import type { PluginService } from './plugins'
@@ -90,6 +92,14 @@ export interface PluginOperationDeps {
 
 export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 export const conflict = (error: string, code: string, extra: Record<string, unknown> = {}) => refuse('conflict', error, { code, ...extra })
+/** Not sent, the vault not being usable now: nothing was started, so it can be pressed again. */
+export const notSentVault = () => refuse('unavailable', NOT_SENT_VAULT_TEXT, { code: KEY_VAULT_BUSY.code, reason: VAULT_UNAVAILABLE })
+/**
+ * The refusal when the account asked about is not the one meant (`error`), or was not confirmed. The vault not being
+ * usable says nothing of the account: never `ACCOUNT_CHANGED`, which uses an approval up as stale.
+ */
+export const accountRefused = (account: { ok: true } | { ok: false; reason: string }, error: string) => (!account.ok && account.reason === VAULT_UNAVAILABLE
+  ? notSentVault() : conflict(error, 'ACCOUNT_CHANGED', { reason: account.ok ? 'other-account' : account.reason }))
 export const notFound = () => refuse('not-found', RECORD_NOT_FOUND.error, { code: RECORD_NOT_FOUND.code })
 export const opNotFound = () => refuse('not-found', 'その操作はありません', { code: 'OPERATION_RECORD_NOT_FOUND' })
 /** The plugin cannot run now; `outside` names the system it reaches (`plugins.outsideWordsFor(…).notActive`). */

@@ -40,6 +40,7 @@ import { isDriveId, isDrivePickerTokenScope } from '../../shared/core/google-dri
 import type { CompanyDataSource } from '../ports/company-data'
 import type { ConnectorGrantRow, ConnectorRepository } from '../ports/connectors'
 import type { Clock } from '../ports/clock'
+import { openedNow, type VAULT_UNAVAILABLE } from '../ports/secret-cipher'
 import type { UpstreamClient, UpstreamFailure } from '../ports/upstream'
 import { googleClientSealContext, grantSealContext, type BrokerVault } from './broker-vault'
 import { formWithSecrets, isPracticeKeyOf, secretNotYetSealed, withSecretHeader, type OpenedSecret } from '../ports/opened-secret'
@@ -74,7 +75,7 @@ const BEFORE_SENDING: readonly UpstreamFailure[] = ['private-address', 'dns', 't
 
 /** Why a call was refused before anything left ACB. */
 export type GoogleStopReason =
-  | 'operator-stopped' | 'not-configured' | 'off' | 'vault-off' | 'not-member'
+  | 'operator-stopped' | 'not-configured' | 'off' | 'vault-off' | typeof VAULT_UNAVAILABLE | 'not-member'
   | 'no-grant' | 'grant-revoked' | 'grant-stopped' | 'scope-not-granted'
   /** The member turned this feature off (`features_off`; 受信を読む: their own switch is off). */
   | 'feature-off'
@@ -275,7 +276,9 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     const client = handle.client()
     const sealed = handle.clientSecret()
     if (!client || !sealed) return { stop: 'not-configured' }
-    const secret = await deps.brokerVault.openConnector(googleClientSealContext(companyId), sealed)
+    const opened = await openedNow(deps.brokerVault.openConnector(googleClientSealContext(companyId), sealed))
+    if ('stop' in opened) return opened
+    const secret = opened.value
     if (deps.practiceGoogle && !isPracticeKeyOf('google', secret)) return { stop: 'practice-real-secret' }
     return { clientId: client.clientId, secret }
   }
@@ -365,7 +368,9 @@ export function createGoogleClient(deps: GoogleClientDeps) {
     if (!stored || stored.grantId !== grant.grantId) return { stop: 'grant-revoked' }
     const creds = await clientCredentials(companyId)
     if ('stop' in creds) return creds
-    const refreshToken = await deps.brokerVault.openConnector(grantSealContext('google', companyId, stored.grantId), stored.sealed)
+    const opened = await openedNow(deps.brokerVault.openConnector(grantSealContext('google', companyId, stored.grantId), stored.sealed))
+    if ('stop' in opened) return opened
+    const refreshToken = opened.value
     if (deps.practiceGoogle && !isPracticeKeyOf('google', refreshToken)) return { stop: 'practice-real-secret' }
     const answer = await postForm('/token', { grant_type: 'refresh_token', client_id: creds.clientId }, { refresh_token: refreshToken, client_secret: creds.secret })
     if ('failure' in answer) return answer
@@ -501,7 +506,9 @@ export function createGoogleClient(deps: GoogleClientDeps) {
       if (!stored || stored.grantId !== grant!.grantId) return { ok: false, reason: 'grant-revoked' }
       const creds = await clientCredentials(companyId)
       if ('stop' in creds) return { ok: false, reason: creds.stop }
-      const refreshToken = await deps.brokerVault.openConnector(grantSealContext('google', companyId, stored.grantId), stored.sealed)
+      const opened = await openedNow(deps.brokerVault.openConnector(grantSealContext('google', companyId, stored.grantId), stored.sealed))
+      if ('stop' in opened) return { ok: false, reason: opened.stop }
+      const refreshToken = opened.value
       if (deps.practiceGoogle && !isPracticeKeyOf('google', refreshToken)) return { ok: false, reason: 'practice-real-secret' }
       const answer = await postForm('/token', {
         grant_type: 'refresh_token', client_id: creds.clientId, scope: GOOGLE_SCOPE.driveFile,

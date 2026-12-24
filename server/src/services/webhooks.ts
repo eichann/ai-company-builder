@@ -16,7 +16,8 @@
  * envelope against the declared events (400; a well-formed envelope of an undeclared type: 200 `ignored`, counted, not kept) → after the last await, in one synchronous stretch: what was decided on
  * is read again (endpoint on, the secret that matched still valid, same install — a stop, a revocation or a new
  * connection made meanwhile wins), then one transaction: a second delivery (200 duplicate), the limits (429), kept (200).
- * Every refusal before the signature is the same empty 401 after one HMAC over the body.
+ * Every refusal before the signature is the same empty 401 after one HMAC over the body — but a secret that cannot be
+ * opened now because the vault cannot be used says nothing of the signature: 503, sent again later.
  *
  * The owners' side writes one `plugin_history` line per change of an endpoint (created, secret rotated / revoked,
  * turned on / off), with ids and versions only: the plugin's own history, beside its install and connection lines.
@@ -31,7 +32,7 @@ import type { OutsideEventView, WebhookEndpointCreated, WebhookEndpointProblem, 
 import type { Clock, IdGenerator } from '../ports/clock'
 import type { CompanyDataSource } from '../ports/company-data'
 import type { PluginInstallRow } from '../ports/plugins'
-import type { SealedSecret } from '../ports/secret-cipher'
+import { openedNow, VAULT_UNAVAILABLE, type SealedSecret } from '../ports/secret-cipher'
 import type { Transactions } from '../ports/transactions'
 import type { WebhookEndpointDirectory, WebhookEndpointRow, WebhookSigner } from '../ports/webhooks'
 import { requireFullAccess, type Member } from './access'
@@ -63,6 +64,7 @@ const PLUGIN_ID_MAX = 40
 const BEFORE_RE = /^(\d{4}-\d{2}-\d{2}T[0-9:.]{1,20}Z)~([A-Za-z0-9-]{1,64})$/
 const RETRY_AFTER_LIMIT_SECONDS = 60
 const RETRY_AFTER_STOPPED_SECONDS = 300
+const RETRY_AFTER_VAULT_SECONDS = 60
 
 const FORBIDDEN = '外からの知らせの受け口は、持ち主と管理者だけが扱えます'
 const NOT_FOUND = { error: 'この受け口はありません', code: 'WEBHOOK_ENDPOINT_NOT_FOUND' }
@@ -127,18 +129,21 @@ export function createWebhooks(deps: WebhookDeps) {
   // Opened secrets, kept in memory a few minutes by endpoint and the whole sealed value (a new secret is a new sealed value, so a
   // rotation or revocation is never served from here): an unsigned flood does not unseal (a KMS call later) each time.
   const opened = new Map<string, { secret: string; until: number }>()
-  async function open(companyId: string, endpointId: string, sealed: SealedSecret | null): Promise<string | null> {
-    if (!sealed) return null
+  /** The secret; null when it no longer opens; or that the vault cannot be used now. */
+  async function open(companyId: string, endpointId: string, sealed: SealedSecret | null): Promise<{ secret: string | null } | { stop: typeof VAULT_UNAVAILABLE }> {
+    if (!sealed) return { secret: null }
     const key = `${companyId}\u0000${endpointId}\u0000${JSON.stringify(sealed)}`
     const hit = opened.get(key)
-    if (hit && hit.until > clock.nowMs()) return hit.secret
+    if (hit && hit.until > clock.nowMs()) return { secret: hit.secret }
     try {
-      const secret = await vault.openSigningKey(sealContext(companyId, endpointId), sealed)
+      const now = await openedNow(vault.openSigningKey(sealContext(companyId, endpointId), sealed))
+      if ('stop' in now) return now
+      const secret = now.value
       if (opened.size >= OPENED_MAX) opened.clear()
       opened.set(key, { secret, until: clock.nowMs() + OPENED_KEEP_MS })
-      return secret
+      return { secret }
     } catch {
-      return null
+      return { secret: null }
     }
   }
 
@@ -155,7 +160,8 @@ export function createWebhooks(deps: WebhookDeps) {
     const c = connectorOf(companyId, row.pluginId, row.connectionId)
     if (!c.ok) return c.problem
     const current = await open(companyId, row.id, secretsOf(companyId, row.id)?.current ?? null)
-    if (current === null || webhookSecretKey(current) === null) return 'secret-unreadable'
+    if ('stop' in current) return current.stop
+    if (current.secret === null || webhookSecretKey(current.secret) === null) return 'secret-unreadable'
     return stopped(row, c.c)
   }
 
@@ -181,7 +187,7 @@ export function createWebhooks(deps: WebhookDeps) {
   const history = (companyId: string, pluginId: string, action: string, by: string, at: string, change: Record<string, unknown>) =>
     companyData.forCompany(companyId).plugins.addHistory({ id: ids.newId(), pluginId, action, at, by, change: JSON.stringify(change) })
 
-  const stop = (): OutsideReceiveAnswer => ({ status: 503, json: { error: 'STOPPED' }, retryAfterSeconds: RETRY_AFTER_STOPPED_SECONDS })
+  const stop = (retryAfterSeconds = RETRY_AFTER_STOPPED_SECONDS): OutsideReceiveAnswer => ({ status: 503, json: { error: 'STOPPED' }, retryAfterSeconds })
 
   /** A new secret for the endpoint: `grace` keeps the one before signing for a while (a normal rotation). */
   async function changeSecret(member: Member, endpointId: string, body: unknown, grace: boolean): Promise<Outcome<WebhookEndpointCreated>> {
@@ -257,8 +263,11 @@ export function createWebhooks(deps: WebhookDeps) {
       if (seen.previous && !graceOver(seen.previousValidUntil, clock.nowMs())) candidates.push({ which: 'previous', sealed: seen.previous })
       const content = outsideSignedContent(id as string, timestamp as string, rawBody)
       let matched: 'current' | 'previous' | null = null
+      let unchecked = false
       for (const candidate of candidates) {
-        const key = webhookSecretKey((await open(companyId, row.id, candidate.sealed)) ?? '')
+        const now = await open(companyId, row.id, candidate.sealed)
+        if ('stop' in now) { unchecked = true; continue }
+        const key = webhookSecretKey(now.secret ?? '')
         if (key === null) continue
         const expected = signer.sha256Base64(key, content)
         // Every signature is compared (constant time each), whichever matches.
@@ -266,7 +275,8 @@ export function createWebhooks(deps: WebhookDeps) {
         for (const g of given) if (signer.same(expected, g)) hit = true
         if (hit && matched === null) matched = candidate.which
       }
-      if (matched === null) return refused()
+      // A secret that could not be opened now may be the one that signed: not refused, sent again.
+      if (matched === null) return unchecked ? stop(RETRY_AFTER_VAULT_SECONDS) : refused()
 
       // Signed by this endpoint's own secret: from here the answers may say why.
       const off = await stopped(row, c)

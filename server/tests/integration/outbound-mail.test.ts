@@ -32,6 +32,8 @@ import { createFakeHubSpot, type FakeHubSpot } from '../fakes/hubspot/fake-hubsp
 import { enableSampleSales, putSampleHub } from '../helpers/plugin-packages'
 import { withRecordText } from '../helpers/record-text'
 import { holdPoints } from '../helpers/hold'
+import { vaultDown } from '../helpers/vault-down'
+import { KekUnavailableError } from '../../src/ports/secret-cipher'
 import { sendOutcomeOf } from '../../../shared/core/send-outcome'
 import { ALREADY_SENT_OLD_APP_TEXT, awaitReplyDefault } from '../../../shared/core/mail'
 import { makeTempDir } from '../../shared/testing/temp-dirs'
@@ -701,6 +703,38 @@ describe('a send left half-done (outbound-mail.md "A send left half-done")', () 
     expect(settled.status, settled.text).toBe(200)
     expect(settled.body.data.draft.state).toBe('sent')
     expect(sentCount()).toBe(sent)
+  })
+
+  it('the vault out of reach before the mail leaves: 「何も送っていません」, still a draft, sent once by the next press; a lost answer stays 分からない', async () => {
+    // To a colleague: a recipient read from the outside would itself need the vault, and stop the send before it began.
+    const compose = async (subject: string) => (await person('m-sato', 'POST', '/outbound', {
+      bundleId, toRefs: [(await ai(token, 'POST', '/outbound-recipients', { bundleId })).body.data.recipients.find((x: Json) => x.source === 'member' && x.email === EMAILS['m-tanaka']).ref], subject, body: '本文です',
+    })).body.data.draft
+    const d = await compose('金庫につながらない')
+    const lost = await compose('金庫につながらず、答えも返らない')
+    const sent = sentCount()
+    const press = (m: Json) => person('m-sato', 'POST', `/outbound/${m.id}/send`, { hash: m.hash })
+    // No access token at hand: this send needs the vault.
+    services.googleClient.forget(CO, 'm-sato')
+    let vault = vaultDown(services.brokerVault)
+    try {
+      const r = await press(d)
+      expect([r.status, r.body.reason]).toEqual([503, 'vault-unavailable'])
+      expect(r.body.error).toContain('何も送っていません')
+      expect(sentCount()).toBe(sent)
+      expect(stateOf(d.id).state).toBe('draft')
+    } finally { vault.back() }
+    expect((await press(d)).body.data.outcome).toBe('sent')
+    expect(sentCount()).toBe(sent + 1)
+    // The boundary: the token is at hand, so the mail leaves with the vault down; its answer is lost.
+    vault = vaultDown(services.brokerVault)
+    try {
+      google.faults.dropAnswerAfterSend(1)
+      expect((await press(lost)).body.data.outcome).toBe('unknown')
+      expect(sentCount()).toBe(sent + 2)
+      expect((await press(lost)).body.code).toBe('NOT_DRAFT')
+    } finally { vault.back() }
+    expect((await person('m-sato', 'POST', `/outbound/${lost.id}/resolve`, { sent: true })).status).toBe(200)
   })
 
   it('an answer that comes after the clock made the send `unknown` changes nothing: no sent state, no やりとり; the person decides', async () => {
@@ -1748,7 +1782,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
   const { held, pass, stopBefore } = holdPoints<'sender' | 'contacts' | 'send' | 'replier' | 'post' | 'answer' | 'posted'>()
   const posted: string[] = []
   /** How Slack answers the next posts (a lost answer posts, then says nothing; `throws` too); none left = posted, answered. */
-  const chatAnswers: Array<'unknown' | 'server-error' | 'throws' | 'refused' | 'not-sent' | 'rate-limited'> = []
+  const chatAnswers: Array<'unknown' | 'server-error' | 'throws' | 'throws-vault' | 'refused' | 'not-sent' | 'vault' | 'rate-limited'> = []
   const sent: string[] = []
   let service: Json
   const sato = { companyId: CO, userId: 'm-sato', role: 'member' }
@@ -1813,10 +1847,12 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
           // Past the last check: Slack has the request and is about to answer.
           await pass('answer')
           const how = chatAnswers.shift()
+          if (how === 'vault') return { ok: false, kind: 'not-sent', reason: 'vault-unavailable' }
           if (how === 'refused' || how === 'not-sent' || how === 'rate-limited') return { ok: false, kind: how, reason: how === 'not-sent' ? 'no-grant' : how }
           posted.push(text)
           await pass('posted')
           if (how === 'throws') throw new Error('socket hang up')
+          if (how === 'throws-vault') throw new KekUnavailableError('KEK_UNREACHABLE')
           if (how === 'unknown' || how === 'server-error') return { ok: false, kind: how, reason: how }
           return { ok: true, ts: `${1700000000 + posted.length}.000100`, ...(opened.ref === undefined ? { channelId: 'D0TANAKA' } : {}) }
         },
@@ -2273,7 +2309,7 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       expect(postsOf('送っている途中の返事です。')).toBe(1)
     })
 
-    for (const kind of ['unknown', 'server-error', 'throws'] as const) {
+    for (const kind of ['unknown', 'server-error', 'throws', 'throws-vault'] as const) {
       it(`Slack の答えが分からない時は送り直さない。「送られていなかった」と確かめた時だけもう一度送れる（#1279）— Slack's answer lost after posting (${kind}): 「届いたか分かりません」, posted once, not again by a press or by another reply on the thread; only 「送られていなかった」 lets it go again`, async () => {
         const body = `答えが返らなかった返事（${kind}）`
         const d = await slackDraft(body)
@@ -2327,6 +2363,16 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
         expect(postsOf(body)).toBe(1)
       })
     }
+
+    it('the vault out of reach before a reply is posted: 「何も送っていません」, still a draft, posted once by the next press', async () => {
+      const d = await slackDraft('金庫で止まった返事です。')
+      chatAnswers.push('vault')
+      const r = await service.send(sato, d.id, { hash: d.hash })
+      expect(r.body).toMatchObject({ error: expect.stringContaining('何も送っていません'), reason: 'vault-unavailable' })
+      expect([stateOf(d.id).state, rowsOf(d.id).map(x => x.outcome)]).toEqual(['draft', ['not-sent']])
+      expect((await service.send(sato, d.id, { hash: d.hash })).value.outcome).toBe('sent')
+      expect(postsOf('金庫で止まった返事です。')).toBe(1)
+    })
 
     it('a reply left `sending` by a stopped process: the clock makes it `unknown` after 15 minutes, never posts it; the person settles it', async () => {
       const body = '止まったときの返事です。'
@@ -2407,6 +2453,15 @@ describe('SEND-1: the draft as confirmed, or nothing — changes while the send 
       const { sqliteCompanyData } = await import('../../src/adapters/sqlite/company-data')
       const kept = JSON.parse(sqliteCompanyData(db).forCompany(CO).records.states([d.id])[0].fields)
       expect(kept.slack_thread).toBe(`D0TANAKA:${kept.provider_message_id}`)
+    })
+
+    it('the vault out of reach before it is posted: 「何も送っていません」, still a draft, posted once by the next press', async () => {
+      const d = await startDraft('金庫で止まった最初の1通です。')
+      chatAnswers.push('vault')
+      expect((await press(d)).body).toMatchObject({ error: expect.stringContaining('何も送っていません'), reason: 'vault-unavailable' })
+      expect([stateOf(d.id).state, postsOf('金庫で止まった最初の1通です。')]).toEqual(['draft', 0])
+      expect((await press(d)).value.outcome).toBe('sent')
+      expect(postsOf('金庫で止まった最初の1通です。')).toBe(1)
     })
 
     it('題名は本文とアドレスが消えた後も残るので、名前の無い相手でもアドレスを入れない', async () => {

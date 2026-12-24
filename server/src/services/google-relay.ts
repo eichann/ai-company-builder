@@ -44,6 +44,8 @@ import { requireFullAccess, type Member } from './access'
 import type { PersonRelay, PersonRelayCall, PersonRelayResult, RelayErrorCode } from './broker-relay'
 import type { GoogleClient, GoogleResult } from './google-client'
 import { ok, refuse, type Outcome } from './outcome'
+import { VAULT_UNAVAILABLE } from '../ports/secret-cipher'
+import { KEY_VAULT_BUSY } from './vault-words'
 import { readLimited } from '../lib/read-limited'
 
 export const GOOGLE_RELAY_FORBIDDEN = 'Only owners and admins can manage the Google relay'
@@ -221,6 +223,7 @@ function notSentRefusal(reason: string, service: GoogleRelayService): { status: 
     case 'not-configured':
     case 'off': return { status: 403, code: 'ACB_GOOGLE_OFF', message: `管理者が Google（または${w.name}の中継）を止めています。` }
     case 'vault-off': return { status: 503, code: 'ACB_BROKER_OFF', message: 'サーバーの準備ができていないため、Google の中継を使えません。管理者に確かめてください。' }
+    case VAULT_UNAVAILABLE: return { status: 503, code: 'ACB_BROKER_OFF', message: KEY_VAULT_BUSY.error }
     case 'not-member': return { status: 403, code: 'ACB_NOT_MEMBER', message: 'この会社のメンバーではないため、中継できません。' }
     case 'feature-off': return notAllowed(service, `あなたが「${w.feature}」をやめています。使うときは、アプリの「設定 → Google」で［許可する］を押してください。`)
     case 'no-grant':

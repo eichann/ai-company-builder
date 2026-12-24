@@ -101,6 +101,7 @@ import { outsideWorksRoute, recordsAiOutsideWorksRoute } from './routes/outside-
 import { requestLog } from './lib/request-log'
 import { appDownloadUrl } from './lib/config'
 import { logError } from './lib/error-log'
+import { KEY_VAULT_BUSY } from './services/vault-words'
 import { services } from './composition'
 
 export const app = new Hono()
@@ -148,7 +149,6 @@ app.use('/api/*', appVersionGate)
 export const INTERNAL_ERROR = { error: 'サーバーでエラーが起きました', code: 'INTERNAL' } as const
 export const NOT_FOUND = { error: 'Not found', code: 'NOT_FOUND' } as const
 // A service's key could not be opened: the key-encryption key does not answer now, or refuses.
-const VAULT_BUSY = { error: '鍵の金庫に、いまつながりません。少し待ってから、もう一度お試しください。', code: 'KEY_VAULT_BUSY' } as const
 const VAULT_STOPPED = { error: '鍵の金庫が使えなくなっています。管理者に相談してください。', code: 'KEY_VAULT_STOPPED' } as const
 
 app.onError((err, c) => {
@@ -159,7 +159,7 @@ app.onError((err, c) => {
   // What is sealed cannot be opened now (ports/secret-cipher.ts): the operator reads the code, the member what to do.
   if (err instanceof KekUnavailableError) {
     logError('http', 'the key-encryption key cannot be used', err)
-    return c.json(err.code === 'KEK_UNREACHABLE' ? VAULT_BUSY : VAULT_STOPPED, 503)
+    return c.json(err.code === 'KEK_UNREACHABLE' ? KEY_VAULT_BUSY : VAULT_STOPPED, 503)
   }
   logError('http', 'Unhandled error in a request', err)
   return c.json(INTERNAL_ERROR, 500)
