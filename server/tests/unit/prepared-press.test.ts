@@ -136,6 +136,7 @@ function world(o: {
     operations: () => ops,
     runsOf: () => o.runsOf ?? [],
     closedOnRecordsSince: () => o.closed ?? [],
+    openOf: () => (o.closed ?? []).map(run => ({ ...run, state: 'running', claimExpiresAt: '2026-12-23T10:05:00.000Z', createdAt: '2026-12-23T09:59:00.000Z' })),
     newestRunsOf: () => [...(o.runsOf ?? [])].reverse(),
     byId: () => ({ id: 'run-1', step: 'p__after_meeting', state: o.runState ?? 'done', updatedAt: '2026-12-20T09:00:00.000Z' }),
     press: () => press,
@@ -152,7 +153,8 @@ function world(o: {
     },
   }
   const plugins = { operation: (id: string) => (o.pluginOps?.[id] ? { id, state: o.pluginOps[id] } : null) }
-  const companyData = { forCompany: () => ({ aiRuns, plugins }) } as unknown as CompanyDataSource
+  const records = { ledger: () => [{ runId: 'run-1' }] }
+  const companyData = { forCompany: () => ({ aiRuns, plugins, records }) } as unknown as CompanyDataSource
   /** The requests whose card (`get`) was read. */
   const cards: string[] = []
   const presses: PressApprovals = {
@@ -490,6 +492,16 @@ describe('the sets still to press, for 決めること (one job, one row)', () =
       closed: [{ id: 'run-9', userId: 'u1', step: 'p__other_step', subject: { kind: 'record', id: 'deal-abc123' } }, ...onDeal],
       runsOf: [{ id: 'run-1', userId: 'u1', step: 'p__after_meeting' }, { id: 'run-9', userId: 'u1', step: 'p__other_step' }] })
     expect(await w.service.pendingSets(member)).toEqual([{ runId: 'run-1', recordId: 'deal-abc123', itemIds: ['apr-1'], at: '2026-12-20T09:00:00.000Z' }])
+  })
+})
+
+describe('what a run at work still prepares a set around (no rows in 決めること meanwhile)', () => {
+  const working = (step: string) => [{ id: 'run-1', userId: 'u1', step, subject: { kind: 'record' as const, id: 'deal-abc123' } }]
+  it('only the requests its step declares a slot for, of its own plugin; a step with no set holds nothing back', async () => {
+    const asked = [approval('apr-1'), approval('apr-2', { operation: 'add_note' }), approval('apr-3', { pluginId: 'other' })]
+    const w = world({ sends: [AMOUNT], approvals: asked, drafts: [draft('m1')], closed: working('p__after_meeting') })
+    expect(await w.service.preparing(member)).toEqual(new Set(['apr-1']))
+    expect(await world({ sends: [AMOUNT], approvals: asked, drafts: [], closed: working('p__other_step') }).service.preparing(member)).toEqual(new Set())
   })
 })
 

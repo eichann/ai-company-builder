@@ -202,6 +202,7 @@ beforeAll(async () => {
   const { Hono } = await import('hono')
   app = new Hono()
   app.route('/api/companies/:companyId', (await import('../../src/routes/records')).recordsRoute)
+  app.route('/api/companies/:companyId', (await import('../../src/routes/decide')).decideRoute)
   app.route('/api/records-ai', (await import('../../src/routes/records-ai')).recordsAiRoute)
   app.route('/api/records-ai/inbox', (await import('../../src/routes/records-ai-inbox')).recordsAiInboxRoute)
   const loaded = await services.pluginShelf.load()
@@ -799,8 +800,8 @@ describe('決めること follows a set as its run prepares and closes it', () =
     const seen: string[] = []
     const others: string[] = []
     const decide = async () => {
-      const sets = await services.preparedPress.pendingSets(owner)
-      return services.decideList.list(owner, { sets, setRows: true }).items.filter((i: Json) => i.kind === 'approval' && i.recordId === approvalId).map((i: Json) => i.set?.count ?? null)
+      const res = await call({ user: owner.userId, method: 'GET', path: `/api/companies/${CO}/me/decide?sets=rows` })
+      return res.body.data.items.filter((i: Json) => i.kind === 'approval' && i.recordId === approvalId).map((i: Json) => i.set?.count ?? null)
     }
     let approvalId = ''
     // As the app: every signal is a moment to read, and nothing else is.
@@ -822,8 +823,34 @@ describe('決めること follows a set as its run prepares and closes it', () =
       const asked = await res.json() as Json
       expect(res.status, JSON.stringify(asked)).toBeLessThan(300)
       approvalId = (db.prepare("SELECT ref_id FROM ai_run_operations WHERE company_id = ? AND run_id = ? AND ref_kind = 'approval'").get(CO, runId) as Json).ref_id
-      // The run still prepares: a request of its own, no set yet.
+      // The run still prepares the rest of the set: no row to press apart from it.
+      expect(await decide()).toEqual([])
+      // Never hidden behind a run that is not at work: its claim run out (the app closed), or at it for too long.
+      const column = (name: string, value: string) => db.prepare(`UPDATE ai_runs SET ${name} = ? WHERE company_id = ? AND id = ?`).run(value, CO, runId)
+      const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
+      column('claim_expires_at', ago(1000))
       expect(await decide()).toEqual([null])
+      column('claim_expires_at', run.claimExpiresAt)
+      column('created_at', ago(16 * 60_000))
+      expect(await decide()).toEqual([null])
+      column('created_at', run.createdAt)
+      expect(await decide()).toEqual([])
+      // A request the run was only given back (asked by the person, or by another run) stays a row.
+      const first = "UPDATE record_ledger SET run_id = ? WHERE company_id = ? AND record_id = ? AND version = (SELECT MIN(version) FROM record_ledger WHERE company_id = ? AND record_id = ?)"
+      const madeBy = (by: string | null) => db.prepare(first).run(by, CO, approvalId, CO, approvalId)
+      madeBy(null)
+      expect(await decide()).toEqual([null])
+      madeBy('rg-run-other')
+      expect(await decide()).toEqual([null])
+      madeBy(runId)
+      expect(await decide()).toEqual([])
+      // The run fails: the row is there again, and the person's apps are told to look.
+      seen.length = 0
+      expect(services.aiRuns.finish(owner, runId, { generation: 1, outcome: 'failed', failure: { class: 'bad-input' } })).toMatchObject({ ok: true, value: { run: { state: 'waiting_person' } } })
+      expect(await decide()).toEqual([null])
+      expect(seen).toEqual(['records'])
+      db.prepare("UPDATE ai_runs SET state = 'running', device_id = ?, claim_expires_at = ?, failure_class = NULL, failure_code = NULL WHERE company_id = ? AND id = ?").run(run.deviceId, run.claimExpiresAt, CO, runId)
+      expect(await decide()).toEqual([])
       seen.length = 0
       others.length = 0
       expect(services.aiRuns.finish(owner, runId, { generation: 1, outcome: 'done' })).toMatchObject({ ok: true, value: { run: { state: 'done' } } })
