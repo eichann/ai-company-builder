@@ -1069,6 +1069,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
       const steps = a.plugin.manifest.steps ?? {}
       return sendsOneMail(Object.prototype.hasOwnProperty.call(steps, bound.step) ? steps[bound.step].sends : undefined)
     },
+    reviewDoneAwaited: (companyId, userId) => jobs.awaitsReviewDone(companyId, userId),
   })
 
   const records = createRecordService({
@@ -1092,6 +1093,7 @@ export function createServices(conn: Database.Database, brokerCipher: BrokerCiph
   // business plugin's step by the plugins lane (bound below in wirePluginsLane).
   const runSubjects = createRecordRunSubjects({
     aiTurnOf: (member, recordId, step) => records.aiTurnOf(member, recordId, step),
+    stepDone: ({ companyId, userId }) => push.notify(companyId, [userId], { kind: 'records', version: shared.ids.newToken().slice(0, 32) }),
     // An unfinished minutes reading goes back to 「届いた」 at once, as the run's doing (the app's step name).
     // A message's judgement that failed because its original is gone goes to its person (inbox.md "When the original is
     // gone"; the lane is built below and called only after construction).

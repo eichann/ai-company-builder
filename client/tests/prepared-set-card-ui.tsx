@@ -23,6 +23,7 @@
 //   pressing   a press is out elsewhere when the card opens; it ends, and ［読み直す］ shows what went
 //   over       everything of it went before the card opened: nothing is shown
 //   broken     the request was taken back and the mail sent by hand (the set no longer whole): nothing is shown
+//   nomail     the run prepared no mail (an optional slot left empty): said plainly, only the change is pressed
 //   (any)      ［…のカードを開く］ writes the card it opened into `#opened` (`card.open`)
 // `?theme=dark` for dark mode. Fictional data only.
 import { createRoot } from 'react-dom/client'
@@ -54,7 +55,9 @@ const approval: ApprovalView = {
   ],
   // `many`: the money first and the rest folded, as the approval card draws it.
   ...(many ? { glance: { reasons: [], rulesChanged: false, steady: [] } } : {}),
-  create: null, similar: null, basis: null, precedents: { total: 0, items: [] }, materials: [], proposedReason: '商談で金額が決まったため',
+  create: null, similar: null, precedents: { total: 0, items: [] }, proposedReason: '商談で金額が決まったため',
+  basis: { meetingId: 'meeting-preview01', meetingTitle: '研修導入のお打ち合わせ', quote: '金額は 150 万円で進めることになりました' },
+  materials: [{ kind: 'meeting', recordId: 'meeting-preview01', title: '研修導入のお打ち合わせ', version: 3 }],
   requestedBy: 'u-sato', requestedByAi: true, approver: 'u-sato', approverRule: 'requester', approverRuleLabel: '頼んだ人',
   ...(CASE === 'similar' ? { create: { title: '架空商事 研修', fields: [] }, similar: { items: [{ recordId: 'deal-preview02', title: '架空商事 研修（昨年）' }], typeLabel: '案件', outside: 'checked' } } : {}),
   hash: H('a'), version: 1, createdAt: '2026-12-24T01:00:00.000Z', viewerMayApprove: true, viewerIsRequester: true, outcome: null,
@@ -70,13 +73,16 @@ const draft: OutboundMailView = {
 
 type Slot = PreparedSetView['slots'][number]
 let states: { amount: Slot['state']; thanks: Slot['state'] } = CASE === 'over' ? { amount: 'sent', thanks: 'sent' } : CASE === 'broken' ? { amount: 'not-sent', thanks: 'absent' } : CASE === 'allwait' ? { amount: 'waiting', thanks: 'waiting' } : CASE === 'unknown' ? { amount: 'sent', thanks: 'unknown' } : { amount: 'ready', thanks: 'ready' }
+const noMail = CASE === 'nomail'
+if (noMail) states = { ...states, thanks: 'absent' }
 let reads = 0
 let presses = 0
 const set = (): PreparedSetView => ({
   runId: 'run-preview01', readiness: CASE === 'broken' ? 'incomplete' : 'ready', hash: SET_HASH, pressing: CASE === 'pressing' && reads === 1 ? { pressAgainAt: '2099-01-01T01:10:00.000Z' } : null,
   slots: [
     { slot: 'amount', kind: 'operation', id: approval.id, hash: approval.hash, state: states.amount },
-    { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
+    noMail ? { slot: 'thanks', kind: 'mail', id: null, hash: null, state: 'absent' }
+      : { slot: 'thanks', kind: 'mail', id: draft.id, hash: draft.hash, state: states.thanks },
   ],
 })
 const log = (input: PreparedPressInput) => {

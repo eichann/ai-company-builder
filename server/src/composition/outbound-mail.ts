@@ -50,6 +50,8 @@ export interface OutboundMailWiringDeps {
   concerned: OutboundMailDeps['concerned']
   /** Whether a run's step sends one mail (its `sends:` as the plugin is installed now). */
   oneMailOfRun: OutboundMailDeps['oneMailOfRun']
+  /** Whether a job of the member waits for them to finish their meeting's review themselves (the jobs' own answer). */
+  reviewDoneAwaited: OutboundMailDeps['reviewDoneAwaited']
 }
 
 export function wireOutboundMail(deps: OutboundMailWiringDeps) {
@@ -97,6 +99,7 @@ export function wireOutboundMail(deps: OutboundMailWiringDeps) {
     // A reply into its 連絡's thread (outbound-mail.md "Replies"): the thread read through メールを読む; Slack's チャットに返す.
     mailReader: coreConnectors.roleProviders.mailReader,
     mailReadNow: deps.mailReadNow,
+    reviewDoneAwaited: deps.reviewDoneAwaited,
     chat: coreConnectors.roleProviders.chatSender,
     companyIds: () => repos.companies.allIds(),
     // 「返事を待つ」's default day counts the company's business days (task settings).

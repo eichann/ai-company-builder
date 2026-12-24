@@ -76,7 +76,9 @@ test('a change of many fields is shown whole: nothing of what goes is folded awa
   const state = await openPreview(page, 'prepared-set-card', { case: 'many' })
   const c = card(page)
   await expect(c.locator('[data-slot="amount"]')).toContainText('あと5')
-  await expect(c.locator('[data-slot="amount"] details')).toHaveCount(0)
+  // Folded there is only what it rests on (根拠・前例), never a field that goes.
+  await expect(c.locator('[data-slot="amount"] details', { hasText: /まえ|あと|1,500,000/ })).toHaveCount(0)
+  for (const i of [0, 1, 2, 3, 4, 5]) await expect(c.locator('[data-slot="amount"]').getByText(`あと${i}`)).toBeVisible()
   expectNoPageErrors(state)
 })
 
@@ -210,3 +212,23 @@ test('a set that is over, or broken by a request taken back and a mail sent by h
     expectNoPageErrors(state)
   }
 })
+
+test('a change shows what it rests on, as its own card does: the quote from the meeting, folded under the change', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card')
+  const change = card(page).locator('[data-slot]').nth(0)
+  await expect(change).toContainText('根拠：『金額は 150 万円で進めることになりました』（材料 1）')
+  await expect(change).toContainText('前例：なし')
+  await change.getByText('根拠：『金額は 150 万円で進めることになりました』（材料 1）').click()
+  await expect(change).toContainText('会議「研修導入のお打ち合わせ」の議事録から')
+  expectNoPageErrors(state)
+})
+
+test('no mail in the set: said plainly, and only the change is pressed', async ({ page }) => {
+  const state = await openPreview(page, 'prepared-set-card', { case: 'nomail' })
+  const c = card(page)
+  await expect(c.locator('[data-slot-absent]')).toHaveText('2. この確かめで送るメールはありません')
+  await pressMailSend(c.getByRole('button', { name: '確かめて送る' }))
+  expect(await pressed(page)).toEqual([{ hash: H('5'), slots: [{ slot: 'amount', hash: H('a') }, { slot: 'thanks', hash: null }] }])
+  expectNoPageErrors(state)
+})
+
