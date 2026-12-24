@@ -7,6 +7,8 @@
  *   POST /browser-runs/:runId/continue     + this PC's key header: before each step, the gate again; the lease renewed
  *                                          ({ wait: true }: while the person answers a card, the lease without a step)
  *   POST /browser-runs/:runId/finish       { outcome, reason?, steps }: the run's log (no value), the lock released
+ *   POST /browser-runs/:runId/login-wait   no body: the member has not come back to this run's sign-in; they alone are told, once
+ *                                          (services/browser-runs.ts `loginWaits`)
  *   GET  /browser-runs                     the member's own runs; owner / admin: everyone's
  */
 import { Hono } from 'hono'
@@ -30,6 +32,11 @@ browserRunsRoute.post('/browser-runs/:runId/continue', companyMember, serviceBod
 
 browserRunsRoute.post('/browser-runs/:runId/finish', companyMember, serviceBody, (c) => {
   const r = browserRuns.finish(c.var.member, c.req.param('runId'), c.var.body)
+  return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
+})
+
+browserRunsRoute.post('/browser-runs/:runId/login-wait', companyMember, (c) => {
+  const r = browserRuns.loginWaits.tell(c.var.member, c.req.param('runId'))
   return r.ok ? c.json({ success: true, data: r.value }) : refusal(c, r)
 })
 

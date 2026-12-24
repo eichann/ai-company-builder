@@ -164,8 +164,11 @@ test('a window on a company account screen (「ログインの時に移る先」
   const on = workWorld([], null, true)
   await on.work()
   assert.deepEqual(on.wiring.previewCard('u-1', COMPANY, RUN)?.next, { kind: 'login', resume: true })
+  // The run's own reason says so too: the server tells an absent member only of a run that needs a sign-in.
+  assert.equal((JSON.parse(on.finished[0]) as { reason?: string }).reason, 'need-login')
   const off = workWorld([], null, false)
   await off.work()
+  assert.equal((JSON.parse(off.finished[0]) as { reason?: string }).reason, 'refused')
   assert.equal(off.wiring.previewCard('u-1', COMPANY, RUN)?.next, undefined)
 })
 
