@@ -320,6 +320,29 @@ test('going to a page only reads: it never waits for a press\'s late write, and 
   assert.deepEqual((after.jobs[1].material as { writes: unknown }).writes, [], 'the next look comes at once')
 })
 
+test('Enter is a press: checked by the window first, its write waited for and named, and not done while a write is being sent', async () => {
+  const ENTER = '{"do":"key","key":"Enter"}'
+  const aim = (): BrowserAim => ({ ok: true, role: 'textbox', logLabel: '名前' })
+  const t = world({
+    answers: [ENTER, DONE], writeStartMs: 1000, aim,
+    on: (c, { hooks }) => { if (c === 'act key 1') setTimeout(() => { void hooks.holdWrite(save(0)) }, 200) },
+  })
+  await t.run()
+  assert.deepEqual((t.jobs[1].material as { writes: Array<{ afterAction: number }> }).writes.map(w => w.afterAction), [1])
+  assert.equal(t.trail()?.steps[0].action, 'key')
+  assert.equal((t.logged.at(-1)!.steps[0] as { action: string }).action, 'click', 'the stored log keeps it as the press it is')
+  const moved = world({ answers: [ENTER, DONE], aim: () => ({ ok: false, why: 'moved' }) })
+  await moved.run()
+  assert.equal(moved.calls.includes('act key'), false)
+  // A press's write comes late: the Enter after it is held back until it is known.
+  const late = world({
+    answers: [CLICK, ENTER, DONE], writeStartMs: 1, pressGapMs: 2000, aim,
+    on: (c, { hooks }) => { if (c === 'act click 1') setTimeout(() => { void hooks.holdWrite(save(0)) }, 400) },
+  })
+  await late.run()
+  assert.equal(late.calls.includes('act key'), false)
+})
+
 test('a scroll counts as an action that may write (a page may save as it is scrolled): its write is waited for and names it', async () => {
   const t = world({
     answers: ['{"do":"scroll","to":"down"}', DONE], writeStartMs: 1000,

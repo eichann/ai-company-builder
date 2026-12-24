@@ -52,7 +52,7 @@ export interface BrowserTrailStep {
  * words are the app's, never the operator's.
  */
 export const BROWSER_ANSWER_PROBLEMS = [
-  'not-json', 'shape', 'keys', 'notes', 'reason', 'unlisted', 'ref', 'point', 'text', 'option', 'path', 'seconds', 'scroll', 'focus', 'done', 'stop',
+  'not-json', 'shape', 'keys', 'notes', 'reason', 'unlisted', 'ref', 'point', 'text', 'option', 'path', 'seconds', 'scroll', 'key', 'focus', 'done', 'stop',
   'plan', 'plan-keys', 'plan-summary', 'plan-affects', 'plan-unread', 'plan-values', 'plan-value', 'plan-writes', 'plan-label',
 ] as const
 export type BrowserAnswerProblem = typeof BROWSER_ANSWER_PROBLEMS[number]
@@ -70,6 +70,7 @@ export const BROWSER_ANSWER_PROBLEM_WORDS: Readonly<Record<BrowserAnswerProblem,
   path: 'go の path が、このサイトのアドレスの形ではありませんでした',
   seconds: 'wait の seconds が 1〜5 ではないか、待つ言葉（text）が正しくありませんでした（どちらか1つだけ）',
   scroll: 'scroll は "to":"down" か "up"、または "text":"<言葉>" のどちらか1つです',
+  key: 'key は Enter・Escape・Tab・ArrowDown・ArrowUp・ArrowLeft・ArrowRight のどれか1つです',
   focus: '入力欄を指さずに入れる前に押したものが、入力欄ではありませんでした（先に入力欄を押す）',
   done: 'done の形が決まりに合いませんでした',
   stop: 'stop の形が決まりに合いませんでした（why は決まった言葉のどれか）',
@@ -128,7 +129,7 @@ export const answerProblemOf = (problem: string): BrowserAnswerProblem =>
   ((BROWSER_ANSWER_PROBLEMS as readonly string[]).includes(problem) ? problem as BrowserAnswerProblem : 'shape')
 
 /** What the card says was done: the stored log's words, and those only the card has. */
-const BROWSER_TRAIL_ACTIONS = [...BROWSER_RUN_ACTIONS, 'scroll'] as const
+const BROWSER_TRAIL_ACTIONS = [...BROWSER_RUN_ACTIONS, 'scroll', 'key'] as const
 export type BrowserTrailAction = typeof BROWSER_TRAIL_ACTIONS[number]
 const trailAction = (v: unknown): BrowserTrailAction | null => ((BROWSER_TRAIL_ACTIONS as readonly unknown[]).includes(v) ? v as BrowserTrailAction : null)
 
@@ -160,7 +161,7 @@ export const BROWSER_TRAIL_WORDS = {
   heading: 'ブラウザ操作の係の AI のメモ（係の AI が書いたもの。確かめた事実ではありません）',
   open: '係の AI のメモを見る',
   phase: { browse: '読む作業', preview: '下見', work: '書く作業' } satisfies Record<BrowserTrailPhase, string>,
-  action: { click: '押した', type: '入力した', select: '選んだ', go: 'ページを開いた', back: '戻った', wait: '待った', scroll: '画面を送った' } satisfies Record<BrowserTrailAction, string>,
+  action: { click: '押した', type: '入力した', select: '選んだ', go: 'ページを開いた', back: '戻った', wait: '待った', scroll: '画面を送った', key: 'キーを押した' } satisfies Record<BrowserTrailAction, string>,
   end: { done: '終えた', plan: '計画をまとめた', stop: '止まった' } satisfies Record<BrowserTrailEnd, string>,
   // Not 「止まった理由」: the card's fixed words say why once; this is the operator's own line when it stopped.
   stopReason: '止めたときの係の AI の言葉',

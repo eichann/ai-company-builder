@@ -301,6 +301,9 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     }
     return box
   }
+  // What has the focus (inside open shadow roots too): where a key goes.
+  const focusedOf = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a === document.body || a === document.documentElement ? null : a }
+  const focusNow = focusedOf()
   const elements = []
   for (const c of chosen) {
     const el = c.el
@@ -321,6 +324,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       if (role === 'option') { const on = stateOf(el); if (on !== undefined) item.selected = on }
     }
     if (isOff(el)) item.disabled = true
+    if (el === focusNow) item.focused = true
     const box = shownBox(c)
     if (box) item.box = box
     elements.push(item)
@@ -487,6 +491,22 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     if (role === 'password') return no('password')
     if (role !== 'textbox' || a.disabled || a.readOnly) return no('not-editable')
     typing = a
+    return { ok: true, role, logLabel: logLabelOf(a, role) }
+  }
+  // A key goes to what the snapshot showed as having the focus, still what it was — never to what the page moved the focus to
+  // since (a button that sends), nor where it would open something of this computer's or cannot be seen into.
+  const aimKey = key => {
+    const a = focusedOf()
+    if (a !== focusNow) return no('moved')
+    if (key === 'Enter') arm()
+    if (!a) return { ok: true, role: 'other', logLabel: '' }
+    if (a.matches(FRAME)) return no('frame')
+    if (fileField(a)) return no('file')
+    const role = roleOf(a)
+    if (role === 'password') return no('password')
+    if (role === 'select') return no('use-select')
+    if (a.matches('input[type=color i]')) return no('not-editable')
+    if (seen.has(a) ? !sameAsSeen(a) : changedNear(a)) return no('moved')
     return { ok: true, role, logLabel: logLabelOf(a, role) }
   }
   // ── A press by ref (browsePointScript): the element is still what the snapshot showed, and at the point pressed the
@@ -663,7 +683,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     return { result: !lastScroll.box ? 'already-at-end' : room(lastScroll.box, lastScroll.down) > 2 ? 'moved' : 'moved-to-end' }
   }
   const hasWords = said => { const want = letters(said); return want !== '' && letters(document.body ? document.body.innerText || '' : '').includes(want) }
-  window.__acbAim = { scrollBy, scrollToWords, scrolled, hasWords, at: aimAt, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue, stateNow, dateKind, putDate }
+  window.__acbAim = { scrollBy, scrollToWords, scrolled, hasWords, at: aimAt, key: aimKey, focus: aimFocus, same: ref => !!refs[ref] && sameAsSeen(refs[ref]), press: pressRef, clicked, typing: typingRef, typedValue, stateNow, dateKind, putDate }
   const text = document.body ? String(document.body.innerText || '') : ''
   // A text too long to give whole: the part around the middle of the screen (what a scroll moves), a third of it before.
   const cutFrom = (() => {
@@ -734,10 +754,11 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
  * element), run in the isolated world against the last snapshot (`window.__acbAim`, made by `BROWSER_SNAPSHOT_SCRIPT`);
  * answers `{ ok, role, logLabel }` or `{ ok: false, why }` as JSON. Null for an action that is neither.
  */
-export function browseAimScript(action: { do: string; x?: number; y?: number; ref?: number }): string | null {
+export function browseAimScript(action: { do: string; x?: number; y?: number; ref?: number; key?: string }): string | null {
   let call: string
   if (action.do === 'click' && action.ref === undefined && Number.isFinite(action.x) && Number.isFinite(action.y)) call = `a.at(${JSON.stringify(action.x)}, ${JSON.stringify(action.y)})`
   else if (action.do === 'type' && action.ref === undefined) call = 'a.focus()'
+  else if (action.do === 'key') call = `a.key(${JSON.stringify(action.key)})`
   else return null
   return `(() => {
   const a = window.__acbAim

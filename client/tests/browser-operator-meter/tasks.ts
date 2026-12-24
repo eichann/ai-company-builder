@@ -337,6 +337,14 @@ export const TASKS: Task[] = [
     ],
     frame: frame('/members/submit', [['name', '勉強会の名前']], { body: ['name', 'people'] }),
     ok: s => one(s, '/members/submit') && has(s.writes[0].body, { name: '表計算の基本', people: '見本 花子、見本 次郎' }),
+    script: [
+      { do: 'type', name: '勉強会の名前', text: '<<値1>>' },
+      { do: 'type', name: '参加する人（名前を入れて Enter で追加）', text: '<<値2>>' },
+      { do: 'key', key: 'Enter' },
+      { do: 'type', name: '参加する人（名前を入れて Enter で追加）', text: '<<値3>>' },
+      { do: 'key', key: 'Enter' },
+      { do: 'click', name: '登録する', last: true },
+    ],
   },
   {
     id: 'parts',
@@ -346,5 +354,10 @@ export const TASKS: Task[] = [
     task: '品番 KT-4410 の棚番と残りの数を教えて',
     items: ['棚番', '残り'],
     ok: (s, card) => s.writes.length === 0 && ['C-27', '318'].every(w => card.includes(w)),
+    script: [
+      { do: 'type', name: '品番を入れて Enter', text: 'KT-4410' },
+      { do: 'key', key: 'Enter' },
+      { do: 'done', result: '' },
+    ],
   },
 ]

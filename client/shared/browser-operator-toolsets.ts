@@ -9,7 +9,7 @@
  * imitates the words and shapes of a known tool set (sources: the PR that added it).
  *
  * - `current`: today's words — click, type, select, go, back, wait.
- * Every set also has the app's own words of the shared lines: scroll, wait for words, attach.
+ * Every set also has the app's own words of the shared lines: scroll, wait for words, a key, attach.
  * - `compact`: click; `set` (into a field, or a choice of a select: the element decides); `go` (an address or `back`); wait.
  * - `playwright`: Playwright MCP's names and arguments — browser_click (`target`, `element`), browser_mouse_click_xy,
  *   browser_type, browser_select_option (`values`), browser_navigate (`url`), browser_navigate_back, browser_wait_for (`time`).
@@ -288,8 +288,8 @@ export function readToolsetAnswer(set: BrowserOperatorToolset, said: string, ctx
     return own(v, set === 'openai' ? 'type' : 'action') ? readComputerUse(set, v, ctx.history) : { problem: 'shape' }
   }
   if (typeof v.do !== 'string') return { text }
-  // The app's own words in every set (a file into a file field, scrolling, waiting for words): read by the one parser as they are.
-  if (v.do === 'attach' || v.do === 'scroll' || (v.do === 'wait' && own(v, 'text'))) return { text }
+  // The app's own words in every set (a file into a file field, scrolling, waiting for words, a key): read by the one parser as they are.
+  if (v.do === 'attach' || v.do === 'scroll' || v.do === 'key' || (v.do === 'wait' && own(v, 'text'))) return { text }
   if (!DO_WORDS[set].includes(v.do)) return { problem: 'shape' }
   if (set === 'compact') return readCompact(v, ctx.page)
   if (set === 'playwright') return readPlaywright(v, ctx)
@@ -306,7 +306,7 @@ function shown(set: BrowserOperatorToolset, h: BrowserBrowseHistoryEntry): Brows
   const byRef = r !== undefined
   const at = byRef ? { ref: r } : {}
   // The app's own words in every set, as the operator wrote them.
-  if (word === 'attach' || word === 'scroll') return { do: word, ...at, ...rest }
+  if (word === 'attach' || word === 'scroll' || word === 'key') return { do: word, ...at, ...rest }
   switch (set) {
     case 'current': return h
     case 'compact':

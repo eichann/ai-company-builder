@@ -27,6 +27,9 @@ interface Result {
   one: { before: boolean; went: Act; after: boolean; left: boolean; onScreen: boolean }
   off: string[]; offActs: string[]; offTouched: string[]; onAct: string
   waitCut: [string, boolean]; waited: string; waitedText: boolean
+  focusTold: string[]; tagEnter: Act; tags: string; others: string[]; heard: string[]; tabbedTo: string[]; refused: string[]; untouched: string[]
+  asked: Array<{ kind: string; text: string; answered?: string }>; askedPage: string[]; askedInPreview: [string[], string[]]; password: string
+  heldFirst: number; reachedWhileHeld: string[]; appHeard: number; askedPressed: unknown; heldForm: Array<[string, boolean]>
   pressed: string[]; scrolledAfterOk: string; held: string[]; reached: string[]
 }
 let r: Result
@@ -117,4 +120,33 @@ test('what a scroll makes the page write is held like any write, and a scroll le
   assert.equal(r.scrolledAfterOk, 'ok')
   assert.deepEqual(r.held, ['POST /seen'])
   assert.deepEqual(r.reached, [])
+})
+
+test('a key goes to what the operator was shown as having the focus, and the page hears it as a person\'s', { skip }, () => {
+  assert.deepEqual(r.focusTold, ['名前'])
+  assert.equal(r.tagEnter.outcome, 'ok')
+  assert.equal(r.tags, '[見本 花子]')
+  assert.deepEqual(r.others, ['ok', 'ok', 'ok'])
+  assert.deepEqual(r.heard, ['Enter', 'ArrowDown', 'Escape', 'Tab'])
+  assert.deepEqual(r.tabbedTo, ['種類'])
+})
+
+test('no key goes to a select\'s list, a file field, a frame, a password, or a button the page moved the focus to meanwhile', { skip }, () => {
+  assert.deepEqual(r.refused, ['use-select', 'file', 'frame', 'moved'])
+  assert.deepEqual(r.untouched, [])
+  assert.equal(r.password, 'password')
+})
+
+test('Enter that sends is a press: what it sends is held whole before the site gets anything, and no window of the app hears the key', { skip }, () => {
+  assert.equal(r.heldFirst, 1)
+  assert.deepEqual(r.reachedWhileHeld, [])
+  assert.deepEqual(r.heldForm, [['POST /sent', true]])
+  assert.equal(r.appHeard, 0)
+})
+
+test('a confirm behind Enter gets the approved work\'s one OK, told, and is cancelled everywhere else', { skip }, () => {
+  assert.deepEqual(r.asked, [{ kind: 'confirm', text: '消しますか？', answered: 'ok' }])
+  assert.deepEqual(r.askedPage, ['asked true'])
+  assert.deepEqual(r.askedPressed, { role: 'button', name: '消す', row: 'same' })
+  assert.deepEqual(r.askedInPreview, [['cancelled'], ['asked false']])
 })
