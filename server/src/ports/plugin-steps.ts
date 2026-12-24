@@ -54,6 +54,12 @@ export interface PluginStepRepository {
   requestTakenByJob(row: { recordId: string; pluginId: string; step: string; at: string; meetingId: string | null; jobId: string }): void
   /** The record's open request for a step (not answered by a finished run), or null. */
   openRequest(recordId: string, pluginId: string, step: string): { requestedAt: string; meetingId: string | null } | null
+  /**
+   * The meeting that asked for the run of a step started at `startedAt` — the request that run answered (asked at or before it
+   * started, answered at or after), unless a later meeting has asked again since (its row then names that one: null), a set
+   * watch closed it, or it named no meeting. Null: not known.
+   */
+  meetingOfRun(recordId: string, pluginId: string, step: string, startedAt: string): string | null
   /** Records with an open request for a step. */
   openRequests(pluginId: string, step: string): string[]
   /** A finished run answers the request made at or before `startedAt` (a later request stays open). */
