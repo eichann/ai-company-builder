@@ -46,23 +46,32 @@ interface World {
   opened?: 'none'
   stopped: boolean
   busy: Set<string>
+  frames: boolean
+  signInRefused: boolean
+  inUse: boolean
+  clean: boolean
   onStep?: () => void
 }
 function world(over: Partial<World> = {}) {
   const w: World = {
     shown: () => page({ text: WAITING }), answer: JSON.stringify({ answers: [at(1, 2, '承認待ち'), at(2, null), at(3, 3, '1,200,000円')] }),
     start: { kind: 'ok', value: { runId: RUN } }, going: { kind: 'ok', value: {} },
-    enters: true, writes: 0, signingIn: false, window: true, stopped: false, busy: new Set(), ...over,
+    enters: true, writes: 0, signingIn: false, window: true, stopped: false, busy: new Set(), frames: false, signInRefused: false, inUse: false, clean: true, ...over,
   }
   const calls: string[] = []
   const finished: Array<{ outcome: string; reason?: string; steps: unknown[] }> = []
   const jobs: Array<{ prompt?: string; material: unknown; image?: unknown }> = []
+  let last: ReturnType<typeof page> = null
   const surface: BrowserBrowseSurface = {
     async enter(_stopped, work, address) { calls.push(`enter ${address}`); assert.equal(work, undefined, 'never a run that may write'); return w.enters },
     async leave() { calls.push('leave') },
-    async snapshot() { return w.shown() },
+    async snapshot() { last = w.shown(); return last },
     async act() { assert.fail('a look does nothing on the page') },
-    writesRefused: () => w.writes, signingIn: () => w.signingIn, pageClean: () => true, closed: () => false,
+    look: {
+      inUse: async () => w.inUse, writesRefused: () => w.writes, signInRefused: () => w.signInRefused,
+      page: async () => ({ text: last?.text ?? '', truncated: last?.truncated ?? false, frames: w.frames }),
+    },
+    signingIn: () => w.signingIn, pageClean: () => w.clean, closed: () => false,
   }
   const api: BrowserRunsApi = {
     async runStart() { calls.push('start'); return w.start },
@@ -89,7 +98,7 @@ test('waiting and approved: numbers, dates and the caller\'s own choices come ba
   const waiting = await world().run()
   assert.deepEqual(waiting, {
     kind: 'read', answers: [{ kind: 'choice', value: 'waiting' }, UNSURE, { kind: 'number', value: 1_200_000 }],
-    memberOnly: { lines: ['状態 承認待ち', null, '金額 1,200,000円'] },
+    memberOnly: { lines: ['状態 | 承認待ち', null, '金額 | 1,200,000円'] },
   })
   const { run, calls, finished, jobs } = world({
     shown: () => page({ text: APPROVED }), answer: JSON.stringify({ answers: [at(1, 2, '承認済み'), at(2, 3, '2026/12/24 10:12'), at(3, 4, '1,200,000')] }),
@@ -148,6 +157,9 @@ test('ログイン切れ: a sign-in page, the company account\'s screen and a PC
     { shown: () => page({ text: 'R-1042 を見るにはログイン', address: '/login', password: true }) },
     { enters: false, signingIn: true },
     { window: false, opened: 'none' as const },
+    // The move to the company account's screen was refused: before a page came, and from the page itself.
+    { enters: false, signInRefused: true },
+    { signInRefused: true },
   ]) {
     const { run, calls } = world(over)
     assert.deepEqual(await run(), { kind: 'not-read', why: 'need-login' })
@@ -161,6 +173,12 @@ test('この方法では見られない: a page that asks its site by a write is
   // A write that did not matter (a counter): the answer stands.
   assert.equal((await world({ writes: 1 }).run()).kind, 'read')
   assert.deepEqual(await world({ enters: false }).run(), { kind: 'not-read', why: 'cannot-see' })
+  // The number may be in the site's frame, whose words are not read, or in a field.
+  assert.deepEqual(await world({ shown: () => page({ text: '申請' }), frames: true }).run(), { kind: 'not-read', why: 'cannot-see' })
+  // A frame the write gate does not see.
+  const unclean = world({ clean: false })
+  assert.deepEqual(await unclean.run(), { kind: 'not-read', why: 'cannot-see' })
+  assert.equal(unclean.calls.includes('ai'), false)
 })
 
 test('a page drawn a little later is waited for', async () => {
@@ -178,6 +196,10 @@ test('refused before the window: a site not registered, a question out of form, 
   assert.deepEqual(await other.run(Q, 'other.example.test'), { kind: 'not-read', why: 'not-allowed' })
   assert.deepEqual(await other.run({ ...Q, path: 'https://evil.example.test/' }), { kind: 'not-read', why: 'failed' })
   assert.deepEqual(other.calls, [])
+  // The person is using the window, or typed something there: the window is not entered.
+  const typing = world({ inUse: true })
+  assert.deepEqual(await typing.run(), { kind: 'not-read', why: 'busy' })
+  assert.deepEqual(typing.calls, ['start'])
   assert.deepEqual(await world({ busy: new Set([`company-1\0${HOST}`]) }).run(), { kind: 'not-read', why: 'busy' })
   const no = world({ start: { kind: 'refused', code: 'BROWSER_NOT_ALLOWED' } })
   assert.deepEqual(await no.run(), { kind: 'not-read', why: 'not-allowed' })
@@ -194,16 +216,24 @@ test('refused before the window: a site not registered, a question out of form, 
 test('a value is what the line says at that place: a part of a word or number, two values or a cut one is never taken for it', () => {
   const read = (item: LookItem, line: string, words: string) => readLookValue(item, lookLines(line)[0], words)
   assert.deepEqual(read(STATE, '状態：未承認', '承認'), UNSURE)
+  // Words left over in the same place say something else, whatever they are.
+  for (const line of ['承認 未', '承認：待ち', '承認 0/2', '承認 1/2', '承認済み（取り消し）', '状態 承認済み 予定', '承認済み → 差し戻し', '変更前：承認済み']) assert.deepEqual(read(STATE, line, line), UNSURE, line)
+  assert.deepEqual(read({ label: 'Status', kind: 'choice', choices: [{ value: 'yes', words: ['Approved'] }] }, 'Not Approved', 'Approved'), UNSURE)
+  // Only when it was may stand beside them, and the item's own heading before them.
+  for (const line of ['承認済み', '状態 承認済み', '状態：承認済み', '承認済み（2026/12/24）', '承認済み 12/24 10:12', '2026年12月24日(木) 承認済み', '柏木\t承認済み\t2026/12/24 10:12']) {
+    assert.deepEqual(read(STATE, line, '承認済み'), { kind: 'choice', value: 'approved' }, line)
+  }
   assert.deepEqual(read(STATE, '状態：承認', '承認'), { kind: 'choice', value: 'approved' })
   assert.deepEqual(read(STATE, '柏木 承認済み / 森下 承認待ち', '承認済み / 森下 承認待ち'), UNSURE)
-  assert.deepEqual(read(STATE, '柏木 承認済み / 森下 承認待ち', '承認待ち'), { kind: 'choice', value: 'waiting' })
+  assert.deepEqual(read(STATE, '柏木 承認済み / 森下 承認待ち', '承認待ち'), UNSURE)
+  assert.deepEqual(read(STATE, '柏木\t承認済み\t森下\t承認待ち', '承認待ち'), { kind: 'choice', value: 'waiting' })
   assert.deepEqual(read(AMOUNT, '合計 １，２００円', '200'), { kind: 'number', value: 1200 })
   for (const [line, words] of [['約 120万円', '120'], ['1万2000円', '1万2000円'], ['1億 2,000万円', '1億 2,000万円'], ['R-1042', '1042'], ['2026/12/24', '12'], ['▲1,200', '1,200'], ['12月24日', '24'], ['3 件中 1 件', '3 件中 1 件']]) {
     assert.deepEqual(read(AMOUNT, line, words), UNSURE, line)
   }
   assert.deepEqual(read(DAY, '2026年12月4日（金）', '12月4日'), { kind: 'date', value: '2026-12-04' })
   for (const line of ['12/24 10:12', '2026/02/30']) assert.deepEqual(read(DAY, line, line), UNSURE, line)
-  assert.equal(lookTargetOn(['番号 Ｒ－1042'], 'R-1042') || lookTargetOn(['番号 R-1042。'], 'R-1042'), true)
+  for (const line of ['番号 Ｒ－１０４２', '番号 R‐1042。', 'R–1042', 'R−1042']) assert.equal(lookTargetOn(lookLines(line), 'R-1042'), true, line)
   assert.equal(lookTargetOn(['XR-1042', 'R-1042-2'], 'R-1042'), false)
   assert.equal(readLookAnswer('{"answers":{}}', [STATE], ['x']), null)
   assert.equal(lookQuestionOk({ ...Q, items: [{ label: '状態', kind: 'choice', choices: [{ value: 'a', words: ['済'] }, { value: 'b', words: ['済'] }] }] }), false, 'one word for two choices')

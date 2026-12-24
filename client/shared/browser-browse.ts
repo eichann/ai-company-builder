@@ -405,6 +405,18 @@ export type BrowserBrowseAnswer =
   | { do: 'done'; result: string; unread: number[] }
   | { do: 'stop'; why: BrowserBrowseStop; unread: number[] }
 
+/** The window as a look at one page uses it, beside `enter` / `leave`. */
+export interface BrowserLookSurface {
+  /** The person is using the window, or typed something the look would lose; true as well when that cannot be told. */
+  inUse(): Promise<boolean>
+  /** The page's fixed words (`BROWSER_LOOK_SCRIPT`), or null when they cannot be read. */
+  page(): Promise<{ text: string; truncated: boolean; frames: boolean } | null>
+  /** The writes to the site itself the gate refused since `enter`: a page that asks by a write does not draw by reading alone. */
+  writesRefused(): number
+  /** Since `enter`, the page was going to a registered sign-in page (refused, as for every AI): the login ran out. */
+  signInRefused(): boolean
+}
+
 /** What the window does with the operator's actions (the shell's `browse`, electron/browser-window.ts). */
 export interface BrowserBrowseSurface {
   /**
@@ -415,8 +427,8 @@ export interface BrowserBrowseSurface {
    */
   enter(stopped: () => boolean, work?: BrowserWorkHooks, at?: string): Promise<boolean>
   leave(): Promise<void>
-  /** The writes to the site itself the gate refused since `enter`: a page that asks by a write does not draw by reading alone. */
-  writesRefused?(): number
+  /** What a look at one page asks of the window (browser-look.ts): only `look.ts` uses it. */
+  look?: BrowserLookSurface
   /** The page now (the main frame), or null when it cannot be read. */
   snapshot(): Promise<BrowserPageSnapshot | null>
   /**

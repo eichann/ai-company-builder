@@ -42,6 +42,15 @@ const APPROVAL_PAGES: Record<string, string> = {
   '/approval/1042': '<!doctype html><meta charset="utf-8"><table><tr><td>申請番号</td><td>R-1042</td></tr><tr><td>状態</td><td>承認済み</td></tr><tr><td>承認日</td><td>2026/12/24 10:12</td></tr></table>',
   '/approval/by-write': `<!doctype html><meta charset="utf-8"><p id="p">読み込み中</p>
 <script>fetch('/approval/data', { method: 'POST', body: '{}' }).then(() => { document.getElementById('p').textContent = 'R-1042 承認済み' }, () => {})</script>`,
+  '/approval/sso-script': `<!doctype html><meta charset="utf-8"><p>移動しています</p><script>location.replace('https://idp.test/login/start?look=1')</script>`,
+  // What can be chosen beside what is: a select, radios with and without labels, a button; the words of one place in pieces.
+  '/approval/choices': `<!doctype html><meta charset="utf-8"><p>申請番号 R‐1042</p>
+<table><tr><td>状態</td><td><select><option>承認待ち</option><option>承認済み</option><option selected>差し戻し</option></select></td></tr></table>
+<p><label><input type="radio" name="r"> 承認済み</label><label><input type="radio" name="r" checked> 差し戻し</label></p>
+<p><input type="radio" name="q"> 承認済み <input type="radio" name="q"> 差し戻し</p>
+<button>承認済み</button><p><b>承認済み</b><i>（取り消し）</i></p><p hidden>承認済み</p>`,
+  '/approval/framed': '<!doctype html><meta charset="utf-8"><h1>申請</h1><iframe src="/approval/1042" width="600" height="300"></iframe>',
+  '/approval/typed': '<!doctype html><meta charset="utf-8"><input id="memo" autofocus><div id="closed" style="display:none"><textarea id="draft"></textarea></div>',
   '/approval/lapsed': '<!doctype html><meta charset="utf-8"><form><input name="id"><input type="password" name="pw"></form>',
 }
 
@@ -571,6 +580,7 @@ export async function startSites(certDir: string, ports: { site: number; evil: n
       }
       // A fictional approval site for a look at one page: drawn by GET, drawn by a write, gone, and a login that ran out.
       if (host === 'op.test' && url.startsWith('/approval/')) {
+        if (url === '/approval/sso-redirect') { res.writeHead(302, { location: 'https://idp.test/login/start?look=1' }); res.end(); return }
         res.setHeader('content-type', 'text/html; charset=utf-8')
         res.end(APPROVAL_PAGES[url] ?? '<!doctype html><meta charset="utf-8"><p>申請が見つかりません</p>')
         return

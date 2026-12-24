@@ -58,7 +58,8 @@ interface Result {
   signIns: Record<string, unknown>
   recording: Record<string, unknown>
   browse: Record<string, unknown>
-  look: Record<'read' | 'missing' | 'byWrite' | 'lapsed' | 'hung', { outcome: Record<string, unknown>; urlAfter: string }> & { writes: number }
+  look: Record<'read' | 'missing' | 'byWrite' | 'lapsed' | 'hung' | 'redirect' | 'script' | 'choices' | 'framed' | 'cleared' | 'closedDraft', { outcome: Record<string, unknown>; urlAfter: string }>
+    & { typed: { outcome: Record<string, unknown>; urlAfter: string; kept: unknown }; choicesShown: string; idpHits: number; writes: number }
   work: Record<string, unknown>
   workPress: Record<string, unknown>
   attach: Record<string, unknown>
@@ -69,7 +70,7 @@ interface Result {
   whenLoadedCut: boolean
   whenLoaded: boolean
   whenLoadedUrl: string
-  focus: { appFocusedFirst: boolean; inactive: { visible: boolean; appKeepsKeyboard: boolean }; active: { visible: boolean; appKeepsKeyboard: boolean } }
+  focus: { appFocusedFirst: boolean; inactive: { visible: boolean; appKeepsKeyboard: boolean; inUse: boolean }; active: { visible: boolean; appKeepsKeyboard: boolean; inUse: boolean } }
 }
 
 function freePort(): Promise<number> {
@@ -155,8 +156,8 @@ test('a run that opened the window waits until its first page has loaded (not pa
 
 test('a window a run opens again is shown without taking the keyboard from the app; 「開いてログインする」 takes it', { skip }, () => {
   assert.equal(result.focus.appFocusedFirst, true, JSON.stringify(result.focus))
-  assert.deepEqual(result.focus.inactive, { visible: true, appKeepsKeyboard: true })
-  assert.deepEqual(result.focus.active, { visible: true, appKeepsKeyboard: false })
+  assert.deepEqual(result.focus.inactive, { visible: true, appKeepsKeyboard: true, inUse: false })
+  assert.deepEqual(result.focus.active, { visible: true, appKeepsKeyboard: false, inUse: true })
 })
 
 test('the login lives in memory only: no session folder on disk', { skip }, () => {
@@ -809,14 +810,34 @@ test('a sign-in page (「ログインの時に移る先」): the person moves th
   assert.equal(s.afterRemoval, 'https://op.test/', 'a sign-in page the admin removed: the window goes back to the site')
 })
 
-test('a look at one page: the asked address by reads only, the person\'s page back afterwards', { skip: !canRun }, () => {
+test('a look at one page: the asked address by reads only, the person\'s page back afterwards', { skip }, () => {
   const r = result.look
-  assert.deepEqual(r.read.outcome, { kind: 'read', answers: [{ kind: 'choice', value: 'approved' }, { kind: 'date', value: '2026-12-24' }], memberOnly: { lines: ['状態 承認済み', '承認日 2026/12/24 10:12'] } })
+  assert.deepEqual(r.read.outcome, { kind: 'read', answers: [{ kind: 'choice', value: 'approved' }, { kind: 'date', value: '2026-12-24' }], memberOnly: { lines: ['状態 | 承認済み', '承認日 | 2026/12/24 10:12'] } })
   assert.deepEqual(r.missing.outcome, { kind: 'not-read', why: 'not-found' })
   // A page that asks its site by a write: the write never left, and the answer says this way cannot see it.
   assert.deepEqual(r.byWrite.outcome, { kind: 'not-read', why: 'cannot-see' })
   assert.deepEqual(r.lapsed.outcome, { kind: 'not-read', why: 'need-login' })
   assert.deepEqual(r.hung.outcome, { kind: 'not-read', why: 'cannot-see' })
   assert.equal(r.writes, 0)
-  for (const one of [r.read, r.missing, r.byWrite, r.lapsed, r.hung]) assert.equal(one.urlAfter, 'https://op.test/browse-next')
+  for (const one of [r.read, r.missing, r.byWrite, r.lapsed, r.hung, r.redirect, r.script, r.choices, r.framed]) assert.equal(one.urlAfter, 'https://op.test/browse-next')
+})
+
+test('a look: a login that ran out at the company account (a redirect, the page\'s script) is need-login, and that screen is still never reached', { skip }, () => {
+  const r = result.look
+  assert.deepEqual(r.redirect.outcome, { kind: 'not-read', why: 'need-login' })
+  assert.deepEqual(r.script.outcome, { kind: 'not-read', why: 'need-login' })
+  assert.equal(r.idpHits, 0)
+})
+
+test('a look is given what is chosen, never what could be; the words of one place whole; the number in a frame is not "not found"', { skip }, () => {
+  const r = result.look
+  assert.deepEqual(r.choicesShown.split('\n'), ['1: 申請番号 R-1042', '2: 状態 | 差し戻し', '3: 差し戻し', '4: 承認済み(取り消し)'])
+  assert.deepEqual(r.framed.outcome, { kind: 'not-read', why: 'cannot-see' })
+})
+
+test('a look never takes the window from a person using it or loses what they typed', { skip }, () => {
+  const r = result.look
+  assert.deepEqual(r.typed, { outcome: { kind: 'not-read', why: 'busy' }, urlAfter: 'https://op.test/approval/typed', kept: 'a' })
+  assert.deepEqual(r.closedDraft.outcome, { kind: 'not-read', why: 'busy' }, 'pasted by the mouse, then out of sight')
+  assert.equal(r.cleared.outcome.kind, 'read', 'typed and taken away again: nothing to lose')
 })

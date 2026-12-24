@@ -109,7 +109,7 @@ async function focusScenario(shell: ReturnType<typeof createBrowserWindowShell>,
     const win = shell.open({ partition, site, onClosed: () => {}, ...(inactive ? { inactive: true } : {}) })
     await loaded(win)
     await wait(800)
-    const answer = { visible: win.webContents.isDestroyed() ? false : BrowserWindow.fromWebContents(win.webContents)?.isVisible() ?? false, appKeepsKeyboard: BrowserWindow.getFocusedWindow() === appWindow }
+    const answer = { visible: win.webContents.isDestroyed() ? false : BrowserWindow.fromWebContents(win.webContents)?.isVisible() ?? false, appKeepsKeyboard: BrowserWindow.getFocusedWindow() === appWindow, inUse: await win.browse.look!.inUse() }
     win.close()
     appWindow.focus()
     await wait(300)
@@ -221,7 +221,7 @@ async function run() {
   result.runner = await runnerScenarios(win, site, sites, js, partition)
   result.recording = await recordingScenarios(win, shell, site, js)
   result.browse = await browseScenarios(win, sites)
-  result.look = await lookScenarios(win, sites)
+  result.look = await lookScenarios(win, site, sites)
   result.work = await workScenarios(win, sites)
   result.workPress = await workPressScenario(win, sites)
   result.attach = await attachScenario(win, sites, dir)
@@ -351,10 +351,13 @@ async function recordingScenarios(win: BrowserShellWindow, shell: ReturnType<typ
  * A look at one page through the real window (electron/features/browser/look.ts): it goes to the asked address under the
  * gate, the person's own page is back afterwards, and a page that draws by a write is told as one this way cannot see.
  */
-async function lookScenarios(win: BrowserShellWindow, sites: Sites) {
+async function lookScenarios(win: BrowserShellWindow, site: BrowserSiteSetting, sites: Sites) {
   const page = win.webContents
+  win.updateSite({ ...site, signIns: [{ host: 'idp.test', pathPrefixes: ['/login/'] }] } as BrowserSiteSetting)
+  await wait(300)
   await page.loadURL('https://op.test/browse-next')
   const from = sites.hits.length
+  const shown: string[] = []
   const look = createBrowserLook({
     aiSwitch: () => true, userId: () => 'user-1', context: createBrowserContext({ userId: () => 'user-1', aiSwitch: () => true }), stopped: () => false,
     window: () => win.browse, registered: () => true, busyWindows: new Set(), cliPath: () => '', parentEnv: () => ({}),
@@ -363,7 +366,7 @@ async function lookScenarios(win: BrowserShellWindow, sites: Sites) {
     },
     operator: () => ({
       model: 'm', resolve: async () => ({ ok: true, cli: { path: '', pathDirs: [] } }),
-      step: async () => ({ ok: true, text: '{"answers":[{"item":1,"line":2,"words":"承認済み"},{"item":2,"line":3,"words":"2026/12/24"}]}' }),
+      step: async job => { shown.push((job.material as { page: { outside: string } }).page.outside); return { ok: true, text: '{"answers":[{"item":1,"line":2,"words":"承認済み"},{"item":2,"line":3,"words":"2026/12/24"}]}' } },
     }),
   })
   const ask = async (path: string) => {
@@ -374,8 +377,28 @@ async function lookScenarios(win: BrowserShellWindow, sites: Sites) {
     const outcome = await look({ companyId: 'company-1', host: 'op.test', question, signal: new AbortController().signal })
     return { outcome, urlAfter: page.isDestroyed() ? '' : page.getURL() }
   }
-  const out = { read: await ask('/approval/1042'), missing: await ask('/approval/9'), byWrite: await ask('/approval/by-write'), lapsed: await ask('/approval/lapsed'), hung: await ask('/browse-hang') }
-  return { ...out, writes: sites.hits.slice(from).filter(h => h.method !== 'GET' && h.method !== 'HEAD').length }
+  const out = { read: await ask('/approval/1042'), missing: await ask('/approval/9'), byWrite: await ask('/approval/by-write'), lapsed: await ask('/approval/lapsed'), hung: await ask('/browse-hang'),
+    redirect: await ask('/approval/sso-redirect'), script: await ask('/approval/sso-script'), choices: await ask('/approval/choices'), framed: await ask('/approval/framed') }
+  const choicesShown = shown.at(-1)
+  // The person typed on a page (real keys), then went elsewhere: only what would be lost keeps the look away.
+  await page.loadURL('https://op.test/approval/typed')
+  // A busy machine may lose a key of a window without the keyboard: pressed again until the field has it.
+  for (let i = 0; i < 10 && await page.executeJavaScript(`document.getElementById('memo').value`) === ''; i++) {
+    BrowserWindow.fromWebContents(page)?.showInactive()
+    await page.executeJavaScript(`document.getElementById('memo').focus()`)
+    for (const type of ['keyDown', 'char', 'keyUp'] as const) page.sendInputEvent({ type, keyCode: 'a' })
+    await wait(500)
+  }
+  const typed = { ...await ask('/approval/1042'), kept: await page.executeJavaScript(`document.getElementById('memo')?.value`) as unknown }
+  await page.executeJavaScript(`document.getElementById('memo').value = ''`)
+  // A draft put in without a key, its section closed since.
+  await page.executeJavaScript(`document.getElementById('draft').value = 'draft'`)
+  const closedDraft = await ask('/approval/1042')
+  await page.executeJavaScript(`document.getElementById('draft').value = ''`)
+  const cleared = await ask('/approval/1042')
+  win.updateSite(site)
+  await wait(300)
+  return { ...out, choicesShown, typed, closedDraft, cleared, idpHits: sites.hits.slice(from).filter(h => h.host === 'idp.test').length, writes: sites.hits.slice(from).filter(h => h.method !== 'GET' && h.method !== 'HEAD').length }
 }
 
 /**
