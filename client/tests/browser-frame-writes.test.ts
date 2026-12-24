@@ -40,7 +40,7 @@ import { browserPromiseState } from '../../shared/core/browser-run-promise'
 import { BROWSER_FRAME_RUN_TIMES, BROWSER_RUN_BUDGETS } from '../../shared/core/browser-run-budget'
 import { createFrameWriter, type AfterSendLook, type FrameWritesApi } from '../electron/features/browser/frame-writes'
 import { trialStopOf, wireBrowserWork } from '../electron/features/browser/work'
-import { createCarriedValues, receiptsCarried, workWithCarried } from '../electron/features/browser/carried-values'
+import { createCarriedValues, workWithCarried } from '../electron/features/browser/carried-values'
 import { CARRIED_WORDS, type WorkValue } from '../shared/browser-carried'
 import { createBrowserContext } from '../electron/features/browser/context'
 import { createBrowserWorkTool } from '../electron/browser-request/inspect-tool'
@@ -493,7 +493,7 @@ interface WorkWorld {
   onWaiting?: (companyId: string) => void
   /** Who is signed in now (absent: u-1 all along). */
   user?: string
-  carryReceipts?: Parameters<typeof wireBrowserWork>[0]['carryReceipts']
+  carried?: Parameters<typeof wireBrowserWork>[0]['carried']
   calls: string[]
   answers: string[]
   frameStart: (body: unknown) => BrowserLinesAnswer
@@ -729,7 +729,7 @@ function workWorld(over: Partial<WorkWorld> = {}) {
     ...(w.now ? { now: w.now } : {}),
     ...(w.toolset ? { toolset: () => w.toolset! } : {}),
     ...(w.onWaiting ? { onWaiting: w.onWaiting } : {}),
-    ...(w.carryReceipts ? { carryReceipts: w.carryReceipts } : {}),
+    ...(w.carried ? { carried: w.carried } : {}),
     ...(w.attachments ? { attachments: w.attachments } : {}),
     ...(w.skillSteps ? { skillSteps: async (_company: string, _root: string, skill: string) => { const t = w.skillSteps?.(skill) ?? null; return t === null ? { kind: 'none' as const } : { kind: 'text' as const, text: t } } } : {}),
     ...(w.draftSteps ? { draftRead: async (_companyId: string, draftId: string) => {
@@ -1153,7 +1153,7 @@ test('the number a site answered to a write goes on to the next site by its refe
     })
     const run = (answer: (w: WorkWorld) => { status: number; body: string; headers: Array<[string, string]> }) => {
       const world: ReturnType<typeof workWorld> = workWorld({
-        answers: [CLICK_SAVE, DONE_PLAIN], carryReceipts: receiptsCarried(carried), site: { requests: [], answer: () => answer(world.w) },
+        answers: [CLICK_SAVE, DONE_PLAIN], carried, site: { requests: [], answer: () => answer(world.w) },
         frameStart: () => { const f = started({ needsApproval: false }); return { kind: 'ok', value: { ...f, frames: [{ ...f.frames[0], receipt: s.receipt }] } } },
       })
       return start(world, [])

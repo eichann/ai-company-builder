@@ -25,7 +25,7 @@ import {
   BROWSER_WORK_CARD_WORDS as CW, BROWSER_WORK_LIMITS as L, BROWSER_WORK_WORDS as W, afterReadTarget, beforeReadAddress, createdIdOf, parseWorkAnswer,
   readBackLanded, readBackUnchanged, topFields, workBusinessOf, workBusyWords, workEndAfterRefusals, workFrameOf, workMaterial, workPersonButtons, workPlanSentences, workPreviewStoppedCard, workResultCard, workReceipts, workStopNext, draftCanMend,
   workCardButtons, type WorkCardButtons, workWordsForAi, workWriteLine, workSettled, BROWSER_TRIAL_WORDS as TW, workTrialCard, workTrialSeenOf, type WorkTrialSeen,
-  type AfterReadResult, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkReceipt, type WorkStopReason,
+  type AfterReadResult, type WorkAnswer, type WorkAnswered, type WorkApprovedPlan, type WorkEnd, type WorkFrame, type WorkPerson, type WorkPlanValue, type WorkStopReason,
 } from '../../../shared/browser-frame-writes'
 import { browserNeverReadFits } from '../../../../shared/core/browser-frame-match'
 import { browserSkillRef, parseBrowserSkillDeclaration } from '../../../../shared/core/browser-skill'
@@ -45,6 +45,8 @@ import { BROWSER_STOP_WORDS, browserStopScreen, createOperatorTrail, trailForCar
 import { DEFAULT_BROWSER_OPERATOR_TOOLSET, type BrowserOperatorToolset } from '../../../shared/browser-operator-toolsets'
 import type { BrowserAiSwitch } from './ai-switch'
 import type { BrowserContext } from './context'
+import type { CarriedValues } from './carried-values'
+import { readPageValues } from './page-values'
 import type { PreparedAttach, RunAttachments } from './attach-files'
 import { attachOperatorLabel, carriesFileLabel, ownWordsWithhold, privateNamesIn, valueWithFilePath, withFileLabels, withFileNames } from '../../../shared/browser-attach'
 import { isOwnWordsFragment, type OwnWords } from '../../../shared/own-words'
@@ -58,7 +60,8 @@ import type { BrowserFramesApi, BrowserLinesAnswer, BrowserRunsApi } from './lin
 import { sendEnd, type PendingEnds } from './pending-ends'
 import { NO_PAGE_WRITES, operatePage, pause, signInPlace, type PageAttach, type PageOperationEnd, type PageTask } from './page-operation'
 import type { PreviewOperator, PreviewOperatorCli } from './preview'
-import { CARRIED_WORDS, carriedUnseen, type WorkValue } from '../../../shared/browser-carried'
+import { CARRIED_WORDS, carriedUnseen, carriedWordsForAi, type WorkValue } from '../../../shared/browser-carried'
+import type { Pointed } from '../../../shared/browser-point'
 import { safeLog, type SafeLog, logId, logCode } from '../../app-log'
 
 export interface BrowserWorkDeps {
@@ -122,8 +125,8 @@ export interface BrowserWorkDeps {
    * folder. Absent: a request naming files is refused before anything opens.
    */
   attachments?(companyId: string, companyRoot: string | null): RunAttachments
-  /** Keeps the numbers a site answered to this run's writes for the consultation's next write task; what the AI hears of them. Absent: not kept. */
-  carryReceipts?(scope: { userId: string; companyId: string; conversationId: string | null }, site: string, receipts: readonly WorkReceipt[]): string
+  /** Where the values read under the consultation's headings, and the numbers a site answered, are held for its next write task; absent: none. */
+  carried?: CarriedValues
 }
 
 export interface BrowserWorkInput {
@@ -1127,8 +1130,10 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const approvedPlan: WorkApprovedPlan | null = plan ? { summary: plan.summary, affects: plan.affects, values: plan.values } : null
       /** The site's confirm windows answered OK in the work, for the member's card (memory only, never logged). */
       const confirmed: string[] = []
+      /** The headings' values off the page the work ended on, by the heading's place. */
+      const pageValues = new Map<number, Pointed>()
       const worked = await runOperator({
-        trial,
+        trial, ...(deps.carried && input.conversationId && !trial ? { pageValues } : {}),
         phase: 'work', userId, companyId, host, win, operator, toolset, cli: resolved.cli, task: operatorTask, person, skill: skillRun, plan: approvedPlan, items: operatorItems, steps,
         adhoc: run.source === 'adhoc', frames: () => writer.frames(), frameRunId: run.runId, cut, current, whyNot, conversation,
         // A write to a `confirm: person` frame is held for the card only with these (frame-writes.ts); else it is refused.
@@ -1240,8 +1245,12 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       const unread = answer && answer.do !== 'plan' ? answer.unread : []
       if (worked.kind === 'refused') return said(worked.words)
       const wordsFor = (onward: boolean) => workWordsForAi(end, input.items, unread, unreadAddresses, e.next?.kind === 'decide' ? true : e.next?.kind === 'login' && e.next.resume ? 'login' : false, receipts, workCardButtons(viewOf(e)), onward)
-      // The numbers the site answered go on to the consultation's next site like any value read there.
-      const carried = receipts.length > 0 && deps.userId() === userId ? deps.carryReceipts?.({ userId, companyId, conversationId: input.conversationId }, host, receipts) : ''
+      // What the consultation's next site may need goes on by reference: the numbers the site answered (their source is the
+      // app's word, never the answer's text), and the headings' values off the page.
+      const seen = end.kind === 'done' ? [...pageValues].map(([i, read]) => ({ label: input.items[i], read })) : []
+      const toCarry = [...receipts.map((r): { label: string; read: Pointed } => ({ label: r.label, read: { value: { kind: 'code', value: r.value }, line: CARRIED_WORDS.answered } })), ...seen]
+      const carried = toCarry.length > 0 && deps.userId() === userId
+        ? carriedWordsForAi(deps.carried?.keep({ userId, companyId, conversationId: input.conversationId }, host, toCarry.map(c => c.label), toCarry.map(c => c.read)) ?? []) : ''
       const answered = (onward: boolean) => [wordsFor(onward), carried].filter(Boolean).join('\n')
       return {
         ...said(answered(false)),
@@ -1328,6 +1337,8 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
     trail: OperatorTrailRecorder
     /** Set to whether the server took the run's finish (its log and the lock released), awaited before returning. */
     finished?: { ok: boolean }
+    /** The work only: filled with the headings' values off the page it ended on, once it wrote and was done; absent: none read. */
+    pageValues?: Map<number, Pointed>
     /** Set to the operator run's id once the server gave it (a stopped preview's card is named by it). */
     ran?: { runId: string | null }
   }): Promise<
@@ -1421,6 +1432,16 @@ export function wireBrowserWork(deps: BrowserWorkDeps) {
       } else {
         outcome = got.answer.do === 'stop' ? 'stopped' : 'done'
         if (got.answer.do === 'stop') reason = got.answer.why as BrowserBrowseStop
+      }
+      if (o.pageValues && got.kind === 'answer' && got.answer.do === 'done' && writer?.records().some(r => r.outcome === 'done')) {
+        // Before the window is given back: the page a write moved to shows its number once.
+        const { unread } = got.answer
+        const at = o.items.flatMap((_, i) => (unread.includes(i + 1) ? [] : [i]))
+        const read = await readPageValues({
+          win: o.win, task: o.task, labels: at.map(i => o.items[i]), operator: o.operator, cli: o.cli, parentEnv, signal: o.cut.signal, current: o.current, timeLeft: () => deadline - now(),
+          renew: async () => (await deps.api.runContinue(o.companyId, browseRunId)).kind === 'ok',
+        }).catch(() => [])
+        read.forEach((v, i) => o.pageValues?.set(at[i], v))
       }
       return got
     } finally {
