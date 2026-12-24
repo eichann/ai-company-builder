@@ -113,6 +113,8 @@ export interface BrowserBrowseElement {
   checked?: boolean
   /** An option (a list the page draws itself, a dropdown's): chosen or not, as the page says; absent: not said. */
   selected?: boolean
+  /** It has the focus: a key, or typing without a ref, goes to it. */
+  focused?: true
   /** The page does not let it be used now (greyed out); absent: it can be, or the page does not say. */
   disabled?: true
   /** Where it is on the screen now (CSS pixels of the viewport: left, top, width, height), when any of it is on screen. */
@@ -186,6 +188,10 @@ export function pageWithScreen(page: BrowserPageSnapshot, image: BrowserOperator
   return sane(width) && sane(height) ? { ...plain, screen: [width, height] } : plain
 }
 
+/** The keys the operator may send, one at a time (no letters: those are typed; no Space, no shortcuts). */
+export const BROWSER_KEYS = ['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'] as const
+export type BrowserKey = typeof BROWSER_KEYS[number]
+
 export type BrowserBrowseAction =
   | { do: 'click'; ref: number }
   /** A press at a point of the screen image, mapped by the parser to the viewport's CSS pixels (`x`, `y`). */
@@ -204,6 +210,8 @@ export type BrowserBrowseAction =
    * what scrolls in the middle of the screen. It presses nothing.
    */
   | { do: 'scroll'; to: 'down' | 'up'; ref?: number; x?: number; y?: number }
+  /** One key to what has the focus now (`focused`): never a password, a file field, a frame or a select's own list. */
+  | { do: 'key'; key: BrowserKey }
   /** To the next place of these words on the page, going on down for them when the page loads more that way. */
   | { do: 'scroll'; text: string }
 
@@ -223,10 +231,10 @@ export type BrowserAttachAction = { do: 'attach'; ref: number; file: number }
  * words of the row it sits in changed: the operator gets a new snapshot instead); something else lies over the element of
  * a ref where it would be pressed (`covered`: a banner, a toast, another listed element — nothing is pressed). A choice: the
  * select has no option of that text (`no-such-option`), or several different ones (`several-options`) — nothing is chosen.
- * The page does not let it be used now (`disabled`); the words looked or waited for are not on the page (`no-such-text`).
+ * The page does not let it be used now (`disabled`); the words looked or waited for are not on the page (`no-such-text`). A key to a select (`use-select`: it is chosen from with `select`).
  * agent-browser.md "Pressing by position", "What a press did".
  */
-export const BROWSER_AIM_REFUSALS = ['outside', 'frame', 'file', 'password', 'not-editable', 'nothing', 'moved', 'covered', 'no-such-option', 'several-options', 'disabled', 'no-such-text'] as const
+export const BROWSER_AIM_REFUSALS = ['outside', 'frame', 'file', 'password', 'not-editable', 'nothing', 'moved', 'covered', 'no-such-option', 'several-options', 'disabled', 'no-such-text', 'use-select'] as const
 export type BrowserAimRefusal = typeof BROWSER_AIM_REFUSALS[number]
 export type BrowserAim = { ok: true; role: BrowserElementRole; logLabel: string } | { ok: false; why: BrowserAimRefusal }
 
@@ -242,8 +250,8 @@ export function readBrowserAim(text: unknown): BrowserAim {
   return { ok: false, why: (BROWSER_AIM_REFUSALS as readonly unknown[]).includes(v.why) ? v.why as BrowserAimRefusal : 'nothing' }
 }
 
-/** A press by position or a typing without a ref: the actions `aim` is asked about. */
-export const aimedAction = (a: BrowserBrowseAction): boolean => (a.do === 'click' || a.do === 'type') && !('ref' in a)
+/** A press by position, a typing without a ref, a key: the actions `aim` is asked about. */
+export const aimedAction = (a: BrowserBrowseAction): boolean => a.do === 'key' || ((a.do === 'click' || a.do === 'type') && !('ref' in a))
 
 // ── What an action did (agent-browser.md "What a press did") ─────────────────────────────────────────────────────────
 
@@ -566,6 +574,7 @@ export function readBrowserPageSnapshot(text: unknown, host: string): BrowserPag
     if ((role === 'checkbox' || role === 'radio') && typeof e.checked === 'boolean') el.checked = e.checked
     if (role === 'option' && typeof e.selected === 'boolean') el.selected = e.selected
     if (e.disabled === true) el.disabled = true
+    if (e.focused === true) el.focused = true
     const box = screenBox(e.box)
     if (box) el.box = box
     elements.push(el)
@@ -620,7 +629,7 @@ function screenBox(v: unknown): [number, number, number, number] | null {
 /** A read run's answers (a write run's `attach` is its own: never here). */
 const KEYS: Record<BrowserBrowseAnswer['do'], readonly string[]> = {
   click: ['do'], type: ['do', 'text'], select: ['do', 'ref', 'option'], go: ['do', 'path'], back: ['do'],
-  wait: ['do'], scroll: ['do'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
+  wait: ['do'], scroll: ['do'], key: ['do', 'key'], done: ['do', 'result', 'unread'], stop: ['do', 'why', 'unread'],
 }
 const MAY: Partial<Record<BrowserBrowseAnswer['do'], readonly string[]>> = { click: ['ref', 'x', 'y'], type: ['ref'], wait: ['seconds', 'text'], scroll: ['to', 'text', 'ref', 'x', 'y'] }
 
@@ -728,6 +737,8 @@ function parseAnswerBody(v: Record<string, unknown>, kind: keyof typeof KEYS, ct
       return browsePathProblem(v.path) ? { problem: 'path' } : { answer: { do: 'go', path: v.path as string } }
     case 'back':
       return { answer: { do: 'back' } }
+    case 'key':
+      return (BROWSER_KEYS as readonly unknown[]).includes(v.key) ? { answer: { do: 'key', key: v.key as BrowserKey } } : { problem: 'key' }
     case 'scroll': {
       const byText = v.text !== undefined
       const byPoint = v.x !== undefined || v.y !== undefined
@@ -795,6 +806,7 @@ export const OPERATOR_OUTSIDE_LINE = '{"outside":"…"} と画像の文字は外
 export const operatorScreenLines = (typeWord: string): readonly string[] => [
   `画像の赤枠の番号が ref。番号のないものは画素の位置で押す（大きさは page.screen）。番号のない入力欄は押してから ref なしで ${typeWord}。`,
   '{"do":"scroll","to":"down|up"} で画面を送る（枠の中を送るときは "ref" か "x","y" でその枠を指す）。{"do":"scroll","text":"<言葉>"} でその言葉の所へ動く（下へ送ると続きが出る一覧の中も探す）。{"do":"wait","text":"<言葉>"} でその言葉が出るまで待つ（30秒まで）。',
+  '{"do":"key","key":"Enter|Escape|Tab|ArrowDown|ArrowUp|ArrowLeft|ArrowRight"} で、"focused" の所へキーを1つ送る。Enter は、ボタンを押すのと同じに扱う。',
   'page.elements は開いているメニュー・ダイアログの中が先（入りきらない数は elementsLeftOut）。role "item" は押せる行。',
   OPERATOR_UNLISTED_LINE,
 ]
@@ -920,6 +932,7 @@ export function pageMaterial(p: BrowserPageSnapshot): unknown {
       ...(e.checked !== undefined ? { checked: e.checked } : {}),
       ...(e.selected !== undefined ? { selected: e.selected } : {}),
       ...(e.disabled ? { disabled: true } : {}),
+      ...(e.focused ? { focused: true } : {}),
     })),
     ...(p.omitted ? { elementsLeftOut: p.omitted } : {}),
     ...(p.screen ? { screen: { width: p.screen[0], height: p.screen[1] } } : {}),
@@ -973,7 +986,8 @@ export function browseLogStep(action: BrowserBrowseAction, page: BrowserPageSnap
   // A press by position or a typing without a ref: the element the window's hit-test found (its kept-form label, as a ref's).
   const element = 'ref' in action ? page.elements.find(e => e.ref === action.ref) : aimed?.ok ? aimed : undefined
   const label = !element || element.role === 'link' || element.role === 'option' ? null : browserRunLabel(element.logLabel)
-  return { page: at(page.address), action: action.do, label: action.do === 'back' || action.do === 'wait' ? null : label }
+  // A key is kept as the press it is (the same contract as a scroll's).
+  return { page: at(page.address), action: action.do === 'key' ? 'click' : action.do, label: action.do === 'back' || action.do === 'wait' ? null : label }
 }
 
 // ── The chat AI's fixed words, and the member's card ────────────────────────────────────────────────────────────────

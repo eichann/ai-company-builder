@@ -70,18 +70,19 @@ const SAID: Record<BrowserOperatorToolset, string[]> = {
   ],
 }
 
-test('scrolling and waiting for words are the app\'s own words in every set: one way each, a slip told; a typing still goes into the field pressed before a scroll', () => {
+test('scrolling, waiting for words and keys are the app\'s own words in every set: one way each, a slip told; a typing still goes into the field pressed before a scroll', () => {
   const good: Array<[string, unknown]> = [
     ['{"do":"scroll","to":"down"}', { do: 'scroll', to: 'down' }],
     ['{"do":"scroll","to":"up","ref":3}', { do: 'scroll', to: 'up', ref: 3 }],
     ['{"do":"scroll","to":"down","x":250,"y":150,"notes":"n"}', { do: 'scroll', to: 'down', x: 501, y: 301 }],
     ['{"do":"scroll","text":" 第3条 "}', { do: 'scroll', text: '第3条' }],
     ['{"do":"wait","text":"終わりました"}', { do: 'wait', text: '終わりました' }],
+    ['{"do":"key","key":"Enter"}', { do: 'key', key: 'Enter' }],
   ]
   const slips: Array<[string, string]> = [
     ['{"do":"scroll"}', 'scroll'], ['{"do":"scroll","to":"left"}', 'scroll'], ['{"do":"scroll","to":"down","text":"条"}', 'scroll'], ['{"do":"scroll","text":"  "}', 'scroll'],
     ['{"do":"scroll","to":"down","ref":3,"x":1,"y":1}', 'scroll'], ['{"do":"scroll","to":"down","ref":9}', 'ref'], ['{"do":"scroll","to":"down","x":900,"y":1}', 'point'],
-    ['{"do":"scroll","to":"down","by":3}', 'keys'], ['{"do":"wait","text":""}', 'seconds'], ['{"do":"wait","text":"a","seconds":2}', 'seconds'],
+    ['{"do":"scroll","to":"down","by":3}', 'keys'], ['{"do":"key","key":"a"}', 'key'], ['{"do":"key","key":"Meta+w"}', 'key'], ['{"do":"key","key":"Enter","ref":3}', 'keys'], ['{"do":"wait","text":""}', 'seconds'], ['{"do":"wait","text":"a","seconds":2}', 'seconds'],
   ]
   const typing = { compact: '{"do":"set","value":"冬"}', current: '{"do":"type","text":"冬"}', playwright: '{"do":"browser_type","text":"冬"}', openai: '{"type":"type","text":"冬"}', anthropic: '{"action":"type","text":"冬"}' }
   for (const set of BROWSER_OPERATOR_TOOLSETS) {

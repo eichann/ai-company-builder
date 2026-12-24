@@ -47,6 +47,7 @@ import {
 import {
   browserAccountMarkerScript, browserDialog, readBrowserAim, readBrowserFileField, readBrowserFieldHeadings, readBrowserPageSnapshot, readBrowserPressed, readBrowserPressPoint, readBrowserScrolled, readBrowserState, readBrowserDateKind, dateFieldValue, readBrowserTypedValue, sameDomainPath, typedResult, BROWSER_ACT_LIMITS, BROWSER_BROWSE_LIMITS,
   type BrowserActDialog, type BrowserActResult, type BrowserAim, type BrowserAimRefusal, type BrowserBrowseAction, type BrowserBrowseSurface,
+  type BrowserKey,
 } from '../shared/browser-browse'
 import {
   BROWSE_CLICKED_SCRIPT, BROWSE_SCROLLED_SCRIPT, BROWSE_TYPED_VALUE_SCRIPT, BROWSER_BROWSE_WORLD, BROWSER_FIELD_HEADINGS_SCRIPT, BROWSER_SNAPSHOT_SCRIPT, browseAimScript, browseFileFieldScript, browseFileHeldScript, browseFocusScript, browseHasWordsScript, browsePointScript, browseScrollScript, browseSelectScript, browseStateScript, browsePutDateScript, BROWSE_DATE_KIND_SCRIPT,
@@ -61,6 +62,9 @@ import type { BrowserWriteOutcome, BrowserWriteSteps } from '../shared/browser-r
 import { appLog } from './app-log'
 import { isStandIn } from './features/browser/attach-files'
 import type { BrowserBlockedLoad } from '../../shared/core/browser-blocked-hosts'
+
+/** Electron's names for the operator's keys. */
+const KEY_CODES: Readonly<Record<BrowserKey, string>> = { Enter: 'Return', Escape: 'Escape', Tab: 'Tab', ArrowDown: 'Down', ArrowUp: 'Up', ArrowLeft: 'Left', ArrowRight: 'Right' }
 
 /** What `ai` mode needs: the approved step's decider (none = no write) and the emergency stop. */
 export interface BrowserAiGate {
@@ -1519,6 +1523,22 @@ export function createBrowserWindowShell(options: {
               if (!contents.navigationHistory.canGoBack()) return failed()
               contents.navigationHistory.goBack()
               break
+            case 'key': {
+              // Checked again right before it; Enter is a press (its confirm, what it sends and the page it opens are a press's).
+              const aimed = await aimNow(action)
+              if (!aimed.ok) return refused(aimed.why)
+              if (!browseReady()) return failed()
+              const enter = action.key === 'Enter'
+              if (enter) pressMayOk = true
+              const keyCode = KEY_CODES[action.key]
+              contents.sendInputEvent({ type: 'keyDown', keyCode })
+              if (enter) contents.sendInputEvent({ type: 'char', keyCode })
+              contents.sendInputEvent({ type: 'keyUp', keyCode })
+              // The button Enter pressed (a form's own too), when it pressed one.
+              const clicked = enter ? await reached() : undefined
+              if (clicked !== 'none') pressed = clicked
+              break
+            }
             case 'scroll': {
               const went = async (a: Parameters<typeof browseScrollScript>[0]) => { const at = await inWorld(browseScrollScript(a)); return at === null ? null : readBrowserAim(at) }
               let at = await went(action)
@@ -1551,7 +1571,7 @@ export function createBrowserWindowShell(options: {
               await pause(Math.min(action.seconds, BROWSER_BROWSE_LIMITS.waitSeconds) * 1000, signal)
               return browseReady() ? result({ outcome: 'ok' }) : failed()
           }
-          await settle(signal, action.do === 'click' || action.do === 'back')
+          await settle(signal, action.do === 'click' || action.do === 'back' || (action.do === 'key' && action.key === 'Enter'))
           if (!browseReady()) return failed()
           const done: BrowserActResult = { outcome: 'ok' }
           if (action.do === 'scroll') done.scrolled = readBrowserScrolled(await inWorld(BROWSE_SCROLLED_SCRIPT))
@@ -1560,7 +1580,7 @@ export function createBrowserWindowShell(options: {
           if (pressed === 'none') pressed = readBrowserPressed(await inWorld(BROWSE_CLICKED_SCRIPT))
           if (pressed !== undefined) done.pressed = pressed
           // No click told: whether the page wrote meanwhile (so the operator does not press again blindly).
-          if (pressed === 'none') done.pageWrite = pageWrites > writesBefore
+          if (pressed === 'none' || (action.do === 'key' && action.key === 'Enter')) done.pageWrite = pageWrites > writesBefore
           // What the field holds once the page settled, against what was typed (a cut, an empty date field, a refusal).
           if (typed !== null) done.typed = typedResult(typed, readBrowserTypedValue(await inWorld(BROWSE_TYPED_VALUE_SCRIPT)))
           // A press on a tick box, radio or option: what it is now (a second press would un-tick what was meant).

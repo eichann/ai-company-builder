@@ -1,7 +1,7 @@
 // The Electron side of tests/browser-operator-tools-electron.test.ts: the app's real browser window and its operator tools
 // (scrolling, looking for words, waiting for words, what cannot be used now) against a fictional local HTTPS site that
 // counts what reaches it. Writes `<BROWSER_TEST_DIR>/result.json`.
-import { app } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
@@ -45,6 +45,16 @@ const PAGES: Record<string, string> = {
   '/off': page('<button id="off" disabled>送る</button><button>使える</button><select disabled aria-label="種類"><option>甲</option><option>乙</option></select><fieldset disabled><input aria-label="件名" name="t"></fieldset><button>送る</button>', `
     window.done = []; for (const t of ['click', 'input', 'change']) document.addEventListener(t, e => done.push(t + ' ' + e.target.tagName), true)`),
   '/later': page('<p id="s">集計しています</p>', `setTimeout(() => { document.getElementById('s').innerHTML = '集計が<b>終わり</b>ました' }, 2500)`),
+  // Enter in a form's field, on a button behind a confirm, on a field that hears keys alone; a page that moves the focus itself.
+  '/keys': page(`<form action="/sent" method="post"><input name="title" aria-label="件名"><button>送信する</button></form>
+    <button id="ask" type="button">消す</button><input id="tag" aria-label="名前"><div id="tags"></div><select aria-label="種類"><option>甲</option><option>乙</option></select>
+    <input id="file" type="file" name="f"><iframe id="frame" srcdoc="<input id=i autofocus>"></iframe><button id="danger" type="button">すべて消す</button>`, `
+    window.got = []; document.getElementById('ask').onclick = () => got.push('asked ' + confirm('消しますか？'))
+    document.getElementById('danger').onclick = () => got.push('danger')
+    document.getElementById('tag').addEventListener('keydown', e => { got.push(e.key); if (e.key === 'Enter') { document.getElementById('tags').textContent += '[' + e.target.value + ']'; e.target.value = '' } })
+    document.getElementById('file').onclick = () => got.push('file')`),
+  '/sent': page('送りました'),
+  '/login': page('<input aria-label="合言葉" type="password" id="pw">'),
   // A scroll that writes; a confirm whose OK leads to a plain address a while later.
   '/writes': page('<div style="height:3000px"><button id="del">削除する</button></div>', `
     let once = false; addEventListener('scroll', () => { if (!once) { once = true; fetch('/seen', { method: 'POST', body: '{}' }) } })
@@ -56,7 +66,7 @@ async function main() {
   const server = https.createServer({ key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) }, (req, res) => {
     const at = req.url ?? '/'
     const html = PAGES[at]
-    if (!html && at !== '/' && at !== '/favicon.ico') reached.push(`${req.method} ${at}`)
+    if ((!html || req.method !== 'GET') && at !== '/' && at !== '/favicon.ico') reached.push(`${req.method} ${at}`)
     res.setHeader('content-type', 'text/html; charset=utf-8')
     res.end(html ?? page('home'))
   })
@@ -154,6 +164,67 @@ async function main() {
     await wait(3500)
     out.held = held
     await o.close()
+  }
+  {
+    const held: Array<{ at: string; body: string }> = []
+    let answer: (() => void) | null = null
+    const work = (confirmed: boolean): BrowserWorkHooks => ({
+      holdWrite: w => new Promise(resolve => { held.push({ at: `${w.method} ${new URL(w.url).pathname}`, body: JSON.stringify(w.body) }); answer = () => resolve({ kind: 'fail' }) }),
+      neverRead: () => false, ...(confirmed ? { confirmed: () => {} } : {}),
+    })
+    // A window of the app's own beside it (the person's card is in such a one): no key of the operator's is heard there.
+    const app2 = new BrowserWindow({ show: false })
+    await app2.loadURL(`data:text/html,<body><button autofocus>ok</button><script>window.keys=0;addEventListener('keydown',()=>keys++)</script>`)
+    const o = await open('/keys', work(true))
+    const focused = (s: Awaited<ReturnType<typeof o.look>>) => s.elements.filter(e => e.focused).map(e => e.name)
+    const el = async (name: string) => (await o.look()).elements.find(e => e.name === name)!
+    const put = async (id: string) => { await o.js(`document.querySelector('${id}').focus()`); return o.look() }
+    const enter = () => o.act({ do: 'key', key: 'Enter' })
+    // Keys to a field that hears them; the focus is told, and Tab moves it.
+    await o.act({ do: 'type', ref: (await el('名前')).ref, text: '見本 花子' })
+    out.focusTold = focused(await o.look())
+    out.tagEnter = await enter()
+    out.tags = await o.js(`document.getElementById('tags').textContent`)
+    await o.look()
+    out.others = [(await o.act({ do: 'key', key: 'ArrowDown' })).outcome, (await (await o.look(), o.act({ do: 'key', key: 'Escape' }))).outcome, (await (await o.look(), o.act({ do: 'key', key: 'Tab' }))).outcome]
+    out.heard = await o.js('got.splice(0)')
+    // A select's own list, a file field, a frame: no key.
+    out.tabbedTo = focused(await o.look())
+    out.refused = [(await enter()).why]
+    await put('#file'); (out.refused as unknown[]).push((await enter()).why)
+    await put('#frame'); (out.refused as unknown[]).push((await enter()).why)
+    // The page moved the focus to another button since the operator looked: nothing is pressed.
+    await put('#tag'); await o.js(`document.getElementById('danger').focus()`)
+    ;(out.refused as unknown[]).push((await enter()).why)
+    out.untouched = await o.js('got.splice(0)')
+    // A confirm behind Enter: the press's one OK, told; the key itself never answers it.
+    await put('#ask')
+    const asked = await enter()
+    out.asked = asked.dialogs
+    out.askedPressed = asked.pressed
+    out.askedPage = await o.js('got.splice(0)')
+    // Enter that sends the form: held, whole, and nothing at the site while it waits, however many keys follow.
+    await o.act({ do: 'type', ref: (await el('件名')).ref, text: '見本の件' })
+    await o.look()
+    const sent = enter()
+    for (let i = 0; i < 40 && held.length === 0; i++) await wait(50)
+    out.heldFirst = held.length
+    out.reachedWhileHeld = [...reached]
+    out.appHeard = await app2.webContents.executeJavaScript('keys')
+    ;(answer as (() => void) | null)?.()
+    await sent
+    out.heldForm = held.map(h => [h.at, h.body.includes(encodeURIComponent('見本の件')) || h.body.includes('title')])
+    await o.close()
+    app2.destroy()
+    // The preview and reading: the same Enter's confirm is cancelled.
+    const p = await open('/keys', work(false))
+    await p.js(`document.getElementById('ask').focus()`); await p.look()
+    out.askedInPreview = [(await p.act({ do: 'key', key: 'Enter' })).dialogs?.map(d => d.answered ?? 'cancelled'), await p.js('got')]
+    await p.close()
+    const l = await open('/login')
+    await l.js(`document.getElementById('pw').focus()`); await l.look()
+    out.password = (await l.act({ do: 'key', key: 'Enter' })).why
+    await l.close()
   }
   out.reached = reached
   writeResult(out)
