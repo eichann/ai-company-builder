@@ -24,6 +24,7 @@ interface Result {
   top: About; atAnswer: About; unknown: Act; found: Act; foundOnScreen: boolean; places: Act[]; upAgain: Act; upAtTop: Act; down: [Act, number]
   sideByRef: [Act, boolean[]]; feed: { went: string[]; last: boolean; tops: boolean[] }
   sought: Act[]
+  one: { before: boolean; went: Act; after: boolean; left: boolean; onScreen: boolean }
   off: string[]; offActs: string[]; offTouched: string[]; onAct: string
   waitCut: [string, boolean]; waited: string; waitedText: boolean
   pressed: string[]; scrolledAfterOk: string; held: string[]; reached: string[]
@@ -74,6 +75,10 @@ test('words are gone to wherever they are, whatever their width and markup; agai
   assert.deepEqual(r.found, { outcome: 'ok', scrolled: { result: 'moved', place: { at: 1, of: 1 } } })
   assert.equal(r.foundOnScreen, true)
   assert.deepEqual(r.places.map(p => p.scrolled?.place), [{ at: 1, of: 2 }, { at: 2, of: 2 }, { at: 1, of: 2 }])
+})
+
+test('words deep in one long piece of text are gone to, and the part of the text given is the one around them', { skip }, () => {
+  assert.deepEqual(r.one, { before: false, went: { outcome: 'ok', scrolled: { result: 'moved', place: { at: 1, of: 1 } } }, after: true, left: true, onScreen: true })
 })
 
 test('a scroll goes one screenful, and says when there is no more that way', { skip }, () => {

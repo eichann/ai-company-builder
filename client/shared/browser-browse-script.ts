@@ -598,6 +598,8 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     }
     return { text: parts.join(''), nodes, starts }
   }
+  // Where in a text its Nth letter is (white space not counted), and how many letters come before a place in it.
+  const offsetOf = (s, letters) => { let i = 0; for (; i < s.length; i++) if (!/\\s/.test(s[i]) && letters-- <= 0) break; return i }
   // The last of the nodes that starts at or before a place.
   const nodeAt = (w, at) => { let lo = 0, hi = w.nodes.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (w.starts[mid] <= at) lo = mid; else hi = mid - 1 } return lo }
   // ── Scrolling: what scrolls at an element, a point or the middle of the screen — the nearest that can still go that way,
@@ -641,7 +643,17 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
     let k = was && was.want === want ? places.findIndex(i => i > was.at) : 0
     if (k < 0) k = 0
     window.__acbFound = { want, at: places[k] }
-    w.nodes[nodeAt(w, places[k])].parentElement.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    // To the very words: their element may be far taller than the screen (a whole text in one).
+    const i = nodeAt(w, places[k]), node = w.nodes[i]
+    node.parentElement.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' })
+    const range = document.createRange()
+    range.setStart(node, Math.min(offsetOf(node.nodeValue, places[k] - w.starts[i]), node.nodeValue.length - 1))
+    range.setEnd(node, range.startOffset + 1)
+    for (let p = node.parentElement; p; p = p === pageBox ? null : parentOf(p) || pageBox) {
+      if (p === document.body || !scrolls(p)) continue
+      const top = p === pageBox ? 0 : p.getBoundingClientRect().top
+      p.scrollBy({ top: range.getBoundingClientRect().top - top - p.clientHeight / 2, behavior: 'instant' })
+    }
     lastScroll = { words: true, at: k + 1, of: places.length }
     return { ok: true }
   }
@@ -662,8 +674,7 @@ export const BROWSER_SNAPSHOT_SCRIPT = `(() => {
       const caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(vw * fx, vh * fy) : null
       const i = caret ? order.get(caret.startContainer) : undefined
       if (i === undefined) continue
-      let left = w.starts[i], at = 0
-      while (at < text.length && left > 0) { if (!/\\s/.test(text[at])) left--; at++ }
+      const at = offsetOf(text, w.starts[i] + letters(caret.startContainer.nodeValue.slice(0, caret.startOffset)).length)
       return Math.max(0, Math.min(at - Math.floor(MAX_TEXT / 3), text.length - MAX_TEXT))
     }
     return 0
